@@ -281,6 +281,7 @@ describe("runtimeCatalogSchema", () => {
           versionName: "version",
           kernelHash: KERNEL_HASH,
           signal: true,
+          saveMode: "autosave",
           attributes: [],
           tabularSections: [],
           constraints: [],
@@ -288,6 +289,17 @@ describe("runtimeCatalogSchema", () => {
       ],
     })
     expect(parsed.objects[0]!.operations).toBeUndefined()
+  })
+
+  it("rejects an entry without saveMode or with an unknown one", () => {
+    expect(catalogEntrySchema.safeParse(catalogEntry()).success).toBe(true)
+    const without: Record<string, unknown> = { ...catalogEntry() }
+    delete without.saveMode
+    expect(catalogEntrySchema.safeParse(without).success).toBe(false)
+    expect(
+      catalogEntrySchema.safeParse(catalogEntry({ saveMode: "later" as never }))
+        .success
+    ).toBe(false)
   })
 
   // Fail-closed: каталог без прапорця не читається як «видів скоупу немає».

@@ -103,6 +103,7 @@ export const documentKind: KindDefinition = {
   keyOrder: keyOrderOf(documentSchema),
   referenceable: true,
   compositeIndexes: true,
+  saveMode: "explicit",
   search: { defaultFields: () => ["number"] },
   writePattern: "server",
   conditionalPublicRead: false,

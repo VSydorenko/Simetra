@@ -138,6 +138,7 @@ async function semanticsTable(): Promise<{
       versionName: "version",
       kernelHash: "0".repeat(64),
       signal: false,
+      saveMode: "explicit",
       attributes: [
         text("indexed", "indexed_col", { search: indexed.name }),
         text("plain", "plain_col"),

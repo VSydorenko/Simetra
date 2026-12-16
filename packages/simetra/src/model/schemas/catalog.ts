@@ -18,6 +18,7 @@ import {
 } from "./identity"
 import { metadataRefSchema } from "./metadata-ref"
 import { storageSchema } from "./storage"
+import { saveModeSchema } from "./save-mode"
 import { searchSchema } from "./search"
 import { numberingSettingsSchema } from "./numerator"
 import type { SchemaRule } from "./rules"
@@ -165,6 +166,7 @@ export const catalogSchema = z
       description: "Composite indexes over the catalog attributes.",
     }),
     search: searchSchema.optional(),
+    saveMode: saveModeSchema.optional(),
   })
   .superRefine((catalog, ctx) => {
     if (catalog.numerator !== undefined && catalog.numbering !== undefined) {

@@ -156,6 +156,7 @@ export const customTableKind: KindDefinition = {
   scope: "required",
   declared: true,
   consumerData: true,
+  saveMode: "explicit",
   search: { defaultFields: () => [] },
   kindLabel: true,
   columnFields: ["columns"],

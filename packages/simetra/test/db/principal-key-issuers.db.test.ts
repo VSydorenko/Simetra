@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { SESSION_CLAIMS_SETTING } from "simetra/model"
 import {
   GLOBAL_ADMIN_ID,
   GLOBAL_FULL_ID,
@@ -18,7 +19,13 @@ import {
   type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
-import { claimsFor, commandAs, type Refusal } from "./connection"
+import {
+  claimsFor,
+  commandAs,
+  commandSteps,
+  setLocalSetting,
+  type Refusal,
+} from "./connection"
 import {
   actorClaims,
   assignmentRow,
@@ -35,9 +42,9 @@ import {
 
 /**
  * Матриця суду ключів принципала в базі (спека ключів §5.3): видавець ключа
- * входу (І-ПМ2-8) — і на видачі (`principal_key_put`, права початку
+ * входу — і на видачі (`principal_key_put`, права початку
  * транзакції), і на вході (`principal_enroll`, живий суд видавця рядка
- * ключа входу); відкликання й журнал іншим актором (І-ПМ2-13); межа двох
+ * ключа входу); відкликання й журнал іншим актором; межа двох
  * живих постійних ключів самовидачі. Прямий виклик під роллю команд, як
  * сирий SQL повз фазу T3: суд робить сама функція `SECURITY DEFINER`.
  * Ключ входу для суду входу засіває власник з `issued_by` = видавець кейсу:
@@ -255,7 +262,7 @@ describe("principal key judgement matrix", () => {
     }
   }
 
-  // І-ПМ2-8: видавець ключа входу — дієвий носій `fullAccess` рівня
+  // Видавець ключа входу — дієвий носій `fullAccess` рівня
   // принципала за політикою `keyIssuer`. Та сама матриця на видачі (права
   // початку транзакції) і на вході (живий суд видавця): носій іншого скоупу
   // чи глобального рівня, адміністратор без `fullAccess`, кастомна роль на
@@ -340,7 +347,7 @@ describe("principal key judgement matrix", () => {
       { params: [ids[principal]] }
     )
 
-  // І-ПМ2-13: інший актор відкликає й читає ключі лише з `administerRights`
+  // Інший актор відкликає й читає ключі лише з `administerRights`
   // рівня принципала (рівень — з рядка `simetra.service_users`): актор без
   // права, адміністратор іншого скоупу й глобального рівня для принципала
   // рівня скоупу — `no-right`; адміністратор рівня — успіх.
@@ -362,6 +369,43 @@ describe("principal key judgement matrix", () => {
       expect(await revoke(actor, principal)).toEqual(
         admitted ? { rows: [{ v: "" }] } : noRight
       )
+    }
+  )
+
+  // Відкликання й журнал знімка прав не знімають, а судять функціями фактів:
+  // під чужим заголовком знімка транзакції диспетчер фактів дає порожньо, тож
+  // `administerRights` хибне (спека ключів §5.3). Єдина різниця з рядком
+  // матриці, де `admin` проходить, — знімок `rights` носія `root`, який зняла
+  // видача ключа входу раніше в тій самій транзакції.
+  it.each([
+    [
+      "the key journal",
+      "SELECT count(*)::int AS v FROM simetra.principal_keys_of($1)",
+    ],
+    ["revocation", "SELECT simetra.principal_key_revoke($1, NULL)::text AS v"],
+  ] as const)(
+    "%s under another actor's snapshot header — no-right",
+    async (_, sql) => {
+      const outcome = await commandSteps(tx.client(), claimsOf("root"), [
+        {
+          sql: "SELECT simetra.principal_key_put($1, decode($2, 'hex')) ->> 'kind' AS v",
+          params: [ids.P, hash()],
+        },
+        {
+          check: (client) =>
+            setLocalSetting(
+              client,
+              SESSION_CLAIMS_SETTING,
+              JSON.stringify(claimsOf("admin"))
+            ),
+        },
+        { sql, params: [ids.P] },
+      ])
+      expect(outcome.completed[0]).toEqual({
+        rows: [{ v: "entry" }],
+        rowCount: 1,
+      })
+      expect(outcome.refusal).toEqual(noRight)
     }
   )
 
@@ -405,7 +449,7 @@ describe("principal key judgement matrix", () => {
 })
 
 /**
- * Неактивне членство (рядок матриці І-ПМ2-8): довідник членства платформи
+ * Неактивне членство (рядок матриці видавців): довідник членства платформи
  * поля активності не має, тож активність членства є лише в прийнятому
  * джерелі (`active` джерела `members`). Носій `OrgAdmin` A з неактивним
  * рядком джерела видавцем не є ні на видачі, ні на вході; той самий носій з

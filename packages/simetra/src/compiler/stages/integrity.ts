@@ -4,6 +4,7 @@ import {
   PROVIDER_EVENT_SOURCES,
   isUuidColumn,
   postsMovements,
+  effectiveSaveMode,
   isSqlReservedWord,
   parseExpression,
   walkExpr,
@@ -25,6 +26,7 @@ import {
   type PhysicalTable,
   type Project,
   type ReferenceRole,
+  type SaveMode,
   type ScopeKind,
   type StandardColumnDef,
   type ValueType,
@@ -247,6 +249,7 @@ export function checkIntegrity(
   diagnostics.push(...checkUniqueWithinPlace(objects, numberings))
   diagnostics.push(...checkCompositeIndexes(objects, style, numberings))
   diagnostics.push(...checkSearchFields(objects, style, numberings))
+  diagnostics.push(...checkSaveMode(objects))
   diagnostics.push(...checkScope(objects, references, scopeKinds, byId, byKey))
   diagnostics.push(...checkPosting(objects, references, byKey, numberings))
   diagnostics.push(...checkSubscriptions(objects, model, provider, style))
@@ -1357,6 +1360,33 @@ function checkSearchFields(
         )
     )
   )
+}
+
+/**
+ * Режим збереження (спека П2 §5): об'єкт з ефективним `autosave`, що
+ * проводиться, мав би записувати кожну правку проведеного документа, а
+ * `reopen` вимагає явної дії. Предикат — той самий факт реєстру
+ * (`postsMovements`), з якого виводиться `operations.unpost.reopen`; вид не
+ * називаємо. Вказівник — на `/saveMode`, лише коли об'єкт сам його оголосив
+ * (типовий режим виду вказівника не має).
+ */
+function checkSaveMode(objects: readonly ParsedObject[]): Diagnostic[] {
+  return objects.flatMap((object) => {
+    const data = object.data as { saveMode?: SaveMode }
+    const mode = effectiveSaveMode(object.kind, data)
+    if (mode !== "autosave" || !postsMovements(object.kind, data)) {
+      return []
+    }
+    const declared = data.saveMode !== undefined
+    return [
+      diagnostic(
+        "saveMode.reopen-autosave",
+        object.file,
+        declared ? "/saveMode" : "",
+        { kind: object.kind, object: object.name }
+      ),
+    ]
+  })
 }
 
 function byteLength(name: string): number {

@@ -3,6 +3,7 @@ import { elementIdSchema } from "../schemas/element-id"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { metadataKindSchema } from "../schemas/metadata-kind"
 import { metadataRefSchema } from "../schemas/metadata-ref"
+import { saveModeSchema } from "../schemas/save-mode"
 import { storageSchema } from "../schemas/storage"
 import { DATABASE_PROVIDERS } from "../schemas/project"
 import { EMPTY_VALUES, LOGICAL_TYPES } from "../schemas/value-type"
@@ -575,6 +576,12 @@ export const catalogEntrySchema = z.strictObject({
    * columns; absent when the kind gives none (P4-D spec §5.3).
    */
   presentation: z.strictObject({ attribute: z.string() }).optional(),
+  /**
+   * Ефективний режим збереження картки (`effectiveSaveMode`, спека П2 §5):
+   * значення є в кожного об'єкта, тож хост не тримає типового — другого
+   * місця правила.
+   */
+  saveMode: saveModeSchema,
   attributes: z.array(catalogEntryAttributeSchema),
   tabularSections: z.array(catalogEntrySectionSchema),
 })

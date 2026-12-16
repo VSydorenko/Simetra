@@ -635,7 +635,7 @@ declare const CLAIMS_BRAND: unique symbol
  * `NO_CLAIMS`): every statement that sets the session claims accepts only
  * this type, so a claims text built past the serializer is a type error.
  */
-// Р-ПМ2-13: правило «один серіалізатор» тримає компілятор на приймачах, а не
+// Правило «один серіалізатор» тримає компілятор на приймачах, а не
 // пошук форми виклику: обгортка чи інше ім'я параметра його не обійдуть.
 export type ClaimsText = string & { readonly [CLAIMS_BRAND]: true }
 
@@ -647,7 +647,7 @@ export type ClaimsText = string & { readonly [CLAIMS_BRAND]: true }
 export const NO_CLAIMS = "" as ClaimsText
 
 /**
- * Claims сесії текстом для бази — єдиний серіалізатор T3 (Р-ПМ2-13):
+ * Claims сесії текстом для бази — єдиний серіалізатор T3 (спека ключів §5.4):
  * жоден інший код `server/` claims не серіалізує. Відмови службових claims
  * (`serviceClaimsRefusal`, спека ключів §5.4) судить завжди, і над тим
  * текстом, який отримає база, а не над об'єктом: `toJSON` чи геттер дали б

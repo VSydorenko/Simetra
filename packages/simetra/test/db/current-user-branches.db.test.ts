@@ -27,7 +27,7 @@ import {
 } from "./rights-seed"
 
 /**
- * Гілки `simetra.current_user_id()` (спека ключів §5.4, І-ПМ2-1…І-ПМ2-7):
+ * Гілки `simetra.current_user_id()` (спека ключів §5.4):
  * `?`, `->`, `decode`, `now()` і порівняння рядків виконує лише Postgres, а
  * компілятор бачить текст. Кожен випадок `NULL` відрізняється від контролю,
  * що дає id, одним фактом: інакше мутація однієї умови лишилася б зеленою за
@@ -144,7 +144,7 @@ describe("current_user_id branches with principals", () => {
       () => machine(key("M"), key("kDigits")),
       "M",
     ],
-    // І-ПМ2-1: лише живий постійний ключ.
+    // Лише живий постійний ключ.
     ["machine: a revoked key", () => machine(key("M"), key("kRevoked")), null],
     ["machine: an expired key", () => machine(key("M"), key("kExpired")), null],
     ["machine: an entry key", () => machine(key("M"), key("kEntry")), null],
@@ -157,13 +157,13 @@ describe("current_user_id branches with principals", () => {
         ),
       null,
     ],
-    // І-ПМ2-2: `sub` — інший принципал із власним живим ключем.
+    // `sub` — інший принципал із власним живим ключем.
     [
       "machine: the key of another machine",
       () => machine(key("M2"), key("kM")),
       null,
     ],
-    // І-ПМ2-3: вид рядка «Користувачів» не той, що в гілки.
+    // Вид рядка «Користувачів» не той, що в гілки.
     [
       "machine: a live key of a human",
       () => machine(key("H"), key("kH")),
@@ -173,7 +173,7 @@ describe("current_user_id branches with principals", () => {
     ["system: the subject of a machine", () => system(key("M")), null],
     ["human: a machine with an identity", () => human(key("Mx")), null],
     ["human: a system executor with an identity", () => human(key("Yx")), null],
-    // І-ПМ2-4: claims, яких службова сесія не несе.
+    // Claims, яких службова сесія не несе.
     [
       "machine: with act",
       () => machine(key("M"), key("kM"), { act: { sub: "agent-1" } }),
@@ -201,11 +201,11 @@ describe("current_user_id branches with principals", () => {
       () => machine(key("M"), key("kM"), { system: true }),
       null,
     ],
-    // І-ПМ2-5: недійсний користувач — у кожній гілці.
+    // Недійсний користувач — у кожній гілці.
     ["machine: invalid", () => machine(key("Mi"), key("kMi")), null],
     ["system: invalid", () => system(key("Yi")), null],
     ["human: invalid", () => human(key("Hi")), null],
-    // І-ПМ2-6: нерозібрана гілка — `NULL`, а не людська гілка.
+    // Нерозібрана гілка — `NULL`, а не людська гілка.
     [
       "principal_key null with the subject of a human",
       () => human(key("H"), { principal_key: null }),
@@ -269,7 +269,7 @@ describe("current_user_id branches with principals", () => {
   })
 })
 
-// І-ПМ2-7: без `principals` службових гілок немає, хоч таблиця ключів є й
+// Без `principals` службових гілок немає, хоч таблиця ключів є й
 // живий ключ у ній лежить.
 describe("current_user_id branches without principals", () => {
   const tx = describeTransaction()
@@ -317,7 +317,7 @@ describe("current_user_id branches without principals", () => {
   )
 })
 
-// І-ПМ2-7: без «Користувачів» `sub` — id користувача (С8), а службовий
+// Без «Користувачів» `sub` — id користувача (С8), а службовий
 // ключ claims його не пропускає.
 describe("current_user_id without users", () => {
   const tx = describeTransaction()
