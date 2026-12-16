@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { CommandFailure, type CommandError } from "simetra/model"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
 import { DataError } from "../../errors"
 import type { ServerPort } from "../source"
@@ -39,13 +40,30 @@ afterEach(() => {
 
 async function opened() {
   const runs: unknown[] = []
+  // Запуск можна притримати або відмовити, щоб ключ лишився зайнятим чи
+  // потрапив у журнал станом `failed`/`conflict`.
+  const port = {
+    hold: false,
+    refuse: undefined as CommandError | undefined,
+    queue: [] as (() => void)[],
+    release() {
+      for (const go of port.queue.splice(0)) go()
+    },
+  }
   const h = setup({
     epoch: EPOCH,
     server: (fake): ServerPort => ({
       read: (items) => fake.server.read(items),
       run(request) {
         runs.push(request)
-        return fake.server.run(request)
+        const serve = () =>
+          port.refuse === undefined
+            ? fake.server.run(request)
+            : Promise.reject(new CommandFailure(port.refuse))
+        if (!port.hold) return serve()
+        return new Promise((resolve, reject) =>
+          port.queue.push(() => void serve().then(resolve, reject))
+        )
       },
     }),
     objects: [taskMarked, ...OBJECTS.filter((o) => o !== task)],
@@ -65,7 +83,7 @@ async function opened() {
     key: key(n),
     expectedVersion: row(n).version,
   })
-  return { h, runs, row, rows, target, unsubscribe }
+  return { h, runs, port, row, rows, target, unsubscribe }
 }
 
 const failure = (fn: () => unknown) => {
@@ -164,6 +182,59 @@ describe("perform: caller errors", () => {
     t.unsubscribe()
   })
 
+  it.each([
+    ["create over an empty selection", "create", [], {}],
+    ["create over a selection of new rows", "create", [{ new: true }], {}],
+    [
+      "markDeletion over an empty selection without mark",
+      "markDeletion",
+      [],
+      {},
+    ],
+    [
+      "update over an empty selection with tabularSections",
+      "update",
+      [],
+      { tabularSections: [] },
+    ],
+    ["update over a selection of non-rows", "update", [{ new: true }, 5], {}],
+  ])(
+    "%s is a TypeError before any target is read",
+    async (_n, action, target, payload) => {
+      const t = await opened()
+      const error = failure(() =>
+        t.h.core.perform(
+          TASK,
+          action,
+          target as unknown as readonly {
+            key: string
+            expectedVersion: number
+          }[],
+          payload as never
+        )
+      )
+      expect(error).toBeInstanceOf(TypeError)
+      expect((error as Error).message).toMatch(/data\.perform-/)
+      expect(t.runs).toHaveLength(0)
+      t.unsubscribe()
+    }
+  )
+
+  it("the fixes of the refusals name the exact entry", async () => {
+    const t = await opened()
+    const message = (action: string) =>
+      (
+        failure(() =>
+          t.h.core.perform(TASK, action, t.target(1), { values: {} })
+        ) as Error
+      ).message
+    expect(message("post")).toContain("posting packages")
+    const unknown = message("frobnicate")
+    for (const name of ["update", "create", "markDeletion"])
+      expect(unknown).toMatch(new RegExp(`Pass one of [^(]*\\b${name}\\b`))
+    t.unsubscribe()
+  })
+
   it("a bad expectedVersion is a DataError", async () => {
     const t = await opened()
     const error = failure(() =>
@@ -222,6 +293,77 @@ describe("perform: dispatch", () => {
     })
     expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
     expect(t.runs).toHaveLength(0)
+    t.unsubscribe()
+  })
+})
+
+// Входи рішення `noop` обчислює диспетчер: власна мутація ключа і
+// підтвердженість рядка. Кожен тест червоніє, якщо відповідний вхід
+// відкинути, бо тоді намір користувача губиться тихо.
+describe("perform: the inputs of the local noop", () => {
+  it("a key busy with a held run is not a noop: the unmark queues behind the mark", async () => {
+    const t = await opened()
+    t.port.hold = true
+    const first = t.h.core.perform(TASK, "markDeletion", t.target(1), {
+      mark: true,
+    })
+    await settle()
+    expect(t.runs).toHaveLength(1)
+    // Підтверджена позначка ще `false`, але ключ зайнятий.
+    expect(t.row(1).values.deletionMark).toBe(false)
+    const second = t.h.core.perform(TASK, "markDeletion", t.target(1), {
+      mark: false,
+    })
+    t.port.hold = false
+    t.port.release()
+    expect((await first.settled).ok).toBe(true)
+    await settle()
+    expect(second.id).not.toBe(first.id)
+    await second.settled
+    await settle()
+    expect(t.runs).toHaveLength(2)
+    t.unsubscribe()
+  })
+
+  it.each(["command.forbidden", "command.conflict"] as const)(
+    "a key whose mutation is %s in the journal (key free) is not a noop",
+    async (code) => {
+      const t = await opened()
+      t.port.refuse = { code } as CommandError
+      const first = t.h.core.perform(TASK, "markDeletion", t.target(1), {
+        mark: true,
+      })
+      expect((await first.settled).ok).toBe(false)
+      await settle()
+      t.port.refuse = undefined
+      expect(t.row(1).values.deletionMark).toBe(false)
+      const second = t.h.core.perform(TASK, "markDeletion", t.target(1), {
+        mark: false,
+      })
+      await second.settled
+      await settle()
+      expect(t.runs).toHaveLength(2)
+      t.unsubscribe()
+    }
+  )
+
+  it("an unconfirmed row (another version epoch) already in the mark is not a noop", async () => {
+    const t = await opened()
+    const target = t.target(1)
+    // Читання під іншою епохою версій перемикає сесію: рядки стають `stale`,
+    // доки їх не підтвердить нове читання.
+    t.h.fake.epoch = "f".repeat(64)
+    t.h.fake.insert(TASK, taskValues(9))
+    const other = t.h.core.view({ kind: "keys", object: TASK, keys: [key(9)] })
+    const stop = other.subscribe(() => {})
+    await settle()
+    t.h.fake.hold = () => true
+    const m = t.h.core.perform(TASK, "markDeletion", target, { mark: false })
+    await settle()
+    expect(t.runs).toHaveLength(1)
+    t.h.fake.hold = undefined
+    void m
+    stop()
     t.unsubscribe()
   })
 })

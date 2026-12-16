@@ -115,7 +115,7 @@ export function performableAction(name: string): PerformableAction {
       "data.perform-unknown-action",
       `perform: "${name}" is not a standard action. A writer performs only ` +
         `${performable().join(", ")}; custom actions arrive with #816. ` +
-        `Pass one of the standard action names`
+        `Pass one of ${performable().join(", ")}`
     )
   const row: ActionRow = WRITER_ACTIONS[name as StandardAction]
   if ("performs" in row) return name as PerformableAction
@@ -128,9 +128,18 @@ export function performableAction(name: string): PerformableAction {
   return refuse(
     "data.perform-not-performable",
     `perform: the writer does not perform "${name}". It performs only ` +
-      `${performable().join(", ")}; call the action through the command ` +
-      `runner that owns "${name}"`
+      `${performable().join(", ")}; ${notPerformableFix(name)}`
   )
+}
+
+// Виправлення називає точний вхід, а не «виконавця команди»: для `post` і
+// `unpost` це пакети проведення (К6a), решта — не команди записувача взагалі.
+function notPerformableFix(name: string): string {
+  if (name === "post" || name === "unpost")
+    return `"${name}" arrives with the posting packages (К6a); the writer has no entry for it before then`
+  if (name === "read")
+    return `"read" is not a command: read rows through a view (core.view), not perform`
+  return `"${name}" is not a command of the writer and has no writer entry; the writer never performs it`
 }
 
 function performable(): string[] {
@@ -141,11 +150,59 @@ const isNew = (
   target: CommandTarget
 ): target is Extract<CommandTarget, { new: true }> => "new" in target
 
+const isRow = (value: unknown): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  !("new" in value) &&
+  typeof (value as { key?: unknown }).key === "string"
+
+const markOf = (payload: CommandPayload): boolean => {
+  const mark = payload.mark
+  if (typeof mark !== "boolean")
+    return refuse(
+      "data.perform-mark-required",
+      `perform: "markDeletion" needs the direction of the mark. Pass ` +
+        `payload { mark: true } to mark or { mark: false } to unmark`
+    )
+  return mark
+}
+
+/**
+ * The checks of one call, made once for the whole call (also for an empty
+ * selection): the form of the target (a selection only for a row action, each
+ * element a row), the direction of the mark and the unsupported
+ * `tabularSections`. Throws a `TypeError` (`data.perform-<case>`).
+ */
+export function checkCall(
+  action: PerformableAction,
+  target: unknown,
+  payload: CommandPayload = {}
+): void {
+  const wanted = WRITER_ACTIONS[action].performs
+  const fits = Array.isArray(target)
+    ? wanted === "row" && target.every(isRow)
+    : wanted === "new"
+      ? typeof target === "object" && target !== null && "new" in target
+      : isRow(target)
+  if (!fits)
+    refuse(
+      "data.perform-target-mismatch",
+      `perform: "${action}" does not take this target. ${
+        wanted === "new"
+          ? `"create" takes only { new: true }`
+          : `"${action}" takes only a row { key, expectedVersion } or a selection of rows`
+      }; pass the target of that form`
+    )
+  if (action === "markDeletion") markOf(payload)
+  else refuseTabular(action, payload)
+}
+
 /**
  * Builds the package of a command, validating the action against its target
- * and payload. Throws a `TypeError` (`data.perform-<case>`) for a caller
- * error and `DataError` `data.version-required` for a bad `expectedVersion`,
- * before the `noop` decision, so the answer does not depend on the row.
+ * and payload ({@link checkCall}). Throws a `TypeError` (`data.perform-<case>`)
+ * for a caller error and `DataError` `data.version-required` for a bad
+ * `expectedVersion`, before the `noop` decision, so the answer does not depend
+ * on the row.
  */
 export function commandPackage(input: {
   readonly action: PerformableAction
@@ -156,18 +213,8 @@ export function commandPackage(input: {
 }): CommandPackage {
   const { action, object, target } = input
   const payload = input.payload ?? {}
-  const wanted = WRITER_ACTIONS[action].performs
-  if (wanted === "new" ? !isNew(target) : isNew(target))
-    return refuse(
-      "data.perform-target-mismatch",
-      `perform: "${action}" does not take this target. ${
-        wanted === "new"
-          ? `"create" takes only { new: true }`
-          : `"${action}" takes only a row { key, expectedVersion } or a selection of rows`
-      }; pass the target of that form`
-    )
-  if (isNew(target)) {
-    refuseTabular(action, payload)
+  checkCall(action, target, payload)
+  if (isNew(target))
     return seal([
       {
         action: "create",
@@ -178,12 +225,10 @@ export function commandPackage(input: {
           : { creatorMember: target.creatorMember }),
       },
     ])
-  }
   const { key, expectedVersion } = target
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)
     throw new DataError("data.version-required")
-  if (action === "update") {
-    refuseTabular(action, payload)
+  if (action === "update")
     return seal([
       {
         action: "update",
@@ -193,14 +238,7 @@ export function commandPackage(input: {
         values: payload.values ?? {},
       },
     ])
-  }
-  const mark = payload.mark
-  if (typeof mark !== "boolean")
-    return refuse(
-      "data.perform-mark-required",
-      `perform: "markDeletion" needs the direction of the mark. Pass ` +
-        `payload { mark: true } to mark or { mark: false } to unmark`
-    )
+  const mark = markOf(payload)
   const facts = input.facts
   // Локальний `noop` (Р-811-7): рядок підтверджено, позначка вже дорівнює
   // `mark`, і в ключа немає власної мутації — інакше тихо губився б намір

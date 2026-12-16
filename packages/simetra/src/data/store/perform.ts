@@ -7,6 +7,7 @@ import type {
 } from "./types"
 import {
   MARK_COLUMN,
+  checkCall,
   commandPackage,
   performableAction,
   type CommandPackage,
@@ -116,6 +117,8 @@ export function createPerform(context: PerformContext) {
           `(data.perform-unknown-object)`
       )
     const performable = performableAction(action)
+    // Перевірка виклику — раз, до мапи цілей: порожній вибір теж її проходить.
+    checkCall(performable, target, payload as CommandPayload | undefined)
     const build = (t: CommandTarget): CommandPackage =>
       commandPackage({
         action: performable,
