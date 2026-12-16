@@ -321,6 +321,38 @@ describe("mode write", () => {
     expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(false)
   })
 
+  it("a call refused while the budget prelude of COMMIT runs still keeps COMMIT unsent (the boundary is one synchronous point)", async () => {
+    let refused: unknown
+    const { db, state } = stateOf((text) => {
+      // Нижча межа перед `COMMIT` — відповідь, поки тривають продовження хука.
+      if (text.includes("set_config('statement_timeout', $1")) {
+        try {
+          rejectNested()
+        } catch (error) {
+          refused = error
+        }
+      }
+      return undefined
+    })
+    const outcome = await inTransaction(
+      state,
+      "write",
+      WRITE(),
+      async ({ send }) => {
+        await send(SELECT)
+        vi.advanceTimersByTime(40_000)
+      }
+    )
+    expect(refused).toEqual(new CommandFailure({ code: "command.nested" }))
+    expect(outcome).toEqual({
+      terminal: expect.objectContaining({
+        failure: new CommandFailure({ code: "command.nested" }),
+      }),
+    })
+    expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(false)
+    expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
+  })
+
   it("an exhausted budget before COMMIT is command.timeout without commitUnknown and without COMMIT", async () => {
     const { db, state } = stateOf()
     const outcome = await inTransaction(
