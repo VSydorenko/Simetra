@@ -24,9 +24,37 @@ export const OBJECT_OPERATIONS = [
   // Провізія службового користувача (спека принципалів §5.2): дописано в
   // кінець з тієї ж причини.
   "provisionPrincipal",
+  // Видача й відкликання ключів принципала (спека ключів §5.3): дописано в
+  // кінець з тієї ж причини.
+  "issuePrincipalKey",
+  "revokePrincipalKey",
 ] as const
 
 export type ObjectOperation = (typeof OBJECT_OPERATIONS)[number]
+
+/**
+ * Platform actions an agent never runs (invitations spec §4, principals spec
+ * §5.2, principal keys spec §5.3): a session with the `act` claim is refused
+ * before the database, the agent rights-write guard refuses them without
+ * `rightsWrite`, and the designer's `data-command` refuses them always.
+ */
+// Секрет, ключ чи службовий користувач лягли б у контекст агента, а ключами
+// й провізією керує застосунок. Один набір для T3 і designer: нова така дія —
+// рядок тут, і designer без тексту відмови для неї не збирається.
+export const ACT_REFUSED_ACTIONS = [
+  "issueInvitation",
+  "provisionPrincipal",
+  "issuePrincipalKey",
+  "revokePrincipalKey",
+] as const satisfies readonly ObjectOperation[]
+
+export type ActRefusedAction = (typeof ACT_REFUSED_ACTIONS)[number]
+
+/** Whether an agent never runs the action (`ACT_REFUSED_ACTIONS`). */
+export const isActRefused = (
+  action: ObjectOperation
+): action is ActRefusedAction =>
+  (ACT_REFUSED_ACTIONS as readonly ObjectOperation[]).includes(action)
 
 /**
  * The object-module event an operation raises; `undefined` — none. Подію
@@ -48,6 +76,10 @@ export const OPERATION_EVENTS: Readonly<
   unpost: "undoPosting",
   // Хуків об'єкта провізія не виконує: вона не пише значень клієнта.
   provisionPrincipal: undefined,
+  // Ключі живуть у `simetra.principal_keys`, а не в рядку об'єкта: хуків
+  // «Користувачів» операції ключів не виконують.
+  issuePrincipalKey: undefined,
+  revokePrincipalKey: undefined,
 }
 
 // `z.guid()`, а не `z.uuid()`: Postgres приймає UUID без RFC-варіанта.
@@ -242,6 +274,20 @@ export const operationSchema = z.discriminatedUnion("action", [
     user: rowIdSchema.optional(),
     kind: z.enum(SERVICE_USER_KINDS),
     description: z.string(),
+  }),
+  // Ключі принципала (спека ключів §5.3): об'єкт — «Користувачі», `id` —
+  // принципал. Версії немає: рядок «Користувачів» операція не змінює.
+  z.strictObject({
+    action: z.literal("issuePrincipalKey"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+  }),
+  // Без `key` — відкликання всіх живих ключів принципала обох видів.
+  z.strictObject({
+    action: z.literal("revokePrincipalKey"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+    key: rowIdSchema.optional(),
   }),
 ])
 

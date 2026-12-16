@@ -2,16 +2,22 @@ import {
   KIND_REGISTRY,
   PLATFORM_SCHEMA,
   makeObjectName,
+  PRINCIPAL_KEY_KINDS,
   type PhysicalColumn,
   type PhysicalIndexKey,
   type ObjectOrigin,
   type PhysicalTable,
 } from "simetra/model"
 import { compareStrings } from "../diagnostics"
+import { sqlLiteral } from "../stages/model"
 import type { QualifiedName } from "../contracts"
 import type { ParsedObject } from "../stages/files"
 import type { MineInputs } from "./functions"
-import { SERVICE_USERS_TABLE, serviceKindsSql } from "./service-users"
+import {
+  PRINCIPAL_KEYS_TABLE,
+  SERVICE_USERS_TABLE,
+  serviceKindsSql,
+} from "./service-users"
 
 /**
  * Колонки входів `rights_mine` — виходи вхідних CTE `mineBody`: одне
@@ -354,8 +360,57 @@ export function rightsAdminTables(
       ["xid", "scope_kind_id", "root"]
     ),
     ...(invitations ? invitationTables() : []),
-    ...(users ? [serviceUsersTable()] : []),
+    ...(users ? [serviceUsersTable(), principalKeysTable()] : []),
   ]
+
+  // Ключі принципала (спека ключів §5.3) — з «Користувачами», незалежно від
+  // `principals`, як факт рівня: службові користувачі переживають зняття
+  // налаштування, а відкликані й спожиті рядки — журнал ключів. Без FK, як
+  // решта стану механізму платформи. Унікальний хеш — і пошук ключа сесії, і
+  // гарантія, що один ключ не належить двом принципалам; частковий індекс —
+  // живі ключі принципала за видом (межі й відкликання «всіх»).
+  function principalKeysTable(): PhysicalTable {
+    const name = PRINCIPAL_KEYS_TABLE.name
+    const timestamp = "timestamp with time zone"
+    return table(
+      name,
+      "principalKeys",
+      [
+        column("id", "uuid"),
+        column("user_id", "uuid"),
+        column("kind", "text"),
+        column("secret_hash", "bytea"),
+        column("issued_by", "uuid"),
+        column("entry_key_id", "uuid", false),
+        column("issued_at", timestamp),
+        column("expires_at", timestamp),
+        column("revoked_by", "uuid", false),
+        column("revoked_at", timestamp, false),
+      ],
+      ["id"],
+      [{ keys: asc("user_id", "kind"), where: "revoked_at IS NULL" }],
+      {
+        uniques: [
+          {
+            name: makeObjectName(name, "secret_hash", "key"),
+            columns: ["secret_hash"],
+            nullsNotDistinct: false,
+          },
+        ],
+        checks: [
+          {
+            name: makeObjectName(name, "kind", "check"),
+            expression: `kind IN (${PRINCIPAL_KEY_KINDS.map(sqlLiteral).join(", ")})`,
+          },
+          // `sha256` — рівно 32 байти: інший рядок не міг прийти від видачі.
+          {
+            name: makeObjectName(name, "secret_hash", "check"),
+            expression: "octet_length(secret_hash) = 32",
+          },
+        ],
+      }
+    )
+  }
 
   // Рівень провізії службового користувача (спека М9 §5.2): незмінний рядок
   // без FK — на рядок «Користувачів» посилаються журнали, і він не

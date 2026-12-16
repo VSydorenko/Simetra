@@ -9,6 +9,8 @@ export {
   type CommandRuntime,
   type CommandRunOptions,
   type CommandRuntimeOptions,
+  type PrincipalEnrollment,
+  type PrincipalKeyRecord,
   type ReadPartOutcome,
   type ReadPartsOptions,
   type ReadPartsResult,

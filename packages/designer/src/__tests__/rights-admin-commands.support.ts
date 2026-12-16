@@ -16,6 +16,7 @@ import {
   type CommandError,
   type MetadataRef,
   type ObjectModule,
+  type HookOperation,
   type Operation,
   type RuntimeCatalog,
   type SessionClaims,
@@ -303,7 +304,7 @@ export const assign = (
 })
 
 /** Новий рядок має версію 1 — так пакет знімає призначення, створене в ньому ж. */
-export const unassign = (id: string, expectedVersion = 1): Operation => ({
+export const unassign = (id: string, expectedVersion = 1): HookOperation => ({
   action: "delete",
   object: ASSIGNMENTS,
   id,
@@ -606,7 +607,7 @@ export function commandsCases(
   describe("the database judges a batch by the rights at the start of its transaction", () => {
     const ticketVersion = async () =>
       (await rowOf(TICKET_TABLE, ticket))!.version as number
-    const updateTicket = async (): Promise<Operation> => ({
+    const updateTicket = async (): Promise<HookOperation> => ({
       action: "update",
       object: TICKET,
       id: ticket,

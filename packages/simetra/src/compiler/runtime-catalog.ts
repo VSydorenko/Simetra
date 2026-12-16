@@ -57,7 +57,12 @@ import {
 import type { PresentationBlock } from "./presentation"
 import { hasPinReader } from "./platform/units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
-import { principalProvisionFunctionName } from "./rights/principal-names"
+import {
+  PRINCIPAL_KEY_PUT_FUNCTION,
+  PRINCIPAL_KEY_REVOKE_FUNCTION,
+  hasPrincipalKeys,
+  principalProvisionFunctionName,
+} from "./rights/principal-names"
 import { hasRightsFunctions, hasVisibleUsers } from "./rights/functions"
 import { carrierColumn } from "./rights/predicates"
 import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
@@ -927,6 +932,22 @@ function operationsOf(
           provisionPrincipal: target(
             principalProvisionFunctionName(contract.table),
             "provisionPrincipal"
+          ),
+        }
+      : {}),
+    // Ключі принципала — лише на «Користувачах» і лише з `principals`,
+    // незалежно від рівнів призначень (спека ключів §5.3): функції проєкту,
+    // контекст — сама дія, як у провізії.
+    ...(hasPrincipalKeys(model.project.principals, model.contracts.users) &&
+    objectId === model.contracts.users?.objectId
+      ? {
+          issuePrincipalKey: target(
+            PRINCIPAL_KEY_PUT_FUNCTION,
+            "issuePrincipalKey"
+          ),
+          revokePrincipalKey: target(
+            PRINCIPAL_KEY_REVOKE_FUNCTION,
+            "revokePrincipalKey"
           ),
         }
       : {}),

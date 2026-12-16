@@ -61,7 +61,7 @@ import {
 import { generatedTableFunctionName } from "./generated-names"
 import { PRINCIPAL_PENDING_KIND } from "./principal-names"
 import { rightsGuardNames } from "./guard-names"
-import { holderRows } from "./holders"
+import { holderRows, type HolderPolicy } from "./holders"
 import { triggeredRelationTable } from "./relation-table"
 import type { SnapshotSources } from "./snapshot-sources"
 import { rightsLevelOf } from "./system-catalogs"
@@ -472,7 +472,8 @@ function rightsFactRows(
         contracts,
         physical,
         style,
-        "v_actor"
+        "v_actor",
+        "all"
       )
       // Носії рахуються повз «мої скоупи», тож закріплення (Р-F1-4) — тут, на
       // виклику для актора, а не в спільному `holderRows`: той рахує і чужих
@@ -490,22 +491,24 @@ function rightsFactRows(
 }
 
 /**
- * Носії `fullAccess` користувача `user` (SQL-вираз) на рівні довідника:
- * сталі рівня рядка й `FROM … h WHERE` над `holderRows` з політикою `all`. Одне
- * джерело для факту `rights` знімка (носії актора) і для прав видавця
- * запрошення (`userCoverageRows`), тож носії обох рахує та сама форма.
+ * Носії `fullAccess` користувача `user` (SQL-вираз) на рівні довідника за
+ * політикою `policy`: сталі рівня рядка й `FROM … h WHERE` над `holderRows`.
+ * Одне джерело для факту `rights` знімка (носії актора), прав видавця
+ * запрошення (`userCoverageRows`) і судді видавця ключа входу, тож носіїв
+ * усіх рахує та сама форма.
  */
-function userHolders(
+export function userHolders(
   catalog: RightsCatalogContract,
   contracts: Pick<Contracts, "membership" | "membershipSources" | "users">,
   physical: PhysicalSnapshot,
   style: AttributeCase,
-  user: string
+  user: string,
+  policy: HolderPolicy
 ): { level: string; levelId: string; rows: string } {
   return {
     level: sqlLiteral(catalog.level.level),
     levelId: catalogStorageKind(catalog),
-    rows: `FROM (${holderRows("all", { fullAccess: true }, catalog, contracts, physical, style)}) h WHERE h.actor = ${user}`,
+    rows: `FROM (${holderRows(policy, { fullAccess: true }, catalog, contracts, physical, style)}) h WHERE h.actor = ${user}`,
   }
 }
 
@@ -532,7 +535,14 @@ export function userCoverageRows(
   return [
     `SELECT d.level, d.level_id, d.scope, d.container, d.object, d.action, d.extent, d.dimension_id, false AS full_access FROM ${ref(RIGHTS_FUNCTIONS.detailOf)}(${user}) d`,
     ...contracts.rightsCatalogs.map((catalog) => {
-      const holders = userHolders(catalog, contracts, physical, style, user)
+      const holders = userHolders(
+        catalog,
+        contracts,
+        physical,
+        style,
+        user,
+        "all"
+      )
       return `UNION ALL SELECT ${holders.level}::text, ${holders.levelId}, h.scope, NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::uuid, true ${holders.rows}`
     }),
   ].join("\n")

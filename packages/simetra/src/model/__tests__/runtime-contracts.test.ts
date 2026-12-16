@@ -11,6 +11,7 @@ import {
   runtimeAttributeSchema,
   TABULAR_LINES_MAX,
   runtimeCatalogSchema,
+  serviceClaimsRefusal,
   sessionClaimsSchema,
   type CommandError,
   type ObjectModule,
@@ -357,6 +358,113 @@ describe("sessionClaimsSchema", () => {
 
   it.each([["not-a-uuid"], [""], [42], [null]])("rejects a pin %j", (pin) => {
     expect(sessionClaimsSchema.safeParse({ sub: id, pin }).success).toBe(false)
+  })
+
+  // Службові claims (спека ключів §5.4): форма значення й відмови І-ПМ2-4.
+  // Кожна відмова — окремий випадок з інакше дійсними значеннями, тож
+  // мутація кожної гілки предиката червонить свій рядок.
+  describe("service claims", () => {
+    const hash = "0123456789abcdef".repeat(4)
+    const machine = { sub: id, principal_key: hash, is_anonymous: false }
+    const system = { sub: id, system: true, is_anonymous: false }
+
+    it.each<[string, Record<string, unknown>]>([
+      ["a machine session", machine],
+      ["a system session", system],
+      // Анонімність `false` — форма службових claims; без claim теж
+      // проходить: вид сесії судить T3 (`sessionKind`), а не схема.
+      [
+        "a machine session without the anonymous claim",
+        { sub: id, principal_key: hash },
+      ],
+      [
+        "a human session with act and pin",
+        { sub: id, act: { sub: id }, pin: id },
+      ],
+      // Анонімна сесія без службових claims іде, як сьогодні.
+      ["an anonymous session", { sub: id, is_anonymous: true }],
+    ])("accepts %s", (_, claims) => {
+      expect(sessionClaimsSchema.parse(claims)).toEqual(claims)
+    })
+
+    it.each<[string, Record<string, unknown>]>([
+      [
+        "a key hash in upper case",
+        { ...machine, principal_key: hash.toUpperCase() },
+      ],
+      ["a short key hash", { ...machine, principal_key: hash.slice(1) }],
+      [
+        "a key hash outside hex",
+        { ...machine, principal_key: `g${hash.slice(1)}` },
+      ],
+      [
+        "a raw key instead of its hash",
+        { ...machine, principal_key: `smk_${"A".repeat(43)}` },
+      ],
+      ["a null key hash", { ...machine, principal_key: null }],
+      ["system false", { ...system, system: false }],
+      ["system as text", { ...system, system: "true" }],
+      ["both service claims", { ...machine, system: true }],
+      ["a machine session with act", { ...machine, act: { sub: id } }],
+      ["a system session with act", { ...system, act: { sub: id } }],
+      ["a machine session with a pin", { ...machine, pin: id }],
+      ["a system session with a pin", { ...system, pin: id }],
+      [
+        "a machine session marked anonymous",
+        { ...machine, is_anonymous: true },
+      ],
+      ["a system session marked anonymous", { ...system, is_anonymous: true }],
+      // Текстову форму SQL судить так само (`->> … = 'true'`).
+      [
+        "a machine session marked anonymous as text",
+        { ...machine, is_anonymous: "true" },
+      ],
+    ])("rejects %s", (_, claims) => {
+      expect(sessionClaimsSchema.safeParse(claims).success).toBe(false)
+    })
+  })
+})
+
+// Та сама функція — для схеми й для серіалізатора claims T3 (Р-ПМ2-13), тож
+// вона судить сирі claims без розбору схеми.
+describe("serviceClaimsRefusal", () => {
+  const hash = "0123456789abcdef".repeat(4)
+
+  it.each<[string, Record<string, unknown>, string | undefined]>([
+    ["human claims", { sub: id, act: { sub: id }, pin: id }, undefined],
+    [
+      "machine claims",
+      { sub: id, principal_key: hash, is_anonymous: false },
+      undefined,
+    ],
+    [
+      "both service claims",
+      { sub: id, principal_key: hash, system: true },
+      "system",
+    ],
+    ["act", { sub: id, system: true, act: { sub: id } }, "act"],
+    ["a pin", { sub: id, principal_key: hash, pin: id }, "pin"],
+    [
+      "the anonymous claim",
+      { sub: id, system: true, is_anonymous: true },
+      "is_anonymous",
+    ],
+    // Наявність — за власним ключем, як `?` у базі: значення не тієї форми
+    // все одно робить гілку службовою.
+    [
+      "act next to a malformed service claim",
+      { sub: id, system: "yes", act: { sub: id } },
+      "act",
+    ],
+  ])("%s", (_, claims, path) => {
+    expect(serviceClaimsRefusal(claims)?.path).toBe(path)
+  })
+
+  it("ignores a service claim inherited from the prototype", () => {
+    const claims = Object.create({ system: true }) as Record<string, unknown>
+    claims.sub = id
+    claims.act = { sub: id }
+    expect(serviceClaimsRefusal(claims)).toBeUndefined()
   })
 })
 

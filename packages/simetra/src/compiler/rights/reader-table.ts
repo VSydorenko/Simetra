@@ -76,6 +76,14 @@ export const RIGHTS_READERS: readonly ReaderRow[] = [
     },
   },
   {
+    reader: "catalogCommand:function:principal_enroll(bytea,bytea)",
+    verdicts: { serviceLevel: { class: "readJudged" } },
+  },
+  {
+    reader: "catalogCommand:function:principal_key_put(uuid,bytea)",
+    verdicts: { serviceLevel: { class: "readJudged" } },
+  },
+  {
     reader: "catalogCommand:function:principal_provision(uuid,uuid,text,text)",
     verdicts: { serviceLevel: { class: "readJudged" } },
   },
