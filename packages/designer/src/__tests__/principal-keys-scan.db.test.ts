@@ -4,6 +4,7 @@ import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   CommandFailure,
+  SIGNAL_OUTBOX,
   type MetadataRef,
   type Operation,
   type SessionClaims,
@@ -107,7 +108,12 @@ async function databaseText(): Promise<string> {
         AND n.nspname NOT LIKE 'pg\\_temp%'
       ORDER BY 1`
   )
-  expect(tables.map((t) => t.name)).toContain("simetra.principal_keys")
+  expect(tables.map((t) => t.name)).toEqual(
+    expect.arrayContaining([
+      "simetra.principal_keys",
+      `${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`,
+    ])
+  )
   const parts: string[] = []
   for (const { name } of tables) {
     const { rows } = await scanner.query<{ t: string | null }>(
