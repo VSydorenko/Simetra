@@ -126,6 +126,8 @@ export interface PrincipalKeyRow {
   revoked?: boolean
   /** Хеш ключа hex; типово — `sha256` випадкових 32 байтів. */
   hash?: string
+  /** Видавець ключа; типово — сам принципал. */
+  issuedBy?: string
 }
 
 /**
@@ -142,7 +144,7 @@ export async function principalKey(
     row.hash ?? createHash("sha256").update(randomBytes(32)).digest("hex")
   await client.query(
     `INSERT INTO simetra.principal_keys (id, user_id, kind, secret_hash, issued_by, issued_at, expires_at, revoked_by, revoked_at)
-     VALUES ($1, $2, $3, decode($4, 'hex'), $2, now(), now() + $5::interval, $6, $7)`,
+     VALUES ($1, $2, $3, decode($4, 'hex'), $8, now(), now() + $5::interval, $6, $7)`,
     [
       randomUUID(),
       user,
@@ -151,6 +153,7 @@ export async function principalKey(
       row.expiresIn ?? "1 day",
       row.revoked === true ? user : null,
       row.revoked === true ? new Date() : null,
+      row.issuedBy ?? user,
     ]
   )
   return hash
