@@ -97,6 +97,11 @@ is_anonymous }`, `sub` — UUID нижнім регістром, `is_anonymous` 
 вартовий відмовляє, рантайму даних немає, сторінка з даними веде на вхід. T3
 незалежно обирає роль запиту за `anonymousClaim` пресету і відмовляє до будь-якого
 I/O, коли claim відсутній (`sessionKind`, `packages/simetra/src/server/runtime.ts`).
+Службові claims (`principal_key`, `system`) host не формує — їх дають лише
+методи рантайму `principalEnroll`, `principalSession` і `systemSession`.
+Claims у базу T3 серіалізує одним `claimsText` (брендований `ClaimsText`), який відмовляє
+службовим claims з `act`, `pin`, анонімністю чи обома ключами разом
+([спека ключів](../superpowers/specs/2026-12-11-m9-principal-keys-design.md) §5.4).
 
 **Розробка** (`packages/create-simetra-app/template/scripts/`). Сесія
 розробника — та сама сесія Better Auth; користувача заводить `dev-user.mjs`

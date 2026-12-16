@@ -38,7 +38,7 @@ import {
  * не виконує, а версій рядка вони не звіряють.
  */
 
-// І-ПМ2-9: ключ і його `sha256` не друкує й червоний прогін. Матчери
+// Ключ і його `sha256` не друкує й червоний прогін. Матчери
 // порівнюють значення, де кожен ключ і хеш замінено міткою, однаковою для
 // одного секрету; форму ключа судить окремий булевий вираз.
 const KEY_FORM = /^smk_[A-Za-z0-9_-]{43}$/
@@ -172,7 +172,7 @@ describe("key operations outside the version chain", () => {
 })
 
 describe("ctx.run and principal keys", () => {
-  // Р-ПМ2-8: операції ключів — лише верхній рівень `run`; жодна сигнатура
+  // Операції ключів — лише верхній рівень `run`; жодна сигнатура
   // `ctx.run` їх не приймає (тримає typecheck).
   it("accepts no key operation in either signature", () => {
     const typed = (ctx: HookContext) => {
@@ -185,7 +185,7 @@ describe("ctx.run and principal keys", () => {
   })
 })
 
-// Р-ПМ2-13, І-ПМ2-4: службові claims з `act`, `pin`, анонімністю `true` чи
+// Службові claims з `act`, `pin`, анонімністю `true` чи
 // обома службовими ключами відмовляє кожен вхід T3 до бази — і `run`, який
 // схеми не судить. Порт-фейк доводить, що з'єднання не відкрито.
 describe("service claims refused on every entry", () => {
@@ -247,7 +247,7 @@ describe("service claims refused on every entry", () => {
   )
 })
 
-// Р-ПМ2-5: рядок видачі ключа — з закритої множини рядків видачі; обробник
+// Рядок видачі ключа — з закритої множини рядків видачі; обробник
 // конверта не пускає його через кодек «Користувачів», а рядок не тієї форми —
 // дефект без ключа в журналі.
 describe("the key issue row through the data handler", () => {
@@ -436,7 +436,7 @@ describe("the key phases", () => {
     }
   )
 
-  // Р-ПМ2-7: без операцій ключів у каталозі (без `principals`) — відмова до
+  // Без операцій ключів у каталозі (без `principals`) — відмова до
   // бази, функцій ключів там немає.
   it.each([issue, revoke])(
     "$action without key operations in the catalog is command.invalid before the database",
@@ -455,7 +455,7 @@ describe("the key phases", () => {
   )
 })
 
-// І-ПМ2-10: сесія з `act` ключів не видає й не відкликає — відмова до бази.
+// Сесія з `act` ключів не видає й не відкликає — відмова до бази.
 describe("key operations in a session with act", () => {
   const agentSession = { ...session, act: { sub: "agent-1" } }
   it.each([issue, revoke])(
@@ -472,7 +472,7 @@ describe("key operations in a session with act", () => {
   )
 })
 
-// Р-ПМ2-8: операції ключів — лише верхній рівень `run`; `ctx.run` хука
+// Операції ключів — лише верхній рівень `run`; `ctx.run` хука
 // відмовляє `command.invalid` до функції ключів, і команда відкочується.
 describe("a key operation in ctx.run", () => {
   it.each([issue, revoke])(
@@ -671,7 +671,7 @@ describe("the key methods", () => {
     }
   )
 
-  // Р-ПМ2-7: без операцій ключів у каталозі — відмова до бази кожного
+  // Без операцій ключів у каталозі — відмова до бази кожного
   // методу: функцій немає, а `sub` службової сесії пройшов би як є.
   it("every key method is command.invalid without key operations, before the database", async () => {
     const { db, runtime } = await setup(undefined, { catalog: withoutKeys })

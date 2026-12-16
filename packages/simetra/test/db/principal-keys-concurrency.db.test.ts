@@ -236,7 +236,7 @@ describe("principal keys: concurrency on the principal lock", () => {
       )
     ).rows
 
-  // І-ПМ2-11: два входи одним ключем — споживання атомарне після замка,
+  // Два входи одним ключем — споживання атомарне після замка,
   // друга сесія бачить ключ спожитим: рівно один постійний ключ.
   it("two concurrent enrollments with one entry key give one permanent key", async () => {
     const p = await principal()
@@ -250,7 +250,7 @@ describe("principal keys: concurrency on the principal lock", () => {
     expect(await live(p.id)).toEqual([{ kind: "permanent", hash: mine }])
   }, 30_000)
 
-  // І-ПМ2-11: відкликання всіх закомічене, поки вхід чекав, — вхід `NULL`,
+  // Відкликання всіх закомічене, поки вхід чекав, — вхід `NULL`,
   // постійного ключа з відкликаного ключа входу немає.
   it("an enrollment waiting behind revoke-all gets nothing", async () => {
     const p = await principal()
@@ -263,7 +263,7 @@ describe("principal keys: concurrency on the principal lock", () => {
     expect(await live(p.id)).toEqual([])
   }, 30_000)
 
-  // І-ПМ2-11, зворотний порядок: відкликання всіх, що чекало на вхід, бачить
+  // Зворотний порядок: відкликання всіх, що чекало на вхід, бачить
   // його новий постійний ключ і відкликає й його.
   it("revoke-all waiting behind an enrollment revokes the new permanent key too", async () => {
     const p = await principal()
@@ -278,7 +278,7 @@ describe("principal keys: concurrency on the principal lock", () => {
     expect(await live(p.id)).toEqual([])
   }, 30_000)
 
-  // І-ПМ2-11: нова видача ключа входу відкликає попередній; вхід
+  // Нова видача ключа входу відкликає попередній; вхід
   // попереднім, що чекав на неї, — `NULL`, живий лише новий ключ входу.
   it("an enrollment waiting behind a new entry key gets nothing", async () => {
     const p = await principal()
@@ -328,7 +328,7 @@ describe("principal keys: concurrency on the principal lock", () => {
     ])
   }, 30_000)
 
-  // І-ПМ2-14: самовидача, що чекала на відкликання всіх, після замка бачить
+  // Самовидача, що чекала на відкликання всіх, після замка бачить
   // свою сесію мертвою — `command.unauthenticated`, живого ключа немає.
   it("a self-issue waiting behind revoke-all is unauthenticated", async () => {
     const p = await principal()
@@ -341,7 +341,7 @@ describe("principal keys: concurrency on the principal lock", () => {
     expect(await live(p.id)).toEqual([])
   }, 30_000)
 
-  // І-ПМ2-14: те саме за перев'язки входом — ключ сесії відкликано, живий
+  // Те саме за перев'язки входом — ключ сесії відкликано, живий
   // лише постійний ключ входу.
   it("a self-issue waiting behind an enrollment is unauthenticated", async () => {
     const p = await principal()
@@ -357,7 +357,7 @@ describe("principal keys: concurrency on the principal lock", () => {
     expect(await live(p.id)).toEqual([{ kind: "permanent", hash: rebound }])
   }, 30_000)
 
-  // І-ПМ2-14, відкликання: актор після замка. Сам принципал відкликає свій
+  // Відкликання: актор після замка. Сам принципал відкликає свій
   // інший постійний ключ, поки відкликання всіх тримає замок: після замка
   // його сесія мертва — `command.unauthenticated`, а не тиха відповідь.
   it("a principal's own revoke waiting behind revoke-all is unauthenticated", async () => {
@@ -378,7 +378,7 @@ describe("principal keys: concurrency on the principal lock", () => {
     expect(await live(p.id)).toEqual([])
   }, 30_000)
 
-  // І-ПМ2-14, зворотний порядок: відкликання всіх, що чекало на видачу
+  // Зворотний порядок: відкликання всіх, що чекало на видачу
   // (самовидачу чи ключ входу), відкликає й виданий ключ.
   it.each([
     ["a self-issue", (id: string) => actorClaims(id), "permanent"],
@@ -400,8 +400,8 @@ describe("principal keys: concurrency on the principal lock", () => {
 
   // Замок серіалізує ключі лише в `READ COMMITTED`: після очікування
   // наступний оператор бачить закомічене. У `REPEATABLE READ` знімок
-  // фіксований, тож писарі ключів відмовляють до замка; та сама функція в
-  // `READ COMMITTED` проходить.
+  // фіксований, тож функції, що пишуть ключі, відмовляють до замка; та сама
+  // функція в `READ COMMITTED` проходить.
   it.each<
     [
       string,

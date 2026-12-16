@@ -31,9 +31,9 @@ export const isAnonymousClaimValue = (value: unknown): boolean =>
  * `pin`, nor the anonymous claim of a provider set to `true`. Judges raw
  * claims, so the serializer of T3 calls it where the schema does not run.
  */
-// Одна функція для схеми й серіалізатора T3 (Р-ПМ2-13). База дає `NULL` за
-// тих самих умов (Р-ПМ2-4): `current_pin()` читає `pin` будь-якого актора,
-// тож відмова схеми — не єдиний захист.
+// Одна функція для схеми й серіалізатора T3. База дає `NULL` за тих самих умов
+// (спека ключів §5.4): `current_pin()` читає `pin` будь-якого актора, тож
+// відмова схеми — не єдиний захист.
 export function serviceClaimsRefusal(
   claims: Readonly<Record<string, unknown>>
 ): { path: string; message: string } | undefined {

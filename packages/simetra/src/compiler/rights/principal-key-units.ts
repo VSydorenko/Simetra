@@ -79,10 +79,11 @@ const unauthenticated = raise(E.unauthenticated)
 const keys = qualified(PRINCIPAL_KEYS_TABLE)
 
 /**
- * Лише `READ COMMITTED` (І-ПМ2-14): у `REPEATABLE READ` знімок фіксований, і
- * актор чи ключ входу після замка не бачили б закоміченого відкликання чи
- * перев'язки, на яку замок чекав. Команди T3 завжди йдуть у
- * `READ COMMITTED`; це захист від сирого SQL під роллю команд.
+ * Лише `READ COMMITTED` (спека ключів §5.3, «Замок принципала»): у
+ * `REPEATABLE READ` знімок фіксований, і актор чи ключ входу після замка не
+ * бачили б закоміченого відкликання чи перев'язки, на яку замок чекав. Команди
+ * T3 завжди йдуть у `READ COMMITTED`; це захист від сирого SQL під роллю
+ * команд.
  */
 const READ_COMMITTED_ONLY = readCommittedOnly(PRINCIPAL_KEY_ISOLATION_ERROR)
 
@@ -94,10 +95,11 @@ const READ_COMMITTED_ONLY = readCommittedOnly(PRINCIPAL_KEY_ISOLATION_ERROR)
 const LOCK = `SELECT f.scope_kind_id, f.scope INTO v_kind, v_scope FROM ${qualified(SERVICE_USERS_TABLE)} f WHERE f.user_id = p_user FOR NO KEY UPDATE;`
 
 /**
- * Актор — окремим оператором після замка (І-ПМ2-14): у `READ COMMITTED` він
- * бачить відкликання чи перев'язку, на коміт якої чекав замок, тож сесія
- * мертвого ключа дає `NULL`, а не самовидачу. `NULL` — ключ сесії помер,
- * поки транзакція йшла: `command.unauthenticated`, як на її початку.
+ * Актор — окремим оператором після замка (спека ключів §5.3, самовидача): у
+ * `READ COMMITTED` він бачить відкликання чи перев'язку, на коміт якої чекав
+ * замок, тож сесія мертвого ключа дає `NULL`, а не самовидачу. `NULL` — ключ
+ * сесії помер, поки транзакція йшла: `command.unauthenticated`, як на її
+ * початку.
  */
 const ACTOR = [
   `v_actor := ${CURRENT_USER};`,
@@ -155,9 +157,10 @@ function administerAtLevel(levels: readonly PrincipalKeyLevel[]): string {
 
 /**
  * Службовий видавець дієвий лише з рядком `simetra.service_users` рівня
- * принципала (рішення розвилки задачі 5 ПМ2): рядки носіїв довідника
- * членства фільтра факту не мають, а службовий учасник без факту досяжний
- * в обхід тригерів. Людину умова пропускає. Одна умова для видачі й входу.
+ * принципала (спека ключів §5.3): рядки носіїв довідника членства фільтра
+ * факту не мають, а службовий учасник без рядка факту свого рівня досяжний
+ * у режимі обслуговування. Людину умова пропускає. Одна умова для видачі й
+ * входу.
  */
 function serviceIssuerAtLevel(
   users: UsersContract,
@@ -175,10 +178,11 @@ function serviceIssuerAtLevel(
 }
 
 /**
- * Суддя видавця ключа входу (спека ключів §5.3, Р-ПМ2-1): `issuer` (SQL-вираз)
- * — дієвий носій `fullAccess` рівня принципала (`kind`, `scope` — SQL-вирази
+ * Суддя видавця ключа входу (спека ключів §5.3): `issuer` (SQL-вираз) —
+ * дієвий носій `fullAccess` рівня принципала (`kind`, `scope` — SQL-вирази
  * рядка `simetra.service_users`) за політикою `keyIssuer`, живими рядками
- * призначень і членства. Один суддя для входу й для ключа черги `issuer` ПМ3.
+ * призначень і членства. Один суддя для входу й для ключа черги `issuer`
+ * (спека ключів §5.6).
  */
 export function entryKeyIssuerJudge(
   input: Pick<
@@ -260,8 +264,8 @@ function definer(
 }
 
 /**
- * `simetra.principal_key_put(p_user, p_hash)` (спека ключів §5.3): єдиний
- * писар виданих ключів. Після замка: сесія з `act` — `no-right` (ключ ліг би
+ * `simetra.principal_key_put(p_user, p_hash)` (спека ключів §5.3): єдина
+ * функція видачі ключа. Після замка: сесія з `act` — `no-right` (ключ ліг би
  * в контекст агента); без рядка `simetra.service_users` — `no-right`; інший
  * актор, ніж сам принципал, — носій `fullAccess` рівня принципала правами
  * початку транзакції (як `invitation_put`: знімок факту `rights` тим самим

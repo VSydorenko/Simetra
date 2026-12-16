@@ -55,7 +55,7 @@ export const ACT_CLAIM_SQL = `coalesce(nullif(current_setting(${sqlLiteral(SESSI
 /**
  * Hex `sha256` ключа сесії принципала з claims (спека ключів §5.4) —
  * `principal.own-session-key` відкликання: функції ключів читають claims лише
- * іменованими фрагментами (Р-ПМ2-11). Не той формат чи немає — `NULL`.
+ * іменованими фрагментами, як `ACT_CLAIM_SQL`. Не той формат чи немає — `NULL`.
  */
 export const SESSION_KEY_HASH_SQL = `(nullif(current_setting(${sqlLiteral(SESSION_CLAIMS_SETTING)}, true), '')::jsonb ->> 'principal_key')`
 

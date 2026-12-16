@@ -11,11 +11,11 @@ import {
   type Layer,
 } from "./fixtures/rights"
 
-// Функції ключів принципала в T1 (спека ключів §5.3, §5.4; Р-ПМ2-9): п'ять
-// функцій `SECURITY DEFINER` лише з `principals`, `EXECUTE` лише ролі команд,
-// замок рядка `simetra.service_users` першим оператором кожного писаря й
-// актор окремим оператором після замка (І-ПМ2-14). Поведінку (суд видавця,
-// `administerRights` рівня, паралельність) доводять DB-тести.
+// Функції ключів принципала в T1 (спека ключів §5.3, §5.4): п'ять функцій
+// `SECURITY DEFINER` лише з `principals`, `EXECUTE` лише ролі команд, у кожній
+// функції, що пише ключі, — страж ізоляції, за ним замок рядка
+// `simetra.service_users`, і актор окремим оператором після замка. Поведінку
+// (суд видавця, `administerRights` рівня, паралельність) доводять DB-тести.
 
 const PRINCIPALS = { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 }
 
@@ -110,10 +110,10 @@ describe("principal key functions", () => {
     })
   })
 
-  // Замок принципала — перший запит кожного писаря ключів: видачі, вхід і
-  // відкликання одного принципала йдуть одна за одною (спека ключів §5.3).
-  // Перед ним лише відмова поза `READ COMMITTED` (перенесене з рев'ю задачі
-  // 3, п. 2): після замка оператор мусить бачити закомічене.
+  // Замок принципала — перший оператор кожної функції, що пише ключі, після
+  // стража ізоляції: видачі, вхід і відкликання одного принципала йдуть одна
+  // за одною (спека ключів §5.3). Перед ним лише відмова поза
+  // `READ COMMITTED`: після замка оператор мусить бачити закомічене.
   it.each([FUNCTIONS.put, FUNCTIONS.revoke, FUNCTIONS.enroll])(
     "%s refuses outside READ COMMITTED, then locks the service_users row of the principal",
     (signature) => {
@@ -139,7 +139,7 @@ describe("principal key functions", () => {
     }
   )
 
-  // І-ПМ2-14: актор — окремим оператором після замка, і `NULL` після замка —
+  // Актор — окремим оператором після замка, і `NULL` після замка —
   // `command.unauthenticated`, а не суд іншого актора.
   it.each([FUNCTIONS.put, FUNCTIONS.revoke])(
     "%s reads the actor after the lock and refuses a dead session as unauthenticated",
@@ -164,9 +164,10 @@ describe("principal key functions", () => {
     }
   )
 
-  // Р-ПМ2-1: видавця судить політика `keyIssuer` — носій `machine` випадає,
-  // `system` лишається; рукописної перевірки виду немає. Видача — предикатом
-  // політики на акторі над носіями знімка, вхід — живими рядками політики.
+  // Видавця судить політика `keyIssuer` (спека ключів §5.3) — носій `machine`
+  // випадає, `system` лишається; рукописної перевірки виду немає. Видача —
+  // предикатом політики на акторі над носіями знімка, вхід — живими рядками
+  // політики.
   it("judges the key issuer by the keyIssuer policy on issue and on enroll", () => {
     const machineActor = (actor: string) =>
       `NOT EXISTS (SELECT 1 FROM public.users su WHERE su.id = ${actor} AND su.user_kind = 'machine')`
@@ -182,14 +183,14 @@ describe("principal key functions", () => {
       ).length - 1
     ).toBe(withKeys.contracts.rightsCatalogs.length)
     // `system` — лише в переліку службових видів умови рядка факту рівня
-    // (рішення розвилки задачі 5), не окремою перевіркою виду.
+    // (спека ключів §5.3, суд видавця), не окремою перевіркою виду.
     for (const sql of [put, enroll])
       expect(sql.replaceAll("IN ('machine', 'system')", "")).not.toContain(
         "'system'"
       )
   })
 
-  // І-ПМ2-13: інший актор відкликає й читає ключі лише з `administerRights`
+  // Інший актор відкликає й читає ключі лише з `administerRights`
   // рівня принципала — рука рівня з рядка `simetra.service_users` (`v_kind`,
   // `v_scope`), правами початку транзакції, а не будь-якого рівня.
   it.each([

@@ -132,7 +132,7 @@ export interface PrincipalKeyRow {
 
 /**
  * Рядок `simetra.principal_keys` від власника, як його писатиме видача
- * (спека ключів §5.3, Р-ПМ2-10), — без функцій ключів. Повертає hex хешу:
+ * (спека ключів §5.3), — без функцій ключів. Повертає hex хешу:
  * значення claim `principal_key` сесії цього ключа.
  */
 export async function principalKey(
@@ -196,11 +196,11 @@ export async function inMaintenance<T>(
 export type ServiceLevel =
   { kind: string; scope: string; member: string } | "global" | undefined
 
-/** Claims сесій службових користувачів засіву за id (Р-ПМ2-10). */
+/** Claims сесій службових користувачів засіву за id (спека ключів §5.4). */
 const serviceSessions = new Map<string, Record<string, unknown>>()
 
 /**
- * Службовий користувач (Р-ПМ2-10): рядок «Користувачів» службового виду без
+ * Службовий користувач: рядок «Користувачів» службового виду без
  * ідентичності провайдера — його вставляє власник у режимі обслуговування, як
  * провізія; факт рівня пише власник так, як його пише
  * `simetra.principal_provision`. Сесія — службовою гілкою
@@ -248,7 +248,7 @@ export async function serviceUser(
  * Рядок `simetra.identities` від власника для користувача засіву: ідентичність
  * провайдера з `sub` = id, як після реєстрації. Службовому її не дає ні
  * провізія, ні `serviceUser`; з нею людська гілка `current_user_id()` мусить
- * відмовити видом, а не відсутністю ідентичності (І-ПМ2-3).
+ * відмовити видом, а не відсутністю ідентичності (спека ключів §5.4).
  */
 export async function identityOf(
   client: pg.Client,

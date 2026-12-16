@@ -81,7 +81,7 @@ function sourceFilter(
 const HOLDER_POLICIES = {
   all: undefined,
   nonService: isServiceUserSql,
-  // Принципал-машина ключів не видає (спека ключів §5.3, Р-ПМ2-1): крадіжка
+  // Принципал-машина ключів не видає (спека ключів §5.3): крадіжка
   // її ключа дала б ключі всіх принципалів рівня. Системний виконавець —
   // код host-а, а не ключ ззовні, — лишається.
   keyIssuer: isMachineUserSql,
