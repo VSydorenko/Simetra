@@ -615,19 +615,26 @@ describe("fitRunResult", () => {
     })
   })
 
-  // Рядок видачі запрошення (спека запрошень §4, крок 5): секрет не повторити,
-  // тож бюджет його не урізає, а рядки каталогу лишаються на позиціях.
-  describe("with an issueInvitation", () => {
-    const issue: WireOperation = {
-      action: "issueInvitation",
-      object: region.id,
-      id: ID,
-    }
-    const issued: WireRow = {
-      secret: "S".repeat(43),
-      expiresAt: "2026-12-07T10:00:00+00:00",
-    }
-
+  // Рядок видачі (спека запрошень §4, крок 5; спека ключів §5.3): секрет чи
+  // ключ не повторити, тож бюджет його не урізає, а рядки каталогу
+  // лишаються на позиціях.
+  describe.each<[string, WireOperation, WireRow]>([
+    [
+      "issueInvitation",
+      { action: "issueInvitation", object: region.id, id: ID },
+      { secret: "S".repeat(43), expiresAt: "2026-12-07T10:00:00+00:00" },
+    ],
+    [
+      "issuePrincipalKey",
+      { action: "issuePrincipalKey", object: region.id, id: ID },
+      {
+        keyId: uuid(9),
+        key: `smk_${"K".repeat(43)}`,
+        kind: "entry",
+        expiresAt: "2026-12-07T10:00:00+00:00",
+      },
+    ],
+  ])("with an %s", (_, issue, issued) => {
     it("over the budget: catalog rows cut to key and version, the issue row whole", () => {
       const rows: WireRow[] = [
         { id: ID, version: "2", code: "x".repeat(5 * MIB) },

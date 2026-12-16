@@ -507,6 +507,44 @@ describe("mapDatabaseError", () => {
     expect(map({ code: "22023", message, ...fields })).toEqual(internal)
   })
 
+  // Відмови функцій ключів принципала (спека ключів §5.3): `MESSAGE` — код,
+  // на фазі запису — з об'єктом і дією, як `principal.not-pending`.
+  it.each([
+    "principal.not-machine",
+    "principal.key-limit",
+    "principal.own-session-key",
+  ])("%s is its code on the phase object, without the DETAIL", (message) => {
+    const fields = { code: "P0001", message, detail: "secret-row-value" }
+    expect(map(fields)).toEqual({
+      code: message,
+      object: ref,
+      operation: "update",
+    })
+    expect(
+      mapDatabaseError(db(fields), catalog, { kind: "read", object })
+    ).toEqual({ code: message })
+  })
+
+  // Ключ сесії помер посеред функції ключів: відмова сесії, а не конфлікт.
+  it("P0001 command.unauthenticated is command.unauthenticated", () => {
+    const fields = {
+      code: "P0001",
+      message: "command.unauthenticated",
+      detail: "secret-row-value",
+    }
+    expect(map(fields)).toEqual({ code: "command.unauthenticated" })
+    expect(onCommit(fields)).toEqual({ code: "command.unauthenticated" })
+  })
+
+  it.each([
+    ["principal.not-machine", "22023"],
+    ["principal.key-limit", "P0002"],
+    ["command.unauthenticated", "22023"],
+    ["principal.not-machine-x", "P0001"],
+  ])("%s under %s is command.internal", (message, code) => {
+    expect(map({ code, message })).toEqual(internal)
+  })
+
   it("posted is command.invalid posted without a path", () => {
     expect(
       map({
@@ -542,14 +580,16 @@ describe("mapDatabaseError", () => {
     expect(map({ code: "P0001", message, ...fields })).toEqual(internal)
   })
 
-  // Читання для контролю залишку відмовляє поза `READ COMMITTED`: вада
-  // платформи (як `hierarchy.isolation`), а не відмова користувача.
-  it.each(["balance-check.isolation", "hierarchy.isolation"])(
-    "0A000 %s is command.internal",
-    (message) => {
-      expect(map({ code: "0A000", message })).toEqual(internal)
-    }
-  )
+  // Читання для контролю залишку й функції ключів принципала відмовляють поза
+  // `READ COMMITTED`: вада платформи (як `hierarchy.isolation`), а не відмова
+  // користувача.
+  it.each([
+    "balance-check.isolation",
+    "hierarchy.isolation",
+    "principal-key.isolation",
+  ])("0A000 %s is command.internal", (message) => {
+    expect(map({ code: "0A000", message })).toEqual(internal)
+  })
 
   it.each([
     ["app.posted", {}],

@@ -81,6 +81,15 @@ function unit(model: CompiledModel, identity: string) {
 }
 
 const CURRENT_USER = "function:simetra.current_user_id()"
+/** Очікувана функція поточного користувача з тілом після `BEGIN`. */
+const currentUser = (body: string) =>
+  `CREATE FUNCTION simetra.current_user_id() RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_claims jsonb := nullif(current_setting('${SESSION_CLAIMS_SETTING}', true), '')::jsonb;
+  v_subject text := v_claims ->> 'sub';
+BEGIN${body}
+END
+$$;`
 const PROVISION = "function:simetra.provision_user(text,text,uuid,text)"
 const ON_CREATED = "function:simetra.on_auth_user_created()"
 const ON_REMOVED = "function:simetra.on_auth_user_removed()"
@@ -310,17 +319,106 @@ describe("platform layer", () => {
     }
   })
 
+  // Без `principals` службових гілок немає (спека ключів §5.4, І-ПМ2-7):
+  // claims зі службовим ключем — `NULL` охороною до людської гілки, а
+  // таблиці ключів функція не читає.
   it("current_user_id reads sub of the claims and skips invalid users", async () => {
+    await loadShapeParsers()
     const model = await withUsers()
-    const { sql } = unit(model, CURRENT_USER)
-    expect(sql).toContain("LANGUAGE plpgsql STABLE SECURITY DEFINER")
-    expect(sql).toContain(
-      `nullif(current_setting('${SESSION_CLAIMS_SETTING}', true), '')::jsonb ->> 'sub'`
+    const fn = unit(model, CURRENT_USER)
+    expect(fn.sql).toContain("LANGUAGE plpgsql STABLE SECURITY DEFINER")
+    expect(fn.sql).not.toContain("principal_keys")
+    expect(bodyShape(fn.sql)).toEqual(
+      bodyShape(
+        currentUser(`
+  IF v_claims ? 'principal_key' OR v_claims ? 'system' THEN
+    RETURN NULL;
+  END IF;
+  RETURN (
+    SELECT i.user_id
+    FROM simetra.identities i
+    JOIN app.users u ON u.id = i.user_id
+    WHERE i.provider = 'supabase'
+      AND i.subject = v_subject
+      AND NOT u.invalid
+      AND u.user_kind IN ('human', 'agent')
+  );`)
+      )
     )
-    expect(sql).toContain("FROM simetra.identities i")
-    expect(sql).toContain("JOIN app.users u ON u.id = i.user_id")
-    expect(sql).toContain("i.provider = 'supabase'")
-    expect(sql).toContain("NOT u.invalid")
+  })
+
+  // Службові гілки (спека ключів §5.4, Р-ПМ2-3, Р-ПМ2-4): гілку обирає
+  // наявність ключа (`?`); кожна гілка сама відмовляє `act`, `pin` і
+  // анонімності провайдера, форма значення — до `decode`, а ключ — лише
+  // живий постійний принципала-машини з тим самим `sub`.
+  it("current_user_id with principals has the machine and the system branches", async () => {
+    await loadShapeParsers()
+    const result = await compileRights(
+      withRoles({
+        "project.meta.json": {
+          database: { provider: "postgres" },
+          principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
+        },
+      })
+    )
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const fn = unit(result.model!, CURRENT_USER)
+    expect(bodyShape(fn.sql)).toEqual(
+      bodyShape(
+        currentUser(`
+  IF v_claims ? 'principal_key' AND v_claims ? 'system' THEN
+    RETURN NULL;
+  END IF;
+  IF v_claims ? 'principal_key' THEN
+    IF v_claims ? 'act' OR v_claims ? 'pin' OR v_claims ->> 'is_anonymous' = 'true'
+      OR jsonb_typeof(v_claims -> 'principal_key') IS DISTINCT FROM 'string'
+      OR NOT ((v_claims ->> 'principal_key') ~ '^[0-9a-f]{64}$') THEN
+      RETURN NULL;
+    END IF;
+    RETURN (
+      SELECT k.user_id
+      FROM simetra.principal_keys k
+      JOIN public.users u ON u.id = k.user_id
+      WHERE k.secret_hash = decode(v_claims ->> 'principal_key', 'hex')
+        AND k.kind = 'permanent'
+        AND k.revoked_at IS NULL
+        AND k.expires_at > now()
+        AND k.user_id::text = v_subject
+        AND u.user_kind = 'machine'
+        AND NOT u.invalid
+    );
+  END IF;
+  IF v_claims ? 'system' THEN
+    IF v_claims ? 'act' OR v_claims ? 'pin' OR v_claims ->> 'is_anonymous' = 'true'
+      OR v_claims -> 'system' IS DISTINCT FROM 'true'::jsonb
+      OR NOT coalesce(v_subject ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$', false) THEN
+      RETURN NULL;
+    END IF;
+    RETURN (
+      SELECT u.id
+      FROM public.users u
+      WHERE u.id = v_subject::uuid
+        AND u.user_kind = 'system'
+        AND NOT u.invalid
+    );
+  END IF;
+  RETURN (
+    SELECT i.user_id
+    FROM simetra.identities i
+    JOIN public.users u ON u.id = i.user_id
+    WHERE i.provider = 'better-auth'
+      AND i.subject = v_subject
+      AND NOT u.invalid
+      AND u.user_kind IN ('human', 'agent')
+  );`)
+      )
+    )
+    // Таблиця ключів — ребро порядку створення функції.
+    expect(fn.requires).toContainEqual({
+      type: "table",
+      schema: PLATFORM_SCHEMA,
+      name: "principal_keys",
+    })
   })
 
   it("kind_labels lists every labelled object in C collation", async () => {
@@ -670,6 +768,20 @@ describe("platform layer without users", () => {
     )
   })
 
+  // Службових гілок без «Користувачів» немає (спека ключів §5.4, І-ПМ2-7):
+  // claims зі службовим ключем — `NULL` першою перевіркою, до приведення
+  // `sub`, інакше `sub` пройшов би як є.
+  it("refuses service claims before the subject", () => {
+    const guard = branch("v_claims ? 'principal_key' OR v_claims ? 'system'")
+    expect(guard.statements).toMatchObject([
+      { type: "return", returns: { null: true } },
+    ])
+    expect(guard.at).toBeLessThan(
+      branch("v_claims ->> 'is_anonymous' = 'true'").at
+    )
+    expect(subjectFunction().sql).not.toContain("principal_keys")
+  })
+
   it("a provider without anonymous sessions has no anonymous check", async () => {
     const parse = await loadSqlParser()
     const units = buildPlatformUnits(
@@ -683,7 +795,8 @@ describe("platform layer without users", () => {
       { ...PROVIDER_IDENTITY_SOURCES.supabase, anonymousClaim: null }
     )
     const fn = units.find((u) => u.identity === CURRENT_USER)!
-    expect(bodyShape(fn.sql).filter((s) => s.type === "if")).toHaveLength(1)
+    // Лишаються охорона службових ключів і перевірка форми `sub`.
+    expect(bodyShape(fn.sql).filter((s) => s.type === "if")).toHaveLength(2)
     expect(fn.sql).not.toContain("is_anonymous")
   })
 

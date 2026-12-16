@@ -33,6 +33,14 @@ export const COMMAND_ERROR_CODES = [
   // Провізія службового користувача (спека принципалів §5.2): рядок учасника
   // вже не очікує — користувач заповнений чи рядок позначено.
   "principal.not-pending",
+  // Ключі принципала (спека ключів §5.3, §5.4): принципал не `machine` чи
+  // недійсний; межа двох живих постійних ключів; відкликання ключа своєї
+  // сесії чи всіх із неї; ключ не за форматом, невідомий, відкликаний,
+  // сплилий чи ключ входу там, де потрібен постійний, — одним кодом.
+  "principal.not-machine",
+  "principal.key-limit",
+  "principal.own-session-key",
+  "principal.invalid-key",
 ] as const
 
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number]

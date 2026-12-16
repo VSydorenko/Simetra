@@ -6,12 +6,14 @@ import {
   RICH_TEXT_WHITESPACE,
   SESSION_CLAIMS_SETTING,
   isObjectOrigin,
+  PRINCIPAL_KEY_HASH_PATTERN,
   type DatabaseProvider,
   type GrantPurpose,
   type IdentityNameSource,
   type IdentitySource,
   type PhysicalSnapshot,
   type Project,
+  type ServiceUserKind,
 } from "simetra/model"
 import {
   qualified,
@@ -22,7 +24,12 @@ import {
 import { compareStrings } from "../diagnostics"
 import { dollarTag } from "../movement-functions"
 import { hasSessionUser } from "../rights/functions"
-import { isServiceUserSql } from "../rights/service-users"
+import {
+  PRINCIPAL_KEYS_TABLE,
+  humanKindsSql,
+  isServiceUserSql,
+  machineKeyUserLines,
+} from "../rights/service-users"
 import type { CreationNode } from "../sql/dependencies"
 import type { SqlParser } from "../sql/parse"
 import { executeGrants, grantRole } from "../sql/execute-grants"
@@ -94,7 +101,7 @@ export interface PlatformLayerInput {
   objects: readonly ParsedObject[]
   physical: PhysicalSnapshot
   contracts: Pick<Contracts, "users" | "membershipSources">
-  project: Pick<Project, "name" | "database" | "scopeKinds">
+  project: Pick<Project, "name" | "database" | "scopeKinds" | "principals">
 }
 
 /**
@@ -146,6 +153,9 @@ export function buildPlatformUnits(
     { type: "table", ...users.table },
     { type: "table", ...IDENTITIES },
   ]
+  // Службові гілки поточного користувача — лише з `principals` (спека ключів
+  // §5.4).
+  const principals = input.project.principals !== undefined
   const unit = (sql: string, requires?: readonly CreationNode[]): SqlUnit => ({
     ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
     ownerObjectId: users.objectId,
@@ -159,7 +169,12 @@ export function buildPlatformUnits(
   const functions = [
     {
       signature: `${qualified(CURRENT_USER)}()`,
-      fn: unit(currentUserFunction(users, source), tables),
+      fn: unit(
+        currentUserFunction(users, source, principals),
+        principals
+          ? [...tables, { type: "table", ...PRINCIPAL_KEYS_TABLE }]
+          : tables
+      ),
       roles: SESSION_ROLES,
     },
     {
@@ -372,18 +387,26 @@ export function platformSchemaGrants(provider: DatabaseProvider): string[] {
 }
 
 /**
- * Поточний користувач (спека користувачів §7): `sub` з claims запиту,
- * ідентичність провайдера й лише дійсний користувач; інакше `NULL`. `sub`
- * порівнюється як текст, тож `sub`, що не є uuid, дає `NULL` без помилки.
+ * Поточний користувач (спека користувачів §7, спека ключів §5.4). Гілку
+ * обирає наявність службового ключа claims (форма `?`, як у `current_pin`):
+ * `principal_key` — принципал-машина за живим постійним ключем, `system` —
+ * системний виконавець, жодного — людська гілка (ідентичність провайдера,
+ * `sub` і вид `human` чи `agent`). Лише дійсний користувач; інакше `NULL`.
+ * `sub` порівнюється як текст чи приводиться лише після перевірки форми, тож
+ * `sub`, що не є uuid, дає `NULL` без помилки. Без `principals` службових гілок немає, а claims із
+ * службовим ключем дають `NULL`, а не людину.
  */
 function currentUserFunction(
   users: UsersContract,
-  source: IdentitySource
+  source: IdentitySource,
+  principals: boolean
 ): string {
   return plpgsqlFunction(`${qualified(CURRENT_USER)}()`, "uuid", "STABLE", [
     "DECLARE",
-    `  v_subject text := nullif(current_setting(${sqlLiteral(SESSION_CLAIMS_SETTING)}, true), '')::jsonb ->> 'sub';`,
+    `  v_claims jsonb := nullif(current_setting(${sqlLiteral(SESSION_CLAIMS_SETTING)}, true), '')::jsonb;`,
+    "  v_subject text := v_claims ->> 'sub';",
     "BEGIN",
+    ...(principals ? serviceBranches(users, source) : SERVICE_CLAIMS_GUARD),
     "  RETURN (",
     "    SELECT i.user_id",
     `    FROM ${qualified(IDENTITIES)} i`,
@@ -391,9 +414,80 @@ function currentUserFunction(
     `    WHERE i.provider = ${sqlLiteral(source.providerKey)}`,
     "      AND i.subject = v_subject",
     `      AND NOT u.${quoteIdent(users.invalidColumn)}`,
+    // Службовий рядок людською гілкою не входить навіть з ідентичністю
+    // (спека ключів §5.4): лише своїми гілками, з `principals` чи без.
+    `      AND u.${quoteIdent(users.kindColumn)} IN (${humanKindsSql()})`,
     "  );",
     "END",
   ])
+}
+
+/**
+ * Охорона наявності службових ключів (спека ключів §5.4): без службових гілок
+ * claims з `principal_key` чи `system` дають `NULL`, а не йдуть далі — людська
+ * гілка чи `sub` без «Користувачів» інакше видали б їх за людину.
+ */
+const SERVICE_CLAIMS_GUARD: readonly string[] = [
+  "  IF v_claims ? 'principal_key' OR v_claims ? 'system' THEN",
+  "    RETURN NULL;",
+  "  END IF;",
+]
+
+/**
+ * Службові гілки (спека ключів §5.4, Р-ПМ2-3, Р-ПМ2-4). Обидва ключі разом —
+ * `NULL`. Кожна гілка сама відмовляє claims, яких службова сесія не несе:
+ * `act`, `pin` (`current_pin()` читає `pin` будь-якого актора) і анонімність
+ * провайдера `true` — схема T0 відмовляє їм теж, але база не покладається на
+ * один вхід. Значення не тієї форми — `NULL`: хеш — лише JSON-рядок із 64
+ * малих hex (число з 64 цифр `->>` дав би тим самим текстом), і форма
+ * перевіряється окремим оператором до `decode`, бо `decode` не-hex кидає
+ * помилку, а не дає `NULL`; `system` — лише JSON `true`, не рядок. Ключ шукає
+ * унікальний `secret_hash`; гілка не пропускає ключ входу, відкликаний чи
+ * прострочений, чужий `sub` і вид, що не збігається з гілкою.
+ */
+function serviceBranches(
+  users: UsersContract,
+  source: IdentitySource
+): string[] {
+  const user = (column: string) => `u.${quoteIdent(column)}`
+  const anonymous =
+    source.anonymousClaim === null
+      ? ""
+      : ` OR v_claims ->> ${sqlLiteral(source.anonymousClaim)} = 'true'`
+  const system: ServiceUserKind = "system"
+  return [
+    "  IF v_claims ? 'principal_key' AND v_claims ? 'system' THEN",
+    "    RETURN NULL;",
+    "  END IF;",
+    "  IF v_claims ? 'principal_key' THEN",
+    `    IF v_claims ? 'act' OR v_claims ? 'pin'${anonymous}`,
+    "      OR jsonb_typeof(v_claims -> 'principal_key') IS DISTINCT FROM 'string'",
+    `      OR NOT ((v_claims ->> 'principal_key') ~ ${sqlLiteral(PRINCIPAL_KEY_HASH_PATTERN)}) THEN`,
+    "      RETURN NULL;",
+    "    END IF;",
+    "    RETURN (",
+    ...machineKeyUserLines(
+      users,
+      "decode(v_claims ->> 'principal_key', 'hex')",
+      ["k.user_id::text = v_subject"]
+    ).map((line) => `      ${line}`),
+    "    );",
+    "  END IF;",
+    "  IF v_claims ? 'system' THEN",
+    `    IF v_claims ? 'act' OR v_claims ? 'pin'${anonymous}`,
+    "      OR v_claims -> 'system' IS DISTINCT FROM 'true'::jsonb",
+    `      OR NOT coalesce(v_subject ~ ${sqlLiteral(UUID_PATTERN)}, false) THEN`,
+    "      RETURN NULL;",
+    "    END IF;",
+    "    RETURN (",
+    `      SELECT ${user(users.keyColumn)}`,
+    `      FROM ${qualified(users.table)} u`,
+    `      WHERE ${user(users.keyColumn)} = v_subject::uuid`,
+    `        AND ${user(users.kindColumn)} = ${sqlLiteral(system)}`,
+    `        AND NOT ${user(users.invalidColumn)}`,
+    "    );",
+    "  END IF;",
+  ]
 }
 
 /**
@@ -403,7 +497,9 @@ function currentUserFunction(
  * провайдера, що не є uuid, дає `NULL`, а не помилку приведення, яка звалила б
  * увесь запит (спека користувачів §7.1). Анонімна сесія — `NULL`: з
  * «Користувачами» її відкидає провізія, тут — сама функція, інакше анонімний
- * вхід отримав би права `everyUser`.
+ * вхід отримав би права `everyUser`. Службових гілок без «Користувачів»
+ * немає: claims зі службовим ключем — `NULL`, інакше `sub` пройшов би як є
+ * (спека ключів §5.4).
  */
 function subjectUserFunction(source: IdentitySource): string {
   return plpgsqlFunction(`${qualified(CURRENT_USER)}()`, "uuid", "STABLE", [
@@ -411,6 +507,7 @@ function subjectUserFunction(source: IdentitySource): string {
     `  v_claims jsonb := nullif(current_setting(${sqlLiteral(SESSION_CLAIMS_SETTING)}, true), '')::jsonb;`,
     "  v_subject text := v_claims ->> 'sub';",
     "BEGIN",
+    ...SERVICE_CLAIMS_GUARD,
     ...(source.anonymousClaim === null
       ? []
       : [

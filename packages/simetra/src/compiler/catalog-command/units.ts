@@ -28,6 +28,7 @@ import type {
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import { hierarchyLockSql } from "../hierarchy-units"
+import { ifThen, indent } from "../plpgsql-text"
 import { CURRENT_USER } from "../membership-functions"
 import { CURRENT_PIN } from "../platform/names"
 import { isSignalObject, tenantBoundary } from "../access-units"
@@ -52,9 +53,24 @@ import {
 } from "../rights/invitation-put-units"
 import { invitationIssueFunctionName } from "../rights/invitation-names"
 import {
+  PRINCIPAL_ENROLL_FUNCTION,
+  PRINCIPAL_KEY_PUT_FUNCTION,
+  PRINCIPAL_KEY_REVOKE_FUNCTION,
+  PRINCIPAL_KEYS_OF_FUNCTION,
   PRINCIPAL_PROVISION_FUNCTION,
+  PRINCIPAL_SESSION_FUNCTION,
+  hasPrincipalKeys,
   principalProvisionFunctionName,
 } from "../rights/principal-names"
+import {
+  principalEnrollFunction,
+  principalKeyPutFunction,
+  principalKeyRevokeFunction,
+  principalKeysOfFunction,
+  principalSessionFunction,
+  type PrincipalKeyExpiry,
+  type PrincipalKeyInput,
+} from "../rights/principal-key-units"
 import {
   principalProvisionFunction,
   type PrincipalProvisionGlobal,
@@ -108,15 +124,6 @@ const conflict = (detail: string, hint?: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.conflict.errcode}', MESSAGE = '${E.conflict.message}', DETAIL = '${detail}'` +
   (hint === undefined ? "" : `, HINT = ${hint}`) +
   ";"
-
-export const indent = (lines: readonly string[], depth = 1) =>
-  lines.map((line) => `${"  ".repeat(depth)}${line}`)
-
-export const ifThen = (condition: string, then: readonly string[]) => [
-  `IF ${condition} THEN`,
-  ...indent(then),
-  "END IF;",
-]
 
 const textArray = (values: readonly string[]) =>
   `ARRAY[${values.map(sqlLiteral).join(", ")}]::text[]`
@@ -177,6 +184,8 @@ export interface CatalogCommandInput {
   attributeCase: AttributeCase
   provider: DatabaseProvider
   module: string
+  /** Строки ключів налаштування `principals` проєкту; немає — ключів немає. */
+  principals?: PrincipalKeyExpiry
   /**
    * Чи є в проєкті читач закріплення `simetra.current_pin()` (Р-F1-2): ядро
    * кореня кличе його лише тоді, інакше посилалося б на відсутню функцію.
@@ -356,6 +365,53 @@ export function buildCatalogCommandUnits(
         provider
       ).map((grant) => put(grant))
     )
+  }
+  // Ключі принципала (спека ключів §5.3, §5.4): п'ять функцій на проєкт.
+  if (
+    contracts.users !== undefined &&
+    hasPrincipalKeys(input.principals, contracts.users)
+  ) {
+    const put = (sql: string, requires?: readonly CreationNode[]): SqlUnit => ({
+      ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
+      module: input.module,
+      generator: "catalogCommand" as const,
+      ...(requires === undefined ? {} : { requires }),
+    })
+    const keys: PrincipalKeyInput = {
+      levels: principalKeyLevels(contracts, rightsById),
+      users: contracts.users,
+      contracts,
+      physical: input.physical,
+      style: input.attributeCase,
+      expiry: input.principals!,
+    }
+    const functions: [QualifiedName, string, string][] = [
+      [
+        PRINCIPAL_KEY_PUT_FUNCTION,
+        "uuid, bytea",
+        principalKeyPutFunction(keys),
+      ],
+      [
+        PRINCIPAL_KEY_REVOKE_FUNCTION,
+        "uuid, uuid",
+        principalKeyRevokeFunction(keys),
+      ],
+      [PRINCIPAL_KEYS_OF_FUNCTION, "uuid", principalKeysOfFunction(keys)],
+      [
+        PRINCIPAL_ENROLL_FUNCTION,
+        "bytea, bytea",
+        principalEnrollFunction(keys),
+      ],
+      [PRINCIPAL_SESSION_FUNCTION, "bytea", principalSessionFunction(keys)],
+    ]
+    for (const [fn, args, sql] of functions) {
+      units.push(
+        put(sql, bodyRequires(sql, { ...input, units: input.units })),
+        ...executeGrants(`${relation(fn)}(${args})`, ["command"], provider).map(
+          (grant) => put(grant)
+        )
+      )
+    }
   }
   // Ядро кореня кличе перевірку членства й функцію гранту цього генератора.
   const known = [...input.units, ...units]
@@ -766,6 +822,26 @@ function principalGlobalOf(
   if (assignmentsLabel === undefined)
     throw new Error("internal: Users provision without global role assignments")
   return { usersLabel: users.kindLabel, assignmentsLabel }
+}
+
+/**
+ * Рівні, на яких може жити принципал (спека ключів §5.3): кожен довідник прав
+ * із міткою своїх «Призначень ролей» — гейта `administerRights` рівня.
+ */
+function principalKeyLevels(
+  contracts: CatalogCommandInput["contracts"],
+  rightsById: ReadonlyMap<string, RightsContract>
+): PrincipalKeyInput["levels"] {
+  return contracts.rightsCatalogs.map((catalog) => {
+    const assignmentsLabel = rightsById.get(
+      catalog.assignments.objectId
+    )?.kindLabel
+    if (assignmentsLabel === undefined)
+      throw new Error(
+        `internal: rights catalog ${catalog.assignments.objectId} without role assignments contract`
+      )
+    return { catalog, assignmentsLabel }
+  })
 }
 
 /**

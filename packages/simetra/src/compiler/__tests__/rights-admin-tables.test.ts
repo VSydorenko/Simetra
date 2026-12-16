@@ -478,8 +478,78 @@ describe("rights administration storage", () => {
       rightsAdminTables(result.model!.objects, false, users).map((t) => t.name)
     expect(names(true)).toContain("service_users")
     expect(names(false)).toEqual(
-      names(true).filter((name) => name !== "service_users")
+      names(true).filter(
+        (name) => name !== "service_users" && name !== "principal_keys"
+      )
     )
+  })
+
+  // Ключі принципала (спека ключів §5.3): з «Користувачами» незалежно від
+  // `principals`, лише хеш рівно 32 байти, унікальний, і частковий індекс
+  // живих ключів принципала за видом; закрита, як решта таблиць платформи.
+  it("adds the principal keys table with the Users catalog", async () => {
+    const result = await compileRights(withRoles())
+    expect(result.model!.project.principals).toBeUndefined()
+    const table = result.model!.physical.tables.find(
+      (t) => t.schema === PLATFORM_SCHEMA && t.name === "principal_keys"
+    )!
+    expect(table.origin.part).toBe("principalKeys")
+    expect(table.columns.map((c) => [c.name, c.type, c.notNull])).toEqual([
+      ["id", "uuid", true],
+      ["user_id", "uuid", true],
+      ["kind", "text", true],
+      ["secret_hash", "bytea", true],
+      ["issued_by", "uuid", true],
+      ["entry_key_id", "uuid", false],
+      ["issued_at", "timestamp with time zone", true],
+      ["expires_at", "timestamp with time zone", true],
+      ["revoked_by", "uuid", false],
+      ["revoked_at", "timestamp with time zone", false],
+    ])
+    expect(table.columns.filter((c) => c.default !== undefined)).toEqual([])
+    expect(table.primaryKey).toEqual({
+      name: "principal_keys_pkey",
+      columns: ["id"],
+    })
+    expect(table.uniques).toEqual([
+      {
+        name: "principal_keys_secret_hash_key",
+        columns: ["secret_hash"],
+        nullsNotDistinct: false,
+      },
+    ])
+    expect(table.checks).toEqual([
+      {
+        name: "principal_keys_kind_check",
+        expression: "kind IN ('entry', 'permanent')",
+      },
+      {
+        name: "principal_keys_secret_hash_check",
+        expression: "octet_length(secret_hash) = 32",
+      },
+    ])
+    expect(table.indexes).toEqual([
+      {
+        name: "principal_keys_user_id_kind_idx",
+        unique: false,
+        method: "btree",
+        keys: [{ column: "user_id" }, { column: "kind" }],
+        include: [],
+        where: "revoked_at IS NULL",
+        nullsNotDistinct: false,
+      },
+    ])
+    expect(table.foreignKeys).toEqual([])
+    expect(table.rowLevelSecurity).toBe("off")
+    expect(
+      result
+        .model!.sqlUnits.filter((u) => /principal_keys/.test(u.sql))
+        .filter((u) => u.class === "grant" || u.class === "policy")
+    ).toEqual([])
+    const names = (users: boolean) =>
+      rightsAdminTables(result.model!.objects, false, users).map((t) => t.name)
+    expect(names(true)).toContain("principal_keys")
+    expect(names(false)).not.toContain("principal_keys")
   })
 
   it("does not add rights storage without roles and system catalogs", async () => {

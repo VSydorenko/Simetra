@@ -21,12 +21,11 @@ import { rightsCheck } from "./catalog-command/rights-check"
 import {
   bodyRequires,
   contextGuard,
-  ifThen,
-  indent,
   noRight,
   notPosted,
   posted,
 } from "./catalog-command/units"
+import { ifThen, indent, readCommittedOnly } from "./plpgsql-text"
 import { copyColumns } from "./copy-columns"
 import { standardColumn } from "./standard-column"
 import {
@@ -875,9 +874,7 @@ export function balanceCheckFunction(
   const none = "NULL::text, NULL::uuid, false"
   const statements = [
     // 1. Лише `READ COMMITTED`: до замка й до читання шапки.
-    ...ifThen("current_setting('transaction_isolation') <> 'read committed'", [
-      `RAISE EXCEPTION USING ERRCODE = '${BALANCE_CHECK_ISOLATION_ERROR.errcode}', MESSAGE = '${BALANCE_CHECK_ISOLATION_ERROR.message}';`,
-    ]),
+    ...readCommittedOnly(BALANCE_CHECK_ISOLATION_ERROR),
     // 2. Контекст фази: `post` чи `unpost` цього документа.
     ...contextGuard(label, ["post", "unpost"], "p_id"),
     `v_action := (SELECT ${relation(COMMAND_FUNCTIONS.action)}());`,

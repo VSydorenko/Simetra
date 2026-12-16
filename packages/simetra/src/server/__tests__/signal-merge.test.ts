@@ -6,6 +6,7 @@ import {
   SIGNAL_MODE_SETTING,
   ZERO_UUID,
   runtimeCatalogSchema,
+  type HookOperation,
   type Operation,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
@@ -80,7 +81,7 @@ const echoCore: Override = (text, params) => {
 const createIn = (
   object: typeof CLIENT | typeof PLAIN,
   company = COMPANY
-): Operation => ({
+): HookOperation => ({
   action: "create",
   object,
   id: randomUUID(),

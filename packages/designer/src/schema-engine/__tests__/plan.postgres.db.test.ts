@@ -141,7 +141,9 @@ describe("plan and apply on the postgres profile", () => {
     // `better_auth` не належать бажаному стану
     const text = artifact.steps.map((s) => s.sql).join("\n")
     expect(text).not.toMatch(/CREATE SCHEMA\s+"?extensions"?/i)
-    expect(text).not.toMatch(/REVOKE[^;]*better_auth/i)
+    // `REVOKE` — лише ціле слово: кроки склеєно без `;`, тож колонка
+    // `revoked_at` таблиці ключів збігалася б із пізнішою згадкою `better_auth`
+    expect(text).not.toMatch(/\bREVOKE\b[^;]*better_auth/i)
     expect(text).toMatch(/CREATE TRIGGER[^;]*"?better_auth"?\."?user"?/is)
     expect(artifact.plpgsqlCheck).toBe("installed")
     // Схема агентів поза межею плану: ні `DROP`, ні гранту, ні згадки

@@ -392,6 +392,51 @@ describe("runtime catalog operations.provisionPrincipal", () => {
   })
 })
 
+// Ключі принципала (спека ключів §5.3, Р-ПМ2-7): обидві операції — лише на
+// «Користувачах» і лише з `principals`, незалежно від рівнів призначень;
+// функції проєкту, контекст — сама дія.
+describe("runtime catalog principal key operations", () => {
+  const keyHolders = (catalog: RuntimeCatalog) =>
+    catalog.objects
+      .filter(
+        (o) =>
+          o.operations?.issuePrincipalKey !== undefined ||
+          o.operations?.revokePrincipalKey !== undefined
+      )
+      .map((o) => o.name)
+      .sort()
+
+  it("names the key functions on Users under their own context", async () => {
+    const catalog = buildRuntimeCatalog(await compiled(ON))
+    expect(runtimeCatalogSchema.safeParse(catalog).success).toBe(true)
+    const users = catalog.objects.find((o) => o.name === "Users")!.operations!
+    expect([users.issuePrincipalKey, users.revokePrincipalKey]).toEqual([
+      {
+        function: { schema: "simetra", name: "principal_key_put" },
+        context: "issuePrincipalKey",
+      },
+      {
+        function: { schema: "simetra", name: "principal_key_revoke" },
+        context: "revokePrincipalKey",
+      },
+    ])
+  })
+
+  it.each<[string, Layer[], string[]]>([
+    ["with principals", [ON], ["Users"]],
+    ["without principals", [OFF], []],
+    [
+      "with principals but no global assignment level",
+      [ON, NO_GLOBAL_LEVEL],
+      ["Users"],
+    ],
+  ])("holds the key operations %s", async (_name, layers, expected) => {
+    expect(keyHolders(buildRuntimeCatalog(await compiled(...layers)))).toEqual(
+      expected
+    )
+  })
+})
+
 // Однотенантний проєкт: глобальні системні довідники є, бо там лежать
 // призначення контейнерної ролі нескоупленого `Project`. Прийняте джерело
 // глобального рівня чи контейнерного рівня нескоупленого контейнера (його

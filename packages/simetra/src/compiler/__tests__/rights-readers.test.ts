@@ -91,6 +91,8 @@ describe("rights readers", () => {
     "rightsClientSnapshot:function:rights_client_snapshot()",
     "catalogCommand:function:invitation_put(uuid,bytea)",
     "catalogCommand:function:principal_provision(uuid,uuid,text,text)",
+    "catalogCommand:function:principal_key_put(uuid,bytea)",
+    "catalogCommand:function:principal_enroll(bytea,bytea)",
     "app:setFunction",
   ])("the union observes the reader %s", (key) => {
     expect(observations.some((o) => o.reader === key)).toBe(true)
