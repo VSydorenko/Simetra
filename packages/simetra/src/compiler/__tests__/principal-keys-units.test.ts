@@ -165,7 +165,12 @@ describe("principal key functions", () => {
         ` h WHERE ${machineActor("h.actor")}) h JOIN simetra.rights_full_access_roles() f`
       ).length - 1
     ).toBe(withKeys.contracts.rightsCatalogs.length)
-    for (const sql of [put, enroll]) expect(sql).not.toContain("'system'")
+    // `system` — лише в переліку службових видів умови рядка факту рівня
+    // (рішення розвилки задачі 5), не окремою перевіркою виду.
+    for (const sql of [put, enroll])
+      expect(sql.replaceAll("IN ('machine', 'system')", "")).not.toContain(
+        "'system'"
+      )
   })
 
   // І-ПМ2-13: інший актор відкликає й читає ключі лише з `administerRights`

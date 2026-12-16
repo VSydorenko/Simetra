@@ -247,7 +247,8 @@ describe("principal key judgement matrix", () => {
   // початку транзакції) і на вході (живий суд видавця): носій іншого скоупу
   // чи глобального рівня, адміністратор без `fullAccess`, кастомна роль на
   // архетипі з `fullAccess`, неактивне призначення, носій `machine` і
-  // службовий без рядка рівня видавцями не є; носій `system` — є.
+  // службовий без рядка `simetra.service_users` свого рівня (досяжний лише
+  // в обхід тригерів) видавцями не є; носій `system` з рядком рівня — є.
   describe.each([
     ["a full-access holder of A", "root", true],
     ["a system executor holding full access at A", "SA", true],
@@ -259,18 +260,13 @@ describe("principal key judgement matrix", () => {
     ["a machine holding full access at A", "MA", false],
     ["a system executor without a service_users row", "SN", false],
   ] as const)("issuer: %s", (_, issuer, admitted) => {
-    // Розвилка архітекторці, задача 5: службовий видавець без рядка факту
-    // (стан досяжний лише в режимі обслуговування) сьогодні проходить суд
-    // `keyIssuer` і на видачі, і на вході. Кейс лишається з оракулом
-    // `no-right` і позначений `it.fails`, доки розвилку не вирішено.
-    const test = issuer === "SN" ? it.fails : it
-    test("issues an entry key to a machine of A only when admitted", async () => {
+    it("issues an entry key to a machine of A only when admitted", async () => {
       expect(await put(issuer, "P")).toEqual(
         admitted ? { rows: [{ v: "entry" }] } : noRight
       )
     })
 
-    test("lets an entry key it issued enroll only when admitted", async () => {
+    it("lets an entry key it issued enroll only when admitted", async () => {
       expect(await enroll(issuer, "P")).toEqual({
         rows: [{ v: admitted ? ids.P : null }],
       })

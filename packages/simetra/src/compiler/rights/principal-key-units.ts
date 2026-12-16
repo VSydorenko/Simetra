@@ -38,10 +38,12 @@ import {
 } from "./principal-names"
 import {
   PRINCIPAL_KEYS_TABLE,
+  GLOBAL_SERVICE_LEVEL,
   SERVICE_USERS_TABLE,
   isLiveMachineUserSql,
   liveKeyConditions,
   machineKeyUserLines,
+  serviceLevelFilter,
 } from "./service-users"
 
 const E = COMMAND_CORE_ERRORS
@@ -148,13 +150,37 @@ function administerAtLevel(levels: readonly PrincipalKeyLevel[]): string {
 }
 
 /**
+ * Службовий видавець дієвий лише з рядком `simetra.service_users` рівня
+ * принципала (рішення розвилки задачі 5 ПМ2): рядки носіїв довідника
+ * членства фільтра факту не мають, а службовий учасник без факту досяжний
+ * в обхід тригерів. Людину умова пропускає. Одна умова для видачі й входу.
+ */
+function serviceIssuerAtLevel(
+  users: UsersContract,
+  catalog: RightsCatalogContract,
+  issuer: string
+): string {
+  const level =
+    catalog.level.level === "global"
+      ? GLOBAL_SERVICE_LEVEL
+      : {
+          scopeKindId: uuidLiteral(catalog.level.scopeKindId),
+          scope: "v_scope",
+        }
+  return serviceLevelFilter(users, true, issuer, level)!
+}
+
+/**
  * Суддя видавця ключа входу (спека ключів §5.3, Р-ПМ2-1): `issuer` (SQL-вираз)
  * — дієвий носій `fullAccess` рівня принципала (`kind`, `scope` — SQL-вирази
  * рядка `simetra.service_users`) за політикою `keyIssuer`, живими рядками
  * призначень і членства. Один суддя для входу й для ключа черги `issuer` ПМ3.
  */
 export function entryKeyIssuerJudge(
-  input: Pick<PrincipalKeyInput, "levels" | "contracts" | "physical" | "style">,
+  input: Pick<
+    PrincipalKeyInput,
+    "levels" | "users" | "contracts" | "physical" | "style"
+  >,
   issuer: string
 ): string {
   return anyOf(
@@ -168,7 +194,7 @@ export function entryKeyIssuerJudge(
         issuer,
         "keyIssuer"
       )
-      return `(${level.when} AND EXISTS (SELECT 1 ${holders.rows} AND h.scope = ${level.scope}))`
+      return `(${level.when} AND EXISTS (SELECT 1 ${holders.rows} AND h.scope = ${level.scope}) AND ${serviceIssuerAtLevel(input.users, catalog, issuer)})`
     })
   )
 }
@@ -183,7 +209,7 @@ function snapshotIssuer(input: PrincipalKeyInput): string {
   const arms = input.levels.map(({ catalog }) => {
     const level = levelOf(catalog)
     // Сталі рівня — ті самі, що пише знімок у `rights_tx_holders`.
-    return `(${level.when} AND EXISTS (SELECT 1 FROM ${holders} h WHERE h.xid = txid_current() AND h.level = ${sqlLiteral(catalog.level.level)} AND h.level_id IS NOT DISTINCT FROM ${catalogStorageKind(catalog)} AND h.scope = ${level.scope}))`
+    return `(${level.when} AND EXISTS (SELECT 1 FROM ${holders} h WHERE h.xid = txid_current() AND h.level = ${sqlLiteral(catalog.level.level)} AND h.level_id IS NOT DISTINCT FROM ${catalogStorageKind(catalog)} AND h.scope = ${level.scope}) AND ${serviceIssuerAtLevel(input.users, catalog, "v_actor")})`
   })
   return `${holderPolicyAdmits("keyIssuer", input.users, "v_actor")} AND ${anyOf(arms)}`
 }
