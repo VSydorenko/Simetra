@@ -615,6 +615,8 @@ export interface CoreInspection {
   mutations(): JournalInspection[]
   /** Whether an attempt holds the key: a new mutation of it waits in its queue. */
   keyBusy(object: ObjectName, key: Key): boolean
+  /** Whether the key holds an own mutation or an own write awaiting its judge. */
+  ownPending(object: ObjectName, key: Key): boolean
   /** The plans the scheduler made (calls of one turn merge into one). */
   schedulerPlans(): number
   /** The earliest due time the scheduler would plan; `undefined` — no target. */
@@ -3743,6 +3745,7 @@ export function createCore(options: {
     sync: syncState,
     mutations: () => overlay.entries(),
     keyBusy: (object, key) => overlay.keyBusy(object, key),
+    ownPending: (object, key) => overlay.ownPending(object, key),
     schedulerPlans: () => scheduler.plans(),
     schedulerDueAt: schedulerDue,
     scheduledDue: () =>
