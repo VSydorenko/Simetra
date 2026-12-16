@@ -580,14 +580,16 @@ describe("mapDatabaseError", () => {
     expect(map({ code: "P0001", message, ...fields })).toEqual(internal)
   })
 
-  // Читання для контролю залишку відмовляє поза `READ COMMITTED`: вада
-  // платформи (як `hierarchy.isolation`), а не відмова користувача.
-  it.each(["balance-check.isolation", "hierarchy.isolation"])(
-    "0A000 %s is command.internal",
-    (message) => {
-      expect(map({ code: "0A000", message })).toEqual(internal)
-    }
-  )
+  // Читання для контролю залишку й функції ключів принципала відмовляють поза
+  // `READ COMMITTED`: вада платформи (як `hierarchy.isolation`), а не відмова
+  // користувача.
+  it.each([
+    "balance-check.isolation",
+    "hierarchy.isolation",
+    "principal-key.isolation",
+  ])("0A000 %s is command.internal", (message) => {
+    expect(map({ code: "0A000", message })).toEqual(internal)
+  })
 
   it.each([
     ["app.posted", {}],
