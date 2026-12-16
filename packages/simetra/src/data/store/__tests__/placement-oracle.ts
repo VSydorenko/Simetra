@@ -107,9 +107,11 @@ export const shownValues = (row: RowView): Values | undefined =>
  * The closed list of old-code exceptions of the placement oracle, each a row
  * of §5.6 (B2 removes them all). When the list is empty, every placement
  * source must give a demanding judgement in its pinned run (Р-796-5): the
- * per-source assertion turns on by itself.
+ * per-source assertion turns on by itself. The label type stands apart from
+ * the list, so the list can become empty while the labels still typecheck.
  */
-export const PLACEMENT_EXCEPTIONS = [
+export type PlacementException = "4" | "5" | "7" | "9" | "12/17" | "13" | "14"
+export const PLACEMENT_EXCEPTIONS: readonly PlacementException[] = [
   "4",
   "5",
   "7",
@@ -117,8 +119,7 @@ export const PLACEMENT_EXCEPTIONS = [
   "12/17",
   "13",
   "14",
-] as const
-export type PlacementException = (typeof PLACEMENT_EXCEPTIONS)[number]
+]
 
 /** Where a placement came from (the table «Місце розміщення», §5.3). */
 export type PlacementSource =
@@ -171,11 +172,10 @@ export function resetPlacementCounters() {
 /**
  * The model's own copy of the placement values of one view (§5.3): a key of
  * the composition → the tuple it was placed by, `undefined` — placed without
- * visible values. `owner` — the subset the copy belongs to: a new subset (a
- * view evicted and held again) starts empty.
+ * visible values. A new subset of the view (evicted and held again) starts
+ * with an empty copy; the model keeps the subset itself, opaque.
  */
 export interface PlacementCopy {
-  owner: object | undefined
   readonly keys: Map<Key, Tuple | undefined>
   /** Own creates the core placed first since the last user load (§5.6 row 11). */
   readonly created: Set<Key>
@@ -207,7 +207,6 @@ export interface PlacementCopy {
 
 export const emptyCopy = (): PlacementCopy => {
   const copy: PlacementCopy = {
-    owner: undefined,
     keys: new Map(),
     created: new Set(),
     placedAt: new Map(),

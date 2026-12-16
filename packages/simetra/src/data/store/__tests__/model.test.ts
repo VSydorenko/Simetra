@@ -3327,6 +3327,9 @@ async function runModelOn(
   // після запису». Події дають лише мить; значення — зі знімка, з відповіді
   // фейка й з історії моделі, предикат — з дзеркала журналу.
   const copies: PlacementCopy[] = SPECS.map(() => emptyCopy())
+  // Підмножина, якій належить копія вигляду: непрозора, лише порівняння за
+  // тотожністю (мапа, бо страж не пускає присвоєння в елемент масиву).
+  const copyOwners = new Map<number, Subset | undefined>()
   const isPlaced = (spec: ViewSpec) =>
     spec.kind === "full" || spec.kind === "window"
   const viewOf = (targetId: number) =>
@@ -3335,11 +3338,10 @@ async function runModelOn(
     )
   /** The copy of the view's subset now: a new subset starts empty. */
   const copyOf = (v: number) => {
-    const copy = copies[v]!
     const owner = internals.registry.find(SPECS[v]!)
-    if (copy.owner !== owner) {
+    if (copyOwners.get(v) !== owner) {
       copies[v] = emptyCopy()
-      copies[v]!.owner = owner
+      copyOwners.set(v, owner)
     }
     return copies[v]!
   }
@@ -7318,7 +7320,7 @@ const assertPlacementJudged = (
     ).toBeGreaterThan(0)
   // Поки старий код має винятки, ключі більшості джерел закриває виняток;
   // коли B2 зніме останній, кожне джерело мусить дати вимогливе судження.
-  if ((PLACEMENT_EXCEPTIONS as readonly string[]).length === 0)
+  if (PLACEMENT_EXCEPTIONS.length === 0)
     for (const source of sources)
       expect(
         placementCounters.demandedBy[source],
@@ -8522,11 +8524,11 @@ describe("core model regressions", () => {
   )
 
   // Винятки оракула розміщення, яких закріплені сиди профілів не досягають
-  // (§5.6 рядки 7, 12/17 і 13; Р-796-5): прогони сиду бюджету часу
-  // (`TIME_BUDGET_SEED`), де старий код їх справді показав. Бюджет часу судить
-  // ті самі прогони з кількістю, що залежить від швидкості машини, тож без
-  // цих винятків він червонів би нестабільно; спрацювання тут — доказ, що
-  // виняток не мертвий.
+  // (§5.6 рядки 7, 12/17 і 13; Р-796-5): реплеї прогонів сиду
+  // `TIME_BUDGET_SEED`, де старий код їх справді показав. Спрацювання тут —
+  // доказ, що кожен виняток живий на старому коді, хоч закріплені сиди до
+  // нього не доходять; сам тест бюджету часу оракула розміщення не має
+  // (`judge = false`).
   it.each([
     { row: "7", path: "111" },
     { row: "12/17", path: "150" },
