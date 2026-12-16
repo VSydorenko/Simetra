@@ -1,5 +1,6 @@
 import fc from "fast-check"
 import { CommandFailure, type CommandError } from "simetra/model"
+import { createHash } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { inStartTransaction, inTransaction } from "../db-transaction"
@@ -26,8 +27,11 @@ import { catalog } from "./fixtures"
 // --- виміри добутку ---------------------------------------------------------
 
 type Mode = "write" | "write-attach" | "read" | "snapshot" | "start"
-/** Де падає відкриття (В1) чи `body` — відкриття вдале, далі тіло. */
-type Site = "connect" | "begin" | "setup" | "body"
+/**
+ * Де відмова: відкриття (`connect`, `BEGIN`, перше налаштування — В1),
+ * `body` — оператор `x` тіла, `prelude` — нижча межа бюджету (крок 3).
+ */
+type Site = "connect" | "begin" | "setup" | "body" | "prelude"
 type Exit = "returned" | "threw-failure" | "threw-other" | "abort"
 /** Стан оператора `x` тіла на виході тіла. */
 type OpState = "none" | "done" | "in-flight" | "queued" | "late" | "then"
@@ -35,9 +39,18 @@ type OpState = "none" | "done" | "in-flight" | "queued" | "late" | "then"
 type LateMethod = "send" | "asRole" | "abort" | "close"
 type Kind = "ok" | "sqlstate" | "no-sqlstate" | "lost" | "25P03" | "25P04"
 type CommitAnswer =
-  "tag-COMMIT" | "tag-ROLLBACK" | "lost" | "sqlstate" | "no-sqlstate" | "25P03"
+  | "tag-COMMIT"
+  | "tag-ROLLBACK"
+  | "lost"
+  | "sqlstate"
+  | "no-sqlstate"
+  | "25P03"
+  | "25P04"
 type RollbackAnswer = "tag-ROLLBACK" | "tag-other" | "throw"
-/** `write`: бюджет на виході тіла — цілий, частково витрачений (нижча межа), вичерпаний. */
+/**
+ * Бюджет на виході тіла: цілий, частково витрачений (нижча межа перед
+ * наступним оператором, у `write` — і перед `COMMIT`), вичерпаний (`write`).
+ */
 type Clock = "in-budget" | "partial" | "exhausted"
 
 /** Виміри, що задають прогін наперед. */
@@ -95,6 +108,7 @@ const COMMITS: readonly CommitAnswer[] = [
   "sqlstate",
   "no-sqlstate",
   "25P03",
+  "25P04",
 ]
 const ROLLBACKS: readonly RollbackAnswer[] = [
   "tag-ROLLBACK",
@@ -117,9 +131,15 @@ const exitsOf = (mode: Mode): readonly Exit[] =>
 // Читання не мають ручки `abort`/`close`: тіло бачить лише `send` і `asRole`.
 const lateMethodsOf = (mode: Mode): readonly LateMethod[] =>
   isWrite(mode) ? ["send", "asRole", "abort", "close"] : ["send", "asRole"]
-// Час — вимір лише `write`: межа бюджету перед `COMMIT` є лише там (В5).
+// Вичерпаний бюджет — лише `write` (В5); бюджет читання вичерпується
+// `BudgetExpired`, якого вирок не описує (питання П6 звіту задачі 9).
+// `start` бюджету не має зовсім.
 const clocksOf = (mode: Mode): readonly Clock[] =>
-  isWrite(mode) ? ["in-budget", "partial", "exhausted"] : ["in-budget"]
+  isWrite(mode)
+    ? ["in-budget", "partial", "exhausted"]
+    : mode === "start"
+      ? ["in-budget"]
+      : ["in-budget", "partial"]
 // Порядок має вибір там, де після виходу тіла дві події чекають одночасно.
 const seedsOf = (state: OpState): readonly number[] =>
   state === "late" || state === "then" ? [1, 2, 3, 4, 5, 6] : [1]
@@ -304,9 +324,10 @@ async function enter(
 }
 
 const BUDGET_MS = 60_000
-// Залишок 20 с — нижче за стелю оператора 30 с: перед наступним оператором
-// (чи `COMMIT`) іде нижча межа (`prelude`).
-const PARTIAL_MS = 40_000
+// Частково витрачений бюджет: `write` — залишок 20 с нижче за стелю
+// оператора 30 с; читання — залишок 10 с нижче за стелю 15 с більш ніж на
+// допуск 250 мс. Наступний оператор (у `write` — і `COMMIT`) іде після нижчої межі.
+const partialMs = (mode: Mode) => (isWrite(mode) ? 40_000 : 5_000)
 const noop = () => undefined
 /** Вичерпати всі мікрозадачі: оболонка доходить до наступного чекання порту. */
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -357,9 +378,12 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     const subject =
       e.site === "body"
         ? label === "x"
-        : e.site === "begin"
-          ? label.startsWith("BEGIN")
-          : e.site === "setup" && (label === "claims" || label === "read-setup")
+        : e.site === "prelude"
+          ? label === "prelude"
+          : e.site === "begin"
+            ? label.startsWith("BEGIN")
+            : e.site === "setup" &&
+              (label === "claims" || label === "read-setup")
     return subject ? failure(read("kind")) : {}
   }
 
@@ -481,7 +505,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
       }
     }
     if (e.clock === "exhausted") vi.advanceTimersByTime(BUDGET_MS)
-    if (e.clock === "partial") vi.advanceTimersByTime(PARTIAL_MS)
+    if (e.clock === "partial") vi.advanceTimersByTime(partialMs(e.mode))
     bodyExit = db.calls.length
     exitTick = tick++
     exited = true
@@ -583,6 +607,42 @@ interface Expected {
   logs: unknown[]
 }
 
+const KNOWN_ERRORS: ReadonlySet<unknown> = new Set([
+  ...Object.values(ERRORS),
+  RELEASE_ERROR,
+  BODY_ERROR,
+])
+const describeEntry = (entry: unknown) =>
+  entry === SHELL_ENTRY ? "a shell entry" : fc.stringify(entry)
+/**
+ * Журнал рантайму — той самий мультимножиною записів, що вимагає вирок:
+ * бракує запису чи є зайвий — розбіжність (перша з них), інакше `undefined`.
+ */
+function sameLog(o: Observed, x: Expected): string | undefined {
+  const rest = o.log.map((entry) => entry.error)
+  const matches = (error: unknown, wanted: unknown) => {
+    if (wanted === SHELL_ENTRY) {
+      return (
+        error instanceof Error &&
+        !KNOWN_ERRORS.has(error) &&
+        !error.message.startsWith("COMMIT answered")
+      )
+    }
+    if (wanted instanceof Error && !KNOWN_ERRORS.has(wanted)) {
+      return error instanceof Error && error.message === wanted.message
+    }
+    return error === wanted
+  }
+  for (const wanted of x.logs) {
+    const at = rest.findIndex((error) => matches(error, wanted))
+    if (at === -1) return `log lacks ${describeEntry(wanted)}`
+    rest.splice(at, 1)
+  }
+  return rest.length === 0
+    ? undefined
+    : `unexpected log entry ${describeEntry(rest[0])}`
+}
+
 /** Журнал порту збігається з вироком (з необов'язковою прелюдією). */
 function sameCalls(o: Observed, x: Expected): boolean {
   const actual = o.calls.join(" ")
@@ -630,7 +690,24 @@ const CLOSED_ON_COMMIT: ReadonlySet<CommitAnswer> = new Set([
   "lost",
   "no-sqlstate",
   "25P03",
+  "25P04",
 ])
+/**
+ * Правило журналу (спека П4 §6.5, «Утрата з'єднання»; помилка бази):
+ * повну помилку порту мапер пише, коли вона стає `command.internal` чи не
+ * має SQLSTATE (обрив, вада драйвера); `25P03`/`25P04` — ні.
+ */
+const LOGGED: ReadonlySet<Kind | CommitAnswer> = new Set([
+  "sqlstate",
+  "no-sqlstate",
+  "lost",
+])
+/**
+ * Запис оболонки про дію тіла після його виходу (крок 1: ознака «тіло
+ * лишило роботу», після межі — лише журнал). Текст — за реалізацією, тож
+ * модель вимагає будь-яку помилку, що не є помилкою порту, тіла чи тегу.
+ */
+const SHELL_ENTRY = Symbol("shell entry")
 
 /**
  * Пізня дія тіла (після виходу) — до межі `COMMIT`: поставлена раніше, ніж
@@ -653,9 +730,11 @@ function model(e: Eager, lazy: Lazy, o: Observed): Expected {
   const calls = ["connect"]
   const logs: unknown[] = []
   if (lazy.releaseThrows && e.site !== "connect") logs.push(RELEASE_ERROR)
-  // `write` з частково витраченим бюджетом: перед першим оператором після
-  // виходу тіла (чи перед `COMMIT`) — нижча межа.
-  const lowered = isWrite(e.mode) && e.clock === "partial"
+  // Кожна дія тіла після виходу — один запис оболонки (крок 1).
+  logs.push(...o.posts.filter((p) => p.afterExit).map(() => SHELL_ENTRY))
+  // Частково витрачений бюджет: нижча межа перед першим оператором після
+  // виходу тіла; у `write` — і перед `COMMIT`, якщо оператора не було.
+  const lowered = e.clock === "partial"
   let preludeSent = false
   let optionalPreludeAt: number | undefined
   const fail = (row: Row, code: string, commitUnknown = false): Expected => ({
@@ -677,30 +756,44 @@ function model(e: Eager, lazy: Lazy, o: Observed): Expected {
     memory ??= refusal.code
     destroy ||= refusal.destroy
   }
+  /** Відмова оператора, що дійшов до порту: пам'ять і журнал мапера. */
+  const refused = (kind: Exclude<Kind, "ok">) => {
+    record(refusalOf(kind))
+    if (LOGGED.has(kind)) logs.push(ERRORS[kind])
+  }
+  const kind = lazy.kind
+  const fails = (site: Site) => e.site === site && kind !== "ok"
   const end = (row: Row, code: string) => {
-    if (lowered && e.exit === "returned" && !preludeSent) {
+    if (lowered && isWrite(e.mode) && e.exit === "returned" && !preludeSent) {
       optionalPreludeAt = calls.length
     }
     if (destroy) calls.push("destroy")
     else rollback()
     return fail(row, code)
   }
+  /** Нижча межа; її відмова закриває чергу. */
+  const prelude = () => {
+    calls.push("prelude")
+    preludeSent = true
+    if (fails("prelude")) refused(kind as Exclude<Kind, "ok">)
+  }
 
   if (e.site === "connect") {
+    // Відмова `connect()` — `command.unavailable`; без SQLSTATE — журнал.
+    if (kind === "lost" || kind === "no-sqlstate") logs.push(ERRORS[kind])
     return fail("В1", "command.unavailable")
   }
   calls.push(BEGIN[e.mode])
-  const kind = lazy.kind
-  if (e.site === "begin" && kind !== "ok") {
-    record(refusalOf(kind))
+  if (fails("begin")) {
+    refused(kind as Exclude<Kind, "ok">)
     return end("В1", memory!)
   }
   // `start` без налаштувань: клітинка «відмова налаштування» — тіло без відмови.
   const setup = SETUP[e.mode]
   if (setup.length > 0) {
     calls.push(setup[0]!)
-    if (e.site === "setup" && kind !== "ok") {
-      record(refusalOf(kind))
+    if (fails("setup")) {
+      refused(kind as Exclude<Kind, "ok">)
       return end("В1", memory!)
     }
     calls.push(...setup.slice(1))
@@ -708,12 +801,11 @@ function model(e: Eager, lazy: Lazy, o: Observed): Expected {
   if (e.mode === "write-attach") {
     calls.push("role:simetra_files", "attach", "role:simetra_command")
   }
-  const xFails = e.site === "body" && kind !== "ok"
   const abort = { code: ABORT_FAILURE.code, destroy: false }
   const returned = e.exit === "returned"
   const xAnswer = () => {
     calls.push("x")
-    if (xFails) record(refusalOf(kind as Exclude<Kind, "ok">))
+    if (fails("body")) refused(kind as Exclude<Kind, "ok">)
   }
   switch (e.state) {
     case "none":
@@ -727,7 +819,7 @@ function model(e: Eager, lazy: Lazy, o: Observed): Expected {
       // `abort` — поки `x` у польоті; його відмова приходить пізніше.
       calls.push("x")
       if (e.exit === "abort") record(abort)
-      if (xFails) record(refusalOf(kind as Exclude<Kind, "ok">))
+      if (fails("body")) refused(kind as Exclude<Kind, "ok">)
       break
     case "queued":
       calls.push("y")
@@ -738,11 +830,8 @@ function model(e: Eager, lazy: Lazy, o: Observed): Expected {
         if (isWrite(e.mode) && e.clock === "exhausted") {
           record({ code: "command.timeout", destroy: false })
         } else {
-          if (lowered) {
-            calls.push("prelude")
-            preludeSent = true
-          }
-          xAnswer()
+          if (lowered) prelude()
+          if (memory === undefined) xAnswer()
         }
       }
       break
@@ -765,8 +854,14 @@ function model(e: Eager, lazy: Lazy, o: Observed): Expected {
   if (isWrite(e.mode) && e.clock === "exhausted") {
     return end("В5", "command.timeout")
   }
-  if (lowered && !preludeSent) calls.push("prelude")
+  if (lowered && isWrite(e.mode) && !preludeSent) {
+    prelude()
+    if (memory !== undefined) return end("В2", memory)
+  }
   calls.push("COMMIT")
+  if (LOGGED.has(lazy.commit)) {
+    logs.push(ERRORS[lazy.commit as Exclude<Kind, "ok">])
+  }
   const value = { row: "В6" as Row, result: { value: "value" }, calls, logs }
   switch (lazy.commit) {
     case "tag-COMMIT":
@@ -939,13 +1034,8 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
       `port [${o.calls.join(", ")}], expected [${x.calls.join(", ")}] (${x.row})`
     )
   }
-  for (const entry of x.logs) {
-    const logged = o.log.some(
-      (l) =>
-        l.kind === "database" && fc.stringify(l.error) === fc.stringify(entry)
-    )
-    if (!logged) flag("verdict", `log lacks ${fc.stringify(entry)} (${x.row})`)
-  }
+  const logMismatch = sameLog(o, x)
+  if (logMismatch !== undefined) flag("verdict", `${logMismatch} (${x.row})`)
   return found
 }
 
@@ -965,6 +1055,12 @@ interface RedClass {
 }
 const codeOf = (o: Observed) =>
   o.result !== undefined && "code" in o.result ? o.result.code : undefined
+/** Відхилення лише в журналі: бракує записів оболонки про пізні дії. */
+const onlyShellEntryMissing = (o: Observed, x: Expected) =>
+  JSON.stringify(o.result) === JSON.stringify(x.result) &&
+  sameCalls(o, x) &&
+  sameLog(o, { ...x, logs: x.logs.filter((l) => l !== SHELL_ENTRY) }) ===
+    undefined
 /** Відхилення лише в коді результату: порт і решта — як за вироком. */
 const onlyCode = (o: Observed, x: Expected, code: string) =>
   codeOf(o) === code && sameCalls(o, x)
@@ -1007,6 +1103,12 @@ const RED_CLASSES: readonly RedClass[] = [
       lateBeforeBoundary(o) &&
       onlyCode(o, x, "command.timeout"),
   },
+  // Крок 1: дія тіла після виходу відмовляє з записом у журнал; база не пише.
+  {
+    id: "late action refused without a journal entry",
+    covers: (e, _lazy, o, x) =>
+      (e.state === "late" || e.state === "then") && onlyShellEntryMissing(o, x),
+  },
   {
     id: "A1: operator through .then",
     covers: (e) =>
@@ -1027,9 +1129,8 @@ const RED_CLASSES: readonly RedClass[] = [
       isWrite(e.mode) &&
       e.exit.startsWith("threw") &&
       e.state === "in-flight" &&
-      lazy.kind !== "ok" &&
-      // Та сама відмова, що й виняток тіла (`command.internal`, без знищення).
-      !(e.exit === "threw-other" && lazy.kind === "sqlstate"),
+      e.site === "body" &&
+      lazy.kind !== "ok",
   },
   {
     id: "write: destroy flag lost after the first refusal",
@@ -1037,6 +1138,7 @@ const RED_CLASSES: readonly RedClass[] = [
       isWrite(e.mode) &&
       e.exit === "abort" &&
       e.state === "in-flight" &&
+      e.site === "body" &&
       DESTROY_KINDS.has(lazy.kind),
   },
   {
@@ -1083,6 +1185,18 @@ const eagerCombos = (): Eager[] => {
           for (const clock of clocksOf(mode)) {
             for (const seed of seedsOf(state)) {
               out.push({ mode, site: "body", exit, state, late, clock, seed })
+              // Відмова самої нижчої межі — лише там, де вона йде.
+              if (clock === "partial") {
+                out.push({
+                  mode,
+                  site: "prelude",
+                  exit,
+                  state,
+                  late,
+                  clock,
+                  seed,
+                })
+              }
             }
           }
         }
@@ -1137,6 +1251,70 @@ const describeRed = (r: Red) =>
   ` hostLog=${r.lazy.hostLog} release=${r.lazy.releaseThrows ? "throws" : "ok"}` +
   ` clock=${r.e.clock} seed=${r.e.seed}: ${r.detail}`
 
+/** Відбиток червоних рядків класу (комірка, властивість, розбіжність). */
+const pinOf = (id: string) => {
+  const lines = reds
+    .filter((r) => r.redClass === id)
+    .map(describeRed)
+    .sort()
+  return {
+    lines: lines.length,
+    digest: createHash("sha256")
+      .update(lines.join("\n"))
+      .digest("hex")
+      .slice(0, 16),
+  }
+}
+
+/**
+ * Червоні рядки кожного класу на `fc3a34bb9`, закріплені відбитком: будь-який
+ * новий чи зниклий рядок у класі змінює відбиток. Задача 11 оновлює запис
+ * класу разом зі зміною коду, що його зачіпає.
+ */
+const RED_PINS: Record<string, { lines: number; digest: string }> = {
+  "open: connect refused with a SQLSTATE": {
+    lines: 30,
+    digest: "b877891599a80397",
+  },
+  "late abort/close of a closed handle": {
+    lines: 1560,
+    digest: "c2c69b941fdc0937",
+  },
+  "left-work flag vs exhausted budget": {
+    lines: 396,
+    digest: "1f0a1d9094ecf106",
+  },
+  "late action refused without a journal entry": {
+    lines: 10612,
+    digest: "b062137eb53b56d2",
+  },
+  "A1: operator through .then": { lines: 45730, digest: "b2ed96a7c16752ac" },
+  "A2: late send after a throwing body": {
+    lines: 40220,
+    digest: "60c7f0046f871cdc",
+  },
+  "(12): late send after a returned body": {
+    lines: 11058,
+    digest: "5a174ea04d9763e0",
+  },
+  "write: body exception recorded before the drain": {
+    lines: 1620,
+    digest: "1f5f9a004c44b0dc",
+  },
+  "write: destroy flag lost after the first refusal": {
+    lines: 336,
+    digest: "f8b8071b7387b252",
+  },
+  "read: queued operator runs after a throwing body": {
+    lines: 1408,
+    digest: "ff74f16609df2d9e",
+  },
+  "(14): host log calls the runtime": {
+    lines: 2396,
+    digest: "22832e75de8469fd",
+  },
+}
+
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ["performance"] })
   for (const e of eagerCombos()) {
@@ -1166,11 +1344,17 @@ beforeAll(async () => {
       report,
       [
         `# ${runs.length} runs cover ${cells} cells of the product`,
+        ...RED_CLASSES.map(
+          (c) =>
+            `# pin ${JSON.stringify(c.id)}: ${JSON.stringify(pinOf(c.id))},`
+        ),
         ...reds.map((r) => `${r.redClass ?? "-"} | ${describeRed(r)}`),
       ].join("\n")
     )
   }
-}, 120_000)
+  // Добуток — один прохід на файл (~7 с без навантаження): типові 10 с хука
+  // vitest рівень `unit`, що йде паралельно, перевищив би без вади коду.
+}, 60_000)
 
 afterAll(() => {
   vi.useRealTimers()
@@ -1199,6 +1383,12 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         ),
       `${green.length} green`
     ).toEqual([])
+  })
+
+  it("every red class is pinned: its red lines are exactly those of fc3a34bb9", () => {
+    expect(
+      Object.fromEntries(RED_CLASSES.map((c) => [c.id, pinOf(c.id)]))
+    ).toEqual(RED_PINS)
   })
 
   // Червоні на базі класи: кожен має контрприклад; тест стане червоним, коли
@@ -1237,8 +1427,11 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         x(r) >= 0 &&
         r.o.callTick[x(r)]! < exit(r) &&
         r.o.answerTick[x(r)]! > exit(r),
+      // Поставлений до виходу, а на порт пішов після виходу й після відповіді `y`.
       queued: (r) =>
-        posted(r, "x")?.afterExit === false && r.o.callTick[x(r)]! > exit(r),
+        posted(r, "x")?.afterExit === false &&
+        r.o.callTick[x(r)]! > exit(r) &&
+        r.o.callTick[x(r)]! > r.o.answerTick[r.o.calls.indexOf("y")]!,
       late: (r) => r.o.posts.some((p) => p.what.startsWith("late:")),
       then: (r) => posted(r, "x")?.afterExit === true,
     }
@@ -1248,10 +1441,22 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         (r) => r.e.state === state && states[state](r)
       )
     }
-    reached(
-      "a lower statement timeout before the next statement or COMMIT",
-      (r) => r.o.calls.includes("prelude")
-    )
+    // Нижча межа справді дійшла до порту — у `write` і в читанні — і
+    // справді відмовляла.
+    const prelude = (r: Run) => r.o.calls.indexOf("prelude")
+    for (const write of [true, false]) {
+      reached(
+        `a lower statement timeout at the port (write: ${write})`,
+        (r) => isWrite(r.e.mode) === write && prelude(r) >= 0
+      )
+      reached(
+        `a lower statement timeout refused (write: ${write})`,
+        (r) =>
+          isWrite(r.e.mode) === write &&
+          prelude(r) >= 0 &&
+          r.o.answers[prelude(r)]!.startsWith("throw:")
+      )
+    }
     for (const mode of MODES) {
       for (const late of lateMethodsOf(mode)) {
         const lateRuns = (r: Run) =>
