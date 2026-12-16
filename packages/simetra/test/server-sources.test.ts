@@ -304,4 +304,383 @@ describe("src/server sources", () => {
     }
     expect(hits).toEqual([])
   })
+
+  // Р-368-8: страж оболонки транзакції (db-transaction.ts). Правила (а)–(ґ)
+  // дивляться на форму коду; складений під час виконання текст ловить
+  // перевірка відправника (`shellDefect`) — літерал-страж його не бачить, а
+  // рядок у лапках `$$…$$` не бачать обидва (відома межа `shellDefect`).
+  describe("transaction shell (db-transaction.ts)", () => {
+    const SHELL = "db-transaction.ts"
+    const PORT = "port.ts"
+    const outside = files.filter((f) => f !== SHELL && f !== PORT)
+
+    // Текст SQL літерала чи шаблону; підстановка шаблону — \uE000.
+    const sqlText = (n: ts.Node): string | undefined => {
+      // Літерал у позиції типу (`"abort" | "close"`) — не текст оператора.
+      if (n.parent !== undefined && ts.isLiteralTypeNode(n.parent))
+        return undefined
+      if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n))
+        return n.text
+      if (ts.isTemplateExpression(n))
+        return (
+          n.head.text +
+          n.templateSpans.map((s) => "\uE000" + s.literal.text).join("")
+        )
+      return undefined
+    }
+    // Голова тексту й голова після кожного `;` поза лапками.
+    const headsOf = (text: string): string[] => {
+      const heads: string[] = []
+      let quote: string | undefined
+      let start = 0
+      for (let i = 0; i <= text.length; i++) {
+        const ch = text[i]
+        if (quote !== undefined) {
+          if (ch === quote) quote = undefined
+        } else if (ch === "'" || ch === '"') quote = ch
+        else if (ch === ";" || i === text.length) {
+          heads.push(
+            text
+              .slice(start, i)
+              .replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, "")
+          )
+          start = i + 1
+        }
+      }
+      return heads
+    }
+    const TX_HEAD =
+      /^(?:begin|start\s+transaction|commit|end|rollback|abort|savepoint|release|prepare\s+transaction)\b/i
+    const SESSION_HEAD =
+      /^(?:set(?!\s+local\b)|reset|discard|listen|prepare|declare|create\s+temp(?:orary)?)\b/i
+    // Аргументи першого виклику `set_config(` у тексті: [] — виклику немає,
+    // undefined — дужки не закрито в цьому вузлі.
+    const setConfigCalls = (text: string): (string[] | undefined)[] => {
+      const calls: (string[] | undefined)[] = []
+      const re = /set_config\(/gi
+      for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+        const args: string[] = []
+        let depth = 0
+        let quote: string | undefined
+        let cur = ""
+        let closed = false
+        for (let i = m.index + m[0].length; i < text.length; i++) {
+          const ch = text[i]!
+          if (quote !== undefined) {
+            if (ch === quote) quote = undefined
+          } else if (ch === "'" || ch === '"') quote = ch
+          else if (ch === "(") depth++
+          else if (ch === ")" && depth === 0) {
+            args.push(cur.trim())
+            closed = true
+            break
+          } else if (ch === ")") depth--
+          else if (ch === "," && depth === 0) {
+            args.push(cur.trim())
+            cur = ""
+            continue
+          }
+          cur += ch
+        }
+        calls.push(closed ? args : undefined)
+      }
+      return calls
+    }
+    // Законний виклик: перший аргумент — літерал імені чи підстановка (не
+    // `$n`), третій — `true` (дія до кінця транзакції).
+    const badSetConfig = (text: string): string[] =>
+      setConfigCalls(text).flatMap((args) =>
+        args !== undefined &&
+        args.length === 3 &&
+        /^(?:'[^']*'|\uE000)$/.test(args[0]!) &&
+        args[2] === "true"
+          ? []
+          : [text.slice(0, 80)]
+      )
+    const shellHits = (text: string): string[] => [
+      ...headsOf(text)
+        .filter((h) => SESSION_HEAD.test(h))
+        .map((h) => `session state: ${h.slice(0, 40)}`),
+      ...(/pg_(?:try_)?advisory_(?:lock|unlock)/i.test(text)
+        ? [`session advisory lock: ${text.slice(0, 40)}`]
+        : []),
+      ...badSetConfig(text).map((t) => `set_config: ${t}`),
+    ]
+
+    it("knows its anchors: the shell and the port exist, the rules see their legitimate places", () => {
+      expect(files).toContain(SHELL)
+      expect(files).toContain(PORT)
+      expect(outside.length).toBeGreaterThan(5)
+    })
+
+    it("classifies statement heads (the rules are not green on an empty set)", () => {
+      const tx = (t: string) => headsOf(t).some((h) => TX_HEAD.test(h))
+      for (const t of [
+        "BEGIN",
+        "  commit",
+        "-- c\nROLLBACK",
+        "SELECT 1; COMMIT",
+        "select 1;END",
+        "start  transaction read only",
+        "PREPARE TRANSACTION 'x'",
+        "SAVEPOINT a",
+        "RELEASE a",
+        "abort",
+      ])
+        expect(tx(t), t).toBe(true)
+      for (const t of [
+        "SELECT 'a; COMMIT'",
+        "SELECT 1",
+        "WITH x AS (SELECT 1) SELECT 1",
+      ])
+        expect(tx(t), t).toBe(false)
+      for (const t of [
+        "SET search_path = x",
+        "reset all",
+        "DISCARD ALL",
+        "LISTEN c",
+        "PREPARE p AS SELECT 1",
+        "DECLARE c CURSOR FOR SELECT 1",
+        "CREATE TEMP TABLE t (a int)",
+        "SELECT pg_advisory_lock(1)",
+        "SELECT pg_catalog.set_config('a', 'b', false)",
+        "SELECT pg_catalog.set_config($1, 'b', true)",
+        "SELECT pg_catalog.set_config('a', $1)",
+      ])
+        expect(shellHits(t), t).not.toEqual([])
+      for (const t of [
+        "SET LOCAL ROLE x",
+        "SELECT pg_advisory_xact_lock(1)",
+        "SELECT pg_catalog.set_config('a', $1, true)",
+        "SELECT pg_catalog.set_config(\uE000, $1, true)",
+      ])
+        expect(shellHits(t), t).toEqual([])
+    })
+
+    // (а) Керувати з'єднанням — лише оболонка й порт.
+    it("(a) touches connect and release only in the shell and the port", () => {
+      const NAMES = new Set(["connect", "release"])
+      const hits: string[] = []
+      const seen: string[] = []
+      for (const f of files) {
+        walk(parse(f), (n) => {
+          const name =
+            ts.isPropertyAccessExpression(n) && !ts.isPrivateIdentifier(n.name)
+              ? n.name.text
+              : ts.isElementAccessExpression(n) &&
+                  ts.isStringLiteralLike(n.argumentExpression)
+                ? n.argumentExpression.text
+                : ts.isBindingElement(n)
+                  ? ts.isIdentifier(n.propertyName ?? n.name)
+                    ? (n.propertyName ?? n.name).getText()
+                    : undefined
+                  : undefined
+          if (name === undefined || !NAMES.has(name)) return
+          if (f === SHELL || f === PORT) seen.push(`${f}: ${name}`)
+          else hits.push(`${f}: ${n.getText().slice(0, 60)}`)
+        })
+      }
+      expect(hits).toEqual([])
+      expect(seen).toContain(`${SHELL}: connect`)
+      expect(seen).toContain(`${SHELL}: release`)
+    })
+
+    // (б) Порт бази — у стані рантайму й в оболонці; з `options.database`
+    // його бере лише `createCommandRuntime`.
+    it("(b) reads the database property only in the shell, the port and createCommandRuntime", () => {
+      const hits: string[] = []
+      const seen: string[] = []
+      const owner = (n: ts.Node): string | undefined => {
+        for (let p = n.parent; p !== undefined; p = p.parent)
+          if (ts.isFunctionDeclaration(p)) return p.name?.text
+        return undefined
+      }
+      for (const f of files) {
+        walk(parse(f), (n) => {
+          const name = ts.isPropertyAccessExpression(n)
+            ? n.name.text
+            : ts.isElementAccessExpression(n) &&
+                ts.isStringLiteralLike(n.argumentExpression)
+              ? n.argumentExpression.text
+              : ts.isBindingElement(n) &&
+                  ts.isIdentifier(n.propertyName ?? n.name)
+                ? (n.propertyName ?? n.name).getText()
+                : undefined
+          if (name !== "database") return
+          const where = `${f}: ${owner(n)}`
+          if (f === SHELL || f === PORT) seen.push(where)
+          else if (f === "runtime.ts" && owner(n) === "createCommandRuntime")
+            seen.push(where)
+          else hits.push(`${where}: ${n.getText().slice(0, 60)}`)
+        })
+      }
+      expect(hits).toEqual([])
+      expect(seen.some((w) => w.startsWith(`${SHELL}: `))).toBe(true)
+      expect(seen).toContain("runtime.ts: createCommandRuntime")
+    })
+
+    // (в) Керування транзакцією — лише в оболонці й порту.
+    it("(c) has no transaction-control statement text outside the shell and the port", () => {
+      const hits: string[] = []
+      const seen: string[] = []
+      for (const f of files) {
+        walk(parse(f), (n) => {
+          const text = sqlText(n)
+          if (text === undefined) return
+          const bad = headsOf(text).filter((h) => TX_HEAD.test(h))
+          if (bad.length === 0) return
+          if (f === SHELL || f === PORT) seen.push(bad[0]!)
+          else hits.push(`${f}: ${text.slice(0, 60)}`)
+        })
+      }
+      expect(hits).toEqual([])
+      // Опора: страж бачить `BEGIN…` і `ROLLBACK` оболонки.
+      expect(seen.some((h) => /^begin/i.test(h))).toBe(true)
+      expect(seen.some((h) => /^rollback/i.test(h))).toBe(true)
+    })
+
+    // (г) Сесійний стан — ніде в src/server: усе, що тіло ставить, діє до
+    // кінця транзакції.
+    it("(d) sets no session state anywhere in src/server", () => {
+      const hits: string[] = []
+      let anchor = 0
+      for (const f of files) {
+        walk(parse(f), (n) => {
+          const text = sqlText(n)
+          if (text === undefined) return
+          for (const h of shellHits(text)) hits.push(`${f}: ${h}`)
+          if (/set_config\(/i.test(text)) anchor++
+        })
+      }
+      expect(hits).toEqual([])
+      // Опора: законні `set_config(…, true)` оболонки правило бачить.
+      expect(anchor).toBeGreaterThan(3)
+    })
+
+    it("(d) names the role switch and the claims setting only in the shell", () => {
+      const hits: string[] = []
+      const seen: string[] = []
+      for (const f of files) {
+        walk(parse(f), (n) => {
+          const text = sqlText(n)
+          const role =
+            text !== undefined &&
+            /set\s+local\s+role|set_config\(\s*'role'/i.test(text)
+          const claims =
+            ts.isIdentifier(n) && n.text === "SESSION_CLAIMS_SETTING"
+          if (!role && !claims) return
+          if (f === SHELL) seen.push(role ? "role" : "claims")
+          else hits.push(`${f}: ${n.getText().slice(0, 60)}`)
+        })
+      }
+      expect(hits).toEqual([])
+      expect(seen).toContain("role")
+      expect(seen).toContain("claims")
+    })
+
+    // (д) Створення рантайму й порожні claims — закритий перелік.
+    it("(e) starts the runtime transaction only in inspect and uses NO_CLAIMS only where listed", () => {
+      // Службові транзакції без claims користувача: кожна — з причиною.
+      const NO_CLAIMS_OWNERS: Record<string, string> = {
+        "runtime.ts: principalSession": "ключ входу ще не дав claims",
+        "runtime.ts: STORAGE_READ": "читання сховища файлів — без користувача",
+        "runtime.ts: inShortWrite": "запис сховища файлів — без користувача",
+        "transaction.ts: runEnroll": "вхід за ключем: claims ще немає",
+      }
+      // Власник — функція чи стала верхнього рівня, не локальна змінна.
+      const owner = (n: ts.Node): string | undefined => {
+        for (let p = n.parent; p !== undefined; p = p.parent) {
+          if (ts.isFunctionDeclaration(p)) return p.name?.text
+          if (
+            ts.isVariableDeclaration(p) &&
+            ts.isIdentifier(p.name) &&
+            ts.isSourceFile(p.parent.parent.parent)
+          )
+            return p.name.text
+        }
+        return undefined
+      }
+      const hits: string[] = []
+      const startSeen: string[] = []
+      const claimsSeen = new Set<string>()
+      for (const f of files) {
+        walk(parse(f), (n) => {
+          if (!ts.isIdentifier(n)) return
+          if (n.text === "inStartTransaction" && f !== SHELL) {
+            if (ts.isImportSpecifier(n.parent)) return
+            if (f === "runtime.ts" && owner(n) === "inspect") startSeen.push(f)
+            else hits.push(`${f}: inStartTransaction in ${owner(n)}`)
+          }
+          if (n.text === "NO_CLAIMS" && f !== SHELL) {
+            if (ts.isImportSpecifier(n.parent)) return
+            const where = `${f}: ${owner(n)}`
+            if (ts.isVariableDeclaration(n.parent) && n.parent.name === n)
+              return // оголошення сталої
+            if (where in NO_CLAIMS_OWNERS) claimsSeen.add(where)
+            else hits.push(where)
+          }
+        })
+      }
+      expect(hits).toEqual([])
+      expect(startSeen).toHaveLength(1)
+      expect([...claimsSeen].sort()).toEqual(
+        Object.keys(NO_CLAIMS_OWNERS).sort()
+      )
+    })
+
+    // (ґ) Вхід у з'єднання вузький: усе, що не в переліку, — внутрішнє.
+    it("(g) exports from the shell only the listed names", () => {
+      const ALLOWED: Record<string, string> = {
+        inTransaction: "єдиний вхід T3 у з'єднання",
+        inStartTransaction: "створення рантайму (лише `inspect`)",
+        TransactionMode: "тип режиму",
+        Transaction: "тип черги для фаз (hook-context, phase)",
+        Outcome: "тип результату `runAttempts`",
+        runAttempts:
+          "повтор для режиму `write`; рантайм задає дедлайн (Р-368-3)",
+        Send: "тип відправника тіла",
+        ShellBody: "тип тіла для `inShortWrite` і читань",
+        ShellRole: "тип закритого переліку ролей",
+        BudgetExpired: "ознака вичерпаного бюджету (runtime.ts)",
+        INTERNAL: "відмова `command.internal` для тіла",
+        TIMEOUT: "відмова `command.timeout` для тіла",
+        statement: "конструктор оператора тіла",
+        readSetupStatement:
+          "лише тести: DB-тести designer відтворюють налаштування читання",
+        endFailed: "лише тести: модульні тести оболонки",
+        shellDefect: "лише тести: модульні тести перевірки відправника",
+      }
+      const sf = parse(SHELL)
+      const exported: string[] = []
+      for (const st of sf.statements) {
+        const isExport = ts.canHaveModifiers(st)
+          ? (ts.getModifiers(st) ?? []).some(
+              (m) => m.kind === ts.SyntaxKind.ExportKeyword
+            )
+          : false
+        if (isExport) {
+          if (ts.isVariableStatement(st))
+            for (const d of st.declarationList.declarations)
+              exported.push(d.name.getText())
+          else if (
+            (ts.isFunctionDeclaration(st) ||
+              ts.isClassDeclaration(st) ||
+              ts.isTypeAliasDeclaration(st) ||
+              ts.isInterfaceDeclaration(st)) &&
+            st.name !== undefined
+          )
+            exported.push(st.name.text)
+        }
+        if (ts.isExportDeclaration(st) && st.exportClause !== undefined) {
+          if (ts.isNamedExports(st.exportClause))
+            for (const e of st.exportClause.elements) exported.push(e.name.text)
+        }
+      }
+      expect(exported.filter((e) => !(e in ALLOWED))).toEqual([])
+      // Опора: кожне ім'я переліку справді експортується (перелік не застарів).
+      expect(Object.keys(ALLOWED).filter((e) => !exported.includes(e))).toEqual(
+        []
+      )
+    })
+  })
 })

@@ -78,7 +78,7 @@ const STATEMENT_TIMEOUT =
 // би межу зовсім.
 const timeoutMs = (remaining: number) => Math.max(1, Math.ceil(remaining))
 
-export const COMMIT = statement("COMMIT")
+const COMMIT = statement("COMMIT")
 const ROLLBACK = statement("ROLLBACK")
 
 // Claims і кожне закріплене налаштування T0 — одним оператором (спека П4 §6.5 крок 2): текст
