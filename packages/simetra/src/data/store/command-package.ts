@@ -132,11 +132,11 @@ export function performableAction(name: string): PerformableAction {
   )
 }
 
-// Виправлення називає точний вхід, а не «виконавця команди»: для `post` і
-// `unpost` це пакети проведення (К6a), решта — не команди записувача взагалі.
+// Виправлення називає, що робити споживачу, а не внутрішню віху: для `post`
+// і `unpost` записувача проведення ще немає, решта — не команди записувача.
 function notPerformableFix(name: string): string {
   if (name === "post" || name === "unpost")
-    return `"${name}" arrives with the posting packages (К6a); the writer has no entry for it before then`
+    return `"${name}" is run by a posting writer that does not exist yet; post the document on the server or through another entry if you have one, otherwise wait for it`
   if (name === "read")
     return `"read" is not a command: read rows through a view (core.view), not perform`
   return `"${name}" is not a command of the writer and has no writer entry; the writer never performs it`
@@ -170,14 +170,28 @@ const markOf = (payload: CommandPayload): boolean => {
 /**
  * The checks of one call, made once for the whole call (also for an empty
  * selection): the form of the target (a selection only for a row action, each
- * element a row), the direction of the mark and the unsupported
- * `tabularSections`. Throws a `TypeError` (`data.perform-<case>`).
+ * element a row), the payload (an object or `undefined`), the direction of
+ * the mark and the unsupported `tabularSections`. Throws a `TypeError` (`data.perform-<case>`).
  */
 export function checkCall(
   action: PerformableAction,
   target: unknown,
-  payload: CommandPayload = {}
+  rawPayload?: unknown
 ): void {
+  // `null`, рядок чи масив не ловить типовий параметр: без цієї перевірки
+  // далі впав би нативний TypeError без коду.
+  if (
+    rawPayload !== undefined &&
+    (typeof rawPayload !== "object" ||
+      rawPayload === null ||
+      Array.isArray(rawPayload))
+  )
+    refuse(
+      "data.perform-payload-invalid",
+      `perform: "${action}" got a payload that is not an object. The payload ` +
+        `is an object or undefined; pass { values } or { mark } (or omit it)`
+    )
+  const payload = (rawPayload ?? {}) as CommandPayload
   const wanted = WRITER_ACTIONS[action].performs
   const fits = Array.isArray(target)
     ? wanted === "row" && target.every(isRow)

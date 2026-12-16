@@ -220,6 +220,52 @@ describe("perform: caller errors", () => {
     }
   )
 
+  it.each([
+    ["null", null],
+    ["a string", "values"],
+    ["a number", 5],
+    ["an array", []],
+  ])("a payload that is %s is a coded TypeError", async (_n, payload) => {
+    const t = await opened()
+    for (const [action, target] of [
+      ["update", t.target(1)],
+      ["markDeletion", t.target(1)],
+      ["create", { new: true as const }],
+    ] as const) {
+      const error = failure(() =>
+        t.h.core.perform(TASK, action, target, payload as never)
+      )
+      expect(error).toBeInstanceOf(TypeError)
+      expect((error as Error).message).toContain("data.perform-payload-invalid")
+    }
+    expect(t.runs).toHaveLength(0)
+    t.unsubscribe()
+  })
+
+  // Перший елемент — правильний рядок, тож відмовляє лише перевірка рівня
+  // виклику (`every(isRow)`), а не перевірка цілі.
+  it.each([[5], [null], [{ new: true }]])(
+    "a selection with a good row and then %j is a target-mismatch before any run",
+    async (bad) => {
+      const t = await opened()
+      const error = failure(() =>
+        t.h.core.perform(
+          TASK,
+          "update",
+          [t.target(1), bad] as unknown as readonly {
+            key: string
+            expectedVersion: number
+          }[],
+          { values: { title: "x" } }
+        )
+      )
+      expect(error).toBeInstanceOf(TypeError)
+      expect((error as Error).message).toContain("data.perform-target-mismatch")
+      expect(t.runs).toHaveLength(0)
+      t.unsubscribe()
+    }
+  )
+
   it("the fixes of the refusals name the exact entry", async () => {
     const t = await opened()
     const message = (action: string) =>
@@ -228,7 +274,8 @@ describe("perform: caller errors", () => {
           t.h.core.perform(TASK, action, t.target(1), { values: {} })
         ) as Error
       ).message
-    expect(message("post")).toContain("posting packages")
+    expect(message("post")).toContain("posting writer that does not exist yet")
+    expect(message("post")).not.toContain("К6a")
     const unknown = message("frobnicate")
     for (const name of ["update", "create", "markDeletion"])
       expect(unknown).toMatch(new RegExp(`Pass one of [^(]*\\b${name}\\b`))
@@ -346,6 +393,39 @@ describe("perform: the inputs of the local noop", () => {
       t.unsubscribe()
     }
   )
+
+  // Стан, де `keyBusy` істинне, а запису журналу немає: «Скасувати» відмови,
+  // поки перечитування підтвердження відмови ще тримає ключ. Підтверджений
+  // рядок має позначку = `mark`, тож без `busy` намір губився б як `noop`.
+  it("a key held by the re-read of a cancelled refusal is not a noop", async () => {
+    const t = await opened()
+    t.port.refuse = { code: "command.forbidden" } as CommandError
+    t.h.fake.hold = () => true
+    const first = t.h.core.perform(TASK, "markDeletion", t.target(1), {
+      mark: true,
+    })
+    expect((await first.settled).ok).toBe(false)
+    await settle()
+    t.port.refuse = undefined
+    const shown = t.row(1)
+    expect(shown.mutation?.state).toBe("failed")
+    shown.mutation!.cancel!()
+    await settle()
+    // Запису журналу вже немає, перечитування ще тримає ключ.
+    expect(t.row(1).mutation).toBeUndefined()
+    expect(t.h.inspect.mutations()).toEqual([])
+    expect(t.h.inspect.keyBusy(TASK, key(1))).toBe(true)
+    expect(t.row(1).values.deletionMark).toBe(false)
+    const second = t.h.core.perform(TASK, "markDeletion", t.target(1), {
+      mark: false,
+    })
+    t.h.fake.hold = undefined
+    t.h.fake.deliverAll()
+    await second.settled
+    await settle()
+    expect(t.runs).toHaveLength(2)
+    t.unsubscribe()
+  })
 
   it("an unconfirmed row (another version epoch) already in the mark is not a noop", async () => {
     const t = await opened()

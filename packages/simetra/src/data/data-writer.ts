@@ -141,7 +141,8 @@ export interface DataWriter {
    * (`data.perform-not-performable`), `delete` until #208
    * (`data.perform-delete-pending`), an action given a target of the wrong
    * form (`data.perform-target-mismatch`), `markDeletion` without a boolean
-   * `mark` (`data.perform-mark-required`), and `tabularSections` in
+   * `mark` (`data.perform-mark-required`), a payload that is neither an
+   * object nor `undefined` (`data.perform-payload-invalid`), and `tabularSections` in
    * `update` or `create` until #806 (`data.perform-tabular-sections-pending`).
    * `DataError` `data.version-required` for an `expectedVersion` that is not
    * a safe integer of at least 1; it is thrown before the `noop` decision.
