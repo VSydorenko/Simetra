@@ -19,6 +19,7 @@ import {
   describeTransaction,
   inMaintenance,
   insert,
+  principalKey,
   principalsLayer,
   profileLayer,
   serviceUser,
@@ -135,7 +136,8 @@ describe("principal key functions", () => {
       "Y",
       noRight,
     ],
-    ["a full-access holder of A, a human", "root", "root", noRight],
+    ["a full-access holder of A, itself (a human)", "root", "root", noRight],
+    ["a full-access holder of A, another human", "root", "stranger", noRight],
     [
       "a full-access holder of A, a system executor of A",
       "root",
@@ -160,7 +162,7 @@ describe("principal key functions", () => {
     ).toEqual(refusal)
   })
 
-  // І-ПМ2-10: сесія з `act`  // І-ПМ2-10: сесія з `act` ключів не видає, не відкликає й не читає — і в
+  // І-ПМ2-10: сесія з `act` ключів не видає, не відкликає й не читає — і в
   // базі, а не лише у фазі T3.
   it.each([
     [
@@ -184,14 +186,23 @@ describe("principal key functions", () => {
       () => ({
         sql: "SELECT count(*)::int AS v FROM simetra.principal_keys_of($1)",
         params: [ids.P],
-        passes: [{ v: 1 }],
+        // Ключ сесії від `serviceUser` і ключ входу, засіяний у кейсі.
+        seed: () => principalKey(tx.client(), ids.P!, { kind: "entry" }),
+        passes: [{ v: 2 }],
       }),
     ],
   ])("%s refuses a session with act", async (_, build) => {
-    const { sql, params, passes } = build()
+    const { sql, params, passes, ...rest } = build()
+    const client = tx.client()
     const run = (claims: Record<string, unknown>) =>
-      commandAs(tx.client(), claims, undefined, sql, { params })
-    expect(await run(human())).toEqual({ rows: passes })
-    expect(await run(agent())).toEqual(noRight)
+      commandAs(client, claims, undefined, sql, { params })
+    await client.query("SAVEPOINT act_case")
+    try {
+      if ("seed" in rest) await rest.seed()
+      expect(await run(human())).toEqual({ rows: passes })
+      expect(await run(agent())).toEqual(noRight)
+    } finally {
+      await client.query("ROLLBACK TO SAVEPOINT act_case")
+    }
   })
 })
