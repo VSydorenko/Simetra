@@ -602,6 +602,7 @@ export const catalogKind: KindDefinition = {
   keyOrder: keyOrderOf(catalogSchema),
   referenceable: true,
   compositeIndexes: true,
+  saveMode: "autosave",
   search: {
     defaultFields(obj) {
       // Поле представлення — реквізит, який вказує `mainPresentation`; якщо

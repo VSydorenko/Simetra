@@ -14,6 +14,7 @@ import type { LocalizedString } from "../schemas/localized-string"
 import type { MetadataKind } from "../schemas/metadata-kind"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import { parsePublicRead, type PublicRead } from "../schemas/public-read"
+import type { SaveMode } from "../schemas/save-mode"
 import type {
   AccessMapping,
   CustomAction,
@@ -535,6 +536,12 @@ export interface KindDefinition {
    * відпадає. Порожній результат — лише оголошені поля.
    */
   search?: { defaultFields(obj: unknown): readonly string[] }
+  /**
+   * Типовий режим збереження картки виду (спека П2 §5): поле `saveMode` є в
+   * схемі лише там, де є цей факт. Вид без факту режиму не має, а об'єкт
+   * без поля й без факту виду — `explicit` (`effectiveSaveMode`).
+   */
+  saveMode?: SaveMode
   /**
    * Вид приймає `trackAuthor` (авторство `createdBy`/`updatedBy` на
    * «Користувачі»): поле є в схемі лише там, де є цей факт, а компілятор

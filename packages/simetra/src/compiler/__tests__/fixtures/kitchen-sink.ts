@@ -376,6 +376,7 @@ export function kitchenSink(): Map<string, string> {
     mainPresentation: "Code",
     // Код числовий: поле пошуку без нормалізованої колонки; найменування — з нею.
     search: { fields: ["code", "description"], mode: "contains" },
+    saveMode: "autosave",
     // Обидві гілки `effects.header`: тут — список (власний і стандартний
     // реквізит), у документа — "all".
     customActions: customActions("update", ["itemNote", "description"], true),
@@ -455,6 +456,7 @@ export function kitchenSink(): Map<string, string> {
       unique: true,
     },
     search: { fields: ["number"], mode: "startsWith" },
+    saveMode: "explicit",
     customActions: customActions("post", "all", true),
     // Обидві форми носія: рядок і шлях через товар до його автора.
     ownership: ["createdBy", ["saleItem", "createdBy"]],
@@ -668,6 +670,7 @@ export function kitchenSink(): Map<string, string> {
     comment: "Ledger",
     // Колонка з недетермінованою колляцією: нормалізована йде під колляцією бази.
     search: { fields: ["note"], mode: "startsWith" },
+    saveMode: "explicit",
     columns: [
       {
         id: id(),
