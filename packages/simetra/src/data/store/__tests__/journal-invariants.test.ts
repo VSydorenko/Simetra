@@ -90,6 +90,14 @@ const judged = (run: (v: Verdict) => void) => {
 }
 const failures = (run: (v: Verdict) => void) =>
   judged(run).filter((j) => !j.pass)
+/** The one failed judgement and its label: a wider pass would hide it. */
+const failed = (run: (v: Verdict) => void, judge?: JudgeName) => {
+  const out = failures(run).filter(
+    (f) => judge === undefined || f.judge === judge
+  )
+  expect(out).toHaveLength(1)
+  return out[0]!.label
+}
 
 const row = (values: Values): RowView => ({
   key: K,
@@ -120,9 +128,9 @@ describe("journal judges: the path of each exception (§5.13)", () => {
   it("ЗП-1 excuses НТП (а) only for the cell of a carrier not cancelled", () => {
     const wire = { values: { title: "m" }, expected: { title: "v" } }
     const of = (c: JudgedCall) =>
-      failures((v) => judgeWire(c, wire, v)).find((f) => f.judge === "НТП (а)")
-    expect(of(queued(false))?.label).toBe("ЗП-1")
-    expect(of(queued(true))?.label).toBeUndefined()
+      failed((v) => judgeWire(c, wire, v), "НТП (а)")
+    expect(of(queued(false))).toBe("ЗП-1")
+    expect(of(queued(true))).toBeUndefined()
   })
 
   it("ЗП-1 excuses НТП (б) only when the fake held the carrier's value", () => {
@@ -138,14 +146,10 @@ describe("journal judges: the path of each exception (§5.13)", () => {
         expected: { title: "v" },
       },
     ]
-    expect(failures((v) => judgeWrite(write("v", m), 0, v))[0]?.label).toBe(
-      "ЗП-1"
-    )
+    expect(failed((v) => judgeWrite(write("v", m), 0, v))).toBe("ЗП-1")
+    expect(failed((v) => judgeWrite(write("x", m), 0, v))).toBeUndefined()
     expect(
-      failures((v) => judgeWrite(write("x", m), 0, v))[0]?.label
-    ).toBeUndefined()
-    expect(
-      failures((v) => judgeWrite(write("v", queued(true)), 0, v))[0]?.label
+      failed((v) => judgeWrite(write("v", queued(true)), 0, v))
     ).toBeUndefined()
   })
 
@@ -163,11 +167,9 @@ describe("journal judges: the path of each exception (§5.13)", () => {
       { key: K, version: 2, own: undefined, fields: ["title"], cells: [] },
       { key: K, version: 3, own, fields: ["title"], cells: [] },
     ]
+    expect(failed((v) => judgeWrite(writes(m(pre(true))), 1, v))).toBe("ЗП-5")
     expect(
-      failures((v) => judgeWrite(writes(m(pre(true))), 1, v))[0]?.label
-    ).toBe("ЗП-5")
-    expect(
-      failures((v) => judgeWrite(writes(m(pre(false))), 1, v))[0]?.label
+      failed((v) => judgeWrite(writes(m(pre(false))), 1, v))
     ).toBeUndefined()
   })
 
@@ -201,7 +203,7 @@ describe("journal judges: the path of each exception (§5.13)", () => {
         before: [[older, over.state ?? "failed", true]],
       })
     const label = (older: JudgedCall, newer: JudgedCall) =>
-      failures((v) => judgeCovered([older, newer], v))[0]?.label
+      failed((v) => judgeCovered([older, newer], v))
 
     it("stays: the key was busy at the call", () => {
       const older = f()
@@ -238,17 +240,16 @@ describe("journal judges: the path of each exception (§5.13)", () => {
       })
 
     it("excuses a call without a base that carries the fields of the refusal", () => {
-      expect(
-        failures((v) => judgeReplaced(by({ title: "c" }), [older], v))[0]?.label
-      ).toBe("ЗП-3")
+      expect(failed((v) => judgeReplaced(by({ title: "c" }), [older], v))).toBe(
+        "ЗП-3"
+      )
     })
     it("not another field, nor another cell", () => {
       expect(
-        failures((v) => judgeReplaced(by({ notes: "c" }), [older], v))[0]?.label
+        failed((v) => judgeReplaced(by({ notes: "c" }), [older], v))
       ).toBeUndefined()
       expect(
-        failures((v) => judgeReplaced(by({ title: 1 }, "line"), [older], v))[0]
-          ?.label
+        failed((v) => judgeReplaced(by({ title: 1 }, "line"), [older], v))
       ).toBeUndefined()
     })
     it("a covering call passes", () => {
@@ -272,8 +273,8 @@ describe("journal judges: the path of each exception (§5.13)", () => {
         busyAt,
         before: [[f, "failed", true]],
       })
-    expect(failures((v) => judgeFull(m(true), v))[0]?.label).toBe("ЗП-3")
-    expect(failures((v) => judgeFull(m(false), v))[0]?.label).toBeUndefined()
+    expect(failed((v) => judgeFull(m(true), v))).toBe("ЗП-3")
+    expect(failed((v) => judgeFull(m(false), v))).toBeUndefined()
   })
 
   describe("ЗП-4 of the action table", () => {
@@ -286,7 +287,7 @@ describe("journal judges: the path of each exception (§5.13)", () => {
         ...over,
       })
     const label = (c: JudgedCall, shown: RowView | undefined) =>
-      failures((v) => judgeActions([c], () => shown, v))[0]?.label
+      failed((v) => judgeActions([c], () => shown, v))
 
     it("excuses a one-field conflict with a known server offering cancel only", () => {
       expect(
@@ -326,8 +327,7 @@ describe("journal judges: the path of each exception (§5.13)", () => {
       made: undefined,
       ...over,
     })
-    const label = (a: JudgedAction) =>
-      failures((v) => judgeAction(a, v))[0]?.label
+    const label = (a: JudgedAction) => failed((v) => judgeAction(a, v))
 
     it("excuses cancel with a changed server, not a cancel that was not held", () => {
       expect(label(act({ now: { value: "y" } }))).toBe("ЗП-4")
