@@ -6,6 +6,7 @@ import {
   type RuntimeCatalog,
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { recordingSink, shapesOf } from "./diagnostics-support"
 import { createCommandRuntime } from "../runtime"
 import { fakeDatabase, failureOf } from "./fake-database"
 import { commandObject } from "./fixtures"
@@ -98,11 +99,11 @@ async function ensureCalls(over: Override = () => undefined) {
   const db = fakeDatabase({
     query: (text, params) => over(text, params) ?? answer(text, storageCatalog),
   })
-  const log = vi.fn()
+  const log = recordingSink()
   const runtime = await createCommandRuntime({
     database: db.database,
     catalog: storageCatalog,
-    log,
+    diagnostics: log,
   })
   const connects = db.calls.flatMap((c, i) => ("connect" in c ? [i] : []))
   return { runtime, log, calls: db.calls.slice(connects[1]) }
@@ -189,7 +190,7 @@ describe("a short read on the shell", () => {
     expect(await failureOf(runtime.authorizeChannels(session, []))).toEqual({
       code: "command.unavailable",
     })
-    expect(log).toHaveBeenCalledTimes(1)
+    expect(shapesOf(log)).toHaveLength(1)
   })
 })
 
@@ -278,13 +279,13 @@ describe("a short write on the shell (rows 5, 10)", () => {
             : answer(text, storageCatalog)
         },
       })
-      const log = vi.fn()
+      const log = recordingSink()
       expect(
         await failureOf(
           createCommandRuntime({
             database: db.database,
             catalog: storageCatalog,
-            log,
+            diagnostics: log,
           })
         )
       ).toEqual({ code: "command.unavailable" })

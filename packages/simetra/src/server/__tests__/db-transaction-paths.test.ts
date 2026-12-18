@@ -5,7 +5,15 @@ import {
   runtimeCatalogSchema,
   type RuntimeCatalog,
 } from "simetra/model"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
+import {
+  anomaly,
+  batchesOf,
+  databaseError,
+  recordingSink,
+  shape,
+  type Shape,
+} from "./diagnostics-support"
 import { createCommandRuntime } from "../runtime"
 import { FileAttachFailure } from "../transaction"
 import { fakeDatabase, type Call } from "./fake-database"
@@ -79,7 +87,8 @@ type Verdict = string
 
 interface Observed {
   calls: string[]
-  log: unknown[][]
+  /** Пакети журналу виклику в зіставній формі (Р-368-16). */
+  log: Shape[][]
   verdict: Verdict
 }
 
@@ -153,11 +162,11 @@ async function boot(
         ? { error: fault.connect }
         : undefined,
   })
-  const log = vi.fn()
+  const log = recordingSink()
   const runtime = await createCommandRuntime({
     database: db.database,
     catalog: options.catalog,
-    log,
+    diagnostics: log,
   })
   db.calls.splice(0)
   log.mockClear()
@@ -177,7 +186,7 @@ function onRuntime(
   return async (fault) => {
     const { db, log, runtime } = await boot(options, fault)
     const verdict = await verdictOf(call(runtime), ok)
-    return { calls: labelsOf(db.calls), log: log.mock.calls, verdict }
+    return { calls: labelsOf(db.calls), log: batchesOf(log), verdict }
   }
 }
 
@@ -211,11 +220,11 @@ const inspectPath: Path = {
         fault.connect !== undefined ? { error: fault.connect } : undefined,
     })
     if (fault.release !== undefined) releaseThrows(db.database, fault.release)
-    const log = vi.fn()
+    const log = recordingSink()
     const verdict = await verdictOf(
-      createCommandRuntime({ database: db.database, catalog, log })
+      createCommandRuntime({ database: db.database, catalog, diagnostics: log })
     )
-    return { calls: labelsOf(db.calls), log: log.mock.calls, verdict }
+    return { calls: labelsOf(db.calls), log: batchesOf(log), verdict }
   },
 }
 
@@ -502,16 +511,20 @@ const ensurePath: Path = {
         }
       },
     }
-    const log = vi.fn()
+    const log = recordingSink()
     const verdict = await verdictOf(
-      createCommandRuntime({ database, catalog: storageCatalog, log })
+      createCommandRuntime({
+        database,
+        catalog: storageCatalog,
+        diagnostics: log,
+      })
     )
     // Виклики другого з'єднання: перше — `inspect`.
     const connectAt = db.calls.flatMap((c, i) => ("connect" in c ? [i] : []))
     const second = connectAt[1]!
     return {
       calls: labelsOf(db.calls.slice(second)),
-      log: log.mock.calls,
+      log: batchesOf(log),
       verdict,
     }
   },
@@ -571,7 +584,7 @@ describe.each(PATHS)("transaction path: $name", (path) => {
     const observed = await path.observe({ connect: refused })
     expect(observed.verdict).toBe("command.unavailable")
     expect(observed.calls).toEqual(["connect"])
-    expect(observed.log).toEqual([[{ kind: "database", error: refused }]])
+    expect(observed.log).toEqual([[databaseError(refused)]])
   })
 
   it("BEGIN fails with a database error: command.internal, ROLLBACK, release, logged", async () => {
@@ -581,7 +594,7 @@ describe.each(PATHS)("transaction path: $name", (path) => {
     })
     expect(observed.verdict).toBe("command.internal")
     expect(observed.calls).toEqual([...through(path, "begin"), ...DOOMED])
-    expect(observed.log).toEqual([[{ kind: "database", error: dbError }]])
+    expect(observed.log).toEqual([[databaseError(dbError)]])
   })
 
   it.skipIf(path.setup.length === 0)(
@@ -592,7 +605,7 @@ describe.each(PATHS)("transaction path: $name", (path) => {
       })
       expect(observed.verdict).toBe("command.internal")
       expect(observed.calls).toEqual([...through(path, "setup"), ...DOOMED])
-      expect(observed.log).toEqual([[{ kind: "database", error: dbError }]])
+      expect(observed.log).toEqual([[databaseError(dbError)]])
     }
   )
 
@@ -602,7 +615,7 @@ describe.each(PATHS)("transaction path: $name", (path) => {
     })
     expect(observed.verdict).toBe("command.internal")
     expect(observed.calls).toEqual([...bodyThroughFail(path), ...DOOMED])
-    expect(observed.log).toEqual([[{ kind: "database", error: dbError }]])
+    expect(observed.log).toEqual([[databaseError(dbError)]])
   })
 
   it("a body statement loses the connection: command.unavailable, destroy without ROLLBACK, logged", async () => {
@@ -611,7 +624,7 @@ describe.each(PATHS)("transaction path: $name", (path) => {
     })
     expect(observed.verdict).toBe("command.unavailable")
     expect(observed.calls).toEqual([...bodyThroughFail(path), ...DESTROYED])
-    expect(observed.log).toEqual([[{ kind: "database", error: lost }]])
+    expect(observed.log).toEqual([[databaseError(lost)]])
   })
 
   it("25P03 in the body: command.timeout, destroy without ROLLBACK, not logged", async () => {
@@ -635,7 +648,7 @@ describe.each(PATHS)("transaction path: $name", (path) => {
       "COMMIT",
       ...DESTROYED,
     ])
-    expect(observed.log).toEqual([[{ kind: "database", error: lost }]])
+    expect(observed.log).toEqual([[databaseError(lost)]])
   })
 
   it("COMMIT answers ROLLBACK: not a success; the connection is destroyed; logged once", async () => {
@@ -648,9 +661,7 @@ describe.each(PATHS)("transaction path: $name", (path) => {
       "COMMIT",
       "destroy",
     ])
-    expect(observed.log).toEqual([
-      [{ kind: "database", error: expect.any(Error) }],
-    ])
+    expect(observed.log).toEqual([[anomaly()]])
   })
 
   const thrown = new Error(
@@ -664,7 +675,10 @@ describe.each(PATHS)("transaction path: $name", (path) => {
       "COMMIT",
       "release",
     ])
-    expect(observed.log).toEqual([[{ kind: "database", error: thrown }]])
+    // Р-368-16: виняток звільнення після `COMMIT` — `runtime.release-error`.
+    expect(observed.log).toEqual([
+      [shape("runtime.release-error", { attempt: 1, error: thrown })],
+    ])
   })
 
   it("success: the exact statement sequence, COMMIT, release without destroy, nothing logged", async () => {

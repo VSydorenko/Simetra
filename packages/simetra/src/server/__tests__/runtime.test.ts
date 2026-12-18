@@ -6,7 +6,13 @@ import {
   runtimeCatalogSchema,
   type RuntimeObject,
 } from "simetra/model"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
+import {
+  batchesOf,
+  databaseError,
+  recordingSink,
+  shapesOf,
+} from "./diagnostics-support"
 import { ZodError } from "zod"
 import { createCommandRuntime, readRoleOf, sessionKind } from "../runtime"
 import { fakeDatabase, failureOf, type Answer } from "./fake-database"
@@ -131,11 +137,11 @@ function create(
               ? { rows: [{ member: "t" }] }
               : {}),
   })
-  const log = vi.fn()
+  const log = recordingSink()
   const runtime = createCommandRuntime({
     database: db.database,
     catalog,
-    log,
+    diagnostics: log,
     ...options,
   })
   return { db, runtime, log }
@@ -269,7 +275,7 @@ describe("createCommandRuntime", () => {
         text === FACTS.text ? answer : undefined
       )
       expect(await failureOf(runtime)).toEqual({ code: "command.internal" })
-      expect(log).toHaveBeenCalledTimes(1)
+      expect(shapesOf(log)).toHaveLength(1)
       expect(db.calls).toEqual([
         { connect: true },
         BEGIN,
@@ -316,7 +322,7 @@ describe("createCommandRuntime", () => {
         text === APPLIED_FACTS.text ? answer : undefined
       )
       expect(await failureOf(runtime)).toEqual({ code: "command.internal" })
-      expect(log).toHaveBeenCalledTimes(1)
+      expect(shapesOf(log)).toHaveLength(1)
     }
   )
 
@@ -422,7 +428,7 @@ describe("createCommandRuntime", () => {
         text === APPLIED.text ? answer : undefined
       )
       expect(await failureOf(runtime)).toEqual({ code: "command.internal" })
-      expect(log).toHaveBeenCalledTimes(1)
+      expect(shapesOf(log)).toHaveLength(1)
     }
   )
 
@@ -495,15 +501,15 @@ describe("createCommandRuntime", () => {
       query: () => ({}),
       connect: () => ({ error: raw }),
     })
-    const log = vi.fn()
+    const log = recordingSink()
     const runtime = createCommandRuntime({
       database: db.database,
       catalog,
-      log,
+      diagnostics: log,
     })
     expect(await failureOf(runtime)).toEqual({ code: "command.unavailable" })
     expect(db.calls).toEqual([{ connect: true }])
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
+    expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
   // Спека П4 §6.10: без SQLSTATE і без утрати з'єднання — вада драйвера чи T3, не
@@ -527,7 +533,7 @@ describe("createCommandRuntime", () => {
       APPLIED,
       { release: true },
     ])
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
+    expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
   it("maps a refused SET LOCAL ROLE to command.internal and logs it", async () => {
@@ -536,7 +542,7 @@ describe("createCommandRuntime", () => {
       text === ROLE.text ? { error: raw } : undefined
     )
     expect(await failureOf(runtime)).toEqual({ code: "command.internal" })
-    expect(log).toHaveBeenCalledWith({ kind: "database", error: raw })
+    expect(shapesOf(log)).toContainEqual(databaseError(raw))
     expect(db.calls).toEqual([
       { connect: true },
       BEGIN,

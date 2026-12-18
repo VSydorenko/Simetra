@@ -156,7 +156,9 @@ const machineClaims = (user: string, hash: string): SessionClaims => ({
 const rt = (objectModules: Record<string, ObjectModule<object>> = {}) =>
   runtime(env, fromPgPool(env.direct), {
     objectModules,
-    log: (entry) => exposed.push(entry),
+    diagnostics: (records) => {
+      exposed.push(...records)
+    },
   })
 
 /** Відмова виклику як `CommandError`; виняток — у пошук ключів. */
@@ -322,7 +324,9 @@ describe("principal keys through the runtime", () => {
   it("registers in one transaction, enrolls and runs in the principal's scope only", async () => {
     const recorded = recordingDatabase(fromPgPool(env.direct))
     const commands = await runtime(env, recorded.database, {
-      log: (entry) => exposed.push(entry),
+      diagnostics: (records) => {
+        exposed.push(...records)
+      },
     })
     const before = recorded.statements.length
     const reg = await register(commands)
@@ -653,7 +657,9 @@ describe("principal keys through the runtime", () => {
     const machine = await enroll(commands, reg.entry.key)
     const recorded = recordingDatabase(fromPgPool(env.direct))
     const watched = await runtime(env, recorded.database, {
-      log: (entry) => exposed.push(entry),
+      diagnostics: (records) => {
+        exposed.push(...records)
+      },
     })
     const before = recorded.statements.length
     const agent = { ...sessionOf(reg.founder), act: { sub: "agent-1" } }

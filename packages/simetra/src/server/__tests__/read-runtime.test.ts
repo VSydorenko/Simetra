@@ -9,6 +9,12 @@ import {
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  anomaly,
+  batchesOf,
+  databaseError,
+  shapesOf,
+} from "./diagnostics-support"
+import {
   createCommandRuntime,
   type CommandRuntime,
   type CommandRuntimeOptions,
@@ -453,7 +459,7 @@ describe("CommandRuntime.read", () => {
       await failureOf(runtime.read(session, { object: RIGHTS, id: OTHER }))
     ).toEqual({ code: "command.internal" })
     expect(db.calls).toEqual(failed(byId, [ROLLBACK, { release: false }]))
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
+    expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
   it.each(["40001", "40P01"])(
@@ -467,7 +473,7 @@ describe("CommandRuntime.read", () => {
         await failureOf(runtime.read(session, { object: RIGHTS, id: OTHER }))
       ).toEqual({ code: "command.internal" })
       expect(db.calls).toEqual(failed(byId, [ROLLBACK, { release: false }]))
-      expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
+      expect(batchesOf(log)).toEqual([[databaseError(raw)]])
     }
   )
 
@@ -501,7 +507,7 @@ describe("CommandRuntime.read", () => {
       await failureOf(runtime.read(session, { object: RIGHTS, id: OTHER }))
     ).toEqual({ code: "command.unavailable" })
     expect(db.calls).toEqual([{ connect: true }])
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
+    expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
   // Спека П4 §6.10: без SQLSTATE і без утрати з'єднання — вада, не недоступність.
@@ -514,7 +520,7 @@ describe("CommandRuntime.read", () => {
       await failureOf(runtime.read(session, { object: RIGHTS, id: OTHER }))
     ).toEqual({ code: "command.internal" })
     expect(db.calls).toEqual(failed(byId, [{ release: true }]))
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
+    expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
   it("refuses a COMMIT answered ROLLBACK as command.internal, destroys the connection and logs it", async () => {
@@ -530,9 +536,7 @@ describe("CommandRuntime.read", () => {
       await failureOf(runtime.read(session, { object: RIGHTS, id: OTHER }))
     ).toEqual({ code: "command.internal" })
     expect(db.calls).toEqual([...opened(), byId, COMMIT, { release: true }])
-    expect(log.mock.calls).toEqual([
-      [{ kind: "database", error: expect.any(Error) }],
-    ])
+    expect(batchesOf(log)).toEqual([[anomaly()]])
   })
 
   it("fails a row of the wrong shape as command.internal and logs it", async () => {
@@ -544,9 +548,7 @@ describe("CommandRuntime.read", () => {
       await failureOf(runtime.read(session, { object: RIGHTS, id: OTHER }))
     ).toEqual({ code: "command.internal" })
     expect(db.calls).toEqual(failed(byId, [ROLLBACK, { release: false }]))
-    expect(log.mock.calls).toEqual([
-      [{ kind: "database", error: expect.any(Error) }],
-    ])
+    expect(batchesOf(log)).toEqual([[anomaly()]])
   })
 
   it("refuses lines over TABULAR_LINES_MAX as command.invalid with the section path", async () => {
@@ -634,9 +636,7 @@ describe("CommandRuntime.read", () => {
       expect(db.calls).toEqual(
         failed(linkCard, [regions, ROLLBACK, { release: false }])
       )
-      expect(log.mock.calls).toEqual([
-        [{ kind: "database", error: expect.any(Error) }],
-      ])
+      expect(batchesOf(log)).toEqual([[anomaly()]])
     })
   })
 
@@ -901,9 +901,7 @@ describe("CommandRuntime.readParts", () => {
         }
       )
       expect(db.calls).toEqual([...opened(), ROLLBACK, { release: false }])
-      expect(log.mock.calls).toEqual([
-        [{ kind: "database", error: expect.any(Error) }],
-      ])
+      expect(batchesOf(log)).toEqual([[anomaly()]])
     }
   )
 
@@ -984,7 +982,7 @@ describe("CommandRuntime.readParts", () => {
         ROLLBACK,
         { release: false },
       ])
-      expect(log).toHaveBeenCalledTimes(1)
+      expect(shapesOf(log)).toHaveLength(1)
     }
   )
 
@@ -1074,7 +1072,7 @@ describe("CommandRuntime.readParts", () => {
       ],
     })
     expect(db.calls).toEqual([{ connect: true }])
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
+    expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
   // Епоха — перший оператор тіла: тіло кинуло до неї, тож жодної частини
@@ -1094,7 +1092,7 @@ describe("CommandRuntime.readParts", () => {
       ],
     })
     expect(db.calls).toEqual([...opened(), ROLLBACK, { release: false }])
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: refused }]])
+    expect(batchesOf(log)).toEqual([[databaseError(refused)]])
   })
 
   it("gives every part command.internal when the epoch is not 64 hex, with no epoch, and logs the anomaly", async () => {
@@ -1111,13 +1109,8 @@ describe("CommandRuntime.readParts", () => {
       ],
     })
     expect(db.calls).toEqual([...opened(), ROLLBACK, { release: false }])
-    expect(log.mock.calls).toEqual([
-      [
-        {
-          kind: "database",
-          error: new Error("row version epoch is not 64 hex"),
-        },
-      ],
+    expect(batchesOf(log)).toEqual([
+      [databaseError(new Error("row version epoch is not 64 hex"))],
     ])
   })
 
@@ -1654,8 +1647,8 @@ describe("CommandRuntime: частина rights", () => {
         error: { code: "command.internal" },
       })
       expect(result.items[1]!.ok).toBe(true)
-      expect(log).toHaveBeenCalledWith(
-        expect.objectContaining({ kind: "database" })
+      expect(shapesOf(log)).toContainEqual(
+        expect.objectContaining({ name: "runtime.database-error" })
       )
       expect(db.calls.at(-2)).toEqual(COMMIT)
     }

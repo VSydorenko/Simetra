@@ -5,6 +5,7 @@ import {
   type SessionClaims,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
+import { shapesOf } from "./diagnostics-support"
 import { isChannelGrant } from "../signals/grant"
 import { failureOf } from "./fake-database"
 import {
@@ -227,7 +228,7 @@ describe("runtime.authorizeChannels", () => {
       code: "command.internal",
     })
     expect(db.calls.slice(-2)).toEqual([ROLLBACK, { release: false }])
-    expect(log).toHaveBeenCalledTimes(1)
+    expect(shapesOf(log)).toHaveLength(1)
   })
 
   it("a database error of the oracle is mapped and rolls back", async () => {
@@ -254,6 +255,6 @@ describe("runtime.authorizeChannels", () => {
     expect(await failureOf(runtime.authorizeChannels(session, [A]))).toEqual({
       code: "command.internal",
     })
-    expect(log).toHaveBeenCalledTimes(1)
+    expect(shapesOf(log)).toHaveLength(1)
   })
 })

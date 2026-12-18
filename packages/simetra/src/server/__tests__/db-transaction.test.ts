@@ -1,13 +1,21 @@
-import { CommandFailure } from "simetra/model"
+import { CommandFailure, type DiagnosticSink } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { inCall } from "../call-scope"
 import {
-  inStartTransaction,
-  inTransaction,
+  inStartTransaction as startTransaction,
+  inTransaction as transaction,
   valueOrThrow,
   type ShellBody,
 } from "../db-transaction"
 import { rejectNested } from "../hook-context"
 import { NO_CLAIMS, type RuntimeState } from "../transaction"
+import {
+  batchesOf,
+  databaseError,
+  recordingSink,
+  shape,
+  shapesOf,
+} from "./diagnostics-support"
 import { fakeDatabase, type Answer } from "./fake-database"
 import { catalog } from "./fixtures"
 
@@ -26,15 +34,29 @@ afterEach(() => {
 const dbError = { code: "53200", message: "out of memory" }
 const lost = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })
 
+/**
+ * Кожна транзакція тесту — власний виклик рантайму (Р-368-16): її пакет
+ * журналу йде в приймач `testSink` стану (поле лише тесту, переживає
+ * `{ ...state }`).
+ */
+const sinkOf = (source: object): DiagnosticSink =>
+  (source as { testSink?: DiagnosticSink }).testSink ?? (() => undefined)
+const inTransaction = ((state: RuntimeState, ...rest: unknown[]) =>
+  inCall(sinkOf(state), () =>
+    (transaction as (...args: unknown[]) => Promise<unknown>)(state, ...rest)
+  )) as typeof transaction
+const inStartTransaction: typeof startTransaction = (source, body) =>
+  inCall(sinkOf(source), () => startTransaction(source, body))
+
 function stateOf(
   query: (text: string) => Answer | undefined = () => undefined
 ) {
   const db = fakeDatabase({ query: (text) => query(text) ?? {} })
-  const log = vi.fn()
+  const log = recordingSink()
   const state = {
     database: db.database,
     catalog,
-    log,
+    testSink: log,
     readTimeout: 15_000,
     readBudgetMs: 15_000,
     budgetMs: 60_000,
@@ -117,10 +139,9 @@ describe("modes read and snapshot", () => {
       )
       expect(codeOf(result)).toBe("command.internal")
       expect(db.calls.at(-1)).toEqual({ release: true })
-      expect(log).toHaveBeenCalledWith({
-        kind: "database",
-        error: new Error("COMMIT answered ROLLBACK"),
-      })
+      expect(shapesOf(log)).toEqual([
+        databaseError(new Error("COMMIT answered ROLLBACK")),
+      ])
     }
   )
 
@@ -249,7 +270,7 @@ describe("modes read and snapshot", () => {
       }).then(valueOrThrow)
     )
     expect(codeOf(result)).toBe("command.internal")
-    expect(log).toHaveBeenCalledWith({ kind: "database", error: boom })
+    expect(shapesOf(log)).toEqual([databaseError(boom)])
   })
 })
 
@@ -315,7 +336,21 @@ describe("the statement sender refuses shell verbs (I-368-9)", () => {
       db.calls.some((c) => "text" in c && c.text.includes("SELECT 1; COMMIT"))
     ).toBe(false)
     expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
-    expect(log).toHaveBeenCalledTimes(1)
+    // Вада оболонки — аномалія: подія без ідентифікаторів бази, текст — у причині.
+    expect(batchesOf(log)).toEqual([
+      [
+        {
+          name: "runtime.database-error",
+          attempt: 1,
+          cause: {
+            kind: "exception",
+            message: expect.stringMatching(
+              /^statement text starts with "commit"/i
+            ),
+          },
+        },
+      ],
+    ])
   })
 })
 
@@ -339,17 +374,16 @@ describe("mode write", () => {
 
   it("a lost connection after COMMIT was sent is unavailable with commitUnknown, even when a late call refused in the meantime (I-368-3, I-368-10)", async () => {
     const nested: unknown[] = []
-    const { db, state, log } = stateOf((text) =>
-      text === "COMMIT" ? { error: lost } : undefined
-    )
-    // Журнал, який кличе рантайм у проміжку `BEGIN`…`COMMIT`: той самий
-    // асинхронний контекст — вкладений виклик.
-    log.mockImplementation(() => {
+    // Виклик рантайму, поки `COMMIT` у порту: той самий асинхронний
+    // контекст — вкладений виклик.
+    const { db, state } = stateOf((text) => {
+      if (text !== "COMMIT") return undefined
       try {
         rejectNested()
       } catch (error) {
         nested.push(error)
       }
+      return { error: lost }
     })
     const outcome = await inTransaction(state, "write", WRITE(), async () => 1)
     expect(nested).toEqual([new CommandFailure({ code: "command.nested" })])
@@ -418,15 +452,8 @@ describe("mode write", () => {
       }),
       exit: "end",
     })
-    expect(log.mock.calls).toEqual([
-      [
-        {
-          kind: "database",
-          error: expect.objectContaining({
-            message: expect.stringMatching(/^transaction body already exited:/),
-          }),
-        },
-      ],
+    expect(batchesOf(log)).toEqual([
+      [shape("runtime.late-action", { attempt: 1 })],
     ])
     expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(false)
     expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
@@ -536,10 +563,13 @@ describe("the end of a failed attempt (through inTransaction)", () => {
     expect(codeOf(result)).toBe("command.internal")
     expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
     expect(db.calls.filter((c) => "release" in c)).toHaveLength(1)
-    expect(log).toHaveBeenCalledWith({
-      kind: "database",
-      error: new Error("already released"),
-    })
+    expect(shapesOf(log)).toEqual([
+      databaseError(dbError),
+      shape("runtime.release-error", {
+        attempt: 1,
+        error: new Error("already released"),
+      }),
+    ])
   })
 
   it.each([
@@ -631,9 +661,9 @@ describe("the shell keeps what the body, the sender and the entry rely on", () =
   })
 
   it("the start body gets only send and asRole, not the queue", async () => {
-    const { db, log } = stateOf()
+    const { db } = stateOf()
     const keys = await inStartTransaction(
-      { database: db.database, log },
+      { database: db.database },
       async (tx) => Object.keys(tx).sort()
     ).then(valueOrThrow)
     expect(keys).toEqual(["asRole", "send"])
@@ -659,22 +689,22 @@ describe("the shell keeps what the body, the sender and the entry rely on", () =
     )
   })
 
-  // Мітка «з журналу» (рішення архітекторки 18.12): виклик рантайму з
-  // хост-`log` на запис своєї черги дістає власну відмову — не відмову, якої
-  // просило тіло. Тіло, що кинуло її далі, кинуло: пізня дія — без запису П9.
-  it("a refusal the host log got from its own queue's entry is not the body's request: a body that throws it threw, a late call writes no entry", async () => {
+  // Рядок Р-368-7 (14): приймач отримує пакет після кінця виклику, тож
+  // виклик рантайму з нього — нова команда, а не `command.nested` (було:
+  // хост-`log` на запис черги дістав власну відмову).
+  it("a sink that calls the runtime is called after the call: the call is not nested, the operator's code stands", async () => {
     const { state, log } = stateOf((text) =>
       text === SELECT.text
         ? { error: { code: "53200", message: "out of memory" } }
         : undefined
     )
-    let kept: unknown
+    const calls: unknown[] = []
     log.mockImplementation(() => {
-      if (kept !== undefined) return
       try {
         rejectNested()
+        calls.push("not nested")
       } catch (refusal) {
-        kept = refusal
+        calls.push(refusal)
       }
     })
     const outcome = await inTransaction(
@@ -682,51 +712,45 @@ describe("the shell keeps what the body, the sender and the entry rely on", () =
       "write",
       WRITE(),
       async ({ send }) => {
-        await send(SELECT).catch(() => undefined)
-        setTimeout(() => void send(SELECT).catch(() => undefined), 0)
-        throw kept
+        await send(SELECT)
       }
     )
     await drain()
-    expect(kept).toEqual(new CommandFailure({ code: "command.nested" }))
-    // Код — відмова оператора, перша в пам'яті.
+    expect(calls).toEqual(["not nested"])
     expect(outcome).toHaveProperty(
       "terminal.failure.error.code",
       "command.internal"
     )
-    expect(
-      log.mock.calls.some(([entry]) =>
-        String((entry as { error?: Error }).error?.message).includes(
-          "transaction.handle-after-exit"
-        )
-      )
-    ).toBe(false)
+    expect(shapesOf(log)).toEqual([
+      databaseError({ code: "53200", message: "out of memory" }),
+    ])
   })
 
   it("a refusal of the command frame before the body exits is the body's own: a late call is still a journal entry", async () => {
-    const { state, log } = stateOf()
+    // Збережений `send` діє, поки `ROLLBACK` у порту: тіло вже вийшло, а
+    // пакет виклику ще не доставлено (запис після доставки — нікуди).
+    let kept: ShellBody["send"] | undefined
+    const { state, log } = stateOf((text) => {
+      if (text === "ROLLBACK") void kept?.(SELECT).catch(() => undefined)
+      return undefined
+    })
     const outcome = await inTransaction(
       state,
       "write",
       WRITE(),
       async ({ send }) => {
+        kept = send
         // Кадр відмовляє до виходу тіла, тіло виходить саме цією відмовою.
-        setTimeout(() => void send(SELECT).catch(() => undefined), 0)
         rejectNested()
       }
     )
-    await drain()
     expect(outcome).toHaveProperty(
       "terminal.failure.error.code",
       "command.nested"
     )
-    expect(
-      log.mock.calls.some(([entry]) =>
-        String((entry as { error?: Error }).error?.message).includes(
-          "transaction.handle-after-exit"
-        )
-      )
-    ).toBe(true)
+    expect(shapesOf(log)).toEqual([
+      shape("runtime.late-action", { attempt: 1 }),
+    ])
   })
 
   it.each([
@@ -740,18 +764,26 @@ describe("the shell keeps what the body, the sender and the entry rely on", () =
       (tx: {
         close(
           error: { code: "command.unavailable" },
-          entry: { kind: "database"; error: unknown }
+          detail: {
+            name: "runtime.database-error"
+            database: object
+            error: unknown
+          }
         ): CommandFailure
       }) => {
         throw tx.close(
           { code: "command.unavailable" },
-          { kind: "database", error: new Error("odd") }
+          {
+            name: "runtime.database-error",
+            database: {},
+            error: new Error("odd"),
+          }
         )
       },
       "command.unavailable",
     ],
   ])(
-    "%s: the refusal is recorded before its journal entry, so a host log that calls the runtime does not take its place",
+    "%s: the refusal and its journal entry stand; a sink that calls the runtime does not take the refusal's place",
     async (_, act, code) => {
       const { state, log } = stateOf()
       log.mockImplementation(() => rejectNested())
@@ -764,6 +796,7 @@ describe("the shell keeps what the body, the sender and the entry rely on", () =
         }
       )
       expect(outcome).toHaveProperty("terminal.failure.error.code", code)
+      expect(shapesOf(log)).toEqual([databaseError(new Error("odd"))])
     }
   )
 })

@@ -1,4 +1,10 @@
-import { BATCH_MAX, CommandFailure, TABULAR_LINES_MAX } from "simetra/model"
+import {
+  BATCH_MAX,
+  CommandFailure,
+  TABULAR_LINES_MAX,
+  causeOf,
+  type DiagnosticRecord,
+} from "simetra/model"
 import type {
   HookContext,
   HookOperation,
@@ -6,6 +12,7 @@ import type {
   Operation,
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { batchesOf, hookError, hookFailure, shape } from "./diagnostics-support"
 import { prepareRead } from "../read"
 import {
   createCommandRuntime,
@@ -643,9 +650,7 @@ describe("draft of beforeWrite", () => {
         code: "command.internal",
       })
       expect(db.calls).toEqual(CLOSED)
-      expect(log.mock.calls).toEqual([
-        [{ kind: "hook", error: expect.any(Error) }],
-      ])
+      expect(batchesOf(log)).toEqual([[hookFailure()]])
     }
   )
 
@@ -686,9 +691,7 @@ describe("draft of beforeWrite", () => {
         code: "command.internal",
       })
       expect(db.calls).toEqual(CLOSED)
-      expect(log.mock.calls).toEqual([
-        [{ kind: "hook", error: expect.any(Error) }],
-      ])
+      expect(batchesOf(log)).toEqual([[hookFailure()]])
     }
   )
 
@@ -719,9 +722,7 @@ describe("draft of beforeWrite", () => {
     })
     expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
     expect(db.calls).not.toContainEqual(COMMIT)
-    expect(log.mock.calls).toEqual([
-      [{ kind: "hook", error: expect.any(Error) }],
-    ])
+    expect(batchesOf(log)).toEqual([[hookFailure()]])
   })
 
   it("gives each attempt the original input after a hook changed it", async () => {
@@ -761,9 +762,9 @@ describe("hook failures", () => {
       const boom = new Error("hook defect")
       // Не `vi.fn`: шпигун сам чекає повернену обіцянку (`settledResults`) і
       // приховав би необроблену відмову.
-      const entries: unknown[] = []
-      const sink = async (entry: unknown) => {
-        entries.push(entry)
+      const entries: DiagnosticRecord[] = []
+      const sink = async (records: readonly DiagnosticRecord[]) => {
+        entries.push(...records)
         throw new Error("sink down")
       }
       const { runtime } = await setup(
@@ -776,13 +777,15 @@ describe("hook failures", () => {
               },
             },
           },
-          log: sink,
+          diagnostics: sink,
         }
       )
       expect(await failureOf(runtime.run(session, create))).toEqual({
         code: "command.internal",
       })
-      expect(entries).toEqual([{ kind: "hook", error: boom }])
+      expect(entries.map(({ event, cause }) => [event.name, cause])).toEqual([
+        ["runtime.hook-error", causeOf(boom)],
+      ])
       await new Promise((resolve) => setTimeout(resolve, 5))
       expect(unhandledHere).not.toHaveBeenCalled()
     } finally {
@@ -816,7 +819,7 @@ describe("hook failures", () => {
         ROLLBACK,
         { release: false },
       ])
-      expect(log.mock.calls).toEqual([[{ kind: "hook", error: boom }]])
+      expect(batchesOf(log)).toEqual([[hookError(boom)]])
       expect(action).not.toHaveBeenCalled()
     }
   )
@@ -896,9 +899,9 @@ describe("hook failures", () => {
     expect(log).not.toHaveBeenCalled()
   })
 
-  it("releases once and keeps the code when the host log throws", async () => {
+  it("releases once and keeps the code when the sink throws", async () => {
     const { db, runtime } = await setup(rightsCore, {
-      log: () => {
+      diagnostics: () => {
         throw new TypeError("log down")
       },
       objectModules: {
@@ -1385,7 +1388,7 @@ describe("a ctx call rejected without a failure", () => {
     })
     expect(db.calls).toEqual(CLOSED)
     expect(db.calls).not.toContainEqual(COMMIT)
-    expect(log.mock.calls).toEqual([[{ kind: "hook", error: boom }]])
+    expect(batchesOf(log)).toEqual([[hookError(boom)]])
   })
 
   it("fails the command when a where value getter throws", async () => {
@@ -1599,6 +1602,8 @@ describe("ctx lifetime", () => {
     await runtime.run(session, create)
     db.calls.splice(0)
     log.mockClear()
+    // Р-368-16: виклик уже доставив пакет — запис зловживання йде нікуди
+    // (було: діагностика `hook` на кожен виклик), а відмова — викликачеві.
     expect(await failureOf(kept!.read({ object: RIGHTS, id: OTHER }))).toEqual({
       code: "command.internal",
     })
@@ -1611,13 +1616,7 @@ describe("ctx lifetime", () => {
     void kept!.run(rights())
     await Promise.resolve()
     expect(db.calls).toEqual([])
-    expect(log.mock.calls.map(([entry]) => entry.kind)).toEqual([
-      "hook",
-      "hook",
-      "hook",
-      "hook",
-      "hook",
-    ])
+    expect(log).not.toHaveBeenCalled()
   })
 
   it("rejects a ctx of a running hook used from another command", async () => {
@@ -1628,7 +1627,7 @@ describe("ctx lifetime", () => {
     const first = await createCommandRuntime({
       database: a.database,
       catalog,
-      log: () => {},
+      diagnostics: () => {},
       objectModules: {
         "Catalog.Client": {
           async beforeWrite({ ctx, draft }) {
@@ -1689,9 +1688,7 @@ describe("ctx lifetime", () => {
       ROLLBACK,
       { release: false },
     ])
-    expect(log.mock.calls).toEqual([
-      [{ kind: "hook", error: expect.any(Error) }],
-    ])
+    expect(batchesOf(log)).toEqual([[hookFailure()]])
   })
 
   it("fails a batch whose second hook uses the ctx kept by the first", async () => {
@@ -1728,15 +1725,16 @@ describe("ctx lifetime", () => {
     })
     const result = await runtime.run(session, create)
     expect(result.rows).toHaveLength(1)
-    expect(log.mock.calls).toEqual([
-      [{ kind: "hook", error: expect.any(Error) }],
-      [{ kind: "afterCommit", error: expect.any(CommandFailure) }],
+    // Пакет `afterCommit` — окремий і доставлений, коли дія завершилась; запис
+    // зловживання `ctx` — у пакеті виклику, ще не доставленому.
+    expect(batchesOf(log)).toEqual([
+      [
+        shape("runtime.after-commit-error", {
+          error: new CommandFailure({ code: "command.internal" }),
+        }),
+      ],
+      [hookFailure()],
     ])
-    expect(
-      (log.mock.calls[1]![0] as { error: CommandFailure }).error.error
-    ).toEqual({
-      code: "command.internal",
-    })
   })
 })
 
@@ -1796,7 +1794,11 @@ describe("afterCommit", () => {
     })
     const result = await runtime.run(session, create)
     expect(result.rows).toHaveLength(1)
-    expect(log.mock.calls).toEqual([[{ kind: "defer", error: boom }]])
+    // Пакет `afterCommit` — коли дія завершилась.
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(batchesOf(log)).toEqual([
+      [shape("runtime.after-commit-error", { error: boom })],
+    ])
   })
 })
 

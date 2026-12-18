@@ -15,6 +15,7 @@ import {
   type CommandRuntime,
   type CommandRuntimeOptions,
 } from "../runtime"
+import { recordingSink } from "./diagnostics-support"
 import { fakeDatabase, type Answer, type Call } from "./fake-database"
 import { COMPANY, ID, catalog, rootCatalog } from "./fixtures"
 
@@ -346,11 +347,12 @@ export async function setup(
         ? { error: connectError }
         : undefined,
   })
-  const log = vi.fn()
+  // Журнал виклику — пакети записів (Р-368-16): кожен пакет — один виклик.
+  const log = recordingSink()
   const runtime = await createCommandRuntime({
     database: db.database,
     catalog,
-    log,
+    diagnostics: log,
     ...options,
   })
   db.calls.splice(0)

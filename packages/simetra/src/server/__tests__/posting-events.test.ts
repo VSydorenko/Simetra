@@ -6,6 +6,7 @@ import {
   type RuntimeObject,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
+import { batchesOf, hookFailure } from "./diagnostics-support"
 import { failureOf } from "./fake-database"
 import { ID, OTHER, catalog, commandObject, sample } from "./fixtures"
 import { OPEN, context, session, setup, type Override } from "./harness"
@@ -587,9 +588,7 @@ describe("ctx.reject with shortage", () => {
       },
     })
     expect(await failureOf(result)).toEqual({ code: "command.internal" })
-    expect(log.mock.calls).toEqual([
-      [{ kind: "hook", error: expect.any(Error) }],
-    ])
+    expect(batchesOf(log)).toEqual([[hookFailure()]])
   })
 
   // Перевірене й віддане — одна копія: геттер хука, що міняє значення між

@@ -300,24 +300,30 @@ describe("attachFile", () => {
     expect(error.commitUnknown).toBe(true)
   })
 
-  // Рядок (0) Р-368-7: хост-журнал, який кличе `ctx`, збережений хуком, у
-  // проміжку, коли відповідь на `COMMIT` ще не вирішила долю транзакції.
+  // Рядок (0) Р-368-7: `ctx`, збережений хуком, кличуть у проміжку, коли
+  // відповідь на `COMMIT` ще не вирішила долю транзакції (журнал хоста
+  // тепер приходить після виклику, Р-368-16, тож виклик іде з самого порту).
   // Пізня відмова не займає `terminal`: обрив з'єднання лишається невідомим
   // результатом, а байти файлу видаляти не можна.
   it("keeps commitUnknown when a late ctx call fails while the lost COMMIT is answered", async () => {
     let kept: HookContext | undefined
+    const late: unknown[] = []
     // Два COMMIT старту: перевірка рантайму й ensure рядка прив'язки
     let commits = 0
-    const { runtime, log } = await setup(
-      over((text) =>
-        text === "COMMIT" && commits++ > 1
-          ? {
-              error: Object.assign(new Error("read ECONNRESET"), {
-                code: "ECONNRESET",
-              }),
-            }
-          : undefined
-      ),
+    const { runtime } = await setup(
+      over((text) => {
+        if (text !== "COMMIT" || commits++ <= 1) return undefined
+        try {
+          kept?.reject("late")
+        } catch (error) {
+          late.push(error)
+        }
+        return {
+          error: Object.assign(new Error("read ECONNRESET"), {
+            code: "ECONNRESET",
+          }),
+        }
+      }),
       {
         catalog: storageCatalog,
         objectModules: {
@@ -330,18 +336,6 @@ describe("attachFile", () => {
         },
       }
     )
-    const late: unknown[] = []
-    log.mockImplementation((entry: { kind: string }) => {
-      // Лише на журнал відмови бази, і раз: сама відмова `ctx` теж пише в журнал.
-      if (kept === undefined || entry.kind !== "database" || late.length > 0) {
-        return
-      }
-      try {
-        kept.reject("late")
-      } catch (error) {
-        late.push(error)
-      }
-    })
     const error = await failureOf(runtime.attachFile(session, input))
     expect(late).toHaveLength(1)
     expect(error.error).toEqual({ code: "command.unavailable" })

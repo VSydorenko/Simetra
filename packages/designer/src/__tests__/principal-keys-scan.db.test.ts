@@ -184,7 +184,11 @@ describe("principal keys leave no trace outside the result", () => {
     const commands: CommandRuntime = await runtime(
       env,
       fromPgPool(env.direct),
-      { log: (entry) => exposed.push(entry) }
+      {
+        diagnostics: (records) => {
+          exposed.push(...records)
+        },
+      }
     )
     const founder = await user(env)
     const organization = objectOf(env, {

@@ -3,7 +3,7 @@ import {
   diagnosticEventSchema,
   type DiagnosticRecord,
 } from "simetra/model"
-import { vi } from "vitest"
+import { expect, vi } from "vitest"
 
 /**
  * Приймач журналу тестів: кожен пакет — один виклик `vi.fn`, і кожна подія
@@ -69,3 +69,24 @@ export const shape = (
 /** `runtime.database-error` спроби `attempt` з причиною з `error`. */
 export const databaseError = (error: unknown, attempt = 1) =>
   shape("runtime.database-error", { attempt, error })
+
+/** `runtime.hook-error` спроби `attempt` з причиною з `error`. */
+export const hookError = (error: unknown, attempt = 1) =>
+  shape("runtime.hook-error", { attempt, error })
+
+/**
+ * Аномалія спроби `attempt`: `runtime.database-error`, причина — виняток
+ * (текст задає місце, що її виявило).
+ */
+export const anomaly = (attempt = 1): Shape => ({
+  name: "runtime.database-error",
+  attempt,
+  cause: expect.objectContaining({ kind: "exception" }) as Shape["cause"],
+})
+
+/** Виняток хука чи зловживання `ctx` спроби `attempt`: причина — виняток. */
+export const hookFailure = (attempt = 1): Shape => ({
+  name: "runtime.hook-error",
+  attempt,
+  cause: expect.objectContaining({ kind: "exception" }) as Shape["cause"],
+})
