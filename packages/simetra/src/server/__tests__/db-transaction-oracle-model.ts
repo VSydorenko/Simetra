@@ -62,6 +62,27 @@ export type RollbackAnswer = "tag-ROLLBACK" | "tag-other" | "throw"
  */
 export type Clock = "in-budget" | "partial" | "exhausted"
 
+/** Код повтору всієї транзакції (§6.5): серіалізація чи взаємне блокування. */
+export type RetryCode = "40001" | "40P01"
+
+/**
+ * Спроба 1 перед комбінацією (лише `write`, рішення архітекторки 16.12):
+ * оператор `x` чи `COMMIT` відповів кодом повтору. Наслідок — за чинною
+ * семантикою повтору: `retried` — спроба 2 і є комбінацією добутку;
+ * `exhausted` — спроба 2, остання, відповіла так само; `pause-over` — пауза
+ * `40P01` перетинає дедлайн, і спроби 2 немає. `late` — дія ручки спроби 1 з
+ * її власного продовження (збережений `send`, `abort`, виклик рантайму з
+ * кадру спроби 1) під час спроби 2. `spent` — спроба 1 витратила 40 с
+ * бюджету на відповіді коду: дедлайн спроби 2 той самий.
+ */
+export interface Prior {
+  at: "x" | "commit"
+  code: RetryCode
+  outcome: "retried" | "exhausted" | "pause-over"
+  late: "send" | "abort" | "nested" | undefined
+  spent: boolean
+}
+
 /** Виміри, що задають прогін наперед. */
 export interface Eager {
   mode: Mode
@@ -72,6 +93,8 @@ export interface Eager {
   clock: Clock
   /** Зерно `fc.scheduler`. */
   seed: number
+  /** Спроба 1 з кодом повтору перед комбінацією; немає — одна спроба. */
+  prior?: Prior
 }
 
 /** Відповіді, які прогін читає лише тоді, коли порт їх питає. */
@@ -97,6 +120,11 @@ export const ERRORS: Record<Exclude<Kind, "ok">, unknown> = {
   lost: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
   "25P03": { code: "25P03", message: "idle-in-transaction timeout" },
   "25P04": { code: "25P04", message: "transaction timeout" },
+}
+/** Відповіді коду повтору: мапер повтору їх у журнал не пише. */
+export const RETRY_ERRORS: Record<RetryCode, unknown> = {
+  "40001": { code: "40001", message: "could not serialize access" },
+  "40P01": { code: "40P01", message: "deadlock detected" },
 }
 export const RELEASE_ERROR = new Error("release failed")
 /** Виняток тіла, що не `CommandFailure` (вихід `threw-other`). */
@@ -207,8 +235,57 @@ export const LOGGED: ReadonlySet<Kind | CommitAnswer> = new Set([
   "lost",
 ])
 
-/** Вирок Р-368-10 для комбінації добутку й порядку пізньої дії. */
+/**
+ * Вирок виклику з повтором: спроба 1 з кодом повтору — `ROLLBACK` і пул (відкат
+ * доведено тегом), без запису мапера; далі за наслідком {@link Prior}. Пізня
+ * дія ручки спроби 1 відмовляє без порту й лише пише запис оболонки (тіло
+ * спроби 1 не кинуло власного винятку); на спробу 2 вона не впливає.
+ */
 export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
+  const prior = e.prior
+  if (prior === undefined) return attemptVerdict(e, lazy, seen)
+  const one = [
+    "connect",
+    BEGIN[e.mode],
+    ...SETUP[e.mode],
+    ...(e.mode === "write-attach"
+      ? ["role:simetra_files", "attach", "role:simetra_command"]
+      : []),
+    prior.at === "x" ? "x" : "COMMIT",
+    "ROLLBACK",
+    "release",
+  ]
+  const logs: unknown[] = lazy.releaseThrows ? [RELEASE_ERROR] : []
+  const refused = (code: string, calls: string[]): Expected => ({
+    row: "В2",
+    result: { code, commitUnknown: false },
+    calls,
+    logs,
+  })
+  switch (prior.outcome) {
+    case "pause-over":
+      // Повтор після паузи не встиг би й першого оператора (Ф2).
+      return refused("command.timeout", one)
+    case "exhausted":
+      if (lazy.releaseThrows) logs.push(RELEASE_ERROR)
+      return refused("command.retry-exhausted", [...one, ...one])
+    case "retried": {
+      if (prior.late !== undefined) logs.push(SHELL_ENTRY)
+      // Дедлайн один на всі спроби: частково витрачений бюджет спроби 2 після
+      // витрачених спробою 1 40 с — вичерпаний.
+      const clock = prior.spent && e.clock === "partial" ? "exhausted" : e.clock
+      const next = attemptVerdict({ ...e, clock, prior: undefined }, lazy, seen)
+      return {
+        ...next,
+        calls: [...one, ...next.calls],
+        logs: [...logs, ...next.logs],
+      }
+    }
+  }
+}
+
+/** Вирок Р-368-10 однієї спроби для комбінації добутку й порядку пізньої дії. */
+function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
   const calls = ["connect"]
   const logs: unknown[] = []
   if (lazy.releaseThrows && e.site !== "connect") logs.push(RELEASE_ERROR)

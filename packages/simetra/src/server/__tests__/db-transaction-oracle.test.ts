@@ -15,6 +15,7 @@ import {
   BODY_ERROR,
   ERRORS,
   RELEASE_ERROR,
+  RETRY_ERRORS,
   SHELL_ENTRY,
   SHELL_ENTRY_PREFIX,
   isWrite,
@@ -30,6 +31,7 @@ import {
   type Lazy,
   type Mode,
   type OpState,
+  type Prior,
   type RollbackAnswer,
   type Row,
 } from "./db-transaction-oracle-model"
@@ -239,6 +241,8 @@ interface Observed {
    */
   reentered: boolean
   consulted: Set<LazyDim>
+  /** Довжина журналу порту, коли спрацювала пізня дія ручки спроби 1. */
+  priorLate: number | undefined
 }
 
 /** Ручка тіла, яку бачить адаптер: `abort`, `close` — лише `write`. */
@@ -345,7 +349,22 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   const arrived = (label: string) =>
     new Promise<void>((resolve) => arrivals.set(label, resolve))
 
+  // Спроба з кодом повтору (вимір `prior`): відповіді фіксовані, лінивих
+  // вимірів вона не читає; відповідь коду може витратити бюджет.
+  let attemptNo = 0
+  const fixed = () =>
+    e.prior !== undefined &&
+    (attemptNo === 1 || e.prior.outcome === "exhausted")
+  const priorAnswerOf = (prior: Prior, label: string): Answer =>
+    label === (prior.at === "x" ? "x" : "COMMIT")
+      ? { error: RETRY_ERRORS[prior.code] }
+      : {}
+  const spend = (prior: Prior) => {
+    if (prior.outcome === "pause-over") vi.advanceTimersByTime(BUDGET_MS - 5)
+    else if (prior.spent) vi.advanceTimersByTime(40_000)
+  }
   const answerOf = (label: string): Answer => {
+    if (fixed()) return priorAnswerOf(e.prior!, label)
     if (label === "COMMIT") {
       const commit = read("commit")
       if (commit === "tag-COMMIT") return {}
@@ -374,6 +393,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   // планувальника; звільнення може кинути.
   const database = {
     async connect() {
+      attemptNo++
       const client = await db.database.connect()
       return {
         query(text: string, params?: readonly (string | null)[]) {
@@ -385,13 +405,15 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
           unanswered[index] = db.pending.length - 1
           callTick[index] = tick++
           const answer = answerOf(label)
+          const retryAnswer = fixed() && "error" in answer
           answers[index] =
             "error" in answer
-              ? `throw:${Object.entries(ERRORS).find(([, v]) => v === answer.error)![0]}`
+              ? `throw:${Object.entries({ ...ERRORS, ...RETRY_ERRORS }).find(([, v]) => v === answer.error)![0]}`
               : `tag:${answer.command ?? text.split(" ")[0]}`
           arrivals.get(label)?.()
           void scheduler.schedule(Promise.resolve(), label).then(() => {
             answerTick[index] = tick++
+            if (retryAnswer) spend(e.prior!)
             entry.answer(answer)
           })
           return promise
@@ -435,7 +457,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     readBudgetMs: 15_000,
     budgetMs: BUDGET_MS,
     lockTimeoutMs: 5_000,
-    maxAttempts: 1,
+    maxAttempts: e.prior === undefined ? 1 : 2,
     signalMergeThreshold: 1_000,
   } as unknown as RuntimeState
 
@@ -580,8 +602,66 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     }
   }
 
+  // Спроба 1 з кодом повтору: форма тіла фіксована; пізня дія її ручки —
+  // продовження, заплановане в кадрі спроби 1, яке спроба 2 відпускає на
+  // своєму старті й чекає, доки воно відпрацює.
+  let attemptsSeen = 0
+  let releaseLate: (() => void) | undefined
+  let lateDone: Promise<void> | undefined
+  let priorLate: number | undefined
+  const priorBody = async (prior: Prior, handle: Handle): Promise<string> => {
+    if (e.mode === "write-attach") {
+      await handle.asRole("files")
+      await handle.send(STATEMENTS.attach)
+      await handle.asRole("command")
+    }
+    const late = attemptsSeen === 1 ? prior.late : undefined
+    if (late !== undefined) {
+      const gate = new Promise<void>((resolve) => (releaseLate = resolve))
+      lateDone = gate.then(async () => {
+        priorLate = db.calls.length
+        switch (late) {
+          case "send":
+            await handle.send(STATEMENTS.x).then(noop, noop)
+            break
+          case "abort":
+            try {
+              handle.abort!(LATE_FAILURE)
+            } catch {
+              // відмова ручки — спроба 1 уже завершена
+            }
+            break
+          case "nested":
+            try {
+              rejectNested()
+            } catch {
+              // виклик рантайму з кадру спроби 1 відмовлено
+            }
+            break
+        }
+      })
+    }
+    if (prior.at === "x") await handle.send(STATEMENTS.x)
+    return "value"
+  }
+  const attempts = async (handle: Handle): Promise<string> => {
+    attemptsSeen++
+    const prior = e.prior
+    if (
+      prior !== undefined &&
+      (attemptsSeen === 1 || prior.outcome === "exhausted")
+    ) {
+      return priorBody(prior, handle)
+    }
+    if (releaseLate !== undefined) {
+      releaseLate()
+      await lateDone
+    }
+    return body(handle)
+  }
+
   let shellExit: number | undefined
-  const outcome = enter(e.mode, state, body).then((r) => {
+  const outcome = enter(e.mode, state, attempts).then((r) => {
     shellExit = db.calls.length
     result = r
   })
@@ -592,6 +672,11 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     await flush()
     if (result !== undefined) break
     if (scheduler.count() === 0) {
+      // Пауза повтору `40P01` — таймер: його й лише його ведемо вперед.
+      if (vi.getTimerCount() > 0) {
+        vi.advanceTimersToNextTimer()
+        continue
+      }
       stuck = true
       break
     }
@@ -619,6 +704,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     hostRefusals,
     reentered,
     consulted,
+    priorLate,
   }
 }
 
@@ -720,17 +806,16 @@ const SET_CONFIG = /set_config\((?:'[^']*'|[^'()])*\)/g
 const SHELL_END = new Set(["COMMIT", "ROLLBACK", "prelude"])
 const isValue = (r: Result | undefined) => r !== undefined && "value" in r
 
-function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
-  const found: { property: Property; detail: string }[] = []
-  const flag = (property: Property, detail: string) =>
-    found.push({ property, detail })
-  const queries = o.calls
-    .map((label, index) => ({ label, index, answer: o.answers[index] }))
-    .filter((c) => c.answer !== undefined)
-  const releases = o.calls.flatMap((c, i) =>
-    c === "release" || c === "destroy" ? [i] : []
-  )
+type Query = { label: string; index: number; answer: string | undefined }
 
+/** І-368-11 і І-368-15 після звільнення — для кожної спроби окремо. */
+function checkAttempt(
+  e: Eager,
+  o: Observed,
+  queries: readonly Query[],
+  releases: readonly number[],
+  flag: (property: Property, detail: string) => void
+) {
   // І-368-11: з'єднання невідомого стану не повертається в пул.
   if (e.site !== "connect") {
     // Відмова з SQLSTATE (і на `COMMIT`) стан з'єднання не робить невідомим:
@@ -760,6 +845,40 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
         flag("I-368-11", "pooled without a ROLLBACK or COMMIT tag right before")
       }
     }
+  }
+
+  // І-368-15: після звільнення спроби — жодного її оператора.
+  const released = releases[0]
+  if (released !== undefined) {
+    for (const q of queries.filter((q) => q.index > released)) {
+      flag("I-368-15", `${q.label} reached the port after release`)
+    }
+  }
+}
+
+function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
+  const found: { property: Property; detail: string }[] = []
+  const flag = (property: Property, detail: string) =>
+    found.push({ property, detail })
+  const allQueries = o.calls
+    .map((label, index) => ({ label, index, answer: o.answers[index] }))
+    .filter((c) => c.answer !== undefined)
+  // Спроба — від свого `connect` до наступного: властивості транзакції
+  // судять кожну спробу окремо, результат — остання.
+  const starts = o.calls.flatMap((c, i) => (c === "connect" ? [i] : []))
+  const attempts = starts.map((start, n) => {
+    const end = starts[n + 1] ?? o.calls.length
+    return {
+      queries: allQueries.filter((q) => q.index >= start && q.index < end),
+      releases: o.calls.flatMap((c, i) =>
+        i >= start && i < end && (c === "release" || c === "destroy") ? [i] : []
+      ),
+    }
+  })
+  const { queries } = attempts.at(-1) ?? { queries: allQueries }
+
+  for (const { queries, releases } of attempts) {
+    checkAttempt(e, o, queries, releases, flag)
   }
 
   // І-368-12: кожне налаштування оболонки — до кінця транзакції
@@ -813,12 +932,6 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
     from === undefined ? [] : queries.filter((q) => q.index >= from)
   for (const q of after(o.shellExit)) {
     flag("I-368-15", `${q.label} reached the port after the shell exited`)
-  }
-  const released = releases[0]
-  if (released !== undefined) {
-    for (const q of queries.filter((q) => q.index > released)) {
-      flag("I-368-15", `${q.label} reached the port after release`)
-    }
   }
   for (const q of after(o.bodyExit)) {
     if (SHELL_END.has(q.label)) continue
@@ -918,6 +1031,65 @@ const eagerCombos = (): Eager[] => {
       }
     }
   }
+  return [...out, ...priorCombos()]
+}
+
+/**
+ * Вимір повтору (лише `write`): спроба 1 з кодом повтору на `x` чи `COMMIT`.
+ * Спроба 2 — кожен вихід тіла зі станами `none` і `done` у межах бюджету,
+ * з пізньою дією ручки спроби 1 і без неї; спільний дедлайн — з витраченим
+ * спробою 1 бюджетом; вичерпаний повтор; пауза `40P01` за дедлайном.
+ */
+function priorCombos(): Eager[] {
+  const out: Eager[] = []
+  const of = (
+    mode: Mode,
+    prior: Prior,
+    exit: Exit,
+    state: OpState,
+    clock: Clock = "in-budget"
+  ): Eager => ({
+    mode,
+    site: "body",
+    exit,
+    state,
+    late: undefined,
+    clock,
+    seed: 1,
+    prior,
+  })
+  for (const mode of MODES.filter(isWrite)) {
+    for (const at of ["x", "commit"] as const) {
+      for (const code of ["40001", "40P01"] as const) {
+        const prior = (p: Partial<Prior>): Prior => ({
+          at,
+          code,
+          outcome: "retried",
+          late: undefined,
+          spent: false,
+          ...p,
+        })
+        for (const late of [undefined, "send", "abort", "nested"] as const) {
+          for (const exit of exitsOf(mode)) {
+            for (const state of ["none", "done"] as const) {
+              out.push(of(mode, prior({ late }), exit, state))
+            }
+          }
+        }
+        for (const clock of ["in-budget", "partial"] as const) {
+          for (const state of ["none", "done"] as const) {
+            out.push(of(mode, prior({ spent: true }), "returned", state, clock))
+          }
+        }
+        out.push(of(mode, prior({ outcome: "exhausted" }), "returned", "none"))
+        if (code === "40P01") {
+          out.push(
+            of(mode, prior({ outcome: "pause-over" }), "returned", "none")
+          )
+        }
+      }
+    }
+  }
   return out
 }
 
@@ -964,10 +1136,12 @@ const describeRed = (r: Red) =>
   `${r.property} ${r.e.mode}/${r.e.exit}/${r.e.state}${r.e.late === undefined ? "" : `:${r.e.late}`}` +
   ` site=${r.e.site} kind=${r.lazy.kind} commit=${r.lazy.commit} rollback=${r.lazy.rollback}` +
   ` hostLog=${r.lazy.hostLog} release=${r.lazy.releaseThrows ? "throws" : "ok"}` +
-  ` clock=${r.e.clock} seed=${r.e.seed}: ${r.detail}`
+  ` clock=${r.e.clock} seed=${r.e.seed}` +
+  (r.e.prior === undefined ? "" : ` prior=${fc.stringify(r.e.prior)}`) +
+  `: ${r.detail}`
 
 beforeAll(async () => {
-  vi.useFakeTimers({ toFake: ["performance"] })
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout"] })
   for (const e of eagerCombos()) {
     await explore(e, {}, (lazy, o) => {
       const x = model(e, lazy, o)
@@ -1233,6 +1407,89 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         )
         expect(r.o.log, name).toHaveLength(r.x.logs.length)
       }
+    }
+  })
+
+  // Рішення архітекторки 16.12: повтор `40001`/`40P01` — вимір оракула.
+  // Досяжність: спроба 2 справді йшла, пізня дія спроби 1 справді спрацювала
+  // під час спроби 2 (після її `connect`, до виходу оболонки), повтор
+  // вичерпано, пауза `40P01` у межах бюджету й за ним, спільний дедлайн.
+  it("retry: attempt 2 runs after a retry code of attempt 1; a late action of attempt 1 lands during attempt 2", () => {
+    const reached = (what: string, runsOf: (r: Run) => boolean) =>
+      expect(runs.some(runsOf), what).toBe(true)
+    const connects = (r: Run) =>
+      r.o.calls.flatMap((c, i) => (c === "connect" ? [i] : []))
+    const isShellEntry = ({ error }: LogEntry) =>
+      error instanceof Error && error.message.startsWith(SHELL_ENTRY_PREFIX)
+    for (const at of ["x", "commit"] as const) {
+      for (const code of ["40001", "40P01"] as const) {
+        const prior = (r: Run, p: Partial<Prior>) =>
+          r.e.prior !== undefined &&
+          r.e.prior.at === at &&
+          r.e.prior.code === code &&
+          Object.entries(p).every(
+            ([k, v]) => r.e.prior![k as keyof Prior] === v
+          )
+        const name = `${at}/${code}`
+        reached(
+          `${name}: attempt 2 commits`,
+          (r) =>
+            prior(r, { outcome: "retried" }) &&
+            connects(r).length === 2 &&
+            isValue(r.o.result)
+        )
+        for (const late of ["send", "abort", "nested"] as const) {
+          const during = (r: Run) =>
+            prior(r, { outcome: "retried", late }) &&
+            r.o.priorLate !== undefined &&
+            r.o.priorLate > connects(r)[1]! &&
+            r.o.priorLate < (r.o.shellExit ?? 0)
+          reached(
+            `${name}: late ${late} of attempt 1 during attempt 2`,
+            (r) =>
+              during(r) && isValue(r.o.result) && r.o.log.some(isShellEntry)
+          )
+          // Хост-`log` запису оболонки кличе рантайм у кадрі спроби 1: виклик
+          // відмовлено `command.nested`, спроба 2 від нього не залежить.
+          reached(`${name}: late ${late}, host log refused as nested`, (r) => {
+            const at = r.o.log.findIndex(isShellEntry)
+            return (
+              during(r) &&
+              r.lazy.hostLog &&
+              isValue(r.o.result) &&
+              at >= 0 &&
+              r.o.hostRefusals[at] instanceof CommandFailure &&
+              r.o.hostRefusals[at].error.code === "command.nested"
+            )
+          })
+        }
+        reached(
+          `${name}: retry exhausted`,
+          (r) =>
+            prior(r, { outcome: "exhausted" }) &&
+            connects(r).length === 2 &&
+            codeOf(r.o) === "command.retry-exhausted"
+        )
+        // Спільний дедлайн: витрачені спробою 1 40 с і частковий бюджет
+        // спроби 2 — тайм-аут на межі `COMMIT`, без нижчої межі.
+        reached(
+          `${name}: one deadline for both attempts`,
+          (r) =>
+            prior(r, { spent: true }) &&
+            r.e.clock === "partial" &&
+            connects(r).length === 2 &&
+            codeOf(r.o) === "command.timeout" &&
+            !r.o.calls.includes("prelude")
+        )
+      }
+      reached(
+        `${at}: the 40P01 pause crosses the deadline`,
+        (r) =>
+          r.e.prior?.at === at &&
+          r.e.prior.outcome === "pause-over" &&
+          connects(r).length === 1 &&
+          codeOf(r.o) === "command.timeout"
+      )
     }
   })
 
