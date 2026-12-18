@@ -627,12 +627,11 @@ class Transaction implements TransactionHandle {
    */
   #threw = false
   /**
-   * Відмови, які видала черга (пам'ять, запит тіла до виходу): тіло, що вийшло
-   * однією з них (`abort` ручкою, переданий далі кидок оператора), не кинуло.
-   * Тотожність із пам'яттю цього не скаже: `throw undefined` при порожній
-   * пам'яті й `abort` після чужої відмови.
+   * Відмови, яких просило саме тіло до виходу (`abort`, `close`, `anomaly`,
+   * `refuse`): тіло, що вийшло однією з них, діє ручкою, а не кинуло. Відмова
+   * оператора сюди не входить — її тіло лише передає далі.
    */
-  readonly #issued = new WeakSet<CommandFailure>()
+  readonly #requested = new WeakSet<CommandFailure>()
   /** Ознака «тіло лишило роботу»: дія ручки після виходу тіла, до межі. */
   #leftWork = false
   readonly changes: Change[] = []
@@ -793,9 +792,11 @@ class Transaction implements TransactionHandle {
     this.#exit = outcome.exit
     if (outcome.exit !== "end") {
       const { error } = outcome
-      // Тіло, що вийшло відмовою черги (`abort` ручкою), — не виняток тіла.
+      // Тіло, що вийшло відмовою, якої просило само (`abort` ручкою), діє
+      // ручкою; кинуте — і чужий виняток, і видана чергою відмова оператора
+      // (`Promise.all` відхиляється нею) — запису П9 не дає. Код — з пам'яті.
       this.#threw = !(
-        error instanceof CommandFailure && this.#issued.has(error)
+        error instanceof CommandFailure && this.#requested.has(error)
       )
       // Виняток тіла, що не `CommandFailure`, — запис у кожному рядку вироку.
       if (!(error instanceof CommandFailure)) {
@@ -946,7 +947,6 @@ class Transaction implements TransactionHandle {
   private fail(terminal: Terminal): CommandFailure {
     this.#terminal ??= terminal
     this.#doomed ||= terminal.destroy
-    this.#issued.add(terminal.failure)
     return terminal.failure
   }
 
@@ -984,6 +984,7 @@ class Transaction implements TransactionHandle {
   refuse(error: CommandError): CommandFailure {
     const failure = new CommandFailure(error)
     if (this.#exit === undefined) {
+      this.#requested.add(failure)
       return this.fail({ failure, retry: false, destroy: false })
     }
     // Хост-`log` запису самої черги кличе рантайм: без запису оболонки —
@@ -997,9 +998,11 @@ class Transaction implements TransactionHandle {
   }
 
   #request(action: string, terminal: Terminal): CommandFailure {
-    return this.#exit === undefined
-      ? this.fail(terminal)
-      : this.#late(`${action} was called on the handle`)
+    if (this.#exit === undefined) {
+      this.#requested.add(terminal.failure)
+      return this.fail(terminal)
+    }
+    return this.#late(`${action} was called on the handle`)
   }
 
   /**
