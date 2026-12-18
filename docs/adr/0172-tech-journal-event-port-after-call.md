@@ -3,7 +3,7 @@
 Status: accepted 2026-12-18
 Decided by: architect
 Amends: ADR-0108
-Spec: [Технологічний журнал, зріз А](../superpowers/specs/2026-12-18-tech-journal-design.md) §5.1, §5.2
+Spec: [Технологічний журнал, зріз А](../superpowers/specs/2026-12-18-tech-journal-design.md); [частина «Сервер»](../superpowers/specs/2026-12-18-tech-journal-server-design.md) §5.1, §5.2
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 Status: accepted 2026-12-18
 Decided by: owner
-Spec: [Технологічний журнал, зріз А](../superpowers/specs/2026-12-18-tech-journal-design.md) §5.1, §5.4, §5.6; [П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §6.10
+Spec: [Технологічний журнал, зріз А](../superpowers/specs/2026-12-18-tech-journal-design.md): [частина «Сервер»](../superpowers/specs/2026-12-18-tech-journal-server-design.md) §5.1, §5.4, [частина «Хост»](../superpowers/specs/2026-12-18-tech-journal-host-design.md) §5.5; [П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §6.10
 
 ## Context
 
