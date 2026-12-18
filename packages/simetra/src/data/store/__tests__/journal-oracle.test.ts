@@ -127,6 +127,13 @@ describe("journal model (Б0 #864): the runner and the steps", () => {
     ])
     const versions = run.writes.map((w) => w.version)
     expect(versions).toEqual([...versions].sort((a, b) => a - b))
+    // Версія запису — та, на якій фейк має саме ці значення полів.
+    for (const w of run.writes) {
+      const row = run.fake.row("Catalog.Task", w.key, w.version)
+      expect(row?.version).toBe(w.version)
+      for (const [f, v] of Object.entries(w.values))
+        expect(row?.values[f]).toEqual(v)
+    }
     const last = run.writes[run.writes.length - 1]!
     expect(last.author !== "foreign" && last.author.committed).toBe(true)
     expect(run.fake.row("Catalog.Task", K1)!.version).toBe(last.version)
