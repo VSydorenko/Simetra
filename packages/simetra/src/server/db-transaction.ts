@@ -654,7 +654,10 @@ class Transaction implements TransactionHandle {
    * оператора сюди не входить — її тіло лише передає далі.
    */
   readonly #requested = new WeakSet<CommandFailure>()
-  /** Ознака «тіло лишило роботу»: дія ручки після виходу тіла, до межі. */
+  /**
+   * Ознака «тіло лишило роботу»: дія ручки після виходу тіла. Її читає лише
+   * межа `COMMIT`, тож дія після межі вироку не змінює.
+   */
   #leftWork = false
   readonly changes: Change[] = []
   readonly afterCommit: (() => unknown)[] = []
@@ -682,8 +685,6 @@ class Transaction implements TransactionHandle {
    */
   private readonly deletes = new Set<RuntimeObject>()
   private tail: Promise<unknown> = Promise.resolve()
-  /** Межу `COMMIT` пройдено: пізня дія ручки — лише журнал. */
-  #commitSent = false
   /** `statement_timeout` у силі, мс (режим `write`); `undefined` — до claims. */
   private statementTimeout: number | undefined
   private readBudget: ReadBudget | undefined
@@ -864,11 +865,12 @@ class Transaction implements TransactionHandle {
       // Нижча межа — лише коли далі йде `COMMIT`; її відмова — у пам'яті.
       if (!this.#leftWork) await this.prelude(undefined).catch(() => undefined)
     }
-    // Межа відмов — одна синхронна точка: пам'ять, ознака й `commitSent` без
-    // `await` між ними; відмова до неї — `COMMIT` не йде, лише `ROLLBACK`.
+    // Межа відмов — одна синхронна точка: пам'ять і ознака без `await` до
+    // `client.query(COMMIT)`; відмова до неї — `COMMIT` не йде, лише
+    // `ROLLBACK`. Після неї нового оператора в черзі немає (ручка закрита,
+    // злив позаду), тож `commitSent` маперу дає лише сам `COMMIT`.
     if (this.#leftWork) this.fail(refusal(INTERNAL))
     if (this.#terminal !== undefined) return false
-    this.#commitSent = true
     let answer: { tag: string } | { raw: unknown }
     try {
       answer = {
@@ -1035,13 +1037,13 @@ class Transaction implements TransactionHandle {
 
   /**
    * Єдиний автор наслідків дії ручки після виходу тіла: до порту вона не
-   * йде; до межі `COMMIT` — ознака «тіло лишило роботу», після — лише журнал.
-   * Запис оболонки — коли тіло не кинуло: кинуте тіло вже назвало свою
+   * йде, ставить ознаку «тіло лишило роботу» (її читає лише межа `COMMIT`) і
+   * пише запис оболонки, коли тіло не кинуло: кинуте тіло вже назвало свою
    * відмову. `silent` — дія з журналу цієї черги: лише власна відмова.
    */
   #late(action: string, { silent }: { silent: boolean }): CommandFailure {
     if (!silent) {
-      if (!this.#commitSent) this.#leftWork = true
+      this.#leftWork = true
       if (!this.#threw) this.log(lateEntry(action))
     }
     return new CommandFailure(INTERNAL)
@@ -1115,7 +1117,8 @@ class Transaction implements TransactionHandle {
     try {
       return await this.client.query(text, params)
     } catch (raw) {
-      throw this.refused(this.map(raw, phase, this.#commitSent))
+      // `COMMIT` черга шле повз цей метод: оператор тут — завжди до межі.
+      throw this.refused(this.map(raw, phase, false))
     }
   }
 }
