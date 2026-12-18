@@ -1,0 +1,113 @@
+import fc from "fast-check"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { interruptWithin, modelRun, settleRuns } from "./core-support"
+import { createJournalRun } from "./journal-oracle-runner"
+import {
+  JOURNAL_STEPS,
+  SCENARIOS,
+  SCENARIO_STIMULI,
+  STIMULI,
+  SUB_STIMULI,
+  TAIL_SCENARIOS,
+  journalStimuli,
+  resetJournalStimuli,
+  stimulusHooks,
+  type Step,
+} from "./journal-oracle-steps"
+
+/*
+ * Модель журналу Б0 #864 (спека #810 §5.8, §5.14) над нинішнім `overlay.ts`.
+ * Задача 1: раннер і кроки без суддів — властивість проходить, а закріплений
+ * прогін дає кожен стимул В1–В23 і А1–А3. Лічильники стимулів тимчасові:
+ * задача 2 замінює їх лічильниками суджень (Р-864-4).
+ */
+
+const BUDGET_MS = 300_000
+const RUNS = Number(process.env.JOURNAL_MODEL_RUNS ?? 100)
+/** The pinned seed of the journal model. */
+const PINNED_SEED = 1
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(async () => {
+  await settleRuns()
+  vi.useRealTimers()
+})
+
+/**
+ * One run of the model: every step on a fresh core, then close. The runner's
+ * own health only, no judge: every call is a valid caller call (no
+ * `TypeError`), and every `run` belongs to the one `pending` call of its key.
+ */
+async function runJournal(steps: readonly Step[], beforeWrite: boolean) {
+  const run = await createJournalRun({ beforeWrite, hooks: [stimulusHooks] })
+  try {
+    for (const step of steps) await run.step(step)
+  } finally {
+    await run.close()
+  }
+  const thrown = run.calls.filter((c) => c.thrown !== undefined)
+  expect(thrown.map((c) => String(c.thrown))).toEqual([])
+  const unbound = run.runs.filter((r) => r.call === undefined)
+  expect(unbound.map((r) => r.request.operation)).toEqual([])
+  return run
+}
+
+const journalProperty = () =>
+  fc.asyncProperty(JOURNAL_STEPS, fc.boolean(), (steps, beforeWrite) =>
+    modelRun(runJournal(steps, beforeWrite)).then(() => undefined)
+  )
+
+describe("journal model (Б0 #864): the runner and the steps", () => {
+  it(
+    "the property runs on a random seed",
+    async () => {
+      await fc.assert(journalProperty(), {
+        numRuns: RUNS,
+        ...interruptWithin(BUDGET_MS),
+      })
+    },
+    BUDGET_MS
+  )
+
+  it(
+    "the pinned run gives every stimulus В1–В23, А1–А3",
+    async () => {
+      resetJournalStimuli()
+      await fc.assert(journalProperty(), {
+        seed: PINNED_SEED,
+        numRuns: RUNS,
+        ...interruptWithin(BUDGET_MS),
+      })
+      for (const s of [...STIMULI, ...SUB_STIMULI])
+        expect(journalStimuli[s], `no stimulus ${s}`).toBeGreaterThan(0)
+    },
+    BUDGET_MS
+  )
+
+  // Спрямований сценарій кожного В і А дає свій стимул сам по собі: генератор
+  // лише домішує його до випадкових кроків.
+  it.each([...Object.entries(SCENARIOS), ...Object.entries(TAIL_SCENARIOS)])(
+    "the scenario %s gives its stimuli",
+    async (name, steps) => {
+      resetJournalStimuli()
+      for (const beforeWrite of [false, true])
+        await runJournal(steps, beforeWrite)
+      for (const s of SCENARIO_STIMULI[name]!)
+        expect(journalStimuli[s], `${name}: no stimulus ${s}`).toBeGreaterThan(
+          0
+        )
+    }
+  )
+
+  it("every stimulus has a directed scenario", () => {
+    const named = new Set(Object.values(SCENARIO_STIMULI).flat())
+    expect([...STIMULI, ...SUB_STIMULI].filter((s) => !named.has(s))).toEqual(
+      []
+    )
+    expect(Object.keys(SCENARIO_STIMULI).sort()).toEqual(
+      [...Object.keys(SCENARIOS), ...Object.keys(TAIL_SCENARIOS)].sort()
+    )
+  })
+})
