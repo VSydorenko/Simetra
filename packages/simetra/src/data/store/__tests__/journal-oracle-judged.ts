@@ -259,6 +259,7 @@ export function journalJudges(): JournalJudges {
           [...c.before.values()].some((s) => IN_FLIGHT.has(s)) ||
           rereadHeld(c.key),
         recounted: own,
+        removedAt: facts.rowOf(c.key)?.state === "removed",
         accepted: () => {
           const s = firstState.get(c)?.state
           return (

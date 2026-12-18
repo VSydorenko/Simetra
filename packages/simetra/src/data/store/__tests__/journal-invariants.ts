@@ -94,6 +94,12 @@ export interface JudgedCall {
   >
   /** The key was busy at the call: a call of it in flight, or a read of it held. */
   readonly busyAt: boolean
+  /**
+   * The row of the key was `removed` at the call: every answer «no row» of
+   * that episode may erase the key queue again (§6.5), which no public fact
+   * shows — so whether a refusal of the key was erased is unknown then.
+   */
+  readonly removedAt: boolean
   /** Predecessors whose `cancel` took effect while this call waited (`queued`). */
   readonly recounted: ReadonlySet<JudgedCall>
   /** It joined the journal (not refused before it, not a local noop). */
@@ -349,7 +355,9 @@ export function judgeReplaced(
     verdict(
       "І-поле: виклик",
       [older.subject, call.subject],
-      covers(call, older),
+      // За `removed` ключа стертість відмови невідома: стерту покриває будь-
+      // який новіший виклик.
+      covers(call, older) || (call.removedAt && call.seq > older.seq),
       () =>
         `call ${call.seq} replaced call ${older.seq}, which it does not cover`,
       () =>
