@@ -6,14 +6,16 @@ import {
   JOURNAL_STEPS,
   SCENARIOS,
   SCENARIO_STIMULI,
+  TAIL_SCENARIOS,
+  type Step,
+} from "./journal-oracle-steps"
+import {
   STIMULI,
   SUB_STIMULI,
-  TAIL_SCENARIOS,
   journalStimuli,
   resetJournalStimuli,
   stimulusHooks,
-  type Step,
-} from "./journal-oracle-steps"
+} from "./journal-oracle-tags"
 
 /*
  * Модель журналу Б0 #864 (спека #810 §5.8, §5.14) над нинішнім `overlay.ts`.
