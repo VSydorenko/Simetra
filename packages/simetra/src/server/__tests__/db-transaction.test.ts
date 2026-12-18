@@ -659,6 +659,50 @@ describe("the shell keeps what the body, the sender and the entry rely on", () =
     )
   })
 
+  // Мітка «з журналу» (рішення архітекторки 18.12): виклик рантайму з
+  // хост-`log` на запис своєї черги дістає власну відмову — не відмову, якої
+  // просило тіло. Тіло, що кинуло її далі, кинуло: пізня дія — без запису П9.
+  it("a refusal the host log got from its own queue's entry is not the body's request: a body that throws it threw, a late call writes no entry", async () => {
+    const { state, log } = stateOf((text) =>
+      text === SELECT.text
+        ? { error: { code: "53200", message: "out of memory" } }
+        : undefined
+    )
+    let kept: unknown
+    log.mockImplementation(() => {
+      if (kept !== undefined) return
+      try {
+        rejectNested()
+      } catch (refusal) {
+        kept = refusal
+      }
+    })
+    const outcome = await inTransaction(
+      state,
+      "write",
+      WRITE(),
+      async ({ send }) => {
+        await send(SELECT).catch(() => undefined)
+        setTimeout(() => void send(SELECT).catch(() => undefined), 0)
+        throw kept
+      }
+    )
+    await drain()
+    expect(kept).toEqual(new CommandFailure({ code: "command.nested" }))
+    // Код — відмова оператора, перша в пам'яті.
+    expect(outcome).toHaveProperty(
+      "terminal.failure.error.code",
+      "command.internal"
+    )
+    expect(
+      log.mock.calls.some(([entry]) =>
+        String((entry as { error?: Error }).error?.message).includes(
+          "transaction.handle-after-exit"
+        )
+      )
+    ).toBe(false)
+  })
+
   it("a refusal of the command frame before the body exits is the body's own: a late call is still a journal entry", async () => {
     const { state, log } = stateOf()
     const outcome = await inTransaction(
