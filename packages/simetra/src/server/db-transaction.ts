@@ -186,12 +186,6 @@ function terminalOf(
       destroy: true,
       commitUnknown: true,
     }
-  } else if (!error.connectionLost && RETRY_CODES.has(code ?? "")) {
-    terminal = {
-      failure: new CommandFailure({ code: "command.retry-exhausted" }),
-      retry: true,
-      destroy: false,
-    }
   } else if (sessionTimeout) {
     // До `COMMIT` транзакцію відкочено, але сесії вже немає: `ROLLBACK`
     // слати нікуди, з'єднання — знищити.
@@ -219,8 +213,7 @@ function terminalOf(
  * Відмова бази в транзакції читання (читання даних «Транзакція й пакет»).
  * Сесію, закриту запобіжником (`25P03`, `25P04`), — `command.timeout` і
  * знищення з'єднання: `ROLLBACK` слати нікуди. Повтору читання немає (§6.11
- * П4), тож `40001` — за мапінгом, `command.internal`. `lost` — обірване
- * з'єднання: решта частин отримує `command.unavailable`, а не `batch-aborted`.
+ * П4), тож `40001` — за мапінгом, `command.internal`.
  */
 function readRefusal(
   raw: unknown,
@@ -230,17 +223,15 @@ function readRefusal(
 ): {
   error: CommandError
   destroy: boolean
-  lost: boolean
   entry: LogEntry | undefined
 } {
   if (!error.connectionLost && SESSION_TIMEOUT_CODES.has(error.code ?? "")) {
-    return { error: TIMEOUT, destroy: true, lost: false, entry: undefined }
+    return { error: TIMEOUT, destroy: true, entry: undefined }
   }
   const mapped = mapDatabaseError(error, state.catalog, phase)
   return {
     error: mapped,
     destroy: destroysConnection(error),
-    lost: error.connectionLost,
     entry: entryOf(raw, error, mapped),
   }
 }
@@ -408,28 +399,6 @@ const ROLE_STATEMENTS = {
   files: FILES_ROLE,
 } satisfies Record<ShellRole, Statement>
 
-interface ModeRow {
-  begin: string
-  /** Режим із записом: мапер `terminalOf`, повтор, кадр команди, правило `COMMIT` значення. */
-  writes: boolean
-}
-
-const MODES = {
-  write: { begin: "BEGIN ISOLATION LEVEL READ COMMITTED", writes: true },
-  read: {
-    begin: "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY",
-    writes: false,
-  },
-  snapshot: {
-    begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
-    writes: false,
-  },
-  start: {
-    begin: "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY",
-    writes: false,
-  },
-} satisfies Record<TransactionMode, ModeRow>
-
 type QueryResult = Awaited<ReturnType<DatabaseClient["query"]>>
 
 /** Оператор тіла: фаза (якщо є) іде в мапер режиму. */
@@ -557,6 +526,42 @@ type BodyOutcome<T> =
 type Sum<T> = { value: T } | { terminal: Terminal; exit: Exit }
 
 /**
+ * Бюджет часу режиму (спека П4 §6.5): `command` — межа команди перед кожним
+ * оператором і перед `COMMIT`, бюджет `budgetMs`; `read` — {@link ReadBudget}
+ * без прелюдії перед `COMMIT`, бюджет `readBudgetMs`; `none` — без межі.
+ */
+type Budget = "command" | "read" | "none"
+
+/**
+ * Рядок режиму несе всі відмінності режимів (Р-368-12): вхід, черга й кінець
+ * транзакції читають лише його, без розгалужень за назвою режиму.
+ */
+interface ModeRow<C> {
+  begin: string
+  /** Оператори оболонки після `BEGIN`: налаштування від конфігурації й стану. */
+  setup(
+    queue: Transaction,
+    config: C,
+    state: RuntimeState | undefined,
+    deadline: number
+  ): Promise<void>
+  /** Мапер режиму; `state` — `undefined` лише в режимі `start`. */
+  map(state: RuntimeState | undefined): Mapper
+  budget: Budget
+  /** Повтор усієї транзакції на `40001`/`40P01` (§6.5); інакше — мапер. */
+  retry: boolean
+  /** Кадр команди `inCommand` на проміжок `BEGIN`…доля з'єднання (Р-368-5). */
+  frame: boolean
+  /**
+   * Збій `COMMIT`: `judge` — відмова за мапером із `commitSent`; `stands` —
+   * транзакція лише читала, значення стоїть, доля з'єднання — від мапера.
+   */
+  commitFailure: "judge" | "stands"
+  /** Що бачить тіло: сама черга чи лише відправник і `asRole`. */
+  handle(queue: Transaction): TransactionHandle | ShellBody
+}
+
+/**
  * Запис оболонки про дію ручки після виходу тіла (правило «Messages for
  * agents»): що не так, правило, виправлення й сталий код.
  */
@@ -674,7 +679,7 @@ class Transaction implements TransactionHandle {
   constructor(
     private readonly client: DatabaseClient,
     private readonly journal: (entry: LogEntry) => void,
-    private readonly row: ModeRow,
+    private readonly row: ModeRow<never>,
     private readonly deadline: number,
     private readonly map: Mapper,
     /** Стан рантайму; `undefined` лише в режимі `start`. */
@@ -703,10 +708,7 @@ class Transaction implements TransactionHandle {
   }
 
   get state(): RuntimeState {
-    if (this.runtime === undefined) {
-      throw new Error("the start transaction has no runtime state yet")
-    }
-    return this.runtime
+    return stateOf(this.runtime)
   }
 
   /** Оператор тіла: відправник. */
@@ -834,7 +836,7 @@ class Transaction implements TransactionHandle {
    */
   async #commit(): Promise<boolean> {
     if (this.#terminal !== undefined) return false
-    if (this.row.writes) {
+    if (this.row.budget === "command") {
       // В5 старше за В4: вичерпаний бюджет вирішує й тоді, коли тіло лишило
       // роботу.
       if (this.deadline - performance.now() <= 1) {
@@ -858,7 +860,7 @@ class Transaction implements TransactionHandle {
       answer = { raw }
     }
     if ("raw" in answer) {
-      if (this.row.writes) {
+      if (this.row.commitFailure === "judge") {
         this.refused(
           this.map(answer.raw, undefined, true, undefined, [...this.deletes])
         )
@@ -1055,7 +1057,7 @@ class Transaction implements TransactionHandle {
    * {@link ReadBudget}.
    */
   private async prelude(phase: ErrorPhase | undefined): Promise<void> {
-    if (this.row.writes) {
+    if (this.row.budget === "command") {
       const remaining = this.deadline - performance.now()
       if (remaining <= 1) {
         throw this.fail({
@@ -1074,6 +1076,7 @@ class Transaction implements TransactionHandle {
       this.statementTimeout = ms
       return
     }
+    if (this.row.budget === "none") return
     const step = this.readBudget?.next()
     if (step === "expired") throw new BudgetExpired()
     if (step !== undefined) await this.query(step.text, step.params, phase)
@@ -1109,6 +1112,193 @@ interface ReadConfig {
 }
 
 /**
+ * Повтор — властивість режиму, а не мапера: відмова `40001`/`40P01`
+ * необірваного з'єднання в режимі з повтором — `command.retry-exhausted` з
+ * ознакою повтору; решта — мапер режиму.
+ */
+const retrying =
+  (map: Mapper): Mapper =>
+  (raw, phase, commitSent, error = normalizeError(raw), deletes) =>
+    !error.connectionLost && RETRY_CODES.has(error.code ?? "")
+      ? {
+          terminal: {
+            failure: new CommandFailure({ code: "command.retry-exhausted" }),
+            retry: true,
+            destroy: false,
+            code: error.code!,
+          },
+          entry: undefined,
+        }
+      : map(raw, phase, commitSent, error, deletes)
+
+const stateOf = (state: RuntimeState | undefined): RuntimeState => {
+  if (state === undefined) {
+    throw new Error("the start transaction has no runtime state yet")
+  }
+  return state
+}
+
+/** Налаштування читання: claims, стеля оператора, запобіжник і роль запиту. */
+async function readSetup(
+  queue: Transaction,
+  { claims, role }: ReadConfig,
+  runtime: RuntimeState | undefined,
+  deadline: number
+): Promise<void> {
+  const state = stateOf(runtime)
+  const budget = new ReadBudget(deadline, state.readTimeout)
+  await Transaction.own(
+    queue,
+    readSetupStatement(claims, budget.setup, state.readBudgetMs + 1000, role)
+  )
+  queue.useReadBudget(budget)
+}
+
+const readMap = (runtime: RuntimeState | undefined): Mapper => {
+  const state = stateOf(runtime)
+  return (raw, phase, _commitSent, error) =>
+    readTerminal(raw, state, phase, error)
+}
+
+const READ_ROW = {
+  setup: readSetup,
+  map: readMap,
+  budget: "read",
+  retry: false,
+  frame: false,
+  commitFailure: "stands",
+  handle: (queue) => queue.body(),
+} satisfies Omit<ModeRow<ReadConfig>, "begin">
+
+/**
+ * Режими оболонки (спека П4 §6.5): закрита таблиця, ключ — об'єднання
+ * літералів, рядок — усі відмінності режиму.
+ */
+const MODES: {
+  write: ModeRow<WriteConfig>
+  read: ModeRow<ReadConfig>
+  snapshot: ModeRow<ReadConfig>
+  start: ModeRow<undefined>
+} = {
+  write: {
+    begin: "BEGIN ISOLATION LEVEL READ COMMITTED",
+    async setup(queue, { claims, role }, runtime, deadline) {
+      const state = stateOf(runtime)
+      // `statement_timeout` — від залишку бюджету: повтор після витраченого
+      // часу не отримує повної стелі.
+      const ms = timeoutMs(
+        Math.min(STATEMENT_CEILING_MS, deadline - performance.now())
+      )
+      await Transaction.own(
+        queue,
+        statement(
+          COMMAND_CLAIMS_TEXT,
+          claims,
+          String(ms),
+          String(state.lockTimeoutMs),
+          String(state.budgetMs + 1000)
+        )
+      )
+      queue.useStatementTimeout(ms)
+      await queue.asRole(role)
+    },
+    map: (runtime) => {
+      const state = stateOf(runtime)
+      return (raw, phase, commitSent, error = normalizeError(raw), deletes) =>
+        terminalOf(raw, state, phase, commitSent, error, deletes)
+    },
+    budget: "command",
+    retry: true,
+    frame: true,
+    commitFailure: "judge",
+    handle: (queue) => queue,
+  },
+  read: {
+    begin: "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY",
+    ...READ_ROW,
+  },
+  snapshot: {
+    begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+    ...READ_ROW,
+  },
+  // Створення рантайму: стану ще немає, тож без налаштувань і бюджету;
+  // каталогу немає — мапер без нього.
+  start: {
+    begin: "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY",
+    setup: async () => {},
+    map: () => (raw, _phase, _commitSent, error) => startTerminal(raw, error),
+    budget: "none",
+    retry: false,
+    frame: false,
+    commitFailure: "stands",
+    handle: (queue) => queue.body(),
+  },
+}
+
+/** Звідки оболонка бере порт і журнал: стан рантайму чи, для `start`, опції. */
+interface ShellSource {
+  database: CommandDatabase
+  log: (entry: LogEntry) => void
+}
+
+/**
+ * Одна спроба транзакції за рядком режиму: з'єднання, `BEGIN`, налаштування,
+ * тіло, кінець у `#finish` — у кадрі команди, коли рядок його вимагає.
+ */
+async function attempt<C, T>(
+  source: ShellSource,
+  runtime: RuntimeState | undefined,
+  row: ModeRow<C>,
+  config: C,
+  deadline: number,
+  command: { active: boolean },
+  body: (tx: TransactionHandle | ShellBody) => Promise<T>
+): Promise<Sum<T>> {
+  const map = row.retry ? retrying(row.map(runtime)) : row.map(runtime)
+  let client: DatabaseClient
+  try {
+    client = await source.database.connect()
+  } catch (raw) {
+    const { terminal, entry } = map(
+      raw,
+      undefined,
+      false,
+      normalizeError(raw, true)
+    )
+    if (entry !== undefined) source.log(entry)
+    return { terminal, exit: "open" }
+  }
+  const queue = new Transaction(
+    client,
+    source.log,
+    row as ModeRow<never>,
+    deadline,
+    map,
+    runtime
+  )
+  const run = () =>
+    Transaction.run(
+      queue,
+      async () => {
+        await Transaction.own(queue, statement(row.begin))
+        await row.setup(queue, config, runtime, deadline)
+      },
+      () => body(row.handle(queue))
+    )
+  // Кадр команди — на весь проміжок `BEGIN`…`COMMIT` і кінець транзакції:
+  // виклик рантайму з нього (хост-`log`, хук) — `command.nested` (спека П4
+  // §6.5).
+  return row.frame ? inCommand({ command, tx: queue, depth: 0 }, run) : run()
+}
+
+/** Абсолютний дедлайн транзакції за бюджетом рядка, з чеканням з'єднання. */
+function deadlineOf(budget: Budget, state: RuntimeState | undefined): number {
+  if (budget === "none") return Infinity
+  const ms = stateOf(state)[budget === "command" ? "budgetMs" : "readBudgetMs"]
+  return performance.now() + ms
+}
+
+/**
  * Єдина оболонка транзакції сервера: з'єднання, `BEGIN`, налаштування режиму,
  * тіло, `COMMIT` і доля з'єднання. Результат — сума `#finish`: значення чи
  * `Terminal` з виходом тіла (`write` — повтор у `runAttempts`; читання
@@ -1128,21 +1318,23 @@ export function inTransaction<T>(
 ): Promise<Sum<T>>
 export function inTransaction<T>(
   state: RuntimeState,
-  mode: TransactionMode,
+  mode: "write" | "read" | "snapshot",
   config: WriteConfig | ReadConfig,
   body: (tx: TransactionHandle) => Promise<T>
 ): Promise<Outcome<{ value: T }> | Sum<T>> {
-  const row: ModeRow = MODES[mode]
-  // Перевантаження тримають зв'язок: `write` дає тілу саму чергу, а решта —
-  // лише відправник; реалізація їх не розрізняє.
-  return row.writes
-    ? inWriteTransaction(state, row, config as WriteConfig, body)
-    : inReadTransaction(
-        state,
-        row,
-        config as ReadConfig,
-        body as (tx: ShellBody) => Promise<T>
-      )
+  const row = MODES[mode] as ModeRow<WriteConfig | ReadConfig>
+  // Перевантаження тримають зв'язок режиму, конфігурації й ручки тіла; дедлайн
+  // і ознака команди `write` поки що приходять із `runAttempts` викликача.
+  const write = "deadline" in config
+  return attempt(
+    state,
+    state,
+    row,
+    config,
+    write ? config.deadline : deadlineOf(row.budget, state),
+    write ? config.command : { active: false },
+    body as (tx: TransactionHandle | ShellBody) => Promise<T>
+  )
 }
 
 /**
@@ -1152,43 +1344,6 @@ export function inTransaction<T>(
 export function valueOrThrow<T>(sum: Sum<T>): T {
   if ("terminal" in sum) throw sum.terminal.failure
   return sum.value
-}
-
-async function inReadTransaction<T>(
-  state: RuntimeState,
-  row: ModeRow,
-  { claims, role }: ReadConfig,
-  body: (tx: ShellBody) => Promise<T>
-): Promise<Sum<T>> {
-  // Бюджет — на всю транзакцію разом із чеканням з'єднання, як і в команди.
-  const deadline = performance.now() + state.readBudgetMs
-  return inReadOnly(
-    state,
-    row,
-    deadline,
-    (raw, phase, _commitSent, error) => readTerminal(raw, state, phase, error),
-    async (queue) => {
-      const budget = new ReadBudget(deadline, state.readTimeout)
-      await Transaction.own(
-        queue,
-        readSetupStatement(
-          claims,
-          budget.setup,
-          state.readBudgetMs + 1000,
-          role
-        )
-      )
-      queue.useReadBudget(budget)
-    },
-    body,
-    state
-  )
-}
-
-/** Звідки оболонка бере порт і журнал: стан рантайму чи, для `start`, опції. */
-interface ShellSource {
-  database: CommandDatabase
-  log: (entry: LogEntry) => void
 }
 
 /**
@@ -1201,107 +1356,14 @@ export function inStartTransaction<T>(
   source: ShellSource,
   body: (tx: ShellBody) => Promise<T>
 ): Promise<Sum<T>> {
-  return inReadOnly(
+  const row = MODES.start
+  return attempt(
     source,
-    MODES.start,
-    Infinity,
-    (raw, _phase, _commitSent, error) => startTerminal(raw, error),
-    async () => {},
-    body,
-    undefined
-  )
-}
-
-/** Спільний вхід режимів без запису: `read`, `snapshot`, `start`. */
-async function inReadOnly<T>(
-  source: ShellSource,
-  row: ModeRow,
-  deadline: number,
-  map: Mapper,
-  prepare: (queue: Transaction) => Promise<void>,
-  body: (tx: ShellBody) => Promise<T>,
-  runtime: RuntimeState | undefined
-): Promise<Sum<T>> {
-  let client: DatabaseClient
-  try {
-    client = await source.database.connect()
-  } catch (raw) {
-    const { terminal, entry } = map(
-      raw,
-      undefined,
-      false,
-      normalizeError(raw, true)
-    )
-    if (entry !== undefined) source.log(entry)
-    return { terminal, exit: "open" }
-  }
-  const queue = new Transaction(client, source.log, row, deadline, map, runtime)
-  return Transaction.run(
-    queue,
-    async () => {
-      await Transaction.own(queue, statement(row.begin))
-      await prepare(queue)
-    },
-    () => body(queue.body())
-  )
-}
-
-async function inWriteTransaction<T>(
-  state: RuntimeState,
-  row: ModeRow,
-  { claims, role, deadline, command }: WriteConfig,
-  body: (tx: TransactionHandle) => Promise<T>
-): Promise<Sum<T>> {
-  let client: DatabaseClient
-  try {
-    client = await state.database.connect()
-  } catch (raw) {
-    const { terminal, entry } = terminalOf(
-      raw,
-      state,
-      undefined,
-      false,
-      normalizeError(raw, true)
-    )
-    if (entry !== undefined) state.log(entry)
-    return { terminal, exit: "open" }
-  }
-  const queue = new Transaction(
-    client,
-    state.log,
+    undefined,
     row,
-    deadline,
-    (raw, phase, commitSent, error = normalizeError(raw), deletes) =>
-      terminalOf(raw, state, phase, commitSent, error, deletes),
-    state
-  )
-  // Кадр команди — на весь проміжок `BEGIN`…`COMMIT` і кінець транзакції:
-  // виклик рантайму з нього (хост-`log`, хук) — `command.nested` (спека П4
-  // §6.5).
-  return inCommand({ command, tx: queue, depth: 0 }, () =>
-    Transaction.run(
-      queue,
-      async () => {
-        await Transaction.own(queue, statement(row.begin))
-        // `statement_timeout` — від залишку бюджету: повтор після витраченого
-        // часу не отримує повної стелі.
-        const ms = timeoutMs(
-          Math.min(STATEMENT_CEILING_MS, deadline - performance.now())
-        )
-        await Transaction.own(
-          queue,
-          statement(
-            COMMAND_CLAIMS_TEXT,
-            claims,
-            String(ms),
-            String(state.lockTimeoutMs),
-            String(state.budgetMs + 1000)
-          )
-        )
-        queue.useStatementTimeout(ms)
-        await queue.asRole(role)
-      },
-      () => body(queue)
-    )
+    undefined,
+    deadlineOf(row.budget, undefined),
+    { active: false },
+    body as (tx: TransactionHandle | ShellBody) => Promise<T>
   )
 }
