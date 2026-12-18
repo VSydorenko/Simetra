@@ -121,7 +121,7 @@ undefined`, `cancel: () => void`, `dismiss: () => void`. Значення й
 
 **`RowMutation<S>`** — мутація рядка; `S` — варіант `RowView`, у якому вона
 стоїть. `error` у `failed`, `conflict`, `unknown` — `CommandError`
-(обов'язкове).
+(обов'язкове); у `RowMutation<"hidden">` і `RowMutation<"removed">` — `Pick<CommandError, "code" | "reason">` (§5.1).
 
 | Стан мутації | `RowMutation<"live">` | `RowMutation<"hidden">` | `RowMutation<"removed">` |
 | --- | --- | --- | --- |
