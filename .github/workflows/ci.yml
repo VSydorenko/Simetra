@@ -39,7 +39,7 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          docs=('^docs/.*$' '^(.*/)?[^/]*\.md$')
+          docs=('^docs/.*$' '^(.*/)?[^/]*\.md$' '^\.claude/skills/.*$')
           except=('^packages/.*$')
           files=$(git -c core.quotepath=false diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")
           code=false
