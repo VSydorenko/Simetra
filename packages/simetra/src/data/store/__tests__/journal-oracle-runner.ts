@@ -409,7 +409,7 @@ export async function createJournalRun(options: JournalRunOptions) {
   // ── Виклики моделі ──
 
   const watchSettled = (c: CallRecord, mutation: Mutation) =>
-    mutation.settled.then(
+    void mutation.settled.then(
       (result) => void c.results.set(mutation, result),
       (error: unknown) => (c.rejected = error)
     )
