@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest"
-import {
-  causeOf,
-  NETWORK_ERROR_CODES,
-  sqlstateOf,
-  type OperatorCause,
-} from "../../index"
+import { causeOf, sqlstateOf, type OperatorCause } from "../../index"
 
 const bytes = (s: string) => new TextEncoder().encode(s).length
 const lonePair = (s: string) =>
@@ -18,23 +13,20 @@ describe("sqlstateOf", () => {
     expect(sqlstateOf({ code: "57P01" })).toBe("57P01")
   })
 
-  it("never mistakes a network code for SQLSTATE", () => {
-    // EPIPE має форму SQLSTATE; перелік зафіксований літералом, не константою.
-    const literal = [
-      "ECONNRESET",
-      "ETIMEDOUT",
-      "EPIPE",
-      "ECONNREFUSED",
-      "ECONNABORTED",
-      "EHOSTUNREACH",
-      "ENETUNREACH",
-      "ENOTFOUND",
-      "EAI_AGAIN",
-    ]
-    expect([...NETWORK_ERROR_CODES].sort()).toEqual([...literal].sort())
-    for (const code of literal) expect(sqlstateOf({ code })).toBeUndefined()
-    expect(causeOf({ code: "EPIPE", message: "x" }).kind).toBe("exception")
-  })
+  it.each(["EPERM", "EBUSY", "ECONNRESET", "EPIPE", "ERR_INVALID_URL"])(
+    "never mistakes the Node code %s for SQLSTATE",
+    (code) => {
+      expect(sqlstateOf({ code })).toBeUndefined()
+      expect(causeOf({ code, message: "x" }).kind).toBe("exception")
+    }
+  )
+
+  it.each(["23505", "57P01", "XX000", "P0001", "F0000", "HV000"])(
+    "accepts the SQLSTATE %s",
+    (code) => {
+      expect(sqlstateOf({ code })).toBe(code)
+    }
+  )
 
   it.each([
     ["lowercase", { code: "2350a" }],

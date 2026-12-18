@@ -1,37 +1,18 @@
-import type { OperatorCause } from "./diagnostics"
+import { SQLSTATE_PATTERN, type OperatorCause } from "./diagnostics"
 
 // Причина для оператора з будь-якого кинутого значення (спека журналу
 // «Сервер» §5.1). T0: без Node API; `TextEncoder` не потрібен, байти UTF-8
 // рахуємо за кодовими точками.
 
-/**
- * Мережеві коди Node. Мають форму SQLSTATE (`EPIPE`), але від бази не
- * приходять: їх не можна віддати за SQLSTATE.
- */
-export const NETWORK_ERROR_CODES = [
-  "ECONNRESET",
-  "ETIMEDOUT",
-  "EPIPE",
-  "ECONNREFUSED",
-  "ECONNABORTED",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-] as const
-
-const NETWORK_CODES: ReadonlySet<string> = new Set(NETWORK_ERROR_CODES)
-const SQLSTATE_PATTERN = /^[0-9A-Z]{5}$/
-
-/** Межа `message` і кожного текстового поля причини, у байтах UTF-8. */
+/** Limit of `message` and of every text field of a cause, in UTF-8 bytes. */
 export const CAUSE_TEXT_MAX_BYTES = 8 * 1024
-/** Межа `stack`, у байтах UTF-8. */
+/** Limit of `stack`, in UTF-8 bytes. */
 export const CAUSE_STACK_MAX_BYTES = 16 * 1024
 
 /**
- * Читає рядкове поле (власне чи успадковане) і не кидає: кинути може
- * відкликаний `Proxy` чи геттер. Не рядок — `undefined`; значення не
- * приводиться до рядка.
+ * Reads a string field (own or inherited) and never throws: a revoked `Proxy`
+ * or a getter can. A non-string gives `undefined`; the value is never coerced
+ * to a string.
  */
 export function readTextField(value: unknown, key: string): string | undefined {
   try {
@@ -44,13 +25,13 @@ export function readTextField(value: unknown, key: string): string | undefined {
 }
 
 /**
- * SQLSTATE помилки бази: рядковий `code` форми `^[0-9A-Z]{5}$`, який не є
- * мережевим кодом Node. Інакше `undefined`.
+ * SQLSTATE of a database error: a string `code` that matches
+ * `SQLSTATE_PATTERN` (a digit-class or one of the F0, HV, P0, XX classes).
+ * Anything else, including Node codes like `EPIPE`, gives `undefined`.
  */
 export function sqlstateOf(value: unknown): string | undefined {
   const code = readTextField(value, "code")
-  if (code === undefined || NETWORK_CODES.has(code)) return undefined
-  return SQLSTATE_PATTERN.test(code) ? code : undefined
+  return code !== undefined && SQLSTATE_PATTERN.test(code) ? code : undefined
 }
 
 /**
@@ -80,8 +61,8 @@ const text = (value: unknown, key: string, max = CAUSE_TEXT_MAX_BYTES) => {
 }
 
 /**
- * Причина для оператора з кинутого значення. Копіює лише білий перелік
- * полів, не кидає ні на чому й не читає ланцюг `cause`.
+ * Builds the operator cause from a thrown value. Copies only a whitelist of
+ * fields, never throws on any value and does not read the `cause` chain.
  */
 export function causeOf(value: unknown): OperatorCause {
   if (typeof value === "string") {

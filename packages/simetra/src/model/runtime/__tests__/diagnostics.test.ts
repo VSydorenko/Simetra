@@ -52,7 +52,7 @@ const samples: Record<string, Sample> = {
   "data.request": { requestId: "r1", outcome: "ok", durationMs: 1 },
   "data.transport-failed": {},
   "data.full-truncated": { object: UUID, counts: { limit: 10 } },
-  "data.late-response": {},
+  "data.late-response": { reason: "stale-epoch" },
   "data.listener-failed": {},
   "data.removed-restored": { object: UUID, counts: { count: 2 } },
   "data.horizon-hidden": { object: UUID, counts: { count: 2 } },
@@ -118,6 +118,11 @@ describe("name table", () => {
       )
     }
     expect(tried).toBeGreaterThan(0)
+  })
+
+  it("data.late-response requires reason", () => {
+    expect(ok(ev("data.late-response", {}))).toBe(false)
+    expect(ok(ev("data.late-response", { reason: "stale-epoch" }))).toBe(true)
   })
 
   it.each(names)("%s refuses when a required field is absent", (key) => {
@@ -315,6 +320,19 @@ describe("field refusal messages", () => {
     expect(message).toContain("diagnostic.value-invalid")
     expect(message).toMatch(/must be .+\. Set /)
   })
+  it("offers 'omit' only for an optional field", () => {
+    const optional = diagnosticEventSchema.safeParse(
+      ev("runtime.call", { ...samples["runtime.call"], requestId: "a b" })
+    )
+    const required = diagnosticEventSchema.safeParse(
+      ev("runtime.call", { ...samples["runtime.call"], severity: "boom" })
+    )
+    const text = (r: typeof optional) =>
+      r.success ? "" : r.error.issues.map((i) => i.message).join("\n")
+    expect(text(optional)).toContain(", or omit it.")
+    expect(text(required)).toContain("Field severity is invalid")
+    expect(text(required)).not.toContain("omit")
+  })
   it("every class row has a rule", () => {
     for (const key of Object.keys(DIAGNOSTIC_FIELD_CLASSES)) {
       if (key.startsWith("counts.")) continue
@@ -382,6 +400,9 @@ describe("field bounds", () => {
     expect(dbe({ sqlstate: "23505", table: "t".repeat(63) })).toBe(true)
     expect(dbe({ sqlstate: "2350" })).toBe(false)
     expect(dbe({ sqlstate: "2350a" })).toBe(false)
+    expect(dbe({ sqlstate: "EPERM1" })).toBe(false)
+    expect(dbe({ sqlstate: "EPERM" })).toBe(false)
+    expect(dbe({ sqlstate: "XX000" })).toBe(true)
     expect(dbe({ table: "t".repeat(64) })).toBe(false)
     expect(dbe({ message: "text" })).toBe(false)
     const agent = (a: Sample) =>
@@ -397,6 +418,11 @@ describe("field bounds", () => {
     expect(http({ route: "/a#b" })).toBe(false)
     expect(http({ route: "/a b" })).toBe(false)
     expect(http({ route: "/user@host" })).toBe(false)
+    expect(http({ route: "/reset/x/john.doe%40mail.com" })).toBe(false)
+    expect(http({ route: "/a?b" })).toBe(false)
+    for (const route of ["/api/$id", "/items/{id}", "/r/:id"]) {
+      expect(http({ route }), route).toBe(true)
+    }
     expect(http({ route: "/" + "a".repeat(128) })).toBe(false)
     expect(http({ status: 1.5 })).toBe(false)
     const counts = (c: Sample) => ok(call({ counts: c }))

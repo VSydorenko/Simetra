@@ -6,20 +6,22 @@ import { OBJECT_OPERATIONS } from "./operation"
 // Node, тож схема працює й у браузері, який надсилає події `client.error`.
 
 /**
- * Граматика імені інструмента агента (вхід MCP): одне місце для T0-схеми події
- * й MCP-входу.
+ * Grammar of an agent tool name: 1 to 128 characters of A-Z a-z 0-9 _ . -.
+ * The T0 event schema uses it now; the MCP entry (`shell/mcp/entry.ts`,
+ * `TOOL_NAME`) adopts it in a later block, until then the two are separate.
  */
 export const AGENT_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/
 
 /**
- * Сталий замінник імені інструмента поза граматикою чи поза каталогом: текст
- * абонента в журнал не йде.
+ * Fixed placeholder for a tool name outside the grammar or the catalog: the
+ * caller's text never reaches the journal.
  */
 export const AGENT_TOOL_INVALID = "<invalid>"
 
 /**
- * Шаблон імені простору, яким володіють застосунок і хост (`app.`, `host.`).
- * Межа довжини обов'язкова: ім'я йде в журнал як є.
+ * Pattern of a name in a space owned by the application or the host
+ * (`app.<name>`, `host.<name>`). The length bound is mandatory: the name goes
+ * to the journal as is.
  */
 export const DIAGNOSTIC_OPEN_NAME_PATTERN = /^(app|host)\.[a-z][a-z0-9-]{0,62}$/
 
@@ -31,14 +33,25 @@ const ATTRIBUTES_MAX = 16
 const FRAMES_MAX = 5
 // Кадр `<файл>:<рядок>:<колонка>`; `?` і `#` — місце, де в адресі живе секрет.
 const FRAME_PATTERN = /^[^?#\s]+:\d+:\d+$/
-// Шаблон маршруту хоста: сирий шлях із секретом (`@`, `?`, `#`, пробіл) не
-// проходить.
-const ROUTE_PATTERN = /^[^\s@?#]{1,128}$/
+// Виробник кладе id маршруту роутера, не шлях; закритий алфавіт відсікає
+// закодовані символи (`%`) і адреси (`@`), але не впіймає сегмент у формі
+// токена.
+const ROUTE_PATTERN = /^[A-Za-z0-9/_.$:{}-]{1,128}$/
 
 /**
- * Правило кожного поля й групи схеми події: одна таблиця, з якої будується
- * повідомлення відмови поля («що не так, правило, виправлення, код»). Ключ —
- * шлях поля, як у `DIAGNOSTIC_FIELD_CLASSES`, плюс самі групи.
+ * SQLSTATE of a database error: 5 characters of 0-9 A-Z whose first character
+ * is a digit (standard classes) or whose class is F0, HV, P0 or XX (the
+ * Postgres-specific ones). Node codes such as `EPIPE` or `ECONNRESET` match
+ * the shape but not the class, so they are not SQLSTATE.
+ */
+export const SQLSTATE_PATTERN =
+  /^(?:[0-9][0-9A-Z]{4}|(?:F0|HV|P0|XX)[0-9A-Z]{3})$/
+
+/**
+ * The rule of every field and group of the event schema: one table from which
+ * the field refusal message is built (what is wrong, the rule, the fix, the
+ * code). The key is the field path as in `DIAGNOSTIC_FIELD_CLASSES`, plus the
+ * groups themselves.
  */
 export const DIAGNOSTIC_FIELD_RULES: Readonly<Record<string, string>> = {
   event: "an object with only the fields of the event schema",
@@ -73,7 +86,8 @@ export const DIAGNOSTIC_FIELD_RULES: Readonly<Record<string, string>> = {
   "actor.initiator.job": "a lowercase identifier of up to 64 characters",
   counts: "an object of the known counters",
   database: "an object of sqlstate, schema, table, column, constraint",
-  "database.sqlstate": "5 characters of 0-9 A-Z",
+  "database.sqlstate":
+    "a SQLSTATE: 5 characters of 0-9 A-Z, starting with a digit or with F0, HV, P0, XX",
   "database.schema": "a string of up to 63 characters",
   "database.table": "a string of up to 63 characters",
   "database.column": "a string of up to 63 characters",
@@ -84,7 +98,7 @@ export const DIAGNOSTIC_FIELD_RULES: Readonly<Record<string, string>> = {
   "agent.inputHash": "64 lowercase hex characters",
   http: "an object of route and status",
   "http.route":
-    "a route template of up to 128 characters without spaces, @, ? or #",
+    "a route id of 1 to 128 characters of A-Z a-z 0-9 / _ . $ : { } -",
   "http.status": "an integer",
   client: "an object of kind and the optional client fields",
   "client.kind": "one of error, unhandled-rejection, render, router, snapshot",
@@ -101,10 +115,23 @@ export const DIAGNOSTIC_FIELD_RULES: Readonly<Record<string, string>> = {
     "a string of up to 256 characters, a finite number or a boolean",
 }
 
-/** Повідомлення відмови поля: що не так, правило, виправлення, код. */
+// Обов'язкові поля (верхнього рівня й підполя груп): їм виправлення «опусти»
+// не пропонуємо. Один прапорець тут, не на кожному місці виклику.
+const REQUIRED_RULE_PATHS: ReadonlySet<string> = new Set([
+  "schema",
+  "eventId",
+  "time",
+  "name",
+  "severity",
+  "source",
+  "actor.kind",
+  "client.kind",
+])
+
+// Повідомлення відмови поля: що не так, правило, виправлення, код.
 const refusal = (path: string) => ({
   error: () =>
-    `Field ${path} is invalid: it must be ${DIAGNOSTIC_FIELD_RULES[path]}. Set ${path} to ${DIAGNOSTIC_FIELD_RULES[path]}, or omit it. (diagnostic.value-invalid)`,
+    `Field ${path} is invalid: it must be ${DIAGNOSTIC_FIELD_RULES[path]}. Set ${path} to ${DIAGNOSTIC_FIELD_RULES[path]}${REQUIRED_RULE_PATHS.has(path) ? "" : ", or omit it"}. (diagnostic.value-invalid)`,
 })
 const COUNT_RULE = "an integer of at least 0"
 const countRefusal = (key: string) => ({
@@ -120,7 +147,7 @@ const countField = (key: string) =>
 const sha256Hex = (path: string) =>
   z.string(e(path)).regex(/^[0-9a-f]{64}$/, e(path))
 
-/** Ініціатор службового виклику: `{ userId?, job? }`, хоча б одне поле. */
+/** Initiator of a service call: `{ userId?, job? }`, at least one field. */
 export const initiatorSchema = z
   .strictObject(
     {
@@ -137,7 +164,7 @@ export const initiatorSchema = z
       "Initiator has neither userId nor job: it must name at least one. Set userId (a UUID) or job (lowercase identifier). (diagnostic.initiator-empty)",
   })
 
-/** Атрибуція події: хто діяв. Людина — лише UUID, ніколи ім'я чи email. */
+/** Attribution of an event: who acted. A person is a UUID only, never a name or email. */
 export const actorSchema = z.strictObject(
   {
     kind: z.enum(
@@ -156,7 +183,7 @@ export const actorSchema = z.strictObject(
   e("actor")
 )
 
-/** Лічильники події: назви полів закриті. */
+/** Counters of an event: the field names are closed. */
 export const countsSchema = z.strictObject(
   {
     operations: countField("operations"),
@@ -176,12 +203,12 @@ export const countsSchema = z.strictObject(
 
 const dbName = (path: string) => z.string(e(path)).max(63, e(path)).optional()
 
-/** Ідентифікатори помилки бази; значення помилки сюди не потрапляє. */
+/** Identifiers of a database error; the error value never gets here. */
 export const databaseSchema = z.strictObject(
   {
     sqlstate: z
       .string(e("database.sqlstate"))
-      .regex(/^[0-9A-Z]{5}$/, e("database.sqlstate"))
+      .regex(SQLSTATE_PATTERN, e("database.sqlstate"))
       .optional(),
     schema: dbName("database.schema"),
     table: dbName("database.table"),
@@ -191,7 +218,7 @@ export const databaseSchema = z.strictObject(
   e("database")
 )
 
-/** Виклик інструмента агента. Ім'я поза граматикою — `<invalid>`. */
+/** An agent tool call. A name outside the grammar is `<invalid>`. */
 export const agentSchema = z.strictObject(
   {
     tool: z
@@ -210,7 +237,7 @@ export const agentSchema = z.strictObject(
   e("agent")
 )
 
-/** Межа хоста: шаблон маршруту (не сирий шлях) і статус. */
+/** Host boundary: the route id (not a raw path) and the status. */
 export const httpSchema = z.strictObject(
   {
     route: z
@@ -222,7 +249,7 @@ export const httpSchema = z.strictObject(
   e("http")
 )
 
-/** Помилка браузера (недовірене джерело): без тексту повідомлення. */
+/** A browser error (untrusted source): no message text. */
 export const clientSchema = z.strictObject(
   {
     kind: z.enum(
@@ -255,11 +282,11 @@ export const clientSchema = z.strictObject(
 )
 
 /**
- * Поле виробника: до 16 ключів. Значення подій `app.*` і `host.*` платформа не
- * фільтрує, граматики значень немає — застосунок чи хост гарантує, що там лише
- * ідентифікатори (клас `producer` у `DIAGNOSTIC_FIELD_CLASSES`). Платформні
- * події `journal.*` пишуть сюди лише власні значення (ім'я помилки,
- * перелічення).
+ * Producer field: up to 16 keys. The platform does not filter the values of
+ * `app.*` and `host.*` events and there is no value grammar: the application
+ * or the host guarantees they are identifiers only (class `producer` in
+ * `DIAGNOSTIC_FIELD_CLASSES`). Platform `journal.*` events put only their own
+ * values here (an error name, an enumeration).
  */
 export const attributesSchema = z
   .record(
@@ -285,9 +312,10 @@ type NameRule = {
 const TRACE = ["requestId", "traceId", "spanId"] as const
 
 /**
- * Таблиця імен подій: ім'я → обов'язкові й дозволені поля та підполя груп.
- * Рядки `data.<вид>` — таблиця частини «Хост» §5.6; ключі `app.*` і `host.*` —
- * рядки відкритих просторів за `DIAGNOSTIC_OPEN_NAME_PATTERN`.
+ * The event name table: name → required and allowed fields and group
+ * subfields. The `data.<kind>` rows follow the host spec table (§5.6); the
+ * `app.*` and `host.*` keys are the rows of the open spaces matched by
+ * `DIAGNOSTIC_OPEN_NAME_PATTERN`.
  */
 export const DIAGNOSTIC_EVENT_NAMES = {
   "runtime.call": {
@@ -351,8 +379,8 @@ export const DIAGNOSTIC_EVENT_NAMES = {
     allowed: ["requestId", "actor"],
   },
   "data.late-response": {
-    required: [],
-    allowed: ["reason", "object", "requestId", "actor"],
+    required: ["reason"],
+    allowed: ["object", "requestId", "actor"],
   },
   "data.listener-failed": {
     required: [],
@@ -406,7 +434,7 @@ export const DIAGNOSTIC_EVENT_NAMES = {
 
 const NAME_TABLE: Readonly<Record<string, NameRule>> = DIAGNOSTIC_EVENT_NAMES
 
-/** Рядок таблиці імен для імені події; `undefined` — ім'я поза переліком. */
+/** The name table row for an event name; `undefined` — the name is not in the table. */
 export const diagnosticNameRule = (name: unknown): NameRule | undefined => {
   if (typeof name !== "string") return undefined
   // Лише власний ключ: `constructor`, `__proto__` не мають бути рядком.
@@ -505,11 +533,12 @@ const nameTableRefusal = (
 }
 
 /**
- * Подія діагностики. Один `strictObject` загальних полів і всіх груп; що саме
- * ім'я вимагає й дозволяє, судить таблиця `DIAGNOSTIC_EVENT_NAMES`. Рівень за
- * іменем і перехресні правила `runtime.call` судить виробник, не схема.
- * Виробник перевіряє поле з зовнішнього джерела схемою цього поля й не
- * включає значення, що не пройшло.
+ * The diagnostic event. One `strictObject` of the common fields and all
+ * groups; what a name requires and allows is judged by the
+ * `DIAGNOSTIC_EVENT_NAMES` table. The severity by name and the cross rules of
+ * `runtime.call` are the producer's, not the schema's. The producer checks a
+ * field from an outside source with that field's schema and leaves out a value
+ * that did not pass.
  */
 export const diagnosticEventSchema = z
   .strictObject(
@@ -575,13 +604,15 @@ export const diagnosticEventSchema = z
     }
   })
 
+/** A diagnostic event as the schema infers it. */
 export type DiagnosticEvent = z.infer<typeof diagnosticEventSchema>
 
 /**
- * Клас поля (ADR-0173): `identifier` — будь-де; `producer` — поле виробника,
- * застосунок чи хост гарантує, що там лише ідентифікатори, платформа не
- * фільтрує. Класи `value` і `secret` у схемі події заборонені. Ключ — шлях
- * поля; `[]` — елемент масиву, `*` — довільний ключ запису.
+ * Field class (ADR-0173): `identifier` — allowed anywhere; `producer` — the
+ * producer's field, the application or the host guarantees identifiers only
+ * and the platform does not filter. The classes `value` and `secret` are
+ * forbidden in the event schema. The key is the field path; `[]` is an array
+ * element, `*` any record key.
  */
 export const DIAGNOSTIC_FIELD_CLASSES = {
   schema: "identifier",
@@ -640,7 +671,7 @@ export const DIAGNOSTIC_FIELD_CLASSES = {
   "attributes.*": "producer",
 } as const satisfies Record<string, "identifier" | "producer">
 
-/** Причина для оператора: тип у процесі, платформа її не серіалізує. */
+/** A cause for the operator: an in-process type, the platform never serializes it. */
 export type OperatorCause =
   | {
       kind: "database"
@@ -657,26 +688,28 @@ export type OperatorCause =
     }
   | { kind: "exception"; name: string; message: string; stack?: string }
 
-/** Запис порту: подія й, поруч із нею, необов'язкова причина. */
+/** A port record: the event and, beside it, an optional cause. */
 export type DiagnosticRecord = {
   event: DiagnosticEvent
   cause?: OperatorCause
 }
 
 /**
- * Приймач пакета записів одного виклику. Виробник кличе його синхронно й не
- * чекає обіцянки; виняток і відмову виробник поглинає.
+ * Sink of the batch of records of one call. The producer calls it
+ * synchronously and does not wait for the promise; it swallows an exception
+ * and a rejection.
  */
 export type DiagnosticSink = (
   records: readonly DiagnosticRecord[]
 ) => void | Promise<void>
 
-/** Контекст виклику рантайму: ідентифікатор запиту й прийнятий `traceparent`. */
+/** Context of a runtime call: the request id and the accepted `traceparent`. */
 export type CallContext = { requestId: string; traceparent?: string }
 
 /**
- * Результат коду помилки для `outcome` події: `failed` — збій платформи чи
- * середовища, `refused` — відмова за правилом. Код без рядка не компілюється.
+ * The event `outcome` for an error code: `failed` — a platform or environment
+ * failure, `refused` — a refusal by a rule. A code without a row does not
+ * compile.
  */
 export const COMMAND_ERROR_OUTCOME = {
   "command.forbidden": "refused",
