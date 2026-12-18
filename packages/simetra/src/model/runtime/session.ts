@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { PROVIDER_IDENTITY_SOURCES } from "../schemas/project"
+import { initiatorSchema } from "./diagnostics"
 
 // Анонімні claims усіх провайдерів: схема провайдера не знає, а службова
 // сесія не буває анонімною в жодному з них (спека ключів §5.4).
@@ -28,8 +29,10 @@ export const isAnonymousClaimValue = (value: unknown): boolean =>
  * Why service claims (principal keys spec §5.4) are refused, with the claim
  * that refuses them; `undefined` — not refused. A session with
  * `principal_key` or `system` carries neither the other one, nor `act`, nor
- * `pin`, nor the anonymous claim of a provider set to `true`. Judges raw
- * claims, so the serializer of T3 calls it where the schema does not run.
+ * `pin`, nor the anonymous claim of a provider set to `true`. The
+ * `initiator` claim is accepted only beside `system: true` and only in the
+ * form of `initiatorSchema`. Judges raw claims, so the serializer of T3
+ * calls it where the schema does not run.
  */
 // Одна функція для схеми й серіалізатора T3. База дає `NULL` за тих самих умов
 // (спека ключів §5.4): `current_pin()` читає `pin` будь-якого актора, тож
@@ -37,23 +40,50 @@ export const isAnonymousClaimValue = (value: unknown): boolean =>
 export function serviceClaimsRefusal(
   claims: Readonly<Record<string, unknown>>
 ): { path: string; message: string } | undefined {
+  // До раннього повернення: `initiator` без `system: true` (людина, агент,
+  // ключ) — відмова; умова — значення, а не наявність ключа `system`, тож
+  // `system: false` чи `"true"` теж не відкривають претензію. Форму судить
+  // та сама схема, бо `claimsText` T3 схеми claims не запускає.
+  if (present(claims, "initiator")) {
+    if (claims.system !== true) {
+      return {
+        path: "initiator",
+        message:
+          "Claim initiator is set on a session that is not a system session. Only a system session names its initiator, so a human, agent or machine-key session must not carry it. Remove initiator, or set system to true on a system session. (session.initiator-not-system)",
+      }
+    }
+    if (!initiatorSchema.safeParse(claims.initiator).success) {
+      return {
+        path: "initiator",
+        message:
+          "Claim initiator is malformed. It names who started the system work: an object with userId (a UUID), job (a lowercase identifier) or both, and no other key. Pass { userId } or { job } or both. (session.initiator-malformed)",
+      }
+    }
+  }
   const machine = present(claims, "principal_key")
   const system = present(claims, "system")
   if (!machine && !system) return undefined
   if (machine && system) {
     return {
       path: "system",
-      message: "principal_key and system exclude each other",
+      message:
+        "Claims principal_key and system are both set. A session is either a machine principal or a system executor, never both. Remove one of them. (session.service-claims-exclusive)",
     }
   }
   for (const key of ["act", "pin"]) {
     if (present(claims, key)) {
-      return { path: key, message: `a service session carries no ${key}` }
+      return {
+        path: key,
+        message: `Claim ${key} is set on a service session. A machine or system session acts for itself and carries no act or pin. Remove ${key} from the claims. (session.service-claim-forbidden)`,
+      }
     }
   }
   for (const key of ANONYMOUS_CLAIMS) {
     if (present(claims, key) && isAnonymousClaimValue(claims[key])) {
-      return { path: key, message: "a service session is not anonymous" }
+      return {
+        path: key,
+        message: `Claim ${key} marks a service session as anonymous. A machine or system session is never anonymous. Remove ${key} or set it to false. (session.service-anonymous)`,
+      }
     }
   }
   return undefined
@@ -92,6 +122,11 @@ export const sessionClaimsSchema = z
       .optional(),
     /** The session of a system executor (principal keys spec §5.4). */
     system: z.literal(true).optional(),
+    /**
+     * Who started the work of a system session: only beside `system: true`
+     * (`serviceClaimsRefusal`), never on a human, agent or machine-key session.
+     */
+    initiator: initiatorSchema.optional(),
   })
   .superRefine((claims, ctx) => {
     const refusal = serviceClaimsRefusal(claims)
