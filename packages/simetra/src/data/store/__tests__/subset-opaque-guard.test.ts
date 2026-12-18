@@ -17,7 +17,18 @@ import { describe, expect, it } from "vitest"
 const STORE = join(import.meta.dirname, "..")
 
 /** Модулі моделі: кожен тест, що їх імпортує, — вхід сторожа (Р-817-3). */
-const MODEL_MODULES = new Set(["./core-model", "./core-model-steps"])
+const MODEL_MODULES = new Set([
+  "./core-model",
+  "./core-model-steps",
+  // Раннер журналу (Б0 #864) і його судді: тест журналу — теж вхід.
+  "./journal-model",
+  "./journal-invariants",
+  "./journal-oracle-runner",
+  "./journal-oracle-steps",
+  "./journal-oracle-deps",
+  "./journal-oracle-judged",
+  "./journal-oracle-tags",
+])
 
 /** Входи виводяться з імпортів, а не з ручного списку: новий файл моделі не випадає зі сторожа. */
 function deriveEntries(dir: string): string[] {
@@ -650,6 +661,8 @@ describe("model tests treat Subset and ReaderTarget as opaque", () => {
         "model-regressions.test.ts",
         "model-self-check.test.ts",
         "receiver-model.test.ts",
+        "journal-oracle.test.ts",
+        "journal-invariants.test.ts",
       ])
     )
     expect(helpers).toEqual(expect.arrayContaining(ENTRY))
