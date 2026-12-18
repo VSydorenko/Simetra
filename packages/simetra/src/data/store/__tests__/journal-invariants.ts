@@ -48,6 +48,7 @@ export const JUDGES = [
   "прив'язка",
   "одна поверхня",
   "НТП: немає run",
+  "НТП: дія без run",
   // Ж3 моделі запису (`journal-model.ts`) у властивості з шапкою: лічильники
   // кроків рахують його перевірки над міченими викликами.
   "НВП (Ж3)",
@@ -531,6 +532,8 @@ export interface JudgedAction {
   readonly effect: boolean
   /** The `update` an `overwrite` made, if it made one. */
   readonly made: JudgedCall | undefined
+  /** A `run` of the call went to the transport after the action (in its step). */
+  readonly sent: boolean
 }
 
 /**
@@ -543,6 +546,15 @@ export interface JudgedAction {
  * `update`, which always writes.
  */
 export function judgeAction(a: JudgedAction, verdict: Verdict) {
+  // НТП (§5.8): `cancel` і `dismiss`, що подіяли, транспорту не змінюють —
+  // мутація пішла з журналу, її `run` більше не йде.
+  if ((a.what === "cancel" || a.what === "dismiss") && a.effect)
+    verdict(
+      "НТП: дія без run",
+      [a.subject, a.call.subject],
+      !a.sent,
+      () => `${a.what} of call ${a.call.seq} sent a run of it`
+    )
   const field =
     a.call.base === undefined ? undefined : Object.keys(a.call.values)[0]
   const bound = oneFieldBased(a.call) && field !== undefined

@@ -325,6 +325,7 @@ describe("journal judges: the path of each exception (§5.13)", () => {
       carrier: true,
       effect: true,
       made: undefined,
+      sent: false,
       ...over,
     })
     const label = (a: JudgedAction) => failed((v) => judgeAction(a, v))
@@ -336,6 +337,23 @@ describe("journal judges: the path of each exception (§5.13)", () => {
     it("excuses an overwrite that wrote from a stale snapshot, not a retry", () => {
       expect(label(act({ what: "overwrite", carrier: false }))).toBe("ЗП-4")
       expect(label(act({ what: "retry", held: false }))).toBeUndefined()
+    })
+    it("НТП: a cancel or dismiss that took effect sends no run of the call", () => {
+      expect(failed((v) => judgeAction(act({ sent: true }), v))).toBeUndefined()
+      expect(failures((v) => judgeAction(act({}), v))).toEqual([])
+      expect(
+        failures((v) =>
+          judgeAction(
+            act({
+              what: "dismiss",
+              state: "unknown",
+              then: undefined,
+              now: undefined,
+            }),
+            v
+          )
+        )
+      ).toEqual([])
     })
     it("excuses an overwrite refused journal-full only on a busy key", () => {
       const made = (busyAt: boolean) =>

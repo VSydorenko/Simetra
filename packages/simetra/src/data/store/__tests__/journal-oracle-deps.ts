@@ -1,6 +1,6 @@
 import { coreInternals, inspectCore } from "../core"
 import { DEFAULT_CORE_LIMITS, type Key, type Mutation } from "../types"
-import { TASK } from "./core-support"
+import { TASK, keysOf } from "./core-support"
 import {
   createWriteModel,
   type ArrivedRun,
@@ -142,6 +142,26 @@ export function journalWriteModel(
       return now?.id === snap.status.id && now[what] !== undefined
     }
 
+    /** The keys a read answered «no row» since the last check (a card, or a list of that one key). */
+    let logSeen = 0
+    const noRowSince = () => {
+      const keys = new Set<Key>()
+      const log = facts.fake.log
+      let i = logSeen
+      for (; i < log.length; i++) {
+        const r = log[i]!.response
+        if (r === undefined) break
+        if (!("rows" in r) || r.rows.length > 0) continue
+        const q = log[i]!.query as { id?: unknown } | undefined
+        const list = keysOf(log[i]!.query)
+        const k = q?.id ?? (list.length === 1 ? list[0] : undefined)
+        const key = KEYS.find((x) => x === k)
+        if (key !== undefined) keys.add(key)
+      }
+      logSeen = i
+      return keys
+    }
+
     /** The bookkeeping of erasure at a check, as `core-model.ts` (`removed`, store keys). */
     const noteErasures = () => {
       const rows = taskRows()
@@ -159,7 +179,16 @@ export function journalWriteModel(
         writes.mayErase(k)
         writes.removedSlot(k)
       }
-      for (const k of stored) if (!now.has(k)) writes.mayErase(k)
+      // Слот зник зі сховища (як `core-model.ts`: `mayErase`). Коли за цю
+      // перевірку фейк відповів на читання ключа «рядка немає», слот зник
+      // цією відповіддю, і вона стерла чергу ключа — ключ без власника слота
+      // `removed` не тримає, тож переходу модель не побачить.
+      const noRow = noRowSince()
+      for (const k of stored)
+        if (!now.has(k)) {
+          if (noRow.has(k)) writes.eraseKeys([k])
+          writes.mayErase(k)
+        }
       stored = now
     }
 
@@ -220,11 +249,6 @@ export function journalWriteModel(
         if (arrived === undefined) return
         arrived.answered = true
         if (run.outcome === "command.stale-client") staled = true
-        // Відповідь «рядка немає» на `run` стирає чергу ключа (як відповідь
-        // читання для слота `removed`): модель мітить її виклики, поки вони
-        // ще неосілі.
-        if (run.outcome === "command.forbidden" && run.key !== undefined)
-          writes.mayErase(run.key)
         const bound = arrived.bound
         if (bound === undefined || run.outcome === undefined) return
         bound.answer = run.outcome
@@ -249,9 +273,9 @@ export function journalWriteModel(
         label = `step ${index}`
         writes.bind()
         noteErasures()
-        const before = violations.length
         writes.judgeJournal(flag)
-        if (violations.length === before) judged?.([...made.keys()])
+        // Ж3 судив кожен записаний виклик: кредит НВП — лише коли вони є.
+        if (made.size > 0) judged?.([...made.keys()])
       },
       closing: () => {
         for (const c of made.values())

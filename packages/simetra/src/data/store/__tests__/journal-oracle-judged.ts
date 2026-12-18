@@ -94,9 +94,9 @@ export const STEP_VERDICTS: Readonly<
   В5: ["таблиця дій"],
   В6: ["І-поле"],
   В7: ["НТП (а)"],
-  В8: ["прив'язка"],
-  В9: ["прив'язка"],
-  В10: ["прив'язка"],
+  В8: ["прив'язка", "НТП (а)"],
+  В9: ["прив'язка", "НТП: дія без run"],
+  В10: ["прив'язка", "НТП: дія без run"],
   В11: ["прив'язка", "НТП (а)"],
   В12: ["прив'язка"],
   // `held`: дія зі статусу іншої спроби чи заміненої відмови нічого не робить.
@@ -111,7 +111,7 @@ export const STEP_VERDICTS: Readonly<
   // Гілка скасованого попередника: клітинка — база, НТП (а) вимоглива.
   "В18.cancel": ["НТП (а)"],
   В19: ["НТП (б)"],
-  В20: ["прив'язка"],
+  В20: ["прив'язка", "НТП: дія без run"],
   В21: ["НТП (б)"],
   В22: ["НТП (а)"],
   В23: ["І-поле"],
@@ -255,6 +255,8 @@ export function journalJudges(): JournalJudges {
       carrier: boolean
       statusAt: unknown
       retried: boolean
+      /** The `run`s of the call before the action. */
+      runsAt: number
       made?: CallRecord
     }[] = []
 
@@ -312,17 +314,14 @@ export function journalJudges(): JournalJudges {
     const acceptedFailed = new Set<CallRecord>()
 
     const all = () => facts.calls.map(j)
+    /** The action event of the call's last `retry` that took effect. */
+    const retryOf = new Map<CallRecord, object>()
     /** The index in `runs` of a call where its current attempt (`retry`) began. */
     const attemptFrom = new Map<CallRecord, number>()
     /** Marks erased the calls of the key in the journal now (`purge`, an answer «no row»). */
-    const markErased = (k: Key, except?: CallRecord) => {
+    const markErased = (k: Key) => {
       for (const c of facts.calls)
-        if (
-          c.key === k &&
-          c !== except &&
-          facts.inJournal(c) &&
-          !erasedAt.has(c)
-        )
+        if (c.key === k && facts.inJournal(c) && !erasedAt.has(c))
           erasedAt.set(c, facts.step())
     }
     /**
@@ -393,19 +392,20 @@ export function journalJudges(): JournalJudges {
         if (run.call === undefined) return
         const op = run.operation as
           { values?: Values; expectedValues?: Values } | undefined
+        // `run` спроби `retry` судиться й на кроці її дії (В8).
+        const retry = retryOf.get(run.call)
         judgeWire(
           j(run.call),
           { values: op?.values ?? {}, expected: op?.expectedValues },
-          verdict
+          retry === undefined
+            ? verdict
+            : (judge, subjects, ...rest) =>
+                verdict(judge, [...subjects, retry], ...rest)
         )
       },
       answered: (run) => {
         at = `step ${facts.step()} answer ${run.seq}`
         countAnswer(facts, run, tag)
-        // Відповідь «рядка немає» на `run` стирає решту черги ключа; виклик
-        // самого `run` осідає відмовою зі своїми полями.
-        if (run.outcome === "command.forbidden" && run.key !== undefined)
-          markErased(run.key, run.call)
         // Журнал записів фейка — у суддів його вигляд; власний запис судиться,
         // щойно ліг.
         for (const w of facts.writes.slice(writes.length)) {
@@ -473,7 +473,11 @@ export function journalJudges(): JournalJudges {
             )
               recounted.get(n)!.add(j(c))
         // Нова спроба `retry` шле свої `run` після цієї миті.
-        if (what === "retry" && held) attemptFrom.set(c, c.runs.length)
+        if (what === "retry" && held) {
+          attemptFrom.set(c, c.runs.length)
+          // `run` нової спроби йде синхронно в самій дії — до хука `retried`.
+          retryOf.set(c, event)
+        }
         acted.push({
           event,
           snap,
@@ -496,11 +500,15 @@ export function journalJudges(): JournalJudges {
             ),
           statusAt: now,
           retried: false,
+          runsAt: c.runs.length,
         })
       },
       retried: (c) => {
         for (const a of acted)
-          if (a.snap.call === c && a.what === "retry") a.retried = true
+          if (a.snap.call === c && a.what === "retry") {
+            a.retried = true
+            retryOf.set(c, a.event)
+          }
       },
       erase: (k, how) => {
         at = `step ${facts.step()} ${how}`
@@ -532,6 +540,7 @@ export function journalJudges(): JournalJudges {
             carrier: a.carrier,
             effect,
             made: a.made === undefined ? undefined : j(a.made),
+            sent: c.runs.length > a.runsAt,
           }
           judgeAction(action, verdict)
         }

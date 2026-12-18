@@ -239,6 +239,53 @@ describe("journal model (Б0 #864): the judges on every step", () => {
     expect(journalJudgements.judges["І-поле: виклик"]).toBeGreaterThan(0)
   })
 
+  // Стирання для суддів — лише відоме: відповідь «рядка немає» на читання
+  // ключа, чий рядок вигляд показував, чи `purge`. К3 без вигляду: відповідь
+  // «рядка немає» її відмови не стирає, тож у таблиці дій вона не стерта.
+  it("an answer «no row» for a key no view shows erases nothing", async () => {
+    for (const beforeWrite of [false, true])
+      await runJournal(
+        [
+          { t: "drain" },
+          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "answer", pick: 0, how: "failed" },
+          { t: "answer", pick: 0, how: "ok" },
+          { t: "look", k: 0 },
+          { t: "remove", k: 2 },
+          { t: "field", k: 2, field: "title", value: "a", base: "shown" },
+        ],
+        beforeWrite
+      )
+  })
+
+  // Відмова `forbidden` на `run` (рядка вже немає) нічого не стирає: виклик
+  // `run` лишається відмовою зі своїми діями.
+  it("a run refused forbidden erases nothing", async () => {
+    for (const beforeWrite of [false, true])
+      await runJournal(
+        [
+          { t: "drain" },
+          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "answer", pick: 0, how: "conflict" },
+          { t: "tick" },
+          { t: "command", k: 1, values: { title: "c" }, version: "shown" },
+          { t: "command", k: 2, values: { title: "c" }, version: "shown" },
+          {
+            t: "act",
+            back: 2,
+            act: "overwrite",
+            from: "now",
+            source: "status",
+          },
+          { t: "answer", pick: 0, how: "ok" },
+          { t: "act", back: 0, act: "retry", from: "now", source: "status" },
+          { t: "remove", k: 2 },
+          { t: "answer", pick: 0, how: "ok" },
+        ],
+        beforeWrite
+      )
+  })
+
   it("every stimulus has a directed scenario", () => {
     const named = new Set(Object.values(SCENARIO_STIMULI).flat())
     expect([...STIMULI, ...SUB_STIMULI].filter((s) => !named.has(s))).toEqual(
@@ -318,6 +365,47 @@ describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
         )
     }
   )
+
+  // К3 без вигляду: перечитування «рядка немає» стирає чергу ключа, і слот
+  // зникає без переходу в `removed` — Ж3 бачить стирання з цієї відповіді.
+  it("Ж3 sees a queue an answer «no row» erased on a key no view holds", async () => {
+    await runHeader(
+      [
+        { t: "drain" },
+        { t: "mount", on: false },
+        { t: "field", k: 2, field: "title", value: "b", base: "shown" },
+        { t: "answer", pick: 0, how: "conflict" },
+        { t: "mount", on: true },
+        { t: "act", back: 0, act: "cancel", from: "old", source: "status" },
+        { t: "mount", on: false },
+        { t: "field", k: 2, field: "title", value: "a", base: "shown" },
+        { t: "act", back: 1, act: "overwrite", from: "now", source: "status" },
+        { t: "act", back: 0, act: "retry", from: "now", source: "status" },
+        { t: "holdReads", on: false },
+        { t: "remove", k: 2 },
+      ],
+      false
+    )
+  })
+
+  // Слот К3 зникає й без відповіді «рядка немає» (вигляд відпущено): це не
+  // стирання, черга ключа лишається.
+  it("Ж3: a slot gone without an answer «no row» erases nothing", async () => {
+    await runHeader(
+      [
+        { t: "drain" },
+        { t: "mount", on: false },
+        { t: "field", k: 2, field: "title", value: "b", base: "shown" },
+        { t: "answer", pick: 0, how: "conflict" },
+        { t: "mount", on: true },
+        { t: "act", back: 0, act: "cancel", from: "old", source: "status" },
+        { t: "mount", on: false },
+        { t: "field", k: 2, field: "title", value: "a", base: "shown" },
+        { t: "tick" },
+      ],
+      false
+    )
+  })
 
   it(
     "Ж1–Ж4 hold on random header steps",
