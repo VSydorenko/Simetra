@@ -39,7 +39,7 @@ import {
   momentOf,
   targetOf as balanceTargetOf,
 } from "./balance-check"
-import { callHook, type HookPhase } from "./hook-context"
+import { callHook, hookError, type HookPhase } from "./hook-context"
 import { z } from "zod"
 import {
   decidingIssue,
@@ -709,12 +709,12 @@ export async function checkTabularRows(
  */
 function checkDraft(
   tx: TransactionHandle,
-  object: RuntimeObject,
-  op: Operation,
+  phase: HookPhase,
   draft: unknown,
   refusal: (key: string) => CommandError,
   isMemberDraft = false
 ): Draft<object> {
+  const { object, op } = phase
   // Чернетка переходу публікації, як і позначки, порожня.
   const keys: string[] =
     op.action === "markDeletion" ||
@@ -742,7 +742,7 @@ function checkDraft(
     )
   } catch (error) {
     // Не об'єкт чи `Proxy`, що кидає, — дефект хука, а не бази.
-    throw tx.close({ code: "command.internal" }, { kind: "hook", error })
+    throw tx.close({ code: "command.internal" }, hookError(phase, error))
   }
   if (bad !== undefined) tx.abort(refusal(bad))
   const checked = draft as Draft<object>
@@ -801,6 +801,8 @@ const phaseOf = (
 ): HookPhase => ({
   object,
   op,
+  // Номер фази в спробі: лік на черзі, тож повтор починає знову з 0.
+  ordinal: tx.phases++,
   additionalProperties: new Map(),
   runNested: (operation) => runNested(tx, operation),
 })
@@ -823,8 +825,7 @@ async function beforeWrite(
   // запису, тож у шляху — `keyName` (читання даних «Дві форми»).
   return checkDraft(
     tx,
-    phase.object,
-    phase.op,
+    phase,
     returned,
     (key) =>
       root === undefined

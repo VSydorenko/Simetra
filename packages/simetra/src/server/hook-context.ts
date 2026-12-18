@@ -24,6 +24,7 @@ import { withObject } from "./errors"
 import type { PreparedOperation } from "./phase"
 import { executeRead, prepareRead } from "./read"
 import type { TransactionHandle } from "./db-transaction"
+import type { AttemptDetail } from "./call-scope"
 
 /** The async context of a running command: its attempt and phase depth. */
 export interface Frame {
@@ -37,6 +38,8 @@ export interface Frame {
 export interface HookPhase {
   object: RuntimeObject
   op: PreparedOperation
+  /** Порядковий номер фази в спробі (`phase` подій журналу). */
+  ordinal: number
   /** Новий на кожну фазу: дані хуків не переходять у фазу `ctx.run` і в повтор. */
   additionalProperties: Map<string, unknown>
   /**
@@ -86,6 +89,14 @@ interface Scope {
   pending: Set<Promise<unknown>>
 }
 
+/** Виняток хука чи зловживання його `ctx`: подія про об'єкт і фазу хука. */
+export const hookError = (phase: HookPhase, error: unknown): AttemptDetail => ({
+  name: "runtime.hook-error",
+  object: phase.object.id,
+  phase: phase.ordinal,
+  error,
+})
+
 /**
  * Calls one hook with its `ctx`, then waits for every `ctx` call the hook
  * started. The first failure of the attempt wins even when the hook caught
@@ -103,7 +114,7 @@ export async function callHook<T>(
   } catch (error) {
     // Відмова `ctx` (і перехоплена раніше) уже закрила чергу; інакше —
     // власний виняток хука: назовні лише код, текст — у журнал.
-    if (tx.terminal === undefined) tx.close(INTERNAL, { kind: "hook", error })
+    if (tx.terminal === undefined) tx.close(INTERNAL, hookError(phase, error))
   }
   scope.live = false
   // T3 чекає й ті виклики `ctx`, яких хук не чекав: інакше вони йшли б
@@ -122,13 +133,12 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
   const misuse = (what = "hook context used outside its hook") => {
     // Відмова закриває чергу команди, у чиєму контексті стався виклик,
     // перехопивши її, хук не закомітить команду без цієї дії.
-    // Після завершення команди — лише журнал. Спершу відмова, потім журнал:
-    // хост-`log`, що кличе рантайм, інакше заступив би її (Р-368-15).
-    // Діагностика — через чергу: виклик із її власного журналу не пише.
-    const entry = { kind: "hook" as const, error: new Error(what) }
+    // Після завершення команди — лише журнал. Діагностика — через чергу
+    // хука: у буфер виклику, що відкрив її транзакцію (Р-368-16).
+    const detail = hookError(phase, new Error(what))
     const frame = frames.getStore()
-    if (frame?.command.active === true) return frame.tx.refuse(INTERNAL, entry)
-    tx.log(entry)
+    if (frame?.command.active === true) return frame.tx.refuse(INTERNAL, detail)
+    tx.record(detail)
     return new CommandFailure(INTERNAL)
   }
   const track = <R>(work: () => Promise<R>): Promise<R> => {
@@ -144,7 +154,7 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
       // `command.internal` з журналом — страховка на будь-який виняток.
       promise = work().catch((error: unknown) => {
         if (tx.terminal === undefined) {
-          tx.close(INTERNAL, { kind: "hook", error })
+          tx.close(INTERNAL, hookError(phase, error))
         }
         throw error
       })

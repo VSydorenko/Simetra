@@ -45,6 +45,7 @@ import {
   type RuntimeObject,
   type SessionClaims,
   CommandFailure,
+  type DiagnosticSink,
 } from "simetra/model"
 import { z } from "zod"
 import { FileStoreError, parseBinding, type FileStore } from "./file-store"
@@ -63,6 +64,13 @@ import {
 } from "./principal-key"
 import { originRefused, type RequestOrigin } from "./origin"
 import { rejectNested } from "./hook-context"
+import {
+  anomalyDetail,
+  currentCall,
+  defaultSink,
+  inCall,
+  thrownDetail,
+} from "./call-scope"
 import { type CommandDatabase } from "./port"
 import {
   executeRead,
@@ -108,7 +116,6 @@ import {
   NO_CLAIMS,
   FileAttachFailure,
   type ClaimsText,
-  type LogEntry,
   type RuntimeState,
 } from "./transaction"
 
@@ -184,8 +191,13 @@ export interface CommandRuntimeOptions {
    * and a short gap still recovers.
    */
   signalMergeThreshold?: number
-  /** Receives errors that never leave the runtime; default `console.error`. */
-  log?: (entry: LogEntry) => void
+  /**
+   * Receives the diagnostic events of each runtime call as one batch, after
+   * the call ended and outside its transaction; a sink failure never changes
+   * the call. Default: every `warn` and `error` event as one JSON line on
+   * `console.error`, without the operator cause.
+   */
+  diagnostics?: DiagnosticSink
 }
 
 /** Options of one {@link CommandRuntime.run} call. */
@@ -694,20 +706,21 @@ const budgetSchema = z.int().min(1000).optional()
 async function inspect(
   database: CommandDatabase,
   catalog: RuntimeCatalog,
-  roles: Readonly<Partial<Record<RequestRolePurpose, string>>>,
-  log: (entry: LogEntry) => void
+  roles: Readonly<Partial<Record<RequestRolePurpose, string>>>
 ): Promise<{
   members: Record<RequestRolePurpose, boolean>
   applied: string | null | undefined
 }> {
+  const journal = currentCall()
+  // Транзакція `start` — одна спроба.
   const anomaly = (what: string): CommandFailure => {
-    log({
-      kind: "database",
-      error: new Error(`runtime check answered ${what}`),
+    journal.write({
+      ...anomalyDetail(`runtime check answered ${what}`),
+      attempt: 1,
     })
     return new CommandFailure({ code: "command.internal" })
   }
-  return inStartTransaction({ database, log }, async ({ send, asRole }) => {
+  return inStartTransaction({ database }, async ({ send, asRole }) => {
     // Першим оператором: привілейована роль входу відмовляє раніше, ніж
     // рантайм щось про базу вирішив.
     const facts = (
@@ -774,8 +787,7 @@ async function inspect(
  */
 function judgeApplied(
   catalog: RuntimeCatalog,
-  answer: string | null | undefined,
-  log: (entry: LogEntry) => void
+  answer: string | null | undefined
 ): void {
   if (answer === null) mismatch(catalog, MODEL_MISMATCH_REASONS.notApplied)
   if (answer === undefined) {
@@ -796,10 +808,9 @@ function judgeApplied(
     Array.isArray(wrapper) ||
     !("catalog" in wrapper)
   ) {
-    log({
-      kind: "database",
-      error: new Error("runtime check answered no catalog wrapper"),
-    })
+    currentCall().write(
+      anomalyDetail("runtime check answered no catalog wrapper")
+    )
     throw new CommandFailure({ code: "command.internal" })
   }
   const applied = wrapper.catalog
@@ -867,29 +878,54 @@ export async function createCommandRuntime(
   const maxBatch = maxBatchSchema.parse(options.maxBatch) ?? BATCH_MAX
   const maxTabularLines =
     maxTabularLinesSchema.parse(options.maxTabularLines) ?? TABULAR_LINES_MAX
-  const sink = options.log ?? ((entry: LogEntry) => console.error(entry))
-  // Журнал не має зламати шлях відмови: з'єднання звільняється після нього.
-  // Відмову асинхронного sink ігноруємо без очікування: sink сам обробляє
-  // свої збої, а без обробника вона стала б необробленою (рядок (19)).
-  const log = (entry: LogEntry) => {
-    try {
-      Promise.resolve(sink(entry)).catch(() => undefined)
-    } catch {
-      // журнал недоступний — відмова однаково йде назовні кодом
-    }
-  }
+  const sink = options.diagnostics ?? defaultSink
+  // Створення рантайму — виклик `start`: перевірка, суд каталогу й рядок
+  // екземпляра пишуть у його пакет, доставлений і тоді, коли старт відмовив.
+  const state = await inCall(sink, () =>
+    start(options.database, options, catalog, objectModules, {
+      maxAttempts,
+      maxDepth,
+      maxBatch,
+      maxTabularLines,
+      readTimeout,
+      readBudgetMs,
+      budgetMs,
+      lockTimeoutMs,
+      signalMergeThreshold,
+    })
+  )
+  return runtimeOf(state, sink)
+}
+
+/** Межі рантайму з опцій, уже перевірені. */
+type Limits = Pick<
+  RuntimeState,
+  | "maxAttempts"
+  | "maxDepth"
+  | "maxBatch"
+  | "maxTabularLines"
+  | "readTimeout"
+  | "readBudgetMs"
+  | "budgetMs"
+  | "lockTimeoutMs"
+  | "signalMergeThreshold"
+>
+
+/** Звернення до бази на створенні рантайму: усе — в одному виклику `start`. */
+async function start(
+  database: CommandDatabase,
+  options: Pick<CommandRuntimeOptions, "defer" | "readFallback">,
+  catalog: RuntimeCatalog,
+  objectModules: Readonly<Record<string, ObjectModule<object>>>,
+  limits: Limits
+): Promise<RuntimeState> {
   const roles: Partial<Record<RequestRolePurpose, string>> = {}
   for (const purpose of ["user", "anonymous"] as const) {
     const role = readRoleOf(catalog.provider, undefined, undefined, purpose)
     if (role !== undefined) roles[purpose] = role
   }
-  const { members, applied } = await inspect(
-    options.database,
-    catalog,
-    roles,
-    log
-  )
-  judgeApplied(catalog, applied, log)
+  const { members, applied } = await inspect(database, catalog, roles)
+  judgeApplied(catalog, applied)
   if (
     roles.user !== undefined &&
     !members.user &&
@@ -909,20 +945,11 @@ export async function createCommandRuntime(
     })
   }
   const state: RuntimeState = {
-    database: options.database,
+    database,
     catalog,
     objectModules,
     defer: options.defer,
-    log,
-    maxAttempts,
-    maxDepth,
-    maxBatch,
-    maxTabularLines,
-    readTimeout,
-    readBudgetMs,
-    budgetMs,
-    lockTimeoutMs,
-    signalMergeThreshold,
+    ...limits,
     readRoles: {
       // Профіль без ролі запиту чи явний запасний шлях — читання користувача
       // під роллю команд.
@@ -932,6 +959,15 @@ export async function createCommandRuntime(
   }
   if (catalog.objects.some((o) => o.storage !== undefined))
     await ensureInstanceRow(state)
+  return state
+}
+
+/**
+ * Методи рантайму над готовим станом: кожен — окремий виклик зі своїм
+ * `callId` і пакетом журналу (Р-368-16).
+ */
+function runtimeOf(state: RuntimeState, sink: DiagnosticSink): CommandRuntime {
+  const { catalog } = state
   const reconcileOf = (
     store: FileStore,
     options: ReconcileOptions
@@ -944,8 +980,7 @@ export async function createCommandRuntime(
       options
     )
   }
-  const runtime: CommandRuntime = {
-    catalog,
+  const methods: Omit<CommandRuntime, "catalog"> = {
     // Анонімна команда йде далі: її судить `current_user_id()` = `NULL`.
     run: async (session, input, options) => {
       checkedKind(catalog.provider, session)
@@ -1041,7 +1076,24 @@ export async function createCommandRuntime(
     },
     principalKeys: (session, userId) => principalKeys(state, session, userId),
   }
-  return runtime
+  return { catalog, ...inCalls(sink, methods) }
+}
+
+/**
+ * Кожен метод — у власній області виклику: буфер і `callId` на виклик, пакет
+ * — після його кінця. Методи, що кличуть інші внутрішньо (`read` —
+ * `readParts`), лишаються одним викликом.
+ */
+function inCalls<M extends object>(sink: DiagnosticSink, methods: M): M {
+  return Object.fromEntries(
+    Object.entries(methods).map(([name, method]) => [
+      name,
+      (...args: unknown[]) =>
+        inCall(sink, () =>
+          (method as (...a: unknown[]) => Promise<unknown>)(...args)
+        ),
+    ])
+  ) as M
 }
 
 /**
@@ -1399,6 +1451,7 @@ async function readParts(
   // До будь-якого I/O: друге з'єднання в хуку чекало б на замок своєї ж
   // команди.
   rejectNested()
+  const journal = currentCall()
   const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
   // Межу частин тримає й конверт, але викликач у процесі його не проходить.
@@ -1510,7 +1563,7 @@ async function readParts(
                 // Функція відповіла не тим, що обіцяє схема: дефект бази чи
                 // версій, не вхід клієнта. Транзакція ціла — частина лише
                 // собі відмовляє.
-                state.log({ kind: "database", error })
+                journal.write({ ...thrownDetail(error), attempt: 1 })
                 items[index] = { ok: false, error: INTERNAL }
                 continue
               }

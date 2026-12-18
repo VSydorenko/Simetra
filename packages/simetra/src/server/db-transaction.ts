@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks"
 import {
   PINNED_SESSION_SETTINGS,
   PLATFORM_ROLES,
@@ -16,6 +15,13 @@ import {
 import { logsDatabaseError, mapDatabaseError, type ErrorPhase } from "./errors"
 import { inCommand } from "./hook-context"
 import {
+  anomalyDetail,
+  currentCall,
+  thrownDetail,
+  type AttemptDetail,
+  type CallJournal,
+} from "./call-scope"
+import {
   destroysConnection,
   normalizeError,
   type CommandDatabase,
@@ -24,12 +30,7 @@ import {
 } from "./port"
 import { ident, literal } from "./read"
 import { headsOf, isShellHead } from "./session-rules"
-import type {
-  ClaimsText,
-  LogEntry,
-  RuntimeState,
-  Statement,
-} from "./transaction"
+import type { ClaimsText, RuntimeState, Statement } from "./transaction"
 
 /** Відмова, якою завершиться спроба: повтор, знищення з'єднання. */
 interface Terminal {
@@ -133,24 +134,21 @@ export const readSetupStatement = (
   statement(READ_SETUP_TEXT, claims, String(statementMs), String(guardMs), role)
 
 /**
- * Відмова спроби й запис журналу, якого вона вимагає. Мапер запису не пише:
- * черга спершу записує відмову, потім журнал (Р-368-15) — хост-`log`, що
- * кличе рантайм, інакше заступив би відмову бази кодом `command.nested`.
+ * Відмова спроби й подробиця журналу, якої вона вимагає (Р-368-15): мапер
+ * повертає запис, пише його черга — у буфер виклику.
  */
 interface Refusal {
   terminal: Terminal
-  entry: LogEntry | undefined
+  entry: AttemptDetail | undefined
 }
 
-/** Запис журналу за правилом мапера: `logsDatabaseError`. */
+/** Подробиця журналу за правилом мапера: `logsDatabaseError`. */
 const entryOf = (
   raw: unknown,
   error: DatabaseError,
   mapped: CommandError
-): LogEntry | undefined =>
-  logsDatabaseError(error, mapped)
-    ? { kind: "database", error: raw }
-    : undefined
+): AttemptDetail | undefined =>
+  logsDatabaseError(error, mapped) ? thrownDetail(raw) : undefined
 
 /**
  * Помилка порту як відмова спроби. Кожен `command.internal` мапінгу йде в
@@ -176,7 +174,7 @@ function terminalOf(
   // бази з іншим SQLSTATE на `COMMIT` — відомий відкат і мапиться як завжди.
   const closed = error.connectionLost || sessionTimeout || code === undefined
   let terminal: Omit<Terminal, "code">
-  let entry: LogEntry | undefined
+  let entry: AttemptDetail | undefined
   if (commitSent && closed) {
     const mapped: CommandError = { code: "command.unavailable" }
     entry = entryOf(raw, error, mapped)
@@ -223,7 +221,7 @@ function readRefusal(
 ): {
   error: CommandError
   destroy: boolean
-  entry: LogEntry | undefined
+  entry: AttemptDetail | undefined
 } {
   if (!error.connectionLost && SESSION_TIMEOUT_CODES.has(error.code ?? "")) {
     return { error: TIMEOUT, destroy: true, entry: undefined }
@@ -301,7 +299,7 @@ class ReadBudget {
 async function endFailed(
   client: DatabaseClient,
   destroy: boolean,
-  log: (entry: LogEntry) => void
+  record: (detail: AttemptDetail) => void
 ): Promise<void> {
   let doomed = destroy
   if (!doomed) {
@@ -315,7 +313,7 @@ async function endFailed(
   try {
     client.release(doomed ? true : undefined)
   } catch (error) {
-    log({ kind: "database", error })
+    record({ name: "runtime.release-error", error })
   }
 }
 
@@ -326,12 +324,12 @@ async function endFailed(
  */
 function releaseCommitted(
   client: DatabaseClient,
-  log: (entry: LogEntry) => void
+  record: (detail: AttemptDetail) => void
 ): void {
   try {
     client.release()
   } catch (error) {
-    log({ kind: "database", error })
+    record({ name: "runtime.release-error", error })
   }
 }
 
@@ -343,7 +341,11 @@ function releaseCommitted(
 async function runAttempts<T>(
   attempts: number,
   budgetMs: number,
-  once: (command: { active: boolean }, deadline: number) => Promise<Sum<T>>
+  once: (
+    command: { active: boolean },
+    deadline: number,
+    attempt: number
+  ) => Promise<Sum<T>>
 ): Promise<Sum<T>> {
   const command = { active: true }
   // Бюджет — на весь виклик, разом із повторами (Ф2).
@@ -352,7 +354,7 @@ async function runAttempts<T>(
   let outcome: Sum<T> | undefined
   try {
     for (let n = 1; n <= attempts; n++) {
-      outcome = await once(command, deadline)
+      outcome = await once(command, deadline, n)
       if (!("terminal" in outcome) || !outcome.terminal.retry) break
       if (n === attempts) break
       const pause = pauseOf(outcome.terminal.code, n)
@@ -374,17 +376,6 @@ async function runAttempts<T>(
 }
 
 // --- Оболонка транзакції ------------------------------------------------------
-
-/**
- * Походження «з журналу» — ланцюг черг: виклик, який спричинив запис журналу
- * черги, — синхронно, після `await` чи після макрозадачі — несе ланцюг черг,
- * чиї записи до нього привели. Черга, що вже є в ланцюгу, не пише, тож кожна
- * наявна черга пише в одному ланцюгу щонайбільше раз і хост, що перекидає
- * запис між ручками кількох черг, зупиняється. Окреме сховище, не кадр
- * команди: мітка діє в усіх режимах і в коді поза кадром, а нова команда,
- * яку хост почне з журналу, має іншу чергу, якої в ланцюгу немає.
- */
-const journals = new AsyncLocalStorage<ReadonlySet<Transaction>>()
 
 /**
  * Режими оболонки (спека П4 §6.5): закрита таблиця, ключ — об'єднання
@@ -565,21 +556,6 @@ interface ModeRow<C> {
 }
 
 /**
- * Запис оболонки про дію ручки після виходу тіла (правило «Messages for
- * agents»): що не так, правило, виправлення й сталий код.
- */
-const lateEntry = (action: string): LogEntry => ({
-  kind: "database",
-  error: new Error(
-    `transaction body already exited: ${action} after the body exited; ` +
-      "the handle lives only until the body exits, so the action did not run; " +
-      "await every send and asRole inside the body, do not keep the handle and " +
-      "do not call the runtime from a continuation that outlives the body " +
-      "(transaction.handle-after-exit)"
-  ),
-})
-
-/**
  * What the body of a `write` transaction, its phases and hooks see of the
  * transaction queue: they send statements and ask for a refusal; recording a
  * refusal, the budget and the end of the transaction belong to the shell.
@@ -598,20 +574,17 @@ export interface TransactionHandle {
     scope: unknown,
     phase: ErrorPhase
   ): Promise<void>
-  /** Asks for a refusal; `entry` goes to the journal after the refusal is recorded. */
-  close(error: CommandError, entry?: LogEntry): CommandFailure
+  /** Asks for a refusal; `detail` goes to the journal after the refusal is recorded. */
+  close(error: CommandError, detail?: AttemptDetail): CommandFailure
   abort(error: CommandError): never
   anomaly(error: unknown): never
   /**
    * A refusal from the command frame: a nested runtime call, `ctx` outside its
-   * hook; `entry` goes to the journal after the refusal is recorded.
+   * hook; `detail` goes to the journal after the refusal is recorded.
    */
-  refuse(error: CommandError, entry?: LogEntry): CommandFailure
-  /**
-   * Writes a journal entry through the queue: an entry that the queue's own
-   * journal caused (the host log calling back) is not written.
-   */
-  readonly log: (entry: LogEntry) => void
+  refuse(error: CommandError, detail?: AttemptDetail): CommandFailure
+  /** Writes a detail of this attempt to the buffer of the call that opened the transaction. */
+  readonly record: (detail: AttemptDetail) => void
   /** A read-only copy of the first refusal of the attempt. */
   readonly terminal: Readonly<Terminal> | undefined
   readonly changes: Change[]
@@ -620,11 +593,10 @@ export interface TransactionHandle {
   act: { sub: string } | undefined
   actClaim: boolean
   nestedPhases: number
-  /**
-   * The runtime state without the port and the journal: the connection
-   * belongs to the shell, the journal goes through `log`.
-   */
-  readonly state: Omit<RuntimeState, "database" | "log">
+  /** Phases started in this attempt: the next phase takes this number (`phase` of an event). */
+  phases: number
+  /** The runtime state without the port: the connection belongs to the shell. */
+  readonly state: Omit<RuntimeState, "database">
 }
 
 /**
@@ -673,6 +645,8 @@ class Transaction implements TransactionHandle {
   actClaim = false
   /** Фази, які вже почав `ctx.run` у цій спробі (межа `BATCH_MAX`, Ф1). */
   nestedPhases = 0
+  /** Лічильник фаз спроби: номер фази в подіях журналу. */
+  phases = 0
   /**
    * Сигнальні фази спроби до режиму злиття. Лік — на спробу: повтор після
    * `40001` починає нову транзакцію, а з нею й налаштування режиму.
@@ -693,7 +667,10 @@ class Transaction implements TransactionHandle {
 
   constructor(
     private readonly client: DatabaseClient,
-    private readonly journal: (entry: LogEntry) => void,
+    /** Пакет виклику, що відкрив транзакцію: пізня дія пише в нього ж. */
+    private readonly journal: CallJournal,
+    /** Номер спроби транзакції (з 1). */
+    private readonly attempt: number,
     private readonly row: ModeRow<never>,
     private readonly deadline: number,
     private readonly map: Mapper,
@@ -702,21 +679,11 @@ class Transaction implements TransactionHandle {
   ) {}
 
   /**
-   * Єдиний вихід у журнал: sink іде з ланцюгом, доповненим цією чергою.
-   * Запис черги, що вже є в ланцюгу, не пишеться — інакше хост-`log`, що на
-   * кожен запис кличе рантайм, ручку чи `ctx` однієї чи кількох черг, писав
-   * би без кінця.
+   * Єдиний вихід у журнал: буфер виклику, без хоста (Р-368-16). Приймач
+   * отримає пакет після долі з'єднання, тож запис не кличе нічого.
    */
-  readonly log = (entry: LogEntry): void => {
-    if (this.#fromJournal) return
-    journals.run(new Set([...(journals.getStore() ?? []), this]), () =>
-      this.journal(entry)
-    )
-  }
-
-  /** Виклик іде з ланцюга журналів, у якому ця черга вже є, а не від тіла. */
-  get #fromJournal(): boolean {
-    return journals.getStore()?.has(this) === true
+  readonly record = (detail: AttemptDetail): void => {
+    this.journal.write({ ...detail, attempt: this.attempt })
   }
 
   /**
@@ -759,11 +726,7 @@ class Transaction implements TransactionHandle {
   ): Promise<QueryResult> {
     // Ручка закрита з виходом тіла (крок 1 Р-368-10): оператор до порту не йде.
     if (this.#exit !== undefined) {
-      return Promise.reject(
-        this.#late(`${trusted ? "asRole" : "send"} was called on the handle`, {
-          silent: this.#fromJournal,
-        })
-      )
+      return Promise.reject(this.#late())
     }
     if (phase?.kind === "write" && phase.operation === "delete") {
       this.deletes.add(phase.object)
@@ -831,9 +794,7 @@ class Transaction implements TransactionHandle {
         error instanceof CommandFailure && this.#requested.has(error)
       )
       // Виняток тіла, що не `CommandFailure`, — запис у кожному рядку вироку.
-      if (!(error instanceof CommandFailure)) {
-        this.log({ kind: "database", error })
-      }
+      if (!(error instanceof CommandFailure)) this.record(thrownDetail(error))
     }
     await this.tail
     if (outcome.exit === "end") {
@@ -850,7 +811,7 @@ class Transaction implements TransactionHandle {
       )
     }
     const terminal = { ...this.#terminal!, destroy: this.#doomed }
-    await endFailed(this.client, terminal.destroy, this.log)
+    await endFailed(this.client, terminal.destroy, this.record)
     return { terminal, exit: outcome.exit }
   }
 
@@ -894,21 +855,18 @@ class Transaction implements TransactionHandle {
       // Транзакція лише читала: збій `COMMIT` значення не скасовує, з'єднання
       // завершується за долею, яку назвав мапер.
       const { terminal, entry } = this.map(answer.raw, undefined, false)
-      if (entry !== undefined) this.log(entry)
-      await endFailed(this.client, terminal.destroy, this.log)
+      if (entry !== undefined) this.record(entry)
+      await endFailed(this.client, terminal.destroy, this.record)
       return true
     }
     if (answer.tag === "COMMIT") {
-      releaseCommitted(this.client, this.log)
+      releaseCommitted(this.client, this.record)
       return true
     }
     // Перервана транзакція відповідає на `COMMIT` тегом `ROLLBACK`: це
     // доводить, що якийсь оператор упав, а стан з'єднання невідомий.
     this.fail(refusal(INTERNAL, true))
-    this.log({
-      kind: "database",
-      error: new Error(`COMMIT answered ${answer.tag}`),
-    })
+    this.record(anomalyDetail(`COMMIT answered ${answer.tag}`))
     return false
   }
 
@@ -985,17 +943,17 @@ class Transaction implements TransactionHandle {
 
   /**
    * Відмова, яку просить тіло: до виходу тіла — пам'ять, після — пізня дія.
-   * Запис `entry` — після запису відмови (Р-368-15).
+   * Запис `detail` — після запису відмови (Р-368-15).
    */
-  close(error: CommandError, entry?: LogEntry): CommandFailure {
-    const failure = this.#request("close", refusal(error))
-    if (entry !== undefined) this.log(entry)
+  close(error: CommandError, detail?: AttemptDetail): CommandFailure {
+    const failure = this.#request(refusal(error))
+    if (detail !== undefined) this.record(detail)
     return failure
   }
 
   /** Відмова спроби не від бази. */
   abort(error: CommandError): never {
-    throw this.#request("abort", refusal(error))
+    throw this.#request(refusal(error))
   }
 
   /**
@@ -1003,8 +961,8 @@ class Transaction implements TransactionHandle {
    * `command.internal`, повна помилка — у журнал після запису відмови.
    */
   anomaly(error: unknown): never {
-    const failure = this.#request("anomaly", refusal(INTERNAL))
-    this.log({ kind: "database", error })
+    const failure = this.#request(refusal(INTERNAL))
+    this.record(thrownDetail(error))
     throw failure
   }
 
@@ -1012,45 +970,37 @@ class Transaction implements TransactionHandle {
    * Відмова з кадру команди (вкладений виклик рантайму, `ctx` поза своїм
    * хуком): до виходу тіла — пам'ять; після — пізня дія (П9). Викликач завжди
    * дістає власну відмову: вона не займає пам'яті після виходу тіла й не
-   * змінює коду транзакції (рядок (14)). Виклик із журналу цієї черги — лише
-   * власна відмова: без пам'яті, без ознаки й без запису.
+   * змінює коду транзакції.
    */
-  refuse(error: CommandError, entry?: LogEntry): CommandFailure {
+  refuse(error: CommandError, detail?: AttemptDetail): CommandFailure {
     const failure = new CommandFailure(error)
-    const silent = this.#fromJournal
     if (this.#exit !== undefined) {
-      this.#late(`a refusal ${error.code} came from the command frame`, {
-        silent,
-      })
-    } else if (!silent) {
+      this.#late()
+    } else {
       this.#requested.add(failure)
       this.fail({ failure, retry: false, destroy: false })
     }
-    if (entry !== undefined) this.log(entry)
+    if (detail !== undefined) this.record(detail)
     return failure
   }
 
-  #request(action: string, terminal: Terminal): CommandFailure {
+  #request(terminal: Terminal): CommandFailure {
     if (this.#exit === undefined) {
       this.#requested.add(terminal.failure)
       return this.fail(terminal)
     }
-    return this.#late(`${action} was called on the handle`, {
-      silent: this.#fromJournal,
-    })
+    return this.#late()
   }
 
   /**
    * Єдиний автор наслідків дії ручки після виходу тіла: до порту вона не
    * йде, ставить ознаку «тіло лишило роботу» (її читає лише межа `COMMIT`) і
    * пише запис оболонки, коли тіло не кинуло: кинуте тіло вже назвало свою
-   * відмову. `silent` — дія з журналу цієї черги: лише власна відмова.
+   * відмову. Після доставки пакета виклику запис іде нікуди.
    */
-  #late(action: string, { silent }: { silent: boolean }): CommandFailure {
-    if (!silent) {
-      this.#leftWork = true
-      if (!this.#threw) this.log(lateEntry(action))
-    }
+  #late(): CommandFailure {
+    this.#leftWork = true
+    if (!this.#threw) this.record({ name: "runtime.late-action" })
     return new CommandFailure(INTERNAL)
   }
 
@@ -1071,14 +1021,14 @@ class Transaction implements TransactionHandle {
       retry: false,
       destroy: false,
     })
-    this.log({ kind: "database", error: new Error(defect) })
+    this.record(anomalyDetail(defect))
     throw failure
   }
 
   /** Відмова бази: спершу пам'ять, потім журнал мапера (Р-368-15). */
   private refused({ terminal, entry }: Refusal): CommandFailure {
     const failure = this.fail(terminal)
-    if (entry !== undefined) this.log(entry)
+    if (entry !== undefined) this.record(entry)
     return failure
   }
 
@@ -1267,10 +1217,9 @@ const MODES: { [M in TransactionMode]: ModeRow<ModeConfig[M]> } = {
   },
 }
 
-/** Звідки оболонка бере порт і журнал: стан рантайму чи, для `start`, опції. */
+/** Звідки оболонка бере порт: стан рантайму чи, для `start`, опції. */
 interface ShellSource {
   database: CommandDatabase
-  log: (entry: LogEntry) => void
 }
 
 /**
@@ -1284,6 +1233,8 @@ async function attempt<C, T>(
   config: C,
   deadline: number,
   command: { active: boolean },
+  journal: CallJournal,
+  n: number,
   body: (tx: TransactionHandle | ShellBody) => Promise<T>
 ): Promise<Sum<T>> {
   const map = row.retry ? retrying(row.map(runtime)) : row.map(runtime)
@@ -1297,12 +1248,13 @@ async function attempt<C, T>(
       false,
       normalizeError(raw, true)
     )
-    if (entry !== undefined) source.log(entry)
+    if (entry !== undefined) journal.write({ ...entry, attempt: n })
     return { terminal, exit: "open" }
   }
   const queue = new Transaction(
     client,
-    source.log,
+    journal,
+    n,
     row as ModeRow<never>,
     deadline,
     map,
@@ -1318,8 +1270,7 @@ async function attempt<C, T>(
       () => body(row.handle(queue))
     )
   // Кадр команди — на весь проміжок `BEGIN`…`COMMIT` і кінець транзакції:
-  // виклик рантайму з нього (хост-`log`, хук) — `command.nested` (спека П4
-  // §6.5).
+  // виклик рантайму з нього (хук) — `command.nested` (спека П4 §6.5).
   return row.frame ? inCommand({ command, tx: queue, depth: 0 }, run) : run()
 }
 
@@ -1331,7 +1282,8 @@ function budgetOf(budget: Budget, state: RuntimeState | undefined): number {
 
 /**
  * Вхід за рядком режиму: спроби (повтор — лише в рядку з повтором) з одним
- * дедлайном бюджету й однією ознакою команди на весь виклик.
+ * дедлайном бюджету й однією ознакою команди на весь виклик. Пакет журналу —
+ * виклику, що відкрив транзакцію: записи всіх спроб ідуть у нього.
  */
 function enter<C, T>(
   source: ShellSource,
@@ -1340,11 +1292,12 @@ function enter<C, T>(
   config: C,
   body: (tx: TransactionHandle | ShellBody) => Promise<T>
 ): Promise<Sum<T>> {
+  const journal = currentCall()
   return runAttempts(
     row.retry ? stateOf(runtime).maxAttempts : 1,
     budgetOf(row.budget, runtime),
-    (command, deadline) =>
-      attempt(source, runtime, row, config, deadline, command, body)
+    (command, deadline, n) =>
+      attempt(source, runtime, row, config, deadline, command, journal, n, body)
   )
 }
 

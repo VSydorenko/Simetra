@@ -114,26 +114,17 @@ export interface Lazy {
   commit: CommitAnswer
   rollback: RollbackAnswer
   /**
-   * Хост-`log` на кожен запис журналу кличе рантайм (`rejectNested`) і кожен
-   * метод збереженої ручки тіла (і `ctx`, якщо тіло його зберегло) —
-   * синхронно, після мікрозадачі (`await`) і після макрозадачі (завдання
-   * планувальника). Вирок від хоста не залежить: виклик, який спричинив запис
-   * журналу черги, дістає власну відмову без пам'яті, без ознаки «тіло лишило
-   * роботу» й без запису (Р-368-15, рішення архітекторки 18.12).
-   *
-   * Хост тримає й ручку попередньої спроби (чужа, вже завершена черга) і на
-   * кожен запис у ті самі {@link HOST_TIMINGS} часи кличе її `send`. Мітка —
-   * ланцюг черг, чиї записи спричинили виклик: черга, що вже є в ланцюгу, не
-   * пише; чужа, якої в ланцюгу немає, пише свій запис П9 (якщо її тіло не
-   * кинуло) і стає ланкою ланцюга — тож кожна черга пише в одному ланцюгу
-   * щонайбільше раз (рішення архітекторки 18.12, хвиля 2).
+   * Приймач журналу на пакет виклику кличе рантайм (`rejectNested`) і кожен
+   * метод збереженої ручки тіла (і `ctx`, якщо тіло його зберегло), а також
+   * `send` ручки кожної попередньої спроби — синхронно, після мікрозадачі
+   * (`await`) і після макрозадачі (завдання планувальника). Вирок від хоста
+   * не залежить: пакет приходить після долі з'єднання й поза кадром, виклик
+   * рантайму з приймача — нова команда, а запис після доставки йде нікуди
+   * (Р-368-16, рядки Р-368-7 (14), (21)).
    */
   hostLog: boolean
   releaseThrows: boolean
 }
-
-/** Скільки разів хост кличе на кожен запис: синхронно, після `await`, після макрозадачі. */
-export const HOST_TIMINGS = 3
 
 export const isWrite = (mode: Mode) =>
   mode === "write" || mode === "write-attach"
@@ -168,16 +159,14 @@ export const BODY_CODES = {
 
 /**
  * Запис оболонки про дію тіла після його виходу (крок 1: ознака «тіло
- * лишило роботу», після межі — лише журнал).
+ * лишило роботу», після межі — лише журнал): подія `runtime.late-action`
+ * без причини.
  */
 export const SHELL_ENTRY = Symbol("shell entry")
 /**
- * Форма запису оболонки: `{ kind: "database", error }`, де `error` — `Error`
- * з цим початком повідомлення (далі — назва відмовленої дії); текст задає
- * ця модель, оболонка його виконує.
+ * Діагностика `misuse`: подія `runtime.hook-error`, причина — виняток з
+ * повідомленням {@link HOOK_ENTRY_MESSAGE}.
  */
-export const SHELL_ENTRY_PREFIX = "transaction body already exited:"
-/** Діагностика `misuse`: `{ kind: "hook", error }` з цим повідомленням. */
 export const HOOK_ENTRY = Symbol("hook entry")
 export const HOOK_ENTRY_MESSAGE = "hook context used outside its hook"
 
@@ -185,28 +174,38 @@ export const HOOK_ENTRY_MESSAGE = "hook context used outside its hook"
 
 export type Row = "В1" | "В2" | "В3" | "В4" | "В5" | "В6" | "В7" | "В8" | "В9"
 
+/** Запис, якого вирок вимагає: значення (чи мітка запису) і номер спроби. */
+export interface Wanted {
+  value: unknown
+  attempt: number
+}
+
 export interface Expected {
   row: Row
   result: { value: unknown } | { code: string; commitUnknown: boolean }
   /** Точна послідовність порту: оператори за мітками, `release`/`destroy`. */
   calls: string[]
-  /** Записи журналу, яких вирок вимагає (мультимножина). */
-  logs: unknown[]
-  /**
-   * Скільки з них — записи П9 спроби 1, які дав хост її ручкою на записи
-   * спроби 2 (чужа черга, якої в ланцюгу ще не було).
-   */
-  foreignEntries: number
+  /** Записи пакета виклику, яких вирок вимагає (мультимножина). */
+  logs: Wanted[]
 }
+
+/** Вирок однієї спроби: записи — без номера спроби. */
+type AttemptExpected = Omit<Expected, "logs"> & { logs: unknown[] }
+
+const atAttempt = (attempt: number, values: readonly unknown[]): Wanted[] =>
+  values.map((value) => ({ value, attempt }))
 
 /**
  * Що вирок бере зі спостереження, а не з комбінації: пізня дія тіла — окреме
  * завдання планувальника, тож де вона стала відносно межі, вирішує порядок.
  */
 export interface Seen {
-  /** Скільки пізніх дій черги тіло зробило після свого виходу. */
+  /**
+   * Скільки пізніх дій черги тіло зробило після свого виходу й до доставки
+   * пакета виклику: запис після доставки йде нікуди (Р-368-16).
+   */
   lateActions: number
-  /** Скільки разів тіло скористалося збереженим `ctx` після виходу. */
+  /** Скільки разів тіло скористалося збереженим `ctx` після виходу й до доставки. */
   hookEntries: number
   /**
    * Перша пізня дія поставлена раніше, ніж оболонка зробила перший крок
@@ -279,7 +278,10 @@ export const LOGGED: ReadonlySet<Kind | CommitAnswer> = new Set([
  */
 export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
   const prior = e.prior
-  if (prior === undefined) return attemptVerdict(e, lazy, seen)
+  if (prior === undefined) {
+    const x = attemptVerdict(e, lazy, seen)
+    return { ...x, logs: atAttempt(1, x.logs) }
+  }
   const one = [
     "connect",
     BEGIN[e.mode],
@@ -291,23 +293,14 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
     "ROLLBACK",
     "release",
   ]
+  // Записи спроби 1 і спроби 2 — в одному пакеті виклику; дія хоста з
+  // приймача (і ручкою спроби 1) настає після доставки й пише нікуди.
   const logs: unknown[] = lazy.releaseThrows ? [RELEASE_ERROR] : []
-  // Хост кличе `send` ручки спроби 1 на кожен запис спроби 2 в кожен свій
-  // час: спроба 1 пише запис П9, коли її тіло не кинуло (код повтору на
-  // `COMMIT`); з `x` тіло кинуло видану чергою відмову — запису немає.
-  const foreign = (entries: number) =>
-    lazy.hostLog && prior.at === "commit" ? HOST_TIMINGS * entries : 0
-  const shellEntries = (n: number) => Array<unknown>(n).fill(SHELL_ENTRY)
-  const refused = (
-    code: string,
-    calls: string[],
-    foreignEntries = 0
-  ): Expected => ({
-    row: "В2",
+  const refused = (code: string, calls: string[], second: unknown[] = []) => ({
+    row: "В2" as Row,
     result: { code, commitUnknown: false },
     calls,
-    logs: [...logs, ...shellEntries(foreignEntries)],
-    foreignEntries,
+    logs: [...atAttempt(1, logs), ...atAttempt(2, second)],
   })
   switch (prior.outcome) {
     case "pause-over":
@@ -315,11 +308,10 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
       return refused("command.timeout", one)
     case "exhausted":
       // Спроба 2 пише лише виняток свого звільнення.
-      if (lazy.releaseThrows) logs.push(RELEASE_ERROR)
       return refused(
         "command.retry-exhausted",
         [...one, ...one],
-        foreign(lazy.releaseThrows ? 1 : 0)
+        lazy.releaseThrows ? [RELEASE_ERROR] : []
       )
     case "retried": {
       if (prior.late !== undefined && prior.at === "commit") {
@@ -329,19 +321,17 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
       // витрачених спробою 1 40 с — вичерпаний.
       const clock = prior.spent && e.clock === "partial" ? "exhausted" : e.clock
       const next = attemptVerdict({ ...e, clock, prior: undefined }, lazy, seen)
-      const foreignEntries = foreign(next.logs.length)
       return {
         ...next,
         calls: [...one, ...next.calls],
-        logs: [...logs, ...next.logs, ...shellEntries(foreignEntries)],
-        foreignEntries,
+        logs: [...atAttempt(1, logs), ...atAttempt(2, next.logs)],
       }
     }
   }
 }
 
 /** Вирок Р-368-10 однієї спроби для комбінації добутку й порядку пізньої дії. */
-function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
+function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   const calls = ["connect"]
   const logs: unknown[] = []
   if (lazy.releaseThrows && e.site !== "connect") logs.push(RELEASE_ERROR)
@@ -361,12 +351,15 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
   // виходу тіла; у `write` — і перед `COMMIT`, якщо оператора не було.
   const lowered = e.clock === "partial"
   let preludeSent = false
-  const fail = (row: Row, code: string, commitUnknown = false): Expected => ({
+  const fail = (
+    row: Row,
+    code: string,
+    commitUnknown = false
+  ): AttemptExpected => ({
     row,
     result: { code, commitUnknown },
     calls,
     logs,
-    foreignEntries: 0,
   })
   const rollback = () => {
     calls.push(
@@ -526,7 +519,6 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
     result: { value: "value" },
     calls,
     logs,
-    foreignEntries: 0,
   }
   switch (lazy.commit) {
     case "tag-COMMIT":

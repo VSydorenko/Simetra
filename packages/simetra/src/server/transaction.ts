@@ -19,6 +19,7 @@ import {
   versionEpochSchema,
 } from "simetra/model"
 import { outsideCommand, rejectNested } from "./hook-context"
+import { currentCall, type CallJournal } from "./call-scope"
 import type { Chain } from "./batch-version"
 import type { TransactionHandle } from "./db-transaction"
 import {
@@ -44,19 +45,12 @@ export interface Statement {
   params: (string | null)[]
 }
 
-/** A runtime log entry: the full error stays inside the process. */
-export type LogEntry = {
-  kind: "afterCommit" | "hook" | "defer" | "database"
-  error: unknown
-}
-
 /** What a created runtime holds; every command reads it. */
 export interface RuntimeState {
   database: CommandDatabase
   catalog: RuntimeCatalog
   objectModules: Readonly<Record<string, ObjectModule<object>>>
   defer: ((work: Promise<unknown>) => void) | undefined
-  log: (entry: LogEntry) => void
   maxAttempts: number
   maxDepth: number
   /** Operations of a `run` batch, ≤ `BATCH_MAX`; `ctx.run` phases are not counted. */
@@ -245,18 +239,18 @@ async function commandTransaction(
 }
 
 /**
- * Runs `afterCommit` actions in order; a failing action is logged and the
- * next one still runs.
+ * Runs `afterCommit` actions in order; a failing action goes to the journal
+ * and the next one still runs.
  */
 export async function runAfterCommit(
   actions: readonly (() => unknown)[],
-  log: (entry: LogEntry) => void
+  journal: CallJournal
 ): Promise<void> {
   for (const action of actions) {
     try {
       await action()
     } catch (error) {
-      log({ kind: "afterCommit", error })
+      journal.write({ name: "runtime.after-commit-error", error })
     }
   }
 }
@@ -268,15 +262,20 @@ async function settleOutcome(
 ): Promise<CommandResult> {
   const { result, afterCommit } = attempted
   if (afterCommit.length > 0) {
+    // Дія може завершитись після пакета виклику (`defer`): її записи — окремий
+    // пакет того самого виклику, доставлений, коли дія завершилась (§5.2).
+    const journal = currentCall().packet()
     // Поза сховищем: команда, яку запускає дія, не вкладена.
-    const chain = outsideCommand(() => runAfterCommit(afterCommit, state.log))
+    const chain = outsideCommand(() =>
+      runAfterCommit(afterCommit, journal)
+    ).finally(() => journal.deliver())
     if (state.defer === undefined) {
       await chain
     } else {
       try {
         state.defer(chain)
       } catch (error) {
-        state.log({ kind: "defer", error })
+        journal.write({ name: "runtime.after-commit-error", error })
       }
     }
   }
