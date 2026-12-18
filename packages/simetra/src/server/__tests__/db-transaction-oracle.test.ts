@@ -110,15 +110,18 @@ const clocksOf = (mode: Mode): readonly Clock[] =>
   mode === "start" ? ["in-budget"] : ["in-budget", "partial", "exhausted"]
 /**
  * Вичерпаний бюджет читання (П6) — там, де `BudgetExpired` бачить тіло
- * (`done`) чи злив (`queued`). Решта станів нічого не додає: `none` і
- * `in-flight` бюджету не питають після виходу, а пізня дія — закрита ручка,
- * яка відмовляє раніше за бюджет.
+ * (`done`) чи злив (`queued`), і там, де бюджет після виходу не питають
+ * (`none`, `in-flight`): значення стоїть, ці рядки тримають переписування
+ * пам'яті черги (рішення архітекторки (д)). Пізня дія — закрита ручка, яка
+ * відмовляє раніше за бюджет.
  */
 const clockApplies = (mode: Mode, clock: Clock, state: OpState) =>
   isWrite(mode) ||
   clock !== "exhausted" ||
   state === "done" ||
-  state === "queued"
+  state === "queued" ||
+  state === "none" ||
+  state === "in-flight"
 /** `abort` під час прелюдії оператора з черги — лише `write` із нижчою межею. */
 const stateApplies = (mode: Mode, exit: Exit, state: OpState, clock: Clock) =>
   state !== "queued-prelude" ||
@@ -1097,7 +1100,7 @@ const RED_PINS: Record<string, { lines: number; digest: string }> = {
     digest: "4cb519e592dfd13c",
   },
   "journal by event (П10): body exception not logged after a recorded refusal":
-    { lines: 356, digest: "7fb182512656d4a9" },
+    { lines: 408, digest: "a2afe203fa2e7e5f" },
   "A1 (12): operator through .then": {
     lines: 43960,
     digest: "038b7586470ddc78",
