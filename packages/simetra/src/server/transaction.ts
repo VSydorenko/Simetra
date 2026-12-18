@@ -20,7 +20,7 @@ import {
 } from "simetra/model"
 import { outsideCommand, rejectNested } from "./hook-context"
 import type { Chain } from "./batch-version"
-import type { Transaction } from "./db-transaction"
+import type { TransactionHandle } from "./db-transaction"
 import {
   actForbidden,
   coreJson,
@@ -155,7 +155,7 @@ async function attempt(
     state,
     "write",
     { claims, role: "command", deadline, command },
-    async (tx: Transaction) => {
+    async (tx: TransactionHandle) => {
       tx.act = act
       tx.actClaim = actClaim
       const { rows: users } = await tx.send(CURRENT_USER)

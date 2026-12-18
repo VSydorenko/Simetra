@@ -48,7 +48,7 @@ import {
   literal,
   operationRefusalPath,
 } from "./read"
-import type { Transaction } from "./db-transaction"
+import type { TransactionHandle } from "./db-transaction"
 import type { Statement } from "./transaction"
 import { checkNumberPrefix } from "./number-prefix"
 import { encodeItem } from "./values"
@@ -665,7 +665,7 @@ function tabularCheckOf(
  * Власника не видно чи версія інша — вердикт за ядром.
  */
 export async function checkTabularRows(
-  tx: Transaction,
+  tx: TransactionHandle,
   found: Target,
   op: PreparedOperation,
   version: number | undefined
@@ -708,7 +708,7 @@ export async function checkTabularRows(
  * Чернетка `markDeletion`, `publish` і `unpublish` порожня: позначку хук бачить у `ctx.mark`.
  */
 function checkDraft(
-  tx: Transaction,
+  tx: TransactionHandle,
   object: RuntimeObject,
   op: Operation,
   draft: unknown,
@@ -742,8 +742,7 @@ function checkDraft(
     )
   } catch (error) {
     // Не об'єкт чи `Proxy`, що кидає, — дефект хука, а не бази.
-    tx.state.log({ kind: "hook", error })
-    tx.abort({ code: "command.internal" })
+    throw tx.close({ code: "command.internal" }, { kind: "hook", error })
   }
   if (bad !== undefined) tx.abort(refusal(bad))
   const checked = draft as Draft<object>
@@ -760,7 +759,7 @@ function checkDraft(
 
 /** Фаза `ctx.run`: той самий вхід, що й у команди, — копія й перевірка. */
 async function runNested(
-  tx: Transaction,
+  tx: TransactionHandle,
   operation: unknown
 ): Promise<Record<string, unknown> | null> {
   let op: PreparedOperation
@@ -786,7 +785,7 @@ async function runNested(
 
 /** Модуль об'єкта, коли операція піднімає подію запису. */
 function moduleOf(
-  tx: Transaction,
+  tx: TransactionHandle,
   object: RuntimeObject,
   op: Operation
 ): ObjectModule<object> | undefined {
@@ -796,7 +795,7 @@ function moduleOf(
 }
 
 const phaseOf = (
-  tx: Transaction,
+  tx: TransactionHandle,
   object: RuntimeObject,
   op: PreparedOperation
 ): HookPhase => ({
@@ -808,7 +807,7 @@ const phaseOf = (
 
 /** `beforeWrite` фази й перевірка повернутої чернетки. */
 async function beforeWrite(
-  tx: Transaction,
+  tx: TransactionHandle,
   phase: HookPhase,
   module: ObjectModule<object> | undefined,
   draft: Draft<object>,
@@ -840,7 +839,7 @@ async function beforeWrite(
 
 /** `onWrite` фази над копією рядка: зміна копії не змінює результату. */
 async function onWrite(
-  tx: Transaction,
+  tx: TransactionHandle,
   phase: HookPhase,
   module: ObjectModule<object> | undefined,
   row: Record<string, unknown>
@@ -856,7 +855,7 @@ async function onWrite(
  * рядок фази за логічними іменами.
  */
 export async function runPhase(
-  tx: Transaction,
+  tx: TransactionHandle,
   op: PreparedOperation,
   fullTabularArrays = false,
   // Носій версій запуску (проведення «Операції й пакет»): `attempt` дає свій на
@@ -918,7 +917,7 @@ export async function runPhase(
 
 /** Ядро фази над одним ключем: `(p_id, p_expected_version)`, рядок результату. */
 async function kernelPhase(
-  tx: Transaction,
+  tx: TransactionHandle,
   found: Target,
   op: PreparedOperation,
   version: number | null,
@@ -945,7 +944,7 @@ async function kernelPhase(
  * виду `fields` версії не звіряє), повторне відкриття — з результату замка.
  */
 async function runLockPhases(
-  tx: Transaction,
+  tx: TransactionHandle,
   found: Target,
   lock: RuntimeOperationTarget,
   op: PreparedOperation,
@@ -1001,7 +1000,7 @@ async function runLockPhases(
  * порожнім префіксом номера — `contextOf` без префікса.
  */
 function balancesOf(
-  tx: Transaction,
+  tx: TransactionHandle,
   found: Target,
   op: PreparedOperation
 ): NonNullable<HookPhase["balances"]> {
@@ -1035,7 +1034,7 @@ function balancesOf(
  * `undoPosting` над копією рядка (ознаку проведеності ставить ядро до події).
  */
 async function runPostingPhase(
-  tx: Transaction,
+  tx: TransactionHandle,
   found: Target,
   op: PreparedOperation,
   ov: OpVersion
@@ -1072,7 +1071,7 @@ async function runPostingPhase(
  * один запис фази кореня, результат — рядок кореня.
  */
 async function runRootPhase(
-  tx: Transaction,
+  tx: TransactionHandle,
   found: Target,
   op: PreparedOperation,
   { membership }: RootCreate,
@@ -1196,7 +1195,7 @@ const issueCoreSchema = z.strictObject({ expiresAt: z.string().min(1) })
  * `invitation_put` перевіряє те саме ще раз.
  */
 async function runIssuePhase(
-  tx: Transaction,
+  tx: TransactionHandle,
   found: Target,
   op: PreparedOperation
 ): Promise<Record<string, unknown>> {
@@ -1252,7 +1251,7 @@ const keyPutSchema = z.strictObject({
  * функція перевіряє те саме ще раз.
  */
 async function runKeyIssuePhase(
-  tx: Transaction,
+  tx: TransactionHandle,
   found: Target,
   op: PreparedOperation
 ): Promise<Record<string, unknown>> {
@@ -1284,7 +1283,7 @@ async function runKeyIssuePhase(
  * Без `key` — усі живі ключі принципала. Сесія з `act` — відмова до ядра.
  */
 async function runKeyRevokePhase(
-  tx: Transaction,
+  tx: TransactionHandle,
   found: Target,
   op: PreparedOperation & { action: "revokePrincipalKey" }
 ): Promise<null> {
@@ -1313,7 +1312,7 @@ async function runKeyRevokePhase(
  * сигналу: вставлений рядок «Користувачів» актор читати не має права.
  */
 async function runProvisionPhase(
-  tx: Transaction,
+  tx: TransactionHandle,
   found: Target,
   op: PreparedOperation & { action: "provisionPrincipal" },
   chain: Chain
@@ -1395,7 +1394,7 @@ const phaseSignals = (
  * фази сигнал.
  */
 async function callCore(
-  tx: Transaction,
+  tx: TransactionHandle,
   { object, target }: Target,
   op: PreparedOperation,
   call: Statement,
@@ -1422,7 +1421,7 @@ async function callCore(
 
 /** Відповідь бази не тієї форми — аномалія: назовні код, у журнал — подробиці. */
 function coreAnomaly(
-  tx: Transaction,
+  tx: TransactionHandle,
   object: RuntimeObject,
   cause?: unknown
 ): never {
@@ -1439,7 +1438,7 @@ function coreAnomaly(
  * лише рядок членства з результату ядра кореня (`requireScope = false`).
  */
 function decodeCoreRow(
-  tx: Transaction,
+  tx: TransactionHandle,
   object: RuntimeObject,
   parse: () => unknown,
   requireScope = true
@@ -1469,7 +1468,7 @@ function decodeCoreRow(
 }
 
 function recordChange(
-  tx: Transaction,
+  tx: TransactionHandle,
   object: RuntimeObject,
   op: Operation,
   { row, scope }: { row: Record<string, unknown>; scope: unknown },

@@ -571,13 +571,50 @@ const lateEntry = (action: string): LogEntry => ({
 })
 
 /**
+ * What the body of a `write` transaction, its phases and hooks see of the
+ * transaction queue: they send statements and ask for a refusal; recording a
+ * refusal, the budget and the end of the transaction belong to the shell.
+ * The same object as the queue, not a wrapper: hooks compare it by identity.
+ */
+export interface TransactionHandle {
+  readonly send: Send
+  readonly asRole: (role: ShellRole) => Promise<void>
+  enqueue(unit: readonly Unit[], phase?: ErrorPhase): Promise<QueryResult>
+  signalPhase(
+    signals: boolean,
+    phase: ErrorPhase
+  ): { merged: boolean; switched?: Promise<unknown> }
+  invalidate(
+    object: RuntimeObject,
+    scope: unknown,
+    phase: ErrorPhase
+  ): Promise<void>
+  /** Asks for a refusal; `entry` goes to the journal after the refusal is recorded. */
+  close(error: CommandError, entry?: LogEntry): CommandFailure
+  abort(error: CommandError): never
+  anomaly(error: unknown): never
+  /** A refusal from the command frame: a nested runtime call, `ctx` outside its hook. */
+  refuse(error: CommandError): CommandFailure
+  /** A read-only copy of the first refusal of the attempt. */
+  readonly terminal: Readonly<Terminal> | undefined
+  readonly changes: Change[]
+  readonly afterCommit: (() => unknown)[]
+  user: string
+  act: { sub: string } | undefined
+  actClaim: boolean
+  nestedPhases: number
+  /** The runtime state without the port: the connection belongs to the shell. */
+  readonly state: Omit<RuntimeState, "database">
+}
+
+/**
  * Єдина черга операторів транзакції: послідовна, пам'ятає першу відмову, і
  * лише вона вирішує результат. Кінець транзакції — один власник, `#finish`:
  * вихід тіла закриває ручку, злив, межа `COMMIT` і доля з'єднання (Р-368-10).
  * Поля спроби команди (`changes`, `user`, сигнали) — дані тієї самої черги:
  * друга черга поруч розійшлася б із першою в пам'яті відмов і в межі `COMMIT`.
  */
-class Transaction {
+class Transaction implements TransactionHandle {
   /** Пам'ять відмов: перша відмова вирішує транзакцію. */
   #terminal: Terminal | undefined
   /**
@@ -636,9 +673,12 @@ class Transaction {
     private readonly runtime: RuntimeState | undefined
   ) {}
 
-  /** Перша відмова спроби, якщо вона є. */
-  get terminal(): Terminal | undefined {
-    return this.#terminal
+  /**
+   * Копія першої відмови спроби: записує відмову лише черга, тож посилання
+   * назовні не дає змінити пам'ять.
+   */
+  get terminal(): Readonly<Terminal> | undefined {
+    return this.#terminal === undefined ? undefined : { ...this.#terminal }
   }
 
   get state(): RuntimeState {
@@ -882,24 +922,25 @@ class Transaction {
   /**
    * Перша відмова вирішує транзакцію: код — її, а ознака знищення — АБО всіх.
    */
-  fail(terminal: Terminal): CommandFailure {
+  private fail(terminal: Terminal): CommandFailure {
     this.#terminal ??= terminal
     this.#doomed ||= terminal.destroy
     return terminal.failure
   }
 
-  /** Відмова, яку просить тіло: до виходу тіла — пам'ять, після — пізня дія. */
-  close(terminal: Terminal): CommandFailure {
-    return this.#request("close", terminal)
+  /**
+   * Відмова, яку просить тіло: до виходу тіла — пам'ять, після — пізня дія.
+   * Запис `entry` — після запису відмови (Р-368-15).
+   */
+  close(error: CommandError, entry?: LogEntry): CommandFailure {
+    const failure = this.#request("close", refusal(error))
+    if (entry !== undefined) this.log(entry)
+    return failure
   }
 
   /** Відмова спроби не від бази. */
   abort(error: CommandError): never {
-    throw this.#request("abort", {
-      failure: new CommandFailure(error),
-      retry: false,
-      destroy: false,
-    })
+    throw this.#request("abort", refusal(error))
   }
 
   /**
@@ -907,11 +948,7 @@ class Transaction {
    * `command.internal`, повна помилка — у журнал після запису відмови.
    */
   anomaly(error: unknown): never {
-    const failure = this.#request("anomaly", {
-      failure: new CommandFailure(INTERNAL),
-      retry: false,
-      destroy: false,
-    })
+    const failure = this.#request("anomaly", refusal(INTERNAL))
     this.log({ kind: "database", error })
     throw failure
   }
@@ -1018,8 +1055,6 @@ class Transaction {
   }
 }
 
-export type { Transaction }
-
 /** Конфігурація режиму `write`: claims, роль, дедлайн спроб і ознака команди. */
 interface WriteConfig {
   claims: ClaimsText
@@ -1045,7 +1080,7 @@ export function inTransaction<T>(
   state: RuntimeState,
   mode: "write",
   config: WriteConfig,
-  body: (tx: Transaction) => Promise<T>
+  body: (tx: TransactionHandle) => Promise<T>
 ): Promise<Outcome<{ value: T }>>
 export function inTransaction<T>(
   state: RuntimeState,
@@ -1057,7 +1092,7 @@ export function inTransaction<T>(
   state: RuntimeState,
   mode: TransactionMode,
   config: WriteConfig | ReadConfig,
-  body: (tx: Transaction) => Promise<T>
+  body: (tx: TransactionHandle) => Promise<T>
 ): Promise<Outcome<{ value: T }> | T> {
   const row: ModeRow = MODES[mode]
   // Перевантаження тримають зв'язок: `write` дає тілу саму чергу, а решта —
@@ -1179,7 +1214,7 @@ async function inWriteTransaction<T>(
   state: RuntimeState,
   row: ModeRow,
   { claims, role, deadline, command }: WriteConfig,
-  body: (tx: Transaction) => Promise<T>
+  body: (tx: TransactionHandle) => Promise<T>
 ): Promise<Sum<T>> {
   let client: DatabaseClient
   try {

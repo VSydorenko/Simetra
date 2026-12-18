@@ -788,7 +788,8 @@ describe("src/server sources", () => {
         inTransaction: "єдиний вхід T3 у з'єднання",
         inStartTransaction: "створення рантайму (лише `inspect`)",
         TransactionMode: "тип режиму",
-        Transaction: "тип черги для фаз (hook-context, phase)",
+        TransactionHandle:
+          "вузький тип черги для тіла `write`, фаз і хуків (Р-368-11)",
         Outcome: "тип результату `runAttempts`",
         runAttempts:
           "повтор для режиму `write`; рантайм задає дедлайн (Р-368-3)",

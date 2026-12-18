@@ -263,11 +263,7 @@ async function enter(
               asRole: tx.asRole,
               abort: (error) => tx.abort(error),
               close: (error) => {
-                tx.close({
-                  failure: new CommandFailure(error),
-                  retry: false,
-                  destroy: false,
-                })
+                tx.close(error)
               },
             })
         )
