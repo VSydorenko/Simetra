@@ -7,17 +7,16 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import {
-  COMMAND_SETTING,
-  NUMBER_PREFIX_SETTING,
-  RIGHTS_MAINTENANCE_SETTING,
-  SESSION_CLAIMS_SETTING,
-  SIGNAL_MODE_SETTING,
-  TOUCHED_KEYS_SETTING,
-} from "simetra/model"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { SETTING_CONSTANTS, SHELL_FILE } from "../../src/server/session-rules"
+import {
+  ALLOWED_SETTINGS,
+  ROLE_FORM as ROLE_FORM_RULE,
+  SETTING_CONSTANTS,
+  SET_CONFIG as SET_CONFIG_RULE,
+  SHELL_FILE,
+  allowedSettingArg,
+} from "../../src/server/session-rules"
 
 const REPO = fileURLToPath(new URL("../../../../", import.meta.url))
 
@@ -28,32 +27,6 @@ const ROOTS = [
   "packages/simetra/bench",
   "packages/designer/src",
   "packages/designer/test",
-]
-
-/** Перші аргументи `set_config`, дозволені літералом у будь-якому файлі. */
-const ALLOWED_SETTINGS = [
-  "statement_timeout",
-  "lock_timeout",
-  "idle_in_transaction_session_timeout",
-  "transaction_timeout",
-  "search_path",
-  "TimeZone",
-  "bytea_output",
-  "row_security",
-  "jit",
-  SESSION_CLAIMS_SETTING,
-  COMMAND_SETTING,
-  // Префікс номера ставить T3 разом із контекстом команди
-  // (`docs/architecture/numbering.md` «Префікс»).
-  NUMBER_PREFIX_SETTING,
-  RIGHTS_MAINTENANCE_SETTING,
-  // Режим злиття сигналів ставить і скидає T3 (`docs/architecture/realtime.md`
-  // «Злиття»).
-  SIGNAL_MODE_SETTING,
-  // Множину зачеплених ключів пише тригер підсумків
-  // (`docs/architecture/registers.md` «Тригер підсумків»): літерал — у знімку
-  // його тексту в totals-units.test.ts.
-  TOUCHED_KEYS_SETTING,
 ]
 
 // Сталі налаштувань, дозволені підстановкою першим аргументом `set_config`,
@@ -517,9 +490,10 @@ function importedHelperConstant(source: Source, name: string): boolean {
   })
 }
 
-const ROLE_FORM = /\b(re)?set\s+(local\s+|session\s+)?role\b/gi
+// Форми ролі й `set_config` — з таблиці правил, одне джерело зі стражем джерел.
+const ROLE_FORM = new RegExp(ROLE_FORM_RULE.source, "gi")
 const SESSION_AUTH = /session[\s_]+authorization/gi
-const SET_CONFIG = /set_config\s*\(/gi
+const SET_CONFIG = new RegExp(SET_CONFIG_RULE.source, "gi")
 
 /** `SET LOCAL ROLE ${ціль}` з дозволеною ціллю, у тесті чи помічнику. */
 function allowedRoleSwitch(source: Source, hit: Hit): boolean {
@@ -538,16 +512,10 @@ function allowedRoleSwitch(source: Source, hit: Hit): boolean {
 
 /** `set_config(` з дозволеним першим аргументом. */
 function allowedSetConfig(source: Source, hit: Hit): boolean {
-  const rest = source.code.slice(hit.index).replace(/^set_config\s*\(\s*/i, "")
-  const literal = /^'([^']*)'/.exec(rest)
-  if (literal !== null && ALLOWED_SETTINGS.includes(literal[1]!)) return true
-  const constants = SETTING_CONSTANTS.join("|")
-  if (
-    new RegExp(
-      `^('?\\$\\{(${constants})\\}'?|\\$\\{(literal|sqlLiteral)\\((${constants})\\)\\})\\s*,`
-    ).test(rest)
-  )
-    return true
+  const rest = source.code
+    .slice(hit.index)
+    .replace(new RegExp(`^${SET_CONFIG_RULE.source}\\s*`, "i"), "")
+  if (allowedSettingArg(rest)) return true
   return /^\$1\b/.test(rest) && PARAMETER_SETTING_FILES.includes(source.file)
 }
 
@@ -646,7 +614,28 @@ describe("the options parameter of the test URL", () => {
 
 describe("the rule table", () => {
   // Перелік стала з таблиці читає й страж джерел; розширення змінює цей файл.
-  it("pins the setting constants and the place of the role", () => {
+  it("pins the allowed settings, the setting constants and the place of the role", () => {
+    expect(ALLOWED_SETTINGS).toEqual([
+      "statement_timeout",
+      "lock_timeout",
+      "idle_in_transaction_session_timeout",
+      "transaction_timeout",
+      "search_path",
+      "TimeZone",
+      "bytea_output",
+      "row_security",
+      "jit",
+      "request.jwt.claims",
+      "simetra.command",
+      "simetra.number_prefix",
+      "simetra.rights_maintenance",
+      "simetra.signal_mode",
+      "simetra.touched_keys",
+    ])
+    expect(PARAMETER_SETTING_FILES).toEqual([
+      "packages/simetra/test/db/connection.ts",
+      "packages/simetra/test/db/rights-seed.ts",
+    ])
     expect(SETTING_CONSTANTS).toEqual([
       "SESSION_CLAIMS_SETTING",
       "COMMAND_SETTING",

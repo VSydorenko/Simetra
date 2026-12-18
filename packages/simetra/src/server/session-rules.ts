@@ -1,4 +1,11 @@
-import { SESSION_CLAIMS_SETTING } from "simetra/model"
+import {
+  COMMAND_SETTING,
+  NUMBER_PREFIX_SETTING,
+  RIGHTS_MAINTENANCE_SETTING,
+  SESSION_CLAIMS_SETTING,
+  SIGNAL_MODE_SETTING,
+  TOUCHED_KEYS_SETTING,
+} from "simetra/model"
 
 /**
  * Одна таблиця правил для керування транзакцією й сесійним станом у SQL
@@ -7,9 +14,10 @@ import { SESSION_CLAIMS_SETTING } from "simetra/model"
  * переліку голів, дієслів чи налаштувань у них немає, тож вони не розходяться.
  * Перелік стражі закріплюють літералом у тесті — розширення змінює файл тесту.
  *
- * Текст оператора — рядок SQL; підстановка шаблону входить у нього як
- * `\uE000вираз\uE001` і розбору не підлягає (лапки й дужки всередині не
- * рахуються).
+ * Текст оператора — рядок SQL. Статичний страж джерел віддає текст шаблону з
+ * підстановкою як `\uE000вираз\uE001` і вмикає `marked`: усередині маркерів
+ * лапки й дужки не рахуються. Відправник у рантаймі `marked` не вмикає, тож
+ * символ U+E000 у тексті оператора для нього — звичайний.
  */
 
 /** Файл оболонки транзакції й файл порту бази в `src/server`. */
@@ -33,8 +41,39 @@ export const SESSION_HEAD =
 /** Налаштування, яке ставить лише оболонка: claims сесії. */
 export const SHELL_ONLY_SETTINGS: readonly string[] = [SESSION_CLAIMS_SETTING]
 
-/** Перемикання ролі: `SET LOCAL ROLE` чи `set_config('role', …)`. */
-export const ROLE_SWITCH_FORM = /set\s+local\s+role\b|set_config\s*\(\s*'role'/i
+/**
+ * Перемикання ролі сесії: `SET [LOCAL|SESSION] ROLE`, `RESET ROLE`. Без прапора
+ * `g`: страж вихідного коду будує з нього `new RegExp(source, "gi")`.
+ */
+export const ROLE_FORM = /\b(?:re)?set\s+(?:local\s+|session\s+)?role\b/i
+
+/** Виклик `set_config(` (пробіли перед дужкою дозволені); без прапора `g`. */
+export const SET_CONFIG = /set_config\s*\(/i
+
+/** Перші аргументи `set_config`, дозволені літералом у будь-якому файлі. */
+export const ALLOWED_SETTINGS: readonly string[] = [
+  "statement_timeout",
+  "lock_timeout",
+  "idle_in_transaction_session_timeout",
+  "transaction_timeout",
+  "search_path",
+  "TimeZone",
+  "bytea_output",
+  "row_security",
+  "jit",
+  SESSION_CLAIMS_SETTING,
+  COMMAND_SETTING,
+  // Префікс номера ставить T3 разом із контекстом команди
+  // (`docs/architecture/numbering.md` «Префікс»).
+  NUMBER_PREFIX_SETTING,
+  RIGHTS_MAINTENANCE_SETTING,
+  // Режим злиття сигналів ставить і скидає T3 (`docs/architecture/realtime.md`
+  // «Злиття»).
+  SIGNAL_MODE_SETTING,
+  // Множину зачеплених ключів пише тригер підсумків
+  // (`docs/architecture/registers.md` «Тригер підсумків»).
+  TOUCHED_KEYS_SETTING,
+]
 
 /**
  * Сталі налаштувань, дозволені підстановкою першим аргументом `set_config` у
@@ -50,6 +89,20 @@ export const SETTING_CONSTANTS: readonly string[] = [
   "TOUCHED_KEYS_SETTING",
 ]
 
+/**
+ * Чи дозволений перший аргумент `set_config` у вихідному коді: `rest` — текст
+ * після `set_config(` і пробілів. Літерал із `ALLOWED_SETTINGS` чи підстановка
+ * сталої з `SETTING_CONSTANTS` (прямо, в лапках, через `literal(…)`).
+ */
+export function allowedSettingArg(rest: string): boolean {
+  const named = /^'([^']*)'/.exec(rest)
+  if (named !== null && ALLOWED_SETTINGS.includes(named[1]!)) return true
+  const constants = SETTING_CONSTANTS.join("|")
+  return new RegExp(
+    `^('?\\$\\{(${constants})\\}'?|\\$\\{(literal|sqlLiteral)\\((${constants})\\)\\})\\s*,`
+  ).test(rest)
+}
+
 /** Імена, які оболонка експортує лише для тестів: продовий код їх не бере. */
 export const TEST_ONLY_NAMES: readonly string[] = ["readSetupStatement"]
 
@@ -59,9 +112,9 @@ export function isShellHead(head: string): boolean {
 }
 
 /** Куди йти після відкриваючої лапки чи підстановки: яким знаком вона закривається. */
-function closerOf(ch: string | undefined): string | undefined {
+function closerOf(ch: string | undefined, marked: boolean): string | undefined {
   if (ch === "'" || ch === '"') return ch
-  if (ch === SUBSTITUTION_OPEN) return SUBSTITUTION_CLOSE
+  if (marked && ch === SUBSTITUTION_OPEN) return SUBSTITUTION_CLOSE
   return undefined
 }
 
@@ -69,7 +122,7 @@ function closerOf(ch: string | undefined): string | undefined {
  * Голова тексту й голова після кожного `;` поза лапками, без пробілів і
  * коментарів на початку.
  */
-export function headsOf(text: string): string[] {
+export function headsOf(text: string, marked = false): string[] {
   const heads: string[] = []
   let closer: string | undefined
   let start = 0
@@ -77,7 +130,7 @@ export function headsOf(text: string): string[] {
     const ch = text[i]
     if (closer !== undefined) {
       if (ch === closer) closer = undefined
-    } else if (closerOf(ch) !== undefined) closer = closerOf(ch)
+    } else if (closerOf(ch, marked) !== undefined) closer = closerOf(ch, marked)
     else if (ch === ";" || i === text.length) {
       heads.push(
         text.slice(start, i).replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, "")
@@ -92,9 +145,12 @@ export function headsOf(text: string): string[] {
  * Аргументи кожного виклику `set_config(` у тексті (пробіли перед дужкою
  * дозволені): `undefined` — дужки не закрито в цьому тексті.
  */
-export function setConfigCalls(text: string): (string[] | undefined)[] {
+export function setConfigCalls(
+  text: string,
+  marked = false
+): (string[] | undefined)[] {
   const calls: (string[] | undefined)[] = []
-  const re = /set_config\s*\(/gi
+  const re = new RegExp(SET_CONFIG.source, "gi")
   for (let m = re.exec(text); m !== null; m = re.exec(text)) {
     const args: string[] = []
     let depth = 0
@@ -105,7 +161,8 @@ export function setConfigCalls(text: string): (string[] | undefined)[] {
       const ch = text[i]!
       if (closer !== undefined) {
         if (ch === closer) closer = undefined
-      } else if (closerOf(ch) !== undefined) closer = closerOf(ch)
+      } else if (closerOf(ch, marked) !== undefined)
+        closer = closerOf(ch, marked)
       else if (ch === "(") depth++
       else if (ch === ")" && depth === 0) {
         args.push(cur.trim())
@@ -133,8 +190,8 @@ const LITERAL_OR_SUBSTITUTION = new RegExp(
  * літерал імені чи підстановка (не `$n`), третім — `true` (дія до кінця
  * транзакції). Рядок — початок тексту для повідомлення.
  */
-export function badSetConfig(text: string): string[] {
-  return setConfigCalls(text).flatMap((args) =>
+export function badSetConfig(text: string, marked = false): string[] {
+  return setConfigCalls(text, marked).flatMap((args) =>
     args !== undefined &&
     args.length === 3 &&
     LITERAL_OR_SUBSTITUTION.test(args[0]!) &&
@@ -153,7 +210,8 @@ export function badSetConfig(text: string): string[] {
  */
 export function outlivesCalls(
   text: string,
-  outlives: (name: string) => boolean
+  outlives: (name: string) => boolean,
+  marked = false
 ): string[] {
   let bare = ""
   let closer: string | undefined
@@ -161,12 +219,14 @@ export function outlivesCalls(
     if (closer !== undefined) {
       if (ch === closer) closer = undefined
       bare += " "
-    } else if (closerOf(ch) !== undefined) {
-      closer = closerOf(ch)
+    } else if (ch === "'" || (marked && ch === SUBSTITUTION_OPEN)) {
+      closer = closerOf(ch, marked)
       bare += " "
     } else bare += ch
   }
-  return [...bare.matchAll(/\b([a-z_][a-z0-9_$]*)\s*\(/gi)]
+  // Подвійні лапки — ідентифікатор, а не рядок: `"pg_advisory_lock"(1)` і
+  // `pg_catalog."pg_advisory_lock"(1)` — той самий виклик.
+  return [...bare.matchAll(/"?\b([a-z_][a-z0-9_$]*)"?\s*\(/gi)]
     .map((m) => m[1]!.toLowerCase())
     .filter(outlives)
 }
@@ -178,15 +238,16 @@ export function outlivesCalls(
  */
 export function sessionDefects(
   text: string,
-  outlives: (name: string) => boolean
+  outlives: (name: string) => boolean,
+  marked = false
 ): string[] {
   return [
-    ...headsOf(text)
+    ...headsOf(text, marked)
       .filter((h) => SESSION_HEAD.test(h))
       .map((h) => `session state: ${h.slice(0, 40)}`),
-    ...outlivesCalls(text, outlives).map(
+    ...outlivesCalls(text, outlives, marked).map(
       (n) => `outlives the transaction: ${n}`
     ),
-    ...badSetConfig(text).map((t) => `bad setting call: ${t}`),
+    ...badSetConfig(text, marked).map((t) => `bad setting call: ${t}`),
   ]
 }

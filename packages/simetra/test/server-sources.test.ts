@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest"
 import { outlivesTransaction } from "../src/compiler/sql/builtin-exclusions"
 import {
   PORT_FILE,
-  ROLE_SWITCH_FORM,
+  ALLOWED_SETTINGS,
+  ROLE_FORM,
   RULES_FILE,
   SESSION_HEAD,
   SETTING_CONSTANTS,
@@ -16,7 +17,8 @@ import {
   SUBSTITUTION_OPEN,
   TEST_ONLY_NAMES,
   TX_HEAD,
-  headsOf,
+  headsOf as tableHeadsOf,
+  setConfigCalls,
   sessionDefects,
 } from "../src/server/session-rules"
 import {
@@ -355,8 +357,10 @@ describe("src/server sources", () => {
         )
       return undefined
     }
+    // Страж джерел читає текст із маркерами підстановок.
+    const headsOf = (text: string) => tableHeadsOf(text, true)
     const shellHits = (text: string): string[] =>
-      sessionDefects(text, outlivesTransaction)
+      sessionDefects(text, outlivesTransaction, true)
     const sub = (expression: string) =>
       SUBSTITUTION_OPEN + expression + SUBSTITUTION_CLOSE
 
@@ -395,7 +399,11 @@ describe("src/server sources", () => {
       const found: ("role" | "claims")[] = []
       walk(sf, (n) => {
         const text = sqlText(n)
-        if (text !== undefined && ROLE_SWITCH_FORM.test(text))
+        if (
+          text !== undefined &&
+          (ROLE_FORM.test(text) ||
+            setConfigCalls(text, true).some((args) => args?.[0] === "'role'"))
+        )
           found.push("role")
         if (
           (ts.isIdentifier(n) && SHELL_ONLY_CONSTANTS.includes(n.text)) ||
@@ -418,6 +426,26 @@ describe("src/server sources", () => {
       expect(files).toContain(SHELL)
       expect(files).toContain(PORT)
       expect(outside.length).toBeGreaterThan(5)
+    })
+
+    it("pins the allowed settings by literal", () => {
+      expect(ALLOWED_SETTINGS).toEqual([
+        "statement_timeout",
+        "lock_timeout",
+        "idle_in_transaction_session_timeout",
+        "transaction_timeout",
+        "search_path",
+        "TimeZone",
+        "bytea_output",
+        "row_security",
+        "jit",
+        "request.jwt.claims",
+        "simetra.command",
+        "simetra.number_prefix",
+        "simetra.rights_maintenance",
+        "simetra.signal_mode",
+        "simetra.touched_keys",
+      ])
     })
 
     it("pins the rule table by literal: widening an exception changes this file", () => {
@@ -469,16 +497,21 @@ describe("src/server sources", () => {
         "PREPARE p AS SELECT 1",
         "DECLARE c CURSOR FOR SELECT 1",
         "CREATE TEMP TABLE t (a int)",
-      ])
+      ]) {
         expect(
           headsOf(t).some((h) => SESSION_HEAD.test(h)),
           t
         ).toBe(true)
+        expect(shellHits(t), t).not.toEqual([])
+      }
       for (const t of [
         // сесійні замки й інші функції класу «переживає транзакцію»
         "SELECT pg_advisory_lock(1)",
         "SELECT pg_catalog.pg_try_advisory_lock (1)",
         "SELECT pg_advisory_unlock_all()",
+        'SELECT "pg_advisory_lock"(1)',
+        'SELECT pg_catalog."pg_advisory_lock"(1)',
+        'SELECT "pg_catalog"."pg_advisory_lock" (1)',
         "SELECT setseed(0.5)",
         "SELECT currval('s')",
         "SELECT LASTVAL()",
@@ -496,6 +529,7 @@ describe("src/server sources", () => {
         "SELECT pg_advisory_xact_lock(1)",
         "SELECT nextval('s')",
         "SELECT 'pg_advisory_lock(1)'",
+        'SELECT "pg_advisory_lock" FROM t',
         "SELECT pg_catalog.set_config('a', $1, true)",
         "SELECT pg_catalog.set_config ('a', $1, true)",
         `SELECT pg_catalog.set_config(${sub("literal(name)")}, $1, true)`,
@@ -534,6 +568,9 @@ describe("src/server sources", () => {
         "claims",
       ])
       expect(shellOnlyHits(fixture("q('SELECT 1')"))).toEqual([])
+      expect(shellOnlyHits(fixture("q(`RESET ROLE`)"))).toEqual(["role"])
+      // Маркер підстановки — лише для стража: відправник його не знає.
+      expect(tableHeadsOf("SELECT 1;\uE000; COMMIT")).toContain("COMMIT")
       expect(
         testOnlyHits(
           fixture(
