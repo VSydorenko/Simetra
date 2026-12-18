@@ -185,6 +185,43 @@ describe("modes read and snapshot", () => {
     expect(log).not.toHaveBeenCalled()
   })
 
+  // Повтор і кадр команди — поля рядка лише `write` (Р-368-12): читання не
+  // повторюється (§6.11) і не є командою.
+  it.each(["read", "snapshot"] as const)(
+    "%s: a 40001 of an operator is command.internal after one attempt, not retried",
+    async (mode) => {
+      const { db, state } = stateOf((text) =>
+        text === "SELECT 1"
+          ? { error: { code: "40001", message: "serialization" } }
+          : undefined
+      )
+      const result = await settled(
+        inTransaction(
+          { ...state, maxAttempts: 3 },
+          mode,
+          READ,
+          async ({ send }) => send(SELECT)
+        ).then(valueOrThrow)
+      )
+      expect(codeOf(result)).toBe("command.internal")
+      expect(db.calls.filter((c) => "connect" in c)).toHaveLength(1)
+    }
+  )
+
+  it.each(["read", "snapshot"] as const)(
+    "%s: the body runs outside the command frame, a runtime call from it is not nested",
+    async (mode) => {
+      const { state } = stateOf()
+      const result = await settled(
+        inTransaction(state, mode, READ, async () => {
+          rejectNested()
+          return "value"
+        }).then(valueOrThrow)
+      )
+      expect(result).toEqual({ value: "value" })
+    }
+  )
+
   it("a body that throws anything else is command.internal, logged", async () => {
     const { state, log } = stateOf()
     const boom = new Error("boom")
