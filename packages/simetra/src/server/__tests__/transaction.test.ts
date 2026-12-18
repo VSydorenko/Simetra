@@ -799,6 +799,7 @@ describe("command transaction", () => {
         {
           name: "runtime.database-error",
           attempt: 1,
+          database: {},
           cause: expect.objectContaining({ kind: "exception" }),
         },
       ],

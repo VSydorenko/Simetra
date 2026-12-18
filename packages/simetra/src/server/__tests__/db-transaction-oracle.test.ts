@@ -3,6 +3,7 @@ import {
   CommandFailure,
   causeOf,
   diagnosticEventSchema,
+  sqlstateOf,
   type CommandError,
   type DiagnosticRecord,
   type DiagnosticSink,
@@ -915,6 +916,9 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
  */
 const recordKey = ({ event, cause }: DiagnosticRecord) =>
   `${event.name}#${event.attempt ?? "-"}` +
+  (event.database === undefined
+    ? ""
+    : ` db:${event.database.sqlstate ?? "-"}`) +
   (cause === undefined ? "" : ` ${cause.kind}:${cause.message}`)
 /** Запис, якого вимагає вирок, у тій самій формі. */
 const wantedKey = ({ value, attempt }: Wanted) => {
@@ -928,7 +932,10 @@ const wantedKey = ({ value, attempt }: Wanted) => {
   const cause = causeOf(
     value === HOOK_ENTRY ? new Error(HOOK_ENTRY_MESSAGE) : value
   )
-  return `${name}#${attempt} ${cause.kind}:${cause.message}`
+  // SQLSTATE події — з кинутого значення (предикат T0), не від будівника T3.
+  const database =
+    name === "runtime.database-error" ? ` db:${sqlstateOf(value) ?? "-"}` : ""
+  return `${name}#${attempt}${database} ${cause.kind}:${cause.message}`
 }
 /**
  * Пакет виклику — та сама мультимножина записів, що вимагає вирок:
@@ -1863,7 +1870,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
       db.calls.filter((c) => "text" in c && c.text === "COMMIT")
     ).toHaveLength(2)
     const bodyError = recordKey({
-      event: { name: "runtime.database-error", attempt: 1 },
+      event: { name: "runtime.database-error", attempt: 1, database: {} },
       cause: causeOf(BODY_ERROR),
     } as DiagnosticRecord)
     expect(outer.batches.map((b) => b.map(recordKey))).toEqual([[bodyError]])

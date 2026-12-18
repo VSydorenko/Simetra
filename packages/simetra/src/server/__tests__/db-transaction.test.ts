@@ -342,6 +342,7 @@ describe("the statement sender refuses shell verbs (I-368-9)", () => {
         {
           name: "runtime.database-error",
           attempt: 1,
+          database: {},
           cause: {
             kind: "exception",
             message: expect.stringMatching(

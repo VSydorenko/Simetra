@@ -867,6 +867,36 @@ describe("data tools", TOOL_PIPELINE, () => {
     expect(sent).toMatchObject({ sub: AS, act: { sub: AGENT } })
   })
 
+  // Шлях рантайму до stderr: SQLSTATE і таблицю кладе T3 з помилки драйвера,
+  // текст і `detail` бази на stderr не йдуть.
+  it("a runtime database error reaches stderr through the sink with its SQLSTATE and no database text", async () => {
+    const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+    const refused = Object.assign(new Error(`internal error near ${MARKER}`), {
+      code: "XX000",
+      table: "gauge",
+      detail: `Key (code)=(${MARKER}) is odd.`,
+    })
+    const { resource } = stubData({
+      script: (text) =>
+        text.includes(" AS row ") ? { error: refused } : answer(text),
+    })
+    const r = await invoke(dataReadTool, readGauge, options(resource))
+    expect(r.ok).toBe(false)
+    const lines = write.mock.calls
+      .map((c) => String(c[0]))
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line) as DiagnosticEvent)
+    expect(lines).toEqual([
+      expect.objectContaining({
+        name: "runtime.database-error",
+        database: { sqlstate: "XX000", table: "gauge" },
+      }),
+    ])
+    expect(write.mock.calls.map((c) => String(c[0])).join("")).not.toContain(
+      MARKER
+    )
+  })
+
   it("the runtime sink writes no database text", () => {
     const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
     const error = Object.assign(
