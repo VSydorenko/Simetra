@@ -1042,10 +1042,10 @@ class Transaction implements TransactionHandle {
   }
 
   /**
-   * Бюджет перед оператором. `write`: вичерпаний — відмова `command.timeout`
-   * без оператора, нижчий залишок — спершу нижча межа. Читання: вичерпаний —
-   * `BudgetExpired` (не відмова оператора), нижча межа — за допуском
-   * {@link ReadBudget}.
+   * Бюджет перед оператором. `command`: вичерпаний — відмова
+   * `command.timeout` без оператора, нижчий залишок — спершу нижча межа.
+   * `read`: вичерпаний — `BudgetExpired` (не відмова оператора), нижча межа —
+   * за допуском {@link ReadBudget}.
    */
   private async prelude(phase: ErrorPhase | undefined): Promise<void> {
     if (this.row.budget === "command") {
@@ -1067,7 +1067,7 @@ class Transaction implements TransactionHandle {
       this.statementTimeout = ms
       return
     }
-    if (this.row.budget === "none") return
+    // `read` — бюджет, який поставило налаштування; `none` його не має.
     const step = this.readBudget?.next()
     if (step === "expired") throw new BudgetExpired()
     if (step !== undefined) await this.query(step.text, step.params, phase)
