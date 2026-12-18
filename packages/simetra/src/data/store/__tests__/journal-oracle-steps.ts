@@ -12,10 +12,9 @@ import type { Stimulus, SubStimulus } from "./journal-oracle-tags"
 
 /*
  * Кроки моделі журналу (спека #810 §5.8 «Кроки моделі журналу», §5.14):
- * генератор кроків, спрямовані сценарії кожного В і А (як `QUEUE_SCENARIOS`)
- * і лічильники стимулів. Лічильники тимчасові: задача 2 Б0 #864 замінює їх
- * лічильниками суджень (Р-864-4). Кожен лічильник — предикат над записами
- * моделі й публічними фактами в мить стимулу, а не над випуском кроку.
+ * генератор кроків і спрямовані сценарії кожного В і А (як
+ * `QUEUE_SCENARIOS`). Предикати кроків — `journal-oracle-tags.ts`, судження
+ * кроків — `journal-oracle-judged.ts`.
  */
 
 /** How the model's server answers a held `run`. */
@@ -402,7 +401,13 @@ export const SCENARIOS: Readonly<Record<string, readonly Step[]>> = {
     ans("ok"),
   ],
   // В19.
-  equalBase: [drain, f("title", "b"), f("title", null, "same")],
+  equalBase: [
+    drain,
+    f("title", "b"),
+    f("title", null, "same"),
+    ans("ok"),
+    ans("ok"),
+  ],
   // В20: `cancel` у `conflict` без `server` (ключ без власника: рядка немає).
   noServer: [
     drain,
@@ -457,8 +462,8 @@ export const SCENARIOS: Readonly<Record<string, readonly Step[]>> = {
 }
 
 /**
- * The stimuli each directed scenario gives on its own (over both paths): the
- * generator mixes them into random steps, and the pinned run counts them there.
+ * The steps each directed scenario gives on its own (over both paths), each
+ * judged: the generator mixes them into random steps.
  */
 export const SCENARIO_STIMULI: Readonly<
   Record<string, readonly (Stimulus | SubStimulus)[]>

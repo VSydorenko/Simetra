@@ -167,6 +167,8 @@ export interface ServerWrite {
   readonly lines?: readonly Values[]
   /** The line cells a foreign line change wrote (Р-864-3 (б) for a delta). */
   readonly cells?: readonly { readonly line: Key; readonly field: string }[]
+  /** An own write: the row and lines of the fake just before it (НТП (б) by value). */
+  readonly prior?: Readonly<{ values: Values; lines: readonly Values[] }>
   /** A foreign deletion of the row. */
   readonly removed?: true
   readonly step: number
@@ -401,16 +403,21 @@ export async function createJournalRun(options: JournalRunOptions) {
   }
 
   /** Records the status and row of each call after a step, by identity. */
+  const snapOf = (c: CallRecord, status: MutationStatus): ActionSnapshot => ({
+    call: c,
+    status,
+    row: rowOf(c.key),
+    line: c.line === undefined ? undefined : lineOf(c.line),
+    step: stepIndex,
+  })
   const snapshot = () => {
     for (const c of calls) {
       const status = statusOf(c)
       if (status === undefined) continue
-      const row = rowOf(c.key)
-      const line = c.line === undefined ? undefined : lineOf(c.line)
+      const now = snapOf(c, status)
       const last = c.snapshots[c.snapshots.length - 1]
-      if (last?.status === status && last.row === row && last.line === line)
-        continue
-      c.snapshots.push({ call: c, status, row, line, step: stepIndex })
+      const kept = last?.status === status && last.row === now.row
+      if (!kept || last.line !== now.line) c.snapshots.push(now)
     }
   }
 
@@ -510,6 +517,7 @@ export async function createJournalRun(options: JournalRunOptions) {
   ) => {
     const shown = baseOf(k, name, "shown")
     const given = base === "same" ? shown : value
+    const fromSeen = base === "seen" && seen.get(k)?.[name] !== undefined
     return update(
       "field",
       k,
@@ -522,9 +530,16 @@ export async function createJournalRun(options: JournalRunOptions) {
               ? baseOf(k, name, "seen")
               : shown,
       },
-      shownVersion(k)
+      // Версія рядка, з якого взято базу (`look` її теж бачив).
+      fromSeen ? Number(seen.get(k)!.version) : baseVersion(k, [name])
     )
   }
+
+  // Версія рядка бази: показаного, а поля, якого вигляд не показує, — фейка.
+  const baseVersion = (k: Key, names: readonly string[]) =>
+    names.some((f) => shownValue(k, f) === undefined)
+      ? (fake.row(TASK, k)?.version ?? shownVersion(k))
+      : shownVersion(k)
 
   /** `update` with `baseValues` on several fields (not autosave: no field actions). */
   const fields = (k: Key, values: Values) =>
@@ -535,7 +550,7 @@ export async function createJournalRun(options: JournalRunOptions) {
       Object.fromEntries(
         Object.keys(values).map((f) => [f, baseOf(k, f, "shown")])
       ),
-      shownVersion(k)
+      baseVersion(k, Object.keys(values))
     )
 
   /** `update` without a base (a command, `perform update`): the version path. */
@@ -765,6 +780,11 @@ export async function createJournalRun(options: JournalRunOptions) {
         )
       }
     }
+    // Рядок фейка перед записом: НТП (б) судить виклик з базою за значенням.
+    const prior = {
+      values: { ...(k === undefined ? {} : fake.row(TASK, k)?.values) },
+      lines: k === undefined ? [] : fake.linesOf(TASK, k, "lines"),
+    }
     let value: unknown
     try {
       value = await fake.server.run(run.request)
@@ -780,6 +800,7 @@ export async function createJournalRun(options: JournalRunOptions) {
         version: fake.row(TASK, k)!.version,
         author: run,
         values,
+        prior,
         ...(lines === undefined ? {} : { lines }),
         step: stepIndex,
       })
@@ -818,8 +839,7 @@ export async function createJournalRun(options: JournalRunOptions) {
       holdingReads = false
       fake.hold = undefined
       fake.deliverAll()
-      // Кожна відповідь осідає до наступної: модель запису прив'язує `run`,
-      // що прийшов після осідання попередника, як `core-model.ts` на перевірці.
+      // Відповідь осідає до наступної: `bind` моделі чує осідання попередника.
       while (held.length > 0) {
         await answer(0, "ok")
         await pump()
@@ -834,20 +854,8 @@ export async function createJournalRun(options: JournalRunOptions) {
         const fn = status.cancel ?? status.dismiss
         if (fn === undefined) continue
         // Дія зливу — теж дія викликача: її чують спостерігачі (Ж1–Ж4).
-        const line = c.line === undefined ? undefined : lineOf(c.line)
-        const snap = {
-          call: c,
-          status,
-          row: rowOf(c.key),
-          line,
-          step: stepIndex,
-        }
-        notify(
-          "act",
-          snap,
-          fn === status.cancel ? "cancel" : "dismiss",
-          "status"
-        )
+        const what = fn === status.cancel ? "cancel" : "dismiss"
+        notify("act", snapOf(c, status), what, "status")
         fn()
         acted = true
       }

@@ -1,6 +1,11 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { interruptWithin, modelRun, settleRuns } from "./core-support"
+import {
+  resetWriteCounters,
+  unseenJournalStates,
+  writeCounters,
+} from "./journal-model"
 import { journalWriteModel } from "./journal-oracle-deps"
 import { K1, createJournalRun } from "./journal-oracle-runner"
 import {
@@ -10,19 +15,21 @@ import {
   TAIL_SCENARIOS,
   type Step,
 } from "./journal-oracle-steps"
+import { JOURNAL_EXCEPTIONS } from "./journal-invariants"
 import {
-  STIMULI,
-  SUB_STIMULI,
-  journalStimuli,
-  resetJournalStimuli,
-  stimulusHooks,
-} from "./journal-oracle-tags"
+  STEP_VERDICTS,
+  journalJudgements,
+  journalJudges,
+  resetJournalJudgements,
+} from "./journal-oracle-judged"
+import { STIMULI, SUB_STIMULI } from "./journal-oracle-tags"
 
 /*
- * Модель журналу Б0 #864 (спека #810 §5.8, §5.14) над нинішнім `overlay.ts`.
- * Задача 1: раннер і кроки без суддів — властивість проходить, а закріплений
- * прогін дає кожен стимул В1–В23 і А1–А3. Лічильники стимулів тимчасові:
- * задача 2 замінює їх лічильниками суджень (Р-864-4).
+ * Модель журналу Б0 #864 (спека #810 §5.8, §5.14) над нинішнім `overlay.ts`:
+ * судді `journal-invariants.ts` на кожному кроці, розбіжність нинішнього коду
+ * — лише мітка `JOURNAL_EXCEPTIONS`. Закріплений прогін дає кожному кроку
+ * В1–В23 і А1–А3 судження, зокрема вимогливе, і кожна мітка переліку
+ * спрацьовує (Р-864-4). Ж1–Ж4 судять окрему властивість лише з шапкою.
  */
 
 const BUDGET_MS = 300_000
@@ -39,12 +46,14 @@ afterEach(async () => {
 })
 
 /**
- * One run of the model: every step on a fresh core, then close. The runner's
- * own health only, no judge: every call is a valid caller call (no
- * `TypeError`), and every `run` belongs to the one `pending` call of its key.
+ * One run of the model: every step on a fresh core, then close. The judges
+ * see every step; the runner's own health too: every call is a valid caller
+ * call (no `TypeError`), and every `run` belongs to the one `pending` call of
+ * its key.
  */
 async function runJournal(steps: readonly Step[], beforeWrite: boolean) {
-  const run = await createJournalRun({ beforeWrite, hooks: [stimulusHooks] })
+  const judges = journalJudges()
+  const run = await createJournalRun({ beforeWrite, hooks: [judges.hooks] })
   try {
     for (const step of steps) await run.step(step)
   } finally {
@@ -54,15 +63,20 @@ async function runJournal(steps: readonly Step[], beforeWrite: boolean) {
   expect(thrown.map((c) => String(c.thrown))).toEqual([])
   const unbound = run.runs.filter((r) => r.call === undefined)
   expect(unbound.map((r) => r.request.operation)).toEqual([])
+  expect(judges.violations).toEqual([])
+  judges.finish()
   return run
 }
+
+const judgementsOf = (step: (typeof STIMULI | typeof SUB_STIMULI)[number]) =>
+  journalJudgements.steps[step]
 
 const journalProperty = () =>
   fc.asyncProperty(JOURNAL_STEPS, fc.boolean(), (steps, beforeWrite) =>
     modelRun(runJournal(steps, beforeWrite)).then(() => undefined)
   )
 
-describe("journal model (Б0 #864): the runner and the steps", () => {
+describe("journal model (Б0 #864): the judges on every step", () => {
   it(
     "the property runs on a random seed",
     async () => {
@@ -74,33 +88,48 @@ describe("journal model (Б0 #864): the runner and the steps", () => {
     BUDGET_MS
   )
 
+  // Р-864-4: судження кроку, а не стимул; кожен крок має й вимогливе
+  // судження, кожна мітка переліку спрацювала.
   it(
-    "the pinned run gives every stimulus В1–В23, А1–А3",
+    "the pinned run judges every step В1–В23, А1–А3, and fires every exception",
     async () => {
-      resetJournalStimuli()
+      resetJournalJudgements()
       await fc.assert(journalProperty(), {
         seed: PINNED_SEED,
         numRuns: RUNS,
         ...interruptWithin(BUDGET_MS),
       })
-      for (const s of [...STIMULI, ...SUB_STIMULI])
-        expect(journalStimuli[s], `no stimulus ${s}`).toBeGreaterThan(0)
+      for (const s of STIMULI) {
+        expect(judgementsOf(s).judged, `${s}: no judgement`).toBeGreaterThan(0)
+        for (const judge of STEP_VERDICTS[s])
+          expect(
+            judgementsOf(s).demandingBy[judge] ?? 0,
+            `${s}: no demanding judgement of ${judge}`
+          ).toBeGreaterThan(0)
+      }
+      for (const s of SUB_STIMULI)
+        expect(judgementsOf(s).judged, `${s}: no judgement`).toBeGreaterThan(0)
+      for (const e of JOURNAL_EXCEPTIONS)
+        expect(journalJudgements.fired[e], `${e} never fired`).toBeGreaterThan(
+          0
+        )
     },
     BUDGET_MS
   )
 
-  // Спрямований сценарій кожного В і А дає свій стимул сам по собі: генератор
-  // лише домішує його до випадкових кроків.
+  // Спрямований сценарій кожного В і А дає судження свого кроку сам по собі:
+  // генератор лише домішує його до випадкових кроків.
   it.each([...Object.entries(SCENARIOS), ...Object.entries(TAIL_SCENARIOS)])(
-    "the scenario %s gives its stimuli",
+    "the scenario %s judges its steps",
     async (name, steps) => {
-      resetJournalStimuli()
+      resetJournalJudgements()
       for (const beforeWrite of [false, true])
         await runJournal(steps, beforeWrite)
       for (const s of SCENARIO_STIMULI[name]!)
-        expect(journalStimuli[s], `${name}: no stimulus ${s}`).toBeGreaterThan(
-          0
-        )
+        expect(
+          judgementsOf(s).judged,
+          `${name}: ${s} not judged`
+        ).toBeGreaterThan(0)
     }
   )
 
@@ -146,7 +175,7 @@ describe("journal model (Б0 #864): the runner and the steps", () => {
   // наступника, що ще летить: без утриманого перечитування він уже осів
   // відмовою передперевірки, і стимулу немає.
   it("an unknown predecessor whose successor already settled gives no В18.unknown", async () => {
-    resetJournalStimuli()
+    resetJournalJudgements()
     const f = (value: string): Step => ({
       t: "field",
       k: 0,
@@ -166,8 +195,8 @@ describe("journal model (Б0 #864): the runner and the steps", () => {
       ],
       false
     )
-    expect(journalStimuli["В17"]).toBeGreaterThan(0)
-    expect(journalStimuli["В18.unknown"]).toBe(0)
+    expect(judgementsOf("В17").judged).toBeGreaterThan(0)
+    expect(judgementsOf("В18.unknown").judged).toBe(0)
   })
 
   it("every stimulus has a directed scenario", () => {
@@ -205,6 +234,27 @@ const HEADER_STEPS = JOURNAL_STEPS.map((steps) =>
 )
 
 describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
+  // Ж1–Ж4 судять лише прогони з шапкою (дельту рядка `WriteAction` не знає):
+  // закріплений прогін бачить кожен стан Ж3 і прогони, де Ж4 судив межу.
+  it(
+    "the pinned header run judges every Ж3 state and Ж4 at the journal limit",
+    async () => {
+      resetWriteCounters()
+      let limitRuns = 0
+      await fc.assert(
+        fc.asyncProperty(HEADER_STEPS, fc.boolean(), async (steps, bw) => {
+          const before = writeCounters.journalFull
+          await modelRun(runHeader(steps, bw))
+          if (writeCounters.journalFull > before) limitRuns++
+        }),
+        { seed: PINNED_SEED, numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
+      )
+      expect(limitRuns).toBeGreaterThan(0)
+      expect(unseenJournalStates()).toEqual([])
+    },
+    BUDGET_MS
+  )
+
   it.each([...Object.entries(SCENARIOS), ...Object.entries(TAIL_SCENARIOS)])(
     "Ж1–Ж4 hold on the scenario %s",
     async (_name, steps) => {
@@ -228,4 +278,117 @@ describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
     },
     BUDGET_MS
   )
+})
+
+describe("journal model (Б0 #864): the sequences А1–А3 (§5.14)", () => {
+  const both = async (steps: readonly Step[]) => {
+    resetJournalJudgements()
+    for (const beforeWrite of [false, true])
+      await runJournal(steps, beforeWrite)
+  }
+
+  it("А1: НТП (б) condemns the write over the foreign value; ЗП-5 excuses it", async () => {
+    await both(SCENARIOS.ownAgainst!)
+    expect(judgementsOf("А1").excused["ЗП-5"] ?? 0).toBeGreaterThan(0)
+    expect(judgementsOf("А1").demandingBy["НТП (а)"] ?? 0).toBeGreaterThan(0)
+  })
+
+  it("А2: І-поле judges the refusals a purge erased", async () => {
+    await both(TAIL_SCENARIOS.purgeTwo!)
+    expect(judgementsOf("А2").demandingBy["І-поле"] ?? 0).toBeGreaterThan(0)
+  })
+
+  it("А3: a stale-client refusal offers only cancel", async () => {
+    await both(TAIL_SCENARIOS.staleClient!)
+    expect(judgementsOf("А3").demandingBy["таблиця дій"] ?? 0).toBeGreaterThan(
+      0
+    )
+  })
+})
+
+// Від'ємні перевірки предикатів кроків: розширений предикат мітить і ці
+// послідовності.
+describe("journal model (Б0 #864): a step predicate is no wider than its step", () => {
+  const f = (k: number, value: string): Step => ({
+    t: "field",
+    k,
+    field: "title",
+    value,
+    base: "shown",
+  })
+
+  it("В7.reread: a held read of another key does not hold the key", async () => {
+    resetJournalJudgements()
+    await runJournal(
+      [
+        { t: "drain" },
+        f(0, "b"),
+        { t: "answer", pick: 0, how: "failed" },
+        { t: "tick" },
+        { t: "holdReads", on: true },
+        { t: "mount", on: true },
+        f(0, "c"),
+      ],
+      false
+    )
+    expect(judgementsOf("В6").judged).toBeGreaterThan(0)
+    expect(judgementsOf("В7.reread").judged).toBe(0)
+  })
+
+  it("А1: no step when P had settled before M was called", async () => {
+    resetJournalJudgements()
+    await runJournal(
+      [
+        { t: "drain" },
+        f(0, "b"),
+        { t: "answer", pick: 0, how: "conflict" },
+        { t: "tick" },
+        { t: "command", k: 0, values: { title: "c" }, version: "shown" },
+        { t: "answer", pick: 0, how: "ok" },
+      ],
+      false
+    )
+    expect(judgementsOf("А1").judged).toBe(0)
+  })
+
+  it("А3: no step when the row is gone and the server answers forbidden", async () => {
+    resetJournalJudgements()
+    const run = await runJournal(
+      [
+        { t: "drain" },
+        f(0, "b"),
+        { t: "remove", k: 0 },
+        { t: "answer", pick: 0, how: "stale" },
+      ],
+      false
+    )
+    expect(run.runs.map((r) => r.outcome)).toEqual(["command.forbidden"])
+    expect(judgementsOf("А3").judged).toBe(0)
+  })
+
+  it("overwrite is taken only from a one-field mutation with a base", async () => {
+    const run = await runJournal(
+      [
+        { t: "drain" },
+        f(0, "b"),
+        f(1, "b"),
+        f(2, "b"),
+        { t: "command", k: 0, values: { title: "c" }, version: "shown" },
+        { t: "answer", pick: 0, how: "ok" },
+        { t: "answer", pick: 0, how: "ok" },
+        { t: "answer", pick: 0, how: "ok" },
+        { t: "repeat" },
+        { t: "answer", pick: 0, how: "conflict" },
+        { t: "act", back: 0, act: "overwrite", from: "now", source: "status" },
+      ],
+      false
+    )
+    const repeated = run.calls.find((c) => c.method === "repeat")
+    expect(repeated?.baseValues).toBeUndefined()
+    // Знімок, з якого модель узяла дію, — `conflict` (після `close` статус
+    // уже інший).
+    const snaps = repeated!.snapshots
+    expect(snaps[snaps.length - 1]?.status.state).toBe("conflict")
+    expect(run.calls.filter((c) => c.method === "overwrite")).toEqual([])
+  })
 })
