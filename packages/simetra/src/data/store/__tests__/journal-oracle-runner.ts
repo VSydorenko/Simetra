@@ -92,6 +92,8 @@ export interface CallRecord {
   readonly key: Key
   /** The line of an `updateLine`. */
   readonly line?: Key
+  /** `ownerVersion` of the section view at an `updateLine`: the version its caller saw. */
+  readonly ownerVersion?: number
   readonly values: Values
   readonly baseValues: Values | undefined
   /** `expectedVersion` of a header `update`; a line delta has none. */
@@ -163,6 +165,8 @@ export interface ServerWrite {
   readonly values: Values
   /** The section lines it wrote (a line delta or a foreign line change). */
   readonly lines?: readonly Values[]
+  /** The line cells a foreign line change wrote (Р-864-3 (б) for a delta). */
+  readonly cells?: readonly { readonly line: Key; readonly field: string }[]
   /** A foreign deletion of the row. */
   readonly removed?: true
   readonly step: number
@@ -188,6 +192,8 @@ export interface JournalHooks {
   readonly retried?: (call: CallRecord, mutation: Mutation) => void
   readonly erase?: (key: Key, how: "purge" | "removed") => void
   readonly step?: (step: Step, index: number) => void
+  /** Right before the runtime closes. */
+  readonly closing?: () => void
 }
 
 export interface JournalRunOptions {
@@ -207,6 +213,8 @@ export interface JournalFacts {
   /** The fake judges the version of tasks: the version path. */
   readonly beforeWrite: boolean
   readonly fake: FakeSource
+  /** The core: Ж1–Ж4 judge its journal diagnostics, as in `core-model.ts`. */
+  readonly core: CoreSession
   /** Every call the model made, in order. */
   readonly calls: readonly CallRecord[]
   /** Every `run` the port received, in order. */
@@ -556,6 +564,7 @@ export async function createJournalRun(options: JournalRunOptions) {
         method: "line",
         key: K1,
         line,
+        ownerVersion: section.getSnapshot().section?.ownerVersion,
         values: { [name]: value },
         baseValues: base,
         expectedVersion: undefined,
@@ -681,6 +690,7 @@ export async function createJournalRun(options: JournalRunOptions) {
       author: "foreign",
       values: {},
       lines,
+      cells: Object.keys(values).map((field) => ({ line, field })),
       step: stepIndex,
     })
   }
@@ -808,7 +818,12 @@ export async function createJournalRun(options: JournalRunOptions) {
       holdingReads = false
       fake.hold = undefined
       fake.deliverAll()
-      while (held.length > 0) await answer(0, "ok")
+      // Кожна відповідь осідає до наступної: модель запису прив'язує `run`,
+      // що прийшов після осідання попередника, як `core-model.ts` на перевірці.
+      while (held.length > 0) {
+        await answer(0, "ok")
+        await pump()
+      }
       await pump()
       await vi.advanceTimersByTimeAsync(REREAD_TIMEOUT_MS + 1)
       await pump()
@@ -818,6 +833,21 @@ export async function createJournalRun(options: JournalRunOptions) {
         if (status === undefined) continue
         const fn = status.cancel ?? status.dismiss
         if (fn === undefined) continue
+        // Дія зливу — теж дія викликача: її чують спостерігачі (Ж1–Ж4).
+        const line = c.line === undefined ? undefined : lineOf(c.line)
+        const snap = {
+          call: c,
+          status,
+          row: rowOf(c.key),
+          line,
+          step: stepIndex,
+        }
+        notify(
+          "act",
+          snap,
+          fn === status.cancel ? "cancel" : "dismiss",
+          "status"
+        )
         fn()
         acted = true
       }
@@ -928,6 +958,7 @@ export async function createJournalRun(options: JournalRunOptions) {
   const close = async () => {
     for (const release of subscribed) release()
     card3?.release()
+    notify("closing")
     core.close("disposed")
     for (const { reject } of held.splice(0))
       reject(new CommandFailure({ code: "command.unavailable" }))
@@ -937,6 +968,7 @@ export async function createJournalRun(options: JournalRunOptions) {
   const facts: JournalFacts = {
     beforeWrite: options.beforeWrite,
     fake,
+    core,
     calls: calls as readonly CallRecord[],
     runs: runs as readonly HeldRun[],
     writes: writes as readonly ServerWrite[],
@@ -952,5 +984,5 @@ export async function createJournalRun(options: JournalRunOptions) {
   }
   observers = (options.hooks ?? []).map((build) => build(facts))
 
-  return { ...facts, facts, core, step, close }
+  return { ...facts, facts, step, close }
 }

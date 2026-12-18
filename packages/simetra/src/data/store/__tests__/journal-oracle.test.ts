@@ -1,6 +1,7 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { interruptWithin, modelRun, settleRuns } from "./core-support"
+import { journalWriteModel } from "./journal-oracle-deps"
 import { K1, createJournalRun } from "./journal-oracle-runner"
 import {
   JOURNAL_STEPS,
@@ -178,4 +179,53 @@ describe("journal model (Б0 #864): the runner and the steps", () => {
       [...Object.keys(SCENARIOS), ...Object.keys(TAIL_SCENARIOS)].sort()
     )
   })
+})
+
+/**
+ * Ж1–Ж4 (`createWriteModel`) in the journal runner: header steps only, a
+ * final drain and `judgeEnd`, then close.
+ */
+async function runHeader(steps: readonly Step[], beforeWrite: boolean) {
+  const model = journalWriteModel()
+  const run = await createJournalRun({ beforeWrite, hooks: [model.hooks] })
+  try {
+    for (const step of steps) await run.step(step)
+    await run.step({ t: "drain" })
+    model.end()
+  } finally {
+    await run.close()
+  }
+  model.closed()
+  expect(model.violations).toEqual([])
+  return run
+}
+
+const HEADER_STEPS = JOURNAL_STEPS.map((steps) =>
+  steps.filter((s) => s.t !== "line")
+)
+
+describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
+  it.each([...Object.entries(SCENARIOS), ...Object.entries(TAIL_SCENARIOS)])(
+    "Ж1–Ж4 hold on the scenario %s",
+    async (_name, steps) => {
+      for (const beforeWrite of [false, true])
+        await runHeader(
+          steps.filter((s) => s.t !== "line"),
+          beforeWrite
+        )
+    }
+  )
+
+  it(
+    "Ж1–Ж4 hold on random header steps",
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(HEADER_STEPS, fc.boolean(), (steps, beforeWrite) =>
+          modelRun(runHeader(steps, beforeWrite)).then(() => undefined)
+        ),
+        { numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
+      )
+    },
+    BUDGET_MS
+  )
 })
