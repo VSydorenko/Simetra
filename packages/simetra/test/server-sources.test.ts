@@ -402,7 +402,9 @@ describe("src/server sources", () => {
         if (
           text !== undefined &&
           (ROLE_FORM.test(text) ||
-            setConfigCalls(text, true).some((args) => args?.[0] === "'role'"))
+            setConfigCalls(text, true).some((args) =>
+              /^'role'/i.test(args?.[0] ?? "")
+            ))
         )
           found.push("role")
         if (
@@ -555,6 +557,9 @@ describe("src/server sources", () => {
       ])
       expect(
         shellOnlyHits(fixture("q(`SELECT set_config ('role', $1, true)`)"))
+      ).toEqual(["role"])
+      expect(
+        shellOnlyHits(fixture("q(`SELECT set_config('ROLE', $1, true)`)"))
       ).toEqual(["role"])
       expect(shellOnlyHits(fixture("q('request.jwt.claims')"))).toEqual([
         "claims",

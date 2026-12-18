@@ -146,9 +146,8 @@ export const BODY_CODES = {
 export const SHELL_ENTRY = Symbol("shell entry")
 /**
  * Форма запису оболонки: `{ kind: "database", error }`, де `error` — `Error`
- * з цим початком повідомлення (далі — назва відмовленої дії). Оболонка на
- * `fc3a34bb9` такого запису не пише; текст задає ця модель, задача 11 його
- * виконує.
+ * з цим початком повідомлення (далі — назва відмовленої дії); текст задає
+ * ця модель, оболонка його виконує.
  */
 export const SHELL_ENTRY_PREFIX = "transaction body already exited:"
 
