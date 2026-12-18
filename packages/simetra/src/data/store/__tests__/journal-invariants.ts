@@ -43,6 +43,7 @@ export const JUDGES = [
   "НТП (б)",
   "Б2",
   "І-поле",
+  "І-поле: виклик",
   "таблиця дій",
   "прив'язка",
   "одна поверхня",
@@ -346,7 +347,7 @@ export function judgeReplaced(
 ) {
   for (const older of replaced)
     verdict(
-      "І-поле",
+      "І-поле: виклик",
       [older.subject, call.subject],
       covers(call, older),
       () =>
@@ -369,7 +370,7 @@ export function judgeFull(call: JudgedCall, verdict: Verdict) {
     .filter((p) => covers(call, p))
   if (covered.length === 0) return
   verdict(
-    "І-поле",
+    "І-поле: виклик",
     [call.subject, ...covered.map((p) => p.subject)],
     false,
     () =>
