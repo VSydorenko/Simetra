@@ -759,9 +759,13 @@ describe("hook failures", () => {
     process.on("unhandledRejection", unhandledHere)
     try {
       const boom = new Error("hook defect")
-      const sink = vi.fn(async () => {
+      // Не `vi.fn`: шпигун сам чекає повернену обіцянку (`settledResults`) і
+      // приховав би необроблену відмову.
+      const entries: unknown[] = []
+      const sink = async (entry: unknown) => {
+        entries.push(entry)
         throw new Error("sink down")
-      })
+      }
       const { runtime } = await setup(
         (text, params) => rightsCore(text, params) ?? ticketCore(text, params),
         {
@@ -778,7 +782,7 @@ describe("hook failures", () => {
       expect(await failureOf(runtime.run(session, create))).toEqual({
         code: "command.internal",
       })
-      expect(sink).toHaveBeenCalledWith({ kind: "hook", error: boom })
+      expect(entries).toEqual([{ kind: "hook", error: boom }])
       await new Promise((resolve) => setTimeout(resolve, 5))
       expect(unhandledHere).not.toHaveBeenCalled()
     } finally {
