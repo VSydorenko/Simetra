@@ -122,10 +122,12 @@ const clockApplies = (mode: Mode, clock: Clock, state: OpState) =>
   state === "queued" ||
   state === "none" ||
   state === "in-flight"
-/** `abort` під час прелюдії оператора з черги — лише `write` із нижчою межею. */
-const stateApplies = (mode: Mode, exit: Exit, state: OpState, clock: Clock) =>
-  state !== "queued-prelude" ||
-  (isWrite(mode) && exit === "abort" && clock === "partial")
+/**
+ * Вихід тіла (`abort` чи кидок) під час прелюдії оператора з черги — лише з
+ * нижчою межею; тіло, що повернулось, тут нічого не додає до стану `queued`.
+ */
+const stateApplies = (_mode: Mode, exit: Exit, state: OpState, clock: Clock) =>
+  state !== "queued-prelude" || (exit !== "returned" && clock === "partial")
 // Порядок має вибір там, де після виходу тіла дві події чекають одночасно.
 const seedsOf = (state: OpState): readonly number[] =>
   state === "late" || state === "then" ? [1, 2, 3, 4, 5, 6] : [1]
@@ -934,8 +936,10 @@ const RED_CLASSES: readonly RedClass[] = [
     covers: (e, lazy, o, x) =>
       isWrite(e.mode) &&
       e.exit.startsWith("threw") &&
-      e.state === "in-flight" &&
-      e.site === "body" &&
+      // Відмова настає після кидка тіла: `x` у польоті чи нижча межа `x` з
+      // черги (рішення (б): прелюдія — оператор оболонки, її відповідь чекаємо).
+      ((e.state === "in-flight" && e.site === "body") ||
+        (e.state === "queued-prelude" && e.site === "prelude")) &&
       lazy.kind !== "ok" &&
       (JSON.stringify(o.result) !== JSON.stringify(x.result) ||
         !sameCalls(o, x)),
@@ -958,7 +962,7 @@ const RED_CLASSES: readonly RedClass[] = [
     covers: (e, _lazy, o) =>
       !isWrite(e.mode) &&
       e.exit.startsWith("threw") &&
-      e.state === "queued" &&
+      (e.state === "queued" || e.state === "queued-prelude") &&
       o.calls.slice(o.bodyExit).some((c) => c === "x" || c === "prelude"),
   },
   {
@@ -1100,7 +1104,7 @@ const RED_PINS: Record<string, { lines: number; digest: string }> = {
     digest: "4cb519e592dfd13c",
   },
   "journal by event (П10): body exception not logged after a recorded refusal":
-    { lines: 408, digest: "a2afe203fa2e7e5f" },
+    { lines: 460, digest: "5da82d2127e974d6" },
   "A1 (12): operator through .then": {
     lines: 43960,
     digest: "038b7586470ddc78",
@@ -1114,16 +1118,16 @@ const RED_PINS: Record<string, { lines: number; digest: string }> = {
     digest: "3edb83680ac20f21",
   },
   "(18) and (15): write, body exception recorded before the drain": {
-    lines: 1260,
-    digest: "defdeedca37b6b9c",
+    lines: 1680,
+    digest: "86dab78da33f5474",
   },
   "(15): write, destroy flag lost after the first refusal": {
     lines: 448,
     digest: "b5b29cea470da4b0",
   },
   "(17): read, queued operator runs after a throwing body": {
-    lines: 1408,
-    digest: "ff74f16609df2d9e",
+    lines: 1864,
+    digest: "2bb85a7ec7a218a5",
   },
   "(14): host log calls the runtime": {
     lines: 2504,
@@ -1328,6 +1332,29 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         (r) => readExpired(r, state, "returned") && isValue(r.o.result)
       )
     }
+    // Рішення (д): бюджет вичерпано, але після виходу його не питають —
+    // `x` не було чи він уже в порту; значення стоїть.
+    for (const state of ["none", "in-flight"] as const) {
+      reached(
+        `read budget expired, not asked after the exit (${state}): the value stands`,
+        (r) =>
+          !isWrite(r.e.mode) &&
+          r.e.clock === "exhausted" &&
+          r.e.state === state &&
+          r.e.exit === "returned" &&
+          r.o.calls.includes("x") === (state === "in-flight") &&
+          isValue(r.o.result)
+      )
+    }
+    // Рішення (б): тіло кинуло, поки прелюдія `x` з черги чекала відповіді.
+    reached(
+      "the body threw while the prelude of a queued operator awaits",
+      (r) =>
+        r.e.state === "queued-prelude" &&
+        r.e.exit.startsWith("threw") &&
+        r.o.calls.indexOf("prelude") >= 0 &&
+        r.o.callTick[r.o.calls.indexOf("prelude")]! < (r.o.exitTick ?? 0)
+    )
     reached(
       "read budget expired: the body rethrew BudgetExpired",
       (r) =>
