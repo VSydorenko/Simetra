@@ -489,6 +489,8 @@ describe("src/server sources", () => {
         "SELECT 1",
         "WITH x AS (SELECT 1) SELECT 1",
         `SELECT ${sub("a ? 'x;COMMIT' : 'z'")}`,
+        // `;` усередині підстановки поза лапками — не межа оператора
+        `SELECT ${sub("f(); COMMIT")}`,
       ])
         expect(tx(t), t).toBe(false)
       for (const t of [
@@ -574,6 +576,9 @@ describe("src/server sources", () => {
       ])
       expect(shellOnlyHits(fixture("q('SELECT 1')"))).toEqual([])
       expect(shellOnlyHits(fixture("q(`RESET ROLE`)"))).toEqual(["role"])
+      expect(shellOnlyHits(fixture("q(`SET SESSION ROLE x`)"))).toEqual([
+        "role",
+      ])
       // Маркер підстановки — лише для стража: відправник його не знає.
       expect(tableHeadsOf("SELECT 1;\uE000; COMMIT")).toContain("COMMIT")
       expect(

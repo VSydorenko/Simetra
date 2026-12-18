@@ -1,6 +1,11 @@
 import { CommandFailure } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { inTransaction, valueOrThrow, type ShellBody } from "../db-transaction"
+import {
+  inStartTransaction,
+  inTransaction,
+  valueOrThrow,
+  type ShellBody,
+} from "../db-transaction"
 import { rejectNested } from "../hook-context"
 import { NO_CLAIMS, type RuntimeState } from "../transaction"
 import { fakeDatabase, type Answer } from "./fake-database"
@@ -565,4 +570,156 @@ describe("the end of a failed attempt (through inTransaction)", () => {
     )
     expect(db.calls.at(-1)).toEqual({ release: true })
   })
+})
+
+// Мутації фінального дерева (задача 14): правила, яких оракул не виражає.
+describe("the shell keeps what the body, the sender and the entry rely on", () => {
+  const WRITE = () => ({ claims: NO_CLAIMS, role: "files" as const })
+  const drain = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+  it("a body failure reaches the caller as the same instance, not a copy", async () => {
+    const { state } = stateOf()
+    class Detailed extends CommandFailure {
+      readonly detail = "kept"
+    }
+    const thrown = new Detailed({ code: "command.forbidden" })
+    const outcome = await inTransaction(state, "read", READ, async () => {
+      throw thrown
+    })
+    expect(outcome).toHaveProperty("terminal.failure", thrown)
+    await expect(Promise.resolve(outcome).then(valueOrThrow)).rejects.toBe(
+      thrown
+    )
+  })
+
+  it("a body that swallows the refusal of a shell verb still cannot commit: command.internal, no COMMIT", async () => {
+    const { db, state } = stateOf()
+    const result = await inTransaction(
+      state,
+      "read",
+      READ,
+      async ({ send }) => {
+        await send({ text: "SELECT 1; COMMIT", params: [] }).catch(
+          () => undefined
+        )
+        return "value"
+      }
+    )
+    expect(result).toHaveProperty(
+      "terminal.failure.error.code",
+      "command.internal"
+    )
+    expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(false)
+    expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
+  })
+
+  it("a refused connection is an exit before the body: open", async () => {
+    const db = fakeDatabase({
+      query: () => ({}),
+      connect: () => ({ error: lost }),
+    })
+    const state = {
+      ...stateOf().state,
+      database: db.database,
+    } as RuntimeState
+    const outcome = await inTransaction(state, "read", READ, async () => 1)
+    expect(outcome).toHaveProperty("exit", "open")
+    expect(outcome).toHaveProperty(
+      "terminal.failure.error.code",
+      "command.unavailable"
+    )
+  })
+
+  it("the start body gets only send and asRole, not the queue", async () => {
+    const { db, log } = stateOf()
+    const keys = await inStartTransaction(
+      { database: db.database, log },
+      async (tx) => Object.keys(tx).sort()
+    ).then(valueOrThrow)
+    expect(keys).toEqual(["asRole", "send"])
+  })
+
+  it("the last attempt of a deadlocked write is command.retry-exhausted: no pause, no timeout after it", async () => {
+    const { state } = stateOf((text) =>
+      text === "SELECT 1"
+        ? { error: { code: "40P01", message: "deadlock" } }
+        : undefined
+    )
+    // Бюджет менший за найкоротшу паузу: пауза після останньої спроби
+    // обернула б вичерпаний повтор на `command.timeout`.
+    const outcome = await inTransaction(
+      { ...state, budgetMs: 10, maxAttempts: 1 },
+      "write",
+      WRITE(),
+      async ({ send }) => send(SELECT)
+    )
+    expect(outcome).toHaveProperty(
+      "terminal.failure.error.code",
+      "command.retry-exhausted"
+    )
+  })
+
+  it("a refusal of the command frame before the body exits is the body's own: a late call is still a journal entry", async () => {
+    const { state, log } = stateOf()
+    const outcome = await inTransaction(
+      state,
+      "write",
+      WRITE(),
+      async ({ send }) => {
+        // Кадр відмовляє до виходу тіла, тіло виходить саме цією відмовою.
+        setTimeout(() => void send(SELECT).catch(() => undefined), 0)
+        rejectNested()
+      }
+    )
+    await drain()
+    expect(outcome).toHaveProperty(
+      "terminal.failure.error.code",
+      "command.nested"
+    )
+    expect(
+      log.mock.calls.some(([entry]) =>
+        String((entry as { error?: Error }).error?.message).includes(
+          "transaction.handle-after-exit"
+        )
+      )
+    ).toBe(true)
+  })
+
+  it.each([
+    [
+      "anomaly",
+      (tx: { anomaly(error: unknown): never }) => tx.anomaly(new Error("odd")),
+      "command.internal",
+    ],
+    [
+      "close with an entry",
+      (tx: {
+        close(
+          error: { code: "command.unavailable" },
+          entry: { kind: "database"; error: unknown }
+        ): CommandFailure
+      }) => {
+        throw tx.close(
+          { code: "command.unavailable" },
+          { kind: "database", error: new Error("odd") }
+        )
+      },
+      "command.unavailable",
+    ],
+  ])(
+    "%s: the refusal is recorded before its journal entry, so a host log that calls the runtime does not take its place",
+    async (_, act, code) => {
+      const { state, log } = stateOf()
+      log.mockImplementation(() => rejectNested())
+      const outcome = await inTransaction(
+        state,
+        "write",
+        WRITE(),
+        async (tx) => {
+          act(tx as never)
+        }
+      )
+      expect(outcome).toHaveProperty("terminal.failure.error.code", code)
+    }
+  )
 })
