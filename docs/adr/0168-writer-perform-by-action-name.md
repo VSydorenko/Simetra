@@ -2,7 +2,7 @@
 
 Status: accepted 2026-12-14
 Decided by: architect
-Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §7.1 «Форма API», «Пакет команди»
+Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §7.1 «Пакет команди»; [client-data.md](../architecture/client-data.md) «Запис»
 
 ## Context
 
@@ -11,7 +11,7 @@ Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §7.1 
 §5.1). Записувач T4 мав лише окремі методи (`update`, `create`,
 `markDeletion`), а проведення додає `post`, `unpost` і пакети `[update,
 post]`, `[create, post]`, `[unpost, markDeletion]` (`docs/architecture/posting.md`
-«Операції й пакет»), власні дії — `customAction` (#582). Модуль команд T5,
+«Операції й пакет»), власні дії — `customAction` (#816). Модуль команд T5,
 що розгалужується за методами записувача, змінювався б з кожною новою дією.
 Склад пакета залежить від стану рядка (проведений документ) і фактів об'єкта
 (повторне відкриття), які T5 знати не повинен.

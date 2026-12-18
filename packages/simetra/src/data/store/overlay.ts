@@ -242,6 +242,8 @@ export interface Overlay {
   close(reason: CloseReason): void
   /** Mutations in the journal plus attempts not yet settled (inspection). */
   size(): number
+  /** Key queues the journal index holds, with or without a mutation (inspection). */
+  queues(): number
   /** The mutations in the journal, each key queue in order (inspection). */
   entries(): JournalInspection[]
   /**
@@ -250,6 +252,12 @@ export interface Overlay {
    * (inspection).
    */
   keyBusy(object: ObjectName, key: Key): boolean
+  /**
+   * Whether the key queue holds a mutation in any state or a confirmed own
+   * write still waiting to be judged (§6.5). A change of the answer always
+   * touches the row views of the key.
+   */
+  ownPending(object: ObjectName, key: Key): boolean
 }
 
 /** The state of a mutation in the journal: `queued` waits for the key queue. */
@@ -439,10 +447,17 @@ interface WriteQueue {
    * A confirmed own write of the current run of the queue waits to be judged
    * by the filter of the views (§6.5): `before` — the stored row values before
    * the first of them. Judged once, when the queue empties and no refusal
-   * (`failed`, `conflict`, `unknown`) awaits the user.
+   * (`failed`, `conflict`, `unknown`) awaits the user. `scope` — the
+   * stored scope of the confirmed row, `undefined` — unknown: the purge of a
+   * pair erases the judge of its scope.
    */
   judge:
-    { readonly before: Values | undefined; readonly values: Values } | undefined
+    | {
+        readonly before: Values | undefined
+        readonly values: Values
+        readonly scope: string | null | undefined
+      }
+    | undefined
 }
 
 /*
@@ -644,6 +659,11 @@ export function createOverlay(deps: {
     journal.get(object)?.get(key)
   const entryOf = (object: ObjectName, key: Key) =>
     queueOf(object, key)?.entries[0]
+  // Власна мутація чи відкладений суд (Р-797-1): одне місце, з якого B2
+  // читає, чи ключ ще належить журналу.
+  const pending = (queue: WriteQueue | undefined) =>
+    queue !== undefined &&
+    (queue.entries.length > 0 || queue.judge !== undefined)
   const entriesOf = function* () {
     for (const byKey of journal.values())
       for (const queue of byKey.values()) yield* queue.entries
@@ -659,12 +679,17 @@ export function createOverlay(deps: {
       )
     return queue
   }
-  /** Forgets a key queue with no mutation and no attempt holding the key. */
+  /**
+   * Forgets a key queue with no mutation, no attempt holding the key and no
+   * own write waiting to be judged.
+   */
   const tidy = (object: ObjectName, key: Key) => {
     const byKey = journal.get(object)
     const queue = byKey?.get(key)
     if (queue === undefined || queue.entries.length > 0) return
     if (queue.busy !== undefined) return
+    // Черга лише із судом лишається: інакше суд зник би разом із нею.
+    if (queue.judge !== undefined) return
     byKey!.delete(key)
     if (byKey!.size === 0) journal.delete(object)
   }
@@ -719,11 +744,32 @@ export function createOverlay(deps: {
   // (скасовані в польоті), і ті, що чекають черги: закриття розв'язує всі.
   const unsettled = new Set<Attempt>()
 
-  const touch = (entry: JournalEntry) => {
+  const touchKey = (object: ObjectName, key: Key) => {
     // Ревізія — лише для ключа зі слотом сховища: рядка без слота не
     // показує жоден вигляд.
-    if (objectOf(entry.object).rows.get(entry.key) !== undefined)
-      rowViews.touch(entry.object, entry.key)
+    if (objectOf(object).rows.get(key) !== undefined)
+      rowViews.touch(object, key)
+  }
+  const touch = (entry: JournalEntry) => touchKey(entry.object, entry.key)
+
+  /**
+   * The one writer of `queue.judge` (Р-797-2): a change of `ownPending`
+   * touches the key, and a lifted judge lets an empty queue be forgotten.
+   */
+  const setJudge = (
+    object: ObjectName,
+    key: Key,
+    queue: WriteQueue,
+    judge: WriteQueue["judge"]
+  ) => {
+    const was = pending(queue)
+    queue.judge = judge
+    // Предикат читають вигляди рядка (B2): зміна без `drop`/`changed` мусить
+    // дати нову ревізію, інакше вигляд лишився б на старій відповіді.
+    if (pending(queue) !== was) touchKey(object, key)
+    // `tidy` у `remove`/`free`/`advance` міг іти, поки суд ще стояв: без
+    // цього порожня черга лишилась би в журналі назавжди.
+    if (judge === undefined) tidy(object, key)
   }
 
   const changed = (entry: JournalEntry) => {
@@ -967,7 +1013,7 @@ export function createOverlay(deps: {
       )
     )
       return
-    queue.judge = undefined
+    setJudge(object, key, queue, undefined)
     if (current === undefined)
       throw new Error("the own write is judged outside the settle commit")
     current.judgeOwn(object, key, judged.values, judged.before)
@@ -978,24 +1024,31 @@ export function createOverlay(deps: {
    * (the `run` answer or the confirmation re-read); `prior` — the stored
    * values before it. The first one of the queue run fixes `before`, also
    * when it is `undefined` (the values were not visible): the judge then
-   * has no baseline for the sort field.
+   * has no baseline for the sort field. An erased mutation sets no judge.
    */
   function confirmed(
     entry: JournalEntry,
     prior: Values | undefined,
     values: Values
   ) {
+    // Стерту мутацію (права, `removed`, `purge`) вже знято з ключа: її пізнє
+    // осідання не повертає суд, який стирання зняло.
+    if (entry.values === undefined) return
     const queue = queueOf(entry.object, entry.key)
     // Судиться саме останній підтверджений рядок власного запису, а не рядок
     // сховища: після відмови перечитування могло принести чужий (§6.5).
     // База — лише значення перед першим записом черги: невідома база не
     // підміняється значеннями перед наступником, які вже могло принести
     // чуже читання за ключем — без бази поле сортування не судиться.
+    // Скоуп суду — слота після запису рядка (§5.2): `purge` пари, куди
+    // рядок пішов, стирає й суд. Корінь `create` сюди не доходить — його
+    // осідає `settleCreate`, а ключ його черги лише адреса слота журналу.
     if (queue !== undefined)
-      queue.judge = {
+      setJudge(entry.object, entry.key, queue, {
         before: queue.judge === undefined ? prior : queue.judge.before,
         values,
-      }
+        scope: objectOf(entry.object).rows.get(entry.key)?.scope,
+      })
   }
 
   /** The stored visible values of the key: the base of the own write's judge. */
@@ -1087,11 +1140,9 @@ export function createOverlay(deps: {
    * §5.2: the requirement lifts with an erased attempt). After its `run` it
    * settles `ok` with the outcome of the re-read.
    */
-  function eraseQueue(queue: WriteQueue) {
+  function eraseQueue(object: ObjectName, key: Key, queue: WriteQueue) {
     let waiting: JournalEntry | undefined
     for (const entry of [...queue.entries]) {
-      // Ключ стерто (права, `removed`): суд відкладеного запису втрачає сенс.
-      queue.judge = undefined
       if (entry.values === undefined) continue
       entry.values = undefined
       if (entry.state === "queued") erased(entry)
@@ -1104,8 +1155,10 @@ export function createOverlay(deps: {
     }
     // Лише звільнення, без `advance`: стерто всю чергу, тож стартувати нікому,
     // а стирання йде й у `commit` осідання читання, де старту запису не місце.
-    // Суд власного запису цикл уже зняв.
     if (waiting !== undefined) free(waiting, waiting.attempt)
+    // Ключ стерто (права, `removed`): суд відкладеного запису втрачає сенс —
+    // і в черзі без записів, що тримає лише суд.
+    setJudge(object, key, queue, undefined)
   }
 
   /**
@@ -1795,7 +1848,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The chain base of an entry with `baseValues` (Р-645-5), computed when it
+   * The chain base of an entry with `baseValues`, computed when it
    * settles `ok` and was judged by version, never at its start: the start,
    * its re-read and `rebase` change `attempt.version`. The chain goes on only
    * when the version it finally sent is the one its nearest predecessor
@@ -2756,22 +2809,31 @@ export function createOverlay(deps: {
 
     erase(object, key) {
       const queue = queueOf(object, key)
-      if (queue !== undefined) eraseQueue(queue)
+      if (queue !== undefined) eraseQueue(object, key, queue)
     },
 
     eraseScope(object, scope) {
       // Скоуп — факт ключа, а не запису: черга, чий хоч один запис може
       // бути в парі (скоуп спроби той самий чи невідомий), стирається вся.
-      for (const queue of journal.get(object)?.values() ?? []) {
+      // Знімок пар: стирання забуває черги з індексу.
+      for (const [key, queue] of [...(journal.get(object) ?? [])]) {
         // `create` кореня до відповіді не належить жодній наявній парі: його
         // скоуп — новий id кореня.
-        const inPair = queue.entries.some(
-          (entry) =>
-            entry.values !== undefined &&
-            !entry.root &&
-            (entry.attempt.scope === undefined || entry.attempt.scope === scope)
-        )
-        if (inPair) eraseQueue(queue)
+        const inPair =
+          queue.entries.some(
+            (entry) =>
+              entry.values !== undefined &&
+              !entry.root &&
+              (entry.attempt.scope === undefined ||
+                entry.attempt.scope === scope)
+          ) ||
+          // Черга, що тримає лише суд, — за скоупом підтвердженого рядка
+          // (§5.2). Записи черги судить їхній скоуп: суд не стирає мутацій,
+          // що вже пішли за рядком в іншу пару.
+          (queue.entries.length === 0 &&
+            queue.judge !== undefined &&
+            (queue.judge.scope === undefined || queue.judge.scope === scope))
+        if (inPair) eraseQueue(object, key, queue)
       }
     },
 
@@ -2788,7 +2850,11 @@ export function createOverlay(deps: {
 
     size: () => count + unsettled.size,
 
+    queues: () => [...journal.values()].reduce((n, byKey) => n + byKey.size, 0),
+
     keyBusy: (object, key) => queueOf(object, key)?.busy !== undefined,
+
+    ownPending: (object, key) => pending(queueOf(object, key)),
 
     entries: () =>
       [...entriesOf()].map((entry) => ({

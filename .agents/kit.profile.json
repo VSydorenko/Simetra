@@ -108,7 +108,8 @@
   "ci": {
     "workflow": ".github/workflows/ci.yml",
     "docsOnly": {
-      "skipJobs": ["db", "packaging", "windows-init", "host-template"]
+      "skipJobs": ["db", "packaging", "windows-init", "host-template"],
+      "docs": ["docs/**", "**/*.md", ".claude/skills/**"]
     }
   },
   "kit": {

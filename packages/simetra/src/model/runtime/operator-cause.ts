@@ -1,0 +1,103 @@
+import { SQLSTATE_PATTERN, type OperatorCause } from "./diagnostics"
+
+// Причина для оператора з будь-якого кинутого значення (спека журналу
+// «Сервер» §5.1). T0: без Node API; `TextEncoder` не потрібен, байти UTF-8
+// рахуємо за кодовими точками.
+
+/** Limit of `message` and of every text field of a cause, in UTF-8 bytes. */
+export const CAUSE_TEXT_MAX_BYTES = 8 * 1024
+/** Limit of `stack`, in UTF-8 bytes. */
+export const CAUSE_STACK_MAX_BYTES = 16 * 1024
+
+/**
+ * Reads a string field (own or inherited) and never throws: a revoked `Proxy`
+ * or a getter can. A non-string gives `undefined`; the value is never coerced
+ * to a string.
+ */
+export function readTextField(value: unknown, key: string): string | undefined {
+  try {
+    if (typeof value !== "object" || value === null) return undefined
+    const field: unknown = (value as Record<string, unknown>)[key]
+    return typeof field === "string" ? field : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * SQLSTATE of a database error: a string `code` that matches
+ * `SQLSTATE_PATTERN` (a digit-class or one of the F0, HV, P0, XX classes).
+ * Anything else, including Node codes like `EPIPE`, gives `undefined`.
+ */
+export function sqlstateOf(value: unknown): string | undefined {
+  const code = readTextField(value, "code")
+  return code !== undefined && SQLSTATE_PATTERN.test(code) ? code : undefined
+}
+
+/**
+ * Обрізає рядок до `maxBytes` байтів UTF-8, не розриваючи кодової точки.
+ * Спершу різ у кодових одиницях (кожна ≥ 1 байта), тож вартість не залежить
+ * від довжини входу.
+ */
+function bounded(text: string, maxBytes: number): string {
+  // Різ у кодових одиницях може лишити висячий старший сурогат, але він
+  // важить 3 байти, а попередні одиниці — щонайменше по байту: цикл нижче
+  // його не прийме, тож пару не розірвано.
+  const head = text.length > maxBytes ? text.slice(0, maxBytes) : text
+  let bytes = 0
+  let end = 0
+  for (const point of head) {
+    const code = point.codePointAt(0) as number
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+    if (bytes > maxBytes) break
+    end += point.length
+  }
+  return head.slice(0, end)
+}
+
+const text = (value: unknown, key: string, max = CAUSE_TEXT_MAX_BYTES) => {
+  const field = readTextField(value, key)
+  return field === undefined ? undefined : bounded(field, max)
+}
+
+/**
+ * Builds the operator cause from a thrown value. Copies only a whitelist of
+ * fields, never throws on any value and does not read the `cause` chain.
+ */
+export function causeOf(value: unknown): OperatorCause {
+  if (typeof value === "string") {
+    return {
+      kind: "exception",
+      name: "Error",
+      message: bounded(value, CAUSE_TEXT_MAX_BYTES),
+    }
+  }
+  const message = text(value, "message") ?? ""
+  const sqlstate = sqlstateOf(value)
+  if (sqlstate !== undefined) {
+    const optional = (key: string) => {
+      const field = text(value, key)
+      return field === undefined ? {} : { [key]: field }
+    }
+    return {
+      kind: "database",
+      sqlstate,
+      message,
+      ...optional("detail"),
+      ...optional("hint"),
+      ...optional("where"),
+      ...optional("schema"),
+      ...optional("table"),
+      ...optional("column"),
+      ...optional("constraint"),
+      ...optional("routine"),
+    }
+  }
+  const stack = text(value, "stack", CAUSE_STACK_MAX_BYTES)
+  return {
+    kind: "exception",
+    name: text(value, "name") ?? "Error",
+    message,
+    ...(stack === undefined ? {} : { stack }),
+  }
+}

@@ -158,8 +158,8 @@
   - Групова роль для зовнішніх логінів не вводиться: сторонній член ролі
     платформи — відмова гейта ролей (`plan.platform-role-shape`), а `CONNECT`
     через членство діє лише з `INHERIT`.
-  - Покроковий опис для споживача — `docs/external-writer.md` шаблону
-    застосунку (блок Б3 [спеки М2p](2026-12-11-m2p-host-compatibility-design.md)).
+  - Покроковий опис для споживача — `packages/create-simetra-app/template/docs/external-writer.md`
+    (шаблон застосунку) (блок Б3 [спеки М2p](2026-12-11-m2p-host-compatibility-design.md)).
 
 **Тип `ProviderApiRoles`.** Поле `service` стає `string | null`. Генератор
 грантів пропускає отримувача `null`: функції множини скоупу й сесії не
@@ -1051,9 +1051,8 @@ FileStore = {
 
 Тести транспорту ([Реалтайм](../../architecture/realtime.md) «Outbox і споживач», «Порт сервера сигналів») піднімають власний контейнер Centrifugo на
 прогін: споживач дивиться на теговану базу тесту, а не на базу стека.
-Помічник стенду переноситься з гілки `spike/t4-realtime`
-(`packages/simetra/test/realtime/stand.ts` там) у тест-інфру з тегом
-прогону й прибиранням stack-guard. Стенд — частина DB-проєкту, не окремий
+Помічник стенду — `packages/simetra/test/db/signal-stand.ts` (тег
+прогону й прибирання stack-guard). Стенд — частина DB-проєкту, не окремий
 конфіг. Образ — з `docker/centrifugo-image.txt` (§10.1). Centrifugo стенду —
 з `--network host`, HTTP на `127.0.0.1` і вільному порту; JWKS віддає тестовий
 сервер на `127.0.0.1`.

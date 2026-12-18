@@ -383,6 +383,14 @@ describe("sessionClaimsSchema", () => {
       ],
       // Анонімна сесія без службових claims іде, як сьогодні.
       ["an anonymous session", { sub: id, is_anonymous: true }],
+      [
+        "a system session with a job initiator",
+        { sub: id, system: true, initiator: { job: "nightly.sync" } },
+      ],
+      [
+        "a system session with a user and job initiator",
+        { sub: id, system: true, initiator: { userId: id, job: "x" } },
+      ],
     ])("accepts %s", (_, claims) => {
       expect(sessionClaimsSchema.parse(claims)).toEqual(claims)
     })
@@ -414,6 +422,28 @@ describe("sessionClaimsSchema", () => {
         { ...machine, is_anonymous: true },
       ],
       ["a system session marked anonymous", { ...system, is_anonymous: true }],
+      [
+        "initiator beside a human session",
+        { sub: id, initiator: { job: "x" } },
+      ],
+      [
+        "initiator beside a machine session",
+        { ...machine, initiator: { job: "x" } },
+      ],
+      [
+        "initiator beside system false",
+        { ...system, system: false, initiator: { job: "x" } },
+      ],
+      [
+        "initiator beside system as text",
+        { ...system, system: "true", initiator: { job: "x" } },
+      ],
+      ["an empty initiator", { ...system, initiator: {} }],
+      [
+        "an initiator with a foreign key",
+        { ...system, initiator: { job: "x", name: "a" } },
+      ],
+      ["a null initiator", { ...system, initiator: null }],
       // Текстову форму SQL судить так само (`->> … = 'true'`).
       [
         "a machine session marked anonymous as text",
@@ -456,8 +486,65 @@ describe("serviceClaimsRefusal", () => {
       { sub: id, system: "yes", act: { sub: id } },
       "act",
     ],
+    [
+      "initiator beside a human session",
+      { sub: id, initiator: { job: "x" } },
+      "initiator",
+    ],
+    [
+      "initiator beside a machine session",
+      { sub: id, principal_key: hash, initiator: { job: "x" } },
+      "initiator",
+    ],
+    [
+      "initiator beside system false",
+      { sub: id, system: false, initiator: { job: "x" } },
+      "initiator",
+    ],
+    [
+      "initiator beside system as text",
+      { sub: id, system: "true", initiator: { job: "x" } },
+      "initiator",
+    ],
+    [
+      "an empty initiator on a system session",
+      { sub: id, system: true, initiator: {} },
+      "initiator",
+    ],
+    [
+      "a malformed initiator job",
+      { sub: id, system: true, initiator: { job: "X!" } },
+      "initiator",
+    ],
+    [
+      "a null initiator on a system session",
+      { sub: id, system: true, initiator: null },
+      "initiator",
+    ],
+    [
+      "a valid job initiator on a system session",
+      { sub: id, system: true, initiator: { job: "nightly.sync" } },
+      undefined,
+    ],
+    [
+      "a valid user initiator on a system session",
+      { sub: id, system: true, initiator: { userId: id } },
+      undefined,
+    ],
   ])("%s", (_, claims, path) => {
     expect(serviceClaimsRefusal(claims)?.path).toBe(path)
+  })
+
+  it("names the code in every refusal message", () => {
+    const refusals = [
+      { sub: id, initiator: { job: "x" } },
+      { sub: id, system: true, initiator: {} },
+      { sub: id, system: true, principal_key: hash },
+      { sub: id, system: true, act: { sub: id } },
+      { sub: id, system: true, is_anonymous: true },
+    ].map((claims) => serviceClaimsRefusal(claims)?.message)
+    for (const message of refusals)
+      expect(message).toMatch(/\(session\.[a-z-]+\)$/)
   })
 
   it("ignores a service claim inherited from the prototype", () => {

@@ -204,6 +204,24 @@ describe("useWriter", () => {
       ok: false,
       error: { code: "command.unavailable", reason: "disposed" },
     })
+    // `perform` без каталогу: закрита мутація на ціль, масив для вибору.
+    const closed = {
+      ok: false,
+      error: { code: "command.unavailable", reason: "disposed" },
+    }
+    const row = { key: key(1), expectedVersion: 1 }
+    expect(
+      await view.last().perform(TASK, "update", row, { values: {} }).settled
+    ).toEqual(closed)
+    const selection = view.last().perform(TASK, "markDeletion", [row, row], {
+      mark: true,
+    })
+    expect(selection).toHaveLength(2)
+    expect(await Promise.all(selection.map((m) => m.settled))).toEqual([
+      closed,
+      closed,
+    ])
+    expect(view.last().perform(TASK, "markDeletion", [])).toEqual([])
     // Каталогу без рантайму немає: початкових значень теж.
     expect(view.last().defaults(TASK)).toEqual({})
   })

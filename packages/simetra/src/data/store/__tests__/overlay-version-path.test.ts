@@ -397,7 +397,7 @@ describe("the version of a key queue successor on the version path (§7.1)", () 
   })
 
   /**
-   * #645: на об'єкті з `beforeWrite` сервер судить `update` з `baseValues`
+   * На об'єкті з `beforeWrite` сервер судить `update` з `baseValues`
    * версією (`reconciliation: "version"`), тож його `ok` доводить базу так
    * само, як шлях версії.
    */
@@ -511,7 +511,7 @@ describe("the version of a key queue successor on the version path (§7.1)", () 
   })
 
   /**
-   * #645 (І-4): `rebase` змінює версію спроби з базою, тож база ланцюга
+   * `rebase` змінює версію спроби з базою, тож база ланцюга
    * рахується з остаточної `attempt.version`, а не з версії старту.
    */
   it("a rebased update(base) proves its final version, not the one it started with: the mark sends the caller's and gets the server's conflict", async () => {
