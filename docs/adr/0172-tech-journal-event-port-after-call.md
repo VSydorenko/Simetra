@@ -23,7 +23,7 @@ Spec: [Технологічний журнал, зріз А](../superpowers/spec
 
 - Буфер і доставка після кінця прибирають повторний вхід як клас: хост не виконується всередині транзакції. Так роблять бібліотеки, що закривають контекст перед подіями: Slonik закриває транзакцію до подій commit/rollback (`slonik@49.15.0` `dist/connectionMethods/transaction.js`: «Closed before emitting the event, so that listeners can use other connections»).
 - `diagnostics_channel` не годиться: T4 працює в браузері, а підписники каналу синхронні, і їхній кидок стає `uncaughtException` (документація Node «Diagnostics Channel»).
-- Бібліотеки за правилом OpenTelemetry не тягнуть SDK і не мають власного логера. Логи OpenTelemetry JS ще в статусі Development, тож стабільна точка — модель даних, а не API логів.
+- Бібліотеки за правилом OpenTelemetry не тягнуть SDK і не мають власного логера. API логів OpenTelemetry JS ще не стабільне (`@opentelemetry/api-logs` — версія 0.x, `0.223.0`), тож стабільна точка — модель даних, а не API логів.
 - MCP `notifications/message` застаріле: `@modelcontextprotocol/server@2.4.0` позначає `sendLoggingMessage` як `@deprecated` (протокол 2026-07-28, SEP-2577) і радить stderr або OpenTelemetry.
 - Ідентифікатор лише в помилці став би оракулом наявності проти однакової відповіді `no-right` (спека П4 §6.10).
 - Одна подія на виклик із полями результату — зразок canonical log lines: один щільний запис наприкінці, стабільна схема.
