@@ -14,16 +14,32 @@ export type Mode = "write" | "write-attach" | "read" | "snapshot" | "start"
  * `body` — оператор `x` тіла, `prelude` — нижча межа бюджету (крок 3).
  */
 export type Site = "connect" | "begin" | "setup" | "body" | "prelude"
-export type Exit = "returned" | "threw-failure" | "threw-other" | "abort"
 /**
- * Стан оператора `x` тіла на виході тіла. `queued-prelude` — `x` стоїть у
+ * Вихід тіла. `threw-other` — виняток-об'єкт, що не `CommandFailure`;
+ * `threw-undefined` — кидок значення, що не `Error` (`throw undefined`,
+ * `Promise.reject()`): за правилом той самий виняток тіла (В3, П10).
+ */
+export type Exit =
+  "returned" | "threw-failure" | "threw-other" | "threw-undefined" | "abort"
+/**
+ * Стан оператора `x` тіла на виході тіла. `done-late` — `x` відповів до
+ * виходу (його відмова — у пам'яті), а після виходу тіло діє збереженою
+ * ручкою: зокрема `abort`-вихід, коли пам'ять уже тримає іншу відмову.
+ * `queued-prelude` — `x` стоїть у
  * черзі, а його нижча межа вже чекає відповіді порту, коли тіло виходить
  * `abort`-ом чи кидком (частково витрачений бюджет): пам'ять чи кидок тіла,
  * що настали під час прелюдії оператора, закривають чергу до самого
  * оператора (рішення (б): оператор почався, коли пішов його власний текст).
  */
 export type OpState =
-  "none" | "done" | "in-flight" | "queued" | "queued-prelude" | "late" | "then"
+  | "none"
+  | "done"
+  | "in-flight"
+  | "queued"
+  | "queued-prelude"
+  | "late"
+  | "done-late"
+  | "then"
 /** Чим тіло діє через збережену ручку після виходу (стан `late`). */
 export type LateMethod = "send" | "asRole" | "abort" | "close"
 export type Kind =
@@ -205,6 +221,7 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
   // Виняток тіла, що не `CommandFailure`, — запис у кожному рядку (П10), не
   // лише в В3: і тоді, коли пам'ять уже вирішила відмову.
   if (e.exit === "threw-other") logs.push(BODY_ERROR)
+  if (e.exit === "threw-undefined") logs.push(undefined)
   // Частково витрачений бюджет: нижча межа перед першим оператором після
   // виходу тіла; у `write` — і перед `COMMIT`, якщо оператора не було.
   const lowered = e.clock === "partial"
@@ -323,6 +340,11 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
       if (e.exit === "abort") record(abort)
       if (fails("prelude")) refused(kind as Exclude<Kind, "ok">)
       break
+    case "done-late":
+      // Перша відмова — `x`; `abort` її не заступає, вихід лишається `abort`.
+      xAnswer()
+      if (e.exit === "abort") record(abort)
+      break
     case "late":
     case "then":
       calls.push("y")
@@ -335,14 +357,17 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
     const rethrown = readExpired && e.state === "done"
     return end("В3", rethrown ? "command.timeout" : BODY_CODES.failure)
   }
-  if (e.exit === "threw-other") return end("В3", "command.internal")
+  if (e.exit === "threw-other" || e.exit === "threw-undefined") {
+    return end("В3", "command.internal")
+  }
   // В5 старше за В4 (П2): вичерпаний бюджет вирішує й тоді, коли тіло
   // лишило роботу; запис про пізню дію лишається (журнал — за подією).
   if (isWrite(e.mode) && e.clock === "exhausted") {
     return end("В5", "command.timeout")
   }
   const leftWork =
-    (e.state === "late" || e.state === "then") && seen.lateBeforeBoundary
+    (e.state === "late" || e.state === "done-late" || e.state === "then") &&
+    seen.lateBeforeBoundary
   // Крок 3 (П7): нижча межа — лише коли пам'ять і ознака порожні й далі йде
   // `COMMIT`; пізня дія, поставлена вже під час прелюдії, ставить ознаку
   // після неї.

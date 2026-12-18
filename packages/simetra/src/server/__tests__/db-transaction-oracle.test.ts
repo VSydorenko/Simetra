@@ -99,13 +99,14 @@ const STATES: readonly OpState[] = [
   "queued",
   "queued-prelude",
   "late",
+  "done-late",
   "then",
 ]
 
 const exitsOf = (mode: Mode): readonly Exit[] =>
   isWrite(mode)
-    ? ["returned", "threw-failure", "threw-other", "abort"]
-    : ["returned", "threw-failure", "threw-other"]
+    ? ["returned", "threw-failure", "threw-other", "threw-undefined", "abort"]
+    : ["returned", "threw-failure", "threw-other", "threw-undefined"]
 // Читання не мають ручки `abort`/`close`: тіло бачить лише `send` і `asRole`.
 const lateMethodsOf = (mode: Mode): readonly LateMethod[] =>
   isWrite(mode) ? ["send", "asRole", "abort", "close"] : ["send", "asRole"]
@@ -131,10 +132,15 @@ const clockApplies = (mode: Mode, clock: Clock, state: OpState) =>
  * нижчою межею; тіло, що повернулось, тут нічого не додає до стану `queued`.
  */
 const stateApplies = (_mode: Mode, exit: Exit, state: OpState, clock: Clock) =>
-  state !== "queued-prelude" || (exit !== "returned" && clock === "partial")
+  (state !== "queued-prelude" ||
+    (exit !== "returned" && clock === "partial")) &&
+  // Пізня дія після відповіді `x`: бюджет тут нічого не додає до `late`.
+  (state !== "done-late" || clock === "in-budget")
 // Порядок має вибір там, де після виходу тіла дві події чекають одночасно.
 const seedsOf = (state: OpState): readonly number[] =>
-  state === "late" || state === "then" ? [1, 2, 3, 4, 5, 6] : [1]
+  state === "late" || state === "done-late" || state === "then"
+    ? [1, 2, 3, 4, 5, 6]
+    : [1]
 
 const lazyValues = (e: Eager, dim: LazyDim): readonly unknown[] => {
   switch (dim) {
@@ -521,6 +527,10 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
         await Promise.race([arrived("prelude"), x.then(noop, noop)])
         break
       }
+      case "done-late":
+        // `x` відповів до виходу; його відмова (якщо є) — уже в пам'яті.
+        await send("x").then(noop, noop)
+        break
       case "late": {
         const y = send("y")
         y.catch(noop)
@@ -539,7 +549,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     bodyExit = db.calls.length
     exitTick = tick++
     exited = true
-    if (e.state === "late") {
+    if (e.state === "late" || e.state === "done-late") {
       // Збережена ручка діє пізніше — коли саме, вирішує планувальник.
       void scheduler.schedule(Promise.resolve(), "late").then(() => {
         post(`late:${e.late}`)
@@ -574,6 +584,9 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
         throw rethrow === undefined ? bodyFailure() : rethrow.refusal
       case "threw-other":
         throw BODY_ERROR
+      case "threw-undefined":
+        // Кидок значення, що не `Error`: тіло, яке зробило `Promise.reject()`.
+        return Promise.reject(undefined as unknown as Error)
       case "abort":
         return handle.abort!(ABORT_FAILURE)
     }
@@ -906,7 +919,10 @@ const eagerCombos = (): Eager[] => {
     }
     for (const exit of exitsOf(mode)) {
       for (const state of STATES) {
-        const lates = state === "late" ? lateMethodsOf(mode) : [undefined]
+        const lates =
+          state === "late" || state === "done-late"
+            ? lateMethodsOf(mode)
+            : [undefined]
         for (const late of lates) {
           for (const clock of clocksOf(mode)) {
             if (!clockApplies(mode, clock, state)) continue
@@ -1150,6 +1166,11 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         )
       },
       late: (r) =>
+        r.o.posts.some((p) => p.what.startsWith("late:") && p.afterExit),
+      // `x` відповів до виходу, а пізня дія — після нього.
+      "done-late": (r) =>
+        x(r) >= 0 &&
+        r.o.answerTick[x(r)]! < exit(r) &&
         r.o.posts.some((p) => p.what.startsWith("late:") && p.afterExit),
       then: (r) => posted(r, "x")?.afterExit === true,
     }
