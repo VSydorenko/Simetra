@@ -1,6 +1,5 @@
 import fc from "fast-check"
 import { CommandFailure, type CommandError } from "simetra/model"
-import { createHash } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import {
@@ -875,24 +874,8 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
 
 // --- перебір -----------------------------------------------------------------
 
-/**
- * Клас червоних комбінацій на `fc3a34bb9` (звіт задачі 9): перший збіг за
- * порядком переліку. Ознаки — виміри комбінації й, де клас залежить від
- * порядку чи має одну відому форму, спостереження: клас не накриває жодного
- * зеленого прогону (окремий тест), тож новий дефект у тій самій комбінації
- * лишається видимим, поки форма його відхилення інша. Тест класу —
- * `it.fails`: він червоніє, щойно клас стане зеленим, і тоді запис класу й
- * його пін видаляють — клітинки тримає тест «поза класами».
- */
-interface RedClass {
-  id: string
-  covers(e: Eager, lazy: Lazy, o: Observed, x: Expected): boolean
-}
 const codeOf = (o: Observed) =>
   o.result !== undefined && "code" in o.result ? o.result.code : undefined
-const RED_CLASSES: readonly RedClass[] = []
-const classOf = (e: Eager, lazy: Lazy, o: Observed, x: Expected) =>
-  RED_CLASSES.find((c) => c.covers(e, lazy, o, x))?.id
 
 interface Red {
   property: Property
@@ -900,7 +883,6 @@ interface Red {
   e: Eager
   lazy: Lazy
   row: Row
-  redClass: string | undefined
 }
 
 const eagerCombos = (): Eager[] => {
@@ -995,28 +977,6 @@ const describeRed = (r: Red) =>
   ` hostLog=${r.lazy.hostLog} release=${r.lazy.releaseThrows ? "throws" : "ok"}` +
   ` clock=${r.e.clock} seed=${r.e.seed}: ${r.detail}`
 
-/** Відбиток червоних рядків класу (комірка, властивість, розбіжність). */
-const pinOf = (id: string) => {
-  const lines = reds
-    .filter((r) => r.redClass === id)
-    .map(describeRed)
-    .sort()
-  return {
-    lines: lines.length,
-    digest: createHash("sha256")
-      .update(lines.join("\n"))
-      .digest("hex")
-      .slice(0, 16),
-  }
-}
-
-/**
- * Червоні рядки кожного класу на `fc3a34bb9`, закріплені відбитком: будь-який
- * новий чи зниклий рядок у класі змінює відбиток. Задача 11 оновлює запис
- * класу разом зі зміною коду, що його зачіпає.
- */
-const RED_PINS: Record<string, { lines: number; digest: string }> = {}
-
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ["performance"] })
   for (const e of eagerCombos()) {
@@ -1029,7 +989,6 @@ beforeAll(async () => {
           e,
           lazy,
           row: x.row,
-          redClass: classOf(e, lazy, o, x),
         })
       }
     })
@@ -1046,11 +1005,7 @@ beforeAll(async () => {
       report,
       [
         `# ${runs.length} runs cover ${cells} cells of the product`,
-        ...RED_CLASSES.map(
-          (c) =>
-            `# pin ${JSON.stringify(c.id)}: ${JSON.stringify(pinOf(c.id))},`
-        ),
-        ...reds.map((r) => `${r.redClass ?? "-"} | ${describeRed(r)}`),
+        ...reds.map(describeRed),
       ].join("\n")
     )
   }
@@ -1063,46 +1018,13 @@ afterAll(() => {
 })
 
 describe("the end of a transaction (Р-368-10): every combination of the product", () => {
-  it("no combination is red outside the classes known on fc3a34bb9", () => {
-    const outside = reds.filter((r) => r.redClass === undefined)
-    expect(
-      outside.slice(0, 30).map(describeRed),
-      `${outside.length} red`
-    ).toEqual([])
-  })
-
-  it("a red class covers no green run", () => {
-    const red = new Set(reds.map((r) => r.lazy))
-    const green = runs.filter(
-      (r) => !red.has(r.lazy) && classOf(r.e, r.lazy, r.o, r.x) !== undefined
-    )
-    expect(
-      green
-        .slice(0, 20)
-        .map(
-          (r) =>
-            `${classOf(r.e, r.lazy, r.o, r.x)}: ${JSON.stringify(r.e)} ${JSON.stringify(r.lazy)}`
-        ),
-      `${green.length} green`
-    ).toEqual([])
-  })
-
-  it("every red class is pinned: its red lines are exactly those of fc3a34bb9", () => {
-    expect(
-      Object.fromEntries(RED_CLASSES.map((c) => [c.id, pinOf(c.id)]))
-    ).toEqual(RED_PINS)
-  })
-
-  // Червоні на базі класи: кожен має контрприклад; тест стане червоним, коли
-  // клас позеленіє (тоді запис класу видаляють).
-  it.fails.each(RED_CLASSES.map((c) => c.id))("red class: %s", (id) => {
-    const red = reds.filter((r) => r.redClass === id)
-    expect(red.slice(0, 10).map(describeRed), `${red.length} red`).toEqual([])
+  it("no combination is red", () => {
+    expect(reds.slice(0, 30).map(describeRed), `${reds.length} red`).toEqual([])
   })
 
   // П5, рядок Р-368-7 (18): у `write` тіло кинуло, а оператор у польоті
-  // відмовив — код оператора. У читанні це правило на базі вже діє.
-  it("П5: read/threw-failure/in-flight kind=sqlstate is green on fc3a34bb9 with the operator's code", () => {
+  // відмовив — код оператора; у читанні — так само.
+  it("П5: read/threw-failure/in-flight kind=sqlstate has the operator's code", () => {
     const cell = runs.filter(
       (r) =>
         r.e.mode === "read" &&
