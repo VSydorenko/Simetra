@@ -752,6 +752,40 @@ describe("draft of beforeWrite", () => {
 })
 
 describe("hook failures", () => {
+  // Р-368-7 (19): відмову асинхронного sink рантайм ігнорує; sink сам
+  // обробляє свої збої, а необробленої відмови немає.
+  it("ignores the rejection of an async log sink: the refusal stands, no unhandled rejection", async () => {
+    const unhandledHere = vi.fn()
+    process.on("unhandledRejection", unhandledHere)
+    try {
+      const boom = new Error("hook defect")
+      const sink = vi.fn(async () => {
+        throw new Error("sink down")
+      })
+      const { runtime } = await setup(
+        (text, params) => rightsCore(text, params) ?? ticketCore(text, params),
+        {
+          objectModules: {
+            "Catalog.Client": {
+              beforeWrite() {
+                throw boom
+              },
+            },
+          },
+          log: sink,
+        }
+      )
+      expect(await failureOf(runtime.run(session, create))).toEqual({
+        code: "command.internal",
+      })
+      expect(sink).toHaveBeenCalledWith({ kind: "hook", error: boom })
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(unhandledHere).not.toHaveBeenCalled()
+    } finally {
+      process.off("unhandledRejection", unhandledHere)
+    }
+  })
+
   it.each(["beforeWrite", "onWrite"] as const)(
     "maps a thrown hook error to command.internal (%s)",
     async (key) => {

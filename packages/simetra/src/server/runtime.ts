@@ -869,9 +869,11 @@ export async function createCommandRuntime(
     maxTabularLinesSchema.parse(options.maxTabularLines) ?? TABULAR_LINES_MAX
   const sink = options.log ?? ((entry: LogEntry) => console.error(entry))
   // Журнал не має зламати шлях відмови: з'єднання звільняється після нього.
+  // Відмову асинхронного sink ігноруємо без очікування: sink сам обробляє
+  // свої збої, а без обробника вона стала б необробленою (рядок (19)).
   const log = (entry: LogEntry) => {
     try {
-      sink(entry)
+      Promise.resolve(sink(entry)).catch(() => undefined)
     } catch {
       // журнал недоступний — відмова однаково йде назовні кодом
     }
