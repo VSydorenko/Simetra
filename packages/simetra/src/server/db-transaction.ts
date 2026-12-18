@@ -10,7 +10,6 @@ import {
   CommandFailure,
   type Change,
   type CommandError,
-  type CommandResult,
   type RuntimeObject,
 } from "simetra/model"
 import { logsDatabaseError, mapDatabaseError, type ErrorPhase } from "./errors"
@@ -69,7 +68,7 @@ export const statement = (text: string, ...params: (string | null)[]) => ({
   text,
   params,
 })
-export const TIMEOUT: CommandError = { code: "command.timeout" }
+const TIMEOUT: CommandError = { code: "command.timeout" }
 // Стеля одного оператора команди (спека П4-B §7.1, Ф6).
 const STATEMENT_CEILING_MS = 30_000
 // Значення — зв'язаним параметром: текстовий `SET` не приймає `$1`.
@@ -335,41 +334,33 @@ function releaseCommitted(
   }
 }
 
-/** Зафіксована спроба `R` чи відмова, якою вона завершилась. */
-export type Outcome<
-  R = { result: CommandResult; afterCommit: (() => unknown)[] },
-> = R | { terminal: Terminal }
-
 /**
- * Спроби команди з повтором на серіалізацію й взаємне блокування, в межах
- * одного бюджету часу (Ф2): спільне для `run` і `attachFile`.
+ * Спроби транзакції з повтором на серіалізацію й взаємне блокування, в межах
+ * одного бюджету часу (Ф2): `attempts` — 1 у режимі без повтору. Ознака
+ * команди й дедлайн — одні на весь виклик, разом із повторами й паузами.
  */
-export async function runAttempts<R extends object>(
-  state: RuntimeState,
-  once: (command: { active: boolean }, deadline: number) => Promise<Outcome<R>>
-): Promise<Outcome<R>> {
+async function runAttempts<T>(
+  attempts: number,
+  budgetMs: number,
+  once: (command: { active: boolean }, deadline: number) => Promise<Sum<T>>
+): Promise<Sum<T>> {
   const command = { active: true }
   // Бюджет — на весь виклик, разом із повторами (Ф2).
-  const deadline = performance.now() + state.budgetMs
-  // `maxAttempts` ≥ 1, тож хоч одна спроба відбудеться.
-  let outcome: Outcome<R> | undefined
+  const deadline = performance.now() + budgetMs
+  // `attempts` ≥ 1, тож хоч одна спроба відбудеться.
+  let outcome: Sum<T> | undefined
   try {
-    for (let n = 1; n <= state.maxAttempts; n++) {
+    for (let n = 1; n <= attempts; n++) {
       outcome = await once(command, deadline)
       if (!("terminal" in outcome) || !outcome.terminal.retry) break
-      if (n === state.maxAttempts) break
+      if (n === attempts) break
       const pause = pauseOf(outcome.terminal.code, n)
       if (pause === 0) continue
       // Повтор після паузи не встиг би й першого оператора: це тайм-аут
-      // бюджету, а не вичерпаний повтор (бюджет — і на паузи, Ф2).
+      // бюджету, а не вичерпаний повтор (бюджет — і на паузи, Ф2). Вихід
+      // тіла — той, з яким завершилась остання спроба.
       if (deadline - performance.now() - pause <= 1) {
-        outcome = {
-          terminal: {
-            failure: new CommandFailure(TIMEOUT),
-            retry: false,
-            destroy: false,
-          },
-        }
+        outcome = { terminal: refusal(TIMEOUT), exit: outcome.exit }
         break
       }
       await new Promise((resolve) => setTimeout(resolve, pause))
@@ -392,7 +383,7 @@ export async function runAttempts<R extends object>(
 export type TransactionMode = "write" | "read" | "snapshot" | "start"
 
 /** Ролі, на які тіло перемикається через `asRole`: закритий перелік. */
-export type ShellRole = "command" | "files"
+type ShellRole = "command" | "files"
 
 const ROLE_STATEMENTS = {
   command: COMMAND_ROLE,
@@ -1095,20 +1086,24 @@ class Transaction implements TransactionHandle {
   }
 }
 
-/** Конфігурація режиму `write`: claims, роль, дедлайн спроб і ознака команди. */
+/** Конфігурація режиму `write`: claims і роль команди (чи сховища). */
 interface WriteConfig {
   claims: ClaimsText
   role: ShellRole
-  /** Один абсолютний дедлайн `runAttempts` на всі спроби. */
-  deadline: number
-  /** Ознака активності команди з `runAttempts` (кадр команди). */
-  command: { active: boolean }
 }
 
 /** Конфігурація режимів читання: claims і роль запиту (чи сховища). */
 interface ReadConfig {
   claims: ClaimsText
   role: string
+}
+
+/** Конфігурація входу за режимом: `start` її не має. */
+interface ModeConfig {
+  write: WriteConfig
+  read: ReadConfig
+  snapshot: ReadConfig
+  start: undefined
 }
 
 /**
@@ -1174,12 +1169,7 @@ const READ_ROW = {
  * Режими оболонки (спека П4 §6.5): закрита таблиця, ключ — об'єднання
  * літералів, рядок — усі відмінності режиму.
  */
-const MODES: {
-  write: ModeRow<WriteConfig>
-  read: ModeRow<ReadConfig>
-  snapshot: ModeRow<ReadConfig>
-  start: ModeRow<undefined>
-} = {
+const MODES: { [M in TransactionMode]: ModeRow<ModeConfig[M]> } = {
   write: {
     begin: "BEGIN ISOLATION LEVEL READ COMMITTED",
     async setup(queue, { claims, role }, runtime, deadline) {
@@ -1291,25 +1281,44 @@ async function attempt<C, T>(
   return row.frame ? inCommand({ command, tx: queue, depth: 0 }, run) : run()
 }
 
-/** Абсолютний дедлайн транзакції за бюджетом рядка, з чеканням з'єднання. */
-function deadlineOf(budget: Budget, state: RuntimeState | undefined): number {
+/** Бюджет рядка, мс: відлік — разом із чеканням з'єднання. */
+function budgetOf(budget: Budget, state: RuntimeState | undefined): number {
   if (budget === "none") return Infinity
-  const ms = stateOf(state)[budget === "command" ? "budgetMs" : "readBudgetMs"]
-  return performance.now() + ms
+  return stateOf(state)[budget === "command" ? "budgetMs" : "readBudgetMs"]
+}
+
+/**
+ * Вхід за рядком режиму: спроби (повтор — лише в рядку з повтором) з одним
+ * дедлайном бюджету й однією ознакою команди на весь виклик.
+ */
+function enter<C, T>(
+  source: ShellSource,
+  runtime: RuntimeState | undefined,
+  row: ModeRow<C>,
+  config: C,
+  body: (tx: TransactionHandle | ShellBody) => Promise<T>
+): Promise<Sum<T>> {
+  return runAttempts(
+    row.retry ? stateOf(runtime).maxAttempts : 1,
+    budgetOf(row.budget, runtime),
+    (command, deadline) =>
+      attempt(source, runtime, row, config, deadline, command, body)
+  )
 }
 
 /**
  * Єдина оболонка транзакції сервера: з'єднання, `BEGIN`, налаштування режиму,
  * тіло, `COMMIT` і доля з'єднання. Результат — сума `#finish`: значення чи
- * `Terminal` з виходом тіла (`write` — повтор у `runAttempts`; читання
- * розгортає {@link valueOrThrow}).
+ * `Terminal` з виходом тіла. `write` сам повторює спроби: тіло виконується
+ * на кожну спробу, тож знімок входу копіює саме тіло. Читання розгортає
+ * {@link valueOrThrow}.
  */
 export function inTransaction<T>(
   state: RuntimeState,
   mode: "write",
   config: WriteConfig,
   body: (tx: TransactionHandle) => Promise<T>
-): Promise<Outcome<{ value: T }>>
+): Promise<Sum<T>>
 export function inTransaction<T>(
   state: RuntimeState,
   mode: "read" | "snapshot",
@@ -1321,18 +1330,14 @@ export function inTransaction<T>(
   mode: "write" | "read" | "snapshot",
   config: WriteConfig | ReadConfig,
   body: (tx: TransactionHandle) => Promise<T>
-): Promise<Outcome<{ value: T }> | Sum<T>> {
-  const row = MODES[mode] as ModeRow<WriteConfig | ReadConfig>
-  // Перевантаження тримають зв'язок режиму, конфігурації й ручки тіла; дедлайн
-  // і ознака команди `write` поки що приходять із `runAttempts` викликача.
-  const write = "deadline" in config
-  return attempt(
+): Promise<Sum<T>> {
+  // Перевантаження тримають зв'язок режиму, конфігурації й ручки тіла;
+  // реалізація читає лише рядок.
+  return enter(
     state,
     state,
-    row,
+    MODES[mode] as ModeRow<WriteConfig | ReadConfig>,
     config,
-    write ? config.deadline : deadlineOf(row.budget, state),
-    write ? config.command : { active: false },
     body as (tx: TransactionHandle | ShellBody) => Promise<T>
   )
 }
@@ -1356,14 +1361,11 @@ export function inStartTransaction<T>(
   source: ShellSource,
   body: (tx: ShellBody) => Promise<T>
 ): Promise<Sum<T>> {
-  const row = MODES.start
-  return attempt(
+  return enter(
     source,
     undefined,
-    row,
+    MODES.start,
     undefined,
-    deadlineOf(row.budget, undefined),
-    { active: false },
     body as (tx: TransactionHandle | ShellBody) => Promise<T>
   )
 }

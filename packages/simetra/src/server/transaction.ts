@@ -32,9 +32,8 @@ import type { CommandDatabase } from "./port"
 import {
   INTERNAL,
   inTransaction,
-  runAttempts,
   statement,
-  type Outcome,
+  valueOrThrow,
 } from "./db-transaction"
 import { ident } from "./read"
 import { z } from "zod"
@@ -139,23 +138,32 @@ const PENDING_LEFT = statement(
   `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(STORAGE_FUNCTIONS.pendingLeft)}() AS pending`
 )
 
-/** Кроки 4–7 транзакції команди (спека П4 §6.5); 1–3 і `COMMIT` — оболонка. */
-async function attempt(
+/** Зафіксована спроба команди: результат і дії після `COMMIT`. */
+interface Attempted {
+  result: CommandResult
+  afterCommit: (() => unknown)[]
+}
+
+/**
+ * Кроки 4–7 транзакції команди (спека П4 §6.5); 1–3, `COMMIT` і повтор —
+ * оболонка. Тіло виконується на кожну спробу: операції — копія знімка входу,
+ * тож ні викликач, ні невдала спроба не змінюють того, що виконує наступна.
+ */
+async function commandTransaction(
   state: RuntimeState,
-  command: { active: boolean },
   claims: ClaimsText,
   act: { sub: string } | undefined,
-  ops: readonly PreparedOperation[],
-  deadline: number,
+  snapshot: readonly PreparedOperation[],
   fullTabularArrays: boolean,
   attach?: AttachStep
-): Promise<Outcome> {
+) {
   const actClaim = hasActClaim(claims)
-  const outcome = await inTransaction(
+  return inTransaction(
     state,
     "write",
-    { claims, role: "command", deadline, command },
-    async (tx: TransactionHandle) => {
+    { claims, role: "command" },
+    async (tx: TransactionHandle): Promise<Attempted> => {
+      const ops = structuredClone(snapshot)
       tx.act = act
       tx.actClaim = actClaim
       const { rows: users } = await tx.send(CURRENT_USER)
@@ -234,7 +242,6 @@ async function attempt(
       }
     }
   )
-  return "terminal" in outcome ? outcome : outcome.value
 }
 
 /**
@@ -257,11 +264,9 @@ export async function runAfterCommit(
 /** Результат спроб: відмова — кидком, успіх — після `afterCommit`. */
 async function settleOutcome(
   state: RuntimeState,
-  outcome: Outcome
+  attempted: Attempted
 ): Promise<CommandResult> {
-  // Вичерпаний повтор несе `command.retry-exhausted` (`terminalOf`).
-  if ("terminal" in outcome) throw outcome.terminal.failure
-  const { result, afterCommit } = outcome
+  const { result, afterCommit } = attempted
   if (afterCommit.length > 0) {
     // Поза сховищем: команда, яку запускає дія, не вкладена.
     const chain = outsideCommand(() => runAfterCommit(afterCommit, state.log))
@@ -401,18 +406,11 @@ export async function runCommand(
   const snapshot = structuredClone(ops)
   const act =
     typeof session.act?.sub === "string" ? { sub: session.act.sub } : undefined
-  const outcome = await runAttempts(state, (command, deadline) =>
-    attempt(
-      state,
-      command,
-      claims,
-      act,
-      structuredClone(snapshot),
-      deadline,
-      fullTabularArrays
-    )
+  // Вичерпаний повтор несе `command.retry-exhausted`.
+  const attempted = valueOrThrow(
+    await commandTransaction(state, claims, act, snapshot, fullTabularArrays)
   )
-  return settleOutcome(state, outcome)
+  return settleOutcome(state, attempted)
 }
 
 const ACCEPT_TEXT = `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(INVITATION_ACCEPT_FUNCTION_NAME)}(pg_catalog.decode($1, 'hex'))::text AS r`
@@ -467,26 +465,10 @@ async function runCommitted<A>(
   name: string
 ): Promise<A> {
   rejectNested()
-  const outcome = await runAttempts(state, (command, deadline) =>
-    committedAttempt(state, command, claims, call, parse, name, deadline)
-  )
-  if ("terminal" in outcome) throw outcome.terminal.failure
-  return outcome.value
-}
-
-function committedAttempt<A>(
-  state: RuntimeState,
-  command: { active: boolean },
-  claims: ClaimsText,
-  call: Statement,
-  parse: (text: unknown) => A | undefined,
-  name: string,
-  deadline: number
-): Promise<Outcome<{ value: A }>> {
-  return inTransaction(
+  const outcome = await inTransaction(
     state,
     "write",
-    { claims, role: "command", deadline, command },
+    { claims, role: "command" },
     async ({ send }) => {
       // Функція — першим оператором тіла: жоден оператор не бере знімок
       // актора раніше (інакше прийняття відмовило б `rights-context`).
@@ -499,6 +481,7 @@ function committedAttempt<A>(
       return answer
     }
   )
+  return valueOrThrow(outcome)
 }
 
 /**
@@ -571,17 +554,13 @@ export async function runAttach(
   const snapshot = structuredClone(ops)
   const act =
     typeof session.act?.sub === "string" ? { sub: session.act.sub } : undefined
-  const outcome = await runAttempts(state, (command, deadline) =>
-    attempt(
-      state,
-      command,
-      claims,
-      act,
-      structuredClone(snapshot),
-      deadline,
-      false,
-      attach
-    )
+  const outcome = await commandTransaction(
+    state,
+    claims,
+    act,
+    snapshot,
+    false,
+    attach
   )
   if ("terminal" in outcome) {
     throw new FileAttachFailure(
@@ -589,5 +568,5 @@ export async function runAttach(
       outcome.terminal.commitUnknown === true
     )
   }
-  return settleOutcome(state, outcome)
+  return settleOutcome(state, outcome.value)
 }

@@ -90,7 +90,6 @@ import {
   BudgetExpired,
   inStartTransaction,
   inTransaction,
-  runAttempts,
   type Send,
   type ShellBody,
   statement,
@@ -1787,16 +1786,14 @@ async function inShortWrite<T>(
   state: RuntimeState,
   body: (tx: ShellBody) => Promise<T>
 ): Promise<T> {
-  const outcome = await runAttempts(state, (command, deadline) =>
-    inTransaction(
+  return valueOrThrow(
+    await inTransaction(
       state,
       "write",
-      { claims: NO_CLAIMS, role: "files", deadline, command },
+      { claims: NO_CLAIMS, role: "files" },
       body
     )
   )
-  if ("terminal" in outcome) throw outcome.terminal.failure
-  return outcome.value
 }
 
 /**

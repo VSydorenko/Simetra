@@ -790,18 +790,12 @@ describe("src/server sources", () => {
         TransactionMode: "тип режиму",
         TransactionHandle:
           "вузький тип черги для тіла `write`, фаз і хуків (Р-368-11)",
-        Outcome: "тип результату `runAttempts`",
-        runAttempts:
-          "повтор для режиму `write`; рантайм задає дедлайн (Р-368-3)",
         Send: "тип відправника тіла",
         ShellBody: "тип тіла для `inShortWrite` і читань",
-        ShellRole: "тип закритого переліку ролей",
         BudgetExpired: "ознака вичерпаного бюджету (runtime.ts)",
         INTERNAL: "відмова `command.internal` для тіла",
-        TIMEOUT: "відмова `command.timeout` для тіла",
         statement: "конструктор оператора тіла",
-        valueOrThrow:
-          "розгортання суми читання: значення чи відмова кидком (Р-368-10)",
+        valueOrThrow: "розгортання суми: значення чи відмова кидком (Р-368-10)",
         readSetupStatement:
           "лише тести: DB-тести designer відтворюють налаштування читання",
       }

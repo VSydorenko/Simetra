@@ -34,6 +34,7 @@ function stateOf(
     readBudgetMs: 15_000,
     budgetMs: 60_000,
     lockTimeoutMs: 5_000,
+    maxAttempts: 1,
   } as unknown as RuntimeState
   return { db, log, state }
 }
@@ -264,12 +265,7 @@ describe("the statement sender refuses shell verbs (I-368-9)", () => {
 })
 
 describe("mode write", () => {
-  const WRITE = (command = { active: true }, deadline = 60_000) => ({
-    claims: NO_CLAIMS,
-    role: "files" as const,
-    deadline,
-    command,
-  })
+  const WRITE = () => ({ claims: NO_CLAIMS, role: "files" as const })
 
   it("returns the value only after the COMMIT tag; another tag is internal and destroys the connection (I-368-3)", async () => {
     const { db, state } = stateOf((text) =>

@@ -264,37 +264,26 @@ async function enter(
 ): Promise<Result> {
   try {
     if (isWrite(mode)) {
-      // Як `runAttempts`: ознака команди гасне з виходом спроби.
-      const command = { active: true }
-      try {
-        const outcome = await inTransaction(
-          state,
-          "write",
-          {
-            claims: NO_CLAIMS,
-            role: "command",
-            deadline: performance.now() + state.budgetMs,
-            command,
-          },
-          (tx) =>
-            body({
-              send: tx.send,
-              asRole: tx.asRole,
-              abort: (error) => tx.abort(error),
-              close: (error) => {
-                tx.close(error)
-              },
-            })
-        )
-        return "terminal" in outcome
-          ? {
-              code: outcome.terminal.failure.error.code,
-              commitUnknown: outcome.terminal.commitUnknown === true,
-            }
-          : { value: outcome.value }
-      } finally {
-        command.active = false
-      }
+      const outcome = await inTransaction(
+        state,
+        "write",
+        { claims: NO_CLAIMS, role: "command" },
+        (tx) =>
+          body({
+            send: tx.send,
+            asRole: tx.asRole,
+            abort: (error) => tx.abort(error),
+            close: (error) => {
+              tx.close(error)
+            },
+          })
+      )
+      return "terminal" in outcome
+        ? {
+            code: outcome.terminal.failure.error.code,
+            commitUnknown: outcome.terminal.commitUnknown === true,
+          }
+        : { value: outcome.value }
     }
     const value =
       mode === "start"

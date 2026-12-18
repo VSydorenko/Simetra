@@ -1598,7 +1598,7 @@ describe("statement queue", () => {
     const outcome = await inTransaction(
       stateOf(db),
       "write",
-      { ...WRITE, deadline: Infinity, command: { active: true } },
+      WRITE,
       async (tx) => {
         const first = tx.enqueue([{ text: "first", params: [] }])
         const second = tx.enqueue([{ text: "second", params: [] }])
@@ -1624,18 +1624,14 @@ describe("statement queue", () => {
     const db = fakeDatabase({
       query: (text) => (mine.has(text) ? undefined : {}),
     })
-    const done = inTransaction(
-      stateOf(db),
-      "write",
-      { ...WRITE, deadline: Infinity, command: { active: true } },
-      (tx) =>
-        Promise.all([
-          tx.enqueue([
-            { text: "a", params: [] },
-            { text: "b", params: [] },
-          ]),
-          tx.enqueue([{ text: "c", params: [] }]),
-        ])
+    const done = inTransaction(stateOf(db), "write", WRITE, (tx) =>
+      Promise.all([
+        tx.enqueue([
+          { text: "a", params: [] },
+          { text: "b", params: [] },
+        ]),
+        tx.enqueue([{ text: "c", params: [] }]),
+      ])
     )
     for (const expected of ["a", "b", "c"]) {
       const query = await db.next()
