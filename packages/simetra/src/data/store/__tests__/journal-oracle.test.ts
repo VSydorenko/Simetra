@@ -17,6 +17,7 @@ import {
 } from "./journal-oracle-steps"
 import { JOURNAL_EXCEPTIONS } from "./journal-invariants"
 import {
+  EXCEPTION_JUDGES,
   STEP_VERDICTS,
   journalJudgements,
   journalJudges,
@@ -110,9 +111,11 @@ describe("journal model (Б0 #864): the judges on every step", () => {
       for (const s of SUB_STIMULI)
         expect(judgementsOf(s).judged, `${s}: no judgement`).toBeGreaterThan(0)
       for (const e of JOURNAL_EXCEPTIONS)
-        expect(journalJudgements.fired[e], `${e} never fired`).toBeGreaterThan(
-          0
-        )
+        for (const judge of EXCEPTION_JUDGES[e])
+          expect(
+            journalJudgements.firedBy[e][judge] ?? 0,
+            `${e} never excused ${judge}`
+          ).toBeGreaterThan(0)
     },
     BUDGET_MS
   )
@@ -340,7 +343,8 @@ describe("journal model (Б0 #864): a step predicate is no wider than its step",
     await runJournal(
       [
         { t: "drain" },
-        f(0, "b"),
+        // P не покриває M (дві поля проти одного): P лишається відмовою.
+        { t: "fields", k: 0, values: { title: "b", notes: "y" } },
         { t: "answer", pick: 0, how: "conflict" },
         { t: "tick" },
         { t: "command", k: 0, values: { title: "c" }, version: "shown" },

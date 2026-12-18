@@ -66,6 +66,20 @@ export interface StepJudgements {
  * НВП aside: it is Ж3 of the header property): each gives the step a
  * demanding judgement in the pinned run, so a judge switched off is seen.
  */
+/**
+ * The judges each exception excuses (its §5.13 row seen by each): each pair
+ * fires in the pinned run, so a judge that stops failing on old code is seen.
+ */
+export const EXCEPTION_JUDGES: Readonly<
+  Record<JournalException, readonly JudgeName[]>
+> = {
+  "ЗП-1": ["НТП (а)", "НТП (б)"],
+  "ЗП-2": ["Б2"],
+  "ЗП-3": ["І-поле"],
+  "ЗП-4": ["таблиця дій", "прив'язка"],
+  "ЗП-5": ["НТП (б)"],
+}
+
 export const STEP_VERDICTS: Readonly<Record<Stimulus, readonly JudgeName[]>> = {
   В1: ["таблиця дій"],
   В2: ["таблиця дій"],
@@ -108,6 +122,11 @@ const emptyCounters = () => ({
   fired: Object.fromEntries(JOURNAL_EXCEPTIONS.map((e) => [e, 0])) as Record<
     JournalException,
     number
+  >,
+  /** Each exception by the judge whose judgement it excused. */
+  firedBy: Object.fromEntries(JOURNAL_EXCEPTIONS.map((e) => [e, {}])) as Record<
+    JournalException,
+    Partial<Record<JudgeName, number>>
   >,
   /** The judgements of each judge. */
   judges: Object.fromEntries(JUDGES.map((j) => [j, 0])) as Record<
@@ -472,7 +491,11 @@ export function journalJudges(): JournalJudges {
     const counters = journalJudgements
     for (const r of records) {
       counters.judges[r.judge]++
-      if (r.label !== undefined) counters.fired[r.label]++
+      if (r.label !== undefined) {
+        counters.fired[r.label]++
+        const by = counters.firedBy[r.label]
+        by[r.judge] = (by[r.judge] ?? 0) + 1
+      }
       const steps = new Set<StepTag>()
       for (const s of r.subjects)
         for (const t of tags.get(s) ?? []) steps.add(t)
