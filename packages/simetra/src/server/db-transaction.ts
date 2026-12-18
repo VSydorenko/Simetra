@@ -790,9 +790,12 @@ class Transaction implements TransactionHandle {
     } else {
       // В3: виняток тіла займає пам'ять лише після зливу — оператор у
       // польоті, що відмовив, вирішує раніше (рядок (18)).
+      // Відмова тіла — той самий екземпляр: викликач читання кидає його далі.
       const { error } = outcome
       this.fail(
-        refusal(error instanceof CommandFailure ? error.error : INTERNAL)
+        error instanceof CommandFailure
+          ? { failure: error, retry: false, destroy: false }
+          : refusal(INTERNAL)
       )
     }
     const terminal = { ...this.#terminal!, destroy: this.#doomed }
