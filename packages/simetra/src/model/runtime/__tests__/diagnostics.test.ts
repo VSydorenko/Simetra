@@ -7,6 +7,7 @@ import {
   COMMAND_ERROR_OUTCOME,
   DIAGNOSTIC_EVENT_NAMES,
   DIAGNOSTIC_FIELD_CLASSES,
+  DIAGNOSTIC_FIELD_RULES,
   diagnosticEventSchema,
   type CallContext,
   type DiagnosticRecord,
@@ -164,6 +165,42 @@ describe("name table", () => {
     ).toBe(true)
   })
 
+  it("refuses a foreign counts subfield in every row that names counts", () => {
+    let rows = 0
+    for (const key of names) {
+      const rule = DIAGNOSTIC_EVENT_NAMES[
+        key as keyof typeof DIAGNOSTIC_EVENT_NAMES
+      ] as { required: readonly string[]; allowed: readonly string[] }
+      const paths = [...rule.required, ...rule.allowed]
+      if (paths.includes("counts")) continue
+      const own = paths
+        .filter((p) => p.startsWith("counts."))
+        .map((p) => p.slice("counts.".length))
+      if (own.length === 0) continue
+      rows++
+      const foreign = [
+        "operations",
+        "phases",
+        "rows",
+        "parts",
+        "partsFailed",
+        "dropped",
+        "limit",
+        "count",
+        "objects",
+        "views",
+        "ageMs",
+      ].find((c) => !own.includes(c)) as string
+      const sample = structuredClone(samples[key]) as Sample
+      sample["counts"] = {
+        ...(sample["counts"] as Sample | undefined),
+        [foreign]: 1,
+      }
+      expect(ok(ev(concrete(key), sample))).toBe(false)
+    }
+    expect(rows).toBeGreaterThanOrEqual(8)
+  })
+
   it("constrains journal.dropped kind to queue or intake", () => {
     expect(
       ok(
@@ -256,6 +293,33 @@ describe("strict objects (invariant 2)", () => {
     ).toBe(false)
     expect(ok(actor({ kind: "system", initiator: {} }))).toBe(false)
     expect(ok(actor({ kind: "system", initiator: { job: "sync" } }))).toBe(true)
+  })
+})
+
+describe("field refusal messages", () => {
+  const messages = (rest: Sample) => {
+    const r = diagnosticEventSchema.safeParse(
+      ev("runtime.call", { ...samples["runtime.call"], ...rest })
+    )
+    return r.success ? [] : r.error.issues.map((i) => i.message)
+  }
+  it.each([
+    ["regex", { requestId: "a b" }, "requestId"],
+    ["max", { database: { table: "t".repeat(64) } }, "database.table"],
+    ["enum", { outcome: "boom" }, "outcome"],
+    ["guid", { callId: "nope" }, "callId"],
+    ["min", { counts: { rows: -1 } }, "counts.rows"],
+  ])("a %s refusal names the field, the rule and the code", (_, rest, path) => {
+    const [message] = messages(rest)
+    expect(message).toContain(`Field ${path} is invalid`)
+    expect(message).toContain("diagnostic.value-invalid")
+    expect(message).toMatch(/must be .+\. Set /)
+  })
+  it("every class row has a rule", () => {
+    for (const key of Object.keys(DIAGNOSTIC_FIELD_CLASSES)) {
+      if (key.startsWith("counts.")) continue
+      expect(DIAGNOSTIC_FIELD_RULES[key], key).toBeTypeOf("string")
+    }
   })
 })
 
