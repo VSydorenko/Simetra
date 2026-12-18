@@ -337,7 +337,7 @@ describe("mode write", () => {
 
   it("a call refused while the budget prelude of COMMIT runs still keeps COMMIT unsent (the boundary is one synchronous point)", async () => {
     let refused: unknown
-    const { db, state } = stateOf((text) => {
+    const { db, state, log } = stateOf((text) => {
       // Нижча межа перед `COMMIT` — відповідь, поки тривають продовження хука.
       if (text.includes("set_config('statement_timeout', $1")) {
         try {
@@ -359,13 +359,24 @@ describe("mode write", () => {
     )
     expect(refused).toEqual(new CommandFailure({ code: "command.nested" }))
     // Тіло вже вийшло: пізня відмова до межі — ознака «тіло лишило роботу»,
-    // `command.internal` (Р-368-7 (16)), а не код самої відмови.
+    // `command.internal` (Р-368-7 (16)), а не код самої відмови; вона не з
+    // журналу черги, тож — запис оболонки (П9).
     expect(outcome).toEqual({
       terminal: expect.objectContaining({
         failure: new CommandFailure({ code: "command.internal" }),
       }),
       exit: "end",
     })
+    expect(log.mock.calls).toEqual([
+      [
+        {
+          kind: "database",
+          error: expect.objectContaining({
+            message: expect.stringMatching(/^transaction body already exited:/),
+          }),
+        },
+      ],
+    ])
     expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(false)
     expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
   })

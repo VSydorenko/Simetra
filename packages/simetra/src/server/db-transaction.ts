@@ -563,9 +563,10 @@ type Sum<T> = { value: T } | { terminal: Terminal; exit: Exit }
 const lateEntry = (action: string): LogEntry => ({
   kind: "database",
   error: new Error(
-    `transaction body already exited: ${action} was called on the transaction handle after the body exited; ` +
+    `transaction body already exited: ${action} after the body exited; ` +
       "the handle lives only until the body exits, so the action did not run; " +
-      "await every send and asRole inside the body and do not keep the handle " +
+      "await every send and asRole inside the body, do not keep the handle and " +
+      "do not call the runtime from a continuation that outlives the body " +
       "(transaction.handle-after-exit)"
   ),
 })
@@ -665,13 +666,26 @@ class Transaction implements TransactionHandle {
 
   constructor(
     private readonly client: DatabaseClient,
-    private readonly log: (entry: LogEntry) => void,
+    private readonly journal: (entry: LogEntry) => void,
     private readonly row: ModeRow,
     private readonly deadline: number,
     private readonly map: Mapper,
     /** Стан рантайму; `undefined` лише в режимі `start`. */
     private readonly runtime: RuntimeState | undefined
   ) {}
+
+  /** Скільки записів черги зараз пише журнал host-а (вкладеність). */
+  #journaling = 0
+
+  /** Запис журналу черги: поки він триває, відмова кадру — з журналу. */
+  private readonly log = (entry: LogEntry): void => {
+    this.#journaling++
+    try {
+      this.journal(entry)
+    } finally {
+      this.#journaling--
+    }
+  }
 
   /**
    * Копія першої відмови спроби: записує відмову лише черга, тож посилання
@@ -716,7 +730,9 @@ class Transaction implements TransactionHandle {
   ): Promise<QueryResult> {
     // Ручка закрита з виходом тіла (крок 1 Р-368-10): оператор до порту не йде.
     if (this.#exit !== undefined) {
-      return Promise.reject(this.#late(trusted ? "asRole" : "send"))
+      return Promise.reject(
+        this.#late(`${trusted ? "asRole" : "send"} was called on the handle`)
+      )
     }
     if (phase?.kind === "write" && phase.operation === "delete") {
       this.deletes.add(phase.object)
@@ -958,21 +974,29 @@ class Transaction implements TransactionHandle {
 
   /**
    * Відмова з кадру команди (вкладений виклик рантайму, `ctx` поза своїм
-   * хуком): до виходу тіла — пам'ять; після — лише ознака «тіло лишило
-   * роботу» до межі, без запису оболонки: причину називає сама відмова чи
-   * запис викликача, а хост-`log`, що кличе рантайм, інакше писав би без кінця.
+   * хуком): до виходу тіла — пам'ять; після — пізня дія (П9). Викликач завжди
+   * дістає власну відмову: вона не займає пам'яті після виходу тіла й не
+   * змінює коду транзакції (рядок (14)).
    */
   refuse(error: CommandError): CommandFailure {
     const failure = new CommandFailure(error)
     if (this.#exit === undefined) {
       return this.fail({ failure, retry: false, destroy: false })
     }
-    if (!this.#commitSent) this.#leftWork = true
+    // Хост-`log` запису самої черги кличе рантайм: без запису оболонки —
+    // інакше запис кликав би запис без кінця; ознака — як у пізньої дії.
+    if (this.#journaling > 0) {
+      if (!this.#commitSent) this.#leftWork = true
+    } else {
+      this.#late(`a refusal ${error.code} came from the command frame`)
+    }
     return failure
   }
 
   #request(action: string, terminal: Terminal): CommandFailure {
-    return this.#exit === undefined ? this.fail(terminal) : this.#late(action)
+    return this.#exit === undefined
+      ? this.fail(terminal)
+      : this.#late(`${action} was called on the handle`)
   }
 
   /**

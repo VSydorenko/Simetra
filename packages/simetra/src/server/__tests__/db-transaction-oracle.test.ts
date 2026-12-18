@@ -219,6 +219,11 @@ interface Observed {
   /** Оболонка так і не завершилась, а порядку більше нема що розв'язати. */
   stuck: boolean
   log: LogEntry[]
+  /**
+   * Що дістав виклик рантайму з хост-`log` на запис журналу з тим самим
+   * індексом: відмову чи `undefined` (виклик не відмовлено).
+   */
+  hostRefusals: unknown[]
   consulted: Set<LazyDim>
 }
 
@@ -398,16 +403,19 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     },
   }
   const log: LogEntry[] = []
+  const hostRefusals: unknown[] = []
   const state = {
     database,
     catalog,
     log: (entry: LogEntry) => {
       log.push(entry)
+      const at = log.length - 1
       if (read("hostLog")) {
         try {
           rejectNested()
-        } catch {
+        } catch (refusal) {
           // хост перехопив відмову виклику рантайму
+          hostRefusals[at] = refusal
         }
       }
     },
@@ -589,6 +597,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     result,
     stuck,
     log,
+    hostRefusals,
     consulted,
   }
 }
@@ -1222,6 +1231,53 @@ describe("the end of a transaction (Р-368-10): every combination of the product
           `${dim}=${String(value)} answered`,
           (r) => r.lazy[dim] === value && r.o.consulted.has(dim)
         )
+      }
+    }
+  })
+
+  // Р-368-15 і виняток П9: хост-`log`, що кличе рантайм під час запису
+  // оболонки про пізню дію (П9) чи запису мапера, дістає власну відмову
+  // `command.nested`; код транзакції — за вироком, запис П9 — рівно один,
+  // журнал скінченний (без рекурсії).
+  it("host log calls the runtime during a П9 entry and during a mapper entry: the call is refused, the verdict and one П9 entry stand", () => {
+    const isShellEntry = ({ error }: LogEntry) =>
+      error instanceof Error && error.message.startsWith(SHELL_ENTRY_PREFIX)
+    const cells: Record<string, (r: Run) => boolean> = {
+      "П9 entry": (r) =>
+        r.e.state === "late" && r.e.late === "send" && lateBeforeBoundary(r.o),
+      "mapper entry": (r) =>
+        r.e.state === "queued" &&
+        r.e.site === "body" &&
+        r.lazy.kind === "sqlstate",
+    }
+    for (const [name, picks] of Object.entries(cells)) {
+      const cell = runs.filter(
+        (r) =>
+          r.e.mode === "write" &&
+          r.e.exit === "returned" &&
+          r.e.clock === "in-budget" &&
+          r.lazy.hostLog &&
+          picks(r)
+      )
+      expect(cell.length, name).toBeGreaterThan(0)
+      expect(
+        reds.filter((red) => cell.some((c) => c.lazy === red.lazy)),
+        name
+      ).toEqual([])
+      for (const r of cell) {
+        const wanted =
+          name === "П9 entry"
+            ? isShellEntry
+            : (entry: LogEntry) => entry.error === ERRORS.sqlstate
+        const at = r.o.log.findIndex(wanted)
+        expect(at, name).toBeGreaterThanOrEqual(0)
+        expect(r.o.hostRefusals[at], name).toEqual(
+          new CommandFailure({ code: "command.nested" })
+        )
+        expect(r.o.log.filter(isShellEntry), name).toHaveLength(
+          r.x.logs.filter((l) => l === SHELL_ENTRY).length
+        )
+        expect(r.o.log, name).toHaveLength(r.x.logs.length)
       }
     }
   })
