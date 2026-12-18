@@ -626,10 +626,17 @@ class Transaction implements TransactionHandle {
   /** Вихід тіла: ручка закрита; `undefined` — тіло ще виконується. */
   #exit: Exit | undefined
   /**
-   * Тіло кинуло власний виняток, а не відмову з пам'яті: оператор, що ще не
-   * почався, до порту не йде, а пізня дія ручки — без запису оболонки.
+   * Тіло кинуло власний виняток, а не відмову, яку видала черга: оператор,
+   * що ще не почався, до порту не йде, а пізня дія ручки — без запису оболонки.
    */
   #threw = false
+  /**
+   * Відмови, які видала черга (пам'ять, запит тіла до виходу): тіло, що вийшло
+   * однією з них (`abort` ручкою, переданий далі кидок оператора), не кинуло.
+   * Тотожність із пам'яттю цього не скаже: `throw undefined` при порожній
+   * пам'яті й `abort` після чужої відмови.
+   */
+  readonly #issued = new WeakSet<CommandFailure>()
   /** Ознака «тіло лишило роботу»: дія ручки після виходу тіла, до межі. */
   #leftWork = false
   readonly changes: Change[] = []
@@ -793,8 +800,10 @@ class Transaction implements TransactionHandle {
     this.#exit = outcome.exit
     if (outcome.exit !== "end") {
       const { error } = outcome
-      // Тіло, що вийшло відмовою з пам'яті (`abort` ручкою), — не виняток тіла.
-      this.#threw = error !== this.#terminal?.failure
+      // Тіло, що вийшло відмовою черги (`abort` ручкою), — не виняток тіла.
+      this.#threw = !(
+        error instanceof CommandFailure && this.#issued.has(error)
+      )
       // Виняток тіла, що не `CommandFailure`, — запис у кожному рядку вироку.
       if (!(error instanceof CommandFailure)) {
         this.log({ kind: "database", error })
@@ -944,6 +953,7 @@ class Transaction implements TransactionHandle {
   private fail(terminal: Terminal): CommandFailure {
     this.#terminal ??= terminal
     this.#doomed ||= terminal.destroy
+    this.#issued.add(terminal.failure)
     return terminal.failure
   }
 
