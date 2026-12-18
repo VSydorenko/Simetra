@@ -120,10 +120,20 @@ export interface Lazy {
    * планувальника). Вирок від хоста не залежить: виклик, який спричинив запис
    * журналу черги, дістає власну відмову без пам'яті, без ознаки «тіло лишило
    * роботу» й без запису (Р-368-15, рішення архітекторки 18.12).
+   *
+   * Хост тримає й ручку попередньої спроби (чужа, вже завершена черга) і на
+   * кожен запис у ті самі {@link HOST_TIMINGS} часи кличе її `send`. Мітка —
+   * ланцюг черг, чиї записи спричинили виклик: черга, що вже є в ланцюгу, не
+   * пише; чужа, якої в ланцюгу немає, пише свій запис П9 (якщо її тіло не
+   * кинуло) і стає ланкою ланцюга — тож кожна черга пише в одному ланцюгу
+   * щонайбільше раз (рішення архітекторки 18.12, хвиля 2).
    */
   hostLog: boolean
   releaseThrows: boolean
 }
+
+/** Скільки разів хост кличе на кожен запис: синхронно, після `await`, після макрозадачі. */
+export const HOST_TIMINGS = 3
 
 export const isWrite = (mode: Mode) =>
   mode === "write" || mode === "write-attach"
@@ -182,6 +192,11 @@ export interface Expected {
   calls: string[]
   /** Записи журналу, яких вирок вимагає (мультимножина). */
   logs: unknown[]
+  /**
+   * Скільки з них — записи П9 спроби 1, які дав хост її ручкою на записи
+   * спроби 2 (чужа черга, якої в ланцюгу ще не було).
+   */
+  foreignEntries: number
 }
 
 /**
@@ -277,19 +292,35 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
     "release",
   ]
   const logs: unknown[] = lazy.releaseThrows ? [RELEASE_ERROR] : []
-  const refused = (code: string, calls: string[]): Expected => ({
+  // Хост кличе `send` ручки спроби 1 на кожен запис спроби 2 в кожен свій
+  // час: спроба 1 пише запис П9, коли її тіло не кинуло (код повтору на
+  // `COMMIT`); з `x` тіло кинуло видану чергою відмову — запису немає.
+  const foreign = (entries: number) =>
+    lazy.hostLog && prior.at === "commit" ? HOST_TIMINGS * entries : 0
+  const shellEntries = (n: number) => Array<unknown>(n).fill(SHELL_ENTRY)
+  const refused = (
+    code: string,
+    calls: string[],
+    foreignEntries = 0
+  ): Expected => ({
     row: "В2",
     result: { code, commitUnknown: false },
     calls,
-    logs,
+    logs: [...logs, ...shellEntries(foreignEntries)],
+    foreignEntries,
   })
   switch (prior.outcome) {
     case "pause-over":
       // Повтор після паузи не встиг би й першого оператора (Ф2).
       return refused("command.timeout", one)
     case "exhausted":
+      // Спроба 2 пише лише виняток свого звільнення.
       if (lazy.releaseThrows) logs.push(RELEASE_ERROR)
-      return refused("command.retry-exhausted", [...one, ...one])
+      return refused(
+        "command.retry-exhausted",
+        [...one, ...one],
+        foreign(lazy.releaseThrows ? 1 : 0)
+      )
     case "retried": {
       if (prior.late !== undefined && prior.at === "commit") {
         logs.push(SHELL_ENTRY)
@@ -298,10 +329,12 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
       // витрачених спробою 1 40 с — вичерпаний.
       const clock = prior.spent && e.clock === "partial" ? "exhausted" : e.clock
       const next = attemptVerdict({ ...e, clock, prior: undefined }, lazy, seen)
+      const foreignEntries = foreign(next.logs.length)
       return {
         ...next,
         calls: [...one, ...next.calls],
-        logs: [...logs, ...next.logs],
+        logs: [...logs, ...next.logs, ...shellEntries(foreignEntries)],
+        foreignEntries,
       }
     }
   }
@@ -333,6 +366,7 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
     result: { code, commitUnknown },
     calls,
     logs,
+    foreignEntries: 0,
   })
   const rollback = () => {
     calls.push(
@@ -487,7 +521,13 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
   if (LOGGED.has(lazy.commit)) {
     logs.push(ERRORS[lazy.commit as Exclude<Kind, "ok">])
   }
-  const value = { row: "В6" as Row, result: { value: "value" }, calls, logs }
+  const value = {
+    row: "В6" as Row,
+    result: { value: "value" },
+    calls,
+    logs,
+    foreignEntries: 0,
+  }
   switch (lazy.commit) {
     case "tag-COMMIT":
       calls.push("release")

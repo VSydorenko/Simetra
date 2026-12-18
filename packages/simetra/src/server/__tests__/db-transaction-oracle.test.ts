@@ -268,6 +268,8 @@ interface Observed {
    * журналу: запис під міткою власної черги.
    */
   reentered: boolean
+  /** Записи чужої черги (попередньої спроби), які дав виклик хоста її ручкою. */
+  foreignEntries: number
   /** Журнал перейшов межу {@link LOG_CAP}: хост писав би без кінця. */
   runaway: boolean
   consulted: Set<LazyDim>
@@ -381,6 +383,43 @@ const HOOK_PHASE = {
 const schedulerOf = (seed: number) =>
   fc.sample(fc.scheduler(), { seed, numRuns: 1 })[0]!
 
+/** Дія збереженою ручкою (чи `ctx`) — пізня дія тіла й виклик хоста. */
+function actOn(
+  method: LateMethod,
+  handle: Handle | undefined,
+  context: Pick<HookContext, "reject"> | undefined
+) {
+  switch (method) {
+    case "send":
+      handle?.send(STATEMENTS.x).catch(noop)
+      break
+    case "asRole":
+      handle?.asRole("files").catch(noop)
+      break
+    case "abort":
+      try {
+        handle?.abort!(LATE_FAILURE)
+      } catch {
+        // відмова ручки — назовні тіла вже нікому
+      }
+      break
+    case "close":
+      try {
+        handle?.close!(LATE_FAILURE)
+      } catch {
+        // те саме
+      }
+      break
+    case "ctx":
+      try {
+        context?.reject("late")
+      } catch {
+        // відмова `ctx` поза своїм хуком
+      }
+      break
+  }
+}
+
 async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   const scheduler = schedulerOf(e.seed)
   const consulted = new Set<LazyDim>()
@@ -491,57 +530,30 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   const hostRefusals: unknown[] = []
   const hostCalls: HostCall[] = []
   let inHost = 0
+  let inForeign = 0
+  let foreignEntries = 0
   let reentered = false
   let runaway = false
   /** Ручка й `ctx` тіла поточної спроби: їх кличе тіло пізно, а хост `handle-*`. */
   let kept: Handle | undefined
   let keptContext: Pick<HookContext, "reject"> | undefined
-  /** Дія збереженою ручкою (чи `ctx`) — пізня дія тіла й виклик хоста. */
-  const actOn = (
-    method: LateMethod,
-    handle: Handle | undefined,
-    context: Pick<HookContext, "reject"> | undefined
-  ) => {
-    switch (method) {
-      case "send":
-        handle?.send(STATEMENTS.x).catch(noop)
-        break
-      case "asRole":
-        handle?.asRole("files").catch(noop)
-        break
-      case "abort":
-        try {
-          handle?.abort!(LATE_FAILURE)
-        } catch {
-          // відмова ручки — назовні тіла вже нікому
-        }
-        break
-      case "close":
-        try {
-          handle?.close!(LATE_FAILURE)
-        } catch {
-          // те саме
-        }
-        break
-      case "ctx":
-        try {
-          context?.reject("late")
-        } catch {
-          // відмова `ctx` поза своїм хуком
-        }
-        break
-    }
+  /** Ручки всіх спроб, які тіло вже мало: хост тримає їх усі. */
+  const handles: Handle[] = []
+  const keep = (handle: Handle) => {
+    kept = handle
+    if (!handles.includes(handle)) handles.push(handle)
   }
   /**
    * Хост-`log`: на запис з індексом `at` кличе рантайм, потім кожен метод
    * ручки й `ctx`, які тіло мало, коли запис стався (ручка спроби, а не
-   * наступної).
+   * наступної), і `send` ручки кожної попередньої спроби (чужа черга).
    */
   const hostAct = (
     timing: Timing,
     at: number,
     handle: Handle | undefined,
-    context: Pick<HookContext, "reject"> | undefined
+    context: Pick<HookContext, "reject"> | undefined,
+    foreign: readonly Handle[]
   ) => {
     // Журнал без кінця вже червоний: далі хост не кличе.
     if (runaway) return
@@ -564,6 +576,14 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     } finally {
       inHost--
     }
+    // Чужа черга, якої ще немає в ланцюгу журналів, пише свій запис П9: її
+    // запис — не повторний вхід, а наступна ланка ланцюга (пінг-понг черг).
+    inForeign++
+    try {
+      for (const other of foreign) actOn("send", other, undefined)
+    } finally {
+      inForeign--
+    }
   }
   const state = {
     database,
@@ -574,11 +594,14 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
         runaway = true
         return
       }
+      if (inHost === 0 && inForeign > 0) foreignEntries++
       log.push(entry)
       const at = log.length - 1
       if (!read("hostLog")) return
       const [handle, context] = [kept, keptContext]
-      const act = (timing: Timing) => () => hostAct(timing, at, handle, context)
+      const foreign = handles.filter((h) => h !== handle)
+      const act = (timing: Timing) => () =>
+        hostAct(timing, at, handle, context, foreign)
       // Макрозадача — завдання планувальника: коли саме, вирішує порядок.
       void scheduler.schedule(Promise.resolve(), "host").then(act("macro"))
       void Promise.resolve().then(act("micro"))
@@ -627,7 +650,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     // так стан на виході — саме той, що названо виміром.
     const atPort = (name: "x" | "y", sent: Promise<unknown>) =>
       Promise.race([arrived(name), sent.then(noop, noop)])
-    kept = handle
+    keep(handle)
     if (e.mode === "write-attach") {
       // Форма тіла `attachFile`: роль сховища лише на оператор вкладення.
       await handle.asRole("files")
@@ -744,7 +767,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   let lateDone: Promise<void> | undefined
   let priorLate: number | undefined
   const priorBody = async (prior: Prior, handle: Handle): Promise<string> => {
-    kept = handle
+    keep(handle)
     if (e.mode === "write-attach") {
       await handle.asRole("files")
       await handle.send(STATEMENTS.attach)
@@ -848,6 +871,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     hostRefusals,
     hostCalls,
     reentered,
+    foreignEntries,
     runaway,
     consulted,
     priorLate,
@@ -1118,6 +1142,13 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
   if (o.reentered) {
     flag("verdict", "a call from the host log wrote another entry")
   }
+  // Ланцюг журналів: чужа черга пише в одному ланцюгу щонайбільше раз.
+  if (o.foreignEntries !== x.foreignEntries) {
+    flag(
+      "verdict",
+      `${o.foreignEntries} entries of the earlier attempt from the host, expected ${x.foreignEntries}`
+    )
+  }
   // Вкладений виклик з журналу — лише `command.nested`; після кінця команди
   // виклик рантайму не вкладений.
   for (const call of o.hostCalls) {
@@ -1340,6 +1371,44 @@ const describeRed = (r: Red) =>
   ` clock=${r.e.clock} seed=${r.e.seed}` +
   (r.e.prior === undefined ? "" : ` prior=${fc.stringify(r.e.prior)}`) +
   `: ${r.detail}`
+
+// --- ланцюг журналів поза добутком -------------------------------------------
+
+const TIMINGS: readonly Timing[] = ["sync", "micro", "macro"]
+/** Виклик хоста в його час: у самому записі, після `await`, після макрозадачі. */
+const hostAt = (timing: Timing, act: () => void) => {
+  if (timing === "sync") act()
+  else if (timing === "micro") void Promise.resolve().then(act)
+  else setImmediate(act)
+}
+/**
+ * Дати хосту дограти: кожен крок пінг-понгу — щонайбільше одна макрозадача,
+ * а журнал понад {@link LOG_CAP} хост уже не продовжує.
+ */
+const settleHost = async () => {
+  for (let i = 0; i < 4 * LOG_CAP; i++) await flush()
+}
+/** Стан рантайму з портом, що відповідає на все, і журналом `log`. */
+const plainState = (log: (entry: LogEntry) => void) =>
+  ({
+    database: fakeDatabase({ query: () => ({}) }).database,
+    catalog,
+    log,
+    readTimeout: 15_000,
+    readBudgetMs: 15_000,
+    budgetMs: BUDGET_MS,
+    lockTimeoutMs: 5_000,
+    maxAttempts: 1,
+    signalMergeThreshold: 1_000,
+  }) as unknown as RuntimeState
+/** Вид запису для звірки: запис оболонки, діагностика `hook` чи інше. */
+const entryKind = (entry: LogEntry) =>
+  entry.kind === "hook"
+    ? "hook"
+    : entry.error instanceof Error &&
+        entry.error.message.startsWith(SHELL_ENTRY_PREFIX)
+      ? "shell"
+      : describeEntry(entry)
 
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ["performance", "setTimeout"] })
@@ -1770,6 +1839,103 @@ describe("the end of a transaction (Р-368-10): every combination of the product
     expect(log).toEqual([{ kind: "database", error: BODY_ERROR }])
   })
 
+  // Рішення архітекторки 18.12, хвиля 2: мітка — ланцюг черг. Хост тримає
+  // ручки двох завершених черг і на кожен запис кличе пізній метод обох —
+  // синхронно, після `await`, після макрозадачі. Черга, що вже є в ланцюгу,
+  // не пише, тож кожна пише щонайбільше раз і прогін завершується (було:
+  // запис перекидався між чергами без кінця).
+  it("two ended queues: a host log that acts on both handles writes one entry per queue at every timing and settles", async () => {
+    for (const mode of MODES) {
+      for (const timing of TIMINGS) {
+        for (const method of lateMethodsOf(mode)) {
+          const cell = `${mode} ${timing} ${method}`
+          const log: LogEntry[] = []
+          const kept: [Handle, Pick<HookContext, "reject"> | undefined][] = []
+          let armed = false
+          let runaway = false
+          const act = () => {
+            for (const [handle, context] of kept) {
+              actOn(method, handle, context)
+            }
+          }
+          const state = plainState((entry) => {
+            if (log.length >= LOG_CAP) {
+              runaway = true
+              return
+            }
+            log.push(entry)
+            if (armed) hostAt(timing, act)
+          })
+          for (const run of [1, 2]) {
+            const result = await enter(mode, state, async (handle) => {
+              const context =
+                method === "ctx" ? await handle.context!() : undefined
+              kept.push([handle, context])
+              return "value"
+            })
+            expect(result, `${cell} run ${run}`).toEqual({ value: "value" })
+          }
+          armed = true
+          actOn(method, kept[0]![0], kept[0]![1])
+          await settleHost()
+          expect(runaway, cell).toBe(false)
+          expect(log.map(entryKind), cell).toEqual(
+            method === "ctx" ? ["hook", "hook"] : ["shell", "shell"]
+          )
+        }
+      }
+    }
+  })
+
+  // Проти надмірної тиші: команда, яку хост почав із запису черги A, несе
+  // ланцюг {A}, але сама в ньому не стоїть — її пізня дія пише свій запис П9
+  // звичайно.
+  it("a command the host log starts from a journal entry writes its own П9 entry as usual: the chain holds only the queues that wrote", async () => {
+    for (const mode of MODES) {
+      for (const timing of TIMINGS) {
+        const cell = `${mode} ${timing}`
+        const log: LogEntry[] = []
+        const results: Result[] = []
+        let armed = false
+        let started: Promise<void> | undefined
+        const startC = () => {
+          started = (async () => {
+            let handle: Handle | undefined
+            results.push(
+              await enter(mode, state, async (h) => {
+                handle = h
+                return "value"
+              })
+            )
+            actOn("send", handle, undefined)
+          })()
+        }
+        const state = plainState((entry) => {
+          if (log.length >= LOG_CAP) return
+          log.push(entry)
+          if (!armed) return
+          armed = false
+          hostAt(timing, startC)
+        })
+        let first: Handle | undefined
+        expect(
+          await enter("write", state, async (handle) => {
+            first = handle
+            return "value"
+          }),
+          cell
+        ).toEqual({ value: "value" })
+        armed = true
+        actOn("send", first, undefined)
+        await settleHost()
+        expect(started, cell).toBeDefined()
+        await started
+        expect(results, cell).toEqual([{ value: "value" }])
+        expect(log.map(entryKind), cell).toEqual(["shell", "shell"])
+      }
+    }
+  })
+
   // Рішення архітекторки 16.12: повтор `40001`/`40P01` — вимір оракула.
   // Досяжність: спроба 2 справді йшла, пізня дія спроби 1 справді спрацювала
   // під час спроби 2 (після її `connect`, до виходу оболонки), повтор
@@ -1797,6 +1963,16 @@ describe("the end of a transaction (Р-368-10): every combination of the product
             prior(r, { outcome: "retried" }) &&
             connects(r).length === 2 &&
             isValue(r.o.result)
+        )
+        // Хвиля 2: хост тримає й ручку спроби 1 — її `send` з журналу спроби 2
+        // пише запис спроби 1 лише з `COMMIT` (тіло повернулось).
+        reached(
+          `${name}: the host log sends on the handle of attempt 1 during attempt 2`,
+          (r) =>
+            prior(r, { outcome: "retried" }) &&
+            r.lazy.hostLog &&
+            r.x.logs.length > 0 &&
+            r.o.foreignEntries > 0 === (at === "commit")
         )
         for (const late of ["send", "abort", "nested"] as const) {
           const during = (r: Run) =>
