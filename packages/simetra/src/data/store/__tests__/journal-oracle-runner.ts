@@ -48,6 +48,11 @@ export const L2 = key(902)
 export const LINES = [L1, L2] as const
 /** The small journal limit (`CoreLimits.journalMax`): В13, В14 reach it. */
 export const JOURNAL_MAX = 3
+/*
+ * Поля моделі. `status` (Ref-перелік) не взято: рядок засіву його не має, тож
+ * запис з базою осідає `failed` без `run` (JSDoc `UpdateOptions.baseValues`), а
+ * чужий запис фейка пише його без перекладу в мітку збереження.
+ */
 export const FIELDS = ["title", "notes"] as const
 export type Field = (typeof FIELDS)[number]
 export const LINE_FIELDS = ["qty", "comment"] as const
@@ -108,8 +113,9 @@ export interface CallRecord {
   readonly attempts: Mutation[]
   /** A caller error the call threw synchronously. */
   thrown?: unknown
-  result?: MutationResult
-  /** `settled` rejected (it never must, Ж1). */
+  /** What `settled` of each attempt resolved with, by its mutation. */
+  readonly results: Map<Mutation, MutationResult>
+  /** `settled` of an attempt rejected (it never must, Ж1). */
   rejected?: unknown
   /** Each status object seen after a step, with the row the view showed. */
   readonly snapshots: ActionSnapshot[]
@@ -178,6 +184,8 @@ export interface JournalHooks {
     act: Act,
     source: "status" | "row"
   ) => void
+  /** `retry` returned a new attempt of the call (a new mutation, same call). */
+  readonly retried?: (call: CallRecord, mutation: Mutation) => void
   readonly erase?: (key: Key, how: "purge" | "removed") => void
   readonly step?: (step: Step, index: number) => void
 }
@@ -400,6 +408,12 @@ export async function createJournalRun(options: JournalRunOptions) {
 
   // ── Виклики моделі ──
 
+  const watchSettled = (c: CallRecord, mutation: Mutation) =>
+    mutation.settled.then(
+      (result) => void c.results.set(mutation, result),
+      (error: unknown) => (c.rejected = error)
+    )
+
   const record = (
     given: Omit<
       CallRecord,
@@ -410,6 +424,7 @@ export async function createJournalRun(options: JournalRunOptions) {
       | "snapshots"
       | "runs"
       | "attempts"
+      | "results"
     >,
     invoke: () => Mutation
   ): CallRecord => {
@@ -428,6 +443,7 @@ export async function createJournalRun(options: JournalRunOptions) {
       snapshots: [],
       runs: [],
       attempts: [],
+      results: new Map(),
     }
     notify("call", made)
     calls.push(made)
@@ -440,11 +456,7 @@ export async function createJournalRun(options: JournalRunOptions) {
     } finally {
       sending = undefined
     }
-    if (made.mutation !== undefined)
-      made.mutation.settled.then(
-        (result) => (made.result = result),
-        (error: unknown) => (made.rejected = error)
-      )
+    if (made.mutation !== undefined) watchSettled(made, made.mutation)
     notify("called", made)
     const status = statusOf(made)
     // `repeat` повторює запис шапки (В13); дельту рядка — ні.
@@ -637,10 +649,9 @@ export async function createJournalRun(options: JournalRunOptions) {
         snap.call.attempts.push(next)
         // `retry` — нова спроба того самого виклику: статус читається з неї.
         snap.call.mutation = next
-        next.settled.then(
-          (result) => (snap.call.result = result),
-          (error: unknown) => (snap.call.rejected = error)
-        )
+        watchSettled(snap.call, next)
+        // Модель запису (задача 2) бачить нову спробу одразу після `retry`.
+        notify("retried", snap.call, next)
       }
       return undefined
     }

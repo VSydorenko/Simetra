@@ -118,6 +118,8 @@ export type Stimulus = (typeof STIMULI)[number]
 /** The variants of В7, В12, В15, В18, В20, В21 the spec names one by one. */
 export const SUB_STIMULI = [
   "В7.reread",
+  "В14.write",
+  "В14.overwrite",
   "В7.inflight",
   "В12.attempt",
   "В12.server",
@@ -224,11 +226,15 @@ export function countCall(facts: JournalFacts, made: CallRecord) {
     )
       journalStimuli["В18.unknown"]++
   }
-  if (
-    made.journalAt >= JOURNAL_MAX &&
-    (fieldRefusals.length > 0 || made.method === "overwrite")
-  )
-    journalStimuli["В14"]++
+  if (made.journalAt >= JOURNAL_MAX) {
+    if (made.method === "overwrite") {
+      journalStimuli["В14"]++
+      journalStimuli["В14.overwrite"]++
+    } else if (fieldRefusals.length > 0) {
+      journalStimuli["В14"]++
+      journalStimuli["В14.write"]++
+    }
+  }
   if (made.method === "repeat") journalStimuli["В13"]++
   if (
     refused.some(
@@ -258,7 +264,17 @@ export function countStatuses(facts: JournalFacts) {
     if (followed.get(c)?.some((f) => f.kind === "В22" && f.by.seq > c.seq))
       journalStimuli["В22"]++
     if (!oneField(c)) continue
-    if (state === "failed") journalStimuli[facts.beforeWrite ? "В2" : "В1"]++
+    // Відмова поля `failed` — відповідь сервера на `run` спроби, а не
+    // локальна відмова старту (утримане перечитування, межа часу).
+    const answeredFailed = c.runs.some(
+      (r) =>
+        r.outcome !== undefined &&
+        r.outcome !== "ok" &&
+        r.outcome !== "command.conflict" &&
+        r.outcome !== "command.unavailable"
+    )
+    if (state === "failed" && answeredFailed)
+      journalStimuli[facts.beforeWrite ? "В2" : "В1"]++
     if (state === "unknown") journalStimuli["В5"]++
     if (state === "conflict") {
       const attempt = c.attempts.length
@@ -316,7 +332,13 @@ export function countAct(facts: JournalFacts, snap: ActionSnapshot, what: Act) {
   if (what === "retry") journalStimuli["В8"]++
   if (what === "cancel") journalStimuli["В9"]++
   if (what === "dismiss") journalStimuli["В10"]++
-  if (what === "overwrite" && fresh && snap.status.state === "conflict")
+  // `overwrite` пише лише з відомим `server` знімка (раннер, `overwrite`).
+  if (
+    what === "overwrite" &&
+    fresh &&
+    then !== undefined &&
+    snap.status.state === "conflict"
+  )
     journalStimuli["В11"]++
   if (what !== "dismiss" && !fresh) {
     journalStimuli["В12"]++
@@ -673,6 +695,17 @@ export const SCENARIOS: Readonly<Record<string, readonly Step[]>> = {
     { t: "command", k: 1, values: { title: "c" }, version: "shown" },
     f("title", "c"),
   ],
+  // В14: `overwrite` за повного журналу (відмова K1 і дві живі мутації
+  // інших ключів).
+  fullOverwrite: [
+    drain,
+    f("title", "b"),
+    ans("conflict"),
+    tick,
+    { t: "command", k: 1, values: { title: "c" }, version: "shown" },
+    { t: "command", k: 2, values: { title: "c" }, version: "shown" },
+    act("overwrite", 2),
+  ],
   // В16.
   manyFields: [
     drain,
@@ -788,7 +821,8 @@ export const SCENARIO_STIMULI: Readonly<
   staleReplaced: ["В12", "В12.replaced"],
   overwriteInflight: ["В12", "В12.inflight"],
   journalFull: ["В13"],
-  fullOver: ["В14"],
+  fullOver: ["В14", "В14.write"],
+  fullOverwrite: ["В14", "В14.overwrite"],
   manyFields: ["В16"],
   overUnknown: ["В17"],
   baseCancel: ["В18", "В18.cancel"],
