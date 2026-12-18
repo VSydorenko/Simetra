@@ -1,5 +1,6 @@
 import fc from "fast-check"
 import type { Key, Values } from "../types"
+import { keysOf } from "./core-support"
 import {
   FIELDS,
   JOURNAL_MAX,
@@ -180,8 +181,33 @@ const counted = new WeakMap<CallRecord, string | undefined>()
 /** No-base refusals a purge erased, by key: А2. */
 const erasedNoBase = new WeakMap<JournalFacts, Map<Key, Set<string>>>()
 
-/** A read of the fake held by the model: the confirming re-read may hold the key. */
-const heldRead = (facts: JournalFacts) => facts.fake.pending.length > 0
+/** The read log length when the server last refused a `run` of each call. */
+const refusedAt = new WeakMap<CallRecord, number>()
+
+/**
+ * A read of the key the model holds that the fake received after the refusal
+ * of `c`: the confirming re-read of that refusal holds the key (§7.1 «Черга
+ * ключа»).
+ */
+const heldReread = (facts: JournalFacts, c: CallRecord) => {
+  const from = refusedAt.get(c)
+  if (from === undefined) return false
+  return facts.fake.pending.some((r) => {
+    const q = r.query as { id?: unknown } | undefined
+    const byKey = q?.id === c.key || keysOf(r.query).some((k) => k === c.key)
+    return byKey && facts.fake.log.indexOf(r.log) >= from
+  })
+}
+
+/**
+ * В18 «заміна `unknown` попередника»: попередник `unknown`, а наступник В18,
+ * чию клітинку він міг дати, ще летить (`queued`, `pending`).
+ */
+const unknownWithLiveSuccessor = (facts: JournalFacts, pred: CallRecord) =>
+  facts.statusOf(pred)?.state === "unknown" &&
+  (followed.get(pred) ?? []).some(
+    (f) => f.kind === "В18" && IN_FLIGHT.has(facts.statusOf(f.by)?.state ?? "")
+  )
 
 export function countCall(facts: JournalFacts, made: CallRecord) {
   const before = [...made.before]
@@ -208,12 +234,15 @@ export function countCall(facts: JournalFacts, made: CallRecord) {
   const field = fieldOf(made)
   const base = made.baseValues![field]
   const value = made.values[field]
-  const busy = live.length > 0 || heldRead(facts)
   const fieldRefusals = refused.filter(
     (c) => oneField(c) && fieldOf(c) === field
   )
-  if (fieldRefusals.some((c) => facts.statusOf(c)?.state !== "unknown")) {
-    if (!busy) journalStimuli["В6"]++
+  const settled = fieldRefusals.filter(
+    (c) => facts.statusOf(c)?.state !== "unknown"
+  )
+  if (settled.length > 0) {
+    const reread = settled.some((c) => heldReread(facts, c))
+    if (live.length === 0 && !reread) journalStimuli["В6"]++
     else {
       journalStimuli["В7"]++
       journalStimuli[live.length > 0 ? "В7.inflight" : "В7.reread"]++
@@ -221,9 +250,7 @@ export function countCall(facts: JournalFacts, made: CallRecord) {
   }
   if (fieldRefusals.some((c) => facts.statusOf(c)?.state === "unknown")) {
     journalStimuli["В17"]++
-    if (
-      fieldRefusals.some((c) => followed.get(c)?.some((f) => f.kind === "В18"))
-    )
+    if (fieldRefusals.some((c) => unknownWithLiveSuccessor(facts, c)))
       journalStimuli["В18.unknown"]++
   }
   if (made.journalAt >= JOURNAL_MAX) {
@@ -261,7 +288,14 @@ export function countStatuses(facts: JournalFacts) {
     counted.set(c, state)
     if (state === was || state === undefined || !REFUSED.has(state)) continue
     if (!facts.inJournal(c)) continue
-    if (followed.get(c)?.some((f) => f.kind === "В22" && f.by.seq > c.seq))
+    // В22: новіша правка поля, зроблена, поки він летів, ще в журналі.
+    if (
+      followed
+        .get(c)
+        ?.some(
+          (f) => f.kind === "В22" && f.by.seq > c.seq && facts.inJournal(f.by)
+        )
+    )
       journalStimuli["В22"]++
     if (!oneField(c)) continue
     // Відмова поля `failed` — відповідь сервера на `run` спроби, а не
@@ -288,19 +322,29 @@ export function countStatuses(facts: JournalFacts) {
 export function countRunArrived(facts: JournalFacts, run: HeldRun) {
   const m = run.call
   if (m?.method !== "command") return
-  // А1: мутація без бази за попередником з базою, що осів відмовою.
-  const p = [...m.before.keys()].find(
-    (c) =>
+  // А1: мутація без бази в черзі за живим (у мить її виклику) попередником
+  // з базою, що осів відмовою.
+  const p = [...m.before].find(
+    ([c, state]) =>
+      IN_FLIGHT.has(state) &&
       c.baseValues !== undefined &&
       Object.keys(m.values).some((f) => carries(c, f)) &&
       refusedNow(facts, c)
-  )
+  )?.[0]
   if (p !== undefined && facts.statusOf(p)?.state === "conflict")
     journalStimuli["А1"]++
 }
 
-export function countAnswer(run: HeldRun) {
-  if (run.how === "stale" && run.call !== undefined && oneField(run.call))
+export function countAnswer(facts: JournalFacts, run: HeldRun) {
+  // Мить відмови сервера, до перечитування підтвердження, яке вона ставить.
+  if (run.call !== undefined && run.outcome !== "ok")
+    refusedAt.set(run.call, facts.fake.log.length)
+  // Лише відмова `stale-client`, а не гілка рядка, якого вже немає.
+  if (
+    run.outcome === "command.stale-client" &&
+    run.call !== undefined &&
+    oneField(run.call)
+  )
     journalStimuli["А3"]++
 }
 
@@ -321,25 +365,28 @@ export function countAct(facts: JournalFacts, snap: ActionSnapshot, what: Act) {
   const now = serverOf(rowNow)
   const fresh =
     current === snap.status && same(then?.value, now?.value) && !!then === !!now
+  // `cancel` попередника, поки наступник ще летить (його клітинка — від
+  // попередника чи від бази).
   if (what === "cancel")
     for (const f of followed.get(c) ?? []) {
+      if (!IN_FLIGHT.has(facts.statusOf(f.by)?.state ?? "")) continue
       if (f.kind === "В18") journalStimuli["В18.cancel"]++
       if (f.kind === "В21") journalStimuli["В21.cancel"]++
     }
-  if (what === "dismiss" && followed.get(c)?.some((f) => f.kind === "В18"))
+  if (what === "dismiss" && unknownWithLiveSuccessor(facts, c))
     journalStimuli["В18.unknown"]++
   if (!oneField(c)) return
+  // `overwrite` раннера пише лише з `conflict` знімка й відомим `server`;
+  // інакше дії немає, і стимулу теж.
+  if (
+    what === "overwrite" &&
+    (snap.status.state !== "conflict" || then === undefined)
+  )
+    return
   if (what === "retry") journalStimuli["В8"]++
   if (what === "cancel") journalStimuli["В9"]++
   if (what === "dismiss") journalStimuli["В10"]++
-  // `overwrite` пише лише з відомим `server` знімка (раннер, `overwrite`).
-  if (
-    what === "overwrite" &&
-    fresh &&
-    then !== undefined &&
-    snap.status.state === "conflict"
-  )
-    journalStimuli["В11"]++
+  if (what === "overwrite" && fresh) journalStimuli["В11"]++
   if (what !== "dismiss" && !fresh) {
     journalStimuli["В12"]++
     if (current?.id !== snap.status.id || current.state === "settled")
@@ -418,7 +465,7 @@ export function countErase(
 export const stimulusHooks = (facts: JournalFacts): JournalHooks => ({
   call: (made) => countCall(facts, made),
   arrive: (run) => countRunArrived(facts, run),
-  answered: countAnswer,
+  answered: (run) => countAnswer(facts, run),
   act: (snap, what) => countAct(facts, snap, what),
   erase: (k, how) => countErase(facts, k, how),
   step: () => countStatuses(facts),
@@ -734,14 +781,18 @@ export const SCENARIOS: Readonly<Record<string, readonly Step[]>> = {
     ans("ok"),
   ],
   // В18: попередник `unknown`, його знімає новіший запис чи `dismiss`.
+  // Перечитування підтвердження утримане: наступник чекає в черзі, поки
+  // попередника `unknown` знімають записом поля чи `dismiss`.
   baseUnknown: [
     drain,
+    { t: "holdReads", on: true },
     f("title", "b"),
     f("title", "c"),
     ans("unavailable"),
-    tick,
     f("title", "a"),
     act("dismiss", 2),
+    { t: "holdReads", on: false },
+    ans("ok"),
   ],
   // В19.
   equalBase: [drain, f("title", "b"), f("title", null, "same")],

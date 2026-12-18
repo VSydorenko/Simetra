@@ -598,10 +598,12 @@ export async function createJournalRun(options: JournalRunOptions) {
    */
   const overwrite = (snap: ActionSnapshot) => {
     const c = snap.call
+    // Лише однополева мутація шапки з базою (§5.3): `repeat` може повторити
+    // й виклик з кількома полями чи без бази.
     if (
-      c.method !== "field" &&
-      c.method !== "overwrite" &&
-      c.method !== "repeat"
+      c.method === "line" ||
+      c.baseValues === undefined ||
+      Object.keys(c.values).length !== 1
     )
       return undefined
     if (snap.status.state !== "conflict") return undefined
