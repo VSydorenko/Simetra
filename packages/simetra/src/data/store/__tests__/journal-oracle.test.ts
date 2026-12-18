@@ -1,7 +1,7 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { interruptWithin, modelRun, settleRuns } from "./core-support"
-import { createJournalRun } from "./journal-oracle-runner"
+import { K1, createJournalRun } from "./journal-oracle-runner"
 import {
   JOURNAL_STEPS,
   SCENARIOS,
@@ -100,6 +100,37 @@ describe("journal model (Б0 #864): the runner and the steps", () => {
         )
     }
   )
+
+  // Р-864-3 (б) судить за автором останнього запису поля на фейку: журнал
+  // записів називає власний `run` (і той, що закомітив перед `unavailable`) і
+  // чужий запис.
+  it("the write log names the author and version of every fake write", async () => {
+    const run = await runJournal(
+      [
+        ...SCENARIOS.ownAgainst!,
+        { t: "field", k: 0, field: "title", value: "a", base: "shown" },
+        { t: "answer", pick: 0, how: "committed" },
+      ],
+      false
+    )
+    const titles = run.writes
+      .filter((w) => w.key === K1 && "title" in w.values)
+      .slice(-3)
+      .map((w) => [
+        w.author === "foreign" ? "foreign" : w.author.outcome,
+        w.values.title,
+      ])
+    expect(titles).toEqual([
+      ["foreign", "b"],
+      ["ok", "c"],
+      ["command.unavailable", "a"],
+    ])
+    const versions = run.writes.map((w) => w.version)
+    expect(versions).toEqual([...versions].sort((a, b) => a - b))
+    const last = run.writes[run.writes.length - 1]!
+    expect(last.author !== "foreign" && last.author.committed).toBe(true)
+    expect(run.fake.row("Catalog.Task", K1)!.version).toBe(last.version)
+  })
 
   it("every stimulus has a directed scenario", () => {
     const named = new Set(Object.values(SCENARIO_STIMULI).flat())
