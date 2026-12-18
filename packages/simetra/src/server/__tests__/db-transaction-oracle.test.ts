@@ -1308,7 +1308,10 @@ describe("the end of a transaction (Р-368-10): every combination of the product
     // П7: пізня дія встала, поки нижча межа перед `COMMIT` чекала відповіді.
     reached(
       "a late action while the lower statement timeout before COMMIT awaits",
-      (r) => r.e.exit === "returned" && lateAfterPrelude(r.o)
+      (r) =>
+        r.e.exit === "returned" &&
+        lateAfterPrelude(r.o) &&
+        lateBeforeBoundary(r.o)
     )
     // П6: вичерпаний бюджет читання — `x` не дійшов до порту, а значення
     // стоїть (тіло зловило `BudgetExpired` чи її бачив лише злив); тіло, що
