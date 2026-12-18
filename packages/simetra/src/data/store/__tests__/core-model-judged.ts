@@ -525,25 +525,23 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     acted = []
     const all = calls.map(j)
     judgeCovered(calls.filter(fields).map(j), verdict)
-    // Кожен вигляд — свій показ рядка; ключ без рядка в жодному — без рядка.
+    // Кожен вигляд — свій показ рядка; виклики ключа, якого не показує жоден
+    // вигляд, таблиця судить без рядка (порожній «вигляд» наприкінці).
     const views = deps.views()
-    const shownBy = (rows: readonly RowView[]) => (key: Key) =>
-      rows.find((r) => r.key === key)
-    for (const rows of views) {
+    const shown = (key: Key) =>
+      views.some((rows) => rows.some((r) => r.key === key))
+    for (const rows of [...views, undefined]) {
+      const rowOfView = (key: Key) => rows?.find((r) => r.key === key)
       judgeActions(
-        all.filter((c) => rows.some((r) => r.key === c.key)),
-        shownBy(rows),
+        all.filter((c) =>
+          rows === undefined ? !shown(c.key) : rowOfView(c.key) !== undefined
+        ),
+        rowOfView,
         verdict
       )
-      judgeSurface(all, [...KEYS, ...m().ownKeys()], shownBy(rows), verdict)
+      if (rows !== undefined)
+        judgeSurface(all, [...KEYS, ...m().ownKeys()], rowOfView, verdict)
     }
-    judgeActions(
-      all.filter((c) =>
-        views.every((rows) => !rows.some((r) => r.key === c.key))
-      ),
-      () => undefined,
-      verdict
-    )
     judgeNoRun(all, verdict)
     stepIndex++
     report = deps.violation

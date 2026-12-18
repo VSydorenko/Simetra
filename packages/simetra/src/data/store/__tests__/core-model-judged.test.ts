@@ -1,0 +1,112 @@
+import { afterEach, beforeEach, describe, it, vi } from "vitest"
+import { modelRun, settleRuns } from "./core-support"
+import { REVALIDATE_MS, type Profile, type Step } from "./core-model-steps"
+import { runModel } from "./core-model"
+
+/*
+ * Входи суддів журналу в раннері ядра (Б0 #864, `core-model-judged.ts`):
+ * спрямовані реплеї контрприкладів випадкового пошуку, які закріплений сид
+ * запису не проходить. Кожен — один факт адаптера (джерело стирання, ключ,
+ * який тримає перечитування підтвердження); без нього суддя засуджує
+ * нинішній код хибно, тож реплей червоніє, коли факт адаптера зламано.
+ */
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+})
+afterEach(async () => {
+  await settleRuns()
+  vi.useRealTimers()
+})
+
+const replay = (
+  steps: Step[],
+  preloaded: boolean,
+  profile: Profile,
+  beforeWrite: boolean
+) =>
+  modelRun(
+    runModel(
+      steps,
+      preloaded,
+      profile,
+      [],
+      true,
+      true,
+      true,
+      REVALIDATE_MS,
+      true,
+      { beforeWrite }
+    )
+  )
+
+describe("the journal judges in the core runner read the facts of the run", () => {
+  // Відповідь «рядка немає» на ключ `removed` знову стирає чергу ключа (§6.5):
+  // виклик, зроблений над `removed`, стертий без переходу в `removed`, тож
+  // таблиця дій чекає `dismiss`, а не «Повторити».
+  it("an answer «no row» for a removed key erases a call made over it", async () => {
+    await replay(
+      [
+        { t: "move", k: 0 },
+        { t: "race", group: 0, settle: "now" },
+        { t: "answer", pick: 0, how: "missing", at: 1 },
+        { t: "update", k: 0, lazy: false, base: 0 },
+      ],
+      true,
+      "full",
+      false
+    )
+  })
+
+  // Стирання пари (`eraseScope`) бере ключі за мутаціями з полями в журналі,
+  // що стартували в її скоупі; осіла мутація ключа (поза журналом) черги не
+  // стирає.
+  it("a scope erasure picks keys only by calls in the journal", async () => {
+    await replay(
+      [
+        { t: "write", k: 3, lazy: false, base: 2, based: true, same: true },
+        { t: "access", which: 1 },
+        { t: "ownFirst", scope: 0 },
+        { t: "answer", pick: 4, how: "stale", at: 4 },
+        { t: "update", k: 3, lazy: false, base: 0 },
+        { t: "run", pick: 3, how: "forbidden", at: 0 },
+        { t: "chanAuth", ch: 0 },
+      ],
+      false,
+      "scroll",
+      true
+    )
+  })
+
+  // Обмежувач читань повний, а читання списку з кількома ключами — не
+  // перечитування підтвердження (воно — одним ключем): ключ зайнятий, і
+  // межа журналу виклику, що покриває відмову, — ЗП-3.
+  it("a list read of several keys is not the confirming re-read waiting in the limiter", async () => {
+    await replay(
+      [
+        { t: "rights", what: "hold", object: 2, scope: 1 },
+        { t: "write", k: 0, lazy: false, base: 1, based: true, same: true },
+        { t: "onMutation", pick: 1, what: "purge" },
+        { t: "write", k: 4, lazy: true, base: 0, based: true, same: false },
+        { t: "hide", org: true, k: 3 },
+        { t: "write", k: 2, lazy: false, base: 1, based: true, same: false },
+        { t: "write", k: 2, lazy: false, base: 1, based: true, same: false },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "write", k: 0, lazy: false, base: 1, based: true, same: false },
+        { t: "update", k: 4, lazy: true, base: 0 },
+        { t: "answer", pick: 6, how: "ok", at: 0 },
+        { t: "churn", v: 7, scroll: true },
+        { t: "mark", k: 2, mark: true, base: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "race", group: 5, settle: "later" },
+        { t: "answer", pick: 0, how: "stale", at: 1 },
+        { t: "answer", pick: 6, how: "ok", at: 6 },
+        { t: "write", k: 2, lazy: false, base: 0, based: true, same: false },
+      ],
+      true,
+      "full",
+      true
+    )
+  })
+})
