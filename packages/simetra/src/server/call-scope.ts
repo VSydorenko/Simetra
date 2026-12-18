@@ -208,6 +208,15 @@ export async function inCall<T>(
   }
 }
 
+/**
+ * Runs `work` outside every runtime call: work that outlives its call
+ * (`afterCommit`, `defer`) must not find that call's journal, which may be
+ * delivered already.
+ */
+export function outsideCall<T>(work: () => T): T {
+  return calls.exit(work)
+}
+
 /** The journal of the current runtime call; a shell entry outside a call is a T3 defect. */
 export function currentCall(): CallJournal {
   const journal = calls.getStore()

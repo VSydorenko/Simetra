@@ -12,6 +12,7 @@ import type {
   Operation,
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { currentCall } from "../call-scope"
 import { batchesOf, hookError, hookFailure, shape } from "./diagnostics-support"
 import { prepareRead } from "../read"
 import {
@@ -1738,6 +1739,54 @@ describe("ctx lifetime", () => {
   })
 })
 
+describe("hook events (Р-368-16)", () => {
+  const clientId = catalog.objects.find((o) => o.name === "Client")!.id
+
+  it("name the object of the hook and the number of its phase in the attempt", async () => {
+    const boom = new Error("second hook")
+    const { runtime, log } = await withModules({
+      "Catalog.Client": {
+        beforeWrite({ ctx, draft }) {
+          if (ctx.id === OTHER) throw boom
+          return draft
+        },
+      },
+    })
+    expect(
+      await failureOf(runtime.run(session, [create, { ...create, id: OTHER }]))
+    ).toEqual({ code: "command.internal" })
+    expect(batchesOf(log)).toEqual([
+      [hookError(boom, 1, { object: clientId, phase: 1 })],
+    ])
+  })
+
+  it("count phases anew on a retry", async () => {
+    const boom = new Error("hook of attempt 2")
+    let hooks = 0
+    let saves = 0
+    const { runtime, log } = await withModules(
+      {
+        "Catalog.Client": {
+          beforeWrite({ draft }) {
+            if (++hooks === 2) throw boom
+            return draft
+          },
+        },
+      },
+      (text, params) =>
+        text.includes("client_save") && saves++ === 0
+          ? { error: { code: "40001", message: "retry" } }
+          : (rightsCore(text, params) ?? ticketCore(text, params))
+    )
+    expect(await failureOf(runtime.run(session, create))).toEqual({
+      code: "command.internal",
+    })
+    expect(batchesOf(log)).toEqual([
+      [hookError(boom, 2, { object: clientId, phase: 0 })],
+    ])
+  })
+})
+
 describe("afterCommit", () => {
   const registering = (actions: (() => unknown)[]): Modules => ({
     "Catalog.Client": {
@@ -1746,6 +1795,35 @@ describe("afterCommit", () => {
         return draft
       },
     },
+  })
+
+  // Дія переживає виклик (з `defer` — і його пакет): області виклику вона не
+  // бачить, тож внутрішній шлях без `inCall` — вада T3, а не тихий запис у
+  // доставлений пакет.
+  it.each([
+    ["without defer", undefined],
+    [
+      "with defer",
+      (work: Promise<unknown>) => void work.catch(() => undefined),
+    ],
+  ] as const)("runs actions outside the call scope (%s)", async (_, defer) => {
+    const seen: string[] = []
+    const { runtime } = await setup(rightsCore, {
+      objectModules: registering([
+        () => {
+          try {
+            currentCall()
+            seen.push("inside a call")
+          } catch {
+            seen.push("outside every call")
+          }
+        },
+      ]),
+      ...(defer === undefined ? {} : { defer }),
+    })
+    await runtime.run(session, create)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(seen).toEqual(["outside every call"])
   })
 
   it("runs actions in order before run resolves without defer", async () => {

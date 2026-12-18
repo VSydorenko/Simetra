@@ -19,7 +19,7 @@ import {
   versionEpochSchema,
 } from "simetra/model"
 import { outsideCommand, rejectNested } from "./hook-context"
-import { currentCall, type CallJournal } from "./call-scope"
+import { currentCall, outsideCall, type CallJournal } from "./call-scope"
 import type { Chain } from "./batch-version"
 import type { TransactionHandle } from "./db-transaction"
 import {
@@ -265,9 +265,11 @@ async function settleOutcome(
     // Дія може завершитись після пакета виклику (`defer`): її записи — окремий
     // пакет того самого виклику, доставлений, коли дія завершилась (§5.2).
     const journal = currentCall().packet()
-    // Поза сховищем: команда, яку запускає дія, не вкладена.
+    // Поза сховищем: команда, яку запускає дія, не вкладена. Поза областю
+    // виклику: дія переживає виклик, чий пакет може бути вже доставлено, —
+    // її записи йдуть лише в свій пакет.
     const chain = outsideCommand(() =>
-      runAfterCommit(afterCommit, journal)
+      outsideCall(() => runAfterCommit(afterCommit, journal))
     ).finally(() => journal.deliver())
     if (state.defer === undefined) {
       await chain

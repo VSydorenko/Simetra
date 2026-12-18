@@ -797,12 +797,12 @@ function moduleOf(
 const phaseOf = (
   tx: TransactionHandle,
   object: RuntimeObject,
-  op: PreparedOperation
+  op: PreparedOperation,
+  ordinal: number
 ): HookPhase => ({
   object,
   op,
-  // Номер фази в спробі: лік на черзі, тож повтор починає знову з 0.
-  ordinal: tx.phases++,
+  ordinal,
   additionalProperties: new Map(),
   runNested: (operation) => runNested(tx, operation),
 })
@@ -863,6 +863,10 @@ export async function runPhase(
   // спробу, `ctx.run` — свій на вкладений запуск.
   chain: Chain = new Map()
 ): Promise<Record<string, unknown> | null> {
+  // Номер фази в спробі — на вході фази, для кожної операції: лік на
+  // черзі, тож повтор починає знову з 0, а хуки фази (і членства кореня)
+  // мають той самий номер.
+  const ordinal = tx.phases++
   const found = targetOf(tx.state.catalog, op)
   if ("error" in found) tx.abort(found.error)
   if (op.action === "issueInvitation") return runIssuePhase(tx, found, op)
@@ -881,10 +885,10 @@ export async function runPhase(
   }
   const creation = rootCreateOf(tx.state.catalog, object, op)
   if (creation !== undefined) {
-    return runRootPhase(tx, found, op, creation, ov)
+    return runRootPhase(tx, found, op, creation, ov, ordinal)
   }
   if (op.action === "post" || op.action === "unpost") {
-    return runPostingPhase(tx, found, op, ov!)
+    return runPostingPhase(tx, found, op, ov!, ordinal)
   }
   const lock =
     op.action === "update" ? object.operations?.update?.lock : undefined
@@ -893,7 +897,7 @@ export async function runPhase(
   if (!fullTabularArrays) await checkTabularRows(tx, found, op, version)
   // Подію визначає операція: `delete` хуків не викликає.
   const module = moduleOf(tx, object, op)
-  const phase = phaseOf(tx, object, op)
+  const phase = phaseOf(tx, object, op, ordinal)
   // Контекст фази ставиться після хука «до» (Рт5): фаза його `ctx.run`
   // ставить свій раніше.
   const draft = await beforeWrite(tx, phase, module, draftOf(op))
@@ -1038,7 +1042,8 @@ async function runPostingPhase(
   tx: TransactionHandle,
   found: Target,
   op: PreparedOperation,
-  ov: OpVersion
+  ov: OpVersion,
+  ordinal: number
 ): Promise<Record<string, unknown>> {
   const { object } = found
   const version = ov.next()
@@ -1054,7 +1059,7 @@ async function runPostingPhase(
       : undefined
   if (hook !== undefined) {
     const phase = {
-      ...phaseOf(tx, object, op),
+      ...phaseOf(tx, object, op, ordinal),
       balances: balancesOf(tx, found, op),
     }
     await callHook(tx, phase, (ctx) =>
@@ -1076,12 +1081,13 @@ async function runRootPhase(
   found: Target,
   op: PreparedOperation,
   { membership }: RootCreate,
-  ov: OpVersion | undefined
+  ov: OpVersion | undefined,
+  ordinal: number
 ): Promise<Record<string, unknown>> {
   const { object, target } = found
   if (op.action !== "create") throw new Error("internal: root phase")
   const module = moduleOf(tx, object, op)
-  const phase = phaseOf(tx, object, op)
+  const phase = phaseOf(tx, object, op, ordinal)
   const draft = await beforeWrite(tx, phase, module, draftOf(op))
   let member:
     | {
@@ -1102,7 +1108,7 @@ async function runRootPhase(
       postFollows: false,
     }
     const memberModule = moduleOf(tx, membership, memberOp)
-    const memberPhase = phaseOf(tx, membership, memberOp)
+    const memberPhase = phaseOf(tx, membership, memberOp, ordinal)
     member = {
       object: membership,
       module: memberModule,
