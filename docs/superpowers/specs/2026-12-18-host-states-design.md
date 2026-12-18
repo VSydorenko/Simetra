@@ -78,13 +78,10 @@ TypeScript через помічник зіставлення, без типіз
 | `stale` | `key`, `version`, `values`, `stale: true`, `staleFields`, `fields`, `refs?` | рядок сховища з позначкою застарілості, живої мутації немає |
 | `synced` | `key`, `version`, `values`, `stale: false`, `staleFields`, `fields`, `refs?` | решта |
 
-- **Відмова над рядком без значень.** Над рядком `hidden` чи `removed`
-  проєкція журналу дає `error` лише з `code` і `reason` — і в
-  `RowMutation<"hidden">`/`RowMutation<"removed">` (тип — `Pick<CommandError,
-  "code" | "reason">`), і в `MutationStatus` тієї самої мутації: поля зі
-  значеннями (`currentVersion`, `shortage`, `path`, `detail`, `attributes`)
-  до хоста не доходять. Unit-тест #805-А: відмова з усіма полями над рядком,
-  що став `hidden`, дає в обох поверхнях лише `code` і `reason`.
+- **Відмова над рядком без значень.** `error` мутації рядка `hidden` чи
+  `removed` — той самий `CommandError`, що й над живим рядком; хост показує
+  відмову станом і текстом таблиці наслідків за кодом. Поля відмови сервер дав
+  під правами актора в мить виклику (обмеження §5.13).
 - **Варіанти без значень.** `removed` і `hidden` не мають `values`, `version`,
   `fields`, `staleFields` і `refs`: значення прихованого рядка не доходять до
   хоста через `RowView`, тож правило форми T5 «показ значень прихованого
@@ -121,7 +118,7 @@ undefined`, `cancel: () => void`, `dismiss: () => void`. Значення й
 
 **`RowMutation<S>`** — мутація рядка; `S` — варіант `RowView`, у якому вона
 стоїть. `error` у `failed`, `conflict`, `unknown` — `CommandError`
-(обов'язкове); у `RowMutation<"hidden">` і `RowMutation<"removed">` — `Pick<CommandError, "code" | "reason">` (§5.1).
+(обов'язкове).
 
 | Стан мутації | `RowMutation<"live">` | `RowMutation<"hidden">` | `RowMutation<"removed">` |
 | --- | --- | --- | --- |
@@ -440,6 +437,13 @@ Pre-release, без шимів: старе прибирається в тому 
   `awaiting-snapshot`, доки транспорт хоста його не обірве. Причина: строку
   службового польоту, крім `write-confirm`, ядро не має. Безпечно: команда
   лишається вимкненою, а не відкритою.
+- **Поля відмови над прихованим рядком.** Відмова мутації рядка, що став
+  `hidden` чи `removed`, лишає всі поля `CommandError` (`currentVersion`,
+  `path`, `attributes`, `detail` з дозвільного переліку сервера, `shortage`)
+  у `RowMutation`, `MutationStatus` і `Mutation.settled`. Причина: це метадані
+  чи значення, які сервер дав актору під його правами в мить виклику, а не
+  значення, приховане пізніше; хост їх не показує (таблиця наслідків — лише
+  код).
 - **`allowed` над проведеним документом.** Грубий `can` рядка не читає, тож
   `markDeletion` над проведеним документом за грантом `any` дає `allowed`, а
   база відмовляє (ядро документа). Причина: умова переходу — #585, право
