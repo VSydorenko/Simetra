@@ -539,7 +539,18 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
       }
       case "done-late":
         // `x` відповів до виходу; його відмова (якщо є) — уже в пам'яті.
-        await send("x").then(noop, noop)
+        // `threw-failure` кидає видану чергою відмову далі (як
+        // `await Promise.all([send(a), send(b)])`): вихід тіла — кидок, тож
+        // пізня дія запису журналу не дає (П9).
+        {
+          const refusal: unknown = await send("x").then(
+            () => undefined,
+            (error) => error
+          )
+          if (e.exit === "threw-failure" && refusal instanceof CommandFailure) {
+            rethrow = { refusal }
+          }
+        }
         break
       case "late": {
         const y = send("y")
@@ -1327,6 +1338,22 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         r.o.calls.indexOf("prelude") >= 0 &&
         r.o.callTick[r.o.calls.indexOf("prelude")]! < (r.o.exitTick ?? 0)
     )
+    // Рішення Б, П9: тіло кинуло видану чергою відмову, пізня дія після
+    // виходу — запису журналу немає.
+    reached(
+      "the body rethrew a queue-issued refusal, a late action follows",
+      (r) =>
+        r.e.state === "done-late" &&
+        r.e.exit === "threw-failure" &&
+        r.e.site === "body" &&
+        r.lazy.kind !== "ok" &&
+        r.o.posts.some((p) => p.afterExit) &&
+        !r.o.log.some(
+          ({ error }) =>
+            error instanceof Error &&
+            error.message.startsWith(SHELL_ENTRY_PREFIX)
+        )
+    )
     reached(
       "read budget expired: the body rethrew BudgetExpired",
       (r) =>
@@ -1444,24 +1471,33 @@ describe("the end of a transaction (Р-368-10): every combination of the product
             r.o.priorLate !== undefined &&
             r.o.priorLate > connects(r)[1]! &&
             r.o.priorLate < (r.o.shellExit ?? 0)
+          // Спроба 1 з `x` кинула видану чергою відмову повтору (рішення Б):
+          // пізня дія запису не дає; з `COMMIT` тіло повернулось — запис є.
           reached(
             `${name}: late ${late} of attempt 1 during attempt 2`,
             (r) =>
-              during(r) && isValue(r.o.result) && r.o.log.some(isShellEntry)
-          )
-          // Хост-`log` запису оболонки кличе рантайм у кадрі спроби 1: виклик
-          // відмовлено `command.nested`, спроба 2 від нього не залежить.
-          reached(`${name}: late ${late}, host log refused as nested`, (r) => {
-            const at = r.o.log.findIndex(isShellEntry)
-            return (
               during(r) &&
-              r.lazy.hostLog &&
               isValue(r.o.result) &&
-              at >= 0 &&
-              r.o.hostRefusals[at] instanceof CommandFailure &&
-              r.o.hostRefusals[at].error.code === "command.nested"
+              r.o.log.some(isShellEntry) === (at === "commit")
+          )
+          if (at === "commit") {
+            // Хост-`log` запису оболонки кличе рантайм у кадрі спроби 1: виклик
+            // відмовлено `command.nested`, спроба 2 від нього не залежить.
+            reached(
+              `${name}: late ${late}, host log refused as nested`,
+              (r) => {
+                const entry = r.o.log.findIndex(isShellEntry)
+                return (
+                  during(r) &&
+                  r.lazy.hostLog &&
+                  isValue(r.o.result) &&
+                  entry >= 0 &&
+                  r.o.hostRefusals[entry] instanceof CommandFailure &&
+                  r.o.hostRefusals[entry].error.code === "command.nested"
+                )
+              }
             )
-          })
+          }
         }
         reached(
           `${name}: retry exhausted`,

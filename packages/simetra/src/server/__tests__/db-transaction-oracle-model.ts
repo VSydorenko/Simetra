@@ -270,7 +270,9 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
       if (lazy.releaseThrows) logs.push(RELEASE_ERROR)
       return refused("command.retry-exhausted", [...one, ...one])
     case "retried": {
-      if (prior.late !== undefined) logs.push(SHELL_ENTRY)
+      if (prior.late !== undefined && prior.at === "commit") {
+        logs.push(SHELL_ENTRY)
+      }
       // Дедлайн один на всі спроби: частково витрачений бюджет спроби 2 після
       // витрачених спробою 1 40 с — вичерпаний.
       const clock = prior.spent && e.clock === "partial" ? "exhausted" : e.clock
