@@ -87,6 +87,7 @@ import {
   type ModelEntry,
   type WriteCall,
 } from "./journal-model"
+import { coreJournalJudges } from "./core-model-judged"
 import {
   T,
   SCOPES,
@@ -1844,7 +1845,24 @@ export async function runModelOn(
   const restoredInStep = new Map<ObjectName, number>()
 
   // ── Запис ──
-  const writes = createWriteModel({
+  // Судді журналу (Б0 #864) бачать модель запису через її обгортку: виклик,
+  // старт, `run`, дію й стирання. Як О1–О4, вони судять лише суджений прогін
+  // (закріплений сид чи `CORE_MODEL_SEED=random`).
+  const judges =
+    write === undefined || !judge
+      ? undefined
+      : coreJournalJudges({
+          fake,
+          closed: () => closed !== undefined,
+          views: () =>
+            SPECS.flatMap((spec, v) =>
+              subs[v] === undefined || spec.object !== TASK
+                ? []
+                : [handles[v]!.getSnapshot().rows]
+            ),
+          violation: (message) => asyncViolations.push(message),
+        })
+  const watched = createWriteModel({
     storedScope: (key) => objectOf(TASK).rows.get(key)?.scope,
     logLength: () => fake.log.length,
     closed: () => closed !== undefined,
@@ -1890,6 +1908,7 @@ export async function runModelOn(
     removed: (key) => objectOf(TASK).rows.get(key)?.removed !== undefined,
     staleClient: () => staled.has(TASK),
   })
+  const writes = judges === undefined ? watched : judges.watch(watched)
   /** Binds the `run`s that arrived to the calls of the write profile. */
   const bindRuns = () => {
     if (write === undefined) return
@@ -1960,6 +1979,7 @@ export async function runModelOn(
     // ключ.
     if (write !== undefined) {
       writes.judgeJournal((message) => fail(label, message))
+      judges?.step((message) => fail(label, message))
       checks++
       return
     }
@@ -2037,6 +2057,7 @@ export async function runModelOn(
     const heard = (answer: "ok" | CommandError["code"], reason?: string) => {
       const bound = held.arrived?.bound
       if (bound === undefined) return
+      judges?.heard(bound.call, answer)
       bound.answer = answer
       bound.reason = reason
       // CAS фейка за полями відмовив: Ж2 судив стан, де база розійшлась.
@@ -2098,6 +2119,7 @@ export async function runModelOn(
     }
     fake.server.run(held.request).then(
       (value) => {
+        judges?.wrote(held.arrived)
         if (how === "unavailable") {
           refuse({ code: "command.unavailable" })
           return

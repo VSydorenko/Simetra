@@ -10,6 +10,10 @@ import {
   writeCounters,
 } from "./journal-model"
 import {
+  assertCoreJournalJudged,
+  resetCoreJournalJudgements,
+} from "./core-model-judged"
+import {
   REVALIDATE_MS,
   STATUS_FULL,
   ORG_FULL,
@@ -252,6 +256,7 @@ describe("core model", () => {
       runState.idleChecks = 0
       resetWriteCounters()
       resetPlacementCounters()
+      resetCoreJournalJudgements()
       runState.pinnedRandom = !searchOracles
       try {
         await fc.assert(writeProperty(true), {
@@ -338,6 +343,8 @@ describe("core model", () => {
         writeCounters.typeErrors,
         "no caller error thrown (pinned)"
       ).toBeGreaterThan(0)
+      // Судді журналу (Б0 #864): кожен увімкнений дав вимогливе судження.
+      if (!searchOracles) assertCoreJournalJudged()
     },
     RIGHTS_BUDGET_MS
   )
