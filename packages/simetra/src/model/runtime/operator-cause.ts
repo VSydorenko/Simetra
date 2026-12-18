@@ -59,15 +59,10 @@ export function sqlstateOf(value: unknown): string | undefined {
  * від довжини входу.
  */
 function bounded(text: string, maxBytes: number): string {
-  let head = text.length > maxBytes ? text.slice(0, maxBytes) : text
-  if (head.length < text.length) {
-    // Різ міг розірвати пару: висячий старший сурогат відкидаємо.
-    const last = head.charCodeAt(head.length - 1)
-    const next = text.charCodeAt(head.length)
-    if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-      head = head.slice(0, -1)
-    }
-  }
+  // Різ у кодових одиницях може лишити висячий старший сурогат, але він
+  // важить 3 байти, а попередні одиниці — щонайменше по байту: цикл нижче
+  // його не прийме, тож пару не розірвано.
+  const head = text.length > maxBytes ? text.slice(0, maxBytes) : text
   let bytes = 0
   let end = 0
   for (const point of head) {
