@@ -94,6 +94,7 @@ import {
   type Send,
   type ShellBody,
   statement,
+  valueOrThrow,
 } from "./db-transaction"
 import {
   CURRENT_USER,
@@ -764,7 +765,7 @@ async function inspect(
       throw anomaly("no catalog")
     }
     return { members, applied }
-  })
+  }).then(valueOrThrow)
 }
 
 /**
@@ -1130,7 +1131,7 @@ async function principalSession(
         throw new Error("principal_session answered no user id")
       return id as string | null
     }
-  )
+  ).then(valueOrThrow)
   if (user === null) throw new CommandFailure(INVALID_KEY)
   return serviceSession(state, user, { principal_key: hash })
 }
@@ -1165,7 +1166,7 @@ async function principalKeys(
         principalKeyRecordSchema.parse(JSON.parse(String(row.r)))
       )
     }
-  )
+  ).then(valueOrThrow)
 }
 
 // Сирий запит для правила походження: прийняття — запис, тож `inProcess`
@@ -1311,7 +1312,7 @@ async function workspaces(
       }
       return out
     }
-  )
+  ).then(valueOrThrow)
 }
 
 /** Рядок кореня формою картки під роллю запиту; невидимий — `null`. */
@@ -1555,7 +1556,7 @@ async function readParts(
         }
         completed = true
       }
-    )
+    ).then(valueOrThrow)
   } catch (error) {
     // Відмова до першої частини (з'єднання, налаштування, епоха): жодна частина
     // не виконана, помилка кожної.
@@ -1658,7 +1659,7 @@ async function authorizeChannels(
       }
       return { user: id, allowed }
     }
-  )
+  ).then(valueOrThrow)
   return createChannelGrant(user, allowed)
 }
 
@@ -1711,7 +1712,7 @@ async function checkUpload(
       await asRole("files")
       return readInstance(send)
     }
-  )
+  ).then(valueOrThrow)
   if (instance === null) throw NO_BINDING
   const { storage } = object
   return instance !== false && storage !== undefined
@@ -1737,7 +1738,7 @@ function inRecovery(state: RuntimeState): Promise<boolean> {
     if (rows.length !== 1 || (value !== "t" && value !== "f"))
       throw new Error("pg_is_in_recovery answered no boolean")
     return value === "t"
-  })
+  }).then(valueOrThrow)
 }
 
 /** Сторона бази звірки: кожен виклик — коротка `READ ONLY` транзакція під роллю сховища. */
@@ -1750,7 +1751,7 @@ function reconcileSource(state: RuntimeState): ReconcileSource {
           throw new Error("storage function answered no uuid")
         return row.id as string
       })
-    })
+    }).then(valueOrThrow)
   return {
     inRecovery: () => inRecovery(state),
     // Відбиток читається щоразу заново (кешу немає): промоція репліки чи
@@ -1771,7 +1772,7 @@ function reconcileSource(state: RuntimeState): ReconcileSource {
         if (rows.length !== 1 || !Number.isFinite(ms))
           throw new Error("now() answered no time")
         return ms
-      }),
+      }).then(valueOrThrow),
     rowsExist: async (object, list) =>
       new Set(await ids(ROWS_EXIST, [object, textArray(list)])),
     rowPage: (object, after) => ids(ROW_PAGE, [object, after]),
@@ -1851,7 +1852,7 @@ async function fileInstance(state: RuntimeState): Promise<string> {
     "read",
     STORAGE_READ,
     ({ send }) => readInstance(send)
-  )
+  ).then(valueOrThrow)
   if (instance === null) throw NO_BINDING
   return instance
 }

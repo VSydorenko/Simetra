@@ -800,6 +800,8 @@ describe("src/server sources", () => {
         INTERNAL: "відмова `command.internal` для тіла",
         TIMEOUT: "відмова `command.timeout` для тіла",
         statement: "конструктор оператора тіла",
+        valueOrThrow:
+          "розгортання суми читання: значення чи відмова кидком (Р-368-10)",
         readSetupStatement:
           "лише тести: DB-тести designer відтворюють налаштування читання",
       }

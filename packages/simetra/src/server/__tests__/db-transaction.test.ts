@@ -1,6 +1,6 @@
 import { CommandFailure } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { inTransaction, type ShellBody } from "../db-transaction"
+import { inTransaction, valueOrThrow, type ShellBody } from "../db-transaction"
 import { rejectNested } from "../hook-context"
 import { NO_CLAIMS, type RuntimeState } from "../transaction"
 import { fakeDatabase, type Answer } from "./fake-database"
@@ -72,7 +72,7 @@ describe("modes read and snapshot", () => {
             // тіло підставляє значення за замовчуванням
           }
           return "default"
-        })
+        }).then(valueOrThrow)
       )
       expect(result).not.toHaveProperty("value")
       expect(codeOf(result)).toBe("command.internal")
@@ -91,7 +91,7 @@ describe("modes read and snapshot", () => {
       inTransaction(state, "read", READ, async ({ send }) => {
         void send(SELECT).catch(() => undefined)
         return "done"
-      })
+      }).then(valueOrThrow)
     )
     expect(codeOf(result)).toBe("command.internal")
     expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
@@ -107,7 +107,7 @@ describe("modes read and snapshot", () => {
         inTransaction(state, mode, READ, async ({ send }) => {
           await send(SELECT)
           return "value"
-        })
+        }).then(valueOrThrow)
       )
       expect(codeOf(result)).toBe("command.internal")
       expect(db.calls.at(-1)).toEqual({ release: true })
@@ -128,7 +128,7 @@ describe("modes read and snapshot", () => {
       inTransaction(state, "read", READ, async ({ send }) => {
         await send(SELECT)
         return "value"
-      })
+      }).then(valueOrThrow)
     )
     expect(result).toEqual({ value: "value" })
     expect(labels(db.calls).slice(-3)).toEqual([
@@ -143,7 +143,7 @@ describe("modes read and snapshot", () => {
       text === "COMMIT" ? { error: lost } : undefined
     )
     const result = await settled(
-      inTransaction(state, "read", READ, async () => "value")
+      inTransaction(state, "read", READ, async () => "value").then(valueOrThrow)
     )
     expect(result).toEqual({ value: "value" })
     expect(labels(db.calls).slice(-2)).toEqual(["COMMIT", "destroy"])
@@ -155,7 +155,7 @@ describe("modes read and snapshot", () => {
     await inTransaction(state, "read", READ, async ({ send }) => {
       leaked = send
       return 1
-    })
+    }).then(valueOrThrow)
     const before = db.calls.length
     expect(codeOf(await settled(leaked!(SELECT)))).toBe("command.internal")
     expect(db.calls).toHaveLength(before)
@@ -165,7 +165,7 @@ describe("modes read and snapshot", () => {
     const { db, state } = stateOf()
     await inTransaction(state, "read", READ, async ({ asRole }) => {
       await asRole("files")
-    })
+    }).then(valueOrThrow)
     expect(db.calls.map((c) => ("text" in c ? c.text : ""))).toContain(
       'SET LOCAL ROLE "simetra_files"'
     )
@@ -177,7 +177,7 @@ describe("modes read and snapshot", () => {
     const result = await settled(
       inTransaction(state, "read", READ, async () => {
         throw failure
-      })
+      }).then(valueOrThrow)
     )
     expect(result).toEqual({ error: failure })
     expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
@@ -190,7 +190,7 @@ describe("modes read and snapshot", () => {
     const result = await settled(
       inTransaction(state, "read", READ, async () => {
         throw boom
-      })
+      }).then(valueOrThrow)
     )
     expect(codeOf(result)).toBe("command.internal")
     expect(log).toHaveBeenCalledWith({ kind: "database", error: boom })
@@ -203,7 +203,7 @@ async function sentThroughShell(text: string) {
   const result = await settled(
     inTransaction(state, "read", READ, async ({ send }) => {
       await send({ text, params: [] })
-    })
+    }).then(valueOrThrow)
   )
   const reached = db.calls.some((c) => "text" in c && c.text === text)
   return { db, log, result, reached }
@@ -252,7 +252,7 @@ describe("the statement sender refuses shell verbs (I-368-9)", () => {
     const result = await settled(
       inTransaction(state, "read", READ, async ({ send }) => {
         await send({ text: "SELECT 1; COMMIT", params: [] })
-      })
+      }).then(valueOrThrow)
     )
     expect(codeOf(result)).toBe("command.internal")
     expect(
@@ -474,7 +474,7 @@ describe("the end of a failed attempt (through inTransaction)", () => {
     settled(
       inTransaction(state, "read", READ, async ({ send }) => {
         await send(SELECT)
-      })
+      }).then(valueOrThrow)
     )
 
   it("a ROLLBACK tag proves the rollback: one release attempt; its exception goes to the journal, not outward", async () => {

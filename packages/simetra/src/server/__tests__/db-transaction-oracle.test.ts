@@ -3,7 +3,11 @@ import { CommandFailure, type CommandError } from "simetra/model"
 import { createHash } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { inStartTransaction, inTransaction } from "../db-transaction"
+import {
+  inStartTransaction,
+  inTransaction,
+  valueOrThrow,
+} from "../db-transaction"
 import { rejectNested } from "../hook-context"
 import { NO_CLAIMS, type LogEntry, type RuntimeState } from "../transaction"
 import { fakeDatabase, type Answer, type Call } from "./fake-database"
@@ -287,13 +291,13 @@ async function enter(
         ? await inStartTransaction(
             { database: state.database, log: state.log },
             body
-          )
+          ).then(valueOrThrow)
         : await inTransaction(
             state,
             mode,
             { claims: NO_CLAIMS, role: "simetra_command" },
             body
-          )
+          ).then(valueOrThrow)
     return { value }
   } catch (error) {
     if (error instanceof CommandFailure) {

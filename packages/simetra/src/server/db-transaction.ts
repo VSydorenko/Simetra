@@ -1100,8 +1100,9 @@ interface ReadConfig {
 
 /**
  * Єдина оболонка транзакції сервера: з'єднання, `BEGIN`, налаштування режиму,
- * тіло, `COMMIT` і доля з'єднання. `write` повертає значення чи `Terminal`
- * (повтор — у `runAttempts`); режими читання — значення чи `CommandFailure`.
+ * тіло, `COMMIT` і доля з'єднання. Результат — сума `#finish`: значення чи
+ * `Terminal` з виходом тіла (`write` — повтор у `runAttempts`; читання
+ * розгортає {@link valueOrThrow}).
  */
 export function inTransaction<T>(
   state: RuntimeState,
@@ -1114,13 +1115,13 @@ export function inTransaction<T>(
   mode: "read" | "snapshot",
   config: ReadConfig,
   body: (tx: ShellBody) => Promise<T>
-): Promise<T>
+): Promise<Sum<T>>
 export function inTransaction<T>(
   state: RuntimeState,
   mode: TransactionMode,
   config: WriteConfig | ReadConfig,
   body: (tx: TransactionHandle) => Promise<T>
-): Promise<Outcome<{ value: T }> | T> {
+): Promise<Outcome<{ value: T }> | Sum<T>> {
   const row: ModeRow = MODES[mode]
   // Перевантаження тримають зв'язок: `write` дає тілу саму чергу, а решта —
   // лише відправник; реалізація їх не розрізняє.
@@ -1134,8 +1135,11 @@ export function inTransaction<T>(
       )
 }
 
-/** Значення транзакції читання чи її відмова кидком. */
-function valueOf<T>(sum: Sum<T>): T {
+/**
+ * The value of a read transaction, or its refusal thrown as the
+ * `CommandFailure` the transaction ended with.
+ */
+export function valueOrThrow<T>(sum: Sum<T>): T {
   if ("terminal" in sum) throw sum.terminal.failure
   return sum.value
 }
@@ -1145,32 +1149,29 @@ async function inReadTransaction<T>(
   row: ModeRow,
   { claims, role }: ReadConfig,
   body: (tx: ShellBody) => Promise<T>
-): Promise<T> {
+): Promise<Sum<T>> {
   // Бюджет — на всю транзакцію разом із чеканням з'єднання, як і в команди.
   const deadline = performance.now() + state.readBudgetMs
-  return valueOf(
-    await inReadOnly(
-      state,
-      row,
-      deadline,
-      (raw, phase, _commitSent, error) =>
-        readTerminal(raw, state, phase, error),
-      async (queue) => {
-        const budget = new ReadBudget(deadline, state.readTimeout)
-        await Transaction.own(
-          queue,
-          readSetupStatement(
-            claims,
-            budget.setup,
-            state.readBudgetMs + 1000,
-            role
-          )
+  return inReadOnly(
+    state,
+    row,
+    deadline,
+    (raw, phase, _commitSent, error) => readTerminal(raw, state, phase, error),
+    async (queue) => {
+      const budget = new ReadBudget(deadline, state.readTimeout)
+      await Transaction.own(
+        queue,
+        readSetupStatement(
+          claims,
+          budget.setup,
+          state.readBudgetMs + 1000,
+          role
         )
-        queue.useReadBudget(budget)
-      },
-      body,
-      state
-    )
+      )
+      queue.useReadBudget(budget)
+    },
+    body,
+    state
   )
 }
 
@@ -1183,23 +1184,21 @@ interface ShellSource {
 /**
  * Створення рантайму (спека П4 §6.5): транзакція `READ ONLY` без
  * налаштувань. Тіло першим оператором шле гейт фактів ролі входу, роль
- * перемикає лише через `asRole` після нього. Значення — як у режимах читання
- * (Р-368-6); відмова — `CommandFailure`.
+ * перемикає лише через `asRole` після нього. Результат — сума, як у режимах
+ * читання (Р-368-6, Р-368-10).
  */
-export async function inStartTransaction<T>(
+export function inStartTransaction<T>(
   source: ShellSource,
   body: (tx: ShellBody) => Promise<T>
-): Promise<T> {
-  return valueOf(
-    await inReadOnly(
-      source,
-      MODES.start,
-      Infinity,
-      (raw, _phase, _commitSent, error) => startTerminal(raw, error),
-      async () => {},
-      body,
-      undefined
-    )
+): Promise<Sum<T>> {
+  return inReadOnly(
+    source,
+    MODES.start,
+    Infinity,
+    (raw, _phase, _commitSent, error) => startTerminal(raw, error),
+    async () => {},
+    body,
+    undefined
   )
 }
 
