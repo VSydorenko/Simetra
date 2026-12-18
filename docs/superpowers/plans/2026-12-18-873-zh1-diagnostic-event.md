@@ -73,13 +73,40 @@
 
 ## Задачі
 
-| # | Задача | Файли | Готово, коли | Після | Перевірка |
-| --- | --- | --- | --- | --- | --- |
-| 0 | Якорі й поправки спеки | план; частина «Сервер» §5.1 | `orient --plan` і `doc anchors` чисті; §5.1 має речення Р-Ж1-2, Р-Ж1-3, Р-Ж1-5, Р-Ж1-6, Р-Ж1-7, Р-Ж1-14 ; `doc lint` чистий | — | `doc anchors && doc lint` |
-| 1 | Подія, імена, класи, порт, мапа результату | `model/runtime/diagnostics.ts`, `model/runtime/index.ts`, тест `model/runtime/__tests__/diagnostics.test.ts` | інваріанти рядків 1–3 зелені й червоніють на своїх мутаціях; кожне ім'я таблиці має позитивний приклад, що проходить схему, і негативні: без обов'язкового підполя й з підполем поза дозволеним (кожен рядок `data.<вид>`, `journal.*`, `agent.call`, `client.error`, `runtime.buffer-overflow`); поля §5.1 з їхніми межами (регекси, довжини, `attributes` ≤ 16 ключів, `frames` ≤ 5 без `?`/`#`, `traceId`/`spanId` не всі нулі); `COMMAND_ERROR_OUTCOME` — дев'ять `failed`; типи порту й `CallContext` експортовано з `simetra/model` (тест імпортує з точки входу); typecheck і lint пакета зелені | 0 | `run-tests unit --filter diagnostics` |
-| 2 | `sqlstateOf`, безпечний читач, `causeOf` | `model/runtime/diagnostics.ts` (чи сусідній файл `operator-cause.ts`), тест | інваріанти рядків 4–7 зелені й червоніють на мутаціях; поля `database` — `sqlstate`, `message`, `detail`, `hint`, `where`, `schema`, `table`, `column`, `constraint`, `routine`; без рядкового `name` — `"Error"` | 1 | `run-tests unit --filter diagnostics` |
-| 3 | `initiator` у claims | `model/runtime/session.ts`, `model/__tests__/runtime-contracts.test.ts` | інваріант рядка 8 зелений і червоніє на мутації; повідомлення функції — у формі «Messages for agents»; `transaction.test.ts` зелений | 0 | `run-tests unit --filter runtime-contracts`, `run-tests unit --filter transaction` |
-| 4 | Кінець блоку | — | мутації інваріантів на закоміченому дереві, результат у тілі PR; `run-tests unit --changed` зелений; фінальне рев'ю (Opus, лінза безпеки й класифікації) без безпекової major | 1–3 | `run-tests unit --changed` |
+### Задача 0 — Якорі й поправки спеки
+
+- **Файли:** план; частина «Сервер» §5.1
+- **Готово, коли:** `orient --plan` і `doc anchors` чисті; §5.1 має речення Р-Ж1-2, Р-Ж1-3, Р-Ж1-5, Р-Ж1-6, Р-Ж1-7, Р-Ж1-14 ; `doc lint` чистий
+- **Після:** —
+- **Перевірка:** `doc anchors && doc lint`
+
+### Задача 1 — Подія, імена, класи, порт, мапа результату
+
+- **Файли:** `model/runtime/diagnostics.ts`, `model/runtime/index.ts`, тест `model/runtime/__tests__/diagnostics.test.ts`
+- **Готово, коли:** інваріанти рядків 1–3 зелені й червоніють на своїх мутаціях; кожне ім'я таблиці має позитивний приклад, що проходить схему, і негативні: без обов'язкового підполя й з підполем поза дозволеним (кожен рядок `data.<вид>`, `journal.*`, `agent.call`, `client.error`, `runtime.buffer-overflow`); поля §5.1 з їхніми межами (регекси, довжини, `attributes` ≤ 16 ключів, `frames` ≤ 5 без `?`/`#`, `traceId`/`spanId` не всі нулі); `COMMAND_ERROR_OUTCOME` — дев'ять `failed`; типи порту й `CallContext` експортовано з `simetra/model` (тест імпортує з точки входу); typecheck і lint пакета зелені
+- **Після:** 0
+- **Перевірка:** `run-tests unit --filter diagnostics`
+
+### Задача 2 — `sqlstateOf`, безпечний читач, `causeOf`
+
+- **Файли:** `model/runtime/diagnostics.ts` (чи сусідній файл `operator-cause.ts`), тест
+- **Готово, коли:** інваріанти рядків 4–7 зелені й червоніють на мутаціях; поля `database` — `sqlstate`, `message`, `detail`, `hint`, `where`, `schema`, `table`, `column`, `constraint`, `routine`; без рядкового `name` — `"Error"`
+- **Після:** 1
+- **Перевірка:** `run-tests unit --filter diagnostics`
+
+### Задача 3 — `initiator` у claims
+
+- **Файли:** `model/runtime/session.ts`, `model/__tests__/runtime-contracts.test.ts`
+- **Готово, коли:** інваріант рядка 8 зелений і червоніє на мутації; повідомлення функції — у формі «Messages for agents»; `transaction.test.ts` зелений
+- **Після:** 0
+- **Перевірка:** `run-tests unit --filter runtime-contracts`, `run-tests unit --filter transaction`
+
+### Задача 4 — Кінець блоку
+
+- **Файли:** —
+- **Готово, коли:** мутації інваріантів на закоміченому дереві, результат у тілі PR; `run-tests unit --changed` зелений; фінальне рев'ю (Opus, лінза безпеки й класифікації) без безпекової major
+- **Після:** 1–3
+- **Перевірка:** `run-tests unit --changed`
 
 Push після кожної задачі через `pr-gate open --draft` (перший раз — з `Closes #873`).
 
