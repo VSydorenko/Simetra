@@ -1077,6 +1077,50 @@ describe("CommandRuntime.readParts", () => {
     expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
   })
 
+  // Епоха — перший оператор тіла: тіло кинуло до неї, тож жодної частини
+  // воно не записало — помилка кожної, епохи немає (вихід `body` до епохи).
+  it("gives every part the error of a refused epoch statement, with no epoch", async () => {
+    const refused = { code: "53200", message: "out of memory" }
+    const { db, runtime, log } = await setup((text, params) =>
+      text.includes("row_version_epoch")
+        ? { error: refused }
+        : cards(text, params)
+    )
+    expect(await runtime.readParts(session, [card(OTHER), card(R2)])).toEqual({
+      epoch: null,
+      items: [
+        fail({ code: "command.internal" }),
+        fail({ code: "command.internal" }),
+      ],
+    })
+    expect(db.calls).toEqual([...opened(), ROLLBACK, { release: false }])
+    expect(log.mock.calls).toEqual([[{ kind: "database", error: refused }]])
+  })
+
+  it("gives every part command.internal when the epoch is not 64 hex, with no epoch, and logs the anomaly", async () => {
+    const { db, runtime, log } = await setup((text, params) =>
+      text.includes("row_version_epoch")
+        ? { rows: [{ epoch: "not hex" }] }
+        : cards(text, params)
+    )
+    expect(await runtime.readParts(session, [card(OTHER), card(R2)])).toEqual({
+      epoch: null,
+      items: [
+        fail({ code: "command.internal" }),
+        fail({ code: "command.internal" }),
+      ],
+    })
+    expect(db.calls).toEqual([...opened(), ROLLBACK, { release: false }])
+    expect(log.mock.calls).toEqual([
+      [
+        {
+          kind: "database",
+          error: new Error("row version epoch is not 64 hex"),
+        },
+      ],
+    ])
+  })
+
   const linkPart = (include: string[]): ReadPart => ({
     type: "query",
     query: { object: LINK, id: ID, include },
