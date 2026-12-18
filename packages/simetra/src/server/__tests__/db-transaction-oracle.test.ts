@@ -1845,6 +1845,8 @@ describe("the end of a transaction (Р-368-10): every combination of the product
   // не пише, тож кожна пише щонайбільше раз і прогін завершується (було:
   // запис перекидався між чергами без кінця).
   it("two ended queues: a host log that acts on both handles writes one entry per queue at every timing and settles", async () => {
+    // Кожна клітинка — окремо: червоний перелік називає всі.
+    const red: string[] = []
     for (const mode of MODES) {
       for (const timing of TIMINGS) {
         for (const method of lateMethodsOf(mode)) {
@@ -1878,19 +1880,23 @@ describe("the end of a transaction (Р-368-10): every combination of the product
           armed = true
           actOn(method, kept[0]![0], kept[0]![1])
           await settleHost()
-          expect(runaway, cell).toBe(false)
-          expect(log.map(entryKind), cell).toEqual(
-            method === "ctx" ? ["hook", "hook"] : ["shell", "shell"]
-          )
+          const kinds = log.map(entryKind)
+          const kind = method === "ctx" ? "hook" : "shell"
+          if (runaway) red.push(`${cell}: the journal ran without end`)
+          else if (kinds.join() !== [kind, kind].join()) {
+            red.push(`${cell}: ${kinds.length} entries [${kinds.join(", ")}]`)
+          }
         }
       }
     }
+    expect(red).toEqual([])
   })
 
   // Проти надмірної тиші: команда, яку хост почав із запису черги A, несе
   // ланцюг {A}, але сама в ньому не стоїть — її пізня дія пише свій запис П9
   // звичайно.
   it("a command the host log starts from a journal entry writes its own П9 entry as usual: the chain holds only the queues that wrote", async () => {
+    const red: string[] = []
     for (const mode of MODES) {
       for (const timing of TIMINGS) {
         const cell = `${mode} ${timing}`
@@ -1928,12 +1934,18 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         armed = true
         actOn("send", first, undefined)
         await settleHost()
-        expect(started, cell).toBeDefined()
         await started
-        expect(results, cell).toEqual([{ value: "value" }])
-        expect(log.map(entryKind), cell).toEqual(["shell", "shell"])
+        const kinds = log.map(entryKind)
+        if (JSON.stringify(results) !== JSON.stringify([{ value: "value" }])) {
+          red.push(
+            `${cell}: the command started from the journal got ${JSON.stringify(results)}`
+          )
+        } else if (kinds.join() !== "shell,shell") {
+          red.push(`${cell}: ${kinds.length} entries [${kinds.join(", ")}]`)
+        }
       }
     }
+    expect(red).toEqual([])
   })
 
   // Рішення архітекторки 16.12: повтор `40001`/`40P01` — вимір оракула.
