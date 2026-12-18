@@ -47,6 +47,10 @@ export const JUDGES = [
   "таблиця дій",
   "прив'язка",
   "одна поверхня",
+  "НТП: немає run",
+  // Ж3 моделі запису (`journal-model.ts`) у властивості з шапкою: лічильники
+  // кроків рахують його перевірки над міченими викликами.
+  "НВП (Ж3)",
 ] as const
 export type JudgeName = (typeof JUDGES)[number]
 
@@ -94,12 +98,6 @@ export interface JudgedCall {
   >
   /** The key was busy at the call: a call of it in flight, or a read of it held. */
   readonly busyAt: boolean
-  /**
-   * The row of the key was `removed` at the call: every answer «no row» of
-   * that episode may erase the key queue again (§6.5), which no public fact
-   * shows — so whether a refusal of the key was erased is unknown then.
-   */
-  readonly removedAt: boolean
   /** Predecessors whose `cancel` took effect while this call waited (`queued`). */
   readonly recounted: ReadonlySet<JudgedCall>
   /** It joined the journal (not refused before it, not a local noop). */
@@ -113,6 +111,8 @@ export interface JudgedCall {
   readonly erasedAt: () => number | undefined
   /** Its last attempt settled with a refusal (the server's or a local one). */
   readonly refused: () => boolean
+  /** What the server answered each `run` of its current attempt (`undefined` — not yet). */
+  readonly attemptRuns: () => readonly (string | undefined)[]
 }
 
 const IN_FLIGHT: ReadonlySet<string> = new Set(["queued", "pending"])
@@ -355,13 +355,18 @@ export function judgeReplaced(
     verdict(
       "І-поле: виклик",
       [older.subject, call.subject],
-      // За `removed` ключа стертість відмови невідома: стерту покриває будь-
-      // який новіший виклик.
-      covers(call, older) || (call.removedAt && call.seq > older.seq),
+      covers(call, older),
       () =>
         `call ${call.seq} replaced call ${older.seq}, which it does not cover`,
+      // ЗП-3 (В6): старий код замінює й відмову з базою викликом без бази —
+      // лише ту, чиї поля той виклик несе, у тій самій клітинці.
       () =>
-        older.base !== undefined && call.base === undefined ? "ЗП-3" : undefined
+        older.base !== undefined &&
+        call.base === undefined &&
+        sameCell(call, older) &&
+        Object.keys(older.values).every((f) => Object.hasOwn(call.values, f))
+          ? "ЗП-3"
+          : undefined
     )
 }
 
@@ -454,6 +459,27 @@ export function judgeActions(
           return "ЗП-4"
         return erased && key(has) === "cancel" ? "ЗП-4" : undefined
       }
+    )
+  }
+}
+
+/**
+ * НТП (§5.8, В3): a refusal `conflict` held in the journal came from the
+ * server's answer to its last `run`, or the attempt sent none — the start
+ * pre-check refused it locally; a `run` the server answered otherwise never
+ * turns into `conflict`.
+ */
+export function judgeNoRun(calls: readonly JudgedCall[], verdict: Verdict) {
+  for (const c of calls) {
+    if (c.status()?.state !== "conflict" || !c.inJournal()) continue
+    const runs = c.attemptRuns()
+    const last = runs[runs.length - 1]
+    verdict(
+      "НТП: немає run",
+      [c.subject],
+      runs.length === 0 || last === "command.conflict",
+      () =>
+        `call ${c.seq} conflict after runs answered ${runs.map(String).join(",")}`
     )
   }
 }

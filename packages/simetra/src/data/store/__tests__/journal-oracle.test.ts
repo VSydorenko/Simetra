@@ -18,6 +18,7 @@ import {
 import { JOURNAL_EXCEPTIONS } from "./journal-invariants"
 import {
   EXCEPTION_JUDGES,
+  NVP_STEPS,
   STEP_VERDICTS,
   journalJudgements,
   journalJudges,
@@ -102,14 +103,20 @@ describe("journal model (Б0 #864): the judges on every step", () => {
       })
       for (const s of STIMULI) {
         expect(judgementsOf(s).judged, `${s}: no judgement`).toBeGreaterThan(0)
-        for (const judge of STEP_VERDICTS[s])
+        for (const judge of STEP_VERDICTS[s] ?? [])
           expect(
             judgementsOf(s).demandingBy[judge] ?? 0,
             `${s}: no demanding judgement of ${judge}`
           ).toBeGreaterThan(0)
       }
-      for (const s of SUB_STIMULI)
+      for (const s of SUB_STIMULI) {
         expect(judgementsOf(s).judged, `${s}: no judgement`).toBeGreaterThan(0)
+        for (const judge of STEP_VERDICTS[s] ?? [])
+          expect(
+            judgementsOf(s).demandingBy[judge] ?? 0,
+            `${s}: no demanding judgement of ${judge}`
+          ).toBeGreaterThan(0)
+      }
       for (const e of JOURNAL_EXCEPTIONS)
         for (const judge of EXCEPTION_JUDGES[e])
           expect(
@@ -202,6 +209,36 @@ describe("journal model (Б0 #864): the judges on every step", () => {
     expect(judgementsOf("В18.unknown").judged).toBe(0)
   })
 
+  // Сид 140222986: дельта над власником `removed` замінила дельту іншого поля
+  // того самого рядка. Стертою відмову робить лише відома відповідь «рядка
+  // немає» після її виклику; тоді її покриває будь-який новіший виклик.
+  it("a delta over a removed owner replaces only a refusal an answer «no row» erased", async () => {
+    resetJournalJudgements()
+    const line = (field: "qty" | "comment", value: unknown): Step => ({
+      t: "line",
+      line: 0,
+      field,
+      value,
+    })
+    for (const beforeWrite of [false, true])
+      await runJournal(
+        [
+          { t: "foreignLine", line: 0, field: "qty", value: 1 },
+          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "refresh" },
+          { t: "drain" },
+          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "answer", pick: 0, how: "failed" },
+          { t: "remove", k: 0 },
+          line("qty", 1),
+          { t: "remove", k: 1 },
+          line("comment", "p"),
+        ],
+        beforeWrite
+      )
+    expect(journalJudgements.judges["І-поле: виклик"]).toBeGreaterThan(0)
+  })
+
   it("every stimulus has a directed scenario", () => {
     const named = new Set(Object.values(SCENARIO_STIMULI).flat())
     expect([...STIMULI, ...SUB_STIMULI].filter((s) => !named.has(s))).toEqual(
@@ -218,8 +255,13 @@ describe("journal model (Б0 #864): the judges on every step", () => {
  * final drain and `judgeEnd`, then close.
  */
 async function runHeader(steps: readonly Step[], beforeWrite: boolean) {
-  const model = journalWriteModel()
-  const run = await createJournalRun({ beforeWrite, hooks: [model.hooks] })
+  const judges = journalJudges()
+  // НВП — це Ж3: кожна його перевірка — судження над міченими викликами.
+  const model = journalWriteModel((calls) => judges.credit(calls, "НВП (Ж3)"))
+  const run = await createJournalRun({
+    beforeWrite,
+    hooks: [model.hooks, judges.hooks],
+  })
   try {
     for (const step of steps) await run.step(step)
     await run.step({ t: "drain" })
@@ -229,6 +271,8 @@ async function runHeader(steps: readonly Step[], beforeWrite: boolean) {
   }
   model.closed()
   expect(model.violations).toEqual([])
+  expect(judges.violations).toEqual([])
+  judges.finish()
   return run
 }
 
@@ -243,6 +287,7 @@ describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
     "the pinned header run judges every Ж3 state and Ж4 at the journal limit",
     async () => {
       resetWriteCounters()
+      resetJournalJudgements()
       let limitRuns = 0
       await fc.assert(
         fc.asyncProperty(HEADER_STEPS, fc.boolean(), async (steps, bw) => {
@@ -254,6 +299,11 @@ describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
       )
       expect(limitRuns).toBeGreaterThan(0)
       expect(unseenJournalStates()).toEqual([])
+      for (const s of NVP_STEPS)
+        expect(
+          judgementsOf(s).demandingBy["НВП (Ж3)"] ?? 0,
+          `${s}: no judgement of НВП (Ж3)`
+        ).toBeGreaterThan(0)
     },
     BUDGET_MS
   )

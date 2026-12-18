@@ -39,7 +39,10 @@ export interface JournalWriteModel {
   readonly closed: () => void
 }
 
-export function journalWriteModel(): JournalWriteModel {
+export function journalWriteModel(
+  /** Each check of Ж3 over the calls it judged (the step counters of НВП). */
+  judged?: (calls: readonly CallRecord[]) => void
+): JournalWriteModel {
   const violations: string[] = []
   let model: ReturnType<typeof createWriteModel> | undefined
   let label = "setup"
@@ -217,6 +220,11 @@ export function journalWriteModel(): JournalWriteModel {
         if (arrived === undefined) return
         arrived.answered = true
         if (run.outcome === "command.stale-client") staled = true
+        // Відповідь «рядка немає» на `run` стирає чергу ключа (як відповідь
+        // читання для слота `removed`): модель мітить її виклики, поки вони
+        // ще неосілі.
+        if (run.outcome === "command.forbidden" && run.key !== undefined)
+          writes.mayErase(run.key)
         const bound = arrived.bound
         if (bound === undefined || run.outcome === undefined) return
         bound.answer = run.outcome
@@ -241,7 +249,9 @@ export function journalWriteModel(): JournalWriteModel {
         label = `step ${index}`
         writes.bind()
         noteErasures()
+        const before = violations.length
         writes.judgeJournal(flag)
+        if (violations.length === before) judged?.([...made.keys()])
       },
       closing: () => {
         for (const c of made.values())

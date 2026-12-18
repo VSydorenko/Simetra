@@ -120,9 +120,9 @@ const refusedAt = new WeakMap<CallRecord, number>()
 /**
  * A read of the key the model holds that the fake received after the refusal
  * of `c`: the confirming re-read of that refusal holds the key (§7.1 «Черга
- * ключа»).
+ * ключа»). One predicate for the step В7 and the path of ЗП-3 (a busy key).
  */
-const heldReread = (facts: JournalFacts, c: CallRecord) => {
+export const heldReread = (facts: JournalFacts, c: CallRecord) => {
   const from = refusedAt.get(c)
   if (from === undefined) return false
   return facts.fake.pending.some((r) => {

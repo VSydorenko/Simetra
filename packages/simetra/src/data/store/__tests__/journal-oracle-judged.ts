@@ -10,6 +10,7 @@ import {
   judgeCovered,
   judgeFull,
   judgeReplaced,
+  judgeNoRun,
   judgeSurface,
   judgeWire,
   judgeWrite,
@@ -40,8 +41,10 @@ import {
   countErase,
   countRunArrived,
   countStatuses,
+  heldReread,
   type StepTag,
   type Stimulus,
+  type SubStimulus,
 } from "./journal-oracle-tags"
 
 /*
@@ -80,10 +83,13 @@ export const EXCEPTION_JUDGES: Readonly<
   "ЗП-5": ["НТП (б)"],
 }
 
-export const STEP_VERDICTS: Readonly<Record<Stimulus, readonly JudgeName[]>> = {
+export const STEP_VERDICTS: Readonly<
+  Record<Stimulus, readonly JudgeName[]> &
+    Partial<Record<SubStimulus, readonly JudgeName[]>>
+> = {
   В1: ["таблиця дій"],
   В2: ["таблиця дій"],
-  В3: ["одна поверхня"],
+  В3: ["НТП: немає run"],
   В4: ["НТП (а)", "одна поверхня"],
   В5: ["таблиця дій"],
   В6: ["І-поле"],
@@ -93,12 +99,17 @@ export const STEP_VERDICTS: Readonly<Record<Stimulus, readonly JudgeName[]>> = {
   В10: ["прив'язка"],
   В11: ["прив'язка", "НТП (а)"],
   В12: ["прив'язка"],
+  // `held`: дія зі статусу іншої спроби чи заміненої відмови нічого не робить.
+  "В12.attempt": ["прив'язка"],
+  "В12.replaced": ["прив'язка"],
   В13: ["НТП (а)"],
   В14: ["І-поле"],
   В15: ["І-поле"],
   В16: ["І-поле", "таблиця дій"],
   В17: ["І-поле"],
   В18: ["НТП (б)"],
+  // Гілка скасованого попередника: клітинка — база, НТП (а) вимоглива.
+  "В18.cancel": ["НТП (а)"],
   В19: ["НТП (б)"],
   В20: ["прив'язка"],
   В21: ["НТП (б)"],
@@ -153,6 +164,36 @@ const JUDGED_METHOD = {
 
 const IN_FLIGHT: ReadonlySet<string> = new Set(["queued", "pending"])
 
+/**
+ * The steps whose verdict names НВП (the plan's table «Кроки й вердикт»):
+ * НВП is Ж3, which judges only the header property, so each of them gets a
+ * judgement of Ж3 there. В21 (line deltas only) has no НВП by §5.8.
+ */
+export const NVP_STEPS: readonly Stimulus[] = [
+  "В1",
+  "В2",
+  "В3",
+  "В4",
+  "В5",
+  "В6",
+  "В7",
+  "В8",
+  "В9",
+  "В10",
+  "В11",
+  "В12",
+  "В13",
+  "В14",
+  "В15",
+  "В18",
+  "В19",
+  "В20",
+  "В22",
+  "В23",
+  "А1",
+  "А2",
+]
+
 /** The judges as an observer of one journal run, and what they saw. */
 export interface JournalJudges {
   readonly hooks: (facts: JournalFacts) => JournalHooks
@@ -160,6 +201,8 @@ export interface JournalJudges {
   readonly violations: string[]
   /** Adds this run's judgements to `journalJudgements` by the steps tagged. */
   readonly finish: () => void
+  /** A demanding judgement another judge made over these calls (Ж3 of the header property). */
+  readonly credit: (calls: readonly object[], judge: JudgeName) => void
 }
 
 export function journalJudges(): JournalJudges {
@@ -170,6 +213,8 @@ export function journalJudges(): JournalJudges {
     label: JournalException | undefined
   }[] = []
   const tags = new WeakMap<object, Set<StepTag>>()
+  /** The action events of each call (the subjects of В8–В12, В20, В23). */
+  const eventsOf = new WeakMap<object, object[]>()
   const tag = (subject: object, step: StepTag) => {
     const set = tags.get(subject) ?? new Set<StepTag>()
     set.add(step)
@@ -216,25 +261,6 @@ export function journalJudges(): JournalJudges {
     const j = (c: CallRecord) => judged.get(c)!
     const fieldOf = (c: CallRecord) =>
       c.method === "line" ? undefined : Object.keys(c.values)[0]
-    /** The read log length at the last server refusal of a `run` of each key. */
-    const refusedAt = new Map<Key, number>()
-    /**
-     * The confirming re-read of a refusal holds the key (§7.1 «Черга
-     * ключа»): the fake holds a read of that key it received after the
-     * server's last refusal of a `run` of it.
-     */
-    const rereadHeld = (k: Key) => {
-      const from = refusedAt.get(k)
-      return (
-        from !== undefined &&
-        facts.fake.pending.some((r) => {
-          const q = r.query as { id?: unknown } | undefined
-          const byKey = q?.id === k || keysOf(r.query).some((key) => key === k)
-          return byKey && facts.fake.log.indexOf(r.log) >= from
-        })
-      )
-    }
-
     const adapt = (c: CallRecord): JudgedCall => {
       const before = new Map<
         JudgedCall,
@@ -257,9 +283,8 @@ export function journalJudges(): JournalJudges {
         before,
         busyAt:
           [...c.before.values()].some((s) => IN_FLIGHT.has(s)) ||
-          rereadHeld(c.key),
+          facts.calls.some((p) => p.key === c.key && heldReread(facts, p)),
         recounted: own,
-        removedAt: facts.rowOf(c.key)?.state === "removed",
         accepted: () => {
           const s = firstState.get(c)?.state
           return (
@@ -279,22 +304,55 @@ export function journalJudges(): JournalJudges {
           const result = m === undefined ? undefined : c.results.get(m)
           return result !== undefined && !result.ok
         },
+        attemptRuns: () =>
+          c.runs.slice(attemptFrom.get(c) ?? 0).map((r) => r.outcome),
       }
     }
     /** Calls whose first status was a refusal held in the journal (`failed` with `cancel`). */
     const acceptedFailed = new Set<CallRecord>()
 
     const all = () => facts.calls.map(j)
-    const removedKeys = new Set<Key>()
-    const markErased = (k: Key) => {
+    /** The index in `runs` of a call where its current attempt (`retry`) began. */
+    const attemptFrom = new Map<CallRecord, number>()
+    /** Marks erased the calls of the key in the journal now (`purge`, an answer «no row»). */
+    const markErased = (k: Key, except?: CallRecord) => {
       for (const c of facts.calls)
-        if (c.key === k && facts.inJournal(c) && !erasedAt.has(c))
+        if (
+          c.key === k &&
+          c !== except &&
+          facts.inJournal(c) &&
+          !erasedAt.has(c)
+        )
           erasedAt.set(c, facts.step())
+    }
+    /**
+     * Стирання відоме лише з відповіді «рядка немає» на читання ключа (картка
+     * чи список рівно з цим ключем), який вигляд показує `removed`, чи на
+     * його `run` (§6.5): кожна така відповідь стирає чергу ключа знову. Вона
+     * стирає лише виклики, зроблені до неї, — тож сканування йде до кожного
+     * виклику й наприкінці кроку.
+     */
+    const answered = new Set<object>()
+    const scanNoRow = () => {
+      for (const r of facts.fake.log) {
+        if (r.response === undefined || answered.has(r)) continue
+        answered.add(r)
+        if (!("rows" in r.response) || r.response.rows.length > 0) continue
+        const q = r.query as { id?: unknown } | undefined
+        const keys = keysOf(r.query)
+        const k = q?.id ?? (keys.length === 1 ? keys[0] : undefined)
+        // Відповідь стирає чергу лише рядка, який сховище тримало: вигляд
+        // ключа тепер показує його `removed`.
+        const key = KEYS.find((x) => x === k)
+        if (key !== undefined && facts.rowOf(key)?.state === "removed")
+          markErased(key)
+      }
     }
 
     return {
       call: (made) => {
         at = `step ${facts.step()} call ${made.seq}`
+        scanNoRow()
         judged.set(made, adapt(made))
         countCall(facts, made, tag)
       },
@@ -344,8 +402,10 @@ export function journalJudges(): JournalJudges {
       answered: (run) => {
         at = `step ${facts.step()} answer ${run.seq}`
         countAnswer(facts, run, tag)
-        if (run.key !== undefined && run.outcome !== "ok")
-          refusedAt.set(run.key, facts.fake.log.length)
+        // Відповідь «рядка немає» на `run` стирає решту черги ключа; виклик
+        // самого `run` осідає відмовою зі своїми полями.
+        if (run.outcome === "command.forbidden" && run.key !== undefined)
+          markErased(run.key, run.call)
         // Журнал записів фейка — у суддів його вигляд; власний запис судиться,
         // щойно ліг.
         for (const w of facts.writes.slice(writes.length)) {
@@ -388,6 +448,7 @@ export function journalJudges(): JournalJudges {
       act: (snap, what, source) => {
         const event = {}
         const c = snap.call
+        eventsOf.set(c, [...(eventsOf.get(c) ?? []), event])
         countAct(facts, snap, what, event, tag)
         const surface =
           source === "row" && snap.row?.mutation?.id === snap.status.id
@@ -411,6 +472,8 @@ export function journalJudges(): JournalJudges {
               facts.statusOf(n)?.state === "queued"
             )
               recounted.get(n)!.add(j(c))
+        // Нова спроба `retry` шле свої `run` після цієї миті.
+        if (what === "retry" && held) attemptFrom.set(c, c.runs.length)
         acted.push({
           event,
           snap,
@@ -447,14 +510,7 @@ export function journalJudges(): JournalJudges {
       step: (_s, index) => {
         at = `step ${index}`
         countStatuses(facts, tag)
-        // Стирання `removed`: рядок ключа у вигляді став `removed` — поля
-        // стирає перехід, а не виклик, зроблений уже над `removed`.
-        for (const k of KEYS) {
-          const now = facts.rowOf(k)?.state === "removed"
-          if (now && !removedKeys.has(k)) markErased(k)
-          if (now) removedKeys.add(k)
-          else removedKeys.delete(k)
-        }
+        scanNoRow()
         for (const a of acted) {
           const c = a.snap.call
           const status = facts.statusOf(c)
@@ -484,6 +540,7 @@ export function journalJudges(): JournalJudges {
         judgeCovered(calls, verdict)
         judgeActions(calls, facts.rowOf, verdict)
         judgeSurface(calls, KEYS, facts.rowOf, verdict)
+        judgeNoRun(calls, verdict)
       },
     }
   }
@@ -512,5 +569,15 @@ export function journalJudges(): JournalJudges {
     records.length = 0
   }
 
-  return { hooks, violations, finish }
+  // Ж3 судить виклик і після дії над ним: судження йде й на крок дії.
+  const credit = (calls: readonly object[], judge: JudgeName) => {
+    for (const c of calls)
+      records.push({
+        subjects: [c, ...(eventsOf.get(c) ?? [])],
+        judge,
+        label: undefined,
+      })
+  }
+
+  return { hooks, violations, finish, credit }
 }
