@@ -281,6 +281,7 @@ describe("mode write", () => {
         failure: new CommandFailure({ code: "command.internal" }),
         destroy: true,
       }),
+      exit: "end",
     })
     expect(db.calls.at(-1)).toEqual({ release: true })
   })
@@ -307,6 +308,7 @@ describe("mode write", () => {
         commitUnknown: true,
         destroy: true,
       }),
+      exit: "end",
     })
     expect(db.calls.at(-1)).toEqual({ release: true })
   })
@@ -327,6 +329,7 @@ describe("mode write", () => {
         failure: new CommandFailure({ code: "command.nested" }),
         retry: false,
       }),
+      exit: "body",
     })
     expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
     expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(false)
@@ -355,10 +358,13 @@ describe("mode write", () => {
       }
     )
     expect(refused).toEqual(new CommandFailure({ code: "command.nested" }))
+    // Тіло вже вийшло: пізня відмова до межі — ознака «тіло лишило роботу»,
+    // `command.internal` (Р-368-7 (16)), а не код самої відмови.
     expect(outcome).toEqual({
       terminal: expect.objectContaining({
-        failure: new CommandFailure({ code: "command.nested" }),
+        failure: new CommandFailure({ code: "command.internal" }),
       }),
+      exit: "end",
     })
     expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(false)
     expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
@@ -391,6 +397,7 @@ describe("mode write", () => {
       terminal: expect.objectContaining({
         failure: new CommandFailure({ code: "command.nested" }),
       }),
+      exit: "end",
     })
     expect(db.calls.some((c) => "text" in c && c.text === "SELECT 2")).toBe(
       false
@@ -412,6 +419,7 @@ describe("mode write", () => {
       terminal: expect.objectContaining({
         failure: new CommandFailure({ code: "command.timeout" }),
       }),
+      exit: "end",
     })
     expect(outcome).not.toHaveProperty("terminal.commitUnknown")
     expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(false)
@@ -432,6 +440,7 @@ describe("mode write", () => {
       terminal: expect.objectContaining({
         failure: new CommandFailure({ code: "command.nested" }),
       }),
+      exit: "body",
     })
   })
 })

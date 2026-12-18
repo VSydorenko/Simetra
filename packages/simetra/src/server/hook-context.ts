@@ -29,7 +29,7 @@ import type { Transaction } from "./db-transaction"
 export interface Frame {
   /** Знімається, коли команда завершилась: далі виклики — не вкладені. */
   readonly command: { active: boolean }
-  readonly tx: Pick<Transaction, "abort" | "close">
+  readonly tx: Pick<Transaction, "refuse">
   readonly depth: number
 }
 
@@ -77,7 +77,7 @@ export function outsideCommand<T>(work: () => T): T {
 export function rejectNested(): void {
   const frame = frames.getStore()
   if (frame?.command.active === true) {
-    frame.tx.abort({ code: "command.nested" })
+    throw frame.tx.refuse({ code: "command.nested" })
   }
 }
 
@@ -128,15 +128,13 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
   const valid = () => scope.live && frames.getStore()?.tx === tx
   const misuse = (what = "hook context used outside its hook") => {
     tx.state.log({ kind: "hook", error: new Error(what) })
-    const failure = new CommandFailure(INTERNAL)
     // Відмова закриває чергу команди, у чиєму контексті стався виклик,
     // перехопивши її, хук не закомітить команду без цієї дії.
     // Після завершення команди — лише журнал.
     const frame = frames.getStore()
-    if (frame?.command.active === true) {
-      frame.tx.close({ failure, retry: false, destroy: false })
-    }
-    return failure
+    return frame?.command.active === true
+      ? frame.tx.refuse(INTERNAL)
+      : new CommandFailure(INTERNAL)
   }
   const track = <R>(work: () => Promise<R>): Promise<R> => {
     let promise: Promise<R>

@@ -841,7 +841,8 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
  * порядку чи має одну відому форму, спостереження: клас не накриває жодного
  * зеленого прогону (окремий тест), тож новий дефект у тій самій комбінації
  * лишається видимим, поки форма його відхилення інша. Тест класу —
- * `it.fails`: він червоніє, щойно клас стане зеленим, і тоді стає звичайним `it`.
+ * `it.fails`: він червоніє, щойно клас стане зеленим, і тоді запис класу й
+ * його пін видаляють — клітинки тримає тест «поза класами».
  */
 interface RedClass {
   id: string
@@ -849,123 +850,7 @@ interface RedClass {
 }
 const codeOf = (o: Observed) =>
   o.result !== undefined && "code" in o.result ? o.result.code : undefined
-/**
- * Відхилення лише в журналі: бракує записів `entry`, яких вимагає журнал за
- * подією (П9, П10); результат, порт і решта журналу — як за вироком.
- */
-const onlyMissing = (o: Observed, x: Expected, entry: unknown) =>
-  sameLog(o, x) !== undefined &&
-  JSON.stringify(o.result) === JSON.stringify(x.result) &&
-  sameCalls(o, x) &&
-  sameLog(o, { ...x, logs: x.logs.filter((l) => l !== entry) }) === undefined
-/** Відхилення лише в коді результату: порт і решта — як за вироком. */
-const onlyCode = (o: Observed, x: Expected, code: string) =>
-  codeOf(o) === code && sameCalls(o, x)
-const lateSend = (e: Eager) =>
-  e.state === "late" && (e.late === "send" || e.late === "asRole")
-const DESTROY_KINDS: ReadonlySet<Kind> = new Set([
-  "no-sqlstate",
-  "lost",
-  "25P03",
-  "25P04",
-])
-const RED_CLASSES: readonly RedClass[] = [
-  // П3, рядок (16): пізня дія ручки, що не оператор (`abort`, `close`), до
-  // межі — її код займає пам'ять замість ознаки «тіло лишило роботу».
-  {
-    id: "(16): late abort/close before the boundary takes the memory",
-    covers: (e, _lazy, o, x) =>
-      e.state === "late" &&
-      (e.late === "abort" || e.late === "close") &&
-      e.exit === "returned" &&
-      lateBeforeBoundary(o) &&
-      onlyCode(o, x, LATE_FAILURE.code),
-  },
-  // П3 і ознака знищення разом: пізня дія ручки встала, поки нижча межа
-  // перед `COMMIT` чекала відповіді, а та відмовила класом знищення — код
-  // пізньої дії займає пам'ять, і відмова прелюдії вже не знищує з'єднання.
-  {
-    id: "(16) and (15): late abort/close during the COMMIT prelude, destroy flag lost",
-    covers: (e, _lazy, o, x) =>
-      e.state === "late" &&
-      (e.late === "abort" || e.late === "close") &&
-      e.exit === "returned" &&
-      e.site === "prelude" &&
-      lateAfterPrelude(o) &&
-      codeOf(o) === LATE_FAILURE.code &&
-      x.calls.at(-1) === "destroy" &&
-      o.calls.slice(0, x.calls.length - 1).join(" ") ===
-        x.calls.slice(0, -1).join(" ") &&
-      o.calls[x.calls.length - 1] === "ROLLBACK",
-  },
-  // П9: дія тіла після виходу відмовляє із записом у журнал, коли тіло не
-  // кинуло; база не пише.
-  {
-    id: "journal by event (П9): late action refused without an entry",
-    covers: (e, _lazy, o, x) =>
-      (e.state === "late" || e.state === "then") &&
-      onlyMissing(o, x, SHELL_ENTRY),
-  },
-  // П10: виняток тіла, що не `CommandFailure`, — запис і тоді, коли пам'ять
-  // уже вирішила відмову (В2); база пише його лише без записаної відмови.
-  {
-    id: "journal by event (П10): body exception not logged after a recorded refusal",
-    covers: (e, _lazy, o, x) =>
-      e.exit === "threw-other" &&
-      x.row === "В2" &&
-      onlyMissing(o, x, BODY_ERROR),
-  },
-  {
-    id: "A1 (12): operator through .then",
-    covers: (e) =>
-      e.state === "then" && (e.exit === "returned" || !isWrite(e.mode)),
-  },
-  {
-    id: "A2 (13): late send after a throwing body",
-    covers: (e) => lateSend(e) && e.exit !== "returned" && !isWrite(e.mode),
-  },
-  {
-    id: "(12): late send after a returned body",
-    covers: (e, _lazy, o) =>
-      lateSend(e) && e.exit === "returned" && lateBeforeBoundary(o),
-  },
-  // Відхилення — у результаті чи порту: виняток `threw-other` і відмова
-  // `53200` мають той самий код без знищення, тож там клас зелений.
-  {
-    id: "(18) and (15): write, body exception recorded before the drain",
-    covers: (e, lazy, o, x) =>
-      isWrite(e.mode) &&
-      e.exit.startsWith("threw") &&
-      // Відмова настає після кидка тіла: `x` у польоті чи нижча межа `x` з
-      // черги (рішення (б): прелюдія — оператор оболонки, її відповідь чекаємо).
-      ((e.state === "in-flight" && e.site === "body") ||
-        (e.state === "queued-prelude" && e.site === "prelude")) &&
-      lazy.kind !== "ok" &&
-      (JSON.stringify(o.result) !== JSON.stringify(x.result) ||
-        !sameCalls(o, x)),
-  },
-  {
-    id: "(15): write, destroy flag lost after the first refusal",
-    covers: (e, lazy) =>
-      isWrite(e.mode) &&
-      e.exit === "abort" &&
-      // Відмова класу знищення настає після `abort`: `x` у польоті чи
-      // нижча межа `x` з черги.
-      ((e.state === "in-flight" && e.site === "body") ||
-        (e.state === "queued-prelude" && e.site === "prelude")) &&
-      DESTROY_KINDS.has(lazy.kind),
-  },
-  {
-    id: "(17): read, queued operator runs after a throwing body",
-    // `x` (чи його нижча межа) справді пішов до порту після виходу тіла: з
-    // вичерпаним бюджетом він відмовляє `BudgetExpired` без порту, і клас зелений.
-    covers: (e, _lazy, o) =>
-      !isWrite(e.mode) &&
-      e.exit.startsWith("threw") &&
-      (e.state === "queued" || e.state === "queued-prelude") &&
-      o.calls.slice(o.bodyExit).some((c) => c === "x" || c === "prelude"),
-  },
-]
+const RED_CLASSES: readonly RedClass[] = []
 const classOf = (e: Eager, lazy: Lazy, o: Observed, x: Expected) =>
   RED_CLASSES.find((c) => c.covers(e, lazy, o, x))?.id
 
@@ -1087,44 +972,7 @@ const pinOf = (id: string) => {
  * новий чи зниклий рядок у класі змінює відбиток. Задача 11 оновлює запис
  * класу разом зі зміною коду, що його зачіпає.
  */
-const RED_PINS: Record<string, { lines: number; digest: string }> = {
-  "(16): late abort/close before the boundary takes the memory": {
-    lines: 972,
-    digest: "232331f8ea5bc788",
-  },
-  "(16) and (15): late abort/close during the COMMIT prelude, destroy flag lost":
-    { lines: 840, digest: "4a0d238458828d10" },
-  "journal by event (П9): late action refused without an entry": {
-    lines: 6086,
-    digest: "1104d61440eeded2",
-  },
-  "journal by event (П10): body exception not logged after a recorded refusal":
-    { lines: 520, digest: "ece670722da5e958" },
-  "A1 (12): operator through .then": {
-    lines: 42472,
-    digest: "c340cccde8379523",
-  },
-  "A2 (13): late send after a throwing body": {
-    lines: 36692,
-    digest: "248e9b9b0c4a5375",
-  },
-  "(12): late send after a returned body": {
-    lines: 10262,
-    digest: "a3c3603aa4a8e58e",
-  },
-  "(18) and (15): write, body exception recorded before the drain": {
-    lines: 1680,
-    digest: "86dab78da33f5474",
-  },
-  "(15): write, destroy flag lost after the first refusal": {
-    lines: 448,
-    digest: "b5b29cea470da4b0",
-  },
-  "(17): read, queued operator runs after a throwing body": {
-    lines: 1864,
-    digest: "2bb85a7ec7a218a5",
-  },
-}
+const RED_PINS: Record<string, { lines: number; digest: string }> = {}
 
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ["performance"] })
@@ -1203,7 +1051,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
   })
 
   // Червоні на базі класи: кожен має контрприклад; тест стане червоним, коли
-  // клас позеленіє (тоді — звичайний `it`).
+  // клас позеленіє (тоді запис класу видаляють).
   it.fails.each(RED_CLASSES.map((c) => c.id))("red class: %s", (id) => {
     const red = reds.filter((r) => r.redClass === id)
     expect(red.slice(0, 10).map(describeRed), `${red.length} red`).toEqual([])

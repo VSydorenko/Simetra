@@ -1610,6 +1610,7 @@ describe("statement queue", () => {
       terminal: expect.objectContaining({
         failure: new CommandFailure({ code: "command.internal" }),
       }),
+      exit: "end",
     })
     const texts = db.calls.flatMap((c) => ("text" in c ? [c.text] : []))
     expect(texts).toContain("first")
