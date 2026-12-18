@@ -965,11 +965,6 @@ const RED_CLASSES: readonly RedClass[] = [
       (e.state === "queued" || e.state === "queued-prelude") &&
       o.calls.slice(o.bodyExit).some((c) => c === "x" || c === "prelude"),
   },
-  {
-    id: "(14): host log calls the runtime",
-    covers: (e, lazy, o) =>
-      isWrite(e.mode) && lazy.hostLog && codeOf(o) === "command.nested",
-  },
 ]
 const classOf = (e: Eager, lazy: Lazy, o: Observed, x: Expected) =>
   RED_CLASSES.find((c) => c.covers(e, lazy, o, x))?.id
@@ -1100,22 +1095,22 @@ const RED_PINS: Record<string, { lines: number; digest: string }> = {
   "(16) and (15): late abort/close during the COMMIT prelude, destroy flag lost":
     { lines: 840, digest: "4a0d238458828d10" },
   "journal by event (П9): late action refused without an entry": {
-    lines: 5866,
-    digest: "4cb519e592dfd13c",
+    lines: 6086,
+    digest: "1104d61440eeded2",
   },
   "journal by event (П10): body exception not logged after a recorded refusal":
-    { lines: 460, digest: "5da82d2127e974d6" },
+    { lines: 520, digest: "ece670722da5e958" },
   "A1 (12): operator through .then": {
-    lines: 43960,
-    digest: "038b7586470ddc78",
+    lines: 42472,
+    digest: "c340cccde8379523",
   },
   "A2 (13): late send after a throwing body": {
     lines: 36692,
     digest: "248e9b9b0c4a5375",
   },
   "(12): late send after a returned body": {
-    lines: 11374,
-    digest: "3edb83680ac20f21",
+    lines: 10262,
+    digest: "a3c3603aa4a8e58e",
   },
   "(18) and (15): write, body exception recorded before the drain": {
     lines: 1680,
@@ -1128,10 +1123,6 @@ const RED_PINS: Record<string, { lines: number; digest: string }> = {
   "(17): read, queued operator runs after a throwing body": {
     lines: 1864,
     digest: "2bb85a7ec7a218a5",
-  },
-  "(14): host log calls the runtime": {
-    lines: 2504,
-    digest: "956e2416343674a3",
   },
 }
 

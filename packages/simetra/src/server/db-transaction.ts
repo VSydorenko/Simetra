@@ -133,6 +133,26 @@ export const readSetupStatement = (
   statement(READ_SETUP_TEXT, claims, String(statementMs), String(guardMs), role)
 
 /**
+ * Відмова спроби й запис журналу, якого вона вимагає. Мапер запису не пише:
+ * черга спершу записує відмову, потім журнал (Р-368-15) — хост-`log`, що
+ * кличе рантайм, інакше заступив би відмову бази кодом `command.nested`.
+ */
+interface Refusal {
+  terminal: Terminal
+  entry: LogEntry | undefined
+}
+
+/** Запис журналу за правилом мапера: `logsDatabaseError`. */
+const entryOf = (
+  raw: unknown,
+  error: DatabaseError,
+  mapped: CommandError
+): LogEntry | undefined =>
+  logsDatabaseError(error, mapped)
+    ? { kind: "database", error: raw }
+    : undefined
+
+/**
  * Помилка порту як відмова спроби. Кожен `command.internal` мапінгу йде в
  * журнал з повною помилкою: назовні — лише код. `commitSent` — помилка
  * прийшла на `COMMIT`, уже надісланий базі; `deletes` — об'єкти фаз
@@ -145,7 +165,7 @@ function terminalOf(
   commitSent: boolean,
   error: DatabaseError = normalizeError(raw),
   deletes: readonly RuntimeObject[] = []
-): Terminal {
+): Refusal {
   const { code } = error
   const sessionTimeout = SESSION_TIMEOUT_CODES.has(code ?? "")
   // Сесія закрита після надсилання `COMMIT`: фіксацію могло бути виконано до
@@ -156,11 +176,10 @@ function terminalOf(
   // бази з іншим SQLSTATE на `COMMIT` — відомий відкат і мапиться як завжди.
   const closed = error.connectionLost || sessionTimeout || code === undefined
   let terminal: Omit<Terminal, "code">
+  let entry: LogEntry | undefined
   if (commitSent && closed) {
     const mapped: CommandError = { code: "command.unavailable" }
-    if (logsDatabaseError(error, mapped)) {
-      state.log({ kind: "database", error: raw })
-    }
+    entry = entryOf(raw, error, mapped)
     terminal = {
       failure: new CommandFailure(mapped),
       retry: false,
@@ -183,16 +202,17 @@ function terminalOf(
     }
   } else {
     const mapped = mapDatabaseError(error, state.catalog, phase, deletes)
-    if (logsDatabaseError(error, mapped)) {
-      state.log({ kind: "database", error: raw })
-    }
+    entry = entryOf(raw, error, mapped)
     terminal = {
       failure: new CommandFailure(mapped),
       retry: false,
       destroy: destroysConnection(error),
     }
   }
-  return code === undefined ? terminal : { ...terminal, code }
+  return {
+    terminal: code === undefined ? terminal : { ...terminal, code },
+    entry,
+  }
 }
 
 /**
@@ -207,18 +227,21 @@ function readRefusal(
   state: RuntimeState,
   phase: ErrorPhase | undefined,
   error: DatabaseError = normalizeError(raw)
-): { error: CommandError; destroy: boolean; lost: boolean } {
+): {
+  error: CommandError
+  destroy: boolean
+  lost: boolean
+  entry: LogEntry | undefined
+} {
   if (!error.connectionLost && SESSION_TIMEOUT_CODES.has(error.code ?? "")) {
-    return { error: TIMEOUT, destroy: true, lost: false }
+    return { error: TIMEOUT, destroy: true, lost: false, entry: undefined }
   }
   const mapped = mapDatabaseError(error, state.catalog, phase)
-  if (logsDatabaseError(error, mapped)) {
-    state.log({ kind: "database", error: raw })
-  }
   return {
     error: mapped,
     destroy: destroysConnection(error),
     lost: error.connectionLost,
+    entry: entryOf(raw, error, mapped),
   }
 }
 
@@ -445,26 +468,29 @@ function shellDefect(text: string): string | undefined {
     : `statement text starts with "${head.split(/\s+/).slice(0, 2).join(" ")}": transaction control and session state belong to the transaction shell (db-transaction.ts), the body sends none`
 }
 
-/** Мапер режиму: помилка порту → відмова спроби. */
+/** Мапер режиму: помилка порту → відмова спроби і її запис журналу. */
 type Mapper = (
   raw: unknown,
   phase: ErrorPhase | undefined,
   commitSent: boolean,
   error?: DatabaseError,
   deletes?: readonly RuntimeObject[]
-) => Terminal
+) => Refusal
 
 const readTerminal = (
   raw: unknown,
   state: RuntimeState,
   phase: ErrorPhase | undefined,
   error: DatabaseError = normalizeError(raw)
-): Terminal => {
+): Refusal => {
   const refusal = readRefusal(raw, state, phase, error)
   return {
-    failure: new CommandFailure(refusal.error),
-    retry: false,
-    destroy: refusal.destroy,
+    terminal: {
+      failure: new CommandFailure(refusal.error),
+      retry: false,
+      destroy: refusal.destroy,
+    },
+    entry: refusal.entry,
   }
 }
 
@@ -475,24 +501,28 @@ const readTerminal = (
  */
 const startTerminal = (
   raw: unknown,
-  log: (entry: LogEntry) => void,
   error: DatabaseError = normalizeError(raw)
-): Terminal => {
+): Refusal => {
   if (!error.connectionLost && SESSION_TIMEOUT_CODES.has(error.code ?? "")) {
     return {
-      failure: new CommandFailure(TIMEOUT),
-      retry: false,
-      destroy: true,
+      terminal: {
+        failure: new CommandFailure(TIMEOUT),
+        retry: false,
+        destroy: true,
+      },
+      entry: undefined,
     }
   }
   const mapped: CommandError = {
     code: error.connectionLost ? "command.unavailable" : "command.internal",
   }
-  if (logsDatabaseError(error, mapped)) log({ kind: "database", error: raw })
   return {
-    failure: new CommandFailure(mapped),
-    retry: false,
-    destroy: destroysConnection(error),
+    terminal: {
+      failure: new CommandFailure(mapped),
+      retry: false,
+      destroy: destroysConnection(error),
+    },
+    entry: entryOf(raw, error, mapped),
   }
 }
 
@@ -638,7 +668,7 @@ class Transaction {
       } catch (raw) {
         // Режими читання відповідь на `COMMIT` не судять: значення стоїть.
         if (!this.row.writes) throw raw
-        throw this.fail(
+        throw this.refused(
           this.map(raw, undefined, true, undefined, [...this.deletes])
         )
       }
@@ -735,11 +765,16 @@ class Transaction {
 
   /**
    * Аномалія — відповідь бази не тієї форми чи непередбачений виняток:
-   * `command.internal`, повна помилка — у журнал.
+   * `command.internal`, повна помилка — у журнал після запису відмови.
    */
   anomaly(error: unknown): never {
+    const failure = this.close({
+      failure: new CommandFailure(INTERNAL),
+      retry: false,
+      destroy: false,
+    })
     this.log({ kind: "database", error })
-    this.abort(INTERNAL)
+    throw failure
   }
 
   /** Чекає, поки жоден оператор не виконується. */
@@ -755,12 +790,20 @@ class Transaction {
   private vet(text: string): void {
     const defect = shellDefect(text)
     if (defect === undefined) return
-    this.log({ kind: "database", error: new Error(defect) })
-    throw this.fail({
+    const failure = this.fail({
       failure: new CommandFailure(INTERNAL),
       retry: false,
       destroy: false,
     })
+    this.log({ kind: "database", error: new Error(defect) })
+    throw failure
+  }
+
+  /** Відмова бази: спершу пам'ять, потім журнал мапера (Р-368-15). */
+  private refused({ terminal, entry }: Refusal): CommandFailure {
+    const failure = this.fail(terminal)
+    if (entry !== undefined) this.log(entry)
+    return failure
   }
 
   /**
@@ -802,7 +845,7 @@ class Transaction {
     try {
       return await this.client.query(text, params)
     } catch (raw) {
-      throw this.fail(this.map(raw, phase, this.commitSent))
+      throw this.refused(this.map(raw, phase, this.commitSent))
     }
   }
 }
@@ -929,7 +972,7 @@ export function inStartTransaction<T>(
     source,
     MODES.start,
     Infinity,
-    (raw, _phase, _commitSent, error) => startTerminal(raw, source.log, error),
+    (raw, _phase, _commitSent, error) => startTerminal(raw, error),
     async () => {},
     body,
     undefined
@@ -950,7 +993,14 @@ async function inReadOnly<T>(
   try {
     client = await source.database.connect()
   } catch (raw) {
-    throw map(raw, undefined, false, normalizeError(raw, true)).failure
+    const { terminal, entry } = map(
+      raw,
+      undefined,
+      false,
+      normalizeError(raw, true)
+    )
+    if (entry !== undefined) source.log(entry)
+    throw terminal.failure
   }
   const { log } = source
   const queue = new Transaction(client, log, row, deadline, map, runtime)
@@ -982,7 +1032,9 @@ async function inReadOnly<T>(
   } catch (raw) {
     // Транзакція лише читала: збій `COMMIT` значення не скасовує, з'єднання
     // завершується за долею, яку назвав мапер.
-    await endFailed(client, map(raw, undefined, false).destroy, log)
+    const { terminal, entry } = map(raw, undefined, false)
+    if (entry !== undefined) log(entry)
+    await endFailed(client, terminal.destroy, log)
     return value as T
   }
   if (!committedTag(client, log, tag)) throw new CommandFailure(INTERNAL)
@@ -999,15 +1051,15 @@ async function inWriteTransaction<T>(
   try {
     client = await state.database.connect()
   } catch (raw) {
-    return {
-      terminal: terminalOf(
-        raw,
-        state,
-        undefined,
-        false,
-        normalizeError(raw, true)
-      ),
-    }
+    const { terminal, entry } = terminalOf(
+      raw,
+      state,
+      undefined,
+      false,
+      normalizeError(raw, true)
+    )
+    if (entry !== undefined) state.log(entry)
+    return { terminal }
   }
   const queue = new Transaction(
     client,
@@ -1052,12 +1104,12 @@ async function inWriteTransaction<T>(
       if (error instanceof CommandFailure) {
         queue.fail({ failure: error, retry: false, destroy: false })
       } else {
-        state.log({ kind: "database", error })
         queue.fail({
           failure: new CommandFailure(INTERNAL),
           retry: false,
           destroy: false,
         })
+        state.log({ kind: "database", error })
       }
     }
   }
