@@ -533,8 +533,9 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     }
   }
   /**
-   * Хост-`log`: на запис з індексом `at` кличе рантайм, потім ручку й `ctx`,
-   * які тіло мало, коли запис стався (ручка спроби, а не наступної).
+   * Хост-`log`: на запис з індексом `at` кличе рантайм, потім кожен метод
+   * ручки й `ctx`, які тіло мало, коли запис стався (ручка спроби, а не
+   * наступної).
    */
   const hostAct = (
     timing: Timing,
@@ -555,7 +556,11 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
       }
       if (timing === "sync") hostRefusals[at] = refusal
       hostCalls.push({ at, timing, afterShell: result !== undefined, refusal })
-      actOn(e.late ?? "send", handle, context)
+      // Кожен метод ручки режиму: пізня дія з журналу не ставить ознаки й
+      // тоді, коли тіло само її не ставило (діагностика `ctx` поза кадром).
+      for (const method of lateMethodsOf(e.mode)) {
+        actOn(method, handle, context)
+      }
     } finally {
       inHost--
     }
