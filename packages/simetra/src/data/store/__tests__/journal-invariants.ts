@@ -1,4 +1,12 @@
-import type { Key, MutationStatus, RowView, Values } from "../types"
+import type { FakeReadLog, FakeSource } from "../testing/fake-source"
+import {
+  DEFAULT_CORE_LIMITS,
+  type Key,
+  type MutationStatus,
+  type RowView,
+  type Values,
+} from "../types"
+import { keysOf } from "./core-support"
 
 /*
  * Судді оракула журналу (спека #810 §5.8, Б0 #864): НТП (а) і (б), Б2, І-поле,
@@ -114,6 +122,53 @@ export interface JudgedCall {
   readonly refused: () => boolean
   /** What the server answered each `run` of its current attempt (`undefined` — not yet). */
   readonly attemptRuns: () => readonly (string | undefined)[]
+}
+
+/**
+ * The confirming re-read of a refusal holds the key (§7.1 «Черга ключа»): the
+ * fake holds a read of the key it received at log index `from` (the refusal)
+ * or later; or the read limiter is full and no read of exactly that key (a
+ * card by `id`, a list of that key alone — the form of the re-read) reached
+ * the fake since: the re-read waits in the limiter. One predicate for both
+ * runners: the step В7 and the path of ЗП-3 (a busy key).
+ */
+export const keyReadHeld = (
+  fake: Pick<FakeSource, "pending" | "log" | "inFlight">,
+  key: Key,
+  from: number
+) => {
+  const keysIn = (query: FakeReadLog["query"]) => {
+    const q = query as { id?: unknown } | undefined
+    return q?.id !== undefined ? [q.id] : keysOf(query)
+  }
+  return (
+    fake.pending.some(
+      (r) => keysIn(r.query).includes(key) && fake.log.indexOf(r.log) >= from
+    ) ||
+    (fake.inFlight >= DEFAULT_CORE_LIMITS.readParallel &&
+      !fake.log.slice(from).some((r) => {
+        const keys = keysIn(r.query)
+        return keys.length === 1 && keys[0] === key
+      }))
+  )
+}
+
+/**
+ * The key a fake read answered «no row» for — a card by `id`, or a list of
+ * exactly that key; `undefined` — another read or not answered «no row». The
+ * one source of erasure besides `purge` (§6.5): an adapter marks the queue of
+ * the key erased when its row the view shows is `removed` — the store held it.
+ */
+export const noRowKey = (r: FakeReadLog): unknown => {
+  if (
+    r.response === undefined ||
+    !("rows" in r.response) ||
+    r.response.rows.length > 0
+  )
+    return undefined
+  const q = r.query as { id?: unknown } | undefined
+  const keys = keysOf(r.query)
+  return q?.id ?? (keys.length === 1 ? keys[0] : undefined)
 }
 
 const IN_FLIGHT: ReadonlySet<string> = new Set(["queued", "pending"])

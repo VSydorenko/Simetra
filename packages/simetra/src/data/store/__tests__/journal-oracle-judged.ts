@@ -1,6 +1,5 @@
 import { DataError } from "../../errors"
 import type { Key, Values } from "../types"
-import { keysOf } from "./core-support"
 import {
   JOURNAL_EXCEPTIONS,
   JUDGES,
@@ -14,6 +13,7 @@ import {
   judgeSurface,
   judgeWire,
   judgeWrite,
+  noRowKey,
   serverOf,
   type JournalException,
   type JudgeName,
@@ -336,10 +336,7 @@ export function journalJudges(): JournalJudges {
       for (const r of facts.fake.log) {
         if (r.response === undefined || answered.has(r)) continue
         answered.add(r)
-        if (!("rows" in r.response) || r.response.rows.length > 0) continue
-        const q = r.query as { id?: unknown } | undefined
-        const keys = keysOf(r.query)
-        const k = q?.id ?? (keys.length === 1 ? keys[0] : undefined)
+        const k = noRowKey(r)
         // Відповідь стирає чергу лише рядка, який сховище тримало: вигляд
         // ключа тепер показує його `removed`.
         const key = KEYS.find((x) => x === k)

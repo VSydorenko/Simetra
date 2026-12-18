@@ -1,5 +1,5 @@
 import type { Key } from "../types"
-import { keysOf } from "./core-support"
+import { keyReadHeld } from "./journal-invariants"
 import {
   JOURNAL_MAX,
   type ActionSnapshot,
@@ -124,12 +124,7 @@ const refusedAt = new WeakMap<CallRecord, number>()
  */
 export const heldReread = (facts: JournalFacts, c: CallRecord) => {
   const from = refusedAt.get(c)
-  if (from === undefined) return false
-  return facts.fake.pending.some((r) => {
-    const q = r.query as { id?: unknown } | undefined
-    const byKey = q?.id === c.key || keysOf(r.query).some((k) => k === c.key)
-    return byKey && facts.fake.log.indexOf(r.log) >= from
-  })
+  return from !== undefined && keyReadHeld(facts.fake, c.key, from)
 }
 
 /**
