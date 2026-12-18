@@ -139,6 +139,34 @@ describe("journal model (Б0 #864): the runner and the steps", () => {
     expect(run.fake.row("Catalog.Task", K1)!.version).toBe(last.version)
   })
 
+  // В18 «заміна `unknown` попередника клітинки не змінює» потребує
+  // наступника, що ще летить: без утриманого перечитування він уже осів
+  // відмовою передперевірки, і стимулу немає.
+  it("an unknown predecessor whose successor already settled gives no В18.unknown", async () => {
+    resetJournalStimuli()
+    const f = (value: string): Step => ({
+      t: "field",
+      k: 0,
+      field: "title",
+      value,
+      base: "shown",
+    })
+    await runJournal(
+      [
+        { t: "drain" },
+        f("b"),
+        f("c"),
+        { t: "answer", pick: 0, how: "unavailable" },
+        { t: "tick" },
+        f("a"),
+        { t: "act", back: 2, act: "dismiss", from: "now", source: "status" },
+      ],
+      false
+    )
+    expect(journalStimuli["В17"]).toBeGreaterThan(0)
+    expect(journalStimuli["В18.unknown"]).toBe(0)
+  })
+
   it("every stimulus has a directed scenario", () => {
     const named = new Set(Object.values(SCENARIO_STIMULI).flat())
     expect([...STIMULI, ...SUB_STIMULI].filter((s) => !named.has(s))).toEqual(
