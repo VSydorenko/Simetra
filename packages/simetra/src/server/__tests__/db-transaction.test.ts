@@ -222,6 +222,19 @@ describe("modes read and snapshot", () => {
     }
   )
 
+  // Ручка тіла — поле рядка: читання бачить лише відправник і `asRole`, а не
+  // чергу з `abort`, `close` і полями спроби команди.
+  it.each(["read", "snapshot"] as const)(
+    "%s: the body gets only send and asRole, not the queue",
+    async (mode) => {
+      const { state } = stateOf()
+      const keys = await inTransaction(state, mode, READ, async (tx) =>
+        Object.keys(tx).sort()
+      ).then(valueOrThrow)
+      expect(keys).toEqual(["asRole", "send"])
+    }
+  )
+
   it("a body that throws anything else is command.internal, logged", async () => {
     const { state, log } = stateOf()
     const boom = new Error("boom")
