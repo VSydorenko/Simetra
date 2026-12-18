@@ -131,14 +131,20 @@ describe("call scope (Р-368-16)", () => {
     const unhandled = vi.fn()
     process.on("unhandledRejection", unhandled)
     try {
-      const rejecting = vi.fn(() => Promise.reject(new Error("sink down")))
+      // Не `vi.fn`: шпигун сам обробляє повернену обіцянку (`settledResults`)
+      // і приховав би необроблену відмову.
+      let rejected = 0
+      const rejecting = () => {
+        rejected++
+        return Promise.reject(new Error("sink down"))
+      }
       await expect(
         inCall(rejecting, async () => {
           currentCall().write(late)
           return "value"
         })
       ).resolves.toBe("value")
-      expect(rejecting).toHaveBeenCalledTimes(1)
+      expect(rejected).toBe(1)
       await new Promise((resolve) => setImmediate(resolve))
       expect(unhandled).not.toHaveBeenCalled()
     } finally {
@@ -146,7 +152,7 @@ describe("call scope (Р-368-16)", () => {
     }
   })
 
-  it("the sink runs outside the call: a runtime call from it is a new call", async () => {
+  it("the sink runs outside every call scope, also when its call ran inside another: a runtime call from it is a new call", async () => {
     const outer = recordingSink()
     let inner: ReturnType<typeof currentCall> | undefined
     let outerJournal: ReturnType<typeof currentCall> | undefined
@@ -160,13 +166,17 @@ describe("call scope (Р-368-16)", () => {
         scopeInSink = "absent"
       }
     })
-    await inCall(outer, async () => {
-      outerJournal = currentCall()
-      await inCall(recordingSink(), async () => {
-        inner = currentCall()
+    // Виклик із пакетом — усередині іншого виклику: приймач не бачить і
+    // зовнішньої області.
+    await inCall(recordingSink(), () =>
+      inCall(outer, async () => {
+        outerJournal = currentCall()
+        await inCall(recordingSink(), async () => {
+          inner = currentCall()
+        })
+        currentCall().write(late)
       })
-      currentCall().write(late)
-    })
+    )
     expect(outer).toHaveBeenCalledTimes(1)
     expect(scopeInSink).toBe("absent")
     expect(inner!.callId).not.toBe(outerJournal!.callId)

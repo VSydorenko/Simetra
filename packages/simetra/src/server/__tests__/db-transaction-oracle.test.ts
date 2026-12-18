@@ -300,6 +300,8 @@ interface Observed {
   invalid: string[]
   /** Кожен виклик рантайму хостом з приймача. */
   hostCalls: HostCall[]
+  /** Приймача кликали понад {@link DELIVERY_CAP} разів. */
+  runaway: boolean
   consulted: Set<LazyDim>
   /** Довжина журналу порту, коли спрацювала пізня дія ручки спроби 1. */
   priorLate: number | undefined
@@ -402,6 +404,12 @@ const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
  * (вимір `outside`).
  */
 const outsideFrame = AsyncLocalStorage.snapshot()
+/**
+ * Межа викликів приймача одного прогону: приймач, якого кличуть на кожен
+ * запис, з хостом, що на кожен пакет діє ручкою, без межі писав би вічно.
+ * Більше пакетів — червоне «приймач без кінця».
+ */
+const DELIVERY_CAP = 20
 /** Межа кроків планувальника одного прогону: більше — «прогін не завершився». */
 const STEP_CAP = 2_000
 /** Фаза хука, у якому тіло бере `ctx` (пізня дія `ctx`). */
@@ -573,6 +581,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
       size,
     })
   const hostCalls: HostCall[] = []
+  let runaway = false
   /** Ручка й `ctx` тіла поточної спроби: їх кличе тіло пізно, а хост — з приймача. */
   let kept: Handle | undefined
   let keptContext: Pick<HookContext, "reject"> | undefined
@@ -603,6 +612,10 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     }
   }
   const diagnostics: DiagnosticSink = (records) => {
+    if (deliveries.length >= DELIVERY_CAP) {
+      runaway = true
+      return
+    }
     observe(records.length)
     for (const record of records) {
       const parsed = diagnosticEventSchema.safeParse(record.event)
@@ -888,6 +901,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     deliveries,
     invalid,
     hostCalls,
+    runaway,
     consulted,
     priorLate,
   }
@@ -1141,6 +1155,9 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
   // долі з'єднання останньої спроби, поза кадром, до повернення результату.
   if (o.deliveries.length > 1) {
     flag("I-368-17", `${o.deliveries.length} packets for one call`)
+  }
+  if (o.runaway) {
+    flag("I-368-17", `the sink was called without end (> ${DELIVERY_CAP})`)
   }
   const fates = o.calls.flatMap((c, i) =>
     c === "release" || c === "destroy" ? [i] : []
