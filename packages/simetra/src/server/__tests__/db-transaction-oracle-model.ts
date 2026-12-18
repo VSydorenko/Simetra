@@ -40,8 +40,13 @@ export type OpState =
   | "late"
   | "done-late"
   | "then"
-/** Чим тіло діє через збережену ручку після виходу (стан `late`). */
-export type LateMethod = "send" | "asRole" | "abort" | "close"
+/**
+ * Чим тіло діє через збережену ручку після виходу (стан `late`). `ctx` —
+ * збережений контекст хука (`misuse`): в активному кадрі команди — пізня дія
+ * черги (відмова `refuse`) і діагностика `hook`; поза кадром чи після кінця
+ * команди — лише діагностика `hook` (рішення архітекторки 18.12, Q2).
+ */
+export type LateMethod = "send" | "asRole" | "abort" | "close" | "ctx"
 export type Kind =
   "ok" | "sqlstate" | "no-sqlstate" | "lost" | "25P03" | "25P04"
 export type CommitAnswer =
@@ -90,6 +95,11 @@ export interface Eager {
   exit: Exit
   state: OpState
   late: LateMethod | undefined
+  /**
+   * Пізня дія — з коду поза кадром команди (лише `write`): мітка «з журналу»
+   * не залежить від кадру (рішення архітекторки 18.12).
+   */
+  outside?: true
   clock: Clock
   /** Зерно `fc.scheduler`. */
   seed: number
@@ -103,7 +113,14 @@ export interface Lazy {
   kind: Kind
   commit: CommitAnswer
   rollback: RollbackAnswer
-  /** Хост-`log` кличе рантайм (`rejectNested`) — Р-368-15, рядок (14). */
+  /**
+   * Хост-`log` на кожен запис журналу кличе рантайм (`rejectNested`) і
+   * збережену ручку тіла (метод пізньої дії комбінації, інакше `send`) —
+   * синхронно, після мікрозадачі (`await`) і після макрозадачі (завдання
+   * планувальника). Вирок від хоста не залежить: виклик, який спричинив запис
+   * журналу черги, дістає власну відмову без пам'яті, без ознаки «тіло лишило
+   * роботу» й без запису (Р-368-15, рішення архітекторки 18.12).
+   */
   hostLog: boolean
   releaseThrows: boolean
 }
@@ -150,6 +167,9 @@ export const SHELL_ENTRY = Symbol("shell entry")
  * ця модель, оболонка його виконує.
  */
 export const SHELL_ENTRY_PREFIX = "transaction body already exited:"
+/** Діагностика `misuse`: `{ kind: "hook", error }` з цим повідомленням. */
+export const HOOK_ENTRY = Symbol("hook entry")
+export const HOOK_ENTRY_MESSAGE = "hook context used outside its hook"
 
 // --- вирок Р-368-10 ----------------------------------------------------------
 
@@ -169,8 +189,10 @@ export interface Expected {
  * завдання планувальника, тож де вона стала відносно межі, вирішує порядок.
  */
 export interface Seen {
-  /** Скільки дій тіло зробило після свого виходу. */
+  /** Скільки пізніх дій черги тіло зробило після свого виходу. */
   lateActions: number
+  /** Скільки разів тіло скористалося збереженим `ctx` після виходу. */
+  hookEntries: number
   /**
    * Перша пізня дія поставлена раніше, ніж оболонка зробила перший крок
    * кінця (`COMMIT`, `ROLLBACK` чи звільнення).
@@ -296,6 +318,8 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
   if (e.exit === "returned" || e.exit === "abort") {
     for (let i = 0; i < seen.lateActions; i++) logs.push(SHELL_ENTRY)
   }
+  // Діагностика `misuse` — безумовно, за кожен пізній виклик `ctx`.
+  for (let i = 0; i < seen.hookEntries; i++) logs.push(HOOK_ENTRY)
   // Виняток тіла, що не `CommandFailure`, — запис у кожному рядку (П10), не
   // лише в В3: і тоді, коли пам'ять уже вирішила відмову.
   if (e.exit === "threw-other") logs.push(BODY_ERROR)

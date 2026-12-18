@@ -124,13 +124,12 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
     // перехопивши її, хук не закомітить команду без цієї дії.
     // Після завершення команди — лише журнал. Спершу відмова, потім журнал:
     // хост-`log`, що кличе рантайм, інакше заступив би її (Р-368-15).
+    // Діагностика — через чергу: виклик із її власного журналу не пише.
+    const entry = { kind: "hook" as const, error: new Error(what) }
     const frame = frames.getStore()
-    const failure =
-      frame?.command.active === true
-        ? frame.tx.refuse(INTERNAL)
-        : new CommandFailure(INTERNAL)
-    tx.state.log({ kind: "hook", error: new Error(what) })
-    return failure
+    if (frame?.command.active === true) return frame.tx.refuse(INTERNAL, entry)
+    tx.log(entry)
+    return new CommandFailure(INTERNAL)
   }
   const track = <R>(work: () => Promise<R>): Promise<R> => {
     let promise: Promise<R>

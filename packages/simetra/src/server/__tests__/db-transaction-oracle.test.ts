@@ -1,5 +1,10 @@
 import fc from "fast-check"
-import { CommandFailure, type CommandError } from "simetra/model"
+import {
+  CommandFailure,
+  type CommandError,
+  type HookContext,
+} from "simetra/model"
+import { AsyncLocalStorage } from "node:async_hooks"
 import { writeFileSync } from "node:fs"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import {
@@ -7,13 +12,15 @@ import {
   inTransaction,
   valueOrThrow,
 } from "../db-transaction"
-import { rejectNested } from "../hook-context"
+import { callHook, rejectNested, type HookPhase } from "../hook-context"
 import { NO_CLAIMS, type LogEntry, type RuntimeState } from "../transaction"
 import { fakeDatabase, type Answer, type Call } from "./fake-database"
 import {
   BODY_CODES,
   BODY_ERROR,
   ERRORS,
+  HOOK_ENTRY,
+  HOOK_ENTRY_MESSAGE,
   RELEASE_ERROR,
   RETRY_ERRORS,
   SHELL_ENTRY,
@@ -108,9 +115,12 @@ const exitsOf = (mode: Mode): readonly Exit[] =>
   isWrite(mode)
     ? ["returned", "threw-failure", "threw-other", "threw-undefined", "abort"]
     : ["returned", "threw-failure", "threw-other", "threw-undefined"]
-// Читання не мають ручки `abort`/`close`: тіло бачить лише `send` і `asRole`.
+// Читання не мають ручки `abort`/`close` і хуків: тіло бачить лише `send` і
+// `asRole`.
 const lateMethodsOf = (mode: Mode): readonly LateMethod[] =>
-  isWrite(mode) ? ["send", "asRole", "abort", "close"] : ["send", "asRole"]
+  isWrite(mode)
+    ? ["send", "asRole", "abort", "close", "ctx"]
+    : ["send", "asRole"]
 // `start` бюджету не має зовсім.
 const clocksOf = (mode: Mode): readonly Clock[] =>
   mode === "start" ? ["in-budget"] : ["in-budget", "partial", "exhausted"]
@@ -209,6 +219,22 @@ interface Post {
   tick: number
   afterExit: boolean
   afterShell: boolean
+  /**
+   * Дія йде в чергу: усе, крім пізнього `ctx` поза активним кадром команди
+   * (той пише лише діагностику `hook`).
+   */
+  queue: boolean
+}
+
+/** Коли хост-`log` кличе: у самому записі, після `await`, після макрозадачі. */
+type Timing = "sync" | "micro" | "macro"
+
+/** Виклик рантайму хостом: на який запис, коли й що дістав. */
+interface HostCall {
+  at: number
+  timing: Timing
+  afterShell: boolean
+  refusal: unknown
 }
 
 interface Observed {
@@ -231,15 +257,19 @@ interface Observed {
   stuck: boolean
   log: LogEntry[]
   /**
-   * Що дістав виклик рантайму з хост-`log` на запис журналу з тим самим
-   * індексом: відмову чи `undefined` (виклик не відмовлено).
+   * Що дістав синхронний виклик рантайму з хост-`log` на запис журналу з тим
+   * самим індексом: відмову чи `undefined` (виклик не відмовлено).
    */
   hostRefusals: unknown[]
+  /** Кожен виклик рантайму хостом. */
+  hostCalls: HostCall[]
   /**
-   * Виклик рантайму з хост-`log` породив ще один запис журналу: без межі це
-   * рекурсія; фейк host-а вдруге рантайм не кличе.
+   * Виклик хоста (рантайму чи ручки) синхронно породив ще один запис
+   * журналу: запис під міткою власної черги.
    */
   reentered: boolean
+  /** Журнал перейшов межу {@link LOG_CAP}: хост писав би без кінця. */
+  runaway: boolean
   consulted: Set<LazyDim>
   /** Довжина журналу порту, коли спрацювала пізня дія ручки спроби 1. */
   priorLate: number | undefined
@@ -254,6 +284,8 @@ interface Handle {
   asRole(role: "command" | "files"): Promise<void>
   abort?(error: CommandError): never
   close?(error: CommandError): void
+  /** `ctx` хука, що вже повернувся (лише `write`). */
+  context?(): Promise<Pick<HookContext, "reject">>
 }
 
 /**
@@ -279,6 +311,13 @@ async function enter(
             abort: (error) => tx.abort(error),
             close: (error) => {
               tx.close(error)
+            },
+            context: async () => {
+              let kept: HookContext | undefined
+              await callHook(tx, HOOK_PHASE, (ctx) => {
+                kept = ctx
+              })
+              return kept!
             },
           })
       )
@@ -311,6 +350,7 @@ async function enter(
 }
 
 const BUDGET_MS = 60_000
+const WRITE_CONFIG = { claims: NO_CLAIMS, role: "command" } as const
 // Частково витрачений бюджет: `write` — залишок 20 с нижче за стелю
 // оператора 30 с; читання — залишок 10 с нижче за стелю 15 с більш ніж на
 // допуск 250 мс. Наступний оператор (у `write` — і `COMMIT`) іде після нижчої межі.
@@ -318,6 +358,26 @@ const partialMs = (mode: Mode) => (isWrite(mode) ? 40_000 : 5_000)
 const noop = () => undefined
 /** Вичерпати всі мікрозадачі: оболонка доходить до наступного чекання порту. */
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
+/**
+ * Код поза кадром команди: контекст модуля, у якому жодного кадру немає
+ * (вимір `outside`).
+ */
+const outsideFrame = AsyncLocalStorage.snapshot()
+/**
+ * Межа журналу одного прогону: хост, що на кожен запис знову кличе рантайм
+ * чи ручку, без межі писав би вічно (зависання на мікрозадачах, переповнення
+ * стеку синхронно). Більше записів — червоне «журнал без кінця».
+ */
+const LOG_CAP = 20
+/** Межа кроків планувальника одного прогону: більше — «прогін не завершився». */
+const STEP_CAP = 2_000
+/** Фаза хука, у якому тіло бере `ctx` (пізня дія `ctx`). */
+const HOOK_PHASE = {
+  object: catalog.objects[0]!,
+  op: { action: "create", id: "00000000-0000-4000-8000-000000000001" },
+  additionalProperties: new Map(),
+  runNested: async () => null,
+} as unknown as HookPhase
 const schedulerOf = (seed: number) =>
   fc.sample(fc.scheduler(), { seed, numRuns: 1 })[0]!
 
@@ -429,29 +489,95 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   }
   const log: LogEntry[] = []
   const hostRefusals: unknown[] = []
-  let inHost = false
+  const hostCalls: HostCall[] = []
+  let inHost = 0
   let reentered = false
+  let runaway = false
+  /** Ручка й `ctx` тіла поточної спроби: їх кличе тіло пізно, а хост `handle-*`. */
+  let kept: Handle | undefined
+  let keptContext: Pick<HookContext, "reject"> | undefined
+  /** Дія збереженою ручкою (чи `ctx`) — пізня дія тіла й виклик хоста. */
+  const actOn = (
+    method: LateMethod,
+    handle: Handle | undefined,
+    context: Pick<HookContext, "reject"> | undefined
+  ) => {
+    switch (method) {
+      case "send":
+        handle?.send(STATEMENTS.x).catch(noop)
+        break
+      case "asRole":
+        handle?.asRole("files").catch(noop)
+        break
+      case "abort":
+        try {
+          handle?.abort!(LATE_FAILURE)
+        } catch {
+          // відмова ручки — назовні тіла вже нікому
+        }
+        break
+      case "close":
+        try {
+          handle?.close!(LATE_FAILURE)
+        } catch {
+          // те саме
+        }
+        break
+      case "ctx":
+        try {
+          context?.reject("late")
+        } catch {
+          // відмова `ctx` поза своїм хуком
+        }
+        break
+    }
+  }
+  /**
+   * Хост-`log`: на запис з індексом `at` кличе рантайм, потім ручку й `ctx`,
+   * які тіло мало, коли запис стався (ручка спроби, а не наступної).
+   */
+  const hostAct = (
+    timing: Timing,
+    at: number,
+    handle: Handle | undefined,
+    context: Pick<HookContext, "reject"> | undefined
+  ) => {
+    // Журнал без кінця вже червоний: далі хост не кличе.
+    if (runaway) return
+    inHost++
+    try {
+      let refusal: unknown
+      try {
+        rejectNested()
+      } catch (error) {
+        // хост перехопив відмову виклику рантайму
+        refusal = error
+      }
+      if (timing === "sync") hostRefusals[at] = refusal
+      hostCalls.push({ at, timing, afterShell: result !== undefined, refusal })
+      actOn(e.late ?? "send", handle, context)
+    } finally {
+      inHost--
+    }
+  }
   const state = {
     database,
     catalog,
     log: (entry: LogEntry) => {
-      log.push(entry)
-      const at = log.length - 1
-      if (inHost) {
-        reentered = true
+      if (inHost > 0) reentered = true
+      if (log.length >= LOG_CAP) {
+        runaway = true
         return
       }
-      if (read("hostLog")) {
-        inHost = true
-        try {
-          rejectNested()
-        } catch (refusal) {
-          // хост перехопив відмову виклику рантайму
-          hostRefusals[at] = refusal
-        } finally {
-          inHost = false
-        }
-      }
+      log.push(entry)
+      const at = log.length - 1
+      if (!read("hostLog")) return
+      const [handle, context] = [kept, keptContext]
+      const act = (timing: Timing) => () => hostAct(timing, at, handle, context)
+      // Макрозадача — завдання планувальника: коли саме, вирішує порядок.
+      void scheduler.schedule(Promise.resolve(), "host").then(act("macro"))
+      void Promise.resolve().then(act("micro"))
+      act("sync")()
     },
     readTimeout: 15_000,
     readBudgetMs: 15_000,
@@ -465,13 +591,14 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   let exited = false
   let bodyExit: number | undefined
   let result: Result | undefined
-  const post = (what: string) =>
+  const post = (what: string, queue = true) =>
     posts.push({
       what,
       at: db.calls.length,
       tick: tick++,
       afterExit: exited,
       afterShell: result !== undefined,
+      queue,
     })
 
   const readExpired = !isWrite(e.mode) && e.clock === "exhausted"
@@ -495,12 +622,15 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     // так стан на виході — саме той, що названо виміром.
     const atPort = (name: "x" | "y", sent: Promise<unknown>) =>
       Promise.race([arrived(name), sent.then(noop, noop)])
+    kept = handle
     if (e.mode === "write-attach") {
       // Форма тіла `attachFile`: роль сховища лише на оператор вкладення.
       await handle.asRole("files")
       await handle.send(STATEMENTS.attach)
       await handle.asRole("command")
     }
+    // Хук, що зберіг свій `ctx`, уже повернувся.
+    if (e.late === "ctx") keptContext = await handle.context!()
     switch (e.state) {
       case "none":
         break
@@ -571,32 +701,20 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     exitTick = tick++
     exited = true
     if (e.state === "late" || e.state === "done-late") {
-      // Збережена ручка діє пізніше — коли саме, вирішує планувальник.
-      void scheduler.schedule(Promise.resolve(), "late").then(() => {
-        post(`late:${e.late}`)
-        switch (e.late) {
-          case "send":
-            handle.send(STATEMENTS.x).catch(noop)
-            break
-          case "asRole":
-            handle.asRole("files").catch(noop)
-            break
-          case "abort":
-            try {
-              handle.abort!(LATE_FAILURE)
-            } catch {
-              // відмова ручки — назовні тіла вже нікому
-            }
-            break
-          case "close":
-            try {
-              handle.close!(LATE_FAILURE)
-            } catch {
-              // те саме
-            }
-            break
-        }
-      })
+      const late = e.late!
+      // Збережена ручка діє пізніше — коли саме, вирішує планувальник;
+      // `outside` — з коду, у якому кадру команди немає.
+      const schedule = () =>
+        void scheduler.schedule(Promise.resolve(), "late").then(() => {
+          // `ctx` іде в чергу лише з активного кадру команди (`misuse`).
+          post(
+            `late:${late}`,
+            late !== "ctx" || (e.outside !== true && result === undefined)
+          )
+          actOn(late, handle, keptContext)
+        })
+      if (e.outside === true) outsideFrame(schedule)
+      else schedule()
     }
     switch (e.exit) {
       case "returned":
@@ -621,6 +739,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   let lateDone: Promise<void> | undefined
   let priorLate: number | undefined
   const priorBody = async (prior: Prior, handle: Handle): Promise<string> => {
+    kept = handle
     if (e.mode === "write-attach") {
       await handle.asRole("files")
       await handle.send(STATEMENTS.attach)
@@ -679,9 +798,14 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   void outcome
   // Ведення планувальника: мікрозадачі до спокою, тоді одна відповідь.
   let stuck = false
+  let steps = 0
   for (;;) {
     await flush()
     if (result !== undefined) break
+    if (++steps > STEP_CAP) {
+      stuck = true
+      break
+    }
     if (scheduler.count() === 0) {
       // Пауза повтору `40P01` — таймер: його й лише його ведемо вперед.
       if (vi.getTimerCount() > 0) {
@@ -695,6 +819,10 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   }
   // Пізні дії й відповіді після виходу оболонки — теж до кінця.
   while (scheduler.count() > 0) {
+    if (++steps > STEP_CAP) {
+      stuck = true
+      break
+    }
     await scheduler.waitNext(1)
     await flush()
   }
@@ -713,7 +841,9 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     stuck,
     log,
     hostRefusals,
+    hostCalls,
     reentered,
+    runaway,
     consulted,
     priorLate,
   }
@@ -727,18 +857,30 @@ const KNOWN_ERRORS: ReadonlySet<unknown> = new Set([
   BODY_ERROR,
 ])
 const describeWanted = (wanted: unknown) =>
-  wanted === SHELL_ENTRY ? "a shell entry" : fc.stringify(wanted)
+  wanted === SHELL_ENTRY
+    ? "a shell entry"
+    : wanted === HOOK_ENTRY
+      ? "a hook entry"
+      : fc.stringify(wanted)
 const describeEntry = (entry: LogEntry) =>
   `${entry.kind === "database" ? "" : `${entry.kind}: `}${fc.stringify(entry.error)}`
 /**
  * Журнал рантайму — той самий мультимножиною записів, що вимагає вирок:
  * бракує запису чи є зайвий — розбіжність (перша з них), інакше `undefined`.
  * Кожен запис вироку — вид `database`; запис оболонки — `Error` з початком
- * {@link SHELL_ENTRY_PREFIX}.
+ * {@link SHELL_ENTRY_PREFIX}; діагностика `misuse` — вид `hook` з
+ * {@link HOOK_ENTRY_MESSAGE}.
  */
 function sameLog(o: Observed, x: Expected): string | undefined {
   const rest = [...o.log]
   const matches = ({ kind, error }: LogEntry, wanted: unknown) => {
+    if (wanted === HOOK_ENTRY) {
+      return (
+        kind === "hook" &&
+        error instanceof Error &&
+        error.message === HOOK_ENTRY_MESSAGE
+      )
+    }
     if (kind !== "database") return false
     if (wanted === SHELL_ENTRY) {
       return (
@@ -771,7 +913,7 @@ const sameCalls = (o: Observed, x: Expected) =>
  * не потрапить.
  */
 function lateBeforeBoundary(o: Observed): boolean {
-  const late = o.posts.find((p) => p.afterExit)
+  const late = o.posts.find((p) => p.afterExit && p.queue)
   if (late === undefined) return false
   const end = o.calls.findIndex(
     (c, i) =>
@@ -786,7 +928,7 @@ function lateBeforeBoundary(o: Observed): boolean {
  * порту (індекс її виклику менший за довжину журналу на момент дії).
  */
 function lateAfterPrelude(o: Observed): boolean {
-  const late = o.posts.find((p) => p.afterExit)
+  const late = o.posts.find((p) => p.afterExit && p.queue)
   if (late === undefined) return false
   const prelude = o.calls.findIndex(
     (c, i) => i >= (o.bodyExit ?? 0) && c === "prelude"
@@ -796,7 +938,8 @@ function lateAfterPrelude(o: Observed): boolean {
 
 function model(e: Eager, lazy: Lazy, o: Observed): Expected {
   return verdict(e, lazy, {
-    lateActions: o.posts.filter((p) => p.afterExit).length,
+    lateActions: o.posts.filter((p) => p.afterExit && p.queue).length,
+    hookEntries: o.posts.filter((p) => p.what === "late:ctx").length,
     lateBeforeBoundary: lateBeforeBoundary(o),
     lateAfterPrelude: lateAfterPrelude(o),
   })
@@ -805,7 +948,13 @@ function model(e: Eager, lazy: Lazy, o: Observed): Expected {
 // --- властивості над журналом ------------------------------------------------
 
 type Property =
-  "I-368-11" | "I-368-12" | "I-368-13" | "I-368-14" | "I-368-15" | "verdict"
+  | "I-368-11"
+  | "I-368-12"
+  | "I-368-13"
+  | "I-368-14"
+  | "I-368-15"
+  | "verdict"
+  | "host"
 
 const DESTROY_ANSWERS = new Set([
   "throw:no-sqlstate",
@@ -955,9 +1104,28 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
   }
 
   // Вирок Р-368-10: результат, послідовність порту, обов'язкові записи журналу.
+  // Прогін доходить до долі з'єднання на кожній клітинці: жодного зависання
+  // й жодного журналу без кінця.
   if (o.stuck) flag("verdict", "the shell never settled")
+  if (o.runaway) {
+    flag("verdict", `the host log re-entered without end (> ${LOG_CAP})`)
+  }
   if (o.reentered) {
-    flag("verdict", "a runtime call from the host log wrote another entry")
+    flag("verdict", "a call from the host log wrote another entry")
+  }
+  // Вкладений виклик з журналу — лише `command.nested`; після кінця команди
+  // виклик рантайму не вкладений.
+  for (const call of o.hostCalls) {
+    const { refusal } = call
+    if (refusal === undefined) continue
+    if (call.afterShell) {
+      flag("host", "a runtime call after the command ended was refused")
+    } else if (
+      !(refusal instanceof CommandFailure) ||
+      refusal.error.code !== "command.nested"
+    ) {
+      flag("host", `a nested call from the host log got ${String(refusal)}`)
+    }
   }
   // Одна послідовна черга й злив до долі з'єднання (кроки 2, 6).
   for (const [index, count] of Object.entries(o.unanswered)) {
@@ -1024,6 +1192,23 @@ const eagerCombos = (): Eager[] => {
             if (!stateApplies(mode, exit, state, clock)) continue
             for (const seed of seedsOf(state)) {
               out.push({ mode, site: "body", exit, state, late, clock, seed })
+              // Пізня дія з коду поза кадром команди (лише `write`).
+              if (
+                late !== undefined &&
+                isWrite(mode) &&
+                clock === "in-budget"
+              ) {
+                out.push({
+                  mode,
+                  site: "body",
+                  exit,
+                  state,
+                  late,
+                  clock,
+                  seed,
+                  outside: true,
+                })
+              }
               // Відмова самої нижчої межі — лише там, де вона йде.
               if (clock === "partial") {
                 out.push({
@@ -1144,7 +1329,7 @@ const reds: Red[] = []
 const runs: Run[] = []
 
 const describeRed = (r: Red) =>
-  `${r.property} ${r.e.mode}/${r.e.exit}/${r.e.state}${r.e.late === undefined ? "" : `:${r.e.late}`}` +
+  `${r.property} ${r.e.mode}/${r.e.exit}/${r.e.state}${r.e.late === undefined ? "" : `:${r.e.late}`}${r.e.outside === true ? " outside" : ""}` +
   ` site=${r.e.site} kind=${r.lazy.kind} commit=${r.lazy.commit} rollback=${r.lazy.rollback}` +
   ` hostLog=${r.lazy.hostLog} release=${r.lazy.releaseThrows ? "throws" : "ok"}` +
   ` clock=${r.e.clock} seed=${r.e.seed}` +
@@ -1183,9 +1368,9 @@ beforeAll(async () => {
       ].join("\n")
     )
   }
-  // Добуток — один прохід на файл (~7 с без навантаження): типові 10 с хука
+  // Добуток — один прохід на файл (~20 с без навантаження): типові 10 с хука
   // vitest рівень `unit`, що йде паралельно, перевищив би без вади коду.
-}, 60_000)
+}, 180_000)
 
 afterAll(() => {
   vi.useRealTimers()
@@ -1411,6 +1596,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
           r.e.mode === "write" &&
           r.e.exit === "returned" &&
           r.e.clock === "in-budget" &&
+          r.e.outside !== true &&
           r.lazy.hostLog &&
           picks(r)
       )
@@ -1435,6 +1621,148 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         expect(r.o.log, name).toHaveLength(r.x.logs.length)
       }
     }
+  })
+
+  // Рішення архітекторки 18.12: хост-`log` — асинхронний вимір. Він кличе
+  // рантайм і збережену ручку (чи `ctx`) синхронно, після `await` і після
+  // макрозадачі; запис під міткою черги не пишеться, тож журнал скінченний
+  // у кожному режимі, з кадром і без.
+  it("host log re-entry: in every mode, in and outside the frame, at every timing, the run settles with a finite journal", () => {
+    const reached = (what: string, runsOf: (r: Run) => boolean) =>
+      expect(runs.some(runsOf), what).toBe(true)
+    const isShellEntry = ({ error }: LogEntry) =>
+      error instanceof Error && error.message.startsWith(SHELL_ENTRY_PREFIX)
+    const isHookEntry = ({ kind }: LogEntry) => kind === "hook"
+    const settled = (r: Run) => r.o.result !== undefined && !r.o.runaway
+    for (const mode of MODES) {
+      for (const late of lateMethodsOf(mode)) {
+        for (const outside of isWrite(mode) ? [false, true] : [false]) {
+          reached(
+            `${mode} late ${late}${outside ? " outside the frame" : ""}: the host re-enters on its entry`,
+            (r) =>
+              r.e.mode === mode &&
+              r.e.late === late &&
+              (r.e.outside === true) === outside &&
+              r.lazy.hostLog &&
+              settled(r) &&
+              r.o.log.some(late === "ctx" ? isHookEntry : isShellEntry)
+          )
+        }
+      }
+    }
+    // Виклик рантайму з журналу, поки команда активна, — `command.nested` на
+    // кожному часі виклику.
+    for (const timing of ["sync", "micro", "macro"] as const) {
+      reached(
+        `a ${timing} runtime call from the host log refused as nested`,
+        (r) =>
+          r.o.hostCalls.some(
+            (c) =>
+              c.timing === timing &&
+              !c.afterShell &&
+              c.refusal instanceof CommandFailure &&
+              c.refusal.error.code === "command.nested"
+          )
+      )
+    }
+    // Пізній `ctx` у кадрі з хостом, що кличе рантайм і той самий `ctx`:
+    // один запис П9 і одна діагностика `hook` (було: два записи П9).
+    const misuse = runs.filter(
+      (r) =>
+        r.e.mode === "write" &&
+        r.e.late === "ctx" &&
+        r.e.outside !== true &&
+        r.e.exit === "returned" &&
+        r.e.clock === "in-budget" &&
+        r.lazy.hostLog &&
+        r.o.posts.some((p) => p.what === "late:ctx" && p.queue)
+    )
+    expect(misuse.length).toBeGreaterThan(0)
+    for (const r of misuse) {
+      expect(r.o.log.filter(isShellEntry)).toHaveLength(1)
+      expect(r.o.log.filter(isHookEntry)).toHaveLength(1)
+    }
+    // Пізній `ctx` поза кадром — лише діагностика `hook`, значення стоїть.
+    reached(
+      "a late ctx outside the frame: a hook entry only, the value stands",
+      (r) =>
+        r.e.mode === "write" &&
+        r.e.late === "ctx" &&
+        r.e.outside === true &&
+        r.lazy.hostLog &&
+        isValue(r.o.result) &&
+        r.o.log.some(isHookEntry) &&
+        !r.o.log.some(isShellEntry)
+    )
+  })
+
+  // Проти надмірної відмови: мітка — лише своєї черги. Нова команда, яку
+  // хост-`log` почав з журналу вже після кінця транзакції, виконується
+  // звичайно, а її власний вкладений виклик відмовлено її ж пам'яттю.
+  it("a host log that starts new commands after the transaction ended runs them as usual: the mark belongs to its own queue", async () => {
+    const db = fakeDatabase({ query: () => ({}) })
+    const log: LogEntry[] = []
+    let later: Promise<unknown[]> | undefined
+    const state = {
+      database: db.database,
+      catalog,
+      log: (entry: LogEntry) => {
+        log.push(entry)
+        if (later !== undefined) return
+        later = (async () => {
+          await first
+          return Promise.all([
+            inTransaction(state, "write", WRITE_CONFIG, async ({ send }) => {
+              await send(STATEMENTS.x)
+              return "value"
+            }),
+            inTransaction(state, "write", WRITE_CONFIG, async () => {
+              try {
+                rejectNested()
+              } catch {
+                // відмову вкладеного виклику тіло перехопило
+              }
+              return "value"
+            }),
+            inTransaction(
+              state,
+              "read",
+              { claims: NO_CLAIMS, role: "simetra_command" },
+              async ({ send }) => {
+                await send(STATEMENTS.x)
+                return "value"
+              }
+            ),
+          ])
+        })()
+      },
+      readTimeout: 15_000,
+      readBudgetMs: 15_000,
+      budgetMs: BUDGET_MS,
+      lockTimeoutMs: 5_000,
+      maxAttempts: 1,
+      signalMergeThreshold: 1_000,
+    } as unknown as RuntimeState
+    const first = inTransaction(state, "write", WRITE_CONFIG, async () => {
+      throw BODY_ERROR
+    })
+    expect(await first).toHaveProperty(
+      "terminal.failure.error.code",
+      "command.internal"
+    )
+    const [plain, nested, read] = (await later!) as Awaited<
+      ReturnType<typeof inTransaction<string>>
+    >[]
+    expect(plain).toEqual({ value: "value" })
+    expect(nested).toHaveProperty(
+      "terminal.failure.error.code",
+      "command.nested"
+    )
+    expect(read).toEqual({ value: "value" })
+    expect(
+      db.calls.filter((c) => "text" in c && c.text === "COMMIT")
+    ).toHaveLength(2)
+    expect(log).toEqual([{ kind: "database", error: BODY_ERROR }])
   })
 
   // Рішення архітекторки 16.12: повтор `40001`/`40P01` — вимір оракула.

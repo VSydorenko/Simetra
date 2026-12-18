@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import {
   PINNED_SESSION_SETTINGS,
   PLATFORM_ROLES,
@@ -375,6 +376,15 @@ async function runAttempts<T>(
 // --- Оболонка транзакції ------------------------------------------------------
 
 /**
+ * Походження «з журналу»: виклик, який спричинив запис журналу черги, —
+ * синхронно, після `await` чи після макрозадачі — несе мітку цієї черги.
+ * Окреме сховище, не кадр команди: мітка діє в усіх режимах і в коді поза
+ * кадром, а нова команда, яку хост почне з журналу, має іншу чергу, тож
+ * чужа мітка її не стосується.
+ */
+const journals = new AsyncLocalStorage<Transaction>()
+
+/**
  * Режими оболонки (спека П4 §6.5): закрита таблиця, ключ — об'єднання
  * літералів. `write` — команда й короткі записи; `read` — читання поза
  * знімком; `snapshot` — де кілька операторів мусять бачити один знімок
@@ -590,8 +600,16 @@ export interface TransactionHandle {
   close(error: CommandError, entry?: LogEntry): CommandFailure
   abort(error: CommandError): never
   anomaly(error: unknown): never
-  /** A refusal from the command frame: a nested runtime call, `ctx` outside its hook. */
-  refuse(error: CommandError): CommandFailure
+  /**
+   * A refusal from the command frame: a nested runtime call, `ctx` outside its
+   * hook; `entry` goes to the journal after the refusal is recorded.
+   */
+  refuse(error: CommandError, entry?: LogEntry): CommandFailure
+  /**
+   * Writes a journal entry through the queue: an entry that the queue's own
+   * journal caused (the host log calling back) is not written.
+   */
+  readonly log: (entry: LogEntry) => void
   /** A read-only copy of the first refusal of the attempt. */
   readonly terminal: Readonly<Terminal> | undefined
   readonly changes: Change[]
@@ -600,8 +618,11 @@ export interface TransactionHandle {
   act: { sub: string } | undefined
   actClaim: boolean
   nestedPhases: number
-  /** The runtime state without the port: the connection belongs to the shell. */
-  readonly state: Omit<RuntimeState, "database">
+  /**
+   * The runtime state without the port and the journal: the connection
+   * belongs to the shell, the journal goes through `log`.
+   */
+  readonly state: Omit<RuntimeState, "database" | "log">
 }
 
 /**
@@ -677,17 +698,19 @@ class Transaction implements TransactionHandle {
     private readonly runtime: RuntimeState | undefined
   ) {}
 
-  /** Скільки записів черги зараз пише журнал host-а (вкладеність). */
-  #journaling = 0
+  /**
+   * Єдиний вихід у журнал: sink іде з міткою цієї черги. Запис, який
+   * спричинив її власний журнал, не пишеться — інакше хост-`log`, що на
+   * кожен запис кличе рантайм, ручку чи `ctx`, писав би без кінця.
+   */
+  readonly log = (entry: LogEntry): void => {
+    if (this.#fromJournal) return
+    journals.run(this, () => this.journal(entry))
+  }
 
-  /** Запис журналу черги: поки він триває, відмова кадру — з журналу. */
-  private readonly log = (entry: LogEntry): void => {
-    this.#journaling++
-    try {
-      this.journal(entry)
-    } finally {
-      this.#journaling--
-    }
+  /** Виклик іде з журналу цієї черги (мітка), а не від тіла. */
+  get #fromJournal(): boolean {
+    return journals.getStore() === this
   }
 
   /**
@@ -731,7 +754,9 @@ class Transaction implements TransactionHandle {
     // Ручка закрита з виходом тіла (крок 1 Р-368-10): оператор до порту не йде.
     if (this.#exit !== undefined) {
       return Promise.reject(
-        this.#late(`${trusted ? "asRole" : "send"} was called on the handle`)
+        this.#late(`${trusted ? "asRole" : "send"} was called on the handle`, {
+          silent: this.#fromJournal,
+        })
       )
     }
     if (phase?.kind === "write" && phase.operation === "delete") {
@@ -980,21 +1005,21 @@ class Transaction implements TransactionHandle {
    * Відмова з кадру команди (вкладений виклик рантайму, `ctx` поза своїм
    * хуком): до виходу тіла — пам'ять; після — пізня дія (П9). Викликач завжди
    * дістає власну відмову: вона не займає пам'яті після виходу тіла й не
-   * змінює коду транзакції (рядок (14)).
+   * змінює коду транзакції (рядок (14)). Виклик із журналу цієї черги — лише
+   * власна відмова: без пам'яті, без ознаки й без запису.
    */
-  refuse(error: CommandError): CommandFailure {
+  refuse(error: CommandError, entry?: LogEntry): CommandFailure {
     const failure = new CommandFailure(error)
-    if (this.#exit === undefined) {
+    const silent = this.#fromJournal
+    if (this.#exit !== undefined) {
+      this.#late(`a refusal ${error.code} came from the command frame`, {
+        silent,
+      })
+    } else if (!silent) {
       this.#requested.add(failure)
-      return this.fail({ failure, retry: false, destroy: false })
+      this.fail({ failure, retry: false, destroy: false })
     }
-    // Хост-`log` запису самої черги кличе рантайм: без запису оболонки —
-    // інакше запис кликав би запис без кінця; ознака — як у пізньої дії.
-    if (this.#journaling > 0) {
-      if (!this.#commitSent) this.#leftWork = true
-    } else {
-      this.#late(`a refusal ${error.code} came from the command frame`)
-    }
+    if (entry !== undefined) this.log(entry)
     return failure
   }
 
@@ -1003,17 +1028,22 @@ class Transaction implements TransactionHandle {
       this.#requested.add(terminal.failure)
       return this.fail(terminal)
     }
-    return this.#late(`${action} was called on the handle`)
+    return this.#late(`${action} was called on the handle`, {
+      silent: this.#fromJournal,
+    })
   }
 
   /**
-   * Дія ручки після виходу тіла: до порту не йде; до межі `COMMIT` — ознака
-   * «тіло лишило роботу», після — лише журнал. Запис оболонки — коли тіло не
-   * кинуло: кинуте тіло вже назвало свою відмову.
+   * Єдиний автор наслідків дії ручки після виходу тіла: до порту вона не
+   * йде; до межі `COMMIT` — ознака «тіло лишило роботу», після — лише журнал.
+   * Запис оболонки — коли тіло не кинуло: кинуте тіло вже назвало свою
+   * відмову. `silent` — дія з журналу цієї черги: лише власна відмова.
    */
-  #late(action: string): CommandFailure {
-    if (!this.#commitSent) this.#leftWork = true
-    if (!this.#threw) this.log(lateEntry(action))
+  #late(action: string, { silent }: { silent: boolean }): CommandFailure {
+    if (!silent) {
+      if (!this.#commitSent) this.#leftWork = true
+      if (!this.#threw) this.log(lateEntry(action))
+    }
     return new CommandFailure(INTERNAL)
   }
 
