@@ -1,4 +1,8 @@
-import { diagnosticEventSchema, type DiagnosticRecord } from "simetra/model"
+import {
+  CommandFailure,
+  diagnosticEventSchema,
+  type DiagnosticRecord,
+} from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   CALL_DETAILS_MAX,
@@ -8,6 +12,7 @@ import {
   defaultSink,
   inCall,
 } from "../call-scope"
+import { inCommand, rejectNested } from "../hook-context"
 import { recordingSink } from "./diagnostics-support"
 
 // Область виклику (Р-368-16): буфер, межа, одна доставка й типовий приймач.
@@ -165,6 +170,29 @@ describe("call scope (Р-368-16)", () => {
     expect(outer).toHaveBeenCalledTimes(1)
     expect(scopeInSink).toBe("absent")
     expect(inner!.callId).not.toBe(outerJournal!.callId)
+  })
+
+  it("the sink runs outside the command frame even when the call ran inside one", async () => {
+    const refuse = vi.fn(() => new CommandFailure({ code: "command.nested" }))
+    const outcome: unknown[] = []
+    const sink = recordingSink()
+    sink.mockImplementation(() => {
+      try {
+        rejectNested()
+        outcome.push("outside")
+      } catch (error) {
+        outcome.push(error)
+      }
+    })
+    await inCommand(
+      { command: { active: true }, tx: { refuse }, depth: 0 },
+      () =>
+        inCall(sink, async () => {
+          currentCall().write(late)
+        })
+    )
+    expect(outcome).toEqual(["outside"])
+    expect(refuse).not.toHaveBeenCalled()
   })
 
   it("a separate packet of the same call: own delivery, same callId", async () => {
