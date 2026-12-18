@@ -31,6 +31,11 @@ the rule in one line, the exact fix (which API or field to use instead), and a
 stable code to search for. A new message follows this form; an existing one is
 brought to it when a change touches it.
 
+Diagnostics go to the technical journal, never to `console.*` or a raw log
+callback: typed T0 events without values, delivered to the host only after
+the call ends, never from inside a transaction; every consumer response
+carries `requestId`. How: skill `tech-journal`.
+
 ## Sources of truth
 
 1. **Long-lived docs** — decisions and their reasons in ADRs (`docs/adr/`),
@@ -254,3 +259,5 @@ skills:
   load: ".agents/review-criteria.md"
 - task: "add or change tests (unit, DB, pgTAP), write the test steps of a plan, or review test form"
   load: ".agents/skills/writing-tests/SKILL.md"
+- task: "report a failure, refusal or diagnostic, add a platform event, touch a transaction body, or investigate a failure by requestId"
+  load: ".agents/skills/tech-journal/SKILL.md"
