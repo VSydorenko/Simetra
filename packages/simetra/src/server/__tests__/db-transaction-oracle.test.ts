@@ -228,6 +228,11 @@ interface Observed {
    * індексом: відмову чи `undefined` (виклик не відмовлено).
    */
   hostRefusals: unknown[]
+  /**
+   * Виклик рантайму з хост-`log` породив ще один запис журналу: без межі це
+   * рекурсія; фейк host-а вдруге рантайм не кличе.
+   */
+  reentered: boolean
   consulted: Set<LazyDim>
 }
 
@@ -408,18 +413,27 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   }
   const log: LogEntry[] = []
   const hostRefusals: unknown[] = []
+  let inHost = false
+  let reentered = false
   const state = {
     database,
     catalog,
     log: (entry: LogEntry) => {
       log.push(entry)
       const at = log.length - 1
+      if (inHost) {
+        reentered = true
+        return
+      }
       if (read("hostLog")) {
+        inHost = true
         try {
           rejectNested()
         } catch (refusal) {
           // хост перехопив відмову виклику рантайму
           hostRefusals[at] = refusal
+        } finally {
+          inHost = false
         }
       }
     },
@@ -602,6 +616,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     stuck,
     log,
     hostRefusals,
+    reentered,
     consulted,
   }
 }
@@ -816,6 +831,9 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
 
   // Вирок Р-368-10: результат, послідовність порту, обов'язкові записи журналу.
   if (o.stuck) flag("verdict", "the shell never settled")
+  if (o.reentered) {
+    flag("verdict", "a runtime call from the host log wrote another entry")
+  }
   // Одна послідовна черга й злив до долі з'єднання (кроки 2, 6).
   for (const [index, count] of Object.entries(o.unanswered)) {
     if (count > 0) {
