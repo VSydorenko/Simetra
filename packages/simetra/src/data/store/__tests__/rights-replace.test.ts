@@ -2244,13 +2244,17 @@ describe("the root create exception (§6.2 rule 4)", () => {
     const r = await createRoot(h)
     // R ще не в `scopeSets`: без винятку відповідь була б `false`.
     expect(h.core.can("read", ORG, { scope: r })).toBe("unknown")
-    expect(calls).toBe(1)
+    // Виняток і вимога знімка — одне сповіщення на flush осідання; старт
+    // польоту `rights` після `commit` — друге (Р-870-7).
+    expect(calls).toBe(2)
     expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
     h.fake.releaseRights()
     await settle()
     // Підтвердження `known` без заміни знімає виняток: R поза `scopeSets`.
     expect(h.core.can("read", ORG, { scope: r })).toBe(false)
-    expect(calls).toBe(2)
+    // Зняття винятку й звільнення місця польоту.
+    expect(calls).toBe(4)
+    expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
   })
 
   it("can of an unscoped object ignores the scope R of the window", async () => {
@@ -2672,14 +2676,17 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
       h.core.commit(() => {}, h.core.token())
       seen.push(h.core.can("read", TASK, { scope: S }))
     })
+    // Вимога першого утримувача без знімка — сповіщення одразу.
+    expect(seen).toEqual(["unknown"])
     await firstSnapshot(h.core)
-    expect(seen).toEqual([true])
+    // Старт польоту, заміна знімка, звільнення місця польоту (Р-870-7).
+    expect(seen).toEqual(["unknown", "unknown", true, true])
     grant(h.fake, ONLY_T())
     h.core.requestRights()
     await settle()
     expect(h.core.can("read", TASK, { scope: S })).toBe(false)
     expect(h.core.can("read", TASK, { scope: T })).toBe(true)
-    expect(seen).toEqual([true, false])
+    expect(seen).toEqual(["unknown", "unknown", true, true, true, false, false])
     expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
   })
 
@@ -2691,13 +2698,14 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     grant(h.fake, ONLY_T_PLUS_OWN())
     h.core.requestRights()
     await settle()
-    expect(calls).toBe(1)
+    // Старт польоту, заміна знімка, звільнення місця польоту (Р-870-7).
+    expect(calls).toBe(3)
     expect(h.core.can("read", TASK, { scope: S })).toBe("unknown")
     off()
     grant(h.fake, BOTH())
     h.core.requestRights()
     await settle()
-    expect(calls).toBe(1)
+    expect(calls).toBe(3)
   })
 
   it("notifies on the close; an object outside the catalog throws", async () => {

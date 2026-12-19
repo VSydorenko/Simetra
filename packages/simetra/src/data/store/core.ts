@@ -1095,6 +1095,10 @@ export function createCore(options: {
         epoch: sentEpoch,
         cause: causeOfFlight(flying),
       })
+      // Політ `rights` став — відповідь класу «вирішить знімок» тепер чекає
+      // (спека станів хоста §5.5). Область запису транспорту не кличе, тож
+      // тут ми поза `commit`.
+      notifyRights()
       try {
         answered = await batcher.read(forward, origins)
       } catch (error) {
@@ -1117,6 +1121,10 @@ export function createCore(options: {
         // після польоту, планувальнику треба показати самому.
         if (!defects.has("scheduler-no-reschedule")) scheduler.request()
         if (tail !== undefined) requestRightsFor(tail)
+        // Місце польоту звільнилось: вичерпаний бюджет тепер видно шару
+        // відповіді права. Після хвоста — щоб змонтований хук не побачив
+        // проміжного `server-decides` між польотом і його хвостом.
+        notifyRights()
       }
       if (injected) answered = { items: answered.items.slice(1) }
     }
@@ -1174,7 +1182,14 @@ export function createCore(options: {
       }
     }
   }
+  // Перехід сесії в `unavailable` стається в кінці проходу, перед flush:
+  // відповідь класу «вирішить знімок» перестає чекати (спека станів хоста §5.5).
+  let sawUnavailable = false
   session.onFlush(() => {
+    if (!sawUnavailable && session.versions.unavailable()) {
+      sawUnavailable = true
+      rightsChanged = true
+    }
     if (rightsChanged) notifyRights()
   })
 
@@ -2748,11 +2763,15 @@ export function createCore(options: {
       commit: (fn, token) => core.commit(fn, token),
       filterCollator: collator,
       joinWave,
-      requireRights: ({ jitter, refreshTokens }) =>
+      // Приймач кличе поза `commit` (колбеки транспорту), тож сповіщення —
+      // одразу: вимога поновила бюджет читання прав.
+      requireRights: ({ jitter, refreshTokens }) => {
         requireRights(
           jitter ? now() + Math.floor(Math.random() * RIGHTS_JITTER_MS) : now(),
           refreshTokens
-        ),
+        )
+        notifyRights()
+      },
       requestVersion: () => core.requestVersion(),
       connectionRefused,
       signalReads: () => signalReadListener,
@@ -3328,13 +3347,17 @@ export function createCore(options: {
         rights === undefined &&
         rightsListeners.size === 1 &&
         requirementOf(state, "rights-unconfirmed") === undefined
-      )
+      ) {
         requireRights(
           now(),
           false,
           (inFlight(state) ? rightsFlight?.epoch : undefined) ??
             session.epochs.next()
         )
+        // Підписка — поза `commit`: читання заплановане, відповідь класу
+        // «вирішить знімок» тепер чекає й для самого нового слухача.
+        notifyRights()
+      }
       scheduler.request()
       return () => {
         if (rightsListeners.delete(held)) scheduler.request()
@@ -3352,7 +3375,11 @@ export function createCore(options: {
     isStale: (object) => staleObjects.has(object),
     staleClient: (object) => core.staleClient(object),
     // Строк — зараз: осідання кореня читає знімок одразу (`readRights`).
-    requireRights: () => requireRights(now()),
+    // Осідання кореня йде всередині `commit`: сповіщення — на його flush.
+    requireRights: () => {
+      requireRights(now())
+      rightsChanged = true
+    },
     readRights: () => requestRightsFor(RIGHTS_UNCONFIRMED),
     exceptRoot(scope) {
       if (!rightsEnabled) return
