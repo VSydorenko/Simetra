@@ -711,16 +711,11 @@ async function inspect(
   members: Record<RequestRolePurpose, boolean>
   applied: string | null | undefined
 }> {
-  const journal = currentCall()
-  // Транзакція `start` — одна спроба.
-  const anomaly = (what: string): CommandFailure => {
-    journal.write({
-      ...anomalyDetail(`runtime check answered ${what}`),
-      attempt: 1,
-    })
-    return new CommandFailure({ code: "command.internal" })
-  }
-  return inStartTransaction({ database }, async ({ send, asRole }) => {
+  return inStartTransaction({ database }, async ({ send, asRole, record }) => {
+    const anomaly = (what: string): CommandFailure => {
+      record(anomalyDetail(`runtime check answered ${what}`))
+      return new CommandFailure({ code: "command.internal" })
+    }
     // Першим оператором: привілейована роль входу відмовляє раніше, ніж
     // рантайм щось про базу вирішив.
     const facts = (
@@ -1451,7 +1446,6 @@ async function readParts(
   // До будь-якого I/O: друге з'єднання в хуку чекало б на замок своєї ж
   // команди.
   rejectNested()
-  const journal = currentCall()
   const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
   // Межу частин тримає й конверт, але викликач у процесі його не проходить.
@@ -1540,7 +1534,7 @@ async function readParts(
     state,
     "snapshot",
     { claims, role },
-    async ({ send }) => {
+    async ({ send, record }) => {
       // Епоху бази знає лише транзакція: проєкцію з `known` будівник рендерить
       // після неї. Окремим оператором під роллю читання: `EXECUTE` функції
       // перевіряється на старті виконавця, а в операторі налаштування
@@ -1563,7 +1557,7 @@ async function readParts(
                 // Функція відповіла не тим, що обіцяє схема: дефект бази чи
                 // версій, не вхід клієнта. Транзакція ціла — частина лише
                 // собі відмовляє.
-                journal.write({ ...thrownDetail(error), attempt: 1 })
+                record(thrownDetail(error))
                 items[index] = { ok: false, error: INTERNAL }
                 continue
               }

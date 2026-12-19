@@ -428,6 +428,8 @@ export interface ShellBody {
   send: Send
   /** Єдиний спосіб перемкнути роль у тілі; роль — із закритого переліку. */
   asRole(role: ShellRole): Promise<void>
+  /** Записує деталь цієї спроби в журнал виклику; номер спроби ставить черга. */
+  record(detail: AttemptDetail): void
 }
 
 /** Вичерпаний бюджет читання: оператор не йде; не відмова оператора. */
@@ -741,7 +743,7 @@ class Transaction implements TransactionHandle {
 
   /** Обмежений вигляд для режимів читання: лише відправник і `asRole`. */
   body(): ShellBody {
-    return { send: this.send, asRole: this.asRole }
+    return { send: this.send, asRole: this.asRole, record: this.record }
   }
 
   /**

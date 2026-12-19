@@ -251,13 +251,13 @@ describe("modes read and snapshot", () => {
   // Ручка тіла — поле рядка: читання бачить лише відправник і `asRole`, а не
   // чергу з `abort`, `close` і полями спроби команди.
   it.each(["read", "snapshot"] as const)(
-    "%s: the body gets only send and asRole, not the queue",
+    "%s: the body gets only send, asRole and record, not the queue",
     async (mode) => {
       const { state } = stateOf()
       const keys = await inTransaction(state, mode, READ, async (tx) =>
         Object.keys(tx).sort()
       ).then(valueOrThrow)
-      expect(keys).toEqual(["asRole", "send"])
+      expect(keys).toEqual(["asRole", "record", "send"])
     }
   )
 
@@ -661,13 +661,13 @@ describe("the shell keeps what the body, the sender and the entry rely on", () =
     )
   })
 
-  it("the start body gets only send and asRole, not the queue", async () => {
+  it("the start body gets only send, asRole and record, not the queue", async () => {
     const { db } = stateOf()
     const keys = await inStartTransaction(
       { database: db.database },
       async (tx) => Object.keys(tx).sort()
     ).then(valueOrThrow)
-    expect(keys).toEqual(["asRole", "send"])
+    expect(keys).toEqual(["asRole", "record", "send"])
   })
 
   it("the last attempt of a deadlocked write is command.retry-exhausted: no pause, no timeout after it", async () => {
