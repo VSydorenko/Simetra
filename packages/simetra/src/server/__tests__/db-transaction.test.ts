@@ -87,7 +87,7 @@ const codeOf = (outcome: { value?: unknown; error?: unknown }) =>
 
 describe("modes read and snapshot", () => {
   it.each(["read", "snapshot"] as const)(
-    "%s: a body that catches the refusal of an operator still gets the refusal, not its default (I-368-4)",
+    "%s: a body that catches the refusal of an operator still gets the refusal, not its default",
     async (mode) => {
       const { db, state } = stateOf((text) =>
         text === "SELECT 1" ? { error: dbError } : undefined
@@ -126,7 +126,7 @@ describe("modes read and snapshot", () => {
   })
 
   it.each(["read", "snapshot"] as const)(
-    "%s: a tag other than COMMIT is command.internal and the connection is destroyed, not returned to the pool (I-368-2)",
+    "%s: a tag other than COMMIT is command.internal and the connection is destroyed, not returned to the pool",
     async (mode) => {
       const { db, state, log } = stateOf((text) =>
         text === "COMMIT" ? { command: "ROLLBACK" } : undefined
@@ -286,7 +286,7 @@ async function sentThroughShell(text: string) {
   return { db, log, result, reached }
 }
 
-describe("the statement sender refuses shell verbs (I-368-9)", () => {
+describe("the statement sender refuses shell verbs", () => {
   it.each([
     "COMMIT",
     "  begin",
@@ -358,7 +358,7 @@ describe("the statement sender refuses shell verbs (I-368-9)", () => {
 describe("mode write", () => {
   const WRITE = () => ({ claims: NO_CLAIMS, role: "files" as const })
 
-  it("returns the value only after the COMMIT tag; another tag is internal and destroys the connection (I-368-3)", async () => {
+  it("returns the value only after the COMMIT tag; another tag is internal and destroys the connection", async () => {
     const { db, state } = stateOf((text) =>
       text === "COMMIT" ? { command: "ROLLBACK" } : undefined
     )
@@ -373,7 +373,7 @@ describe("mode write", () => {
     expect(db.calls.at(-1)).toEqual({ release: true })
   })
 
-  it("a lost connection after COMMIT was sent is unavailable with commitUnknown, even when a late call refused in the meantime (I-368-3, I-368-10)", async () => {
+  it("a lost connection after COMMIT was sent is unavailable with commitUnknown, even when a late call refused in the meantime", async () => {
     const nested: unknown[] = []
     // Виклик рантайму, поки `COMMIT` у порту: той самий асинхронний
     // контекст — вкладений виклик.
@@ -401,7 +401,7 @@ describe("mode write", () => {
     expect(db.calls.at(-1)).toEqual({ release: true })
   })
 
-  it("a call refused before the COMMIT boundary sends only ROLLBACK (I-368-10)", async () => {
+  it("a call refused before the COMMIT boundary sends only ROLLBACK", async () => {
     const { db, state } = stateOf()
     const outcome = await inTransaction(
       state,

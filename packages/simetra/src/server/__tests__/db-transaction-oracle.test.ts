@@ -923,7 +923,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
 // --- звірка з моделлю --------------------------------------------------------
 
 /**
- * Запис у зіставній формі («Порівняння записів»): ім'я, спроба й
+ * Запис у зіставній формі: ім'я, спроба й
  * причина — вид і текст; `eventId`, `callId`, `time` випадкові.
  */
 const recordKey = ({ event, cause }: DiagnosticRecord) =>
