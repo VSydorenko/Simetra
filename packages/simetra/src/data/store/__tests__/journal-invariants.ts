@@ -81,12 +81,28 @@ export type Verdict = (
   pass: Tri,
   why: () => string,
   path?: () => JournalException | Unknown | undefined,
-  /**
-   * The cell of the action table (§5.12) the judgement proves: given only for
-   * an action the current code can offer (`retry`, `cancel`, `dismiss`).
-   */
-  cell?: ActionCell
+  proof?: Proof
 ) => void
+
+/**
+ * What a judgement proves. `{ cell }` — a judgement of the action table
+ * (§5.12) in its cell. `"no proof"` — a judgement of an action the current
+ * code cannot offer (`overwrite` before #813): it is stably true, so it
+ * still fails a run, but no counter takes it — cells, (step, judge) pairs,
+ * the units of the bound, exceptions fired. The one place a counter drops
+ * it: `unprovenFails` in each runner's `Verdict`.
+ */
+export type Proof = { readonly cell: ActionCell } | "no proof"
+
+/** A judgement without proof fails a run only unexcused; it is never counted. */
+export const unprovenFails = (
+  pass: Tri,
+  path?: () => JournalException | Unknown | undefined
+): boolean => {
+  if (pass !== false) return false
+  const label = path?.()
+  return !isUnknown(label) && !excused(label)
+}
 
 export type JudgedState = MutationStatus["state"]
 
@@ -589,10 +605,9 @@ export function judgeActions(
           if (erased && a === "cancel" && !wanted && offered) return "ЗП-4"
           return undefined
         },
-        // Клітинку гейту зараховує лише дія, яку нинішній код може дати:
-        // `overwrite` статус не пропонує ніколи (до #813), тож його судження
-        // стало-істинне й клітинки не доводить.
-        a === "overwrite" ? undefined : cell
+        // `overwrite` статус не пропонує ніколи (до #813): його судження
+        // стало-істинне й нічого не доводить.
+        a === "overwrite" ? "no proof" : { cell }
       )
     }
   }

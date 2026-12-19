@@ -33,6 +33,7 @@ import {
   type JudgedState,
   type JudgedWrite,
   type Verdict,
+  unprovenFails,
 } from "./journal-invariants"
 import {
   KEYS,
@@ -258,7 +259,14 @@ export function journalJudges(): JournalJudges {
   }
   let at = "setup"
 
-  const verdict: Verdict = (judge, subjects, pass, why, path, cell) => {
+  const verdict: Verdict = (judge, subjects, pass, why, path, proof) => {
+    // «Не доказ» (§5.12): судиться, але жоден лічильник його не бере.
+    if (proof === "no proof") {
+      if (unprovenFails(pass, path))
+        violations.push(`${at}: ${judge}: ${why()}`)
+      return
+    }
+    const cell = proof?.cell
     if (pass === true) {
       records.push({ subjects, judge, label: undefined, cell })
       return

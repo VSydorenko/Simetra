@@ -37,7 +37,9 @@ import {
   type JudgedCall,
   type JudgedState,
   type JudgedWrite,
+  type Proof,
   type Verdict,
+  unprovenFails,
 } from "./journal-invariants"
 
 /*
@@ -407,14 +409,14 @@ describe("journal judges: the path of each exception (§5.13)", () => {
         status: { state: "conflict", cancel: noop },
       })
       expect(failedActions(m, row({ title: "x" }))).toEqual([])
-      const cells: (string | undefined)[] = []
+      const cells: (Proof | undefined)[] = []
       judgeActions(
         [m],
         () => row({ title: "x" }),
         (_j, _s, _p, _w, _path, cell) => cells.push(cell)
       )
-      const cell = "markDeletion conflict"
-      expect(cells).toEqual([cell, cell, cell, undefined])
+      const cell = { cell: "markDeletion conflict" }
+      expect(cells).toEqual([cell, cell, cell, "no proof"])
       expect(
         failedActions(
           call({
@@ -427,16 +429,22 @@ describe("journal judges: the path of each exception (§5.13)", () => {
         )
       ).toEqual([["cancel", undefined]])
     })
+    it("a judgement without proof fails a run only unexcused", () => {
+      expect(unprovenFails(true)).toBe(false)
+      expect(unprovenFails(false)).toBe(true)
+      expect(unprovenFails(false, () => "ЗП-4")).toBe(false)
+      expect(unprovenFails(false, () => ({ unknown: "Н-1" }))).toBe(false)
+    })
     it("counts in the cell of the refusal each action the code can offer", () => {
-      const cells: (string | undefined)[] = []
+      const cells: (Proof | undefined)[] = []
       judgeActions(
         [refusal({ state: "conflict", cancel: noop })],
         () => row({ title: "x" }),
         (_j, _s, _p, _w, _path, cell) => cells.push(cell)
       )
-      // `overwrite` нинішній код не дає: його судження клітинки не доводить.
-      const cell = "one-field conflict, server known"
-      expect(cells).toEqual([cell, cell, cell, undefined])
+      // `overwrite` нинішній код не дає: його судження нічого не доводить.
+      const cell = { cell: "one-field conflict, server known" }
+      expect(cells).toEqual([cell, cell, cell, "no proof"])
     })
   })
 

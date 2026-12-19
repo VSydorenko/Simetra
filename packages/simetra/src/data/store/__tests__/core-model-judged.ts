@@ -38,6 +38,7 @@ import {
   type JudgedCall,
   type JudgedState,
   type Verdict,
+  unprovenFails,
 } from "./journal-invariants"
 import type {
   ArrivedRun,
@@ -214,7 +215,12 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
   const pending: string[] = []
   let report: (message: string) => void = deps.violation
 
-  const verdict: Verdict = (judge, subjects, pass, why, path) => {
+  const verdict: Verdict = (judge, subjects, pass, why, path, proof) => {
+    // «Не доказ» (§5.12): судиться, але жоден лічильник його не бере.
+    if (proof === "no proof") {
+      if (unprovenFails(pass, path)) report(`${judge}: ${why()}`)
+      return
+    }
     const counters = coreJournalJudgements
     const unit = subjects[0]
     if (pass === true) {
