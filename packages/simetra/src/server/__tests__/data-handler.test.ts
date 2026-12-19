@@ -1882,11 +1882,19 @@ describe("createDataHandler: requestId and the data.request event", () => {
     ["never settles", () => () => new Promise(() => undefined)],
   ])("a sink that %s changes nothing in the response", async (_, make) => {
     const { runtime } = await harness()
+    const received = vi.fn(make())
     const handle = createDataHandler(runtime, {
-      diagnostics: make() as never,
+      diagnostics: received as never,
     })
-    const response = await handle(session, runOf(createClient), HTTP, CONTEXT)
-    expect(response).toMatchObject({ ok: true, requestId: CONTEXT.requestId })
+    // Короткий таймер замість тайм-ауту vitest: обгортка, що чекає приймач,
+    // дає тут червоний assert, а не зависання тесту.
+    const outcome = await Promise.race([
+      handle(session, runOf(createClient), HTTP, CONTEXT),
+      new Promise<"waited">((resolve) => setTimeout(resolve, 50, "waited")),
+    ])
+    expect(outcome).not.toBe("waited")
+    expect(received).toHaveBeenCalledTimes(1)
+    expect(outcome).toMatchObject({ ok: true, requestId: CONTEXT.requestId })
   })
 
   it("the text of a defect is only in the cause, never in the event or the response", async () => {
