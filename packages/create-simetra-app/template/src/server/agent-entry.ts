@@ -3,6 +3,7 @@
 // каталог інструментів, порт токена й `oidc-provider` вантажаться справжнім
 // `import()` на першому запиті свого шляху (знахідка 7 F0).
 import { isAgentEntryPath } from "./agent-oauth/paths"
+import { requestContextOf } from "./request-context"
 
 type Fetch<Rest extends unknown[]> = (
   request: Request,
@@ -54,6 +55,7 @@ async function loadEntry(): Promise<Handler> {
     }),
     onAgentCall: createAgentCallLog(),
     appOrigin: origin,
+    requestIdOf: (request) => requestContextOf(request).requestId,
     inputHashKey: agentInputHashKey(agentOauthKeys()),
   })
   return (request) => entry.fetch(request)

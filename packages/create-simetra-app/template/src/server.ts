@@ -14,6 +14,7 @@ import { withAgentEntry } from "./server/agent-entry"
 import { withAgentOauth } from "./server/agent-oauth/mount"
 import { assertAuthStartable } from "./server/start-checks"
 import { BodyTooLarge, bodyExceeded, limitBody } from "./server/body-limit"
+import { REQUEST_ID_HEADER } from "./server/request-context"
 import { serverHash } from "./server/runtime"
 // Server Function потрапляє в маніфест збірки лише через граф модулів. Явний
 // імпорт тримає `dataFn` у production-збірці незалежно від того, хто з клієнтського
@@ -39,14 +40,23 @@ type Fetch<Rest extends unknown[]> = (
   ...rest: Rest
 ) => Response | Promise<Response>
 
-function refusal(): Response {
+/**
+ * Відмова межі тіла. Заголовок `Request-Id` ставиться тут, бо `decorate`
+ * пропускає асети, а `POST /assets/*` теж доходить до межі тіла: тіло й
+ * заголовок завжди несуть той самий `requestId`.
+ */
+function refusal(requestId: string): Response {
   return Response.json(
     {
       ok: false,
       error: { code: "command.invalid", reason: LIMIT_REASONS.payloadTooLarge },
       serverHash,
+      requestId,
     },
-    { status: 413, headers: { "cache-control": "no-store" } }
+    {
+      status: 413,
+      headers: { "cache-control": "no-store", "request-id": requestId },
+    }
   )
 }
 
@@ -72,10 +82,14 @@ function clientAddress(request: Request): string | undefined {
   return request.headers.get(source)?.trim() || undefined
 }
 
-/** Копія запиту зі своїм `x-simetra-client-ip`; клієнтське значення стирається завжди. */
-function withClientAddress(request: Request): Request {
+/**
+ * Копія запиту зі своїми `x-simetra-client-ip` і `x-simetra-request-id`;
+ * клієнтські значення стираються завжди.
+ */
+function withBoundaryHeaders(request: Request, requestId: string): Request {
   const headers = new Headers(request.headers)
   headers.delete(CLIENT_IP_HEADER)
+  headers.set(REQUEST_ID_HEADER, requestId)
   const address = clientAddress(request)
   if (address !== undefined) headers.set(CLIENT_IP_HEADER, address)
   const hasBody =
@@ -99,12 +113,17 @@ function isAsset(request: Request): boolean {
  * Кеш і безпекові заголовки неасетних відповідей (шаблон host-а «Серверний
  * entry»); `sign-out` чистить кеш клієнта.
  */
-function decorate(request: Request, response: Response): Response {
+function decorate(
+  request: Request,
+  response: Response,
+  requestId: string
+): Response {
   if (isAsset(request)) return response
   const headers = new Headers(response.headers)
   const html = (headers.get("content-type") ?? "").includes("text/html")
   headers.set("cache-control", html ? "private, no-store" : "no-store")
   if (html) headers.append("vary", "Cookie")
+  headers.set("request-id", requestId)
   headers.set("x-content-type-options", "nosniff")
   headers.set("referrer-policy", "same-origin")
   headers.set("content-security-policy", "frame-ancestors 'none'")
@@ -123,14 +142,21 @@ function decorate(request: Request, response: Response): Response {
   })
 }
 
-/** Обгортка обробника Start: адреса клієнта, межа тіла, заголовки. Винесено для тесту. */
+/** Обгортка обробника Start: адреса клієнта, `requestId`, межа тіла, заголовки. Винесено для тесту. */
 export function createEntryFetch<Rest extends unknown[]>(inner: Fetch<Rest>) {
   return async (request: Request, ...rest: Rest): Promise<Response> => {
+    // Один `requestId` на запит, до межі тіла; значення клієнта не діє
+    const requestId = crypto.randomUUID()
     let limited: Request
     try {
-      limited = limitBody(withClientAddress(request), PAYLOAD_MAX_BYTES)
+      limited = limitBody(
+        withBoundaryHeaders(request, requestId),
+        PAYLOAD_MAX_BYTES
+      )
     } catch (error) {
-      if (error instanceof BodyTooLarge) return decorate(request, refusal())
+      if (error instanceof BodyTooLarge) {
+        return decorate(request, refusal(requestId), requestId)
+      }
       throw error
     }
     let response: Response
@@ -138,12 +164,14 @@ export function createEntryFetch<Rest extends unknown[]>(inner: Fetch<Rest>) {
       response = await inner(limited, ...rest)
     } catch (error) {
       if (error instanceof BodyTooLarge || bodyExceeded(limited)) {
-        return decorate(request, refusal())
+        return decorate(request, refusal(requestId), requestId)
       }
       throw error
     }
-    if (bodyExceeded(limited)) return decorate(request, refusal())
-    return decorate(request, response)
+    if (bodyExceeded(limited)) {
+      return decorate(request, refusal(requestId), requestId)
+    }
+    return decorate(request, response, requestId)
   }
 }
 

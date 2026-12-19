@@ -13,14 +13,21 @@ vi.mock("@tanstack/react-start/server", () => ({
 const state = vi.hoisted(() => ({
   scopeKinds: false,
   requiresTenant: [] as boolean[],
+  // Порт, що пропускає будь-який токен: до хендлера MCP доходить виклик інструмента
+  accept: false,
 }))
 vi.mock("../src/server/runtime", () => ({
   serverHash: "hash",
   getRuntime: async () => {
     const catalog = runtimeCatalogSchema.parse(generatedCatalog)
-    if (!state.scopeKinds) return { catalog, ...runtimeStub }
     // Прапорець каталогу, яким компілятор позначає проєкт з видами скоупу
-    return { catalog: { ...catalog, scopeKinds: true }, ...runtimeStub }
+    const runtime: Record<string, unknown> = {
+      catalog: state.scopeKinds ? { ...catalog, scopeKinds: true } : catalog,
+      ...runtimeStub,
+      // Вид на виклик (`withRequest`) зберігає ті самі підміни
+      withRequest: () => runtime,
+    }
+    return runtime
   },
 }))
 const runtimeStub = {
@@ -39,6 +46,14 @@ vi.mock("../src/server/agent-oauth/verify-token", async (importOriginal) => {
       o: Parameters<typeof real.createVerifyAgentToken>[0]
     ) => {
       state.requiresTenant.push(o.requiresTenant)
+      if (state.accept) {
+        return async () => ({
+          sub: "00000000-0000-4000-8000-000000000001",
+          isAnonymous: false,
+          clientId: "https://client.test/cimd.json",
+          aud: ["https://app.test/mcp"],
+        })
+      }
       return real.createVerifyAgentToken(o)
     },
   }
@@ -57,6 +72,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
   state.scopeKinds = false
   state.requiresTenant.length = 0
+  state.accept = false
 })
 afterEach(() => {
   vi.clearAllTimers()
@@ -119,4 +135,33 @@ describe("the MCP entry of the server entry", () => {
       expect(state.requiresTenant).toEqual([scopeKinds])
     }
   )
+
+  it("gives the MCP result the requestId of the boundary, not a client value", async () => {
+    state.accept = true
+    const response = await (
+      await entry()
+    ).fetch(
+      new Request(`${ORIGIN}/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer t",
+          // Клієнтське значення, яке entry перезапише
+          "x-simetra-request-id": "boundary-id",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "describe", arguments: {} },
+        }),
+      })
+    )
+    expect(response.status).toBe(200)
+    const text = await response.text()
+    const id = response.headers.get("request-id")
+    expect(id).not.toBe("boundary-id")
+    expect(text).toContain(`"simetra/requestId":"${id}"`)
+  })
 })

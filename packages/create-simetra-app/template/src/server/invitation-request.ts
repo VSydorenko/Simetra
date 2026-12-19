@@ -4,6 +4,7 @@
 import { CommandFailure } from "simetra/model"
 import type { AcceptedInvitation, Workspace } from "simetra/server"
 import { guardRequest } from "./request-guard"
+import { requestContextOf } from "./request-context"
 import { getRuntime } from "./runtime"
 
 /** Відповідь без тексту сервера: клієнт бачить лише код відмови. */
@@ -51,7 +52,7 @@ export async function handleAcceptInvitation(
     }
     const secret = secretOf(data)
     if (secret === undefined) return refusal("command.invalid")
-    const runtime = await getRuntime()
+    const runtime = (await getRuntime()).withRequest(requestContextOf(request))
     return {
       ok: true,
       value: await runtime.acceptInvitation(guard.claims, secret, guard.origin),
@@ -74,7 +75,7 @@ export async function handleWorkspaces(
           : "command.unauthenticated"
       )
     }
-    const runtime = await getRuntime()
+    const runtime = (await getRuntime()).withRequest(requestContextOf(request))
     return {
       ok: true,
       value: await runtime.workspaces(guard.claims, guard.origin),
