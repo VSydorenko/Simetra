@@ -15,11 +15,8 @@ import {
   TAIL_SCENARIOS,
   type Step,
 } from "./journal-oracle-steps"
-import {
-  ACTION_CELLS,
-  JOURNAL_EXCEPTIONS,
-  unknownOverBound,
-} from "./journal-invariants"
+import { unknownOverBound } from "./journal-facts"
+import { ACTION_CELLS, JOURNAL_EXCEPTIONS } from "./journal-invariants"
 import {
   EXCEPTION_JUDGES,
   NVP_STEPS,

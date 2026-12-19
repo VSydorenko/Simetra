@@ -1,7 +1,7 @@
 import { coreInternals, inspectCore } from "../core"
 import { DEFAULT_CORE_LIMITS, type Key, type Mutation } from "../types"
 import { TASK } from "./core-support"
-import { noRowKey } from "./journal-invariants"
+import { noRowKey } from "./journal-facts"
 import {
   createWriteModel,
   type ArrivedRun,

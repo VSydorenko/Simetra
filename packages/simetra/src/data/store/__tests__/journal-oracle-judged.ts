@@ -1,16 +1,20 @@
 import { DataError } from "../../errors"
 import type { Values } from "../types"
 import {
-  ACTION_CELLS,
-  JOURNAL_EXCEPTIONS,
   HELD,
-  JUDGES,
   anyHold,
   emptyUnits,
   erasureClassifier,
-  excused,
   isUnknown,
   keyAnswer,
+  type KeyAnswer,
+  type UnknownCause,
+} from "./journal-facts"
+import {
+  ACTION_CELLS,
+  JOURNAL_EXCEPTIONS,
+  JUDGES,
+  excused,
   judgeAction,
   judgeActions,
   judgeCovered,
@@ -28,8 +32,6 @@ import {
   type JudgedCall,
   type JudgedState,
   type JudgedWrite,
-  type KeyAnswer,
-  type UnknownCause,
   type Verdict,
 } from "./journal-invariants"
 import {
@@ -159,7 +161,7 @@ const emptyCounters = () => ({
     number
   >,
   /** The refusals each judge judged demanding and unknown (the bound's unit). */
-  units: emptyUnits(),
+  units: emptyUnits(JUDGES),
   /** The demanding judgements of the action table by its cell (§5.12). */
   cells: Object.fromEntries(ACTION_CELLS.map((c) => [c, 0])) as Record<
     ActionCell,

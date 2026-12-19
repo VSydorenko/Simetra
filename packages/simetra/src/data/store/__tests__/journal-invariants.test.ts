@@ -11,10 +11,19 @@ import {
 import {
   FREE,
   HELD,
-  carrierAt,
   emptyUnits,
   erasureClassifier,
+  keyReadHeld,
+  unknownOverBound,
+  type Erasure,
+  type KeyHold,
+  type Tri,
+  type Unknown,
+} from "./journal-facts"
+import {
+  carrierAt,
   judgeAction,
+  JUDGES,
   judgeActions,
   judgeCovered,
   judgeFull,
@@ -22,18 +31,12 @@ import {
   judgeReplaced,
   judgeWire,
   judgeWrite,
-  keyReadHeld,
-  unknownOverBound,
-  type Erasure,
   type JournalException,
   type JudgeName,
   type JudgedAction,
   type JudgedCall,
   type JudgedState,
   type JudgedWrite,
-  type KeyHold,
-  type Tri,
-  type Unknown,
   type Verdict,
 } from "./journal-invariants"
 
@@ -731,7 +734,7 @@ describe("journal judges on an unknown fact: not judged, counted, never excused"
 
   it("the bound by the refusal: refusals only unknown over those judged demanding are named", () => {
     const [a, b, c, d] = [{}, {}, {}, {}]
-    const units = () => emptyUnits()
+    const units = () => emptyUnits(JUDGES)
     const ok = units()
     // Відмова, суджена вимогливо хоч раз, не рахується «лише невідомою».
     ok["І-поле"].demanding.add(a)

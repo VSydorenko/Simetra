@@ -6,15 +6,23 @@ import type { Key, MutationStatus, RowView, Values } from "../types"
 import { TASK } from "./core-support"
 import { KEYS } from "./core-model-steps"
 import {
-  JOURNAL_EXCEPTIONS,
   FREE,
   HELD,
-  JUDGES,
   anyHold,
   emptyUnits,
   erasureClassifier,
-  excused,
   isUnknown,
+  keyAnswer,
+  keyReadHeld,
+  unknownOverBound,
+  type KeyAnswer,
+  type KeyHold,
+  type UnknownCause,
+} from "./journal-facts"
+import {
+  JOURNAL_EXCEPTIONS,
+  JUDGES,
+  excused,
   judgeAction,
   judgeActions,
   judgeCovered,
@@ -24,17 +32,11 @@ import {
   judgeSurface,
   judgeWire,
   judgeWrite,
-  keyAnswer,
-  keyReadHeld,
   serverOf,
-  unknownOverBound,
   type JournalException,
   type JudgeName,
   type JudgedCall,
   type JudgedState,
-  type KeyAnswer,
-  type KeyHold,
-  type UnknownCause,
   type Verdict,
 } from "./journal-invariants"
 import type {
@@ -126,7 +128,7 @@ const emptyCounters = () => ({
     Partial<Record<UnknownCause, number>>
   >,
   /** The refusals each judge judged demanding and unknown (the bound's unit). */
-  units: emptyUnits(),
+  units: emptyUnits(JUDGES),
   /** The classifier's known facts the self-test compared with the core's journal. */
   classified: { erased: 0, kept: 0 },
 })

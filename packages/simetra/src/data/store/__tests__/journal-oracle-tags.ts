@@ -1,5 +1,5 @@
 import type { Key } from "../types"
-import { FREE, keyReadHeld, type KeyHold } from "./journal-invariants"
+import { FREE, keyReadHeld, type KeyHold } from "./journal-facts"
 import {
   JOURNAL_MAX,
   type ActionSnapshot,

@@ -23,6 +23,7 @@ const MODEL_MODULES = new Set([
   // Раннер журналу (Б0 #864) і його судді: тест журналу — теж вхід.
   "./journal-model",
   "./journal-invariants",
+  "./journal-facts",
   "./journal-oracle-runner",
   "./journal-oracle-steps",
   "./journal-oracle-deps",
