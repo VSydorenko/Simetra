@@ -1131,6 +1131,36 @@ describe("data envelope", () => {
       { ok: true, serverHash: HASH },
     ],
     ["ok without serverHash", false, { ok: true, value: 1 }],
+    [
+      "ok with a requestId",
+      true,
+      { ok: true, value: 1, serverHash: HASH, requestId: "req-1" },
+    ],
+    [
+      "an error with a requestId",
+      true,
+      {
+        ok: false,
+        error: { code: "command.invalid" },
+        serverHash: HASH,
+        requestId: "req-1",
+      },
+    ],
+    [
+      "ok with a requestId outside the field pattern",
+      false,
+      { ok: true, value: 1, serverHash: HASH, requestId: "a b" },
+    ],
+    [
+      "an error with a requestId of 65 characters",
+      false,
+      {
+        ok: false,
+        error: { code: "command.invalid" },
+        serverHash: HASH,
+        requestId: "x".repeat(65),
+      },
+    ],
     ["an error without error", false, { ok: false, serverHash: HASH }],
   ])("response: %s -> %s", (_name, ok, value) => {
     expect(dataResponseSchema.safeParse(value).success).toBe(ok)
