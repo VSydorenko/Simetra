@@ -1,5 +1,10 @@
 import type { Key } from "../types"
-import { FREE, keyReadHeld, type KeyHold } from "./journal-facts"
+import {
+  FREE,
+  keyReadHeld,
+  type KeyHold,
+  type RefusedAt,
+} from "./journal-facts"
 import { JOURNAL_MAX } from "./journal-oracle-keys"
 import {
   type ActionSnapshot,
@@ -114,8 +119,8 @@ const counted = new WeakMap<CallRecord, string | undefined>()
 /** No-base refusals a purge erased, by key: А2. */
 const erasedNoBase = new WeakMap<JournalFacts, Map<Key, Set<string>>>()
 
-/** The read log length when the server last refused a `run` of each call. */
-const refusedAt = new WeakMap<CallRecord, number>()
+/** When the server last refused a `run` of each call: the read log length and the clock. */
+const refusedAt = new WeakMap<CallRecord, RefusedAt>()
 
 /**
  * Whether the confirming re-read of the refusal of `c` holds the key (§7.1
@@ -123,8 +128,11 @@ const refusedAt = new WeakMap<CallRecord, number>()
  * В7 and the path of ЗП-3 (a busy key).
  */
 export const heldReread = (facts: JournalFacts, c: CallRecord): KeyHold => {
-  const from = refusedAt.get(c)
-  return from === undefined ? FREE : keyReadHeld(facts.fake, c.key, from)
+  const at = refusedAt.get(c)
+  // Годинник моделі — фальшиві таймери vitest (`tick` рухає й `Date`).
+  return at === undefined
+    ? FREE
+    : keyReadHeld(facts.fake, c.key, at, Date.now())
 }
 
 /**
@@ -275,7 +283,7 @@ export function countRunArrived(facts: JournalFacts, run: HeldRun, tag: Tag) {
 export function countAnswer(facts: JournalFacts, run: HeldRun, tag: Tag) {
   // Мить відмови сервера, до перечитування підтвердження, яке вона ставить.
   if (run.call !== undefined && run.outcome !== "ok")
-    refusedAt.set(run.call, facts.fake.log.length)
+    refusedAt.set(run.call, { from: facts.fake.log.length, at: Date.now() })
   // Лише відмова `stale-client`, а не гілка рядка, якого вже немає.
   if (
     run.outcome === "command.stale-client" &&

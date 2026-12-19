@@ -16,6 +16,7 @@ import {
   unknownOverBound,
   type KeyAnswer,
   type KeyHold,
+  type RefusedAt,
   type UnknownCause,
 } from "./journal-facts"
 import {
@@ -184,6 +185,8 @@ export interface CoreJudgesDeps {
   readonly journal: () => readonly JournalInspection[]
   /** A violation seen outside the check of a step. */
   readonly violation: (message: string) => void
+  /** The core's clock (ms): the deadline of the confirming re-read. */
+  readonly now: () => number
 }
 
 /** The hooks of the judges in the core runner. */
@@ -260,8 +263,8 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     WriteCall,
     { state: JudgedState | undefined; full: boolean; journal: boolean }
   >()
-  /** The read log length when the server last refused a `run` of each call. */
-  const refusedAt = new Map<WriteCall, number>()
+  /** When the server last refused a `run` of each call: the read log length and the clock. */
+  const refusedAt = new Map<WriteCall, RefusedAt>()
   /** The `run`s that reached the port, in arrival order, and whether the wire was judged. */
   const arrivals: { run: ArrivedRun; judged: boolean }[] = []
   /** Actions of the step, judged at its end. */
@@ -285,7 +288,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
           IN_FLIGHT.has(statusOf(p)?.state ?? "")
             ? HELD
             : refusedAt.has(p)
-              ? keyReadHeld(deps.fake, key, refusedAt.get(p)!)
+              ? keyReadHeld(deps.fake, key, refusedAt.get(p)!, deps.now())
               : FREE
         )
     )
@@ -503,7 +506,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
   const heard = (call: WriteCall | undefined, answer: string) => {
     // Мить відмови сервера, до перечитування підтвердження, яке вона ставить.
     if (call !== undefined && answer !== "ok")
-      refusedAt.set(call, deps.fake.log.length)
+      refusedAt.set(call, { from: deps.fake.log.length, at: deps.now() })
   }
 
   const wrote = (run: ArrivedRun | undefined) => {

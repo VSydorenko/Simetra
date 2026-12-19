@@ -1,6 +1,7 @@
 import { readResultFromWire } from "simetra/model"
 import { DataError } from "../../errors"
 import type { FakeReadLog, FakeSource } from "../testing/fake-source"
+import { REREAD_TIMEOUT_MS } from "../writer"
 import {
   DEFAULT_CORE_LIMITS,
   type Key,
@@ -337,20 +338,31 @@ export function unknownOverBound<J extends string>(
   return out
 }
 
+/** The moment the server refused a `run`: the fake's read log length and the model's clock (ms). */
+export interface RefusedAt {
+  readonly from: number
+  readonly at: number
+}
+
 /**
  * The confirming re-read of a refusal holds the key (§7.1 «Черга ключа»):
- * `held` — the fake holds a read of the key it received at log index `from`
- * (the refusal) or later; `unknown` (Н-4) — the read limiter is full and no
- * read of exactly that key (a card by `id`, a list of that key alone — the
- * form of the re-read) reached the fake since: the re-read may wait in the
- * limiter, which the fake does not see; `free` otherwise. One predicate for
- * both runners: the step В7 and the path of ЗП-3 (a busy key).
+ * `free` once `REREAD_TIMEOUT_MS` passed since the refusal — the core
+ * releases the key at that deadline, though the fake may still hold the read;
+ * before it, `held` — the fake holds a read of the key it received at log
+ * index `from` (the refusal) or later; `unknown` (Н-4) — the read limiter is
+ * full and no read of exactly that key (a card by `id`, a list of that key
+ * alone — the form of the re-read) reached the fake since: the re-read may
+ * wait in the limiter, which the fake does not see; `free` otherwise. One
+ * predicate for both runners: the step В7 and the path of ЗП-3 (a busy key).
  */
 export const keyReadHeld = (
   fake: Pick<FakeSource, "pending" | "log" | "inFlight">,
   key: Key,
-  from: number
+  { from, at }: RefusedAt,
+  now: number
 ): KeyHold => {
+  // Строк перечитування ядро рахує від відмови; після нього ключ вільний.
+  if (now - at >= REREAD_TIMEOUT_MS) return FREE
   const keysIn = (query: FakeReadLog["query"]) => {
     const q = query as { id?: unknown } | undefined
     return q?.id !== undefined ? [q.id] : keysOf(query)

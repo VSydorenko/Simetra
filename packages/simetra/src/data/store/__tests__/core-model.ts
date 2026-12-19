@@ -1865,6 +1865,7 @@ export async function runModelOn(
             ),
           journal: () => inspect.mutations(),
           violation: (message) => asyncViolations.push(message),
+          now: () => clock,
         })
   const watched = createWriteModel({
     storedScope: (key) => objectOf(TASK).rows.get(key)?.scope,

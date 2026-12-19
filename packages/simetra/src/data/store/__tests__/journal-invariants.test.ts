@@ -674,22 +674,40 @@ describe("the classifier of model facts (§5.11): erased, kept, unknown", () => 
         inFlight,
       }) as unknown as Pick<FakeSource, "pending" | "log" | "inFlight">
     const full = DEFAULT_CORE_LIMITS.readParallel
+    /** Refused at log index `from`, clock 1000; judged at `now`. */
+    const held = (
+      f: Pick<FakeSource, "pending" | "log" | "inFlight">,
+      from: number,
+      now = 1000
+    ) => keyReadHeld(f, K, { from, at: 1000 }, now)
     it("held: the fake holds a read of the key received since the refusal", () => {
       const read = card(K)
-      expect(keyReadHeld(fake([read], [read]), K, 0)).toEqual({ kind: "held" })
-      expect(keyReadHeld(fake([read], [read]), K, 1)).toEqual({ kind: "free" })
+      expect(held(fake([read], [read]), 0)).toEqual({ kind: "held" })
+      expect(held(fake([read], [read]), 1)).toEqual({ kind: "free" })
     })
     it("unknown Н-4: the limiter is full and no read of exactly the key reached the fake", () => {
-      expect(keyReadHeld(fake([], [], full), K, 0)).toEqual({
+      expect(held(fake([], [], full), 0)).toEqual({
         kind: "unknown",
         cause: "Н-4",
       })
-      expect(keyReadHeld(fake([], [card(K)], full), K, 0)).toEqual({
+      expect(held(fake([], [card(K)], full), 0)).toEqual({
         kind: "free",
       })
-      expect(keyReadHeld(fake([], [], full - 1), K, 0)).toEqual({
+      expect(held(fake([], [], full - 1), 0)).toEqual({
         kind: "free",
       })
+    })
+    // Ядро звільняє ключ за `REREAD_TIMEOUT_MS` від відмови, хоч читання ще
+    // тримає фейк чи обмежувач.
+    it("free once the re-read's deadline passed, held or Н-4 before it", () => {
+      const read = card(K)
+      // Строк — літерал: `REREAD_TIMEOUT_MS` ядра = 5 с.
+      const deadline = 1000 + 5_000
+      expect(held(fake([read], [read]), 0, deadline - 1)).toEqual({
+        kind: "held",
+      })
+      expect(held(fake([read], [read]), 0, deadline)).toEqual({ kind: "free" })
+      expect(held(fake([], [], full), 0, deadline)).toEqual({ kind: "free" })
     })
   })
 })

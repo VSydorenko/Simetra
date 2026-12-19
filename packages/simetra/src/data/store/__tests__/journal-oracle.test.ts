@@ -814,6 +814,27 @@ describe("journal model (Б0 #864): a step predicate is no wider than its step",
     expect(judgementsOf("В7.reread").judged).toBe(0)
   })
 
+  // Ядро звільняє ключ за строком перечитування (`REREAD_TIMEOUT_MS`), хоч
+  // фейк ще тримає саме читання: після строку ключ вільний — В6, не В7, і
+  // ЗП-3 (зайнятий ключ) не вибачає І-поле.
+  it("В7.reread: the re-read holds the key only until its deadline", async () => {
+    resetJournalJudgements()
+    await runJournal(
+      [
+        { t: "drain" },
+        { t: "holdReads", on: true },
+        f(0, "b"),
+        { t: "answer", pick: 0, how: "failed" },
+        { t: "tick" },
+        f(0, "c"),
+        { t: "tick" },
+      ],
+      false
+    )
+    expect(judgementsOf("В6").demanding).toBeGreaterThan(0)
+    expect(judgementsOf("В7.reread").judged).toBe(0)
+  })
+
   it("А1: no step when P had settled before M was called", async () => {
     resetJournalJudgements()
     await runJournal(
