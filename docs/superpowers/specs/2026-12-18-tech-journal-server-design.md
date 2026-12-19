@@ -57,11 +57,13 @@ Parent: [Технологічний журнал, зріз А](2026-12-18-tech-j
 ≤ 512), `pin?` (UUID — закріплення скоупу), `initiator?`. Вид виробник
 виводить із claims: `system: true` — `system`; `principal_key` —
 `machine`; `act` — `agent`; claim аноніма профілю — `anonymous`; інакше —
-`human`. `actor` є лише в події виклику з сесією, яку рантайм прийняв
-(claims пройшли `sessionClaimsSchema`); виклик без сесії (`start`, `reconcileFiles`,
+`human`. `actor` будують з claims, які отримала база: текст, що йде в
+`set_config`, розбирають заново, і лише коли він проходить
+`sessionClaimsSchema`, з нього беруть вид і поля (`userId`, `agentClient`,
+`pin`, `initiator` — кожне лише коли проходить свою схему). `actor` є лише в
+події виклику, чиї claims дійшли до бази; виклик без сесії (`start`, `reconcileFiles`,
 `bindFileStore`, `rebindFileStore`, `principalEnroll`, `principalSession`,
-`systemSession`) чи
-з відхиленою сесією — без `actor`. Ефективного користувача судить база (`current_user_id()`), тож
+`systemSession`) , з відхиленою сесією чи відмовою до бази — без `actor`. Ефективного користувача судить база (`current_user_id()`), тож
 `userId` події — твердження сесії, а не доказ. Людина в події — лише UUID,
 ніколи ім'я чи email.
 
@@ -77,6 +79,7 @@ Parent: [Технологічний журнал, зріз А](2026-12-18-tech-j
 | --- | --- | --- | --- | --- | --- |
 | `runtime.call` | T3, Ж2 | `info`; `failed` — `error` | `callId`, `method`, `outcome`, `transaction`, `durationMs` | `requestId`, `traceId`, `spanId`; `attempt` (остання спроба; лише коли `transaction` ≠ `none`); `actor`; `code`, `reason`, `object`, `operation` при відмові; `counts` | — |
 | `runtime.database-error` | T3, #368 | `error` | `callId`, `database` | `code` (код відмови виклику, коли вона є), `requestId`, `traceId`, `spanId`, `attempt`, `object`, `operation`, `phase` | помилка бази чи виняток (аномалія відповіді) |
+| `runtime.internal-error` | T3, Ж2 | `error` | `callId` | `requestId`, `traceId`, `spanId`, `attempt` | виняток (кинуте значення, яке межа виклику не класифікувала як відмову) |
 | `runtime.hook-error` | T3, #368 | `error` | `callId`, `attempt`, `object`, `phase` | `requestId`, `traceId`, `spanId`, `operation` | виняток |
 | `runtime.late-action` | T3, #368 | `warn` | `callId` | `requestId`, `traceId`, `spanId`, `attempt` | — |
 | `runtime.release-error` | T3, #368 | `warn` | `callId` | `requestId`, `traceId`, `spanId`, `attempt` | виняток |
@@ -203,7 +206,7 @@ T3 стають подіями подробиць:
 | усередині виклику: будь-яка спроба транзакції, черга, хук, `inspect`, частина `readParts` | буфер виклику | одним пакетом, коли визначено долю з'єднання останньої спроби, кадр команди закрито й результат виклику визначено, до повернення результату викликачеві |
 | між спробами транзакції | буфер виклику | тим самим пакетом; між спробами приймач не викликається |
 | пізня дія після доставки | нікуди: лише відмова викликачеві | — |
-| `afterCommit` чи `defer` | окремий пакет | коли дія завершилась; щонайбільше один пакет на виклик; без `defer` він приходить раніше за основний |
+| `afterCommit` чи `defer` | окремий пакет | коли дія завершилась; щонайбільше один пакет на виклик; без `defer` він приходить раніше за основний. Пакет є областю виклику на час дії: `ctx`, зловжитий у дії, пише в нього (лише для того самого `callId`, інакше — у журнал черги); виклик рантайму з дії створює власну область. Запис після доставки пакета — нікуди (відоме обмеження, як пізня дія) |
 | буфер повний | остання подія в буфері — `runtime.buffer-overflow` з `counts.dropped` | тим самим пакетом |
 
 Буфер виклику — до 64 записів; місце для події завершення (Ж2) і
@@ -234,20 +237,40 @@ CommandRuntime` повертає вид того самого рантайму, 
 `requestId` поза шаблоном поля — відмова `withRequest` з `command.invalid`
 `reason: "request-id"`.
 
-**Атрибуція.** Поле `actor` кожної події виклику T3 будує з claims сесії
-(§5.1). `systemSession(userId, { initiator? })` кладе `initiator` у claims;
-поза службовою сесією поле `initiator` claims відхиляє.
+**Атрибуція.** Поле `actor` кожної події виклику T3 будує з claims, які
+отримала база (§5.1). `systemSession(userId, { initiator? })` кладе
+`initiator` у claims; недійсний `initiator` — відмова `command.invalid`
+`reason: "initiator"`; поза службовою сесією поле `initiator` claims
+відхиляє.
+
+**Межа виклику.** `CommandFailure` і `FileStoreError` (оголошена відмова
+файлових методів) виходять з виклику як є; `outcome` події для
+`FileStoreError` — з мапи «`reason` → `refused` \| `failed`» у T3 поруч із
+класом (`refused` — правило відмови, `failed` — стан середовища), `code`
+події немає. Будь-яке інше кинуте значення межа перетворює на
+`CommandFailure` `command.internal` і подію `runtime.internal-error` з
+причиною `exception`. Валідація опцій `createCommandRuntime` до виклику
+`start` кидає без події. Стан транзакції виклику (нижче) старший за клас
+винятку: коли кінець оболонки не завершився після надісланого `COMMIT`, і так
+само коли транзакція запису вже `committed`, а виняток кинуто в межі після
+неї, будь-яке кинуте значення дає `command.internal` з `commitUnknown: true`
+— викликач не знає, чи стоїть запис, тож не повторює й не видаляє байтів
+наосліп (для агента — `verify`). `transaction` події при цьому — правда
+оболонки: `committed` лишається `committed`, а `commit-sent` без кінця — `unknown`.
 
 **Стан транзакції в результаті (#862).** `CommandError` отримує
 `commitUnknown?: true`: T3 ставить його, коли надіслав `COMMIT`, а відповідь
-загублено (П4 §6.5 «Утрата з'єднання»). Поле йде у формі передачі
-(`wireCommandErrorSchema`). `FileAttachFailure` зникає: `attachFile`
-відхиляє звичайним `CommandFailure`, і викликач читає `commitUnknown`
-помилки.
+загублено (П4 §6.5 «Утрата з'єднання»), — у кожному режимі `write` (`run`,
+`acceptInvitation`, `principalEnroll`, `attachFile`), а не лише в
+`attachFile`. Поле йде у формі передачі (`wireCommandErrorSchema`).
+`FileAttachFailure` зникає: `attachFile` відхиляє звичайним
+`CommandFailure`, і викликач читає `commitUnknown` помилки.
 
 Поле `outcome` події завершення — за тим, чим закінчився виклик: значення —
 `ok`; `CommandFailure` — мапа коду вище. Поле `transaction` — за кінцем
-останньої транзакції виклику, за першим правилом, що підходить:
+останньої транзакції виклику (виклик із кількома транзакціями — `start`,
+`bindFileStore`, `checkUpload` — за останньою), за першим правилом, що
+підходить:
 
 1. `BEGIN` не надсилали (відмова до бази, виклик без транзакції) — `none`;
 2. `commitUnknown` — `unknown`;
@@ -256,7 +279,10 @@ CommandRuntime` повертає вид того самого рантайму, 
    тегом (записів немає, значення стоїть);
 4. будь-який інший кінець після `BEGIN` — `rolled_back`: `ROLLBACK`, `COMMIT`
    з іншим тегом, утрата з'єднання до надсилання `COMMIT`, виклик
-   `READ ONLY`, що відмовив на `COMMIT`.
+   `READ ONLY`, що відмовив на `COMMIT`, `BEGIN`, надісланий і відмовлений.
+   Залишковий стан «`BEGIN` надіслано, `COMMIT` ні» (кінець оболонки кинув
+   усередині) — теж `rolled_back`; «`COMMIT` надіслано, кінця немає» —
+   `unknown`.
 
 `readParts`, що повернув значення з частинами-відмовами, — `outcome: "ok"`
 і `counts.partsFailed` > 0, а `transaction` — за тим самим правилом.
@@ -264,7 +290,8 @@ CommandRuntime` повертає вид того самого рантайму, 
 `runtime.database-error` без `code`.
 
 **Невідомий `COMMIT` (#856 п. 2).** Кожен `commitUnknown` дає
-`runtime.database-error` з причиною для оператора незалежно від SQLSTATE.
+`runtime.database-error` з причиною для оператора незалежно від SQLSTATE
+(зокрема `25P03`/`25P04` і обрив з кодом).
 Правило `logsDatabaseError`: `command.internal`, помилка без SQLSTATE або
 `commitUnknown`.
 
@@ -321,7 +348,7 @@ string` (без неї — UUID на HTTP-запит) і передає `CallCon
 
 **Designer (ADR-0173).** Приймач designer (будує #368) пише в stderr
 (stdout — канал протоколу MCP) по рядку JSON на подію: усі поля події й для
-`runtime.hook-error` — `name` і `message` причини. Ж3 додає прапорець CLI
+`runtime.hook-error` та `runtime.internal-error` — `name` і `message` причини. Ж3 додає прапорець CLI
 `--full-database-errors`: тоді й причину для оператора
 `runtime.database-error` цілком. Помилка інструмента даних designer несе
 `requestId`.

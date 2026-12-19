@@ -840,9 +840,9 @@ FileStore = {
 - T3 дає `runtime.checkUpload(session, { object, scope })` (крок 2:
   `{ maxBytes, mediaTypes, instance }` чи `null`), `runtime.attachFile(session, {
   object, scope, id, name, fields, size, contentType })` (крок 4; ім'я
-  мапиться в стильований `file_name` за `naming.attributeCase`; помилка з
-  ознакою `commitUnknown`, коли `terminalOf` дав `command.unavailable` після
-  надісланого `COMMIT`), `runtime.reconcileFiles(store, { log })` (звірка) і
+  мапиться в стильований `file_name` за `naming.attributeCase`; відмова
+  `CommandFailure` з `commitUnknown: true`, коли `terminalOf` дав
+  `command.unavailable` після надісланого `COMMIT`), `runtime.reconcileFiles(store, { log })` (звірка) і
   `runtime.bindFileStore(store)` (оператор: перша прив'язка порожнього бакета) і
   `runtime.rebindFileStore(store)` (оператор після відновлення); відбиток
   прив'язки бази для `put` віддає `checkUpload` (`UploadLimits.instance`), кешу немає; опції `files` у
