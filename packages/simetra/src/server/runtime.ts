@@ -45,7 +45,11 @@ import {
   type RuntimeObject,
   type SessionClaims,
   CommandFailure,
+  type CallContext,
+  type DiagnosticEvent,
   type DiagnosticSink,
+  type MetadataRef,
+  diagnosticEventSchema,
 } from "simetra/model"
 import { z } from "zod"
 import { FileStoreError, parseBinding, type FileStore } from "./file-store"
@@ -70,6 +74,7 @@ import {
   defaultSink,
   inCall,
   thrownDetail,
+  type CallRequest,
 } from "./call-scope"
 import { type CommandDatabase } from "./port"
 import {
@@ -250,6 +255,17 @@ export interface CommandRuntime {
    * `runtimeCatalogSchema`, the runtime's own deep-frozen copy.
    */
   readonly catalog: RuntimeCatalog
+  /**
+   * A view of this runtime whose calls carry the request: every event of a
+   * call has `requestId`, and `traceId` and `spanId` from `traceparent`
+   * (W3C Trace Context; an invalid one is ignored). Without a view the
+   * runtime makes a UUID `requestId` per call. Synchronous; throws
+   * `CommandFailure` `command.invalid` `reason: "request-id"` for a
+   * `requestId` outside the field pattern (letters, digits, `.`, `_`, `-`,
+   * 1 to 64). The view keeps its own copy of the checked values; its own
+   * `withRequest` replaces the context.
+   */
+  withRequest(context: CallContext): CommandRuntime
   /** Runs an operation or a batch in one transaction; rejects with `CommandFailure`. */
   run(
     session: SessionClaims,
@@ -875,18 +891,21 @@ export async function createCommandRuntime(
   const sink = options.diagnostics ?? defaultSink
   // Створення рантайму — виклик `start`: перевірка, суд каталогу й рядок
   // екземпляра пишуть у його пакет, доставлений і тоді, коли старт відмовив.
-  const state = await inCall(sink, () =>
-    start(options.database, options, catalog, objectModules, {
-      maxAttempts,
-      maxDepth,
-      maxBatch,
-      maxTabularLines,
-      readTimeout,
-      readBudgetMs,
-      budgetMs,
-      lockTimeoutMs,
-      signalMergeThreshold,
-    })
+  const state = await inCall(
+    sink,
+    () =>
+      start(options.database, options, catalog, objectModules, {
+        maxAttempts,
+        maxDepth,
+        maxBatch,
+        maxTabularLines,
+        readTimeout,
+        readBudgetMs,
+        budgetMs,
+        lockTimeoutMs,
+        signalMergeThreshold,
+      }),
+    { method: "start", objectIdOf: objectIdOf(catalog) }
   )
   return runtimeOf(state, sink)
 }
@@ -960,7 +979,11 @@ async function start(
  * Методи рантайму над готовим станом: кожен — окремий виклик зі своїм
  * `callId` і пакетом журналу (Р-368-16).
  */
-function runtimeOf(state: RuntimeState, sink: DiagnosticSink): CommandRuntime {
+function runtimeOf(
+  state: RuntimeState,
+  sink: DiagnosticSink,
+  request?: CallRequest
+): CommandRuntime {
   const { catalog } = state
   const reconcileOf = (
     store: FileStore,
@@ -974,7 +997,7 @@ function runtimeOf(state: RuntimeState, sink: DiagnosticSink): CommandRuntime {
       options
     )
   }
-  const methods: Omit<CommandRuntime, "catalog"> = {
+  const methods: Pick<CommandRuntime, RuntimeMethod> = {
     // Анонімна команда йде далі: її судить `current_user_id()` = `NULL`.
     run: async (session, input, options) => {
       checkedKind(catalog.provider, session)
@@ -1055,24 +1078,138 @@ function runtimeOf(state: RuntimeState, sink: DiagnosticSink): CommandRuntime {
     },
     principalKeys: (session, userId) => principalKeys(state, session, userId),
   }
-  return { catalog, ...inCalls(sink, methods) }
+  return {
+    catalog,
+    ...inCalls(sink, state.catalog, methods, request),
+    withRequest: (context) => runtimeOf(state, sink, checkedRequest(context)),
+  }
 }
+
+/** Ключі `CommandRuntime`, що є викликами: без `catalog` і `withRequest`. */
+export type RuntimeMethod = Exclude<
+  keyof CommandRuntime,
+  "catalog" | "withRequest"
+>
+
+/** Лічильники результату виклику (Р-Ж2-8); непрочитане відкидає подія. */
+type CountsOf = (
+  args: readonly unknown[],
+  value: unknown
+) => NonNullable<DiagnosticEvent["counts"]>
+
+/**
+ * Рядок на метод (Р-Ж2-8): повноту тримає `Record` — метод без рядка не
+ * компілюється. `session` — чи метод приймає сесію (атрибуція події).
+ */
+export const RUNTIME_METHODS: Record<
+  RuntimeMethod,
+  { session: boolean; counts?: CountsOf }
+> = {
+  run: {
+    session: true,
+    counts: ([, input], value) => {
+      const result = value as CommandResult
+      return {
+        operations: Array.isArray(input) ? input.length : 1,
+        phases: result.changes.length,
+        rows: result.rows.filter((row) => row !== null).length,
+      }
+    },
+  },
+  read: { session: true },
+  readParts: {
+    session: true,
+    counts: ([, parts], value) => ({
+      parts: (parts as readonly unknown[]).length,
+      partsFailed: (value as ReadPartsResult).items.filter((i) => !i.ok).length,
+    }),
+  },
+  rightsSnapshot: { session: true },
+  authorizeChannels: { session: true },
+  checkUpload: { session: true },
+  attachFile: { session: true },
+  reconcileFiles: { session: false },
+  bindFileStore: { session: false },
+  rebindFileStore: { session: false },
+  acceptInvitation: { session: true },
+  workspaces: { session: true },
+  principalEnroll: { session: false },
+  principalSession: { session: false },
+  systemSession: { session: false },
+  principalKeys: { session: true },
+}
+
+const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/
+
+/**
+ * Контекст запиту з перевіркою (Р-Ж2-9): власна копія примітивів. Недійсний
+ * `requestId` — відмова одразу; недійсний `traceparent` — подія без
+ * `traceId` і `spanId`.
+ */
+function checkedRequest(context: CallContext): CallRequest {
+  let requestId: unknown
+  let traceparent: unknown
+  try {
+    requestId = context.requestId
+    traceparent = context.traceparent
+  } catch {
+    requestId = undefined
+  }
+  if (
+    typeof requestId !== "string" ||
+    !diagnosticEventSchema.shape.requestId.safeParse(requestId).success
+  ) {
+    throw new CommandFailure({ code: "command.invalid", reason: "request-id" })
+  }
+  const parts =
+    typeof traceparent === "string" ? TRACEPARENT.exec(traceparent) : null
+  const [, version, traceId, spanId] = parts ?? []
+  const valid =
+    version !== undefined &&
+    version !== "ff" &&
+    !/^0+$/.test(traceId!) &&
+    !/^0+$/.test(spanId!)
+  return valid
+    ? { requestId, traceId: traceId!, spanId: spanId! }
+    : { requestId }
+}
+
+/** Id об'єкта каталогу за посиланням помилки. */
+const objectIdOf =
+  (catalog: RuntimeCatalog) =>
+  (ref: MetadataRef): string | undefined =>
+    catalog.objects.find((o) => o.kind === ref.kind && o.name === ref.name)?.id
 
 /**
  * Кожен метод — у власній області виклику: буфер і `callId` на виклик, пакет
- * — після його кінця. Методи, що кличуть інші внутрішньо (`read` —
- * `readParts`), лишаються одним викликом.
+ * і подія завершення — після його кінця. Ітерація — за таблицею методів, а не
+ * за ключами об'єкта: метод без рядка не лишається без події. Методи, що
+ * кличуть інші внутрішньо (`read` — `readParts`), лишаються одним викликом.
  */
-function inCalls<M extends object>(sink: DiagnosticSink, methods: M): M {
-  return Object.fromEntries(
-    Object.entries(methods).map(([name, method]) => [
-      name,
+function inCalls(
+  sink: DiagnosticSink,
+  catalog: RuntimeCatalog,
+  methods: Pick<CommandRuntime, RuntimeMethod>,
+  request: CallRequest | undefined
+): Pick<CommandRuntime, RuntimeMethod> {
+  const wrapped = Object.fromEntries(
+    (Object.keys(RUNTIME_METHODS) as RuntimeMethod[]).map((method) => [
+      method,
       (...args: unknown[]) =>
-        inCall(sink, () =>
-          (method as (...a: unknown[]) => Promise<unknown>)(...args)
+        inCall(
+          sink,
+          () =>
+            (methods[method] as (...a: unknown[]) => Promise<unknown>)(...args),
+          {
+            method,
+            request,
+            objectIdOf: objectIdOf(catalog),
+            countsOf: (value) => RUNTIME_METHODS[method].counts?.(args, value),
+          }
         ),
     ])
-  ) as M
+  )
+  return wrapped as Pick<CommandRuntime, RuntimeMethod>
 }
 
 /**

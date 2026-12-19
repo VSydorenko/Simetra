@@ -7,15 +7,33 @@ import {
 } from "simetra/model"
 import { expect, vi } from "vitest"
 
+type Sink = ReturnType<typeof fullSink>
+
 /**
- * Приймач журналу тестів: кожен пакет — один виклик `vi.fn`, і кожна подія
- * пакета проходить схему T0 (невалідна подія — кидок у тесті, а не в
- * приймачі, чиї збої рантайм поглинає).
+ * Приймач із усіма подіями виклику, зокрема `runtime.call`: кожен пакет —
+ * один виклик `vi.fn`.
  */
-export const recordingSink = () =>
+export const fullSink = () =>
   vi.fn<(records: readonly DiagnosticRecord[]) => void>()
 
-type Sink = ReturnType<typeof recordingSink>
+/**
+ * Приймач подробиць виклику: тести подробиць (`runtime.database-error`,
+ * `runtime.hook-error`, …) не мають знати про подію завершення, яку дає кожен
+ * виклик методу, тож пакет без подробиць до `vi.fn` не потрапляє, а подія
+ * `runtime.call` із пакета знімається. Подію завершення перевіряє
+ * {@link fullSink}.
+ */
+export const recordingSink = (): Sink => {
+  const sink = fullSink()
+  return new Proxy(sink, {
+    apply: (target, thisArg, [records]: [readonly DiagnosticRecord[]]) => {
+      const details = records.filter(
+        ({ event }) => event.name !== "runtime.call"
+      )
+      if (details.length > 0) Reflect.apply(target, thisArg, [details])
+    },
+  })
+}
 
 /** Причина в зіставній формі: вид і текст (стек залежить від місця створення). */
 export const causeShape = (value: unknown) => {

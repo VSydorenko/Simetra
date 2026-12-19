@@ -907,10 +907,18 @@ describe("data tools", TOOL_PIPELINE, () => {
       .map((c) => String(c[0]))
       .filter((line) => line.startsWith("{"))
       .map((line) => JSON.parse(line) as DiagnosticEvent)
+    // Подія завершення йде тим самим приймачем: старт — `ok`, читання — `failed`.
     expect(lines).toEqual([
+      expect.objectContaining({ name: "runtime.call", method: "start" }),
       expect.objectContaining({
         name: "runtime.database-error",
         database: { sqlstate: "XX000", table: "gauge" },
+      }),
+      expect.objectContaining({
+        name: "runtime.call",
+        method: "read",
+        outcome: "failed",
+        code: "command.internal",
       }),
     ])
     expect(write.mock.calls.map((c) => String(c[0])).join("")).not.toContain(

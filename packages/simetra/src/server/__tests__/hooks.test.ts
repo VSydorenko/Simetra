@@ -784,8 +784,11 @@ describe("hook failures", () => {
       expect(await failureOf(runtime.run(session, create))).toEqual({
         code: "command.internal",
       })
+      // Подія завершення — остання в пакеті, і її відмова приймача теж не чіпає.
       expect(entries.map(({ event, cause }) => [event.name, cause])).toEqual([
+        ["runtime.call", undefined], // start
         ["runtime.hook-error", causeOf(boom)],
+        ["runtime.call", undefined],
       ])
       await new Promise((resolve) => setTimeout(resolve, 5))
       expect(unhandledHere).not.toHaveBeenCalled()

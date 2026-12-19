@@ -89,18 +89,39 @@ export interface FileStore {
   rebind(instance: string): Promise<void>
 }
 
+/** The closed list of `FileStoreError` reasons. */
+export type FileStoreErrorReason =
+  | "too-large"
+  | "foreign-bucket"
+  | "binding-changed"
+  | "no-binding"
+  | "in-recovery"
+  | "bad-limit"
+  | "bad-key"
+  | "bad-listing"
+
+/**
+ * The `outcome` of the completion event per reason: `refused` — a rule of the
+ * store refused (a body over its limit, another database's bucket, a changed
+ * or missing binding, a malformed argument), `failed` — the environment is in
+ * a state the caller cannot fix by the request (a standby, a bucket listing
+ * the store cannot read). A reason without a row does not compile.
+ */
+export const FILE_STORE_REASON_OUTCOME = {
+  "too-large": "refused",
+  "foreign-bucket": "refused",
+  "binding-changed": "refused",
+  "no-binding": "refused",
+  "bad-limit": "refused",
+  "bad-key": "refused",
+  "in-recovery": "failed",
+  "bad-listing": "failed",
+} as const satisfies Record<FileStoreErrorReason, "refused" | "failed">
+
 /** Refusal of the store itself; `reason` is a closed list. */
 export class FileStoreError extends Error {
   constructor(
-    readonly reason:
-      | "too-large"
-      | "foreign-bucket"
-      | "binding-changed"
-      | "no-binding"
-      | "in-recovery"
-      | "bad-limit"
-      | "bad-key"
-      | "bad-listing",
+    readonly reason: FileStoreErrorReason,
     message: string
   ) {
     super(message)

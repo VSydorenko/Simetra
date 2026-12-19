@@ -10,11 +10,20 @@ import { describe, expect, it } from "vitest"
 import {
   batchesOf,
   databaseError,
+  fullSink,
   recordingSink,
   shapesOf,
 } from "./diagnostics-support"
+import { create as createOp, session as userSession, setup } from "./harness"
+import { CommandFailure } from "simetra/model"
 import { ZodError } from "zod"
-import { createCommandRuntime, readRoleOf, sessionKind } from "../runtime"
+import {
+  RUNTIME_METHODS,
+  createCommandRuntime,
+  readRoleOf,
+  sessionKind,
+  type RuntimeMethod,
+} from "../runtime"
 import { fakeDatabase, failureOf, type Answer } from "./fake-database"
 import { catalog, commandObject } from "./fixtures"
 
@@ -730,5 +739,276 @@ describe("sessionKind", () => {
     expect(
       sessionKind("supabase", { sub: "user-1", is_anonymous: true }, sources)
     ).toBe("user")
+  })
+})
+
+// Подія завершення на кожен виклик (Р-Ж2-5, Р-Ж2-8, І-Ж2-5) і `withRequest`
+// (Р-Ж2-9): приймач із усіма подіями, `setup` лишає від створення лише його.
+
+const completionsOf = (sink: ReturnType<typeof fullSink>) =>
+  sink.mock.calls
+    .flatMap(([records]) => records.map(({ event }) => event))
+    .filter(({ name }) => name === "runtime.call")
+
+/** Виклик кожного методу рантайму: недійсні аргументи — відмова до бази, як і сам виклик. */
+const CALLS: Record<
+  RuntimeMethod,
+  (runtime: Awaited<ReturnType<typeof setup>>["runtime"]) => Promise<unknown>
+> = {
+  run: (r) => r.run(userSession, createOp),
+  read: (r) => r.read({} as never, {} as never),
+  readParts: (r) => r.readParts({} as never, []),
+  rightsSnapshot: (r) => r.rightsSnapshot({} as never),
+  authorizeChannels: (r) => r.authorizeChannels({} as never, []),
+  checkUpload: (r) => r.checkUpload({} as never, {} as never),
+  attachFile: (r) => r.attachFile({} as never, {} as never),
+  reconcileFiles: (r) => r.reconcileFiles({} as never, {} as never),
+  bindFileStore: (r) => r.bindFileStore({} as never),
+  rebindFileStore: (r) => r.rebindFileStore({} as never),
+  acceptInvitation: (r) => r.acceptInvitation({} as never, "x", {} as never),
+  workspaces: (r) => r.workspaces({} as never, {} as never),
+  principalEnroll: (r) => r.principalEnroll("x"),
+  principalSession: (r) => r.principalSession("x"),
+  systemSession: (r) => r.systemSession("x"),
+  principalKeys: (r) => r.principalKeys({} as never, "x"),
+}
+
+describe("runtime.call on every method (I-Ж2-5)", () => {
+  it("the table, the calls and the runtime name the same methods", async () => {
+    const { runtime } = await setup()
+    const keys = Object.keys(RUNTIME_METHODS).sort()
+    expect(keys.length).toBeGreaterThan(0)
+    expect(Object.keys(CALLS).sort()).toEqual(keys)
+    expect(
+      Object.keys(runtime)
+        .filter((key) => key !== "catalog" && key !== "withRequest")
+        .sort()
+    ).toEqual(keys)
+  })
+
+  it.each(Object.keys(CALLS) as RuntimeMethod[])(
+    "%s gives exactly one runtime.call, also for a refusal before the database",
+    async (method) => {
+      const log = fullSink()
+      const { runtime } = await setup(undefined, { diagnostics: log })
+      log.mockClear()
+      await CALLS[method](runtime).catch(() => undefined)
+      const events = completionsOf(log)
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({ method })
+    }
+  )
+
+  it("createCommandRuntime gives one runtime.call start into the sink of its options", async () => {
+    const log = fullSink()
+    await setup(undefined, { diagnostics: log })
+    const events = completionsOf(log)
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      method: "start",
+      outcome: "ok",
+      transaction: "committed",
+      attempt: 1,
+    })
+  })
+
+  it("a refusal before the database is refused with transaction none", async () => {
+    const log = fullSink()
+    const { runtime } = await setup(undefined, { diagnostics: log })
+    log.mockClear()
+    await runtime.run({} as never, createOp).catch(() => undefined)
+    expect(completionsOf(log)[0]).toMatchObject({
+      method: "run",
+      outcome: "refused",
+      code: "command.unauthenticated",
+      transaction: "none",
+    })
+    expect(completionsOf(log)[0]).not.toHaveProperty("attempt")
+  })
+
+  it("run on success counts operations, phases and rows", async () => {
+    const log = fullSink()
+    const { runtime } = await setup(undefined, { diagnostics: log })
+    log.mockClear()
+    const result = await runtime.run(userSession, createOp)
+    expect(completionsOf(log)[0]).toMatchObject({
+      outcome: "ok",
+      transaction: "committed",
+      counts: {
+        operations: 1,
+        phases: result.changes.length,
+        rows: result.rows.filter((row) => row !== null).length,
+      },
+    })
+  })
+
+  it("readParts counts its parts and the failed ones; a part that fails alone is still outcome ok", async () => {
+    const log = fullSink()
+    const { runtime } = await setup(undefined, { diagnostics: log })
+    log.mockClear()
+    const result = await runtime.readParts(userSession, [
+      { type: "query", query: {} as never },
+      { type: "query", query: {} as never },
+    ])
+    expect(result.items.every((item) => !item.ok)).toBe(true)
+    expect(completionsOf(log)[0]).toMatchObject({
+      method: "readParts",
+      outcome: "ok",
+      counts: { parts: 2, partsFailed: 2 },
+    })
+  })
+
+  it("a failed connect: failed, unavailable, no BEGIN sent — none", async () => {
+    const log = fullSink()
+    const { runtime } = await setup(
+      undefined,
+      { diagnostics: log },
+      { code: "ECONNREFUSED" }
+    )
+    log.mockClear()
+    await runtime.run(userSession, createOp).catch(() => undefined)
+    expect(completionsOf(log)[0]).toMatchObject({
+      outcome: "failed",
+      code: "command.unavailable",
+      severity: "error",
+      transaction: "none",
+    })
+  })
+})
+
+describe("withRequest (Р-Ж2-9)", () => {
+  const TRACE = "0af7651916cd43dd8448eb211c80319c"
+  const SPAN = "b7ad6b7169203331"
+  const PARENT = `00-${TRACE}-${SPAN}-01`
+
+  async function viewed(context: { requestId: string; traceparent?: string }) {
+    const log = fullSink()
+    const { runtime } = await setup(undefined, { diagnostics: log })
+    log.mockClear()
+    await runtime
+      .withRequest(context)
+      .run({} as never, createOp)
+      .catch(() => undefined)
+    return completionsOf(log)[0]!
+  }
+
+  it.each(["", "a b", "x".repeat(65), "é", "a/b"])(
+    "refuses requestId %j synchronously with command.invalid request-id",
+    async (requestId) => {
+      const { runtime } = await setup()
+      let thrown: unknown
+      try {
+        runtime.withRequest({ requestId })
+      } catch (error) {
+        thrown = error
+      }
+      expect(thrown).toBeInstanceOf(CommandFailure)
+      expect((thrown as CommandFailure).error).toEqual({
+        code: "command.invalid",
+        reason: "request-id",
+      })
+    }
+  )
+
+  it("refuses a requestId that is not text and a context that is not an object", async () => {
+    const { runtime } = await setup()
+    for (const context of [{ requestId: 1 }, {}, null, undefined]) {
+      expect(() => runtime.withRequest(context as never)).toThrow(
+        CommandFailure
+      )
+    }
+  })
+
+  it("the event carries the requestId and the ids of a valid traceparent", async () => {
+    expect(
+      await viewed({ requestId: "req-1", traceparent: PARENT })
+    ).toMatchObject({
+      requestId: "req-1",
+      traceId: TRACE,
+      spanId: SPAN,
+    })
+  })
+
+  it.each([
+    `ff-${TRACE}-${SPAN}-01`,
+    `00-${"0".repeat(32)}-${SPAN}-01`,
+    `00-${TRACE}-${"0".repeat(16)}-01`,
+    `00-${TRACE.toUpperCase()}-${SPAN}-01`,
+    `00-${TRACE}-${SPAN}`,
+    `00-${TRACE.slice(1)}-${SPAN}-01`,
+    "garbage",
+    "",
+  ])(
+    "an invalid traceparent %j is ignored: no traceId, the requestId stays",
+    async (traceparent) => {
+      const event = await viewed({ requestId: "req-2", traceparent })
+      expect(event.requestId).toBe("req-2")
+      expect(event).not.toHaveProperty("traceId")
+      expect(event).not.toHaveProperty("spanId")
+    }
+  )
+
+  it("every event of the call, details included, carries the requestId", async () => {
+    const log = fullSink()
+    const { runtime } = await setup(
+      undefined,
+      { diagnostics: log },
+      { code: "ECONNREFUSED" }
+    )
+    log.mockClear()
+    await runtime
+      .withRequest({ requestId: "req-3", traceparent: PARENT })
+      .run(userSession, createOp)
+      .catch(() => undefined)
+    const events = log.mock.calls.flatMap(([records]) =>
+      records.map((r) => r.event)
+    )
+    expect(events.map((e) => e.name)).toEqual([
+      "runtime.database-error",
+      "runtime.call",
+    ])
+    for (const event of events) {
+      expect(event).toMatchObject({
+        requestId: "req-3",
+        traceId: TRACE,
+        spanId: SPAN,
+      })
+    }
+  })
+
+  it("the view keeps its own copy: changing the context object afterwards changes nothing", async () => {
+    const log = fullSink()
+    const { runtime } = await setup(undefined, { diagnostics: log })
+    log.mockClear()
+    const context = { requestId: "req-4", traceparent: PARENT }
+    const view = runtime.withRequest(context)
+    context.requestId = "changed"
+    context.traceparent = "garbage"
+    await view.run({} as never, createOp).catch(() => undefined)
+    expect(completionsOf(log)[0]).toMatchObject({
+      requestId: "req-4",
+      traceId: TRACE,
+    })
+  })
+
+  it("a view's own withRequest replaces the context; the runtime itself is unchanged; without a view every call gets a new UUID", async () => {
+    const log = fullSink()
+    const { runtime } = await setup(undefined, { diagnostics: log })
+    log.mockClear()
+    const first = runtime.withRequest({ requestId: "one", traceparent: PARENT })
+    await first
+      .withRequest({ requestId: "two" })
+      .run({} as never, createOp)
+      .catch(() => undefined)
+    await first.run({} as never, createOp).catch(() => undefined)
+    await runtime.run({} as never, createOp).catch(() => undefined)
+    await runtime.run({} as never, createOp).catch(() => undefined)
+    const [replaced, kept, plainA, plainB] = completionsOf(log)
+    expect(replaced).toMatchObject({ requestId: "two" })
+    expect(replaced).not.toHaveProperty("traceId")
+    expect(kept).toMatchObject({ requestId: "one", traceId: TRACE })
+    expect(plainA!.requestId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(plainA!.requestId).not.toBe(plainB!.requestId)
+    expect(plainA).not.toHaveProperty("traceId")
   })
 })
