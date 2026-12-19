@@ -362,11 +362,18 @@ export interface CoreSession {
    * waiting for its snapshot — then with the facts the answer layer
    * (`answerOf`) needs: the catalog has `rightsSnapshot`, a `rights` read is
    * in flight or planned (a flight, a snapshot requirement whose retry
-   * budget is not spent), the session is `unavailable`. A closed core is
-   * judged by the runtime. Throws `TypeError` on an object outside the
-   * catalog.
+   * budget is not spent, the core hydrated and not yet `endHydration`, or
+   * `plannedByHydration` — the server snapshot of `useCan`: the client reads
+   * the rights after `endHydration`), the session is `unavailable`. A closed
+   * core is judged by the runtime. Throws `TypeError` on an object outside
+   * the catalog.
    */
-  can(action: string, object: ObjectName, options?: CanOptions): CoreCanAnswer
+  can(
+    action: string,
+    object: ObjectName,
+    options?: CanOptions,
+    plannedByHydration?: boolean
+  ): CoreCanAnswer
   /**
    * Whether the row `key` of `object` may be edited now (P4-B spec §6.4):
    * `"ok"` or the first reason in this order — `stale-client`
@@ -3177,6 +3184,9 @@ export function createCore(options: {
       )
         throw new TypeError("the rights snapshot names another user")
       hydration = "hydrated"
+      // Гідратоване ядро вважає читання прав запланованим (спека станів хоста
+      // §5.5 «SSR»): сповіщення — на flush `commit` гідратації.
+      rightsChanged = true
       // Знімок рендера — перший знімок сесії клієнта (П4-B §6.6), якщо свого ще
       // немає: свій того самого користувача новіший і лишається.
       if (sent !== undefined && rights === undefined) hydrateRights(sent)
@@ -3220,6 +3230,10 @@ export function createCore(options: {
       )
         reconcile(HYDRATION_TRUST)
       else reconcile(HYDRATION_TRUST, {}, fromSnapshot)
+      // Кінець гідратації знімає «читання заплановане гідратацією»: далі
+      // відповідь судить власний політ звірки (його старт уже сповістив) чи
+      // вимога знімка; без них — суд бази.
+      notifyRights()
     },
     // Публічна ознака — запит шлюзу.
     get visible() {
@@ -3341,7 +3355,7 @@ export function createCore(options: {
         return "section-incomplete"
       return "ok"
     },
-    can(action, object, canOptions = {}) {
+    can(action, object, canOptions = {}, plannedByHydration = false) {
       const { entry } = objectOf(object)
       // Виняток R (§6.2 правило 4) — той самий реєстр, що й бар'єр; лише
       // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).
@@ -3360,7 +3374,10 @@ export function createCore(options: {
         answer: "unknown",
         cause: "snapshot",
         catalogRights: rightsEnabled,
-        reading: rightsReading(),
+        // Читання заплановане гідратацією (спека станів хоста §5.5 «SSR»):
+        // клієнт після `endHydration` гарантовано просить `rights` (`reconcile`).
+        reading:
+          plannedByHydration || hydration === "hydrated" || rightsReading(),
         unavailable: session.versions.unavailable(),
       }
     },

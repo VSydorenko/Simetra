@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react"
 import { answerOf, type CanAnswer, type CanOptions } from "../store/rights"
+import { runtimeHandleOf } from "../runtime/handle"
 import { useHolder } from "./provider"
 
 /**
@@ -11,8 +12,10 @@ import { useHolder } from "./provider"
  * the rights snapshot fresh and reads it when there is none, so a mounted
  * hook moves from `"awaiting-snapshot"` to the snapshot's answer, or to
  * `"server-decides"` when the read fails past its retry budget, and back to
- * `"awaiting-snapshot"` on the next read. `"server-decides"` without a live
- * runtime.
+ * `"awaiting-snapshot"` on the next read. The server render and the
+ * hydration frame answer `"awaiting-snapshot"` where only a snapshot decides:
+ * the client reads the rights after `endHydration`. `"server-decides"`
+ * without a live runtime.
  */
 export function useCan(
   action: string,
@@ -39,5 +42,14 @@ export function useCan(
     runtime === undefined
       ? answerOf(undefined)
       : runtime.can(action, object, options)
-  return useSyncExternalStore(subscribe, answer, answer)
+  // Знімок сервера React бере саме на сервері й у кадрі гідратації: читання
+  // прав там заплановане гідратацією (клієнт просить `rights` після
+  // `endHydration`), тож «вирішить знімок» чекає на обох боках однаково,
+  // навіть коли власне читання прав сервера не вдалося (спека станів хоста
+  // §5.5 «SSR»).
+  const serverAnswer = (): CanAnswer =>
+    runtime === undefined
+      ? answerOf(undefined)
+      : runtimeHandleOf(runtime).can(action, object, options, true)
+  return useSyncExternalStore(subscribe, answer, serverAnswer)
 }

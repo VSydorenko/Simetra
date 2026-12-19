@@ -108,7 +108,9 @@ export interface DataRuntime {
    *
    * Without a subscriber ({@link DataRuntime.onRightsChange}) nothing reads
    * the snapshot, so a call before the first one answers `"server-decides"`,
-   * never waits forever. `options.row` is accepted and not read yet. After
+   * never waits forever — except between `hydrate` and `endHydration`: the
+   * reconciliation after the hydration reads the rights, so a snapshot
+   * decision awaits. `options.row` is accepted and not read yet. After
    * `dispose()` every call answers `"server-decides"`, for any `object`;
    * before it, throws `TypeError` on an object outside the catalog.
    */
@@ -545,6 +547,20 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     throw thrown
   }
 
+  // Шар відповіді права (спека станів хоста §5.5). Відкладене закриття ядра
+  // (усередині `commit`) не віддає знімка попереднього користувача: рантайм
+  // уже закрито. Перевірка — до ядра, тож закритий рантайм і об'єкт поза
+  // каталогом не кидає. Читання закритого рантайму не буде — суд бази.
+  const canOf = (
+    action: string,
+    object: string,
+    canOptions: CanOptions | undefined,
+    plannedByHydration: boolean
+  ): CanAnswer =>
+    closedWith !== undefined
+      ? answerOf(undefined)
+      : answerOf(core.can(action, object, canOptions, plannedByHydration))
+
   const runtime: DataRuntime = {
     subject,
     get disposed() {
@@ -583,18 +599,17 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     },
     preload: (spec, preloadOptions) => core.preload(spec, preloadOptions),
     residencyOf: (object) => core.residencyOf(object),
-    can(action, object, canOptions) {
-      // Відкладене закриття ядра (усередині `commit`) не віддає знімка
-      // попереднього користувача: рантайм уже закрито. Перевірка — до ядра,
-      // тож закритий рантайм і об'єкт поза каталогом не кидає. Читання
-      // закритого рантайму не буде — суд бази.
-      if (closedWith !== undefined) return answerOf(undefined)
-      return answerOf(core.can(action, object, canOptions))
-    },
+    can: (action, object, canOptions) =>
+      canOf(action, object, canOptions, false),
     // Підписка закритого рантайму нічого не читає: читання й таймер закритої
     // сесії відмовляє шлюз.
     onRightsChange: (listener) => core.onRightsChange(listener),
   }
-  bindRuntimeHandle(runtime, { send, core, writer: createWriter(core) })
+  bindRuntimeHandle(runtime, {
+    send,
+    core,
+    writer: createWriter(core),
+    can: canOf,
+  })
   return runtime
 }

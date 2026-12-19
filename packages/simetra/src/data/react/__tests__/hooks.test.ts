@@ -1093,6 +1093,88 @@ describe("useCan", () => {
     act(() => root!.unmount())
   })
 
+  // Спека станів хоста §5.5 «SSR і кадр гідратації», І-870-5: читання прав
+  // заплановане гідратацією, тож «вирішить знімок» чекає на обох боках.
+  it("without a rights snapshot the server and the hydration frame both await it, also when the server read failed; endHydration goes straight to the snapshot", async () => {
+    const server = rightsRuntime()
+    server.fake.rightsError = { code: "command.unavailable" }
+    server.core.requestRights()
+    await settle()
+    expect(server.core.rights()).toBeUndefined()
+    const Answer = () => String(useCan("read", TASK, { scope: S }))
+    const html = renderToString(
+      createElement(DataRuntimeProvider, {
+        holder: createRuntimeHolder(server.runtime),
+        children: createElement(Answer),
+      })
+    )
+    expect(html).toBe("awaiting-snapshot")
+    // Поза гідратацією без підписника читання немає — суд бази.
+    expect(server.runtime.can("read", TASK, { scope: S })).toBe(
+      "server-decides"
+    )
+    const snapshot = JSON.parse(JSON.stringify(server.runtime.dehydrate()))
+
+    const client = rightsRuntime()
+    client.runtime.hydrate(snapshot)
+    // Між `hydrate` і `endHydration` читання заплановане й без підписника.
+    expect(client.runtime.can("read", TASK, { scope: S })).toBe(
+      "awaiting-snapshot"
+    )
+    const frames: string[] = []
+    const Probe = () => {
+      const answer = String(useCan("read", TASK, { scope: S }))
+      frames.push(answer)
+      return answer
+    }
+    const container = document.createElement("div")
+    container.innerHTML = html
+    const errors: unknown[] = []
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    client.fake.holdRights = true
+    await act(async () => {
+      root = hydrateRoot(
+        container,
+        createElement(DataRuntimeProvider, {
+          holder: createRuntimeHolder(client.runtime),
+          children: createElement(Probe),
+        }),
+        { onRecoverableError: (error) => errors.push(error) }
+      )
+      await settle()
+    })
+    expect(errors).toEqual([])
+    expect(frames).toEqual(["awaiting-snapshot"])
+    await act(async () => {
+      client.runtime.endHydration()
+      await settle()
+    })
+    expect(frames).toEqual(["awaiting-snapshot"])
+    client.fake.releaseRights()
+    await flush()
+    // «Вимкнена → за знімком», без проміжного `server-decides`.
+    expect(frames).toEqual(["awaiting-snapshot", "allowed"])
+    expect(container.textContent).toBe("allowed")
+    act(() => root!.unmount())
+  })
+
+  it("a catalog without rightsSnapshot: the server render does not await a snapshot", () => {
+    const { runtime } = makeRuntime({
+      objects: [
+        { ...OBJECTS[0]!, rights: catalogRights() },
+        ...OBJECTS.slice(1),
+      ],
+    })
+    const Answer = () => String(useCan("read", TASK, { scope: S }))
+    const html = renderToString(
+      createElement(DataRuntimeProvider, {
+        holder: createRuntimeHolder(runtime),
+        children: createElement(Answer),
+      })
+    )
+    expect(html).toBe("server-decides")
+  })
+
   it("a snapshot of another subject brings no rights into the runtime", async () => {
     const server = rightsRuntime()
     server.core.requestRights()
@@ -1128,6 +1210,51 @@ describe("useCan", () => {
   describe("with fake timers", () => {
     afterEach(() => {
       vi.useRealTimers()
+    })
+
+    // Спека станів хоста §5.5 «Сповіщення», І-870-4: змонтований хук сам
+    // проходить очікування, суд бази після вичерпаного бюджету й нове
+    // очікування на наступному читанні.
+    it("a mounted useCan goes awaiting-snapshot → server-decides → awaiting-snapshot with no foreign render", async () => {
+      vi.useFakeTimers()
+      const { fake, runtime, core } = rightsRuntime()
+      fake.rightsError = { code: "command.unavailable" }
+      const probe = mount(createRuntimeHolder(runtime), () =>
+        useCan("read", TASK, { scope: S })
+      )
+      // Повтори вимоги (0,5 + 1 + 2 с) до вичерпання бюджету.
+      for (let i = 0; i < 50; i++)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(200)
+          await settle()
+        })
+      expect(fake.rightsReads).toHaveLength(4)
+      expect(probe.frames).toEqual([
+        "server-decides",
+        "awaiting-snapshot",
+        "server-decides",
+      ])
+      fake.rightsError = undefined
+      fake.holdRights = true
+      act(() => core.requestRights())
+      expect(probe.frames.at(-1)).toBe("awaiting-snapshot")
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10)
+        await settle()
+      })
+      expect(fake.rightsReads).toHaveLength(5)
+      fake.releaseRights()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10)
+        await settle()
+      })
+      expect(probe.frames).toEqual([
+        "server-decides",
+        "awaiting-snapshot",
+        "server-decides",
+        "awaiting-snapshot",
+        "allowed",
+      ])
     })
 
     it("holds the snapshot interval with no rows in the store; unmount drops it", async () => {
