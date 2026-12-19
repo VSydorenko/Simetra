@@ -2316,6 +2316,53 @@ describe("a late action and the end of a transaction for any body exception (Р-
     expect(unhandled).toEqual([])
   })
 
+  // Р-368-17: `invalidate` тієї самої пари після виходу тіла — теж пізня дія:
+  // гілка дедуплікації не робить її мовчазним успіхом.
+  it("a late invalidate of an already invalidated pair is refused as a late action, with at most one runtime.late-action", async () => {
+    const late = new CommandFailure({ code: "command.internal" })
+    const phase = {
+      kind: "write",
+      object: catalog.objects[0]!,
+      operation: "create",
+    } as const
+    for (const exit of ["returned", "threw"] as const) {
+      const end = exit === "returned" ? "COMMIT" : "ROLLBACK"
+      const db = fakeDatabase({
+        query: (text) => (text === end ? undefined : {}),
+      })
+      const { batches, sink } = collecting()
+      let tx: TransactionHandle | undefined
+      const result = inCall(sink, () =>
+        inTransaction(
+          plainState(db.database),
+          "write",
+          WRITE_CONFIG,
+          async (handle) => {
+            tx = handle
+            await handle.invalidate(catalog.objects[0]!, undefined, phase)
+            if (exit === "threw") throw BODY_ERROR
+            return "value"
+          }
+        )
+      )
+      // Кінець транзакції чекає порту: пакет ще не доставлено.
+      const pending = await db.next()
+      const first = expect(
+        tx!.invalidate(catalog.objects[0]!, undefined, phase),
+        exit
+      ).rejects.toEqual(late)
+      const second = expect(
+        tx!.invalidate(catalog.objects[0]!, undefined, phase),
+        exit
+      ).rejects.toEqual(late)
+      await first
+      await second
+      pending.answer()
+      await result
+      expect(lateIn(batches).length, exit).toBe(exit === "threw" ? 0 : 1)
+    }
+  })
+
   // Рядок Р-368-7 (23): виняток тіла — будь-яке значення. `instanceof` на
   // відкликаному `Proxy` чи на `Proxy`, чия пастка кидає, — `TypeError`;
   // класифікація його не пропускає: код `command.internal`, один запис

@@ -969,6 +969,10 @@ class Transaction implements TransactionHandle {
     scope: unknown,
     phase: ErrorPhase
   ): Promise<void> {
+    // Ручка закрита з виходом тіла: дедуплікація не робить пізню дію успіхом.
+    if (this.#exit !== undefined) {
+      return handled(Promise.reject(this.#late()))
+    }
     const scopeId = typeof scope === "string" ? scope : ZERO_UUID
     const pair = `${object.id}:${scopeId}`
     if (this.invalidated.has(pair)) return Promise.resolve()
