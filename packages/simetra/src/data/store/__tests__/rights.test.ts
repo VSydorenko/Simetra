@@ -1163,6 +1163,22 @@ describe("judgeCan: the class of an unknown", () => {
       outside,
       "server",
     ],
+    [
+      "publicRead скоупленого без scope — відповідь зі знімка",
+      snap([]),
+      scoped({ publicRead: "authenticated" }),
+      {},
+      outside,
+      true,
+    ],
+    [
+      "publicRead скоупленого зі scope null — відповідь зі знімка",
+      snap([]),
+      scoped({ publicRead: "anon" }),
+      { scope: null },
+      outside,
+      true,
+    ],
     ["відповідь зі знімка: true", snap([row()]), scoped(), at, outside, true],
     [
       "відповідь зі знімка: false",

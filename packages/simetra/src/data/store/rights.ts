@@ -201,11 +201,14 @@ export function can(
 
 /**
  * Клас причини `unknown` (спека станів хоста §5.5, таблиця класів) разом із
- * відповіддю обчислювача. Порядок — за таблицею: запис без контракту прав і
- * скоуплений об'єкт без скоупу знімок не вирішить і тоді, коли знімка ще
- * немає; лише потім «знімка немає» й вікно винятку кореня `inRootWindow`
- * (лише для скоупленого: нескоуплений скоупу не читає). Решта `unknown`
- * обчислювача — умова рядка чи межа, яку знімок не описує, — клас `server`.
+ * відповіддю обчислювача. `true` і `false` грубого `can` проходять як є
+ * (`allowed` — «нинішнє `true`»): так `publicRead` скоупленого об'єкта без
+ * скоупу лишається `true`. Класифікується лише `unknown`: запис без
+ * контракту прав і скоуплений об'єкт без скоупу знімок не вирішить і тоді,
+ * коли знімка ще немає; «знімка немає» — вирішить. Вікно винятку кореня
+ * `inRootWindow` (лише для скоупленого: нескоуплений скоупу не читає) судиться
+ * до обчислювача, як і досі: знімок, що ще не знає R, не відповідає за R.
+ * Решта `unknown` — умова рядка чи межа, яку знімок не описує, — `server`.
  */
 export function judgeCan(
   snapshot: RightsSnapshot | undefined,
@@ -217,11 +220,11 @@ export function judgeCan(
   if (entry.rights === undefined) return "server"
   const scoped = entry.scopeKindId !== undefined
   const scope = options.scope ?? null
-  if (scoped && scope === null) return "server"
-  if (snapshot === undefined) return "snapshot"
   if (scoped && scope !== null && inRootWindow(scope)) return "snapshot"
   const answer = can(snapshot, action, entry, options)
-  return answer === "unknown" ? "server" : answer
+  if (answer !== "unknown") return answer
+  if (scoped && scope === null) return "server"
+  return snapshot === undefined ? "snapshot" : "server"
 }
 
 /**
