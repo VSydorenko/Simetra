@@ -520,8 +520,10 @@ const storeErrorOf = (value: unknown) =>
 /**
  * Межа виклику (Р-Ж2-6): оголошена відмова виходить як є; стан транзакції
  * старший за клас винятку — після надісланого `COMMIT` будь-яке значення, а
- * після `committed` запису будь-яке, крім `CommandFailure`, дає
- * `command.internal` з `commitUnknown`. Не кидає.
+ * після `committed` запису будь-яке, крім `CommandFailure` і `FileStoreError`,
+ * дає `command.internal` з `commitUnknown`. `FileStoreError` після `committed`
+ * виходить як є: крок, зафіксований до неї (`storage_pending_sweep` у звірці),
+ * ідемпотентний, повтор безпечний. Не кидає.
  */
 function boundary(journal: CallJournal, error: unknown): unknown {
   const transaction = journal.transaction
@@ -530,7 +532,7 @@ function boundary(journal: CallJournal, error: unknown): unknown {
   const store = failure === undefined ? storeErrorOf(error) : undefined
   if (!transaction.sent) {
     if (failure !== undefined) return error
-    if (store !== undefined && !writeCommitted) return error
+    if (store !== undefined) return error
   }
   const internal: CommandError = {
     code: "command.internal",
@@ -611,17 +613,24 @@ function completionOf(
       ? {}
       : { actor: actorOf(claims, spec.anonymousClaim) }
   })
-  const counts = {
-    ...(end.ok && spec.countsOf !== undefined
-      ? safely(() => spec.countsOf!(end.value))
-      : undefined),
-    ...(journal.appDropped > 0 ? { dropped: journal.appDropped } : {}),
-  }
-  if (
+  // Лічильники результату й `dropped` судяться окремо: недійсний лічильник
+  // результату не забирає в оператора лік відкинутих подій застосунку.
+  const valid = (counts: object | undefined) =>
+    counts !== undefined &&
     Object.keys(counts).length > 0 &&
     countsSchema.safeParse(counts).success
-  ) {
-    event.counts = counts
+      ? counts
+      : undefined
+  const resultCounts = valid(
+    end.ok && spec.countsOf !== undefined
+      ? safely(() => spec.countsOf!(end.value))
+      : undefined
+  )
+  const droppedCounts = valid(
+    journal.appDropped > 0 ? { dropped: journal.appDropped } : undefined
+  )
+  if (resultCounts !== undefined || droppedCounts !== undefined) {
+    event.counts = { ...resultCounts, ...droppedCounts }
   }
   return event
 }

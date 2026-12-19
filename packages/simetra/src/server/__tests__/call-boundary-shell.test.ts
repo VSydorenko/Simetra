@@ -109,7 +109,7 @@ describe("the boundary over the real shell end", () => {
   )
 
   it.each(MODES)(
-    "%s: a throw before COMMIT (the body statement fails) -> no flag, rolled_back",
+    "%s: a throw before COMMIT (a statement after BEGIN fails) -> no flag, rolled_back",
     async (mode) => {
       const { thrown, call } = await method(() =>
         run(

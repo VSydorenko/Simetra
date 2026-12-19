@@ -438,6 +438,23 @@ describe("the completion event (Р-Ж2-5)", () => {
     expect(failing.call).toMatchObject({ code: "command.invalid" })
   })
 
+  it("an invalid result counter does not take counts.dropped with it", async () => {
+    const { call } = await methodCall(
+      () => {
+        currentCall().write({
+          name: "app.event",
+          object: "Task",
+          phase: 1,
+          input: { name: "bad name", severity: "info" },
+        })
+        return 1
+      },
+      undefined,
+      { method: "run", countsOf: () => ({ rows: 2, operations: -1 }) }
+    )
+    expect(call.counts).toEqual({ dropped: 1 })
+  })
+
   it("every event of the call, details and packet included, carries the request", async () => {
     const request = {
       requestId: "req-1",
@@ -597,12 +614,8 @@ describe("the call boundary (Р-Ж2-6)", () => {
   })
 
   describe("after committed of a write transaction", () => {
-    it("any non-CommandFailure becomes command.internal with commitUnknown; transaction stays committed", async () => {
-      for (const make of [
-        () => new Error("x"),
-        () => new FileStoreError("in-recovery", "x"),
-        revoked,
-      ]) {
+    it("any value but CommandFailure and FileStoreError becomes command.internal with commitUnknown; transaction stays committed", async () => {
+      for (const make of [() => new Error("x"), revoked]) {
         const { result, call } = await methodCall(
           () => {
             throw make()
@@ -616,6 +629,25 @@ describe("the call boundary (Р-Ж2-6)", () => {
         expect(call.transaction).toBe("committed")
       }
     })
+
+    it.each(Object.keys(FILE_STORE_REASON_OUTCOME) as FileStoreErrorReason[])(
+      "a FileStoreError %s passes as is: a retry of the committed step is safe, no commitUnknown",
+      async (reason) => {
+        const error = new FileStoreError(reason, "x")
+        const { result, call } = await methodCall(
+          () => {
+            throw error
+          },
+          transaction("committed", true)
+        )
+        expect((result as { thrown: unknown }).thrown).toBe(error)
+        expect(call).toMatchObject({
+          outcome: FILE_STORE_REASON_OUTCOME[reason],
+          transaction: "committed",
+          reason,
+        })
+      }
+    )
 
     it("a CommandFailure passes as is (a refusal after the commit stays a refusal)", async () => {
       const failure = new CommandFailure({ code: "invitation.invalid" })
