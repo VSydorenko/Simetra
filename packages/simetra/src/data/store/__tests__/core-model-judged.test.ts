@@ -118,6 +118,28 @@ describe("the journal judges in the core runner read the facts of the run", () =
       true
     )
   })
+  // «Не доказ» (§5.12): `overwrite` нинішній код не дає, тож його судження
+  // стало-істинне. Конфлікт з відомим `server` і відмова `failed` дають на
+  // кожній перевірці по три судження дій, які код може дати; судження
+  // `overwrite` не бере ні вимогливий лічильник, ні вибачення ЗП-4.
+  it("a judgement without proof is counted by no counter", async () => {
+    resetCoreJournalJudgements()
+    await replay(
+      [
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "run", pick: 0, how: "conflict", at: 0 },
+        { t: "write", k: 1, lazy: false, base: 0, based: false, same: false },
+        { t: "run", pick: 0, how: "forbidden", at: 0 },
+      ],
+      true,
+      "full",
+      false
+    )
+    expect(coreJournalJudgements.demanding["таблиця дій"]).toBe(156)
+    expect(coreJournalJudgements.judged["таблиця дій"]).toBe(156)
+    expect(coreJournalJudgements.fired["ЗП-4"]).toBe(0)
+  })
+
   // Сид пошуку 71 (звужено): відповідь застарілої репліки «рядка немає» на
   // ключ, чий рядок уже `removed`, — повторна в епізоді `removed` (Н-1). Чи
   // стерло ядро чергу знову, з публічних фактів не видно: судді на ній не
