@@ -343,6 +343,19 @@ function handled<T>(promise: Promise<T>): Promise<T> {
 }
 
 /**
+ * Відмова черги серед будь-якого кинутого значення: `instanceof` на
+ * відкликаному `Proxy` чи на `Proxy` з пасткою, що кидає, сам кидає, тож
+ * класифікація ловить і це — виняток тіла не ламає кінця (Р-368-18).
+ */
+function failureOf(value: unknown): CommandFailure | undefined {
+  try {
+    return value instanceof CommandFailure ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Спроби транзакції з повтором на серіалізацію й взаємне блокування, в межах
  * одного бюджету часу (Ф2): `attempts` — 1 у режимі без повтору. Ознака
  * команди й дедлайн — одні на весь виклик, разом із повторами й паузами.
@@ -641,6 +654,11 @@ class Transaction implements TransactionHandle {
   /** Запис пізньої дії вже є: щонайбільше один на чергу (Р-368-17). */
   #lateRecorded = false
   /**
+   * Доля з'єднання вже вирішена (`ROLLBACK` і звільнення чи знищення):
+   * `finally` кінця знищує з'єднання, лише коли кінець кинув раніше за неї.
+   */
+  #fated = false
+  /**
    * Ознака «тіло лишило роботу»: дія ручки після виходу тіла. Її читає лише
    * межа `COMMIT`, тож дія після межі вироку не змінює.
    */
@@ -796,20 +814,39 @@ class Transaction implements TransactionHandle {
    * Кінець транзакції — один власник (Р-368-10), вирок В1–В9 спеки П4 §6.5:
    * (1) вихід тіла закриває ручку; (2) злив: тіло кинуло — завершується лише
    * оператор у польоті, повернулось — усі, поставлені до виходу; (3)–(5)
-   * `#commit`; (6) доля з'єднання.
+   * `#commit`; (6) доля з'єднання — і тоді, коли кінець сам кинув (Р-368-18).
    */
   async #finish<T>(outcome: BodyOutcome<T>): Promise<Sum<T>> {
+    try {
+      return await this.#conclude(outcome)
+    } finally {
+      // Внутрішня вада кінця не лишає з'єднання поза пулом: стан
+      // транзакції невідомий, тож — знищення; виняток іде далі.
+      if (!this.#fated) this.#destroy()
+    }
+  }
+
+  /** Знищення з'єднання невідомого стану; виняток звільнення — лише журнал. */
+  #destroy(): void {
+    this.#fated = true
+    try {
+      this.client.release(true)
+    } catch (error) {
+      this.record({ name: "runtime.release-error", error })
+    }
+  }
+
+  async #conclude<T>(outcome: BodyOutcome<T>): Promise<Sum<T>> {
     this.#exit = outcome.exit
+    const failure =
+      outcome.exit === "end" ? undefined : failureOf(outcome.error)
     if (outcome.exit !== "end") {
-      const { error } = outcome
       // Тіло, що вийшло відмовою, якої просило само (`abort` ручкою), діє
       // ручкою; кинуте — і чужий виняток, і видана чергою відмова оператора
       // (`Promise.all` відхиляється нею) — запису П9 не дає. Код — з пам'яті.
-      this.#threw = !(
-        error instanceof CommandFailure && this.#requested.has(error)
-      )
+      this.#threw = !(failure !== undefined && this.#requested.has(failure))
       // Виняток тіла, що не `CommandFailure`, — запис у кожному рядку вироку.
-      if (!(error instanceof CommandFailure)) this.record(thrownDetail(error))
+      if (failure === undefined) this.record(thrownDetail(outcome.error))
     }
     await this.tail
     if (outcome.exit === "end") {
@@ -818,14 +855,14 @@ class Transaction implements TransactionHandle {
       // В3: виняток тіла займає пам'ять лише після зливу — оператор у
       // польоті, що відмовив, вирішує раніше (рядок (18)).
       // Відмова тіла — той самий екземпляр: викликач читання кидає його далі.
-      const { error } = outcome
       this.fail(
-        error instanceof CommandFailure
-          ? { failure: error, retry: false, destroy: false }
+        failure !== undefined
+          ? { failure, retry: false, destroy: false }
           : refusal(INTERNAL)
       )
     }
     const terminal = { ...this.#terminal!, destroy: this.#doomed }
+    this.#fated = true
     await endFailed(this.client, terminal.destroy, this.record)
     return { terminal, exit: outcome.exit }
   }
@@ -871,10 +908,12 @@ class Transaction implements TransactionHandle {
       // завершується за долею, яку назвав мапер.
       const { terminal, entry } = this.map(answer.raw, undefined, false)
       if (entry !== undefined) this.record(entry)
+      this.#fated = true
       await endFailed(this.client, terminal.destroy, this.record)
       return true
     }
     if (answer.tag === "COMMIT") {
+      this.#fated = true
       releaseCommitted(this.client, this.record)
       return true
     }

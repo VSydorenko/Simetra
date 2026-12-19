@@ -2078,6 +2078,8 @@ describe("the end of a transaction (Р-368-10): every combination of the product
 
 // --- пізня дія і кінець за будь-якого винятку (Р-368-17, Р-368-18) ---------
 
+const isBodyError = ({ event }: DiagnosticRecord) =>
+  event.name === "runtime.database-error"
 /** Записи пізньої дії в усіх пакетах одного виклику. */
 const lateIn = (batches: DiagnosticRecord[][]) => batches.flat().filter(isLate)
 /** Мітки журналу порту: текст оператора, `connect` чи `release:<знищення>`. */
@@ -2308,5 +2310,106 @@ describe("a late action and the end of a transaction for any body exception (Р-
       process.off("unhandledRejection", listen)
     }
     expect(unhandled).toEqual([])
+  })
+
+  // Рядок Р-368-7 (23): виняток тіла — будь-яке значення. `instanceof` на
+  // відкликаному `Proxy` чи на `Proxy`, чия пастка кидає, — `TypeError`;
+  // класифікація його не пропускає: код `command.internal`, один запис
+  // винятку тіла, `ROLLBACK` і з'єднання в пул.
+  it("a body that throws a revoked Proxy or a Proxy whose traps throw: command.internal, one entry, ROLLBACK and release", async () => {
+    const values = {
+      "revoked Proxy": () => {
+        const { proxy, revoke } = Proxy.revocable({}, {})
+        revoke()
+        return proxy
+      },
+      "throwing traps": () =>
+        new Proxy(
+          {},
+          {
+            getPrototypeOf() {
+              throw new Error("trap")
+            },
+            get() {
+              throw new Error("trap")
+            },
+          }
+        ),
+    }
+    const red: string[] = []
+    for (const mode of MODES) {
+      for (const [name, value] of Object.entries(values)) {
+        const db = fakeDatabase({ query: () => ({}) })
+        const { batches, sink } = collecting()
+        const result = await enter(
+          mode,
+          plainState(db.database),
+          sink,
+          async () => {
+            throw value()
+          }
+        )
+        const cell = `${mode} ${name}`
+        const trail = portTrail(db.calls)
+        if (
+          JSON.stringify(result) !==
+          JSON.stringify({ code: "command.internal", commitUnknown: false })
+        ) {
+          red.push(`${cell}: result ${JSON.stringify(result)}`)
+        }
+        if (trail.slice(-2).join() !== "ROLLBACK,release:false") {
+          red.push(`${cell}: port ends [${trail.slice(-3).join(", ")}]`)
+        }
+        const records = batches.flat()
+        if (
+          records.length !== 1 ||
+          !isBodyError(records[0]!) ||
+          JSON.stringify(records[0]!.cause) !==
+            JSON.stringify({ kind: "exception", name: "Error", message: "" })
+        ) {
+          red.push(`${cell}: records ${JSON.stringify(records)}`)
+        }
+      }
+    }
+    expect(red).toEqual([])
+  })
+
+  // Р-368-18, І-368-20: доля з'єднання — у `finally` кінця, тож настає й
+  // тоді, коли кінець транзакції сам кинув. Збій штучний — стан, що кидає на
+  // доступі до каталогу (мапер збою `COMMIT` його читає): доводимо гарантію
+  // `finally`, а не сценарій споживача.
+  it("the end of a transaction that throws inside still destroys the connection", async () => {
+    const red: string[] = []
+    for (const mode of ["write", "read", "snapshot"] as const) {
+      const db = fakeDatabase({
+        query: (text): Answer =>
+          text === "COMMIT"
+            ? { error: { code: "23505", message: "duplicate key" } }
+            : {},
+      })
+      const state = Object.defineProperty(
+        { ...plainState(db.database) },
+        "catalog",
+        {
+          get() {
+            throw new Error("catalog unavailable")
+          },
+        }
+      ) as unknown as RuntimeState
+      const result = await enter(mode, state, noop, async () => "value")
+      const trail = portTrail(db.calls)
+      if (trail.at(-1) !== "release:true") {
+        red.push(
+          `${mode}: ${JSON.stringify(result)}, port ends [${trail.slice(-3).join(", ")}]`
+        )
+      }
+      if (
+        JSON.stringify(result) !==
+        JSON.stringify({ threw: "Error: catalog unavailable" })
+      ) {
+        red.push(`${mode}: result ${JSON.stringify(result)}`)
+      }
+    }
+    expect(red).toEqual([])
   })
 })
