@@ -53,7 +53,7 @@ export default defineConfig([
   {
     // T3: оператор, поставлений відправником `send`, не плаває — `void` його
     // не ховає (`ignoreVoid: false`): відмова оператора мусить дійти до
-    // тіла (Р-368-14). Парсер і перелік фікстур — спільні з `src/data` вище:
+    // тіла. Парсер і перелік фікстур — спільні з `src/data` вище:
     // projectService один на процес.
     files: ["src/server/**/*.{ts,tsx,mts,cts}"],
     ignores: ["src/server/__tests__/**"],

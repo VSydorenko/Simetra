@@ -54,7 +54,7 @@ import { catalog } from "./fixtures"
 
 /**
  * Проба кадру команди: та сама `inCommand`, але її кадр видно й тесту —
- * приймач журналу мусить діяти поза ним (рядки Р-368-7 (14), (21)).
+ * приймач журналу мусить діяти поза ним.
  */
 const frameProbe = await vi.hoisted(async () => {
   const { AsyncLocalStorage } = await import("node:async_hooks")
@@ -74,9 +74,9 @@ vi.mock("../hook-context", async (importOriginal) => {
 const inFrame = () => frameProbe.getStore()?.command.active === true
 
 /**
- * Вичерпний оракул кінця транзакції оболонки (план #368, задачі 9, 9b). Модель —
- * вирок Р-368-10 (`db-transaction-oracle-model.ts`, без імпорту з `src`);
- * властивості — інваріанти І-368-11…І-368-15 над журналом фейку порту.
+ * Вичерпний оракул кінця транзакції оболонки. Модель — вирок
+ * (`db-transaction-oracle-model.ts`, без імпорту з `src`); властивості —
+ * інваріанти оболонки над журналом фейку порту.
  *
  * Дискретний добуток перебирає простий цикл; `fc.scheduler` вирішує лише
  * порядок відповідей порту й пізньої дії тіла. Кожна червона комбінація
@@ -85,7 +85,7 @@ const inFrame = () => frameProbe.getStore()?.command.active === true
  * коли `COMMIT` не йшов), прогону не змінює: такі клітинки добутку
  * еквівалентні, і перебір їх не повторює (див. `explore`).
  *
- * Вхід — лише публічний, через один адаптер `enter`: задача 12 міняє лише його.
+ * Вхід — лише публічний, через один адаптер `enter`.
  */
 
 // --- виміри добутку ---------------------------------------------------------
@@ -155,10 +155,10 @@ const lateMethodsOf = (mode: Mode): readonly LateMethod[] =>
 const clocksOf = (mode: Mode): readonly Clock[] =>
   mode === "start" ? ["in-budget"] : ["in-budget", "partial", "exhausted"]
 /**
- * Вичерпаний бюджет читання (П6) — там, де `BudgetExpired` бачить тіло
+ * Вичерпаний бюджет читання — там, де `BudgetExpired` бачить тіло
  * (`done`) чи злив (`queued`), і там, де бюджет після виходу не питають
  * (`none`, `in-flight`): значення стоїть, ці рядки тримають переписування
- * пам'яті черги (рішення архітекторки (д)). Пізня дія — закрита ручка, яка
+ * пам'яті черги. Пізня дія — закрита ручка, яка
  * відмовляє раніше за бюджет.
  */
 const clockApplies = (mode: Mode, clock: Clock, state: OpState) =>
@@ -249,7 +249,7 @@ interface Post {
   tick: number
   afterExit: boolean
   afterShell: boolean
-  /** Пакет виклику вже доставлено: запис дії йде нікуди (Р-368-16). */
+  /** Пакет виклику вже доставлено: запис дії йде нікуди. */
   afterDelivery: boolean
   /**
    * Дія йде в чергу: усе, крім пізнього `ctx` поза активним кадром команди
@@ -298,7 +298,7 @@ interface Observed {
   stuck: boolean
   /** Записи всіх пакетів виклику, у порядку доставки. */
   log: DiagnosticRecord[]
-  /** Кожен виклик приймача журналу (Р-368-16): пакет, позиція, кадр. */
+  /** Кожен виклик приймача журналу: пакет, позиція, кадр. */
   deliveries: Delivery[]
   /** Подія, що не пройшла схему T0: відмова схеми. */
   invalid: string[]
@@ -325,10 +325,10 @@ interface Handle {
 }
 
 /**
- * Єдиний адаптер публічного входу оболонки (задача 12 міняє лише його):
+ * Єдиний адаптер публічного входу оболонки:
  * результат — значення, код відмови з `commitUnknown`, або виняток, що
  * вийшов назовні не як `CommandFailure`. Транзакція — у власному виклику
- * рантайму: його пакет журналу йде в `diagnostics` (Р-368-16).
+ * рантайму: його пакет журналу йде в `diagnostics`.
  */
 function enter(
   mode: Mode,
@@ -742,7 +742,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
         // `x` відповів до виходу; його відмова (якщо є) — уже в пам'яті.
         // `threw-failure` кидає видану чергою відмову далі (як
         // `await Promise.all([send(a), send(b)])`): вихід тіла — кидок, тож
-        // пізня дія запису журналу не дає (П9).
+        // пізня дія запису журналу не дає.
         {
           const refusal: unknown = await send("x").then(
             () => undefined,
@@ -923,7 +923,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
 // --- звірка з моделлю --------------------------------------------------------
 
 /**
- * Запис у зіставній формі (Р-368-16, «Порівняння записів»): ім'я, спроба й
+ * Запис у зіставній формі («Порівняння записів»): ім'я, спроба й
  * причина — вид і текст; `eventId`, `callId`, `time` випадкові.
  */
 const recordKey = ({ event, cause }: DiagnosticRecord) =>
@@ -998,7 +998,7 @@ function lateAfterPrelude(o: Observed): boolean {
 }
 
 function model(e: Eager, lazy: Lazy, o: Observed): Expected {
-  // Пізня дія після доставки пакета пише нікуди (Р-368-16).
+  // Пізня дія після доставки пакета пише нікуди.
   return verdict(e, lazy, {
     lateActions: o.posts.filter(
       (p) => p.afterExit && p.queue && !p.afterDelivery
@@ -1036,7 +1036,7 @@ const isValue = (r: Result | undefined) => r !== undefined && "value" in r
 
 type Query = { label: string; index: number; answer: string | undefined }
 
-/** І-368-11 і І-368-15 після звільнення — для кожної спроби окремо. */
+/** Інваріанти про з'єднання невідомого стану й операторів після звільнення — для кожної спроби окремо. */
 function checkAttempt(
   e: Eager,
   o: Observed,
@@ -1044,7 +1044,7 @@ function checkAttempt(
   releases: readonly number[],
   flag: (property: Property, detail: string) => void
 ) {
-  // І-368-11: з'єднання невідомого стану не повертається в пул.
+  // З'єднання невідомого стану не повертається в пул.
   if (e.site !== "connect") {
     // Відмова з SQLSTATE (і на `COMMIT`) стан з'єднання не робить невідомим:
     // його доводить наступний тег `ROLLBACK`.
@@ -1075,7 +1075,7 @@ function checkAttempt(
     }
   }
 
-  // І-368-15: після звільнення спроби — жодного її оператора.
+  // Після звільнення спроби — жодного її оператора.
   const released = releases[0]
   if (released !== undefined) {
     for (const q of queries.filter((q) => q.index > released)) {
@@ -1109,7 +1109,7 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
     checkAttempt(e, o, queries, releases, flag)
   }
 
-  // І-368-12: кожне налаштування оболонки — до кінця транзакції
+  // Кожне налаштування оболонки — до кінця транзакції
   // (`set_config(…, true)`, `SET LOCAL`), жодного сесійного `SET`.
   for (const text of Object.values(o.texts)) {
     for (const call of text.match(SET_CONFIG) ?? []) {
@@ -1121,7 +1121,7 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
     }
   }
 
-  // І-368-13: `write` — значення лише після тегу `COMMIT`; `commitUnknown`
+  // `write` — значення лише після тегу `COMMIT`; `commitUnknown`
   // — лише коли `COMMIT` надіслано, а відповідь невідома.
   if (isWrite(e.mode) && o.result !== undefined) {
     const commit = queries.find((q) => q.label === "COMMIT")
@@ -1138,7 +1138,7 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
     }
   }
 
-  // І-368-14: значення ніколи після відмови оператора, що дійшов до порту.
+  // Значення ніколи після відмови оператора, що дійшов до порту.
   if (isValue(o.result)) {
     const refused = queries.find(
       (q) =>
@@ -1154,7 +1154,7 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
     }
   }
 
-  // І-368-15: після виходу оболонки — жодного оператора; після виходу тіла —
+  // Після виходу оболонки — жодного оператора; після виходу тіла —
   // лише поставлені до виходу, коли тіло повернулось.
   const after = (from: number | undefined) =>
     from === undefined ? [] : queries.filter((q) => q.index >= from)
@@ -1171,7 +1171,7 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
     }
   }
 
-  // І-368-17, рядки Р-368-7 (14), (21): приймач — один пакет на виклик, після
+  // Приймач — один пакет на виклик, після
   // долі з'єднання останньої спроби, поза кадром, до повернення результату.
   if (o.deliveries.length > 1) {
     flag("I-368-17", `${o.deliveries.length} packets for one call`)
@@ -1191,14 +1191,13 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
     if (d.afterResult) flag("I-368-17", "sink called after the result")
   }
 
-  // Вирок Р-368-10: результат, послідовність порту, обов'язкові записи журналу.
+  // Вирок: результат, послідовність порту, обов'язкові записи журналу.
   // Прогін доходить до долі з'єднання на кожній клітинці: жодного зависання
   // й жодного журналу без кінця.
   if (o.stuck) flag("verdict", "the shell never settled")
   // Кожна подія пакета проходить схему T0.
   for (const issue of o.invalid) flag("verdict", `invalid event ${issue}`)
-  // Рядок Р-368-7 (14): виклик рантайму з приймача — нова команда, а не
-  // `command.nested`.
+  // Виклик рантайму з приймача — нова команда, а не `command.nested`.
   for (const { timing, refusal } of o.hostCalls) {
     if (refusal !== undefined) {
       flag(
@@ -1500,14 +1499,14 @@ afterAll(() => {
   vi.useRealTimers()
 })
 
-describe("the end of a transaction (Р-368-10): every combination of the product", () => {
+describe("the end of a transaction: every combination of the product", () => {
   it("no combination is red", () => {
     expect(reds.slice(0, 30).map(describeRed), `${reds.length} red`).toEqual([])
   })
 
-  // П5, рядок Р-368-7 (18): у `write` тіло кинуло, а оператор у польоті
+  // У `write` тіло кинуло, а оператор у польоті
   // відмовив — код оператора; у читанні — так само.
-  it("П5: read/threw-failure/in-flight kind=sqlstate has the operator's code", () => {
+  it("read/threw-failure/in-flight kind=sqlstate has the operator's code", () => {
     const cell = runs.filter(
       (r) =>
         r.e.mode === "read" &&
@@ -1602,7 +1601,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
           r.o.answers[prelude(r)]!.startsWith("throw:")
       )
     }
-    // П7: пізня дія встала, поки нижча межа перед `COMMIT` чекала відповіді.
+    // Пізня дія встала, поки нижча межа перед `COMMIT` чекала відповіді.
     reached(
       "a late action while the lower statement timeout before COMMIT awaits",
       (r) =>
@@ -1610,7 +1609,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         lateAfterPrelude(r.o) &&
         lateBeforeBoundary(r.o)
     )
-    // П6: вичерпаний бюджет читання — `x` не дійшов до порту, а значення
+    // Вичерпаний бюджет читання — `x` не дійшов до порту, а значення
     // стоїть (тіло зловило `BudgetExpired` чи її бачив лише злив); тіло, що
     // кинуло її далі, — `command.timeout`.
     const readExpired = (r: Run, state: OpState, exit: Exit) =>
@@ -1625,7 +1624,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         (r) => readExpired(r, state, "returned") && isValue(r.o.result)
       )
     }
-    // Рішення (д): бюджет вичерпано, але після виходу його не питають —
+    // Бюджет вичерпано, але після виходу його не питають —
     // `x` не було чи він уже в порту; значення стоїть.
     for (const state of ["none", "in-flight"] as const) {
       reached(
@@ -1639,7 +1638,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
           isValue(r.o.result)
       )
     }
-    // Рішення (б): тіло кинуло, поки прелюдія `x` з черги чекала відповіді.
+    // Тіло кинуло, поки прелюдія `x` з черги чекала відповіді.
     reached(
       "the body threw while the prelude of a queued operator awaits",
       (r) =>
@@ -1648,7 +1647,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         r.o.calls.indexOf("prelude") >= 0 &&
         r.o.callTick[r.o.calls.indexOf("prelude")]! < (r.o.exitTick ?? 0)
     )
-    // Рішення Б, П9: тіло кинуло видану чергою відмову, пізня дія після
+    // Тіло кинуло видану чергою відмову, пізня дія після
     // виходу — запису журналу немає.
     reached(
       "the body rethrew a queue-issued refusal, a late action follows",
@@ -1696,11 +1695,10 @@ describe("the end of a transaction (Р-368-10): every combination of the product
     }
   })
 
-  // Рядки Р-368-7 (14), (21): приймач отримує пакет після долі з'єднання й
-  // поза кадром; виклик рантайму з приймача — нова команда (було: хост-`log`
-  // у записі П9 чи мапера дістав `command.nested`). Вирок і один запис П9
-  // стоять, пакет — один.
-  it("the sink calls the runtime after a П9 entry and after a mapper entry: the call is a new command, the verdict and one П9 entry stand", () => {
+  // Приймач отримує пакет після долі з'єднання й поза кадром; виклик
+  // рантайму з приймача — нова команда. Вирок і один запис оболонки стоять,
+  // пакет — один.
+  it("the sink calls the runtime after a shell entry and after a mapper entry: the call is a new command, the verdict and one shell entry stand", () => {
     const cells: Record<string, (r: Run) => boolean> = {
       "П9 entry": (r) =>
         r.e.state === "late" && r.e.late === "send" && lateBeforeBoundary(r.o),
@@ -1777,7 +1775,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         )
       )
     }
-    // Пізній `ctx` у кадрі: один запис П9 і одна діагностика `hook`.
+    // Пізній `ctx` у кадрі: один запис оболонки і одна діагностика `hook`.
     const misuse = runs.filter(
       (r) =>
         r.e.mode === "write" &&
@@ -1817,7 +1815,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
     )
   })
 
-  // Рядок Р-368-7 (14): команди, які приймач почав із пакета, — звичайні нові
+  // Команди, які приймач почав із пакета, — звичайні нові
   // виклики: своя транзакція, свій пакет, вкладений виклик з їхнього тіла
   // відмовлено їхньою ж пам'яттю.
   it("a sink that starts new commands runs them as usual: each is a call with its own packet", async () => {
@@ -1901,9 +1899,9 @@ describe("the end of a transaction (Р-368-10): every combination of the product
     )
   })
 
-  // Р-368-16: запис після доставки — нікуди. Хост тримає ручки двох
-  // завершених викликів і кличе пізній метод обох у кожен свій час: жодного
-  // нового пакета (було: запис П9 на кожну чергу).
+  // Запис після доставки — нікуди. Хост тримає ручки двох завершених
+  // викликів і кличе пізній метод обох у кожен свій час: жодного нового
+  // пакета.
   it("two ended calls: a host that acts on both handles at every timing delivers nothing", async () => {
     const red: string[] = []
     for (const mode of MODES) {
@@ -1991,7 +1989,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
     expect(red).toEqual([])
   })
 
-  // Рішення архітекторки 16.12: повтор `40001`/`40P01` — вимір оракула.
+  // Повтор `40001`/`40P01` — вимір оракула.
   // Досяжність: спроба 2 справді йшла, пізня дія спроби 1 справді спрацювала
   // під час спроби 2 (після її `connect`, до виходу оболонки), повтор
   // вичерпано, пауза `40P01` у межах бюджету й за ним, спільний дедлайн.
@@ -2018,7 +2016,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
             isValue(r.o.result)
         )
         // Записи обох спроб — в одному пакеті: між спробами приймач не
-        // викликається (рядок Р-368-7 (21)).
+        // викликається.
         reached(
           `${name}: records of both attempts in one packet`,
           (r) =>
@@ -2034,7 +2032,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
             r.o.priorLate !== undefined &&
             r.o.priorLate > connects(r)[1]! &&
             r.o.priorLate < (r.o.shellExit ?? 0)
-          // Спроба 1 з `x` кинула видану чергою відмову повтору (рішення Б):
+          // Спроба 1 з `x` кинула видану чергою відмову повтору:
           // пізня дія запису не дає; з `COMMIT` тіло повернулось — запис є.
           reached(
             `${name}: late ${late} of attempt 1 during attempt 2`,
@@ -2045,7 +2043,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
                 (at === "commit")
           )
           if (at === "commit") {
-            // Запис П9 спроби 1 — у пакеті виклику; приймач кличе рантайм
+            // Запис оболонки спроби 1 — у пакеті виклику; приймач кличе рантайм
             // після кінця виклику: нова команда, не `command.nested`.
             reached(
               `${name}: late ${late}, the sink calls the runtime`,
@@ -2101,7 +2099,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
   })
 })
 
-// --- пізня дія і кінець за будь-якого винятку (Р-368-17, Р-368-18) ---------
+// --- пізня дія і кінець за будь-якого винятку ------------------------------
 
 const isBodyError = ({ event }: DiagnosticRecord) =>
   event.name === "runtime.database-error"
@@ -2117,8 +2115,8 @@ const portTrail = (calls: readonly Call[]) =>
         : `release:${c.release}`
   )
 
-describe("a late action and the end of a transaction for any body exception (Р-368-17, Р-368-18)", () => {
-  // Рядок Р-368-7 (22): пізні дії однієї черги, поки пакет виклику ще не
+describe("a late action and the end of a transaction for any body exception", () => {
+  // Пізні дії однієї черги, поки пакет виклику ще не
   // доставлено (кінець транзакції чекає порту), — щонайбільше один запис;
   // тіло, що кинуло, — жодного; вихід попрошеною відмовою (`abort`, `close`)
   // пише, як і повернення.
@@ -2203,7 +2201,7 @@ describe("a late action and the end of a transaction for any body exception (Р-
     expect(red).toEqual([])
   })
 
-  // Проба хвилі 2 (`final-wave-2-drain-probe.mts`): цикл хоста, запущений
+  // Проба: цикл хоста, запущений
   // поза областю виклику до транзакції, вичитує записи з приймача й на кожен
   // кличе збережену ручку. Доля з'єднання настає, результат повертається, а
   // цикл не крутиться без кінця: запис після доставки — нікуди.
@@ -2260,7 +2258,7 @@ describe("a late action and the end of a transaction for any body exception (Р-
     expect(red).toEqual([])
   })
 
-  // Р-368-20: «вихід тіла» — мить, коли оболонка спостерегла завершення
+  // «Вихід тіла» — мить, коли оболонка спостерегла завершення
   // обіцянки тіла; мікрозадача, поставлена перед `return`, — до виходу:
   // її оператор іде до порту, значення стоїть, запису пізньої дії немає.
   it("a microtask queued before the body returns acts before the exit", async () => {
@@ -2292,7 +2290,7 @@ describe("a late action and the end of a transaction for any body exception (Р-
     expect(red).toEqual([])
   })
 
-  // Рядок Р-368-17: забутий `await` пізньої дії не дає `unhandledRejection`
+  // Забутий `await` пізньої дії не дає `unhandledRejection`
   // (перевірка — після макрозадачі: раніше Node його ще не повідомив), а
   // викликач, що чекає, відмову бачить.
   it("a forgotten await of a late action gives no unhandledRejection; an awaiting caller sees the refusal", async () => {
@@ -2339,7 +2337,7 @@ describe("a late action and the end of a transaction for any body exception (Р-
     expect(unhandled).toEqual([])
   })
 
-  // Р-368-17: `invalidate` тієї самої пари після виходу тіла — теж пізня дія:
+  // `invalidate` тієї самої пари після виходу тіла — теж пізня дія:
   // гілка дедуплікації не робить її мовчазним успіхом.
   it("a late invalidate of an already invalidated pair is refused as a late action, with at most one runtime.late-action", async () => {
     const late = new CommandFailure({ code: "command.internal" })
@@ -2386,7 +2384,7 @@ describe("a late action and the end of a transaction for any body exception (Р-
     }
   })
 
-  // Рядок Р-368-7 (23): виняток тіла — будь-яке значення. `instanceof` на
+  // Виняток тіла — будь-яке значення. `instanceof` на
   // відкликаному `Proxy` чи на `Proxy`, чия пастка кидає, — `TypeError`;
   // класифікація його не пропускає: код `command.internal`, один запис
   // винятку тіла, `ROLLBACK` і з'єднання в пул.
@@ -2452,7 +2450,7 @@ describe("a late action and the end of a transaction for any body exception (Р-
     expect(red).toEqual([])
   })
 
-  // Р-368-18, І-368-20: доля з'єднання — у `finally` кінця, тож настає й
+  // Доля з'єднання — у `finally` кінця, тож настає й
   // тоді, коли кінець транзакції сам кинув. Збій штучний — стан, що кидає на
   // доступі до каталогу (мапер збою `COMMIT` його читає): доводимо гарантію
   // `finally`, а не сценарій споживача.

@@ -20,9 +20,9 @@ import { fakeDatabase, type Answer } from "./fake-database"
 import { catalog } from "./fixtures"
 
 /**
- * Оболонка транзакції сервера (план #368, задача 3): правила, які шляхи
- * рантайму самі не показують. Оракул — спека П4 §6.5, §6.10; інваріанти
- * І-368-1…І-368-5, І-368-8, І-368-10.
+ * Оболонка транзакції сервера: правила, які шляхи рантайму самі не
+ * показують. Оракул — спека П4 §6.5, §6.10 і інваріанти
+ * `docs/architecture/server-transaction.md` «Інваріанти оболонки».
  */
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["performance"] })
@@ -35,7 +35,7 @@ const dbError = { code: "53200", message: "out of memory" }
 const lost = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })
 
 /**
- * Кожна транзакція тесту — власний виклик рантайму (Р-368-16): її пакет
+ * Кожна транзакція тесту — власний виклик рантайму: її пакет
  * журналу йде в приймач `testSink` стану (поле лише тесту, переживає
  * `{ ...state }`).
  */
@@ -211,7 +211,7 @@ describe("modes read and snapshot", () => {
     expect(log).not.toHaveBeenCalled()
   })
 
-  // Повтор і кадр команди — поля рядка лише `write` (Р-368-12): читання не
+  // Повтор і кадр команди — поля рядка лише `write` (рядок режиму): читання не
   // повторюється (§6.11) і не є командою.
   it.each(["read", "snapshot"] as const)(
     "%s: a 40001 of an operator is command.internal after one attempt, not retried",
@@ -447,8 +447,8 @@ describe("mode write", () => {
     )
     expect(refused).toEqual(new CommandFailure({ code: "command.nested" }))
     // Тіло вже вийшло: пізня відмова до межі — ознака «тіло лишило роботу»,
-    // `command.internal` (Р-368-7 (16)), а не код самої відмови; вона не з
-    // журналу черги, тож — запис оболонки (П9).
+    // `command.internal`, а не код самої відмови; вона не з журналу черги,
+    // тож — запис оболонки.
     expect(outcome).toEqual({
       terminal: expect.objectContaining({
         failure: new CommandFailure({ code: "command.internal" }),
@@ -605,7 +605,7 @@ describe("the end of a failed attempt (through inTransaction)", () => {
   })
 })
 
-// Мутації фінального дерева (задача 14): правила, яких оракул не виражає.
+// Мутації фінального дерева: правила, яких оракул не виражає.
 describe("the shell keeps what the body, the sender and the entry rely on", () => {
   const WRITE = () => ({ claims: NO_CLAIMS, role: "files" as const })
   const drain = () => new Promise((resolve) => setTimeout(resolve, 5))
@@ -692,9 +692,8 @@ describe("the shell keeps what the body, the sender and the entry rely on", () =
     )
   })
 
-  // Рядок Р-368-7 (14): приймач отримує пакет після кінця виклику, тож
-  // виклик рантайму з нього — нова команда, а не `command.nested` (було:
-  // хост-`log` на запис черги дістав власну відмову).
+  // Приймач отримує пакет після кінця виклику, тож виклик рантайму з нього —
+  // нова команда, а не `command.nested`.
   it("a sink that calls the runtime is called after the call: the call is not nested, the operator's code stands", async () => {
     const { state, log } = stateOf((text) =>
       text === SELECT.text
