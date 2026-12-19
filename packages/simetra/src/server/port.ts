@@ -1,3 +1,5 @@
+import { sqlstateOf } from "simetra/model"
+
 /**
  * One connection taken from a pool: bound text parameters only, unnamed
  * statements (P4 spec Рт19).
@@ -137,9 +139,9 @@ export interface DatabaseError {
   connectionLost: boolean
 }
 
-// SQLSTATE — п'ять символів; `code` мережевої помилки Node (`ECONNRESET`)
-// кодом бази не є, хоч `EPIPE` і має його форму — тож мережеві коди першими.
-const SQLSTATE = /^[0-9A-Z]{5}$/
+// Що є SQLSTATE, вирішує T0 `sqlstateOf`: код Node з п'яти символів (`EPERM`,
+// `EBUSY`, `EPIPE`) кодом бази не є. Перелік нижче — лише для `connectionLost`
+// без SQLSTATE: обрив за кодом Node, коли подій `error`/`end` клієнта не було.
 const ADMIN_SHUTDOWN = new Set(["57P01", "57P02", "57P03"])
 const NETWORK_CODES = new Set([
   "ECONNRESET",
@@ -176,10 +178,9 @@ export function normalizeError(
       return undefined
     }
   }
+  const code = sqlstateOf(error)
   const raw = text("code")
   const network = raw !== undefined && NETWORK_CODES.has(raw)
-  const code =
-    raw !== undefined && !network && SQLSTATE.test(raw) ? raw : undefined
   const fields = {
     detail: text("detail"),
     hint: text("hint"),

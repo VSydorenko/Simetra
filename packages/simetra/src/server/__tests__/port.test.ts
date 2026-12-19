@@ -187,6 +187,10 @@ type RawTypes = {
 }
 
 describe("normalizeError", () => {
+  it.each(["EPERM", "EBUSY"])("%s is not a SQLSTATE", (code) => {
+    expect(normalizeError({ code, message: "m" }).code).toBeUndefined()
+  })
+
   it.each([
     ["a broken connection (class 08)", { code: "08006", message: "m" }, true],
     ["an administrator shutdown", { code: "57P01", message: "m" }, true],
@@ -196,6 +200,8 @@ describe("normalizeError", () => {
     ["a Node network code", { code: "ECONNRESET", message: "m" }, true],
     // `EPIPE` має форму SQLSTATE, але мережевий код — не код бази.
     ["EPIPE", { code: "EPIPE", message: "m" }, true],
+    // `EPERM`/`EBUSY` — п'ять символів, але не SQLSTATE й не обрив.
+    ["EPERM", { code: "EPERM", message: "m" }, false],
     ["a query cancel (57014)", { code: "57014", message: "m" }, false],
     ["a raised exception", { code: "P0001", message: "m" }, false],
   ])("connectionLost for %s", (_, error, lost) => {

@@ -548,6 +548,9 @@ const lost = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })
 const refused = Object.assign(new Error("connect ECONNREFUSED"), {
   code: "ECONNREFUSED",
 })
+const nodeCode = Object.assign(new Error("EPERM: operation not permitted"), {
+  code: "EPERM",
+})
 const idle = { code: "25P03", message: "idle in transaction timeout" }
 
 /** Відмовляє оператор з міткою `name` (перший такий) цією помилкою. */
@@ -625,6 +628,15 @@ describe.each(PATHS)("transaction path: $name", (path) => {
     expect(observed.verdict).toBe("command.unavailable")
     expect(observed.calls).toEqual([...bodyThroughFail(path), ...DESTROYED])
     expect(observed.log).toEqual([[databaseError(lost)]])
+  })
+
+  it("a body statement fails with a five-character Node code (EPERM): not a SQLSTATE, command.internal, destroy without ROLLBACK, logged", async () => {
+    const observed = await path.observe({
+      over: failing(path.failBody, nodeCode),
+    })
+    expect(observed.verdict).toBe("command.internal")
+    expect(observed.calls).toEqual([...bodyThroughFail(path), ...DESTROYED])
+    expect(observed.log).toEqual([[databaseError(nodeCode)]])
   })
 
   it("25P03 in the body: command.timeout, destroy without ROLLBACK, not logged", async () => {
