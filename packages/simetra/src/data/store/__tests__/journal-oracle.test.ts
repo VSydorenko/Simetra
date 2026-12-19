@@ -7,7 +7,7 @@ import {
   writeCounters,
 } from "./journal-model"
 import { bindChecks, journalWriteModel } from "./journal-oracle-deps"
-import { K1, createJournalRun } from "./journal-oracle-runner"
+import { K1, createJournalRun, type HeldRun } from "./journal-oracle-runner"
 import {
   JOURNAL_STEPS,
   SCENARIOS,
@@ -431,6 +431,54 @@ describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
       ],
       false
     )
+  })
+
+  // Твердження прив'язки (§5.11): на нинішньому коді обидві прив'язки
+  // збігаються, тож його бачить лише підмінена прив'язка раннера — `run`, чий
+  // `call` вказує на інший виклик.
+  it("the binding assertion names a run the runner bound to another call", async () => {
+    const model = journalWriteModel()
+    const swapped = new WeakMap<HeldRun, HeldRun>()
+    const run = await createJournalRun({
+      beforeWrite: false,
+      hooks: [
+        (facts) => {
+          const h = model.hooks(facts)
+          const other = (r: HeldRun): HeldRun => {
+            const known = swapped.get(r)
+            if (known !== undefined) return known
+            // Інший виклик — у мить читання: на `arrive` його ще може не бути.
+            const s = new Proxy(r, {
+              get: (t, p) =>
+                p === "call"
+                  ? facts.calls.find((c) => c !== t.call)
+                  : Reflect.get(t, p),
+            })
+            swapped.set(r, s)
+            return s
+          }
+          return {
+            ...h,
+            arrive: (r) => h.arrive?.(other(r)),
+            answered: (r) => h.answered?.(other(r)),
+          }
+        },
+      ],
+    })
+    try {
+      for (const step of [
+        { t: "drain" },
+        { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+        { t: "field", k: 1, field: "title", value: "b", base: "shown" },
+        { t: "answer", pick: 0, how: "ok" },
+      ] satisfies Step[])
+        await run.step(step)
+    } finally {
+      await run.close()
+    }
+    expect(
+      model.violations.some((v) => v.includes("the write model bound call"))
+    ).toBe(true)
   })
 
   // Слот К3 зникає й без відповіді «рядка немає» (вигляд відпущено): це не
