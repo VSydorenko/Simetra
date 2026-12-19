@@ -1002,4 +1002,14 @@ describe("data over MCP", TOOL_PIPELINE, () => {
     })
     expect(options([], {}).data).toBeUndefined()
   })
+
+  it("--full-database-errors reaches the options and is off by default", () => {
+    expect(options(["--full-database-errors"], {})).toMatchObject({
+      fullDatabaseErrors: true,
+    })
+    expect(options([], {})).toMatchObject({ fullDatabaseErrors: false })
+    expect(mcpArgs["full-database-errors"].description).toContain(
+      "never enters a tool result"
+    )
+  })
 })

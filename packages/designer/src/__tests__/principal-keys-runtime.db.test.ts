@@ -186,7 +186,9 @@ async function viaHandler(
   batch: Operation[]
 ) {
   const handle = createDataHandler(commands, {
-    log: (error) => exposed.push(error),
+    diagnostics: (records) => {
+      exposed.push(...records)
+    },
   })
   const kernels = Object.fromEntries(
     env.catalog.objects.map((o) => [o.id, o.kernelHash])
@@ -355,6 +357,7 @@ describe("principal keys through the runtime", () => {
         reconciliation: [null, null, null, null],
       },
       serverHash: hidden(env.catalog.snapshotHash),
+      requestId: expect.any(String),
     })
 
     const enrolled = await enroll(commands, reg.entry.key)

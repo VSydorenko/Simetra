@@ -100,6 +100,18 @@ describe("cli adapter", TOOL_PIPELINE, () => {
     }
   })
 
+  it("declares --full-database-errors on every data tool, read and write, and passes it on", () => {
+    for (const t of TOOLS)
+      expect(
+        "full-database-errors" in (toolCommand(t).args ?? {}),
+        t.name
+      ).toBe(t.data !== "none")
+    // Неперенесений прапорець citty мовчки загубив би
+    expect(
+      toCliArgs({ _: [], "full-database-errors": true })["full-database-errors"]
+    ).toBe(true)
+  })
+
   it("writes are on by default and delete still needs --yes", async () => {
     const dir = await withScratch()
     const file = join(dir, "catalogs/Scratch/Scratch.meta.json")

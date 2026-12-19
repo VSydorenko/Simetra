@@ -50,12 +50,12 @@ const MARKERS = [
 /**
  * Серверний код, якого в клієнтських асетах бути не може (клієнтський граф
  * імпортує `data-transport.ts`, тож серверні імпорти можуть протекти разом із ним). Маркери — рядки, що переживають мініфікацію:
- * назва змінної пулу, рядок журналу обробника даних, текст помилки драйвера `pg` і
+ * назва змінної пулу, рядок журналу помилки пулу, текст помилки драйвера `pg` і
  * назва секрету Better Auth.
  */
 const SERVER_MARKERS = [
   "SIMETRA_RUNTIME_DATABASE_URL",
-  "[simetra] data handler",
+  "[simetra] runtime pool",
   "Connection terminated unexpectedly",
   "BETTER_AUTH_SECRET",
 ]

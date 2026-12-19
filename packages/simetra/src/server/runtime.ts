@@ -75,6 +75,7 @@ import {
   currentCall,
   defaultSink,
   inCall,
+  randomUUID,
   thrownDetail,
   type CallRequest,
 } from "./call-scope"
@@ -204,6 +205,14 @@ export interface CommandRuntimeOptions {
    * `console.error`, without the operator cause.
    */
   diagnostics?: DiagnosticSink
+  /**
+   * The request context of the `start` call only (its events and the refusal
+   * of a failed start carry this `requestId`); later calls take their context
+   * from `withRequest`. Checked by the same parse as `withRequest`: an invalid
+   * `requestId` rejects with `command.invalid` `request-id` before any
+   * database call.
+   */
+  startRequest?: CallContext
 }
 
 /** Options of one {@link CommandRuntime.run} call. */
@@ -902,6 +911,10 @@ export async function createCommandRuntime(
   const maxTabularLines =
     maxTabularLinesSchema.parse(options.maxTabularLines) ?? TABULAR_LINES_MAX
   const sink = options.diagnostics ?? defaultSink
+  const startRequest =
+    options.startRequest === undefined
+      ? undefined
+      : checkedRequest(options.startRequest)
   // Створення рантайму — виклик `start`: перевірка, суд каталогу й рядок
   // екземпляра пишуть у його пакет, доставлений і тоді, коли старт відмовив.
   const state = await inCall(
@@ -918,7 +931,11 @@ export async function createCommandRuntime(
         lockTimeoutMs,
         signalMergeThreshold,
       }),
-    { method: "start", objectIdOf: objectIdOf(catalog) }
+    {
+      method: "start",
+      objectIdOf: objectIdOf(catalog),
+      ...(startRequest === undefined ? {} : { request: startRequest }),
+    }
   )
   return runtimeOf(state, sink)
 }
@@ -1154,24 +1171,25 @@ export const RUNTIME_METHODS: Record<RuntimeMethod, { counts?: CountsOf }> = {
 const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/
 
 /**
- * Контекст запиту з перевіркою (Р-Ж2-9): власна копія примітивів. Недійсний
- * `requestId` — відмова одразу; недійсний `traceparent` — подія без
- * `traceId` і `spanId`.
+ * Розбір контексту запиту без винятку (Р-Ж3-2): власна копія примітивів, або
+ * `undefined`, коли `requestId` недійсний чи контекст не читається.
+ * Недійсний `traceparent` — подія без `traceId` і `spanId`.
  */
-function checkedRequest(context: CallContext): CallRequest {
+export function parsedRequest(context: unknown): CallRequest | undefined {
   let requestId: unknown
   let traceparent: unknown
   try {
-    requestId = context.requestId
-    traceparent = context.traceparent
+    const source = context as CallContext
+    requestId = source.requestId
+    traceparent = source.traceparent
   } catch {
-    requestId = undefined
+    return undefined
   }
   if (
     typeof requestId !== "string" ||
     !diagnosticEventSchema.shape.requestId.safeParse(requestId).success
   ) {
-    throw new CommandFailure({ code: "command.invalid", reason: "request-id" })
+    return undefined
   }
   const parts =
     typeof traceparent === "string" ? TRACEPARENT.exec(traceparent) : null
@@ -1183,6 +1201,40 @@ function checkedRequest(context: CallContext): CallRequest {
     !/^0+$/.test(spanId!)
   return valid
     ? { requestId, traceId: traceId!, spanId: spanId! }
+    : { requestId }
+}
+
+/**
+ * Контекст запиту з перевіркою (Р-Ж2-9): недійсний `requestId` — відмова
+ * одразу `command.invalid` `request-id`.
+ */
+function checkedRequest(context: unknown): CallRequest {
+  const request = parsedRequest(context)
+  if (request === undefined) {
+    throw new CommandFailure({ code: "command.invalid", reason: "request-id" })
+  }
+  return request
+}
+
+/**
+ * The call context of a host boundary (a data handler, an MCP entry, a
+ * template route): the host's `requestId` when it matches the field pattern
+ * (letters, digits, `.`, `_`, `-`, 1 to 64), otherwise a fresh UUID — an
+ * invalid value is never repeated. `traceparent` of the host passes on as a
+ * string; `withRequest` judges it. Never throws, also for a context that is
+ * not an object or a getter that throws.
+ */
+export function callContextOf(context: unknown): CallContext {
+  const request = parsedRequest(context)
+  const requestId = request?.requestId ?? randomUUID()
+  let traceparent: unknown
+  try {
+    traceparent = (context as CallContext).traceparent
+  } catch {
+    traceparent = undefined
+  }
+  return typeof traceparent === "string"
+    ? { requestId, traceparent }
     : { requestId }
 }
 

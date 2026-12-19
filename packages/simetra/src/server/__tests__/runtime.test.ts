@@ -15,10 +15,17 @@ import {
   shapesOf,
 } from "./diagnostics-support"
 import { create as createOp, session as userSession, setup } from "./harness"
-import { CommandFailure, READ_BATCH_MAX } from "simetra/model"
+import {
+  CommandFailure,
+  READ_BATCH_MAX,
+  diagnosticEventSchema,
+  type CallContext,
+  type DiagnosticSink,
+} from "simetra/model"
 import { ZodError } from "zod"
 import {
   RUNTIME_METHODS,
+  callContextOf,
   createCommandRuntime,
   readRoleOf,
   sessionKind,
@@ -131,7 +138,12 @@ function create(
     text: string,
     params: readonly (string | null)[]
   ) => Answer | undefined = () => undefined,
-  options: { readFallback?: boolean; objectModules?: never } = {}
+  options: {
+    readFallback?: boolean
+    objectModules?: never
+    startRequest?: CallContext
+    diagnostics?: DiagnosticSink
+  } = {}
 ) {
   const db = fakeDatabase({
     query: (text, params) =>
@@ -1032,5 +1044,140 @@ describe("withRequest (Р-Ж2-9)", () => {
     expect(plainA!.requestId).toMatch(/^[0-9a-f-]{36}$/)
     expect(plainA!.requestId).not.toBe(plainB!.requestId)
     expect(plainA).not.toHaveProperty("traceId")
+  })
+})
+
+describe("callContextOf and startRequest (Р-Ж3-2, Р-Ж3-9)", () => {
+  const TRACE = "0af7651916cd43dd8448eb211c80319c"
+  const SPAN = "b7ad6b7169203331"
+  const PARENT = `00-${TRACE}-${SPAN}-01`
+  const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
+  it("a valid requestId passes unchanged, with the traceparent as is", () => {
+    expect(callContextOf({ requestId: "req-1", traceparent: PARENT })).toEqual({
+      requestId: "req-1",
+      traceparent: PARENT,
+    })
+    expect(callContextOf({ requestId: "req-1" })).toEqual({
+      requestId: "req-1",
+    })
+  })
+
+  // І-Ж3-4: недійсне значення хоста не повторюється ніде.
+  it.each([
+    ["a space", { requestId: "a b" }],
+    ["a line break", { requestId: "a\nb" }],
+    ["a trailing line break", { requestId: "abc\n" }],
+    ["65 characters", { requestId: "x".repeat(65) }],
+    ["empty", { requestId: "" }],
+    ["not text", { requestId: 1 }],
+    ["missing", {}],
+    ["null context", null],
+    ["a text context", "req-1"],
+    [
+      "a getter that throws",
+      {
+        get requestId(): string {
+          throw new Error("host failure")
+        },
+      },
+    ],
+  ])("%s: a UUID replaces it, the value is not repeated", (_name, context) => {
+    const result = callContextOf(context)
+    expect(result.requestId).toMatch(UUID)
+    expect(callContextOf(context).requestId).not.toBe(result.requestId)
+    expect(JSON.stringify(result)).not.toContain("a b")
+    expect(() =>
+      diagnosticEventSchema.shape.requestId.parse(result.requestId)
+    ).not.toThrow()
+  })
+
+  it("the traceId of the boundary context and of a view made by withRequest is the same", async () => {
+    const log = fullSink()
+    const { runtime } = await setup(undefined, { diagnostics: log })
+    log.mockClear()
+    await runtime
+      .withRequest(callContextOf({ requestId: "req-t", traceparent: PARENT }))
+      .run({} as never, createOp)
+      .catch(() => undefined)
+    await runtime
+      .withRequest(callContextOf({ requestId: "req-u", traceparent: "bad" }))
+      .run({} as never, createOp)
+      .catch(() => undefined)
+    const events = log.mock.calls
+      .flatMap(([records]) => records.map(({ event }) => event))
+      .filter(({ name }) => name === "runtime.call")
+    expect(events[0]).toMatchObject({
+      requestId: "req-t",
+      traceId: TRACE,
+      spanId: SPAN,
+    })
+    expect(events[1]!.requestId).toBe("req-u")
+    expect(events[1]).not.toHaveProperty("traceId")
+  })
+
+  it("withRequest still refuses the invalid requestId the boundary replaces", async () => {
+    const { runtime } = await setup()
+    expect(() => runtime.withRequest({ requestId: "a b" })).toThrow(
+      CommandFailure
+    )
+  })
+
+  const startEvents = (sink: ReturnType<typeof fullSink>) =>
+    sink.mock.calls
+      .flatMap(([records]) => records.map(({ event }) => event))
+      .filter(({ name }) => name === "runtime.call")
+
+  it("startRequest gives the start event its requestId and trace; a later call takes the requestId of withRequest", async () => {
+    const sink = fullSink()
+    const { runtime } = create(undefined, {
+      diagnostics: sink,
+      startRequest: { requestId: "start-1", traceparent: PARENT },
+    })
+    const created = await runtime
+    expect(startEvents(sink)).toEqual([
+      expect.objectContaining({
+        method: "start",
+        outcome: "ok",
+        requestId: "start-1",
+        traceId: TRACE,
+        spanId: SPAN,
+      }),
+    ])
+    sink.mockClear()
+    await created.run({} as never, createOp).catch(() => undefined)
+    expect(startEvents(sink)[0]!.requestId).not.toBe("start-1")
+  })
+
+  it("a refused start carries the startRequest in its event", async () => {
+    const sink = fullSink()
+    const { runtime } = create(
+      (text) => (text === FACTS.text ? facts("superuser") : undefined),
+      { diagnostics: sink, startRequest: { requestId: "start-2" } }
+    )
+    expect(await failureOf(runtime)).toMatchObject({
+      code: "command.privileged-login",
+    })
+    expect(startEvents(sink)).toEqual([
+      expect.objectContaining({
+        method: "start",
+        outcome: "failed",
+        requestId: "start-2",
+      }),
+    ])
+  })
+
+  it("an invalid startRequest is refused as withRequest refuses it, before any database call", async () => {
+    const sink = fullSink()
+    const { db, runtime } = create(undefined, {
+      diagnostics: sink,
+      startRequest: { requestId: "a b" },
+    })
+    expect(await failureOf(runtime)).toEqual({
+      code: "command.invalid",
+      reason: "request-id",
+    })
+    expect(db.calls).toEqual([])
+    expect(sink).not.toHaveBeenCalled()
   })
 })

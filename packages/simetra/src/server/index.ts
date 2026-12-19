@@ -2,6 +2,7 @@ import type { AgentRuntime } from "./agent/core"
 import type { CommandRuntime } from "./runtime"
 
 export {
+  callContextOf,
   createCommandRuntime,
   readRoleOf,
   sessionKind,

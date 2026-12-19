@@ -5,6 +5,8 @@ import { SignalTokenError } from "simetra/server/signals"
 const verifySession = vi.hoisted(() => vi.fn())
 const authorizeChannels = vi.hoisted(() => vi.fn())
 const getRuntime = vi.hoisted(() => vi.fn())
+const withRequest = vi.hoisted(() => vi.fn())
+const runtimeView = vi.hoisted(() => ({ authorizeChannels }))
 const getSignalTokens = vi.hoisted(() => vi.fn())
 vi.mock("../src/server/auth", () => ({ verifySession }))
 vi.mock("../src/server/runtime", () => ({ getRuntime }))
@@ -47,7 +49,8 @@ beforeEach(() => {
   vi.stubEnv("SIMETRA_APP_ORIGIN", APP)
   verifySession.mockReset().mockResolvedValue(USER)
   authorizeChannels.mockReset().mockResolvedValue(GRANT)
-  getRuntime.mockReset().mockResolvedValue({ authorizeChannels })
+  withRequest.mockReset().mockImplementation(() => runtimeView)
+  getRuntime.mockReset().mockResolvedValue({ withRequest })
   getSignalTokens.mockReset().mockResolvedValue(tokens)
   tokens.connectionToken
     .mockReset()
@@ -166,6 +169,23 @@ describe.each(ROUTES)("%s route", (_name, handle, make) => {
       tokens.connectionToken.mock.calls.length +
         tokens.channelTokens.mock.calls.length
     ).toBe(2)
+  })
+})
+
+describe("request context", () => {
+  it("calls the runtime over withRequest with the requestId of the boundary", async () => {
+    const rid = "22222222-2222-4222-8222-222222222222"
+    const request = post(
+      "connection-token",
+      { subject: "raw-sub" },
+      { "x-simetra-request-id": rid }
+    )
+    const response = await handleConnectionToken(request)
+    expect(response.status).toBe(200)
+    expect(withRequest).toHaveBeenCalledWith({ requestId: rid })
+    expect(authorizeChannels).toHaveBeenCalledTimes(1)
+    // Тіло відповіді без `requestId`: поле лише в заголовку entry
+    expect(await response.json()).not.toHaveProperty("requestId")
   })
 })
 

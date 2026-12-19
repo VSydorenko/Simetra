@@ -48,6 +48,15 @@ production, ключі входу агента, налаштування вхо�
   значення — із сокета чи заголовка довіреного проксі за
   `SIMETRA_CLIENT_IP_SOURCE`. Його читає ліміт спроб Better Auth: без адреси
   лічильник був би один на всіх.
+- **`requestId` межі.** Entry створює UUID на кожен запит до межі тіла й
+  кладе його у внутрішній заголовок `x-simetra-request-id`; значення клієнта
+  стирається завжди. Заголовок читає лише модуль доступу `server/request-context.ts`
+  (`requestContextOf`): `CallContext` з `requestId` і вхідним `traceparent`;
+  без заголовка — свіжий UUID. Маршрут даних передає контекст обробнику T3;
+  MCP бере `requestIdOf`; сигнали й запрошення кличуть `runtime.withRequest`.
+  Транспорт SSR контексту не передає: обробник створює свій UUID.
+- **`Request-Id`** стоїть на кожній неасетній відповіді. Власну відмову entry,
+  зокрема 413, і заголовок, і тіло несуть з тим самим `requestId`.
 - **Межа тіла** (`limitBody`) діє на кожен не-`GET`/`HEAD` запит, шлях не
   впливає: `Content-Length` понад `PAYLOAD_MAX_BYTES`, `Content-Encoding` не
   `identity` чи потік-лічильник на межі — HTTP 413, `command.invalid` з

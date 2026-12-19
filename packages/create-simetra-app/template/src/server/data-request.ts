@@ -5,16 +5,22 @@
 import { LIMIT_REASONS, type DataResponse } from "simetra/model"
 import { onDataResponse } from "#instrument"
 import { guardRequest } from "./request-guard"
+import { requestContextOf } from "./request-context"
 import { getDataHandler, serverHash } from "./runtime"
 
-function refusal(error: Extract<DataResponse, { ok: false }>["error"]) {
-  return { ok: false, error, serverHash } satisfies DataResponse
+function refusal(
+  error: Extract<DataResponse, { ok: false }>["error"],
+  requestId: string
+) {
+  return { ok: false, error, serverHash, requestId } satisfies DataResponse
 }
 
 async function respond(
   request: Request,
   envelope: unknown
 ): Promise<DataResponse> {
+  // Один контекст на виклик: відмови шаблону й обробник несуть той самий `requestId`
+  const context = requestContextOf(request)
   try {
     // Походження й сесія — спільний вартовий
     // (`docs/architecture/host-template.md` «Server Function даних»)
@@ -23,17 +29,18 @@ async function respond(
       return refusal(
         guard.reason === "origin"
           ? { code: "command.forbidden", reason: LIMIT_REASONS.origin }
-          : { code: "command.unauthenticated" }
+          : { code: "command.unauthenticated" },
+        context.requestId
       )
     }
     // Обробник ще раз застосує правило походження першим кроком
     return await (
       await getDataHandler()
-    )(guard.claims, envelope, guard.origin)
+    )(guard.claims, envelope, guard.origin, context)
   } catch (error) {
     // Текст винятку клієнту не йде
     console.error("[simetra] data function", error)
-    return refusal({ code: "command.internal" })
+    return refusal({ code: "command.internal" }, context.requestId)
   }
 }
 

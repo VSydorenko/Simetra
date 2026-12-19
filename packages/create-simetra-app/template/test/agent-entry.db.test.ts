@@ -21,6 +21,7 @@ import {
 } from "vitest"
 import generatedCatalog from "../generated/runtime-catalog.json"
 import { withAgentEntry } from "../src/server/agent-entry"
+import { requestContextOf } from "../src/server/request-context"
 import { agentInputHashKey } from "../src/server/agent-oauth/keys"
 import {
   createPgAdapter,
@@ -93,17 +94,21 @@ beforeAll(async () => {
   // Рантайм без застосованої схеми застосунку: `describe` і подія не
   // торкаються бази даних застосунку, а `read` віддає рядок зі значенням-
   // сторожем, щоб довести, що його немає в події
-  const runtime = {
+  const runtime: Record<string, unknown> = {
     catalog: runtimeCatalog,
+    // Вид на виклик (`withRequest`) зберігає ті самі підміни
+    withRequest: () => runtime,
     read: async (_session: unknown, query: ReadQuery) => {
       reads.push(query)
       return { rows: [{ code: DATA_SENTINEL }] }
     },
     run: async () => ({ rows: [], changes: [], epoch: "e" }),
-  } as unknown as CommandRuntime
+  }
   const over = (verifyAgentToken: typeof port): Fetch => {
     const entry = createMcpEntry({
-      catalog: createAgentToolCatalog({ runtime }),
+      catalog: createAgentToolCatalog({
+        runtime: runtime as unknown as CommandRuntime,
+      }),
       runtimeCatalog,
       resource: RESOURCE,
       authorizationServer: ORIGIN,
@@ -112,6 +117,8 @@ beforeAll(async () => {
         events.push(event)
       },
       appOrigin: ORIGIN,
+      // Як `loadEntry`: `requestId` дає модуль доступу шаблону
+      requestIdOf: (request) => requestContextOf(request).requestId,
       inputHashKey: agentInputHashKey(stand.keys),
     })
     // Вхід MCP поверх застосунку стенду — так, як `src/server.ts` монтує його
@@ -285,6 +292,20 @@ describe("a granted agent calls the MCP entry", () => {
         { tool: "describe", status: "ok", sub: l.userId, actor: CLIENT },
       ])
       expect(events[0]!.pin).toBeUndefined()
+    },
+    60_000
+  )
+
+  it.each(ERAS)(
+    "the tool result carries the requestId of the boundary in _meta (%s era)",
+    async (era) => {
+      const l = await login()
+      const request = describeCall(era, at(l))
+      request.headers.set("x-simetra-request-id", "boundary-rid")
+      const response = await mcp(request)
+      expect(await response.text()).toContain(
+        '"simetra/requestId":"boundary-rid"'
+      )
     },
     60_000
   )

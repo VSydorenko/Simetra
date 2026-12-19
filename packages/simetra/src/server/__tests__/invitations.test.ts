@@ -14,6 +14,7 @@ import {
 } from "../../../test/db/invitation-secret"
 import { agentWriteRefusal } from "../agent/write-refusal"
 import { createDataHandler } from "../data-handler"
+import { handlerRecorder } from "./handler-recorder"
 import { hasActClaim } from "../transaction"
 import type { RequestOrigin } from "../origin"
 import { failureOf } from "./fake-database"
@@ -301,6 +302,8 @@ describe("the issue row through the data handler", () => {
     objects: [client, invitedMember],
   })
 
+  const CONTEXT = { requestId: "invitations-request-1" }
+
   it("a mixed batch over the budget: the catalog row cut, the issue row whole", async () => {
     fixedSecret()
     const big = "x".repeat(RESPONSE_BUDGET_BYTES)
@@ -323,8 +326,8 @@ describe("the issue row through the data handler", () => {
           : issued(text, params),
       { catalog }
     )
-    const log = vi.fn()
-    const handle = createDataHandler(runtime, { log })
+    const log = handlerRecorder()
+    const handle = createDataHandler(runtime, { diagnostics: log.diagnostics })
     const response = await handle(
       session,
       {
@@ -346,11 +349,13 @@ describe("the issue row through the data handler", () => {
           },
         },
       },
-      SAME_ORIGIN
+      SAME_ORIGIN,
+      CONTEXT
     )
-    expect(log).not.toHaveBeenCalled()
+    expect(log.causes()).toHaveLength(0)
     expect(dataResponseSchema.parse(response)).toStrictEqual(response)
     expect(response).toEqual({
+      requestId: CONTEXT.requestId,
       ok: true,
       value: {
         rows: [

@@ -23,12 +23,15 @@ const RESOURCE = `${ORIGIN}/mcp`
 const runtimeCatalog = runtimeCatalogSchema.parse(generatedCatalog)
 
 function entryOver(catalog?: (real: AgentToolCatalog) => AgentToolCatalog) {
-  const runtime = {
+  const runtime: Record<string, unknown> = {
     catalog: runtimeCatalog,
+    withRequest: () => runtime,
     read: async () => ({ rows: [] }),
     run: async () => ({ rows: [], changes: [], epoch: "e" }),
-  } as unknown as CommandRuntime
-  const real = createAgentToolCatalog({ runtime })
+  }
+  const real = createAgentToolCatalog({
+    runtime: runtime as unknown as CommandRuntime,
+  })
   const token: AgentTokenInfo = {
     sub: "00000000-0000-4000-8000-000000000001",
     isAnonymous: false,

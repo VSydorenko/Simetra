@@ -155,6 +155,19 @@ READ ONLY — [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design
    Частина, що не вмістилась у залишок пакета, — `batch-budget`, і ядро
    повторює її окремо.
 
+Обробник приймає четвертим аргументом `CallContext` межі хоста; його будує
+`callContextOf` (`packages/simetra/src/server/runtime.ts`): `requestId`
+хоста, коли він проходить шаблон поля, інакше UUID. Кроки йдуть над одним
+видом `runtime.withRequest(context)`. Кожна відповідь, успішна чи відмова,
+несе `requestId`, а кожен виклик завершує подія `data.request` без значень.
+Подію й `requestId` ставить лише зовнішня обгортка, з готової відповіді.
+Подію отримує опція `diagnostics` обробника, типово — `defaultSink` T3.
+Правила журналу — скіл `tech-journal`.
+
+Бюджет відповіді (`responseBytes`, `packages/simetra/src/server/response-budget.ts`)
+міряє конверт з `requestId` найбільшої довжини, 64 символи. Відповідь, підігнана
+впритул, з `requestId` не виходить за `RESPONSE_BUDGET_BYTES`.
+
 Невідомий тип запиту — `command.stale-client`: стара вкладка дізнається про
 нове розгортання. Невідомий тип частини — `command.invalid` лише їй: новіший
 клієнт на старішому сервері не перезавантажується.

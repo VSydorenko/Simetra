@@ -1,4 +1,8 @@
-import type { SessionClaims } from "simetra/model"
+import {
+  CommandFailure,
+  type CallContext,
+  type SessionClaims,
+} from "simetra/model"
 import {
   AGENT_TOOLS,
   createAgentCore,
@@ -9,6 +13,7 @@ import {
   type AgentTool,
   type AgentToolResult,
 } from "./agent"
+import { failureError } from "./agent/errors"
 import type { CommandRuntime } from "./runtime"
 
 export interface AgentToolCatalogOptions {
@@ -28,7 +33,13 @@ export interface AgentToolCatalog extends AgentCore {
   call(
     session: SessionClaims,
     name: string,
-    input: unknown
+    input: unknown,
+    /**
+     * The call context of the host boundary: the core runs over
+     * `runtime.withRequest(context)`. Without it the runtime makes its own
+     * `requestId` per call. An invalid context is a `command.invalid` result.
+     */
+    context?: CallContext
   ): Promise<AgentToolResult>
 }
 
@@ -38,14 +49,30 @@ export function createAgentToolCatalog(
   options: AgentToolCatalogOptions
 ): AgentToolCatalog {
   const { runtime } = options
-  const core = createAgentCore({ runtime, permissions: options.permissions })
+  const maxResultChars = options.maxResultChars ?? DEFAULT_MAX_RESULT_CHARS
+  const callerOver = (over: CommandRuntime) =>
+    createToolCaller({
+      core: createAgentCore({
+        runtime: over,
+        permissions: options.permissions,
+      }),
+      catalog: () => over.catalog,
+      maxResultChars,
+    })
+  const plain = callerOver(runtime)
   return {
-    ...core,
+    ...createAgentCore({ runtime, permissions: options.permissions }),
     tools: AGENT_TOOLS,
-    call: createToolCaller({
-      core,
-      catalog: () => runtime.catalog,
-      maxResultChars: options.maxResultChars ?? DEFAULT_MAX_RESULT_CHARS,
-    }),
+    call: async (session, name, input, context) => {
+      if (context === undefined) return plain(session, name, input)
+      let view: CommandRuntime
+      try {
+        view = runtime.withRequest(context)
+      } catch (error) {
+        if (error instanceof CommandFailure) return failureError(error)
+        throw error
+      }
+      return callerOver(view)(session, name, input)
+    },
   }
 }

@@ -113,6 +113,8 @@ export interface ToolContext {
   data?: DataResource
   /** Лише інструменту з `data: "write"`: дозвіл писати довідники прав. */
   allowRightsWrite?: boolean
+  /** Лише інструменту з віссю `data`: причина збою бази цілком у stderr. */
+  fullDatabaseErrors?: boolean
   /**
    * Середовище запуску — лише інструменту з віссю бази: секрети (паролі
    * розробника `roles`) інструмент бере звідси, а не з входу, який пише агент.
@@ -287,6 +289,8 @@ export interface InvokeOptions {
   allowDataWrite?: boolean
   /** Запис довідників прав інструментом даних; `undefined` ≡ `false`. */
   allowRightsWrite?: boolean
+  /** Прапорець запуску `--full-database-errors`; `undefined` ≡ `false`. */
+  fullDatabaseErrors?: boolean
   dryRun: boolean
   confirmed: boolean
   /** Хто викликає: від цього залежить, як підказка радить дати підключення. */

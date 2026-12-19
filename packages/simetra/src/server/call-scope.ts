@@ -33,7 +33,7 @@ import { outsideCommand } from "./hook-context"
 // (тести фаз), не має витрачатися на `callId` і `eventId`.
 const webCrypto = globalThis.crypto
 const { randomUUID: uuidOf } = webCrypto
-const randomUUID = (): string => uuidOf.call(webCrypto)
+export const randomUUID = (): string => uuidOf.call(webCrypto)
 
 /** Місця буфера: 64 разом із зарезервованими — переповненням і `runtime.call` (Ж2). */
 export const CALL_RECORDS_MAX = 64
@@ -386,37 +386,116 @@ export class CallJournal {
       this.#records.push({ event: this.#completion })
     }
     if (this.#records.length === 0) return
-    const records: readonly DiagnosticRecord[] = [...this.#records]
-    outsideCommand(() =>
-      calls.exit(() => {
-        try {
-          Promise.resolve(this.sink(records)).catch(() => undefined)
-        } catch {
-          // приймач недоступний — виклик іде своїм шляхом
-        }
-      })
-    )
+    deliverOutside(this.sink, [...this.#records])
+  }
+
+  /**
+   * Запис, що виник усередині цієї області, але не є подробицею рантайму
+   * (подія обробника даних, якого покликав хук): іде в буфер, а не в приймач.
+   * Місць немає — лише лік відкинутих; після доставки — прямо приймачу,
+   * бо пакет уже пішов.
+   */
+  append(record: DiagnosticRecord): void {
+    if (this.#delivered) {
+      deliverOutside(this.sink, [record])
+      return
+    }
+    if (this.#records.length >= CALL_DETAILS_MAX) {
+      this.#dropped++
+      return
+    }
+    this.#records.push(record)
   }
 
   #event(name: string, fields: Partial<DiagnosticEvent>): DiagnosticEvent {
     return {
-      schema: 1,
-      eventId: randomUUID(),
-      time: new Date().toISOString(),
+      ...eventBase(this.request),
       name,
       severity: SEVERITY[name as EventName],
-      source: "server",
       callId: this.callId,
-      requestId: this.request.requestId,
-      ...(this.request.traceId === undefined
-        ? {}
-        : { traceId: this.request.traceId }),
-      ...(this.request.spanId === undefined
-        ? {}
-        : { spanId: this.request.spanId }),
       ...fields,
     }
   }
+}
+
+/**
+ * Спільна основа подій T3 (Р-Ж3-4): схема, `eventId`, час, джерело й контекст
+ * запиту. `name`, `severity` і `callId` додає виробник; обробник даних
+ * `callId` не має.
+ */
+export function eventBase(
+  request: CallRequest
+): Pick<
+  DiagnosticEvent,
+  "schema" | "eventId" | "time" | "source" | "requestId" | "traceId" | "spanId"
+> {
+  return {
+    schema: 1,
+    eventId: randomUUID(),
+    time: new Date().toISOString(),
+    source: "server",
+    requestId: request.requestId,
+    ...(request.traceId === undefined ? {} : { traceId: request.traceId }),
+    ...(request.spanId === undefined ? {} : { spanId: request.spanId }),
+  }
+}
+
+/**
+ * Необов'язкові поля події (Р-Ж3-4): кожне — лише коли проходить схему поля,
+ * недійсне відкидається поодинці. Не кидає: поле, що не прочиталося, лишає
+ * подію без нього.
+ */
+export function addOptional(
+  event: DiagnosticEvent,
+  fields: () => Partial<DiagnosticEvent>
+): void {
+  try {
+    for (const [key, value] of Object.entries(fields())) {
+      const field = (diagnosticEventSchema.shape as Record<string, z.ZodType>)[
+        key
+      ]
+      if (value !== undefined && field?.safeParse(value).success === true) {
+        Object.assign(event, { [key]: value })
+      }
+    }
+  } catch {
+    // поле не прочитано — подія без нього
+  }
+}
+
+/**
+ * Тіло доставки (Р-Ж3-4): приймач — синхронно, поза кадром команди й поза
+ * областю виклику; виняток і відмову приймача поглинаємо без очікування.
+ */
+function deliverOutside(
+  sink: DiagnosticSink,
+  records: readonly DiagnosticRecord[]
+): void {
+  if (records.length === 0) return
+  outsideCommand(() =>
+    calls.exit(() => {
+      try {
+        Promise.resolve(sink(records)).catch(() => undefined)
+      } catch {
+        // приймач недоступний — виклик іде своїм шляхом
+      }
+    })
+  )
+}
+
+/**
+ * Доставка запису виробником поза рантаймом (обробник даних, Р-Ж3-4): усередині
+ * області виклику (`activeCall()` визначений, зокрема обробник, якого покликав
+ * хук) запис іде в буфер цієї області й виходить її пакетом; приймач кличеться
+ * напряму лише поза областю.
+ */
+export function emitRecord(
+  sink: DiagnosticSink,
+  record: DiagnosticRecord
+): void {
+  const scope = calls.getStore()
+  if (scope !== undefined) scope.append(record)
+  else deliverOutside(sink, [record])
 }
 
 /**
@@ -581,21 +660,8 @@ function completionOf(
     transaction: state,
     durationMs: Math.max(0, Math.floor(performance.now() - started)),
   })
-  // Необов'язкове поле — лише коли проходить схему поля: недійсне відкидається.
-  const optional = (fields: () => Partial<DiagnosticEvent>): void => {
-    try {
-      for (const [key, value] of Object.entries(fields())) {
-        const field = (
-          diagnosticEventSchema.shape as Record<string, z.ZodType>
-        )[key]
-        if (value !== undefined && field?.safeParse(value).success === true) {
-          Object.assign(event, { [key]: value })
-        }
-      }
-    } catch {
-      // поле не прочитано — подія без нього
-    }
-  }
+  const optional = (fields: () => Partial<DiagnosticEvent>): void =>
+    addOptional(event, fields)
   if (state !== "none") optional(() => ({ attempt }))
   if (failure !== undefined) {
     optional(() => ({ code: failure.error.code }))

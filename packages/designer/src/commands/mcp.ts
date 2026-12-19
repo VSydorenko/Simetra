@@ -37,6 +37,7 @@ export function mcpOptionsFrom(
     allowDatabaseWrite: args["allow-database-write"],
     allowDataWrite: args["allow-data-write"],
     allowRightsWrite: args["allow-rights-write"],
+    fullDatabaseErrors: args["full-database-errors"],
     database: databaseResource(env, {
       url: databaseEnv,
       ...(shadow === undefined ? {} : { shadow }),
