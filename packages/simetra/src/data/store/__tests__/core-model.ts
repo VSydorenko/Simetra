@@ -2224,6 +2224,12 @@ export async function runModelOn(
         asyncViolations.push(
           `${made.key}: settled rows gives the values of a hidden or removed row`
         )
+      // І навпаки: видимий розміщений слот `settled` віддає — §5.8 знімає
+      // рядок лише схованого чи `removed` слота.
+      if (shownAt.size > 0 && !veiled && answered === undefined)
+        asyncViolations.push(
+          `${made.key}: own create placed visible, settled rows has no row`
+        )
       if (atSettle === undefined) {
         asyncViolations.push(
           `${made.key}: own create settled ok with no settle notification`
