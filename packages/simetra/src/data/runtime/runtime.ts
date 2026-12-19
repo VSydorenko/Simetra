@@ -21,7 +21,7 @@ import {
 import { createWriter } from "../data-writer"
 import { createCore, limitsOf } from "../store/core"
 import { createCoreSource, createReadLimiter } from "../store/source"
-import type { CanAnswer, CanOptions } from "../store/rights"
+import { answerOf, type CanAnswer, type CanOptions } from "../store/rights"
 import type {
   CloseReason,
   CoreLimits,
@@ -85,18 +85,32 @@ export interface DataRuntime {
    */
   resume(): void
   /**
-   * The coarse rights answer (`docs/architecture/client-data.md` «Кеш прав
-   * клієнта» «Обчислювач») for `action` (a vocabulary word or the id of a
-   * custom action) on `object` (`"<Kind>.<Name>"`): `true` — a grant with the
-   * extent `any` acts in `options.scope`; `false` — for `read`, no read grant
-   * acts in the scope; for another action, the user has no grant row of that
-   * action at all; or the scope is outside the user's scope set; `"unknown"` —
-   * the answer depends on the row (`own`, a dimension, a container), on a
-   * boundary the snapshot does not describe, or there is no snapshot yet. A
-   * host shows an `"unknown"` action as available: the database is the barrier.
-   * `options.row` is accepted and not read yet. After `dispose()` every call
-   * answers `"unknown"`, for any `object`; before it, throws `TypeError` on an
-   * object outside the catalog.
+   * The rights answer (host states spec §5.5; `docs/architecture/client-data.md`
+   * «Кеш прав клієнта» «Обчислювач») for `action` (a vocabulary word or the id
+   * of a custom action) on `object` (`"<Kind>.<Name>"`):
+   *
+   * - `"allowed"` — a grant with the extent `any` acts in `options.scope`;
+   *   show the command active.
+   * - `"denied"` — for `read`, no read grant acts in the scope; for another
+   *   action, the user has no grant row of that action at all; or the scope
+   *   is outside the user's scope set. Hide the command.
+   * - `"awaiting-snapshot"` — there is no rights snapshot yet, or the scope is
+   *   the new root of an own `create` whose snapshot has not come; a `rights`
+   *   read is in flight or planned and will decide it. Show the command
+   *   disabled ("checking rights").
+   * - `"server-decides"` — the answer depends on the row (`own`, a dimension,
+   *   a container) or on a boundary the snapshot does not describe; the object
+   *   has no rights contract; a scoped object is asked without a scope; the
+   *   catalog carries no rights snapshot; or no rights read is coming (no
+   *   subscriber, the retry budget is spent, the session is unavailable).
+   *   Show the command active: the database is the barrier and refuses with
+   *   `command.forbidden`.
+   *
+   * Without a subscriber ({@link DataRuntime.onRightsChange}) nothing reads
+   * the snapshot, so a call before the first one answers `"server-decides"`,
+   * never waits forever. `options.row` is accepted and not read yet. After
+   * `dispose()` every call answers `"server-decides"`, for any `object`;
+   * before it, throws `TypeError` on an object outside the catalog.
    */
   can(action: string, object: string, options?: CanOptions): CanAnswer
   /**
@@ -572,9 +586,10 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     can(action, object, canOptions) {
       // Відкладене закриття ядра (усередині `commit`) не віддає знімка
       // попереднього користувача: рантайм уже закрито. Перевірка — до ядра,
-      // тож закритий рантайм і об'єкт поза каталогом не кидає.
-      if (closedWith !== undefined) return "unknown"
-      return core.can(action, object, canOptions)
+      // тож закритий рантайм і об'єкт поза каталогом не кидає. Читання
+      // закритого рантайму не буде — суд бази.
+      if (closedWith !== undefined) return answerOf(undefined)
+      return answerOf(core.can(action, object, canOptions))
     },
     // Підписка закритого рантайму нічого не читає: читання й таймер закритої
     // сесії відмовляє шлюз.

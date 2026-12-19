@@ -88,8 +88,44 @@ export function readAllowed(
 // Рівні, рядок яких не прив'язаний ні до скоупу, ні до контейнера.
 const GLOBAL_LEVELS: ReadonlySet<string> = new Set(["global", "everyUser"])
 
-/** The answer of the coarse rights evaluator: `unknown` — the database decides. */
-export type CanAnswer = boolean | "unknown"
+/**
+ * The rights answer for an action (host states spec §5.5): `"allowed"` — show
+ * the command active; `"denied"` — hide it; `"awaiting-snapshot"` — show it
+ * disabled ("checking rights"): a rights read in flight or planned will decide
+ * it; `"server-decides"` — show it active, the database is the barrier and a
+ * refusal comes as `command.forbidden`.
+ */
+export type CanAnswer =
+  "allowed" | "denied" | "awaiting-snapshot" | "server-decides"
+
+/**
+ * Відповідь грубого обчислювача (спека станів хоста §5.5 «Межа шару»):
+ * `unknown` — знімок цього не вирішив; назовні не виходить.
+ */
+export type CoarseAnswer = boolean | "unknown"
+
+/**
+ * Внутрішня відповідь `core.can` для шару відповіді права (спека станів
+ * хоста §5.5): `unknown` з класом причини. Клас `snapshot` («вирішить
+ * знімок»: знімка немає чи скоуп у вікні винятку кореня) несе факти, від яких
+ * залежить очікування; клас `server` («знімок не вирішить») — ні.
+ */
+export type CoreCanAnswer =
+  | { readonly answer: boolean }
+  | { readonly answer: "unknown"; readonly cause: "server" }
+  | {
+      readonly answer: "unknown"
+      readonly cause: "snapshot"
+      /** Каталог клієнта має `rightsSnapshot`: ядро взагалі читає знімок. */
+      readonly catalogRights: boolean
+      /**
+       * Читання `rights` у польоті чи заплановане: політ частини стоїть, вимога
+       * знімка з невичерпаним бюджетом, гідратація.
+       */
+      readonly reading: boolean
+      /** Сесія `unavailable()`: відповіді, зокрема знімка, вже не пишуться. */
+      readonly unavailable: boolean
+    }
 
 /** What `can` judges an action on: the scope of a scoped object, a row. */
 export interface CanOptions {
@@ -120,14 +156,14 @@ export function can(
   action: string,
   entry: CatalogEntry,
   options: CanOptions = {}
-): CanAnswer {
+): CoarseAnswer {
   const contract = entry.rights
   if (snapshot === undefined || contract === undefined) return "unknown"
   const verbatim = contract.scopeSet === "verbatim"
   // Стеля: межа, яку знімок не описує, ніколи не дає `true`. Межа
   // «Користувачів» судить і дію над наявним рядком (`boundaries()`
   // компілятора), тож — для будь-якої дії.
-  const capped = (answer: CanAnswer): CanAnswer =>
+  const capped = (answer: CoarseAnswer): CoarseAnswer =>
     answer === true && (verbatim || contract.readBoundary.includes("users"))
       ? "unknown"
       : answer
@@ -161,6 +197,49 @@ export function can(
   // судить сервер; `false` — лише без жодного рядка дії. `read` дзеркалить
   // `readAllowed`, чию еквівалентність з політикою доводить DB-тест.
   return action !== "read" && rows.length > 0 ? "unknown" : false
+}
+
+/**
+ * Клас причини `unknown` (спека станів хоста §5.5, таблиця класів) разом із
+ * відповіддю обчислювача. Порядок — за таблицею: запис без контракту прав і
+ * скоуплений об'єкт без скоупу знімок не вирішить і тоді, коли знімка ще
+ * немає; лише потім «знімка немає» й вікно винятку кореня `inRootWindow`
+ * (лише для скоупленого: нескоуплений скоупу не читає). Решта `unknown`
+ * обчислювача — умова рядка чи межа, яку знімок не описує, — клас `server`.
+ */
+export function judgeCan(
+  snapshot: RightsSnapshot | undefined,
+  action: string,
+  entry: CatalogEntry,
+  options: CanOptions,
+  inRootWindow: (scope: string) => boolean
+): boolean | "snapshot" | "server" {
+  if (entry.rights === undefined) return "server"
+  const scoped = entry.scopeKindId !== undefined
+  const scope = options.scope ?? null
+  if (scoped && scope === null) return "server"
+  if (snapshot === undefined) return "snapshot"
+  if (scoped && scope !== null && inRootWindow(scope)) return "snapshot"
+  const answer = can(snapshot, action, entry, options)
+  return answer === "unknown" ? "server" : answer
+}
+
+/**
+ * Шар відповіді права (спека станів хоста §5.5): чотири відповіді з
+ * внутрішньої. `undefined` — рантайму немає чи він закритий: читання не
+ * буде. Клас «вирішить знімок» чекає лише поки каталог має знімок прав,
+ * читання `rights` у польоті чи заплановане й сесія не `unavailable`; інакше
+ * — суд бази, а не вічне очікування.
+ */
+export function answerOf(answer: CoreCanAnswer | undefined): CanAnswer {
+  if (answer === undefined) return "server-decides"
+  if (answer.answer !== "unknown") return answer.answer ? "allowed" : "denied"
+  return answer.cause === "snapshot" &&
+    answer.catalogRights &&
+    answer.reading &&
+    !answer.unavailable
+    ? "awaiting-snapshot"
+    : "server-decides"
 }
 
 /**

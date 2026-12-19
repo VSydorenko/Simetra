@@ -1,14 +1,18 @@
 import { useCallback, useSyncExternalStore } from "react"
-import type { CanAnswer, CanOptions } from "../store/rights"
+import { answerOf, type CanAnswer, type CanOptions } from "../store/rights"
 import { useHolder } from "./provider"
 
 /**
- * The coarse rights answer for `action` on `object` (`"<Kind>.<Name>"`), as
- * `DataRuntime.can` gives it (`docs/architecture/client-data.md` «Кеш прав
- * клієнта» «Обчислювач»): `true`, `false` or `"unknown"` — show an `"unknown"`
- * action as available, the database is the barrier. Re-renders only when the
- * answer changes. While mounted, the runtime keeps the rights snapshot fresh
- * and reads it when there is none. `"unknown"` without a live runtime.
+ * The rights answer for `action` on `object` (`"<Kind>.<Name>"`), as
+ * `DataRuntime.can` gives it (host states spec §5.5): `"allowed"` — active;
+ * `"denied"` — hidden; `"awaiting-snapshot"` — disabled while a rights read
+ * decides it; `"server-decides"` — active, the database is the barrier.
+ * Re-renders only when the answer changes. While mounted, the runtime keeps
+ * the rights snapshot fresh and reads it when there is none, so a mounted
+ * hook moves from `"awaiting-snapshot"` to the snapshot's answer, or to
+ * `"server-decides"` when the read fails past its retry budget, and back to
+ * `"awaiting-snapshot"` on the next read. `"server-decides"` without a live
+ * runtime.
  */
 export function useCan(
   action: string,
@@ -32,6 +36,8 @@ export function useCan(
   // рендер без зміни; кешу поза знімком ядра немає. Сервер читає той самий
   // знімок рантайму, що й клієнт.
   const answer = (): CanAnswer =>
-    runtime === undefined ? "unknown" : runtime.can(action, object, options)
+    runtime === undefined
+      ? answerOf(undefined)
+      : runtime.can(action, object, options)
   return useSyncExternalStore(subscribe, answer, answer)
 }

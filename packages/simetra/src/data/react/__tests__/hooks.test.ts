@@ -958,19 +958,34 @@ describe("useCan", () => {
     const probe = mount(createRuntimeHolder(runtime), () =>
       useCan("read", TASK, { scope: S })
     )
-    expect(probe.frames).toEqual(["unknown"])
+    // Рендер до підписки — без читання прав (`server-decides`); підписка
+    // ставить вимогу знімка й сповіщає (§5.5, Р-870-6).
+    expect(probe.frames).toEqual(["server-decides", "awaiting-snapshot"])
     // Перший утримувач без знімка читає його сам.
     await flush()
-    expect(probe.frames).toEqual(["unknown", true])
+    expect(probe.frames).toEqual([
+      "server-decides",
+      "awaiting-snapshot",
+      "allowed",
+    ])
     grant(fake, snapshotOf([right(), right({ action: "update" })]))
     await reread(core)
     expect(core.rights()?.rightsVersion).toBe(fake.rightsVersion)
     // Заміна знімка без зміни відповіді — 0 рендерів.
-    expect(probe.frames).toEqual(["unknown", true])
+    expect(probe.frames).toEqual([
+      "server-decides",
+      "awaiting-snapshot",
+      "allowed",
+    ])
     grant(fake, snapshotOf([right({ extent: "own" })]))
     await reread(core)
-    expect(probe.frames).toEqual(["unknown", true, "unknown"])
-    expect(runtime.can("read", TASK, { scope: S })).toBe("unknown")
+    expect(probe.frames).toEqual([
+      "server-decides",
+      "awaiting-snapshot",
+      "allowed",
+      "server-decides",
+    ])
+    expect(runtime.can("read", TASK, { scope: S })).toBe("server-decides")
     expect(fake.rightsReads).toHaveLength(3)
   })
 
@@ -982,7 +997,7 @@ describe("useCan", () => {
       { strict: true }
     )
     await flush()
-    expect(probe.last()).toBe(true)
+    expect(probe.last()).toBe("allowed")
     expect(fake.rightsReads).toEqual([undefined])
     expect(fake.requests).toEqual([1])
   })
@@ -997,7 +1012,7 @@ describe("useCan", () => {
     )
     probe.rerender()
     probe.rerender()
-    expect(probe.frames).toEqual([true, true, true])
+    expect(probe.frames).toEqual(["allowed", "allowed", "allowed"])
     expect(subscribe).toHaveBeenCalledTimes(1)
   })
 
@@ -1009,7 +1024,7 @@ describe("useCan", () => {
     const list = mount(holder, () => useRows({ object: TASK }))
     await flush()
     expect(list.last().rows).toHaveLength(2)
-    expect(can.last()).toBe(true)
+    expect(can.last()).toBe("allowed")
     expect(fake.rightsReads).toEqual([undefined])
   })
 
@@ -1024,7 +1039,7 @@ describe("useCan", () => {
         children: createElement(Answer),
       })
     )
-    expect(html).toBe("true")
+    expect(html).toBe("allowed")
   })
 
   it("dehydrate → hydrate: the client answers as the HTML, with no commit after the hydration (§6.6)", async () => {
@@ -1038,7 +1053,7 @@ describe("useCan", () => {
         children: createElement(Answer),
       })
     )
-    expect(html).toBe("true")
+    expect(html).toBe("allowed")
     const snapshot = JSON.parse(JSON.stringify(server.runtime.dehydrate()))
 
     const client = rightsRuntime()
@@ -1071,8 +1086,8 @@ describe("useCan", () => {
       await settle()
     })
     expect(errors).toEqual([])
-    expect(frames).toEqual(["true"])
-    expect(container.textContent).toBe("true")
+    expect(frames).toEqual(["allowed"])
+    expect(container.textContent).toBe("allowed")
     // Звірка підтвердила той самий знімок `known`, без заміни.
     expect(client.fake.rightsReads).toEqual([server.fake.rightsVersion])
     act(() => root!.unmount())
@@ -1090,22 +1105,24 @@ describe("useCan", () => {
         meta: { subject: "another-user" },
       })
     ).toThrow(TypeError)
-    expect(client.runtime.can("read", TASK, { scope: S })).toBe("unknown")
+    expect(client.runtime.can("read", TASK, { scope: S })).toBe(
+      "server-decides"
+    )
     expect(client.core.rights()).toBeUndefined()
   })
 
-  it("unknown once the runtime is disposed, and without a runtime in the holder", async () => {
+  it("server-decides once the runtime is disposed, and without a runtime in the holder", async () => {
     const { runtime, core } = rightsRuntime()
     core.requestRights()
     await settle()
     const holder = createRuntimeHolder(runtime)
     const probe = mount(holder, () => useCan("read", TASK, { scope: S }))
-    expect(probe.last()).toBe(true)
+    expect(probe.last()).toBe("allowed")
     // Тримач ще тримає рантайм: відповідь міняє сповіщення закриття.
     act(() => runtime.dispose())
-    expect(probe.last()).toBe("unknown")
+    expect(probe.last()).toBe("server-decides")
     act(() => holder.replace(undefined))
-    expect(probe.last()).toBe("unknown")
+    expect(probe.last()).toBe("server-decides")
   })
 
   describe("with fake timers", () => {

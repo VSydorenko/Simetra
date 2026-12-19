@@ -544,7 +544,7 @@ describe("runtime core", () => {
     expect(inspectCore(core).rowCount()).toBe(0)
   })
 
-  it("can answers from the snapshot and unknown once disposed, also inside a commit", async () => {
+  it("can answers from the snapshot and server-decides once disposed, also inside a commit", async () => {
     const fake = createFakeSource({ objects: OBJECTS })
     fake.rightsSnapshot = {
       userId: "00000000-0000-4000-8000-0000000000a1",
@@ -584,21 +584,22 @@ describe("runtime core", () => {
       log: () => {},
     })
     const core = runtimeHandleOf(runtime).core
-    expect(runtime.can("read", TASK, { scope: S })).toBe("unknown")
+    // Без підписника читання прав немає — суд бази (§5.5).
+    expect(runtime.can("read", TASK, { scope: S })).toBe("server-decides")
     core.requestRights()
     await settle()
-    expect(runtime.can("read", TASK, { scope: S })).toBe(true)
+    expect(runtime.can("read", TASK, { scope: S })).toBe("allowed")
     // `dispose()` усередині `commit` відкладає закриття ядра на мікрозадачу.
     let inside: unknown
     core.commit(() => {
       runtime.dispose()
       inside = runtime.can("read", TASK, { scope: S })
     }, core.token())
-    expect(inside).toBe("unknown")
+    expect(inside).toBe("server-decides")
     await settle()
-    expect(runtime.can("read", TASK, { scope: S })).toBe("unknown")
-    // Закритий рантайм каталог не перевіряє: `unknown` раніше за `TypeError`.
-    expect(runtime.can("read", "Catalog.Missing")).toBe("unknown")
+    expect(runtime.can("read", TASK, { scope: S })).toBe("server-decides")
+    // Закритий рантайм каталог не перевіряє: відповідь раніше за `TypeError`.
+    expect(runtime.can("read", "Catalog.Missing")).toBe("server-decides")
   })
 
   it("purges every view in one notification before onSessionChanged", async () => {

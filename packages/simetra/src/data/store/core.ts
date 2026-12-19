@@ -31,11 +31,11 @@ import {
 import { createRowViews, purgedSnapshot } from "./snapshot"
 import { createBatcher } from "./batcher"
 import {
-  can as coarseCan,
   deniesSomePair,
+  judgeCan,
   readAllowed,
-  type CanAnswer,
   type CanOptions,
+  type CoreCanAnswer,
   reopenedPairs,
   rightsFactsOf,
 } from "./rights"
@@ -109,6 +109,7 @@ import {
 import { createScheduler } from "./scheduler"
 import { createPerform } from "./perform"
 import { HIDDEN_TAB } from "./sync/admission"
+import { MIN_VERSION_RETRIES } from "./sync/retry-budget"
 import {
   createRegistry,
   required,
@@ -354,14 +355,18 @@ export interface CoreSession {
    */
   rights(): RightsState | undefined
   /**
-   * The coarse rights answer for `action` on `object`
-   * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Обчислювач») from
-   * the held snapshot: `unknown` without one and for a scope whose root create
-   * is still waiting for its snapshot. A closed core is judged by the runtime,
-   * which answers `unknown`. Throws `TypeError` on an object outside the
+   * Internal: the coarse rights answer for `action` on `object`
+   * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Обчислювач»)
+   * from the held snapshot, with the class of an `unknown` (host states spec
+   * §5.5): `snapshot` without one and for a scope whose root create is still
+   * waiting for its snapshot — then with the facts the answer layer
+   * (`answerOf`) needs: the catalog has `rightsSnapshot`, a `rights` read is
+   * in flight or planned (a flight, a snapshot requirement whose retry
+   * budget is not spent), the session is `unavailable`. A closed core is
+   * judged by the runtime. Throws `TypeError` on an object outside the
    * catalog.
    */
-  can(action: string, object: ObjectName, options?: CanOptions): CanAnswer
+  can(action: string, object: ObjectName, options?: CanOptions): CoreCanAnswer
   /**
    * Whether the row `key` of `object` may be edited now (P4-B spec §6.4):
    * `"ok"` or the first reason in this order — `stale-client`
@@ -379,7 +384,9 @@ export interface CoreSession {
   /**
    * Calls `listener`, outside any `commit`, whenever an answer of
    * {@link CoreSession.can} may have changed: a snapshot replacement, a root
-   * exception set or lifted, the close. Returns the unsubscribe.
+   * exception set or lifted, a `rights` flight started or its slot freed, a
+   * snapshot requirement set, the session turned `unavailable`, the close.
+   * Returns the unsubscribe.
    */
   onRightsChange(listener: () => void): () => void
   /**
@@ -2535,6 +2542,20 @@ export function createCore(options: {
     return periodic === undefined ? required : Math.min(required, periodic)
   }
 
+  // Читання `rights` у польоті чи заплановане (спека станів хоста §5.5 «Факт
+  // бюджету»): політ частини стоїть, або стоїть вимога знімка, бюджет повтору
+  // якої не вичерпано (`withRetry`: `attempt ≥ MIN_VERSION_RETRIES` без
+  // строку). Без підписника й без польоту вимоги немає — читання теж.
+  function rightsReading(): boolean {
+    const state = services.rights.targetState
+    if (inFlight(state)) return true
+    const required = requirementOf(state, "rights-unconfirmed")
+    return (
+      required !== undefined &&
+      !(required.attempt >= MIN_VERSION_RETRIES && required.due === undefined)
+    )
+  }
+
   // Власний строк вимоги знімка (спека ядра §5.2) не залежить від вкладки, строку
   // відправки й сховища. Політ, що стоїть, дає свій наслідок осіданням
   // (зняття чи повтор), тож строк у польоті лише крутив би таймер 0 мс.
@@ -3324,15 +3345,24 @@ export function createCore(options: {
       const { entry } = objectOf(object)
       // Виняток R (§6.2 правило 4) — той самий реєстр, що й бар'єр; лише
       // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).
-      const { scope } = canOptions
-      if (
-        entry.scopeKindId !== undefined &&
-        scope !== undefined &&
-        scope !== null &&
-        rootExceptions.has(scope)
+      const judged = judgeCan(
+        rights?.snapshot,
+        action,
+        entry,
+        canOptions,
+        (s) => rootExceptions.has(s)
       )
-        return "unknown"
-      return coarseCan(rights?.snapshot, action, entry, canOptions)
+      if (judged !== "snapshot")
+        return judged === "server"
+          ? { answer: "unknown", cause: "server" }
+          : { answer: judged }
+      return {
+        answer: "unknown",
+        cause: "snapshot",
+        catalogRights: rightsEnabled,
+        reading: rightsReading(),
+        unavailable: session.versions.unavailable(),
+      }
     },
     onRightsChange(listener) {
       // Кожна підписка — окремий утримувач, навіть з тим самим слухачем.

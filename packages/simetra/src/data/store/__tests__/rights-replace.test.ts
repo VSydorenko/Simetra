@@ -6,6 +6,9 @@ import {
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { coreInternals, type CoreSession } from "../core"
+import { answerOf, type CanAnswer, type CanOptions } from "../rights"
+import { DISCARDS_MAX } from "../session"
+import { MIN_VERSION_RETRIES } from "../sync/retry-budget"
 import type { FakeSource } from "../testing/fake-source"
 import type { CoreLimits, ServerRow, ViewSpec } from "../types"
 import {
@@ -74,6 +77,11 @@ function grant(fake: FakeSource, snapshot: RightsSnapshot) {
   fake.rightsVersion = (++versions).toString(16).padStart(64, "0")
 }
 
+// Епохи версій фейкового сервера: перемикання A → B, далі відповіді A
+// відкидаються.
+const EA = "a".repeat(64)
+const EB = "b".repeat(64)
+
 const BOTH = () => snapshotOf([readRow(S), readRow(T)])
 const ONLY_T = () => snapshotOf([readRow(T)])
 /** Ширше лише для організацій: зріз фактів задачі той самий. */
@@ -120,6 +128,14 @@ const readsOfKey = (fake: FakeSource, n: number) =>
       (r.query !== undefined && "id" in r.query && r.query.id === key(n)) ||
       (r.query !== undefined && "owner" in r.query && r.query.owner === key(n))
   )
+
+/** The answer layer over the internal answer of the core (host states spec §5.5). */
+const canOf = (
+  core: CoreSession,
+  action: string,
+  object: string,
+  options?: CanOptions
+): CanAnswer => answerOf(core.can(action, object, options))
 
 /** Applies the first snapshot (a packet of its own) and lets it settle. */
 async function firstSnapshot(core: CoreSession) {
@@ -2231,7 +2247,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     expect(rowsOf(h.core).get(key(2))).toBeDefined()
   })
 
-  it("can answers unknown for R in the window and notifies on its set and on the known lift", async () => {
+  it("can awaits the snapshot for R in the window and notifies on its set and on the known lift", async () => {
     const h = await opened()
     let calls = 0
     // Слухач host-а пише в ядро: сповіщення всередині `commit` осідання
@@ -2243,7 +2259,8 @@ describe("the root create exception (§6.2 rule 4)", () => {
     h.fake.holdRights = true
     const r = await createRoot(h)
     // R ще не в `scopeSets`: без винятку відповідь була б `false`.
-    expect(h.core.can("read", ORG, { scope: r })).toBe("unknown")
+    // Вимога знімка після осідання кореня стоїть: R чекає знімка.
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
     // Виняток і вимога знімка — одне сповіщення на flush осідання; старт
     // польоту `rights` після `commit` — друге (Р-870-7).
     expect(calls).toBe(2)
@@ -2251,7 +2268,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     h.fake.releaseRights()
     await settle()
     // Підтвердження `known` без заміни знімає виняток: R поза `scopeSets`.
-    expect(h.core.can("read", ORG, { scope: r })).toBe(false)
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("denied")
     // Зняття винятку й звільнення місця польоту.
     expect(calls).toBe(4)
     expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
@@ -2272,8 +2289,8 @@ describe("the root create exception (§6.2 rule 4)", () => {
     const h = await opened(taskR, [note])
     h.fake.holdRights = true
     const r = await createRoot(h)
-    expect(h.core.can("read", ORG, { scope: r })).toBe("unknown")
-    expect(h.core.can("read", "Catalog.Note", { scope: r })).toBe(false)
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
+    expect(canOf(h.core, "read", "Catalog.Note", { scope: r })).toBe("denied")
   })
 
   it("a snapshot after the settle that carries R keeps its rows", async () => {
@@ -2667,30 +2684,44 @@ const inspectRows = (core: CoreSession) =>
 // `docs/architecture/client-data.md` «Кеш прав клієнта» «Обчислювач»: грубий
 // `can` ядра читає лише знімок `core.rights()`.
 describe("the coarse can of the core (client-data «Кеш прав клієнта» «Обчислювач»)", () => {
-  it("unknown before the first snapshot; a replacement changes the answer and notifies outside commit", async () => {
+  it("server-decides before the first snapshot without a holder; a replacement changes the answer and notifies outside commit", async () => {
     const h = harness()
-    expect(h.core.can("read", TASK, { scope: S })).toBe("unknown")
-    const seen: (boolean | "unknown")[] = []
+    // Без підписника читання немає: не вічне очікування (§5.5).
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
+    const seen: CanAnswer[] = []
     h.core.onRightsChange(() => {
       // Поза `commit`: слухач може писати ядро.
       h.core.commit(() => {}, h.core.token())
-      seen.push(h.core.can("read", TASK, { scope: S }))
+      seen.push(canOf(h.core, "read", TASK, { scope: S }))
     })
     // Вимога першого утримувача без знімка — сповіщення одразу.
-    expect(seen).toEqual(["unknown"])
+    expect(seen).toEqual(["awaiting-snapshot"])
     await firstSnapshot(h.core)
     // Старт польоту, заміна знімка, звільнення місця польоту (Р-870-7).
-    expect(seen).toEqual(["unknown", "unknown", true, true])
+    expect(seen).toEqual([
+      "awaiting-snapshot",
+      "awaiting-snapshot",
+      "allowed",
+      "allowed",
+    ])
     grant(h.fake, ONLY_T())
     h.core.requestRights()
     await settle()
-    expect(h.core.can("read", TASK, { scope: S })).toBe(false)
-    expect(h.core.can("read", TASK, { scope: T })).toBe(true)
-    expect(seen).toEqual(["unknown", "unknown", true, true, true, false, false])
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("denied")
+    expect(canOf(h.core, "read", TASK, { scope: T })).toBe("allowed")
+    expect(seen).toEqual([
+      "awaiting-snapshot",
+      "awaiting-snapshot",
+      "allowed",
+      "allowed",
+      "allowed",
+      "denied",
+      "denied",
+    ])
     expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
   })
 
-  it("an `own` replacement answers unknown; unsubscribe stops the notifications", async () => {
+  it("an `own` replacement answers server-decides; unsubscribe stops the notifications", async () => {
     const h = harness()
     await firstSnapshot(h.core)
     let calls = 0
@@ -2700,7 +2731,7 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     await settle()
     // Старт польоту, заміна знімка, звільнення місця польоту (Р-870-7).
     expect(calls).toBe(3)
-    expect(h.core.can("read", TASK, { scope: S })).toBe("unknown")
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
     off()
     grant(h.fake, BOTH())
     h.core.requestRights()
@@ -2713,9 +2744,81 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     await firstSnapshot(h.core)
     let calls = 0
     h.core.onRightsChange(() => calls++)
-    expect(h.core.can("read", TASK, { scope: S })).toBe(true)
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("allowed")
     expect(() => h.core.can("read", "Catalog.Nope")).toThrow(TypeError)
     h.core.close("disposed")
     expect(calls).toBe(1)
+  })
+  // Спека станів хоста §5.5 «Кінець очікування», І-870-4: `awaiting-snapshot`
+  // лише поки читання `rights` у польоті чи заплановане.
+  it("a spent retry budget answers server-decides; the next read awaits again, with no foreign notification between", async () => {
+    const h = harness({ now: () => Date.now() })
+    h.fake.rightsError = { code: "command.unavailable" }
+    const seen: CanAnswer[] = []
+    h.core.onRightsChange(() =>
+      seen.push(canOf(h.core, "read", TASK, { scope: S }))
+    )
+    await settle()
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
+    // Повтори вимоги з паузою (0,5 + 1 + 2 с): поки бюджет не вичерпано,
+    // відповідь чекає. Строк знімка (60 с) ще не настав.
+    for (let i = 0; i < 50; i++) {
+      await vi.advanceTimersByTimeAsync(200)
+      await settle()
+    }
+    expect(h.fake.rightsReads).toHaveLength(1 + MIN_VERSION_RETRIES)
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
+    // Кінець очікування сповіщено (звільнення місця польоту), і проміжного
+    // `server-decides` до вичерпання не було.
+    expect(seen.at(-1)).toBe("server-decides")
+    expect(seen.filter((a) => a !== "awaiting-snapshot")).toEqual([
+      "server-decides",
+    ])
+    // Наступне читання (`requestRights`) знову чекає, доки не осяде.
+    h.fake.rightsError = undefined
+    h.fake.holdRights = true
+    const before = seen.length
+    h.core.requestRights()
+    await settle()
+    expect(seen.slice(before)).toEqual(["awaiting-snapshot"])
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
+    h.fake.releaseRights()
+    await settle()
+    expect(seen.at(-1)).toBe("allowed")
+  })
+
+  it("an unavailable session stops awaiting the snapshot and notifies", async () => {
+    const h = harness({ now: () => Date.now() })
+    seed(h.fake, 1, 2)
+    // Перший пакет несе частину `rights`: її збій лишає ядро без знімка.
+    h.fake.rightsError = { code: "command.unavailable" }
+    h.fake.epoch = EA
+    watch(h.core.view(keys(1)))
+    await settle()
+    h.fake.epoch = EB
+    watch(h.core.view(keys(2)))
+    await settle()
+    expect(h.core.rights()).toBeUndefined()
+    // Утримувач ставить вимогу, її читання висить: читання в польоті.
+    h.fake.rightsError = undefined
+    h.fake.holdRights = true
+    const seen: CanAnswer[] = []
+    h.core.onRightsChange(() =>
+      seen.push(canOf(h.core, "read", TASK, { scope: S }))
+    )
+    await settle()
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
+    // Кожна відповідь покинутої епохи A відкидається до межі сесії.
+    h.fake.epoch = EA
+    for (let i = 0; i < 4 * DISCARDS_MAX; i++) {
+      if (h.inspect.versionEpochs().unavailable) break
+      void h.core.revalidate(TASK, { visibleOnly: false })
+      await vi.advanceTimersByTimeAsync(1_000)
+      await settle()
+    }
+    expect(h.inspect.versionEpochs().unavailable).toBe(true)
+    // Політ прав досі стоїть, але відповідей сесія вже не пише.
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
+    expect(seen.at(-1)).toBe("server-decides")
   })
 })

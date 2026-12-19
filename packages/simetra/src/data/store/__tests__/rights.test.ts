@@ -11,11 +11,16 @@ import {
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import {
+  answerOf,
   can,
   canSubscribe,
   deniesSomePair,
+  judgeCan,
   readAllowed,
   rightsFactsOf,
+  type CanAnswer,
+  type CanOptions,
+  type CoreCanAnswer,
 } from "../rights"
 
 const KIND = "00000000-0000-4000-8000-0000000000c1"
@@ -1027,5 +1032,199 @@ describe("can", () => {
     expect(
       can(snapshot, "read", scoped(), { scope: SCOPE, row: untouchable })
     ).toBe("unknown")
+  })
+})
+
+// Спека станів хоста §5.5, таблиця класів: клас причини `unknown` грубого
+// обчислювача — «вирішить знімок» чи «знімок не вирішить».
+describe("judgeCan: the class of an unknown", () => {
+  const verbatim = () =>
+    scoped({ rights: catalogRights({ scopeSet: "verbatim" }) })
+  const users = () =>
+    scoped({ rights: catalogRights({ readBoundary: ["tenant", "users"] }) })
+  const noContract = () => {
+    const entry = scoped()
+    delete entry.rights
+    return entry
+  }
+  const at = { scope: SCOPE }
+  const outside = () => false
+  const inWindow = (scope: string) => scope === SCOPE
+  const cases: [
+    string,
+    RightsSnapshot | undefined,
+    CatalogEntry,
+    CanOptions,
+    (scope: string) => boolean,
+    boolean | "snapshot" | "server",
+  ][] = [
+    ["знімка прав ще немає", undefined, scoped(), at, outside, "snapshot"],
+    [
+      "скоуп у вікні винятку кореня",
+      snap([row()]),
+      scoped(),
+      at,
+      inWindow,
+      "snapshot",
+    ],
+    [
+      "нескоуплений не читає вікна винятку кореня",
+      snap([row({ level: "global", scope: null })], []),
+      unscoped(),
+      at,
+      inWindow,
+      true,
+    ],
+    [
+      "запис без контракту прав — і без знімка",
+      undefined,
+      noContract(),
+      at,
+      outside,
+      "server",
+    ],
+    [
+      "запис без контракту прав",
+      snap([row()]),
+      noContract(),
+      at,
+      outside,
+      "server",
+    ],
+    [
+      "скоуплений без scope — і без знімка",
+      undefined,
+      scoped(),
+      {},
+      outside,
+      "server",
+    ],
+    [
+      "скоуплений зі scope null у вікні",
+      snap([row()]),
+      scoped(),
+      { scope: null },
+      () => true,
+      "server",
+    ],
+    [
+      "умова рядка: обсяг own",
+      snap([row({ extent: "own" })]),
+      scoped(),
+      at,
+      outside,
+      "server",
+    ],
+    [
+      "умова рядка: вимір",
+      snap([row({ extent: "dimension", dimensionId: OTHER })]),
+      scoped(),
+      at,
+      outside,
+      "server",
+    ],
+    [
+      "умова рядка: контейнер",
+      snap([row({ level: "container", container: OTHER })]),
+      scoped(),
+      at,
+      outside,
+      "server",
+    ],
+    [
+      "умова рядка: heldContainers",
+      holder([held()]),
+      scoped(),
+      at,
+      outside,
+      "server",
+    ],
+    [
+      "межа «Користувачів» як стеля над true",
+      snap([row()]),
+      users(),
+      at,
+      outside,
+      "server",
+    ],
+    [
+      "дослівна множина скоупів як стеля над true",
+      snap([row()]),
+      verbatim(),
+      at,
+      outside,
+      "server",
+    ],
+    [
+      "дослівна множина скоупів: скоуп поза scopeSets",
+      snap([row()], []),
+      verbatim(),
+      at,
+      outside,
+      "server",
+    ],
+    ["відповідь зі знімка: true", snap([row()]), scoped(), at, outside, true],
+    [
+      "відповідь зі знімка: false",
+      snap([row()], []),
+      scoped(),
+      at,
+      outside,
+      false,
+    ],
+  ]
+  it.each(cases)("%s", (_name, snapshot, entry, options, window, expected) => {
+    expect(judgeCan(snapshot, "read", entry, options, window)).toBe(expected)
+  })
+})
+
+// Спека станів хоста §5.5, таблиця відповідей: шар відповіді права.
+describe("answerOf: the four answers", () => {
+  const awaiting = (
+    over: Partial<{
+      catalogRights: boolean
+      reading: boolean
+      unavailable: boolean
+    }> = {}
+  ): CoreCanAnswer => ({
+    answer: "unknown",
+    cause: "snapshot",
+    catalogRights: true,
+    reading: true,
+    unavailable: false,
+    ...over,
+  })
+  const cases: [string, CoreCanAnswer | undefined, CanAnswer][] = [
+    ["true", { answer: true }, "allowed"],
+    ["false", { answer: false }, "denied"],
+    [
+      "вирішить знімок: каталог зі знімком, читання в польоті чи заплановане",
+      awaiting(),
+      "awaiting-snapshot",
+    ],
+    [
+      "вирішить знімок: читання немає (бюджет вичерпано, без підписника)",
+      awaiting({ reading: false }),
+      "server-decides",
+    ],
+    [
+      "вирішить знімок: каталог без знімка прав",
+      awaiting({ catalogRights: false }),
+      "server-decides",
+    ],
+    [
+      "вирішить знімок: сесія unavailable",
+      awaiting({ unavailable: true }),
+      "server-decides",
+    ],
+    [
+      "знімок не вирішить",
+      { answer: "unknown", cause: "server" },
+      "server-decides",
+    ],
+    ["рантайму немає чи його закрито", undefined, "server-decides"],
+  ]
+  it.each(cases)("%s", (_name, answer, expected) => {
+    expect(answerOf(answer)).toBe(expected)
   })
 })
