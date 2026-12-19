@@ -124,6 +124,12 @@ describe("ctx.diagnose", () => {
   it.each([
     ["a name outside app.", { name: "host.x", severity: "info" }],
     ["a platform name", { name: "runtime.call", severity: "info" }],
+    // Подія платформи, яка за схемою дозволяє ті самі поля, що й хук:
+    // лише перевірка `app.` не дає застосунку підробити її.
+    [
+      "a forged platform event",
+      { name: "runtime.hook-error", severity: "info" },
+    ],
     ["a severity outside the list", { name: "app.x", severity: "fatal" }],
     ["no input", undefined],
   ])("drops %s and counts it in counts.dropped", async (_, input) => {
