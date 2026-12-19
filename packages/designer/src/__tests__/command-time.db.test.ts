@@ -6,6 +6,8 @@ import {
   PLATFORM_ROLES,
   defineObjectModule,
   type MetadataRef,
+  type DiagnosticRecord,
+  type DiagnosticSink,
   type ObjectModule,
   type Operation,
   type RuntimeCatalog,
@@ -278,24 +280,99 @@ describe("command time limits, codes and tabular arrays over the engine target",
     }
   })
 
-  // Обрив до надсилання `COMMIT` — відкат, але з'єднання вже немає. Межу
-  // `COMMIT` (обрив після надсилання) доводить unit транзакції.
-  it("backend terminated before COMMIT is command.unavailable", async () => {
+  /** Сервер завершує бекенди роботи й чекає, доки вони зникнуть. */
+  const terminate = async () => {
     const login = decodeURIComponent(new URL(env.login).username)
-    const terminate = async () => {
-      const su = asSuperuser(env.url)
-      const idle =
-        "FROM pg_stat_activity WHERE usename = $1 AND state = 'idle in transaction'"
-      await query(su, `SELECT pg_terminate_backend(pid) ${idle}`, [login])
-      for (let waited = 0; ; waited += 50) {
-        const rows = await query(su, `SELECT 1 ${idle}`, [login])
-        if (rows.length === 0) return
-        if (waited > 10_000) throw new Error("the backend never ended")
-        await sleep(50)
-      }
+    const su = asSuperuser(env.url)
+    const idle =
+      "FROM pg_stat_activity WHERE usename = $1 AND state = 'idle in transaction'"
+    await query(su, `SELECT pg_terminate_backend(pid) ${idle}`, [login])
+    for (let waited = 0; ; waited += 50) {
+      const rows = await query(su, `SELECT 1 ${idle}`, [login])
+      if (rows.length === 0) return
+      if (waited > 10_000) throw new Error("the backend never ended")
+      await sleep(50)
     }
-    // Транзакція створення рантайму теж закінчується `COMMIT`: обрив — лише
-    // в команді
+  }
+
+  const collected = () => {
+    const records: DiagnosticRecord[] = []
+    const sink: DiagnosticSink = (batch) => {
+      records.push(...batch)
+    }
+    return { records, sink }
+  }
+
+  // Створення рантайму теж дає `runtime.call` (метод `start`): команду
+  // відрізняє метод `run`.
+  const eventsOf = (records: DiagnosticRecord[], name: string) =>
+    records.filter(
+      (r) =>
+        r.event.name === name &&
+        (name !== "runtime.call" || r.event.method === "run")
+    )
+
+  const dropGauge = (id: string) =>
+    env.owner.query(`DELETE FROM public.${GAUGE_TABLE} WHERE id = $1`, [id])
+
+  // Обрив до надсилання `COMMIT`: останній оператор тіла не доходить до бази,
+  // відкат певний, тож `commitUnknown` немає. Транзакція створення рантайму
+  // теж закінчується `COMMIT`, тому обрив — лише в команді (`armed`).
+  it("backend terminated before COMMIT is command.unavailable without commitUnknown", async () => {
+    const { records, sink } = collected()
+    // Перший прогін лише записує оператори команди: останній оператор тіла —
+    // той, що передує `COMMIT`; його номер від початку не відомий наперед.
+    let armed = false
+    const texts: string[] = []
+    const probe = await runtime(
+      { diagnostics: () => undefined },
+      beforeStatement(fromPgPool(env.pool), async (_, text) => {
+        if (armed) texts.push(text)
+      })
+    )
+    armed = true
+    const probeId = randomUUID()
+    try {
+      await probe.run(env.session, createGauge(probeId))
+    } finally {
+      await dropGauge(probeId)
+    }
+    const commit = texts.lastIndexOf("COMMIT")
+    expect(commit).toBeGreaterThan(0)
+    const lastBody = texts[commit - 1]!
+
+    armed = false
+    let seen = 0
+    const rt = await runtime(
+      { diagnostics: sink },
+      beforeStatement(fromPgPool(env.pool), async (_, text) => {
+        if (armed && seen++ === commit - 1) {
+          expect(text).toBe(lastBody)
+          await terminate()
+        }
+      })
+    )
+    armed = true
+    const id = randomUUID()
+    try {
+      const refusal = await commandRefusal(rt.run(env.session, createGauge(id)))
+      expect(refusal).toEqual({ code: "command.unavailable" })
+      expect(refusal).not.toHaveProperty("commitUnknown")
+      expect(await exists(id)).toBe(false)
+      const [call] = eventsOf(records, "runtime.call")
+      expect(call!.event).toMatchObject({
+        outcome: "failed",
+        transaction: "rolled_back",
+      })
+    } finally {
+      await dropGauge(id)
+    }
+  })
+
+  // Бекенд знищено просто перед `COMMIT`: рантайм бачить втрату лише на
+  // надісланому `COMMIT`, тож результат для нього невідомий (спека §5.3,
+  // П4 §6.5), хоч рядка в базі немає.
+  it("backend terminated right before COMMIT is command.unavailable with commitUnknown, row absent", async () => {
     let armed = false
     const rt = await runtime(
       {},
@@ -305,10 +382,59 @@ describe("command time limits, codes and tabular arrays over the engine target",
     )
     armed = true
     const id = randomUUID()
-    expect(await commandRefusal(rt.run(env.session, createGauge(id)))).toEqual({
-      code: "command.unavailable",
-    })
-    expect(await exists(id)).toBe(false)
+    try {
+      expect(
+        await commandRefusal(rt.run(env.session, createGauge(id)))
+      ).toEqual({ code: "command.unavailable", commitUnknown: true })
+      expect(await exists(id)).toBe(false)
+    } finally {
+      await dropGauge(id)
+    }
+  })
+
+  // Обрив після надсилання `COMMIT`: сервер міг зафіксувати, відповідь втрачено.
+  // Обгортка пропускає справжній `COMMIT` і кидає втрату з'єднання замість
+  // відповіді: рядок у базі є, а помилка каже, що результат невідомий.
+  it("a lost COMMIT answer is command.unavailable with commitUnknown, the row is committed", async () => {
+    const { records, sink } = collected()
+    let armed = false
+    const inner = fromPgPool(env.pool)
+    const lossy: CommandDatabase = {
+      async connect() {
+        const client = await inner.connect()
+        return {
+          async query(text, params) {
+            const result = await client.query(text, params)
+            if (armed && text === "COMMIT") {
+              throw Object.assign(new Error("Connection terminated"), {
+                code: "ECONNRESET",
+              })
+            }
+            return result
+          },
+          release: (destroy) => client.release(destroy),
+        }
+      },
+    }
+    const rt = await runtime({ diagnostics: sink }, lossy)
+    armed = true
+    const id = randomUUID()
+    try {
+      expect(
+        await commandRefusal(rt.run(env.session, createGauge(id)))
+      ).toEqual({ code: "command.unavailable", commitUnknown: true })
+      expect(await exists(id)).toBe(true)
+      const [call] = eventsOf(records, "runtime.call")
+      expect(call!.event).toMatchObject({
+        outcome: "failed",
+        transaction: "unknown",
+      })
+      const databaseErrors = eventsOf(records, "runtime.database-error")
+      expect(databaseErrors).toHaveLength(1)
+      expect(databaseErrors[0]!.cause).toBeDefined()
+    } finally {
+      await dropGauge(id)
+    }
   })
 
   // Перевірка й ядро мусять бачити рядки ТЧ однаково під функціями прав, і на

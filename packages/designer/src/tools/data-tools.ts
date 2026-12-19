@@ -203,13 +203,15 @@ async function membersOf(
  * Приймач журналу рантайму designer (спека журналу «Сервер» §5.4): stderr
  * MCP-сервера йде в журнали клієнта, stdout — канал протоколу, туди нічого.
  * Рядок JSON на подію — усі її поля (лише ідентифікатори); з причини для
- * оператора — лише `name` і `message` винятку хука: текст помилки бази й
+ * оператора — лише `name` і `message` винятку хука чи внутрішнього винятку оболонки: текст помилки бази й
  * `detail`, де Postgres цитує значення, сюди не йдуть.
  */
 export const runtimeDiagnostics: DiagnosticSink = (records) => {
   for (const { event, cause } of records) {
     const hook =
-      event.name === "runtime.hook-error" && cause?.kind === "exception"
+      (event.name === "runtime.hook-error" ||
+        event.name === "runtime.internal-error") &&
+      cause?.kind === "exception"
         ? { cause: { name: cause.name, message: cause.message } }
         : {}
     // `JSON.stringify` екранує перенос рядка в ідентифікаторі: подія — один рядок.
