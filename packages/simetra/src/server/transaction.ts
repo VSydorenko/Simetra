@@ -19,7 +19,12 @@ import {
   versionEpochSchema,
 } from "simetra/model"
 import { outsideCommand, rejectNested } from "./hook-context"
-import { currentCall, outsideCall, type CallJournal } from "./call-scope"
+import {
+  currentCall,
+  noteSentClaims,
+  outsideCall,
+  type CallJournal,
+} from "./call-scope"
 import type { Chain } from "./batch-version"
 import type { TransactionHandle } from "./db-transaction"
 import {
@@ -343,6 +348,10 @@ export function claimsText(
     const sent: unknown = JSON.parse(text)
     if (isPlainObject(sent) && serviceClaimsRefusal(sent) !== undefined)
       throw new CommandFailure(UNAUTHENTICATED)
+    // Атрибуція — з того ж тексту, що йде в базу, а не з об'єкта сесії:
+    // геттер чи `toJSON` дали б події іншого актора, ніж бачить база. Окремий
+    // суд лише для атрибуції (для `service` схема не судила) і він не кидає.
+    noteSentClaims(sent)
     return text as ClaimsText
   } catch (error) {
     if (error instanceof CommandFailure) throw error

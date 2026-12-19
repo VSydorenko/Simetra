@@ -6,6 +6,7 @@ import {
   type HookContext,
   type Operation,
   type RuntimeCatalog,
+  sessionClaimsSchema,
   type SessionClaims,
 } from "simetra/model"
 import { describe, expect, it, vi } from "vitest"
@@ -15,6 +16,7 @@ import { inChain } from "../batch-version"
 import { createDataHandler } from "../data-handler"
 import type { RequestOrigin } from "../origin"
 import { failureOf } from "./fake-database"
+import { fullSink } from "./diagnostics-support"
 import { ID, commandObject, rootCatalog } from "./fixtures"
 import {
   BEGIN,
@@ -650,6 +652,66 @@ describe("the key methods", () => {
       is_anonymous: false,
     })
     expect(db.calls).toEqual([])
+  })
+
+  describe("systemSession initiator", () => {
+    const INITIATOR = { userId: USER, job: "nightly.sync" }
+
+    it("carries a validated copy of the initiator, not the caller's object", async () => {
+      const { runtime } = await setup(undefined, { catalog: keysCatalog })
+      const given = { ...INITIATOR }
+      const claims = await runtime.systemSession(USER, { initiator: given })
+      expect(claims).toEqual({
+        sub: USER,
+        system: true,
+        is_anonymous: false,
+        initiator: INITIATOR,
+      })
+      expect(sessionClaimsSchema.safeParse(claims).success).toBe(true)
+      expect(claims.initiator).not.toBe(given)
+      given.job = "changed"
+      expect(claims.initiator).toEqual(INITIATOR)
+    })
+
+    it.each([
+      ["empty", {}],
+      ["an unknown key", { userId: USER, extra: 1 }],
+      ["a job that is not an identifier", { job: "Not An Id" }],
+      ["a userId that is not a UUID", { userId: "ann@example.com" }],
+      ["not an object", "nightly"],
+    ])(
+      "%s is command.invalid reason initiator, before the database",
+      async (_, bad) => {
+        const { db, runtime } = await setup(undefined, { catalog: keysCatalog })
+        expect(
+          await failureOf(
+            runtime.systemSession(USER, { initiator: bad as never })
+          )
+        ).toEqual({ code: "command.invalid", reason: "initiator" })
+        expect(db.calls).toEqual([])
+      }
+    )
+
+    it("the call event of the session names the initiator in actor", async () => {
+      const sink = fullSink()
+      const { runtime } = await setup(undefined, {
+        catalog: keysCatalog,
+        diagnostics: sink,
+      })
+      const claims = await runtime.systemSession(USER, {
+        initiator: INITIATOR,
+      })
+      sink.mockClear()
+      await runtime.run(claims, [create]).catch(() => undefined)
+      const call = sink.mock.calls
+        .flatMap(([batch]) => [...batch])
+        .find(({ event }) => event.name === "runtime.call")!.event
+      expect(call.actor).toEqual({
+        kind: "system",
+        userId: USER,
+        initiator: INITIATOR,
+      })
+    })
   })
 
   it.each([

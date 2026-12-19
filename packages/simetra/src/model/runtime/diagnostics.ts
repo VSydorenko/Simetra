@@ -168,6 +168,9 @@ export const initiatorSchema = z
       "Initiator has neither userId nor job: it must name at least one. Set userId (a UUID) or job (lowercase identifier). (diagnostic.initiator-empty)",
   })
 
+/** Initiator of a service call, as `initiatorSchema` parses it. */
+export type Initiator = z.infer<typeof initiatorSchema>
+
 /** Attribution of an event: who acted. A person is a UUID only, never a name or email. */
 export const actorSchema = z.strictObject(
   {

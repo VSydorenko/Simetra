@@ -6,14 +6,19 @@ import {
   causeOf,
   countsSchema,
   databaseSchema,
+  actorSchema,
   diagnosticEventSchema,
+  initiatorSchema,
+  isAnonymousClaimValue,
   readTextField,
+  sessionClaimsSchema,
   sqlstateOf,
   type CommandError,
   type DiagnosticEvent,
   type DiagnosticRecord,
   type DiagnosticSink,
   type MetadataRef,
+  type SessionClaims,
 } from "simetra/model"
 import { FILE_STORE_REASON_OUTCOME, FileStoreError } from "./file-store"
 import { outsideCommand } from "./hook-context"
@@ -153,6 +158,8 @@ type Counts = NonNullable<DiagnosticEvent["counts"]>
 /** Що межа знає про виклик методу рантайму (Р-Ж2-5): без нього подія завершення не будується. */
 export interface CallSpec {
   method: string
+  /** Claim анонімності провайдера каталогу (`null` — без анонімних сесій): за ним `actor` бачить гостя. */
+  anonymousClaim?: string | null
   request?: CallRequest
   /** Лічильники результату; кидок чи недійсне значення відкидають їх, виклик не змінюється. */
   countsOf?: (value: unknown) => Counts | undefined
@@ -172,6 +179,7 @@ export class CallJournal {
   #attempt = 0
   #writes = false
   #completion: DiagnosticEvent | undefined
+  #claims: SessionClaims | undefined
 
   constructor(
     readonly callId: string,
@@ -204,6 +212,25 @@ export class CallJournal {
     this.#transaction = "begun"
     this.#attempt = attempt
     this.#writes = writes
+  }
+
+  /**
+   * Claims, розібрані з тексту, який серіалізатор T3 віддає базі (Р-Ж2-10):
+   * єдине джерело атрибуції. Лише ті, що проходять `sessionClaimsSchema`;
+   * не кидає.
+   */
+  noteClaims(sent: unknown): void {
+    try {
+      const checked = sessionClaimsSchema.safeParse(sent)
+      if (checked.success) this.#claims = checked.data
+    } catch {
+      // атрибуція не вдалася — виклик іде без `actor`
+    }
+  }
+
+  /** Claims, що дійшли до бази в цьому виклику; без них `actor` немає. */
+  get claims(): SessionClaims | undefined {
+    return this.#claims
   }
 
   /** Новий стан останньої транзакції; пише лише кінець оболонки. */
@@ -344,6 +371,57 @@ export async function inCall<T>(
   }
 }
 
+/**
+ * Claims, що серіалізатор T3 віддав базі, — в область поточного виклику.
+ * Поза викликом і за будь-якого збою — нічого: атрибуція не змінює виклику.
+ */
+export function noteSentClaims(sent: unknown): void {
+  try {
+    calls.getStore()?.noteClaims(sent)
+  } catch {
+    // атрибуція не вдалася
+  }
+}
+
+/**
+ * `actor` з claims, які отримала база (спека §5.1): `system` → `system`,
+ * `principal_key` → `machine`, `act` → `agent`, claim анонімності провайдера
+ * → `anonymous`, інакше `human`. Кожне поле — лише коли проходить свою схему:
+ * `sub`, що не UUID (пошта), законний для провайдера, але в подію не йде.
+ */
+export function actorOf(
+  claims: SessionClaims,
+  anonymousClaim: string | null | undefined
+): DiagnosticEvent["actor"] {
+  const raw = claims as Record<string, unknown>
+  const has = (key: string) => Object.hasOwn(raw, key) && raw[key] !== undefined
+  const kind = has("system")
+    ? "system"
+    : has("principal_key")
+      ? "machine"
+      : has("act")
+        ? "agent"
+        : anonymousClaim !== null &&
+            anonymousClaim !== undefined &&
+            has(anonymousClaim) &&
+            isAnonymousClaimValue(raw[anonymousClaim])
+          ? "anonymous"
+          : "human"
+  const fields: Record<string, unknown> = { kind }
+  const accept = (key: keyof typeof actorSchema.shape, value: unknown) => {
+    if (value !== undefined && actorSchema.shape[key].safeParse(value).success)
+      fields[key] = value
+  }
+  accept("userId", claims.sub)
+  if (kind === "agent") accept("agentClient", claims.act?.sub)
+  accept("pin", claims.pin)
+  if (has("initiator")) {
+    const initiator = initiatorSchema.safeParse(raw.initiator)
+    if (initiator.success) fields.initiator = initiator.data
+  }
+  return fields as DiagnosticEvent["actor"]
+}
+
 /** Класифікація безпечна для відкликаного `Proxy`: її виняток — «не клас». */
 function safely<T>(test: () => T | undefined): T | undefined {
   try {
@@ -446,6 +524,12 @@ function completionOf(
     })
   }
   if (store !== undefined) optional(() => ({ reason: store.reason }))
+  optional(() => {
+    const claims = journal.claims
+    return claims === undefined
+      ? {}
+      : { actor: actorOf(claims, spec.anonymousClaim) }
+  })
   if (end.ok && spec.countsOf !== undefined) {
     const counts = safely(() => spec.countsOf!(end.value))
     if (counts !== undefined && countsSchema.safeParse(counts).success) {

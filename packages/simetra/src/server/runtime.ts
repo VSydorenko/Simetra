@@ -50,6 +50,8 @@ import {
   type DiagnosticSink,
   type MetadataRef,
   diagnosticEventSchema,
+  initiatorSchema,
+  type Initiator,
 } from "simetra/model"
 import { z } from "zod"
 import { FileStoreError, parseBinding, type FileStore } from "./file-store"
@@ -454,10 +456,17 @@ export interface CommandRuntime {
    * to `false`, without a database call. The database judges the kind on
    * every statement: a `userId` that is not a valid `system` user gets
    * `command.unauthenticated` from a command. For host code only, never for
-   * an entry that accepts requests from outside. Rejects with
-   * `command.invalid` without principal keys.
+   * an entry that accepts requests from outside. `options.initiator` names
+   * who started the work (`{ userId?, job? }`, at least one); the claims carry
+   * a validated copy, and the call events of the session name it in
+   * `actor.initiator`. Rejects with `command.invalid` without principal keys,
+   * and with `command.invalid` `reason: "initiator"` for an initiator that
+   * `initiatorSchema` refuses.
    */
-  systemSession(userId: string): Promise<SessionClaims>
+  systemSession(
+    userId: string,
+    options?: { initiator?: Initiator }
+  ): Promise<SessionClaims>
   /**
    * The key log of a principal, without hashes (principal keys spec §5.3):
    * one `READ ONLY` transaction under the command role with the session's
@@ -1071,10 +1080,14 @@ function runtimeOf(
     workspaces: (session, origin) => workspaces(state, session, origin),
     principalEnroll: (entryKey) => principalEnroll(state, entryKey),
     principalSession: (key) => principalSession(state, key),
-    systemSession: async (userId) => {
+    systemSession: async (userId, options) => {
       rejectNested()
+      const initiator = checkedInitiator(options?.initiator)
       requirePrincipalKeys(state)
-      return serviceSession(state, userId, { system: true })
+      return serviceSession(state, userId, {
+        system: true,
+        ...(initiator === undefined ? {} : { initiator }),
+      })
     },
     principalKeys: (session, userId) => principalKeys(state, session, userId),
   }
@@ -1203,6 +1216,8 @@ function inCalls(
           {
             method,
             request,
+            anonymousClaim:
+              PROVIDER_IDENTITY_SOURCES[catalog.provider].anonymousClaim,
             objectIdOf: objectIdOf(catalog),
             countsOf: (value) => RUNTIME_METHODS[method].counts?.(args, value),
           }
@@ -1227,6 +1242,19 @@ function requirePrincipalKeys(state: RuntimeState): void {
   }
 }
 
+/**
+ * `initiator` системної сесії: форму судить `initiatorSchema` до будь-чого,
+ * claims несуть результат розбору (нову копію), а не об'єкт викликача.
+ */
+function checkedInitiator(raw: unknown): Initiator | undefined {
+  if (raw === undefined) return undefined
+  const checked = initiatorSchema.safeParse(raw)
+  if (!checked.success) {
+    throw new CommandFailure({ code: "command.invalid", reason: "initiator" })
+  }
+  return checked.data
+}
+
 const INVALID_KEY: CommandError = { code: "principal.invalid-key" }
 
 /**
@@ -1237,7 +1265,7 @@ const INVALID_KEY: CommandError = { code: "principal.invalid-key" }
 function serviceSession(
   state: RuntimeState,
   sub: string,
-  service: { principal_key: string } | { system: true }
+  service: { principal_key: string } | { system: true; initiator?: Initiator }
 ): SessionClaims {
   const anonymous =
     PROVIDER_IDENTITY_SOURCES[state.catalog.provider].anonymousClaim
