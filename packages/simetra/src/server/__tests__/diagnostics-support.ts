@@ -30,7 +30,9 @@ export const recordingSink = (): Sink => {
       const details = records.filter(
         ({ event }) => event.name !== "runtime.call"
       )
-      if (details.length > 0) Reflect.apply(target, thisArg, [details])
+      return details.length > 0
+        ? Reflect.apply(target, thisArg, [details])
+        : undefined
     },
   })
 }
