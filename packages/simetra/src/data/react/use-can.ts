@@ -12,10 +12,13 @@ import { useHolder } from "./provider"
  * the rights snapshot fresh and reads it when there is none, so a mounted
  * hook moves from `"awaiting-snapshot"` to the snapshot's answer, or to
  * `"server-decides"` when the read fails past its retry budget, and back to
- * `"awaiting-snapshot"` on the next read. The server render and the
- * hydration frame answer `"awaiting-snapshot"` where only a snapshot decides:
- * the client reads the rights after `endHydration`. `"server-decides"`
- * without a live runtime.
+ * `"awaiting-snapshot"` on the next read. The first frame already answers
+ * as after the subscription: `"awaiting-snapshot"` where only a snapshot
+ * decides and the subscription will read it, `"server-decides"` when the
+ * retry budget is already spent. The server render and the hydration frame
+ * answer `"awaiting-snapshot"` where only a snapshot decides: the client
+ * reads the rights after `endHydration`. `"server-decides"` without a live
+ * runtime.
  */
 export function useCan(
   action: string,
@@ -38,10 +41,12 @@ export function useCan(
   // Відповідь — примітив, тож рівність `useSyncExternalStore` пропускає
   // рендер без зміни; кешу поза знімком ядра немає. Сервер читає той самий
   // знімок рантайму, що й клієнт.
+  // Хук — підписник, що підключається: перший кадр до підписки відповідає
+  // так, як після неї (спека станів хоста §5.5), без кадру `server-decides`.
   const answer = (): CanAnswer =>
     runtime === undefined
       ? answerOf(undefined)
-      : runtime.can(action, object, options)
+      : runtimeHandleOf(runtime).can(action, object, options, "subscription")
   // Знімок сервера React бере саме на сервері й у кадрі гідратації: читання
   // прав там заплановане гідратацією (клієнт просить `rights` після
   // `endHydration`), тож «вирішить знімок» чекає на обох боках однаково,
@@ -50,6 +55,6 @@ export function useCan(
   const serverAnswer = (): CanAnswer =>
     runtime === undefined
       ? answerOf(undefined)
-      : runtimeHandleOf(runtime).can(action, object, options, true)
+      : runtimeHandleOf(runtime).can(action, object, options, "hydration")
   return useSyncExternalStore(subscribe, answer, serverAnswer)
 }

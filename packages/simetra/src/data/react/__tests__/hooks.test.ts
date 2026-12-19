@@ -958,29 +958,21 @@ describe("useCan", () => {
     const probe = mount(createRuntimeHolder(runtime), () =>
       useCan("read", TASK, { scope: S })
     )
-    // Рендер до підписки — без читання прав (`server-decides`); підписка
-    // ставить вимогу знімка й сповіщає (§5.5, Р-870-6).
-    expect(probe.frames).toEqual(["server-decides", "awaiting-snapshot"])
+    // Перший кадр — уже як після підписки: хук сам поставить вимогу знімка
+    // (§5.5, рішення архітекторки до Р-870-6).
+    expect(probe.frames).toEqual(["awaiting-snapshot"])
+    expect(runtime.can("read", TASK, { scope: S })).toBe("awaiting-snapshot")
     // Перший утримувач без знімка читає його сам.
     await flush()
-    expect(probe.frames).toEqual([
-      "server-decides",
-      "awaiting-snapshot",
-      "allowed",
-    ])
+    expect(probe.frames).toEqual(["awaiting-snapshot", "allowed"])
     grant(fake, snapshotOf([right(), right({ action: "update" })]))
     await reread(core)
     expect(core.rights()?.rightsVersion).toBe(fake.rightsVersion)
     // Заміна знімка без зміни відповіді — 0 рендерів.
-    expect(probe.frames).toEqual([
-      "server-decides",
-      "awaiting-snapshot",
-      "allowed",
-    ])
+    expect(probe.frames).toEqual(["awaiting-snapshot", "allowed"])
     grant(fake, snapshotOf([right({ extent: "own" })]))
     await reread(core)
     expect(probe.frames).toEqual([
-      "server-decides",
       "awaiting-snapshot",
       "allowed",
       "server-decides",
@@ -1229,11 +1221,7 @@ describe("useCan", () => {
           await settle()
         })
       expect(fake.rightsReads).toHaveLength(4)
-      expect(probe.frames).toEqual([
-        "server-decides",
-        "awaiting-snapshot",
-        "server-decides",
-      ])
+      expect(probe.frames).toEqual(["awaiting-snapshot", "server-decides"])
       fake.rightsError = undefined
       fake.holdRights = true
       act(() => core.requestRights())
@@ -1249,12 +1237,33 @@ describe("useCan", () => {
         await settle()
       })
       expect(probe.frames).toEqual([
-        "server-decides",
         "awaiting-snapshot",
         "server-decides",
         "awaiting-snapshot",
         "allowed",
       ])
+    })
+
+    it("a hook mounted over a spent retry budget answers server-decides from its first frame", async () => {
+      vi.useFakeTimers()
+      const { fake, runtime } = rightsRuntime()
+      fake.rightsError = { code: "command.unavailable" }
+      runtime.onRightsChange(() => {})
+      for (let i = 0; i < 50; i++)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(200)
+          await settle()
+        })
+      expect(fake.rightsReads).toHaveLength(4)
+      expect(runtime.can("read", TASK, { scope: S })).toBe("server-decides")
+      const probe = mount(createRuntimeHolder(runtime), () =>
+        useCan("read", TASK, { scope: S })
+      )
+      await flush()
+      // Перший кадр дорівнює значенню після підписки: вимога вже стоїть
+      // вичерпаною, підписка нового читання не ставить.
+      expect(probe.frames).toEqual(["server-decides"])
+      expect(fake.rightsReads).toHaveLength(4)
     })
 
     it("holds the snapshot interval with no rows in the store; unmount drops it", async () => {

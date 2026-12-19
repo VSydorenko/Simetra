@@ -36,6 +36,7 @@ import {
   readAllowed,
   type CanOptions,
   type CoreCanAnswer,
+  type PlannedRead,
   reopenedPairs,
   rightsFactsOf,
 } from "./rights"
@@ -362,17 +363,19 @@ export interface CoreSession {
    * waiting for its snapshot — then with the facts the answer layer
    * (`answerOf`) needs: the catalog has `rightsSnapshot`, a `rights` read is
    * in flight or planned (a flight, a snapshot requirement whose retry
-   * budget is not spent, the core hydrated and not yet `endHydration`, or
-   * `plannedByHydration` — the server snapshot of `useCan`: the client reads
-   * the rights after `endHydration`), the session is `unavailable`. A closed
-   * core is judged by the runtime. Throws `TypeError` on an object outside
-   * the catalog.
+   * budget is not spent, the core hydrated and not yet `endHydration`,
+   * `planned` `"hydration"` — the server snapshot of `useCan`: the client
+   * reads the rights after `endHydration` — or `planned` `"subscription"` —
+   * the client snapshot of a mounted `useCan` while no snapshot requirement
+   * stands yet: its subscription sets one), the session is `unavailable`. A
+   * closed core is judged by the runtime. Throws `TypeError` on an object
+   * outside the catalog.
    */
   can(
     action: string,
     object: ObjectName,
     options?: CanOptions,
-    plannedByHydration?: boolean
+    planned?: PlannedRead
   ): CoreCanAnswer
   /**
    * Whether the row `key` of `object` may be edited now (P4-B spec §6.4):
@@ -3355,7 +3358,7 @@ export function createCore(options: {
         return "section-incomplete"
       return "ok"
     },
-    can(action, object, canOptions = {}, plannedByHydration = false) {
+    can(action, object, canOptions = {}, planned) {
       const { entry } = objectOf(object)
       // Виняток R (§6.2 правило 4) — той самий реєстр, що й бар'єр; лише
       // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).
@@ -3376,8 +3379,15 @@ export function createCore(options: {
         catalogRights: rightsEnabled,
         // Читання заплановане гідратацією (спека станів хоста §5.5 «SSR»):
         // клієнт після `endHydration` гарантовано просить `rights` (`reconcile`).
+        // Підписка хука ставить вимогу лише коли її ще немає: вимога з
+        // вичерпаним бюджетом лишається й дає суд бази вже в першому кадрі.
         reading:
-          plannedByHydration || hydration === "hydrated" || rightsReading(),
+          planned === "hydration" ||
+          hydration === "hydrated" ||
+          rightsReading() ||
+          (planned === "subscription" &&
+            requirementOf(services.rights.targetState, "rights-unconfirmed") ===
+              undefined),
         unavailable: session.versions.unavailable(),
       }
     },

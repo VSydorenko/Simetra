@@ -21,7 +21,12 @@ import {
 import { createWriter } from "../data-writer"
 import { createCore, limitsOf } from "../store/core"
 import { createCoreSource, createReadLimiter } from "../store/source"
-import { answerOf, type CanAnswer, type CanOptions } from "../store/rights"
+import {
+  answerOf,
+  type CanAnswer,
+  type CanOptions,
+  type PlannedRead,
+} from "../store/rights"
 import type {
   CloseReason,
   CoreLimits,
@@ -555,11 +560,11 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     action: string,
     object: string,
     canOptions: CanOptions | undefined,
-    plannedByHydration: boolean
+    planned: PlannedRead | undefined
   ): CanAnswer =>
     closedWith !== undefined
       ? answerOf(undefined)
-      : answerOf(core.can(action, object, canOptions, plannedByHydration))
+      : answerOf(core.can(action, object, canOptions, planned))
 
   const runtime: DataRuntime = {
     subject,
@@ -600,7 +605,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     preload: (spec, preloadOptions) => core.preload(spec, preloadOptions),
     residencyOf: (object) => core.residencyOf(object),
     can: (action, object, canOptions) =>
-      canOf(action, object, canOptions, false),
+      canOf(action, object, canOptions, undefined),
     // Підписка закритого рантайму нічого не читає: читання й таймер закритої
     // сесії відмовляє шлюз.
     onRightsChange: (listener) => core.onRightsChange(listener),
