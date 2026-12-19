@@ -57,13 +57,13 @@ Parent: [Технологічний журнал, зріз А](2026-12-18-tech-j
 ≤ 512), `pin?` (UUID — закріплення скоупу), `initiator?`. Вид виробник
 виводить із claims: `system: true` — `system`; `principal_key` —
 `machine`; `act` — `agent`; claim аноніма профілю — `anonymous`; інакше —
-`human`. `actor` будують з claims, які отримала база: текст, що йде в
-`set_config`, розбирають заново, і лише коли він проходить
-`sessionClaimsSchema`, з нього беруть вид і поля (`userId`, `agentClient`,
+`human`. `actor` будують із сесії, яку рантайм прийняла (claims пройшли
+`sessionClaimsSchema` у серіалізаторі T3): текст, що йде в `set_config`,
+розбирають заново, і з нього беруть вид і поля (`userId`, `agentClient`,
 `pin`, `initiator` — кожне лише коли проходить свою схему). `actor` є лише в
 події виклику, чиї claims дійшли до бази; виклик без сесії (`start`, `reconcileFiles`,
 `bindFileStore`, `rebindFileStore`, `principalEnroll`, `principalSession`,
-`systemSession`) , з відхиленою сесією чи відмовою до бази — без `actor`. Ефективного користувача судить база (`current_user_id()`), тож
+`systemSession`), з відхиленою сесією чи відмовою до бази — без `actor`. Ефективного користувача судить база (`current_user_id()`), тож
 `userId` події — твердження сесії, а не доказ. Людина в події — лише UUID,
 ніколи ім'я чи email.
 
@@ -252,12 +252,16 @@ CommandRuntime` повертає вид того самого рантайму, 
 `CommandFailure` `command.internal` і подію `runtime.internal-error` з
 причиною `exception`. Валідація опцій `createCommandRuntime` до виклику
 `start` кидає без події. Стан транзакції виклику (нижче) старший за клас
-винятку: коли кінець оболонки не завершився після надісланого `COMMIT`, і так
-само коли транзакція запису вже `committed`, а виняток кинуто в межі після
-неї, будь-яке кинуте значення дає `command.internal` з `commitUnknown: true`
+винятку: коли кінець оболонки не завершився після надісланого `COMMIT`
+(`in-doubt`), будь-яке кинуте значення дає `command.internal` з
+`commitUnknown: true`. Коли транзакція запису вже `committed`, а виняток
+кинуто в межі після неї, `CommandFailure` і `FileStoreError` виходять як є
+(крок, зафіксований до `FileStoreError`, ідемпотентний, повтор безпечний), а
+будь-яке інше кинуте значення дає `command.internal` з `commitUnknown: true`
 — викликач не знає, чи стоїть запис, тож не повторює й не видаляє байтів
 наосліп (для агента — `verify`). `transaction` події при цьому — правда
-оболонки: `committed` лишається `committed`, а стан «`COMMIT` запису надіслано, кінця немає» (`in-doubt`) — `unknown`.
+оболонки: `committed` лишається `committed`, а стан «`COMMIT` запису
+надіслано, кінця немає» (`in-doubt`) — `unknown`.
 
 **Стан транзакції в результаті (#862).** `CommandError` отримує
 `commitUnknown?: true`: T3 ставить його, коли надіслав `COMMIT`, а відповідь

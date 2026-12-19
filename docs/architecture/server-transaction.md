@@ -148,10 +148,11 @@
   `command.internal` з `commitUnknown: true`; інше значення — `command.internal`
   і подія `runtime.internal-error` (з `commitUnknown: true`, коли остання
   транзакція запису `in-doubt` чи `committed`: викликач не знає, чи запис
-  стоїть, тож не повторює наосліп). Подію `runtime.call` будує `inCall` останньою
+  стоїть, тож не повторює наосліп; `FileStoreError` після `committed` виходить
+  як є: зафіксований до неї крок ідемпотентний). Подію `runtime.call` будує `inCall` останньою
   в основному пакеті й не кидає: необов'язкові поля відкидаються поодинці.
   Таблиця `RUNTIME_METHODS` тримає повноту методів. Поля й правила —
-  [спека журналу](../superpowers/specs/2026-12-18-tech-journal-design.md) §5.3.
+  [спека журналу, частина «Сервер»](../superpowers/specs/2026-12-18-tech-journal-server-design.md) §5.3.
 - **Контекст і атрибуція.** `withRequest(context)` повертає вид із власною копією
   перевірених `requestId`, `traceId`, `spanId`; `actor` події береться з claims,
   розібраних із тексту, який `claimsText` надіслав у базу, тож виклик, що не
