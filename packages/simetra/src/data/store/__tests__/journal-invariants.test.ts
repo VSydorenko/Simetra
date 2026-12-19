@@ -319,29 +319,91 @@ describe("journal judges: the path of each exception (§5.13)", () => {
         status,
         ...over,
       })
-    const label = (c: JudgedCall, shown: RowView | undefined) =>
-      failed((v) => judgeActions([c], () => shown, v))
+    /** The failed actions of the call with their labels, in table order. */
+    const failedActions = (c: JudgedCall, shown: RowView | undefined) => {
+      const out: [string, JournalException | Unknown | undefined][] = []
+      judgeActions(
+        [c],
+        () => shown,
+        (_judge, _s, pass, why, path) => {
+          if (pass === false)
+            out.push([why().split(": ")[1]!.split(" ")[0]!, path?.()])
+        }
+      )
+      return out
+    }
 
-    it("excuses a one-field conflict with a known server offering cancel only", () => {
+    it("excuses only the missing overwrite of a one-field conflict with a known server", () => {
       expect(
-        label(refusal({ state: "conflict", cancel: noop }), row({ title: "x" }))
-      ).toBe("ЗП-4")
+        failedActions(
+          refusal({ state: "conflict", cancel: noop }),
+          row({ title: "x" })
+        )
+      ).toEqual([["overwrite", "ЗП-4"]])
     })
-    it("excuses cancel instead of dismiss of an erased refusal", () => {
+    it("the other actions of that cell stay demanding", () => {
       expect(
-        label(
+        failedActions(
+          refusal({ state: "conflict", cancel: noop, dismiss: noop }),
+          row({ title: "x" })
+        )
+      ).toEqual([
+        ["dismiss", undefined],
+        ["overwrite", "ЗП-4"],
+      ])
+    })
+    it("excuses the extra cancel and the missing dismiss of an erased refusal", () => {
+      expect(
+        failedActions(
           refusal({ state: "failed", cancel: noop }, { erasedAt: 1 }),
           undefined
         )
-      ).toBe("ЗП-4")
+      ).toEqual([
+        ["cancel", "ЗП-4"],
+        ["dismiss", "ЗП-4"],
+      ])
+    })
+    it("does not excuse a retry offered on an erased refusal", () => {
+      expect(
+        failedActions(
+          refusal(
+            { state: "failed", cancel: noop, retry: () => undefined },
+            { erasedAt: 1 }
+          ),
+          undefined
+        )
+      ).toEqual([
+        ["retry", undefined],
+        ["cancel", "ЗП-4"],
+        ["dismiss", "ЗП-4"],
+      ])
     })
     it("not a conflict without cancel, nor a failed refusal without its actions", () => {
       expect(
-        label(refusal({ state: "conflict" }), row({ title: "x" }))
-      ).toBeUndefined()
+        failedActions(refusal({ state: "conflict" }), row({ title: "x" }))
+      ).toEqual([
+        ["cancel", undefined],
+        ["overwrite", "ЗП-4"],
+      ])
       expect(
-        label(refusal({ state: "failed", dismiss: noop }), row({ title: "x" }))
-      ).toBeUndefined()
+        failedActions(
+          refusal({ state: "failed", dismiss: noop }),
+          row({ title: "x" })
+        )
+      ).toEqual([
+        ["retry", undefined],
+        ["cancel", undefined],
+        ["dismiss", undefined],
+      ])
+    })
+    it("counts each judged action in the cell of the refusal", () => {
+      const cells: (string | undefined)[] = []
+      judgeActions(
+        [refusal({ state: "conflict", cancel: noop })],
+        () => row({ title: "x" }),
+        (_j, _s, _p, _w, _path, cell) => cells.push(cell)
+      )
+      expect(cells).toEqual(Array(4).fill("one-field conflict, server known"))
     })
   })
 

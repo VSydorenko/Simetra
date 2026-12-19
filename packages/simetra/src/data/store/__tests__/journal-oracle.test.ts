@@ -15,7 +15,11 @@ import {
   TAIL_SCENARIOS,
   type Step,
 } from "./journal-oracle-steps"
-import { JOURNAL_EXCEPTIONS, unknownOverBound } from "./journal-invariants"
+import {
+  ACTION_CELLS,
+  JOURNAL_EXCEPTIONS,
+  unknownOverBound,
+} from "./journal-invariants"
 import {
   EXCEPTION_JUDGES,
   NVP_STEPS,
@@ -69,6 +73,14 @@ async function runJournal(steps: readonly Step[], beforeWrite: boolean) {
   judges.finish()
   return run
 }
+
+/** A line delta settled as a refusal, then a purge of its owner: the cell «line erased». */
+const LINE_ERASED: readonly Step[] = [
+  { t: "drain" },
+  { t: "line", line: 0, field: "qty", value: 3 },
+  { t: "answer", pick: 0, how: "failed" },
+  { t: "purge", k: 0 },
+]
 
 const judgementsOf = (step: (typeof STIMULI | typeof SUB_STIMULI)[number]) =>
   journalJudgements.steps[step]
@@ -126,6 +138,14 @@ describe("journal model (Б0 #864): the judges on every step", () => {
             journalJudgements.firedBy[e][judge] ?? 0,
             `${e} never excused ${judge}`
           ).toBeGreaterThan(0)
+      // Головний гейт таблиці дій (§5.12): кожна клітинка «вид × стан ×
+      // server» має вимогливе судження по діях. Закріплений сид клітинки
+      // «дельта рядка, стерта» не досягає — її дає спрямований сценарій.
+      for (const beforeWrite of [false, true])
+        await runJournal(LINE_ERASED, beforeWrite)
+      expect(
+        ACTION_CELLS.filter((c) => journalJudgements.cells[c] === 0)
+      ).toEqual([])
     },
     BUDGET_MS
   )
@@ -242,10 +262,12 @@ describe("journal model (Б0 #864): the judges on every step", () => {
     expect(journalJudgements.judges["І-поле: виклик"]).toBeGreaterThan(0)
   })
 
-  // Стирання для суддів — лише відоме: відповідь «рядка немає» на читання
-  // ключа, чий рядок вигляд показував, чи `purge`. К3 без вигляду: відповідь
-  // «рядка немає» її відмови не стирає, тож у таблиці дій вона не стерта.
-  it("an answer «no row» for a key no view shows erases nothing", async () => {
+  // Стирання для суддів — лише відоме: перший перехід рядка вигляду в
+  // `removed`, осідання `data.mutation-erased` черги чи `purge`. К3 без
+  // вигляду: відповідь «рядка немає» лишає її відмову невідомою (Н-3), і
+  // таблиця дій її не судить.
+  it("an answer «no row» for a key no view shows leaves its refusal unknown (Н-3)", async () => {
+    resetJournalJudgements()
     for (const beforeWrite of [false, true])
       await runJournal(
         [
@@ -259,6 +281,22 @@ describe("journal model (Б0 #864): the judges on every step", () => {
         ],
         beforeWrite
       )
+    expect(
+      journalJudgements.unknown["таблиця дій"]["Н-3"] ?? 0
+    ).toBeGreaterThan(0)
+  })
+
+  // Клітинка «дельта рядка, стерта» (§5.12): дельта осіла відмовою, `purge`
+  // власника стирає її; таблиця дій судить кожну дію, ЗП-4 вибачає лише
+  // `cancel` замість `dismiss`, решта дій клітинки — вимогливо.
+  it("the action table judges a line delta a purge erased", async () => {
+    resetJournalJudgements()
+    for (const beforeWrite of [false, true])
+      await runJournal(LINE_ERASED, beforeWrite)
+    expect(journalJudgements.cells["line erased"]).toBeGreaterThan(0)
+    expect(
+      journalJudgements.firedBy["ЗП-4"]["таблиця дій"] ?? 0
+    ).toBeGreaterThan(0)
   })
 
   // Відмова `forbidden` на `run` (рядка вже немає) нічого не стирає: виклик

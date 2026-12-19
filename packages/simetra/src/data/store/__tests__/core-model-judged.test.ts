@@ -45,10 +45,11 @@ const replay = (
   )
 
 describe("the journal judges in the core runner read the facts of the run", () => {
-  // Відповідь «рядка немає» на ключ `removed` знову стирає чергу ключа (§6.5):
-  // виклик, зроблений над `removed`, стертий без переходу в `removed`, тож
-  // таблиця дій чекає `dismiss`, а не «Повторити».
-  it("an answer «no row» for a removed key erases a call made over it", async () => {
+  // Відповідь «рядка немає» на ключ `removed` знову стирає чергу ключа (§6.5),
+  // але тут вона — відповідь списку без ключа (Н-2, §5.11): виклик, зроблений
+  // над `removed`, суддям невідомо чи стертий — таблиця дій його не судить.
+  it("an answer «no row» for a removed key leaves a call made over it unknown (Н-2)", async () => {
+    resetCoreJournalJudgements()
     await replay(
       [
         { t: "move", k: 0 },
@@ -60,6 +61,9 @@ describe("the journal judges in the core runner read the facts of the run", () =
       "full",
       false
     )
+    expect(
+      coreJournalJudgements.unknown["таблиця дій"]["Н-2"] ?? 0
+    ).toBeGreaterThan(0)
   })
 
   // Стирання пари (`eraseScope`) бере ключі за мутаціями з полями в журналі,

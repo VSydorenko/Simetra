@@ -874,11 +874,21 @@ export const serverOf = (row: RowView | undefined, field: string) =>
     ? undefined
     : { value: row.values[field] }
 
+const ACTIONS: readonly ActionName[] = [
+  "retry",
+  "cancel",
+  "dismiss",
+  "overwrite",
+]
+
 /**
  * The action table (§5.12) after a step, for each refusal held in the
- * journal: the status offers exactly the actions of its kind, state and
- * `server`. Old code (ЗП-4): no `overwrite` of a one-field mutation with a
- * base; `cancel` instead of `dismiss` for an erased refusal.
+ * journal: each action — `retry`, `cancel`, `dismiss`, `overwrite` — is
+ * offered exactly when the cell of its kind, state and `server` names it, a
+ * judgement per action. Old code (ЗП-4) excuses only the actions its row
+ * names: the missing `overwrite` of a one-field mutation with a base; the
+ * missing `dismiss` and the extra `cancel` of an erased refusal. The other
+ * actions of the cell are judged demanding.
  */
 export function judgeActions(
   calls: readonly JudgedCall[],
@@ -890,6 +900,7 @@ export function judgeActions(
     const status = c.status()!
     const row = rowOf(c.key)
     const known = erasedNow(c.erased())
+    // Стирання невідоме — жодна дія клітинки не судиться: одне «невідомо» на відмову.
     if (isUnknown(known)) {
       verdict("таблиця дій", [c.subject], known, () => `call ${c.seq}`)
       continue
@@ -910,31 +921,31 @@ export function judgeActions(
     const hiddenRow =
       row !== undefined && (row.state === "removed" || row.hidden === true)
     if (hiddenRow) want.delete("retry")
-    const has = new Set<ActionName>(
-      (["retry", "cancel", "dismiss"] as const).filter(
-        (a) => status[a] !== undefined
+    const unjudgedRetry =
+      row === undefined && status.state === "failed" && !erased
+    // `overwrite` статус не пропонує: у нинішньому коді його немає (ЗП-4).
+    const has = (a: ActionName) => a !== "overwrite" && status[a] !== undefined
+    const cell = cellOf(c, status.state, erased, server)
+    for (const a of ACTIONS) {
+      if (a === "retry" && unjudgedRetry) continue
+      const wanted = want.has(a)
+      const offered = has(a)
+      verdict(
+        "таблиця дій",
+        [c.subject],
+        wanted === offered,
+        () =>
+          `call ${c.seq} ${status.state}${erased ? " erased" : ""}: ${a} ${offered ? "offered" : "not offered"}, the table ${wanted ? "names" : "does not name"} it`,
+        () => {
+          // Рядок ЗП-4 називає лише ці дії; решта дій клітинки — вимогливо.
+          if (a === "overwrite" && wanted && !offered) return "ЗП-4"
+          if (erased && a === "dismiss" && wanted && !offered) return "ЗП-4"
+          if (erased && a === "cancel" && !wanted && offered) return "ЗП-4"
+          return undefined
+        },
+        cell
       )
-    )
-    if (row === undefined && status.state === "failed" && !erased) {
-      want.delete("retry")
-      has.delete("retry")
     }
-    const key = (s: Set<ActionName>) => [...s].sort().join(",")
-    verdict(
-      "таблиця дій",
-      [c.subject],
-      key(want) === key(has),
-      () =>
-        `call ${c.seq} ${status.state}${erased ? " erased" : ""}: actions ${key(has)}, the table ${key(want)}`,
-      () => {
-        const noOverwrite = new Set(want)
-        noOverwrite.delete("overwrite")
-        if (want.has("overwrite") && key(noOverwrite) === key(has))
-          return "ЗП-4"
-        return erased && key(has) === "cancel" ? "ЗП-4" : undefined
-      },
-      cellOf(c, status.state, erased, server)
-    )
   }
 }
 
