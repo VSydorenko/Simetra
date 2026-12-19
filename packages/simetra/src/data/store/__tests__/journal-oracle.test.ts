@@ -297,6 +297,16 @@ describe("journal model (Б0 #864): the judges on every step", () => {
     ).toBeGreaterThan(0)
   })
 
+  // «Не доказ» (§5.12): судження `overwrite`, якого нинішній код не дає, не
+  // бере жоден лічильник — відмову «conflict, server відомий» на одному кроці
+  // доводять лише три дії (`retry`, `cancel`, `dismiss`).
+  it("a judgement without proof is counted by no counter", async () => {
+    resetJournalJudgements()
+    await runJournal(SCENARIOS.cas!, false)
+    expect(journalJudgements.cells["one-field conflict, server known"]).toBe(3)
+    expect(journalJudgements.judges["таблиця дій"]).toBe(3)
+  })
+
   // Клітинка «дельта рядка, стерта» (§5.12): дельта осіла відмовою, `purge`
   // власника стирає її; таблиця дій судить кожну дію, ЗП-4 вибачає лише
   // `cancel` замість `dismiss`, решта дій клітинки — вимогливо.
