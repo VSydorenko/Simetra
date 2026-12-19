@@ -28,7 +28,7 @@ import {
 import { inCommand, rejectNested } from "../hook-context"
 import { fullSink, recordingSink } from "./diagnostics-support"
 
-// Область виклику (Р-368-16): буфер, межа, одна доставка й типовий приймач.
+// Область виклику: буфер, межа, одна доставка й типовий приймач.
 
 const late = { name: "runtime.late-action", attempt: 1 } as const
 
@@ -48,7 +48,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe("call scope (Р-368-16)", () => {
+describe("call scope", () => {
   it("reserves two of 64 places: 62 details, the overflow and the completion event", () => {
     expect(CALL_RECORDS_MAX).toBe(64)
     expect(CALL_DETAILS_MAX).toBe(62)

@@ -817,7 +817,7 @@ describe("command runtime over the engine target", () => {
     )
   })
 
-  // І-368-6: гейт — перший оператор, роль до нього не перемикається. Вхід,
+  // Гейт — перший оператор, роль до нього не перемикається. Вхід,
   // привілейований і без членства в ролі команд, дістає `privileged-login`, а
   // не `internal` від відмови `SET LOCAL ROLE`.
   it("login gate: a privileged login without the command role is privileged-login, not internal", async () => {
@@ -831,7 +831,7 @@ describe("command runtime over the engine target", () => {
     )
   })
 
-  // І-368-7: членство доводить факт `pg_has_role(…, 'SET')`, а не помилка
+  // Членство доводить факт `pg_has_role(…, 'SET')`, а не помилка
   // `SET LOCAL ROLE`; грант без `SET` — `false` в тій самій транзакції.
   it("membership of the request role with SET FALSE is read-role-missing, and readFallback replaces it", async () => {
     await withRuntimeLogin(

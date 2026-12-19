@@ -45,6 +45,14 @@ touch it (§ 6).
 - The oracle is a literal, not the constant the mutation changes. A mutation
   that stays green may be equivalent: first check whether the form can tell
   the behaviours apart.
+- A mutation list for a block names every invariant of the plan, and each
+  mutation's `--filter` is the test file that must kill it: a mutation pinned
+  to another file "survives" falsely.
+- Each gate of a fact gets its own narrow test: an exhaustive oracle that a
+  second gate also satisfies leaves a mutation of the first gate green.
+- A `vi.fn` spy that returns a promise handles that promise itself, so a test
+  of "an asynchronous rejection is ignored" can be green before the fix; the
+  red run at the base commit is what catches it.
 - The oracle must be able to see the defect and must not share code with the
   side under test: a verify built on the same SQL as the rebuild is a
   tautology; a leak check reads the raw Postgres error, because the command

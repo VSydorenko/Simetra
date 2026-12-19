@@ -1,7 +1,8 @@
 /**
- * Модель вичерпного оракула кінця транзакції (план #368): вирок Р-368-10
- * (рядки В1–В9) з кодами-літералами спеки П4 §6.5, §6.10 — чиста функція
- * комбінації добутку й журнал за подією, за рішеннями архітекторки П1–П10.
+ * Модель вичерпного оракула кінця транзакції: вирок — таблиця
+ * `docs/architecture/server-transaction.md` «Вирок і власник кінця
+ * транзакції» (рядки В1–В9) з кодами-літералами спеки П4 §6.5, §6.10 — чиста
+ * функція комбінації добутку й журнал за подією.
  * Файл нічого не імпортує з `src`: його читають як специфікацію, а оракул
  * (`db-transaction-oracle.test.ts`) звіряє з ним журнал фейку порту.
  */
@@ -17,7 +18,7 @@ export type Site = "connect" | "begin" | "setup" | "body" | "prelude"
 /**
  * Вихід тіла. `threw-other` — виняток-об'єкт, що не `CommandFailure`;
  * `threw-undefined` — кидок значення, що не `Error` (`throw undefined`,
- * `Promise.reject()`): за правилом той самий виняток тіла (В3, П10).
+ * `Promise.reject()`): за правилом той самий виняток тіла (В3).
  */
 export type Exit =
   "returned" | "threw-failure" | "threw-other" | "threw-undefined" | "abort"
@@ -44,7 +45,7 @@ export type OpState =
  * Чим тіло діє через збережену ручку після виходу (стан `late`). `ctx` —
  * збережений контекст хука (`misuse`): в активному кадрі команди — пізня дія
  * черги (відмова `refuse`) і діагностика `hook`; поза кадром чи після кінця
- * команди — лише діагностика `hook` (рішення архітекторки 18.12, Q2).
+ * команди — лише діагностика `hook`.
  */
 export type LateMethod = "send" | "asRole" | "abort" | "close" | "ctx"
 export type Kind =
@@ -68,7 +69,7 @@ export type RollbackAnswer = "tag-ROLLBACK" | "tag-other" | "throw"
 /**
  * Бюджет на виході тіла: цілий, частково витрачений (нижча межа перед
  * наступним оператором, у `write` — і перед `COMMIT`), вичерпаний. У
- * читанні (`ReadBudget`, П6) вичерпаний бюджет настає ще до оператора `x`:
+ * читанні (`ReadBudget`) вичерпаний бюджет настає ще до оператора `x`:
  * той відмовляє `BudgetExpired` без порту (стан `done` — тіло бачить
  * відмову, `queued` — її бачить лише злив).
  */
@@ -78,7 +79,7 @@ export type Clock = "in-budget" | "partial" | "exhausted"
 export type RetryCode = "40001" | "40P01"
 
 /**
- * Спроба 1 перед комбінацією (лише `write`, рішення архітекторки 16.12):
+ * Спроба 1 перед комбінацією (лише `write`):
  * оператор `x` чи `COMMIT` відповів кодом повтору. Наслідок — за чинною
  * семантикою повтору: `retried` — спроба 2 і є комбінацією добутку;
  * `exhausted` — спроба 2, остання, відповіла так само; `pause-over` — пауза
@@ -104,7 +105,7 @@ export interface Eager {
   late: LateMethod | undefined
   /**
    * Пізня дія — з коду поза кадром команди (лише `write`): мітка «з журналу»
-   * не залежить від кадру (рішення архітекторки 18.12).
+   * не залежить від кадру.
    */
   outside?: true
   clock: Clock
@@ -127,7 +128,7 @@ export interface Lazy {
    * (`await`) і після макрозадачі (завдання планувальника). Вирок від хоста
    * не залежить: пакет приходить після долі з'єднання й поза кадром, виклик
    * рантайму з приймача — нова команда, а запис після доставки йде нікуди
-   * (Р-368-16, рядки Р-368-7 (14), (21)).
+   * (спека журналу «Сервер» §5.2).
    */
   hostLog: boolean
   releaseThrows: boolean
@@ -179,7 +180,7 @@ export const SHELL_ENTRY = Symbol("shell entry")
 export const HOOK_ENTRY = Symbol("hook entry")
 export const HOOK_ENTRY_MESSAGE = "hook context used outside its hook"
 
-// --- вирок Р-368-10 ----------------------------------------------------------
+// --- вирок -------------------------------------------------------------------
 
 export type Row = "В1" | "В2" | "В3" | "В4" | "В5" | "В6" | "В7" | "В8" | "В9"
 
@@ -217,7 +218,7 @@ const atAttempt = (attempt: number, values: readonly unknown[]): Wanted[] =>
 export interface Seen {
   /**
    * Скільки пізніх дій черги тіло зробило після свого виходу й до доставки
-   * пакета виклику: запис після доставки йде нікуди (Р-368-16).
+   * пакета виклику: запис після доставки йде нікуди.
    */
   lateActions: number
   /** Скільки разів тіло скористалося збереженим `ctx` після виходу й до доставки. */
@@ -358,12 +359,12 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
   }
 }
 
-/** Вирок Р-368-10 однієї спроби для комбінації добутку й порядку пізньої дії. */
+/** Вирок однієї спроби для комбінації добутку й порядку пізньої дії. */
 function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   const calls = ["connect"]
   const logs: unknown[] = []
   if (lazy.releaseThrows && e.site !== "connect") logs.push(RELEASE_ERROR)
-  // Пізня дія (П9, Р-368-17): відмовлені дії тіла після виходу — щонайбільше
+  // Пізня дія: відмовлені дії тіла після виходу — щонайбільше
   // один запис оболонки на чергу, коли тіло не кинуло (повернулось чи
   // `abort` ручкою), до межі й після; тіло кинуло — без запису.
   if ((e.exit === "returned" || e.exit === "abort") && seen.lateActions > 0) {
@@ -371,7 +372,7 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   }
   // Діагностика `misuse` — безумовно, за кожен пізній виклик `ctx`.
   for (let i = 0; i < seen.hookEntries; i++) logs.push(HOOK_ENTRY)
-  // Виняток тіла, що не `CommandFailure`, — запис у кожному рядку (П10), не
+  // Виняток тіла, що не `CommandFailure`, — запис у кожному рядку, не
   // лише в В3: і тоді, коли пам'ять уже вирішила відмову.
   if (e.exit === "threw-other") logs.push(BODY_ERROR)
   if (e.exit === "threw-undefined") logs.push(undefined)
@@ -423,7 +424,7 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   }
 
   if (e.site === "connect") {
-    // В1 (П1): відмова `connect()` без SQLSTATE — `command.unavailable` і
+    // В1: відмова `connect()` без SQLSTATE — `command.unavailable` і
     // журнал; з SQLSTATE — мапер, як відмова будь-якого оператора.
     const failure = kind as Exclude<Kind, "ok">
     if (kind === "lost" || kind === "no-sqlstate") {
@@ -453,7 +454,7 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   }
   const abort = { code: BODY_CODES.abort, destroy: false }
   const returned = e.exit === "returned"
-  // П6: `BudgetExpired` — не відмова оператора (Р-368-3): `x` до порту не
+  // `BudgetExpired` — не відмова оператора: `x` до порту не
   // йде, а пам'ять лишається порожньою. Тіло, що ловить, дає значення;
   // тіло, що кидає її далі (`threw-failure` у стані `done`), — В3 з її кодом.
   const readExpired = !isWrite(e.mode) && e.clock === "exhausted"
@@ -519,7 +520,7 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   if (e.exit === "threw-other" || e.exit === "threw-undefined") {
     return end("В3", "command.internal")
   }
-  // В5 старше за В4 (П2): вичерпаний бюджет вирішує й тоді, коли тіло
+  // В5 старше за В4: вичерпаний бюджет вирішує й тоді, коли тіло
   // лишило роботу; запис про пізню дію лишається (журнал — за подією).
   if (isWrite(e.mode) && e.clock === "exhausted") {
     return end("В5", "command.timeout")
@@ -527,7 +528,7 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   const leftWork =
     (e.state === "late" || e.state === "done-late" || e.state === "then") &&
     seen.lateBeforeBoundary
-  // Крок 3 (П7): нижча межа — лише коли пам'ять і ознака порожні й далі йде
+  // Крок 3: нижча межа — лише коли пам'ять і ознака порожні й далі йде
   // `COMMIT`; пізня дія, поставлена вже під час прелюдії, ставить ознаку
   // після неї.
   if (

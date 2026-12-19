@@ -9,8 +9,7 @@ import { catalog } from "./fixtures"
 
 // Межа виклику над справжнім кінцем оболонки (І-Ж2-2, І-Ж2-9): стан
 // транзакції ставить `Transaction`, а не тест; виняток виходить із кінця
-// (стан, що кидає на доступі до каталогу, як у І-368-20) чи з коду після
-// нього (місце `settleOutcome` і запуску `afterCommit`).
+// (стан, що кидає на доступі до каталогу) чи з коду після нього (місце `settleOutcome` і запуску `afterCommit`).
 
 const MODES = ["write", "read", "snapshot"] as const
 type Mode = (typeof MODES)[number]

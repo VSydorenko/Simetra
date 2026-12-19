@@ -179,9 +179,8 @@ CallContext     = { requestId: string, traceparent?: string }
 
 ### 5.2 #368 Буфер і доставка
 
-Блок #368 будує оболонку транзакції; тут — лише її межа з журналом
-(ADR-0172). Опція `log` і тип `LogEntry` зникають; `createCommandRuntime`
-отримує `diagnostics?: DiagnosticSink`. Designer передає свій приймач
+Оболонка транзакції (`db-transaction.ts`); тут — лише її межа з журналом
+(ADR-0172). `createCommandRuntime` бере `diagnostics?: DiagnosticSink`. Designer передає свій приймач
 (`runtimeDiagnostics`; абзац «Designer» у §5.4, без прапорця). Без неї — типовий приймач T3: кожна
 подія рівня `warn` і `error` — `console.error` одним JSON-рядком події, без
 причини для оператора.
@@ -195,7 +194,7 @@ T3 стають подіями подробиць:
 | помилка бази, яку `logsDatabaseError` судить для журналу (Ж2 розширює правило) | `runtime.database-error` |
 | виняток хука, `misuse` контексту хука | `runtime.hook-error` |
 | аномалія відповіді бази: `COMMIT` відповів іншим тегом, відповідь не тієї форми, аномалія черги | `runtime.database-error` без `database.sqlstate`, причина `exception` |
-| пізня дія ручки транзакції — місце, яке створює #368 | `runtime.late-action`, щонайбільше одна на чергу |
+| пізня дія ручки транзакції | `runtime.late-action`, щонайбільше одна на чергу |
 | виняток звільнення з'єднання (після `COMMIT` чи після відкату) | `runtime.release-error` |
 | виняток `afterCommit` чи відмова `defer` | `runtime.after-commit-error` |
 | перевірка на створенні рантайму (`inspect`), помилки частин `readParts` | ті самі імена, `callId` виклику `start` чи `readParts` |
@@ -213,7 +212,7 @@ T3 стають подіями подробиць:
 Буфер виклику — до 64 записів; місце для події завершення (Ж2) і
 `runtime.buffer-overflow` зарезервоване. Пакет, не доставлений через
 падіння процесу, губиться (ADR-0172). Виклик рантайму з приймача — нова
-незалежна команда, а не `command.nested`. Страж джерел #368: жодного
+незалежна команда, а не `command.nested`. Страж джерел: жодного
 виклику приймача всередині тіла транзакції.
 
 Між #368 і Ж4 шаблон не передає рантайму опції `diagnostics`: діє типовий приймач.
@@ -353,9 +352,11 @@ string` (без неї — UUID на HTTP-запит) і передає `CallCon
 `AgentToolError`. Подію `agent.call` і опцію `diagnostics` MCP-входу будує
 Ж4. Журналу через MCP `notifications/message` немає (ADR-0172).
 
-**Designer (ADR-0173).** Приймач designer (будує #368) пише в stderr
+**Designer (ADR-0173).** Приймач designer пише в stderr
 (stdout — канал протоколу MCP) по рядку JSON на подію: усі поля події й для
-`runtime.hook-error` та `runtime.internal-error` — `name` і `message` причини. Ж3 додає прапорець CLI
+`runtime.hook-error` та `runtime.internal-error` — `name` і `message` причини,
+коли вона — виняток (`cause.kind` `exception`); текст бази без прапорця не
+друкується. Ж3 додає прапорець CLI
 `--full-database-errors`: тоді й причину для оператора
 `runtime.database-error` цілком. Помилка інструмента даних designer несе
 `requestId`.
