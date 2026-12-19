@@ -270,7 +270,7 @@ describe("useMutation", () => {
     expect(mount(holder, () => useMutation(undefined)).last()).toBeUndefined()
     const foreign: Mutation = {
       id: "m0",
-      settled: Promise.resolve({ ok: true, rows: [] }),
+      settled: Promise.resolve({ ok: true, key: undefined, rows: [] }),
     }
     const quiet = console.error
     console.error = () => {}

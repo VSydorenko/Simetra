@@ -137,6 +137,33 @@ describe("write-back without a full row", () => {
     expect(keysOf(sent.find((r) => !isCard(r))!.query)).toEqual([K])
   })
 
+  // Ключ результату `update` і `markDeletion` — ключ цілі (специфікація
+  // станів хоста §5.8).
+  it("update and markDeletion settle with the key of their target", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    const updated = await h.core.update(
+      TASK,
+      K,
+      { title: "new" },
+      { expectedVersion: version }
+    ).settled
+    expect(updated).toEqual({
+      ok: true,
+      key: K,
+      rows: [expect.objectContaining({ key: K })],
+    })
+    await settle()
+    const marked = await h.core.markDeletion(TASK, K, true, {
+      expectedVersion: shown(rowOf(card)).version,
+    }).settled
+    expect(marked).toEqual({
+      ok: true,
+      key: K,
+      rows: [expect.objectContaining({ key: K })],
+    })
+  })
+
   it("a key without an owner settles from the run row with no read", async () => {
     const h = harness()
     seed(h.fake, 1, 1)
@@ -173,7 +200,7 @@ describe("write-back without a full row", () => {
     )
     // Значень іншої епохи немає, а перечитування ключа без власника нічого
     // не пише (спека П4-B §7.2): осідання без читання.
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     await settle()
     expect(h.fake.log.slice(reads)).toHaveLength(0)
     expect(h.inspect.rowCount()).toBe(1)
@@ -190,7 +217,7 @@ describe("write-back without a full row", () => {
       { title: "new" },
       { expectedVersion: h.fake.row(TASK, K)!.version }
     )
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     await settle()
     expect(h.fake.log).toHaveLength(0)
     expect(h.inspect.rowCount()).toBe(0)
@@ -212,7 +239,7 @@ describe("write-back without a full row", () => {
       { title: "new" },
       { expectedVersion: version }
     )
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     await settle()
     expect(h.fake.log.length).toBe(reads)
     // Без write-back: рядок сховища лишається тим, що було до запису.
@@ -238,7 +265,7 @@ describe("write-back without a full row", () => {
     await settle()
     h.fake.take().fail("command.internal")
     await settle()
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     expect(shown(rowOf(card))).toMatchObject({
       state: "stale",
       values: { title: "t1" },
@@ -261,7 +288,7 @@ describe("write-back without a full row", () => {
     await settle()
     vi.advanceTimersByTime(5_000)
     await settle()
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     const stored = () => coreInternals(h.core).objects.get(TASK)!.rows.get(K)!
     expect(stored().stale.minVersion).toBeDefined()
     // Лише політ підтвердження: решта читань тримається, тож картка мітки не знімає.
@@ -318,7 +345,7 @@ describe("write-back without a full row", () => {
     expect(shown(rowOf(card)).state).toBe("pending")
     vi.advanceTimersByTime(1)
     await settle()
-    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(result).toEqual({ ok: true, key: K, rows: [undefined] })
     expect(shown(rowOf(card))).toMatchObject({ state: "stale" })
     // Перечитування триває: пізня відповідь пише рядок, мутації вже немає.
     h.fake.hold = undefined
@@ -371,7 +398,7 @@ describe("write-back without a full row", () => {
     await settle()
     h.fake.take().fail("command.internal")
     await settle()
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     expect(shown(rowOf(card))).toMatchObject({
       state: "stale",
       values: { title: "t1" },
@@ -404,7 +431,7 @@ describe("write-back without a full row", () => {
     h.fake.epoch = EPOCH
     reread.answer()
     await settle()
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     expect(shown(rowOf(card))).toMatchObject({ values: { title: "t1" } })
   })
 
@@ -489,7 +516,7 @@ describe("write-back without a full row", () => {
     const reads = keyReads(h.fake).length
     h.port.release()
     await settle()
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     // Ключ без власника осідає з відповіді `run` (відповідь архітекторки,
     // правило (c)): перечитувати нема для кого.
     expect(keyReads(h.fake).length).toBe(reads)
@@ -513,7 +540,7 @@ describe("write-back without a full row", () => {
     h.core.commit((w) => w.purge(TASK, { keys: [key(2)] }), h.core.token())
     h.port.release()
     await settle()
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
   })
 
   it("a tombstone newer than the attempt refuses the write also when a later read brought the key back", async () => {
@@ -537,7 +564,7 @@ describe("write-back without a full row", () => {
     const reads = keyReads(h.fake).length
     h.port.release()
     await settle()
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     expect(keyReads(h.fake).length).toBe(reads + 1)
     expect(card.getSnapshot().status).toBe("purged")
   })
@@ -588,7 +615,7 @@ describe("write-back without a full row", () => {
     await settle()
     // Перечитування після `hide` повертає рядок у сховище, але `settled`
     // рядка новішої за спробу позначки не віддає (§7.1).
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     expect(shown(rowOf(card))).toMatchObject({
       state: "synced",
       values: { title: "new" },
@@ -611,7 +638,7 @@ describe("write-back without a full row", () => {
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
   })
 
   it("a hide of a key without an owner in flight settles with rows [undefined]", async () => {
@@ -627,7 +654,7 @@ describe("write-back without a full row", () => {
     await settle()
     h.core.commit((w) => w.hide(TASK, [K]), h.core.token())
     h.port.release()
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     await settle()
     expect(h.fake.log).toHaveLength(0)
   })
@@ -810,7 +837,7 @@ describe("mutation actions", () => {
     const reads = keyReads(h.fake).length
     h.port.release()
     await settle()
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     expect(rowOf(card)).toEqual({ key: K, state: "removed" })
     expect(keyReads(h.fake).length).toBe(reads)
     expect(h.inspect.serviceSizes().journal).toBe(0)

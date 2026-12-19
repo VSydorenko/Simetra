@@ -326,7 +326,7 @@ describe("perform: dispatch", () => {
     const m = t.h.core.perform(TASK, "markDeletion", t.target(1), {
       mark: true,
     })
-    expect((await m.settled).ok).toBe(true)
+    expect(await m.settled).toMatchObject({ ok: true, key: key(1) })
     await settle()
     expect(t.runs).toHaveLength(1)
     expect(t.row(1).values.deletionMark).toBe(true)
@@ -338,7 +338,11 @@ describe("perform: dispatch", () => {
     const m = t.h.core.perform(TASK, "markDeletion", t.target(1), {
       mark: false,
     })
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({
+      ok: true,
+      key: key(1),
+      rows: [undefined],
+    })
     expect(t.runs).toHaveLength(0)
     t.unsubscribe()
   })
@@ -458,6 +462,8 @@ describe("perform: selection", () => {
     expect(new Set(ms.map((m: Mutation) => m.id)).size).toBe(2)
     const results = await Promise.all(ms.map((m: Mutation) => m.settled))
     expect(results.every((r) => r.ok)).toBe(true)
+    // Ключ результату — ключ своєї цілі (специфікація станів хоста §5.8).
+    expect(results.map((r) => r.ok && r.key)).toEqual([key(2), key(1)])
     await settle()
     expect(t.runs).toHaveLength(2)
     expect(t.row(1).values.title).toBe("same")
@@ -475,7 +481,8 @@ describe("perform: selection", () => {
       { mark: true }
     )
     const results = await Promise.all(ms.map((m: Mutation) => m.settled))
-    expect(results[1]).toEqual({ ok: true, rows: [undefined] })
+    expect(results[0]).toMatchObject({ ok: true, key: key(1) })
+    expect(results[1]).toEqual({ ok: true, key: key(3), rows: [undefined] })
     expect(t.runs).toHaveLength(1)
     t.unsubscribe()
   })

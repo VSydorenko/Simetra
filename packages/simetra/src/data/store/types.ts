@@ -87,9 +87,20 @@ export type MutationResult =
   | {
       readonly ok: true
       /**
+       * The key of the mutation's row (host states spec §5.8): the target of
+       * `update`, `markDeletion` and `perform` over a row (a local `noop`
+       * too); the id the writer generated for `create`, even when the row is
+       * rejected or absent; for a `create` of a scope kind root, the id of
+       * the one `create` change of the root object in the answer —
+       * `undefined` when there is not exactly one.
+       */
+      readonly key: Key | undefined
+      /**
        * One row per operation: the confirmed row, or `undefined` when the
        * answer carried none that could be shown — no `rows`, a key with a
-       * tombstone or a mark newer than the attempt, a re-read that failed.
+       * tombstone or a mark newer than the attempt, a re-read that failed,
+       * or a store slot of the row that is `hidden` or `removed` at the
+       * moment of the settle (the same rule as `RowView`).
        */
       readonly rows: readonly (ServerRow | undefined)[]
     }

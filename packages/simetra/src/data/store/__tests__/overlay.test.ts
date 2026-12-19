@@ -633,7 +633,7 @@ describe("the key queue (§7.1)", () => {
     ])
     h.port.release()
     await settle()
-    expect(await first.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await first.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     expect(h.port.runs).toBe(2)
   })
 

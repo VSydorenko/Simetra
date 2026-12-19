@@ -1825,7 +1825,7 @@ describe("reads in flight during a narrowing", () => {
     port.release()
     const result = await settled
     await settle()
-    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(result).toEqual({ ok: true, key: key(1), rows: [undefined] })
     expect(rowsOf(h.core).get(key(1))).toBeUndefined()
   })
 })

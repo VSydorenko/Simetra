@@ -326,8 +326,21 @@ interface Attempt {
     | undefined
   /** The status of the mutation once it is outside the journal. */
   readonly outside: Outside
-  resolve(result: MutationResult): void
+  /**
+   * The `key` of an `ok` result (host states spec §5.8): the key of the
+   * entry; a root `create` has none until its answer names the root.
+   */
+  key: Key | undefined
+  resolve(result: Settle): void
 }
+
+/**
+ * What a settle path hands {@link Attempt.resolve}: the `key` and the slot
+ * rule of `rows` are added there, once for every path (host states spec §5.8).
+ */
+type Settle =
+  | { readonly ok: true; readonly rows: readonly (ServerRow | undefined)[] }
+  | Extract<MutationResult, { ok: false }>
 
 /** The own mutation of a row view: its write mode and its actions. */
 export interface OwnMutation {
@@ -859,10 +872,20 @@ export function createOverlay(deps: {
       lines: undefined,
       ran: undefined,
       outside: outside(id),
+      // Локальний ключ слота кореня — лише адреса журналу, не ключ рядка.
+      key: entry.root ? undefined : entry.key,
       resolve(result) {
         if (!unsettled.delete(attempt)) return
         attempt.live = false
-        attempt.result = Object.freeze(result)
+        attempt.result = Object.freeze(
+          result.ok
+            ? {
+                ok: true,
+                key: attempt.key,
+                rows: result.rows,
+              }
+            : result
+        )
         resolve(attempt.result)
         statusChanged()
       },
@@ -1195,7 +1218,7 @@ export function createOverlay(deps: {
   }
 
   /** A cancelled delta: erased before its `run`, `ok` without a row after it. */
-  const cancelled = (attempt: Attempt): MutationResult =>
+  const cancelled = (attempt: Attempt): Settle =>
     attempt.ran !== undefined
       ? { ok: true, rows: [undefined] }
       : { ok: false, error: erasedError(attempt.entry) }
@@ -1420,6 +1443,8 @@ export function createOverlay(deps: {
     result: CoreRunResult,
     local = false
   ) {
+    // Ключ кореня — з відповіді, на кожному шляху осідання `ok` нижче.
+    if (entry.root && result.ok) attempt.key = rootKeyOf(entry, result)
     // Скасовано чи закрито: відповідь нічого не пише (токен спроби). Ключ
     // спроба тримала до цієї відповіді: дві спроби ключа разом не летять.
     if (!attempt.live && !afterCancel()) {
@@ -1646,6 +1671,25 @@ export function createOverlay(deps: {
       outbox.push(() => deps.readRights())
     }
     return skipped === undefined || skipped.length > 0 ? undefined : row
+  }
+
+  /**
+   * The key of a root `create` (host states spec §5.8): the id of the one
+   * `create` change of the root object in the answer of its `run` — the
+   * answer budget does not cut `changes`; none when there is not exactly one.
+   */
+  function rootKeyOf(
+    entry: JournalEntry,
+    answer: Extract<CoreRunResult, { ok: true }>
+  ): Key | undefined {
+    const ref = objectOf(entry.object).ref
+    const created = answer.changes.filter(
+      (c) =>
+        c.operation === "create" &&
+        c.object.kind === ref.kind &&
+        c.object.name === ref.name
+    )
+    return created.length === 1 ? created[0]!.id : undefined
   }
 
   /**
