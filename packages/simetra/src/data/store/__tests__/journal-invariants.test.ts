@@ -664,6 +664,33 @@ describe("the classifier of model facts (§5.11): erased, kept, unknown", () => 
     expect(c.of(b)).toEqual({ kind: "erased", step: 1 })
   })
 
+  // Н-5 вузький: пара стирає лише черги, чий ключ міг мати її скоуп від
+  // виклику; ключ, що від старту мав лише інший скоуп, лишається «не стерто».
+  it("unknown Н-5: a pair purge only for a key that could have had its scope since the call", () => {
+    const { c, make } = setup()
+    // Мить перед викликами й мить після: скоупи ключів на фейку.
+    const scoped = () =>
+      c.observe({
+        statuses: new Map(),
+        rows: new Map(),
+        answers: [],
+        scopes: new Map<Key, (string | undefined)[]>([
+          [K, ["s1"]],
+          ["k2", ["s2"]],
+          ["k3", [undefined]],
+        ]),
+      })
+    scoped()
+    const a = make()
+    const b = make("k2")
+    const d = make("k3")
+    scoped()
+    c.purgeScope("s2")
+    expect(c.of(a)).toEqual({ kind: "kept" })
+    expect(c.of(b)).toEqual({ kind: "unknown", cause: "Н-5", step: 0 })
+    expect(c.of(d)).toEqual({ kind: "unknown", cause: "Н-5", step: 0 })
+  })
+
   describe("the re-read holds the key: held, free, unknown Н-4", () => {
     const card = (key: Key) =>
       ({ query: { object: {}, id: key } }) as unknown as FakeReadLog
