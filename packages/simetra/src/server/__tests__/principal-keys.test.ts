@@ -275,6 +275,7 @@ describe("the key issue row through the data handler", () => {
     },
   }
   // Рантайм, що віддає рядок `row` без бази: обробник судить лише його.
+  const CONTEXT = { requestId: "keys-request-1" }
   const handlerWith = async (row: Record<string, unknown>) => {
     const { runtime } = await setup(undefined, { catalog: keysCatalog })
     const log = handlerRecorder()
@@ -295,8 +296,8 @@ describe("the key issue row through the data handler", () => {
 
   it("sends the issue row as it is, not as a row of the catalog", async () => {
     const { handle, log } = await handlerWith(issued)
-    expect(await handle(session, request, SAME_ORIGIN)).toEqual({
-      requestId: expect.any(String),
+    expect(await handle(session, request, SAME_ORIGIN, CONTEXT)).toEqual({
+      requestId: CONTEXT.requestId,
       ok: true,
       value: {
         rows: [issued],
@@ -311,8 +312,8 @@ describe("the key issue row through the data handler", () => {
 
   it("an issue row of a wrong shape is command.internal, the key kept out of the log", async () => {
     const { handle, log } = await handlerWith({ ...issued, kind: "other" })
-    expect(await handle(session, request, SAME_ORIGIN)).toEqual({
-      requestId: expect.any(String),
+    expect(await handle(session, request, SAME_ORIGIN, CONTEXT)).toEqual({
+      requestId: CONTEXT.requestId,
       ok: false,
       error: { code: "command.internal" },
       serverHash: keysCatalog.snapshotHash,

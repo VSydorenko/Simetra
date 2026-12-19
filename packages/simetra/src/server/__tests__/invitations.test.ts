@@ -302,6 +302,8 @@ describe("the issue row through the data handler", () => {
     objects: [client, invitedMember],
   })
 
+  const CONTEXT = { requestId: "invitations-request-1" }
+
   it("a mixed batch over the budget: the catalog row cut, the issue row whole", async () => {
     fixedSecret()
     const big = "x".repeat(RESPONSE_BUDGET_BYTES)
@@ -347,12 +349,13 @@ describe("the issue row through the data handler", () => {
           },
         },
       },
-      SAME_ORIGIN
+      SAME_ORIGIN,
+      CONTEXT
     )
     expect(log.causes()).toHaveLength(0)
     expect(dataResponseSchema.parse(response)).toStrictEqual(response)
     expect(response).toEqual({
-      requestId: expect.any(String),
+      requestId: CONTEXT.requestId,
       ok: true,
       value: {
         rows: [
