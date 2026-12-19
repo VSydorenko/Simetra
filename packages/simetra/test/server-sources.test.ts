@@ -341,17 +341,46 @@ describe("src/server sources", () => {
     // (обчислюваний ключ) — не знахідка.
     const sinkNames = (sf: ts.SourceFile): Set<string> => {
       const names = new Set(["diagnostics"])
+      const isSinkType = (t: ts.TypeNode | undefined) =>
+        t !== undefined && /\bDiagnosticSink\b/.test(t.getText())
+      // Перейменований імпорт типового приймача: `import { defaultSink as d }`.
+      for (const st of sf.statements) {
+        const bindings = ts.isImportDeclaration(st)
+          ? st.importClause?.namedBindings
+          : undefined
+        if (bindings !== undefined && ts.isNamedImports(bindings))
+          for (const e of bindings.elements)
+            if ((e.propertyName ?? e.name).text === "defaultSink")
+              names.add(e.name.text)
+      }
       walk(sf, (n) => {
         if (
           (ts.isParameter(n) ||
             ts.isVariableDeclaration(n) ||
             ts.isPropertyDeclaration(n)) &&
           ts.isIdentifier(n.name) &&
-          (n.type?.getText() === "DiagnosticSink" ||
+          (isSinkType(n.type) ||
             (n.initializer !== undefined &&
               /\b(?:diagnostics|defaultSink)\b/.test(n.initializer.getText())))
         )
           names.add(n.name.text)
+        // Деструктуризація: `{ diagnostics: s }`, `{ sink }: { sink: DiagnosticSink }`.
+        if (ts.isBindingElement(n) && ts.isIdentifier(n.name)) {
+          const key = (n.propertyName ?? n.name).getText()
+          const pattern = n.parent.parent
+          const declared =
+            (ts.isParameter(pattern) || ts.isVariableDeclaration(pattern)) &&
+            pattern.type !== undefined &&
+            ts.isTypeLiteralNode(pattern.type) &&
+            pattern.type.members.some(
+              (m) =>
+                ts.isPropertySignature(m) &&
+                m.name.getText() === key &&
+                isSinkType(m.type)
+            )
+          if (key === "diagnostics" || key === "defaultSink" || declared)
+            names.add(n.name.text)
+        }
       })
       return names
     }
@@ -429,6 +458,16 @@ describe("src/server sources", () => {
         "s([])",
         "options.diagnostics([])",
       ])
+      expect(
+        sinkCalls(
+          fixture(
+            "const { diagnostics: s } = o\ns([])\n" +
+              "function f({ sink }: { sink: DiagnosticSink }) { sink([]) }\n" +
+              "function g(q: DiagnosticSink | undefined) { q?.([]) }\n" +
+              'import { defaultSink as d } from "./m"\nd([])'
+          )
+        )
+      ).toEqual(["s([])", "sink([])", "q?.([])", "d([])"])
       expect(sinkCalls(fixture("function f(x: Foo) { x([]) }"))).toEqual([])
       expect(
         logHits(fixture("log(entry)\nstate.log(e)\nthis.state.log"))
