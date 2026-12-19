@@ -158,11 +158,14 @@ export class CallJournal {
   }
 
   /**
-   * Вхід спроби до `BEGIN` (лише кінець оболонки): стан `none`, доки `BEGIN`
-   * не надіслано; `writes` — рядок режиму `commitFailure: "judge"`.
+   * `BEGIN` пішов до порту (лише кінець оболонки): починається остання
+   * транзакція виклику — її стан, номер спроби й ознака; `writes` — рядок
+   * режиму `commitFailure: "judge"`. Спроба, що не надіслала `BEGIN`
+   * (зокрема збій `connect` повтору), лишає факти попередньої; `none` —
+   * лише коли виклик не надіслав жодного `BEGIN`.
    */
-  enterAttempt(attempt: number, writes: boolean): void {
-    this.#transaction = "none"
+  beginTransaction(attempt: number, writes: boolean): void {
+    this.#transaction = "begun"
     this.#attempt = attempt
     this.#writes = writes
   }

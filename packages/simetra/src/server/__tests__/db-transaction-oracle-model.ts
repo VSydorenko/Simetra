@@ -346,6 +346,9 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
       // витрачених спробою 1 40 с — вичерпаний.
       const clock = prior.spent && e.clock === "partial" ? "exhausted" : e.clock
       const next = attemptVerdict({ ...e, clock, prior: undefined }, lazy, seen)
+      // Спроба 2 без `BEGIN` (збій `connect`) лишає факти спроби 1: її
+      // `BEGIN` пішов, кінець — відкат; `none` — лише без жодного `BEGIN`.
+      if (e.site === "connect") next.result.transaction = "rolled_back"
       return {
         ...next,
         calls: [...one, ...next.calls],

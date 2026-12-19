@@ -68,8 +68,8 @@ describe("the transaction state of a call (Р-Ж2-1, І-Ж2-3)", () => {
     const refused = stateOf(undefined, () => ({ error: lost }))
     expect((await seen(() => write(refused.state))).transaction).toEqual({
       state: "none",
-      attempt: 1,
-      writes: true,
+      attempt: 0,
+      writes: false,
       sent: false,
     })
     // Бюджет вичерпано до `BEGIN`: оператор не йде до порту.
@@ -160,7 +160,37 @@ describe("the transaction state of a call (Р-Ж2-1, І-Ж2-3)", () => {
       await write(stateOf().state)
       await write(stateOf(undefined, () => ({ error: lost })).state)
     })
-    expect(second.transaction.state).toBe("none")
+    // Спроба без `BEGIN` лишає факти попередньої транзакції (committed).
+    expect(second.transaction).toMatchObject({ state: "committed" })
+  })
+
+  it("a retry whose connect fails keeps the facts of the previous attempt: rolled_back, attempt 1", async () => {
+    let connects = 0
+    const { state } = stateOf(
+      (text) =>
+        text.startsWith("BEGIN")
+          ? undefined
+          : text.startsWith("SELECT") || text === "x"
+            ? { error: { code: "40001", message: "serialize" } }
+            : undefined,
+      () => (++connects === 2 ? { error: lost } : undefined),
+      { maxAttempts: 2 }
+    )
+    const { transaction, result } = await seen(() =>
+      inTransaction(state, "write", WRITE, async ({ send }) => {
+        await send({ text: "x", params: [] })
+      }).then(valueOrThrow)
+    )
+    expect(connects).toBe(2)
+    expect((result.error as CommandFailure).error.code).toBe(
+      "command.unavailable"
+    )
+    expect(transaction).toEqual({
+      state: "rolled_back",
+      attempt: 1,
+      writes: true,
+      sent: false,
+    })
   })
 })
 

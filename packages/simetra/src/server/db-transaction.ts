@@ -798,10 +798,16 @@ class Transaction implements TransactionHandle {
 
   /**
    * `BEGIN`: стан `begun` ставиться, коли оператор іде до порту, а не коли
-   * його поставлено в чергу — вичерпаний бюджет до `BEGIN` лишає `none`.
+   * його поставлено в чергу — вичерпаний бюджет до `BEGIN` лишає факти попередньої транзакції (чи `none`).
    */
   static begin(queue: Transaction, unit: Unit): Promise<QueryResult> {
-    return queue.#enqueue([unit], undefined, true, () => queue.#mark("begun"))
+    return queue.#enqueue([unit], undefined, true, () => {
+      queue.journal.beginTransaction(
+        queue.attempt,
+        queue.row.commitFailure === "judge"
+      )
+      queue.#began = true
+    })
   }
 
   /**
@@ -1343,8 +1349,6 @@ async function attempt<C, T>(
   body: (tx: TransactionHandle | ShellBody) => Promise<T>
 ): Promise<Sum<T>> {
   const map = row.retry ? retrying(row.map(runtime)) : row.map(runtime)
-  // Вхід спроби: `BEGIN` ще не надіслано (зокрема збій `connect`) — `none`.
-  journal.enterAttempt(n, row.commitFailure === "judge")
   let client: DatabaseClient
   try {
     client = await source.database.connect()
