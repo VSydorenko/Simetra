@@ -619,7 +619,9 @@ export const diagnosticEventSchema = z
         ? COUNT_RULE
         : DIAGNOSTIC_FIELD_RULES[path]
       if (rule === undefined) continue
-      issue.message = `Field ${path} is invalid: it must be ${rule}. Set ${path} to ${rule}. (diagnostic.value-invalid)`
+      Object.assign(issue, {
+        message: `Field ${path} is invalid: it must be ${rule}. Set ${path} to ${rule}. (diagnostic.value-invalid)`,
+      })
     }
     for (const issue of nameTableRefusal(event)) {
       ctx.issues.push({ code: "custom", input: event, ...issue })
