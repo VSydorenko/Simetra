@@ -641,6 +641,33 @@ describe("write-back without a full row", () => {
     expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
   })
 
+  // Рядок став `removed` після старту підтверджувального перечитування, а
+  // відповідь того перечитування ще несе рядок: `rows` — за слотом сховища в
+  // мить осідання (специфікація станів хоста §5.8).
+  it("a row removed after the start of the confirmation re-read settles with rows [undefined]", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.transform = withoutRows
+    holdReads(h.fake)
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "new" },
+      { expectedVersion: version }
+    )
+    await settle()
+    const reread = h.fake.take()
+    const at = h.fake.clock
+    h.fake.hold = undefined
+    h.fake.remove(TASK, K)
+    card.refresh()
+    await settle()
+    expect(rowOf(card).state).toBe("removed")
+    reread.answer(at)
+    await settle()
+    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
+  })
+
   it("a hide of a key without an owner in flight settles with rows [undefined]", async () => {
     const h = harness()
     seed(h.fake, 1, 1)

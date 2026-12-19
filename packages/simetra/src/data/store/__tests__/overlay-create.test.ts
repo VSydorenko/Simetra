@@ -525,6 +525,23 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     })
   })
 
+  // Рядок власного створення об'єкта з позначкою stale-client вставлено й
+  // одразу сховано (слот є, значень немає): `rows` підкоряються правилу
+  // `RowView` (специфікація станів хоста §5.8), ключ лишається.
+  it("a create hidden by the stale-client mark right after its insert settles with its key and no row", async () => {
+    const h = harness()
+    await opened(h, [full()])
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    h.core.staleClient(TASK)
+    h.port.release()
+    const result = await value(m)
+    expect(rowsOf(h.core).get(id)?.stale.hidden).toBeDefined()
+    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
+  })
+
   // Вимога знімка й виняток бар'єра — лише для кореня виду скоупу (§6.2
   // правило 4, `docs/architecture/client-data.md` «Кеш прав клієнта»
   // «Свіжість»): звичайне створення прав не перечитує, а його id не стає
@@ -735,6 +752,22 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
       key: undefined,
       rows: [expect.objectContaining({ key: created })],
     })
+  })
+
+  // Слот рядка кореня — за ключем рядка відповіді, а не за локальним ключем
+  // слота журналу (специфікація станів хоста §5.8).
+  it("a root create hidden by the stale-client mark right after its insert settles with its key and no row", async () => {
+    const h = harness()
+    await opened(h, [rootFull])
+    h.port.hold = true
+    const m = h.core.create(ORG, {})
+    await settle()
+    h.core.staleClient(ORG)
+    h.port.release()
+    const result = await value(m)
+    const [id] = [...rowsOf(h.core, ORG).keys()]
+    expect(rowsOf(h.core, ORG).get(id!)?.stale.hidden).toBeDefined()
+    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
   })
 
   it("takes creatorMember only from a root with a creator", () => {

@@ -882,7 +882,7 @@ export function createOverlay(deps: {
             ? {
                 ok: true,
                 key: attempt.key,
-                rows: result.rows,
+                rows: result.rows.map((row) => shownRow(entry.object, row)),
               }
             : result
         )
@@ -892,6 +892,25 @@ export function createOverlay(deps: {
     }
     unsettled.add(attempt)
     return attempt
+  }
+
+  /**
+   * The row of an `ok` result by its store slot at the settle (host states
+   * spec §5.8): a slot `hidden` or `removed` gives none, as its `RowView`
+   * shows no values. The slot is the answer row's key — a root `create`'s
+   * entry key is only its local journal slot. No slot (a key without an
+   * owner) keeps the row: `marked` already judged it.
+   */
+  function shownRow(
+    object: ObjectName,
+    row: ServerRow | undefined
+  ): ServerRow | undefined {
+    if (row === undefined) return undefined
+    const e = objectOf(object).rows.get(row.key)
+    return e !== undefined &&
+      (e.removed !== undefined || e.stale.hidden !== undefined)
+      ? undefined
+      : row
   }
 
   /** A mutation refused by the write state: settled failed, never sent. */
