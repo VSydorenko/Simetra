@@ -22,7 +22,7 @@ import { outsideCommand, rejectNested } from "./hook-context"
 import {
   currentCall,
   noteSentClaims,
-  outsideCall,
+  inPacket,
   type CallJournal,
 } from "./call-scope"
 import type { Chain } from "./batch-version"
@@ -270,11 +270,12 @@ async function settleOutcome(
     // Дія може завершитись після пакета виклику (`defer`): її записи — окремий
     // пакет того самого виклику, доставлений, коли дія завершилась (§5.2).
     const journal = currentCall().packet()
-    // Поза сховищем: команда, яку запускає дія, не вкладена. Поза областю
-    // виклику: дія переживає виклик, чий пакет може бути вже доставлено, —
-    // її записи йдуть лише в свій пакет.
+    // Поза сховищем: команда, яку запускає дія, не вкладена. Областю виклику
+    // на час дії є її власний пакет, а не пакет виклику, що може бути вже
+    // доставлений: зловживання `ctx` у дії йде в цей пакет (Р-Ж2-13); виклик
+    // рантайму з дії створює власну область.
     const chain = outsideCommand(() =>
-      outsideCall(() => runAfterCommit(afterCommit, journal))
+      inPacket(journal, () => runAfterCommit(afterCommit, journal))
     ).finally(() => journal.deliver())
     if (state.defer === undefined) {
       await chain

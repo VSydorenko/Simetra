@@ -76,6 +76,37 @@ describe("actor of runtime.call", () => {
     })
   })
 
+  it("a provider without anonymous sessions reads is_anonymous as human", async () => {
+    expect(
+      await actorOf(
+        () => claimsText({ sub: USER, is_anonymous: true }, "schema"),
+        null
+      )
+    ).toEqual({ kind: "human", userId: USER })
+  })
+
+  it("concurrent calls with different sub each get their own actor", async () => {
+    const sink = fullSink()
+    let open!: () => void
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    const one = (sub: string, wait: boolean) =>
+      inCall(
+        sink,
+        async () => {
+          claimsText({ sub }, "schema")
+          if (wait) await gate
+          else open()
+        },
+        { method: "run", anonymousClaim: "is_anonymous" }
+      )
+    await Promise.all([one(USER, true), one(OTHER, false)])
+    const actors = sink.mock.calls
+      .flatMap(([batch]) => [...batch])
+      .filter(({ event }) => event.name === "runtime.call")
+      .map(({ event }) => event.actor?.userId)
+    expect(actors.sort()).toEqual([USER, OTHER].sort())
+  })
+
   it("a call that never reached claimsText has no actor", async () => {
     expect(await actorOf(() => undefined)).toBeUndefined()
   })

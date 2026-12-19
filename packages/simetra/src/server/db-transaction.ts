@@ -16,6 +16,7 @@ import { logsDatabaseError, mapDatabaseError, type ErrorPhase } from "./errors"
 import { inCommand } from "./hook-context"
 import {
   anomalyDetail,
+  activeCall,
   currentCall,
   thrownDetail,
   type AttemptDetail,
@@ -610,6 +611,12 @@ export interface TransactionHandle {
   refuse(error: CommandError, detail?: AttemptDetail): CommandFailure
   /** Writes a detail of this attempt to the buffer of the call that opened the transaction. */
   readonly record: (detail: AttemptDetail) => void
+  /**
+   * Like `record`, for a `ctx` used outside its hook: the scope of the same
+   * call (the `afterCommit` packet) when one is active, else the buffer of the
+   * call that opened the transaction.
+   */
+  readonly recordMisuse: (detail: AttemptDetail) => void
   /** A read-only copy of the first refusal of the attempt. */
   readonly terminal: Readonly<Terminal> | undefined
   readonly changes: Change[]
@@ -721,6 +728,15 @@ class Transaction implements TransactionHandle {
    */
   readonly record = (detail: AttemptDetail): void => {
     this.journal.write({ ...detail, attempt: this.attempt })
+  }
+
+  readonly recordMisuse = (detail: AttemptDetail): void => {
+    // Лише пакет того самого виклику: чужий виклик не отримує подію з чужими
+    // `object` і `phase` (Р-Ж2-13).
+    const current = activeCall()
+    const target =
+      current?.callId === this.journal.callId ? current : this.journal
+    target.write({ ...detail, attempt: this.attempt })
   }
 
   /**

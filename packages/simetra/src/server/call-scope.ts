@@ -66,6 +66,24 @@ export type Detail =
   | { name: "runtime.late-action"; attempt?: number }
   | { name: "runtime.release-error"; attempt?: number; error: unknown }
   | { name: "runtime.after-commit-error"; error: unknown }
+  | AppDetail
+
+/**
+ * Подія застосунку з `ctx.diagnose` (Р-Ж2-12): `input` — те, що передав хук,
+ * тож перевіряє його область, а не тип. Назви події тут немає: вона з `input`.
+ */
+export interface AppDetail {
+  name: "app.event"
+  attempt?: number
+  object: string
+  phase: number
+  input: unknown
+}
+
+/** Скільки подій `app.*` виклик приймає; решта — лише лік у `counts.dropped` події завершення. */
+export const APP_EVENTS_MAX = 16
+
+const APP_SEVERITIES: readonly unknown[] = ["debug", "info", "warn", "error"]
 
 /** Подробиця спроби транзакції: черга додає номер спроби сама. */
 export type AttemptDetail = Exclude<
@@ -73,7 +91,10 @@ export type AttemptDetail = Exclude<
   { name: "runtime.after-commit-error" }
 >
 
-type EventName = Detail["name"] | "runtime.buffer-overflow" | "runtime.call"
+type EventName =
+  | Exclude<Detail["name"], "app.event">
+  | "runtime.buffer-overflow"
+  | "runtime.call"
 
 // Рівень за іменем — правило виробника (спека §5.1, таблиця імен).
 const SEVERITY = {
@@ -175,6 +196,8 @@ export class CallJournal {
   readonly #records: DiagnosticRecord[] = []
   #dropped = 0
   #delivered = false
+  #appEvents = 0
+  #appDropped = 0
   #transaction: TransactionState = "none"
   #attempt = 0
   #writes = false
@@ -190,6 +213,10 @@ export class CallJournal {
   /** Подробиця в буфер; понад межу — лише лік відкинутих. */
   write(detail: Detail): void {
     if (this.#delivered) return
+    if (detail.name === "app.event") {
+      this.#writeApp(detail)
+      return
+    }
     if (this.#records.length >= CALL_DETAILS_MAX) {
       this.#dropped++
       return
@@ -199,6 +226,64 @@ export class CallJournal {
     this.#records.push(
       "error" in detail ? { event, cause: causeOf(error) } : { event }
     )
+  }
+
+  /** Скільки подій `app.*` відкинуто: недійсне ім'я чи рівень, понад {@link APP_EVENTS_MAX}. */
+  get appDropped(): number {
+    return this.#appDropped
+  }
+
+  /**
+   * Подія застосунку в буфер. Ім'я лише з `app.`, рівень з переліку, не більше
+   * {@link APP_EVENTS_MAX} на виклик — інакше подію не додано, лише лік.
+   * Недійсні `attributes` відкидаються, подія лишається. Не кидає: хук може
+   * передати що завгодно, у тому числі геттер, що кидає.
+   */
+  #writeApp(detail: AppDetail): void {
+    try {
+      const { input } = detail
+      const field = (key: string): unknown =>
+        typeof input === "object" && input !== null
+          ? (input as Record<string, unknown>)[key]
+          : undefined
+      const name = field("name")
+      const severity = field("severity")
+      if (
+        this.#appEvents >= APP_EVENTS_MAX ||
+        typeof name !== "string" ||
+        !name.startsWith("app.") ||
+        !APP_SEVERITIES.includes(severity)
+      ) {
+        this.#appDropped++
+        return
+      }
+      const base = {
+        severity,
+        ...(detail.attempt === undefined ? {} : { attempt: detail.attempt }),
+        object: detail.object,
+        phase: detail.phase,
+      } as Partial<DiagnosticEvent>
+      const attributes = field("attributes")
+      const candidates = [
+        ...(attributes === undefined
+          ? []
+          : [{ ...base, attributes } as Partial<DiagnosticEvent>]),
+        base,
+      ]
+      for (const fields of candidates) {
+        const event = this.#event(name, fields)
+        // Схема подає копію атрибутів: геттер хука прочитано один раз.
+        const parsed = diagnosticEventSchema.safeParse(event)
+        if (!parsed.success) continue
+        this.#appEvents++
+        if (this.#records.length >= CALL_DETAILS_MAX) this.#dropped++
+        else this.#records.push({ event: parsed.data })
+        return
+      }
+      this.#appDropped++
+    } catch {
+      this.#appDropped++
+    }
   }
 
   /**
@@ -313,13 +398,13 @@ export class CallJournal {
     )
   }
 
-  #event(name: EventName, fields: Partial<DiagnosticEvent>): DiagnosticEvent {
+  #event(name: string, fields: Partial<DiagnosticEvent>): DiagnosticEvent {
     return {
       schema: 1,
       eventId: randomUUID(),
       time: new Date().toISOString(),
       name,
-      severity: SEVERITY[name],
+      severity: SEVERITY[name as EventName],
       source: "server",
       callId: this.callId,
       requestId: this.request.requestId,
@@ -526,22 +611,32 @@ function completionOf(
       ? {}
       : { actor: actorOf(claims, spec.anonymousClaim) }
   })
-  if (end.ok && spec.countsOf !== undefined) {
-    const counts = safely(() => spec.countsOf!(end.value))
-    if (counts !== undefined && countsSchema.safeParse(counts).success) {
-      event.counts = counts
-    }
+  const counts = {
+    ...(end.ok && spec.countsOf !== undefined
+      ? safely(() => spec.countsOf!(end.value))
+      : undefined),
+    ...(journal.appDropped > 0 ? { dropped: journal.appDropped } : {}),
+  }
+  if (
+    Object.keys(counts).length > 0 &&
+    countsSchema.safeParse(counts).success
+  ) {
+    event.counts = counts
   }
   return event
 }
 
 /**
- * Runs `work` outside every runtime call: work that outlives its call
- * (`afterCommit`, `defer`) must not find that call's journal, which may be
- * delivered already.
+ * Runs `work` as the scope of `journal`: the packet of `afterCommit` while
+ * its actions run, so a misused `ctx` in an action lands in that packet.
  */
-export function outsideCall<T>(work: () => T): T {
-  return calls.exit(work)
+export function inPacket<T>(journal: CallJournal, work: () => T): T {
+  return calls.run(journal, work)
+}
+
+/** The journal of the current scope, if any (never throws). */
+export function activeCall(): CallJournal | undefined {
+  return calls.getStore()
 }
 
 /** The journal of the current runtime call; a shell entry outside a call is a T3 defect. */
