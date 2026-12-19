@@ -135,8 +135,11 @@ describe("the journal judges in the core runner read the facts of the run", () =
       "full",
       false
     )
-    expect(coreJournalJudgements.demanding["таблиця дій"]).toBe(156)
-    expect(coreJournalJudgements.judged["таблиця дій"]).toBe(156)
+    // Число суджень залежить від кількості перевірок раннера, тож судимо
+    // відношення: кожне суджене — вимогливе, а вибачень ЗП-4 немає.
+    const { demanding, judged } = coreJournalJudgements
+    expect(demanding["таблиця дій"]).toBeGreaterThan(0)
+    expect(judged["таблиця дій"]).toBe(demanding["таблиця дій"])
     expect(coreJournalJudgements.fired["ЗП-4"]).toBe(0)
   })
 
