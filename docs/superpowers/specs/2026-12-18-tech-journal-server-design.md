@@ -257,7 +257,7 @@ CommandRuntime` повертає вид того самого рантайму, 
 неї, будь-яке кинуте значення дає `command.internal` з `commitUnknown: true`
 — викликач не знає, чи стоїть запис, тож не повторює й не видаляє байтів
 наосліп (для агента — `verify`). `transaction` події при цьому — правда
-оболонки: `committed` лишається `committed`, а `commit-sent` запису без кінця — `unknown`.
+оболонки: `committed` лишається `committed`, а стан «`COMMIT` запису надіслано, кінця немає» (`in-doubt`) — `unknown`.
 
 **Стан транзакції в результаті (#862).** `CommandError` отримує
 `commitUnknown?: true`: T3 ставить його, коли надіслав `COMMIT`, а відповідь
