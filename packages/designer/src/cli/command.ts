@@ -196,6 +196,7 @@ export async function runTool(
           // бо змінюють, хто що може, навіть коли запис даних — рішення людини
           allowDataWrite: true,
           allowRightsWrite: argv["allow-rights-write"] === true,
+          fullDatabaseErrors: argv["full-database-errors"] === true,
           ...(data === undefined ? {} : { data }),
           ...(launch === undefined ? {} : { dataEnv: launch.urlEnv }),
           dryRun: argv["dry-run"] === true,
@@ -408,6 +409,12 @@ function argsFor(tool: Tool): ArgsDef {
       description:
         "UUID of the agent, recorded as the act claim; it grants no rights",
     }
+    args["full-database-errors"] = {
+      type: "boolean",
+      default: false,
+      description:
+        "Print the full cause of a database error (it may quote row values) to stderr; it never enters the result",
+    }
   }
   if (tool.data === "write") {
     args["allow-rights-write"] = {
@@ -480,6 +487,7 @@ export function toCliArgs(
     as: str(args.as),
     agent: str(args.agent),
     "allow-rights-write": args["allow-rights-write"] === true,
+    "full-database-errors": args["full-database-errors"] === true,
   }
 }
 

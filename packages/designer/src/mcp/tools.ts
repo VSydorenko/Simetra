@@ -25,6 +25,8 @@ export interface McpToolOptions {
   allowDataWrite?: boolean
   /** Прапорець запуску `--allow-rights-write`: запис довідників прав даними. */
   allowRightsWrite?: boolean
+  /** Прапорець запуску `--full-database-errors`: причина збою бази цілком у stderr. */
+  fullDatabaseErrors?: boolean
   /** Ресурс даних запуску; без нього інструменти даних відмовляють `no-data`. */
   data?: DataResource
   /** Ім'я змінної даних, зафіксоване при запуску: його називає відмова. */
@@ -226,6 +228,7 @@ export function registerCatalog(server: McpServer, o: McpToolOptions): void {
           allowDatabaseWrite: o.allowDatabaseWrite === true,
           allowDataWrite: o.allowDataWrite === true,
           allowRightsWrite: o.allowRightsWrite === true,
+          fullDatabaseErrors: o.fullDatabaseErrors === true,
           dryRun: dry === true,
           confirmed: confirmed === true,
           channel: "mcp",

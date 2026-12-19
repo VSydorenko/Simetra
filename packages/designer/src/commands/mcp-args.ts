@@ -55,6 +55,12 @@ export const mcpArgs = {
     default: false,
     description: "Let data-command change application data",
   },
+  "full-database-errors": {
+    type: "boolean",
+    default: false,
+    description:
+      "Print the full cause of a database error (it may quote row values) to stderr; it never enters a tool result",
+  },
   "allow-rights-write": {
     type: "boolean",
     default: false,

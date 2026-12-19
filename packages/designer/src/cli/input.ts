@@ -31,6 +31,7 @@ export interface CliArgs {
   as?: string
   agent?: string
   "allow-rights-write"?: boolean
+  "full-database-errors"?: boolean
 }
 
 /**
