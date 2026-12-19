@@ -587,7 +587,18 @@ export function judgeActions(
     const has = (a: ActionName) => a !== "overwrite" && status[a] !== undefined
     const cell = cellOf(c, status.state, erased, server)
     for (const a of ACTIONS) {
-      if (a === "retry" && unjudgedRetry) continue
+      // Ключа не показує жоден вигляд (Н-3): «Повторити» не судиться, але не
+      // мовчки — «невідомо» з причиною, як невідоме стирання вище.
+      if (a === "retry" && unjudgedRetry) {
+        verdict(
+          "таблиця дій",
+          [c.subject],
+          "proof",
+          { unknown: "Н-3" },
+          () => `call ${c.seq}: retry over a key no view shows`
+        )
+        continue
+      }
       const wanted = want.has(a)
       const offered = has(a)
       verdict(

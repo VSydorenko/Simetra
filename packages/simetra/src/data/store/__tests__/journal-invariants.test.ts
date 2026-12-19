@@ -755,6 +755,22 @@ describe("journal judges on an unknown fact: not judged, counted, never excused"
     expect(unknowns(run)).toEqual(["Н-1"])
   })
 
+  // «Повторити» над ключем без вигляду (Н-3): дія не судиться, але не
+  // мовчки — судження «невідомо»; решту дій клітинки судять вимогливо.
+  it("the action table counts retry over a key no view shows as unknown (Н-3)", () => {
+    const c = call({
+      seq: 0,
+      values: { title: "b" },
+      base: { title: "a" },
+      status: { state: "failed", retry: () => undefined, cancel: noop },
+    })
+    const run = (v: Verdict) => judgeActions([c], () => undefined, v)
+    expect(failures(run)).toEqual([])
+    expect(unknowns(run)).toEqual(["Н-3"])
+    // `cancel`, `dismiss` і `overwrite` (останнє — «не доказ») судяться далі.
+    expect(judged(run).filter((j) => j.pass === true)).toHaveLength(3)
+  })
+
   it("the carrier is unknown when the nearest predecessor's erasure before the call is", () => {
     const p = (erased: Erasure) =>
       call({ seq: 0, values: { title: "v" }, base: { title: "a" }, erased })
