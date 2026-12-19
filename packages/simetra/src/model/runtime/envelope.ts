@@ -111,6 +111,8 @@ export const wireCommandErrorSchema = z
       .strictObject({ catalog: z.string(), applied: z.string().nullable() })
       .optional(),
     role: z.string().optional(),
+    // Утрата з'єднання після надісланого `COMMIT`: запис міг зафіксуватися.
+    commitUnknown: z.literal(true).optional(),
     // Місце нестачі `ctx.reject` (`docs/architecture/posting.md` «Події й
     // читання для контролю»): регістр — UUID, ресурс і ключі — фізичні колонки,
     // значення — у формі передачі.

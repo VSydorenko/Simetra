@@ -46,6 +46,7 @@ const samples: Record<string, Sample> = {
   },
   "runtime.database-error": { callId: UUID, database: {} },
   "runtime.hook-error": { callId: UUID, attempt: 1, object: UUID, phase: 0 },
+  "runtime.internal-error": { callId: UUID },
   "runtime.late-action": { callId: UUID },
   "runtime.release-error": { callId: UUID },
   "runtime.after-commit-error": { callId: UUID },
@@ -334,6 +335,45 @@ describe("field refusal messages", () => {
     expect(text(optional)).toContain(", or omit it.")
     expect(text(required)).toContain("Field severity is invalid")
     expect(text(required)).not.toContain("omit")
+  })
+  it("offers 'omit' to no field the name requires, nor to the root", () => {
+    const texts = (name: string, rest: Sample) => {
+      const r = diagnosticEventSchema.safeParse(ev(name, rest))
+      return r.success ? [] : r.error.issues.map((i) => i.message)
+    }
+    const call = texts("runtime.call", {
+      ...samples["runtime.call"],
+      callId: "x",
+    })
+    expect(call.join("\n")).toContain("Field callId is invalid")
+    expect(call.join("\n")).not.toContain("omit")
+    const dropped = texts("runtime.buffer-overflow", {
+      callId: UUID,
+      counts: { dropped: -1 },
+    })
+    expect(dropped.join("\n")).toContain("Field counts.dropped is invalid")
+    expect(dropped.join("\n")).not.toContain("omit")
+    const reason = texts("data.late-response", { reason: "a b" })
+    expect(reason.join("\n")).toContain("Field reason is invalid")
+    expect(reason.join("\n")).not.toContain("omit")
+    expect(
+      texts("runtime.call", { ...samples["runtime.call"], extra: 1 }).join("\n")
+    ).not.toContain("omit")
+    // той самий `reason` у `runtime.call` необов'язковий
+    expect(
+      texts("runtime.call", { ...samples["runtime.call"], reason: "a b" }).join(
+        "\n"
+      )
+    ).toContain(", or omit it.")
+  })
+  it("runtime.internal-error allows trace fields and attempt, not method", () => {
+    const base2 = samples["runtime.internal-error"]
+    expect(
+      ok(ev("runtime.internal-error", { ...base2, requestId: "r", attempt: 1 }))
+    ).toBe(true)
+    expect(ok(ev("runtime.internal-error", { ...base2, method: "run" }))).toBe(
+      false
+    )
   })
   it("the sqlstate rule names the platform class the pattern accepts", () => {
     const [message] = messages({ database: { sqlstate: "zz" } })
