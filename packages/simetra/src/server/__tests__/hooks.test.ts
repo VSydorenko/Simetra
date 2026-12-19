@@ -1760,6 +1760,58 @@ describe("hook events (Р-368-16)", () => {
     ])
   })
 
+  // Фаза без хуків (видалення) теж бере номер: номер — на вході фази, а не
+  // в будівнику фази хука.
+  it("count a phase without hooks: a delete before the create takes number 0", async () => {
+    const boom = new Error("hook after a delete")
+    const { runtime, log } = await withModules({
+      "Catalog.Client": {
+        beforeWrite() {
+          throw boom
+        },
+      },
+    })
+    expect(
+      await failureOf(
+        runtime.run(session, [
+          { action: "delete", object: CLIENT, id: ID, expectedVersion: 1 },
+          { ...create, id: OTHER },
+        ])
+      )
+    ).toEqual({ code: "command.internal" })
+    expect(batchesOf(log)).toEqual([
+      [hookError(boom, 1, { object: clientId, phase: 1 })],
+    ])
+  })
+
+  // Корінь і його членство — одна фаза: хук членства має номер фази кореня.
+  it("give the membership hook of a root creation the number of the root phase", async () => {
+    const ids = generatedIds(ROOT, MEMBER_ROW)
+    try {
+      const boom = new Error("membership hook")
+      const { runtime, log } = await setupRoots(undefined, {
+        objectModules: {
+          "Catalog.OrgMember": {
+            beforeWrite() {
+              throw boom
+            },
+          },
+        },
+      })
+      expect(await failureOf(runtime.run(session, createOrganization))).toEqual(
+        { code: "command.internal" }
+      )
+      const memberId = rootCatalog.objects.find(
+        (o) => o.name === "OrgMember"
+      )!.id
+      expect(batchesOf(log)).toEqual([
+        [hookError(boom, 1, { object: memberId, phase: 0 })],
+      ])
+    } finally {
+      ids.mockRestore()
+    }
+  })
+
   it("count phases anew on a retry", async () => {
     const boom = new Error("hook of attempt 2")
     let hooks = 0
