@@ -1,4 +1,4 @@
-import type { MutationState, ObjectName, RowState } from "../types"
+import type { MutationState, ObjectName, RowState, ViewSpec } from "../types"
 import { REJOIN_JITTER_MS } from "../receiver"
 import type { SyncState } from "../core"
 
@@ -236,3 +236,31 @@ export function createO3(): O3 {
     skipped: (state) => skippedBy.get(state) ?? 0,
   }
 }
+
+/** Скільки разів О3 пропустив вигляд названим станом за прогони: реплей стану його вимагає. */
+export const o3Skipped = new Map<O3State, number>()
+/**
+ * Стани, які О3 тепер судить без винятків (рядки 20 і 22 §5.14):
+ * регресія доводить, що її прогін справді дійшов до свого стану й оцінив вигляд
+ * у ньому, а не пропустив названим станом.
+ */
+export type O3Reach = "section-owner-removed"
+export const o3Judged = new Map<O3Reach, number>()
+export function o3Reach(
+  spec: ViewSpec,
+  snap: { status: string; section?: { ownerState: string } }
+) {
+  const seen = (reach: O3Reach) =>
+    o3Judged.set(reach, (o3Judged.get(reach) ?? 0) + 1)
+  if (spec.kind === "section" && snap.section?.ownerState === "removed")
+    seen("section-owner-removed")
+}
+
+export const O3_NAMED_STATES: readonly O3State[] = [
+  "card-without-duty",
+  "first-load-error",
+  "discard-bound",
+  "stale-object",
+  "purged",
+  "retry-pause",
+]
