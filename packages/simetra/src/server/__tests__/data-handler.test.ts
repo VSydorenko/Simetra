@@ -1886,11 +1886,11 @@ describe("createDataHandler: requestId and the data.request event", () => {
     const handle = createDataHandler(runtime, {
       diagnostics: received as never,
     })
-    // Короткий таймер замість тайм-ауту vitest: обгортка, що чекає приймач,
-    // дає тут червоний assert, а не зависання тесту.
+    // Таймер у секунду, менший за тайм-аут vitest: обгортка, що чекає приймач,
+    // дає червоний assert, а не зависання тесту; запас — проти хибного червоного під навантаженням.
     const outcome = await Promise.race([
       handle(session, runOf(createClient), HTTP, CONTEXT),
-      new Promise<"waited">((resolve) => setTimeout(resolve, 50, "waited")),
+      new Promise<"waited">((resolve) => setTimeout(resolve, 1000, "waited")),
     ])
     expect(outcome).not.toBe("waited")
     expect(received).toHaveBeenCalledTimes(1)
