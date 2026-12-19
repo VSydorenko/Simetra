@@ -261,7 +261,7 @@ describe("the end of the shell that throws inside (І-Ж2-2)", () => {
       },
     }) as RuntimeState
 
-  it("a write that sent COMMIT keeps commit-sent: the event reads it as unknown and the boundary as commitUnknown", async () => {
+  it("a write that sent COMMIT keeps in-doubt: the event reads it as unknown and the boundary as commitUnknown", async () => {
     const { state } = stateOf((text) =>
       text === "COMMIT" ? { error: refusal } : undefined
     )

@@ -560,7 +560,7 @@ describe("the call boundary (Р-Ж2-6)", () => {
     expect(call.transaction).toBe("rolled_back")
   })
 
-  describe("a residual commit-sent of a write is older than the class of the exception", () => {
+  describe("a residual in-doubt of a write is older than the class of the exception", () => {
     it.each([
       ["an Error", () => new Error("x")],
       [
@@ -580,7 +580,7 @@ describe("the call boundary (Р-Ж2-6)", () => {
           () => {
             throw make()
           },
-          transaction("commit-sent", true, 2)
+          transaction("in-doubt", true, 2)
         )
         expect((result as { thrown: CommandFailure }).thrown.error).toEqual({
           code: "command.internal",

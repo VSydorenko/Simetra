@@ -856,7 +856,7 @@ class Transaction implements TransactionHandle {
   #mark(state: TransactionState): void {
     this.journal.markTransaction(state)
     this.#began = true
-    this.#settled = state !== "begun" && state !== "commit-sent"
+    this.#settled = state !== "begun" && state !== "in-doubt"
   }
 
   /** Знищення з'єднання невідомого стану; виняток звільнення — лише журнал. */
@@ -926,9 +926,9 @@ class Transaction implements TransactionHandle {
     if (this.#leftWork) this.fail(refusal(INTERNAL))
     if (this.#terminal !== undefined) return false
     let answer: { tag: string } | { raw: unknown }
-    // `commit-sent` — лише в транзакції запису: у читанні значення стоїть і
+    // `in-doubt` — лише в транзакції запису: у читанні значення стоїть і
     // без відповіді `COMMIT`.
-    if (this.row.commitFailure === "judge") this.#mark("commit-sent")
+    if (this.row.commitFailure === "judge") this.#mark("in-doubt")
     try {
       answer = {
         tag: (await this.client.query(COMMIT.text, COMMIT.params)).command,

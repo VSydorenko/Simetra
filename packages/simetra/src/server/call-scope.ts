@@ -131,16 +131,16 @@ const calls = new AsyncLocalStorage<CallJournal>()
 
 /**
  * Стан останньої транзакції виклику, як його пише кінець оболонки (Р-Ж2-1,
- * спека §5.3): `commit-sent` — `COMMIT` запису надіслано, кінця ще немає;
+ * спека §5.3): `in-doubt` — `COMMIT` запису надіслано, кінця ще немає;
  * `begun` — `BEGIN` надіслано, `COMMIT` ні.
  */
 export type TransactionState =
-  "none" | "begun" | "commit-sent" | "committed" | "rolled_back" | "unknown"
+  "none" | "begun" | "in-doubt" | "committed" | "rolled_back" | "unknown"
 
-/** Стан транзакції, як його читає подія: залишки `commit-sent` і `begun` — за правилом 4 спеки. */
+/** Стан транзакції, як його читає подія: залишки `in-doubt` і `begun` — за правилом 4 спеки. */
 export type EventTransactionState = Exclude<
   TransactionState,
-  "begun" | "commit-sent"
+  "begun" | "in-doubt"
 >
 
 /**
@@ -239,7 +239,7 @@ export class CallJournal {
   }
 
   /**
-   * Стан останньої транзакції для події: `commit-sent` без кінця — `unknown`,
+   * Стан останньої транзакції для події: `in-doubt` без кінця — `unknown`,
    * `begun` без `COMMIT` — `rolled_back`. `attempt` — номер спроби, `writes` —
    * ознака «транзакція запису» (від кінця оболонки, не від імені методу).
    */
@@ -252,15 +252,11 @@ export class CallJournal {
     const raw = this.#transaction
     return {
       state:
-        raw === "commit-sent"
-          ? "unknown"
-          : raw === "begun"
-            ? "rolled_back"
-            : raw,
+        raw === "in-doubt" ? "unknown" : raw === "begun" ? "rolled_back" : raw,
       attempt: this.#attempt,
       writes: this.#writes,
       // `COMMIT` запису надіслано, а кінець не завершився: межа ставить `commitUnknown`.
-      sent: raw === "commit-sent",
+      sent: raw === "in-doubt",
     }
   }
 
