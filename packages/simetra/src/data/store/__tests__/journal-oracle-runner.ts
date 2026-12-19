@@ -38,6 +38,7 @@ import {
   type Field,
   type LineField,
 } from "./journal-oracle-keys"
+import { markCall } from "./journal-oracle-mark"
 import type { Act, AnswerHow, Step } from "./journal-oracle-steps"
 
 /*
@@ -51,16 +52,12 @@ import type { Act, AnswerHow, Step } from "./journal-oracle-steps"
 
 export const EPOCH = "e".repeat(64)
 
-/** The write methods of the model as a caller (Р-864-2). */
-export type CallMethod =
-  | "field"
-  | "fields"
-  | "command"
-  | "line"
-  | "overwrite"
-  | "repeat"
-  /** `markDeletion`: no field cells (`journal-oracle-mark.ts`). */
-  | "markDeletion"
+/**
+ * The write methods of the model as a caller (Р-864-2); `markDeletion` has no
+ * field cells (`journal-oracle-mark.ts`).
+ */
+export type CallMethod = HeaderMethod | "line" | "markDeletion"
+type HeaderMethod = "field" | "fields" | "command" | "overwrite" | "repeat"
 
 /**
  * What a view showed the model with one status of a mutation: the action
@@ -87,6 +84,8 @@ export interface CallRecord {
   readonly ownerVersion?: number
   readonly values: Values
   readonly baseValues: Values | undefined
+  /** The mark of a `markDeletion`; `undefined` for the other methods. */
+  readonly mark?: boolean
   /** `expectedVersion` of a header `update`; a line delta has none. */
   readonly expectedVersion: number | undefined
   /** `overwrite`: the snapshot the model took the action from. */
@@ -873,17 +872,7 @@ export async function createJournalRun(options: JournalRunOptions) {
         break
       case "mark": {
         const k = KEYS[s.k % KEYS.length]!
-        const expectedVersion = shownVersion(k)
-        record(
-          {
-            method: "markDeletion",
-            key: k,
-            values: {},
-            baseValues: undefined,
-            expectedVersion,
-          },
-          () => core.markDeletion(TASK, k, s.mark, { expectedVersion })
-        )
+        markCall(record, core, k, s.mark, shownVersion(k))
         break
       }
       case "line":

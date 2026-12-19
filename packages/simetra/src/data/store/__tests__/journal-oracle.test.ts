@@ -411,6 +411,33 @@ describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
     BUDGET_MS
   )
 
+  // Позначка (§5.12, #811): Ж1–Ж4 судять `markDeletion` з її `mark` — Ж2
+  // версію й позначку на фейку, Ж3 її спроби в журналі ядра.
+  it(
+    "the pinned header run with marks judges markDeletion",
+    async () => {
+      resetWriteCounters()
+      await fc.assert(
+        fc.asyncProperty(
+          MARK_STEPS.map((steps) => steps.filter((s) => s.t !== "line")),
+          fc.boolean(),
+          (steps, bw) => modelRun(runHeader(steps, bw)).then(() => undefined)
+        ),
+        { seed: PINNED_SEED, numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
+      )
+      expect(writeCounters.settledOk.markDeletion).toBeGreaterThan(0)
+    },
+    BUDGET_MS
+  )
+
+  it.each(Object.entries(MARK_SCENARIOS))(
+    "Ж1–Ж4 hold on the markDeletion scenario %s",
+    async (_name, steps) => {
+      for (const beforeWrite of [false, true])
+        await runHeader(steps, beforeWrite)
+    }
+  )
+
   it.each([...Object.entries(SCENARIOS), ...Object.entries(TAIL_SCENARIOS)])(
     "Ж1–Ж4 hold on the scenario %s",
     async (_name, steps) => {

@@ -202,8 +202,8 @@ export function journalWriteModel(
 
     return {
       call: (c) => {
-        if (c.method === "line" || c.method === "markDeletion") {
-          flag(`call ${c.seq}: a ${c.method} call in the header-only property`)
+        if (c.method === "line") {
+          flag(`call ${c.seq}: a line delta in the header-only property`)
           return
         }
         const attempt = writes.begin(c.key)
@@ -212,7 +212,10 @@ export function journalWriteModel(
           c,
           writes.call(attempt, {
             key: c.key,
-            action: "update",
+            // Позначку Ж2 судить за її `mark` (як `core-model.ts`).
+            ...(c.method === "markDeletion"
+              ? { action: "markDeletion", mark: c.mark }
+              : { action: "update" }),
             values: c.values,
             baseValues: c.baseValues,
             expectedVersion: c.expectedVersion!,

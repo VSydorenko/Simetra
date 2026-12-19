@@ -1,4 +1,8 @@
 import fc from "fast-check"
+import type { CoreSession } from "../core"
+import type { Key, Mutation } from "../types"
+import { TASK } from "./core-support"
+import type { CallRecord } from "./journal-oracle-runner"
 import {
   JOURNAL_STEP,
   type Act,
@@ -71,3 +75,32 @@ export const MARK_STEPS: fc.Arbitrary<Step[]> = fc
     { minLength: 4, maxLength: 24 }
   )
   .map((groups) => groups.flat())
+
+/**
+ * A `markDeletion` the model calls through the runner's `record`: a call
+ * without field cells that carries its mark (Ж2 judges the mark it sets).
+ */
+export const markCall = (
+  record: (
+    given: Pick<
+      CallRecord,
+      "method" | "key" | "values" | "baseValues" | "expectedVersion" | "mark"
+    >,
+    invoke: () => Mutation
+  ) => CallRecord,
+  core: CoreSession,
+  k: Key,
+  mark: boolean,
+  expectedVersion: number
+) =>
+  record(
+    {
+      method: "markDeletion",
+      key: k,
+      values: {},
+      baseValues: undefined,
+      expectedVersion,
+      mark,
+    },
+    () => core.markDeletion(TASK, k, mark, { expectedVersion })
+  )
