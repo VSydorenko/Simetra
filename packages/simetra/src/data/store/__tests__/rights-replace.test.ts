@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { CatalogEntry, RightsRow, RightsSnapshot } from "simetra/model"
+import {
+  channelTopic,
+  type CatalogEntry,
+  type RightsRow,
+  type RightsSnapshot,
+} from "simetra/model"
 import type { ServerPort } from "../source"
 import {
   SCOPE_KIND_ID,
@@ -10,6 +15,10 @@ import { answerOf, type CanAnswer, type CanOptions } from "../rights"
 import { DISCARDS_MAX } from "../session"
 import { MIN_VERSION_RETRIES } from "../sync/retry-budget"
 import type { FakeSource } from "../testing/fake-source"
+import {
+  createFakeSignalTransport,
+  type FakeSignalTransport,
+} from "../testing/fake-signal-transport"
 import type { CoreLimits, ServerRow, ViewSpec } from "../types"
 import {
   ORG,
@@ -2109,7 +2118,8 @@ describe("the root create exception (§6.2 rule 4)", () => {
   async function opened(
     taskEntry: CatalogEntry = taskR,
     extra: readonly CatalogEntry[] = [],
-    limits?: Partial<CoreLimits>
+    limits?: Partial<CoreLimits>,
+    signals?: FakeSignalTransport
   ) {
     const port: { hold: boolean; release: () => void } = {
       hold: false,
@@ -2119,6 +2129,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
       rightsSnapshot: true,
       objects: [taskEntry, orgRoot, ...extra],
       ...(limits === undefined ? {} : { limits }),
+      ...(signals === undefined ? {} : { signals, now: () => Date.now() }),
       // Власний запис фейк відповідає лише з епохою версій.
       epoch: "e".repeat(64),
       server: (fake): ServerPort => ({
@@ -2272,6 +2283,40 @@ describe("the root create exception (§6.2 rule 4)", () => {
     // Зняття винятку й звільнення місця польоту.
     expect(calls).toBe(4)
     expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
+  })
+
+  // Спека станів хоста §5.5 «Кінець очікування», Р-870-7: вимога сигналу
+  // прав поновлює вичерпаний бюджет — R знову чекає знімка одразу, ще до
+  // польоту після джитера.
+  it("a rights signal after a spent budget awaits the snapshot for R at once", async () => {
+    const transport = createFakeSignalTransport()
+    const h = await opened(taskR, [], undefined, transport)
+    const seen: CanAnswer[] = []
+    h.fake.rightsError = { code: "command.unavailable" }
+    const r = await createRoot(h)
+    h.core.onRightsChange(() =>
+      seen.push(canOf(h.core, "read", ORG, { scope: r }))
+    )
+    for (let i = 0; i < 50; i++) {
+      await vi.advanceTimersByTimeAsync(200)
+      await settle()
+    }
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("server-decides")
+    h.fake.rightsError = undefined
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    const reads = h.fake.rightsReads.length
+    const rights = channelTopic({
+      kind: "rights",
+      scopeKindId: SCOPE_KIND_ID,
+      scope: S,
+    })
+    expect(transport.subscribed().get(rights)).toBe(1)
+    transport.emit(rights, {})
+    await settle()
+    // Читання ще не пішло (джитер), а відповідь уже чекає й сповіщена.
+    expect(h.fake.rightsReads).toHaveLength(reads)
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
+    expect(seen.at(-1)).toBe("awaiting-snapshot")
   })
 
   it("can of an unscoped object ignores the scope R of the window", async () => {
