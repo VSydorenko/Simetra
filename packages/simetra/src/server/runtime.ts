@@ -1112,14 +1112,10 @@ type CountsOf = (
 
 /**
  * Рядок на метод (Р-Ж2-8): повноту тримає `Record` — метод без рядка не
- * компілюється. `session` — чи метод приймає сесію (атрибуція події).
+ * компілюється. Атрибуцію визначає лише `claimsText`, не таблиця.
  */
-export const RUNTIME_METHODS: Record<
-  RuntimeMethod,
-  { session: boolean; counts?: CountsOf }
-> = {
+export const RUNTIME_METHODS: Record<RuntimeMethod, { counts?: CountsOf }> = {
   run: {
-    session: true,
     counts: ([, input], value) => {
       const result = value as CommandResult
       return {
@@ -1129,27 +1125,26 @@ export const RUNTIME_METHODS: Record<
       }
     },
   },
-  read: { session: true },
+  read: {},
   readParts: {
-    session: true,
     counts: ([, parts], value) => ({
       parts: (parts as readonly unknown[]).length,
       partsFailed: (value as ReadPartsResult).items.filter((i) => !i.ok).length,
     }),
   },
-  rightsSnapshot: { session: true },
-  authorizeChannels: { session: true },
-  checkUpload: { session: true },
-  attachFile: { session: true },
-  reconcileFiles: { session: false },
-  bindFileStore: { session: false },
-  rebindFileStore: { session: false },
-  acceptInvitation: { session: true },
-  workspaces: { session: true },
-  principalEnroll: { session: false },
-  principalSession: { session: false },
-  systemSession: { session: false },
-  principalKeys: { session: true },
+  rightsSnapshot: {},
+  authorizeChannels: {},
+  checkUpload: {},
+  attachFile: {},
+  reconcileFiles: {},
+  bindFileStore: {},
+  rebindFileStore: {},
+  acceptInvitation: {},
+  workspaces: {},
+  principalEnroll: {},
+  principalSession: {},
+  systemSession: {},
+  principalKeys: {},
 }
 
 const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/

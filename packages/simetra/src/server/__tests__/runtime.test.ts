@@ -15,7 +15,7 @@ import {
   shapesOf,
 } from "./diagnostics-support"
 import { create as createOp, session as userSession, setup } from "./harness"
-import { CommandFailure } from "simetra/model"
+import { CommandFailure, READ_BATCH_MAX } from "simetra/model"
 import { ZodError } from "zod"
 import {
   RUNTIME_METHODS,
@@ -824,6 +824,28 @@ describe("runtime.call on every method (I-Ж2-5)", () => {
       transaction: "none",
     })
     expect(completionsOf(log)[0]).not.toHaveProperty("attempt")
+  })
+
+  it("a refusal after claimsText (readParts over READ_BATCH_MAX) carries the actor the serializer accepted", async () => {
+    const log = fullSink()
+    const { runtime } = await setup(undefined, { diagnostics: log })
+    log.mockClear()
+    await runtime
+      .readParts(
+        userSession,
+        Array.from({ length: READ_BATCH_MAX + 1 }, () => ({
+          type: "rights" as const,
+        }))
+      )
+      .catch(() => undefined)
+    expect(completionsOf(log)[0]).toMatchObject({
+      method: "readParts",
+      outcome: "refused",
+      code: "command.invalid",
+      transaction: "none",
+    })
+    // `sub` стенда не UUID: у подію не йде, але вид — з прийнятих claims
+    expect(completionsOf(log)[0]!.actor).toEqual({ kind: "human" })
   })
 
   it("run on success counts operations, phases and rows", async () => {
