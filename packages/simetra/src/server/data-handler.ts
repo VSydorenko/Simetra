@@ -16,9 +16,16 @@ import {
   wireCommandErrorSchema,
   wireReadPartSchema,
   wireRunResultFor,
+  COMMAND_ERROR_OUTCOME,
+  causeOf,
+  PROVIDER_IDENTITY_SOURCES,
+  type CallContext,
   type CatalogEntry,
   type CatalogIndex,
   type CommandError,
+  type DiagnosticRecord,
+  type DiagnosticSink,
+  type OperatorCause,
   type DataRequest,
   type DataResponse,
   type Mapped,
@@ -32,6 +39,13 @@ import {
   type WireOperation,
 } from "simetra/model"
 import { z } from "zod"
+import {
+  actorOf,
+  addOptional,
+  defaultSink,
+  emitRecord,
+  eventBase,
+} from "./call-scope"
 import { checkCompatibility } from "./compatibility"
 import { originRefused, type RequestOrigin } from "./origin"
 import { decidingIssue, issueReason, operationRefusalPath } from "./read"
@@ -41,7 +55,7 @@ import {
   type ReadSlot,
   type WireReadItem,
 } from "./response-budget"
-import type { CommandRuntime } from "./runtime"
+import { callContextOf, parsedRequest, type CommandRuntime } from "./runtime"
 
 /**
  * Обробник конверта передачі (`docs/architecture/data-read.md`
@@ -276,16 +290,21 @@ function runHeader(
  * logical one, calls the runtime and fits the encoded value into the response
  * budget. Every response carries `serverHash` — the catalog's `snapshotHash`. A
  * `CommandFailure` becomes an error value in wire form; any other exception is
- * `command.internal` with no text and goes to `log` (default
- * `console.error`). The handler keeps no state between calls.
+ * `command.internal` with no text; its text goes only to the `cause` of the
+ * `data.request` record. Every response carries `requestId` and every call
+ * ends with one `data.request` event, delivered to `diagnostics` (default: the
+ * T3 default sink) outside the runtime frame. `context` is the host's call
+ * context: a valid `requestId` stays, otherwise a fresh UUID is made. The
+ * handler keeps no state between calls.
  */
 export function createDataHandler(
   runtime: CommandRuntime,
-  options: { log?: (error: unknown) => void } = {}
+  options: { diagnostics?: DiagnosticSink } = {}
 ): (
   session: SessionClaims,
   request: unknown,
-  origin: RequestOrigin
+  origin: RequestOrigin,
+  context?: CallContext
 ) => Promise<DataResponse> {
   const { catalog } = runtime
   const serverHash = catalog.snapshotHash
@@ -308,14 +327,9 @@ export function createDataHandler(
           ),
         }),
   })
-  const sink = options.log ?? ((error: unknown) => console.error(error))
-  const log = (error: unknown) => {
-    try {
-      sink(error)
-    } catch {
-      // журнал недоступний — відповідь однаково йде назовні кодом
-    }
-  }
+  const sink = options.diagnostics ?? defaultSink
+  const anonymousClaim =
+    PROVIDER_IDENTITY_SOURCES[catalog.provider].anonymousClaim
   const failure = (error: WireCommandError): DataResponse => ({
     ok: false,
     // Сувора схема: поле поза `CommandError` (зокрема текст) не виходить —
@@ -390,6 +404,7 @@ export function createDataHandler(
   }
 
   async function read(
+    runtime: CommandRuntime,
     claims: SessionClaims,
     request: ReadRequest
   ): Promise<DataResponse> {
@@ -452,6 +467,7 @@ export function createDataHandler(
   }
 
   async function run(
+    runtime: CommandRuntime,
     claims: SessionClaims,
     request: RunRequest
   ): Promise<DataResponse> {
@@ -519,6 +535,8 @@ export function createDataHandler(
   }
 
   async function handle(
+    runtime: CommandRuntime,
+    seen: { claims?: SessionClaims },
     session: SessionClaims,
     raw: unknown,
     origin: RequestOrigin
@@ -552,6 +570,8 @@ export function createDataHandler(
       const checked = sessionClaimsSchema.safeParse(session)
       if (!checked.success) return failure({ code: "command.unauthenticated" })
       claims = checked.data
+      // Актор події — лише з claims, що пройшли цей крок, не з `subject`.
+      seen.claims = claims
     } catch {
       return failure({ code: "command.unauthenticated" })
     }
@@ -570,8 +590,8 @@ export function createDataHandler(
     // Кроки 4–6.
     try {
       return request.type === "read"
-        ? await read(claims, request)
-        : await run(claims, request)
+        ? await read(runtime, claims, request)
+        : await run(runtime, claims, request)
     } catch (error) {
       if (error instanceof CommandFailure) {
         return failure(errorToWire(index, error.error))
@@ -580,12 +600,72 @@ export function createDataHandler(
     }
   }
 
-  return async (session, request, origin) => {
-    try {
-      return await handle(session, request, origin)
-    } catch (error) {
-      log(error instanceof Defect ? error.detail : error)
-      return { ok: false, error: { code: "command.internal" }, serverHash }
+  /**
+   * Подія `data.request` (Р-Ж3-3) з готової відповіді: без значень, текст
+   * дефекту — лише в `cause`. Не кидає: подія не змінює відповіді.
+   */
+  function recordOf(
+    context: CallContext,
+    response: DataResponse,
+    started: number,
+    claims: SessionClaims | undefined,
+    cause: OperatorCause | undefined
+  ): DiagnosticRecord | undefined {
+    const request = parsedRequest(context)
+    if (request === undefined) return undefined
+    const code = response.ok ? undefined : response.error.code
+    const outcome = response.ok
+      ? "ok"
+      : cause !== undefined
+        ? "failed"
+        : (COMMAND_ERROR_OUTCOME[code as keyof typeof COMMAND_ERROR_OUTCOME] ??
+          "failed")
+    const event = {
+      ...eventBase(request),
+      name: "data.request",
+      severity: outcome === "failed" ? "error" : "info",
+      outcome,
+      durationMs: Math.max(0, Math.floor(performance.now() - started)),
+    } as DiagnosticRecord["event"]
+    if (!response.ok) {
+      addOptional(event, () => ({ code: response.error.code }))
+      addOptional(event, () => ({ reason: response.error.reason }))
     }
+    if (claims !== undefined) {
+      addOptional(event, () => ({ actor: actorOf(claims, anonymousClaim) }))
+    }
+    return cause === undefined ? { event } : { event, cause }
+  }
+
+  return async (session, request, origin, context) => {
+    const started = performance.now()
+    const call = callContextOf(context)
+    const seen: { claims?: SessionClaims } = {}
+    let cause: OperatorCause | undefined
+    let response: DataResponse
+    try {
+      response = await handle(
+        runtime.withRequest(call),
+        seen,
+        session,
+        request,
+        origin
+      )
+    } catch (error) {
+      try {
+        cause = causeOf(error instanceof Defect ? error.detail : error)
+      } catch {
+        cause = { kind: "exception", name: "Error", message: "" }
+      }
+      response = { ok: false, error: { code: "command.internal" }, serverHash }
+    }
+    response = { ...response, requestId: call.requestId }
+    try {
+      const record = recordOf(call, response, started, seen.claims, cause)
+      if (record !== undefined) emitRecord(sink, record)
+    } catch {
+      // журнал недоступний — відповідь однаково йде назовні
+    }
+    return response
   }
 }

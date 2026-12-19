@@ -12,6 +12,7 @@ import {
   PLATFORM_ROLES,
   catalogIndex,
   operationToWire,
+  type DiagnosticRecord,
   type MetadataRef,
   type Operation,
   type RuntimeCatalog,
@@ -220,5 +221,85 @@ describe("data handler after renaming a section attribute", () => {
     expect(lineQty(env.client)).toBe("qty")
     expect(lineQty(env.catalog)).toBe("amount")
     await updateKeepsColumn(env)
+  })
+})
+
+describe("data handler: no-right and a missing row look alike", () => {
+  const target = heldEnv()
+  let env: Env
+
+  beforeAll(async () => {
+    env = await target.open()
+  }, 120_000)
+  afterAll(() => target.close(), 60_000)
+
+  // П4 §6.10: наявність `requestId` не розрізняє відмову за правом і відсутній
+  // рядок — обидві відповіді й обидві події однакові після нормалізації
+  // полів, що різняться за задумом.
+  it("an update of a foreign row and of a missing id give the same response and event", async () => {
+    const runtime = await createCommandRuntime({
+      database: fromPgPool(env.pool),
+      catalog: env.catalog,
+    })
+    const id = randomUUID()
+    await runtime.run(env.session, {
+      action: "create",
+      object: GAUGE,
+      id,
+      values: { org: env.org },
+    })
+    const stranger = sessionOf((await seedRuntimeActor(env.owner)).user)
+
+    const records: DiagnosticRecord[] = []
+    const handler = createDataHandler(runtime, {
+      diagnostics: (batch) => {
+        records.push(...batch)
+      },
+    })
+    const index = catalogIndex(env.catalog.objects)
+    const entry = index.byRef.get(`${GAUGE.kind}.${GAUGE.name}`)!
+    const attempt = async (target: string) => {
+      const update: Operation = {
+        action: "update",
+        object: GAUGE,
+        id: target,
+        expectedVersion: 1,
+        values: {},
+      }
+      const wire = operationToWire(index, update)
+      if (!wire.ok) throw new Error(`unmapped: ${JSON.stringify(wire)}`)
+      const requestId = randomUUID()
+      const response = await handler(
+        stranger,
+        {
+          subject: stranger.sub,
+          request: {
+            type: "run",
+            operation: wire.value,
+            kernels: { [entry.id]: entry.kernelHash },
+          },
+        },
+        { secFetchSite: "same-origin", expectedOrigin: "https://app.example" },
+        { requestId }
+      )
+      const event = records
+        .map((r) => r.event)
+        .find((e) => e.name === "data.request" && e.requestId === requestId)
+      expect(event, "a data.request of the call").toBeDefined()
+      expect(response.requestId).toBe(requestId)
+      // Поля, що різняться за задумом, у порівняння не йдуть.
+      const without = (value: object, drop: string[]) =>
+        Object.fromEntries(
+          Object.entries(value).filter(([key]) => !drop.includes(key))
+        )
+      return {
+        response: without(response, ["requestId"]),
+        event: without(event!, ["eventId", "time", "durationMs", "requestId"]),
+      }
+    }
+    const foreign = await attempt(id)
+    const missing = await attempt(randomUUID())
+    expect(foreign.response.ok).toBe(false)
+    expect(foreign).toEqual(missing)
   })
 })

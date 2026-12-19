@@ -5,6 +5,7 @@ import {
   TABULAR_LINES_MAX,
   catalogIndex,
   dataResponseSchema,
+  diagnosticEventSchema,
   pathFromWire,
   pathToWire,
   runtimeCatalogSchema,
@@ -12,7 +13,6 @@ import {
   RESPONSE_BUDGET_BYTES,
   rightsValueSchema,
   versionValueSchema,
-  WireEncodeError,
   wireReadPartsResultSchema,
   wireReadResultSchema,
   type CommandError,
@@ -38,6 +38,8 @@ import {
   PREPARE,
 } from "./fixtures"
 import { HARNESS_EPOCH, session, setup, type Override } from "./harness"
+import { fullSink, recordsOf } from "./diagnostics-support"
+import { handlerRecorder, viewKeeping } from "./handler-recorder"
 import {
   REGISTER_ID,
   doc,
@@ -137,34 +139,40 @@ const rightsAnswer: Override = (text, params) =>
 /** Лічильник викликів рантайму поверх справжнього: «порт не викликано». */
 function counted(runtime: CommandRuntime) {
   const calls = { run: 0, read: 0, readParts: 0 }
+  let current = runtime
   const wrapped: CommandRuntime = {
     catalog: runtime.catalog,
-    withRequest: (context) => runtime.withRequest(context),
+    // Вид на виклик — той самий дубль: підміни й лічильники не губляться, а
+    // виклики йдуть у вид, що несе `requestId`.
+    withRequest: (context) => {
+      current = runtime.withRequest(context)
+      return wrapped
+    },
     run: (...args) => {
       calls.run++
-      return runtime.run(...args)
+      return current.run(...args)
     },
     read: (...args) => {
       calls.read++
-      return runtime.read(...args)
+      return current.read(...args)
     },
     readParts: (...args) => {
       calls.readParts++
-      return runtime.readParts(...args)
+      return current.readParts(...args)
     },
-    rightsSnapshot: (...args) => runtime.rightsSnapshot(...args),
-    authorizeChannels: (...args) => runtime.authorizeChannels(...args),
-    checkUpload: (...args) => runtime.checkUpload(...args),
-    attachFile: (...args) => runtime.attachFile(...args),
+    rightsSnapshot: (...args) => current.rightsSnapshot(...args),
+    authorizeChannels: (...args) => current.authorizeChannels(...args),
+    checkUpload: (...args) => current.checkUpload(...args),
+    attachFile: (...args) => current.attachFile(...args),
     reconcileFiles: (store, options) => runtime.reconcileFiles(store, options),
     bindFileStore: (store) => runtime.bindFileStore(store),
     rebindFileStore: (store) => runtime.rebindFileStore(store),
-    acceptInvitation: (...args) => runtime.acceptInvitation(...args),
-    workspaces: (...args) => runtime.workspaces(...args),
-    principalEnroll: (...args) => runtime.principalEnroll(...args),
-    principalSession: (...args) => runtime.principalSession(...args),
-    systemSession: (...args) => runtime.systemSession(...args),
-    principalKeys: (...args) => runtime.principalKeys(...args),
+    acceptInvitation: (...args) => current.acceptInvitation(...args),
+    workspaces: (...args) => current.workspaces(...args),
+    principalEnroll: (...args) => current.principalEnroll(...args),
+    principalSession: (...args) => current.principalSession(...args),
+    systemSession: (...args) => current.systemSession(...args),
+    principalKeys: (...args) => current.principalKeys(...args),
   }
   return { runtime: wrapped, calls }
 }
@@ -178,8 +186,8 @@ async function harness(
     ...(objectModules === undefined ? {} : { objectModules }),
   })
   const { runtime: wrapped, calls } = counted(runtime)
-  const log = vi.fn()
-  const handle = createDataHandler(wrapped, { log })
+  const log = handlerRecorder()
+  const handle = createDataHandler(wrapped, { diagnostics: log.diagnostics })
   return { db, calls, log, handle, runtime: wrapped }
 }
 
@@ -935,10 +943,11 @@ describe("createDataHandler: steps 4–6", () => {
       })
     )
     // Рантайм без `fit`: виконує всі частини й повертає всі рядки.
-    const handle = createDataHandler({
-      ...runtime,
-      readParts: (claims, parts) => runtime.readParts(claims, parts),
-    })
+    const handle = createDataHandler(
+      viewKeeping(runtime, {
+        readParts: (claims, parts) => runtime.readParts(claims, parts),
+      })
+    )
     const response = await handle(
       session,
       readItems([1, 2, 3].map(cardPart)),
@@ -1104,7 +1113,7 @@ describe("createDataHandler: steps 4–6", () => {
       )
     )
     expect(error).toStrictEqual({ code: "command.internal" })
-    expect(log).toHaveBeenCalledOnce()
+    expect(log.causes()).toHaveLength(1)
     expect(calls).toStrictEqual({ run: 0, read: 0, readParts: 0 })
   })
 
@@ -1169,12 +1178,14 @@ describe("createDataHandler: steps 4–6", () => {
     ],
   ])("%s — command.internal without text, logged", async (_, fake, request) => {
     const { runtime } = await harness()
-    const log = vi.fn()
-    const handle = createDataHandler({ ...runtime, ...fake }, { log })
+    const log = handlerRecorder()
+    const handle = createDataHandler(viewKeeping(runtime, fake), {
+      diagnostics: log.diagnostics,
+    })
     const response = await handle(session, request, HTTP)
     expect(errorOf(response)).toStrictEqual({ code: "command.internal" })
     expect(JSON.stringify(response)).not.toContain("secret")
-    expect(log).toHaveBeenCalledOnce()
+    expect(log.causes()).toHaveLength(1)
   })
 
   it("version is frozen: a caller that mutates it does not change later responses", async () => {
@@ -1209,10 +1220,9 @@ describe("createDataHandler: steps 4–6", () => {
       code: "A",
       tabularSections: { lines: [{ ref: OTHER, lineNumber: 1.5 }] },
     }
-    const log = vi.fn()
+    const log = handlerRecorder()
     const handle = createDataHandler(
-      {
-        ...runtime,
+      viewKeeping(runtime, {
         run: () =>
           Promise.resolve({
             rows: [row],
@@ -1220,8 +1230,8 @@ describe("createDataHandler: steps 4–6", () => {
             epoch: RUN_EPOCH,
             reconciliation: [null],
           }),
-      },
-      { log }
+      }),
+      { diagnostics: log.diagnostics }
     )
     const value = valueOf(
       await handle(
@@ -1236,43 +1246,51 @@ describe("createDataHandler: steps 4–6", () => {
       epoch: RUN_EPOCH,
       reconciliation: [null],
     })
-    expect(log).not.toHaveBeenCalled()
+    expect(log.causes()).toHaveLength(0)
   })
 
   // Маркер з позицією поза `known` кодек відхиляє: дефект сервера.
   it("a part value the codec rejects stops the parts and logs the codec error", async () => {
     const { runtime } = await harness()
-    const log = vi.fn()
+    const log = handlerRecorder()
     let verdict: string | undefined
     const handle = createDataHandler(
-      {
-        ...runtime,
+      viewKeeping(runtime, {
         readParts: (_claims, _parts, options) => {
           const value = { rows: [{ known: -1 }] }
           verdict = options?.fit?.(0, value)
           return Promise.resolve({ epoch: null, items: [{ ok: true, value }] })
         },
-      },
-      { log }
+      }),
+      { diagnostics: log.diagnostics }
     )
     const response = await handle(session, readOf({}), HTTP)
     expect(errorOf(response)).toStrictEqual({ code: "command.internal" })
     expect(verdict).toBe("overflow")
-    expect(log.mock.calls).toEqual([[expect.any(WireEncodeError)]])
+    expect(log.causes()).toEqual([
+      expect.objectContaining({ kind: "exception", name: "WireEncodeError" }),
+    ])
   })
 
   it("logs to console.error by default", async () => {
     const { runtime } = await harness()
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const failure = new Error(SECRET)
-    const handle = createDataHandler({
-      ...runtime,
-      readParts: () => Promise.reject(failure),
-    })
+    const handle = createDataHandler(
+      viewKeeping(runtime, { readParts: () => Promise.reject(failure) })
+    )
     expect(errorOf(await handle(session, readOf({}), HTTP))).toStrictEqual({
       code: "command.internal",
     })
-    expect(spy).toHaveBeenCalledWith(failure)
+    // Приймач за замовчуванням: подія одним рядком JSON, без причини й тексту.
+    expect(spy).toHaveBeenCalledOnce()
+    const line = String(spy.mock.calls[0]?.[0])
+    expect(JSON.parse(line)).toMatchObject({
+      name: "data.request",
+      outcome: "failed",
+      code: "command.internal",
+    })
+    expect(line).not.toContain(SECRET)
     spy.mockRestore()
   })
 })
@@ -1552,8 +1570,8 @@ describe("expectedValues in wire form", () => {
 describe("createDataHandler: a register read (регістри «Серверне читання»)", () => {
   const registerHarness = async (override?: Override) => {
     const { db, runtime } = await setup(override, { catalog: registerCatalog })
-    const log = vi.fn()
-    const handle = createDataHandler(runtime, { log })
+    const log = handlerRecorder()
+    const handle = createDataHandler(runtime, { diagnostics: log.diagnostics })
     return { db, handle, log }
   }
   const registerPart = (query: object) => ({
@@ -1630,7 +1648,7 @@ describe("createDataHandler: a register read (регістри «Серверн�
       ]),
       IN_PROCESS
     )
-    expect(log).not.toHaveBeenCalled()
+    expect(log.causes()).toHaveLength(0)
     expect(itemsOf(response)).toStrictEqual([
       {
         ok: false,
@@ -1688,5 +1706,277 @@ describe("createDataHandler: a register read (регістри «Серверн�
       { ok: false, error: { code: "command.stale-client", object: UNKNOWN } },
     ])
     expect(db.calls).toStrictEqual([])
+  })
+})
+
+/**
+ * `requestId` у кожній відповіді й подія `data.request` (Р-Ж3-3): відповідь,
+ * подія й виклики рантайму одного запиту несуть той самий id; подія без
+ * значень, приймач поза результатом.
+ */
+describe("createDataHandler: requestId and the data.request event", () => {
+  const CONTEXT = { requestId: "host-request-1" }
+  const CROSS_SITE: RequestOrigin = {
+    secFetchSite: "cross-site",
+    origin: "https://evil.example",
+    expectedOrigin: "https://app.example",
+  }
+  const UUID_PATTERN =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+  /** Обробник над справжнім рантаймом і приймачем-збирачем події. */
+  async function recorded(fake: Partial<CommandRuntime> = {}) {
+    const sink = handlerRecorder()
+    const { runtime } = await harness()
+    const handle = createDataHandler(viewKeeping(runtime, fake), {
+      diagnostics: sink.diagnostics,
+    })
+    return { handle, sink }
+  }
+
+  const failing = (error: unknown): Partial<CommandRuntime> => ({
+    run: () => Promise.reject(error),
+  })
+
+  it.each<
+    [string, Partial<CommandRuntime>, unknown, RequestOrigin, unknown, string]
+  >([
+    ["success", {}, runOf(createClient), HTTP, session, "ok"],
+    ["origin refusal", {}, runOf(createClient), CROSS_SITE, session, "refused"],
+    ["invalid envelope", {}, "garbage", HTTP, session, "refused"],
+    ["unauthenticated", {}, runOf(createClient), HTTP, {}, "refused"],
+    [
+      "stale client",
+      {},
+      envelope({ type: "future" }),
+      HTTP,
+      session,
+      "refused",
+    ],
+    [
+      "a CommandFailure of the runtime",
+      failing(new CommandFailure({ code: "command.rejected" })),
+      runOf(createClient),
+      HTTP,
+      session,
+      "refused",
+    ],
+    [
+      "command.internal of the outer catch",
+      failing(new Error("boom")),
+      runOf(createClient),
+      HTTP,
+      session,
+      "failed",
+    ],
+  ])(
+    "%s: the response, the event and its outcome share the requestId",
+    async (_, fake, request, origin, claims, outcome) => {
+      const { handle, sink } = await recorded(fake)
+      const response = await handle(claims as never, request, origin, CONTEXT)
+      expect(dataResponseSchema.parse(response)).toStrictEqual(response)
+      expect(response.requestId).toBe(CONTEXT.requestId)
+      const events = sink.events()
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({
+        requestId: CONTEXT.requestId,
+        outcome,
+      })
+      expect(events[0]).not.toHaveProperty("callId")
+    }
+  )
+
+  it("both branches of the response carry the requestId, also a missing row and a refused one alike", async () => {
+    const { handle } = await recorded()
+    const ok = await handle(session, runOf(createClient), HTTP, CONTEXT)
+    const refused = await handle(session, "garbage", HTTP, CONTEXT)
+    expect(ok).toMatchObject({ ok: true, requestId: CONTEXT.requestId })
+    expect(refused).toMatchObject({ ok: false, requestId: CONTEXT.requestId })
+  })
+
+  it("a partly failed read stays ok in the event", async () => {
+    const { handle, sink } = await recorded()
+    const response = await handle(
+      session,
+      readItems([
+        samplePart({ where: { attribute: "ctid", op: "isNull" } }),
+        VERSION_PART,
+      ]),
+      HTTP,
+      CONTEXT
+    )
+    expect(response.ok).toBe(true)
+    expect(sink.events()[0]).toMatchObject({ outcome: "ok" })
+  })
+
+  it.each<[string, unknown]>([
+    ["a space", "a b"],
+    ["a line break", "a\nb"],
+    ["over 64 characters", "x".repeat(65)],
+    ["not a string", 42],
+    [
+      "a throwing getter",
+      {
+        get requestId(): string {
+          throw new Error("getter")
+        },
+      },
+    ],
+  ])(
+    "an invalid host requestId (%s) is replaced by a UUID everywhere",
+    async (_, bad) => {
+      const { handle, sink } = await recorded()
+      const context = typeof bad === "object" ? bad : { requestId: bad }
+      const response = await handle(
+        session,
+        runOf(createClient),
+        HTTP,
+        context as never
+      )
+      expect(response.requestId).toMatch(UUID_PATTERN)
+      expect(sink.events()[0]!.requestId).toBe(response.requestId)
+      if (typeof bad === "string") {
+        expect(JSON.stringify([response, sink.records])).not.toContain(bad)
+      }
+    }
+  )
+
+  it("without a context the handler makes its own UUID per call", async () => {
+    const { handle } = await recorded()
+    const first = await handle(session, runOf(createClient), HTTP)
+    const second = await handle(session, runOf(createClient), HTTP)
+    expect(first.requestId).toMatch(UUID_PATTERN)
+    expect(second.requestId).not.toBe(first.requestId)
+  })
+
+  it("every runtime.call of the request carries the requestId of the response and the event", async () => {
+    const runtimeLog = fullSink()
+    const sink = handlerRecorder()
+    const { runtime } = await setup(undefined, {
+      catalog: handlerCatalog,
+      diagnostics: runtimeLog,
+    })
+    // Подія запуску рантайму має власний requestId й не належить запиту.
+    runtimeLog.mockClear()
+    const handle = createDataHandler(runtime, { diagnostics: sink.diagnostics })
+    const response = await handle(session, runOf(createClient), HTTP, CONTEXT)
+    const calls = recordsOf(runtimeLog)
+      .map((r) => r.event)
+      .filter((e) => e.name === "runtime.call")
+    // Набір подій методу непорожній: порожнє порівняння нічого не довело б.
+    expect(calls.length).toBeGreaterThan(0)
+    for (const event of calls) {
+      expect(event.requestId).toBe(response.requestId)
+    }
+    expect(sink.events()[0]!.requestId).toBe(response.requestId)
+  })
+
+  it.each<[string, () => (records: readonly unknown[]) => unknown]>([
+    [
+      "throws",
+      () => () => {
+        throw new Error("sink down")
+      },
+    ],
+    ["rejects", () => () => Promise.reject(new Error("sink down"))],
+    ["never settles", () => () => new Promise(() => undefined)],
+  ])("a sink that %s changes nothing in the response", async (_, make) => {
+    const { runtime } = await harness()
+    const handle = createDataHandler(runtime, {
+      diagnostics: make() as never,
+    })
+    const response = await handle(session, runOf(createClient), HTTP, CONTEXT)
+    expect(response).toMatchObject({ ok: true, requestId: CONTEXT.requestId })
+  })
+
+  it("the text of a defect is only in the cause, never in the event or the response", async () => {
+    const MARKER = "row-value-marker-7731"
+    const { handle, sink } = await recorded(failing(new Error(MARKER)))
+    const response = await handle(session, runOf(createClient), HTTP, CONTEXT)
+    expect(JSON.stringify(response)).not.toContain(MARKER)
+    const [record] = sink.records
+    expect(diagnosticEventSchema.parse(record!.event)).toBeDefined()
+    expect(JSON.stringify(record!.event)).not.toContain(MARKER)
+    expect(record!.cause).toMatchObject({ message: MARKER })
+    expect(record!.event).toMatchObject({
+      code: "command.internal",
+      outcome: "failed",
+      severity: "error",
+    })
+  })
+
+  it("the actor comes from the checked claims, never from the envelope subject", async () => {
+    const { handle, sink } = await recorded()
+    const sub = "00000000-0000-4000-8000-0000000000bb"
+    const other = "00000000-0000-4000-8000-0000000000aa"
+    await handle(
+      { ...session, sub },
+      envelope(
+        { type: "run", operation: createClient, kernels: KERNELS },
+        other
+      ),
+      HTTP,
+      CONTEXT
+    )
+    const event = sink.events()[0]!
+    expect(event).toMatchObject({ code: "command.unauthenticated" })
+    expect(event.actor).toMatchObject({ userId: sub })
+    expect(JSON.stringify(event)).not.toContain(other)
+  })
+
+  it.each<[string, unknown, RequestOrigin, unknown]>([
+    ["origin refusal", runOf(createClient), CROSS_SITE, session],
+    ["invalid envelope", "garbage", HTTP, session],
+    ["unauthenticated claims", runOf(createClient), HTTP, {}],
+  ])(
+    "a refusal before the claims check (%s) has no actor",
+    async (_, request, origin, claims) => {
+      const { handle, sink } = await recorded()
+      await handle(claims as never, request, origin, CONTEXT)
+      expect(sink.events()[0]).not.toHaveProperty("actor")
+    }
+  )
+
+  it("a handler called inside a hook goes to the batch of the outer call, not to its own sink", async () => {
+    const runtimeLog = fullSink()
+    const sink = handlerRecorder()
+    const nested: { handle?: ReturnType<typeof createDataHandler> } = {}
+    const { runtime } = await setup(undefined, {
+      catalog: handlerCatalog,
+      diagnostics: runtimeLog,
+      objectModules: {
+        "Catalog.Client": {
+          beforeWrite: async ({ draft }) => {
+            // Відмова походження: до рантайму не доходить, подія — одна.
+            await nested.handle!(
+              session,
+              runOf(createClient),
+              CROSS_SITE,
+              CONTEXT
+            )
+            expect(sink.records).toHaveLength(0)
+            return draft
+          },
+        },
+      },
+    })
+    runtimeLog.mockClear()
+    nested.handle = createDataHandler(runtime, {
+      diagnostics: sink.diagnostics,
+    })
+    await runtime.withRequest({ requestId: "outer-1" }).run(session, {
+      action: "create",
+      object: { kind: "Catalog", name: "Client" },
+      id: ID,
+      values: { code: "A", company: COMPANY },
+    })
+    // Приймач обробника не кликано: запис пішов пакетом зовнішнього виклику.
+    expect(sink.records).toHaveLength(0)
+    const names = recordsOf(runtimeLog).map((r) => r.event.name)
+    expect(names).toContain("data.request")
+    expect(names.at(-1)).toBe("runtime.call")
+    expect(names.indexOf("data.request")).toBeLessThan(
+      names.indexOf("runtime.call")
+    )
   })
 })

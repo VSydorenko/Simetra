@@ -25,6 +25,8 @@ import {
 } from "../../compiler/__tests__/fixtures/evolution"
 import { TICKET_ID } from "../../compiler/__tests__/fixtures/rights"
 import { createDataHandler } from "../data-handler"
+import type { CommandRuntime } from "../runtime"
+import { handlerRecorder } from "./handler-recorder"
 import type { RequestOrigin } from "../origin"
 import { session, setup, type Override } from "./harness"
 
@@ -127,9 +129,23 @@ async function harness(override: Override = () => undefined) {
     { catalog: aPrime }
   )
   live = true
-  const run = vi.spyOn(runtime, "run")
-  const readParts = vi.spyOn(runtime, "readParts")
-  const handler = createDataHandler(runtime, { log: vi.fn() })
+  // Вид на виклик — той самий дубль: шпигуни бачать виклики обробника, а
+  // виклики йдуть у вид, що несе `requestId`.
+  let current: CommandRuntime = runtime
+  const spied: CommandRuntime = {
+    ...runtime,
+    withRequest: (context) => {
+      current = runtime.withRequest(context)
+      return spied
+    },
+    run: (...args) => current.run(...args),
+    readParts: (...args) => current.readParts(...args),
+  }
+  const run = vi.spyOn(spied, "run")
+  const readParts = vi.spyOn(spied, "readParts")
+  const handler = createDataHandler(spied, {
+    diagnostics: handlerRecorder().diagnostics,
+  })
   const kernels = { [TICKET_ID]: ticket.kernelHash }
   const send = (request: object) =>
     handler(session, { subject: session.sub, request }, HTTP)

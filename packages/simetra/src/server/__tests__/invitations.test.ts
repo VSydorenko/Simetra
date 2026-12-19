@@ -14,6 +14,7 @@ import {
 } from "../../../test/db/invitation-secret"
 import { agentWriteRefusal } from "../agent/write-refusal"
 import { createDataHandler } from "../data-handler"
+import { handlerRecorder } from "./handler-recorder"
 import { hasActClaim } from "../transaction"
 import type { RequestOrigin } from "../origin"
 import { failureOf } from "./fake-database"
@@ -323,8 +324,8 @@ describe("the issue row through the data handler", () => {
           : issued(text, params),
       { catalog }
     )
-    const log = vi.fn()
-    const handle = createDataHandler(runtime, { log })
+    const log = handlerRecorder()
+    const handle = createDataHandler(runtime, { diagnostics: log.diagnostics })
     const response = await handle(
       session,
       {
@@ -348,9 +349,10 @@ describe("the issue row through the data handler", () => {
       },
       SAME_ORIGIN
     )
-    expect(log).not.toHaveBeenCalled()
+    expect(log.causes()).toHaveLength(0)
     expect(dataResponseSchema.parse(response)).toStrictEqual(response)
     expect(response).toEqual({
+      requestId: expect.any(String),
       ok: true,
       value: {
         rows: [

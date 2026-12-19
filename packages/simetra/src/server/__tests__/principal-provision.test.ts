@@ -9,6 +9,7 @@ import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import { describeObject, summarizeObject } from "../agent/describe"
 import { agentWriteRefusal } from "../agent/write-refusal"
 import { createDataHandler } from "../data-handler"
+import { handlerRecorder, viewKeeping } from "./handler-recorder"
 import type { RequestOrigin } from "../origin"
 import { failureOf } from "./fake-database"
 import { COMPANY, ID, commandObject, orgMember, rootCatalog } from "./fixtures"
@@ -412,15 +413,16 @@ describe("the null row through the data handler", () => {
 
   it("sends null at the global position and the member row at the scope one", async () => {
     const { runtime } = await setupProvision()
-    const log = vi.fn()
-    const handle = createDataHandler(runtime, { log })
+    const log = handlerRecorder()
+    const handle = createDataHandler(runtime, { diagnostics: log.diagnostics })
     const response = await handle(
       session,
       request([wireOnMember, wireOnUsers]),
       SAME_ORIGIN
     )
-    expect(log).not.toHaveBeenCalled()
+    expect(log.causes()).toHaveLength(0)
     expect(response).toEqual({
+      requestId: expect.any(String),
       ok: true,
       value: {
         rows: [expect.objectContaining({ id: MEMBER, user_id: USER }), null],
@@ -439,21 +441,21 @@ describe("the null row through the data handler", () => {
     ["a row at a global provision", [wireOnUsers], [{ id: USER }]],
   ])("%s is command.internal", async (_, batch, rows) => {
     const { runtime } = await setupProvision()
-    const log = vi.fn()
+    const log = handlerRecorder()
     const handle = createDataHandler(
-      {
-        ...runtime,
+      viewKeeping(runtime, {
         run: async (...args) => ({ ...(await runtime.run(...args)), rows }),
-      },
-      { log }
+      }),
+      { diagnostics: log.diagnostics }
     )
     const response = await handle(session, request(batch), SAME_ORIGIN)
     expect(response).toEqual({
+      requestId: expect.any(String),
       ok: false,
       error: { code: "command.internal" },
       serverHash: expect.any(String),
     })
-    expect(log).toHaveBeenCalled()
+    expect(log.causes()).not.toHaveLength(0)
   })
 })
 

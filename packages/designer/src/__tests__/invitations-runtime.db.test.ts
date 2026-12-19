@@ -125,7 +125,9 @@ describe("invitations through the runtime", () => {
                 },
               })
               const handle = createDataHandler(runtime, {
-                log: (error) => exposed.push(error),
+                diagnostics: (records) => {
+                  exposed.push(...records)
+                },
               })
               const run = async (
                 session: SessionClaims,
@@ -243,6 +245,7 @@ describe("invitations through the runtime", () => {
                   operation: "issueInvitation",
                 },
                 serverHash: catalog.snapshotHash,
+                requestId: expect.any(String),
               })
               exposed.push(filled)
 

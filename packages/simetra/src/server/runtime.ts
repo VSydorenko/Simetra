@@ -1175,7 +1175,7 @@ const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/
  * `undefined`, коли `requestId` недійсний чи контекст не читається.
  * Недійсний `traceparent` — подія без `traceId` і `spanId`.
  */
-function parsedRequest(context: unknown): CallRequest | undefined {
+export function parsedRequest(context: unknown): CallRequest | undefined {
   let requestId: unknown
   let traceparent: unknown
   try {

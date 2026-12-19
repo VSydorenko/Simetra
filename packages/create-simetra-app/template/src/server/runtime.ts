@@ -50,10 +50,7 @@ export function getRuntime(): Promise<Runtime> {
 /** Обробник даних над єдиним рантаймом. */
 export function getDataHandler(): Promise<DataHandler> {
   handler ??= getRuntime().then(
-    (ready) =>
-      createDataHandler(ready, {
-        log: (error) => console.error("[simetra] data handler", error),
-      }),
+    (ready) => createDataHandler(ready),
     (error: unknown) => {
       handler = undefined
       throw error
