@@ -137,6 +137,110 @@ export const STEP_VERDICTS: Readonly<
 
 const ALL_TAGS: readonly StepTag[] = [...STIMULI, ...SUB_STIMULI]
 
+/**
+ * Which judgements a mark of each step counts (the plan's table «Кроки й
+ * вердикт»), a closed table: a new step does not compile without its row.
+ *
+ * - `event` — the mark follows an event (a call or an action made, a refusal
+ *   erased, overwritten, its predecessor cancelled or dismissed): only a
+ *   judgement made at the step of the mark or later is about the event.
+ * - `cause` — the mark is the outcome of an attempt of the call (its refusal
+ *   settled, its `run` answered or arrived): only a judgement over that same
+ *   attempt counts, also one made before the mark (the wire of its `run`),
+ *   never one over another attempt of the call.
+ */
+export const STEP_CREDIT = {
+  В1: "cause",
+  В2: "cause",
+  В3: "cause",
+  В4: "cause",
+  В5: "cause",
+  В6: "event",
+  В7: "event",
+  В8: "event",
+  В9: "event",
+  В10: "event",
+  В11: "event",
+  В12: "event",
+  В13: "event",
+  В14: "event",
+  В15: "event",
+  В16: "event",
+  В17: "event",
+  В18: "event",
+  В19: "event",
+  В20: "event",
+  В21: "event",
+  В22: "cause",
+  В23: "event",
+  А1: "cause",
+  А2: "event",
+  А3: "cause",
+  "В7.reread": "event",
+  "В14.write": "event",
+  "В14.overwrite": "event",
+  "В7.inflight": "event",
+  "В12.attempt": "event",
+  "В12.server": "event",
+  "В12.replaced": "event",
+  "В12.inflight": "event",
+  "В15.purge": "event",
+  "В15.removed": "event",
+  "В18.cancel": "event",
+  "В18.unknown": "event",
+  "В20.none": "event",
+  "В20.now": "event",
+  "В21.cancel": "event",
+} as const satisfies Readonly<Record<StepTag, "event" | "cause">>
+
+/**
+ * A judgement as the pipeline gave it: the step it was made in and the
+ * identity of the current attempt of each call among its subjects.
+ */
+export interface Made {
+  readonly judgement: Counted | Fired
+  readonly at: number
+  readonly attempts: ReadonlyMap<object, object | undefined>
+}
+/** A mark of a subject: the step it was set in and the subject's attempt then. */
+export interface Mark {
+  readonly at: number
+  readonly attempt: object | undefined
+}
+
+declare const creditable: unique symbol
+/**
+ * A step that counts a judgement. Only `creditsOf` makes one, after it
+ * compares the judgement with the mark (the step, or the attempt): a counter
+ * of a step takes nothing else.
+ */
+export type Credit = StepTag & { readonly [creditable]: true }
+
+/** The counter of a step a judgement reaches: only through a `Credit`. */
+const stepCounter = (
+  steps: Record<StepTag, StepJudgements>,
+  credit: Credit
+): StepJudgements => steps[credit as StepTag]
+
+/** Whether a mark counts a judgement over its subject, by `STEP_CREDIT`. */
+const counts = (step: StepTag, made: Made, subject: object, mark: Mark) =>
+  STEP_CREDIT[step] === "event"
+    ? made.at >= mark.at
+    : mark.attempt !== undefined && made.attempts.get(subject) === mark.attempt
+
+/** The steps a judgement counts for: its subjects' marks, by `STEP_CREDIT`. */
+export function creditsOf(
+  made: Made,
+  marksOf: (s: object) => ReadonlyMap<StepTag, readonly Mark[]> | undefined
+) {
+  const credits = new Set<Credit>()
+  for (const s of made.judgement.subjects)
+    for (const [t, marks] of marksOf(s) ?? [])
+      if (marks.some((mark) => counts(t, made, s, mark)))
+        credits.add(t as Credit)
+  return credits
+}
+
 const emptyCounters = () => ({
   steps: Object.fromEntries(
     ALL_TAGS.map((t) => [
@@ -241,25 +345,47 @@ export interface JournalJudges {
 export function journalJudges(): JournalJudges {
   const violations: string[] = []
   /** What the pipeline gave the counters this run; `finish` adds it up. */
-  const records: (Counted | Fired)[] = []
-  const tags = new WeakMap<object, Set<StepTag>>()
+  const records: Made[] = []
+  /** The marks of each subject: the step and the subject's attempt of each. */
+  const tags = new WeakMap<object, Map<StepTag, Mark[]>>()
   /** The action events of each call (the subjects of В8–В12, В20, В23). */
   const eventsOf = new WeakMap<object, object[]>()
-  const tag = (subject: object, step: StepTag) => {
-    const set = tags.get(subject) ?? new Set<StepTag>()
-    set.add(step)
-    tags.set(subject, set)
+  /** The step running now (the runner's index); a judgement and a mark take it. */
+  let stepNow = () => 0
+  /** The identity of the current attempt of a call; `undefined` — not a call. */
+  let attemptOf: (subject: object) => object | undefined = () => undefined
+  const tagAt = (subject: object, step: StepTag, mark: Mark) => {
+    const marks = tags.get(subject) ?? new Map<StepTag, Mark[]>()
+    marks.set(step, [...(marks.get(step) ?? []), mark])
+    tags.set(subject, marks)
   }
+  const tag = (subject: object, step: StepTag) =>
+    tagAt(subject, step, { at: stepNow(), attempt: attemptOf(subject) })
+  const keep = (judgement: Counted | Fired) =>
+    records.push({
+      judgement,
+      at: stepNow(),
+      attempts: new Map(judgement.subjects.map((s) => [s, attemptOf(s)])),
+    })
   let at = "setup"
 
   const verdict = verdictOf({
-    count: (judgement) => records.push(judgement),
-    fired: (judgement) => records.push(judgement),
+    count: keep,
+    fired: keep,
     violation: (message) => violations.push(`${at}: ${message}`),
   })
 
   const hooks = (facts: JournalFacts): JournalHooks => {
+    stepNow = () => facts.step()
     const judged = new Map<CallRecord, JudgedCall>()
+    /**
+     * The identity of each call's current attempt: a new one at the call and
+     * at its `retry` that takes effect — in the action itself, before the
+     * `run` of the new attempt arrives (the runner records its mutation only
+     * after the action returns).
+     */
+    const attemptId = new Map<CallRecord, object>()
+    attemptOf = (subject) => attemptId.get(subject as CallRecord)
     const erasure = erasureClassifier<CallRecord>({
       calls: () => facts.calls,
       keyOf: (c) => c.key,
@@ -385,6 +511,7 @@ export function journalJudges(): JournalJudges {
       call: (made) => {
         at = `step ${facts.step()} call ${made.seq}`
         observe()
+        attemptId.set(made, {})
         judged.set(made, adapt(made))
         countCall(facts, made, tag)
       },
@@ -418,7 +545,9 @@ export function journalJudges(): JournalJudges {
             if (a.snap === made.from && a.what === "overwrite") {
               a.made = made
               // Виклик `overwrite` — суб'єкт кроку його дії (НТП (а) його `run`).
-              for (const t of tags.get(a.event) ?? []) tag(made, t)
+              for (const [t, marks] of tags.get(a.event) ?? [])
+                for (const mark of marks)
+                  tagAt(made, t, { at: mark.at, attempt: attemptOf(made) })
             }
       },
       arrive: (run) => {
@@ -507,6 +636,7 @@ export function journalJudges(): JournalJudges {
               recounted.get(n)!.add(j(c))
         // Нова спроба `retry` шле свої `run` після цієї миті.
         if (what === "retry" && held) {
+          attemptId.set(c, {})
           attemptFrom.set(c, c.runs.length)
           // `run` нової спроби йде синхронно в самій дії — до хука `retried`.
           retryOf.set(c, event)
@@ -597,7 +727,8 @@ export function journalJudges(): JournalJudges {
 
   const finish = () => {
     const counters = journalJudgements
-    for (const r of records) {
+    for (const m of records) {
+      const r = m.judgement
       const unit = r.subjects[0]
       if (r.kind === "unknown") {
         const by = counters.unknown[r.judge]
@@ -615,11 +746,8 @@ export function journalJudges(): JournalJudges {
         const by = counters.firedBy[r.label]
         by[r.judge] = (by[r.judge] ?? 0) + 1
       }
-      const steps = new Set<StepTag>()
-      for (const s of r.subjects)
-        for (const t of tags.get(s) ?? []) steps.add(t)
-      for (const t of steps) {
-        const c = counters.steps[t]
+      for (const t of creditsOf(m, (s) => tags.get(s))) {
+        const c = stepCounter(counters.steps, t)
         c.judged++
         if (r.kind === "demanding") {
           c.demanding++
@@ -633,7 +761,7 @@ export function journalJudges(): JournalJudges {
   // Ж3 судить виклик і після дії над ним: судження йде й на крок дії.
   const credit = (calls: readonly object[], judge: JudgeName) => {
     for (const c of calls)
-      records.push(credited(judge, [c, ...(eventsOf.get(c) ?? [])]))
+      keep(credited(judge, [c, ...(eventsOf.get(c) ?? [])]))
   }
 
   return { hooks, violations, finish, credit }

@@ -21,11 +21,13 @@ import {
   ACTION_CELLS,
   JOURNAL_EXCEPTIONS,
   type ActionCell,
+  type JournalException,
 } from "./journal-invariants"
 import {
   EXCEPTION_JUDGES,
   NVP_STEPS,
   STEP_VERDICTS,
+  creditsOf,
   journalJudgements,
   journalJudges,
   resetJournalJudgements,
@@ -116,6 +118,51 @@ const MARK_CELLS: readonly ActionCell[] = ACTION_CELLS.filter((c) =>
   c.startsWith("markDeletion ")
 )
 
+/**
+ * What each directed scenario proves for its steps on its own: a demanding
+ * judgement, or a label of §5.13 that must fire — where the step's demanding
+ * judge (НВП) judges only the header property, which the scenario runner
+ * does not run (`staleReplaced`: `overwrite` from an old snapshot, ЗП-4;
+ * `fullOver`: a write over a refusal at the journal limit, ЗП-3).
+ */
+const SCENARIO_EXPECT: Readonly<
+  Record<string, "demanding" | JournalException>
+> = {
+  failed: "demanding",
+  preCheck: "demanding",
+  cas: "demanding",
+  unknown: "demanding",
+  overFree: "demanding",
+  overReread: "demanding",
+  overInflight: "demanding",
+  retry: "demanding",
+  cancel: "demanding",
+  dismiss: "demanding",
+  overwrite: "demanding",
+  staleAttempt: "demanding",
+  staleServer: "demanding",
+  staleReplaced: "ЗП-4",
+  overwriteInflight: "demanding",
+  journalFull: "demanding",
+  fullOver: "ЗП-3",
+  fullOverwrite: "demanding",
+  manyFields: "demanding",
+  overUnknown: "demanding",
+  baseCancel: "demanding",
+  baseUnknown: "demanding",
+  equalBase: "demanding",
+  noServer: "demanding",
+  serverAppears: "demanding",
+  lineBase: "demanding",
+  settlesAfter: "demanding",
+  noBaseNewer: "demanding",
+  ownAgainst: "demanding",
+  purge: "demanding",
+  removed: "demanding",
+  purgeTwo: "demanding",
+  staleClient: "demanding",
+}
+
 const judgementsOf = (step: (typeof STIMULI | typeof SUB_STIMULI)[number]) =>
   journalJudgements.steps[step]
 
@@ -187,18 +234,23 @@ describe("journal model (Б0 #864): the judges on every step", () => {
     BUDGET_MS
   )
 
-  // Спрямований сценарій кожного В і А дає судження свого кроку сам по собі:
-  // генератор лише домішує його до випадкових кроків.
+  // Спрямований сценарій кожного В і А сам по собі дає своєму крокові
+  // оголошене очікування (`SCENARIO_EXPECT`): вимогливе судження чи
+  // спрацювання названої мітки ЗП — будь-яке вибачене судження кроку не
+  // доводить. Генератор лише домішує сценарій до випадкових кроків.
   it.each([...Object.entries(SCENARIOS), ...Object.entries(TAIL_SCENARIOS)])(
     "the scenario %s judges its steps",
     async (name, steps) => {
       resetJournalJudgements()
       for (const beforeWrite of [false, true])
         await runJournal(steps, beforeWrite)
+      const expected = SCENARIO_EXPECT[name]!
       for (const s of SCENARIO_STIMULI[name]!)
         expect(
-          judgementsOf(s).judged,
-          `${name}: ${s} not judged`
+          expected === "demanding"
+            ? judgementsOf(s).demanding
+            : (judgementsOf(s).excused[expected] ?? 0),
+          `${name}: ${s} not judged ${expected}`
         ).toBeGreaterThan(0)
     }
   )
@@ -403,6 +455,9 @@ describe("journal model (Б0 #864): the judges on every step", () => {
     )
     expect(Object.keys(SCENARIO_STIMULI).sort()).toEqual(
       [...Object.keys(SCENARIOS), ...Object.keys(TAIL_SCENARIOS)].sort()
+    )
+    expect(Object.keys(SCENARIO_EXPECT).sort()).toEqual(
+      Object.keys(SCENARIO_STIMULI).sort()
     )
   })
 })
@@ -676,6 +731,57 @@ describe("journal model (Б0 #864): the sequences А1–А3 (§5.14)", () => {
     expect(judgementsOf("А3").demandingBy["таблиця дій"] ?? 0).toBeGreaterThan(
       0
     )
+  })
+})
+
+// Кредит кроку (Р-864-4): мітка «подія після» бере лише судження з кроку
+// мітки й пізніше; мітка «причина» — лише судження над тією самою спробою
+// виклику, що її поставила, також зроблені раніше.
+describe("journal model (Б0 #864): a step credits only its own judgements", () => {
+  const judged = (subjects: readonly object[]) =>
+    ({
+      judge: "НТП (а)",
+      subjects,
+      kind: "demanding",
+      cell: undefined,
+    }) as const
+  const call = {}
+  const [first, second] = [{}, {}]
+  const made = (at: number, attempt: object) => ({
+    judgement: judged([call]),
+    at,
+    attempts: new Map([[call, attempt]]),
+  })
+
+  it("an event mark credits a judgement from its step on", () => {
+    const marks = new Map([["В15" as const, [{ at: 3, attempt: first }]]])
+    expect([...creditsOf(made(2, first), () => marks)]).toEqual([])
+    expect([...creditsOf(made(3, first), () => marks)]).toEqual(["В15"])
+  })
+
+  it("a cause mark credits a judgement over its own attempt, before it too", () => {
+    const marks = new Map([["В22" as const, [{ at: 3, attempt: first }]]])
+    expect([...creditsOf(made(1, first), () => marks)]).toEqual(["В22"])
+    expect([...creditsOf(made(5, second), () => marks)]).toEqual([])
+  })
+
+  // `run` нової спроби `retry` приходить у самій дії: його судження дроту —
+  // над новою спробою, тож відмова першої (В1) його не бере.
+  it("В1: the wire of the retry's run is not the refused attempt's", async () => {
+    const refused: readonly Step[] = [
+      { t: "drain" },
+      { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+      { t: "answer", pick: 0, how: "failed" },
+    ]
+    const wire = () => judgementsOf("В1").demandingBy["НТП (а)"] ?? 0
+    resetJournalJudgements()
+    await runJournal(refused, false)
+    const own = wire()
+    expect(own).toBeGreaterThan(0)
+    resetJournalJudgements()
+    await runJournal([...refused, ...SCENARIOS.retry!.slice(3)], false)
+    expect(judgementsOf("В8").demandingBy["НТП (а)"] ?? 0).toBeGreaterThan(0)
+    expect(wire()).toBe(own)
   })
 })
 
