@@ -225,8 +225,9 @@ T3 стають подіями подробиць:
 `command.unauthenticated`, `command.nested`). `createCommandRuntime` видає
 `runtime.call` з `method: "start"` у приймач зі своїх опцій. Повноту тримає
 таблиця T3 `Record<ключ методу, …>`, що не компілюється без рядка. Подія
-несе лічильники виклику: `run` — `operations`, `phases`, `rows`;
-`readParts` — `parts`, `partsFailed`.
+несе лічильники виклику: `run` — `operations` (операції входу),
+`phases` (`changes.length` результату), `rows` (ненульові рядки результату),
+лише на успіху; `readParts` — `parts`, `partsFailed`.
 
 **Контекст запиту.** `runtime.withRequest(context: CallContext):
 CommandRuntime` повертає вид того самого рантайму, виклики якого несуть
@@ -256,7 +257,7 @@ CommandRuntime` повертає вид того самого рантайму, 
 неї, будь-яке кинуте значення дає `command.internal` з `commitUnknown: true`
 — викликач не знає, чи стоїть запис, тож не повторює й не видаляє байтів
 наосліп (для агента — `verify`). `transaction` події при цьому — правда
-оболонки: `committed` лишається `committed`, а `commit-sent` без кінця — `unknown`.
+оболонки: `committed` лишається `committed`, а `commit-sent` запису без кінця — `unknown`.
 
 **Стан транзакції в результаті (#862).** `CommandError` отримує
 `commitUnknown?: true`: T3 ставить його, коли надіслав `COMMIT`, а відповідь
@@ -281,8 +282,9 @@ CommandRuntime` повертає вид того самого рантайму, 
    з іншим тегом, утрата з'єднання до надсилання `COMMIT`, виклик
    `READ ONLY`, що відмовив на `COMMIT`, `BEGIN`, надісланий і відмовлений.
    Залишковий стан «`BEGIN` надіслано, `COMMIT` ні» (кінець оболонки кинув
-   усередині) — теж `rolled_back`; «`COMMIT` надіслано, кінця немає» —
-   `unknown`.
+   усередині) — теж `rolled_back`; «`COMMIT` надіслано, кінця немає» у
+   транзакції запису (режим `commitFailure: "judge"`) — `unknown`; у
+   транзакції читання збій `COMMIT` без значення — `rolled_back` (правило 4).
 
 `readParts`, що повернув значення з частинами-відмовами, — `outcome: "ok"`
 і `counts.partsFailed` > 0, а `transaction` — за тим самим правилом.
