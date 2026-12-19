@@ -596,13 +596,13 @@ export interface TransactionHandle {
     scope: unknown,
     phase: ErrorPhase
   ): Promise<void>
-  /** Asks for a refusal; `detail` goes to the journal after the refusal is recorded. */
+  /** Asks for a refusal; `detail` goes to the call's journal buffer. */
   close(error: CommandError, detail?: AttemptDetail): CommandFailure
   abort(error: CommandError): never
   anomaly(error: unknown): never
   /**
    * A refusal from the command frame: a nested runtime call, `ctx` outside its
-   * hook; `detail` goes to the journal after the refusal is recorded.
+   * hook; `detail` goes to the call's journal buffer.
    */
   refuse(error: CommandError, detail?: AttemptDetail): CommandFailure
   /** Writes a detail of this attempt to the buffer of the call that opened the transaction. */
@@ -1003,7 +1003,8 @@ class Transaction implements TransactionHandle {
 
   /**
    * Відмова, яку просить тіло: до виходу тіла — пам'ять, після — пізня дія.
-   * Запис `detail` — після запису відмови (Р-368-15).
+   * `detail` іде в буфер виклику; хоста запис не кличе, тож порядок щодо
+   * запису відмови нічого не вирішує.
    */
   close(error: CommandError, detail?: AttemptDetail): CommandFailure {
     const failure = this.#request(refusal(error))
@@ -1090,7 +1091,7 @@ class Transaction implements TransactionHandle {
     throw failure
   }
 
-  /** Відмова бази: спершу пам'ять, потім журнал мапера (Р-368-15). */
+  /** Відмова бази: пам'ять відмов і запис журналу мапера (запис іде в буфер виклику, без виклику хоста). */
   private refused({ terminal, entry }: Refusal): CommandFailure {
     const failure = this.fail(terminal)
     if (entry !== undefined) this.record(entry)
