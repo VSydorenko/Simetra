@@ -7,6 +7,7 @@ import {
 import {
   agentTokenInfoSchema,
   type AgentCallEvent,
+  type CallContext,
   type AgentTokenInfo,
   type OnAgentCall,
   type RuntimeCatalog,
@@ -19,6 +20,7 @@ import {
   type AgentTool,
   type AgentToolCatalog,
   type AgentToolResult,
+  callContextOf,
 } from "simetra/server"
 
 /** Options of {@link createMcpEntry}. */
@@ -39,6 +41,12 @@ export interface McpEntryOptions {
   appOrigin: string
   /** The HMAC-SHA-256 key of the input hash in call events, at least 32 bytes. */
   inputHashKey: Uint8Array
+  /**
+   * The `requestId` of an HTTP request, e.g. the one the template boundary
+   * made. One per HTTP request, also for a JSON-RPC batch. Without it, or for
+   * a value outside the field pattern or a throw, the entry makes a UUID.
+   */
+  requestIdOf?: (request: Request) => string
 }
 
 /** The MCP entry: a Fetch handler of the MCP route and its PRM. */
@@ -57,6 +65,8 @@ const IDENTITY = "simetra.agent"
 // Ключ `authInfo.extra`: id повідомлень цього запиту, на яких спрацював колбек
 // інструмента; решта викликів `tools/call` дістає подію від входу.
 const RAN = "simetra.agentCallbacks"
+// Ключ `authInfo.extra`: контекст виклику цього HTTP-запиту (один на пакет).
+const CONTEXT = "simetra.callContext"
 
 type MessageId = string | number
 
@@ -132,11 +142,12 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
       const identity = ctx.authInfo?.extra?.[IDENTITY] as
         AgentIdentity | undefined
       const ran = ctx.authInfo?.extra?.[RAN] as MessageId[] | undefined
+      const context = ctx.authInfo?.extra?.[CONTEXT] as CallContext | undefined
       // Екземпляр без перевіреної особи не створюється: шлях повз ворота
       // токена — дефект, а не анонімний виклик.
-      if (identity === undefined || ran === undefined)
+      if (identity === undefined || ran === undefined || context === undefined)
         throw new Error("MCP request without a verified agent identity")
-      return buildServer(options, identity, ran, hashKey)
+      return buildServer(options, identity, ran, hashKey, context)
     },
     { legacy: "stateless", responseMode: "json" }
   )
@@ -195,7 +206,11 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
         clientId: identity.token.clientId,
         scopes: [],
         resource: resourceUrl,
-        extra: { [IDENTITY]: identity, [RAN]: ran },
+        extra: {
+          [IDENTITY]: identity,
+          [RAN]: ran,
+          [CONTEXT]: contextOf(request, options.requestIdOf),
+        },
       }
       const toolCalls = await toolCallsOf(request)
       const started = Date.now()
@@ -237,7 +252,8 @@ function buildServer(
   options: McpEntryOptions,
   identity: AgentIdentity,
   ran: MessageId[],
-  hashKey: Promise<CryptoKey>
+  hashKey: Promise<CryptoKey>,
+  context: CallContext
 ): McpServer {
   const server = new McpServer({
     name: "simetra",
@@ -255,7 +271,13 @@ function buildServer(
       async (input: unknown, ctx) => {
         ran.push(ctx.mcpReq.id)
         const started = Date.now()
-        const result = await callCatalog(options.catalog, identity, tool, input)
+        const result = await callCatalog(
+          options.catalog,
+          identity,
+          tool,
+          input,
+          context
+        )
         void emit(options.onAgentCall, {
           time: new Date(started).toISOString(),
           durationMs: Date.now() - started,
@@ -266,11 +288,29 @@ function buildServer(
         })
         // Тип `AgentMcpResult` уже має форму `CallToolResult`; копія потрібна
         // лише для індексної сигнатури типу SDK.
-        return { ...agentResultToMcp(result) }
+        return { ...agentResultToMcp(result, context.requestId) }
       }
     )
   }
   return server
+}
+
+// Контекст на HTTP-запит: `requestId` хоста (виняток хоста = недійсне значення
+// → UUID, це робить `callContextOf`) і `traceparent` заголовка.
+function contextOf(
+  request: Request,
+  requestIdOf: McpEntryOptions["requestIdOf"]
+): CallContext {
+  let requestId: unknown
+  try {
+    requestId = requestIdOf?.(request)
+  } catch {
+    requestId = undefined
+  }
+  return callContextOf({
+    requestId,
+    traceparent: request.headers.get("traceparent") ?? undefined,
+  })
 }
 
 function identityFields(
@@ -378,10 +418,11 @@ async function callCatalog(
   catalog: AgentToolCatalog,
   identity: AgentIdentity,
   tool: AgentTool,
-  input: unknown
+  input: unknown,
+  context: CallContext
 ): Promise<AgentToolResult> {
   try {
-    return await catalog.call(identity.claims, tool.name, input)
+    return await catalog.call(identity.claims, tool.name, input, context)
   } catch {
     // Текст винятку агентові не йде: він може нести значення даних чи SQL.
     return agentError(
