@@ -114,7 +114,6 @@ import {
   hasActClaim,
   claimsText,
   NO_CLAIMS,
-  FileAttachFailure,
   type ClaimsText,
   type RuntimeState,
 } from "./transaction"
@@ -334,9 +333,9 @@ export interface CommandRuntime {
    * Creates the row of an uploaded file (platform spec §8.2 step 4): one
    * transaction — `file_attach` with the size and type under the storage
    * role, then the `create` phase under the command role — with the retries
-   * and the budget of `run`. Rejects with `FileAttachFailure`:
-   * `commitUnknown` is `true` when `COMMIT` was sent and the session closed
-   * (the row may exist, the bytes must stay); otherwise the transaction is
+   * and the budget of `run`. Rejects with a `CommandFailure`: its error
+   * carries `commitUnknown: true` when `COMMIT` was sent and the session closed
+   * (the row may exist, the bytes must stay); without it the transaction is
    * known to have rolled back and the caller deletes the bytes. The error
    * `command.rejected` with `reason` `storage.<reason>` is a storage refusal.
    */
@@ -1021,24 +1020,9 @@ function runtimeOf(state: RuntimeState, sink: DiagnosticSink): CommandRuntime {
       authorizeChannels(state, session, channels),
     checkUpload: (session, input) => checkUpload(state, session, input),
     attachFile: async (session, input) => {
-      // Усе, що може кинути до бази, — у `try`: викликач бачить лише
-      // `FileAttachFailure`, а відмова входу — це відомий відкат.
-      try {
-        checkedKind(catalog.provider, session)
-        const prepared = prepareAttach(catalog, input)
-        return await runAttach(
-          state,
-          session,
-          prepared.operation,
-          prepared.attach
-        )
-      } catch (error) {
-        if (error instanceof FileAttachFailure) throw error
-        if (error instanceof CommandFailure) {
-          throw new FileAttachFailure(error.error, false)
-        }
-        throw error
-      }
+      checkedKind(catalog.provider, session)
+      const prepared = prepareAttach(catalog, input)
+      return runAttach(state, session, prepared.operation, prepared.attach)
     },
     reconcileFiles: (store, options) => reconcileOf(store, options),
     bindFileStore: async (store) => {

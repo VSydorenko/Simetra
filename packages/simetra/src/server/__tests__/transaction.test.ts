@@ -593,6 +593,7 @@ describe("command transaction", () => {
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
       code: "command.unavailable",
+      commitUnknown: true,
     })
     const [again] = (await Promise.all(nested)) as { rows: unknown[] }[]
     expect(again!.rows).toEqual([
@@ -1522,6 +1523,7 @@ describe("COMMIT boundary", () => {
     const { db, runtime } = await setup(atCommit(error))
     expect(await failureOf(runtime.run(session, create))).toEqual({
       code: "command.unavailable",
+      commitUnknown: true,
     })
     expect(db.calls).toEqual([
       ...OPEN,

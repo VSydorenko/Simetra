@@ -288,7 +288,7 @@ describe("a short write on the shell (rows 5, 10)", () => {
             diagnostics: log,
           })
         )
-      ).toEqual({ code: "command.unavailable" })
+      ).toEqual({ code: "command.unavailable", commitUnknown: true })
       expect(db.calls.at(-1)).toEqual({ release: true })
     }
   )

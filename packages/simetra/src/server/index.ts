@@ -22,7 +22,6 @@ export {
   type CheckUploadInput,
   type UploadLimits,
 } from "./files"
-export { FileAttachFailure } from "./transaction"
 export { checkRequestOrigin, type RequestOrigin } from "./origin"
 export {
   fromPgPool,

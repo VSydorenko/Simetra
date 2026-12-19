@@ -20,6 +20,7 @@ import {
   thrownDetail,
   type AttemptDetail,
   type CallJournal,
+  type TransactionState,
 } from "./call-scope"
 import {
   destroysConnection,
@@ -39,11 +40,6 @@ interface Terminal {
   destroy: boolean
   /** SQLSTATE відмови бази, якщо вона є: за ним обирається пауза повтору. */
   code?: string
-  /**
-   * `COMMIT` надіслано, а сесію закрито: транзакцію могло бути зафіксовано.
-   * Лише для `attachFile`: байти видаляти не можна (ПГ-5 Р6, І14).
-   */
-  commitUnknown?: true
 }
 
 // Серіалізація й взаємне блокування: повтор усієї транзакції (§6.5).
@@ -176,13 +172,18 @@ function terminalOf(
   let terminal: Omit<Terminal, "code">
   let entry: AttemptDetail | undefined
   if (commitSent && closed) {
-    const mapped: CommandError = { code: "command.unavailable" }
+    // `commitUnknown` — у помилці, а не в `Terminal`: його читає кожен режим
+    // запису й викликач (запис міг стояти — повтор і видалення байтів наосліп
+    // дали б дубль чи втрату; ПГ-5 Р6, І14).
+    const mapped: CommandError = {
+      code: "command.unavailable",
+      commitUnknown: true,
+    }
     entry = entryOf(raw, error, mapped)
     terminal = {
       failure: new CommandFailure(mapped),
       retry: false,
       destroy: true,
-      commitUnknown: true,
     }
   } else if (sessionTimeout) {
     // До `COMMIT` транзакцію відкочено, але сесії вже немає: `ROLLBACK`
@@ -660,6 +661,10 @@ class Transaction implements TransactionHandle {
    * `finally` кінця знищує з'єднання, лише коли кінець кинув раніше за неї.
    */
   #fated = false
+  /** Стан транзакції виклику вже вирішено (`committed`, `rolled_back`, `unknown`). */
+  #settled = false
+  /** `BEGIN` ушов до порту: без нього кінець лишає `none`. */
+  #began = false
   /**
    * Ознака «тіло лишило роботу»: дія ручки після виходу тіла. Її читає лише
    * межа `COMMIT`, тож дія після межі вироку не змінює.
@@ -757,7 +762,8 @@ class Transaction implements TransactionHandle {
   #enqueue(
     unit: readonly Unit[],
     phase: ErrorPhase | undefined,
-    trusted: boolean
+    trusted: boolean,
+    sent?: () => void
   ): Promise<QueryResult> {
     // Ручка закрита з виходом тіла (крок 1 Р-368-10): оператор до порту не йде.
     if (this.#exit !== undefined) {
@@ -776,6 +782,7 @@ class Transaction implements TransactionHandle {
         // оператор оболонки, і за час її відповіді відмова чи кидок тіла
         // закривають чергу до самого оператора (рішення (б)).
         this.refuseUnstarted()
+        sent?.()
         last = await this.query(text, params, phase)
       }
       return last
@@ -787,6 +794,14 @@ class Transaction implements TransactionHandle {
   /** Оператор оболонки (налаштування, `BEGIN`): без перевірки голови. */
   static own(queue: Transaction, unit: Unit): Promise<QueryResult> {
     return queue.#enqueue([unit], undefined, true)
+  }
+
+  /**
+   * `BEGIN`: стан `begun` ставиться, коли оператор іде до порту, а не коли
+   * його поставлено в чергу — вичерпаний бюджет до `BEGIN` лишає `none`.
+   */
+  static begin(queue: Transaction, unit: Unit): Promise<QueryResult> {
+    return queue.#enqueue([unit], undefined, true, () => queue.#mark("begun"))
   }
 
   /**
@@ -828,6 +843,16 @@ class Transaction implements TransactionHandle {
     }
   }
 
+  /**
+   * Стан транзакції у виклику: його пише лише кінець оболонки (Р-Ж2-1).
+   * `#settled` — `COMMIT` уже вирішив стан, тож відкат кінця його не змінює.
+   */
+  #mark(state: TransactionState): void {
+    this.journal.markTransaction(state)
+    this.#began = true
+    this.#settled = state !== "begun" && state !== "commit-sent"
+  }
+
   /** Знищення з'єднання невідомого стану; виняток звільнення — лише журнал. */
   #destroy(): void {
     this.#fated = true
@@ -864,6 +889,9 @@ class Transaction implements TransactionHandle {
       )
     }
     const terminal = { ...this.#terminal!, destroy: this.#doomed }
+    // Відомий кінець без фіксації: відкат, відмова `COMMIT` бази чи кінець до
+    // `COMMIT` (правило 4 спеки §5.3); `unknown` уже поставив `#commit`.
+    if (this.#began && !this.#settled) this.#mark("rolled_back")
     this.#fated = true
     await endFailed(this.client, terminal.destroy, this.record)
     return { terminal, exit: outcome.exit }
@@ -892,6 +920,9 @@ class Transaction implements TransactionHandle {
     if (this.#leftWork) this.fail(refusal(INTERNAL))
     if (this.#terminal !== undefined) return false
     let answer: { tag: string } | { raw: unknown }
+    // `commit-sent` — лише в транзакції запису: у читанні значення стоїть і
+    // без відповіді `COMMIT`.
+    if (this.row.commitFailure === "judge") this.#mark("commit-sent")
     try {
       answer = {
         tag: (await this.client.query(COMMIT.text, COMMIT.params)).command,
@@ -901,8 +932,11 @@ class Transaction implements TransactionHandle {
     }
     if ("raw" in answer) {
       if (this.row.commitFailure === "judge") {
-        this.refused(
+        const failure = this.refused(
           this.map(answer.raw, undefined, true, undefined, [...this.deletes])
+        )
+        this.#mark(
+          failure.error.commitUnknown === true ? "unknown" : "rolled_back"
         )
         return false
       }
@@ -910,17 +944,20 @@ class Transaction implements TransactionHandle {
       // завершується за долею, яку назвав мапер.
       const { terminal, entry } = this.map(answer.raw, undefined, false)
       if (entry !== undefined) this.record(entry)
+      this.#mark("committed")
       this.#fated = true
       await endFailed(this.client, terminal.destroy, this.record)
       return true
     }
     if (answer.tag === "COMMIT") {
+      this.#mark("committed")
       this.#fated = true
       releaseCommitted(this.client, this.record)
       return true
     }
     // Перервана транзакція відповідає на `COMMIT` тегом `ROLLBACK`: це
     // доводить, що якийсь оператор упав, а стан з'єднання невідомий.
+    this.#mark("rolled_back")
     this.fail(refusal(INTERNAL, true))
     this.record(anomalyDetail(`COMMIT answered ${answer.tag}`))
     return false
@@ -1306,6 +1343,8 @@ async function attempt<C, T>(
   body: (tx: TransactionHandle | ShellBody) => Promise<T>
 ): Promise<Sum<T>> {
   const map = row.retry ? retrying(row.map(runtime)) : row.map(runtime)
+  // Вхід спроби: `BEGIN` ще не надіслано (зокрема збій `connect`) — `none`.
+  journal.enterAttempt(n, row.commitFailure === "judge")
   let client: DatabaseClient
   try {
     client = await source.database.connect()
@@ -1332,7 +1371,7 @@ async function attempt<C, T>(
     Transaction.run(
       queue,
       async () => {
-        await Transaction.own(queue, statement(row.begin))
+        await Transaction.begin(queue, statement(row.begin))
         await row.setup(queue, config, runtime, deadline)
       },
       () => body(row.handle(queue))

@@ -49,6 +49,12 @@ export type OpState =
 export type LateMethod = "send" | "asRole" | "abort" | "close" | "ctx"
 export type Kind =
   "ok" | "sqlstate" | "no-sqlstate" | "lost" | "25P03" | "25P04"
+/**
+ * Стан останньої транзакції виклику в події (спека журналу «Сервер» §5.3,
+ * поле `transaction`): чиста функція правил 1–4 від того, що сталося в клітинці.
+ */
+export type TransactionOutcome =
+  "none" | "committed" | "rolled_back" | "unknown"
 export type CommitAnswer =
   | "tag-COMMIT"
   | "tag-ROLLBACK"
@@ -57,6 +63,7 @@ export type CommitAnswer =
   | "no-sqlstate"
   | "25P03"
   | "25P04"
+  | "57P01"
 export type RollbackAnswer = "tag-ROLLBACK" | "tag-other" | "throw"
 /**
  * Бюджет на виході тіла: цілий, частково витрачений (нижча межа перед
@@ -132,12 +139,14 @@ export const isWrite = (mode: Mode) =>
 // --- відповіді порту й відмови тіла ------------------------------------------
 
 /** Помилки порту за видом відповіді: модель вимагає в журналі саме їх. */
-export const ERRORS: Record<Exclude<Kind, "ok">, unknown> = {
+export const ERRORS: Record<Exclude<Kind, "ok"> | "57P01", unknown> = {
   sqlstate: { code: "53200", message: "out of memory" },
   "no-sqlstate": new Error("driver defect without SQLSTATE"),
   lost: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
   "25P03": { code: "25P03", message: "idle-in-transaction timeout" },
   "25P04": { code: "25P04", message: "transaction timeout" },
+  // Обрив з SQLSTATE (адміністративне вимкнення): відповідь лише на `COMMIT`.
+  "57P01": { code: "57P01", message: "terminating connection" },
 }
 /** Відповіді коду повтору: мапер повтору їх у журнал не пише. */
 export const RETRY_ERRORS: Record<RetryCode, unknown> = {
@@ -182,7 +191,13 @@ export interface Wanted {
 
 export interface Expected {
   row: Row
-  result: { value: unknown } | { code: string; commitUnknown: boolean }
+  result:
+    | { value: unknown; transaction: TransactionOutcome }
+    | {
+        code: string
+        commitUnknown: boolean
+        transaction: TransactionOutcome
+      }
   /** Точна послідовність порту: оператори за мітками, `release`/`destroy`. */
   calls: string[]
   /** Записи пакета виклику, яких вирок вимагає (мультимножина). */
@@ -258,17 +273,27 @@ export const CLOSED_ON_COMMIT: ReadonlySet<CommitAnswer> = new Set([
   "no-sqlstate",
   "25P03",
   "25P04",
+  "57P01",
 ])
 /**
  * Правило журналу (спека П4 §6.5, «Утрата з'єднання»; помилка бази):
  * повну помилку порту мапер пише, коли вона стає `command.internal` чи не
- * має SQLSTATE (обрив, вада драйвера); `25P03`/`25P04` — ні.
+ * має SQLSTATE (обрив, вада драйвера); `25P03`/`25P04` — ні. Для `COMMIT`
+ * запису є ще `commitUnknown` ({@link commitLogged}).
  */
 export const LOGGED: ReadonlySet<Kind | CommitAnswer> = new Set([
   "sqlstate",
   "no-sqlstate",
   "lost",
 ])
+
+/**
+ * Відповідь `COMMIT` у журналі: у режимі запису кожна відповідь, що закриває
+ * сесію, — це `commitUnknown`, а він пишеться незалежно від SQLSTATE (§5.3
+ * «Невідомий `COMMIT`»); у читанні — за правилом {@link LOGGED}.
+ */
+export const commitLogged = (mode: Mode, answer: CommitAnswer): boolean =>
+  LOGGED.has(answer) || (isWrite(mode) && CLOSED_ON_COMMIT.has(answer))
 
 /**
  * Вирок виклику з повтором: спроба 1 з кодом повтору — `ROLLBACK` і пул (відкат
@@ -298,7 +323,7 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
   const logs: unknown[] = lazy.releaseThrows ? [RELEASE_ERROR] : []
   const refused = (code: string, calls: string[], second: unknown[] = []) => ({
     row: "В2" as Row,
-    result: { code, commitUnknown: false },
+    result: { code, commitUnknown: false, transaction: "rolled_back" as const },
     calls,
     logs: [...atAttempt(1, logs), ...atAttempt(2, second)],
   })
@@ -354,10 +379,11 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   const fail = (
     row: Row,
     code: string,
+    transaction: TransactionOutcome,
     commitUnknown = false
   ): AttemptExpected => ({
     row,
-    result: { code, commitUnknown },
+    result: { code, commitUnknown, transaction },
     calls,
     logs,
   })
@@ -383,7 +409,8 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   const end = (row: Row, code: string) => {
     if (destroy) calls.push("destroy")
     else rollback()
-    return fail(row, code)
+    // `BEGIN` надіслано, `COMMIT` — ні (чи відмовлено): правило 4.
+    return fail(row, code, "rolled_back")
   }
   /** Нижча межа; її відмова закриває чергу. */
   const prelude = () => {
@@ -398,10 +425,10 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
     const failure = kind as Exclude<Kind, "ok">
     if (kind === "lost" || kind === "no-sqlstate") {
       logs.push(ERRORS[failure])
-      return fail("В1", "command.unavailable")
+      return fail("В1", "command.unavailable", "none")
     }
     if (LOGGED.has(failure)) logs.push(ERRORS[failure])
-    return fail("В1", refusalOf(failure).code)
+    return fail("В1", refusalOf(failure).code, "none")
   }
   calls.push(BEGIN[e.mode])
   if (fails("begin")) {
@@ -511,12 +538,17 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   }
   if (leftWork) return end("В4", "command.internal")
   calls.push("COMMIT")
-  if (LOGGED.has(lazy.commit)) {
-    logs.push(ERRORS[lazy.commit as Exclude<Kind, "ok">])
+  if (commitLogged(e.mode, lazy.commit)) {
+    logs.push(
+      ERRORS[
+        lazy.commit as Exclude<CommitAnswer, "tag-COMMIT" | "tag-ROLLBACK">
+      ]
+    )
   }
+  // Правило 3: тег `COMMIT` — `committed`; `READ ONLY` зі значенням — теж.
   const value = {
     row: "В6" as Row,
-    result: { value: "value" },
+    result: { value: "value", transaction: "committed" as const },
     calls,
     logs,
   }
@@ -527,15 +559,16 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
     case "tag-ROLLBACK":
       calls.push("destroy")
       logs.push(new Error("COMMIT answered ROLLBACK"))
-      return fail("В7", "command.internal")
+      return fail("В7", "command.internal", "rolled_back")
     default:
       if (isWrite(e.mode)) {
         if (CLOSED_ON_COMMIT.has(lazy.commit)) {
           calls.push("destroy")
-          return fail("В8", "command.unavailable", true)
+          // Правило 2: `COMMIT` надіслано, відповідь загублено.
+          return fail("В8", "command.unavailable", "unknown", true)
         }
         rollback()
-        return fail("В8", "command.internal")
+        return fail("В8", "command.internal", "rolled_back")
       }
       if (CLOSED_ON_COMMIT.has(lazy.commit)) calls.push("destroy")
       else rollback()

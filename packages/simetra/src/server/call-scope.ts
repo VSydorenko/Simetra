@@ -113,6 +113,20 @@ export const anomalyDetail = (text: string): AttemptDetail => ({
 const calls = new AsyncLocalStorage<CallJournal>()
 
 /**
+ * Стан останньої транзакції виклику, як його пише кінець оболонки (Р-Ж2-1,
+ * спека §5.3): `commit-sent` — `COMMIT` запису надіслано, кінця ще немає;
+ * `begun` — `BEGIN` надіслано, `COMMIT` ні.
+ */
+export type TransactionState =
+  "none" | "begun" | "commit-sent" | "committed" | "rolled_back" | "unknown"
+
+/** Стан транзакції, як його читає подія: залишки `commit-sent` і `begun` — за правилом 4 спеки. */
+export type EventTransactionState = Exclude<
+  TransactionState,
+  "begun" | "commit-sent"
+>
+
+/**
  * Пакет записів виклику: буфер до {@link CALL_DETAILS_MAX} подробиць і одна
  * доставка. Запис після доставки — нікуди.
  */
@@ -120,6 +134,9 @@ export class CallJournal {
   readonly #records: DiagnosticRecord[] = []
   #dropped = 0
   #delivered = false
+  #transaction: TransactionState = "none"
+  #attempt = 0
+  #writes = false
 
   constructor(
     readonly callId: string,
@@ -138,6 +155,47 @@ export class CallJournal {
     this.#records.push(
       "error" in detail ? { event, cause: causeOf(error) } : { event }
     )
+  }
+
+  /**
+   * Вхід спроби до `BEGIN` (лише кінець оболонки): стан `none`, доки `BEGIN`
+   * не надіслано; `writes` — рядок режиму `commitFailure: "judge"`.
+   */
+  enterAttempt(attempt: number, writes: boolean): void {
+    this.#transaction = "none"
+    this.#attempt = attempt
+    this.#writes = writes
+  }
+
+  /** Новий стан останньої транзакції; пише лише кінець оболонки. */
+  markTransaction(state: TransactionState): void {
+    this.#transaction = state
+  }
+
+  /**
+   * Стан останньої транзакції для події: `commit-sent` без кінця — `unknown`,
+   * `begun` без `COMMIT` — `rolled_back`. `attempt` — номер спроби, `writes` —
+   * ознака «транзакція запису» (від кінця оболонки, не від імені методу).
+   */
+  get transaction(): {
+    state: EventTransactionState
+    attempt: number
+    writes: boolean
+    sent: boolean
+  } {
+    const raw = this.#transaction
+    return {
+      state:
+        raw === "commit-sent"
+          ? "unknown"
+          : raw === "begun"
+            ? "rolled_back"
+            : raw,
+      attempt: this.#attempt,
+      writes: this.#writes,
+      // `COMMIT` запису надіслано, а кінець не завершився: межа ставить `commitUnknown`.
+      sent: raw === "commit-sent",
+    }
   }
 
   /**

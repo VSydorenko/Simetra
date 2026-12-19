@@ -284,22 +284,6 @@ async function settleOutcome(
   return result
 }
 
-/** The rejection of `attachFile`: a `CommandFailure` with the commit flag. */
-export class FileAttachFailure extends CommandFailure {
-  constructor(
-    error: CommandError,
-    /**
-     * `true` when `COMMIT` was sent and the session closed: the row may exist,
-     * so the caller must keep the bytes. `false` — a known rollback or a
-     * refusal before the database.
-     */
-    readonly commitUnknown: boolean
-  ) {
-    super(error)
-    this.name = "FileAttachFailure"
-  }
-}
-
 /**
  * Чи несуть claims ключ `act` — та сама умова, що в SQL видачі й прийняття
  * (`claims ? 'act'`): за серіалізованим текстом, який отримає база. Функція
@@ -563,11 +547,5 @@ export async function runAttach(
     false,
     attach
   )
-  if ("terminal" in outcome) {
-    throw new FileAttachFailure(
-      outcome.terminal.failure.error,
-      outcome.terminal.commitUnknown === true
-    )
-  }
-  return settleOutcome(state, outcome.value)
+  return settleOutcome(state, valueOrThrow(outcome))
 }

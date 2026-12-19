@@ -390,8 +390,10 @@ describe("mode write", () => {
     expect(nested).toEqual([new CommandFailure({ code: "command.nested" })])
     expect(outcome).toEqual({
       terminal: expect.objectContaining({
-        failure: new CommandFailure({ code: "command.unavailable" }),
-        commitUnknown: true,
+        failure: new CommandFailure({
+          code: "command.unavailable",
+          commitUnknown: true,
+        }),
         destroy: true,
       }),
       exit: "end",
@@ -511,7 +513,7 @@ describe("mode write", () => {
       }),
       exit: "end",
     })
-    expect(outcome).not.toHaveProperty("terminal.commitUnknown")
+    expect(outcome).not.toHaveProperty("terminal.failure.error.commitUnknown")
     expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(false)
   })
 
