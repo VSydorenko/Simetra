@@ -77,7 +77,10 @@ export type Verdict = (
   pass: Tri,
   why: () => string,
   path?: () => JournalException | Unknown | undefined,
-  /** The cell of the action table (§5.12) the judgement is of. */
+  /**
+   * The cell of the action table (§5.12) the judgement proves: given only for
+   * an action the current code can offer (`retry`, `cancel`, `dismiss`).
+   */
   cell?: ActionCell
 ) => void
 
@@ -943,7 +946,10 @@ export function judgeActions(
           if (erased && a === "cancel" && !wanted && offered) return "ЗП-4"
           return undefined
         },
-        cell
+        // Клітинку гейту зараховує лише дія, яку нинішній код може дати:
+        // `overwrite` статус не пропонує ніколи (до #813), тож його судження
+        // стало-істинне й клітинки не доводить.
+        a === "overwrite" ? undefined : cell
       )
     }
   }

@@ -45,10 +45,11 @@ const replay = (
   )
 
 describe("the journal judges in the core runner read the facts of the run", () => {
-  // Відповідь «рядка немає» на ключ `removed` знову стирає чергу ключа (§6.5),
-  // але тут вона — відповідь списку без ключа (Н-2, §5.11): виклик, зроблений
-  // над `removed`, суддям невідомо чи стертий — таблиця дій його не судить.
-  it("an answer «no row» for a removed key leaves a call made over it unknown (Н-2)", async () => {
+  // Ключ `removed` приходить у відповіді списку кількох ключів, яка його не
+  // містить: ядро могло стерти чергу ключа, модель цього не бачить (Н-2,
+  // §5.11) — виклик над `removed` лишається «невідомо», таблиця дій його не
+  // судить.
+  it("a list answer without a removed key leaves a call made over it unknown (Н-2)", async () => {
     resetCoreJournalJudgements()
     await replay(
       [

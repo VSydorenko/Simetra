@@ -396,14 +396,16 @@ describe("journal judges: the path of each exception (§5.13)", () => {
         ["dismiss", undefined],
       ])
     })
-    it("counts each judged action in the cell of the refusal", () => {
+    it("counts in the cell of the refusal each action the code can offer", () => {
       const cells: (string | undefined)[] = []
       judgeActions(
         [refusal({ state: "conflict", cancel: noop })],
         () => row({ title: "x" }),
         (_j, _s, _p, _w, _path, cell) => cells.push(cell)
       )
-      expect(cells).toEqual(Array(4).fill("one-field conflict, server known"))
+      // `overwrite` нинішній код не дає: його судження клітинки не доводить.
+      const cell = "one-field conflict, server known"
+      expect(cells).toEqual([cell, cell, cell, undefined])
     })
   })
 

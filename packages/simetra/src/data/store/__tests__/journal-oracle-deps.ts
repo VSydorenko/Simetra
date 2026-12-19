@@ -151,6 +151,12 @@ export function journalWriteModel(
      * card, or a list of that one key) — an input of Ж1–Ж4, not of the
      * judges. The cursor stops at the first read not answered yet.
      */
+    // Лишається входом Ж1–Ж4, хоч судді стирання беруть лише з класифікатора:
+    // `core-model.ts` бачить перехід у `removed` на кожній перевірці, а раннер
+    // журналу — ні (слот без власника зникає без `removed`), тож стирання
+    // черги відповіддю «рядка немає» Ж3 дізнається лише звідси. Хибна
+    // здогадка тут дає червоне Ж3 (стерто в моделі, не в журналі ядра), а не
+    // зелене: вхід не послаблює суд.
     let logSeen = 0
     const noRowSince = () => {
       const keys = new Set<Key>()
