@@ -6,7 +6,7 @@ import {
   unseenJournalStates,
   writeCounters,
 } from "./journal-model"
-import { journalWriteModel } from "./journal-oracle-deps"
+import { bindChecks, journalWriteModel } from "./journal-oracle-deps"
 import { K1, createJournalRun } from "./journal-oracle-runner"
 import {
   JOURNAL_STEPS,
@@ -15,7 +15,7 @@ import {
   TAIL_SCENARIOS,
   type Step,
 } from "./journal-oracle-steps"
-import { JOURNAL_EXCEPTIONS } from "./journal-invariants"
+import { JOURNAL_EXCEPTIONS, unknownOverBound } from "./journal-invariants"
 import {
   EXCEPTION_JUDGES,
   NVP_STEPS,
@@ -117,6 +117,9 @@ describe("journal model (Б0 #864): the judges on every step", () => {
             `${s}: no demanding judgement of ${judge}`
           ).toBeGreaterThan(0)
       }
+      // Межа «невідомо» (§5.11) за відмовами: відмов лише «невідомо» не
+      // більше, ніж суджених вимогливо.
+      expect(unknownOverBound(journalJudgements.units)).toEqual([])
       for (const e of JOURNAL_EXCEPTIONS)
         for (const judge of EXCEPTION_JUDGES[e])
           expect(
@@ -335,6 +338,7 @@ describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
     async () => {
       resetWriteCounters()
       resetJournalJudgements()
+      bindChecks.count = 0
       let limitRuns = 0
       await fc.assert(
         fc.asyncProperty(HEADER_STEPS, fc.boolean(), async (steps, bw) => {
@@ -346,6 +350,9 @@ describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
       )
       expect(limitRuns).toBeGreaterThan(0)
       expect(unseenJournalStates()).toEqual([])
+      // Твердження прив'язки `run` → виклик справді звіряло обидві прив'язки.
+      expect(bindChecks.count).toBeGreaterThan(0)
+      expect(unknownOverBound(journalJudgements.units)).toEqual([])
       for (const s of NVP_STEPS)
         expect(
           judgementsOf(s).demandingBy["НВП (Ж3)"] ?? 0,

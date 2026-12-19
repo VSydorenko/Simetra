@@ -1201,6 +1201,9 @@ export async function runModelOn(
           taskScopes.filter(([, at]) => at === scope).map(([k]) => k)
         )
       }
+    // Суддям — лише знімок моделі: пари, які він забороняє (Н-5).
+    for (const scope of SCOPES)
+      if (grantDenies(g, TASK, scope)) judges?.purgeScope(scope)
     // Звужений об'єкт: значення — лише з читання, що надійшло на сервер після
     // заміни (П4-B §6.2, правило 4: прохід звуження й надгробок пари).
     // Бар'єр — мить початку проходу: перечитування, яке прохід сам запустив,
@@ -1860,6 +1863,7 @@ export async function runModelOn(
                 ? []
                 : [handles[v]!.getSnapshot().rows]
             ),
+          journal: () => inspect.mutations(),
           violation: (message) => asyncViolations.push(message),
         })
   const watched = createWriteModel({
@@ -3821,6 +3825,7 @@ export async function runModelOn(
       object === TASK && objectOf(TASK).sections.get(K1, "lines") !== undefined
     act()
     if (closed !== undefined) return undefined
+    if (object === TASK) judges?.purgeScope(scope)
     dropOwedPair(object, scope, stored)
     const purgedKeys = {
       object,
@@ -4216,6 +4221,7 @@ export async function runModelOn(
           const entry = journal.get(target)
           if (entry !== undefined) entry.erased = true
           writes.eraseKeys([target])
+          judges?.purge([target])
         }
         purgedKeys = { object, keys: [target] }
         dropOwedKey(object, target)

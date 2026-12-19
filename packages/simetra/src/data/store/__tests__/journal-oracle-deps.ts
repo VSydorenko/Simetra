@@ -1,6 +1,7 @@
 import { coreInternals, inspectCore } from "../core"
 import { DEFAULT_CORE_LIMITS, type Key, type Mutation } from "../types"
-import { TASK, keysOf } from "./core-support"
+import { TASK } from "./core-support"
+import { noRowKey } from "./journal-invariants"
 import {
   createWriteModel,
   type ArrivedRun,
@@ -38,6 +39,9 @@ export interface JournalWriteModel {
   /** Ж3 after `close`: every attempt settled, none `ok` (`judgeJournal`). */
   readonly closed: () => void
 }
+
+/** The binding assertions made (`run` → call, both bound): the pinned run makes them. */
+export const bindChecks = { count: 0 }
 
 export function journalWriteModel(
   /** Each check of Ж3 over the calls it judged (the step counters of НВП). */
@@ -142,19 +146,18 @@ export function journalWriteModel(
       return now?.id === snap.status.id && now[what] !== undefined
     }
 
-    /** The keys a read answered «no row» since the last check (a card, or a list of that one key). */
+    /**
+     * The keys a read answered «no row» since the last check (`noRowKey`: a
+     * card, or a list of that one key) — an input of Ж1–Ж4, not of the
+     * judges. The cursor stops at the first read not answered yet.
+     */
     let logSeen = 0
     const noRowSince = () => {
       const keys = new Set<Key>()
       const log = facts.fake.log
       let i = logSeen
-      for (; i < log.length; i++) {
-        const r = log[i]!.response
-        if (r === undefined) break
-        if (!("rows" in r) || r.rows.length > 0) continue
-        const q = log[i]!.query as { id?: unknown } | undefined
-        const list = keysOf(log[i]!.query)
-        const k = q?.id ?? (list.length === 1 ? list[0] : undefined)
+      for (; i < log.length && log[i]!.response !== undefined; i++) {
+        const k = noRowKey(log[i]!)
         const key = KEYS.find((x) => x === k)
         if (key !== undefined) keys.add(key)
       }
@@ -250,6 +253,16 @@ export function journalWriteModel(
         arrived.answered = true
         if (run.outcome === "command.stale-client") staled = true
         const bound = arrived.bound
+        // Дві прив'язки `run` → виклик (`bind` моделі запису й `HeldRun.call`
+        // раннера) мусять збігатися: судді й Ж1–Ж4 судять той самий виклик.
+        const mine = run.call === undefined ? undefined : made.get(run.call)
+        if (bound !== undefined && mine !== undefined) {
+          bindChecks.count++
+          if (bound.call !== mine)
+            flag(
+              `run ${run.seq}: the write model bound call ${bound.call.seq}, the runner call ${run.call!.seq}`
+            )
+        }
         if (bound === undefined || run.outcome === undefined) return
         bound.answer = run.outcome
         bound.reason = run.reason

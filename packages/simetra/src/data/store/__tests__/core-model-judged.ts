@@ -1,13 +1,20 @@
 import { expect } from "vitest"
 import { DataError } from "../../errors"
+import type { JournalInspection } from "../overlay"
 import type { FakeSource } from "../testing/fake-source"
 import type { Key, MutationStatus, RowView, Values } from "../types"
 import { TASK } from "./core-support"
 import { KEYS } from "./core-model-steps"
 import {
   JOURNAL_EXCEPTIONS,
+  FREE,
+  HELD,
   JUDGES,
+  anyHold,
+  emptyUnits,
+  erasureClassifier,
   excused,
+  isUnknown,
   judgeAction,
   judgeActions,
   judgeCovered,
@@ -17,13 +24,17 @@ import {
   judgeSurface,
   judgeWire,
   judgeWrite,
+  keyAnswer,
   keyReadHeld,
-  noRowKey,
   serverOf,
+  unknownOverBound,
   type JournalException,
   type JudgeName,
   type JudgedCall,
   type JudgedState,
+  type KeyAnswer,
+  type KeyHold,
+  type UnknownCause,
   type Verdict,
 } from "./journal-invariants"
 import type {
@@ -109,6 +120,15 @@ const emptyCounters = () => ({
     JournalException,
     number
   >,
+  /** The judgements not made, by judge and cause of §5.11: a fact was unknown. */
+  unknown: Object.fromEntries(JUDGES.map((j) => [j, {}])) as Record<
+    JudgeName,
+    Partial<Record<UnknownCause, number>>
+  >,
+  /** The refusals each judge judged demanding and unknown (the bound's unit). */
+  units: emptyUnits(),
+  /** The classifier's known facts the self-test compared with the core's journal. */
+  classified: { erased: 0, kept: 0 },
 })
 
 /** The judgement counters of the core runner (Р-864-4); reset before a property. */
@@ -117,7 +137,11 @@ export function resetCoreJournalJudgements() {
   coreJournalJudgements = emptyCounters()
 }
 
-/** Each judge on (or partly on) gave a demanding judgement in the pinned write run. */
+/**
+ * Each judge on (or partly on) gave a demanding judgement in the pinned write
+ * run, no judge has more unknown judgements than demanding ones (§5.11), and
+ * the self-test compared both known values of the classifier.
+ */
 export function assertCoreJournalJudged() {
   for (const [judge, mode] of Object.entries(CORE_JUDGES) as [
     JudgeName,
@@ -128,7 +152,24 @@ export function assertCoreJournalJudged() {
         coreJournalJudgements.demanding[judge],
         `the journal judge ${judge} gave no demanding judgement in the core runner (pinned)`
       ).toBeGreaterThan(0)
+  expect(unknownOverBound(coreJournalJudgements.units, CORE_UNBOUNDED)).toEqual(
+    []
+  )
+  expect(coreJournalJudgements.classified.erased).toBeGreaterThan(0)
+  expect(coreJournalJudgements.classified.kept).toBeGreaterThan(0)
 }
+
+/**
+ * The judges the bound «unknown ≤ demanding» (§5.11) does not hold for in the
+ * core runner, each with its named limit (a line for the PR body).
+ */
+export const CORE_UNBOUNDED: readonly JudgeName[] = [
+  // Таблиця дій тут судить лише відомий факт стирання: purge пари й прохід
+  // прав (Н-5), відповіді на ключі без вигляду (Н-3) і списки (Н-2) лишають
+  // відмов «лише невідомо» більше, ніж суджених. Головний гейт таблиці —
+  // раннер журналу: кожна клітинка §5.12 там має вимогливе судження.
+  "таблиця дій",
+]
 
 /** What the adapter reads from the core runner. */
 export interface CoreJudgesDeps {
@@ -136,6 +177,11 @@ export interface CoreJudgesDeps {
   readonly closed: () => boolean
   /** The rows of the subscribed task views, one lookup per view. */
   readonly views: () => readonly (readonly RowView[])[]
+  /**
+   * The core's journal diagnostics: only the self-test of the classifier
+   * judges against it (as Ж3), never an input of a judge.
+   */
+  readonly journal: () => readonly JournalInspection[]
   /** A violation seen outside the check of a step. */
   readonly violation: (message: string) => void
 }
@@ -148,6 +194,10 @@ export interface CoreJudges {
   readonly heard: (call: WriteCall | undefined, answer: string) => void
   /** The fake wrote an own `run` of the call (`ok`, or `unavailable` after the commit). */
   readonly wrote: (run: ArrivedRun | undefined) => void
+  /** The model purged the keys (`purgeKey`): their queues are erased. */
+  readonly purge: (keys: readonly Key[]) => void
+  /** The model purged a pair, or a rights snapshot denies it (Н-5). */
+  readonly purgeScope: (scope: string) => void
   /** The end of a step: the judges over the journal; a violation fails the step. */
   readonly step: (fail: (message: string) => void) => void
 }
@@ -162,14 +212,23 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
   const pending: string[] = []
   let report: (message: string) => void = deps.violation
 
-  const verdict: Verdict = (judge, _subjects, pass, why, path) => {
+  const verdict: Verdict = (judge, subjects, pass, why, path) => {
     const counters = coreJournalJudgements
-    if (pass) {
+    const unit = subjects[0]
+    if (pass === true) {
       counters.judged[judge]++
       counters.demanding[judge]++
+      if (unit !== undefined) counters.units[judge].demanding.add(unit)
       return
     }
-    const label = path?.()
+    const label = pass === false ? path?.() : pass
+    // «Невідомо» суддя не судить і не вибачає: лише рахує (§5.11).
+    if (isUnknown(label)) {
+      const by = counters.unknown[judge]
+      by[label.unknown] = (by[label.unknown] ?? 0) + 1
+      if (unit !== undefined) counters.units[judge].unknown.add(unit)
+      return
+    }
     if (excused(label)) {
       counters.judged[judge]++
       counters.fired[label]++
@@ -193,7 +252,12 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
   const judged = new Map<WriteCall, JudgedCall>()
   const j = (c: WriteCall) => judged.get(c)!
   const fields = (c: WriteCall) => JUDGED_ACTION[c.action].fields
-  const erasedAt = new Map<WriteCall, number>()
+  const erasure = erasureClassifier<WriteCall>({
+    calls: () => calls,
+    keyOf: (c) => c.key,
+    inJournal: (c) => inJournal(c),
+    step: () => stepIndex,
+  })
   const recounted = new Map<WriteCall, Set<JudgedCall>>()
   const firstState = new Map<
     WriteCall,
@@ -215,14 +279,18 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     readonly carrier: boolean
   }[] = []
 
-  /** The other calls of the key at a call (or any moment): host state and whether in the journal. */
-  const busyKey = (key: Key, except: WriteCall | undefined) =>
-    calls.some(
-      (p) =>
-        p !== except &&
-        p.key === key &&
-        (IN_FLIGHT.has(statusOf(p)?.state ?? "") ||
-          (refusedAt.has(p) && keyReadHeld(deps.fake, key, refusedAt.get(p)!)))
+  /** The key at a call: another call of it in flight, or the re-read of its refusal (`keyReadHeld`). */
+  const busyKey = (key: Key, except: WriteCall | undefined): KeyHold =>
+    anyHold(
+      calls
+        .filter((p) => p !== except && p.key === key)
+        .map((p) =>
+          IN_FLIGHT.has(statusOf(p)?.state ?? "")
+            ? HELD
+            : refusedAt.has(p)
+              ? keyReadHeld(deps.fake, key, refusedAt.get(p)!)
+              : FREE
+        )
     )
 
   const adapt = (c: WriteCall): JudgedCall => {
@@ -271,7 +339,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
       full: () => firstState.get(c)?.full === true,
       status: () => statusOf(c),
       inJournal: () => inJournal(c),
-      erasedAt: () => erasedAt.get(c),
+      erased: () => erasure.of(c),
       refused: () => {
         const result = current(c).result
         return result !== undefined && !result.ok
@@ -288,36 +356,50 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
   }
 
   /**
-   * Стирання — ті самі факти, що вже живлять `eraseKeys`/`eraseScope` моделі
-   * запису (purge ключа й пари, прохід прав, перехід у `removed`), і
-   * відповідь «рядка немає» на ключ `removed` (`scanNoRow`): позначаються
-   * виклики ключа, що зараз у журналі. Прапорця `erased` моделі суддя не
-   * читає: його ставить і діагностика ядра (`syncErasable`).
-   */
-  const markErased = (keys: Iterable<Key>) => {
-    const hit = new Set(keys)
-    for (const c of calls)
-      if (hit.has(c.key) && inJournal(c) && !erasedAt.has(c))
-        erasedAt.set(c, stepIndex)
-  }
-
-  /**
-   * Відповідь фейка «рядка немає» на читання ключа, чий рядок вигляд показує
-   * `removed` (сховище його тримало), знову стирає чергу ключа (§6.5) — те
-   * саме закрите джерело, що й у раннері журналу (`noRowKey`). Вона стирає
-   * лише виклики, зроблені до неї: сканування йде до кожного виклику й
-   * наприкінці кроку.
+   * Події миті для класифікатора стирання (`erasureClassifier`):
+   * публічні статуси викликів, рядки виглядів ключів і відповіді фейка за
+   * ключами. Рішення «стерто» — лише класифікатора; миті — до кожного
+   * виклику й дії та наприкінці кроку, бо стирання стосується лише
+   * викликів, зроблених до нього.
    */
   const answered = new Set<object>()
-  const scanNoRow = () => {
+  const observe = () => {
+    if (deps.closed()) return
+    const answers: KeyAnswer[] = []
     for (const r of deps.fake.log) {
       if (r.response === undefined || answered.has(r)) continue
       answered.add(r)
-      const k = noRowKey(r)
-      const key = calls.find((c) => c.key === k)?.key
-      if (key !== undefined && rowOf(key)?.state === "removed")
-        markErased([key])
+      const a = keyAnswer(deps.fake, r)
+      if (a !== undefined) answers.push(a)
     }
+    // Усі ключі з першої миті: перехід у `removed` — від показаного раніше.
+    const keys = new Set([
+      ...KEYS,
+      ...m().ownKeys(),
+      ...calls.map((c) => c.key),
+    ])
+    erasure.observe({
+      statuses: new Map(calls.map((c) => [c, statusOf(c)])),
+      rows: new Map([...keys].map((k) => [k, rowOf(k)])),
+      answers,
+      // Скоуп у сховищі з публічних фактів: `org` рядка на фейку й у
+      // вигляді; ключа без рядка у вигляді сховище могло не тримати —
+      // скоуп старту невідомий.
+      scopes: new Map(
+        [...keys].map((k) => {
+          const row = rowOf(k)
+          return [
+            k,
+            [
+              deps.fake.row(TASK, k)?.values.org as string | undefined,
+              row === undefined || row.state === "removed"
+                ? undefined
+                : (row.values.org as string | undefined),
+            ],
+          ]
+        })
+      ),
+    })
   }
 
   /** The first status of a call, the replacement and the journal limit at it. */
@@ -354,7 +436,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     return {
       ...wm,
       call: (attempt, given) => {
-        scanNoRow()
+        observe()
         const made = wm.call(attempt, given)
         // Попередники фіксуються до того, як ядро побачить виклик.
         judged.set(made, adapt(made))
@@ -385,28 +467,6 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
         act(made, "dismiss")
         wm.dismiss(made)
       },
-      eraseKeys: (keys) => {
-        const list = [...keys]
-        markErased(list)
-        wm.eraseKeys(list)
-      },
-      eraseScope: (scope) => {
-        // Пара стирає черги ключів, чия мутація з полями (у журналі, ще не
-        // стерта) стартувала в цьому скоупі чи невідомому (`eraseScope`).
-        markErased(
-          calls
-            .filter((c) => {
-              const at = current(c).startScope
-              return (
-                inJournal(c) &&
-                !erasedAt.has(c) &&
-                (at === undefined || at === scope)
-              )
-            })
-            .map((c) => c.key)
-        )
-        wm.eraseScope(scope)
-      },
     }
   }
 
@@ -420,6 +480,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
 
   /** An action the model takes from the status of the moment (`writeAct`). */
   const act = (c: WriteCall, what: "retry" | "cancel" | "dismiss") => {
+    observe()
     const field = fields(c) ? Object.keys(c.values)[0] : undefined
     acted.push({
       event: {},
@@ -478,9 +539,41 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     )
   }
 
+  /**
+   * Самотест класифікатора (§5.11): відоме «стерто» чи «не стерто» виклику,
+   * що є в журналі ядра, дорівнює `erased` діагностики. «Невідомо» не
+   * обмежене. Це суд класифікатора, як Ж3, а не вхід очікуваного.
+   */
+  const selfTest = () => {
+    const byId = new Map(deps.journal().map((m) => [m.id, m]))
+    for (const c of calls) {
+      const m = byId.get(current(c).id)
+      const fact = erasure.of(c)
+      if (m === undefined || fact.kind === "unknown") continue
+      const erased = fact.kind === "erased"
+      coreJournalJudgements.classified[erased ? "erased" : "kept"]++
+      if (m.erased !== erased)
+        report(
+          `the erasure classifier: call ${c.seq} ${erased ? "erased" : "kept"}, the core's journal ${m.erased ? "erased" : "kept"}`
+        )
+    }
+  }
+
+  const purge = (keys: readonly Key[]) => {
+    if (deps.closed()) return
+    for (const k of keys) erasure.purge(k)
+  }
+
+  const purgeScope = (scope: string) => {
+    if (deps.closed()) return
+    observe()
+    erasure.purgeScope(scope)
+  }
+
   const step = (fail: (message: string) => void) => {
     report = (message) => pending.push(message)
-    scanNoRow()
+    observe()
+    selfTest()
     syncRecounted()
     // Дріт: кожен прив'язаний `run` судиться раз.
     for (const a of arrivals) {
@@ -549,5 +642,5 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     if (first !== undefined) fail(first)
   }
 
-  return { watch, heard, wrote, step }
+  return { watch, heard, wrote, purge, purgeScope, step }
 }

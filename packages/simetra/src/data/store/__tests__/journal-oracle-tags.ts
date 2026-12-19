@@ -1,5 +1,5 @@
 import type { Key } from "../types"
-import { keyReadHeld } from "./journal-invariants"
+import { FREE, keyReadHeld, type KeyHold } from "./journal-invariants"
 import {
   JOURNAL_MAX,
   type ActionSnapshot,
@@ -118,13 +118,13 @@ const erasedNoBase = new WeakMap<JournalFacts, Map<Key, Set<string>>>()
 const refusedAt = new WeakMap<CallRecord, number>()
 
 /**
- * A read of the key the model holds that the fake received after the refusal
- * of `c`: the confirming re-read of that refusal holds the key (§7.1 «Черга
- * ключа»). One predicate for the step В7 and the path of ЗП-3 (a busy key).
+ * Whether the confirming re-read of the refusal of `c` holds the key (§7.1
+ * «Черга ключа»; `keyReadHeld`, unknown — Н-4). One predicate for the step
+ * В7 and the path of ЗП-3 (a busy key).
  */
-export const heldReread = (facts: JournalFacts, c: CallRecord) => {
+export const heldReread = (facts: JournalFacts, c: CallRecord): KeyHold => {
   const from = refusedAt.get(c)
-  return from !== undefined && keyReadHeld(facts.fake, c.key, from)
+  return from === undefined ? FREE : keyReadHeld(facts.fake, c.key, from)
 }
 
 /**
@@ -169,9 +169,12 @@ export function countCall(facts: JournalFacts, made: CallRecord, tag: Tag) {
     (c) => facts.statusOf(c)?.state !== "unknown"
   )
   if (settled.length > 0) {
-    const reread = settled.some((c) => heldReread(facts, c))
-    if (live.length === 0 && !reread) tag(made, "В6")
-    else {
+    // Мітить лише відоме: «невідомо» (Н-4) не дає ні В6, ні В7.reread.
+    const holds = settled.map((c) => heldReread(facts, c).kind)
+    const reread = holds.includes("held")
+    if (live.length === 0 && !reread) {
+      if (!holds.includes("unknown")) tag(made, "В6")
+    } else {
       tag(made, "В7")
       tag(made, live.length > 0 ? "В7.inflight" : "В7.reread")
     }

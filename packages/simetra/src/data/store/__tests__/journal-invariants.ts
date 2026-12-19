@@ -1,3 +1,5 @@
+import { readResultFromWire } from "simetra/model"
+import { DataError } from "../../errors"
 import type { FakeReadLog, FakeSource } from "../testing/fake-source"
 import {
   DEFAULT_CORE_LIMITS,
@@ -72,10 +74,333 @@ export type JudgeName = (typeof JUDGES)[number]
 export type Verdict = (
   judge: JudgeName,
   subjects: readonly object[],
-  pass: boolean,
+  pass: Tri,
   why: () => string,
-  path?: () => JournalException | undefined
+  path?: () => JournalException | Unknown | undefined,
+  /** The cell of the action table (§5.12) the judgement is of. */
+  cell?: ActionCell
 ) => void
+
+// ── Неспостережні факти (§5.11, Н-1…Н-5) ──
+
+/**
+ * A cause of an unobservable fact of the model (spec §5.11 «Неспостережні
+ * факти оракула журналу»), a closed list: Н-1 — a repeated answer «no row» in
+ * a `removed` episode; Н-2 — a list answer of several keys without the key;
+ * Н-3 — a key no view shows; Н-4 — the confirming re-read waits in a full
+ * read limiter; Н-5 — a purge of a pair or a rights pass erases queues by
+ * the scope the store held at the start of the attempt.
+ */
+export type ErasureCause = "Н-1" | "Н-2" | "Н-3" | "Н-5"
+export type HoldCause = "Н-4"
+export type UnknownCause = ErasureCause | HoldCause
+export const UNKNOWN_CAUSES: readonly UnknownCause[] = [
+  "Н-1",
+  "Н-2",
+  "Н-3",
+  "Н-4",
+  "Н-5",
+]
+
+/**
+ * A judgement the judge cannot make: a fact it rests on is unknown. The
+ * verdict counts it by (judge, cause); it never passes and never excuses.
+ */
+export interface Unknown {
+  readonly unknown: UnknownCause
+}
+/** A three-valued fact: known true, known false, or unknown. */
+export type Tri = boolean | Unknown
+
+export const isUnknown = (t: unknown): t is Unknown =>
+  typeof t === "object" && t !== null && "unknown" in t
+const and = (...ts: Tri[]): Tri =>
+  ts.includes(false) ? false : (ts.find(isUnknown) ?? true)
+const or = (...ts: Tri[]): Tri =>
+  ts.includes(true) ? true : (ts.find(isUnknown) ?? false)
+
+/**
+ * Whether the fields of a call were erased (§6.5): `erased` at the step of
+ * an exact cause, `kept`, or `unknown` since the step of a cause of §5.11.
+ * Every judge branches on the kind: a collapse to «erased or not» is the
+ * guess this type removes.
+ */
+export type Erasure =
+  | { readonly kind: "erased"; readonly step: number }
+  | { readonly kind: "kept" }
+  | {
+      readonly kind: "unknown"
+      readonly cause: ErasureCause
+      /** The step of the cause: before it the fields were known kept. */
+      readonly step: number
+    }
+
+/** Whether the key is held for a call (§7.1 «Черга ключа»): `held`, `free`, or `unknown` (Н-4). */
+export type KeyHold =
+  | { readonly kind: "held" }
+  | { readonly kind: "free" }
+  | { readonly kind: "unknown"; readonly cause: HoldCause }
+
+const KEPT: Erasure = { kind: "kept" }
+export const HELD: KeyHold = { kind: "held" }
+export const FREE: KeyHold = { kind: "free" }
+
+const heldTri = (h: KeyHold): Tri =>
+  h.kind === "held" ? true : h.kind === "free" ? false : { unknown: h.cause }
+
+/** The key held by any of the holds: `held` wins over `unknown`, `unknown` over `free`. */
+export const anyHold = (holds: Iterable<KeyHold>): KeyHold => {
+  let out: KeyHold = FREE
+  for (const h of holds) {
+    if (h.kind === "held") return h
+    if (h.kind === "unknown") out = h
+  }
+  return out
+}
+
+/** Erased now. */
+const erasedNow = (e: Erasure): Tri => {
+  switch (e.kind) {
+    case "erased":
+      return true
+    case "kept":
+      return false
+    case "unknown":
+      return { unknown: e.cause }
+  }
+}
+
+/** Erased before the step: an unknown erasure is at its cause's step or never. */
+const erasedBefore = (e: Erasure, step: number): Tri => {
+  switch (e.kind) {
+    case "erased":
+      return e.step < step
+    case "kept":
+      return false
+    case "unknown":
+      return e.step < step ? { unknown: e.cause } : false
+  }
+}
+
+/** Erased at the step or after it. */
+const erasedSince = (e: Erasure, step: number): Tri => {
+  switch (e.kind) {
+    case "erased":
+      return e.step >= step
+    case "kept":
+      return false
+    case "unknown":
+      return e.step >= step ? { unknown: e.cause } : false
+  }
+}
+
+/** What a fake read answered for keys: the keys it asked (a card by `id`, a list by keys) and the keys its rows hold. */
+export interface KeyAnswer {
+  readonly asked: readonly Key[]
+  readonly found: readonly Key[]
+}
+
+/**
+ * The classifier of erasure (§6.5, §5.11): the one place that decides
+ * whether the fields of a call were erased. Adapters only hand it the facts
+ * of a moment — a purge of the model (of a key or of a pair), the public
+ * statuses of the calls, the rows the views show, the scopes of the keys on
+ * the fake, and the fake's answers by key; it decides:
+ *
+ * - `erased` only from exact causes: a `purge`, a call of the queue
+ *   (`queued` at the last moment) settled `failed` with
+ *   `data.mutation-erased` (the core settles a queued call at the erasure
+ *   itself; a call in flight settles later, so its settling dates nothing;
+ *   the caller's own `cancel` gives `settled`), the first transition of the
+ *   key's view into `removed`;
+ * - `unknown` only from Н-1…Н-3: an answer «no row» while the key's episode
+ *   `removed` already went on (the core erases again only when the answer
+ *   passed the epoch gate), a list of several keys without the key (the core
+ *   may erase without the view going `removed`), an answer «no row» for a key
+ *   no view shows; Н-5: a purge of a pair (or a rights pass denying it)
+ *   erases the queues whose attempt started in that scope by the store, so a
+ *   call whose key could have had that scope since the call (the fake's
+ *   scope of it was that one, or there was no row) is unknown;
+ * - `kept` otherwise.
+ *
+ * A fact is sticky: an erasure stays at its step, and an unknown stays
+ * unknown even when an exact cause follows (which of the two erased is not
+ * known). Only calls in the journal at the moment are touched.
+ */
+export function erasureClassifier<R>(deps: {
+  readonly calls: () => readonly R[]
+  readonly keyOf: (call: R) => Key
+  readonly inJournal: (call: R) => boolean
+  readonly step: () => number
+}) {
+  const facts = new Map<R, Erasure>()
+  /** The calls `queued` at the last moment. */
+  const queued = new Set<R>()
+  /** Whether the key's view showed it `removed` at the last moment. */
+  const removedSeen = new Map<Key, boolean>()
+  /** The scopes of each key at the last moment (`undefined` — not known). */
+  const scopeNow = new Map<Key, readonly (string | undefined)[]>()
+  /** The scopes the key of each call had on the fake since the call. */
+  const scopesSince = new Map<R, Set<string | undefined>>()
+  const scopesOf = (c: R) =>
+    scopesSince.get(c) ?? new Set(scopeNow.get(deps.keyOf(c)) ?? [undefined])
+  const erase = (key: Key, also: readonly R[] = []) => {
+    for (const c of deps.calls())
+      if (
+        deps.keyOf(c) === key &&
+        (deps.inJournal(c) || also.includes(c)) &&
+        facts.get(c) === undefined
+      )
+        facts.set(c, { kind: "erased", step: deps.step() })
+  }
+  const unknown = (key: Key, cause: ErasureCause) => {
+    for (const c of deps.calls())
+      if (
+        deps.keyOf(c) === key &&
+        deps.inJournal(c) &&
+        facts.get(c) === undefined
+      )
+        facts.set(c, { kind: "unknown", cause, step: deps.step() })
+  }
+  return {
+    of: (call: R): Erasure => facts.get(call) ?? KEPT,
+    /** The model purged the key (a purge of the key or of its pair the model knows). */
+    purge: (key: Key) => erase(key),
+    /**
+     * The model purged a pair, or a rights pass denies it (Н-5): a call in
+     * the journal whose key could have had the scope since the call is
+     * unknown; the others stay kept (the self-test judges them).
+     */
+    purgeScope: (scope: string) => {
+      for (const c of deps.calls()) {
+        const seen = scopesOf(c)
+        if (
+          deps.inJournal(c) &&
+          facts.get(c) === undefined &&
+          (seen.has(scope) || seen.has(undefined))
+        )
+          facts.set(c, { kind: "unknown", cause: "Н-5", step: deps.step() })
+      }
+    },
+    /**
+     * The facts of a moment: the public status of each call, the rows of the
+     * keys the views show (`undefined` — none), the fake's answers by key
+     * since the last moment, and the scopes each key may have in the store
+     * (`undefined` — not known; only a runner with pair purges gives them).
+     */
+    observe: (moment: {
+      readonly statuses: ReadonlyMap<R, MutationStatus | undefined>
+      readonly rows: ReadonlyMap<Key, RowView | undefined>
+      readonly answers: readonly KeyAnswer[]
+      readonly scopes?: ReadonlyMap<Key, readonly (string | undefined)[]>
+    }) => {
+      // Скоуп ключа від виклику: мить перед ним і кожна мить після.
+      for (const c of deps.calls()) {
+        const seen = scopesOf(c)
+        const key = deps.keyOf(c)
+        for (const scope of moment.scopes?.get(key) ?? []) seen.add(scope)
+        scopesSince.set(c, seen)
+      }
+      for (const [key, scopes] of moment.scopes ?? []) scopeNow.set(key, scopes)
+      const settled = [...moment.statuses]
+        .filter(
+          ([c, s]) =>
+            queued.has(c) &&
+            s?.state === "failed" &&
+            s.error instanceof DataError &&
+            s.error.code === "data.mutation-erased"
+        )
+        .map(([c]) => c)
+      queued.clear()
+      for (const [c, s] of moment.statuses)
+        if (s?.state === "queued") queued.add(c)
+      for (const c of settled) erase(deps.keyOf(c), settled)
+      const was = new Map(removedSeen)
+      for (const [key, row] of moment.rows) {
+        const removed = row?.state === "removed"
+        if (removed && was.get(key) !== true) erase(key)
+        removedSeen.set(key, removed)
+      }
+      for (const a of moment.answers) {
+        if (a.asked.length > 1) {
+          for (const key of a.asked)
+            if (!a.found.includes(key) && moment.rows.has(key))
+              unknown(key, "Н-2")
+          continue
+        }
+        const [key] = a.asked
+        if (key === undefined || a.found.length > 0 || !moment.rows.has(key))
+          continue
+        const row = moment.rows.get(key)
+        if (row === undefined) unknown(key, "Н-3")
+        else if (row.state === "removed" && was.get(key) === true)
+          unknown(key, "Н-1")
+      }
+    },
+  }
+}
+export type ErasureClassifier<R> = ReturnType<typeof erasureClassifier<R>>
+
+/** The keys a fake read answered: a card by `id` or a list by keys; `undefined` — another read or no answer yet. */
+export const keyAnswer = (
+  fake: Pick<FakeSource, "index">,
+  r: FakeReadLog
+): KeyAnswer | undefined => {
+  if (r.response === undefined || r.query === undefined) return undefined
+  if ("tabularSection" in r.query) return undefined
+  const q = r.query as { id?: unknown }
+  const asked = (q.id !== undefined ? [q.id] : keysOf(r.query)) as Key[]
+  if (asked.length === 0) return undefined
+  let result: ReturnType<typeof readResultFromWire>
+  try {
+    result = readResultFromWire(fake.index, r.query, r.response)
+  } catch {
+    return undefined
+  }
+  if (!("rows" in result)) return undefined
+  const found = result.rows.flatMap((row) => {
+    if ("ref" in row) return [row.ref as Key]
+    const marked = r.known?.keys[(row as { known: number }).known]
+    return marked === undefined ? [] : [marked as Key]
+  })
+  return { asked, found }
+}
+
+/**
+ * The refusals (calls, the first subject of a judgement) a judge judged:
+ * demanding at least once, and unknown — the unit of the bound of §5.11.
+ */
+export interface JudgedUnits {
+  readonly demanding: Set<object>
+  readonly unknown: Set<object>
+}
+export const emptyUnits = () =>
+  Object.fromEntries(
+    JUDGES.map((j) => [j, { demanding: new Set(), unknown: new Set() }])
+  ) as Record<JudgeName, JudgedUnits>
+
+/**
+ * The bound of the unknown (§5.11) by the refusal: in a pinned run the
+ * refusals a judge left only unknown are no more than the refusals it judged
+ * demanding at least once. The lines of the judges over it; `except` — the
+ * judges the bound does not hold for in this runner (named in its report).
+ */
+export function unknownOverBound(
+  units: Readonly<Record<JudgeName, JudgedUnits>>,
+  except: readonly JudgeName[] = []
+): string[] {
+  const out: string[] = []
+  for (const judge of JUDGES) {
+    if (except.includes(judge)) continue
+    const { demanding, unknown } = units[judge]
+    const only = [...unknown].filter((u) => !demanding.has(u)).length
+    if (only > demanding.size)
+      out.push(
+        `${judge}: ${only} refusals only unknown over ${demanding.size} judged demanding`
+      )
+  }
+  return out
+}
 
 export type JudgedState = MutationStatus["state"]
 
@@ -105,8 +430,8 @@ export interface JudgedCall {
     JudgedCall,
     { readonly state: JudgedState; readonly inJournal: boolean }
   >
-  /** The key was busy at the call: a call of it in flight, or a read of it held. */
-  readonly busyAt: boolean
+  /** The key at the call: a call of it in flight or a read of it held; unknown — Н-4. */
+  readonly busyAt: KeyHold
   /** Predecessors whose `cancel` took effect while this call waited (`queued`). */
   readonly recounted: ReadonlySet<JudgedCall>
   /** It joined the journal (not refused before it, not a local noop). */
@@ -116,8 +441,8 @@ export interface JudgedCall {
   readonly status: () => MutationStatus | undefined
   /** In the journal now: in flight, or a refusal with the journal's actions. */
   readonly inJournal: () => boolean
-  /** The step its fields were erased at (`purge`, `removed`) while it was in the journal. */
-  readonly erasedAt: () => number | undefined
+  /** Whether its fields were erased while it was in the journal: the classifier's fact. */
+  readonly erased: () => Erasure
   /** Its last attempt settled with a refusal (the server's or a local one). */
   readonly refused: () => boolean
   /** What the server answered each `run` of its current attempt (`undefined` — not yet). */
@@ -125,39 +450,43 @@ export interface JudgedCall {
 }
 
 /**
- * The confirming re-read of a refusal holds the key (§7.1 «Черга ключа»): the
- * fake holds a read of the key it received at log index `from` (the refusal)
- * or later; or the read limiter is full and no read of exactly that key (a
- * card by `id`, a list of that key alone — the form of the re-read) reached
- * the fake since: the re-read waits in the limiter. One predicate for both
- * runners: the step В7 and the path of ЗП-3 (a busy key).
+ * The confirming re-read of a refusal holds the key (§7.1 «Черга ключа»):
+ * `held` — the fake holds a read of the key it received at log index `from`
+ * (the refusal) or later; `unknown` (Н-4) — the read limiter is full and no
+ * read of exactly that key (a card by `id`, a list of that key alone — the
+ * form of the re-read) reached the fake since: the re-read may wait in the
+ * limiter, which the fake does not see; `free` otherwise. One predicate for
+ * both runners: the step В7 and the path of ЗП-3 (a busy key).
  */
 export const keyReadHeld = (
   fake: Pick<FakeSource, "pending" | "log" | "inFlight">,
   key: Key,
   from: number
-) => {
+): KeyHold => {
   const keysIn = (query: FakeReadLog["query"]) => {
     const q = query as { id?: unknown } | undefined
     return q?.id !== undefined ? [q.id] : keysOf(query)
   }
-  return (
+  if (
     fake.pending.some(
       (r) => keysIn(r.query).includes(key) && fake.log.indexOf(r.log) >= from
-    ) ||
-    (fake.inFlight >= DEFAULT_CORE_LIMITS.readParallel &&
-      !fake.log.slice(from).some((r) => {
-        const keys = keysIn(r.query)
-        return keys.length === 1 && keys[0] === key
-      }))
+    )
   )
+    return HELD
+  return fake.inFlight >= DEFAULT_CORE_LIMITS.readParallel &&
+    !fake.log.slice(from).some((r) => {
+      const keys = keysIn(r.query)
+      return keys.length === 1 && keys[0] === key
+    })
+    ? { kind: "unknown", cause: "Н-4" }
+    : FREE
 }
 
 /**
  * The key a fake read answered «no row» for — a card by `id`, or a list of
- * exactly that key; `undefined` — another read or not answered «no row». The
- * one source of erasure besides `purge` (§6.5): an adapter marks the queue of
- * the key erased when its row the view shows is `removed` — the store held it.
+ * exactly that key; `undefined` — another read or not answered «no row».
+ * The input of Ж1–Ж4 (`journal-oracle-deps.ts`), not of the judges: they
+ * take erasure from `erasureClassifier`.
  */
 export const noRowKey = (r: FakeReadLog): unknown => {
   if (
@@ -196,34 +525,58 @@ export const oneFieldBased = (c: JudgedCall) =>
  * The carrier of the cell in the queue at the call (`cellsOf` of the old
  * code, §5.13 ЗП-1, ЗП-5): the nearest predecessor in flight at the call
  * that carries the cell, whose `cancel` did not take effect while the call
- * waited, and whose fields were not erased before the call.
+ * waited, and whose fields were not erased before the call. `Unknown` — the
+ * nearest one's erasure before the call is unknown, so which is the carrier
+ * is too.
  */
-export const carrierAt = (call: JudgedCall, field: string) =>
-  [...call.before]
+export const carrierAt = (
+  call: JudgedCall,
+  field: string
+): JudgedCall | Unknown | undefined => {
+  const candidates = [...call.before]
     .filter(
       ([p, at]) =>
         IN_FLIGHT.has(at.state) &&
         sameCell(p, call) &&
         Object.hasOwn(p.values, field) &&
-        !call.recounted.has(p) &&
-        !((p.erasedAt() ?? Infinity) < call.step)
+        !call.recounted.has(p)
     )
     .map(([p]) => p)
-    .sort((a, b) => b.seq - a.seq)[0]
+    .sort((a, b) => b.seq - a.seq)
+  for (const p of candidates) {
+    const gone = erasedBefore(p.erased(), call.step)
+    if (gone === false) return p
+    if (gone !== true) return gone
+  }
+  return undefined
+}
+
+/** The label of a path over the carrier: `Unknown` passes through. */
+const overCarrier = (
+  carrier: JudgedCall | Unknown | undefined,
+  matches: (carrier: JudgedCall) => boolean,
+  label: JournalException
+): JournalException | Unknown | undefined =>
+  isUnknown(carrier)
+    ? carrier
+    : carrier !== undefined && matches(carrier)
+      ? label
+      : undefined
 
 /**
  * «Що покрито» (§5.4): `newer` covers the refusal `older` — newer by call
  * order, the same action and line; an erased refusal by any newer call;
  * else every field of `older` is among the values of `newer`, and a refusal
- * with a base only by an `update` with a base.
+ * with a base only by an `update` with a base. Unknown when only the
+ * erasure of `older` would make it cover.
  */
-export const covers = (newer: JudgedCall, older: JudgedCall) => {
+export const covers = (newer: JudgedCall, older: JudgedCall): Tri => {
   if (newer.seq <= older.seq || newer.key !== older.key) return false
-  if (older.erasedAt() !== undefined) return true
-  return (
+  return or(
     sameCell(newer, older) &&
-    Object.keys(older.values).every((f) => Object.hasOwn(newer.values, f)) &&
-    (older.base === undefined || newer.base !== undefined)
+      Object.keys(older.values).every((f) => Object.hasOwn(newer.values, f)) &&
+      (older.base === undefined || newer.base !== undefined),
+    erasedNow(older.erased())
   )
 }
 
@@ -253,12 +606,12 @@ export function judgeWire(
         same(expected, base[f]),
       () =>
         `call ${call.seq} ${f}: expectedValues ${show(expected)}, the caller's base ${show(base[f])}`,
-      () => {
-        const carrier = carrierAt(call, f)
-        return carrier !== undefined && same(expected, carrier.values[f])
-          ? "ЗП-1"
-          : undefined
-      }
+      () =>
+        overCarrier(
+          carrierAt(call, f),
+          (carrier) => same(expected, carrier.values[f]),
+          "ЗП-1"
+        )
     )
     verdict(
       "Б2",
@@ -325,13 +678,14 @@ export function judgeWrite(
         () =>
           `call ${call.seq} ${call.line ?? ""} ${f}: an own write at ${own.version} over ${show(prior)} on the fake, the caller's base ${show(base)}`,
         () => {
-          const carrier = carrierAt(call, f)
           const cell = own.expected?.[f]
-          return carrier !== undefined &&
-            same(carrier.values[f], prior) &&
-            (call.method === "line" || same(cell, carrier.values[f]))
-            ? "ЗП-1"
-            : undefined
+          return overCarrier(
+            carrierAt(call, f),
+            (carrier) =>
+              same(carrier.values[f], prior) &&
+              (call.method === "line" || same(cell, carrier.values[f])),
+            "ЗП-1"
+          )
         }
       )
       continue
@@ -350,14 +704,14 @@ export function judgeWrite(
       !unseen,
       () =>
         `call ${call.seq} ${f}: an own write at ${own.version} over a foreign write at ${last?.version}, the caller saw ${call.seen}`,
-      () => {
-        const carrier = carrierAt(call, f)
-        return call.method === "update" &&
-          carrier !== undefined &&
-          carrier.refused()
-          ? "ЗП-5"
+      () =>
+        call.method === "update"
+          ? overCarrier(
+              carrierAt(call, f),
+              (carrier) => carrier.refused(),
+              "ЗП-5"
+            )
           : undefined
-      }
     )
   }
 }
@@ -374,25 +728,35 @@ export function judgeWrite(
 export function judgeCovered(calls: readonly JudgedCall[], verdict: Verdict) {
   for (const older of calls) {
     if (!refusalInJournal(older)) continue
-    const covering = calls.filter((m) => m.accepted() && covers(m, older))
+    const covering = calls
+      .filter((m) => m.accepted())
+      .map((m) => [m, covers(m, older)] as const)
+      .filter(([, c]) => c !== false)
+    const sure = covering.filter(([, c]) => c === true).map(([m]) => m)
+    const maybe = covering.find(([, c]) => isUnknown(c))?.[1]
+    const oldPath = (m: JudgedCall): Tri => {
+      const at = m.before.get(older)
+      return or(
+        heldTri(m.busyAt),
+        at === undefined || IN_FLIGHT.has(at.state),
+        erasedSince(older.erased(), m.step)
+      )
+    }
     verdict(
       "І-поле",
-      [older.subject, ...covering.map((m) => m.subject)],
-      covering.length === 0,
+      [older.subject, ...covering.map(([m]) => m.subject)],
+      sure.length > 0 ? false : (maybe ?? true),
       () =>
-        `call ${older.seq} (${older.status()?.state}) stays covered by ${covering.map((m) => m.seq).join(",")}`,
-      () =>
-        covering.every((m) => {
-          const at = m.before.get(older)
-          return (
-            m.busyAt ||
-            at === undefined ||
-            IN_FLIGHT.has(at.state) ||
-            (older.erasedAt() ?? -Infinity) >= m.step
+        `call ${older.seq} (${older.status()?.state}) stays covered by ${sure.map((m) => m.seq).join(",")}`,
+      () => {
+        // Виклик, що, можливо, покриває, теж має пройти умову шляху.
+        const path = and(
+          ...covering.map(([m, c]) =>
+            c === true ? oldPath(m) : or(oldPath(m), c)
           )
-        })
-          ? "ЗП-3"
-          : undefined
+        )
+        return path === true ? "ЗП-3" : path === false ? undefined : path
+      }
     )
   }
 }
@@ -433,24 +797,73 @@ export function judgeReplaced(
  */
 export function judgeFull(call: JudgedCall, verdict: Verdict) {
   if (!call.full()) return
-  const covered = [...call.before]
+  const refusals = [...call.before]
     .filter(([, at]) => REFUSAL.has(at.state) && at.inJournal)
-    .map(([p]) => p)
-    .filter((p) => covers(call, p))
-  if (covered.length === 0) return
+    .map(([p]) => [p, covers(call, p)] as const)
+  const covered = refusals.filter(([, c]) => c === true).map(([p]) => p)
+  const maybe = refusals.find(([, c]) => isUnknown(c))
+  if (covered.length === 0 && maybe === undefined) return
   verdict(
     "І-поле: виклик",
-    [call.subject, ...covered.map((p) => p.subject)],
-    false,
+    [
+      call.subject,
+      ...refusals.filter(([, c]) => c !== false).map(([p]) => p.subject),
+    ],
+    covered.length > 0 ? false : (maybe![1] as Unknown),
     () =>
       `call ${call.seq}: data.journal-full while it covers ${covered.map((p) => p.seq).join(",")}`,
-    () => (call.busyAt ? "ЗП-3" : undefined)
+    () => {
+      const busy = heldTri(call.busyAt)
+      return busy === true ? "ЗП-3" : busy === false ? undefined : busy
+    }
   )
 }
 
 // ── Таблиця дій (§5.12) і «одна поверхня» (Б3) ──
 
 type ActionName = "retry" | "cancel" | "dismiss" | "overwrite"
+
+/**
+ * The cells of the action table (§5.12): kind of mutation × state × whether
+ * `server` is known. `server` tells the actions apart only for a one-field
+ * header `update` with a base; for the other kinds `conflict` is one cell.
+ * `markDeletion` and `perform` are kinds of the core runner (`perform` judges
+ * as an `update`): the journal runner has neither.
+ */
+export const ACTION_CELLS = [
+  "one-field failed",
+  "one-field conflict, server known",
+  "one-field conflict, no server",
+  "one-field unknown",
+  "one-field erased",
+  "update failed",
+  "update conflict",
+  "update unknown",
+  "update erased",
+  "line failed",
+  "line conflict",
+  "line unknown",
+  "line erased",
+] as const
+export type ActionCell = (typeof ACTION_CELLS)[number]
+
+const cellOf = (
+  c: JudgedCall,
+  state: JudgedState,
+  erased: boolean,
+  server: { readonly value: unknown } | undefined
+): ActionCell => {
+  const kind =
+    c.method === "line" ? "line" : oneFieldBased(c) ? "one-field" : "update"
+  const column = erased
+    ? "erased"
+    : state === "conflict" && kind === "one-field"
+      ? server === undefined
+        ? "conflict, no server"
+        : "conflict, server known"
+      : state
+  return `${kind} ${column}` as ActionCell
+}
 
 /** `server` (§5.3): the field of the row the view shows; none — not shown. */
 export const serverOf = (row: RowView | undefined, field: string) =>
@@ -476,7 +889,12 @@ export function judgeActions(
     if (!refusalInJournal(c)) continue
     const status = c.status()!
     const row = rowOf(c.key)
-    const erased = c.erasedAt() !== undefined
+    const known = erasedNow(c.erased())
+    if (isUnknown(known)) {
+      verdict("таблиця дій", [c.subject], known, () => `call ${c.seq}`)
+      continue
+    }
+    const erased = known
     const [field] = Object.keys(c.values)
     const server =
       oneFieldBased(c) && field !== undefined ? serverOf(row, field) : undefined
@@ -514,7 +932,8 @@ export function judgeActions(
         if (want.has("overwrite") && key(noOverwrite) === key(has))
           return "ЗП-4"
         return erased && key(has) === "cancel" ? "ЗП-4" : undefined
-      }
+      },
+      cellOf(c, status.state, erased, server)
     )
   }
 }
@@ -639,9 +1058,9 @@ export function judgeAction(a: JudgedAction, verdict: Verdict) {
         return "ЗП-4"
       // `overwrite` покриває відмову, тож журнал не росте (§5.4); старий код
       // замінює лише на вільному ключі й на зайнятому відмовляє межею (ЗП-3).
-      return !a.effect && a.made?.full() === true && a.made.busyAt
-        ? "ЗП-3"
-        : undefined
+      if (a.effect || a.made?.full() !== true) return undefined
+      const busy = heldTri(a.made.busyAt)
+      return busy === true ? "ЗП-3" : busy === false ? undefined : busy
     }
   )
 }

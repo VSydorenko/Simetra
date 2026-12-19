@@ -1,7 +1,11 @@
-import { afterEach, beforeEach, describe, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { modelRun, settleRuns } from "./core-support"
 import { REVALIDATE_MS, type Profile, type Step } from "./core-model-steps"
 import { runModel } from "./core-model"
+import {
+  coreJournalJudgements,
+  resetCoreJournalJudgements,
+} from "./core-model-judged"
 
 /*
  * Входи суддів журналу в раннері ядра (Б0 #864, `core-model-judged.ts`):
@@ -108,5 +112,43 @@ describe("the journal judges in the core runner read the facts of the run", () =
       "full",
       true
     )
+  })
+  // Сид пошуку 71 (звужено): відповідь застарілої репліки «рядка немає» на
+  // ключ, чий рядок уже `removed`, — повторна в епізоді `removed` (Н-1). Чи
+  // стерло ядро чергу знову, з публічних фактів не видно: судді на ній не
+  // судять, а рахують «невідомо», і НТП (а) не засуджує носія ЗП-1 хибно.
+  it("a repeated answer «no row» in a removed episode is unknown (Н-1), not an erasure", async () => {
+    resetCoreJournalJudgements()
+    await replay(
+      [
+        { t: "hideSection", state: "mounted", then: "none", evict: false },
+        { t: "answer", pick: 6, how: "missing", at: 5 },
+        { t: "answer", pick: 5, how: "stale", at: 6 },
+        { t: "ownFirst", scope: 0 },
+        { t: "write", k: 1, lazy: true, base: 0, based: false, same: true },
+        { t: "churn", v: 3, scroll: true },
+        { t: "preload", v: 10, short: false },
+        { t: "run", pick: 2, how: "conflict", at: 1 },
+        { t: "answer", pick: 2, how: "ok", at: 2 },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "mark", k: 0, mark: true, base: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "onMutation", pick: 1, what: "purge" },
+        { t: "onMutation", pick: 2, what: "remove" },
+        { t: "write", k: 0, lazy: false, base: 1, based: true, same: false },
+        { t: "answer", pick: 7, how: "stale", at: 3 },
+        { t: "write", k: 0, lazy: false, base: 1, based: true, same: false },
+      ],
+      true,
+      "burial",
+      true
+    )
+    // Зелений саме через «невідомо», а не через «не стерто» й ЗП-1.
+    expect(
+      coreJournalJudgements.unknown["НТП (а)"]["Н-1"] ?? 0
+    ).toBeGreaterThan(0)
   })
 })

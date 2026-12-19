@@ -1,9 +1,16 @@
 import { DataError } from "../../errors"
-import type { Key, Values } from "../types"
+import type { Values } from "../types"
 import {
+  ACTION_CELLS,
   JOURNAL_EXCEPTIONS,
+  HELD,
   JUDGES,
+  anyHold,
+  emptyUnits,
+  erasureClassifier,
   excused,
+  isUnknown,
+  keyAnswer,
   judgeAction,
   judgeActions,
   judgeCovered,
@@ -13,14 +20,16 @@ import {
   judgeSurface,
   judgeWire,
   judgeWrite,
-  noRowKey,
   serverOf,
+  type ActionCell,
   type JournalException,
   type JudgeName,
   type JudgedAction,
   type JudgedCall,
   type JudgedState,
   type JudgedWrite,
+  type KeyAnswer,
+  type UnknownCause,
   type Verdict,
 } from "./journal-invariants"
 import {
@@ -144,6 +153,23 @@ const emptyCounters = () => ({
     JudgeName,
     number
   >,
+  /** The demanding judgements of each judge (passed without an exception). */
+  demanding: Object.fromEntries(JUDGES.map((j) => [j, 0])) as Record<
+    JudgeName,
+    number
+  >,
+  /** The refusals each judge judged demanding and unknown (the bound's unit). */
+  units: emptyUnits(),
+  /** The demanding judgements of the action table by its cell (§5.12). */
+  cells: Object.fromEntries(ACTION_CELLS.map((c) => [c, 0])) as Record<
+    ActionCell,
+    number
+  >,
+  /** The judgements not made, by judge and cause of §5.11: a fact was unknown. */
+  unknown: Object.fromEntries(JUDGES.map((j) => [j, {}])) as Record<
+    JudgeName,
+    Partial<Record<UnknownCause, number>>
+  >,
 })
 
 /** The judgement counters of the journal model (Р-864-4); reset before a property. */
@@ -211,6 +237,13 @@ export function journalJudges(): JournalJudges {
     subjects: readonly object[]
     judge: JudgeName
     label: JournalException | undefined
+    cell?: ActionCell | undefined
+  }[] = []
+  /** The judgements not made (§5.11): counted, never excused. */
+  const unknowns: {
+    judge: JudgeName
+    cause: UnknownCause
+    subjects: readonly object[]
   }[] = []
   const tags = new WeakMap<object, Set<StepTag>>()
   /** The action events of each call (the subjects of В8–В12, В20, В23). */
@@ -222,12 +255,17 @@ export function journalJudges(): JournalJudges {
   }
   let at = "setup"
 
-  const verdict: Verdict = (judge, subjects, pass, why, path) => {
-    if (pass) {
-      records.push({ subjects, judge, label: undefined })
+  const verdict: Verdict = (judge, subjects, pass, why, path, cell) => {
+    if (pass === true) {
+      records.push({ subjects, judge, label: undefined, cell })
       return
     }
-    const label = path?.()
+    const label = pass === false ? path?.() : pass
+    // «Невідомо» суддя не судить і не вибачає: лише рахує (§5.11).
+    if (isUnknown(label)) {
+      unknowns.push({ judge, cause: label.unknown, subjects })
+      return
+    }
     if (excused(label)) {
       records.push({ subjects, judge, label })
       return
@@ -237,7 +275,13 @@ export function journalJudges(): JournalJudges {
 
   const hooks = (facts: JournalFacts): JournalHooks => {
     const judged = new Map<CallRecord, JudgedCall>()
-    const erasedAt = new Map<CallRecord, number>()
+    const erasure = erasureClassifier<CallRecord>({
+      calls: () => facts.calls,
+      keyOf: (c) => c.key,
+      inJournal: (c) => facts.inJournal(c),
+      step: () => facts.step(),
+    })
+    let closed = false
     const recounted = new Map<CallRecord, Set<JudgedCall>>()
     const firstState = new Map<
       CallRecord,
@@ -283,9 +327,13 @@ export function journalJudges(): JournalJudges {
         seen: c.expectedVersion,
         step: c.step,
         before,
-        busyAt:
-          [...c.before.values()].some((s) => IN_FLIGHT.has(s)) ||
-          facts.calls.some((p) => p.key === c.key && heldReread(facts, p)),
+        busyAt: [...c.before.values()].some((s) => IN_FLIGHT.has(s))
+          ? HELD
+          : anyHold(
+              facts.calls
+                .filter((p) => p.key === c.key)
+                .map((p) => heldReread(facts, p))
+            ),
         recounted: own,
         accepted: () => {
           const s = firstState.get(c)?.state
@@ -300,7 +348,7 @@ export function journalJudges(): JournalJudges {
         full: () => firstState.get(c)?.full === true,
         status: () => facts.statusOf(c),
         inJournal: () => facts.inJournal(c),
-        erasedAt: () => erasedAt.get(c),
+        erased: () => erasure.of(c),
         refused: () => {
           const m = c.attempts[c.attempts.length - 1]
           const result = m === undefined ? undefined : c.results.get(m)
@@ -318,37 +366,34 @@ export function journalJudges(): JournalJudges {
     const retryOf = new Map<CallRecord, object>()
     /** The index in `runs` of a call where its current attempt (`retry`) began. */
     const attemptFrom = new Map<CallRecord, number>()
-    /** Marks erased the calls of the key in the journal now (`purge`, an answer «no row»). */
-    const markErased = (k: Key) => {
-      for (const c of facts.calls)
-        if (c.key === k && facts.inJournal(c) && !erasedAt.has(c))
-          erasedAt.set(c, facts.step())
-    }
     /**
-     * Стирання відоме лише з відповіді «рядка немає» на читання ключа (картка
-     * чи список рівно з цим ключем), який вигляд показує `removed` (§6.5),
-     * і з `purge` пари: кожна така відповідь стирає чергу ключа знову. Вона
-     * стирає лише виклики, зроблені до неї, — тож сканування йде до кожного
-     * виклику й наприкінці кроку.
+     * Події миті для класифікатора стирання (`erasureClassifier`):
+     * публічні статуси викликів, рядки виглядів ключів і відповіді фейка за
+     * ключами. Рішення «стерто» — лише класифікатора; миті — до кожного
+     * виклику й дії та наприкінці кроку, бо стирання стосується лише
+     * викликів, зроблених до нього.
      */
     const answered = new Set<object>()
-    const scanNoRow = () => {
+    const observe = () => {
+      if (closed) return
+      const answers: KeyAnswer[] = []
       for (const r of facts.fake.log) {
         if (r.response === undefined || answered.has(r)) continue
         answered.add(r)
-        const k = noRowKey(r)
-        // Відповідь стирає чергу лише рядка, який сховище тримало: вигляд
-        // ключа тепер показує його `removed`.
-        const key = KEYS.find((x) => x === k)
-        if (key !== undefined && facts.rowOf(key)?.state === "removed")
-          markErased(key)
+        const a = keyAnswer(facts.fake, r)
+        if (a !== undefined) answers.push(a)
       }
+      erasure.observe({
+        statuses: new Map(facts.calls.map((c) => [c, facts.statusOf(c)])),
+        rows: new Map(KEYS.map((k) => [k, facts.rowOf(k)])),
+        answers,
+      })
     }
 
     return {
       call: (made) => {
         at = `step ${facts.step()} call ${made.seq}`
-        scanNoRow()
+        observe()
         judged.set(made, adapt(made))
         countCall(facts, made, tag)
       },
@@ -443,6 +488,7 @@ export function journalJudges(): JournalJudges {
         if (i >= 0) judgeWrite(writes, i, verdict)
       },
       act: (snap, what, source) => {
+        observe()
         const event = {}
         const c = snap.call
         eventsOf.set(c, [...(eventsOf.get(c) ?? []), event])
@@ -510,12 +556,17 @@ export function journalJudges(): JournalJudges {
       erase: (k, how) => {
         at = `step ${facts.step()} ${how}`
         countErase(facts, k, how, tag)
-        if (how === "purge") markErased(k)
+        if (how === "purge" && !closed) erasure.purge(k)
+      },
+      // Після `close` ядро осідає `data.mutation-erased` усе неосіле: це не
+      // стирання черги.
+      closing: () => {
+        closed = true
       },
       step: (_s, index) => {
         at = `step ${index}`
         countStatuses(facts, tag)
-        scanNoRow()
+        observe()
         for (const a of acted) {
           const c = a.snap.call
           const status = facts.statusOf(c)
@@ -553,8 +604,21 @@ export function journalJudges(): JournalJudges {
 
   const finish = () => {
     const counters = journalJudgements
+    for (const u of unknowns) {
+      const by = counters.unknown[u.judge]
+      by[u.cause] = (by[u.cause] ?? 0) + 1
+      if (u.subjects[0] !== undefined)
+        counters.units[u.judge].unknown.add(u.subjects[0])
+    }
+    unknowns.length = 0
     for (const r of records) {
       counters.judges[r.judge]++
+      if (r.label === undefined) {
+        counters.demanding[r.judge]++
+        if (r.subjects[0] !== undefined)
+          counters.units[r.judge].demanding.add(r.subjects[0])
+        if (r.cell !== undefined) counters.cells[r.cell]++
+      }
       if (r.label !== undefined) {
         counters.fired[r.label]++
         const by = counters.firedBy[r.label]

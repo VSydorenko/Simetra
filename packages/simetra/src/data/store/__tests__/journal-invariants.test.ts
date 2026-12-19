@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest"
-import type { MutationStatus, RowView, Values } from "../types"
+import { DataError } from "../../errors"
+import type { FakeReadLog, FakeSource } from "../testing/fake-source"
 import {
+  DEFAULT_CORE_LIMITS,
+  type Key,
+  type MutationStatus,
+  type RowView,
+  type Values,
+} from "../types"
+import {
+  FREE,
+  HELD,
   carrierAt,
+  emptyUnits,
+  erasureClassifier,
   judgeAction,
   judgeActions,
   judgeCovered,
@@ -10,12 +22,18 @@ import {
   judgeReplaced,
   judgeWire,
   judgeWrite,
+  keyReadHeld,
+  unknownOverBound,
+  type Erasure,
   type JournalException,
   type JudgeName,
   type JudgedAction,
   type JudgedCall,
   type JudgedState,
   type JudgedWrite,
+  type KeyHold,
+  type Tri,
+  type Unknown,
   type Verdict,
 } from "./journal-invariants"
 
@@ -38,13 +56,14 @@ interface Made {
   seen?: number
   step?: number
   before?: [JudgedCall, JudgedState, boolean][]
-  busyAt?: boolean
+  busyAt?: boolean | KeyHold
   recounted?: JudgedCall[]
   accepted?: boolean
   full?: boolean
   status?: Partial<MutationStatus> & { state: MutationStatus["state"] }
   inJournal?: boolean
   erasedAt?: number
+  erased?: Erasure
   refused?: boolean
   runs?: (string | undefined)[]
 }
@@ -62,7 +81,8 @@ const call = (m: Made): JudgedCall => ({
   before: new Map(
     (m.before ?? []).map(([p, state, inJournal]) => [p, { state, inJournal }])
   ),
-  busyAt: m.busyAt ?? false,
+  busyAt:
+    typeof m.busyAt === "object" ? m.busyAt : m.busyAt === true ? HELD : FREE,
   recounted: new Set(m.recounted ?? []),
   accepted: () => m.accepted ?? true,
   full: () => m.full ?? false,
@@ -71,7 +91,11 @@ const call = (m: Made): JudgedCall => ({
       ? undefined
       : ({ id: `m${m.seq}`, ...m.status } as MutationStatus),
   inJournal: () => m.inJournal ?? true,
-  erasedAt: () => m.erasedAt,
+  erased: () =>
+    m.erased ??
+    (m.erasedAt === undefined
+      ? { kind: "kept" }
+      : { kind: "erased", step: m.erasedAt }),
   refused: () => m.refused ?? false,
   attemptRuns: () => m.runs ?? [],
 })
@@ -80,16 +104,25 @@ const call = (m: Made): JudgedCall => ({
 const judged = (run: (v: Verdict) => void) => {
   const out: {
     judge: JudgeName
-    pass: boolean
-    label: JournalException | undefined
+    pass: Tri
+    label: JournalException | Unknown | undefined
   }[] = []
   run((judge, _subjects, pass, _why, path) =>
-    out.push({ judge, pass, label: pass ? undefined : path?.() })
+    out.push({ judge, pass, label: pass === false ? path?.() : undefined })
   )
   return out
 }
 const failures = (run: (v: Verdict) => void) =>
-  judged(run).filter((j) => !j.pass)
+  judged(run).filter((j) => j.pass === false)
+/** The causes of the judgements not made: the fact was unknown (pass or path). */
+const unknowns = (run: (v: Verdict) => void) =>
+  judged(run).flatMap((j) =>
+    typeof j.pass === "object"
+      ? [j.pass.unknown]
+      : typeof j.label === "object"
+        ? [j.label.unknown]
+        : []
+  )
 /** The one failed judgement and its label: a wider pass would hide it. */
 const failed = (run: (v: Verdict) => void, judge?: JudgeName) => {
   const out = failures(run).filter(
@@ -389,5 +422,266 @@ describe("journal judges: the path of each exception (§5.13)", () => {
     expect(
       failures((v) => judgeNoRun([c(["command.internal"])], v))
     ).toHaveLength(1)
+  })
+})
+
+describe("the classifier of model facts (§5.11): erased, kept, unknown", () => {
+  /** A call of the classifier: its key, and whether it is in the journal. */
+  interface Rec {
+    key: Key
+    journal: boolean
+  }
+  const setup = () => {
+    const calls: Rec[] = []
+    let step = 0
+    const c = erasureClassifier<Rec>({
+      calls: () => calls,
+      keyOf: (r) => r.key,
+      inJournal: (r) => r.journal,
+      step: () => step,
+    })
+    const make = (key: Key = K, journal = true) => {
+      const r = { key, journal }
+      calls.push(r)
+      return r
+    }
+    const shown = (state: "synced" | "removed"): RowView =>
+      state === "removed" ? { key: K, state } : row({ title: "a" })
+    /** One moment: the row of K (`undefined` — no view shows it), call statuses, answers. */
+    const moment = (
+      r: RowView | undefined,
+      over: {
+        statuses?: [Rec, MutationStatus][]
+        answers?: { asked: Key[]; found: Key[] }[]
+      } = {}
+    ) => {
+      c.observe({
+        statuses: new Map(over.statuses ?? []),
+        rows: new Map([[K, r]]),
+        answers: over.answers ?? [],
+      })
+      step++
+    }
+    const noRow = { asked: [K], found: [] }
+    return { c, make, shown, moment, noRow }
+  }
+
+  it("erased: a purge of the model erases the queue of the key in the journal", () => {
+    const { c, make } = setup()
+    const a = make()
+    const out = make(K, false)
+    const other = make("k2")
+    c.purge(K)
+    expect(c.of(a)).toEqual({ kind: "erased", step: 0 })
+    expect(c.of(out)).toEqual({ kind: "kept" })
+    expect(c.of(other)).toEqual({ kind: "kept" })
+  })
+
+  describe("a call of the queue settled data.mutation-erased", () => {
+    const status = (state: MutationStatus["state"], erased = false) =>
+      ({
+        id: "m",
+        state,
+        ...(erased ? { error: new DataError("data.mutation-erased") } : {}),
+      }) as MutationStatus
+    it("erased: queued at the last moment, it erases the key queue, itself too", () => {
+      const { c, make, shown, moment } = setup()
+      const a = make()
+      const gone = make()
+      moment(shown("synced"), { statuses: [[gone, status("queued")]] })
+      gone.journal = false
+      moment(shown("synced"), {
+        statuses: [[gone, status("failed", true)]],
+      })
+      expect(c.of(a)).toEqual({ kind: "erased", step: 1 })
+      expect(c.of(gone)).toEqual({ kind: "erased", step: 1 })
+    })
+    // Виклик у польоті ядро осідає стертим пізніше за стирання: його
+    // осідання не датує стирання черги, у яку вже стали нові виклики.
+    it("kept: settled from flight, the erasure is not dated by it", () => {
+      const { c, make, shown, moment } = setup()
+      const gone = make()
+      moment(shown("synced"), { statuses: [[gone, status("pending")]] })
+      const a = make()
+      gone.journal = false
+      moment(shown("synced"), {
+        statuses: [[gone, status("failed", true)]],
+      })
+      expect(c.of(a)).toEqual({ kind: "kept" })
+    })
+  })
+
+  it("erased: the first transition of the key's view into removed", () => {
+    const { c, make, shown, moment } = setup()
+    const a = make()
+    moment(shown("synced"))
+    expect(c.of(a)).toEqual({ kind: "kept" })
+    moment(shown("removed"))
+    expect(c.of(a)).toEqual({ kind: "erased", step: 1 })
+  })
+
+  it("kept: an answer «no row» while the view shows the row, and a removed episode with no answer", () => {
+    const { c, make, shown, moment, noRow } = setup()
+    const a = make()
+    moment(shown("synced"), { answers: [noRow] })
+    moment(shown("removed"))
+    const b = make()
+    moment(shown("removed"))
+    expect(c.of(a)).toEqual({ kind: "erased", step: 1 })
+    expect(c.of(b)).toEqual({ kind: "kept" })
+  })
+
+  it("unknown Н-1: a repeated answer «no row» in a removed episode", () => {
+    const { c, make, shown, moment, noRow } = setup()
+    moment(shown("removed"), { answers: [noRow] })
+    const b = make()
+    moment(shown("removed"), { answers: [noRow] })
+    expect(c.of(b)).toEqual({ kind: "unknown", cause: "Н-1", step: 1 })
+  })
+
+  it("unknown Н-2: a list answer of several keys without the key", () => {
+    const { c, make, shown, moment } = setup()
+    const a = make()
+    moment(shown("synced"), { answers: [{ asked: [K, "k2"], found: ["k2"] }] })
+    const b = make()
+    moment(shown("synced"), { answers: [{ asked: [K, "k2"], found: [K] }] })
+    expect(c.of(a)).toEqual({ kind: "unknown", cause: "Н-2", step: 0 })
+    expect(c.of(b)).toEqual({ kind: "kept" })
+  })
+
+  it("unknown Н-3: an answer «no row» for a key no view shows", () => {
+    const { c, make, moment, noRow } = setup()
+    const a = make()
+    moment(undefined, { answers: [noRow] })
+    expect(c.of(a)).toEqual({ kind: "unknown", cause: "Н-3", step: 0 })
+  })
+
+  it("sticky: an unknown stays unknown after an exact cause, an erasure keeps its step", () => {
+    const { c, make, shown, moment, noRow } = setup()
+    const a = make()
+    moment(undefined, { answers: [noRow] })
+    c.purge(K)
+    expect(c.of(a)).toEqual({ kind: "unknown", cause: "Н-3", step: 0 })
+    const b = make()
+    moment(shown("removed"))
+    moment(shown("removed"), { answers: [noRow] })
+    expect(c.of(b)).toEqual({ kind: "erased", step: 1 })
+  })
+
+  describe("the re-read holds the key: held, free, unknown Н-4", () => {
+    const card = (key: Key) =>
+      ({ query: { object: {}, id: key } }) as unknown as FakeReadLog
+    const fake = (pending: FakeReadLog[], log: FakeReadLog[], inFlight = 0) =>
+      ({
+        pending: pending.map((l) => ({ query: l.query, log: l })),
+        log,
+        inFlight,
+      }) as unknown as Pick<FakeSource, "pending" | "log" | "inFlight">
+    const full = DEFAULT_CORE_LIMITS.readParallel
+    it("held: the fake holds a read of the key received since the refusal", () => {
+      const read = card(K)
+      expect(keyReadHeld(fake([read], [read]), K, 0)).toEqual({ kind: "held" })
+      expect(keyReadHeld(fake([read], [read]), K, 1)).toEqual({ kind: "free" })
+    })
+    it("unknown Н-4: the limiter is full and no read of exactly the key reached the fake", () => {
+      expect(keyReadHeld(fake([], [], full), K, 0)).toEqual({
+        kind: "unknown",
+        cause: "Н-4",
+      })
+      expect(keyReadHeld(fake([], [card(K)], full), K, 0)).toEqual({
+        kind: "free",
+      })
+      expect(keyReadHeld(fake([], [], full - 1), K, 0)).toEqual({
+        kind: "free",
+      })
+    })
+  })
+})
+
+describe("journal judges on an unknown fact: not judged, counted, never excused", () => {
+  const unknownErased: Erasure = { kind: "unknown", cause: "Н-1", step: 0 }
+
+  it("the action table does not judge a refusal whose erasure is unknown", () => {
+    const c = call({
+      seq: 0,
+      values: { title: "b" },
+      base: { title: "a" },
+      status: { state: "failed", cancel: noop },
+      erased: unknownErased,
+    })
+    const run = (v: Verdict) => judgeActions([c], () => undefined, v)
+    expect(failures(run)).toEqual([])
+    expect(unknowns(run)).toEqual(["Н-1"])
+  })
+
+  it("the carrier is unknown when the nearest predecessor's erasure before the call is", () => {
+    const p = (erased: Erasure) =>
+      call({ seq: 0, values: { title: "v" }, base: { title: "a" }, erased })
+    const m = (erased: Erasure) =>
+      call({
+        seq: 1,
+        step: 3,
+        values: { title: "m" },
+        base: { title: "b" },
+        before: [[p(erased), "pending", true]],
+      })
+    expect(carrierAt(m(unknownErased), "title")).toEqual({ unknown: "Н-1" })
+    // Причина «невідомо» після виклику: до нього поля відомо не стерто.
+    expect(
+      carrierAt(m({ kind: "unknown", cause: "Н-1", step: 5 }), "title")
+    ).toMatchObject({ seq: 0 })
+    const wire = { values: { title: "m" }, expected: { title: "v" } }
+    const run = (v: Verdict) => judgeWire(m(unknownErased), wire, v)
+    expect(failures(run).filter((f) => f.judge === "НТП (а)")).toEqual([
+      { judge: "НТП (а)", pass: false, label: { unknown: "Н-1" } },
+    ])
+  })
+
+  it("ЗП-3 excuses only a known busy key: Н-4 is counted, not excused", () => {
+    const f = call({ seq: 0, values: { title: "b" }, base: { title: "a" } })
+    const held: KeyHold = { kind: "unknown", cause: "Н-4" }
+    const full = call({
+      seq: 1,
+      values: { title: "c" },
+      base: { title: "b" },
+      full: true,
+      busyAt: held,
+      before: [[f, "failed", true]],
+    })
+    expect(unknowns((v) => judgeFull(full, v))).toEqual(["Н-4"])
+    const older = call({
+      seq: 0,
+      values: { title: "b" },
+      base: { title: "a" },
+      status: { state: "failed", cancel: noop },
+    })
+    const covering = call({
+      seq: 1,
+      values: { title: "c" },
+      base: { title: "b" },
+      busyAt: held,
+      before: [[older, "failed", true]],
+    })
+    expect(unknowns((v) => judgeCovered([older, covering], v))).toEqual(["Н-4"])
+  })
+
+  it("the bound by the refusal: refusals only unknown over those judged demanding are named", () => {
+    const [a, b, c, d] = [{}, {}, {}, {}]
+    const units = () => emptyUnits()
+    const ok = units()
+    // Відмова, суджена вимогливо хоч раз, не рахується «лише невідомою».
+    ok["І-поле"].demanding.add(a)
+    ok["І-поле"].unknown.add(a).add(b)
+    expect(unknownOverBound(ok)).toEqual([])
+    const over = units()
+    over["І-поле"].demanding.add(a)
+    over["І-поле"].unknown.add(b).add(c)
+    expect(unknownOverBound(over)).toEqual([
+      "І-поле: 2 refusals only unknown over 1 judged demanding",
+    ])
+    over["таблиця дій"].unknown.add(d)
+    expect(unknownOverBound(over, ["І-поле"])).toEqual([
+      "таблиця дій: 1 refusals only unknown over 0 judged demanding",
+    ])
   })
 })
