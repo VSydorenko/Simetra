@@ -367,6 +367,8 @@ export interface CommandRuntime {
    * nothing, `report.refused`) for a bucket of another database, a marker of a
    * copied or restored database, a database in recovery, or when the guard
    * trips. Rejects with `command.nested` from inside a hook.
+   * A `FileStoreError` may arrive after a step already committed in the
+   * database; a retry is safe (the committed step is idempotent).
    */
   reconcileFiles(
     store: FileStore,
@@ -379,6 +381,8 @@ export interface CommandRuntime {
    * without a marker are `FileStoreError` `foreign-bucket`. Uploads never bind
    * (`no-binding` on an unbound bucket). Refused with `in-recovery` on a
    * standby. Rejects with `command.nested` from inside a hook.
+   * A `FileStoreError` may arrive after a step already committed in the
+   * database; a retry is safe (the committed step is idempotent).
    */
   bindFileStore(store: FileStore): Promise<void>
   /**
@@ -388,6 +392,8 @@ export interface CommandRuntime {
    * rewritten (`FileStoreError` `foreign-bucket` otherwise); refused with
    * `in-recovery` on a standby. Reads the binding fresh from the database.
    * Rejects with `command.nested` from inside a hook.
+   * A `FileStoreError` may arrive after a step already committed in the
+   * database; a retry is safe (the committed step is idempotent).
    */
   rebindFileStore(store: FileStore): Promise<void>
   /**
