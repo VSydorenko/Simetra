@@ -5,6 +5,7 @@ import {
   LIMIT_REASONS,
   objectColumns,
   registerSource,
+  REQUEST_ID_MAX,
   RESPONSE_BUDGET_BYTES,
   type CatalogIndex,
   type CommandError,
@@ -38,7 +39,7 @@ const TOO_LARGE: CommandError = {
  * Обробник додає до відповіді `requestId` (до 64 символів): міра несе поле
  * найбільшої довжини, тож відповідь упритул з ним не виходить за межу.
  */
-const REQUEST_ID_RESERVE = "x".repeat(64)
+const REQUEST_ID_RESERVE = "x".repeat(REQUEST_ID_MAX)
 
 const responseBytes = (value: unknown, serverHash: string): number =>
   jsonBytes({ ok: true, value, serverHash, requestId: REQUEST_ID_RESERVE })

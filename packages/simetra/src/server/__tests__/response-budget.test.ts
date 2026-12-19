@@ -3,6 +3,7 @@ import {
   catalogIndex,
   jsonBytes,
   LIMIT_REASONS,
+  REQUEST_ID_MAX,
   RESPONSE_BUDGET_BYTES,
   RIGHTS_DIMENSION_VALUES_MAX,
   type WireChange,
@@ -36,7 +37,7 @@ const uuid = (n: number) =>
 const EPOCH = "e".repeat(64)
 
 // Обробник додає `requestId` до 64 символів (Р-Ж3-5): міра несе резерв.
-const REQUEST_ID = "r".repeat(64)
+const REQUEST_ID = "r".repeat(REQUEST_ID_MAX)
 
 /** Розмір відповіді `read` з однією частиною так, як її серіалізує обробник. */
 const responseSize = (value: unknown, serverHash = HASH) =>
