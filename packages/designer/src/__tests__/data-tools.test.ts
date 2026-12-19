@@ -796,6 +796,31 @@ describe("data tools", TOOL_PIPELINE, () => {
     ])
   })
 
+  it("the runtime sink adds name and message of an internal-error exception, never database text", () => {
+    const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+    const internal = runtimeEvent({
+      name: "runtime.internal-error",
+      attempt: 1,
+    })
+    runtimeDiagnostics([
+      { event: internal, cause: causeOf(new RangeError("shell broke")) },
+    ])
+    const lines = write.mock.calls.map((c) => String(c[0]))
+    expect(lines).toHaveLength(1)
+    expect(JSON.parse(lines[0]!) as unknown).toEqual({
+      ...internal,
+      cause: { name: "RangeError", message: "shell broke" },
+    })
+    write.mockClear()
+    const dbError = Object.assign(new Error("Key (name)=(secret) exists"), {
+      code: "23505",
+      detail: "Key (name)=(secret) already exists.",
+    })
+    runtimeDiagnostics([{ event: internal, cause: causeOf(dbError) }])
+    const out = write.mock.calls.map((c) => String(c[0])).join("")
+    expect(out).not.toContain("secret")
+  })
+
   it("the runtime sink prints no cause for a hook-error whose cause is a database error", () => {
     const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
     const hook = runtimeEvent({
@@ -907,10 +932,18 @@ describe("data tools", TOOL_PIPELINE, () => {
       .map((c) => String(c[0]))
       .filter((line) => line.startsWith("{"))
       .map((line) => JSON.parse(line) as DiagnosticEvent)
+    // Подія завершення йде тим самим приймачем: старт — `ok`, читання — `failed`.
     expect(lines).toEqual([
+      expect.objectContaining({ name: "runtime.call", method: "start" }),
       expect.objectContaining({
         name: "runtime.database-error",
         database: { sqlstate: "XX000", table: "gauge" },
+      }),
+      expect.objectContaining({
+        name: "runtime.call",
+        method: "read",
+        outcome: "failed",
+        code: "command.internal",
       }),
     ])
     expect(write.mock.calls.map((c) => String(c[0])).join("")).not.toContain(

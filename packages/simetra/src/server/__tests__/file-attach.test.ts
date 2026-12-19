@@ -8,7 +8,6 @@ import {
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { FileStoreError, fromS3Client, type S3ClientLike } from "../file-store"
-import { FileAttachFailure } from "../transaction"
 import { commandObject, COMPANY, ID, OTHER } from "./fixtures"
 import {
   BEGIN,
@@ -133,17 +132,15 @@ const over =
 const make = (extra: Override = () => undefined) =>
   setup(over(extra), { catalog: storageCatalog })
 
-async function failureOf(
-  promise: Promise<unknown>
-): Promise<FileAttachFailure> {
+async function failureOf(promise: Promise<unknown>): Promise<CommandFailure> {
   const error: unknown = await promise.then(
     () => {
       throw new Error("expected a failure")
     },
     (e: unknown) => e
   )
-  expect(error).toBeInstanceOf(FileAttachFailure)
-  return error as FileAttachFailure
+  expect(error).toBeInstanceOf(CommandFailure)
+  return error as CommandFailure
 }
 
 describe("attachFile", () => {
@@ -196,7 +193,7 @@ describe("attachFile", () => {
       runtime.attachFile(session, { ...input, ...patch })
     )
     expect(error.error.code).toBe("command.invalid")
-    expect(error.commitUnknown).toBe(false)
+    expect(error.error.commitUnknown).toBeUndefined()
     expect(db.calls).toEqual([])
   })
 
@@ -217,7 +214,7 @@ describe("attachFile", () => {
       code: "command.rejected",
       reason: "storage.attach-invalid",
     })
-    expect(error.commitUnknown).toBe(false)
+    expect(error.error.commitUnknown).toBeUndefined()
     expect(db.calls).toEqual([
       ...OPEN,
       FILES_ROLE,
@@ -280,7 +277,7 @@ describe("attachFile", () => {
     )
     const error = await failureOf(runtime.attachFile(session, input))
     expect(error.error).toEqual({ code: "command.retry-exhausted" })
-    expect(error.commitUnknown).toBe(false)
+    expect(error.error.commitUnknown).toBeUndefined()
   })
 
   it("flags commitUnknown when the session closes after COMMIT was sent", async () => {
@@ -296,8 +293,10 @@ describe("attachFile", () => {
         : undefined
     )
     const error = await failureOf(runtime.attachFile(session, input))
-    expect(error.error).toEqual({ code: "command.unavailable" })
-    expect(error.commitUnknown).toBe(true)
+    expect(error.error).toEqual({
+      code: "command.unavailable",
+      commitUnknown: true,
+    })
   })
 
   // Рядок (0) Р-368-7: `ctx`, збережений хуком, кличуть у проміжку, коли
@@ -338,8 +337,10 @@ describe("attachFile", () => {
     )
     const error = await failureOf(runtime.attachFile(session, input))
     expect(late).toHaveLength(1)
-    expect(error.error).toEqual({ code: "command.unavailable" })
-    expect(error.commitUnknown).toBe(true)
+    expect(error.error).toEqual({
+      code: "command.unavailable",
+      commitUnknown: true,
+    })
   })
 
   it("does not flag commitUnknown on a database refusal at COMMIT", async () => {
@@ -351,7 +352,7 @@ describe("attachFile", () => {
         : undefined
     )
     const error = await failureOf(runtime.attachFile(session, input))
-    expect(error.commitUnknown).toBe(false)
+    expect(error.error.commitUnknown).toBeUndefined()
   })
 
   it("does not flag commitUnknown on an unavailable database before COMMIT", async () => {
@@ -366,7 +367,7 @@ describe("attachFile", () => {
     )
     const error = await failureOf(runtime.attachFile(session, input))
     expect(error.error).toEqual({ code: "command.unavailable" })
-    expect(error.commitUnknown).toBe(false)
+    expect(error.error.commitUnknown).toBeUndefined()
   })
 
   it("refuses a session without a user before file_attach", async () => {
@@ -603,12 +604,12 @@ describe("attachFile input", () => {
     expect(core).toEqual(saveCall)
   })
 
-  it("refuses an invalid session with FileAttachFailure, without the database", async () => {
+  it("refuses an invalid session with a CommandFailure, without the database", async () => {
     const { db, runtime } = await make()
     const error = await failureOf(
       runtime.attachFile({ role: "authenticated" } as never, input)
     )
-    expect(error.commitUnknown).toBe(false)
+    expect(error.error.commitUnknown).toBeUndefined()
     expect(db.calls).toEqual([])
   })
 
@@ -628,12 +629,12 @@ describe("attachFile input", () => {
         )
       )
       expect(error.error).toEqual({ code: "command.unauthenticated" })
-      expect(error.commitUnknown).toBe(false)
+      expect(error.error.commitUnknown).toBeUndefined()
       expect(db.calls).toEqual([])
     }
   )
 
-  it("wraps a throwing getter in fields into FileAttachFailure", async () => {
+  it("wraps a throwing getter in fields into a CommandFailure", async () => {
     const { db, runtime } = await make()
     const fields = {
       get note(): string {

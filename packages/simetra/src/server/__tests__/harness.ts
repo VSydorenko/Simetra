@@ -295,6 +295,8 @@ export const checkedRuntime = (
   catalog: RuntimeCatalog
 ): CommandRuntime => ({
   catalog: runtime.catalog,
+  withRequest: (context) =>
+    checkedRuntime(runtime.withRequest(context), catalog),
   run: (session: SessionClaims, input, options) =>
     checked(catalog, input, runtime.run(session, input, options)),
   read: <Q extends ServerReadQuery>(session: SessionClaims, query: Q) =>

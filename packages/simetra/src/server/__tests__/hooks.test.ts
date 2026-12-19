@@ -784,8 +784,11 @@ describe("hook failures", () => {
       expect(await failureOf(runtime.run(session, create))).toEqual({
         code: "command.internal",
       })
+      // Подія завершення — остання в пакеті, і її відмова приймача теж не чіпає.
       expect(entries.map(({ event, cause }) => [event.name, cause])).toEqual([
+        ["runtime.call", undefined], // start
         ["runtime.hook-error", causeOf(boom)],
+        ["runtime.call", undefined],
       ])
       await new Promise((resolve) => setTimeout(resolve, 5))
       expect(unhandledHere).not.toHaveBeenCalled()
@@ -1429,6 +1432,7 @@ describe("hook context", () => {
     read: true,
     reject: true,
     afterCommit: true,
+    diagnose: true,
   } satisfies Record<keyof HookContext, true>
 
   it.each<[string, Operation, boolean, boolean | undefined]>([
@@ -1726,15 +1730,15 @@ describe("ctx lifetime", () => {
     })
     const result = await runtime.run(session, create)
     expect(result.rows).toHaveLength(1)
-    // Пакет `afterCommit` — окремий і доставлений, коли дія завершилась; запис
-    // зловживання `ctx` — у пакеті виклику, ще не доставленому.
+    // Зловживання `ctx` у дії — у пакеті `afterCommit` (Р-Ж2-13), разом з
+    // відмовою самої дії.
     expect(batchesOf(log)).toEqual([
       [
+        hookFailure(),
         shape("runtime.after-commit-error", {
           error: new CommandFailure({ code: "command.internal" }),
         }),
       ],
-      [hookFailure()],
     ])
   })
 })
@@ -1849,34 +1853,39 @@ describe("afterCommit", () => {
     },
   })
 
-  // Дія переживає виклик (з `defer` — і його пакет): області виклику вона не
-  // бачить, тож внутрішній шлях без `inCall` — вада T3, а не тихий запис у
-  // доставлений пакет.
+  // Дія переживає виклик (з `defer` — і його пакет): областю виклику на час
+  // дії є її власний пакет того самого виклику (Р-Ж2-13), а не пакет виклику,
+  // який може бути вже доставлений.
   it.each([
     ["without defer", undefined],
     [
       "with defer",
       (work: Promise<unknown>) => void work.catch(() => undefined),
     ],
-  ] as const)("runs actions outside the call scope (%s)", async (_, defer) => {
-    const seen: string[] = []
-    const { runtime } = await setup(rightsCore, {
-      objectModules: registering([
-        () => {
-          try {
-            currentCall()
-            seen.push("inside a call")
-          } catch {
-            seen.push("outside every call")
-          }
+  ] as const)(
+    "runs actions in the packet scope of the call (%s)",
+    async (_, defer) => {
+      const seen: string[] = []
+      let main: string | undefined
+      const { runtime } = await setup(rightsCore, {
+        objectModules: {
+          "Catalog.Client": {
+            beforeWrite({ ctx, draft }) {
+              main = currentCall().callId
+              ctx.afterCommit(() => {
+                seen.push(currentCall().callId)
+              })
+              return draft
+            },
+          },
         },
-      ]),
-      ...(defer === undefined ? {} : { defer }),
-    })
-    await runtime.run(session, create)
-    await new Promise((resolve) => setImmediate(resolve))
-    expect(seen).toEqual(["outside every call"])
-  })
+        ...(defer === undefined ? {} : { defer }),
+      })
+      await runtime.run(session, create)
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(seen).toEqual([main])
+    }
+  )
 
   it("runs actions in order before run resolves without defer", async () => {
     const order: string[] = []

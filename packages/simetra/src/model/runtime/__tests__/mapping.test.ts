@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import type { WireOperation, WireReadQuery, WireReadResult } from "../envelope"
+import {
+  wireCommandErrorSchema,
+  type WireOperation,
+  type WireReadQuery,
+  type WireReadResult,
+} from "../envelope"
 import type { CommandError } from "../errors"
 import {
   catalogIndex,
@@ -596,6 +601,21 @@ describe("errorToWire / errorFromWire", () => {
       reason: "incompatible",
       hashes: { catalog: "a", applied: "b" },
     })
+  })
+
+  it("carries commitUnknown both ways", () => {
+    const logical: CommandError = {
+      code: "command.unavailable",
+      commitUnknown: true,
+    }
+    const wire = errorToWire(index, logical)
+    expect(wire).toEqual({ code: "command.unavailable", commitUnknown: true })
+    expect(wireCommandErrorSchema.parse(wire)).toEqual(wire)
+    expect(errorFromWire(index, wire)).toEqual(logical)
+    expect(
+      wireCommandErrorSchema.safeParse({ ...wire, commitUnknown: false })
+        .success
+    ).toBe(false)
   })
 
   it("keeps the path and the attributes of an error without an object", () => {

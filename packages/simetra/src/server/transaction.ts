@@ -19,7 +19,12 @@ import {
   versionEpochSchema,
 } from "simetra/model"
 import { outsideCommand, rejectNested } from "./hook-context"
-import { currentCall, outsideCall, type CallJournal } from "./call-scope"
+import {
+  currentCall,
+  noteSentClaims,
+  inPacket,
+  type CallJournal,
+} from "./call-scope"
 import type { Chain } from "./batch-version"
 import type { TransactionHandle } from "./db-transaction"
 import {
@@ -265,11 +270,12 @@ async function settleOutcome(
     // Дія може завершитись після пакета виклику (`defer`): її записи — окремий
     // пакет того самого виклику, доставлений, коли дія завершилась (§5.2).
     const journal = currentCall().packet()
-    // Поза сховищем: команда, яку запускає дія, не вкладена. Поза областю
-    // виклику: дія переживає виклик, чий пакет може бути вже доставлено, —
-    // її записи йдуть лише в свій пакет.
+    // Поза сховищем: команда, яку запускає дія, не вкладена. Областю виклику
+    // на час дії є її власний пакет, а не пакет виклику, що може бути вже
+    // доставлений: зловживання `ctx` у дії йде в цей пакет (Р-Ж2-13); виклик
+    // рантайму з дії створює власну область.
     const chain = outsideCommand(() =>
-      outsideCall(() => runAfterCommit(afterCommit, journal))
+      inPacket(journal, () => runAfterCommit(afterCommit, journal))
     ).finally(() => journal.deliver())
     if (state.defer === undefined) {
       await chain
@@ -282,22 +288,6 @@ async function settleOutcome(
     }
   }
   return result
-}
-
-/** The rejection of `attachFile`: a `CommandFailure` with the commit flag. */
-export class FileAttachFailure extends CommandFailure {
-  constructor(
-    error: CommandError,
-    /**
-     * `true` when `COMMIT` was sent and the session closed: the row may exist,
-     * so the caller must keep the bytes. `false` — a known rollback or a
-     * refusal before the database.
-     */
-    readonly commitUnknown: boolean
-  ) {
-    super(error)
-    this.name = "FileAttachFailure"
-  }
 }
 
 /**
@@ -359,6 +349,10 @@ export function claimsText(
     const sent: unknown = JSON.parse(text)
     if (isPlainObject(sent) && serviceClaimsRefusal(sent) !== undefined)
       throw new CommandFailure(UNAUTHENTICATED)
+    // Атрибуція — з того ж тексту, що йде в базу, а не з об'єкта сесії:
+    // геттер чи `toJSON` дали б події іншого актора, ніж бачить база. Окремий
+    // суд лише для атрибуції (для `service` схема не судила) і він не кидає.
+    noteSentClaims(sent)
     return text as ClaimsText
   } catch (error) {
     if (error instanceof CommandFailure) throw error
@@ -563,11 +557,5 @@ export async function runAttach(
     false,
     attach
   )
-  if ("terminal" in outcome) {
-    throw new FileAttachFailure(
-      outcome.terminal.failure.error,
-      outcome.terminal.commitUnknown === true
-    )
-  }
-  return settleOutcome(state, outcome.value)
+  return settleOutcome(state, valueOrThrow(outcome))
 }

@@ -1,13 +1,26 @@
 import { AsyncLocalStorage } from "node:async_hooks"
+import type { z } from "zod"
 import {
+  COMMAND_ERROR_OUTCOME,
+  CommandFailure,
   causeOf,
+  countsSchema,
   databaseSchema,
+  actorSchema,
+  diagnosticEventSchema,
+  initiatorSchema,
+  isAnonymousClaimValue,
   readTextField,
+  sessionClaimsSchema,
   sqlstateOf,
+  type CommandError,
   type DiagnosticEvent,
   type DiagnosticRecord,
   type DiagnosticSink,
+  type MetadataRef,
+  type SessionClaims,
 } from "simetra/model"
+import { FILE_STORE_REASON_OUTCOME, FileStoreError } from "./file-store"
 import { outsideCommand } from "./hook-context"
 
 // Область виклику (Р-368-16, спека журналу «Сервер» §5.2): кожен виклик
@@ -49,9 +62,28 @@ export type Detail =
       phase: number
       error: unknown
     }
+  | { name: "runtime.internal-error"; attempt?: number; error: unknown }
   | { name: "runtime.late-action"; attempt?: number }
   | { name: "runtime.release-error"; attempt?: number; error: unknown }
   | { name: "runtime.after-commit-error"; error: unknown }
+  | AppDetail
+
+/**
+ * Подія застосунку з `ctx.diagnose` (Р-Ж2-12): `input` — те, що передав хук,
+ * тож перевіряє його область, а не тип. Назви події тут немає: вона з `input`.
+ */
+export interface AppDetail {
+  name: "app.event"
+  attempt?: number
+  object: string
+  phase: number
+  input: unknown
+}
+
+/** Скільки подій `app.*` виклик приймає; решта — лише лік у `counts.dropped` події завершення. */
+export const APP_EVENTS_MAX = 16
+
+const APP_SEVERITIES: readonly unknown[] = ["debug", "info", "warn", "error"]
 
 /** Подробиця спроби транзакції: черга додає номер спроби сама. */
 export type AttemptDetail = Exclude<
@@ -59,17 +91,23 @@ export type AttemptDetail = Exclude<
   { name: "runtime.after-commit-error" }
 >
 
-type EventName = Detail["name"] | "runtime.buffer-overflow"
+type EventName =
+  | Exclude<Detail["name"], "app.event">
+  | "runtime.buffer-overflow"
+  | "runtime.call"
 
 // Рівень за іменем — правило виробника (спека §5.1, таблиця імен).
 const SEVERITY = {
+  // Подія завершення: `error` лише для `failed`, рівень ставить побудова події.
+  "runtime.call": "info",
+  "runtime.internal-error": "error",
   "runtime.database-error": "error",
   "runtime.hook-error": "error",
   "runtime.late-action": "warn",
   "runtime.release-error": "warn",
   "runtime.after-commit-error": "error",
   "runtime.buffer-overflow": "warn",
-} as const satisfies Record<EventName, "warn" | "error">
+} as const satisfies Record<EventName, "info" | "warn" | "error">
 
 const DATABASE_FIELDS = ["schema", "table", "column", "constraint"] as const
 
@@ -113,6 +151,44 @@ export const anomalyDetail = (text: string): AttemptDetail => ({
 const calls = new AsyncLocalStorage<CallJournal>()
 
 /**
+ * Стан останньої транзакції виклику, як його пише кінець оболонки (Р-Ж2-1,
+ * спека §5.3): `in-doubt` — `COMMIT` запису надіслано, кінця ще немає;
+ * `begun` — `BEGIN` надіслано, `COMMIT` ні.
+ */
+export type TransactionState =
+  "none" | "begun" | "in-doubt" | "committed" | "rolled_back" | "unknown"
+
+/** Стан транзакції, як його читає подія: залишки `in-doubt` і `begun` — за правилом 4 спеки. */
+export type EventTransactionState = Exclude<
+  TransactionState,
+  "begun" | "in-doubt"
+>
+
+/**
+ * Контекст запиту виклику (Р-Ж2-9): перевірені примітиви, а не об'єкт
+ * викликача; його несе кожна подія виклику, зокрема пакет `afterCommit`.
+ */
+export interface CallRequest {
+  requestId: string
+  traceId?: string
+  spanId?: string
+}
+
+type Counts = NonNullable<DiagnosticEvent["counts"]>
+
+/** Що межа знає про виклик методу рантайму (Р-Ж2-5): без нього подія завершення не будується. */
+export interface CallSpec {
+  method: string
+  /** Claim анонімності провайдера каталогу (`null` — без анонімних сесій): за ним `actor` бачить гостя. */
+  anonymousClaim?: string | null
+  request?: CallRequest
+  /** Лічильники результату; кидок чи недійсне значення відкидають їх, виклик не змінюється. */
+  countsOf?: (value: unknown) => Counts | undefined
+  /** Id об'єкта каталогу за посиланням помилки: подія несе id, не ім'я. */
+  objectIdOf?: (ref: MetadataRef) => string | undefined
+}
+
+/**
  * Пакет записів виклику: буфер до {@link CALL_DETAILS_MAX} подробиць і одна
  * доставка. Запис після доставки — нікуди.
  */
@@ -120,15 +196,27 @@ export class CallJournal {
   readonly #records: DiagnosticRecord[] = []
   #dropped = 0
   #delivered = false
+  #appEvents = 0
+  #appDropped = 0
+  #transaction: TransactionState = "none"
+  #attempt = 0
+  #writes = false
+  #completion: DiagnosticEvent | undefined
+  #claims: SessionClaims | undefined
 
   constructor(
     readonly callId: string,
-    private readonly sink: DiagnosticSink
+    private readonly sink: DiagnosticSink,
+    readonly request: CallRequest = { requestId: randomUUID() }
   ) {}
 
   /** Подробиця в буфер; понад межу — лише лік відкинутих. */
   write(detail: Detail): void {
     if (this.#delivered) return
+    if (detail.name === "app.event") {
+      this.#writeApp(detail)
+      return
+    }
     if (this.#records.length >= CALL_DETAILS_MAX) {
       this.#dropped++
       return
@@ -140,12 +228,142 @@ export class CallJournal {
     )
   }
 
+  /** Скільки подій `app.*` відкинуто: недійсне ім'я чи рівень, понад {@link APP_EVENTS_MAX}. */
+  get appDropped(): number {
+    return this.#appDropped
+  }
+
+  /**
+   * Подія застосунку в буфер. Ім'я лише з `app.`, рівень з переліку, не більше
+   * {@link APP_EVENTS_MAX} на виклик — інакше подію не додано, лише лік.
+   * Недійсні `attributes` відкидаються, подія лишається. Не кидає: хук може
+   * передати що завгодно, у тому числі геттер, що кидає.
+   */
+  #writeApp(detail: AppDetail): void {
+    try {
+      const { input } = detail
+      const field = (key: string): unknown =>
+        typeof input === "object" && input !== null
+          ? (input as Record<string, unknown>)[key]
+          : undefined
+      const name = field("name")
+      const severity = field("severity")
+      if (
+        this.#appEvents >= APP_EVENTS_MAX ||
+        typeof name !== "string" ||
+        !name.startsWith("app.") ||
+        !APP_SEVERITIES.includes(severity)
+      ) {
+        this.#appDropped++
+        return
+      }
+      const base = {
+        severity,
+        ...(detail.attempt === undefined ? {} : { attempt: detail.attempt }),
+        object: detail.object,
+        phase: detail.phase,
+      } as Partial<DiagnosticEvent>
+      const attributes = field("attributes")
+      const candidates = [
+        ...(attributes === undefined
+          ? []
+          : [{ ...base, attributes } as Partial<DiagnosticEvent>]),
+        base,
+      ]
+      for (const fields of candidates) {
+        const event = this.#event(name, fields)
+        // Схема подає копію атрибутів: геттер хука прочитано один раз.
+        const parsed = diagnosticEventSchema.safeParse(event)
+        if (!parsed.success) continue
+        this.#appEvents++
+        if (this.#records.length >= CALL_DETAILS_MAX) this.#dropped++
+        else this.#records.push({ event: parsed.data })
+        return
+      }
+      this.#appDropped++
+    } catch {
+      this.#appDropped++
+    }
+  }
+
+  /**
+   * `BEGIN` пішов до порту (лише кінець оболонки): починається остання
+   * транзакція виклику — її стан, номер спроби й ознака; `writes` — рядок
+   * режиму `commitFailure: "judge"`. Спроба, що не надіслала `BEGIN`
+   * (зокрема збій `connect` повтору), лишає факти попередньої; `none` —
+   * лише коли виклик не надіслав жодного `BEGIN`.
+   */
+  beginTransaction(attempt: number, writes: boolean): void {
+    this.#transaction = "begun"
+    this.#attempt = attempt
+    this.#writes = writes
+  }
+
+  /**
+   * Claims, розібрані з тексту, який серіалізатор T3 віддає базі (Р-Ж2-10):
+   * єдине джерело атрибуції. Лише ті, що проходять `sessionClaimsSchema`;
+   * не кидає.
+   */
+  noteClaims(sent: unknown): void {
+    try {
+      const checked = sessionClaimsSchema.safeParse(sent)
+      if (checked.success) this.#claims = checked.data
+    } catch {
+      // атрибуція не вдалася — виклик іде без `actor`
+    }
+  }
+
+  /** Claims, які прийняв серіалізатор у цьому виклику; без них `actor` немає. */
+  get claims(): SessionClaims | undefined {
+    return this.#claims
+  }
+
+  /** Новий стан останньої транзакції; пише лише кінець оболонки. */
+  markTransaction(state: TransactionState): void {
+    this.#transaction = state
+  }
+
+  /**
+   * Стан останньої транзакції для події: `in-doubt` без кінця — `unknown`,
+   * `begun` без `COMMIT` — `rolled_back`. `attempt` — номер спроби, `writes` —
+   * ознака «транзакція запису» (від кінця оболонки, не від імені методу).
+   */
+  get transaction(): {
+    state: EventTransactionState
+    attempt: number
+    writes: boolean
+    sent: boolean
+  } {
+    const raw = this.#transaction
+    return {
+      state:
+        raw === "in-doubt" ? "unknown" : raw === "begun" ? "rolled_back" : raw,
+      attempt: this.#attempt,
+      writes: this.#writes,
+      // `COMMIT` запису надіслано, а кінець не завершився: межа ставить `commitUnknown`.
+      sent: raw === "in-doubt",
+    }
+  }
+
   /**
    * Окремий пакет того самого виклику: `afterCommit` і `defer` завершуються
    * після основного пакета (спека §5.2), тож мають власну доставку.
    */
   packet(): CallJournal {
-    return new CallJournal(this.callId, this.sink)
+    return new CallJournal(this.callId, this.sink, this.request)
+  }
+
+  /**
+   * Подія завершення в зарезервованому місці: остання в пакеті, після
+   * `runtime.buffer-overflow`. Одна на виклик.
+   */
+  complete(event: DiagnosticEvent): void {
+    this.#completion ??= event
+  }
+
+  /** Заготовка події цього виклику: спільні поля й контекст запиту. */
+  eventOf(name: EventName, fields: Partial<DiagnosticEvent>): DiagnosticEvent {
+    return this.#event(name, fields)
   }
 
   /**
@@ -164,7 +382,9 @@ export class CallJournal {
         }),
       })
     }
-    // Порожній пакет нічого не каже: подію завершення додає Ж2.
+    if (this.#completion !== undefined) {
+      this.#records.push({ event: this.#completion })
+    }
     if (this.#records.length === 0) return
     const records: readonly DiagnosticRecord[] = [...this.#records]
     outsideCommand(() =>
@@ -178,15 +398,22 @@ export class CallJournal {
     )
   }
 
-  #event(name: EventName, fields: Partial<DiagnosticEvent>): DiagnosticEvent {
+  #event(name: string, fields: Partial<DiagnosticEvent>): DiagnosticEvent {
     return {
       schema: 1,
       eventId: randomUUID(),
       time: new Date().toISOString(),
       name,
-      severity: SEVERITY[name],
+      severity: SEVERITY[name as EventName],
       source: "server",
       callId: this.callId,
+      requestId: this.request.requestId,
+      ...(this.request.traceId === undefined
+        ? {}
+        : { traceId: this.request.traceId }),
+      ...(this.request.spanId === undefined
+        ? {}
+        : { spanId: this.request.spanId }),
       ...fields,
     }
   }
@@ -195,26 +422,230 @@ export class CallJournal {
 /**
  * Runs `work` as one runtime call: a fresh `callId` and buffer; the batch
  * goes to `sink` once, after `work` settled and before its result returns.
+ * With a `spec` the call is a method of the runtime: it ends with one
+ * `runtime.call` event and crosses the call boundary (Р-Ж2-5, Р-Ж2-6).
  */
 export async function inCall<T>(
   sink: DiagnosticSink,
-  work: () => Promise<T>
+  work: () => Promise<T>,
+  spec?: CallSpec
 ): Promise<T> {
-  const journal = new CallJournal(randomUUID(), sink)
+  const journal = new CallJournal(randomUUID(), sink, spec?.request)
+  const started = performance.now()
   try {
-    return await calls.run(journal, work)
+    const value = await calls.run(journal, work)
+    if (spec !== undefined) {
+      journal.complete(
+        completionOf(journal, spec, started, { ok: true, value })
+      )
+    }
+    return value
+  } catch (error) {
+    if (spec === undefined) throw error
+    const thrown = boundary(journal, error)
+    journal.complete(
+      completionOf(journal, spec, started, { ok: false, thrown })
+    )
+    throw thrown
   } finally {
     journal.deliver()
   }
 }
 
 /**
- * Runs `work` outside every runtime call: work that outlives its call
- * (`afterCommit`, `defer`) must not find that call's journal, which may be
- * delivered already.
+ * Claims, що серіалізатор T3 віддав базі, — в область поточного виклику.
+ * Поза викликом і за будь-якого збою — нічого: атрибуція не змінює виклику.
  */
-export function outsideCall<T>(work: () => T): T {
-  return calls.exit(work)
+export function noteSentClaims(sent: unknown): void {
+  try {
+    calls.getStore()?.noteClaims(sent)
+  } catch {
+    // атрибуція не вдалася
+  }
+}
+
+/**
+ * `actor` з claims, які прийняв серіалізатор T3 (спека §5.1): `system` → `system`,
+ * `principal_key` → `machine`, `act` → `agent`, claim анонімності провайдера
+ * → `anonymous`, інакше `human`. Кожне поле — лише коли проходить свою схему:
+ * `sub`, що не UUID (пошта), законний для провайдера, але в подію не йде.
+ */
+export function actorOf(
+  claims: SessionClaims,
+  anonymousClaim: string | null | undefined
+): DiagnosticEvent["actor"] {
+  const raw = claims as Record<string, unknown>
+  const has = (key: string) => Object.hasOwn(raw, key) && raw[key] !== undefined
+  const kind = has("system")
+    ? "system"
+    : has("principal_key")
+      ? "machine"
+      : has("act")
+        ? "agent"
+        : anonymousClaim !== null &&
+            anonymousClaim !== undefined &&
+            has(anonymousClaim) &&
+            isAnonymousClaimValue(raw[anonymousClaim])
+          ? "anonymous"
+          : "human"
+  const fields: Record<string, unknown> = { kind }
+  const accept = (key: keyof typeof actorSchema.shape, value: unknown) => {
+    if (value !== undefined && actorSchema.shape[key].safeParse(value).success)
+      fields[key] = value
+  }
+  accept("userId", claims.sub)
+  if (kind === "agent") accept("agentClient", claims.act?.sub)
+  accept("pin", claims.pin)
+  if (has("initiator")) {
+    const initiator = initiatorSchema.safeParse(raw.initiator)
+    if (initiator.success) fields.initiator = initiator.data
+  }
+  return fields as DiagnosticEvent["actor"]
+}
+
+/** Класифікація безпечна для відкликаного `Proxy`: її виняток — «не клас». */
+function safely<T>(test: () => T | undefined): T | undefined {
+  try {
+    return test()
+  } catch {
+    return undefined
+  }
+}
+
+const failureOf = (value: unknown) =>
+  safely(() => (value instanceof CommandFailure ? value : undefined))
+const storeErrorOf = (value: unknown) =>
+  safely(() => (value instanceof FileStoreError ? value : undefined))
+
+/**
+ * Межа виклику (Р-Ж2-6): оголошена відмова виходить як є; стан транзакції
+ * старший за клас винятку — після надісланого `COMMIT` будь-яке значення, а
+ * після `committed` запису будь-яке, крім `CommandFailure` і `FileStoreError`,
+ * дає `command.internal` з `commitUnknown`. `FileStoreError` після `committed`
+ * виходить як є: крок, зафіксований до неї (`storage_pending_sweep` у звірці),
+ * ідемпотентний, повтор безпечний. Не кидає.
+ */
+function boundary(journal: CallJournal, error: unknown): unknown {
+  const transaction = journal.transaction
+  const writeCommitted = transaction.state === "committed" && transaction.writes
+  const failure = failureOf(error)
+  const store = failure === undefined ? storeErrorOf(error) : undefined
+  if (!transaction.sent) {
+    if (failure !== undefined) return error
+    if (store !== undefined) return error
+  }
+  const internal: CommandError = {
+    code: "command.internal",
+    ...(transaction.sent || writeCommitted
+      ? { commitUnknown: true as const }
+      : {}),
+  }
+  journal.write({
+    name: "runtime.internal-error",
+    ...(transaction.state === "none" ? {} : { attempt: transaction.attempt }),
+    error,
+  })
+  return new CommandFailure(internal)
+}
+
+type CallEnd = { ok: true; value: unknown } | { ok: false; thrown: unknown }
+
+/**
+ * Подія завершення. Не кидає: обов'язкові поля — з власних значень, кожне
+ * необов'язкове читається окремо й відкидається поодинці.
+ */
+function completionOf(
+  journal: CallJournal,
+  spec: CallSpec,
+  started: number,
+  end: CallEnd
+): DiagnosticEvent {
+  const { state, attempt } = journal.transaction
+  const failure = end.ok ? undefined : failureOf(end.thrown)
+  const store =
+    end.ok || failure !== undefined ? undefined : storeErrorOf(end.thrown)
+  const code = safely(() => failure?.error.code)
+  const outcome: "ok" | "refused" | "failed" = end.ok
+    ? "ok"
+    : (safely(() =>
+        failure !== undefined && code !== undefined
+          ? COMMAND_ERROR_OUTCOME[code]
+          : store !== undefined
+            ? FILE_STORE_REASON_OUTCOME[store.reason]
+            : undefined
+      ) ?? "failed")
+  const event = journal.eventOf("runtime.call", {
+    severity: outcome === "failed" ? "error" : "info",
+    method: spec.method,
+    outcome,
+    transaction: state,
+    durationMs: Math.max(0, Math.floor(performance.now() - started)),
+  })
+  // Необов'язкове поле — лише коли проходить схему поля: недійсне відкидається.
+  const optional = (fields: () => Partial<DiagnosticEvent>): void => {
+    try {
+      for (const [key, value] of Object.entries(fields())) {
+        const field = (
+          diagnosticEventSchema.shape as Record<string, z.ZodType>
+        )[key]
+        if (value !== undefined && field?.safeParse(value).success === true) {
+          Object.assign(event, { [key]: value })
+        }
+      }
+    } catch {
+      // поле не прочитано — подія без нього
+    }
+  }
+  if (state !== "none") optional(() => ({ attempt }))
+  if (failure !== undefined) {
+    optional(() => ({ code: failure.error.code }))
+    optional(() => ({ reason: failure.error.reason }))
+    optional(() => ({ operation: failure.error.operation }))
+    optional(() => {
+      const ref = failure.error.object
+      return ref === undefined ? {} : { object: spec.objectIdOf?.(ref) }
+    })
+  }
+  if (store !== undefined) optional(() => ({ reason: store.reason }))
+  optional(() => {
+    const claims = journal.claims
+    return claims === undefined
+      ? {}
+      : { actor: actorOf(claims, spec.anonymousClaim) }
+  })
+  // Лічильники результату й `dropped` судяться окремо: недійсний лічильник
+  // результату не забирає в оператора лік відкинутих подій застосунку.
+  const valid = (counts: object | undefined) =>
+    counts !== undefined &&
+    Object.keys(counts).length > 0 &&
+    countsSchema.safeParse(counts).success
+      ? counts
+      : undefined
+  const resultCounts = valid(
+    end.ok && spec.countsOf !== undefined
+      ? safely(() => spec.countsOf!(end.value))
+      : undefined
+  )
+  const droppedCounts = valid(
+    journal.appDropped > 0 ? { dropped: journal.appDropped } : undefined
+  )
+  if (resultCounts !== undefined || droppedCounts !== undefined) {
+    event.counts = { ...resultCounts, ...droppedCounts }
+  }
+  return event
+}
+
+/**
+ * Runs `work` as the scope of `journal`: the packet of `afterCommit` while
+ * its actions run, so a misused `ctx` in an action lands in that packet.
+ */
+export function inPacket<T>(journal: CallJournal, work: () => T): T {
+  return calls.run(journal, work)
+}
+
+/** The journal of the current scope, if any (never throws). */
+export function activeCall(): CallJournal | undefined {
+  return calls.getStore()
 }
 
 /** The journal of the current runtime call; a shell entry outside a call is a T3 defect. */

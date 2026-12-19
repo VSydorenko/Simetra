@@ -139,6 +139,7 @@ function counted(runtime: CommandRuntime) {
   const calls = { run: 0, read: 0, readParts: 0 }
   const wrapped: CommandRuntime = {
     catalog: runtime.catalog,
+    withRequest: (context) => runtime.withRequest(context),
     run: (...args) => {
       calls.run++
       return runtime.run(...args)

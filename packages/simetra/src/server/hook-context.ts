@@ -133,12 +133,13 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
   const misuse = (what = "hook context used outside its hook") => {
     // Відмова закриває чергу команди, у чиєму контексті стався виклик,
     // перехопивши її, хук не закомітить команду без цієї дії.
-    // Після завершення команди — лише журнал. Діагностика — через чергу
-    // хука: у буфер виклику, що відкрив її транзакцію (Р-368-16).
+    // Після завершення команди — лише журнал: у пакет того самого виклику,
+    // якщо його область активна (дія `afterCommit`), інакше — у буфер виклику,
+    // що відкрив транзакцію (Р-368-16, Р-Ж2-13).
     const detail = hookError(phase, new Error(what))
     const frame = frames.getStore()
     if (frame?.command.active === true) return frame.tx.refuse(INTERNAL, detail)
-    tx.record(detail)
+    tx.recordMisuse(detail)
     return new CommandFailure(INTERNAL)
   }
   const track = <R>(work: () => Promise<R>): Promise<R> => {
@@ -253,6 +254,17 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
     afterCommit(fn) {
       if (!valid()) throw misuse()
       tx.afterCommit.push(fn)
+    },
+    diagnose(input) {
+      if (!valid()) throw misuse()
+      // Ім'я, рівень і ліміт перевіряє журнал виклику: подія лишається в буфері
+      // й після відкату.
+      tx.record({
+        name: "app.event",
+        object: object.id,
+        phase: phase.ordinal,
+        input,
+      })
     },
   }
   // Типи розділяють контекст запису й проведення; рантайм — одна форма.

@@ -176,6 +176,12 @@ interface CommandErrorFields {
    * and the key are physical columns.
    */
   shortage?: Shortage
+  /**
+   * `COMMIT` was sent and its outcome is not known: it means "verify the
+   * write", not "not written" (the diagnostic journal spec §5.3). Set only on
+   * `command.unavailable` and `command.internal`; it crosses the wire.
+   */
+  commitUnknown?: true
 }
 
 /**

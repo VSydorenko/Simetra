@@ -1,6 +1,9 @@
 import {
+  COMMAND_ERROR_OUTCOME,
   CommandFailure,
+  causeOf,
   diagnosticEventSchema,
+  type CommandError,
   type DiagnosticRecord,
 } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -11,9 +14,16 @@ import {
   databaseOf,
   defaultSink,
   inCall,
+  type CallSpec,
+  type TransactionState,
 } from "../call-scope"
+import {
+  FILE_STORE_REASON_OUTCOME,
+  FileStoreError,
+  type FileStoreErrorReason,
+} from "../file-store"
 import { inCommand, rejectNested } from "../hook-context"
-import { recordingSink } from "./diagnostics-support"
+import { fullSink, recordingSink } from "./diagnostics-support"
 
 // Область виклику (Р-368-16): буфер, межа, одна доставка й типовий приймач.
 
@@ -260,5 +270,454 @@ describe("call scope (Р-368-16)", () => {
       [JSON.stringify(event("runtime.database-error", "error"))],
       [JSON.stringify(event("runtime.late-action", "warn"))],
     ])
+  })
+})
+
+// Подія завершення й межа виклику (Р-Ж2-5, Р-Ж2-6): виклик методу — `inCall`
+// зі `spec`, стан транзакції ставить кінець оболонки, тут — як факт області.
+
+const spec: CallSpec = { method: "run" }
+
+/** Виклик зі `spec`: `prepare` ставить факти транзакції, `body` — кидає чи повертає. */
+async function methodCall(
+  body: () => unknown,
+  prepare: (journal: ReturnType<typeof currentCall>) => void = () => undefined,
+  callSpec: CallSpec = spec
+) {
+  const sink = fullSink()
+  const result = await inCall(
+    sink,
+    async () => {
+      prepare(currentCall())
+      return body()
+    },
+    callSpec
+  ).then(
+    (value) => ({ ok: true as const, value }),
+    (thrown: unknown) => ({ ok: false as const, thrown })
+  )
+  const records = sink.mock.calls.flatMap(([batch]) => [...batch])
+  const completions = records.filter(
+    ({ event }) => event.name === "runtime.call"
+  )
+  expect(completions).toHaveLength(1)
+  for (const { event } of records) diagnosticEventSchema.parse(event)
+  return { result, records, call: completions[0]!.event }
+}
+
+/** Транзакція виклику, як її лишає кінець оболонки. */
+const transaction =
+  (state: TransactionState, writes: boolean, attempt = 1) =>
+  (journal: ReturnType<typeof currentCall>) => {
+    journal.beginTransaction(attempt, writes)
+    journal.markTransaction(state)
+  }
+
+const revoked = (): unknown => {
+  const { proxy, revoke } = Proxy.revocable({}, {})
+  revoke()
+  return proxy
+}
+
+describe("the completion event (Р-Ж2-5)", () => {
+  it("a value is outcome ok, severity info, last in the packet; without a transaction none and no attempt", async () => {
+    const { result, call, records } = await methodCall(() => "value")
+    expect(result).toEqual({ ok: true, value: "value" })
+    expect(call).toMatchObject({
+      name: "runtime.call",
+      severity: "info",
+      method: "run",
+      outcome: "ok",
+      transaction: "none",
+    })
+    expect(call).not.toHaveProperty("attempt")
+    expect(Number.isInteger(call.durationMs)).toBe(true)
+    expect(records.at(-1)!.event).toBe(call)
+  })
+
+  it("is the last record also after runtime.buffer-overflow, in the reserved place", async () => {
+    const { records } = await methodCall(() => {
+      for (let i = 0; i < 70; i++) currentCall().write(late)
+    })
+    expect(names(records).slice(-2)).toEqual([
+      "runtime.buffer-overflow",
+      "runtime.call",
+    ])
+    expect(records).toHaveLength(64)
+  })
+
+  it.each(Object.entries(COMMAND_ERROR_OUTCOME))(
+    "a CommandFailure %s passes as is: outcome %s",
+    async (code, outcome) => {
+      const failure = new CommandFailure({ code } as CommandError)
+      const { result, call } = await methodCall(() => {
+        throw failure
+      })
+      expect(result).toEqual({ ok: false, thrown: failure })
+      expect((result as { thrown: unknown }).thrown).toBe(failure)
+      expect(call).toMatchObject({
+        outcome,
+        code,
+        severity: outcome === "failed" ? "error" : "info",
+      })
+    }
+  )
+
+  it("takes reason and operation of a refusal and the object id from the catalog, each only when it passes its schema", async () => {
+    const OBJECT = "11111111-1111-4111-8111-111111111111"
+    const ref = { kind: "Catalog" as const, name: "Client" }
+    const refused = (error: {
+      reason?: string
+      object?: CommandError["object"]
+      operation?: CommandError["operation"]
+    }) =>
+      methodCall(
+        () => {
+          throw new CommandFailure({ code: "command.invalid", ...error })
+        },
+        undefined,
+        { method: "run", objectIdOf: (r) => (r === ref ? OBJECT : undefined) }
+      )
+    expect(
+      (
+        await refused({
+          reason: "request-id",
+          object: ref,
+          operation: "create",
+        })
+      ).call
+    ).toMatchObject({
+      reason: "request-id",
+      object: OBJECT,
+      operation: "create",
+    })
+    const bad = (
+      await refused({
+        reason: "not a reason",
+        object: { kind: "Catalog", name: "Other" },
+        operation: "bogus" as never,
+      })
+    ).call
+    expect(bad).not.toHaveProperty("reason")
+    expect(bad).not.toHaveProperty("object")
+    expect(bad).not.toHaveProperty("operation")
+    expect(bad).toMatchObject({ code: "command.invalid", outcome: "refused" })
+  })
+
+  it("never throws: a reader that throws drops its field alone, the call keeps its result", async () => {
+    const { result, call } = await methodCall(() => "value", undefined, {
+      method: "run",
+      countsOf: () => {
+        throw new Error("counts")
+      },
+    })
+    expect(result).toEqual({ ok: true, value: "value" })
+    expect(call).not.toHaveProperty("counts")
+    const withCounts = await methodCall(() => 1, undefined, {
+      method: "run",
+      countsOf: () => ({ rows: 2, operations: -1 }),
+    })
+    expect(withCounts.call).not.toHaveProperty("counts")
+    const good = await methodCall(() => 1, undefined, {
+      method: "run",
+      countsOf: () => ({ rows: 2 }),
+    })
+    expect(good.call.counts).toEqual({ rows: 2 })
+    const failing = await methodCall(
+      () => {
+        throw new CommandFailure({ code: "command.invalid", reason: "x" })
+      },
+      undefined,
+      {
+        method: "run",
+        objectIdOf: () => {
+          throw new Error("catalog")
+        },
+      }
+    )
+    expect(failing.call).toMatchObject({ code: "command.invalid" })
+  })
+
+  it("an invalid result counter does not take counts.dropped with it", async () => {
+    const { call } = await methodCall(
+      () => {
+        currentCall().write({
+          name: "app.event",
+          object: "Task",
+          phase: 1,
+          input: { name: "bad name", severity: "info" },
+        })
+        return 1
+      },
+      undefined,
+      { method: "run", countsOf: () => ({ rows: 2, operations: -1 }) }
+    )
+    expect(call.counts).toEqual({ dropped: 1 })
+  })
+
+  it("every event of the call, details and packet included, carries the request", async () => {
+    const request = {
+      requestId: "req-1",
+      traceId: "0af7651916cd43dd8448eb211c80319c",
+      spanId: "b7ad6b7169203331",
+    }
+    const sink = fullSink()
+    let packet: ReturnType<typeof currentCall> | undefined
+    await inCall(
+      sink,
+      async () => {
+        currentCall().write(late)
+        packet = currentCall().packet()
+      },
+      { method: "run", request }
+    )
+    packet!.write(late)
+    packet!.deliver()
+    const events = sink.mock.calls.flatMap(([batch]) =>
+      batch.map((r) => r.event)
+    )
+    expect(events).toHaveLength(3)
+    for (const event of events) expect(event).toMatchObject(request)
+  })
+
+  it("without a request every call gets its own UUID requestId", async () => {
+    const a = await methodCall(() => 1)
+    const b = await methodCall(() => 1)
+    expect(a.call.requestId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(a.call.requestId).not.toBe(b.call.requestId)
+  })
+})
+
+describe("the call boundary (Р-Ж2-6)", () => {
+  it.each(Object.keys(FILE_STORE_REASON_OUTCOME) as FileStoreErrorReason[])(
+    "FileStoreError %s passes as is: outcome from the map, reason without code",
+    async (reason) => {
+      const error = new FileStoreError(reason, "x")
+      const { result, call, records } = await methodCall(() => {
+        throw error
+      })
+      expect((result as { thrown: unknown }).thrown).toBe(error)
+      expect(call).toMatchObject({
+        outcome: FILE_STORE_REASON_OUTCOME[reason],
+        reason,
+      })
+      expect(call).not.toHaveProperty("code")
+      expect(names(records)).toEqual(["runtime.call"])
+    }
+  )
+
+  it("splits the reasons: a rule refuses, the environment fails", () => {
+    expect(FILE_STORE_REASON_OUTCOME).toEqual({
+      "too-large": "refused",
+      "foreign-bucket": "refused",
+      "binding-changed": "refused",
+      "no-binding": "refused",
+      "bad-limit": "refused",
+      "bad-key": "refused",
+      "in-recovery": "failed",
+      "bad-listing": "failed",
+    })
+  })
+
+  it.each([
+    ["an Error", () => new Error("secret row data")],
+    ["a string", () => "boom"],
+    ["undefined", () => undefined],
+    ["a revoked Proxy", revoked],
+  ])(
+    "%s becomes command.internal and runtime.internal-error with the exception as cause",
+    async (_name, make) => {
+      const thrown = make()
+      const { result, call, records } = await methodCall(() => {
+        throw thrown
+      })
+      const error = (result as { thrown: unknown }).thrown
+      expect(error).toBeInstanceOf(CommandFailure)
+      expect((error as CommandFailure).error).toEqual({
+        code: "command.internal",
+      })
+      expect(names(records)).toEqual(["runtime.internal-error", "runtime.call"])
+      expect(records[0]!.event).toMatchObject({ severity: "error" })
+      expect(records[0]!.cause).toEqual(causeOf(thrown))
+      expect(call).toMatchObject({
+        outcome: "failed",
+        code: "command.internal",
+        transaction: "none",
+      })
+    }
+  )
+
+  it("the internal-error event carries the attempt of the last transaction, when there was one", async () => {
+    const { records } = await methodCall(
+      () => {
+        throw new Error("x")
+      },
+      transaction("rolled_back", false, 2)
+    )
+    expect(records[0]!.event).toMatchObject({
+      name: "runtime.internal-error",
+      attempt: 2,
+    })
+    expect(records[1]!.event).toMatchObject({
+      transaction: "rolled_back",
+      attempt: 2,
+    })
+  })
+
+  it("a residual begun reads as rolled_back, without commitUnknown", async () => {
+    const { result, call } = await methodCall(
+      () => {
+        throw new Error("x")
+      },
+      transaction("begun", true)
+    )
+    expect((result as { thrown: CommandFailure }).thrown.error).toEqual({
+      code: "command.internal",
+    })
+    expect(call.transaction).toBe("rolled_back")
+  })
+
+  describe("a residual in-doubt of a write is older than the class of the exception", () => {
+    it.each([
+      ["an Error", () => new Error("x")],
+      [
+        "a CommandFailure without the flag",
+        () => new CommandFailure({ code: "command.invalid" }),
+      ],
+      [
+        "a CommandFailure with another code",
+        () => new CommandFailure({ code: "command.unavailable" }),
+      ],
+      ["a FileStoreError", () => new FileStoreError("no-binding", "x")],
+      ["a revoked Proxy", revoked],
+    ])(
+      "%s gives command.internal with commitUnknown, transaction unknown",
+      async (_n, make) => {
+        const { result, call } = await methodCall(
+          () => {
+            throw make()
+          },
+          transaction("in-doubt", true, 2)
+        )
+        expect((result as { thrown: CommandFailure }).thrown.error).toEqual({
+          code: "command.internal",
+          commitUnknown: true,
+        })
+        expect(call).toMatchObject({
+          outcome: "failed",
+          code: "command.internal",
+          transaction: "unknown",
+          attempt: 2,
+        })
+      }
+    )
+  })
+
+  describe("after committed of a write transaction", () => {
+    it("any value but CommandFailure and FileStoreError becomes command.internal with commitUnknown; transaction stays committed", async () => {
+      for (const make of [() => new Error("x"), revoked]) {
+        const { result, call } = await methodCall(
+          () => {
+            throw make()
+          },
+          transaction("committed", true)
+        )
+        expect((result as { thrown: CommandFailure }).thrown.error).toEqual({
+          code: "command.internal",
+          commitUnknown: true,
+        })
+        expect(call.transaction).toBe("committed")
+      }
+    })
+
+    it.each(Object.keys(FILE_STORE_REASON_OUTCOME) as FileStoreErrorReason[])(
+      "a FileStoreError %s passes as is: a retry of the committed step is safe, no commitUnknown",
+      async (reason) => {
+        const error = new FileStoreError(reason, "x")
+        const { result, call } = await methodCall(
+          () => {
+            throw error
+          },
+          transaction("committed", true)
+        )
+        expect((result as { thrown: unknown }).thrown).toBe(error)
+        expect(call).toMatchObject({
+          outcome: FILE_STORE_REASON_OUTCOME[reason],
+          transaction: "committed",
+          reason,
+        })
+      }
+    )
+
+    it("a CommandFailure passes as is (a refusal after the commit stays a refusal)", async () => {
+      const failure = new CommandFailure({ code: "invitation.invalid" })
+      const { result, call } = await methodCall(
+        () => {
+          throw failure
+        },
+        transaction("committed", true)
+      )
+      expect((result as { thrown: unknown }).thrown).toBe(failure)
+      expect(call).toMatchObject({
+        outcome: "refused",
+        transaction: "committed",
+      })
+    })
+  })
+
+  describe("after committed of a read transaction", () => {
+    it("an Error becomes command.internal without commitUnknown", async () => {
+      const { result, call } = await methodCall(
+        () => {
+          throw new Error("x")
+        },
+        transaction("committed", false)
+      )
+      expect((result as { thrown: CommandFailure }).thrown.error).toEqual({
+        code: "command.internal",
+      })
+      expect(call.transaction).toBe("committed")
+    })
+
+    it("a FileStoreError passes as is", async () => {
+      const error = new FileStoreError("no-binding", "x")
+      const { result } = await methodCall(
+        () => {
+          throw error
+        },
+        transaction("committed", false)
+      )
+      expect((result as { thrown: unknown }).thrown).toBe(error)
+    })
+  })
+
+  it("a CommandFailure that carries commitUnknown from the shell passes as is, transaction unknown", async () => {
+    const failure = new CommandFailure({
+      code: "command.unavailable",
+      commitUnknown: true,
+    })
+    const { result, call } = await methodCall(
+      () => {
+        throw failure
+      },
+      transaction("unknown", true)
+    )
+    expect((result as { thrown: unknown }).thrown).toBe(failure)
+    expect(call).toMatchObject({
+      outcome: "failed",
+      code: "command.unavailable",
+      transaction: "unknown",
+    })
+  })
+
+  it("without a spec the call does not cross the boundary: the raw value stands, no completion event", async () => {
+    const sink = fullSink()
+    const boom = new Error("boom")
+    await expect(
+      inCall(sink, async () => {
+        throw boom
+      })
+    ).rejects.toBe(boom)
+    expect(sink).not.toHaveBeenCalled()
   })
 })

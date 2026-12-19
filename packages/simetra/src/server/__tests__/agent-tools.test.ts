@@ -603,6 +603,36 @@ describe("errors (Р-F3-9)", () => {
     expect(r.code).toBe("command.forbidden")
     expect(r.outcome).toBe("ask_user")
   })
+
+  // І-Ж2-7: невідомий COMMIT — не `retry` за кодом, а `verify`.
+  it.each(["command.unavailable", "command.internal"] as const)(
+    "commitUnknown на %s дає verify з підказкою з чотирьох частин",
+    async (code) => {
+      const f = fake({
+        run: () => new CommandFailure({ code, commitUnknown: true }),
+      })
+      const r = failed(
+        await f.tools.call(claims, "write", { operations: [update(CLIENT)] })
+      )
+      expect(r.code).toBe(code)
+      expect(r.outcome).toBe("verify")
+      expect(r.hint).toMatch(/may or may not have been saved/)
+      expect(r.hint).toMatch(/blind retry may duplicate/)
+      expect(r.hint).toMatch(/Read the affected objects by key/)
+      expect(r.hint).toContain(code)
+      expect(r.hint).toMatch(/requestId/)
+    }
+  )
+
+  it("command.unavailable без commitUnknown лишається retry", async () => {
+    const f = fake({
+      run: () => new CommandFailure({ code: "command.unavailable" }),
+    })
+    const r = failed(
+      await f.tools.call(claims, "write", { operations: [update(CLIENT)] })
+    )
+    expect(r.outcome).toBe("retry")
+  })
 })
 
 describe("MCP presentation (Р-F3-10)", () => {

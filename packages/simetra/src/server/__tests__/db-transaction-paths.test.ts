@@ -15,7 +15,6 @@ import {
   type Shape,
 } from "./diagnostics-support"
 import { createCommandRuntime } from "../runtime"
-import { FileAttachFailure } from "../transaction"
 import { fakeDatabase, type Call } from "./fake-database"
 import {
   ID,
@@ -82,7 +81,7 @@ interface Fault {
   release?: unknown
 }
 
-/** Код відмови чи `ok`; `+commitUnknown` — прапор `attachFile`. */
+/** Код відмови чи `ok`; `+commitUnknown` — ознака невідомого `COMMIT` у помилці. */
 type Verdict = string
 
 interface Observed {
@@ -113,10 +112,9 @@ const verdictOf = async (
   try {
     return ok(await call)
   } catch (error) {
-    if (error instanceof FileAttachFailure) {
-      return `${error.error.code}${error.commitUnknown ? "+commitUnknown" : ""}`
+    if (error instanceof CommandFailure) {
+      return `${error.error.code}${error.error.commitUnknown ? "+commitUnknown" : ""}`
     }
-    if (error instanceof CommandFailure) return error.error.code
     throw error
   }
 }
@@ -578,9 +576,6 @@ const bodyThroughFail = (path: Path) => [
 ]
 const DOOMED = ["ROLLBACK", "release"]
 const DESTROYED = ["destroy"]
-// Позначки відмови команди: `attachFile` додає прапор невідомого `COMMIT`.
-const code = (path: Path, value: string, commitUnknown = false) =>
-  path.name === "attachFile" && commitUnknown ? `${value}+commitUnknown` : value
 
 describe.each(PATHS)("transaction path: $name", (path) => {
   it("connect refused: command.unavailable, one connect call, the error logged", async () => {
@@ -653,7 +648,7 @@ describe.each(PATHS)("transaction path: $name", (path) => {
       over: (text) => (text === "COMMIT" ? { error: lost } : undefined),
     })
     expect(observed.verdict).toBe(
-      path.keepsValue ? "ok" : code(path, "command.unavailable", true)
+      path.keepsValue ? "ok" : "command.unavailable+commitUnknown"
     )
     expect(observed.calls).toEqual([
       ...through(path, "body"),

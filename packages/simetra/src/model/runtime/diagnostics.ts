@@ -128,6 +128,8 @@ const REQUIRED_RULE_PATHS: ReadonlySet<string> = new Set([
   "source",
   "actor.kind",
   "client.kind",
+  // Корінь: у події нічого «опустити» — вона або цілком за схемою, або ні.
+  "event",
 ])
 
 // Повідомлення відмови поля: що не так, правило, виправлення, код.
@@ -165,6 +167,9 @@ export const initiatorSchema = z
     message:
       "Initiator has neither userId nor job: it must name at least one. Set userId (a UUID) or job (lowercase identifier). (diagnostic.initiator-empty)",
   })
+
+/** Initiator of a service call, as `initiatorSchema` parses it. */
+export type Initiator = z.infer<typeof initiatorSchema>
 
 /** Attribution of an event: who acted. A person is a UUID only, never a name or email. */
 export const actorSchema = z.strictObject(
@@ -340,6 +345,10 @@ export const DIAGNOSTIC_EVENT_NAMES = {
   "runtime.hook-error": {
     required: ["callId", "attempt", "object", "phase"],
     allowed: [...TRACE, "operation"],
+  },
+  "runtime.internal-error": {
+    required: ["callId"],
+    allowed: [...TRACE, "attempt"],
   },
   "runtime.late-action": {
     required: ["callId"],
@@ -597,12 +606,28 @@ export const diagnosticEventSchema = z
     },
     e("event")
   )
-  .superRefine((event, ctx) => {
+  .check((ctx) => {
     // У zod 4 перевірка біжить і після провалу окремого поля: значення можуть
     // бути не того типу.
+    const event: unknown = ctx.value
     if (!isRecord(event)) return
+    // Текст поля не знає імені події, тож «або опусти» там завжди. Для поля,
+    // яке рядок імені вимагає, текст задаємо тут, до того як zod підставить
+    // свій (повідомлення збирається після перевірок).
+    const required = new Set(diagnosticNameRule(event["name"])?.required)
+    for (const issue of ctx.issues) {
+      const path = issue.path?.join(".") ?? ""
+      if (!required.has(path) || issue.message !== undefined) continue
+      const rule = path.startsWith("counts.")
+        ? COUNT_RULE
+        : DIAGNOSTIC_FIELD_RULES[path]
+      if (rule === undefined) continue
+      Object.assign(issue, {
+        message: `Field ${path} is invalid: it must be ${rule}. Set ${path} to ${rule}. (diagnostic.value-invalid)`,
+      })
+    }
     for (const issue of nameTableRefusal(event)) {
-      ctx.addIssue({ code: "custom", ...issue })
+      ctx.issues.push({ code: "custom", input: event, ...issue })
     }
   })
 

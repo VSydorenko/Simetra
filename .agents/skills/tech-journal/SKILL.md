@@ -45,9 +45,19 @@ way: [research](../../../docs/research/reviews/transaction-model-and-journal-rev
    follows "Messages for agents" in `AGENTS.md`.
 6. **One completion event per call** (`runtime.call`, `data.request`,
    `agent.call`), refusals included; details (`runtime.database-error`,
-   `runtime.hook-error`, …) link to it by `callId`.
-7. **Unknown `COMMIT`** is a transaction state, not a retry: the agent gets
-   `verify`, never `retry`.
+   `runtime.hook-error`, …) link to it by `callId`. `runtime.call` is built in
+   the call boundary and never changes the call's result; a new runtime method
+   needs a row in `RUNTIME_METHODS`. A host sets the request context with
+   `runtime.withRequest(context)`; the event's `actor` comes from the claims
+   the database received, never from the caller's object.
+7. **Unknown `COMMIT`** is a transaction state, not a retry: the error carries
+   `commitUnknown: true` (every `write` mode), the agent gets `verify`, never
+   `retry`, and a caller does not delete or repeat bytes blindly. The shell end
+   alone writes the transaction state into the call journal; see
+   [server-transaction](../../../docs/architecture/server-transaction.md).
+   Application code reports through `ctx.diagnose({ name, severity,
+   attributes? })` (`app.*` names, identifiers only); a dropped event shows in
+   `counts.dropped` of `runtime.call`.
 8. **No MCP `notifications/message`** (deprecated, SEP-2577): an agent gets
    diagnostics in the tool result; a stdio server writes to stderr.
 9. **Domain journals in the database** (rights, invitations, outbox, ledger)

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { ZERO_UUID, fileObjectKey, CommandFailure } from "simetra/model"
 import {
-  FileAttachFailure,
   createCommandRuntime,
   fromPgPool,
   type CommandDatabase,
@@ -198,12 +197,12 @@ describe("file storage over the runtime and the byte store", () => {
       },
       (e: unknown) => e
     )
-    expect(error).toBeInstanceOf(FileAttachFailure)
-    expect((error as FileAttachFailure).error).toEqual({
+    expect(error).toBeInstanceOf(CommandFailure)
+    expect((error as CommandFailure).error).toEqual({
       code: "command.rejected",
       reason: "storage.attach-invalid",
     })
-    expect((error as FileAttachFailure).commitUnknown).toBe(false)
+    expect((error as CommandFailure).error.commitUnknown).toBeUndefined()
     expect(await rowsOf(id)).toEqual([])
     expect(await usage(env.writer.org)).toEqual(before)
     expect(await pendingLeft()).toBe(0)
@@ -267,7 +266,7 @@ describe("file storage over the runtime and the byte store", () => {
         },
         (e: unknown) => e
       )
-      expect((error as FileAttachFailure).error).toEqual({
+      expect((error as CommandFailure).error).toEqual({
         code: "command.rejected",
         reason: "storage.attach-missing",
       })

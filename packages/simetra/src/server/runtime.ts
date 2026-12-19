@@ -45,7 +45,13 @@ import {
   type RuntimeObject,
   type SessionClaims,
   CommandFailure,
+  type CallContext,
+  type DiagnosticEvent,
   type DiagnosticSink,
+  type MetadataRef,
+  diagnosticEventSchema,
+  initiatorSchema,
+  type Initiator,
 } from "simetra/model"
 import { z } from "zod"
 import { FileStoreError, parseBinding, type FileStore } from "./file-store"
@@ -70,6 +76,7 @@ import {
   defaultSink,
   inCall,
   thrownDetail,
+  type CallRequest,
 } from "./call-scope"
 import { type CommandDatabase } from "./port"
 import {
@@ -114,7 +121,6 @@ import {
   hasActClaim,
   claimsText,
   NO_CLAIMS,
-  FileAttachFailure,
   type ClaimsText,
   type RuntimeState,
 } from "./transaction"
@@ -251,6 +257,17 @@ export interface CommandRuntime {
    * `runtimeCatalogSchema`, the runtime's own deep-frozen copy.
    */
   readonly catalog: RuntimeCatalog
+  /**
+   * A view of this runtime whose calls carry the request: every event of a
+   * call has `requestId`, and `traceId` and `spanId` from `traceparent`
+   * (W3C Trace Context; an invalid one is ignored). Without a view the
+   * runtime makes a UUID `requestId` per call. Synchronous; throws
+   * `CommandFailure` `command.invalid` `reason: "request-id"` for a
+   * `requestId` outside the field pattern (letters, digits, `.`, `_`, `-`,
+   * 1 to 64). The view keeps its own copy of the checked values; its own
+   * `withRequest` replaces the context.
+   */
+  withRequest(context: CallContext): CommandRuntime
   /** Runs an operation or a batch in one transaction; rejects with `CommandFailure`. */
   run(
     session: SessionClaims,
@@ -334,9 +351,9 @@ export interface CommandRuntime {
    * Creates the row of an uploaded file (platform spec §8.2 step 4): one
    * transaction — `file_attach` with the size and type under the storage
    * role, then the `create` phase under the command role — with the retries
-   * and the budget of `run`. Rejects with `FileAttachFailure`:
-   * `commitUnknown` is `true` when `COMMIT` was sent and the session closed
-   * (the row may exist, the bytes must stay); otherwise the transaction is
+   * and the budget of `run`. Rejects with a `CommandFailure`: its error
+   * carries `commitUnknown: true` when `COMMIT` was sent and the session closed
+   * (the row may exist, the bytes must stay); without it the transaction is
    * known to have rolled back and the caller deletes the bytes. The error
    * `command.rejected` with `reason` `storage.<reason>` is a storage refusal.
    */
@@ -350,6 +367,8 @@ export interface CommandRuntime {
    * nothing, `report.refused`) for a bucket of another database, a marker of a
    * copied or restored database, a database in recovery, or when the guard
    * trips. Rejects with `command.nested` from inside a hook.
+   * A `FileStoreError` may arrive after a committed step (the pending sweep);
+   * a retry is safe.
    */
   reconcileFiles(
     store: FileStore,
@@ -362,6 +381,7 @@ export interface CommandRuntime {
    * without a marker are `FileStoreError` `foreign-bucket`. Uploads never bind
    * (`no-binding` on an unbound bucket). Refused with `in-recovery` on a
    * standby. Rejects with `command.nested` from inside a hook.
+   * A retry after a `FileStoreError` is safe: the same marker is a no-op.
    */
   bindFileStore(store: FileStore): Promise<void>
   /**
@@ -371,6 +391,7 @@ export interface CommandRuntime {
    * rewritten (`FileStoreError` `foreign-bucket` otherwise); refused with
    * `in-recovery` on a standby. Reads the binding fresh from the database.
    * Rejects with `command.nested` from inside a hook.
+   * A retry after a `FileStoreError` is safe: the same marker is a no-op.
    */
   rebindFileStore(store: FileStore): Promise<void>
   /**
@@ -439,10 +460,17 @@ export interface CommandRuntime {
    * to `false`, without a database call. The database judges the kind on
    * every statement: a `userId` that is not a valid `system` user gets
    * `command.unauthenticated` from a command. For host code only, never for
-   * an entry that accepts requests from outside. Rejects with
-   * `command.invalid` without principal keys.
+   * an entry that accepts requests from outside. `options.initiator` names
+   * who started the work (`{ userId?, job? }`, at least one); the claims carry
+   * a validated copy, and the call events of the session name it in
+   * `actor.initiator`. Rejects with `command.invalid` without principal keys,
+   * and with `command.invalid` `reason: "initiator"` for an initiator that
+   * `initiatorSchema` refuses.
    */
-  systemSession(userId: string): Promise<SessionClaims>
+  systemSession(
+    userId: string,
+    options?: { initiator?: Initiator }
+  ): Promise<SessionClaims>
   /**
    * The key log of a principal, without hashes (principal keys spec §5.3):
    * one `READ ONLY` transaction under the command role with the session's
@@ -876,18 +904,21 @@ export async function createCommandRuntime(
   const sink = options.diagnostics ?? defaultSink
   // Створення рантайму — виклик `start`: перевірка, суд каталогу й рядок
   // екземпляра пишуть у його пакет, доставлений і тоді, коли старт відмовив.
-  const state = await inCall(sink, () =>
-    start(options.database, options, catalog, objectModules, {
-      maxAttempts,
-      maxDepth,
-      maxBatch,
-      maxTabularLines,
-      readTimeout,
-      readBudgetMs,
-      budgetMs,
-      lockTimeoutMs,
-      signalMergeThreshold,
-    })
+  const state = await inCall(
+    sink,
+    () =>
+      start(options.database, options, catalog, objectModules, {
+        maxAttempts,
+        maxDepth,
+        maxBatch,
+        maxTabularLines,
+        readTimeout,
+        readBudgetMs,
+        budgetMs,
+        lockTimeoutMs,
+        signalMergeThreshold,
+      }),
+    { method: "start", objectIdOf: objectIdOf(catalog) }
   )
   return runtimeOf(state, sink)
 }
@@ -961,7 +992,11 @@ async function start(
  * Методи рантайму над готовим станом: кожен — окремий виклик зі своїм
  * `callId` і пакетом журналу (Р-368-16).
  */
-function runtimeOf(state: RuntimeState, sink: DiagnosticSink): CommandRuntime {
+function runtimeOf(
+  state: RuntimeState,
+  sink: DiagnosticSink,
+  request?: CallRequest
+): CommandRuntime {
   const { catalog } = state
   const reconcileOf = (
     store: FileStore,
@@ -975,7 +1010,7 @@ function runtimeOf(state: RuntimeState, sink: DiagnosticSink): CommandRuntime {
       options
     )
   }
-  const methods: Omit<CommandRuntime, "catalog"> = {
+  const methods: Pick<CommandRuntime, RuntimeMethod> = {
     // Анонімна команда йде далі: її судить `current_user_id()` = `NULL`.
     run: async (session, input, options) => {
       checkedKind(catalog.provider, session)
@@ -1021,24 +1056,9 @@ function runtimeOf(state: RuntimeState, sink: DiagnosticSink): CommandRuntime {
       authorizeChannels(state, session, channels),
     checkUpload: (session, input) => checkUpload(state, session, input),
     attachFile: async (session, input) => {
-      // Усе, що може кинути до бази, — у `try`: викликач бачить лише
-      // `FileAttachFailure`, а відмова входу — це відомий відкат.
-      try {
-        checkedKind(catalog.provider, session)
-        const prepared = prepareAttach(catalog, input)
-        return await runAttach(
-          state,
-          session,
-          prepared.operation,
-          prepared.attach
-        )
-      } catch (error) {
-        if (error instanceof FileAttachFailure) throw error
-        if (error instanceof CommandFailure) {
-          throw new FileAttachFailure(error.error, false)
-        }
-        throw error
-      }
+      checkedKind(catalog.provider, session)
+      const prepared = prepareAttach(catalog, input)
+      return runAttach(state, session, prepared.operation, prepared.attach)
     },
     reconcileFiles: (store, options) => reconcileOf(store, options),
     bindFileStore: async (store) => {
@@ -1064,31 +1084,146 @@ function runtimeOf(state: RuntimeState, sink: DiagnosticSink): CommandRuntime {
     workspaces: (session, origin) => workspaces(state, session, origin),
     principalEnroll: (entryKey) => principalEnroll(state, entryKey),
     principalSession: (key) => principalSession(state, key),
-    systemSession: async (userId) => {
+    systemSession: async (userId, options) => {
       rejectNested()
+      const initiator = checkedInitiator(options?.initiator)
       requirePrincipalKeys(state)
-      return serviceSession(state, userId, { system: true })
+      return serviceSession(state, userId, {
+        system: true,
+        ...(initiator === undefined ? {} : { initiator }),
+      })
     },
     principalKeys: (session, userId) => principalKeys(state, session, userId),
   }
-  return { catalog, ...inCalls(sink, methods) }
+  return {
+    catalog,
+    ...inCalls(sink, state.catalog, methods, request),
+    withRequest: (context) => runtimeOf(state, sink, checkedRequest(context)),
+  }
 }
+
+/** Ключі `CommandRuntime`, що є викликами: без `catalog` і `withRequest`. */
+export type RuntimeMethod = Exclude<
+  keyof CommandRuntime,
+  "catalog" | "withRequest"
+>
+
+/** Лічильники результату виклику (Р-Ж2-8); непрочитане відкидає подія. */
+type CountsOf = (
+  args: readonly unknown[],
+  value: unknown
+) => NonNullable<DiagnosticEvent["counts"]>
+
+/**
+ * Рядок на метод (Р-Ж2-8): повноту тримає `Record` — метод без рядка не
+ * компілюється. Атрибуцію визначає лише `claimsText`, не таблиця.
+ */
+export const RUNTIME_METHODS: Record<RuntimeMethod, { counts?: CountsOf }> = {
+  run: {
+    counts: ([, input], value) => {
+      const result = value as CommandResult
+      return {
+        operations: Array.isArray(input) ? input.length : 1,
+        phases: result.changes.length,
+        rows: result.rows.filter((row) => row !== null).length,
+      }
+    },
+  },
+  read: {},
+  readParts: {
+    counts: ([, parts], value) => ({
+      parts: (parts as readonly unknown[]).length,
+      partsFailed: (value as ReadPartsResult).items.filter((i) => !i.ok).length,
+    }),
+  },
+  rightsSnapshot: {},
+  authorizeChannels: {},
+  checkUpload: {},
+  attachFile: {},
+  reconcileFiles: {},
+  bindFileStore: {},
+  rebindFileStore: {},
+  acceptInvitation: {},
+  workspaces: {},
+  principalEnroll: {},
+  principalSession: {},
+  systemSession: {},
+  principalKeys: {},
+}
+
+const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/
+
+/**
+ * Контекст запиту з перевіркою (Р-Ж2-9): власна копія примітивів. Недійсний
+ * `requestId` — відмова одразу; недійсний `traceparent` — подія без
+ * `traceId` і `spanId`.
+ */
+function checkedRequest(context: CallContext): CallRequest {
+  let requestId: unknown
+  let traceparent: unknown
+  try {
+    requestId = context.requestId
+    traceparent = context.traceparent
+  } catch {
+    requestId = undefined
+  }
+  if (
+    typeof requestId !== "string" ||
+    !diagnosticEventSchema.shape.requestId.safeParse(requestId).success
+  ) {
+    throw new CommandFailure({ code: "command.invalid", reason: "request-id" })
+  }
+  const parts =
+    typeof traceparent === "string" ? TRACEPARENT.exec(traceparent) : null
+  const [, version, traceId, spanId] = parts ?? []
+  const valid =
+    version !== undefined &&
+    version !== "ff" &&
+    !/^0+$/.test(traceId!) &&
+    !/^0+$/.test(spanId!)
+  return valid
+    ? { requestId, traceId: traceId!, spanId: spanId! }
+    : { requestId }
+}
+
+/** Id об'єкта каталогу за посиланням помилки. */
+const objectIdOf =
+  (catalog: RuntimeCatalog) =>
+  (ref: MetadataRef): string | undefined =>
+    catalog.objects.find((o) => o.kind === ref.kind && o.name === ref.name)?.id
 
 /**
  * Кожен метод — у власній області виклику: буфер і `callId` на виклик, пакет
- * — після його кінця. Методи, що кличуть інші внутрішньо (`read` —
- * `readParts`), лишаються одним викликом.
+ * і подія завершення — після його кінця. Ітерація — за таблицею методів, а не
+ * за ключами об'єкта: метод без рядка не лишається без події. Методи, що
+ * кличуть інші внутрішньо (`read` — `readParts`), лишаються одним викликом.
  */
-function inCalls<M extends object>(sink: DiagnosticSink, methods: M): M {
-  return Object.fromEntries(
-    Object.entries(methods).map(([name, method]) => [
-      name,
+function inCalls(
+  sink: DiagnosticSink,
+  catalog: RuntimeCatalog,
+  methods: Pick<CommandRuntime, RuntimeMethod>,
+  request: CallRequest | undefined
+): Pick<CommandRuntime, RuntimeMethod> {
+  const wrapped = Object.fromEntries(
+    (Object.keys(RUNTIME_METHODS) as RuntimeMethod[]).map((method) => [
+      method,
       (...args: unknown[]) =>
-        inCall(sink, () =>
-          (method as (...a: unknown[]) => Promise<unknown>)(...args)
+        inCall(
+          sink,
+          () =>
+            (methods[method] as (...a: unknown[]) => Promise<unknown>)(...args),
+          {
+            method,
+            request,
+            anonymousClaim:
+              PROVIDER_IDENTITY_SOURCES[catalog.provider].anonymousClaim,
+            objectIdOf: objectIdOf(catalog),
+            countsOf: (value) => RUNTIME_METHODS[method].counts?.(args, value),
+          }
         ),
     ])
-  ) as M
+  )
+  return wrapped as Pick<CommandRuntime, RuntimeMethod>
 }
 
 /**
@@ -1106,6 +1241,19 @@ function requirePrincipalKeys(state: RuntimeState): void {
   }
 }
 
+/**
+ * `initiator` системної сесії: форму судить `initiatorSchema` до будь-чого,
+ * claims несуть результат розбору (нову копію), а не об'єкт викликача.
+ */
+function checkedInitiator(raw: unknown): Initiator | undefined {
+  if (raw === undefined) return undefined
+  const checked = initiatorSchema.safeParse(raw)
+  if (!checked.success) {
+    throw new CommandFailure({ code: "command.invalid", reason: "initiator" })
+  }
+  return checked.data
+}
+
 const INVALID_KEY: CommandError = { code: "principal.invalid-key" }
 
 /**
@@ -1116,7 +1264,7 @@ const INVALID_KEY: CommandError = { code: "principal.invalid-key" }
 function serviceSession(
   state: RuntimeState,
   sub: string,
-  service: { principal_key: string } | { system: true }
+  service: { principal_key: string } | { system: true; initiator?: Initiator }
 ): SessionClaims {
   const anonymous =
     PROVIDER_IDENTITY_SOURCES[state.catalog.provider].anonymousClaim

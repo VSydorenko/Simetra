@@ -18,7 +18,7 @@ import {
   valueOrThrow,
   type TransactionHandle,
 } from "../db-transaction"
-import { inCall } from "../call-scope"
+import { currentCall, inCall } from "../call-scope"
 import { callHook, rejectNested, type HookPhase } from "../hook-context"
 import { NO_CLAIMS, type RuntimeState } from "../transaction"
 import { fakeDatabase, type Answer, type Call } from "./fake-database"
@@ -46,6 +46,7 @@ import {
   type OpState,
   type Prior,
   type RollbackAnswer,
+  type TransactionOutcome,
   type Row,
   type Wanted,
 } from "./db-transaction-oracle-model"
@@ -122,6 +123,7 @@ const COMMITS: readonly CommitAnswer[] = [
   "no-sqlstate",
   "25P03",
   "25P04",
+  "57P01",
 ]
 const ROLLBACKS: readonly RollbackAnswer[] = [
   "tag-ROLLBACK",
@@ -235,8 +237,8 @@ const labelOfCall = (call: Call): string =>
 // --- прогін ------------------------------------------------------------------
 
 type Result =
-  | { value: unknown }
-  | { code: string; commitUnknown: boolean }
+  | { value: unknown; transaction: TransactionOutcome }
+  | { code: string; commitUnknown: boolean; transaction: TransactionOutcome }
   | { threw: string }
 
 /** Подія тіла: оператор чи дія ручки поставлена; `at` — довжина журналу тоді. */
@@ -337,6 +339,9 @@ function enter(
   return inCall(diagnostics, () => enterShell(mode, state, body))
 }
 
+/** Стан останньої транзакції виклику так, як його читає подія (Р-Ж2-1). */
+const transactionOf = (): TransactionOutcome => currentCall().transaction.state
+
 async function enterShell(
   mode: Mode,
   state: RuntimeState,
@@ -368,9 +373,11 @@ async function enterShell(
       return "terminal" in outcome
         ? {
             code: outcome.terminal.failure.error.code,
-            commitUnknown: outcome.terminal.commitUnknown === true,
+            commitUnknown:
+              outcome.terminal.failure.error.commitUnknown === true,
+            transaction: transactionOf(),
           }
-        : { value: outcome.value }
+        : { value: outcome.value, transaction: transactionOf() }
     }
     const value =
       mode === "start"
@@ -383,10 +390,14 @@ async function enterShell(
             { claims: NO_CLAIMS, role: "simetra_command" },
             body
           ).then(valueOrThrow)
-    return { value }
+    return { value, transaction: transactionOf() }
   } catch (error) {
     if (error instanceof CommandFailure) {
-      return { code: error.error.code, commitUnknown: false }
+      return {
+        code: error.error.code,
+        commitUnknown: error.error.commitUnknown === true,
+        transaction: transactionOf(),
+      }
     }
     return { threw: String(error) }
   }
@@ -469,7 +480,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     consulted.add(dim)
     return lazy[dim]
   }
-  const failure = (kind: Kind): Answer =>
+  const failure = (kind: Exclude<Kind, "ok"> | "57P01" | "ok"): Answer =>
     kind === "ok" ? {} : { error: ERRORS[kind] }
 
   const db = fakeDatabase({
@@ -1017,6 +1028,7 @@ const DESTROY_ANSWERS = new Set([
   "throw:lost",
   "throw:25P03",
   "throw:25P04",
+  "throw:57P01",
 ])
 const SET_CONFIG = /set_config\((?:'[^']*'|[^'()])*\)/g
 const SHELL_END = new Set(["COMMIT", "ROLLBACK", "prelude"])
@@ -1510,6 +1522,7 @@ describe("the end of a transaction (Р-368-10): every combination of the product
       expect(r.o.result).toEqual({
         code: refusalOf("sqlstate").code,
         commitUnknown: false,
+        transaction: "rolled_back",
       })
     }
   })
@@ -1907,7 +1920,10 @@ describe("the end of a transaction (Р-368-10): every combination of the product
               kept.push([handle, context])
               return "value"
             })
-            expect(result, `${cell} run ${run}`).toEqual({ value: "value" })
+            expect(result, `${cell} run ${run}`).toEqual({
+              value: "value",
+              transaction: "committed",
+            })
           }
           for (const [handle, context] of kept) {
             hostAt(timing, () => actOn(method, handle, context))
@@ -1951,7 +1967,11 @@ describe("the end of a transaction (Р-368-10): every combination of the product
             throw BODY_ERROR
           }),
           cell
-        ).toEqual({ code: "command.internal", commitUnknown: false })
+        ).toEqual({
+          code: "command.internal",
+          commitUnknown: false,
+          transaction: "rolled_back",
+        })
         await settleHost()
         await started
         const packets = (b: DiagnosticRecord[][]) =>
@@ -2173,6 +2193,7 @@ describe("a late action and the end of a transaction for any body exception (Р-
       for (const [i, c] of calls.entries()) {
         expect(await c.result, `${mode} call ${i + 1}`).toEqual({
           value: "value",
+          transaction: "committed",
         })
         const got = lateIn(c.journal.batches).length
         if (got !== 1)
@@ -2259,7 +2280,8 @@ describe("a late action and the end of a transaction for any body exception (Р-
       const trail = portTrail(db.calls)
       const x = trail.indexOf(STATEMENTS.x.text)
       if (
-        JSON.stringify(result) !== JSON.stringify({ value: "value" }) ||
+        JSON.stringify(result) !==
+          JSON.stringify({ value: "value", transaction: "committed" }) ||
         x === -1 ||
         x > trail.indexOf("COMMIT") ||
         lateIn(batches).length > 0
@@ -2405,7 +2427,11 @@ describe("a late action and the end of a transaction for any body exception (Р-
         const trail = portTrail(db.calls)
         if (
           JSON.stringify(result) !==
-          JSON.stringify({ code: "command.internal", commitUnknown: false })
+          JSON.stringify({
+            code: "command.internal",
+            commitUnknown: false,
+            transaction: "rolled_back",
+          })
         ) {
           red.push(`${cell}: result ${JSON.stringify(result)}`)
         }

@@ -25,9 +25,10 @@ export type AgentErrorCode = (typeof AGENT_ERROR_CODES)[number]
 /**
  * The next step for an agent: `retry` — the same call may work later;
  * `ask_user` — a human has to decide or fix something; `fix_input` — change
- * the call and send it again.
+ * the call and send it again; `verify` — the write may or may not have been
+ * saved (unknown `COMMIT`): read the objects back before any retry.
  */
-export type AgentOutcome = "retry" | "ask_user" | "fix_input"
+export type AgentOutcome = "retry" | "ask_user" | "fix_input" | "verify"
 
 // Повне відображення за кодом: новий код не компілюється без рядка, тож
 // агент ніколи не отримає помилку без наступного кроку.
@@ -128,6 +129,15 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
     "The result is too large for one answer. Narrow the request: fewer fields, tabular sections or a smaller limit.",
 }
 
+// Підказка `verify` (спека журналу §5.3): що сталося, правило, точний крок і
+// код для оператора. `requestId` у тексті підказки не вигадуємо: його агент
+// бере з відповіді виклику.
+const verifyHint = (code: string): string =>
+  "The write may or may not have been saved: the connection was lost while the database was confirming it. " +
+  "A blind retry may duplicate it. " +
+  "Read the affected objects by key (for a server-generated id, by distinguishing fields) and repeat only what is missing. " +
+  `If it stays unclear, give the user the code ${code} and the requestId of this call for the operator.`
+
 /** An error result of a tool: always with `hint` and `outcome`. */
 export interface AgentToolError {
   code: AgentErrorCode
@@ -144,13 +154,14 @@ export interface AgentToolError {
 export function agentError(
   code: AgentErrorCode,
   message: string,
-  extra: { path?: string; error?: CommandError } = {}
+  extra: { path?: string; error?: CommandError; unknownCommit?: true } = {}
 ): AgentToolError {
+  const verify = extra.unknownCommit === true
   return {
     code,
     message,
-    hint: HINTS[code],
-    outcome: AGENT_OUTCOMES[code],
+    hint: verify ? verifyHint(code) : HINTS[code],
+    outcome: verify ? "verify" : AGENT_OUTCOMES[code],
     ...(extra.path === undefined ? {} : { path: extra.path }),
     ...(extra.error === undefined ? {} : { error: extra.error }),
   }
@@ -173,5 +184,8 @@ export function failureError(failure: CommandFailure): AgentToolError {
     .join(" ")
   // `shortage` несе значення ключа за типом колонки, зокрема `bigint`: та сама
   // конверсія, що в рядках успіху, інакше `renderResult` кинув би.
-  return agentError(e.code, message, { error: toJson(e) as CommandError })
+  return agentError(e.code, message, {
+    error: toJson(e) as CommandError,
+    ...(e.commitUnknown === true ? { unknownCommit: true as const } : {}),
+  })
 }

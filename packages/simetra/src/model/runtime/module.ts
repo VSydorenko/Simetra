@@ -70,6 +70,22 @@ export interface HookContext {
    */
   reject(code: string, options?: RejectOptions): never
   afterCommit(fn: () => unknown): void
+  /**
+   * Adds an application event to the technical journal of the call: it stays in
+   * the call buffer and is delivered after a rollback too. `name` must start
+   * with `app.` and `severity` is one of `debug`, `info`, `warn`, `error`.
+   * `attributes` is a producer field (`DIAGNOSTIC_FIELD_CLASSES`): the
+   * application guarantees identifiers only, never personal or free-form
+   * values; invalid attributes drop from the event. A dropped event (wrong
+   * name or severity, more than 16 `app.*` events per call) is counted in
+   * `counts.dropped` of the `runtime.call` event. Outside its hook the call is
+   * refused with `command.internal`.
+   */
+  diagnose(event: {
+    name: `app.${string}`
+    severity: "debug" | "info" | "warn" | "error"
+    attributes?: Record<string, string | number | boolean>
+  }): void
 }
 
 /**
