@@ -2832,6 +2832,34 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     expect(seen.at(-1)).toBe("allowed")
   })
 
+  // Спека станів хоста §5.5 «SSR»: гідратоване ядро вважає читання прав
+  // запланованим — і сповіщає про це утримувача, чий бюджет уже вичерпано.
+  it("hydrate without a rights part awaits the snapshot again and notifies a holder with a spent budget", async () => {
+    const server = harness()
+    // Читання прав сервера не вдалося: знімок рендера без частини `rights`.
+    server.fake.rightsError = { code: "command.unavailable" }
+    seed(server.fake, 1, 1)
+    watch(server.core.view(keys(1)))
+    await settle()
+    const snapshot = JSON.parse(JSON.stringify(server.core.dehydrate()))
+    expect(snapshot.rights).toBeUndefined()
+
+    const h = harness({ now: () => Date.now() })
+    h.fake.rightsError = { code: "command.unavailable" }
+    const seen: CanAnswer[] = []
+    h.core.onRightsChange(() =>
+      seen.push(canOf(h.core, "read", TASK, { scope: S }))
+    )
+    for (let i = 0; i < 50; i++) {
+      await vi.advanceTimersByTimeAsync(200)
+      await settle()
+    }
+    expect(seen.at(-1)).toBe("server-decides")
+    h.core.hydrate(snapshot)
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
+    expect(seen.at(-1)).toBe("awaiting-snapshot")
+  })
+
   it("an unavailable session stops awaiting the snapshot and notifies", async () => {
     const h = harness({ now: () => Date.now() })
     seed(h.fake, 1, 2)
