@@ -1,5 +1,6 @@
 import { inCall, currentCall } from "../call-scope"
 import { claimsText } from "../transaction"
+import type { SessionClaims } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { fullSink } from "./diagnostics-support"
 
@@ -23,7 +24,7 @@ async function actorOf(
 }
 
 describe("actor of runtime.call", () => {
-  it.each([
+  it.each<[string, SessionClaims, object]>([
     [
       "human",
       { sub: USER, is_anonymous: false },
