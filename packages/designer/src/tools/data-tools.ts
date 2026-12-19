@@ -209,13 +209,8 @@ async function membersOf(
 export const runtimeDiagnostics: DiagnosticSink = (records) => {
   for (const { event, cause } of records) {
     const hook =
-      event.name === "runtime.hook-error" && cause !== undefined
-        ? {
-            cause: {
-              ...(cause.kind === "exception" ? { name: cause.name } : {}),
-              message: cause.message,
-            },
-          }
+      event.name === "runtime.hook-error" && cause?.kind === "exception"
+        ? { cause: { name: cause.name, message: cause.message } }
         : {}
     // `JSON.stringify` екранує перенос рядка в ідентифікаторі: подія — один рядок.
     process.stderr.write(`${JSON.stringify({ ...event, ...hook })}\n`)

@@ -796,6 +796,27 @@ describe("data tools", TOOL_PIPELINE, () => {
     ])
   })
 
+  it("the runtime sink prints no cause for a hook-error whose cause is a database error", () => {
+    const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+    const hook = runtimeEvent({
+      name: "runtime.hook-error",
+      attempt: 1,
+      object: "00000000-0000-4000-8000-000000000002",
+      phase: 0,
+    })
+    const error = Object.assign(
+      new Error("Key (name)=(secret) already exists"),
+      {
+        code: "23505",
+      }
+    )
+    runtimeDiagnostics([{ event: hook, cause: causeOf(error) }])
+    const lines = write.mock.calls.map((c) => String(c[0]))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).not.toContain("secret")
+    expect(JSON.parse(lines[0]!) as unknown).toEqual(hook)
+  })
+
   it.each([
     [{ development: false }, "not-development"],
     [{ rolbypassrls: true }, "login-refused"],
