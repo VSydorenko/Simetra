@@ -177,9 +177,8 @@ CallContext     = { requestId: string, traceparent?: string }
 
 Блок #368 будує оболонку транзакції; тут — лише її межа з журналом
 (ADR-0172). Опція `log` і тип `LogEntry` зникають; `createCommandRuntime`
-отримує `diagnostics?: DiagnosticSink`. Designer, який сьогодні передає
-`log: logRuntimeEntry`, у тому самому блоці отримує свій приймач (§5.4, без
-прапорця). Без неї — типовий приймач T3: кожна
+отримує `diagnostics?: DiagnosticSink`. Designer передає свій приймач
+(`runtimeDiagnostics`; абзац «Designer» у §5.4, без прапорця). Без неї — типовий приймач T3: кожна
 подія рівня `warn` і `error` — `console.error` одним JSON-рядком події, без
 причини для оператора.
 
