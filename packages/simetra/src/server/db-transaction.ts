@@ -334,6 +334,15 @@ function releaseCommitted(
 }
 
 /**
+ * Обіцянка методу ручки вже з обробником: забутий `await` не дає
+ * `unhandledRejection`, а `await` викликача відмову бачить (Р-368-17).
+ */
+function handled<T>(promise: Promise<T>): Promise<T> {
+  promise.catch(() => undefined)
+  return promise
+}
+
+/**
  * Спроби транзакції з повтором на серіалізацію й взаємне блокування, в межах
  * одного бюджету часу (Ф2): `attempts` — 1 у режимі без повтору. Ознака
  * команди й дедлайн — одні на весь виклик, разом із повторами й паузами.
@@ -624,10 +633,13 @@ class Transaction implements TransactionHandle {
   #threw = false
   /**
    * Відмови, яких просило саме тіло до виходу (`abort`, `close`, `anomaly`,
-   * `refuse`): тіло, що вийшло однією з них, діє ручкою, а не кинуло. Відмова
-   * оператора сюди не входить — її тіло лише передає далі.
+   * `refuse`): тіло, що вийшло однією з них, вийшло власною попрошеною
+   * відмовою, а не кинуло. Відмова оператора сюди не входить — її тіло лише
+   * передає далі.
    */
   readonly #requested = new WeakSet<CommandFailure>()
+  /** Запис пізньої дії вже є: щонайбільше один на чергу (Р-368-17). */
+  #lateRecorded = false
   /**
    * Ознака «тіло лишило роботу»: дія ручки після виходу тіла. Її читає лише
    * межа `COMMIT`, тож дія після межі вироку не змінює.
@@ -702,9 +714,12 @@ class Transaction implements TransactionHandle {
   readonly send: Send = (unit, phase) => this.enqueue([unit], phase)
 
   /** Єдиний спосіб перемкнути роль у тілі; роль — із закритого переліку. */
-  readonly asRole = async (role: ShellRole): Promise<void> => {
-    await this.#enqueue([ROLE_STATEMENTS[role]], undefined, true)
-  }
+  readonly asRole = (role: ShellRole): Promise<void> =>
+    handled(
+      this.#enqueue([ROLE_STATEMENTS[role]], undefined, true).then(
+        () => undefined
+      )
+    )
 
   /** Обмежений вигляд для режимів читання: лише відправник і `asRole`. */
   body(): ShellBody {
@@ -726,7 +741,7 @@ class Transaction implements TransactionHandle {
   ): Promise<QueryResult> {
     // Ручка закрита з виходом тіла (крок 1 Р-368-10): оператор до порту не йде.
     if (this.#exit !== undefined) {
-      return Promise.reject(this.#late())
+      return handled(Promise.reject(this.#late()))
     }
     if (phase?.kind === "write" && phase.operation === "delete") {
       this.deletes.add(phase.object)
@@ -910,25 +925,27 @@ class Transaction implements TransactionHandle {
    * скоупу, і режим відправки відхилив би сигнал. Пара — з каталогу й рядка
    * ядра (реалтайм «Злиття»): нескоуплений об'єкт — `ZERO_UUID`.
    */
-  async invalidate(
+  invalidate(
     object: RuntimeObject,
     scope: unknown,
     phase: ErrorPhase
   ): Promise<void> {
     const scopeId = typeof scope === "string" ? scope : ZERO_UUID
     const pair = `${object.id}:${scopeId}`
-    if (this.invalidated.has(pair)) return
+    if (this.invalidated.has(pair)) return Promise.resolve()
     this.invalidated.add(pair)
-    await this.enqueue(
-      [
-        statement(
-          INVALIDATE_TEXT,
-          object.id,
-          object.scopeKindId ?? ZERO_UUID,
-          scopeId
-        ),
-      ],
-      phase
+    return handled(
+      this.enqueue(
+        [
+          statement(
+            INVALIDATE_TEXT,
+            object.id,
+            object.scopeKindId ?? ZERO_UUID,
+            scopeId
+          ),
+        ],
+        phase
+      ).then(() => undefined)
     )
   }
 
@@ -995,12 +1012,17 @@ class Transaction implements TransactionHandle {
   /**
    * Єдиний автор наслідків дії ручки після виходу тіла: до порту вона не
    * йде, ставить ознаку «тіло лишило роботу» (її читає лише межа `COMMIT`) і
-   * пише запис оболонки, коли тіло не кинуло: кинуте тіло вже назвало свою
-   * відмову. Після доставки пакета виклику запис іде нікуди.
+   * пише запис оболонки — один на чергу й лише коли тіло не кинуло: кинуте
+   * тіло вже назвало свою відмову, а хост, що на кожен запис знову діє
+   * ручкою, інакше живив би журнал без кінця. Після доставки пакета виклику
+   * запис іде нікуди.
    */
   #late(): CommandFailure {
     this.#leftWork = true
-    if (!this.#threw) this.record({ name: "runtime.late-action" })
+    if (!this.#threw && !this.#lateRecorded) {
+      this.#lateRecorded = true
+      this.record({ name: "runtime.late-action" })
+    }
     return new CommandFailure(INTERNAL)
   }
 

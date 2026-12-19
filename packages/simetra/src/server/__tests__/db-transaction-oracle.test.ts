@@ -16,6 +16,7 @@ import {
   inStartTransaction,
   inTransaction,
   valueOrThrow,
+  type TransactionHandle,
 } from "../db-transaction"
 import { inCall } from "../call-scope"
 import { callHook, rejectNested, type HookPhase } from "../hook-context"
@@ -2072,5 +2073,240 @@ describe("the end of a transaction (Р-368-10): every combination of the product
         run.o.posts,
       ])
     }
+  })
+})
+
+// --- пізня дія і кінець за будь-якого винятку (Р-368-17, Р-368-18) ---------
+
+/** Записи пізньої дії в усіх пакетах одного виклику. */
+const lateIn = (batches: DiagnosticRecord[][]) => batches.flat().filter(isLate)
+/** Мітки журналу порту: текст оператора, `connect` чи `release:<знищення>`. */
+const portTrail = (calls: readonly Call[]) =>
+  calls.map((c) =>
+    "text" in c
+      ? c.text.slice(0, 40)
+      : "connect" in c
+        ? "connect"
+        : `release:${c.release}`
+  )
+
+describe("a late action and the end of a transaction for any body exception (Р-368-17, Р-368-18)", () => {
+  // Рядок Р-368-7 (22): пізні дії однієї черги, поки пакет виклику ще не
+  // доставлено (кінець транзакції чекає порту), — щонайбільше один запис;
+  // тіло, що кинуло, — жодного; вихід попрошеною відмовою (`abort`, `close`)
+  // пише, як і повернення.
+  it("a queue writes at most one runtime.late-action before its packet is delivered", async () => {
+    const red: string[] = []
+    for (const mode of MODES) {
+      const exits = isWrite(mode)
+        ? (["returned", "abort", "close", "threw"] as const)
+        : (["returned", "threw"] as const)
+      for (const exit of exits) {
+        // `close` теж записує відмову: кінець — `ROLLBACK`, як і `abort`.
+        const end = exit === "returned" ? "COMMIT" : "ROLLBACK"
+        const db = fakeDatabase({
+          query: (text) => (text === end ? undefined : {}),
+        })
+        const { batches, sink } = collecting()
+        let kept: Handle | undefined
+        const result = enter(mode, plainState(db.database), sink, async (h) => {
+          kept = h
+          if (exit === "abort") h.abort!(LATE_FAILURE)
+          if (exit === "close") h.close!(LATE_FAILURE)
+          if (exit === "threw") throw BODY_ERROR
+          return "value"
+        })
+        const pending = await db.next()
+        for (let round = 0; round < 2; round++) {
+          for (const method of lateMethodsOf(mode)) {
+            if (method !== "ctx") actOn(method, kept, undefined)
+          }
+        }
+        pending.answer()
+        await result
+        const wanted = exit === "threw" ? 0 : 1
+        const got = lateIn(batches).length
+        if (got !== wanted) {
+          red.push(
+            `${mode}/${exit}: ${got} late-action entries, expected ${wanted}`
+          )
+        }
+      }
+    }
+    expect(red).toEqual([])
+  })
+
+  // Хост тримає ручки двох живих черг (кінець обох чекає порту) і перекидає
+  // дії між ними: кожна черга пише свій один запис у пакет свого виклику.
+  it("a host that switches between the handles of two live queues: one late-action entry in each call's packet", async () => {
+    const red: string[] = []
+    for (const mode of MODES) {
+      const calls = [1, 2].map(() => {
+        const db = fakeDatabase({
+          query: (text) => (text === "COMMIT" ? undefined : {}),
+        })
+        const journal = collecting()
+        let kept: Handle | undefined
+        const result = enter(
+          mode,
+          plainState(db.database),
+          journal.sink,
+          async (h) => {
+            kept = h
+            return "value"
+          }
+        )
+        return { db, journal, result, handle: () => kept }
+      })
+      const pending = await Promise.all(calls.map((c) => c.db.next()))
+      for (let round = 0; round < 4; round++) {
+        for (const c of calls) actOn("send", c.handle(), undefined)
+      }
+      for (const p of pending) p.answer()
+      for (const [i, c] of calls.entries()) {
+        expect(await c.result, `${mode} call ${i + 1}`).toEqual({
+          value: "value",
+        })
+        const got = lateIn(c.journal.batches).length
+        if (got !== 1)
+          red.push(`${mode} call ${i + 1}: ${got} late-action entries`)
+      }
+    }
+    expect(red).toEqual([])
+  })
+
+  // Проба хвилі 2 (`final-wave-2-drain-probe.mts`): цикл хоста, запущений
+  // поза областю виклику до транзакції, вичитує записи з приймача й на кожен
+  // кличе збережену ручку. Доля з'єднання настає, результат повертається, а
+  // цикл не крутиться без кінця: запис після доставки — нікуди.
+  it("a host loop outside the call drains the records and acts on the kept handle: the connection fate comes, the loop stops", async () => {
+    const CAP = 100
+    const red: string[] = []
+    for (const mode of MODES) {
+      for (const drain of ["micro", "macro"] as const) {
+        const db = fakeDatabase({ query: () => ({}) })
+        const queue: DiagnosticRecord[] = []
+        let wake: (() => void) | undefined
+        let kept: Handle | undefined
+        let hostCalls = 0
+        void (async () => {
+          while (hostCalls < CAP) {
+            if (queue.length === 0) {
+              await new Promise<void>((resolve) => (wake = resolve))
+            }
+            queue.shift()
+            if (drain === "macro") await flush()
+            else await null
+            hostCalls++
+            kept?.send(STATEMENTS.x).catch(noop)
+          }
+        })()
+        const sink: DiagnosticSink = (records) => {
+          queue.push(...records)
+          const woken = wake
+          wake = undefined
+          woken?.()
+        }
+        const result = await enter(
+          mode,
+          plainState(db.database),
+          sink,
+          async (h) => {
+            kept = h
+            queueMicrotask(() =>
+              queueMicrotask(() => void h.send(STATEMENTS.y).catch(noop))
+            )
+            return "value"
+          }
+        )
+        await settleHost()
+        const cell = `${mode} drain ${drain}`
+        if (!db.calls.some((c) => "release" in c)) {
+          red.push(
+            `${cell}: no connection fate (result ${JSON.stringify(result)})`
+          )
+        }
+        if (hostCalls >= CAP) red.push(`${cell}: the host loop did not stop`)
+      }
+    }
+    expect(red).toEqual([])
+  })
+
+  // Р-368-20: «вихід тіла» — мить, коли оболонка спостерегла завершення
+  // обіцянки тіла; мікрозадача, поставлена перед `return`, — до виходу:
+  // її оператор іде до порту, значення стоїть, запису пізньої дії немає.
+  it("a microtask queued before the body returns acts before the exit", async () => {
+    const red: string[] = []
+    for (const mode of MODES) {
+      const db = fakeDatabase({ query: () => ({}) })
+      const { batches, sink } = collecting()
+      const result = await enter(
+        mode,
+        plainState(db.database),
+        sink,
+        async (h) => {
+          queueMicrotask(() => void h.send(STATEMENTS.x).catch(noop))
+          return "value"
+        }
+      )
+      const trail = portTrail(db.calls)
+      const x = trail.indexOf(STATEMENTS.x.text)
+      if (
+        JSON.stringify(result) !== JSON.stringify({ value: "value" }) ||
+        x === -1 ||
+        x > trail.indexOf("COMMIT") ||
+        lateIn(batches).length > 0
+      ) {
+        red.push(`${mode}: ${JSON.stringify(result)} [${trail.join(", ")}]`)
+      }
+    }
+    expect(red).toEqual([])
+  })
+
+  // Рядок Р-368-17: забутий `await` пізньої дії не дає `unhandledRejection`
+  // (перевірка — після макрозадачі: раніше Node його ще не повідомив), а
+  // викликач, що чекає, відмову бачить.
+  it("a forgotten await of a late action gives no unhandledRejection; an awaiting caller sees the refusal", async () => {
+    const unhandled: unknown[] = []
+    const listen = (reason: unknown) => unhandled.push(reason)
+    process.on("unhandledRejection", listen)
+    try {
+      const late = new CommandFailure({ code: "command.internal" })
+      for (const mode of MODES) {
+        let kept: Handle | undefined
+        await enter(mode, plainState(), noop, async (h) => {
+          kept = h
+          return "value"
+        })
+        void kept!.send(STATEMENTS.x)
+        void kept!.asRole("files")
+        await expect(kept!.send(STATEMENTS.x), mode).rejects.toEqual(late)
+        await expect(kept!.asRole("files"), mode).rejects.toEqual(late)
+      }
+      // Методи ручки `write`, яких адаптер не дає: `enqueue`, `invalidate`.
+      let tx: TransactionHandle | undefined
+      await inCall(noop, () =>
+        inTransaction(plainState(), "write", WRITE_CONFIG, async (handle) => {
+          tx = handle
+          return "value"
+        })
+      )
+      const phase = {
+        kind: "write",
+        object: catalog.objects[0]!,
+        operation: "create",
+      } as const
+      void tx!.enqueue([STATEMENTS.x])
+      void tx!.invalidate(catalog.objects[0]!, undefined, phase)
+      await expect(tx!.enqueue([STATEMENTS.x])).rejects.toEqual(late)
+      await expect(
+        tx!.invalidate(catalog.objects[0]!, "other", phase)
+      ).rejects.toEqual(late)
+      await flush()
+      await flush()
+    } finally {
+      process.off("unhandledRejection", listen)
+    }
+    expect(unhandled).toEqual([])
   })
 })

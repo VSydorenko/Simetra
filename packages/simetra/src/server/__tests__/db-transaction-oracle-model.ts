@@ -335,11 +335,11 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   const calls = ["connect"]
   const logs: unknown[] = []
   if (lazy.releaseThrows && e.site !== "connect") logs.push(RELEASE_ERROR)
-  // Журнал за подією (П9): кожна відмовлена дія тіла після виходу — один
-  // запис оболонки, коли тіло не кинуло (повернулось чи `abort` ручкою), до
-  // межі й після; тіло кинуло — без запису.
-  if (e.exit === "returned" || e.exit === "abort") {
-    for (let i = 0; i < seen.lateActions; i++) logs.push(SHELL_ENTRY)
+  // Пізня дія (П9, Р-368-17): відмовлені дії тіла після виходу — щонайбільше
+  // один запис оболонки на чергу, коли тіло не кинуло (повернулось чи
+  // `abort` ручкою), до межі й після; тіло кинуло — без запису.
+  if ((e.exit === "returned" || e.exit === "abort") && seen.lateActions > 0) {
+    logs.push(SHELL_ENTRY)
   }
   // Діагностика `misuse` — безумовно, за кожен пізній виклик `ctx`.
   for (let i = 0; i < seen.hookEntries; i++) logs.push(HOOK_ENTRY)
