@@ -131,8 +131,8 @@ export const readSetupStatement = (
   statement(READ_SETUP_TEXT, claims, String(statementMs), String(guardMs), role)
 
 /**
- * Відмова спроби й подробиця журналу, якої вона вимагає (Р-368-15): мапер
- * повертає запис, пише його черга — у буфер виклику.
+ * Відмова спроби й подробиця журналу, якої вона вимагає: мапер повертає
+ * запис, пише його черга — у буфер виклику.
  */
 interface Refusal {
   terminal: Terminal
@@ -337,7 +337,8 @@ function releaseCommitted(
 
 /**
  * Обіцянка методу ручки вже з обробником: забутий `await` не дає
- * `unhandledRejection`, а `await` викликача відмову бачить (Р-368-17).
+ * `unhandledRejection`, а `await` викликача відмову бачить
+ * (спека П4 §6.9 «Час життя `ctx`»).
  */
 function handled<T>(promise: Promise<T>): Promise<T> {
   promise.catch(() => undefined)
@@ -347,7 +348,8 @@ function handled<T>(promise: Promise<T>): Promise<T> {
 /**
  * Відмова черги серед будь-якого кинутого значення: `instanceof` на
  * відкликаному `Proxy` чи на `Proxy` з пасткою, що кидає, сам кидає, тож
- * класифікація ловить і це — виняток тіла не ламає кінця (Р-368-18).
+ * класифікація ловить і це — виняток тіла не ламає кінця
+ * (server-transaction.md «Кінець стійкий»).
  */
 function failureOf(value: unknown): CommandFailure | undefined {
   try {
@@ -533,7 +535,7 @@ const refusal = (error: CommandError, destroy = false): Terminal => ({
 })
 
 /**
- * Звідки вийшло тіло (Р-368-10): `open` — відкриття (`BEGIN`, налаштування)
+ * Звідки вийшло тіло: `open` — відкриття (`BEGIN`, налаштування)
  * впало, тіла не було; `body` — тіло кинуло; `end` — тіло повернулось.
  */
 type Exit = "open" | "body" | "end"
@@ -553,8 +555,9 @@ type Sum<T> = { value: T } | { terminal: Terminal; exit: Exit }
 type Budget = "command" | "read" | "none"
 
 /**
- * Рядок режиму несе всі відмінності режимів (Р-368-12): вхід, черга й кінець
- * транзакції читають лише його, без розгалужень за назвою режиму.
+ * Рядок режиму несе всі відмінності режимів: вхід, черга й кінець транзакції
+ * читають лише його, без розгалужень за назвою режиму
+ * (server-transaction.md «Одна оболонка, режим — рядок таблиці»).
  */
 interface ModeRow<C> {
   begin: string
@@ -570,7 +573,7 @@ interface ModeRow<C> {
   budget: Budget
   /** Повтор усієї транзакції на `40001`/`40P01` (§6.5); інакше — мапер. */
   retry: boolean
-  /** Кадр команди `inCommand` на проміжок `BEGIN`…доля з'єднання (Р-368-5). */
+  /** Кадр команди `inCommand` на проміжок `BEGIN`…доля з'єднання. */
   frame: boolean
   /**
    * Збій `COMMIT`: `judge` — відмова за мапером із `commitSent`; `stands` —
@@ -634,7 +637,8 @@ export interface TransactionHandle {
 /**
  * Єдина черга операторів транзакції: послідовна, пам'ятає першу відмову, і
  * лише вона вирішує результат. Кінець транзакції — один власник, `#finish`:
- * вихід тіла закриває ручку, злив, межа `COMMIT` і доля з'єднання (Р-368-10).
+ * вихід тіла закриває ручку, злив, межа `COMMIT` і доля з'єднання
+ * (server-transaction.md «Вирок і власник кінця транзакції»).
  * Поля спроби команди (`changes`, `user`, сигнали) — дані тієї самої черги:
  * друга черга поруч розійшлася б із першою в пам'яті відмов і в межі `COMMIT`.
  */
@@ -661,7 +665,7 @@ class Transaction implements TransactionHandle {
    * передає далі.
    */
   readonly #requested = new WeakSet<CommandFailure>()
-  /** Запис пізньої дії вже є: щонайбільше один на чергу (Р-368-17). */
+  /** Запис пізньої дії вже є: щонайбільше один на чергу (спека П4 §6.9). */
   #lateRecorded = false
   /**
    * Доля з'єднання вже вирішена (`ROLLBACK` і звільнення чи знищення):
@@ -723,8 +727,9 @@ class Transaction implements TransactionHandle {
   ) {}
 
   /**
-   * Єдиний вихід у журнал: буфер виклику, без хоста (Р-368-16). Приймач
-   * отримає пакет після долі з'єднання, тож запис не кличе нічого.
+   * Єдиний вихід у журнал: буфер виклику, без хоста (спека журналу «Сервер»
+   * §5.2). Приймач отримає пакет після долі з'єднання, тож запис не кличе
+   * нічого.
    */
   readonly record = (detail: AttemptDetail): void => {
     this.journal.write({ ...detail, attempt: this.attempt })
@@ -781,7 +786,7 @@ class Transaction implements TransactionHandle {
     trusted: boolean,
     sent?: () => void
   ): Promise<QueryResult> {
-    // Ручка закрита з виходом тіла (крок 1 Р-368-10): оператор до порту не йде.
+    // Ручка закрита з виходом тіла (крок 1 `#finish`): оператор до порту не йде.
     if (this.#exit !== undefined) {
       return handled(Promise.reject(this.#late()))
     }
@@ -850,10 +855,11 @@ class Transaction implements TransactionHandle {
   }
 
   /**
-   * Кінець транзакції — один власник (Р-368-10), вирок В1–В9 спеки П4 §6.5:
+   * Кінець транзакції — один власник, вирок — таблиця server-transaction.md
+   * «Вирок і власник кінця транзакції»:
    * (1) вихід тіла закриває ручку; (2) злив: тіло кинуло — завершується лише
    * оператор у польоті, повернулось — усі, поставлені до виходу; (3)–(5)
-   * `#commit`; (6) доля з'єднання — і тоді, коли кінець сам кинув (Р-368-18).
+   * `#commit`; (6) доля з'єднання — і тоді, коли кінець сам кинув.
    */
   async #finish<T>(outcome: BodyOutcome<T>): Promise<Sum<T>> {
     try {
@@ -892,7 +898,7 @@ class Transaction implements TransactionHandle {
     if (outcome.exit !== "end") {
       // Тіло, що вийшло відмовою, якої просило само (`abort` ручкою), діє
       // ручкою; кинуте — і чужий виняток, і видана чергою відмова оператора
-      // (`Promise.all` відхиляється нею) — запису П9 не дає. Код — з пам'яті.
+      // (`Promise.all` відхиляється нею) — запису пізньої дії не дає. Код — з пам'яті.
       this.#threw = !(failure !== undefined && this.#requested.has(failure))
       // Виняток тіла, що не `CommandFailure`, — запис у кожному рядку вироку.
       if (failure === undefined) this.record(thrownDetail(outcome.error))
@@ -920,7 +926,8 @@ class Transaction implements TransactionHandle {
   }
 
   /**
-   * Кроки 3–5 Р-368-10 після тіла, що повернулось: `true` — значення стоїть,
+   * Кроки 3–5 вироку (server-transaction.md «Вирок і власник кінця
+   * транзакції») після тіла, що повернулось: `true` — значення стоїть,
    * з'єднання вже звільнено; `false` — відмова в пам'яті.
    */
   async #commit(): Promise<boolean> {
@@ -1090,7 +1097,7 @@ class Transaction implements TransactionHandle {
 
   /**
    * Відмова з кадру команди (вкладений виклик рантайму, `ctx` поза своїм
-   * хуком): до виходу тіла — пам'ять; після — пізня дія (П9). Викликач завжди
+   * хуком): до виходу тіла — пам'ять; після — пізня дія. Викликач завжди
    * дістає власну відмову: вона не займає пам'яті після виходу тіла й не
    * змінює коду транзакції.
    */
@@ -1477,7 +1484,7 @@ export function valueOrThrow<T>(sum: Sum<T>): T {
  * Створення рантайму (спека П4 §6.5): транзакція `READ ONLY` без
  * налаштувань. Тіло першим оператором шле гейт фактів ролі входу, роль
  * перемикає лише через `asRole` після нього. Результат — сума, як у режимах
- * читання (Р-368-6, Р-368-10).
+ * читання (спека П4 §6.10).
  */
 export function inStartTransaction<T>(
   source: ShellSource,

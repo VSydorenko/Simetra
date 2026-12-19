@@ -349,7 +349,7 @@ export async function setup(
         ? { error: connectError }
         : undefined,
   })
-  // Журнал виклику — пакети записів (Р-368-16): кожен пакет — один виклик.
+  // Журнал виклику — пакети записів: кожен пакет — один виклик.
   const log = recordingSink()
   const runtime = await createCommandRuntime({
     database: db.database,

@@ -545,7 +545,7 @@ describe("command transaction", () => {
   })
 
   // Тег `≠ COMMIT` доводить, що якийсь оператор упав, а стан з'єднання
-  // невідомий: знищення, не повернення в пул (Р-368-7 (7)).
+  // невідомий: знищення, не повернення в пул.
   it("fails when COMMIT answers ROLLBACK and destroys the connection", async () => {
     let commits = 0
     // Перший `COMMIT` — транзакція створення рантайму.
@@ -568,9 +568,8 @@ describe("command transaction", () => {
     )
   })
 
-  // Рядок Р-368-7 (14): приймач отримує пакет після долі з'єднання й поза
-  // кадром команди, тож `run` з нього — звичайна нова команда (було: хост-
-  // журнал на відповіді `COMMIT` — вкладений виклик, `command.nested`).
+  // Приймач отримує пакет після долі з'єднання й поза кадром команди, тож
+  // `run` з нього — звичайна нова команда, а не `command.nested`.
   it("a sink that calls run after a COMMIT failure starts a regular new command", async () => {
     let commits = 0
     // Перший `COMMIT` — транзакція створення рантайму.
@@ -1613,7 +1612,7 @@ describe("retry pause", () => {
 
 describe("statement queue", () => {
   const WRITE = { claims: NO_CLAIMS, role: "command" as const }
-  // Транзакція — у власному виклику рантайму (Р-368-16).
+  // Транзакція — у власному виклику рантайму.
   const inTransaction: typeof transaction = (...args: unknown[]) =>
     inCall(
       () => undefined,

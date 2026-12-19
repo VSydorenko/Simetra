@@ -811,7 +811,7 @@ describe("tier zones", () => {
     })
   })
 
-  // Р-368-14: `no-floating-promises` з `ignoreVoid: false` на `src/server`;
+  // `no-floating-promises` з `ignoreVoid: false` на `src/server`;
   // обіцянку в змінній і хук споживача лінт не бачить (гарантія — `#finish`).
   describe("T3 typed lint", () => {
     const FILE = "src/server/__fixture.ts"
