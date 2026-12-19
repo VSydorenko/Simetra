@@ -8,10 +8,8 @@ import {
   type DatabaseClient,
 } from "../../src/server/port"
 import { decodeCoreRow } from "../../src/server/decode"
-import {
-  readSetupStatement,
-  type ClaimsText,
-} from "../../src/server/transaction"
+import { readSetupStatement } from "../../src/server/db-transaction"
+import type { ClaimsText } from "../../src/server/transaction"
 import { testDatabaseUrl, withSessionOptions } from "./connection"
 
 /**

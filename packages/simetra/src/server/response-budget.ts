@@ -405,12 +405,14 @@ export function fitParts(
       const items = slots.map((slot): WireReadItem => {
         if ("item" in slot) return slot.item
         const p = part++
-        const done = decided[p]
+        // Відмова пакета (`COMMIT` відповів не `COMMIT`) старша за вже
+        // вирішені частини: значення, що не стоїть, клієнт не бачить.
+        const error = failed.get(p)
+        const done = error === undefined ? decided[p] : undefined
         if (done !== undefined) {
           total += decidedBytes[p]!
           return done
         }
-        const error = failed.get(p)
         if (error === undefined) {
           throw new Error(`read part ${p} has no outcome`)
         }

@@ -15,6 +15,7 @@ import {
   type CommandRuntime,
   type CommandRuntimeOptions,
 } from "../runtime"
+import { recordingSink } from "./diagnostics-support"
 import { fakeDatabase, type Answer, type Call } from "./fake-database"
 import { COMPANY, ID, catalog, rootCatalog } from "./fixtures"
 
@@ -186,6 +187,10 @@ export function answer(text: string, applied = catalog): Answer {
   if (text.includes("current_user_id")) return { rows: [{ user_id: USER }] }
   if (text.includes("applied_runtime_catalog"))
     return appliedCatalogAnswer(applied)
+  // Факти про схему й функцію каталогу: база застосована.
+  if (text.includes("AS function_exists")) {
+    return { rows: [{ schema_exists: "t", function_exists: "t" }] }
+  }
   // Факти ролі входу — раніше за членство: той самий `pg_has_role` у тексті.
   if (text.includes("AS provider_login")) return { rows: [LOGIN_FACTS_NONE] }
   if (text.includes("pg_has_role")) return { rows: [{ member: "t" }] }
@@ -342,11 +347,12 @@ export async function setup(
         ? { error: connectError }
         : undefined,
   })
-  const log = vi.fn()
+  // Журнал виклику — пакети записів (Р-368-16): кожен пакет — один виклик.
+  const log = recordingSink()
   const runtime = await createCommandRuntime({
     database: db.database,
     catalog,
-    log,
+    diagnostics: log,
     ...options,
   })
   db.calls.splice(0)

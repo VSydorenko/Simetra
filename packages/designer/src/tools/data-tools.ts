@@ -17,6 +17,7 @@ import {
   type ReadCount,
   type RuntimeCatalog,
   type SessionClaims,
+  type DiagnosticSink,
   CommandFailure,
 } from "simetra/model"
 import {
@@ -24,7 +25,6 @@ import {
   createCommandRuntime,
   toJson,
   type CommandRuntime,
-  type LogEntry,
 } from "simetra/server"
 import { z } from "zod"
 import { DataFailure, withData } from "../io/data"
@@ -199,27 +199,22 @@ async function membersOf(
   }
 }
 
-const SQLSTATE = /^[0-9A-Z]{5}$/
-
 /**
- * Журнал рантайму: T3 кладе сюди сирий виняток бази, а stderr MCP-сервера
- * йде в журнали клієнта. Тож лише вид запису, SQLSTATE і таблиця — ні
- * тексту, ні `detail`, де Postgres цитує значення й ім'я входу. Stdout —
- * канал протоколу MCP, туди не пишемо нічого.
+ * Приймач журналу рантайму designer (спека журналу «Сервер» §5.4): stderr
+ * MCP-сервера йде в журнали клієнта, stdout — канал протоколу, туди нічого.
+ * Рядок JSON на подію — усі її поля (лише ідентифікатори); з причини для
+ * оператора — лише `name` і `message` винятку хука: текст помилки бази й
+ * `detail`, де Postgres цитує значення, сюди не йдуть.
  */
-export function logRuntimeEntry(entry: LogEntry): void {
-  const error = entry.error as { code?: unknown; table?: unknown } | null
-  const code =
-    typeof error?.code === "string" && SQLSTATE.test(error.code)
-      ? ` SQLSTATE ${error.code}`
-      : ""
-  // Ідентифікатор Postgres може містити перенос рядка: сирим він підробив би
-  // рядки журналу, тож — як рядок JSON
-  const table =
-    typeof error?.table === "string"
-      ? ` table ${JSON.stringify(error.table)}`
-      : ""
-  process.stderr.write(`simetra: runtime ${entry.kind} error${code}${table}\n`)
+export const runtimeDiagnostics: DiagnosticSink = (records) => {
+  for (const { event, cause } of records) {
+    const hook =
+      event.name === "runtime.hook-error" && cause?.kind === "exception"
+        ? { cause: { name: cause.name, message: cause.message } }
+        : {}
+    // `JSON.stringify` екранує перенос рядка в ідентифікаторі: подія — один рядок.
+    process.stderr.write(`${JSON.stringify({ ...event, ...hook })}\n`)
+  }
 }
 
 function required(data: DataResource | undefined): DataResource {
@@ -291,7 +286,7 @@ async function onRuntime<D>(
           const runtime = await createCommandRuntime({
             database: s.database,
             catalog: buildRuntimeCatalog(model),
-            log: logRuntimeEntry,
+            diagnostics: runtimeDiagnostics,
           })
           return { ok: true, data: await act(runtime, s.session) }
         } catch (error) {

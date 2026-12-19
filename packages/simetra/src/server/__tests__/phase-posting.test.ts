@@ -31,7 +31,7 @@ import {
   prepareInput,
   type PreparedOperation,
 } from "../phase"
-import type { Transaction } from "../transaction"
+import type { TransactionHandle } from "../db-transaction"
 
 /**
  * Версія в пакеті й фази документа (`docs/architecture/posting.md` «Операції й
@@ -472,7 +472,7 @@ describe("checkTabularRows without a version", () => {
       abort: (error: unknown) => {
         throw new CommandFailure(error as never)
       },
-    } as unknown as Transaction
+    } as unknown as TransactionHandle
     const op = {
       ...upd({ tabularSections: { lines: [{ ref: OTHER, qty: 1 }] } }, null),
       reconciliation: "version",

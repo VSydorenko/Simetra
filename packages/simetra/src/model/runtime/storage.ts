@@ -16,6 +16,15 @@ export const STORAGE_ERRORS = {
   quotaExceeded: "quota-exceeded",
 } as const
 
+// З нього `SQLSTATE_PATTERN` виводить клас платформи, тож код з нового класу
+// без запису тут ламає тест `sqlstateOf` над реєстрами T0.
+/**
+ * The SQLSTATE class of the platform's own codes (first two characters of the
+ * storage `errcode`). `SQLSTATE_PATTERN` and the `database.sqlstate` field
+ * rule take the platform class from this constant.
+ */
+export const PLATFORM_SQLSTATE_CLASS = STORAGE_ERRORS.errcode.slice(0, 2)
+
 /** Причини відмов сховища: `DETAIL` разом з префіксом `storage.` у `reason`. */
 export const STORAGE_REASONS = [
   STORAGE_ERRORS.attachMissing,

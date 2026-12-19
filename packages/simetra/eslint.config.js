@@ -18,7 +18,13 @@ export default defineConfig([
     // test/tier-boundary.test.ts: фікстура поза ним дає `Parsing error`, і
     // тестові хелпери кидають, а не мовчки зеленіють. typescript-eslint не
     // приймає `**`, а межа default project (8) рахує відкриті файли.
-    files: ["src/data/**/*.{ts,tsx,mts,cts}"],
+    files: [
+      "src/data/**/*.{ts,tsx,mts,cts}",
+      "src/server/**/*.{ts,tsx,mts,cts}",
+    ],
+    // Тести `src/server` лишаються на парсері без типів: `void` там —
+    // навмисний виклик без очікування (хуки, планувальник оракула).
+    ignores: ["src/server/__tests__/**"],
     languageOptions: {
       parserOptions: {
         projectService: {
@@ -30,12 +36,33 @@ export default defineConfig([
             "src/data/centrifugo/__fixture.ts",
             "src/data/nested/__fixture.ts",
             "src/data/__tests__/__fixture.ts",
+            "src/server/__fixture.ts",
+            "src/server/x.ts",
+            "src/server/signals/__fixture.ts",
+            "src/server/a/b/__fixture.ts",
           ],
+          // Сім фікстур `src/data` і чотири `src/server`: типовий ліміт (8)
+          // тісний, а кожна фікстура відкривається один раз на процес.
+          maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 12,
         },
         tsconfigRootDir: import.meta.dirname,
       },
     },
     rules: { "@typescript-eslint/no-floating-promises": "error" },
+  },
+  {
+    // T3: оператор, поставлений відправником `send`, не плаває — `void` його
+    // не ховає (`ignoreVoid: false`): відмова оператора мусить дійти до
+    // тіла (Р-368-14). Парсер і перелік фікстур — спільні з `src/data` вище:
+    // projectService один на процес.
+    files: ["src/server/**/*.{ts,tsx,mts,cts}"],
+    ignores: ["src/server/__tests__/**"],
+    rules: {
+      "@typescript-eslint/no-floating-promises": [
+        "error",
+        { ignoreVoid: false },
+      ],
+    },
   },
   {
     // Файли T4 з DOM-типами не входять у `tsconfig.json` (T0 не бачить DOM) —

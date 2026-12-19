@@ -121,7 +121,7 @@ describe("principal provision through the runtime", () => {
               const runtime = await createCommandRuntime({
                 database: fromPgPool(pool),
                 catalog,
-                log: () => undefined,
+                diagnostics: () => undefined,
               })
               const handle = createDataHandler(runtime, {
                 log: () => undefined,

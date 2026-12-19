@@ -18,10 +18,8 @@ import {
   type PlanArtifact,
 } from "simetra/schema"
 import { createApplyDatabase } from "../schema-engine"
-import {
-  readSetupStatement,
-  type ClaimsText,
-} from "../../../simetra/src/server/transaction"
+import { readSetupStatement } from "../../../simetra/src/server/db-transaction"
+import { type ClaimsText } from "../../../simetra/src/server/transaction"
 import {
   TASK_HOURS_FILE,
   TASK_WRITER_ID,

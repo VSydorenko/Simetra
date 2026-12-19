@@ -151,7 +151,7 @@ describe("the marker row is created by the runtime at start", () => {
                 createCommandRuntime({
                   database: fromPgPool(pool),
                   catalog: buildRuntimeCatalog(model),
-                  log: () => undefined,
+                  diagnostics: () => undefined,
                 })
               )
             )
@@ -196,7 +196,7 @@ describe("І20: the runtime starts only with the membership of simetra_files", (
         return createCommandRuntime({
           database: fromPgPool(pool),
           catalog: buildRuntimeCatalog(model),
-          log: () => undefined,
+          diagnostics: () => undefined,
         }).finally(() => pool.end())
       }
       let failure: unknown

@@ -26,7 +26,8 @@ export function readTextField(value: unknown, key: string): string | undefined {
 
 /**
  * SQLSTATE of a database error: a string `code` that matches
- * `SQLSTATE_PATTERN` (a digit-class or one of the F0, HV, P0, XX classes).
+ * `SQLSTATE_PATTERN` (a digit-class, one of the F0, HV, P0, XX classes or
+ * the platform's own class `PLATFORM_SQLSTATE_CLASS`).
  * Anything else, including Node codes like `EPIPE`, gives `undefined`.
  */
 export function sqlstateOf(value: unknown): string | undefined {

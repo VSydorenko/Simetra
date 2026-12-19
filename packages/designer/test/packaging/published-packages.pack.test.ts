@@ -300,7 +300,8 @@ const CHANNEL = "simetra-gate"
 const CATALOG = { format: 1, platformVersion: "0.0.0-test", snapshotHash: "gate", provider: "supabase", scopeKinds: false, objects: [] }
 const FACTS = ["owner", "superuser", "bypassrls", "createrole", "server_files", "read_all_data", "write_all_data", "database_owner", "provider_login", "service"]
 const rowsOf = (text) =>
-  text.includes("AS provider_login") ? [Object.fromEntries(FACTS.map((f) => [f, "f"]))]
+  text.includes("AS function_exists") ? [{ schema_exists: "t", function_exists: "t" }]
+  : text.includes("AS provider_login") ? [Object.fromEntries(FACTS.map((f) => [f, "f"]))]
   : text.includes("pg_has_role") ? [{ member: "t" }]
   : text.includes("applied_runtime_catalog") ? [{ applied: JSON.stringify({ catalog: CATALOG }) }]
   : text.includes("current_user_id") ? [{ user_id: USER }]

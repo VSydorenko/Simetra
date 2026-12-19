@@ -1,4 +1,10 @@
-import { BATCH_MAX, CommandFailure, TABULAR_LINES_MAX } from "simetra/model"
+import {
+  BATCH_MAX,
+  CommandFailure,
+  TABULAR_LINES_MAX,
+  causeOf,
+  type DiagnosticRecord,
+} from "simetra/model"
 import type {
   HookContext,
   HookOperation,
@@ -6,6 +12,8 @@ import type {
   Operation,
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { currentCall } from "../call-scope"
+import { batchesOf, hookError, hookFailure, shape } from "./diagnostics-support"
 import { prepareRead } from "../read"
 import {
   createCommandRuntime,
@@ -643,9 +651,7 @@ describe("draft of beforeWrite", () => {
         code: "command.internal",
       })
       expect(db.calls).toEqual(CLOSED)
-      expect(log.mock.calls).toEqual([
-        [{ kind: "hook", error: expect.any(Error) }],
-      ])
+      expect(batchesOf(log)).toEqual([[hookFailure()]])
     }
   )
 
@@ -686,9 +692,7 @@ describe("draft of beforeWrite", () => {
         code: "command.internal",
       })
       expect(db.calls).toEqual(CLOSED)
-      expect(log.mock.calls).toEqual([
-        [{ kind: "hook", error: expect.any(Error) }],
-      ])
+      expect(batchesOf(log)).toEqual([[hookFailure()]])
     }
   )
 
@@ -719,9 +723,7 @@ describe("draft of beforeWrite", () => {
     })
     expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
     expect(db.calls).not.toContainEqual(COMMIT)
-    expect(log.mock.calls).toEqual([
-      [{ kind: "hook", error: expect.any(Error) }],
-    ])
+    expect(batchesOf(log)).toEqual([[hookFailure()]])
   })
 
   it("gives each attempt the original input after a hook changed it", async () => {
@@ -752,6 +754,46 @@ describe("draft of beforeWrite", () => {
 })
 
 describe("hook failures", () => {
+  // Р-368-7 (19): відмову асинхронного sink рантайм ігнорує; sink сам
+  // обробляє свої збої, а необробленої відмови немає.
+  it("ignores the rejection of an async log sink: the refusal stands, no unhandled rejection", async () => {
+    const unhandledHere = vi.fn()
+    process.on("unhandledRejection", unhandledHere)
+    try {
+      const boom = new Error("hook defect")
+      // Не `vi.fn`: шпигун сам чекає повернену обіцянку (`settledResults`) і
+      // приховав би необроблену відмову.
+      const entries: DiagnosticRecord[] = []
+      const sink = async (records: readonly DiagnosticRecord[]) => {
+        entries.push(...records)
+        throw new Error("sink down")
+      }
+      const { runtime } = await setup(
+        (text, params) => rightsCore(text, params) ?? ticketCore(text, params),
+        {
+          objectModules: {
+            "Catalog.Client": {
+              beforeWrite() {
+                throw boom
+              },
+            },
+          },
+          diagnostics: sink,
+        }
+      )
+      expect(await failureOf(runtime.run(session, create))).toEqual({
+        code: "command.internal",
+      })
+      expect(entries.map(({ event, cause }) => [event.name, cause])).toEqual([
+        ["runtime.hook-error", causeOf(boom)],
+      ])
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(unhandledHere).not.toHaveBeenCalled()
+    } finally {
+      process.off("unhandledRejection", unhandledHere)
+    }
+  })
+
   it.each(["beforeWrite", "onWrite"] as const)(
     "maps a thrown hook error to command.internal (%s)",
     async (key) => {
@@ -778,7 +820,7 @@ describe("hook failures", () => {
         ROLLBACK,
         { release: false },
       ])
-      expect(log.mock.calls).toEqual([[{ kind: "hook", error: boom }]])
+      expect(batchesOf(log)).toEqual([[hookError(boom)]])
       expect(action).not.toHaveBeenCalled()
     }
   )
@@ -858,9 +900,9 @@ describe("hook failures", () => {
     expect(log).not.toHaveBeenCalled()
   })
 
-  it("releases once and keeps the code when the host log throws", async () => {
+  it("releases once and keeps the code when the sink throws", async () => {
     const { db, runtime } = await setup(rightsCore, {
-      log: () => {
+      diagnostics: () => {
         throw new TypeError("log down")
       },
       objectModules: {
@@ -1347,7 +1389,7 @@ describe("a ctx call rejected without a failure", () => {
     })
     expect(db.calls).toEqual(CLOSED)
     expect(db.calls).not.toContainEqual(COMMIT)
-    expect(log.mock.calls).toEqual([[{ kind: "hook", error: boom }]])
+    expect(batchesOf(log)).toEqual([[hookError(boom)]])
   })
 
   it("fails the command when a where value getter throws", async () => {
@@ -1561,6 +1603,8 @@ describe("ctx lifetime", () => {
     await runtime.run(session, create)
     db.calls.splice(0)
     log.mockClear()
+    // Р-368-16: виклик уже доставив пакет — запис зловживання йде нікуди
+    // (було: діагностика `hook` на кожен виклик), а відмова — викликачеві.
     expect(await failureOf(kept!.read({ object: RIGHTS, id: OTHER }))).toEqual({
       code: "command.internal",
     })
@@ -1573,13 +1617,7 @@ describe("ctx lifetime", () => {
     void kept!.run(rights())
     await Promise.resolve()
     expect(db.calls).toEqual([])
-    expect(log.mock.calls.map(([entry]) => entry.kind)).toEqual([
-      "hook",
-      "hook",
-      "hook",
-      "hook",
-      "hook",
-    ])
+    expect(log).not.toHaveBeenCalled()
   })
 
   it("rejects a ctx of a running hook used from another command", async () => {
@@ -1590,7 +1628,7 @@ describe("ctx lifetime", () => {
     const first = await createCommandRuntime({
       database: a.database,
       catalog,
-      log: () => {},
+      diagnostics: () => {},
       objectModules: {
         "Catalog.Client": {
           async beforeWrite({ ctx, draft }) {
@@ -1651,9 +1689,7 @@ describe("ctx lifetime", () => {
       ROLLBACK,
       { release: false },
     ])
-    expect(log.mock.calls).toEqual([
-      [{ kind: "hook", error: expect.any(Error) }],
-    ])
+    expect(batchesOf(log)).toEqual([[hookFailure()]])
   })
 
   it("fails a batch whose second hook uses the ctx kept by the first", async () => {
@@ -1690,15 +1726,116 @@ describe("ctx lifetime", () => {
     })
     const result = await runtime.run(session, create)
     expect(result.rows).toHaveLength(1)
-    expect(log.mock.calls).toEqual([
-      [{ kind: "hook", error: expect.any(Error) }],
-      [{ kind: "afterCommit", error: expect.any(CommandFailure) }],
+    // Пакет `afterCommit` — окремий і доставлений, коли дія завершилась; запис
+    // зловживання `ctx` — у пакеті виклику, ще не доставленому.
+    expect(batchesOf(log)).toEqual([
+      [
+        shape("runtime.after-commit-error", {
+          error: new CommandFailure({ code: "command.internal" }),
+        }),
+      ],
+      [hookFailure()],
     ])
+  })
+})
+
+describe("hook events (Р-368-16)", () => {
+  const clientId = catalog.objects.find((o) => o.name === "Client")!.id
+
+  it("name the object of the hook and the number of its phase in the attempt", async () => {
+    const boom = new Error("second hook")
+    const { runtime, log } = await withModules({
+      "Catalog.Client": {
+        beforeWrite({ ctx, draft }) {
+          if (ctx.id === OTHER) throw boom
+          return draft
+        },
+      },
+    })
     expect(
-      (log.mock.calls[1]![0] as { error: CommandFailure }).error.error
-    ).toEqual({
+      await failureOf(runtime.run(session, [create, { ...create, id: OTHER }]))
+    ).toEqual({ code: "command.internal" })
+    expect(batchesOf(log)).toEqual([
+      [hookError(boom, 1, { object: clientId, phase: 1 })],
+    ])
+  })
+
+  // Фаза без хуків (видалення) теж бере номер: номер — на вході фази, а не
+  // в будівнику фази хука.
+  it("count a phase without hooks: a delete before the create takes number 0", async () => {
+    const boom = new Error("hook after a delete")
+    const { runtime, log } = await withModules({
+      "Catalog.Client": {
+        beforeWrite() {
+          throw boom
+        },
+      },
+    })
+    expect(
+      await failureOf(
+        runtime.run(session, [
+          { action: "delete", object: CLIENT, id: ID, expectedVersion: 1 },
+          { ...create, id: OTHER },
+        ])
+      )
+    ).toEqual({ code: "command.internal" })
+    expect(batchesOf(log)).toEqual([
+      [hookError(boom, 1, { object: clientId, phase: 1 })],
+    ])
+  })
+
+  // Корінь і його членство — одна фаза: хук членства має номер фази кореня.
+  it("give the membership hook of a root creation the number of the root phase", async () => {
+    const ids = generatedIds(ROOT, MEMBER_ROW)
+    try {
+      const boom = new Error("membership hook")
+      const { runtime, log } = await setupRoots(undefined, {
+        objectModules: {
+          "Catalog.OrgMember": {
+            beforeWrite() {
+              throw boom
+            },
+          },
+        },
+      })
+      expect(await failureOf(runtime.run(session, createOrganization))).toEqual(
+        { code: "command.internal" }
+      )
+      const memberId = rootCatalog.objects.find(
+        (o) => o.name === "OrgMember"
+      )!.id
+      expect(batchesOf(log)).toEqual([
+        [hookError(boom, 1, { object: memberId, phase: 0 })],
+      ])
+    } finally {
+      ids.mockRestore()
+    }
+  })
+
+  it("count phases anew on a retry", async () => {
+    const boom = new Error("hook of attempt 2")
+    let hooks = 0
+    let saves = 0
+    const { runtime, log } = await withModules(
+      {
+        "Catalog.Client": {
+          beforeWrite({ draft }) {
+            if (++hooks === 2) throw boom
+            return draft
+          },
+        },
+      },
+      (text, params) =>
+        text.includes("client_save") && saves++ === 0
+          ? { error: { code: "40001", message: "retry" } }
+          : (rightsCore(text, params) ?? ticketCore(text, params))
+    )
+    expect(await failureOf(runtime.run(session, create))).toEqual({
       code: "command.internal",
     })
+    expect(batchesOf(log)).toEqual([
+      [hookError(boom, 2, { object: clientId, phase: 0 })],
+    ])
   })
 })
 
@@ -1710,6 +1847,35 @@ describe("afterCommit", () => {
         return draft
       },
     },
+  })
+
+  // Дія переживає виклик (з `defer` — і його пакет): області виклику вона не
+  // бачить, тож внутрішній шлях без `inCall` — вада T3, а не тихий запис у
+  // доставлений пакет.
+  it.each([
+    ["without defer", undefined],
+    [
+      "with defer",
+      (work: Promise<unknown>) => void work.catch(() => undefined),
+    ],
+  ] as const)("runs actions outside the call scope (%s)", async (_, defer) => {
+    const seen: string[] = []
+    const { runtime } = await setup(rightsCore, {
+      objectModules: registering([
+        () => {
+          try {
+            currentCall()
+            seen.push("inside a call")
+          } catch {
+            seen.push("outside every call")
+          }
+        },
+      ]),
+      ...(defer === undefined ? {} : { defer }),
+    })
+    await runtime.run(session, create)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(seen).toEqual(["outside every call"])
   })
 
   it("runs actions in order before run resolves without defer", async () => {
@@ -1758,7 +1924,11 @@ describe("afterCommit", () => {
     })
     const result = await runtime.run(session, create)
     expect(result.rows).toHaveLength(1)
-    expect(log.mock.calls).toEqual([[{ kind: "defer", error: boom }]])
+    // Пакет `afterCommit` — коли дія завершилась.
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(batchesOf(log)).toEqual([
+      [shape("runtime.after-commit-error", { error: boom })],
+    ])
   })
 })
 

@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { CommandErrorCode } from "./errors"
 import { OBJECT_OPERATIONS } from "./operation"
+import { PLATFORM_SQLSTATE_CLASS } from "./storage"
 
 // Подія діагностики (спека журналу «Сервер» §5.1). T0: лише `zod`, без API
 // Node, тож схема працює й у браузері, який надсилає події `client.error`.
@@ -41,11 +42,13 @@ const ROUTE_PATTERN = /^[A-Za-z0-9/_.$:{}-]{1,128}$/
 /**
  * SQLSTATE of a database error: 5 characters of 0-9 A-Z whose first character
  * is a digit (standard classes) or whose class is F0, HV, P0 or XX (the
- * Postgres-specific ones). Node codes such as `EPIPE` or `ECONNRESET` match
+ * Postgres-specific ones) or the platform's own (`PLATFORM_SQLSTATE_CLASS`,
+ * the class of the storage errcode). Node codes such as `EPIPE` or `ECONNRESET` match
  * the shape but not the class, so they are not SQLSTATE.
  */
-export const SQLSTATE_PATTERN =
-  /^(?:[0-9][0-9A-Z]{4}|(?:F0|HV|P0|XX)[0-9A-Z]{3})$/
+export const SQLSTATE_PATTERN = new RegExp(
+  `^(?:[0-9][0-9A-Z]{4}|(?:F0|HV|P0|XX|${PLATFORM_SQLSTATE_CLASS})[0-9A-Z]{3})$`
+)
 
 /**
  * The rule of every field and group of the event schema: one table from which
@@ -86,8 +89,7 @@ export const DIAGNOSTIC_FIELD_RULES: Readonly<Record<string, string>> = {
   "actor.initiator.job": "a lowercase identifier of up to 64 characters",
   counts: "an object of the known counters",
   database: "an object of sqlstate, schema, table, column, constraint",
-  "database.sqlstate":
-    "a SQLSTATE: 5 characters of 0-9 A-Z, starting with a digit or with F0, HV, P0, XX",
+  "database.sqlstate": `a SQLSTATE: 5 characters of 0-9 A-Z, starting with a digit or with F0, HV, P0, XX, ${PLATFORM_SQLSTATE_CLASS}`,
   "database.schema": "a string of up to 63 characters",
   "database.table": "a string of up to 63 characters",
   "database.column": "a string of up to 63 characters",

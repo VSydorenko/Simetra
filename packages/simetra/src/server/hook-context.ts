@@ -23,13 +23,14 @@ import type {
 import { withObject } from "./errors"
 import type { PreparedOperation } from "./phase"
 import { executeRead, prepareRead } from "./read"
-import type { Transaction } from "./transaction"
+import type { TransactionHandle } from "./db-transaction"
+import type { AttemptDetail } from "./call-scope"
 
 /** The async context of a running command: its attempt and phase depth. */
 export interface Frame {
   /** Знімається, коли команда завершилась: далі виклики — не вкладені. */
   readonly command: { active: boolean }
-  readonly tx: Transaction
+  readonly tx: Pick<TransactionHandle, "refuse">
   readonly depth: number
 }
 
@@ -37,6 +38,8 @@ export interface Frame {
 export interface HookPhase {
   object: RuntimeObject
   op: PreparedOperation
+  /** Порядковий номер фази в спробі (`phase` подій журналу). */
+  ordinal: number
   /** Новий на кожну фазу: дані хуків не переходять у фазу `ctx.run` і в повтор. */
   additionalProperties: Map<string, unknown>
   /**
@@ -77,7 +80,7 @@ export function outsideCommand<T>(work: () => T): T {
 export function rejectNested(): void {
   const frame = frames.getStore()
   if (frame?.command.active === true) {
-    frame.tx.abort({ code: "command.nested" })
+    throw frame.tx.refuse({ code: "command.nested" })
   }
 }
 
@@ -86,13 +89,21 @@ interface Scope {
   pending: Set<Promise<unknown>>
 }
 
+/** Виняток хука чи зловживання його `ctx`: подія про об'єкт і фазу хука. */
+export const hookError = (phase: HookPhase, error: unknown): AttemptDetail => ({
+  name: "runtime.hook-error",
+  object: phase.object.id,
+  phase: phase.ordinal,
+  error,
+})
+
 /**
  * Calls one hook with its `ctx`, then waits for every `ctx` call the hook
  * started. The first failure of the attempt wins even when the hook caught
  * it; a hook's own exception is `command.internal`, logged.
  */
 export async function callHook<T>(
-  tx: Transaction,
+  tx: TransactionHandle,
   phase: HookPhase,
   hook: (ctx: PostingContext) => T | Promise<T>
 ): Promise<T> {
@@ -103,14 +114,7 @@ export async function callHook<T>(
   } catch (error) {
     // Відмова `ctx` (і перехоплена раніше) уже закрила чергу; інакше —
     // власний виняток хука: назовні лише код, текст — у журнал.
-    if (tx.terminal === undefined) {
-      tx.state.log({ kind: "hook", error })
-      tx.close({
-        failure: new CommandFailure(INTERNAL),
-        retry: false,
-        destroy: false,
-      })
-    }
+    if (tx.terminal === undefined) tx.close(INTERNAL, hookError(phase, error))
   }
   scope.live = false
   // T3 чекає й ті виклики `ctx`, яких хук не чекав: інакше вони йшли б
@@ -120,23 +124,22 @@ export async function callHook<T>(
   return outcome!.value
 }
 
-function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
+function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
   const { object, op } = phase
   // Метод `ctx` діє, лише поки виконується його хук, і лише в асинхронному
   // контексті своєї спроби: збережений `ctx` інакше виконав би
   // запит у чужій транзакції з чужими claims.
   const valid = () => scope.live && frames.getStore()?.tx === tx
   const misuse = (what = "hook context used outside its hook") => {
-    tx.state.log({ kind: "hook", error: new Error(what) })
-    const failure = new CommandFailure(INTERNAL)
     // Відмова закриває чергу команди, у чиєму контексті стався виклик,
     // перехопивши її, хук не закомітить команду без цієї дії.
-    // Після завершення команди — лише журнал.
+    // Після завершення команди — лише журнал. Діагностика — через чергу
+    // хука: у буфер виклику, що відкрив її транзакцію (Р-368-16).
+    const detail = hookError(phase, new Error(what))
     const frame = frames.getStore()
-    if (frame?.command.active === true) {
-      frame.tx.close({ failure, retry: false, destroy: false })
-    }
-    return failure
+    if (frame?.command.active === true) return frame.tx.refuse(INTERNAL, detail)
+    tx.record(detail)
+    return new CommandFailure(INTERNAL)
   }
   const track = <R>(work: () => Promise<R>): Promise<R> => {
     let promise: Promise<R>
@@ -151,12 +154,7 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
       // `command.internal` з журналом — страховка на будь-який виняток.
       promise = work().catch((error: unknown) => {
         if (tx.terminal === undefined) {
-          tx.state.log({ kind: "hook", error })
-          tx.close({
-            failure: new CommandFailure(INTERNAL),
-            retry: false,
-            destroy: false,
-          })
+          tx.close(INTERNAL, hookError(phase, error))
         }
         throw error
       })
