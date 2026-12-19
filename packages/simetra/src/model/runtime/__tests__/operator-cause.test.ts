@@ -248,8 +248,10 @@ describe("causeOf size bounds", () => {
 })
 
 describe("sqlstateOf over the errcodes the platform raises from SQL", () => {
-  // Реєстри T0 — єдине джерело власних errcode платформи (T1 вшиває їх у SQL,
-  // T3 розпізнає за ними відмову). Код з нового класу, не знаний шаблону,
+  // Реєстри T0 — джерело власних errcode платформи, що доходять до T3 (T1
+  // вшиває їх у SQL, T3 розпізнає за ними відмову). Коди, які SQL ловить сам
+  // (`SIMOK` перевірки функцій, `SIACH`/`SIAIS` прийняття запрошення), до T3 не
+  // доходять і в реєстри не входять. Код з нового класу, не знаний шаблону,
   // зробив би відмову «без SQLSTATE» і знищив би з'єднання (спека журналу §5.1).
   const collect = (value: unknown, found: Set<string>): Set<string> => {
     if (typeof value === "object" && value !== null) {
@@ -272,9 +274,12 @@ describe("sqlstateOf over the errcodes the platform raises from SQL", () => {
     expect(sqlstateOf({ code })).toBe(code)
   })
 
-  it("does not list SIMOK: it is caught inside SQL and never reaches T3", () => {
-    // `function-checks.ts` ловить `SIMOK` у `WHEN SQLSTATE 'SIMOK'` усередині
-    // підтранзакції, тож до порту він не доходить і не потребує класу.
-    expect(errcodes).not.toContain("SIMOK")
+  it("does not list codes caught inside SQL: they never reach T3", () => {
+    // `function-checks.ts` ловить `SIMOK`, `invitation-accept-units.ts` —
+    // `SIACH`/`SIAIS` у `WHEN SQLSTATE` усередині підтранзакції: до порту вони
+    // не доходять і класу не потребують.
+    for (const code of ["SIMOK", "SIACH", "SIAIS"]) {
+      expect(errcodes).not.toContain(code)
+    }
   })
 })

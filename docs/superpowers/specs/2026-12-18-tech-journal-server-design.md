@@ -148,7 +148,7 @@ OperatorCause =
 Помилку бази визначає один предикат T0 `sqlstateOf(value): string |
 undefined`: рядковий `code` з 5 символів `[0-9A-Z]`, чий перший символ — цифра або чий
 клас (перші два символи) — один із `F0`, `HV`, `P0`, `XX` чи клас власних кодів
-платформи (`PLATFORM_SQLSTATE_CLASS`, клас `errcode` сховища, `SF`). Рішення за класом
+платформи (`PLATFORM_SQLSTATE_CLASS` — клас `errcode` сховища). Рішення за класом
 SQLSTATE, без переліку мережевих кодів: `EPIPE`, `EPERM`, `ECONNRESET`,
 `ERR_INVALID_URL` мають форму з 5 символів, але не клас. Той самий шаблон
 (`SQLSTATE_PATTERN`) перевіряє й `database.sqlstate`. `causeOf` дає `kind: "database"` тоді й
