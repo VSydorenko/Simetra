@@ -140,6 +140,18 @@ describe("dataFn", () => {
     expect(context.requestId).toMatch(/^[0-9a-f-]{36}$/)
   })
 
+  it("gives the catch refusal and the handler context the same requestId", async () => {
+    handler.mockRejectedValue(new Error("x"))
+    const bare = new Request(`${APP}/_serverFn/x`, {
+      method: "POST",
+      headers: { origin: APP },
+    })
+    const refused = (await handleDataRequest(bare, {})) as { requestId: string }
+    const context = handler.mock.calls[0]?.[3] as { requestId: string }
+    expect(refused.requestId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(refused.requestId).toBe(context.requestId)
+  })
+
   it("takes expectedOrigin from SIMETRA_APP_ORIGIN, not from Host or X-Forwarded-Host", async () => {
     const response = await handleDataRequest(
       post({
