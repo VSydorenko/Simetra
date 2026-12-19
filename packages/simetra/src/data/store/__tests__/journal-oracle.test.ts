@@ -85,6 +85,32 @@ const LINE_ERASED: readonly Step[] = [
   { t: "purge", k: 0 },
 ]
 
+/** В21: a line delta with a base behind a delta of the same line field in flight. */
+const LINE_INFLIGHT: readonly Step[] = [
+  { t: "drain" },
+  { t: "line", line: 0, field: "qty", value: 3 },
+  { t: "line", line: 0, field: "qty", value: 2 },
+  { t: "answer", pick: 0, how: "ok" },
+  { t: "answer", pick: 0, how: "ok" },
+]
+
+/**
+ * В18 on the cancelled branch with a foreign write: P refused with V = `b`,
+ * a foreign write of V, M with the base B = `t1` ≠ V, `cancel` P.
+ */
+const CANCEL_OVER_FOREIGN: readonly Step[] = [
+  { t: "drain" },
+  { t: "holdReads", on: true },
+  { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+  { t: "field", k: 0, field: "title", value: "c", base: "shown" },
+  { t: "answer", pick: 0, how: "failed" },
+  { t: "foreign", k: 0, field: "title", value: "b" },
+  { t: "act", back: 1, act: "cancel", from: "now", source: "status" },
+  { t: "holdReads", on: false },
+  { t: "answer", pick: 0, how: "ok" },
+  { t: "answer", pick: 0, how: "ok" },
+]
+
 /** The cells of the row `markDeletion` (§5.12): the property with marks judges them. */
 const MARK_CELLS: readonly ActionCell[] = ACTION_CELLS.filter((c) =>
   c.startsWith("markDeletion ")
@@ -317,6 +343,28 @@ describe("journal model (Б0 #864): the judges on every step", () => {
     expect(journalJudgements.cells["line erased"]).toBeGreaterThan(0)
     expect(
       journalJudgements.firedBy["ЗП-4"]["таблиця дій"] ?? 0
+    ).toBeGreaterThan(0)
+  })
+
+  // В21, гілка нескасованого попередника (§5.13 ЗП-1): клітинка `updateLine`
+  // з базою — від дельти того самого поля рядка в польоті, а не база
+  // викликача. Сценарій поза генератором: закріплений сид не змінюється.
+  it("В21: ЗП-1 excuses the cell from a line delta in flight", async () => {
+    resetJournalJudgements()
+    for (const beforeWrite of [false, true])
+      await runJournal(LINE_INFLIGHT, beforeWrite)
+    expect(judgementsOf("В21").excused["ЗП-1"] ?? 0).toBeGreaterThan(0)
+  })
+
+  // Конфігурація мутації М3 (Р-864-6, «`cellsOf` бере скасованого»): після
+  // `cancel` P клітинка M — її база B, тож передперевірка відмовляє без
+  // `run`. Клітинка від скасованого P дала б `run` з V ≠ B — НТП (а).
+  it("В18.cancel: the cell of a cancelled predecessor sends no run", async () => {
+    resetJournalJudgements()
+    for (const beforeWrite of [false, true])
+      await runJournal(CANCEL_OVER_FOREIGN, beforeWrite)
+    expect(
+      judgementsOf("В18.cancel").demandingBy["НТП: немає run"] ?? 0
     ).toBeGreaterThan(0)
   })
 
