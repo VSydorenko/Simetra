@@ -89,8 +89,7 @@ export const DIAGNOSTIC_FIELD_RULES: Readonly<Record<string, string>> = {
   "actor.initiator.job": "a lowercase identifier of up to 64 characters",
   counts: "an object of the known counters",
   database: "an object of sqlstate, schema, table, column, constraint",
-  "database.sqlstate":
-    "a SQLSTATE: 5 characters of 0-9 A-Z, starting with a digit or with F0, HV, P0, XX",
+  "database.sqlstate": `a SQLSTATE: 5 characters of 0-9 A-Z, starting with a digit or with F0, HV, P0, XX, ${PLATFORM_SQLSTATE_CLASS}`,
   "database.schema": "a string of up to 63 characters",
   "database.table": "a string of up to 63 characters",
   "database.column": "a string of up to 63 characters",

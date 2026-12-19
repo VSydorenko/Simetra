@@ -9,6 +9,8 @@ import {
   DIAGNOSTIC_FIELD_CLASSES,
   DIAGNOSTIC_FIELD_RULES,
   diagnosticEventSchema,
+  PLATFORM_SQLSTATE_CLASS,
+  SQLSTATE_PATTERN,
   type CallContext,
   type DiagnosticRecord,
   type DiagnosticSink,
@@ -332,6 +334,11 @@ describe("field refusal messages", () => {
     expect(text(optional)).toContain(", or omit it.")
     expect(text(required)).toContain("Field severity is invalid")
     expect(text(required)).not.toContain("omit")
+  })
+  it("the sqlstate rule names the platform class the pattern accepts", () => {
+    const [message] = messages({ database: { sqlstate: "zz" } })
+    expect(message).toContain(PLATFORM_SQLSTATE_CLASS)
+    expect(SQLSTATE_PATTERN.test(`${PLATFORM_SQLSTATE_CLASS}001`)).toBe(true)
   })
   it("every class row has a rule", () => {
     for (const key of Object.keys(DIAGNOSTIC_FIELD_CLASSES)) {
