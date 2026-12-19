@@ -1,7 +1,7 @@
 import type { Key } from "../types"
 import { FREE, keyReadHeld, type KeyHold } from "./journal-facts"
+import { JOURNAL_MAX } from "./journal-oracle-keys"
 import {
-  JOURNAL_MAX,
   type ActionSnapshot,
   type CallRecord,
   type HeldRun,

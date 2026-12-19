@@ -25,6 +25,7 @@ const MODEL_MODULES = new Set([
   "./journal-invariants",
   "./journal-facts",
   "./journal-oracle-runner",
+  "./journal-oracle-keys",
   "./journal-oracle-steps",
   "./journal-oracle-deps",
   "./journal-oracle-judged",

@@ -8,9 +8,8 @@ import {
   type ModelAttempt,
   type WriteCall,
 } from "./journal-model"
+import { JOURNAL_MAX, KEYS } from "./journal-oracle-keys"
 import {
-  JOURNAL_MAX,
-  KEYS,
   type ActionSnapshot,
   type CallRecord,
   type HeldRun,

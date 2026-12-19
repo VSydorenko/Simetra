@@ -7,7 +7,7 @@ import {
   VALUES,
   type Field,
   type LineField,
-} from "./journal-oracle-runner"
+} from "./journal-oracle-keys"
 import type { Stimulus, SubStimulus } from "./journal-oracle-tags"
 
 /*

@@ -35,8 +35,8 @@ import {
   type Verdict,
   unprovenFails,
 } from "./journal-invariants"
+import { KEYS } from "./journal-oracle-keys"
 import {
-  KEYS,
   type ActionSnapshot,
   type CallMethod,
   type CallRecord,

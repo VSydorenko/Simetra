@@ -7,7 +7,8 @@ import {
   writeCounters,
 } from "./journal-model"
 import { bindChecks, journalWriteModel } from "./journal-oracle-deps"
-import { K1, createJournalRun, type HeldRun } from "./journal-oracle-runner"
+import { K1 } from "./journal-oracle-keys"
+import { createJournalRun, type HeldRun } from "./journal-oracle-runner"
 import {
   JOURNAL_STEPS,
   SCENARIOS,
