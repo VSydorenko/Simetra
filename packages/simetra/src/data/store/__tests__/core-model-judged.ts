@@ -11,7 +11,6 @@ import {
   anyHold,
   emptyUnits,
   erasureClassifier,
-  isUnknown,
   keyAnswer,
   keyReadHeld,
   unknownOverBound,
@@ -22,7 +21,6 @@ import {
 import {
   JOURNAL_EXCEPTIONS,
   JUDGES,
-  excused,
   judgeAction,
   judgeActions,
   judgeCovered,
@@ -37,9 +35,8 @@ import {
   type JudgeName,
   type JudgedCall,
   type JudgedState,
-  type Verdict,
-  unprovenFails,
 } from "./journal-invariants"
+import { verdictOf } from "./journal-verdict"
 import type {
   ArrivedRun,
   WriteAction,
@@ -215,35 +212,27 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
   const pending: string[] = []
   let report: (message: string) => void = deps.violation
 
-  const verdict: Verdict = (judge, subjects, pass, why, path, proof) => {
-    // «Не доказ» (§5.12): судиться, але жоден лічильник його не бере.
-    if (proof === "no proof") {
-      if (unprovenFails(pass, path)) report(`${judge}: ${why()}`)
-      return
-    }
-    const counters = coreJournalJudgements
-    const unit = subjects[0]
-    if (pass === true) {
+  const verdict = verdictOf({
+    count: (judgement) => {
+      const counters = coreJournalJudgements
+      const { judge } = judgement
+      const unit = judgement.subjects[0]
+      if (judgement.kind === "unknown") {
+        const by = counters.unknown[judge]
+        by[judgement.cause] = (by[judgement.cause] ?? 0) + 1
+        if (unit !== undefined) counters.units[judge].unknown.add(unit)
+        return
+      }
       counters.judged[judge]++
       counters.demanding[judge]++
       if (unit !== undefined) counters.units[judge].demanding.add(unit)
-      return
-    }
-    const label = pass === false ? path?.() : pass
-    // «Невідомо» суддя не судить і не вибачає: лише рахує (§5.11).
-    if (isUnknown(label)) {
-      const by = counters.unknown[judge]
-      by[label.unknown] = (by[label.unknown] ?? 0) + 1
-      if (unit !== undefined) counters.units[judge].unknown.add(unit)
-      return
-    }
-    if (excused(label)) {
-      counters.judged[judge]++
-      counters.fired[label]++
-      return
-    }
-    report(`${judge}: ${why()}`)
-  }
+    },
+    fired: ({ judge, label }) => {
+      coreJournalJudgements.judged[judge]++
+      coreJournalJudgements.fired[label]++
+    },
+    violation: (message) => report(message),
+  })
 
   const current = (c: WriteCall) => c.attempts[c.attempts.length - 1]!
   const statusOf = (c: WriteCall) => m().statusOf(current(c))

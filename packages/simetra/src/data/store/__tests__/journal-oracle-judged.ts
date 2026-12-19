@@ -5,7 +5,6 @@ import {
   anyHold,
   emptyUnits,
   erasureClassifier,
-  isUnknown,
   keyAnswer,
   type KeyAnswer,
   type UnknownCause,
@@ -14,7 +13,6 @@ import {
   ACTION_CELLS,
   JOURNAL_EXCEPTIONS,
   JUDGES,
-  excused,
   judgeAction,
   judgeActions,
   judgeCovered,
@@ -32,9 +30,14 @@ import {
   type JudgedCall,
   type JudgedState,
   type JudgedWrite,
-  type Verdict,
-  unprovenFails,
 } from "./journal-invariants"
+import {
+  credited,
+  verdictOf,
+  withSubject,
+  type Counted,
+  type Fired,
+} from "./journal-verdict"
 import { KEYS } from "./journal-oracle-keys"
 import {
   type ActionSnapshot,
@@ -237,18 +240,8 @@ export interface JournalJudges {
 
 export function journalJudges(): JournalJudges {
   const violations: string[] = []
-  const records: {
-    subjects: readonly object[]
-    judge: JudgeName
-    label: JournalException | undefined
-    cell?: ActionCell | undefined
-  }[] = []
-  /** The judgements not made (§5.11): counted, never excused. */
-  const unknowns: {
-    judge: JudgeName
-    cause: UnknownCause
-    subjects: readonly object[]
-  }[] = []
+  /** What the pipeline gave the counters this run; `finish` adds it up. */
+  const records: (Counted | Fired)[] = []
   const tags = new WeakMap<object, Set<StepTag>>()
   /** The action events of each call (the subjects of В8–В12, В20, В23). */
   const eventsOf = new WeakMap<object, object[]>()
@@ -259,30 +252,11 @@ export function journalJudges(): JournalJudges {
   }
   let at = "setup"
 
-  const verdict: Verdict = (judge, subjects, pass, why, path, proof) => {
-    // «Не доказ» (§5.12): судиться, але жоден лічильник його не бере.
-    if (proof === "no proof") {
-      if (unprovenFails(pass, path))
-        violations.push(`${at}: ${judge}: ${why()}`)
-      return
-    }
-    const cell = proof?.cell
-    if (pass === true) {
-      records.push({ subjects, judge, label: undefined, cell })
-      return
-    }
-    const label = pass === false ? path?.() : pass
-    // «Невідомо» суддя не судить і не вибачає: лише рахує (§5.11).
-    if (isUnknown(label)) {
-      unknowns.push({ judge, cause: label.unknown, subjects })
-      return
-    }
-    if (excused(label)) {
-      records.push({ subjects, judge, label })
-      return
-    }
-    violations.push(`${at}: ${judge}: ${why()}`)
-  }
+  const verdict = verdictOf({
+    count: (judgement) => records.push(judgement),
+    fired: (judgement) => records.push(judgement),
+    violation: (message) => violations.push(`${at}: ${message}`),
+  })
 
   const hooks = (facts: JournalFacts): JournalHooks => {
     const judged = new Map<CallRecord, JudgedCall>()
@@ -458,10 +432,7 @@ export function journalJudges(): JournalJudges {
         judgeWire(
           j(run.call),
           { values: op?.values ?? {}, expected: op?.expectedValues },
-          retry === undefined
-            ? verdict
-            : (judge, subjects, ...rest) =>
-                verdict(judge, [...subjects, retry], ...rest)
+          retry === undefined ? verdict : withSubject(verdict, retry)
         )
       },
       answered: (run) => {
@@ -626,22 +597,20 @@ export function journalJudges(): JournalJudges {
 
   const finish = () => {
     const counters = journalJudgements
-    for (const u of unknowns) {
-      const by = counters.unknown[u.judge]
-      by[u.cause] = (by[u.cause] ?? 0) + 1
-      if (u.subjects[0] !== undefined)
-        counters.units[u.judge].unknown.add(u.subjects[0])
-    }
-    unknowns.length = 0
     for (const r of records) {
-      counters.judges[r.judge]++
-      if (r.label === undefined) {
-        counters.demanding[r.judge]++
-        if (r.subjects[0] !== undefined)
-          counters.units[r.judge].demanding.add(r.subjects[0])
-        if (r.cell !== undefined) counters.cells[r.cell]++
+      const unit = r.subjects[0]
+      if (r.kind === "unknown") {
+        const by = counters.unknown[r.judge]
+        by[r.cause] = (by[r.cause] ?? 0) + 1
+        if (unit !== undefined) counters.units[r.judge].unknown.add(unit)
+        continue
       }
-      if (r.label !== undefined) {
+      counters.judges[r.judge]++
+      if (r.kind === "demanding") {
+        counters.demanding[r.judge]++
+        if (unit !== undefined) counters.units[r.judge].demanding.add(unit)
+        if (r.cell !== undefined) counters.cells[r.cell]++
+      } else {
         counters.fired[r.label]++
         const by = counters.firedBy[r.label]
         by[r.judge] = (by[r.judge] ?? 0) + 1
@@ -652,7 +621,7 @@ export function journalJudges(): JournalJudges {
       for (const t of steps) {
         const c = counters.steps[t]
         c.judged++
-        if (r.label === undefined) {
+        if (r.kind === "demanding") {
           c.demanding++
           c.demandingBy[r.judge] = (c.demandingBy[r.judge] ?? 0) + 1
         } else c.excused[r.label] = (c.excused[r.label] ?? 0) + 1
@@ -664,11 +633,7 @@ export function journalJudges(): JournalJudges {
   // Ж3 судить виклик і після дії над ним: судження йде й на крок дії.
   const credit = (calls: readonly object[], judge: JudgeName) => {
     for (const c of calls)
-      records.push({
-        subjects: [c, ...(eventsOf.get(c) ?? [])],
-        judge,
-        label: undefined,
-      })
+      records.push(credited(judge, [c, ...(eventsOf.get(c) ?? [])]))
   }
 
   return { hooks, violations, finish, credit }

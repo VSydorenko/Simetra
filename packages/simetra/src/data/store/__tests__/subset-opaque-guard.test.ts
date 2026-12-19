@@ -31,6 +31,7 @@ const MODEL_MODULES = new Set([
   "./journal-oracle-judged",
   "./journal-oracle-tags",
   "./journal-oracle-mark",
+  "./journal-verdict",
 ])
 
 /** Входи виводяться з імпортів, а не з ручного списку: новий файл моделі не випадає зі сторожа. */

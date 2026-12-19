@@ -73,36 +73,27 @@ export type JudgeName = (typeof JUDGES)[number]
  * One judgement: it passes or fails; a failure is excused only by a label of
  * `JOURNAL_EXCEPTIONS` whose path condition (`path`) the records match.
  * `subjects` — the calls and action events the judgement is about: the
- * counters of their steps count it (Р-864-4).
+ * counters of their steps count it (Р-864-4). `proof` — what the judgement
+ * proves, given by every judge. One pipeline (`journal-verdict.ts`) makes of
+ * it what each runner counts.
  */
 export type Verdict = (
   judge: JudgeName,
   subjects: readonly object[],
+  proof: Proof,
   pass: Tri,
   why: () => string,
-  path?: () => JournalException | Unknown | undefined,
-  proof?: Proof
+  path?: () => JournalException | Unknown | undefined
 ) => void
 
 /**
- * What a judgement proves. `{ cell }` — a judgement of the action table
- * (§5.12) in its cell. `"no proof"` — a judgement of an action the current
- * code cannot offer (`overwrite` before #813): it is stably true, so it
- * still fails a run, but no counter takes it — cells, (step, judge) pairs,
- * the units of the bound, exceptions fired. The one place a counter drops
- * it: `unprovenFails` in each runner's `Verdict`.
+ * What a judgement proves. `"proof"` — an ordinary judgement. `{ cell }` — a
+ * judgement of the action table (§5.12) in its cell. `"no proof"` — a
+ * judgement of an action the current code cannot offer (`overwrite` before
+ * #813): it is stably true, so it still fails a run, but no counter takes it
+ * — cells, (step, judge) pairs, the units of the bound, exceptions fired.
  */
-export type Proof = { readonly cell: ActionCell } | "no proof"
-
-/** A judgement without proof fails a run only unexcused; it is never counted. */
-export const unprovenFails = (
-  pass: Tri,
-  path?: () => JournalException | Unknown | undefined
-): boolean => {
-  if (pass !== false) return false
-  const label = path?.()
-  return !isUnknown(label) && !excused(label)
-}
+export type Proof = "proof" | { readonly cell: ActionCell } | "no proof"
 
 export type JudgedState = MutationStatus["state"]
 
@@ -255,6 +246,7 @@ export function judgeWire(
     verdict(
       "НТП (а)",
       [call.subject],
+      "proof",
       run.expected !== undefined &&
         Object.hasOwn(run.expected, f) &&
         same(expected, base[f]),
@@ -270,6 +262,7 @@ export function judgeWire(
     verdict(
       "Б2",
       [call.subject],
+      "proof",
       !same(run.values[f], base[f]),
       () =>
         `call ${call.seq} ${f}: sent ${show(run.values[f])}, equal to its base`,
@@ -328,6 +321,7 @@ export function judgeWrite(
       verdict(
         "НТП (б)",
         [call.subject],
+        "proof",
         same(prior, base),
         () =>
           `call ${call.seq} ${call.line ?? ""} ${f}: an own write at ${own.version} over ${show(prior)} on the fake, the caller's base ${show(base)}`,
@@ -355,6 +349,7 @@ export function judgeWrite(
     verdict(
       "НТП (б)",
       [call.subject],
+      "proof",
       !unseen,
       () =>
         `call ${call.seq} ${f}: an own write at ${own.version} over a foreign write at ${last?.version}, the caller saw ${call.seen}`,
@@ -399,6 +394,7 @@ export function judgeCovered(calls: readonly JudgedCall[], verdict: Verdict) {
     verdict(
       "І-поле",
       [older.subject, ...covering.map(([m]) => m.subject)],
+      "proof",
       sure.length > 0 ? false : (maybe ?? true),
       () =>
         `call ${older.seq} (${older.status()?.state}) stays covered by ${sure.map((m) => m.seq).join(",")}`,
@@ -429,6 +425,7 @@ export function judgeReplaced(
     verdict(
       "І-поле: виклик",
       [older.subject, call.subject],
+      "proof",
       covers(call, older),
       () =>
         `call ${call.seq} replaced call ${older.seq}, which it does not cover`,
@@ -463,6 +460,7 @@ export function judgeFull(call: JudgedCall, verdict: Verdict) {
       call.subject,
       ...refusals.filter(([, c]) => c !== false).map(([p]) => p.subject),
     ],
+    "proof",
     covered.length > 0 ? false : (maybe![1] as Unknown),
     () =>
       `call ${call.seq}: data.journal-full while it covers ${covered.map((p) => p.seq).join(",")}`,
@@ -564,7 +562,7 @@ export function judgeActions(
     const known = erasedNow(c.erased())
     // Стирання невідоме — жодна дія клітинки не судиться: одне «невідомо» на відмову.
     if (isUnknown(known)) {
-      verdict("таблиця дій", [c.subject], known, () => `call ${c.seq}`)
+      verdict("таблиця дій", [c.subject], "proof", known, () => `call ${c.seq}`)
       continue
     }
     const erased = known
@@ -595,6 +593,9 @@ export function judgeActions(
       verdict(
         "таблиця дій",
         [c.subject],
+        // `overwrite` статус не пропонує ніколи (до #813): його судження
+        // стало-істинне й нічого не доводить.
+        a === "overwrite" ? "no proof" : { cell },
         wanted === offered,
         () =>
           `call ${c.seq} ${status.state}${erased ? " erased" : ""}: ${a} ${offered ? "offered" : "not offered"}, the table ${wanted ? "names" : "does not name"} it`,
@@ -604,10 +605,7 @@ export function judgeActions(
           if (erased && a === "dismiss" && wanted && !offered) return "ЗП-4"
           if (erased && a === "cancel" && !wanted && offered) return "ЗП-4"
           return undefined
-        },
-        // `overwrite` статус не пропонує ніколи (до #813): його судження
-        // стало-істинне й нічого не доводить.
-        a === "overwrite" ? "no proof" : { cell }
+        }
       )
     }
   }
@@ -627,6 +625,7 @@ export function judgeNoRun(calls: readonly JudgedCall[], verdict: Verdict) {
     verdict(
       "НТП: немає run",
       [c.subject],
+      "proof",
       runs.length === 0 || last === "command.conflict",
       () =>
         `call ${c.seq} conflict after runs answered ${runs.map(String).join(",")}`
@@ -653,6 +652,7 @@ export function judgeSurface(
     verdict(
       "одна поверхня",
       owner === undefined ? [] : [owner.subject],
+      "proof",
       owner !== undefined &&
         state !== "settled" &&
         (state === shown.state ||
@@ -701,6 +701,7 @@ export function judgeAction(a: JudgedAction, verdict: Verdict) {
     verdict(
       "НТП: дія без run",
       [a.subject, a.call.subject],
+      "proof",
       !a.sent,
       () => `${a.what} of call ${a.call.seq} sent a run of it`
     )
@@ -721,6 +722,7 @@ export function judgeAction(a: JudgedAction, verdict: Verdict) {
   verdict(
     "прив'язка",
     [a.subject, a.call.subject],
+    "proof",
     expected === a.effect,
     () =>
       `${a.what} of call ${a.call.seq} from a ${a.state} snapshot: ${a.effect ? "acted" : "did nothing"}, the snapshot ${a.held ? "held" : "not held"}, server ${show(a.then?.value)} → ${show(a.now?.value)}, carrier ${a.carrier}`,

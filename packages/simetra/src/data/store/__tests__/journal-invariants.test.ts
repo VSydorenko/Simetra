@@ -39,7 +39,6 @@ import {
   type JudgedWrite,
   type Proof,
   type Verdict,
-  unprovenFails,
 } from "./journal-invariants"
 
 /*
@@ -112,7 +111,7 @@ const judged = (run: (v: Verdict) => void) => {
     pass: Tri
     label: JournalException | Unknown | undefined
   }[] = []
-  run((judge, _subjects, pass, _why, path) =>
+  run((judge, _subjects, _proof, pass, _why, path) =>
     out.push({ judge, pass, label: pass === false ? path?.() : undefined })
   )
   return out
@@ -330,7 +329,7 @@ describe("journal judges: the path of each exception (§5.13)", () => {
       judgeActions(
         [c],
         () => shown,
-        (_judge, _s, pass, why, path) => {
+        (_judge, _s, _proof, pass, why, path) => {
           if (pass === false)
             out.push([why().split(": ")[1]!.split(" ")[0]!, path?.()])
         }
@@ -409,11 +408,11 @@ describe("journal judges: the path of each exception (§5.13)", () => {
         status: { state: "conflict", cancel: noop },
       })
       expect(failedActions(m, row({ title: "x" }))).toEqual([])
-      const cells: (Proof | undefined)[] = []
+      const cells: Proof[] = []
       judgeActions(
         [m],
         () => row({ title: "x" }),
-        (_j, _s, _p, _w, _path, cell) => cells.push(cell)
+        (_j, _s, proof) => cells.push(proof)
       )
       const cell = { cell: "markDeletion conflict" }
       expect(cells).toEqual([cell, cell, cell, "no proof"])
@@ -429,18 +428,12 @@ describe("journal judges: the path of each exception (§5.13)", () => {
         )
       ).toEqual([["cancel", undefined]])
     })
-    it("a judgement without proof fails a run only unexcused", () => {
-      expect(unprovenFails(true)).toBe(false)
-      expect(unprovenFails(false)).toBe(true)
-      expect(unprovenFails(false, () => "ЗП-4")).toBe(false)
-      expect(unprovenFails(false, () => ({ unknown: "Н-1" }))).toBe(false)
-    })
     it("counts in the cell of the refusal each action the code can offer", () => {
-      const cells: (Proof | undefined)[] = []
+      const cells: Proof[] = []
       judgeActions(
         [refusal({ state: "conflict", cancel: noop })],
         () => row({ title: "x" }),
-        (_j, _s, _p, _w, _path, cell) => cells.push(cell)
+        (_j, _s, proof) => cells.push(proof)
       )
       // `overwrite` нинішній код не дає: його судження нічого не доводить.
       const cell = { cell: "one-field conflict, server known" }
