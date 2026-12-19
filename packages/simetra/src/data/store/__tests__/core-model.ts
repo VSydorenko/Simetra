@@ -44,7 +44,16 @@ import {
   type ViewSnapshot,
   type ViewSpec,
 } from "../types"
-import { ORG, S, TASK, key, modelRun, keysOf, setup } from "./core-support"
+import {
+  ORG,
+  S,
+  TASK,
+  key,
+  modelRun,
+  keysOf,
+  seededRandom,
+  setup,
+} from "./core-support"
 import { collectCore, type ReadCollector, type StampedEvent } from "./oracles"
 import { type AttemptEvent } from "../attempts"
 import { createO2 } from "./o2"
@@ -55,6 +64,9 @@ import {
   judgeRows,
   judgeSection,
   lastBound as o3LastBound,
+  o3Reach,
+  o3Skipped,
+  O3_NAMED_STATES,
   type O3Change,
   type O3Join,
   type O3State,
@@ -247,49 +259,11 @@ export const wideDemands = {
 /** Інтервал самотесту хвилі: набагато більший за джитер приєднання, такт хвилю не підміняє. */
 export const LONG_INTERVAL_MS = 600_000
 
-/** Скільки разів О3 пропустив вигляд названим станом за прогони: реплей стану його вимагає. */
-export const o3Skipped = new Map<O3State, number>()
-/**
- * Стани, які О3 тепер судить без винятків (рядки 20 і 22 §5.14):
- * регресія доводить, що її прогін справді дійшов до свого стану й оцінив вигляд
- * у ньому, а не пропустив названим станом.
- */
-export type O3Reach = "section-owner-removed"
-export const o3Judged = new Map<O3Reach, number>()
-export function o3Reach(
-  spec: ViewSpec,
-  snap: { status: string; section?: { ownerState: string } }
-) {
-  const seen = (reach: O3Reach) =>
-    o3Judged.set(reach, (o3Judged.get(reach) ?? 0) + 1)
-  if (spec.kind === "section" && snap.section?.ownerState === "removed")
-    seen("section-owner-removed")
-}
-
-export const O3_NAMED_STATES: readonly O3State[] = [
-  "card-without-duty",
-  "first-load-error",
-  "discard-bound",
-  "stale-object",
-  "purged",
-  "retry-pause",
-]
-
 /**
  * Прогін моделі. Ядро закривається наприкінці (і після збою): модель
  * перевіряє, що після закриття таймерів немає, і наступний прогін не бачить
  * чужих таймерів.
  */
-export const seededRandom = () => {
-  let a = 0x9e3779b9
-  return () => {
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
 export async function runModel(
   steps: readonly Step[],
   preloaded: boolean,
@@ -1201,7 +1175,6 @@ export async function runModelOn(
           taskScopes.filter(([, at]) => at === scope).map(([k]) => k)
         )
       }
-    // Суддям — лише знімок моделі: пари, які він забороняє (Н-5).
     for (const scope of SCOPES)
       if (grantDenies(g, TASK, scope)) judges?.purgeScope(scope)
     // Звужений об'єкт: значення — лише з читання, що надійшло на сервер після
@@ -1848,9 +1821,7 @@ export async function runModelOn(
   const restoredInStep = new Map<ObjectName, number>()
 
   // ── Запис ──
-  // Судді журналу (Б0 #864) бачать модель запису через її обгортку: виклик,
-  // старт, `run`, дію й стирання. Як О1–О4, вони судять лише суджений прогін
-  // (закріплений сид чи `CORE_MODEL_SEED=random`).
+  // Судді журналу (Б0 #864): обгортка моделі запису, лише суджений прогін; purgeScope — лише пари, що їх знімок забороняє (Н-5).
   const judges =
     write === undefined || !judge
       ? undefined
@@ -1858,11 +1829,11 @@ export async function runModelOn(
           fake,
           closed: () => closed !== undefined,
           views: () =>
-            SPECS.flatMap((spec, v) =>
-              subs[v] === undefined || spec.object !== TASK
-                ? []
-                : [handles[v]!.getSnapshot().rows]
-            ),
+            handles
+              .filter(
+                (_, v) => subs[v] !== undefined && SPECS[v]!.object === TASK
+              )
+              .map((h) => h.getSnapshot().rows),
           journal: () => inspect.mutations(),
           violation: (message) => asyncViolations.push(message),
           now: () => clock,

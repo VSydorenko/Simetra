@@ -2,18 +2,11 @@ import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { interruptWithin, modelRun, settleRuns } from "./core-support"
 import { assertEvaluated } from "./o2"
-import { assertEvaluated as assertO3Evaluated } from "./o3"
+import { assertEvaluated as assertO3Evaluated, o3Judged, o3Skipped } from "./o3"
 import { placementCounters, resetPlacementCounters } from "./placement-oracle"
 import { resetWriteCounters, writeCounters } from "./journal-model"
 import { REVALIDATE_MS, type Step } from "./core-model-steps"
-import {
-  runState,
-  o3Skipped,
-  o3Judged,
-  runModel,
-  property,
-  BUDGET_MS,
-} from "./core-model"
+import { runState, runModel, property, BUDGET_MS } from "./core-model"
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
