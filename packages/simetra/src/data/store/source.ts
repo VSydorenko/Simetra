@@ -792,7 +792,10 @@ export function createCoreSource(
         const mapped = readPartToWire(index, part)
         if (!mapped.ok) {
           if ("invalid" in mapped) throw new CommandFailure(mapped.invalid)
-          throw new DataError("data.unsupported-predicate")
+          throw new DataError(
+            "data.unsupported-predicate",
+            `A read of ${part.query.object} holds a node the wire does not carry`
+          )
         }
         return mapped.value
       })

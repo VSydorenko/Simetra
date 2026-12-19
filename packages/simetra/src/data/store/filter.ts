@@ -263,7 +263,10 @@ const refuse = (path: string, reason?: string): never => {
 }
 
 const unsupported = (): never => {
-  throw new DataError("data.unsupported-predicate")
+  throw new DataError(
+    "data.unsupported-predicate",
+    "The filter holds a node, an operator or an attribute the evaluator does not know"
+  )
 }
 
 const objectAt = (value: unknown): Record<string, unknown> | undefined =>

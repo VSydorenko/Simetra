@@ -872,22 +872,40 @@ export function createOverlay(deps: {
   }
 
   /** A mutation refused by the write state: settled failed, never sent. */
-  const refused = (code: DataErrorCode): Mutation =>
+  const refused = (code: DataErrorCode, what: string): Mutation =>
     settledMutation(nextMutationId(), {
       ok: false,
-      error: new DataError(code),
+      error: new DataError(code, what),
     })
+
+  /** The erasure error: names the action and object of the entry, never its key. */
+  const erasedError = (
+    entry: Pick<JournalEntry, "action" | "object"> | undefined
+  ) =>
+    new DataError(
+      "data.mutation-erased",
+      entry === undefined
+        ? "A mutation was erased before it started"
+        : `${entry.action} on ${entry.object} was erased before it started`
+    )
 
   /**
    * The refusal of a new mutation (`update`, `create`) by the write state
    * before the journal (§7.1): the close reason of a closed core, else
    * `data.journal-full`; `undefined` — admitted.
    */
-  const refusedNew = (admitted: WriteAnswer): Mutation | undefined => {
+  const refusedNew = (
+    admitted: WriteAnswer,
+    action: string,
+    object: ObjectName
+  ): Mutation | undefined => {
     if (admitted.answer !== "refuse") return undefined
     return admitted.condition === "closed"
       ? closedMutation(session.closed ?? "disposed")
-      : refused("data.journal-full")
+      : refused(
+          "data.journal-full",
+          `${action} on ${object} was refused: the journal holds ${deps.journalMax} mutations`
+        )
   }
 
   /**
@@ -903,7 +921,7 @@ export function createOverlay(deps: {
       state: Extract<JournalEntry["state"], "queued" | "pending">
     ) => JournalEntry
   ): Mutation {
-    const refusal = refusedNew(admitted)
+    const refusal = refusedNew(admitted, shape.action, shape.object)
     if (refusal !== undefined) return refusal
     const queued = admitted.answer === "queue"
     const attempt = newAttempt(shape)
@@ -1180,7 +1198,7 @@ export function createOverlay(deps: {
   const cancelled = (attempt: Attempt): MutationResult =>
     attempt.ran !== undefined
       ? { ok: true, rows: [undefined] }
-      : { ok: false, error: new DataError("data.mutation-erased") }
+      : { ok: false, error: erasedError(attempt.entry) }
 
   /**
    * Inside a `commit`: a mutation erased before its start never starts — it
@@ -1191,7 +1209,7 @@ export function createOverlay(deps: {
     drop(entry)
     entry.attempt.resolve({
       ok: false,
-      error: new DataError("data.mutation-erased"),
+      error: erasedError(entry),
     })
   }
 
@@ -1914,7 +1932,7 @@ export function createOverlay(deps: {
       // Скасовано чи закрито між `commit` і читанням.
       attempt.resolve({
         ok: false,
-        error: new DataError("data.mutation-erased"),
+        error: erasedError(entry),
       })
       if (queueOf(entry.object, entry.key)?.busy === attempt)
         commit(() => release(entry, attempt), session.token())
@@ -1928,7 +1946,7 @@ export function createOverlay(deps: {
         if (!attempt.live && !afterCancel()) {
           attempt.resolve({
             ok: false,
-            error: new DataError("data.mutation-erased"),
+            error: erasedError(entry),
           })
           release(entry, attempt)
           return
@@ -2295,7 +2313,7 @@ export function createOverlay(deps: {
       if (!attempt.live) {
         attempt.resolve({
           ok: false,
-          error: new DataError("data.mutation-erased"),
+          error: erasedError(entry),
         })
         if (queueOf(entry.object, entry.key)?.busy === attempt)
           commit(() => release(entry, attempt), session.token())
@@ -2519,7 +2537,10 @@ export function createOverlay(deps: {
       !deps.sectionHeld(object, owner, section) &&
       o.sections.get(owner, section)?.complete !== true
     )
-      throw new DataError("data.tabular-incomplete")
+      throw new DataError(
+        "data.tabular-incomplete",
+        `${action} on ${object}.${section} needs the full section, which is neither held nor complete`
+      )
     const sent = Object.freeze({ ...values })
     const delta: LineDelta = Object.freeze({ section, line })
     const base = {
@@ -2569,7 +2590,10 @@ export function createOverlay(deps: {
         !Number.isSafeInteger(expectedVersion) ||
         expectedVersion < 1
       )
-        throw new DataError("data.version-required")
+        throw new DataError(
+          "data.version-required",
+          `update on ${object} has no valid expectedVersion`
+        )
       // Ім'я поза каталогом — дефект викликача: синхронно, до журналу й
       // транспорту, а не відмовою `settled`. Значення, що не кодується, —
       // відмова `command.invalid` з `path` (§7.3), її дає спроба.
@@ -2678,7 +2702,7 @@ export function createOverlay(deps: {
         refuseUnwritable("create", membership, creatorMember)
       const sent = Object.freeze({ ...values })
       const admitted = judge(object, key, { fresh: sent })
-      const refusal = refusedNew(admitted)
+      const refusal = refusedNew(admitted, "create", object)
       if (refusal !== undefined) return refusal
       const shape = {
         object,
@@ -2732,7 +2756,10 @@ export function createOverlay(deps: {
         !Number.isSafeInteger(expectedVersion) ||
         expectedVersion < 1
       )
-        throw new DataError("data.version-required")
+        throw new DataError(
+          "data.version-required",
+          `markDeletion on ${object} has no valid expectedVersion`
+        )
       const mapped = operationToWire(index, {
         action: "markDeletion",
         object: o.ref,

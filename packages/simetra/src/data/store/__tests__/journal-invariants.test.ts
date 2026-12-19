@@ -578,7 +578,9 @@ describe("the classifier of model facts (§5.11): erased, kept, unknown", () => 
       ({
         id: "m",
         state,
-        ...(erased ? { error: new DataError("data.mutation-erased") } : {}),
+        ...(erased
+          ? { error: new DataError("data.mutation-erased", "A model erasure") }
+          : {}),
       }) as MutationStatus
     it("erased: queued at the last moment, it erases the key queue, itself too", () => {
       const { c, make, shown, moment } = setup()

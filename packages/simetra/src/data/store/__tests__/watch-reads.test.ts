@@ -441,7 +441,9 @@ describe("watchReads at the batcher: origins follow the slots", () => {
       read: (parts, options) => {
         seen.push(options.origins)
         if (parts.length > 1)
-          return Promise.reject(new DataError("data.unsupported-predicate"))
+          return Promise.reject(
+            new DataError("data.unsupported-predicate", "A test predicate")
+          )
         return Promise.resolve({
           items: [{ ok: true, rows: { rows: [] }, epoch: null }],
         })

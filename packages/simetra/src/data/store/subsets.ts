@@ -1360,7 +1360,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     if (found !== undefined) return found
     if (subsets.size >= limits.viewsMax) {
       const spare = [...subsets.values()].find((x) => x.listeners.size === 0)
-      if (spare === undefined) throw new DataError("data.views-limit")
+      if (spare === undefined)
+        throw new DataError(
+          "data.views-limit",
+          `A form of ${form.object.name} needs a new subset, but ${limits.viewsMax} forms are held`
+        )
       release(spare)
     }
     const s: Subset = {
