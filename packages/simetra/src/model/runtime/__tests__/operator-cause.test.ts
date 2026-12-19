@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { causeOf, sqlstateOf, type OperatorCause } from "../../index"
+import * as coreRegistry from "../core"
+import * as storageRegistry from "../storage"
 
 const bytes = (s: string) => new TextEncoder().encode(s).length
 const lonePair = (s: string) =>
@@ -242,5 +244,42 @@ describe("causeOf size bounds", () => {
 
   it("keeps short text untouched", () => {
     expect(msg(causeOf({ message: "жж😀" }))).toBe("жж😀")
+  })
+})
+
+describe("sqlstateOf over the errcodes the platform raises from SQL", () => {
+  // Реєстри T0 — джерело власних errcode платформи, що доходять до T3 (T1
+  // вшиває їх у SQL, T3 розпізнає за ними відмову). Коди, які SQL ловить сам
+  // (`SIMOK` перевірки функцій, `SIACH`/`SIAIS` прийняття запрошення), до T3 не
+  // доходять і в реєстри не входять. Код з нового класу, не знаний шаблону,
+  // зробив би відмову «без SQLSTATE» і знищив би з'єднання (спека журналу §5.1).
+  const collect = (value: unknown, found: Set<string>): Set<string> => {
+    if (typeof value === "object" && value !== null) {
+      for (const [key, inner] of Object.entries(value)) {
+        if (key === "errcode" && typeof inner === "string") found.add(inner)
+        else collect(inner, found)
+      }
+    }
+    return found
+  }
+  const errcodes = [
+    ...collect([coreRegistry, storageRegistry], new Set<string>()),
+  ]
+
+  it("finds the registered errcodes", () => {
+    expect(errcodes).toEqual(expect.arrayContaining(["22023", "SF001"]))
+  })
+
+  it.each(errcodes)("accepts the errcode %s", (code) => {
+    expect(sqlstateOf({ code })).toBe(code)
+  })
+
+  it("does not list codes caught inside SQL: they never reach T3", () => {
+    // `function-checks.ts` ловить `SIMOK`, `invitation-accept-units.ts` —
+    // `SIACH`/`SIAIS` у `WHEN SQLSTATE` усередині підтранзакції: до порту вони
+    // не доходять і класу не потребують.
+    for (const code of ["SIMOK", "SIACH", "SIAIS"]) {
+      expect(errcodes).not.toContain(code)
+    }
   })
 })

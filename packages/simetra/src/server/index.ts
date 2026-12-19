@@ -24,7 +24,6 @@ export {
 } from "./files"
 export { FileAttachFailure } from "./transaction"
 export { checkRequestOrigin, type RequestOrigin } from "./origin"
-export type { LogEntry } from "./transaction"
 export {
   fromPgPool,
   type CommandDatabase,

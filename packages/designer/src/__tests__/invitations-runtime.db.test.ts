@@ -120,7 +120,9 @@ describe("invitations through the runtime", () => {
               const runtime = await createCommandRuntime({
                 database: fromPgPool(pool),
                 catalog,
-                log: (entry) => exposed.push(entry),
+                diagnostics: (records) => {
+                  exposed.push(...records)
+                },
               })
               const handle = createDataHandler(runtime, {
                 log: (error) => exposed.push(error),

@@ -10,10 +10,8 @@ import {
 import { COMMAND_SETTING, PLATFORM_ROLES } from "simetra/model"
 import { buildPlan, executePlan } from "simetra/schema"
 import { createApplyDatabase, createPgDeltaEngine } from "../schema-engine"
-import {
-  readSetupStatement,
-  type ClaimsText,
-} from "../../../simetra/src/server/transaction"
+import { readSetupStatement } from "../../../simetra/src/server/db-transaction"
+import { type ClaimsText } from "../../../simetra/src/server/transaction"
 import {
   GAUGE_TABLE,
   claimsFor,

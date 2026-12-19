@@ -45,6 +45,7 @@ import {
   type RuntimeObject,
   type SessionClaims,
   CommandFailure,
+  type DiagnosticSink,
 } from "simetra/model"
 import { z } from "zod"
 import { FileStoreError, parseBinding, type FileStore } from "./file-store"
@@ -54,7 +55,7 @@ import {
   type ReconcileReport,
   type ReconcileSource,
 } from "./reconcile"
-import { logsDatabaseError, type ErrorPhase, type ReadTarget } from "./errors"
+import { type ReadTarget } from "./errors"
 import { invitationSecretHash } from "./invitation-secret"
 import {
   isPrincipalKeyText,
@@ -64,11 +65,13 @@ import {
 import { originRefused, type RequestOrigin } from "./origin"
 import { rejectNested } from "./hook-context"
 import {
-  destroysConnection,
-  normalizeError,
-  type CommandDatabase,
-  type DatabaseClient,
-} from "./port"
+  anomalyDetail,
+  currentCall,
+  defaultSink,
+  inCall,
+  thrownDetail,
+} from "./call-scope"
+import { type CommandDatabase } from "./port"
 import {
   executeRead,
   ident,
@@ -92,18 +95,19 @@ import {
   type UploadLimits,
 } from "./files"
 import {
-  COMMAND_ROLE,
-  FILES_ROLE,
-  COMMIT,
+  BudgetExpired,
+  inStartTransaction,
+  inTransaction,
+  type Send,
+  type ShellBody,
+  statement,
+  valueOrThrow,
+} from "./db-transaction"
+import {
   CURRENT_USER,
   EPOCH,
-  ReadBudget,
   epochOf,
-  endFailed,
-  readRefusal,
-  readSetupStatement,
   runAttach,
-  releaseCommitted,
   runAccept,
   runCommand,
   runEnroll,
@@ -112,7 +116,6 @@ import {
   NO_CLAIMS,
   FileAttachFailure,
   type ClaimsText,
-  type LogEntry,
   type RuntimeState,
 } from "./transaction"
 
@@ -188,8 +191,13 @@ export interface CommandRuntimeOptions {
    * and a short gap still recovers.
    */
   signalMergeThreshold?: number
-  /** Receives errors that never leave the runtime; default `console.error`. */
-  log?: (entry: LogEntry) => void
+  /**
+   * Receives the diagnostic events of each runtime call as one batch, after
+   * the call ended and outside its transaction; a sink failure never changes
+   * the call. Default: every `warn` and `error` event as one JSON line on
+   * `console.error`, without the operator cause.
+   */
+  diagnostics?: DiagnosticSink
 }
 
 /** Options of one {@link CommandRuntime.run} call. */
@@ -589,10 +597,8 @@ function checkModules(
   }
 }
 
-const BEGIN_READ_ONLY = "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY"
 // Читання частин: один знімок на всі; транзакція лише для читання на цьому
 // рівні помилок серіалізації не дає (Рд41).
-const BEGIN_READ = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
 // Факти ролі входу судять `session_user`, а не ім'я: `'MEMBER'` бачить саму
 // роль і будь-яке членство, зокрема без успадкування — `SET ROLE` однаково
 // дає владу ролі. Відсутня роль дає `false`, а не `42704`: підзапити з
@@ -665,17 +671,20 @@ function privilegedReason(
   return LOGIN_FACT_REASONS.find(([column]) => row[column] === "t")?.[1] ?? null
 }
 
-const MEMBER =
-  "SELECT pg_catalog.pg_has_role(session_user, $1, 'SET') AS member"
+// Членство в ролі — факт, а не відповідь на помилку: відсутня роль дає
+// `false` (`COALESCE` над порожнім підзапитом), а не `42704`, тож другої
+// транзакції немає. `SET` — вимога `SET LOCAL ROLE`, а не наслідування.
+const MEMBER = `SELECT COALESCE((SELECT pg_catalog.pg_has_role(session_user, r.oid, 'SET')
+            FROM pg_catalog.pg_roles r WHERE r.rolname = $1), false) AS member`
+// Застосований каталог — факти про схему й функцію, а не `3F000`/`42883`.
+// `to_regprocedure` без `USAGE` на схемі кидає `42501`, тож `pg_namespace` і
+// `pg_proc`; виклик функції — лише коли вона є.
+const APPLIED_FACTS = `SELECT
+  EXISTS (SELECT FROM pg_catalog.pg_namespace n WHERE n.nspname = $1) AS schema_exists,
+  EXISTS (SELECT FROM pg_catalog.pg_proc p
+          JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = $1 AND p.proname = $2 AND p.pronargs = 0) AS function_exists`
 const APPLIED_CATALOG = `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(APPLIED_RUNTIME_CATALOG_FUNCTION_NAME)}() AS applied`
-// Без схеми платформи (`3F000`) модель не застосована; база без функції
-// каталогу (`42883`) застосована до правила суду — обидва випадки відмова
-// старту з причиною, а не збій.
-const NO_PLATFORM_SCHEMA = "3F000"
-const UNDEFINED_FUNCTION = "42883"
-// `pg_has_role` на ролі, якої немає в базі.
-const UNDEFINED_OBJECT = "42704"
-const INSUFFICIENT_PRIVILEGE = "42501"
 // Межі повтору, глибини й часу читання — помилка конфігурації host-а, як і
 // каталог; 0 для часу вимкнув би межу, тож теж відмова.
 const limitSchema = z.int().min(1).optional()
@@ -687,125 +696,83 @@ const maxTabularLinesSchema = z.int().min(1).max(TABULAR_LINES_MAX).optional()
 const budgetSchema = z.int().min(1000).optional()
 
 /**
- * Створення рантайму — одна транзакція `READ ONLY`: факти ролі входу,
- * членство в кожній ролі запиту профілю, роль команд, застосований каталог
- * рантайму. `applied` — відповідь функції каталогу як є (`jsonb` текстом);
- * `null` — рядка marker немає, `undefined` — функції немає (`42883`).
+ * Створення рантайму — одна транзакція `READ ONLY` на оболонці (режим
+ * `start`): факти ролі входу, членство в кожній ролі запиту профілю й у ролі
+ * сховища, роль команд, застосований каталог рантайму. `applied` — відповідь
+ * функції каталогу як є (`jsonb` текстом); `null` — рядка marker немає чи
+ * схеми платформи немає, `undefined` — функції немає. Керування через
+ * помилки немає: кожна відповідь — факт запиту.
  */
 async function inspect(
   database: CommandDatabase,
   catalog: RuntimeCatalog,
-  roles: Readonly<Partial<Record<RequestRolePurpose, string>>>,
-  log: (entry: LogEntry) => void
+  roles: Readonly<Partial<Record<RequestRolePurpose, string>>>
 ): Promise<{
   members: Record<RequestRolePurpose, boolean>
   applied: string | null | undefined
 }> {
-  const fail = (raw: unknown, error = normalizeError(raw)): CommandFailure => {
-    const mapped: CommandError = {
-      code: error.connectionLost ? "command.unavailable" : "command.internal",
+  return inStartTransaction({ database }, async ({ send, asRole, record }) => {
+    const anomaly = (what: string): CommandFailure => {
+      record(anomalyDetail(`runtime check answered ${what}`))
+      return new CommandFailure({ code: "command.internal" })
     }
-    if (logsDatabaseError(error, mapped)) log({ kind: "database", error: raw })
-    return new CommandFailure(mapped)
-  }
-  let client: DatabaseClient
-  try {
-    client = await database.connect()
-  } catch (raw) {
-    throw fail(raw, normalizeError(raw, true))
-  }
-  let step = BEGIN_READ_ONLY
-  // Роль, членство в якій перевіряє поточний крок.
-  let checking: RequestRolePurpose | undefined
-  // Ролі без членства за замовчуванням: його доводить лише відповідь бази.
-  const members: Record<RequestRolePurpose, boolean> = {
-    user: false,
-    anonymous: false,
-  }
-  try {
-    await client.query(BEGIN_READ_ONLY, [])
-    // Першим оператором кожної транзакції, і повтору теж: привілейована роль
-    // входу відмовляє раніше, ніж рантайм щось про базу вирішив.
-    step = LOGIN_FACTS
+    // Першим оператором: привілейована роль входу відмовляє раніше, ніж
+    // рантайм щось про базу вирішив.
     const facts = (
-      await client.query(LOGIN_FACTS, loginFactsParams(catalog.provider))
+      await send(statement(LOGIN_FACTS, ...loginFactsParams(catalog.provider)))
     ).rows[0]
     const reason = privilegedReason(facts)
+    if (reason === undefined) throw anomaly("no login facts")
     if (reason !== null) {
-      await endFailed(client, false)
-      if (reason === undefined) {
-        log({
-          kind: "database",
-          error: new Error("runtime check answered no login facts"),
-        })
-        throw new CommandFailure({ code: "command.internal" })
-      }
       throw new CommandFailure({ code: "command.privileged-login", reason })
+    }
+    const isMember = async (role: string) =>
+      (await send(statement(MEMBER, role))).rows[0]?.member === "t"
+    // Ролі без членства за замовчуванням: його доводить лише відповідь бази.
+    const members: Record<RequestRolePurpose, boolean> = {
+      user: false,
+      anonymous: false,
     }
     for (const [purpose, role] of Object.entries(roles) as [
       RequestRolePurpose,
       string,
     ][]) {
-      step = MEMBER
-      checking = purpose
-      members[purpose] =
-        (await client.query(MEMBER, [role])).rows[0]?.member === "t"
+      members[purpose] = await isMember(role)
     }
     // Роль сховища: без членства рантайм не стартує, а не падає на першому
     // завантаженні (І20). Першою, бо `SET LOCAL ROLE` замінює поточну роль, а
     // каталог далі читає роль команд.
-    step = FILES_ROLE.text
-    await client.query(FILES_ROLE.text, FILES_ROLE.params)
-    step = COMMAND_ROLE.text
-    await client.query(COMMAND_ROLE.text, COMMAND_ROLE.params)
-    step = APPLIED_CATALOG
-    const applied = (await client.query(APPLIED_CATALOG, [])).rows[0]?.applied
-    step = COMMIT.text
-    const { command } = await client.query(COMMIT.text, COMMIT.params)
-    releaseCommitted(client, log)
-    // Функція повертає рядок завжди (`NULL` без marker): відповідь без рядка
-    // чи не текстом — аномалія, а не «не застосовано».
-    if (
-      command !== "COMMIT" ||
-      (typeof applied !== "string" && applied !== null)
-    ) {
-      log({
-        kind: "database",
-        error: new Error(`runtime check answered ${command}`),
-      })
-      throw new CommandFailure({ code: "command.internal" })
-    }
-    return { members, applied }
-  } catch (raw) {
-    if (raw instanceof CommandFailure) throw raw
-    const error = normalizeError(raw)
-    await endFailed(client, destroysConnection(error))
-    if (step === APPLIED_CATALOG && error.code === NO_PLATFORM_SCHEMA) {
-      return { members, applied: null }
-    }
-    if (step === APPLIED_CATALOG && error.code === UNDEFINED_FUNCTION) {
-      return { members, applied: undefined }
-    }
-    // Брак членства `simetra_files`: названа відмова з роллю, а не `internal`
-    if (step === FILES_ROLE.text && error.code === INSUFFICIENT_PRIVILEGE) {
+    if (!(await isMember(PLATFORM_ROLES.files))) {
       throw new CommandFailure({
         code: "command.read-role-missing",
         role: PLATFORM_ROLES.files,
       })
     }
-    if (step === MEMBER && error.code === UNDEFINED_OBJECT) {
-      // Ролі запиту в базі немає — членства в ній теж; транзакція перервана,
-      // тож решту ролей і каталог читає друга, уже без цієї ролі.
-      const rest = { ...roles }
-      delete rest[checking!]
-      const second = await inspect(database, catalog, rest, log)
-      return {
-        members: { ...second.members, [checking!]: false },
-        applied: second.applied,
-      }
+    await asRole("files")
+    await asRole("command")
+    const present = (
+      await send(
+        statement(
+          APPLIED_FACTS,
+          PLATFORM_SCHEMA,
+          APPLIED_RUNTIME_CATALOG_FUNCTION_NAME
+        )
+      )
+    ).rows[0]
+    const known = (v: unknown) => v === "t" || v === "f"
+    if (!known(present?.schema_exists) || !known(present?.function_exists)) {
+      throw anomaly("no catalog facts")
     }
-    throw fail(raw, error)
-  }
+    if (present!.schema_exists === "f") return { members, applied: null }
+    if (present!.function_exists === "f") return { members, applied: undefined }
+    const applied = (await send(statement(APPLIED_CATALOG))).rows[0]?.applied
+    // Функція повертає рядок завжди (`NULL` без marker): відповідь без рядка
+    // чи не текстом — аномалія, а не «не застосовано».
+    if (typeof applied !== "string" && applied !== null) {
+      throw anomaly("no catalog")
+    }
+    return { members, applied }
+  }).then(valueOrThrow)
 }
 
 /**
@@ -815,8 +782,7 @@ async function inspect(
  */
 function judgeApplied(
   catalog: RuntimeCatalog,
-  answer: string | null | undefined,
-  log: (entry: LogEntry) => void
+  answer: string | null | undefined
 ): void {
   if (answer === null) mismatch(catalog, MODEL_MISMATCH_REASONS.notApplied)
   if (answer === undefined) {
@@ -837,10 +803,9 @@ function judgeApplied(
     Array.isArray(wrapper) ||
     !("catalog" in wrapper)
   ) {
-    log({
-      kind: "database",
-      error: new Error("runtime check answered no catalog wrapper"),
-    })
+    currentCall().write(
+      anomalyDetail("runtime check answered no catalog wrapper")
+    )
     throw new CommandFailure({ code: "command.internal" })
   }
   const applied = wrapper.catalog
@@ -908,27 +873,54 @@ export async function createCommandRuntime(
   const maxBatch = maxBatchSchema.parse(options.maxBatch) ?? BATCH_MAX
   const maxTabularLines =
     maxTabularLinesSchema.parse(options.maxTabularLines) ?? TABULAR_LINES_MAX
-  const sink = options.log ?? ((entry: LogEntry) => console.error(entry))
-  // Журнал не має зламати шлях відмови: з'єднання звільняється після нього.
-  const log = (entry: LogEntry) => {
-    try {
-      sink(entry)
-    } catch {
-      // журнал недоступний — відмова однаково йде назовні кодом
-    }
-  }
+  const sink = options.diagnostics ?? defaultSink
+  // Створення рантайму — виклик `start`: перевірка, суд каталогу й рядок
+  // екземпляра пишуть у його пакет, доставлений і тоді, коли старт відмовив.
+  const state = await inCall(sink, () =>
+    start(options.database, options, catalog, objectModules, {
+      maxAttempts,
+      maxDepth,
+      maxBatch,
+      maxTabularLines,
+      readTimeout,
+      readBudgetMs,
+      budgetMs,
+      lockTimeoutMs,
+      signalMergeThreshold,
+    })
+  )
+  return runtimeOf(state, sink)
+}
+
+/** Межі рантайму з опцій, уже перевірені. */
+type Limits = Pick<
+  RuntimeState,
+  | "maxAttempts"
+  | "maxDepth"
+  | "maxBatch"
+  | "maxTabularLines"
+  | "readTimeout"
+  | "readBudgetMs"
+  | "budgetMs"
+  | "lockTimeoutMs"
+  | "signalMergeThreshold"
+>
+
+/** Звернення до бази на створенні рантайму: усе — в одному виклику `start`. */
+async function start(
+  database: CommandDatabase,
+  options: Pick<CommandRuntimeOptions, "defer" | "readFallback">,
+  catalog: RuntimeCatalog,
+  objectModules: Readonly<Record<string, ObjectModule<object>>>,
+  limits: Limits
+): Promise<RuntimeState> {
   const roles: Partial<Record<RequestRolePurpose, string>> = {}
   for (const purpose of ["user", "anonymous"] as const) {
     const role = readRoleOf(catalog.provider, undefined, undefined, purpose)
     if (role !== undefined) roles[purpose] = role
   }
-  const { members, applied } = await inspect(
-    options.database,
-    catalog,
-    roles,
-    log
-  )
-  judgeApplied(catalog, applied, log)
+  const { members, applied } = await inspect(database, catalog, roles)
+  judgeApplied(catalog, applied)
   if (
     roles.user !== undefined &&
     !members.user &&
@@ -948,20 +940,11 @@ export async function createCommandRuntime(
     })
   }
   const state: RuntimeState = {
-    database: options.database,
+    database,
     catalog,
     objectModules,
     defer: options.defer,
-    log,
-    maxAttempts,
-    maxDepth,
-    maxBatch,
-    maxTabularLines,
-    readTimeout,
-    readBudgetMs,
-    budgetMs,
-    lockTimeoutMs,
-    signalMergeThreshold,
+    ...limits,
     readRoles: {
       // Профіль без ролі запиту чи явний запасний шлях — читання користувача
       // під роллю команд.
@@ -971,6 +954,15 @@ export async function createCommandRuntime(
   }
   if (catalog.objects.some((o) => o.storage !== undefined))
     await ensureInstanceRow(state)
+  return state
+}
+
+/**
+ * Методи рантайму над готовим станом: кожен — окремий виклик зі своїм
+ * `callId` і пакетом журналу (Р-368-16).
+ */
+function runtimeOf(state: RuntimeState, sink: DiagnosticSink): CommandRuntime {
+  const { catalog } = state
   const reconcileOf = (
     store: FileStore,
     options: ReconcileOptions
@@ -983,8 +975,7 @@ export async function createCommandRuntime(
       options
     )
   }
-  const runtime: CommandRuntime = {
-    catalog,
+  const methods: Omit<CommandRuntime, "catalog"> = {
     // Анонімна команда йде далі: її судить `current_user_id()` = `NULL`.
     run: async (session, input, options) => {
       checkedKind(catalog.provider, session)
@@ -1080,7 +1071,24 @@ export async function createCommandRuntime(
     },
     principalKeys: (session, userId) => principalKeys(state, session, userId),
   }
-  return runtime
+  return { catalog, ...inCalls(sink, methods) }
+}
+
+/**
+ * Кожен метод — у власній області виклику: буфер і `callId` на виклик, пакет
+ * — після його кінця. Методи, що кличуть інші внутрішньо (`read` —
+ * `readParts`), лишаються одним викликом.
+ */
+function inCalls<M extends object>(sink: DiagnosticSink, methods: M): M {
+  return Object.fromEntries(
+    Object.entries(methods).map(([name, method]) => [
+      name,
+      (...args: unknown[]) =>
+        inCall(sink, () =>
+          (method as (...a: unknown[]) => Promise<unknown>)(...args)
+        ),
+    ])
+  ) as M
 }
 
 /**
@@ -1157,18 +1165,11 @@ async function principalSession(
   requirePrincipalKeys(state)
   if (!isPrincipalKeyText(key)) throw new CommandFailure(INVALID_KEY)
   const hash = await principalKeyHash(key)
-  const user = await inShortTransaction(
+  const user = await inTransaction(
     state,
-    BEGIN_READ_ONLY,
-    [
-      readSetupStatement(
-        NO_CLAIMS,
-        state.readTimeout,
-        state.readBudgetMs + 1000,
-        PLATFORM_ROLES.command
-      ),
-    ],
-    async (send) => {
+    "read",
+    { claims: NO_CLAIMS, role: PLATFORM_ROLES.command },
+    async ({ send }) => {
       const { rows } = await send({ text: PRINCIPAL_SESSION, params: [hash] })
       const id = rows[0]?.id
       if (
@@ -1178,7 +1179,7 @@ async function principalSession(
         throw new Error("principal_session answered no user id")
       return id as string | null
     }
-  )
+  ).then(valueOrThrow)
   if (user === null) throw new CommandFailure(INVALID_KEY)
   return serviceSession(state, user, { principal_key: hash })
 }
@@ -1203,24 +1204,17 @@ async function principalKeys(
   if (!uuidSchema.safeParse(userId).success) {
     throw new CommandFailure({ code: "command.invalid" })
   }
-  return inShortTransaction(
+  return inTransaction(
     state,
-    BEGIN_READ_ONLY,
-    [
-      readSetupStatement(
-        claims,
-        state.readTimeout,
-        state.readBudgetMs + 1000,
-        PLATFORM_ROLES.command
-      ),
-    ],
-    async (send) => {
+    "read",
+    { claims, role: PLATFORM_ROLES.command },
+    async ({ send }) => {
       const { rows } = await send({ text: PRINCIPAL_KEYS_OF, params: [userId] })
       return rows.map((row) =>
         principalKeyRecordSchema.parse(JSON.parse(String(row.r)))
       )
     }
-  )
+  ).then(valueOrThrow)
 }
 
 // Сирий запит для правила походження: прийняття — запис, тож `inProcess`
@@ -1340,18 +1334,11 @@ async function workspaces(
   const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
   const { catalog } = state
-  return inShortTransaction(
+  return inTransaction(
     state,
-    BEGIN_READ,
-    [
-      readSetupStatement(
-        claims,
-        state.readTimeout,
-        state.readBudgetMs + 1000,
-        role
-      ),
-    ],
-    async (send) => {
+    "snapshot",
+    { claims, role },
+    async ({ send }) => {
       const { rows } = await send(MY_SCOPES)
       const out: Workspace[] = []
       for (const row of rows) {
@@ -1373,7 +1360,7 @@ async function workspaces(
       }
       return out
     }
-  )
+  ).then(valueOrThrow)
 }
 
 /** Рядок кореня формою картки під роллю запиту; невидимий — `null`. */
@@ -1416,13 +1403,6 @@ type RightsEntry = { index: number; rights: ReadRightsPart }
 type PlannedPart =
   RightsEntry | { index: number; object: ReadTarget; plan: ReadPlan }
 
-/** Відмова бази в читанні, уже змапована; будь-що інше в транзакції — аномалія. */
-class Refused {
-  constructor(readonly refusal: ReturnType<typeof readRefusal>) {}
-}
-
-// Дедлайн перед оператором частини: транзакція ціла, частина не виконана.
-const EXPIRED = Symbol("expired")
 const TIMEOUT: CommandError = { code: "command.timeout" }
 const INTERNAL: CommandError = { code: "command.internal" }
 const UNAVAILABLE: CommandError = { code: "command.unavailable" }
@@ -1522,12 +1502,6 @@ async function readParts(
       items[index] = { ok: false, error }
     }
   }
-  const refusalOf = (error: unknown) => {
-    if (error instanceof Refused) return error.refusal
-    // Відповідь не тієї форми: транзакцію відкочено, назовні — лише код.
-    state.log({ kind: "database", error })
-    return { error: INTERNAL, destroy: false, lost: false }
-  }
   // Значення частини `rights` з уже відомого знімка; `true` — бюджет відповіді
   // зупинив пакет після неї.
   const placeRights = async (
@@ -1550,124 +1524,94 @@ async function readParts(
     }
     return { epoch: null, items }
   }
-  // Бюджет — на всю транзакцію разом із чеканням з'єднання, як і в команди.
-  const deadline = performance.now() + state.readBudgetMs
-  let client: DatabaseClient
-  try {
-    client = await state.database.connect()
-  } catch (raw) {
-    rest(0, readRefusal(raw, state, undefined, normalizeError(raw, true)).error)
-    return { epoch: null, items }
-  }
-  // Фаза читання — лише для операторів будівника: `22P02` там — вхід клієнта.
-  const send = async (
-    statement: { text: string; params: readonly (string | null)[] },
-    phase?: ErrorPhase
-  ) => {
-    try {
-      return await client.query(statement.text, statement.params)
-    } catch (raw) {
-      throw new Refused(readRefusal(raw, state, phase))
-    }
-  }
-  let budget: ReadBudget
-  let epoch: string | null
-  try {
-    await send({ text: BEGIN_READ, params: [] })
-    budget = new ReadBudget(deadline, state.readTimeout)
-    await send(
-      readSetupStatement(claims, budget.setup, state.readBudgetMs + 1000, role)
-    )
-    // Епоху бази знає лише транзакція: проєкцію з `known` будівник рендерить
-    // після цього оператора. Окремим оператором під роллю читання: `EXECUTE`
-    // функції перевіряється на старті виконавця, а в операторі налаштування
-    // роль ще — роль входу.
-    epoch = epochOf((await send(EPOCH)).rows)
-  } catch (error) {
-    // Жодна частина не виконана: збій прелюдії — помилка кожної.
-    const refusal = refusalOf(error)
-    await endFailed(client, refusal.destroy)
-    rest(0, refusal.error)
-    return { epoch: null, items }
-  }
-  const runIn = async (
-    statement: { text: string; params: readonly (string | null)[] },
-    phase?: ErrorPhase
-  ) => {
-    const step = budget.next()
-    if (step === "expired") throw EXPIRED
-    if (step !== undefined) await send(step)
-    return (await send(statement, phase)).rows
-  }
-  const run: ReadStatementRunner = (statement, target) =>
-    runIn(statement, { kind: "read", object: target })
-  for (const [n, entry] of planned.entries()) {
-    const { index } = entry
-    try {
-      if ("rights" in entry) {
-        let snapshot = ANONYMOUS_SNAPSHOT
-        if (!anonymous) {
-          const rows = await runIn(RIGHTS_SNAPSHOT_STATEMENT)
-          try {
-            snapshot = snapshotFromRows(rows)
-          } catch (error) {
-            // Функція відповіла не тим, що обіцяє схема: дефект бази чи
-            // версій, не вхід клієнта. Транзакція ціла — частина лише
-            // собі відмовляє.
-            state.log({ kind: "database", error })
-            items[index] = { ok: false, error: INTERNAL }
+  // Частини, що вже мають значення в `items`, — до кінця тіла; після нього
+  // значення стоїть лише з відповіддю `COMMIT`.
+  let epoch: string | null = null
+  // Епоху отримано: тіло, що кинуло раніше (епоха — перший оператор), не
+  // записало жодної частини.
+  let started = false
+  const outcome = await inTransaction(
+    state,
+    "snapshot",
+    { claims, role },
+    async ({ send, record }) => {
+      // Епоху бази знає лише транзакція: проєкцію з `known` будівник рендерить
+      // після неї. Окремим оператором під роллю читання: `EXECUTE` функції
+      // перевіряється на старті виконавця, а в операторі налаштування
+      // роль ще — роль входу.
+      epoch = epochOf((await send(EPOCH)).rows)
+      started = true
+      // Фаза читання — лише для операторів будівника: `22P02` там — вхід клієнта.
+      const run: ReadStatementRunner = async (statement, target) =>
+        (await send(statement, { kind: "read", object: target })).rows
+      for (const [n, entry] of planned.entries()) {
+        const { index } = entry
+        try {
+          if ("rights" in entry) {
+            let snapshot = ANONYMOUS_SNAPSHOT
+            if (!anonymous) {
+              const rows = (await send(RIGHTS_SNAPSHOT_STATEMENT)).rows
+              try {
+                snapshot = snapshotFromRows(rows)
+              } catch (error) {
+                // Функція відповіла не тим, що обіцяє схема: дефект бази чи
+                // версій, не вхід клієнта. Транзакція ціла — частина лише
+                // собі відмовляє.
+                record(thrownDetail(error))
+                items[index] = { ok: false, error: INTERNAL }
+                continue
+              }
+            }
+            if (await placeRights(index, entry.rights, snapshot)) {
+              rest(n + 1, OVER_BUDGET)
+              break
+            }
             continue
           }
+          const { object, plan } = entry
+          // Рядки декодуються до `COMMIT`: з них оператор `include` бере id.
+          const value = await executeRead(object, plan, run, epoch)
+          // Відмова частини без бази (`tabular-too-large`) транзакції не рве.
+          if ("error" in value) {
+            items[index] = { ok: false, error: value.error }
+            continue
+          }
+          items[index] = { ok: true, value }
+          if (options?.fit?.(index, value) === "overflow") {
+            rest(n + 1, OVER_BUDGET)
+            break
+          }
+        } catch (error) {
+          // Дедлайн: транзакція ціла, виконані частини лишають результати;
+          // значення пропущеного оператора тіло не підставляє.
+          if (error instanceof BudgetExpired) {
+            rest(n, TIMEOUT)
+            break
+          }
+          // Помилка бази скасовує транзакцію (точок збереження немає): частина —
+          // зі своєю помилкою, наступні — без виконання. Оболонка вже
+          // запам'ятала відмову оператора й відкотить транзакцію; не відмова
+          // бази (рядок не тієї форми) оболонка внесе в журнал сама.
+          const failure =
+            error instanceof CommandFailure ? error.error : INTERNAL
+          items[index] = { ok: false, error: failure }
+          rest(
+            n + 1,
+            failure.code === "command.unavailable" ? UNAVAILABLE : ABORTED
+          )
+          throw error
         }
-        if (await placeRights(index, entry.rights, snapshot)) {
-          rest(n + 1, OVER_BUDGET)
-          break
-        }
-        continue
       }
-      const { object, plan } = entry
-      // Рядки декодуються до `COMMIT`: з них оператор `include` бере id.
-      const value = await executeRead(object, plan, run, epoch)
-      // Відмова частини без бази (`tabular-too-large`) транзакції не рве.
-      if ("error" in value) {
-        items[index] = { ok: false, error: value.error }
-        continue
-      }
-      items[index] = { ok: true, value }
-      if (options?.fit?.(index, value) === "overflow") {
-        rest(n + 1, OVER_BUDGET)
-        break
-      }
-    } catch (error) {
-      // Дедлайн: транзакція ціла, виконані частини лишають результати.
-      if (error === EXPIRED) {
-        rest(n, TIMEOUT)
-        break
-      }
-      // Помилка бази скасовує транзакцію (точок збереження немає): частина —
-      // зі своєю помилкою, наступні — без виконання.
-      const refusal = refusalOf(error)
-      items[index] = { ok: false, error: refusal.error }
-      rest(n + 1, refusal.lost ? UNAVAILABLE : ABORTED)
-      await endFailed(client, refusal.destroy)
-      return { epoch, items }
     }
-  }
-  // Транзакція лише читає, а кожна частина вже отримала рядки свого знімка:
-  // збій `COMMIT` (і обрив з'єднання) результатів не скасовує — з'єднання
-  // лише завершується як після відмови.
-  let tag: string
-  try {
-    ;({ command: tag } = await send(COMMIT))
-  } catch (error) {
-    await endFailed(client, refusalOf(error).destroy)
-    return { epoch, items }
-  }
-  releaseCommitted(client, state.log)
-  // `ROLLBACK` на `COMMIT` — аномалія (перервану транзакцію відкочує
-  // гілка відмови частини): у журнал, результати лишаються.
-  if (tag !== "COMMIT") {
-    state.log({ kind: "database", error: new Error(`COMMIT answered ${tag}`) })
+  )
+  if ("terminal" in outcome) {
+    // Відмова оператора частини: частини вже записані тілом.
+    if (outcome.exit === "body" && started) return { epoch, items }
+    // Відкриття (з'єднання, налаштування), епоха чи відмова після того, як
+    // тіло повернулось (тег не `COMMIT`, пізня дія): жодне значення не
+    // стоїть, помилка кожної частини.
+    rest(0, outcome.terminal.failure.error)
+    return { epoch: null, items }
   }
   return { epoch, items }
 }
@@ -1711,62 +1655,6 @@ function requestedChannels(channels: readonly string[]): string[] {
   return [...new Set(channels)].sort()
 }
 
-type Send = (statement: {
-  text: string
-  params: readonly (string | null)[]
-}) => Promise<{ rows: Record<string, unknown>[]; command: string }>
-
-/**
- * Коротка транзакція рантайму поза командою: з'єднання, `begin`, оператори
- * налаштування, тіло й `COMMIT`. Відмова бази — `CommandFailure` за мапінгом
- * читання, відповідь не тієї форми (кидок тіла) — `command.internal` у
- * журнал; значення віддається лише з зафіксованої транзакції. Спільне для
- * `authorizeChannels` і `checkUpload`.
- */
-async function inShortTransaction<T>(
-  state: RuntimeState,
-  begin: string,
-  setup: readonly { text: string; params: readonly (string | null)[] }[],
-  body: (send: Send) => Promise<T>
-): Promise<T> {
-  let client: DatabaseClient
-  try {
-    client = await state.database.connect()
-  } catch (raw) {
-    throw new CommandFailure(readRefusal(raw, state, undefined).error)
-  }
-  const send: Send = async (statement) => {
-    try {
-      return await client.query(statement.text, statement.params)
-    } catch (raw) {
-      throw new Refused(readRefusal(raw, state, undefined))
-    }
-  }
-  let value: T
-  let tag: string
-  try {
-    await send({ text: begin, params: [] })
-    for (const statement of setup) await send(statement)
-    value = await body(send)
-    ;({ command: tag } = await send(COMMIT))
-  } catch (error) {
-    if (error instanceof Refused) {
-      await endFailed(client, error.refusal.destroy)
-      throw new CommandFailure(error.refusal.error)
-    }
-    state.log({ kind: "database", error })
-    await endFailed(client, false)
-    throw new CommandFailure(INTERNAL)
-  }
-  releaseCommitted(client, state.log)
-  // Значення — лише з зафіксованої транзакції: інакше воно не доведене.
-  if (tag !== "COMMIT") {
-    state.log({ kind: "database", error: new Error(`COMMIT answered ${tag}`) })
-    throw new CommandFailure(INTERNAL)
-  }
-  return value
-}
-
 /**
  * Дозвіл каналів сигналів (реалтайм «Токени»): єдиний
  * виробник `ChannelGrant`. Користувача дає `current_user_id()` під claims
@@ -1787,18 +1675,11 @@ async function authorizeChannels(
   if (kind === "anonymous") return createChannelGrant(null, [])
   const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
-  const { user, allowed } = await inShortTransaction(
+  const { user, allowed } = await inTransaction(
     state,
-    BEGIN_READ,
-    [
-      readSetupStatement(
-        claims,
-        state.readTimeout,
-        state.readBudgetMs + 1000,
-        role
-      ),
-    ],
-    async (send) => {
+    "snapshot",
+    { claims, role },
+    async ({ send }) => {
       const users = (await send(CURRENT_USER)).rows
       const id = users[0]?.user_id
       if (users.length !== 1 || (typeof id !== "string" && id !== null)) {
@@ -1821,7 +1702,7 @@ async function authorizeChannels(
       }
       return { user: id, allowed }
     }
-  )
+  ).then(valueOrThrow)
   return createChannelGrant(user, allowed)
 }
 
@@ -1852,18 +1733,11 @@ async function checkUpload(
   if (scope === undefined) return null
   const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
-  const instance = await inShortTransaction(
+  const instance = await inTransaction(
     state,
-    BEGIN_READ_ONLY,
-    [
-      readSetupStatement(
-        claims,
-        state.readTimeout,
-        state.readBudgetMs + 1000,
-        role
-      ),
-    ],
-    async (send) => {
+    "read",
+    { claims, role },
+    async ({ send, asRole }) => {
       const { rows } = await send({
         text: UPLOAD_HEADROOM,
         params: [object.id, scope],
@@ -1878,10 +1752,10 @@ async function checkUpload(
       // промоція чи відновлення живого процесу не лишає застарілого значення.
       // `SET LOCAL ROLE` перевіряє членство користувача сесії, а не поточну
       // роль запиту, тож роль запиту нічого нового не отримує.
-      await send(FILES_ROLE)
+      await asRole("files")
       return readInstance(send)
     }
-  )
+  ).then(valueOrThrow)
   if (instance === null) throw NO_BINDING
   const { storage } = object
   return instance !== false && storage !== undefined
@@ -1901,79 +1775,75 @@ const ROW_PAGE = `SELECT t.id::text AS id FROM ${ident(PLATFORM_SCHEMA)}.${ident
 
 /** `pg_is_in_recovery()` у `READ ONLY` транзакції: репліка чи відновлення. */
 function inRecovery(state: RuntimeState): Promise<boolean> {
-  return inShortTransaction(
-    state,
-    BEGIN_READ_ONLY,
-    [INSTANCE_LIMITS(state)],
-    async (send) => {
-      const { rows } = await send({ text: IN_RECOVERY, params: [] })
-      const value = rows[0]?.recovery
-      if (rows.length !== 1 || (value !== "t" && value !== "f"))
-        throw new Error("pg_is_in_recovery answered no boolean")
-      return value === "t"
-    }
-  )
+  return inTransaction(state, "read", STORAGE_READ, async ({ send }) => {
+    const { rows } = await send({ text: IN_RECOVERY, params: [] })
+    const value = rows[0]?.recovery
+    if (rows.length !== 1 || (value !== "t" && value !== "f"))
+      throw new Error("pg_is_in_recovery answered no boolean")
+    return value === "t"
+  }).then(valueOrThrow)
 }
 
 /** Сторона бази звірки: кожен виклик — коротка `READ ONLY` транзакція під роллю сховища. */
 function reconcileSource(state: RuntimeState): ReconcileSource {
   const ids = async (text: string, params: (string | null)[]) =>
-    inShortTransaction(
-      state,
-      BEGIN_READ_ONLY,
-      [INSTANCE_LIMITS(state), FILES_ROLE],
-      async (send) => {
-        const { rows } = await send({ text, params })
-        return rows.map((row) => {
-          if (!uuidSchema.safeParse(row.id).success)
-            throw new Error("storage function answered no uuid")
-          return row.id as string
-        })
-      }
-    )
+    inTransaction(state, "read", STORAGE_READ, async ({ send }) => {
+      const { rows } = await send({ text, params })
+      return rows.map((row) => {
+        if (!uuidSchema.safeParse(row.id).success)
+          throw new Error("storage function answered no uuid")
+        return row.id as string
+      })
+    }).then(valueOrThrow)
   return {
     inRecovery: () => inRecovery(state),
     // Відбиток читається щоразу заново (кешу немає): промоція репліки чи
     // відновлення мінять його під живим процесом
     instance: () => fileInstance(state),
     sweepPending: () =>
-      inShortTransaction(
-        state,
-        BEGIN_WRITE,
-        [INSTANCE_LIMITS(state), FILES_ROLE],
-        async (send) => {
-          const { rows } = await send({ text: PENDING_SWEEP, params: [] })
-          const n = Number(rows[0]?.n)
-          if (rows.length !== 1 || !Number.isSafeInteger(n) || n < 0)
-            throw new Error("storage_pending_sweep answered no count")
-          return n
-        }
-      ),
+      inShortWrite(state, async ({ send }) => {
+        const { rows } = await send({ text: PENDING_SWEEP, params: [] })
+        const n = Number(rows[0]?.n)
+        if (rows.length !== 1 || !Number.isSafeInteger(n) || n < 0)
+          throw new Error("storage_pending_sweep answered no count")
+        return n
+      }),
     now: () =>
-      inShortTransaction(
-        state,
-        BEGIN_READ_ONLY,
-        [INSTANCE_LIMITS(state)],
-        async (send) => {
-          const { rows } = await send({ text: DB_NOW, params: [] })
-          const ms = Number(rows[0]?.ms)
-          if (rows.length !== 1 || !Number.isFinite(ms))
-            throw new Error("now() answered no time")
-          return ms
-        }
-      ),
+      inTransaction(state, "read", STORAGE_READ, async ({ send }) => {
+        const { rows } = await send({ text: DB_NOW, params: [] })
+        const ms = Number(rows[0]?.ms)
+        if (rows.length !== 1 || !Number.isFinite(ms))
+          throw new Error("now() answered no time")
+        return ms
+      }).then(valueOrThrow),
     rowsExist: async (object, list) =>
       new Set(await ids(ROWS_EXIST, [object, textArray(list)])),
     rowPage: (object, after) => ids(ROW_PAGE, [object, after]),
   }
 }
 
-const BEGIN_WRITE = "BEGIN ISOLATION LEVEL READ COMMITTED"
-// Межі часу — як у інших транзакцій рантайму.
-const INSTANCE_LIMITS = (state: RuntimeState) => ({
-  text: "SELECT pg_catalog.set_config('statement_timeout', $1, true), pg_catalog.set_config('lock_timeout', $2, true)",
-  params: [String(state.readTimeout), String(state.lockTimeoutMs)],
-})
+// Короткі читання сховища (стан відновлення, час бази, екземпляр, звірка) —
+// без claims, під роллю сховища (спека П4 §6.11).
+const STORAGE_READ = { claims: NO_CLAIMS, role: PLATFORM_ROLES.files }
+
+/**
+ * Короткий запис сховища: режим `write` із повтором на `40001`/`40P01` і
+ * налаштуваннями команди без claims (спека П4 §6.5); значення — лише після
+ * `COMMIT`.
+ */
+async function inShortWrite<T>(
+  state: RuntimeState,
+  body: (tx: ShellBody) => Promise<T>
+): Promise<T> {
+  return valueOrThrow(
+    await inTransaction(
+      state,
+      "write",
+      { claims: NO_CLAIMS, role: "files" },
+      body
+    )
+  )
+}
 
 /**
  * Рядок прив'язки бази до бакета створюється один раз при старті, коли в
@@ -1982,14 +1852,9 @@ const INSTANCE_LIMITS = (state: RuntimeState) => ({
  * NOTHING`). Результату рантайм не тримає: відбиток читає `checkUpload`.
  */
 async function ensureInstanceRow(state: RuntimeState): Promise<void> {
-  await inShortTransaction(
-    state,
-    BEGIN_WRITE,
-    [INSTANCE_LIMITS(state), FILES_ROLE],
-    async (send) => {
-      await send({ text: INSTANCE_ENSURE, params: [] })
-    }
-  )
+  await inShortWrite(state, async ({ send }) => {
+    await send({ text: INSTANCE_ENSURE, params: [] })
+  })
 }
 
 const NO_BINDING = new FileStoreError(
@@ -2023,12 +1888,12 @@ async function readInstance(send: Send): Promise<string | null> {
  */
 async function fileInstance(state: RuntimeState): Promise<string> {
   rejectNested()
-  const instance = await inShortTransaction(
+  const instance = await inTransaction(
     state,
-    BEGIN_READ_ONLY,
-    [INSTANCE_LIMITS(state), FILES_ROLE],
-    readInstance
-  )
+    "read",
+    STORAGE_READ,
+    ({ send }) => readInstance(send)
+  ).then(valueOrThrow)
   if (instance === null) throw NO_BINDING
   return instance
 }

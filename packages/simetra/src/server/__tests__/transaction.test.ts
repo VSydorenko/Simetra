@@ -1,4 +1,5 @@
 import {
+  CommandFailure,
   PINNED_SESSION_SETTINGS,
   runtimeCatalogSchema,
   type CommandError,
@@ -6,13 +7,24 @@ import {
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createCommandRuntime } from "../runtime"
+import { CallJournal, inCall } from "../call-scope"
 import {
+  inTransaction as transaction,
   readSetupStatement,
+} from "../db-transaction"
+import {
+  NO_CLAIMS,
   runAfterCommit,
-  Transaction,
   type ClaimsText,
   type RuntimeState,
 } from "../transaction"
+import {
+  batchesOf,
+  databaseError,
+  recordingSink,
+  shape,
+  shapesOf,
+} from "./diagnostics-support"
 import { fakeDatabase, failureOf, type Answer } from "./fake-database"
 import {
   COMPANY,
@@ -104,17 +116,17 @@ describe("command transaction", () => {
   ])(
     "fails with command.internal and rolls back when the epoch is %s",
     async (_, rows) => {
-      const log = vi.fn()
+      const log = recordingSink()
       const { db, runtime } = await setup(
         (text) => (text === EPOCH.text ? { rows } : undefined),
-        { log }
+        { diagnostics: log }
       )
       expect(await failureOf(runtime.run(session, create))).toEqual({
         code: "command.internal",
       })
       expect(db.calls).not.toContainEqual(COMMIT)
-      expect(log).toHaveBeenCalledWith(
-        expect.objectContaining({ kind: "database" })
+      expect(shapesOf(log)).toContainEqual(
+        expect.objectContaining({ name: "runtime.database-error" })
       )
     }
   )
@@ -532,7 +544,9 @@ describe("command transaction", () => {
     expect(db.calls).toEqual([...attempt, ...attempt, ...attempt])
   })
 
-  it("fails when COMMIT answers ROLLBACK", async () => {
+  // Тег `≠ COMMIT` доводить, що якийсь оператор упав, а стан з'єднання
+  // невідомий: знищення, не повернення в пул (Р-368-7 (7)).
+  it("fails when COMMIT answers ROLLBACK and destroys the connection", async () => {
     let commits = 0
     // Перший `COMMIT` — транзакція створення рантайму.
     const { db, runtime, log } = await setup((text) =>
@@ -547,11 +561,46 @@ describe("command transaction", () => {
       createCall,
       EPOCH,
       COMMIT,
-      { release: false },
+      { release: true },
     ])
-    expect(log).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "database" })
+    expect(shapesOf(log)).toContainEqual(
+      expect.objectContaining({ name: "runtime.database-error" })
     )
+  })
+
+  // Рядок Р-368-7 (14): приймач отримує пакет після долі з'єднання й поза
+  // кадром команди, тож `run` з нього — звичайна нова команда (було: хост-
+  // журнал на відповіді `COMMIT` — вкладений виклик, `command.nested`).
+  it("a sink that calls run after a COMMIT failure starts a regular new command", async () => {
+    let commits = 0
+    // Перший `COMMIT` — транзакція створення рантайму.
+    const { db, runtime, log } = await setup((text) =>
+      text === "COMMIT" && commits++ === 1
+        ? {
+            error: Object.assign(new Error("read ECONNRESET"), {
+              code: "ECONNRESET",
+            }),
+          }
+        : undefined
+    )
+    const nested: Promise<unknown>[] = []
+    log.mockImplementation(() => {
+      if (nested.length === 0) {
+        nested.push(
+          runtime.run(session, create).catch((error: unknown) => error)
+        )
+      }
+    })
+    expect(await failureOf(runtime.run(session, create))).toEqual({
+      code: "command.unavailable",
+    })
+    const [again] = (await Promise.all(nested)) as { rows: unknown[] }[]
+    expect(again!.rows).toEqual([
+      { ref: ID, version: 1, code: "A", company: COMPANY },
+    ])
+    expect(
+      db.calls.filter((c) => "text" in c && c.text === "COMMIT")
+    ).toHaveLength(2)
   })
 
   // Запобіжники бази судять кінцевий стан, тож їхня відмова приходить
@@ -595,7 +644,7 @@ describe("command transaction", () => {
       code: "command.unavailable",
     })
     expect(db.calls).toEqual([{ connect: true }])
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
+    expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
   // Спека П4 §6.10: до `COMMIT` помилка без SQLSTATE, яку порт не назвав утратою
@@ -615,7 +664,7 @@ describe("command transaction", () => {
       createCall,
       { release: true },
     ])
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
+    expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
   it("maps a Node network error before COMMIT to command.unavailable and destroys the connection", async () => {
@@ -629,7 +678,7 @@ describe("command transaction", () => {
       code: "command.unavailable",
     })
     expect(db.calls.at(-1)).toEqual({ release: true })
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
+    expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
   // Доля транзакції вже вирішена: виняток звільнення — лише журнал.
@@ -654,7 +703,9 @@ describe("command transaction", () => {
       { ref: ID, version: 1, code: "A", company: COMPANY },
     ])
     expect(db.calls.at(-1)).toEqual({ release: false })
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: thrown }]])
+    expect(batchesOf(log)).toEqual([
+      [shape("runtime.release-error", { attempt: 1, error: thrown })],
+    ])
   })
 
   // `referenced` на `COMMIT` (спека П4 §6.10): відкладений FK після видалення не називає чужого
@@ -721,7 +772,7 @@ describe("command transaction", () => {
       ROLLBACK,
       { release: false },
     ])
-    expect(log).toHaveBeenCalledWith({ kind: "database", error: raw })
+    expect(shapesOf(log)).toContainEqual(databaseError(raw))
   })
 
   it.each([
@@ -743,8 +794,15 @@ describe("command transaction", () => {
       ROLLBACK,
       { release: false },
     ])
-    expect(log.mock.calls).toEqual([
-      [{ kind: "database", error: expect.any(Error) }],
+    expect(batchesOf(log)).toEqual([
+      [
+        {
+          name: "runtime.database-error",
+          attempt: 1,
+          database: {},
+          cause: expect.objectContaining({ kind: "exception" }),
+        },
+      ],
     ])
   })
 
@@ -770,7 +828,7 @@ describe("command transaction", () => {
       code: "command.internal",
     })
     expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: boom }]])
+    expect(batchesOf(log)).toEqual([[databaseError(boom)]])
   })
 
   it("puts the row id as the scope of a scope root", async () => {
@@ -1154,7 +1212,7 @@ describe("scope root creation", () => {
         runtime.run(session, { action: "create", object: BRANCH })
       )
     ).toEqual({ code: "command.internal" })
-    expect(log).toHaveBeenCalled()
+    expect(shapesOf(log)).not.toEqual([])
   })
 })
 
@@ -1552,36 +1610,65 @@ describe("retry pause", () => {
 })
 
 describe("statement queue", () => {
+  const WRITE = { claims: NO_CLAIMS, role: "command" as const }
+  // Транзакція — у власному виклику рантайму (Р-368-16).
+  const inTransaction: typeof transaction = (...args: unknown[]) =>
+    inCall(
+      () => undefined,
+      () => (transaction as (...a: unknown[]) => Promise<unknown>)(...args)
+    ) as never
+  const stateOf = (db: ReturnType<typeof fakeDatabase>) =>
+    ({
+      database: db.database,
+      catalog,
+      budgetMs: 60_000,
+      lockTimeoutMs: 5_000,
+      maxAttempts: 1,
+    }) as unknown as RuntimeState
+
   it("closes at the first failure: later units never reach the port", async () => {
     const db = fakeDatabase({
       query: (text): Answer =>
         text === "first" ? { error: { code: "XX000", message: "x" } } : {},
     })
-    const connection = await db.database.connect()
-    const state = { catalog, log: () => {} } as unknown as RuntimeState
-    const tx = new Transaction(connection, state, Infinity)
-    const first = tx.enqueue([{ text: "first", params: [] }])
-    const second = tx.enqueue([{ text: "second", params: [] }])
-    expect((await failureOf(first)).code).toBe("command.internal")
-    expect((await failureOf(second)).code).toBe("command.internal")
-    expect(db.calls).toEqual([{ connect: true }, { text: "first", params: [] }])
+    const outcome = await inTransaction(
+      stateOf(db),
+      "write",
+      WRITE,
+      async (tx) => {
+        const first = tx.enqueue([{ text: "first", params: [] }])
+        const second = tx.enqueue([{ text: "second", params: [] }])
+        expect((await failureOf(first)).code).toBe("command.internal")
+        expect((await failureOf(second)).code).toBe("command.internal")
+      }
+    )
+    expect(outcome).toEqual({
+      terminal: expect.objectContaining({
+        failure: new CommandFailure({ code: "command.internal" }),
+      }),
+      exit: "end",
+    })
+    const texts = db.calls.flatMap((c) => ("text" in c ? [c.text] : []))
+    expect(texts).toContain("first")
+    expect(texts).not.toContain("second")
+    expect(texts).not.toContain("COMMIT")
+    expect(texts.at(-1)).toBe("ROLLBACK")
   })
 
   it("runs units one after another", async () => {
-    const db = fakeDatabase({ query: () => undefined })
-    const connection = await db.database.connect()
-    const tx = new Transaction(
-      connection,
-      { catalog } as unknown as RuntimeState,
-      Infinity
+    const mine = new Set(["a", "b", "c"])
+    const db = fakeDatabase({
+      query: (text) => (mine.has(text) ? undefined : {}),
+    })
+    const done = inTransaction(stateOf(db), "write", WRITE, (tx) =>
+      Promise.all([
+        tx.enqueue([
+          { text: "a", params: [] },
+          { text: "b", params: [] },
+        ]),
+        tx.enqueue([{ text: "c", params: [] }]),
+      ])
     )
-    const done = Promise.all([
-      tx.enqueue([
-        { text: "a", params: [] },
-        { text: "b", params: [] },
-      ]),
-      tx.enqueue([{ text: "c", params: [] }]),
-    ])
     for (const expected of ["a", "b", "c"]) {
       const query = await db.next()
       expect(db.pending.map((q) => q.text)).toEqual([expected])
@@ -1594,7 +1681,8 @@ describe("statement queue", () => {
 describe("runAfterCommit", () => {
   it("runs every action even after a failing one and logs each failure", async () => {
     const order: string[] = []
-    const log = vi.fn()
+    const log = recordingSink()
+    const journal = new CallJournal("00000000-0000-4000-8000-000000000009", log)
     const boom = new Error("boom")
     await runAfterCommit(
       [
@@ -1608,12 +1696,15 @@ describe("runAfterCommit", () => {
         },
         () => order.push("c"),
       ],
-      log
+      journal
     )
+    journal.deliver()
     expect(order).toEqual(["a", "b", "c"])
-    expect(log.mock.calls).toEqual([
-      [{ kind: "afterCommit", error: boom }],
-      [{ kind: "afterCommit", error: boom }],
+    expect(batchesOf(log)).toEqual([
+      [
+        shape("runtime.after-commit-error", { error: boom }),
+        shape("runtime.after-commit-error", { error: boom }),
+      ],
     ])
   })
 })

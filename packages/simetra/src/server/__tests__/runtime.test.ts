@@ -6,7 +6,13 @@ import {
   runtimeCatalogSchema,
   type RuntimeObject,
 } from "simetra/model"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
+import {
+  batchesOf,
+  databaseError,
+  recordingSink,
+  shapesOf,
+} from "./diagnostics-support"
 import { ZodError } from "zod"
 import { createCommandRuntime, readRoleOf, sessionKind } from "../runtime"
 import { fakeDatabase, failureOf, type Answer } from "./fake-database"
@@ -74,12 +80,29 @@ const facts = (
   ],
 })
 const member = (role: string) => ({
-  text: "SELECT pg_catalog.pg_has_role(session_user, $1, 'SET') AS member",
+  text: `SELECT COALESCE((SELECT pg_catalog.pg_has_role(session_user, r.oid, 'SET')
+            FROM pg_catalog.pg_roles r WHERE r.rolname = $1), false) AS member`,
   params: [role],
 })
 // Ролі запиту профілю supabase за призначенням: `user`, далі `anonymous`.
 const MEMBER = member("authenticated")
 const MEMBER_ANON = member("anon")
+const MEMBER_FILES = member("simetra_files")
+// Факти про застосований каталог: схема й функція — `EXISTS`, а не помилка.
+const APPLIED_FACTS = {
+  text: `SELECT
+  EXISTS (SELECT FROM pg_catalog.pg_namespace n WHERE n.nspname = $1) AS schema_exists,
+  EXISTS (SELECT FROM pg_catalog.pg_proc p
+          JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = $1 AND p.proname = $2 AND p.pronargs = 0) AS function_exists`,
+  params: ["simetra", "applied_runtime_catalog"],
+}
+/** Факти каталогу: схема й функція є / немає. */
+const catalogFacts = (schema: boolean, fn: boolean): Answer => ({
+  rows: [
+    { schema_exists: schema ? "t" : "f", function_exists: fn ? "t" : "f" },
+  ],
+})
 const ROLE = { text: 'SET LOCAL ROLE "simetra_command"', params: [] }
 const FILES_ROLE = { text: 'SET LOCAL ROLE "simetra_files"', params: [] }
 const APPLIED = {
@@ -106,17 +129,19 @@ function create(
       override(text, params) ??
       (text === FACTS.text
         ? facts()
-        : text === APPLIED.text
-          ? applied(catalog)
-          : text === MEMBER.text
-            ? { rows: [{ member: "t" }] }
-            : {}),
+        : text === APPLIED_FACTS.text
+          ? catalogFacts(true, true)
+          : text === APPLIED.text
+            ? applied(catalog)
+            : text === MEMBER.text
+              ? { rows: [{ member: "t" }] }
+              : {}),
   })
-  const log = vi.fn()
+  const log = recordingSink()
   const runtime = createCommandRuntime({
     database: db.database,
     catalog,
-    log,
+    diagnostics: log,
     ...options,
   })
   return { db, runtime, log }
@@ -132,8 +157,10 @@ describe("createCommandRuntime", () => {
       FACTS,
       MEMBER,
       MEMBER_ANON,
+      MEMBER_FILES,
       FILES_ROLE,
       ROLE,
+      APPLIED_FACTS,
       APPLIED,
       COMMIT,
       { release: false },
@@ -210,20 +237,17 @@ describe("createCommandRuntime", () => {
     })
   })
 
-  it("judges the login facts again in the transaction after 42704 on the anonymous role", async () => {
-    let judged = 0
+  // Роль, якої немає в базі, — факт `false`, а не помилка: другої транзакції
+  // з повторним судом фактів немає.
+  it("reads a request role absent from the database as a fact in the same transaction", async () => {
     const { db, runtime } = create((text, params) =>
-      text === FACTS.text
-        ? judged++ === 0
-          ? facts()
-          : facts("bypassrls")
-        : text === MEMBER.text && params[0] === "anon"
-          ? { error: { code: "42704", message: "x" } }
-          : undefined
+      text === MEMBER.text && params[0] === "anon"
+        ? { rows: [{ member: "f" }] }
+        : undefined
     )
     expect(await failureOf(runtime)).toEqual({
-      code: "command.privileged-login",
-      reason: "bypassrls",
+      code: "command.read-role-missing",
+      role: "anon",
     })
     expect(db.calls).toEqual([
       { connect: true },
@@ -231,12 +255,12 @@ describe("createCommandRuntime", () => {
       FACTS,
       MEMBER,
       MEMBER_ANON,
-      ROLLBACK,
-      { release: false },
-      { connect: true },
-      BEGIN,
-      FACTS,
-      ROLLBACK,
+      MEMBER_FILES,
+      FILES_ROLE,
+      ROLE,
+      APPLIED_FACTS,
+      APPLIED,
+      COMMIT,
       { release: false },
     ])
   })
@@ -251,7 +275,7 @@ describe("createCommandRuntime", () => {
         text === FACTS.text ? answer : undefined
       )
       expect(await failureOf(runtime)).toEqual({ code: "command.internal" })
-      expect(log).toHaveBeenCalledTimes(1)
+      expect(shapesOf(log)).toHaveLength(1)
       expect(db.calls).toEqual([
         { connect: true },
         BEGIN,
@@ -261,6 +285,58 @@ describe("createCommandRuntime", () => {
       ])
     }
   )
+
+  // Відкат доведено лише тегом `ROLLBACK`: інший тег — стан з'єднання
+  // невідомий, і воно не повертається в пул.
+  it("destroys the connection when ROLLBACK after a refused login answers another tag", async () => {
+    const { db, runtime } = create((text) =>
+      text === FACTS.text
+        ? facts("owner")
+        : text === "ROLLBACK"
+          ? { command: "COMMIT" }
+          : undefined
+    )
+    expect(await failureOf(runtime)).toEqual({
+      code: "command.privileged-login",
+      reason: "owner",
+    })
+    expect(db.calls).toEqual([
+      { connect: true },
+      BEGIN,
+      FACTS,
+      ROLLBACK,
+      { release: true },
+    ])
+  })
+
+  it.each<[string, Answer]>([
+    ["no row", { rows: [] }],
+    [
+      "a fact that is not t or f",
+      { rows: [{ schema_exists: "t", function_exists: null }] },
+    ],
+  ])(
+    "refuses catalog facts with %s as command.internal and logs it",
+    async (_, answer) => {
+      const { runtime, log } = create((text) =>
+        text === APPLIED_FACTS.text ? answer : undefined
+      )
+      expect(await failureOf(runtime)).toEqual({ code: "command.internal" })
+      expect(shapesOf(log)).toHaveLength(1)
+    }
+  )
+
+  // Запобіжник сесії в тілі: `25P04` — не збій бази, а закрита сесія.
+  it("maps a session timeout in the body to command.timeout and destroys the connection", async () => {
+    const { db, runtime, log } = create((text) =>
+      text === ROLE.text
+        ? { error: { code: "25P04", message: "transaction timeout" } }
+        : undefined
+    )
+    expect(await failureOf(runtime)).toEqual({ code: "command.timeout" })
+    expect(log).not.toHaveBeenCalled()
+    expect(db.calls.at(-1)).toEqual({ release: true })
+  })
 
   // Старт судить каталог, а не хеш знімка: зміна, якої каталог хоста не
   // бачить, хоста не зупиняє (П4 §6.3).
@@ -303,20 +379,18 @@ describe("createCommandRuntime", () => {
 
   it.each([
     ["no marker row", "not-applied", { rows: [{ applied: null }] }],
-    [
-      "no platform schema (3F000)",
-      "not-applied",
-      { error: { code: "3F000", message: "x" } },
-    ],
+    ["no platform schema", "not-applied", catalogFacts(false, false)],
     ["a marker without a catalog", "catalog-not-recorded", applied(null)],
-    [
-      "no catalog function (42883)",
-      "catalog-not-recorded",
-      { error: { code: "42883", message: "x" } },
-    ],
+    ["no catalog function", "catalog-not-recorded", catalogFacts(true, false)],
   ])("rejects %s as %s with applied null", async (_, reason, answer) => {
+    // Факти про схему й функцію ведуть до відмови без виклику функції;
+    // рядок без marker — відповідь самої функції.
+    const facts =
+      "rows" in answer && "schema_exists" in (answer.rows?.[0] ?? {})
     const { db, runtime } = create((text) =>
-      text === APPLIED.text ? (answer as Answer) : undefined
+      text === (facts ? APPLIED_FACTS.text : APPLIED.text)
+        ? (answer as Answer)
+        : undefined
     )
     expect(await failureOf(runtime)).toEqual({
       code: "command.model-mismatch",
@@ -329,10 +403,12 @@ describe("createCommandRuntime", () => {
       FACTS,
       MEMBER,
       MEMBER_ANON,
+      MEMBER_FILES,
       FILES_ROLE,
       ROLE,
-      APPLIED,
-      "error" in answer ? ROLLBACK : COMMIT,
+      APPLIED_FACTS,
+      ...(facts ? [] : [APPLIED]),
+      COMMIT,
       { release: false },
     ])
   })
@@ -352,7 +428,7 @@ describe("createCommandRuntime", () => {
         text === APPLIED.text ? answer : undefined
       )
       expect(await failureOf(runtime)).toEqual({ code: "command.internal" })
-      expect(log).toHaveBeenCalledTimes(1)
+      expect(shapesOf(log)).toHaveLength(1)
     }
   )
 
@@ -362,7 +438,6 @@ describe("createCommandRuntime", () => {
     (text: string, params: readonly (string | null)[]) =>
       text === MEMBER.text && params[0] === role ? answer : undefined
   const NOT_MEMBER: Answer = { rows: [{ member: "f" }] }
-  const ABSENT: Answer = { error: { code: "42704", message: "x" } }
 
   it.each(["authenticated", "anon"])(
     "rejects a missing membership in %s with the role",
@@ -375,28 +450,25 @@ describe("createCommandRuntime", () => {
     }
   )
 
-  it("treats a request role absent from the database (42704) as missing", async () => {
-    const absent = onMember("authenticated", ABSENT)
+  // Роль, якої немає в базі, `COALESCE` дає `false`: той самий результат, що й
+  // без членства, і в тій самій транзакції (немає `42704`, немає другого кола).
+  it("treats a request role absent from the database as missing, in one transaction", async () => {
+    const absent = onMember("authenticated", { rows: [{ member: "f" }] })
     const { db, runtime } = create(absent)
     expect(await failureOf(runtime)).toEqual({
       code: "command.read-role-missing",
       role: "authenticated",
     })
-    // Перервана транзакція — решту ролей і хеш звіряє друга, без ролі, якої
-    // немає.
     expect(db.calls).toEqual([
       { connect: true },
       BEGIN,
       FACTS,
       MEMBER,
-      ROLLBACK,
-      { release: false },
-      { connect: true },
-      BEGIN,
-      FACTS,
       MEMBER_ANON,
+      MEMBER_FILES,
       FILES_ROLE,
       ROLE,
+      APPLIED_FACTS,
       APPLIED,
       COMMIT,
       { release: false },
@@ -404,34 +476,6 @@ describe("createCommandRuntime", () => {
     await expect(
       create(absent, { readFallback: true }).runtime
     ).resolves.toHaveProperty("run")
-  })
-
-  it("rejects the anonymous role absent from the database (42704) after checking the user role", async () => {
-    const { db, runtime } = create(onMember("anon", ABSENT), {
-      readFallback: true,
-    })
-    expect(await failureOf(runtime)).toEqual({
-      code: "command.read-role-missing",
-      role: "anon",
-    })
-    expect(db.calls).toEqual([
-      { connect: true },
-      BEGIN,
-      FACTS,
-      MEMBER,
-      MEMBER_ANON,
-      ROLLBACK,
-      { release: false },
-      { connect: true },
-      BEGIN,
-      FACTS,
-      MEMBER,
-      FILES_ROLE,
-      ROLE,
-      APPLIED,
-      COMMIT,
-      { release: false },
-    ])
   })
 
   it("lets readFallback replace the missing user membership", async () => {
@@ -457,15 +501,15 @@ describe("createCommandRuntime", () => {
       query: () => ({}),
       connect: () => ({ error: raw }),
     })
-    const log = vi.fn()
+    const log = recordingSink()
     const runtime = createCommandRuntime({
       database: db.database,
       catalog,
-      log,
+      diagnostics: log,
     })
     expect(await failureOf(runtime)).toEqual({ code: "command.unavailable" })
     expect(db.calls).toEqual([{ connect: true }])
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
+    expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
   // Спека П4 §6.10: без SQLSTATE і без утрати з'єднання — вада драйвера чи T3, не
@@ -482,12 +526,14 @@ describe("createCommandRuntime", () => {
       FACTS,
       MEMBER,
       MEMBER_ANON,
+      MEMBER_FILES,
       FILES_ROLE,
       ROLE,
+      APPLIED_FACTS,
       APPLIED,
       { release: true },
     ])
-    expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
+    expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
   it("maps a refused SET LOCAL ROLE to command.internal and logs it", async () => {
@@ -496,13 +542,14 @@ describe("createCommandRuntime", () => {
       text === ROLE.text ? { error: raw } : undefined
     )
     expect(await failureOf(runtime)).toEqual({ code: "command.internal" })
-    expect(log).toHaveBeenCalledWith({ kind: "database", error: raw })
+    expect(shapesOf(log)).toContainEqual(databaseError(raw))
     expect(db.calls).toEqual([
       { connect: true },
       BEGIN,
       FACTS,
       MEMBER,
       MEMBER_ANON,
+      MEMBER_FILES,
       FILES_ROLE,
       ROLE,
       ROLLBACK,
@@ -510,12 +557,10 @@ describe("createCommandRuntime", () => {
     ])
   })
 
-  // І20: брак членства `simetra_files` — відмова старту з названою роллю
-  it("refuses at startup with the named role when SET LOCAL ROLE of the files role is denied", async () => {
-    const raw = { code: "42501", message: "permission denied to set role" }
-    const { db, runtime, log } = create((text) =>
-      text === FILES_ROLE.text ? { error: raw } : undefined
-    )
+  // І20: брак членства `simetra_files` — факт, відмова старту з названою
+  // роллю; `SET LOCAL ROLE` до відмови не доходить.
+  it("refuses at startup with the named role when the login is no member of the files role", async () => {
+    const { db, runtime, log } = create(onMember("simetra_files", NOT_MEMBER))
     expect(await failureOf(runtime)).toEqual({
       code: "command.read-role-missing",
       role: "simetra_files",
@@ -527,7 +572,7 @@ describe("createCommandRuntime", () => {
       FACTS,
       MEMBER,
       MEMBER_ANON,
-      FILES_ROLE,
+      MEMBER_FILES,
       ROLLBACK,
       { release: false },
     ])
@@ -598,11 +643,13 @@ describe("an object without operations", () => {
       query: (text) =>
         text === FACTS.text
           ? facts()
-          : text === APPLIED.text
-            ? applied(readOnlyCatalog)
-            : text === MEMBER.text
-              ? { rows: [{ member: "t" }] }
-              : {},
+          : text === APPLIED_FACTS.text
+            ? catalogFacts(true, true)
+            : text === APPLIED.text
+              ? applied(readOnlyCatalog)
+              : text === MEMBER.text
+                ? { rows: [{ member: "t" }] }
+                : {},
     })
     const runtime = await createCommandRuntime({
       database: db.database,

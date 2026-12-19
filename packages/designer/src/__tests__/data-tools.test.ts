@@ -12,6 +12,9 @@ import {
 import {
   RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME,
   ROW_VERSION_EPOCH_FUNCTION_NAME,
+  causeOf,
+  diagnosticEventSchema,
+  type DiagnosticEvent,
   type RuntimeCatalog,
 } from "simetra/model"
 import type { CommandDatabase } from "simetra/server"
@@ -39,7 +42,7 @@ import { createMcpServer } from "../mcp/server"
 import {
   dataCommandTool,
   dataReadTool,
-  logRuntimeEntry,
+  runtimeDiagnostics,
   summarizeData,
   warningsFor,
   withCreateIds,
@@ -97,6 +100,9 @@ function answer(
 ): Answer {
   if (text.includes("applied_runtime_catalog"))
     return { rows: [{ applied: JSON.stringify({ catalog: applied }) }] }
+  // Факти про схему й функцію каталогу: база застосована.
+  if (text.includes("AS function_exists"))
+    return { rows: [{ schema_exists: "t", function_exists: "t" }] }
   // Факти ролі входу рантайму — раніше за членство: той самий `pg_has_role`
   // у тексті; роль входу без жодного привілею.
   if (text.includes("AS provider_login"))
@@ -751,18 +757,64 @@ describe("data tools", TOOL_PIPELINE, () => {
     })
   })
 
-  it("the runtime log keeps a table name with a line break on one line", () => {
+  it("the runtime sink keeps a table name with a line break on one line", () => {
     const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
-    logRuntimeEntry({
-      kind: "database",
-      error: Object.assign(new Error("boom"), {
-        code: "23505",
-        table: "gauge\nsimetra: forged line",
-      }),
+    const error = Object.assign(new Error("boom"), {
+      code: "23505",
+      table: "gauge\nsimetra: forged line",
     })
+    const event = runtimeEvent({
+      name: "runtime.database-error",
+      database: { sqlstate: "23505", table: error.table },
+    })
+    runtimeDiagnostics([{ event, cause: causeOf(error) }])
     const out = write.mock.calls.map((c) => String(c[0])).join("")
-    expect(out.split("\n").filter((line) => line !== "")).toHaveLength(1)
-    expect(out).toContain(JSON.stringify("gauge\nsimetra: forged line"))
+    const lines = out.split("\n").filter((line) => line !== "")
+    expect(lines).toHaveLength(1)
+    // Рядок — подія цілком, без причини бази.
+    expect(JSON.parse(lines[0]!)).toEqual(event)
+  })
+
+  it("the runtime sink adds name and message of a hook exception, one line per event", () => {
+    const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+    const hook = runtimeEvent({
+      name: "runtime.hook-error",
+      attempt: 1,
+      object: "00000000-0000-4000-8000-000000000002",
+      phase: 0,
+    })
+    const late = runtimeEvent({ name: "runtime.late-action", attempt: 1 })
+    runtimeDiagnostics([
+      { event: hook, cause: causeOf(new TypeError("hook broke")) },
+      { event: late },
+    ])
+    const lines = write.mock.calls.map((c) => String(c[0]))
+    expect(lines.every((line) => line.endsWith("\n"))).toBe(true)
+    expect(lines.map((line) => JSON.parse(line) as unknown)).toEqual([
+      { ...hook, cause: { name: "TypeError", message: "hook broke" } },
+      late,
+    ])
+  })
+
+  it("the runtime sink prints no cause for a hook-error whose cause is a database error", () => {
+    const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+    const hook = runtimeEvent({
+      name: "runtime.hook-error",
+      attempt: 1,
+      object: "00000000-0000-4000-8000-000000000002",
+      phase: 0,
+    })
+    const error = Object.assign(
+      new Error("Key (name)=(secret) already exists"),
+      {
+        code: "23505",
+      }
+    )
+    runtimeDiagnostics([{ event: hook, cause: causeOf(error) }])
+    const lines = write.mock.calls.map((c) => String(c[0]))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).not.toContain("secret")
+    expect(JSON.parse(lines[0]!) as unknown).toEqual(hook)
   })
 
   it.each([
@@ -836,20 +888,69 @@ describe("data tools", TOOL_PIPELINE, () => {
     expect(sent).toMatchObject({ sub: AS, act: { sub: AGENT } })
   })
 
-  it("the runtime log writes no database text", () => {
+  // Шлях рантайму до stderr: SQLSTATE і таблицю кладе T3 з помилки драйвера,
+  // текст і `detail` бази на stderr не йдуть.
+  it("a runtime database error reaches stderr through the sink with its SQLSTATE and no database text", async () => {
     const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
-    logRuntimeEntry({
-      kind: "database",
-      error: Object.assign(
-        new Error(`password authentication failed for user ${MARKER}`),
-        { code: "28P01", detail: `Key (login)=(${MARKER}) exists.` }
-      ),
+    const refused = Object.assign(new Error(`internal error near ${MARKER}`), {
+      code: "XX000",
+      table: "gauge",
+      detail: `Key (code)=(${MARKER}) is odd.`,
     })
+    const { resource } = stubData({
+      script: (text) =>
+        text.includes(" AS row ") ? { error: refused } : answer(text),
+    })
+    const r = await invoke(dataReadTool, readGauge, options(resource))
+    expect(r.ok).toBe(false)
+    const lines = write.mock.calls
+      .map((c) => String(c[0]))
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line) as DiagnosticEvent)
+    expect(lines).toEqual([
+      expect.objectContaining({
+        name: "runtime.database-error",
+        database: { sqlstate: "XX000", table: "gauge" },
+      }),
+    ])
+    expect(write.mock.calls.map((c) => String(c[0])).join("")).not.toContain(
+      MARKER
+    )
+  })
+
+  it("the runtime sink writes no database text", () => {
+    const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+    const error = Object.assign(
+      new Error(`password authentication failed for user ${MARKER}`),
+      { code: "28P01", detail: `Key (login)=(${MARKER}) exists.` }
+    )
+    runtimeDiagnostics([
+      {
+        event: runtimeEvent({
+          name: "runtime.database-error",
+          database: { sqlstate: "28P01" },
+        }),
+        cause: causeOf(error),
+      },
+    ])
     const out = write.mock.calls.map((c) => String(c[0])).join("")
     expect(out).toContain("28P01")
     expect(out).not.toContain(MARKER)
   })
 })
+
+/** Подія рантайму для приймача designer: загальні поля й поля за іменем. */
+function runtimeEvent(fields: Partial<DiagnosticEvent>): DiagnosticEvent {
+  return diagnosticEventSchema.parse({
+    schema: 1,
+    eventId: "00000000-0000-4000-8000-000000000001",
+    time: "2026-12-18T10:00:00.000Z",
+    severity: "error",
+    source: "server",
+    callId: "00000000-0000-4000-8000-000000000003",
+    ...fields,
+  })
+}
 
 /** Факти безпечної ролі входу на базі розробника. */
 const SAFE_FACTS = {

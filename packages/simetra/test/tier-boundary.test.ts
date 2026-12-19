@@ -811,6 +811,38 @@ describe("tier zones", () => {
     })
   })
 
+  // Р-368-14: `no-floating-promises` з `ignoreVoid: false` на `src/server`;
+  // обіцянку в змінній і хук споживача лінт не бачить (гарантія — `#finish`).
+  describe("T3 typed lint", () => {
+    const FILE = "src/server/__fixture.ts"
+    const RULE = "@typescript-eslint/no-floating-promises"
+    it.each([
+      ["a bare call", "async function f() {}\nf()\n"],
+      ["a void call", "async function f() {}\nvoid f()\n"],
+      [
+        "void send(a).then(...)",
+        "declare const send: (s: string) => Promise<number>\nvoid send('a').then(() => 1)\n",
+      ],
+    ])("%s is a floating promise", async (_name, code) => {
+      expect(await ruleIds(code, FILE)).toContain(RULE)
+    })
+
+    it("an awaited call is clean", async () => {
+      const code =
+        "async function f() {}\nasync function g() {\n  await f()\n}\nexport { g }\n"
+      expect(await ruleIds(code, FILE)).not.toContain(RULE)
+    })
+
+    it("a void call stays allowed outside src/server (src/data keeps the default ignoreVoid)", async () => {
+      expect(
+        await ruleIds(
+          "async function f() {}\nvoid f()\n",
+          "src/data/__fixture.ts"
+        )
+      ).not.toContain(RULE)
+    })
+  })
+
   it("ui does not import simetra/data/supabase or relative data", async () => {
     for (const spec of [
       "simetra/data/supabase",
