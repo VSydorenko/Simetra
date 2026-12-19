@@ -1648,7 +1648,7 @@ describe("CommandRuntime: частина rights", () => {
       })
       expect(result.items[1]!.ok).toBe(true)
       expect(shapesOf(log)).toContainEqual(
-        expect.objectContaining({ name: "runtime.database-error" })
+        expect.objectContaining({ name: "runtime.database-error", attempt: 1 })
       )
       expect(db.calls.at(-2)).toEqual(COMMIT)
     }

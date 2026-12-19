@@ -248,7 +248,7 @@ describe("modes read and snapshot", () => {
     }
   )
 
-  // Ручка тіла — поле рядка: читання бачить лише відправник і `asRole`, а не
+  // Ручка тіла — поле рядка: читання бачить лише відправник, `asRole` і `record`, а не
   // чергу з `abort`, `close` і полями спроби команди.
   it.each(["read", "snapshot"] as const)(
     "%s: the body gets only send, asRole and record, not the queue",

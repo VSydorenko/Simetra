@@ -741,7 +741,7 @@ class Transaction implements TransactionHandle {
       )
     )
 
-  /** Обмежений вигляд для режимів читання: лише відправник і `asRole`. */
+  /** Обмежений вигляд для режимів читання: відправник, `asRole` і запис у журнал виклику. */
   body(): ShellBody {
     return { send: this.send, asRole: this.asRole, record: this.record }
   }
