@@ -61,9 +61,10 @@ Parent: [Технологічний журнал, зріз А](2026-12-18-tech-j
 `sessionClaimsSchema` у серіалізаторі T3): текст, що йде в `set_config`,
 розбирають заново, і з нього беруть вид і поля (`userId`, `agentClient`,
 `pin`, `initiator` — кожне лише коли проходить свою схему). `actor` є лише в
-події виклику, чиї claims дійшли до бази; виклик без сесії (`start`, `reconcileFiles`,
+події виклику, чиї claims прийняв серіалізатор `claimsText` (зокрема й
+тоді, коли виклик відмовив після нього, до бази); виклик без сесії (`start`, `reconcileFiles`,
 `bindFileStore`, `rebindFileStore`, `principalEnroll`, `principalSession`,
-`systemSession`), з відхиленою сесією чи відмовою до бази — без `actor`. Ефективного користувача судить база (`current_user_id()`), тож
+`systemSession`), з відхиленою сесією чи відмовою до серіалізатора — без `actor`. Ефективного користувача судить база (`current_user_id()`), тож
 `userId` події — твердження сесії, а не доказ. Людина в події — лише UUID,
 ніколи ім'я чи email.
 
@@ -239,7 +240,7 @@ CommandRuntime` повертає вид того самого рантайму, 
 `reason: "request-id"`.
 
 **Атрибуція.** Поле `actor` кожної події виклику T3 будує з claims, які
-отримала база (§5.1). `systemSession(userId, { initiator? })` кладе
+прийняв серіалізатор T3 (§5.1). `systemSession(userId, { initiator? })` кладе
 `initiator` у claims; недійсний `initiator` — відмова `command.invalid`
 `reason: "initiator"`; поза службовою сесією поле `initiator` claims
 відхиляє.

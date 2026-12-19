@@ -313,7 +313,7 @@ export class CallJournal {
     }
   }
 
-  /** Claims, що дійшли до бази в цьому виклику; без них `actor` немає. */
+  /** Claims, які прийняв серіалізатор у цьому виклику; без них `actor` немає. */
   get claims(): SessionClaims | undefined {
     return this.#claims
   }
@@ -465,7 +465,7 @@ export function noteSentClaims(sent: unknown): void {
 }
 
 /**
- * `actor` з claims, які отримала база (спека §5.1): `system` → `system`,
+ * `actor` з claims, які прийняв серіалізатор T3 (спека §5.1): `system` → `system`,
  * `principal_key` → `machine`, `act` → `agent`, claim анонімності провайдера
  * → `anonymous`, інакше `human`. Кожне поле — лише коли проходить свою схему:
  * `sub`, що не UUID (пошта), законний для провайдера, але в подію не йде.
