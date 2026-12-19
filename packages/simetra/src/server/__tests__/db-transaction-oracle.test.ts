@@ -1260,11 +1260,15 @@ const eagerCombos = (): Eager[] => {
             if (!stateApplies(mode, exit, state, clock)) continue
             for (const seed of seedsOf(state)) {
               out.push({ mode, site: "body", exit, state, late, clock, seed })
-              // Пізня дія з коду поза кадром команди (лише `write`).
+              // Пізня дія з коду поза кадром команди (лише `write`). Одне
+              // зерно: приймач кличе лише область виклику (страж джерел), тож
+              // «поза кадром» не живить петлю журналу, а порядок подій цього
+              // виміру від зерна не залежить.
               if (
                 late !== undefined &&
                 isWrite(mode) &&
-                clock === "in-budget"
+                clock === "in-budget" &&
+                seed === 1
               ) {
                 out.push({
                   mode,

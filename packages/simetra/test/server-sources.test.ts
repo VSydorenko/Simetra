@@ -325,6 +325,118 @@ describe("src/server sources", () => {
     expect(hits).toEqual([])
   })
 
+  // Р-368-16: приймач діагностики (`DiagnosticSink`) викликає лише область
+  // виклику — одне місце доставки пакета, поза транзакцією й кадром команди.
+  // Колбека журналу (`log(`, `state.log`) у T3 більше немає: запис іде в буфер
+  // виклику. Файли `data-handler.ts` і `reconcile.ts` мають власну опцію `log`
+  // (межа Ж2/Ж3), перелік закріплений літералом: розширення змінює цей файл.
+  describe("diagnostics sink (call-scope.ts)", () => {
+    const CALL_SCOPE_FILE = "call-scope.ts"
+    const OWN_LOG_OPTION_FILES = ["data-handler.ts", "reconcile.ts"]
+    const fixture = (text: string) =>
+      ts.createSourceFile("fixture.ts", text, ts.ScriptTarget.Latest, true)
+
+    // Імена значень типу `DiagnosticSink`: за анотацією типу, за власною
+    // опцією `diagnostics` чи типовим приймачем. Обхід обфускацією
+    // (обчислюваний ключ) — не знахідка.
+    const sinkNames = (sf: ts.SourceFile): Set<string> => {
+      const names = new Set(["diagnostics"])
+      walk(sf, (n) => {
+        if (
+          (ts.isParameter(n) ||
+            ts.isVariableDeclaration(n) ||
+            ts.isPropertyDeclaration(n)) &&
+          ts.isIdentifier(n.name) &&
+          (n.type?.getText() === "DiagnosticSink" ||
+            (n.initializer !== undefined &&
+              /\b(?:diagnostics|defaultSink)\b/.test(n.initializer.getText())))
+        )
+          names.add(n.name.text)
+      })
+      return names
+    }
+    // Виклик приймача: `sink(…)`, `this.sink(…)`, `options.diagnostics(…)`.
+    const sinkCalls = (sf: ts.SourceFile): string[] => {
+      const names = sinkNames(sf)
+      const hits: string[] = []
+      walk(sf, (n) => {
+        if (!ts.isCallExpression(n)) return
+        const callee = n.expression
+        const name = ts.isIdentifier(callee)
+          ? callee.text
+          : ts.isPropertyAccessExpression(callee)
+            ? callee.name.text
+            : undefined
+        if (name !== undefined && names.has(name)) hits.push(n.getText())
+      })
+      return hits
+    }
+    // Колбек журналу: виклик `log(…)` і доступ `<стан>.log`.
+    const logHits = (sf: ts.SourceFile): string[] => {
+      const hits: string[] = []
+      walk(sf, (n) => {
+        if (
+          ts.isCallExpression(n) &&
+          ts.isIdentifier(n.expression) &&
+          n.expression.text === "log"
+        )
+          hits.push(n.getText())
+        if (
+          ts.isPropertyAccessExpression(n) &&
+          n.name.text === "log" &&
+          /^(?:this\.)?state$/.test(n.expression.getText())
+        )
+          hits.push(n.getText())
+      })
+      return hits
+    }
+
+    it("pins the files by literal", () => {
+      expect(CALL_SCOPE_FILE).toBe("call-scope.ts")
+      expect(files).toContain(CALL_SCOPE_FILE)
+      expect(OWN_LOG_OPTION_FILES).toEqual(["data-handler.ts", "reconcile.ts"])
+    })
+
+    it("calls the diagnostics sink only in the call scope", () => {
+      const hits = files
+        .filter((f) => f !== CALL_SCOPE_FILE)
+        .flatMap((f) => sinkCalls(parse(f)).map((h) => `${f}: ${h}`))
+      expect(hits).toEqual([])
+      // Опора: правило бачить справжній виклик у області виклику.
+      expect(sinkCalls(parse(CALL_SCOPE_FILE))).not.toEqual([])
+    })
+
+    it("has no log callback in the server", () => {
+      const hits = files
+        .filter((f) => !OWN_LOG_OPTION_FILES.includes(f))
+        .flatMap((f) => logHits(parse(f)).map((h) => `${f}: ${h}`))
+      expect(hits).toEqual([])
+    })
+
+    it("sees a sink call outside the scope and a log callback in fixtures", () => {
+      expect(
+        sinkCalls(
+          fixture(
+            "function f(sink: DiagnosticSink) { sink([]) }\n" +
+              "class C { constructor(private readonly out: DiagnosticSink) {} g() { this.out([]) } }\n" +
+              "const s = options.diagnostics ?? defaultSink\ns([])\n" +
+              "options.diagnostics([])"
+          )
+        )
+      ).toEqual([
+        "sink([])",
+        "this.out([])",
+        "s([])",
+        "options.diagnostics([])",
+      ])
+      expect(sinkCalls(fixture("function f(x: Foo) { x([]) }"))).toEqual([])
+      expect(
+        logHits(fixture("log(entry)\nstate.log(e)\nthis.state.log"))
+      ).toEqual(["log(entry)", "state.log", "this.state.log"])
+      expect(logHits(fixture("console.error(1)"))).toEqual([])
+    })
+  })
+
   // Р-368-8: страж оболонки транзакції (db-transaction.ts). Правила (а)–(ґ)
   // дивляться на форму коду; складений під час виконання текст ловить
   // перевірка відправника (`shellDefect`) — літерал-страж його не бачить, а
