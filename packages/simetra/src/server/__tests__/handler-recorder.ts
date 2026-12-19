@@ -1,21 +1,24 @@
 import type { DiagnosticRecord, DiagnosticSink } from "simetra/model"
+import { fullSink, recordsOf } from "./diagnostics-support"
 
 /**
- * Приймач-збирач обробника даних: записи в порядку доставки. `causes` — лише
- * причини дефектів (текст винятку живе тільки в `cause`, Р-Ж3-3).
+ * Приймач-збирач обробника даних поверх `fullSink` + `recordsOf`: кожна подія
+ * проходить схему. `causes` — лише причини дефектів (текст винятку живе тільки
+ * в `cause`, Р-Ж3-3). `records` — живий вигляд: читається в момент звернення.
  */
 export function handlerRecorder() {
-  const records: DiagnosticRecord[] = []
-  const diagnostics: DiagnosticSink = (batch) => {
-    records.push(...batch)
-  }
+  const sink = fullSink()
   return {
-    records,
-    diagnostics,
+    get records(): DiagnosticRecord[] {
+      return recordsOf(sink)
+    },
+    diagnostics: sink as DiagnosticSink,
     causes: () =>
-      records.flatMap((r) => (r.cause === undefined ? [] : [r.cause])),
+      recordsOf(sink).flatMap((r) => (r.cause === undefined ? [] : [r.cause])),
     events: (name = "data.request") =>
-      records.map((r) => r.event).filter((e) => e.name === name),
+      recordsOf(sink)
+        .map((r) => r.event)
+        .filter((e) => e.name === name),
   }
 }
 
