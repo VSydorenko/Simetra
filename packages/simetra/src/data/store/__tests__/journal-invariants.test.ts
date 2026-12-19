@@ -54,7 +54,7 @@ interface Made {
   seq: number
   values: Values
   base?: Values
-  method?: "update" | "line"
+  method?: JudgedCall["method"]
   line?: string
   seen?: number
   step?: number
@@ -398,6 +398,34 @@ describe("journal judges: the path of each exception (§5.13)", () => {
         ["cancel", undefined],
         ["dismiss", undefined],
       ])
+    })
+    it("a markDeletion conflict wants cancel only, in its own cell", () => {
+      const m = call({
+        seq: 0,
+        method: "markDeletion",
+        values: {},
+        status: { state: "conflict", cancel: noop },
+      })
+      expect(failedActions(m, row({ title: "x" }))).toEqual([])
+      const cells: (string | undefined)[] = []
+      judgeActions(
+        [m],
+        () => row({ title: "x" }),
+        (_j, _s, _p, _w, _path, cell) => cells.push(cell)
+      )
+      const cell = "markDeletion conflict"
+      expect(cells).toEqual([cell, cell, cell, undefined])
+      expect(
+        failedActions(
+          call({
+            seq: 0,
+            method: "markDeletion",
+            values: {},
+            status: { state: "conflict" },
+          }),
+          row({ title: "x" })
+        )
+      ).toEqual([["cancel", undefined]])
     })
     it("counts in the cell of the refusal each action the code can offer", () => {
       const cells: (string | undefined)[] = []

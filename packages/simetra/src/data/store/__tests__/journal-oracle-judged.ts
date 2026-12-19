@@ -188,6 +188,7 @@ const JUDGED_METHOD = {
   overwrite: "update",
   repeat: "update",
   line: "line",
+  markDeletion: "markDeletion",
 } as const satisfies Record<CallMethod, JudgedCall["method"]>
 
 const IN_FLIGHT: ReadonlySet<string> = new Set(["queued", "pending"])
@@ -307,6 +308,8 @@ export function journalJudges(): JournalJudges {
     }[] = []
 
     const j = (c: CallRecord) => judged.get(c)!
+    /** A call with field cells: `markDeletion` has none (§5.4 «та сама дія»). */
+    const fields = (c: CallRecord) => c.method !== "markDeletion"
     const fieldOf = (c: CallRecord) =>
       c.method === "line" ? undefined : Object.keys(c.values)[0]
     const adapt = (c: CallRecord): JudgedCall => {
@@ -314,8 +317,12 @@ export function journalJudges(): JournalJudges {
         JudgedCall,
         { state: JudgedState; inJournal: boolean }
       >()
-      for (const [p, state] of c.before)
-        before.set(j(p), { state, inJournal: facts.inJournal(p) })
+      // Поля виклику судяться лише над попередниками з полями: позначка
+      // клітинки не дає й відмови поля не покриває (як `core-model-judged.ts`).
+      if (fields(c))
+        for (const [p, state] of c.before)
+          if (fields(p))
+            before.set(j(p), { state, inJournal: facts.inJournal(p) })
       const own = new Set<JudgedCall>()
       recounted.set(c, own)
       return {
@@ -412,6 +419,8 @@ export function journalJudges(): JournalJudges {
         const replaced = [...made.before]
           .filter(
             ([p, state]) =>
+              fields(made) &&
+              fields(p) &&
               (state === "failed" ||
                 state === "conflict" ||
                 state === "unknown") &&
@@ -596,7 +605,10 @@ export function journalJudges(): JournalJudges {
         }
         acted = []
         const calls = all()
-        judgeCovered(calls, verdict)
+        judgeCovered(
+          calls.filter((c) => c.method !== "markDeletion"),
+          verdict
+        )
         judgeActions(calls, facts.rowOf, verdict)
         judgeSurface(calls, KEYS, facts.rowOf, verdict)
         judgeNoRun(calls, verdict)

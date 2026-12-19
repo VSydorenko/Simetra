@@ -69,7 +69,14 @@ export const LINE_VALUES: Readonly<Record<LineField, readonly unknown[]>> = {
 
 /** The write methods of the model as a caller (Р-864-2). */
 export type CallMethod =
-  "field" | "fields" | "command" | "line" | "overwrite" | "repeat"
+  | "field"
+  | "fields"
+  | "command"
+  | "line"
+  | "overwrite"
+  | "repeat"
+  /** `markDeletion`: no field cells (`journal-oracle-mark.ts`). */
+  | "markDeletion"
 
 /**
  * What a view showed the model with one status of a mutation: the action
@@ -474,9 +481,10 @@ export async function createJournalRun(options: JournalRunOptions) {
     if (made.mutation !== undefined) watchSettled(made, made.mutation)
     notify("called", made)
     const status = statusOf(made)
-    // `repeat` повторює запис шапки (В13); дельту рядка — ні.
+    // `repeat` повторює запис шапки (В13); дельту рядка й позначку — ні.
     if (
       made.method !== "line" &&
+      made.method !== "markDeletion" &&
       status?.error instanceof DataError &&
       status.error.code === "data.journal-full"
     )
@@ -879,6 +887,21 @@ export async function createJournalRun(options: JournalRunOptions) {
       case "command":
         command(KEYS[s.k % KEYS.length]!, s.values, s.version)
         break
+      case "mark": {
+        const k = KEYS[s.k % KEYS.length]!
+        const expectedVersion = shownVersion(k)
+        record(
+          {
+            method: "markDeletion",
+            key: k,
+            values: {},
+            baseValues: undefined,
+            expectedVersion,
+          },
+          () => core.markDeletion(TASK, k, s.mark, { expectedVersion })
+        )
+        break
+      }
       case "line":
         lineUpdate(LINES[s.line % LINES.length]!, s.field, s.value)
         break

@@ -16,7 +16,11 @@ import {
   type Step,
 } from "./journal-oracle-steps"
 import { unknownOverBound } from "./journal-facts"
-import { ACTION_CELLS, JOURNAL_EXCEPTIONS } from "./journal-invariants"
+import {
+  ACTION_CELLS,
+  JOURNAL_EXCEPTIONS,
+  type ActionCell,
+} from "./journal-invariants"
 import {
   EXCEPTION_JUDGES,
   NVP_STEPS,
@@ -25,6 +29,7 @@ import {
   journalJudges,
   resetJournalJudgements,
 } from "./journal-oracle-judged"
+import { MARK_SCENARIOS, MARK_STEPS } from "./journal-oracle-mark"
 import { STIMULI, SUB_STIMULI } from "./journal-oracle-tags"
 
 /*
@@ -78,6 +83,11 @@ const LINE_ERASED: readonly Step[] = [
   { t: "answer", pick: 0, how: "failed" },
   { t: "purge", k: 0 },
 ]
+
+/** The cells of the row `markDeletion` (§5.12): the property with marks judges them. */
+const MARK_CELLS: readonly ActionCell[] = ACTION_CELLS.filter((c) =>
+  c.startsWith("markDeletion ")
+)
 
 const judgementsOf = (step: (typeof STIMULI | typeof SUB_STIMULI)[number]) =>
   journalJudgements.steps[step]
@@ -138,10 +148,13 @@ describe("journal model (Б0 #864): the judges on every step", () => {
       // Головний гейт таблиці дій (§5.12): кожна клітинка «вид × стан ×
       // server» має вимогливе судження по діях. Закріплений сид клітинки
       // «дельта рядка, стерта» не досягає — її дає спрямований сценарій.
+      // Рядок `markDeletion` — у своєму прогоні (нижче).
       for (const beforeWrite of [false, true])
         await runJournal(LINE_ERASED, beforeWrite)
       expect(
-        ACTION_CELLS.filter((c) => journalJudgements.cells[c] === 0)
+        ACTION_CELLS.filter(
+          (c) => !MARK_CELLS.includes(c) && journalJudgements.cells[c] === 0
+        )
       ).toEqual([])
     },
     BUDGET_MS
@@ -506,6 +519,49 @@ describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
         ),
         { numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
       )
+    },
+    BUDGET_MS
+  )
+})
+
+describe("journal model (Б0 #864): markDeletion (§5.12)", () => {
+  it.each(Object.entries(MARK_SCENARIOS))(
+    "the judges hold on the scenario %s",
+    async (_name, steps) => {
+      for (const beforeWrite of [false, true])
+        await runJournal(steps, beforeWrite)
+    }
+  )
+
+  it(
+    "the judges hold on random steps with marks",
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(MARK_STEPS, fc.boolean(), (steps, beforeWrite) =>
+          modelRun(runJournal(steps, beforeWrite)).then(() => undefined)
+        ),
+        { numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
+      )
+    },
+    BUDGET_MS
+  )
+
+  // Позначка губить намір користувача, якщо дії хибні (#811): кожна клітинка
+  // рядка `markDeletion` має вимогливе судження дії, яку код може дати.
+  it(
+    "the pinned run with marks judges every cell of the row markDeletion",
+    async () => {
+      resetJournalJudgements()
+      await fc.assert(
+        fc.asyncProperty(MARK_STEPS, fc.boolean(), (steps, beforeWrite) =>
+          modelRun(runJournal(steps, beforeWrite)).then(() => undefined)
+        ),
+        { seed: PINNED_SEED, numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
+      )
+      expect(
+        MARK_CELLS.filter((c) => journalJudgements.cells[c] === 0)
+      ).toEqual([])
+      expect(unknownOverBound(journalJudgements.units)).toEqual([])
     },
     BUDGET_MS
   )

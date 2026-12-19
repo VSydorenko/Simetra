@@ -99,7 +99,7 @@ export const CORE_JUDGES = {
  */
 const JUDGED_ACTION = {
   update: { method: "update", fields: true },
-  markDeletion: { method: "update", fields: false },
+  markDeletion: { method: "markDeletion", fields: false },
   create: { method: "update", fields: false },
 } as const satisfies Record<
   WriteAction,

@@ -50,6 +50,8 @@ export type Step =
   | { t: "fields"; k: number; values: Values }
   | { t: "command"; k: number; values: Values; version: "shown" | "first" }
   | { t: "line"; line: number; field: LineField; value: unknown }
+  /** `markDeletion` of the key (`journal-oracle-mark.ts`): a call without field cells. */
+  | { t: "mark"; k: number; mark: boolean }
   /** The last call refused `data.journal-full`, again with its value and base. */
   | { t: "repeat" }
   | { t: "answer"; pick: number; how: AnswerHow }

@@ -101,8 +101,11 @@ export interface JudgedCall {
   readonly subject: object
   readonly seq: number
   readonly key: Key
-  /** A header `update` (with or without `baseValues`), or a line delta. */
-  readonly method: "update" | "line"
+  /**
+   * A header `update` (with or without `baseValues`), a line delta, or a
+   * `markDeletion` (no field cells: the field judges skip it).
+   */
+  readonly method: "update" | "line" | "markDeletion"
   /** The line of a delta. */
   readonly line: Key | undefined
   readonly values: Values
@@ -462,8 +465,8 @@ type ActionName = "retry" | "cancel" | "dismiss" | "overwrite"
  * The cells of the action table (§5.12): kind of mutation × state × whether
  * `server` is known. `server` tells the actions apart only for a one-field
  * header `update` with a base; for the other kinds `conflict` is one cell.
- * `markDeletion` and `perform` are kinds of the core runner (`perform` judges
- * as an `update`): the journal runner has neither.
+ * `perform` judges as an `update` (the core runner has it, the journal runner
+ * has not).
  */
 export const ACTION_CELLS = [
   "one-field failed",
@@ -479,6 +482,10 @@ export const ACTION_CELLS = [
   "line conflict",
   "line unknown",
   "line erased",
+  "markDeletion failed",
+  "markDeletion conflict",
+  "markDeletion unknown",
+  "markDeletion erased",
 ] as const
 export type ActionCell = (typeof ACTION_CELLS)[number]
 
@@ -489,7 +496,11 @@ const cellOf = (
   server: { readonly value: unknown } | undefined
 ): ActionCell => {
   const kind =
-    c.method === "line" ? "line" : oneFieldBased(c) ? "one-field" : "update"
+    c.method === "line" || c.method === "markDeletion"
+      ? c.method
+      : oneFieldBased(c)
+        ? "one-field"
+        : "update"
   const column = erased
     ? "erased"
     : state === "conflict" && kind === "one-field"
