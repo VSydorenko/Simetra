@@ -403,6 +403,24 @@ describe("references of the interface kinds to objects", () => {
     ).toEqual([])
   })
 
+  it("reports an unknown object of a command item and of a nested subsystem", async () => {
+    expect(
+      await errorsOf({
+        [MENU]: subsystem("Menu", 731, [
+          {
+            type: "command",
+            object: { kind: "Catalog", name: "Nope" },
+            command: uuid(732),
+          },
+          { type: "subsystem", subsystem: { kind: "Subsystem", name: "Gone" } },
+        ]),
+      })
+    ).toEqual([
+      `reference.unresolved ${MENU} /items/0/object`,
+      `reference.unresolved ${MENU} /items/1/subsystem`,
+    ])
+  })
+
   it("rejects a nested subsystem of another kind", async () => {
     expect(
       await errorsOf({
