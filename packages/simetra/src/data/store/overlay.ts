@@ -2646,7 +2646,9 @@ export function createOverlay(deps: {
       for (const field of Object.keys(entry.values)) owners.set(field, entry)
     }
     if (owners.size === 0) return NO_FIELD_MUTATIONS
-    const fields: Record<string, FieldMutation> = {}
+    // Без прототипу (як `NO_FIELD_MUTATIONS`): ім'я реквізиту `constructor`
+    // чи `__proto__` — звичайний ключ словника.
+    const fields = Object.create(null) as Record<string, FieldMutation>
     for (const [field, entry] of owners) fields[field] = carriedOf(entry, field)
     return Object.freeze(fields)
   }

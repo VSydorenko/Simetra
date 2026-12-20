@@ -86,9 +86,18 @@ const SHOWN: Readonly<
   Record<WritePolicy, (e: RowEntry) => Values | undefined>
 > = { await: visibleRow }
 
+/**
+ * A frozen record of field mutations without a prototype: an attribute may be
+ * named `constructor` or `toString`, and a lookup by its name must not find an
+ * inherited member.
+ */
+const fieldRecord = (
+  fields: Readonly<Record<string, FieldMutation>> = {}
+): Readonly<Record<string, FieldMutation>> =>
+  Object.freeze(Object.assign(Object.create(null) as object, fields))
+
 /** The `fields` of a row without a live mutation carrying a field. */
-export const NO_FIELD_MUTATIONS: Readonly<Record<string, FieldMutation>> =
-  Object.freeze({})
+export const NO_FIELD_MUTATIONS = fieldRecord()
 
 /** `next` when it holds other mutations than `prev`, else `prev` itself. */
 function shareFields(
@@ -103,7 +112,9 @@ function shareFields(
     names.every((name) => prev[name] === next[name])
   )
     return prev
-  return Object.isFrozen(next) ? next : Object.freeze({ ...next })
+  return Object.isFrozen(next) && Object.getPrototypeOf(next) === null
+    ? next
+    : fieldRecord(next)
 }
 
 // Варіант `hidden` не несе `stale` (І-870-1), а `writable` рядка з позначкою

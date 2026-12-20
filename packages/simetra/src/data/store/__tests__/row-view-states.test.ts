@@ -244,6 +244,27 @@ describe("RowView.fields: the field mutations of the key queue (§5.1, §5.2)", 
     expect(Object.isFrozen(fieldsOf(row))).toBe(true)
   })
 
+  // Імена реквізитів `constructor`, `toString` дозволені схемою: словник без
+  // прототипу не дає хосту успадкованої функції замість «мутації немає».
+  it("has no prototype: an attribute named constructor or toString has no inherited member", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    const empty = fieldsOf(rowOf(card))
+    expect(Object.getPrototypeOf(empty)).toBeNull()
+    expect(empty["constructor"]).toBeUndefined()
+    expect(empty["toString"]).toBeUndefined()
+    h.port.hold = true
+    const m = update(h, { title: "a" }, version)
+    await settle()
+    const carried = fieldsOf(rowOf(card))
+    expect(carried.title).toMatchObject({ id: m.id })
+    expect(Object.getPrototypeOf(carried)).toBeNull()
+    expect(carried["constructor"]).toBeUndefined()
+    expect(carried["toString"]).toBeUndefined()
+    h.port.release()
+    await m.settled
+  })
+
   it("queued and pending carry id, state and value; the newest entry owns the field", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
