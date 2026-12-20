@@ -37,7 +37,7 @@ Parent: [спека споживача поза монорепо](2026-11-30-con
   TO authenticated, simetra_command`), рядок пояснення `read_as_container`
   (`rights_explain`) і обчислювач T4. Межа тенанта діє (AND). Стеля агента (`<t>_agent`, спека прав Рх12) як
   `RESTRICTIVE` діятиме й на `read_as_container`; платформа її ще не будує.
-- **Клієнт.** Знімок прав клієнта (`rights_client_snapshot`, спека П4-B §9.1)
+- **Клієнт.** Знімок прав клієнта (`rights_client_snapshot`, [ядро даних клієнта](../../architecture/client-data.md) «Кеш прав клієнта»)
   отримує поле `heldContainers: [{ object, container, scope }]` з тієї самої функції;
   обчислювач T4 відповідає на `read` рядка контейнера за ним. Скоуп потрібен
   бар'єру пар T4 (скоуп, об'єкт): без нього власник контейнерної ролі втрачав
