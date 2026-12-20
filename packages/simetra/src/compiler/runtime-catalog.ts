@@ -522,7 +522,7 @@ function adoptedFactsOf(
 }
 
 /**
- * The kernel contract hash of a catalog entry (P4-B spec Рд12): SHA-256 of
+ * The kernel contract hash of a catalog entry (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): SHA-256 of
  * the canonical form of its operations — command functions and contexts.
  * An entry without operations hashes the empty form.
  */
@@ -751,7 +751,7 @@ function numberingOf(
 }
 
 /**
- * Контракт прав запису (спека П4-B §9.2) — з `RightsContract` і контракту
+ * Контракт прав запису (`docs/architecture/client-data.md` «Кеш прав клієнта») — з `RightsContract` і контракту
  * доступу основної таблиці. Носій — колонка основної таблиці
  * (`carrierColumn`), названа реквізитом шапки чи ключем: клієнт читає носій
  * із рядка сховища за логічним ім'ям.

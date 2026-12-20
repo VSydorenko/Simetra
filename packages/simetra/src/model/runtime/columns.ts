@@ -54,7 +54,7 @@ export interface WriteField {
  * not among them: the id and `expectedVersion` carry them. The server checks
  * the columns of a request by these fields (`objectColumns`), and the client
  * refuses any other name in `values` as a caller error before the transport,
- * so both judge by one list (P4-B spec §7.1, `docs/architecture/client-data.md`
+ * so both judge by one list (`docs/architecture/client-data.md`
  * «Звірка сумісності й контракт сесії»).
  */
 export function headerWriteFields(
@@ -85,7 +85,7 @@ export function sectionLineFields(
 
 /**
  * Column lists of a catalog object, derived from the shared part alone, so the
- * server and the client agree on them (P4-B spec §3).
+ * server and the client agree on them (`docs/architecture/client-data.md` «Клієнтський каталог»).
  */
 export function objectColumns(entry: CatalogEntry): ObjectColumns {
   const { attributes } = entry

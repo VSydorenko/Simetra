@@ -285,7 +285,7 @@ async function reach(
   expect(o.draft.current?.state ?? draftState(o.c)).toBe(state)
 }
 
-/** What takes the write away from the card (П4-D §5.2, §5.4, П4-B §6.4). */
+/** What takes the write away from the card (П4-D §5.2, §5.4, `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»). */
 const BLOCKERS: [string, (o: Opened) => Promise<void>][] = [
   [
     "isStale (несумісний клієнт)",

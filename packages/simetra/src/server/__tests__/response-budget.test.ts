@@ -828,7 +828,7 @@ describe("fitParts: частина rights", () => {
     rows: [linkRow(1, bytes)],
   })
 
-  // Спека П4-B §12: змінений знімок — корисні байти; зверху лише конверт.
+  // Спека якості клієнта (`docs/superpowers/specs/2026-12-20-client-quality-design.md` §5.3): змінений знімок — корисні байти; зверху лише конверт.
   it("змінений знімок з виміром на межі значень — відповідь ≤ 1,1 × знімка + 2 КіБ", async () => {
     const snapshot = canonicalSnapshot({
       userId: uuid(1),

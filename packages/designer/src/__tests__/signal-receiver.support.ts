@@ -82,7 +82,7 @@ import {
 } from "./rights-admin-commands.support"
 
 /**
- * Стенд транспорту й приймача (рядок «стенд сигналу» §12 П4-B, частина B5):
+ * Стенд транспорту й приймача (`docs/architecture/realtime.md` «Приймач», частина B5):
  * рантайм даних справжнього клієнта — `createDataRuntime`
  * над обробником даних розгорнутої цілі — з транспортом
  * `createCentrifugoTransport` до Centrifugo прогону. Токени — як у host-а:
@@ -388,7 +388,7 @@ export function describeSignalReceiver(
       throw error
     }
 
-    // Канали прав, які приймач тримає за знімком особи (П4-B §8.4): скоуп її
+    // Канали прав, які приймач тримає за знімком особи (`docs/architecture/realtime.md` «Підписки»): скоуп її
     // організації, глобальний і користувача — і без права `read`.
     const rightsChannelsOf = (org: Org, person: Person) => [
       channelTopic({ kind: "rights", scopeKindId: ORG_KIND_ID, scope: org.id }),
@@ -629,7 +629,7 @@ export function describeSignalReceiver(
       )
       await sleep(QUIET_MS)
       // Учасник без `read` тримає канали прав свого скоупу, глобальний і
-      // користувача (П4-B §8.4): права в скоупі можуть з'явитись; каналу змін — ні.
+      // користувача (`docs/architecture/realtime.md` «Підписки»): права в скоупі можуть з'явитись; каналу змін — ні.
       const rights = rightsChannelsOf(a, member)
       expect(c.channelCalls).toEqual(rights)
       expect(
@@ -1219,7 +1219,7 @@ export function describeSignalReceiver(
           ).toEqual([])
         }, 60_000)
 
-        // П4-B §6.2 правило 4 і §8.4: рядки скоупу прибирає заміна знімка — без `resume()`
+        // `docs/architecture/client-data.md` «Сховища, власність рядка й версія» («Втрата доступу»): рядки скоупу прибирає заміна знімка — без `resume()`
         // хоста. Поновлення токенів затримано, тож відмови каналів у кейсі
         // немає і `purge` дає лише знімок
         it("a membership deleted under a live subscription: the user signal re-reads the snapshot and the rows of the scope go without resume()", async () => {

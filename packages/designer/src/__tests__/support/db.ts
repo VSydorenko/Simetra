@@ -297,7 +297,7 @@ export async function withModelTarget<T>(
   if (testProvider() !== "postgres") {
     const desired = await desiredForApply(model)
     // Рядок епохи пише крок `versions` застосування, якого тінь рушія не
-    // проходить; без нього команда відкочується (спека П4-B §7.4).
+    // проходить; без нього команда відкочується (`docs/architecture/client-write.md` «Версія рядка»).
     return inTarget(desired.sql, desired.scope, async (url) => {
       await query(
         url,

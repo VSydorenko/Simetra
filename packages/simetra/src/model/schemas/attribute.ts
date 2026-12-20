@@ -111,7 +111,7 @@ export const presentationFlagsShape = {
 }
 
 /**
- * Типові `maxBytes` (спека П4-B Рд26): `Json`, `RichText` і `Bytes` несуть документи й
+ * Типові `maxBytes` (`docs/architecture/server-command.md` «Межі входу»): `Json`, `RichText` і `Bytes` несуть документи й
  * файли, `Text` і масиви — довгий текст; більше — лише явним `maxBytes`, щоб
  * важке значення не проходило мовчки крізь бюджет відповіді.
  */

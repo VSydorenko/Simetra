@@ -50,7 +50,7 @@ function tierMessage(tier, index) {
 }
 
 const VIRTUAL_MESSAGE =
-  "T5 list zone: @tanstack/react-virtual is imported only inside src/ui/list; the anchor and remount live in one list component (P4-B spec §6.7)."
+  "T5 list zone: @tanstack/react-virtual is imported only inside src/ui/list; the anchor and remount live in one list component (`docs/architecture/client-data.md` «Швидкодія»)."
 
 // `useOptimistic` — оптимістичний показ дає лише ядро (політика `predict`).
 const UI_IMPORT_PATHS = [
@@ -58,7 +58,7 @@ const UI_IMPORT_PATHS = [
     name: "react",
     importNames: ["useOptimistic"],
     message:
-      "T5 rule: optimistic display comes only from the data core (predict policy, P4-B spec §6.7); do not use useOptimistic.",
+      "T5 rule: optimistic display comes only from the data core (predict policy, `docs/architecture/client-data.md` «Швидкодія»); do not use useOptimistic.",
   },
 ]
 
@@ -90,7 +90,7 @@ const tierConfigs = TIERS.flatMap((tier, index) => {
     patterns.push({
       regex: "^@tanstack(?:/|$)",
       message:
-        "T4 purity: src/data imports no @tanstack/* library (own data core, P4-B spec §3).",
+        "T4 purity: src/data imports no @tanstack/* library (own data core, `docs/architecture/client-data.md` «Шари»).",
     })
   }
   return [
@@ -125,7 +125,7 @@ const listImportConfig = (() => {
   }
 })()
 
-// Правила зони T5 (спека П4-B §6.7, Рд45): лише відомі причини мерехтіння з
+// Правила зони T5 (`docs/architecture/client-data.md` «Швидкодія»): лише відомі причини мерехтіння з
 // низькими хибними спрацюваннями. Тести виключено, як і в блоках чистоти.
 const UI_FILES = ["src/ui/**/*.{ts,tsx,mts,cts}"]
 const UI_IGNORES = ["**/__tests__/**"]
@@ -140,7 +140,7 @@ const attributeSelector = (name) =>
 const HYDRATION_SELECTOR = {
   selector: attributeSelector("suppressHydrationWarning"),
   message:
-    "T5 rule: suppressHydrationWarning hides a hydration mismatch the oracle must catch (P4-B spec §6.7).",
+    "T5 rule: suppressHydrationWarning hides a hydration mismatch the oracle must catch (`docs/architecture/client-data.md` «Швидкодія»).",
 }
 // Обхід `no-restricted-imports`/`no-restricted-globals`: доступ через
 // простір імен React і через глобальний об'єкт.
@@ -149,26 +149,26 @@ const BYPASS_SELECTORS = [
     selector:
       "MemberExpression:matches([property.name='useOptimistic'], [property.value='useOptimistic'])",
     message:
-      "T5 rule: optimistic display comes only from the data core (predict policy, P4-B spec §6.7); do not use useOptimistic.",
+      "T5 rule: optimistic display comes only from the data core (predict policy, `docs/architecture/client-data.md` «Швидкодія»); do not use useOptimistic.",
   },
   {
     selector:
       "MemberExpression[object.name=/^(?:globalThis|window|self)$/]:matches([property.name=/^(?:fetch|XMLHttpRequest|WebSocket|EventSource)$/], [property.value=/^(?:fetch|XMLHttpRequest|WebSocket|EventSource)$/])",
     message:
-      "T5 rule: data comes only from T4 hooks; own loading skips the core and shows a skeleton after the data (P4-B spec §6.7).",
+      "T5 rule: data comes only from T4 hooks; own loading skips the core and shows a skeleton after the data (`docs/architecture/client-data.md` «Швидкодія»).",
   },
 ]
 const SCROLL_SELECTORS = [
   {
     selector: attributeSelector("onScroll"),
     message:
-      "T5 rule: only the list component in src/ui/list owns scrolling; setState on scroll causes scroll-rigid (P4-B spec §6.7).",
+      "T5 rule: only the list component in src/ui/list owns scrolling; setState on scroll causes scroll-rigid (`docs/architecture/client-data.md` «Швидкодія»).",
   },
   {
     selector:
       "CallExpression[callee.property.name='addEventListener'][arguments.0.value='scroll']",
     message:
-      "T5 rule: only the list component in src/ui/list listens to scroll (P4-B spec §6.7).",
+      "T5 rule: only the list component in src/ui/list listens to scroll (`docs/architecture/client-data.md` «Швидкодія»).",
   },
 ]
 
@@ -188,7 +188,7 @@ const uiRules = {
     ...["fetch", "XMLHttpRequest", "WebSocket", "EventSource"].map((name) => ({
       name,
       message:
-        "T5 rule: data comes only from T4 hooks; own loading skips the core and shows a skeleton after the data (P4-B spec §6.7).",
+        "T5 rule: data comes only from T4 hooks; own loading skips the core and shows a skeleton after the data (`docs/architecture/client-data.md` «Швидкодія»).",
     })),
   ],
   "no-restricted-properties": [
@@ -197,7 +197,7 @@ const uiRules = {
       object: "Math",
       property: "random",
       message:
-        "T5 rule: a random value in render differs between SSR and the client; use useId (P4-B spec §6.7).",
+        "T5 rule: a random value in render differs between SSR and the client; use useId (`docs/architecture/client-data.md` «Швидкодія»).",
     },
   ],
 }
@@ -259,7 +259,7 @@ const MCP_SDK_PATTERN = {
     "MCP zone: only src/shell/mcp imports @modelcontextprotocol/server or the mcp folder; the SDK is an optional peer of simetra (P4-F spec §5.4).",
 }
 
-// Чистота T4 (спека П4-B §3). Allow-list: нерелятивні імпорти — лише
+// Чистота T4 (`docs/architecture/client-data.md` «Шари»). Allow-list: нерелятивні імпорти — лише
 // simetra/model, zod і react; `@tanstack/*` не дозволено ніде в `src/data`
 // (власне ядро даних, без бібліотек рушія). Ядро в `src/data/store` ще й без
 // `react`: його читає і React-міст, і Node-тести. Відносні імпорти пропущено
@@ -295,15 +295,15 @@ function dataPurity(kind) {
             {
               regex: `^(?!\\.|(?:${allowed.join("|")})(?:/|$))`,
               message: store
-                ? "T4 purity: src/data/store imports only ./…, simetra/model and zod; no react and no @tanstack/* (P4-B spec §3)."
+                ? "T4 purity: src/data/store imports only ./…, simetra/model and zod; no react and no @tanstack/* (`docs/architecture/client-data.md` «Шари»)."
                 : kind === "centrifugo"
                   ? "T4 purity: src/data/centrifugo imports only ./…, simetra/model, zod, react and centrifuge; no @tanstack/* (`docs/architecture/realtime.md` «Порт каналу (T0)»)."
-                  : "T4 purity: src/data imports only ./…, simetra/model, zod and react; centrifuge only in src/data/centrifugo; no @tanstack/* (P4-B spec §3).",
+                  : "T4 purity: src/data imports only ./…, simetra/model, zod and react; centrifuge only in src/data/centrifugo; no @tanstack/* (`docs/architecture/client-data.md` «Шари»).",
             },
             {
               regex: `^(?:\\./)?(?:\\.\\./)+(?:src/)?(?:${TIERS.filter((t) => t !== "data").join("|")})(?:/|$)`,
               message:
-                "T4 purity: a relative path out of src/data embeds a second copy of another tier in dist/data (P4-B spec §3).",
+                "T4 purity: a relative path out of src/data embeds a second copy of another tier in dist/data (`docs/architecture/client-data.md` «Шари»).",
             },
             ...(kind === "centrifugo"
               ? []
@@ -323,7 +323,7 @@ function dataPurity(kind) {
               regex:
                 "^(?:(?:\\./(?:\\.\\./)*|(?:\\.\\./)+)(?:(?:src/)?data/)?supabase(?:/|$))",
               message:
-                "T4 purity: only src/data/supabase imports its own folder; a relative supabase/… elsewhere pulls @supabase/realtime-js into simetra/data (P4-B spec §3).",
+                "T4 purity: only src/data/supabase imports its own folder; a relative supabase/… elsewhere pulls @supabase/realtime-js into simetra/data (`docs/architecture/client-data.md` «Шари»).",
             },
           ],
         },
@@ -428,7 +428,7 @@ export const purityConfigs = [
               regex:
                 "^(?:centrifuge(?:/|$)|simetra/data/(?:supabase|centrifugo)(?:/|$)|(?:\\./)?(?:\\.\\./)+(?:src/)?data(?:/|$))",
               message:
-                "T5 purity: src/ui does not import simetra/data/supabase, simetra/data/centrifugo, centrifuge or a relative ../data; the transport is wired by the host or T6 (P4-B spec §3).",
+                "T5 purity: src/ui does not import simetra/data/supabase, simetra/data/centrifugo, centrifuge or a relative ../data; the transport is wired by the host or T6 (`docs/architecture/client-data.md` «Шари»).",
             },
           ],
         },

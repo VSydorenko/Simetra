@@ -244,7 +244,7 @@ function watchSignalFrames(page: Page, app: App) {
   }
 }
 
-// Шина вкладок (П4-B §6.3)
+// Шина вкладок (`docs/architecture/client-data.md` «Життєвий цикл»)
 test.describe("tab bus", () => {
   test("(а) sign-out in one page of a cookie sends the other to login without its own data request", async ({
     app,

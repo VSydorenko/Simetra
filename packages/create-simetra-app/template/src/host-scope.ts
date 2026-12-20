@@ -36,7 +36,7 @@ export function createStaleBanner(): StaleBanner {
 export interface HostScope {
   readonly holder: RuntimeHolder
   readonly stale: StaleBanner
-  /** Шина вкладок: вихід в одній вкладці гасить решту (П4-B §6.3). */
+  /** Шина вкладок: вихід в одній вкладці гасить решту. */
   readonly tabs: TabBus
   /**
    * Адреса Centrifugo із знімка сервера

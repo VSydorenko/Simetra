@@ -255,7 +255,7 @@ describe("data tools over a real database", () => {
     })
 
     // MCP шле масив ТЧ без опції повного масиву: наявний рядок, якого агент
-    // не назвав, рантайм не видаляє мовчки (спека П4-B §7.1)
+    // не назвав, рантайм не видаляє мовчки (`docs/architecture/server-command.md` «Повні масиви ТЧ»)
     it("data-command with a tabular array leaving out an existing row is tabular-rows-missing; deleteIds names it", async () => {
       const id = randomUUID()
       const [kept, dropped] = [randomUUID(), randomUUID()]

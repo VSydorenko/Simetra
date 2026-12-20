@@ -325,8 +325,8 @@ export const reconciliationSchema = z.enum(["fields", "version"])
 export type Reconciliation = z.infer<typeof reconciliationSchema>
 
 /**
- * The value of a `run` response as the client accepts it (P4-B spec §4.5,
- * §7.2): a row per operation in wire form (absent over the response budget),
+ * The value of a `run` response as the client accepts it (`docs/architecture/data-read.md`
+ * «Конверт і обробник», `docs/architecture/client-write.md` «Спроба й write-back»): a row per operation in wire form (absent over the response budget),
  * the change set and the row version epoch of the command transaction.
  */
 // Епоха обов'язкова й не `null`: версії результату порівнянні з версіями

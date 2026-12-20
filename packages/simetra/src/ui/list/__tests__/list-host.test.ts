@@ -239,7 +239,7 @@ describe("ListHost", () => {
   it("data-writes pending, поки запис рядка списку в дорозі, і idle після відповіді", async () => {
     const { view, wire, runtime, fake } = await ready()
     // Відповідь `run` з епохою `null` клієнт не розбирає: запис стоїть, але
-    // мутація лишається `unknown` (П4-B §7.3), тож сервер дає епоху primary.
+    // мутація лишається `unknown` (`docs/architecture/client-write.md` «Помилки»), тож сервер дає епоху primary.
     fake.epoch = "e".repeat(64)
     const region = () =>
       view.container.querySelector<HTMLElement>('[data-region="list"]')!

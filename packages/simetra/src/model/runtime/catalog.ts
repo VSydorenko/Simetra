@@ -47,7 +47,7 @@ export const qualifiedNameSchema = z.strictObject({
 
 /**
  * An attribute of the shared catalog part: what both the runtime catalog and
- * the client catalog know about it (P4-B spec §3).
+ * the client catalog know about it (`docs/architecture/client-data.md` «Клієнтський каталог»).
  */
 export const catalogEntryAttributeSchema = z.strictObject({
   name: z.string(),
@@ -95,7 +95,7 @@ export const catalogEntryAttributeSchema = z.strictObject({
   /** Лише ефективно лінивий реквізит шапки (Рд25): списочне читання його не віддає. */
   load: z.literal("lazy").optional(),
   /**
-   * The effective byte limit of a command input value (P4-B spec Рд26):
+   * The effective byte limit of a command input value (`docs/architecture/server-command.md` «Межі входу»):
    * UTF-8 bytes of its JSON wire form; Text, Json, Bytes and arrays only.
    */
   maxBytes: z.int().positive().optional(),
@@ -436,7 +436,7 @@ export const runtimeRootCreateSchema = z.strictObject({
 })
 
 /**
- * A rights carrier of a catalog entry (P4-B spec §9.2): a header attribute by
+ * A rights carrier of a catalog entry (`docs/architecture/client-data.md` «Кеш прав клієнта»): a header attribute by
  * its logical name or the key itself.
  */
 export const catalogRightsCarrierSchema = z.union([
@@ -461,7 +461,7 @@ export const catalogRightsExtentSchema = z.discriminatedUnion("form", [
 ])
 
 /**
- * The rights contract of a catalog object (P4-B spec §9.2): what the client
+ * The rights contract of a catalog object (`docs/architecture/client-data.md` «Кеш прав клієнта»): what the client
  * rights evaluator needs to judge an action without the database.
  */
 export const catalogRightsSchema = z.strictObject({
@@ -526,7 +526,7 @@ export const catalogEntrySchema = z.strictObject({
   scopeColumn: z.string().optional(),
   /**
    * The membership catalog of a scope root with a creator: `creatorMember`
-   * maps through it (P4-B spec §3). Equals `operations.create.root.membership`.
+   * maps through it (`docs/architecture/client-write.md`, intro). Equals `operations.create.root.membership`.
    */
   creatorMembership: z.guid().optional(),
   /**
@@ -537,7 +537,7 @@ export const catalogEntrySchema = z.strictObject({
    */
   rootCreate: z.literal(true).optional(),
   /**
-   * The kernel contract hash (P4-B spec Рд12): SHA-256 of the canonical form
+   * The kernel contract hash (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): SHA-256 of the canonical form
    * of the entry's operations.
    */
   kernelHash: kernelHashSchema,
@@ -550,7 +550,7 @@ export const catalogEntrySchema = z.strictObject({
   /**
    * Роль, якій відкрито всі рядки на читання (`access.publicRead`, те саме
    * джерело, що й факти сигналу): `anon` — гостю й користувачу,
-   * `authenticated` — лише користувачу (P4-B spec §3).
+   * `authenticated` — лише користувачу (`docs/architecture/client-data.md` «Клієнтський каталог»).
    */
   publicRead: z.enum(["anon", "authenticated"]).optional(),
   /**
@@ -567,7 +567,7 @@ export const catalogEntrySchema = z.strictObject({
   storage: storageSchema.optional(),
   /**
    * Контракт прав об'єкта: є, коли читання під RLS судять рядки прав, тож
-   * знімок прав описує його читання (P4-B spec §3, §9.2).
+   * знімок прав описує його читання (`docs/architecture/client-data.md` «Кеш прав клієнта»).
    */
   rights: catalogRightsSchema.optional(),
   /**

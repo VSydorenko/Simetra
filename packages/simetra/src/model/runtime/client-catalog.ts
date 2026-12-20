@@ -11,14 +11,14 @@ import {
 
 /**
  * The client catalog (`client-catalog.json`): the shared part of each runtime
- * catalog entry, without what only the server core needs (P4-B spec §3).
+ * catalog entry, without what only the server core needs (`docs/architecture/client-data.md` «Клієнтський каталог»).
  */
 export const clientCatalogSchema = z
   .strictObject({
     format: z.literal(1),
     snapshotHash: z.string(),
     provider: z.enum(DATABASE_PROVIDERS),
-    /** Проєкт має функції прав: без прапорця клієнт не шле `rights` (П4-B §3). */
+    /** Проєкт має функції прав: без прапорця клієнт не шле `rights` (`docs/architecture/client-data.md` «Кеш прав клієнта»). */
     rightsSnapshot: z.literal(true).optional(),
     /** Є вид скоупу із запрошеннями: клієнт показує видачу й прийняття. */
     invitations: z.literal(true).optional(),

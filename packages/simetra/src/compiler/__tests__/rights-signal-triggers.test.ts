@@ -247,7 +247,7 @@ describe("rights signal triggers: the set of tables", () => {
     )
   })
 
-  // `fresh: true` обіцяє клієнту сигнал прав зв'язку (П4-B §9.2, `fresh`): кожна така
+  // `fresh: true` обіцяє клієнту сигнал прав зв'язку (`docs/architecture/client-data.md` «Кеш прав клієнта», `fresh`): кожна така
   // таблиця зв'язку — у множині тригерів.
   it("triggers every relation table the catalog calls fresh", async () => {
     // Записи каталогу рантайму — лише об'єкти з ядром команд.

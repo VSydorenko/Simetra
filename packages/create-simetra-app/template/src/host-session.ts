@@ -10,7 +10,7 @@ function log(entry: DataLogEntry): void {
   console.warn("[simetra] data runtime", entry)
 }
 
-/** `strict` лише в dev-збірці: у production `full` над межею не валить екран (П4-B §6.1). */
+/** `strict` лише в dev-збірці: у production `full` над межею не валить екран. */
 const STRICT = import.meta.env.DEV
 
 /**

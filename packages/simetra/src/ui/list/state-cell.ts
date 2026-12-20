@@ -38,7 +38,7 @@ export function StateCell(props: {
   stale?: boolean
 }): ReactElement {
   const key = stateMessageKey(props.state)
-  // Стан мутації старший за `stale` у назві (П4-B §6.5), але факт
+  // Стан мутації старший за `stale` у назві (`docs/architecture/page-hosts.md` «Стан → показ → дії»), але факт
   // застарілості не зникає: підказка стоїть поруч. `hidden` і `removed`
   // значень не мають, тож і застарілості показувати нема чого.
   const staleHint =

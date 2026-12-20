@@ -673,7 +673,7 @@ describe("constraints: unique ignoreCase", () => {
 })
 
 /**
- * Ціль одноцільового `Ref` і FK власника ТЧ (спека П4-B Рд1, В12): за ними
+ * Ціль одноцільового `Ref` і FK власника ТЧ (`docs/architecture/client-data.md` «Клієнтський каталог»): за ними
  * будівник читання робить `include` і корелює ТЧ з власником. FK скоупленої
  * таблиці на ціль того самого виду — складений `(скоуп, колонка)`.
  */
@@ -1330,7 +1330,7 @@ describe("buildRuntimeCatalog: scope root creation", () => {
   })
 
   // Клієнт не має `operations`: ознаку кореня з ядром створення дає
-  // `rootCreate` (П4-B §7.1), той самий факт, що й `operations.create.root`.
+  // `rootCreate` (`docs/architecture/client-write.md`, вступ), той самий факт, що й `operations.create.root`.
   it("rootCreate: only a root with its own create core", () => {
     expect(object("Organization").rootCreate).toBe(true)
     expect(object("Branch").rootCreate).toBe(true)
@@ -1538,7 +1538,7 @@ describe("kernelHash", () => {
   })
 })
 
-// Поля прав клієнтського каталогу (П4-B §3): публічне читання, контракт прав і прапорець каталогу.
+// Поля прав клієнтського каталогу (`docs/architecture/client-data.md` «Кеш прав клієнта»): публічне читання, контракт прав і прапорець каталогу.
 describe("buildRuntimeCatalog: rights snapshot fields", () => {
   it("publicRead follows access.publicRead: authenticated for the user role only", () => {
     expect(objectOf("Bulletin").publicRead).toBe("authenticated")
@@ -1658,7 +1658,7 @@ describe("buildRuntimeCatalog: publicRead moves snapshotHash only", () => {
   })
 })
 
-// Контракт прав запису (спека П4-B §9.2).
+// Контракт прав запису (`docs/architecture/client-data.md` «Кеш прав клієнта»).
 describe("buildRuntimeCatalog: rights contract", () => {
   const dimension = { form: "dimension", dimensionId: REGION_DIMENSION_ID }
   const actions = (names: readonly string[], extents: readonly unknown[]) =>

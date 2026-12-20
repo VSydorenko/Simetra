@@ -405,7 +405,7 @@ export function prepareInput(
           : error
       )
     }
-    // У пакеті — об'єкт операції, що відмовила (спека П4-B §6.10).
+    // У пакеті — об'єкт операції, що відмовила (`docs/architecture/data-read.md` «Дві форми»).
     const fail: (error: CommandError) => never = (error) => {
       throw new CommandFailure(withObject(error, found.object))
     }
@@ -650,7 +650,7 @@ function tabularCheckOf(
 }
 
 /**
- * Сувора перевірка масивів ТЧ `update` (спека П4-B §7.1): кожен наявний
+ * Сувора перевірка масивів ТЧ `update` (`docs/architecture/server-command.md` «Повні масиви ТЧ»): кожен наявний
  * рядок — у вхідному масиві чи в `deleteIds`, інакше `command.invalid`
  * `reason: "tabular-rows-missing"` до хуків і ядра. Перевіряється вхід
  * викликача; правка масиву хуком — свідома дія довіреного коду.

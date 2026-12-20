@@ -733,7 +733,7 @@ describe("mapDatabaseError", () => {
     expect(map(fields)).toEqual(internal)
   })
 
-  // Межі часу й замка — відповідь, а не збій (спека П4-B §7.1): клієнт
+  // Межі часу й замка — відповідь, а не збій (`docs/architecture/server-command.md` «Час»): клієнт
   // повторює пізніше чи звужує запит; у будь-якій фазі й на `COMMIT`.
   it.each([
     ["55P03", "a write", "command.busy", phase],

@@ -56,6 +56,10 @@ T4 стоїть на власному ядрі даних: воно тримає
 `src/data`. `@typescript-eslint/no-floating-promises` у `src/data` —
 `error` з типізованим лінтом (`packages/simetra/eslint.config.js`).
 
+**Межа T5 → T4** — у тому самому файлі зон: `src/ui` не імпортує транспорту
+(`simetra/data/supabase`, `simetra/data/centrifugo`, `centrifuge`) і відносного
+`../data`; транспорт підключає host чи T6.
+
 ## Сесія й рантайм
 
 **Рантайм.** `createDataRuntime` (`runtime/runtime.ts`) — одна сесія ядра на

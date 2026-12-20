@@ -448,7 +448,7 @@ export interface WireRunResult {
 const SECTIONS = "tabularSections"
 
 /**
- * Fits a `run` result into the response budget (P4-B spec §4.5):
+ * Fits a `run` result into the response budget (`docs/architecture/data-read.md` «Конверт і обробник»):
  * rows lose their lazy columns and tabular sections; if the whole
  * `DataResponse` still exceeds the budget, the result goes without `rows`
  * and the client rereads by key. A batch with an issue operation
@@ -514,7 +514,7 @@ export function fitRunResult(
   if (!issues.includes(true)) return { changes, epoch, reconciliation }
   // Секрет чи ключ видачі не повторити (повторна видача — новий), тож рядки
   // лишаються на своїх позиціях: рядок каталогу — лише ключ і версія, тобто
-  // неповний рядок, який ядро перечитує за ключем (спека П4-B §7.2), а рядок
+  // неповний рядок, який ядро перечитує за ключем (`docs/architecture/client-write.md` «Спроба й write-back»), а рядок
   // видачі — цілий. Такий результат вміщується завжди: ≤ `BATCH_MAX` коротких
   // рядків.
   return {

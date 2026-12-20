@@ -167,7 +167,7 @@ describe("tier zones", () => {
     }
   })
 
-  // Правила зони T5 (спека П4-B §6.7): кожне — негативний тест на .ts і .tsx
+  // Правила зони T5 (`docs/architecture/client-data.md` «Швидкодія»): кожне — негативний тест на .ts і .tsx
   // і позитивний у теці списку, де це дозволено.
   describe("T5 lint rules", () => {
     const syntax = (code: string, file: string) =>
@@ -686,7 +686,7 @@ describe("tier zones", () => {
     }
   })
 
-  // Блок чистоти T4 (спека П4-B §3): ярусне правило й allow-list чистоти
+  // Блок чистоти T4 (`docs/architecture/client-data.md` «Шари»): ярусне правило й allow-list чистоти
   // разом; кожен блок несе повний перелік, бо опції flat config заміщуються.
   describe("T4 data zone", () => {
     const refusedBoth = async (spec: string, file: string) => [
@@ -810,7 +810,7 @@ describe("tier zones", () => {
     })
   })
 
-  // Спека П4-B §3: `no-floating-promises` потребує типів, тож src/data
+  // `docs/architecture/client-data.md` «Шари»: `no-floating-promises` потребує типів, тож src/data
   // лінтується з projectService, а віртуальні фікстури — через
   // `allowDefaultProject` (закритий перелік в eslint.config.js).
   describe("T4 typed lint", () => {

@@ -13,7 +13,7 @@ export default defineConfig([
     extends: [js.configs.recommended, tseslint.configs.recommended],
   },
   {
-    // `no-floating-promises` потребує типів (спека П4-B §3); інші яруси
+    // `no-floating-promises` потребує типів (`docs/architecture/client-data.md` «Шари»); інші яруси
     // лишаються на парсері без типів, бо типізований лінт помітно дорожчий.
     // allowDefaultProject — закритий перелік віртуальних фікстур
     // test/tier-boundary.test.ts: фікстура поза ним дає `Parsing error`, і

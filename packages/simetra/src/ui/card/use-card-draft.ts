@@ -19,7 +19,7 @@ import {
 import type { CommandError } from "simetra/model"
 
 /**
- * The state of a card draft (P4-D spec §5.2, P4-B spec §7.1): `saving` while
+ * The state of a card draft (P4-D spec §5.2, `docs/architecture/page-hosts.md` «Чернетка картки»): `saving` while
  * the own mutation waits or is in flight, `failed` / `conflict` / `unknown`
  * from its status in the journal (`useMutation`) — or, while the draft holds
  * no mutation (a remounted card), from the row's mutation — `purged` after the view was purged or the row became
@@ -46,7 +46,7 @@ export interface UseCardDraftInput {
   card: UseRowResult
 }
 
-/** The draft of one card header (P4-B spec §7.1 «Чернетка форми»). */
+/** The draft of one card header (`docs/architecture/page-hosts.md` «Чернетка картки»). */
 export interface CardDraft {
   readonly state: CardDraftState
   /** The draft holds edits; a host blocks navigation meanwhile. */

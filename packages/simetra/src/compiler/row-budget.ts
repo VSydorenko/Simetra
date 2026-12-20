@@ -132,8 +132,8 @@ function wireColumns(column: BudgetColumn): [string, number][] {
 }
 
 /**
- * An upper bound of `jsonBytes` of a wire row with these columns (P4-B spec
- * Рд26): per column its quoted name, `:`, `,` and the bound of its value. A
+ * An upper bound of `jsonBytes` of a wire row with these columns (`docs/architecture/data-read.md`
+ * «Запит читання»): per column its quoted name, `:`, `,` and the bound of its value. A
  * column listed twice counts once, as the wire row has it once.
  */
 export function rowBytesOf(columns: readonly BudgetColumn[]): number {
@@ -163,7 +163,7 @@ function headerColumns(object: RuntimeObject): BudgetColumn[] {
 }
 
 /**
- * Бюджет рядка (спека П4-B Рд26): відповідь понад `RESPONSE_BUDGET_BYTES`
+ * Бюджет рядка (`docs/architecture/data-read.md` «Запит читання»): відповідь понад `RESPONSE_BUDGET_BYTES`
  * сторінка обрізає, а картка й рядок ТЧ — відмова, тож рядок списочної
  * форми чи рядок ТЧ, що сам може перевищити бюджет, ніколи б не дійшов до
  * клієнта — помилка. Ліниві поля йдуть лише карткою: їх сума понад бюджет —

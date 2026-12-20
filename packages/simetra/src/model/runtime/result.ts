@@ -92,7 +92,7 @@ export interface CommandResult {
   reconciliation: (Reconciliation | null)[]
   /**
    * The row version epoch, read in the command transaction after its writes
-   * (P4-B spec §7.2, §7.4): versions compare only within one epoch. A
+   * (`docs/architecture/client-write.md` «Версія рядка»): versions compare only within one epoch. A
    * command without an epoch rolls back as `command.internal`.
    */
   epoch: string

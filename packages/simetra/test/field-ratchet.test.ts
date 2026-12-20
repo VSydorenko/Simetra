@@ -95,7 +95,7 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
         "rights.public-read-published-kind or -immutable: no conditional publicRead on this kind",
       ])
     ),
-  // `load` — подання (спека П4-B Рд25, В3): реквізит ТЧ лінивим не буває, а
+  // `load` — подання (`docs/architecture/data-read.md` «Запит читання»): реквізит ТЧ лінивим не буває, а
   // реквізит регістра `load` не задає зовсім — регістрів у каталозі рантайму
   // ще немає (Рд1). Обидва тримає схема (до шва); виняток регістрів знімуть
   // разом із правилом `attribute.load-not-allowed`, коли регістри ввійдуть у каталог.

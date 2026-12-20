@@ -1238,7 +1238,7 @@ export function splitKnownMarker(
 
 /**
  * Маркер у логічній формі відрізняє від рядка відсутність ключа: рядок
- * читання завжди його має, а маркер — ніколи (П4-B Рд40).
+ * читання завжди його має, а маркер — ніколи (`docs/architecture/data-read.md` «Умовне читання й епоха версій»).
  */
 const isKnownMarker = (
   entry: CatalogEntry,

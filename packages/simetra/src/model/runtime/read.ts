@@ -224,7 +224,7 @@ export const orderBySchema = z
 
 export type OrderBy = z.infer<typeof orderBySchema>
 
-/** Upper bound of `include` attributes in one read (P4-B decision В10). */
+/** Upper bound of `include` attributes in one read (`docs/architecture/data-read.md` «Запит читання»). */
 export const INCLUDE_MAX = 16
 /**
  * Upper bound of lines of one tabular section a read returns whole; past it

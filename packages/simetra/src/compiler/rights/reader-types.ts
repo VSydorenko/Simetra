@@ -65,7 +65,7 @@ export const EXEMPT_REASONS = {
     // сигнали не читають.
     signalFanOut: {
       level: "reader",
-      spec: "p4-b §8.2, Рд8",
+      spec: "realtime «Хто шле»",
       kinds: [
         "membershipCatalog",
         "membershipSource",

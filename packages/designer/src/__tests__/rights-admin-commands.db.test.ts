@@ -327,7 +327,7 @@ describe("rights administration commands over a planned and applied target", () 
     describe("a batch built from the list alone", () => {
       withCommands((pools) => {
         it("cleans every orphan and keeps the rest of the delta", async () => {
-          // Рядки дельти, що лишаються, клієнт читає сам (читання ТЧ — П4-B)
+          // Рядки дельти, що лишаються, клієнт читає сам (читання ТЧ — `docs/architecture/data-read.md` «Запит читання»)
           const kept = await env.owner.query<Record<string, string | null>>(
             "SELECT id, parent_id, object, action, extent, dimension, effect FROM public.org_roles_delta WHERE parent_id = ANY($1) AND NOT id = ANY($2) ORDER BY line_number",
             [orphans.deltas.map((d) => d.role), orphans.deltas.map((d) => d.id)]

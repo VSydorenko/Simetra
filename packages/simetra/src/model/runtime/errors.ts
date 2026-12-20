@@ -51,7 +51,7 @@ export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number]
  * refused origins. Most come from a schema issue's `params.reason`, which T3
  * moves into `CommandError`; `sessionChanged` and `origin` are set by the
  * handler directly. `disposed` is client-only: the data runtime sets it locally
- * and it is never on the wire (P4-B spec §7.3).
+ * and it is never on the wire (`docs/architecture/client-write.md` «Помилки»).
  */
 export const LIMIT_REASONS = {
   /** A batch longer than `BATCH_MAX`. */
@@ -72,7 +72,7 @@ export const LIMIT_REASONS = {
   disposed: "disposed",
   /**
    * The client could not re-read the row its attempt is checked against: the
-   * attempt is not sent (`command.unavailable`, `not_applied`; P4-B spec §7.1).
+   * attempt is not sent (`command.unavailable`, `not_applied`; `docs/architecture/client-write.md` «`update`: база — клітинки й версія»).
    */
   baseUnread: "base-unread",
 } as const

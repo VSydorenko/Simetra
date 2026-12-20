@@ -64,7 +64,7 @@ import {
 } from "./rights-admin-commands.support"
 
 /**
- * Гейт доставки сигналу на стенді (рядок «стенд сигналу» §12 П4-B без рядків
+ * Гейт доставки сигналу на стенді (`docs/architecture/realtime.md` «Приймач», без рядків
  * B5/B6): команда справжнього рантайму над ціллю, розгорнутою `plan` + `apply`,
  * → outbox → споживач Centrifugo в контейнері прогону → клієнт `centrifuge` з
  * токенами порту `createCentrifugoTokens` над грантом
