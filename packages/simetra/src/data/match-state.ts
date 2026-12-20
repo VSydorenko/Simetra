@@ -38,14 +38,13 @@ export type ResolveHandlers<V extends Resolvable> = {
   ) => unknown
 }
 
-// Зайвий ключ — обов'язковий додатковий аргумент: надлишкові властивості не
-// ловлять не-літеральний об'єкт, а `H & Record<…, never>` ламає виведення
-// типів параметрів обробників.
-type NoExtra<H, Allowed extends string> = [Exclude<keyof H, Allowed>] extends [
-  never,
-]
-  ? []
-  : [unexpectedHandlers: Exclude<keyof H, Allowed>]
+// Зайвий ключ — у обмеженні `H`: тип члена-зайвого — рядок, що називає ключ,
+// тож помилка компілятора показує його ім'я, ловить і не-літеральний об'єкт,
+// а виведення типів параметрів обробників лишається (на відміну від
+// `H & Record<…, never>`).
+type NoExtra<H, Allowed extends string, Label extends string> = {
+  readonly [K in Exclude<keyof H, Allowed>]: `${Label}: ${K & string}`
+}
 
 type Results<H> = {
   [K in keyof H]: H[K] extends (...args: never[]) => infer R ? R : never
@@ -54,26 +53,25 @@ type Results<H> = {
 /**
  * Matches a state: calls the handler of `value` (a string, or the `state` of
  * a member) with the member narrowed to that state. A missing or an extra
- * handler is a compiler error naming the state; there is no default branch.
+ * handler is a compiler error naming the state (an extra one reads
+ * `unknown state: <key>`); there is no default branch.
  * Fix: add a handler for every state of the value's type, and none for a
  * state it does not have.
  */
-export function matchState<V extends Matchable, H extends StateHandlers<V>>(
-  value: V,
-  handlers: H,
-  ...extra: NoExtra<H, StateOf<V>>
-): Results<H>
+export function matchState<
+  V extends Matchable,
+  H extends StateHandlers<V> & NoExtra<H, StateOf<V>, "unknown state">,
+>(value: V, handlers: H): Results<H>
 /**
  * Matches who resolves a refusal (`FieldMutation.resolve`: `"field"` or
  * `"row"`): calls the handler of `value.resolve` with the member narrowed.
- * Same completeness as the form over `state`.
+ * Same completeness as the form over `state`; an extra handler reads
+ * `unknown resolve: <key>`.
  */
-export function matchState<V extends Resolvable, H extends ResolveHandlers<V>>(
-  value: V,
-  by: "resolve",
-  handlers: H,
-  ...extra: NoExtra<H, V["resolve"]>
-): Results<H>
+export function matchState<
+  V extends Resolvable,
+  H extends ResolveHandlers<V> & NoExtra<H, V["resolve"], "unknown resolve">,
+>(value: V, by: "resolve", handlers: H): Results<H>
 export function matchState(
   value: Matchable | Resolvable,
   second: "resolve" | Record<string, (member: unknown) => unknown>,

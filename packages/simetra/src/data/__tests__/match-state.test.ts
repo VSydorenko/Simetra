@@ -50,7 +50,6 @@ function typeChecks(): void {
     pending: noop,
     stale: noop,
   })
-  // @ts-expect-error зайвий обробник
   matchState(rowView, {
     removed: noop,
     hidden: noop,
@@ -60,6 +59,7 @@ function typeChecks(): void {
     pending: noop,
     stale: noop,
     synced: noop,
+    // @ts-expect-error зайвий обробник; текст помилки називає ключ
     queued: noop,
   })
   const wideRow = {
@@ -85,12 +85,12 @@ function typeChecks(): void {
   })
   // @ts-expect-error пропущено unknown
   matchState(rowMutation, { pending: noop, failed: noop, conflict: noop })
-  // @ts-expect-error зайвий обробник
   matchState(rowMutation, {
     pending: noop,
     failed: noop,
     conflict: noop,
     unknown: noop,
+    // @ts-expect-error зайвий обробник; текст помилки називає ключ
     settled: noop,
   })
 
@@ -109,13 +109,13 @@ function typeChecks(): void {
     failed: noop,
     unknown: noop,
   })
-  // @ts-expect-error зайвий обробник
   matchState(fieldMutation, {
     queued: noop,
     pending: noop,
     failed: noop,
     conflict: noop,
     unknown: noop,
+    // @ts-expect-error зайвий обробник; текст помилки називає ключ
     settled: noop,
   })
 
@@ -153,7 +153,6 @@ function typeChecks(): void {
     refused: noop,
     settled: noop,
   })
-  // @ts-expect-error зайвий обробник
   matchState(status, {
     queued: noop,
     pending: noop,
@@ -163,6 +162,7 @@ function typeChecks(): void {
     refused: noop,
     dropped: noop,
     settled: noop,
+    // @ts-expect-error зайвий обробник; текст помилки називає ключ
     acknowledged: noop,
   })
 
@@ -187,7 +187,6 @@ function typeChecks(): void {
     "needs-refresh": noop,
     "stale-client": noop,
   })
-  // @ts-expect-error зайвий обробник
   matchState(writable, {
     ok: noop,
     removed: noop,
@@ -197,6 +196,7 @@ function typeChecks(): void {
     "needs-refresh": noop,
     "stale-client": noop,
     "section-incomplete": noop,
+    // @ts-expect-error зайвий обробник; текст помилки називає ключ
     other: noop,
   })
 
@@ -208,12 +208,12 @@ function typeChecks(): void {
   })
   // @ts-expect-error пропущено server-decides
   matchState(can, { allowed: noop, denied: noop, "awaiting-snapshot": noop })
-  // @ts-expect-error зайвий обробник
   matchState(can, {
     allowed: noop,
     denied: noop,
     "awaiting-snapshot": noop,
     "server-decides": noop,
+    // @ts-expect-error зайвий обробник; текст помилки називає ключ
     true: noop,
   })
 
@@ -237,7 +237,6 @@ function typeChecks(): void {
     pending: noop,
     stale: noop,
   })
-  // @ts-expect-error зайвий обробник
   matchState(display, {
     removed: noop,
     hidden: noop,
@@ -247,6 +246,7 @@ function typeChecks(): void {
     pending: noop,
     stale: noop,
     synced: noop,
+    // @ts-expect-error зайвий обробник; текст помилки називає ключ
     queued: noop,
   })
 }
