@@ -777,6 +777,26 @@ describe("useRow", () => {
     expect(card.last().writable).toBe("stale-row")
   })
 
+  it("writable and fieldWritable give one answer after hide, then a stale mark (§5.4)", async () => {
+    const { core, card } = await editableCard()
+    const version = versionOf(card.last().row)
+    act(() => {
+      core.commit((w) => w.hide(TASK, [key(1)]), core.token())
+    })
+    const hidden = card.last()
+    expect(hidden.writable).toBe("hidden")
+    expect(hidden.fieldWritable("title")).toBe("hidden")
+    act(() => {
+      core.commit((w) => w.markStale(TASK, [key(1)], version + 1), core.token())
+    })
+    // Позначка застарілості — новий результат хука тієї самої форми `hidden`.
+    const stale = card.last()
+    expect(stale).not.toBe(hidden)
+    expect(stale.row).toMatchObject({ state: "hidden" })
+    expect(stale.writable).toBe("stale-row")
+    expect(stale.fieldWritable("title")).toBe(stale.writable)
+  })
+
   it("is not editable while the object is marked stale-client, and nothing else", async () => {
     let kernel = OBJECTS[0]!.kernelHash
     const { core, card } = await editableCard({

@@ -106,6 +106,11 @@ function shareFields(
   return Object.isFrozen(next) ? next : Object.freeze({ ...next })
 }
 
+// Варіант `hidden` не несе `stale` (І-870-1), а `writable` рядка з позначкою
+// застарілості — `stale-row` (§5.4): позначка мусить дати новий знімок тієї
+// самої форми, інакше хук лишить відповідь попереднього знімка.
+const OUTDATED_HIDDEN = new WeakSet<RowView>()
+
 /**
  * The view of a store entry (host states spec §5.1), sharing `prev` (and its
  * parts) while nothing shown changed. The variant follows the priority
@@ -139,15 +144,22 @@ export function computeRowView(
         })
   }
   if (e.stale.hidden !== undefined) {
-    return prev?.state === "hidden" && prev.mutation === mutation
-      ? prev
-      : Object.freeze({
-          key,
-          state: "hidden",
-          ...(mutation === undefined
-            ? {}
-            : { mutation: mutation as RowMutation<"hidden"> }),
-        })
+    const outdated = rowOutdated(e)
+    if (
+      prev?.state === "hidden" &&
+      prev.mutation === mutation &&
+      OUTDATED_HIDDEN.has(prev) === outdated
+    )
+      return prev
+    const view: RowView = Object.freeze({
+      key,
+      state: "hidden",
+      ...(mutation === undefined
+        ? {}
+        : { mutation: mutation as RowMutation<"hidden"> }),
+    })
+    if (outdated) OUTDATED_HIDDEN.add(view)
+    return view
   }
   const shown = SHOWN[policy](e)
   const values = shown ?? EMPTY_VALUES
