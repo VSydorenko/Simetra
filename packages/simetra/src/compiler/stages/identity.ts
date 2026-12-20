@@ -999,9 +999,9 @@ function namespacesOf(
   const namespaces: Namespace[] = []
 
   const columns = def.columnFields.flatMap((field) => elementsAt(data, field))
-  // Таблична частина — окрема таблиця, а не колонка основної. Лише ТЧ з
-  // файлу: стандартна ТЧ не є елементом файлу, тож id й імені для резолву
-  // тут у неї немає.
+  // Таблична частина — окрема таблиця, а не колонка основної. ТЧ з файлу
+  // тут; стандартна ТЧ не є елементом файлу — її резолвить таблиця імен подання
+  // з `reservedSections` (синтетичний id).
   const sections = (
     def.tabularSectionColumns === undefined
       ? []
@@ -1101,12 +1101,12 @@ function resolveElementReferences(
   // Дії цілі — раз на ціль, як і таблиці: команд і дій схема не обмежує.
   const actions = new Map<ParsedObject, Map<string, string | undefined>>()
   const actionsOf = (target: ParsedObject) => {
-    let found = actions.get(target)
-    if (found === undefined) {
-      found = actionNames(target)
-      actions.set(target, found)
+    let cached = actions.get(target)
+    if (cached === undefined) {
+      cached = actionNames(target)
+      actions.set(target, cached)
     }
-    return found
+    return cached
   }
   const models = new Map<ParsedObject, ModelNames | undefined>()
   const modelOf = (target: ParsedObject) => {
