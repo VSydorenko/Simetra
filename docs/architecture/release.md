@@ -10,10 +10,14 @@
 `bin/simetra.mjs`. Пакет збирається tsdown у `dist/`, і `pnpm pack` бере поля
 `publishConfig`, тож споживач отримує лише зібране:
 
-- `simetra` — по entry на ярус (`model`, `compiler`, `schema`, `server`) з `.d.ts`,
-  плюс `schemas/` для `$schema` файлів метаданих. Самопосилання
-  `simetra/<ярус>` у `dist` лишаються зовнішніми: ярус існує в одному
-  екземплярі. Заглушки ярусів без API в пакет не входять.
+- `simetra` — входи `publishConfig.exports` у `packages/simetra/package.json`
+  (ярус чи окремий вхід ярусу) з `.d.ts`, плюс `schemas/` для `$schema`
+  файлів метаданих. Самопосилання `simetra/<ярус>` у `dist` лишаються
+  зовнішніми: ярус існує в одному екземплярі. Бібліотеки входів T4–T6 (React,
+  роутер, форма, віртуалізатор, `centrifuge`, MCP) — optional peers
+  (`peerDependenciesMeta`): споживач ставить лише ті, що потрібні його
+  входам. Код з DOM і JSX (`ui`, `shell`, `data/react`) перевіряє окремий
+  `tsconfig.dom.json`; основний `tsconfig.json` його виключає.
 - `@simetrajs/designer` — `dist/main.js` як бінарник `simetra` і скіли
   споживача `skills/`.
 
@@ -28,7 +32,12 @@ pnpm build:packages && pnpm test:packaging
 `compile`, `fix` (шлях `$schema` у `node_modules/simetra/schemas/`), MCP,
 `simetra init` (лінки скілів, `init --check`, повторний запуск без змін,
 вміст скіла крізь лінк після оновлення пакета, запуск MCP-сервера з
-згенерованого конфігу, споживач на pnpm), publint і arethetypeswrong. Той самий гейт іде job `packaging` у CI і в job `package` воркфлоу публікації.
+згенерованого конфігу, споживач на pnpm), publint і arethetypeswrong. Він же
+тримає єдиність: кожен ярус у `dist` самодостатній (спільний чанк — лише
+модуль зі станом-одинаком, який ділять два входи), peer-и імпортуються голими
+специфікаторами, а Vite-бандл споживача має рівно одну копію кожної бібліотеки
+зі станом на рівні модуля (`SINGLE_COPY` у
+`packages/designer/test/packaging/published-packages.pack.test.ts`). Той самий гейт іде job `packaging` у CI і в job `package` воркфлоу публікації.
 
 ## Як випустити версію
 
