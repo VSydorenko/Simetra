@@ -12,7 +12,6 @@ import {
   type OperatorCause,
 } from "simetra/model"
 import { emitDiagnostic } from "simetra/server"
-import { requestContextOf } from "./request-context"
 
 export interface JournalOptions {
   /** Типово — `process.env`. */
@@ -43,15 +42,6 @@ export interface Journal {
   ): void
   /** Лічильник утрат: одна `journal.dropped` на пару за хвилину. */
   dropped(source: Source, kind: "queue" | "intake"): void
-}
-
-/**
- * Поля запиту для подій `host.*`: `requestId` межі (той самий, що у відповіді).
- * `traceId` і `spanId` не додаємо: розбір `traceparent` живе в T3 приватно, а
- * копія його регулярного виразу в шаблоні розійшлася б з ним.
- */
-export function requestFieldsOf(request: Request): HostFields {
-  return { requestId: requestContextOf(request).requestId }
 }
 
 const SCOPE = "simetra"

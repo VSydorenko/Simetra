@@ -19,7 +19,10 @@ import {
   handleJwks,
 } from "../src/server/signal-routes"
 
-const journal = useJournalCapture({}, { reset: false })
+const journal = useJournalCapture(
+  { SIMETRA_JOURNAL_FULL: "1" },
+  { reset: false }
+)
 
 const APP = "https://app.test"
 const USER = { sub: "raw-sub", is_anonymous: false }
@@ -167,10 +170,13 @@ describe.each(ROUTES)("%s route", (_name, handle, make) => {
     const response = await handle(make())
     expect(response.status).toBe(500)
     expect(await response.text()).not.toContain("hunter2")
+    // Текст винятку — лише в причині події (повний режим), не у відповіді
     expect(journal.named("host.signal-route")).toMatchObject([
-      { SeverityText: "ERROR" },
+      {
+        SeverityText: "ERROR",
+        Attributes: { "cause.message": "pg password=hunter2" },
+      },
     ])
-    expect(JSON.stringify(journal.lines)).not.toContain("hunter2")
   })
 
   it("asks the runtime afresh on every request", async () => {

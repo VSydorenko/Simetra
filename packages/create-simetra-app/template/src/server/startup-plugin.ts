@@ -25,7 +25,8 @@ export default function startupPlugin(): void {
   // (`docs/architecture/realtime.md` «Токени»)
   const problem = signingKeyProblem(signals.keys)
   if (problem !== undefined) {
-    // Перелічення без значень: текст про 503 — у документації журналу
+    // Перелічення без значень; що маршрути токенів відповідають 503, оператор
+    // бачить з розділу журналу host-template (Р-Ж4-6)
     log.host("host.signals-key", "warn", { attributes: { problem } })
   }
 }

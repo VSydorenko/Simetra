@@ -3,9 +3,9 @@
 // і рантайм.
 import { CommandFailure } from "simetra/model"
 import type { AcceptedInvitation, Workspace } from "simetra/server"
-import { journal, journalErrorName, requestFieldsOf } from "./journal"
+import { journal, journalErrorName } from "./journal"
 import { guardRequest } from "./request-guard"
-import { requestContextOf } from "./request-context"
+import { requestContextOf, requestFieldsOf } from "./request-context"
 import { getRuntime } from "./runtime"
 
 /** Відповідь без тексту сервера: клієнт бачить лише код відмови. */

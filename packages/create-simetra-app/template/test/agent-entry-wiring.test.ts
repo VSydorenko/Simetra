@@ -2,6 +2,7 @@ import { runtimeCatalogSchema } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import generatedCatalog from "../generated/runtime-catalog.json"
 import { stubAgentOauthKeys } from "./agent-oauth-keys"
+import { useJournalCapture } from "./journal-capture"
 
 vi.mock("@tanstack/react-start/server", () => ({
   createServerEntry: (entry: unknown) => entry,
@@ -60,6 +61,9 @@ vi.mock("../src/server/agent-oauth/verify-token", async (importOriginal) => {
 })
 
 const ORIGIN = "https://app.test"
+
+// Події `agent.call` журналу процесу не мають іти у вивід тесту
+useJournalCapture()
 
 beforeEach(async () => {
   vi.resetModules()

@@ -8,9 +8,9 @@ import {
   type ChannelGrant,
   type SignalTokens,
 } from "simetra/server/signals"
-import { journal, requestFieldsOf } from "./journal"
+import { journal } from "./journal"
 import { guardRequest } from "./request-guard"
-import { requestContextOf } from "./request-context"
+import { requestContextOf, requestFieldsOf } from "./request-context"
 import { getRuntime } from "./runtime"
 import { getSignalTokens } from "./signal-tokens"
 

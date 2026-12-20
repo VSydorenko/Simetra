@@ -22,7 +22,8 @@ let ephemeral: AgentOauthKeys | undefined
 // й cookie недійсні — клієнт підключається знову; попередження одне на процес
 function ephemeralKeys(): AgentOauthKeys {
   if (ephemeral !== undefined) return ephemeral
-  // Рядок про змінні й перезапуск — у документації журналу: подія несе лише ім'я
+  // Подія несе лише ім'я: текст про змінні й перезапуск клієнтів ШІ був у
+  // рядку журналу, а тепер його місце — розділ журналу host-template (Р-Ж4-6)
   journal().host("host.agent-oauth-ephemeral-keys", "warn")
   const jwk = generateKeyPairSync("ed25519").privateKey.export({
     format: "jwk",

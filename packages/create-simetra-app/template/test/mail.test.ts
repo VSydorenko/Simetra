@@ -35,10 +35,12 @@ describe("mail port (Р-D5-5)", () => {
   it("the dev letter adds no record to the journal, also in the full mode", async () => {
     vi.stubEnv("NODE_ENV", "development")
     vi.spyOn(console, "info").mockImplementation(() => undefined)
-    // Контроль: шпигун бачить журнал процесу, тож порожній приріст — не сліпота
+    // Контроль: шпигун бачить журнал процесу, а повний режим справді ввімкнено
+    // (`journal.full-mode` видано на створенні), тож порожній приріст — не сліпота
     journal().host("host.probe", "info")
-    const before = captured.lines.length
+    expect(captured.named("journal.full-mode")).toHaveLength(1)
     expect(captured.named("host.probe")).toHaveLength(1)
+    const before = captured.lines.length
     await mailTransport()?.send({
       to: "a@b.test",
       subject: "Code",

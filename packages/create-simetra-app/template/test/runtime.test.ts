@@ -41,7 +41,8 @@ vi.mock("simetra/server", async (importOriginal) => ({
   },
 }))
 
-const journal = useJournalCapture()
+// Повний режим: причина події — те, що передано журналу, а текст винятку лише в ній
+const journal = useJournalCapture({ SIMETRA_JOURNAL_FULL: "1" })
 
 beforeEach(() => {
   created.options.length = 0
@@ -72,11 +73,12 @@ describe("runtime binding", () => {
     const [entry] = listeners.all.filter((l) => l.event === "error")
     expect(entry).toBeDefined()
     entry!.listener(new Error("connection terminated"))
-    // Подія без значень: текст винятку — лише в причині повного режиму
     expect(journal.named("host.runtime-pool")).toMatchObject([
-      { SeverityText: "ERROR" },
+      {
+        SeverityText: "ERROR",
+        Attributes: { "cause.message": "connection terminated" },
+      },
     ])
-    expect(JSON.stringify(journal.lines)).not.toContain("connection terminated")
   })
 
   it("gives the runtime and the data handler the sink of the process journal", async () => {
@@ -137,7 +139,7 @@ describe("runtime binding", () => {
     created.options[0]!.defer(Promise.reject(new Error("late")))
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(journal.named("host.deferred")).toMatchObject([
-      { SeverityText: "ERROR" },
+      { SeverityText: "ERROR", Attributes: { "cause.message": "late" } },
     ])
   })
 })
