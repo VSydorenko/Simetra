@@ -14,7 +14,7 @@ import {
   currentCall,
   databaseOf,
   defaultSink,
-  emitRecord,
+  emitDiagnostic,
   eventBase,
   inCall,
   inPacket,
@@ -766,19 +766,19 @@ describe("the shared parts of an event (Р-Ж3-4)", () => {
 
   it("outside a call scope the record goes straight to the sink, once", () => {
     const sink = fullSink()
-    emitRecord(sink, record("data.request"))
+    emitDiagnostic(sink, record("data.request"))
     expect(sink).toHaveBeenCalledTimes(1)
     expect(names(sink.mock.calls[0]![0])).toEqual(["data.request"])
   })
 
   it("outside a call scope a sink that throws or rejects changes nothing", async () => {
     expect(() =>
-      emitRecord(() => {
+      emitDiagnostic(() => {
         throw new Error("sink down")
       }, record("data.request"))
     ).not.toThrow()
     expect(() =>
-      emitRecord(
+      emitDiagnostic(
         () => Promise.reject(new Error("sink down")),
         record("data.request")
       )
@@ -794,7 +794,7 @@ describe("the shared parts of an event (Р-Ж3-4)", () => {
       outer,
       async () => {
         currentCall().write(late)
-        emitRecord(direct, record("data.request"))
+        emitDiagnostic(direct, record("data.request"))
         expect(outer).not.toHaveBeenCalled()
         expect(direct).not.toHaveBeenCalled()
       },
@@ -814,7 +814,7 @@ describe("the shared parts of an event (Р-Ж3-4)", () => {
     const direct = fullSink()
     await inCall(outer, async () => {
       for (let i = 0; i < CALL_DETAILS_MAX; i++) currentCall().write(late)
-      emitRecord(direct, record("data.request"))
+      emitDiagnostic(direct, record("data.request"))
     })
     expect(direct).not.toHaveBeenCalled()
     const last = outer.mock.calls[0]![0].at(-1)!.event

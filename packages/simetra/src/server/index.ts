@@ -18,6 +18,7 @@ export {
   type Workspace,
 } from "./runtime"
 export { createDataHandler } from "./data-handler"
+export { emitDiagnostic } from "./call-scope"
 export {
   type AttachFileInput,
   type CheckUploadInput,

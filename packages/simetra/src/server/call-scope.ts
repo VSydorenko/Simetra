@@ -518,7 +518,7 @@ function deliverOutside(
  * хук) запис іде в буфер цієї області й виходить її пакетом; приймач кличеться
  * напряму лише поза областю.
  */
-export function emitRecord(
+export function emitDiagnostic(
   sink: DiagnosticSink,
   record: DiagnosticRecord
 ): void {

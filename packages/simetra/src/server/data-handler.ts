@@ -43,7 +43,7 @@ import {
   actorOf,
   addOptional,
   defaultSink,
-  emitRecord,
+  emitDiagnostic,
   eventBase,
 } from "./call-scope"
 import { checkCompatibility } from "./compatibility"
@@ -662,7 +662,7 @@ export function createDataHandler(
     response = { ...response, requestId: call.requestId }
     try {
       const record = recordOf(call, response, started, seen.claims, cause)
-      if (record !== undefined) emitRecord(sink, record)
+      if (record !== undefined) emitDiagnostic(sink, record)
     } catch {
       // журнал недоступний — відповідь однаково йде назовні
     }
