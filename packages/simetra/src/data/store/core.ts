@@ -9,7 +9,7 @@ import {
 import type { DefectFlag } from "./defects"
 import { fieldInfoOf, filterCollator } from "./filter"
 import { keyId, pairId, type Epochs, type PairBarrier } from "./epoch"
-import { createObjectStore } from "./object-store"
+import { createObjectStore, rowOutdated } from "./object-store"
 import {
   createOverlay,
   type CreateOptions,
@@ -3333,14 +3333,9 @@ export function createCore(options: {
       // Причини — з фактів запису сховища, а не з варіанта показу: рядок
       // `hidden` не несе `stale`, а застарілий схований рядок — `stale-row`.
       if (e.removed !== undefined) return "removed"
-      const { minVersion, disconnect, epoch, hidden } = e.stale
-      if (
-        minVersion !== undefined ||
-        disconnect !== undefined ||
-        epoch !== undefined
-      )
-        return "stale-row"
-      if (hidden !== undefined || row.state === "hidden") return "hidden"
+      if (rowOutdated(e)) return "stale-row"
+      if (e.stale.hidden !== undefined || row.state === "hidden")
+        return "hidden"
       if (row.state === "removed") return "removed"
       if (
         field === undefined

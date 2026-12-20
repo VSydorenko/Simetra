@@ -4,6 +4,7 @@ import { heldEpoch } from "./epoch"
 import type { Form, ObjectState } from "./forms"
 import { includeKeys } from "./include"
 import {
+  rowOutdated,
   scopeOf,
   visibleRow,
   type RestoredRow,
@@ -133,13 +134,6 @@ function windowSnapshot(w: WindowState): WindowSnapshot {
   }
 }
 
-// Чотири позначки `stale` рядка (§6.1) не переносяться — їхні епохи належать
-// серверній сесії; рядок іде з однією ознакою.
-const outdated = (e: RowEntry) =>
-  e.stale.minVersion !== undefined ||
-  e.stale.disconnect !== undefined ||
-  e.stale.epoch !== undefined
-
 function slotOf(
   o: ObjectState,
   key: Key,
@@ -178,7 +172,9 @@ function slotOf(
     ...(e.versionEpoch === epoch ? {} : { epoch: e.versionEpoch }),
     ...(e.lazyVersions.size === 0 ? {} : { lazy }),
     ...(Object.keys(lazyIn).length === 0 ? {} : { lazyIn }),
-    ...(outdated(e) ? { stale: true as const } : {}),
+    // Чотири позначки `stale` рядка (§6.1) не переносяться — їхні епохи
+    // належать серверній сесії; рядок іде з однією ознакою.
+    ...(rowOutdated(e) ? { stale: true as const } : {}),
   }
   return Object.keys(extra).length === 0 ? [values] : [values, extra]
 }
@@ -283,7 +279,7 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
       ownerState:
         e.removed !== undefined
           ? "removed"
-          : hidesValues(e) || outdated(e)
+          : hidesValues(e) || rowOutdated(e)
             ? "stale"
             : "synced",
     }

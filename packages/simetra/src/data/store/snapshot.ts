@@ -1,5 +1,10 @@
 import { keyId } from "./epoch"
-import { lazyFieldStale, visibleRow, type RowEntry } from "./object-store"
+import {
+  lazyFieldStale,
+  rowOutdated,
+  visibleRow,
+  type RowEntry,
+} from "./object-store"
 import type { OwnMutation } from "./overlay"
 import type {
   CloseReason,
@@ -133,8 +138,7 @@ export function computeRowView(
             : { mutation: mutation as RowMutation<"removed"> }),
         })
   }
-  const { minVersion, disconnect, hidden, epoch } = e.stale
-  if (hidden !== undefined) {
+  if (e.stale.hidden !== undefined) {
     return prev?.state === "hidden" && prev.mutation === mutation
       ? prev
       : Object.freeze({
@@ -150,8 +154,7 @@ export function computeRowView(
   // Факт, а не показ: стан мутації затуляє `stale` (§5.1), а кожна позначка
   // застарілості — нижча версія, зміна епохи, розрив сигналів — мусить
   // лишатись видимою.
-  const outdated =
-    minVersion !== undefined || disconnect !== undefined || epoch !== undefined
+  const outdated = rowOutdated(e)
   const live = mutation as RowMutation<"live"> | undefined
   const state = live?.state ?? (outdated ? "stale" : "synced")
   const stale =
