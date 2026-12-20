@@ -65,6 +65,9 @@ export {
   toSnakeCase,
   logicalObjectName,
   logicalElementName,
+  CODE_NAME_MAX,
+  codeNameSchema,
+  iconNameSchema,
   type MetadataId,
   type AttributeCase,
 } from "./identity"
@@ -86,11 +89,16 @@ export {
   isDateTime,
   normalDateTime,
   isWithinType,
+  jsonScalarSchema,
+  jsonScalarOrListSchema,
   type DefaultValue,
+  type JsonScalar,
+  type JsonScalarOrList,
   type LogicalType,
   type ValueType,
 } from "./value-type"
 export { SCHEMA_RULES, type SchemaRule } from "./rules"
+export { visibleWhenSchema, type VisibleWhen } from "./visible-when"
 export { STORAGE_MAX_BYTES, storageSchema, type Storage } from "./storage"
 
 // Metadata types

@@ -48,6 +48,8 @@ export const SCHEMA_RULES = [
   "posting.parse",
   "debt.not-canonical",
   "declarations.not-canonical",
+  "condition.value-invalid",
+  "condition.limits",
 ] as const
 
 export type SchemaRule = (typeof SCHEMA_RULES)[number]

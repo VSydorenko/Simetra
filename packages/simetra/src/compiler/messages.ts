@@ -1205,6 +1205,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Вираз мусить компілюватися через new RegExp(pattern, "u") і не містити іменованих груп, \\p{...}, \\k<...>, \\b та \\B: Postgres читає їх інакше або не знає.',
     },
   },
+  "condition.value-invalid": {
+    en: () =>
+      "A condition leaf has a value its operator does not accept: isNull takes none, in takes a list of 1 to 200 scalars, every other operator takes one scalar, and null is written only with isNull",
+    uk: () =>
+      "Лист умови має значення, якого його оператор не приймає: isNull не бере значення, in бере список із 1–200 скалярів, решта операторів — один скаляр, а null пишуть лише через isNull",
+    hint: {
+      en: 'Write { "attribute": "x", "op": "isNull" } for null, a list for in, one string, number or boolean for the other operators.',
+      uk: 'Для null пишіть { "attribute": "x", "op": "isNull" }, для in — список, для решти операторів — один рядок, число чи логічне.',
+    },
+  },
+  "condition.limits": {
+    en: () =>
+      "A condition tree exceeds 8 levels or 64 nodes (combinators included)",
+    uk: () =>
+      "Дерево умови перевищує 8 рівнів або 64 вузли (разом із and/or/not)",
+    hint: {
+      en: "Flatten nested and/or/not or drop redundant conditions.",
+      uk: "Сплющіть вкладені and/or/not або приберіть зайві умови.",
+    },
+  },
   "customTable.column-type": {
     en: (p) =>
       `Field "${p.field}" does not fit the column type form (logical type, PgEnum or Raw)`,

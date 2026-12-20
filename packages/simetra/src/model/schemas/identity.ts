@@ -69,6 +69,33 @@ export function matchesAttributeCase(
   return ATTRIBUTE_CASE_PATTERNS[style].test(name)
 }
 
+/** Межа довжини імені коду й іконки. */
+export const CODE_NAME_MAX = 64
+
+/**
+ * Ім'я коду (обробник, вид списку, сторінка): те саме camelCase-правило, що й
+ * для реквізитів, з межею довжини. Одна схема і в оголошенні, і в кожному
+ * місці посилання, тож шлях чи URL сюди не проходить.
+ */
+export const codeNameSchema = z
+  .string()
+  .max(CODE_NAME_MAX)
+  .regex(ATTRIBUTE_CASE_PATTERNS.camelCase)
+  .meta({
+    description:
+      "Code name in camelCase: letters and digits, starting with a lowercase letter.",
+  })
+
+/** Іконка — kebab-ідентифікатор з набору хоста, ніколи не URL чи розмітка. */
+export const iconNameSchema = z
+  .string()
+  .max(CODE_NAME_MAX)
+  .regex(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/)
+  .meta({
+    description:
+      "Icon identifier in kebab-case (for example `file-text`); never a URL or markup.",
+  })
+
 /**
  * Перетворює PascalCase або camelCase ім'я у snake_case.
  * Приклади: SalesOrder → sales_order, CurrencyExchangeRates → currency_exchange_rates.
