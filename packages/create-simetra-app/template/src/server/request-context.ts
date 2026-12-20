@@ -2,7 +2,7 @@
 // entry `server.ts` завжди перезаписує його, тож значення клієнта не діє.
 // Решта серверного коду шаблону бере контекст запиту лише звідси.
 import type { CallContext } from "simetra/model"
-import { callContextOf } from "simetra/server"
+import { callContextOf, contextFieldsOf } from "simetra/server"
 
 /** Внутрішній заголовок, яким entry несе `requestId` маршрутам. */
 export const REQUEST_ID_HEADER = "x-simetra-request-id"
@@ -20,10 +20,14 @@ export function requestContextOf(request: Request): CallContext {
 }
 
 /**
- * Поля запиту для подій `host.*`: `requestId` межі (той самий, що у відповіді).
- * `traceId` і `spanId` не додаємо: розбір `traceparent` живе в T3 приватно, а
- * копія його регулярного виразу в шаблоні розійшлася б з ним.
+ * Поля запиту для подій `host.*`: `requestId` межі та `traceId`/`spanId` з
+ * вхідного `traceparent`. Розбір — функція T3, та сама, що дає трасові поля
+ * подіям рантайму.
  */
-export function requestFieldsOf(request: Request): { requestId: string } {
-  return { requestId: requestContextOf(request).requestId }
+export function requestFieldsOf(request: Request): {
+  requestId: string
+  traceId?: string
+  spanId?: string
+} {
+  return contextFieldsOf(requestContextOf(request))
 }

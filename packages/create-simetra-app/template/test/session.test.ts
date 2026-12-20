@@ -74,6 +74,25 @@ describe("session claims (SSR)", () => {
     expect(JSON.stringify(journal.lines)).not.toContain("db.internal")
   })
 
+  it("carries the trace fields of a valid traceparent and none for an invalid one", async () => {
+    const trace = "0af7651916cd43dd8448eb211c80319c"
+    const span = "b7ad6b7169203331"
+    verifySession.mockRejectedValue(new Error("x"))
+    page({
+      "x-simetra-request-id": RID,
+      traceparent: `00-${trace}-${span}-01`,
+    })
+    await sessionClaims()
+    page({ "x-simetra-request-id": RID, traceparent: "garbage" })
+    await sessionClaims()
+    const [valid, invalid] = journal.named("host.session")
+    // Трасові поля запису — `TraceId`/`SpanId` моделі логів, не `Attributes`
+    expect(valid).toMatchObject({ TraceId: trace, SpanId: span })
+    expect(invalid).toBeDefined()
+    expect(invalid).not.toHaveProperty("TraceId")
+    expect(invalid).not.toHaveProperty("SpanId")
+  })
+
   it("carries the exception text in the cause in the full mode", async () => {
     vi.stubEnv("SIMETRA_JOURNAL_FULL", "1")
     vi.resetModules()

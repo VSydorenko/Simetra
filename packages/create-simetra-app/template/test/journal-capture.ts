@@ -4,6 +4,8 @@ import { afterEach, beforeEach, vi } from "vitest"
 export interface JournalLine {
   EventName: string
   SeverityText: string
+  TraceId?: string
+  SpanId?: string
   Attributes: Record<string, unknown>
 }
 

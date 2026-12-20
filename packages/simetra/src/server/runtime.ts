@@ -1238,6 +1238,17 @@ export function callContextOf(context: unknown): CallContext {
     : { requestId }
 }
 
+/**
+ * Поля запиту для події хоста (`host.*`): `requestId` та `traceId`/`spanId` з
+ * `traceparent`. Той самий розбір, що й у подій рантайму, тож `host.*` і
+ * `runtime.call` одного запиту мають рівні трасові поля; недійсний
+ * `traceparent` — без них. Не кидає.
+ */
+export function contextFieldsOf(context: unknown): CallRequest {
+  // `callContextOf` гарантує дійсний `requestId`, тож розбір не дає `undefined`
+  return parsedRequest(callContextOf(context))!
+}
+
 /** Id об'єкта каталогу за посиланням помилки. */
 const objectIdOf =
   (catalog: RuntimeCatalog) =>

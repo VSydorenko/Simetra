@@ -39,6 +39,7 @@ function refusalOf(error: unknown, request?: Request): Response {
       case "signals.no-mature-key":
         // Штатна фаза ротації чи відсутній ключ: тривога, не помилка клієнта
         journal().host("host.signal-tokens-unavailable", "warn", {
+          ...(request === undefined ? {} : requestFieldsOf(request)),
           code: error.code,
         })
         return failure(503, "unavailable")

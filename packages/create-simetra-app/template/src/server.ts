@@ -24,7 +24,8 @@ import { serverHash } from "./server/runtime"
 import "./server/data-fn"
 
 // Відмова старту (`docs/architecture/host-template.md` «Будова»): хибне
-// оточення має зупинити сервер при імпорті entry, а не першим запитом
+// оточення має зупинити сервер при імпорті entry, а не першим запитом.
+//
 // Рівень журналу перевіряється тут, як решта конфігу; `journal.full-mode`
 // видається на старті процесу
 journal()

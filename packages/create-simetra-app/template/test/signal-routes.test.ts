@@ -19,6 +19,7 @@ import {
   handleJwks,
 } from "../src/server/signal-routes"
 
+const RID = "77777777-7777-4777-8777-777777777777"
 const journal = useJournalCapture(
   { SIMETRA_JOURNAL_FULL: "1" },
   { reset: false }
@@ -140,13 +141,15 @@ describe.each(ROUTES)("%s route", (_name, handle, make) => {
         new SignalTokenError(code, secret)
       )
       tokens.channelTokens.mockRejectedValue(new SignalTokenError(code, secret))
-      const response = await handle(make())
+      const request = make()
+      request.headers.set("x-simetra-request-id", RID)
+      const response = await handle(request)
       expect(response.status).toBe(status)
       expect(await response.text()).not.toContain(secret)
       if (status === 503) {
         // `code` порту — з самого винятку, не літерал події
         expect(journal.named("host.signal-tokens-unavailable")).toMatchObject([
-          { SeverityText: "WARN", Attributes: { code } },
+          { SeverityText: "WARN", Attributes: { code, requestId: RID } },
         ])
         expect(JSON.stringify(journal.lines)).not.toContain(secret)
       } else {

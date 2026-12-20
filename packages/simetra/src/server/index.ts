@@ -3,6 +3,7 @@ import type { CommandRuntime } from "./runtime"
 
 export {
   callContextOf,
+  contextFieldsOf,
   createCommandRuntime,
   readRoleOf,
   sessionKind,
