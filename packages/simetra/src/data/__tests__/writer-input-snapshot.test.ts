@@ -62,6 +62,27 @@ describe("the input of the writer is judged and journaled as one snapshot", () =
     expect(h.sent()).not.toContain("second-read")
   })
 
+  it("values of create", async () => {
+    const h = await opened()
+    h.writer.create(TASK, flip({}, "title"))
+    await settle()
+    expect(h.sent()).toContain("first-read")
+    expect(h.sent()).not.toContain("second-read")
+  })
+
+  it("creatorMember of the create target of perform", async () => {
+    const h = await opened(true)
+    h.writer.perform(
+      ORG,
+      "create",
+      { new: true, creatorMember: flip({}, "user") },
+      { values: {} }
+    )
+    await settle()
+    expect(h.sent()).toContain("first-read")
+    expect(h.sent()).not.toContain("second-read")
+  })
+
   it("creatorMember of create", async () => {
     const h = await opened(true)
     h.writer.create(ORG, {}, { creatorMember: flip({}, "user") })

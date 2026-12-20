@@ -254,6 +254,18 @@ function optionsOf<T>(options: T): T {
   return out as T
 }
 
+/**
+ * Ціль `perform`: рядок чи вибір рядків копіюється як є, а ціль `create`
+ * (`{ new: true, creatorMember }`) ще й знімає `creatorMember` — інакше
+ * перевірка й дріт прочитали б живий об'єкт викликача двічі.
+ */
+function targetOf(target: unknown): unknown {
+  const out = copy(target)
+  if (isPlain(out) && "creatorMember" in out)
+    out.creatorMember = copy(out.creatorMember)
+  return out
+}
+
 /** `payload` і його `values`, у тому ж виді, що дав викликач. */
 function payloadOf(payload: unknown): unknown {
   if (!isPlain(payload)) return payload
@@ -293,7 +305,9 @@ export function createWriter(core: CoreSession): DataWriter {
       perform(
         object,
         action,
-        Array.isArray(target) ? target.map(copy) : copy(target),
+        Array.isArray(target)
+          ? target.map(copy)
+          : (targetOf(target) as PerformTarget),
         payloadOf(payload) as PerformPayload | undefined
       )) as DataWriter["perform"],
     addLine: (object, owner, section, line, values) =>
