@@ -193,7 +193,10 @@ export interface CoreSession {
       options: { jitterMs: number }
     ): void
   }
-  /** Aborted when the session closes; internal, for the write transport. */
+  /**
+   * Aborted when the session closes; internal, for the write transport and
+   * the liveness of the core the hooks read.
+   */
   readonly signal: AbortSignal
   /** A memoized handle; throws synchronously on a refused form (`data.unsupported-predicate`, `command.invalid`). */
   view(spec: ViewSpec): ViewHandle

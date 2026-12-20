@@ -777,6 +777,18 @@ describe("useRow", () => {
     expect(card.last().writable).toBe("stale-row")
   })
 
+  it("answers stale-client after a direct dispose of the held runtime (§5.4)", async () => {
+    const { runtime, card } = await editableCard()
+    // Тримач і далі повертає закритий рантайм: живість читається з ядра.
+    act(() => {
+      runtime.dispose()
+    })
+    const shown = card.last()
+    expect(shown.writable).toBe("stale-client")
+    expect(shown.fieldWritable("title")).toBe("stale-client")
+    expect(shown.editable).toBe(false)
+  })
+
   it("writable and fieldWritable give one answer after hide, then a stale mark (§5.4)", async () => {
     const { core, card } = await editableCard()
     const version = versionOf(card.last().row)

@@ -38,7 +38,8 @@ export interface UseRowResult {
   /**
    * Why the row may not be edited now (`"ok"` or the first reason of the
    * closed list, P4-B spec §6.4): `core.writable(object, id)`;
-   * `"stale-client"` without a live core.
+   * `"stale-client"` without a live core (none held, or the held one is
+   * disposed).
    */
   readonly writable: WritableAnswer
   /** The same answer for one field; the function is stable for one snapshot. */
@@ -111,7 +112,12 @@ export function useRow(input: UseRowInput): UseRowResult {
         : undefined
     const needsRefresh = snapshots.some((s) => s.needsRefresh)
     const isStale = snapshots.some((s) => s.isStale === true)
-    const { core } = source
+    // Тримач повертає і закритий напряму рантайм (`dispose()` без
+    // `replace`): живе лише ядро, чия сесія не закрита.
+    const core =
+      source.core === undefined || source.core.signal.aborted
+        ? undefined
+        : source.core
     const writable: WritableAnswer =
       core === undefined ? "stale-client" : core.writable(object, id)
     const failed = snapshots.find((s) => s.error !== undefined)
