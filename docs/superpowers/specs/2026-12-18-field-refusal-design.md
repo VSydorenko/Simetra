@@ -2,7 +2,7 @@
 
 Issue: #810 — статус у GitHub (`track`), не в цьому файлі
 Glossary: [відмова поля](../../GLOSSARY.md), [сесія правки поля](../../GLOSSARY.md), [жива мутація](../../GLOSSARY.md), [режим збереження](../../GLOSSARY.md) · ADR: [ADR-0170](../../adr/0170-field-refusal-base-shown-actions-bound.md), [ADR-0169](../../adr/0169-save-mode-kind-fact-autosave-by-field.md) · Parent: [П4-B](2026-11-05-p4-b-client-data-design.md) §6.5, §7.1, §13 «Автозбереження в ядрі»; [модель інтерфейсу](2026-11-26-ui-model-design.md) §5.3, §5.4
-Mechanisms touched: журнал запису й черга ключа (`data/store/overlay.ts`, [ядро даних клієнта](../../architecture/client-data.md) «Запис», «Стани рядка й правило стабільності»); вигляд рядка `RowView.fields`; модуль «життя чернетки» й сторож виходу моделі інтерфейсу (T5, `simetra/ui/model`); хук поля `useAutosaveField` (T5, П4-D §5.2); модель журналу (`data/store/__tests__/journal-model.ts`)
+Mechanisms touched: журнал запису й черга ключа (`data/store/overlay.ts`, [запис даних клієнта](../../architecture/client-write.md), [ядро даних клієнта](../../architecture/client-data.md) «Стани рядка й правило стабільності»); вигляд рядка `RowView.fields`; модуль «життя чернетки» й сторож виходу моделі інтерфейсу (T5, `simetra/ui/model`); хук поля `useAutosaveField` (T5, П4-D §5.2); модель журналу (`data/store/__tests__/journal-model.ts`)
 
 ## 1. Мета
 
@@ -100,7 +100,7 @@ Mechanisms touched: журнал запису й черга ключа (`data/st
   «мутація, знімок»; `RowView.mutation`, `MutationStatus` і `FieldMutation`
   віддають ті самі замикання (§5.3).
 
-**Версія — як у коді.** Версію спроби дають [ядро даних клієнта](../../architecture/client-data.md) «`update`: база — клітинки
+**Версія — як у коді.** Версію спроби дають [запис даних клієнта](../../architecture/client-write.md) «`update`: база — клітинки
 й версія» й «Черга ключа запису й доказ бази»: `inherit` з доказом,
 звірка клітинок (`against`), одна повторна спроба шляху версії, для дельти
 ТЧ — `ownerVersion` підмножини на старті (`deltaConfirmed`). Заміна версії
