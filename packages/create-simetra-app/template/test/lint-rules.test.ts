@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { ESLint } from "eslint"
@@ -17,10 +18,11 @@ beforeAll(async () => {
   await eslint.lintText("", { filePath: join(ROOT, "src/router.tsx") })
 }, 60_000)
 
-type Group = "imports" | "syntax"
+type Group = "imports" | "syntax" | "console"
 const RULES: Record<Group, string> = {
   imports: "@typescript-eslint/no-restricted-imports",
   syntax: "no-restricted-syntax",
+  console: "no-console",
 }
 
 /** Повідомлення правила; фатальна помилка розбору — виняток, а не порожній масив. */
@@ -321,5 +323,38 @@ describe("consumer lint", () => {
         use(specifier),
         "src/router.tsx"
       )
+  })
+
+  it("forbids console in the server code and lets mail-dev.ts and the commented hydration line through (Р-Ж4-10)", async () => {
+    const code = 'console.warn("x")\nexport const x = 1\n'
+    // Кожен дозволений шлях має сусіда-відмову в тій самій теці
+    for (const file of [
+      "src/server/auth.ts",
+      "src/server/a-new-file.ts",
+      "src/server/a-new-file.tsx",
+      "src/server.ts",
+      "src/router.tsx",
+    ])
+      await expectRefused("console", file, code, "console")
+    await expectAllowed("console", "src/server/mail-dev.ts", code)
+    // Поза зоною правила: клієнт, сесія хоста, скрипти, тести
+    for (const file of [
+      "src/client.tsx",
+      "src/host-session.ts",
+      "src/routes/x.tsx",
+      "scripts/x.mjs",
+      "test/x.test.ts",
+    ])
+      await expectAllowed("console", file, code)
+    // Справжній router.tsx чистий лише завдяки рядку-коментарю з причиною
+    const real = readFileSync(join(ROOT, "src/router.tsx"), "utf8")
+    expect(real).toContain("eslint-disable-next-line no-console -- ")
+    await expectAllowed("console", "src/router.tsx", real)
+    const stripped = real
+      .split("\n")
+      .filter((l) => !l.includes("eslint-disable-next-line no-console"))
+      .join("\n")
+    expect(stripped).not.toBe(real)
+    await expectRefused("console", "src/router.tsx", stripped, "console")
   })
 })

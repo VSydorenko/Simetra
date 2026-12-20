@@ -19,6 +19,7 @@ import {
   serverFunctionPort,
 } from "../adapter"
 import { createWriter } from "../data-writer"
+import { DataError, count, ident, namesOf, what } from "../errors"
 import { createCore, limitsOf } from "../store/core"
 import { createCoreSource, createReadLimiter } from "../store/source"
 import {
@@ -45,7 +46,7 @@ export interface DataRuntime {
   /**
    * Holds the view `spec` until its first subscription or `ttlMs` (default
    * 5 s) and resolves after its first load: for a router loader (P4-B spec
-   * §6.1, §6.6). Throws synchronously on a refused spec (`TypeError`, `DataError`).
+   * §6.1, §6.6). Throws synchronously on a refused spec (a `DataError`: `data.view-spec-invalid`, `data.unknown-object`, …).
    */
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<void>
   /** The list strategy of `object` (`"<kind>.<name>"`): `window` unless the settings name it. */
@@ -54,15 +55,16 @@ export interface DataRuntime {
   /**
    * The snapshot of the ready held views for the client (P4-B spec §6.6):
    * `meta` names the subject the rows were read for. Throws
-   * `TypeError` once the runtime is disposed, and while a write is in the
-   * journal. The server calls it, then `dispose()`.
+   * `DataError` `data.dehydrate-closed` once the runtime is disposed, and
+   * `data.dehydrate-after-write` while a write is in the journal. The server calls it, then `dispose()`.
    */
   dehydrate(): DataSnapshot
   /**
    * Takes a snapshot before the first render: every view of it is held,
-   * loaded and ready. Throws `TypeError`, writing nothing, when the `format`
-   * is unknown, `meta.subject` is not this runtime's, the runtime was already
-   * hydrated or holds views. Does nothing after `dispose()`. A snapshot of
+   * loaded and ready. Throws a `DataError`, writing nothing: `data.snapshot-invalid` when
+   * the `format` is unknown, `data.snapshot-subject-mismatch` when
+   * `meta.subject` is not this runtime's, `data.hydrate-not-fresh` when the
+   * runtime was already hydrated or holds views. Does nothing after `dispose()`. A snapshot of
    * another subject never enters this runtime.
    */
   hydrate(snapshot: DataSnapshot): void
@@ -117,7 +119,7 @@ export interface DataRuntime {
    * reconciliation after the hydration reads the rights, so a snapshot
    * decision awaits. `options.row` is accepted and not read yet. After
    * `dispose()` every call answers `"server-decides"`, for any `object`;
-   * before it, throws `TypeError` on an object outside the catalog.
+   * before it, throws `DataError` `data.unknown-object` on an object outside the catalog.
    */
   can(action: string, object: string, options?: CanOptions): CanAnswer
   /**
@@ -170,7 +172,7 @@ export interface DataRuntimeOptions {
   /**
    * Source adapters (`docs/architecture/data-read.md` «Адаптер джерела»).
    * `override` maps a logical object name `"<kind>.<name>"` to a factory of its
-   * adapter; a name outside the catalog is a `TypeError`. Each factory is
+   * adapter; a name outside the catalog is `DataError` `data.unknown-object`. Each factory is
    * called once on creation with this runtime's `subject` and transport wrapper
    * `send`: the adapter either reads through `send` (it sets `subject`) or
    * checks the `sub` of its own credentials against `subject` itself. A `CommandFailure` `command.unauthenticated`
@@ -192,7 +194,8 @@ export interface DataRuntimeOptions {
    * The list strategy per object (`docs/architecture/data-read.md`
    * «Адаптер джерела», Рд19): a map of logical names `"<kind>.<name>"` to
    * `full` or `window`; an object not named is `window`. A name outside the
-   * catalog is a `TypeError`.
+   * catalog is `DataError` `data.unknown-object`; a strategy that is not
+   * `full` or `window` is `data.residency-invalid`.
    */
   residency?: Readonly<Record<string, "full" | "window">>
   /** The row limit of a `full` view (default 5 000); overrides `limits.fullLimit`. */
@@ -269,25 +272,55 @@ const isSessionChanged = (error: CommandError) =>
 
 /** Creates the data runtime of one user session (P4-B spec §6.1). */
 export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
-  const catalog = clientCatalogSchema.parse(options.catalog)
+  const parsed = clientCatalogSchema.safeParse(options.catalog)
+  if (!parsed.success) {
+    // Лише шляхи (імена полів схеми й індекси): значення каталогу в `what`
+    // не йдуть (Р-871-5).
+    let paths = what``
+    parsed.error.issues.slice(0, 5).forEach((issue, at) => {
+      let path = what``
+      for (const segment of issue.path) {
+        if (typeof segment === "number") path = what`${path}[${count(segment)}]`
+        else if (typeof segment === "string")
+          path = what`${path}/${ident(segment)}`
+      }
+      paths = at === 0 ? path : what`${paths}, ${path}`
+    })
+    throw new DataError(
+      "data.catalog-invalid",
+      what`createDataRuntime: the catalog fails clientCatalogSchema at ${paths}`
+    )
+  }
+  const catalog = parsed.data
   const index = catalogIndex(catalog.objects, catalog.registers)
   const { transport, subject, onSessionChanged } = options
   // Усі перевірки — до першої фабрики адаптера: відмова створення не лишає
   // по собі адаптерів із побічними діями.
+  // Невідоме ім'я викликача в `what` не повторюється: лише перелік каталогу.
+  const known = namesOf([...index.byRef.keys()].map((n) => ({ name: n })))
   const overrides = Object.entries(options.sources?.override ?? {})
   for (const [name] of overrides) {
     if (!index.byRef.has(name)) {
-      throw new TypeError(`sources.override: unknown object ${name}`)
+      throw new DataError(
+        "data.unknown-object",
+        what`sources.override: a name that is not an object of the catalog; objects: ${known}`
+      )
     }
   }
   const residency = new Map<string, "full" | "window">()
   for (const [name, strategy] of Object.entries(options.residency ?? {})) {
     const entry = index.byRef.get(name)
     if (entry === undefined) {
-      throw new TypeError(`residency: unknown object ${name}`)
+      throw new DataError(
+        "data.unknown-object",
+        what`residency: a name that is not an object of the catalog; objects: ${known}`
+      )
     }
     if (strategy !== "full" && strategy !== "window") {
-      throw new TypeError(`residency: ${name} must be "full" or "window"`)
+      throw new DataError(
+        "data.residency-invalid",
+        what`residency: ${ident(name)} is neither "full" nor "window"`
+      )
     }
     residency.set(entry.id, strategy)
   }
@@ -296,10 +329,13 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     fullLimit !== undefined &&
     (!Number.isSafeInteger(fullLimit) || fullLimit < 1)
   ) {
-    throw new TypeError("fullLimit must be a positive integer")
+    throw new DataError(
+      "data.limit-invalid",
+      what`fullLimit is not a positive integer`
+    )
   }
   // Межі перевіряються тут, до обмежувача й фабрик: кожна хибна межа —
-  // той самий `TypeError` ядра, а не `RangeError` обмежувача.
+  // той самий `DataError` ядра, а не `RangeError` обмежувача.
   const limits = limitsOf({
     ...options.limits,
     ...(fullLimit === undefined ? {} : { fullLimit }),
@@ -581,11 +617,17 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       const meta = (snapshot as { meta?: unknown } | null)?.meta as
         { subject?: unknown } | undefined
       if (typeof meta?.subject !== "string")
-        throw new TypeError("snapshot: meta is malformed")
+        throw new DataError(
+          "data.snapshot-invalid",
+          what`hydrate: the snapshot has no meta.subject`
+        )
       // Знімок іншого суб'єкта не входить у цей рантайм: ні рядка, ні
       // підмножини; сервер на звірці однаково відповів би `session-changed`.
       if (meta.subject !== subject)
-        throw new TypeError("snapshot: the subject differs from the runtime's")
+        throw new DataError(
+          "data.snapshot-subject-mismatch",
+          what`hydrate: the snapshot was made for another subject than the runtime's`
+        )
       core.hydrate(snapshot.core)
     },
     // Збірку клієнта, що розійшлась зі збіркою рендера, ловить `version`, який

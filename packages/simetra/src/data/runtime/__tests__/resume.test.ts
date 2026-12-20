@@ -418,16 +418,21 @@ describe("limits.resumeMinIntervalMs", () => {
   })
 
   it.each([
-    ["zero", { resumeMinIntervalMs: 0 }],
-    ["negative", { resumeMinIntervalMs: -1 }],
-    ["a fraction", { resumeMinIntervalMs: 1.5 }],
+    ["zero", { resumeMinIntervalMs: 0 }, "data.limit-invalid"],
+    ["negative", { resumeMinIntervalMs: -1 }, "data.limit-invalid"],
+    ["a fraction", { resumeMinIntervalMs: 1.5 }, "data.limit-invalid"],
     [
       "above revalidateIntervalMs",
       { resumeMinIntervalMs: 2_000, revalidateIntervalMs: 1_000 },
+      "data.limit-order",
     ],
-    ["above the default interval", { resumeMinIntervalMs: 60_001 }],
-  ])("refuses %s with a TypeError", (_, limits) => {
-    expect(() => limitsOf(limits)).toThrow(TypeError)
+    [
+      "above the default interval",
+      { resumeMinIntervalMs: 60_001 },
+      "data.limit-order",
+    ],
+  ])("refuses %s with its code", (_, limits, code) => {
+    expect(() => limitsOf(limits)).toThrow(expect.objectContaining({ code }))
   })
 
   it("takes an explicit value up to the interval", () => {

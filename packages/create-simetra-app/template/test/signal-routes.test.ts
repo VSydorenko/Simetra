@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CommandFailure } from "simetra/model"
 import { SignalTokenError } from "simetra/server/signals"
+import { useJournalCapture } from "./journal-capture"
 
 const verifySession = vi.hoisted(() => vi.fn())
 const authorizeChannels = vi.hoisted(() => vi.fn())
@@ -17,6 +18,12 @@ import {
   handleConnectionToken,
   handleJwks,
 } from "../src/server/signal-routes"
+
+const RID = "77777777-7777-4777-8777-777777777777"
+const journal = useJournalCapture(
+  { SIMETRA_JOURNAL_FULL: "1" },
+  { reset: false }
+)
 
 const APP = "https://app.test"
 const USER = { sub: "raw-sub", is_anonymous: false }
@@ -59,7 +66,6 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue([{ channel: "a", token: "t", expiresAt: EXPIRES }])
   tokens.jwks.mockReset().mockReturnValue({ keys: [{ kid: "k" }] })
-  vi.spyOn(console, "error").mockImplementation(() => undefined)
 })
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -135,11 +141,19 @@ describe.each(ROUTES)("%s route", (_name, handle, make) => {
         new SignalTokenError(code, secret)
       )
       tokens.channelTokens.mockRejectedValue(new SignalTokenError(code, secret))
-      const response = await handle(make())
+      const request = make()
+      request.headers.set("x-simetra-request-id", RID)
+      const response = await handle(request)
       expect(response.status).toBe(status)
       expect(await response.text()).not.toContain(secret)
       if (status === 503) {
-        expect(console.error).toHaveBeenCalledWith(expect.any(String), code)
+        // `code` порту — з самого винятку, не літерал події
+        expect(journal.named("host.signal-tokens-unavailable")).toMatchObject([
+          { SeverityText: "WARN", Attributes: { code, requestId: RID } },
+        ])
+        expect(JSON.stringify(journal.lines)).not.toContain(secret)
+      } else {
+        expect(journal.named("host.signal-tokens-unavailable")).toEqual([])
       }
     }
   )
@@ -159,6 +173,13 @@ describe.each(ROUTES)("%s route", (_name, handle, make) => {
     const response = await handle(make())
     expect(response.status).toBe(500)
     expect(await response.text()).not.toContain("hunter2")
+    // Текст винятку — лише в причині події (повний режим), не у відповіді
+    expect(journal.named("host.signal-route")).toMatchObject([
+      {
+        SeverityText: "ERROR",
+        Attributes: { "cause.message": "pg password=hunter2" },
+      },
+    ])
   })
 
   it("asks the runtime afresh on every request", async () => {
@@ -237,7 +258,38 @@ describe("channel tokens route", () => {
   })
 })
 
+describe("host.signal-route context", () => {
+  it("carries the requestId of the boundary", async () => {
+    const rid = "55555555-5555-4555-8555-555555555555"
+    authorizeChannels.mockRejectedValue(new Error("boom"))
+    await handleConnectionToken(
+      post(
+        "connection-token",
+        { subject: "raw-sub" },
+        { "x-simetra-request-id": rid }
+      )
+    )
+    expect(journal.named("host.signal-route")).toMatchObject([
+      { Attributes: { requestId: rid } },
+    ])
+  })
+})
+
 describe("jwks route", () => {
+  it("journals host.signal-route with the requestId of the boundary when the port throws", async () => {
+    const rid = "66666666-6666-4666-8666-666666666666"
+    tokens.jwks.mockImplementation(() => {
+      throw new Error("jwks boom")
+    })
+    const request = new Request(`${APP}/simetra/signals/jwks`, {
+      headers: { "x-simetra-request-id": rid },
+    })
+    expect((await handleJwks(request)).status).toBe(500)
+    expect(journal.named("host.signal-route")).toMatchObject([
+      { Attributes: { requestId: rid } },
+    ])
+  })
+
   it("serves the public keys without origin or session", async () => {
     const response = await handleJwks()
     expect(response.status).toBe(200)

@@ -573,7 +573,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     }
   })
 
-  it("baseValues must cover every given field: a TypeError before the journal and the transport", async () => {
+  it("baseValues must cover every given field: a DataError before the journal and the transport", async () => {
     const h = beforeWrite()
     const { card } = await mounted(h)
     const v2 = h.fake.edit(TASK, K, { title: "theirs" })
@@ -584,9 +584,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
         { title: "a", notes: "x" },
         { expectedVersion: v2, baseValues: { title: "t1" } }
       )
-    ).toThrow(
-      new TypeError("update: baseValues must cover every field of values")
-    )
+    ).toThrow(expect.objectContaining({ code: "data.base-values-incomplete" }))
     await settle()
     expect(h.port.runs).toBe(0)
     expect(h.inspect.mutations()).toEqual([])

@@ -468,6 +468,42 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
 
+  // #897, ціна надгробка (б): доказ відсутності ключа без запису (стара
+  // репліка), застосований після старту створення, лишає надгробок — власний
+  // запис осідає без рядка, а рядок сервера показує наступне читання ключа.
+  it("an absence proof of the created key after the start keeps the row out until the next read", async () => {
+    const h = harness()
+    const [all] = await opened(h, [full()])
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    const { epochs } = coreInternals(h.core)
+    h.core.commit(
+      (w) => w.apply(TASK, { rows: [], absent: [id] }, epochs.next(), null),
+      h.core.token()
+    )
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+    expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
+    // Читання після доказу: системне перечитування списку підказує новий
+    // рядок, вигляд ключа показує рядок сервера.
+    await h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    expect(all!.handle.getSnapshot().hasNewRows).toBe(true)
+    const byKey = h.core.view({ kind: "keys", object: TASK, keys: [id] })
+    watch(byKey)
+    await settle()
+    expect(byKey.getSnapshot().rows[0]).toMatchObject({
+      key: id,
+      state: "synced",
+      values: { title: "new" },
+    })
+  })
+
   // Версії різних епох не порівнянні (Рд24): відповідь іншої епохи версій,
   // ніж поточна епоха сесії, не пишеться й не стає ні в який вигляд
   // (відоме обмеження П4-B §8.6 — рядок покаже наступне читання).
@@ -606,7 +642,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(rowsOf(h.core).get(id)).toBeUndefined()
   })
 
-  it("throws a TypeError for creatorMember on an object that is not a root with a creator", () => {
+  it("throws data.creator-member-not-taken for creatorMember on an object that is not a root with a creator", () => {
     const h = harness()
     expect(() =>
       h.core.create(
@@ -614,10 +650,27 @@ describe("create with a client id (§7.1, invariant 19)", () => {
         { org: S, title: "x" },
         { creatorMember: { user: USER } }
       )
-    ).toThrow(TypeError)
+    ).toThrow(
+      expect.objectContaining({ code: "data.creator-member-not-taken" })
+    )
     expect(h.port.requests).toHaveLength(0)
     // Те саме створення без `creatorMember` викликач уже не помиляється.
     expect(() => h.core.create(TASK, { org: S, title: "x" })).not.toThrow()
+  })
+
+  it("names creatorMember and the attributes of the membership object for an unknown name inside it", () => {
+    const h = harness()
+    let message = ""
+    try {
+      h.core.create(ORG, {}, { creatorMember: { zzUnknown: 1 } })
+    } catch (error) {
+      expect(error).toMatchObject({ code: "data.unknown-attribute" })
+      message = (error as Error).message
+    }
+    expect(message).toContain("creatorMember")
+    expect(message).toContain(`${orgMember.kind}.${orgMember.name}`)
+    expect(message).not.toContain("zzUnknown")
+    for (const a of orgMember.attributes) expect(message).toContain(a.name)
   })
 })
 
@@ -851,9 +904,11 @@ describe("defaults (§7.1)", () => {
     expect(createWriter(h.core).defaults(TASK)).not.toHaveProperty("author")
   })
 
-  it("throws a TypeError for a name outside the catalog", () => {
+  it("throws data.unknown-object for a name outside the catalog", () => {
     const h = withCatalog()
     expect(h.core.defaults(TASK)).toBeDefined()
-    expect(() => h.core.defaults("Catalog.Nope")).toThrow(TypeError)
+    expect(() => h.core.defaults("Catalog.Nope")).toThrow(
+      expect.objectContaining({ code: "data.unknown-object" })
+    )
   })
 })

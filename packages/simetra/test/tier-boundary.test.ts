@@ -763,6 +763,53 @@ describe("tier zones", () => {
     })
   })
 
+  // Р-871-8: `TypeError` у виробничому T4. Тест іде на конфігу цілком, з
+  // `identityConfigs` після зони: окреме `no-restricted-syntax` було б затерте.
+  describe("T4 TypeError rule", () => {
+    const typeErrorHits = async (code: string, file: string) => [
+      ...(await byRule("no-restricted-globals", code, file)),
+      ...(await byRule("no-restricted-properties", code, file)),
+    ]
+    const FORMS: Record<string, string> = {
+      "new TypeError": `export const e = () => { throw new TypeError("x") }\n`,
+      "TypeError call": `export const e = () => { throw TypeError("x") }\n`,
+      alias: `const T = TypeError\nexport const e = () => { throw new T("x") }\n`,
+      "globalThis.TypeError": `export const e = () => { throw new globalThis.TypeError("x") }\n`,
+    }
+
+    it.each(
+      ["src/data/store/__fixture.ts", "src/data/runtime/__fixture.ts"].flatMap(
+        (file) => Object.keys(FORMS).map((form) => [file, form] as const)
+      )
+    )("%s refuses %s", async (file, form) => {
+      const hits = await typeErrorHits(FORMS[form]!, file)
+      expect(hits).toHaveLength(1)
+      expect(hits[0]).toContain("DataError")
+    })
+
+    it.each(Object.keys(FORMS))(
+      "src/data/__tests__ allows %s",
+      async (form) => {
+        expect(
+          await typeErrorHits(FORMS[form]!, "src/data/__tests__/__fixture.ts")
+        ).toEqual([])
+      }
+    )
+
+    it.each(Object.keys(FORMS))("outside src/data allows %s", async (form) => {
+      expect(
+        await typeErrorHits(FORMS[form]!, "src/model/__fixture.ts")
+      ).toEqual([])
+    })
+
+    it("a DataError throw stays clean", async () => {
+      const code = `import { DataError, what } from "../errors"\nexport const e = () => { throw new DataError("data.not-a-runtime", what\`x\`) }\n`
+      expect(await typeErrorHits(code, "src/data/store/__fixture.ts")).toEqual(
+        []
+      )
+    })
+  })
+
   // Спека П4-B §3: `no-floating-promises` потребує типів, тож src/data
   // лінтується з projectService, а віртуальні фікстури — через
   // `allowDefaultProject` (закритий перелік в eslint.config.js).
@@ -983,6 +1030,32 @@ describe("tier zones", () => {
 
 // Межа фреймворку пакета `create-simetra-app`: зона з `eslint.tier-zones.js`
 // підключена його власним конфігом, тож і лінт іде з теки того пакета.
+describe("no-console zone", () => {
+  const code = 'console.warn("x")\nexport const x = 1\n'
+  const consoleRule = (file: string) => byRule("no-console", code, file)
+
+  it("refuses console in production sources of every checked folder", async () => {
+    // Сусіди винятків — у тих самих теках (Р-Ж4-11)
+    for (const file of [
+      "src/server/__fixture.ts",
+      "src/data/runtime/__fixture.ts",
+      "src/ui/__fixture.ts",
+      "src/shell/__fixture.ts",
+    ])
+      expect(await consoleRule(file), file).toHaveLength(1)
+  })
+
+  it("allows console in default-sink.ts, data/runtime/runtime.ts and __tests__", async () => {
+    for (const file of [
+      "src/server/default-sink.ts",
+      "src/data/runtime/runtime.ts",
+      "src/server/__tests__/x.ts",
+      "src/ui/__tests__/x.ts",
+    ])
+      expect(await consoleRule(file), file).toEqual([])
+  })
+})
+
 describe("create-simetra-app framework boundary", () => {
   const APP = join(PKG, "..", "create-simetra-app")
   const appEslint = new ESLint({ cwd: APP })

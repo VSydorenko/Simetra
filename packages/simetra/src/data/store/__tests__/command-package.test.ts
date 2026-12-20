@@ -1,6 +1,6 @@
 import { STANDARD_ACTIONS, type MetadataRef } from "simetra/model"
 import { describe, expect, it } from "vitest"
-import { DataError } from "../../errors"
+import { DataError, ident } from "../../errors"
 import {
   MARK_COLUMN,
   WRITER_ACTIONS,
@@ -120,13 +120,13 @@ describe("command package: local noop (Р-811-7)", () => {
   })
 })
 
-describe("command package: TypeErrors", () => {
+describe("command package: DataErrors", () => {
   const code = (fn: () => unknown): string => {
     try {
       fn()
     } catch (e) {
-      expect(e).toBeInstanceOf(TypeError)
-      return /data\.perform-[a-z-]+/.exec((e as Error).message)![0]
+      expect(e).toBeInstanceOf(DataError)
+      return (e as DataError).code
     }
     throw new Error("did not throw")
   }
@@ -183,20 +183,22 @@ describe("command package: TypeErrors", () => {
   })
 
   it("a word outside the vocabulary, delete and unperformed words", () => {
-    expect(code(() => performableAction("customThing"))).toBe(
+    expect(code(() => performableAction(ident("customThing")))).toBe(
       "data.perform-unknown-action"
     )
-    expect(code(() => performableAction("delete"))).toBe(
+    expect(code(() => performableAction(ident("delete")))).toBe(
       "data.perform-delete-pending"
     )
     for (const a of ["read", "post", "unpost", "publish"])
-      expect(code(() => performableAction(a))).toBe(
+      expect(code(() => performableAction(ident(a)))).toBe(
         "data.perform-not-performable"
       )
   })
 
   it("the messages carry the code and the fix", () => {
-    expect(() => performableAction("post")).toThrow(/does not perform "post"/)
+    expect(() => performableAction(ident("post"))).toThrow(
+      /perform got the action post\b.*does not perform.*\(data\.perform-not-performable\)$/
+    )
   })
 })
 
@@ -206,7 +208,7 @@ describe("action table", () => {
       [...STANDARD_ACTIONS].sort()
     )
     for (const a of ["update", "create", "markDeletion"])
-      expect(performableAction(a)).toBe(a)
+      expect(performableAction(ident(a))).toBe(a)
   })
 
   it("reads the mark column from the registry", () => {

@@ -5,6 +5,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react"
+import { DataError, what } from "../errors"
 import { runtimeHandleOf } from "../runtime/handle"
 import type { RuntimeHolder } from "../runtime/holder"
 import type { CoreSession } from "../store/core"
@@ -36,8 +37,9 @@ export type CoreSource =
 export function useHolder(): RuntimeHolder {
   const holder = useContext(HolderContext)
   if (holder === undefined) {
-    throw new Error(
-      "simetra/data/react: no DataRuntimeProvider above this hook"
+    throw new DataError(
+      "data.provider-missing",
+      what`A hook of simetra/data/react runs with no DataRuntimeProvider above it`
     )
   }
   return holder

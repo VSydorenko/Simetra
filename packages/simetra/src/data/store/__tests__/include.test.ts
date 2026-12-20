@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { catalogIndex } from "simetra/model"
+import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import { coreInternals } from "../core"
+import { includeSteps } from "../include"
 import type { FakeReadLog, FakeSource } from "../testing/fake-source"
 import {
   DEFAULT_CORE_LIMITS,
@@ -325,9 +328,11 @@ describe("a card with its own include", () => {
     section: "lines",
   }
 
-  it("validates include as a list does: a bad attribute is a TypeError, a form with include is another form", () => {
+  it("validates include as a list does: a bad attribute is a DataError, a form with include is another form", () => {
     const { core } = setup()
-    expect(() => core.view({ ...CARD, include: ["title"] })).toThrow(TypeError)
+    expect(() => core.view({ ...CARD, include: ["title"] })).toThrow(
+      expect.objectContaining({ code: "data.include-not-ref" })
+    )
     expect(core.view(CARD)).not.toBe(
       core.view({ kind: "card", object: TASK, key: key(1) })
     )
@@ -486,5 +491,19 @@ describe("a row of the answer whose put is rejected", () => {
     // Власник цілі — лише вигляд за ключем; ціль не `removed` цим читанням.
     expect(inspect.owners(ORG, orgKey(1))).toBe(1)
     expect(orgRow(core, orgKey(1))?.removed).toBeUndefined()
+  })
+})
+
+describe("include: a Ref target outside the client catalog", () => {
+  // Законний вихід компілятора (приклад — `Document.Task.assignee` у домені з
+  // прийнятими джерелами: ціль `CustomTable.Membership` без контракту).
+  it("refuses with data.include-not-ref, not an unreachable Error", () => {
+    const entry = catalogEntry()
+    const attribute = entry.attributes.find((a) => a.ref !== undefined)!
+    const index = catalogIndex([entry])
+    expect(index.byId.has(attribute.ref!.object)).toBe(false)
+    expect(() => includeSteps(entry, index, [attribute.name])).toThrow(
+      expect.objectContaining({ code: "data.include-not-ref" })
+    )
   })
 })

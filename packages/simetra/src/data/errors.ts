@@ -1,69 +1,294 @@
-/**
- * Codes of a developer error in T4 (P4-B spec §6, §7): a misuse of the data
- * runtime, not a refusal of the server — those come as `CommandFailure`.
+/*
+ * Коди помилок T4 і їхній текст — одне джерело (спека станів хоста §5.6).
+ * Файл без імпортів: він лежить у спільному чанку `handle`, який ділять
+ * входи `simetra/data` і `simetra/data/react`.
  */
-export type DataErrorCode =
-  | "data.unsupported-predicate"
-  | "data.version-required"
-  | "data.tabular-incomplete"
-  | "data.full-too-large"
-  | "data.views-limit"
-  | "data.journal-full"
-  | "data.mutation-erased"
-  | "data.not-a-mutation"
+
+declare const identBrand: unique symbol
+declare const countBrand: unique symbol
+declare const whatBrand: unique symbol
+
+/** A name of metadata (object, field, section, action, key of `values` as a field name) or a code. */
+export type Ident = string & { readonly [identBrand]: true }
+/** A limit, a counter or an index. */
+export type Count = number & { readonly [countBrand]: true }
+/** The text of `what`: the result of the {@link what} tag. */
+export type What = string & { readonly [whatBrand]: true }
 
 /**
- * The rule a code enforces and the exact fix, one line each. The single
- * source of the message text: the compiler keeps the table complete.
+ * Marks a name of metadata (an object, a field, a section, an action) or a
+ * code as safe for {@link what}. The argument is a name taken from the
+ * catalog or the call, never a value of the data.
  */
-export const DATA_ERROR_TEXT: Readonly<
-  Record<DataErrorCode, { readonly rule: string; readonly fix: string }>
-> = {
+export const ident = (name: string): Ident => name as Ident
+
+/** Marks a limit, a counter or an index as safe for {@link what}. */
+export const count = (n: number): Count => n as Count
+
+// Сирий `string` чи `number` не проходить за типом: значення даних (сума,
+// ключ рядка, операнд фільтра) не повинно потрапити в `what` (Р-871-10).
+/**
+ * The tag that builds the `what` of a {@link DataError}: ``what`…${ident(name)}…` ``.
+ * Only {@link ident}, {@link count} and nested `what` parts are accepted.
+ */
+export function what(
+  strings: TemplateStringsArray,
+  ...parts: readonly (Ident | Count | What)[]
+): What {
+  let text = strings[0] ?? ""
+  parts.forEach((part, i) => {
+    text += `${part}${strings[i + 1] ?? ""}`
+  })
+  return text as What
+}
+
+/** How many names of a list {@link namesOf} shows before it cuts with "…". */
+const NAMES_SHOWN = 20
+
+/**
+ * The admissible names of a catalog list (the attributes or the sections of an
+ * object) for the `what` of a caller error: the unknown name of the caller is
+ * never repeated, the names the catalog holds are listed instead. Cut with
+ * "…" after {@link NAMES_SHOWN} names.
+ */
+export function namesOf(items: readonly { readonly name: string }[]): What {
+  if (items.length === 0) return what`(none)`
+  const shown = items
+    .slice(0, NAMES_SHOWN)
+    .map((item) => ident(item.name))
+    .join(", ")
+  return (
+    items.length > NAMES_SHOWN
+      ? what`${shown as What}, … (${count(items.length)} in all)`
+      : shown
+  ) as What
+}
+
+type Channel = "state" | "caller"
+
+interface ErrorText {
+  /** `state`: the code settles into `view.error` or `MutationStatus`; `caller`: it is thrown to the caller. */
+  readonly channel: Channel
+  readonly rule: string
+  readonly fix: string
+}
+
+/**
+ * The rule a code enforces and the exact fix, one line each, with the
+ * channel of the code. The single source of the message text and of the code
+ * set: `DataErrorCode` and its two subtypes derive from this table.
+ */
+export const DATA_ERROR_TEXT = {
   "data.unsupported-predicate": {
+    channel: "state",
     rule: "A filter, order or selection holds only the nodes, operators and attributes the data runtime evaluates.",
     fix: "Build it from the Filter type of simetra/model: and, or, not, or { attribute, op } with a declared attribute and a listed operator.",
   },
   "data.version-required": {
+    channel: "caller",
     rule: "A write to an existing row names the version of the row it is based on.",
     fix: "Pass expectedVersion with the version of the row (a positive integer): in the options of update and markDeletion, and in the perform target ({ key, expectedVersion }, or in each element of a selection).",
   },
   "data.tabular-incomplete": {
+    channel: "caller",
     rule: "A line delta needs the full set of lines of its section, or it would delete the lines that are not loaded.",
     fix: "Hold a view of the section (useRow with the section, or a section view) until it is complete, then write the delta.",
   },
   "data.full-too-large": {
+    channel: "state",
     rule: "A strict full form holds at most the full limit of rows.",
     fix: "Narrow the form with a filter, or read it as a window (drop strict).",
   },
   "data.views-limit": {
+    channel: "caller",
     rule: "The runtime holds a bounded number of forms at once.",
     fix: "Unsubscribe from the views that are no longer shown before you open a new one.",
   },
   "data.journal-full": {
+    channel: "state",
     rule: "The journal of unsettled mutations is bounded.",
     fix: "Free it before you write more: await the settled result of the pending mutations, and resolve the refused ones the user holds (cancel, dismiss, or retry until it settles).",
   },
   "data.mutation-erased": {
+    channel: "state",
     rule: "A mutation erased before it started keeps no values to send, so it is neither retried nor overwritten.",
     fix: "Write the values again with a new update, create or perform.",
   },
   "data.not-a-mutation": {
+    channel: "caller",
     rule: "mutationStatus and onMutationStatus take a mutation that the data writer returned.",
     fix: "Pass the value returned by update, create, markDeletion or perform.",
   },
-}
+  "data.unknown-object": {
+    channel: "caller",
+    rule: "An object name comes from the catalog of the runtime: the writer, a view, sources.override, residency and perform take only such a name.",
+    fix: 'Pass an object name of the catalog, "<kind>.<name>" (see the catalog passed to createDataRuntime).',
+  },
+  "data.unknown-section": {
+    channel: "caller",
+    rule: "A tabular section is one of the sections of its object.",
+    fix: "Pass the name of a section the object declares (the section of a form, the section of addLine, updateLine, removeLine).",
+  },
+  "data.view-spec-invalid": {
+    channel: "caller",
+    rule: "A view takes a ViewSpec of one of the kinds keys, card, section, full or window.",
+    fix: "Build the spec through the ViewSpec type of simetra/data, with one of those kinds.",
+  },
+  "data.unknown-attribute": {
+    channel: "caller",
+    rule: "A field in values is an attribute the object declares.",
+    fix: "Name only the attributes the object declares in the values of update, create, addLine and updateLine.",
+  },
+  "data.include-not-ref": {
+    channel: "caller",
+    rule: "An include names a single-target Ref to an object of the client catalog.",
+    fix: "Put in include only fields whose target is in the client catalog: Ref fields with one target (ref, not allowedTypes).",
+  },
+  "data.field-not-writable": {
+    channel: "caller",
+    rule: "values names only the fields the action writes: not the key, the version, the owner or the number of a line, and not a field without a write grant.",
+    fix: "Drop that field from values of update, create, addLine or updateLine; read the writable fields from useRow (writable) before you build values.",
+  },
+  "data.base-values-incomplete": {
+    channel: "caller",
+    rule: "baseValues covers every field of values: it is the state the user saw before the change.",
+    fix: "Pass in baseValues the value of each field named in values (update, updateLine), or omit baseValues.",
+  },
+  "data.creator-member-not-taken": {
+    channel: "caller",
+    rule: "creatorMember is only for a root object with a creator member.",
+    fix: "Drop creatorMember from the create options, or create the root object of the scope kind that takes it.",
+  },
+  "data.residency-invalid": {
+    channel: "caller",
+    rule: 'The residency strategy of an object is "full" or "window".',
+    fix: 'Pass residency { <object>: "full" } or { <object>: "window" } to createDataRuntime.',
+  },
+  "data.limit-invalid": {
+    channel: "caller",
+    rule: "A limit is a positive integer not above its maximum.",
+    fix: "Pass a positive integer within the maximum in fullLimit or limits of createDataRuntime, or omit it to take the default.",
+  },
+  "data.limit-order": {
+    channel: "caller",
+    rule: "limits.resumeMinIntervalMs is not greater than limits.revalidateIntervalMs.",
+    fix: "Lower limits.resumeMinIntervalMs or raise limits.revalidateIntervalMs in createDataRuntime.",
+  },
+  "data.snapshot-invalid": {
+    channel: "caller",
+    rule: "A snapshot has the form dehydrate gives: it is read back only from the output of dehydrate of the same version.",
+    fix: "Pass to hydrate (or the hydrateFrom of the host) the value dehydrate returned, unchanged, from the same version of the platform.",
+  },
+  "data.snapshot-subject-mismatch": {
+    channel: "caller",
+    rule: "A snapshot is read back by the same subject (runtime) and the same user (rights snapshot) that made it.",
+    fix: "Hydrate a runtime of the subject the snapshot was made for, with the rights of the same user; make a new snapshot for another subject.",
+  },
+  "data.hydrate-factory-invalid": {
+    channel: "caller",
+    rule: "The factory of hydrateFrom returns a new, open runtime of the same subject.",
+    fix: "Return from the factory a runtime made by createDataRuntime for this call: not a held one, not a closed one, not one of another subject.",
+  },
+  "data.hydrate-not-fresh": {
+    channel: "caller",
+    rule: "A core is hydrated once, before it holds any view.",
+    fix: "Call hydrate on a new runtime from createDataRuntime, before the first view or preload.",
+  },
+  "data.dehydrate-closed": {
+    channel: "caller",
+    rule: "dehydrate takes the snapshot of an open core only.",
+    fix: "Call dehydrate before close, on the runtime that serves the request.",
+  },
+  "data.dehydrate-after-write": {
+    channel: "caller",
+    rule: "dehydrate takes a snapshot only while the journal of mutations is empty.",
+    fix: "Call dehydrate on the server render, before any write; await the settled result of the pending mutations first.",
+  },
+  "data.provider-missing": {
+    channel: "caller",
+    rule: "A hook of simetra/data/react runs under DataRuntimeProvider.",
+    fix: "Wrap the tree that calls the hook in <DataRuntimeProvider runtime={…}> with a runtime from createDataRuntime.",
+  },
+  "data.not-a-runtime": {
+    channel: "caller",
+    rule: "writerOf and createServerFunctionAdapter take a runtime made by createDataRuntime.",
+    fix: "Pass the value returned by createDataRuntime (not a copy, not another object).",
+  },
+  "data.catalog-invalid": {
+    channel: "caller",
+    rule: "The client catalog passes clientCatalogSchema.",
+    fix: "Regenerate client-catalog.json with the compiler command `simetra compile --out <dir>` and pass its content unchanged to createDataRuntime.",
+  },
+  "data.perform-unknown-action": {
+    channel: "caller",
+    rule: "perform takes an action of the standard vocabulary that the data writer performs.",
+    fix: "Pass an action the writer performs: the writer performs only create, update, markDeletion. A custom action has no writer entry yet.",
+  },
+  "data.perform-delete-pending": {
+    channel: "caller",
+    rule: "The data writer does not perform delete yet.",
+    fix: 'Mark the row for deletion with perform("markDeletion", target, { mark: true }) until the writer performs delete.',
+  },
+  "data.perform-not-performable": {
+    channel: "caller",
+    rule: "The data writer performs only the actions of its table; any other standard action is not a command of the writer.",
+    fix: 'Pass an action the writer performs: the writer performs only create, update, markDeletion. Read rows through a view (core.view), not perform("read"); post and unpost have no writer entry yet, so post on the server.',
+  },
+  "data.perform-target-mismatch": {
+    channel: "caller",
+    rule: "The target of perform fits its action: create takes { new: true }; update and markDeletion take a row or a selection of rows.",
+    fix: 'Pass { new: true } to "create", and { key, expectedVersion } (or an array of such rows) to "update" and "markDeletion".',
+  },
+  "data.perform-mark-required": {
+    channel: "caller",
+    rule: 'perform("markDeletion") needs the direction of the mark as a boolean.',
+    fix: "Pass payload { mark: true } to mark the row or { mark: false } to unmark it.",
+  },
+  "data.perform-payload-invalid": {
+    channel: "caller",
+    rule: "The payload of perform is an object or undefined.",
+    fix: "Pass payload { values } or { mark }, or omit it; not null, a string or an array.",
+  },
+  "data.perform-tabular-sections-pending": {
+    channel: "caller",
+    rule: "perform does not take tabularSections yet.",
+    fix: "Write tabular sections with the line deltas of the writer: addLine, updateLine and removeLine; drop tabularSections from the payload.",
+  },
+} as const satisfies Readonly<Record<string, ErrorText>>
+
+/** The closed set of the codes of T4: the keys of {@link DATA_ERROR_TEXT}. */
+export type DataErrorCode = keyof typeof DATA_ERROR_TEXT
+
+type CodesOf<K extends Channel> = {
+  [C in DataErrorCode]: (typeof DATA_ERROR_TEXT)[C]["channel"] extends K
+    ? C
+    : never
+}[DataErrorCode]
+
+/**
+ * A code that settles into `view.error`, `RefusedError`, `DroppedError` or
+ * `MutationStatus`: a state the host shows.
+ */
+export type DataStateCode = CodesOf<"state">
+
+/** A code thrown synchronously to the caller; it never settles into a state. */
+export type DataCallerCode = CodesOf<"caller">
+
+/** Tells a code of a caller error from a code of a state, by the channel of its row. */
+export const isDataCallerCode = (code: DataErrorCode): code is DataCallerCode =>
+  DATA_ERROR_TEXT[code].channel === "caller"
 
 /**
  * A developer error of the data runtime. `what` states what is wrong at the
  * call site and carries identifiers only (object, field, section, action
  * names, limits) — never values, keys or filter operands: the error settles
- * into `MutationResult` and the host shows and journals it. `message` is
- * `what`, the rule, the fix and `(code)`.
+ * into `MutationResult` and the host shows and journals it. Build it with
+ * the {@link what} tag. `message` is `what`, the rule, the fix and `(code)`.
  */
 export class DataError<C extends DataErrorCode = DataErrorCode> extends Error {
   readonly code: C
 
-  constructor(code: C, what: string) {
+  constructor(code: C, what: What) {
     const { rule, fix } = DATA_ERROR_TEXT[code]
     super(`${what}. ${rule} ${fix} (${code})`)
     this.name = "DataError"

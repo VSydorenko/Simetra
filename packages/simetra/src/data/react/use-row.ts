@@ -1,6 +1,6 @@
 import { useMemo } from "react"
 import type { CommandError } from "simetra/model"
-import type { DataError } from "../errors"
+import type { DataError, DataStateCode } from "../errors"
 import type {
   CloseReason,
   RowState,
@@ -47,7 +47,7 @@ export interface UseRowResult {
   /** `writable === "ok"`. */
   readonly editable: boolean
   readonly status: ViewSnapshot["status"]
-  readonly error?: CommandError | DataError
+  readonly error?: CommandError | DataError<DataStateCode>
   readonly reason?: CloseReason | "access-changed"
   readonly needsRefresh: boolean
   /**

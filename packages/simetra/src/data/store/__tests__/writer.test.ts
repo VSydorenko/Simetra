@@ -868,16 +868,19 @@ describe("purge", () => {
   })
 
   // Рядок 22: ТЧ тримає шапку, тож «невідомий скоуп» можливий лише коли відповідь
-  // репліки не принесла рядка шапки (частина шапки — на мить, коли власника ще
-  // не було). Покриття правила «невідомий скоуп усе одно очищається» лишається.
-  it("row 22: unknown-scope lines (a header part answered with no row) are wiped by a purge of another scope and the section re-reads", async () => {
+  // репліки принесла шапку старшої версії власника, ніж версія рядків ТЧ.
+  // Шапка без рядка — доказ відсутності власника: його надгробок відкидає й
+  // рядки того самого читання. Покриття правила «невідомий скоуп усе одно
+  // очищається» лишається.
+  it("row 22: unknown-scope lines (a header part of an older owner version) are wiped by a purge of another scope and the section re-reads", async () => {
     const { core, fake } = setup({ mode: "manual" })
     seed(fake, 1, 1)
+    const olderHeader = fake.clock
     fake.setLines(TASK, key(1), "lines", lines)
     const lineView = core.view(section(1))
     watch(lineView)
     await settle()
-    takeSection(fake, isSection).answer(0)
+    takeSection(fake, isSection).answer(olderHeader)
     await settle()
     expect(sectionsOf(core, 1)?.scope).toBe("unknown")
     const cardView = core.view(card(1))
@@ -899,16 +902,32 @@ describe("purge", () => {
     })
   })
 
-  it("row 22: the section view of an owner without a header row is marked purged when its unknown-scope lines are wiped", async () => {
-    const { core, fake } = setup({ mode: "manual" })
-    seed(fake, 1, 1)
-    fake.setLines(TASK, key(1), "lines", lines)
+  // Рядок 22: рядки ТЧ з невідомим скоупом без шапки в сховищі дає
+  // гідратація: знімок вигляду ТЧ несе рядки й `ownerState`, але не шапку,
+  // якої не розставив жоден інший вигляд. Шапка без рядка у відповіді —
+  // доказ відсутності власника, тож читанням такого стану вже не отримати.
+  it("row 22: the section view hydrated without its owner's header is marked purged when its unknown-scope lines are wiped", async () => {
+    const server = setup({ mode: "manual" })
+    seed(server.fake, 1, 1)
+    const olderHeader = server.fake.clock
+    server.fake.setLines(TASK, key(1), "lines", lines)
+    watch(server.core.view(section(1)))
+    await settle()
+    takeSection(server.fake, isSection).answer(olderHeader)
+    await settle()
+    expect(sectionsOf(server.core, 1)?.scope).toBe("unknown")
+    const snapshot = JSON.parse(
+      JSON.stringify(server.core.dehydrate())
+    ) as ReturnType<CoreSession["dehydrate"]>
+    const { core } = setup({ mode: "manual" })
+    core.hydrate(snapshot)
+    expect(sectionsOf(core, 1)?.scope).toBe("unknown")
+    expect(coreInternals(core).objects.get(TASK)!.rows.get(key(1))).toBe(
+      undefined
+    )
     const lineView = core.view(section(1))
     watch(lineView)
     await settle()
-    takeSection(fake, isSection).answer(0)
-    await settle()
-    expect(sectionsOf(core, 1)?.scope).toBe("unknown")
     write(core, (w) => w.purge(TASK, { scope: T }))
     expect(sectionsOf(core, 1)).toBeUndefined()
     expect(lineView.getSnapshot()).toMatchObject({

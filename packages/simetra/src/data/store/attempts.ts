@@ -1,5 +1,5 @@
 import { CommandFailure } from "simetra/model"
-import { DataError } from "../errors"
+import { DataError, isDataCallerCode } from "../errors"
 import type {
   AdmissionCondition,
   AttemptKind,
@@ -65,7 +65,7 @@ export const failureOf = (error: unknown): SettleDetail => {
   const code =
     error instanceof CommandFailure
       ? error.error.code
-      : error instanceof DataError
+      : error instanceof DataError && !isDataCallerCode(error.code)
         ? error.code
         : "command.internal"
   return { ...(skip === undefined ? {} : { skip }), error: code }

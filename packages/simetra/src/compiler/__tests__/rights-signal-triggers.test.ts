@@ -608,6 +608,19 @@ describe("rights signal triggers: channels", () => {
 })
 
 describe("adoptedFacts in the runtime and client catalogs", () => {
+  // Ціль `Ref` без контракту (`CustomTable.Membership`) лишається поза
+  // клієнтським каталогом, а `ref` на неї — є: схема каталогу цього не
+  // відхиляє, `include` на таке поле дає `data.include-not-ref` (T4).
+  it("keeps a Ref whose target is not an object of the catalog", async () => {
+    const result = await compileRights(adoptedSourcesDomain())
+    const client = buildClientCatalog(buildRuntimeCatalog(result.model!))
+    const ids = new Set(client.objects.map((o) => o.id))
+    const task = client.objects.find((o) => o.name === "Task")!
+    const assignee = task.attributes.find((a) => a.name === "assignee")!
+    expect(ids.has(assignee.ref!.object)).toBe(false)
+    expect(clientCatalogSchema.safeParse(client).success).toBe(true)
+  })
+
   it("is absent without adopted sources", () => {
     expect(buildRuntimeCatalog(policy).adoptedFacts).toBeUndefined()
   })

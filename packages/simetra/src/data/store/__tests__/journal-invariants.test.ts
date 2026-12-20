@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { DataError } from "../../errors"
+import { DataError, what } from "../../errors"
 import type { FakeReadLog, FakeSource } from "../testing/fake-source"
 import {
   DEFAULT_CORE_LIMITS,
@@ -582,7 +582,12 @@ describe("the classifier of model facts (§5.11): erased, kept, unknown", () => 
         id: "m",
         state,
         ...(erased
-          ? { error: new DataError("data.mutation-erased", "A model erasure") }
+          ? {
+              error: new DataError(
+                "data.mutation-erased",
+                what`A model erasure`
+              ),
+            }
           : {}),
       }) as MutationStatus
     it("erased: queued at the last moment, it erases the key queue, itself too", () => {

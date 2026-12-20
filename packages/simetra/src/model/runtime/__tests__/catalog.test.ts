@@ -13,6 +13,7 @@ import {
   KERNEL_HASH,
   MEMBERSHIP_ID,
   OBJECT_ID,
+  ORGANIZATION_ID,
   catalogEntry,
   catalogEntryRegister,
   catalogEntrySection,
@@ -657,5 +658,46 @@ describe("register entries of the catalogs", () => {
         )
       )
     ).toContainEqual(["registers", 0, "movements", "key"])
+  })
+})
+
+describe("client catalog: the rules of a catalog the data runtime relies on", () => {
+  const organization = {
+    ...catalogEntry({ name: "Organization" }),
+    id: ORGANIZATION_ID,
+  }
+  const task = catalogEntry()
+  const catalogOf = (...objects: unknown[]) => ({
+    format: 1,
+    snapshotHash: "hash-1",
+    provider: "postgres",
+    objects,
+  })
+  const paths = (value: unknown) =>
+    clientCatalogSchema
+      .safeParse(value)
+      .error?.issues.map((issue) => issue.path) ?? []
+
+  it("accepts a scope column that is an attribute column", () => {
+    expect(
+      clientCatalogSchema.safeParse(catalogOf(task, organization)).success
+    ).toBe(true)
+  })
+
+  it("refuses a scope column without an attribute at its path", () => {
+    expect(
+      paths(catalogOf({ ...task, scopeColumn: "nope" }, organization))
+    ).toContainEqual(["objects", 0, "scopeColumn"])
+  })
+
+  it("accepts the key as the scope column of a scope root", () => {
+    expect(
+      clientCatalogSchema.safeParse(
+        catalogOf(
+          { ...organization, scopeColumn: organization.key },
+          { ...task, scopeColumn: undefined }
+        )
+      ).success
+    ).toBe(true)
   })
 })
