@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { useJournalCapture } from "./journal-capture"
 
 // Унікальний маркер у тексті помилки: його нема в жодній іншій частині відповіді,
 // тож знайдений у серіалізованому рядку він міг прийти лише з помилки
@@ -72,9 +73,15 @@ beforeEach(() => {
   claims.mockResolvedValue(null)
 })
 
+// Після `beforeEach` вище: його `restoreAllMocks` не має зняти шпигуна stdout
+// Повний режим: позитивний контроль бачить текст помилки в причині журналу
+const journal = useJournalCapture(
+  { SIMETRA_JOURNAL_FULL: "1" },
+  { reset: false }
+)
+
 describe("the server router", () => {
   it("a loader error: the serialized state has the code, not the text; the original is in the log", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => undefined)
     loader.mockRejectedValue(new Error(SECRET))
     const { router, serverSsr } = serverRouter()
     await router.load()
@@ -82,16 +89,18 @@ describe("the server router", () => {
     expect(serialized).toContain("command.internal")
     expect(serialized).not.toContain(MARKER)
     expect(serialized).not.toContain("db.internal")
-    // Позитивний контроль: помилку справді кинуто й її текст є в журналі host-а
-    expect(log).toHaveBeenCalledWith(
-      "[simetra] route error",
-      expect.objectContaining({ message: expect.stringContaining(MARKER) })
-    )
+    // Позитивний контроль: помилку справді кинуто й її текст є в причині
+    // події журналу host-а (повний режим)
+    expect(journal.named("host.route-error")).toMatchObject([
+      {
+        SeverityText: "ERROR",
+        Attributes: { "cause.message": expect.stringContaining(MARKER) },
+      },
+    ])
     serverSsr.cleanup()
   })
 
   it("a beforeLoad error of the root (session or runtime): the same in the serialized state", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => undefined)
     loader.mockResolvedValue(undefined)
     claims.mockRejectedValue(new Error(SECRET))
     const { router, serverSsr } = serverRouter()
@@ -100,10 +109,12 @@ describe("the server router", () => {
     expect(serialized).toContain("command.internal")
     expect(serialized).not.toContain(MARKER)
     expect(serialized).not.toContain("db.internal")
-    expect(log).toHaveBeenCalledWith(
-      "[simetra] route error",
-      expect.objectContaining({ message: expect.stringContaining(MARKER) })
-    )
+    expect(journal.named("host.route-error")).toMatchObject([
+      {
+        SeverityText: "ERROR",
+        Attributes: { "cause.message": expect.stringContaining(MARKER) },
+      },
+    ])
     serverSsr.cleanup()
   })
 
@@ -145,7 +156,6 @@ describe("the server router", () => {
   })
 
   it("the request runtime is closed by the real serverSsr cleanup, on success and when a loader fails", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined)
     claims.mockResolvedValue({ sub: "user-a" })
     ssrTransport.mockReturnValue(() => Promise.reject(new Error("no network")))
     for (const outcome of [
@@ -165,7 +175,6 @@ describe("the server router", () => {
   })
 
   it("without serverSsr the request runtime cannot be closed, which is a failure", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined)
     loader.mockResolvedValue(undefined)
     claims.mockResolvedValue({ sub: "user-a" })
     ssrTransport.mockReturnValue(() => Promise.reject(new Error("no network")))
@@ -187,7 +196,6 @@ describe("the server router", () => {
 
   it("the client router does not rewrite errors (no server SSR state)", async () => {
     loader.mockRejectedValue(new Error(SECRET))
-    vi.spyOn(console, "error").mockImplementation(() => undefined)
     const router = withHistory(getRouter())
     await router.load()
     const failed = router.state.matches.find((m) => m.error !== undefined)

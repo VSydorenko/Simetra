@@ -1,14 +1,18 @@
 import { createHash, createHmac } from "node:crypto"
 import { isLegacyRequest } from "@modelcontextprotocol/server"
 import { buildRuntimeCatalog } from "simetra/compiler"
-import type {
-  AgentCallEvent,
-  AgentTokenInfo,
-  RuntimeCatalog,
-  SessionClaims,
+import {
+  diagnosticEventSchema,
+  type AgentTokenInfo,
+  type DiagnosticEvent,
+  type DiagnosticRecord,
+  type DiagnosticSink,
+  type RuntimeCatalog,
+  type SessionClaims,
 } from "simetra/model"
 import {
   createAgentToolCatalog,
+  diagnosticEventBase,
   type AgentToolCatalog,
   type AgentToolResult,
   type CommandRuntime,
@@ -28,6 +32,7 @@ import {
   recordsOf,
 } from "../../../server/__tests__/diagnostics-support"
 import { create, setup } from "../../../server/__tests__/harness"
+import { inCall } from "../../../server/call-scope"
 import { createMcpEntry, type McpEntryOptions } from ".."
 
 const APP = "https://app.example"
@@ -78,7 +83,7 @@ interface Harness {
   entry: ReturnType<typeof createMcpEntry>
   port: ReturnType<typeof vi.fn>
   calls: { claims: SessionClaims; name: string; input: unknown }[]
-  events: AgentCallEvent[]
+  events: DiagnosticEvent[]
 }
 
 /** The entry over the real catalog of F3 with a fake runtime. */
@@ -88,7 +93,8 @@ function harness(
     portThrows?: true
     runtimeCatalog?: RuntimeCatalog
     call?: AgentToolCatalog["call"]
-    onAgentCall?: McpEntryOptions["onAgentCall"]
+    diagnostics?: DiagnosticSink
+    defaultSink?: true
     requestIdOf?: McpEntryOptions["requestIdOf"]
     runtime?: CommandRuntime
   } = {}
@@ -104,7 +110,7 @@ function harness(
     } as unknown as CommandRuntime)
   const real = createAgentToolCatalog({ runtime })
   const calls: Harness["calls"] = []
-  const events: AgentCallEvent[] = []
+  const events: DiagnosticEvent[] = []
   const port = vi.fn(async () => {
     if (options.portThrows) throw new Error("token store down")
     return "token" in options ? options.token : good()
@@ -122,11 +128,15 @@ function harness(
     resource: RESOURCE,
     authorizationServer: APP,
     verifyAgentToken: port as McpEntryOptions["verifyAgentToken"],
-    onAgentCall:
-      options.onAgentCall ??
-      ((event) => {
-        events.push(event)
-      }),
+    ...(options.defaultSink === true
+      ? {}
+      : {
+          diagnostics:
+            options.diagnostics ??
+            ((records) => {
+              for (const { event } of records) events.push(event)
+            }),
+        }),
     appOrigin: APP,
     inputHashKey: KEY,
     ...(options.requestIdOf === undefined
@@ -394,9 +404,7 @@ describe("a verified call", () => {
       expect(JSON.parse(content[0]!.text)).toMatchObject({
         code: "catalog.invalid-input",
       })
-      expect(h.events.map((e) => e.errorCode)).toEqual([
-        "catalog.invalid-input",
-      ])
+      expect(h.events.map((e) => e.code)).toEqual(["catalog.invalid-input"])
     }
   )
 
@@ -416,7 +424,7 @@ describe("a verified call", () => {
       expect(JSON.parse(text)).toMatchObject({ code: "command.internal" })
       expect(text).not.toContain(SENTINEL)
       expect(h.events).toMatchObject([
-        { status: "error", errorCode: "command.internal" },
+        { outcome: "failed", severity: "warn", code: "command.internal" },
       ])
     }
   )
@@ -635,63 +643,136 @@ describe("tools/list", () => {
   )
 })
 
+const HMAC = (canonical: string) =>
+  createHmac("sha256", KEY).update(canonical).digest("hex")
+const USER = "00000000-0000-4000-8000-000000000011"
+const AGENT = "https://client.example/cimd.json"
+
 describe("the call event", () => {
-  it.each(ERAS)("%s: one event per call, without values", async (era) => {
-    const h = harness({ runtimeCatalog: scoped, token: good({ pin: PIN }) })
-    const input = {
-      query: {
-        object: { kind: "Catalog", name: "Project" },
-        limit: 2,
-        where: { attribute: "code", op: "eq", value: SENTINEL },
-      },
+  // І5: ключі події — точний перелік, без значень входу й текстів результату.
+  it.each(ERAS)(
+    "%s: one agent.call per call, exactly the table's fields",
+    async (era) => {
+      const h = harness({
+        runtimeCatalog: scoped,
+        token: good({ sub: USER, pin: PIN }),
+      })
+      const input = {
+        query: {
+          object: { kind: "Catalog", name: "Project" },
+          limit: 2,
+          where: { attribute: "code", op: "eq", value: SENTINEL },
+        },
+      }
+      await h.entry.fetch(call(era, "read", input))
+      await vi.waitFor(() => expect(h.events).toHaveLength(1))
+      // Друга подія входу для імені з каталогу прийшла б уже після першої
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(h.events).toHaveLength(1)
+      const [event] = h.events
+      expect(diagnosticEventSchema.safeParse(event).success).toBe(true)
+      expect(Object.keys(event!).sort()).toEqual([
+        "actor",
+        "agent",
+        "counts",
+        "durationMs",
+        "eventId",
+        "name",
+        "outcome",
+        "requestId",
+        "schema",
+        "severity",
+        "source",
+        "time",
+      ])
+      expect(Object.keys(event!.agent!).sort()).toEqual(["inputHash", "tool"])
+      expect(event!.actor).toEqual({
+        kind: "agent",
+        userId: USER,
+        agentClient: AGENT,
+        pin: PIN,
+      })
+      expect(event!.counts).toEqual({ rows: 2 })
+      expect(event).toMatchObject({
+        name: "agent.call",
+        severity: "info",
+        outcome: "ok",
+        agent: { tool: "read" },
+      })
+      expect(event!.code).toBeUndefined()
+      expect(event!.durationMs).toBeGreaterThanOrEqual(0)
+      expect(JSON.stringify(h.events)).not.toContain(SENTINEL)
     }
-    await h.entry.fetch(call(era, "read", input))
+  )
+
+  // Р-Ж4-17: основа події — функція T3; агентська подія не будує власної
+  it("the base of agent.call is the one of diagnosticEventBase", async () => {
+    const h = harness()
+    await h.entry.fetch(call("modern", "describe", describeInput))
     await vi.waitFor(() => expect(h.events).toHaveLength(1))
-    // Друга подія входу для імені з каталогу прийшла б уже після першої
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(h.events).toHaveLength(1)
-    const [event] = h.events
-    expect(Object.keys(event!).sort()).toEqual([
-      "actor",
-      "durationMs",
-      "inputHash",
-      "pin",
-      "rows",
-      "status",
-      "sub",
-      "time",
-      "tool",
-    ])
-    expect(event).toMatchObject({
-      tool: "read",
-      sub: "user-1",
-      actor: "https://client.example/cimd.json",
-      pin: PIN,
-    })
-    expect(new Date(event!.time).toISOString()).toBe(event!.time)
-    expect(event!.durationMs).toBeGreaterThanOrEqual(0)
-    expect(JSON.stringify(event)).not.toContain(SENTINEL)
+    const event = h.events[0]!
+    const base = diagnosticEventBase({ requestId: event.requestId })
+    expect(Object.keys(event)).toEqual(
+      expect.arrayContaining(Object.keys(base))
+    )
+    expect(event).toMatchObject({ schema: 1, source: "server" })
   })
 
-  // Виклик, на якому колбек інструмента не спрацював, дає одну подію з кодом
-  // відповіді SDK (§5.4), хоч би на якому кроці SDK його відхилив.
+  // Р-Ж4-15: усередині області виклику T3 запис агентського входу йде в
+  // буфер області й виходить пакетом разом з `runtime.call`; прямий приймач не кличеться
+  it("inside a runtime call scope agent.call leaves with the packet of the call, not through the direct sink", async () => {
+    const h = harness()
+    const outer = fullSink()
+    await inCall(
+      outer,
+      async () => {
+        await h.entry.fetch(call("modern", "describe", describeInput))
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        // запис ще в буфері області: ні зовнішній, ні прямий приймач нічого не бачили
+        expect(outer).not.toHaveBeenCalled()
+        expect(h.events).toEqual([])
+      },
+      { method: "read", fate: "outside" }
+    )
+    expect(h.events).toEqual([])
+    expect(outer).toHaveBeenCalledTimes(1)
+    expect(
+      outer.mock.calls[0]![0].map(({ event }: DiagnosticRecord) => event.name)
+    ).toEqual(["agent.call", "runtime.call"])
+  })
+
+  // Поле `actor` — лише коли проходить схему: `sub` не-UUID не йде в подію.
+  it("actor leaves out a field that fails its schema", async () => {
+    const h = harness()
+    await h.entry.fetch(call("modern", "describe", describeInput))
+    await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    expect(diagnosticEventSchema.safeParse(h.events[0]).success).toBe(true)
+    expect(h.events[0]!.actor).toEqual({ kind: "agent", agentClient: AGENT })
+  })
+
+  // Р-Ж4-8, гілка 2: SDK відхилив форму виклику каталожного інструмента.
   for (const era of ERAS) {
-    it(`${era}: a form-refused call to a catalog tool gives one event`, async () => {
+    it(`${era}: a form-refused call to a catalog tool is catalog.invalid-input`, async () => {
       const h = harness()
       const response = await h.entry.fetch(call(era, "describe", 5))
-      const code = (await body(response)).error as { code: number }
+      expect((await body(response)).error).toBeDefined()
       await vi.waitFor(() => expect(h.events).toHaveLength(1))
-      expect(h.events[0]).toMatchObject({
-        tool: "describe",
-        status: "error",
-        errorCode: String(code.code),
-        inputHash: createHmac("sha256", KEY).update("5").digest("hex"),
+      const [event] = h.events
+      expect(diagnosticEventSchema.safeParse(event).success).toBe(true)
+      expect(event).toMatchObject({
+        severity: "info",
+        outcome: "refused",
+        code: "catalog.invalid-input",
+        agent: { tool: "describe", inputHash: HMAC("5") },
       })
+      // Числовий код JSON-RPC в подію не йде
+      expect(JSON.stringify(event)).not.toMatch(/-32\d{3}/)
       expect(h.calls).toEqual([])
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(h.events).toHaveLength(1)
     })
 
+    // Р-Ж4-8, гілка 1: ім'я поза каталогом — `<invalid>` і без тексту абонента.
     it.each([
       ["a non-string name", 42],
       ["a 200-character name", "a".repeat(200)],
@@ -702,12 +783,19 @@ describe("the call event", () => {
         rpc(era, "tools/call", { name, arguments: { value: SENTINEL } })
       )
       await vi.waitFor(() => expect(h.events).toHaveLength(1))
-      expect(h.events[0]).toMatchObject({ tool: "<invalid>", status: "error" })
+      expect(diagnosticEventSchema.safeParse(h.events[0]).success).toBe(true)
+      expect(h.events[0]).toMatchObject({
+        outcome: "refused",
+        code: "catalog.unknown-tool",
+        agent: { tool: "<invalid>" },
+      })
       expect(JSON.stringify(h.events)).not.toContain(SENTINEL)
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(h.events).toHaveLength(1)
     })
 
+    // Р-Ж4-8, гілка 3: у відповіді немає помилки, а колбек не спрацював
+    // (модерна нога відхиляє пакет цілим без відповіді на id).
     it(`${era}: a batch of a known and an unknown tool gives two events`, async () => {
       const h = harness()
       const single = (id: number, name: string) =>
@@ -733,18 +821,24 @@ describe("the call event", () => {
       await vi.waitFor(() => expect(h.events).toHaveLength(2))
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(h.events).toHaveLength(2)
-      const outcome = (tool: string) => {
-        const e = h.events.find((x) => x.tool === tool)
-        return [e?.status, e?.errorCode]
-      }
-      // Легасі-нога виконує пакет по повідомленню; модерна відхиляє його
-      // цілим без відповіді на id, тож код помилки відсутній.
-      expect(outcome("describe")).toEqual(
-        era === "legacy" ? ["ok", undefined] : ["error", undefined]
-      )
-      expect(outcome("no-such-tool")).toEqual(
-        era === "legacy" ? ["error", "-32602"] : ["error", undefined]
-      )
+      for (const event of h.events)
+        expect(diagnosticEventSchema.safeParse(event).success).toBe(true)
+      const of = (tool: string) => h.events.find((x) => x.agent?.tool === tool)
+      expect(of("no-such-tool")).toBeUndefined()
+      const unknown = h.events.find((x) => x.agent?.tool === "<invalid>")
+      expect(unknown).toMatchObject({
+        outcome: "refused",
+        code: "catalog.unknown-tool",
+      })
+      const known = of("describe")!
+      if (era === "legacy")
+        expect(known).toMatchObject({ outcome: "ok", severity: "info" })
+      else
+        expect(known).toMatchObject({
+          outcome: "failed",
+          severity: "warn",
+          code: "command.internal",
+        })
     })
   }
 
@@ -752,48 +846,102 @@ describe("the call event", () => {
   // одна (§5.4). `constructor` — ім'я з прототипу реєстру SDK.
   for (const era of ERAS)
     it.each(["no-such-tool", "constructor"])(
-      `${era}: an unknown tool %s gives one error event with the SDK's code`,
+      `${era}: an unknown tool %s gives one catalog.unknown-tool event`,
       async (name) => {
-        const h = harness({ runtimeCatalog: scoped, token: good({ pin: PIN }) })
-        const response = await h.entry.fetch(
-          call(era, name, { value: SENTINEL })
-        )
-        const { error } = await body(response)
-        const code = (error as { code: number }).code
+        const h = harness({
+          runtimeCatalog: scoped,
+          token: good({ sub: USER, pin: PIN }),
+        })
+        await h.entry.fetch(call(era, name, { value: SENTINEL }))
         await vi.waitFor(() => expect(h.events).toHaveLength(1))
         const [event] = h.events
+        expect(diagnosticEventSchema.safeParse(event).success).toBe(true)
         expect(Object.keys(event!).sort()).toEqual([
           "actor",
+          "agent",
+          "code",
           "durationMs",
-          "errorCode",
-          "inputHash",
-          "pin",
-          "status",
-          "sub",
+          "eventId",
+          "name",
+          "outcome",
+          "requestId",
+          "schema",
+          "severity",
+          "source",
           "time",
-          "tool",
         ])
-        expect(event).toMatchObject({
-          tool: name,
-          status: "error",
-          errorCode: String(code),
-          sub: "user-1",
-          actor: "https://client.example/cimd.json",
-          pin: PIN,
-          inputHash: createHmac("sha256", KEY)
-            .update(`{"value":"${SENTINEL}"}`)
-            .digest("hex"),
+        expect(event!.agent).toEqual({
+          tool: "<invalid>",
+          inputHash: HMAC(`{"value":"${SENTINEL}"}`),
         })
-        expect(new Date(event!.time).toISOString()).toBe(event!.time)
-        expect(event!.durationMs).toBeGreaterThanOrEqual(0)
+        expect(event).toMatchObject({
+          outcome: "refused",
+          code: "catalog.unknown-tool",
+          actor: { kind: "agent", userId: USER, agentClient: AGENT, pin: PIN },
+        })
+        expect(event!.agent!.tool).toBe("<invalid>")
         expect(h.calls).toEqual([])
-        // Подія лишається одна й після того, як відповідь дочитано
         await new Promise((resolve) => setTimeout(resolve, 20))
         expect(h.events).toHaveLength(1)
       }
     )
 
-  it("rows counts a page and status ok", async () => {
+  // І6: текст помилки результату (message, detail) в запис не йде — лише код.
+  it("an error result's message and detail never reach the record", async () => {
+    const h = harness({
+      call: async () =>
+        ({
+          code: "command.invalid",
+          message: `bad ${SENTINEL}`,
+          detail: { value: SENTINEL },
+        }) as unknown as AgentToolResult,
+    })
+    const response = await h.entry.fetch(
+      call("modern", "describe", describeInput)
+    )
+    // Передумова: текст справді йшов у відповідь агентові
+    expect(JSON.stringify(await body(response))).toContain(SENTINEL)
+    await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    expect(h.events[0]).toMatchObject({
+      outcome: "refused",
+      code: "command.invalid",
+    })
+    expect(Object.keys(h.events[0]!).sort()).toEqual([
+      "actor",
+      "agent",
+      "code",
+      "durationMs",
+      "eventId",
+      "name",
+      "outcome",
+      "requestId",
+      "schema",
+      "severity",
+      "source",
+      "time",
+    ])
+    expect(JSON.stringify(h.events)).not.toContain(SENTINEL)
+  })
+
+  it.each([
+    ["command.forbidden", "refused", "info"],
+    ["command.unavailable", "failed", "warn"],
+    ["catalog.unknown-object", "refused", "info"],
+  ] as const)(
+    "code %s is outcome %s at %s",
+    async (code, outcome, severity) => {
+      const h = harness({
+        call: async () =>
+          ({ code, message: "m" }) as unknown as AgentToolResult,
+      })
+      await h.entry.fetch(call("modern", "describe", describeInput))
+      await vi.waitFor(() => expect(h.events).toHaveLength(1))
+      expect(h.events[0]).toMatchObject({ code, outcome, severity })
+      expect(diagnosticEventSchema.safeParse(h.events[0]).success).toBe(true)
+    }
+  )
+
+  it("rows counts a page and outcome ok", async () => {
     const h = harness()
     await h.entry.fetch(
       call("modern", "read", {
@@ -801,8 +949,8 @@ describe("the call event", () => {
       })
     )
     await vi.waitFor(() => expect(h.events).toHaveLength(1))
-    expect(h.events[0]).toMatchObject({ status: "ok", rows: 2 })
-    expect(h.events[0]!.errorCode).toBeUndefined()
+    expect(h.events[0]).toMatchObject({ outcome: "ok", counts: { rows: 2 } })
+    expect(h.events[0]!.code).toBeUndefined()
   })
 
   it("the input hash is keyed, not a plain SHA-256", async () => {
@@ -811,13 +959,44 @@ describe("the call event", () => {
     await h.entry.fetch(call("modern", "describe", input))
     await vi.waitFor(() => expect(h.events).toHaveLength(1))
     const canonical = '{"object":{"kind":"Catalog","name":"Project"}}'
-    const { inputHash } = h.events[0]!
+    const { inputHash } = h.events[0]!.agent!
     expect(inputHash).not.toBe(
       createHash("sha256").update(canonical).digest("hex")
     )
-    expect(inputHash).toBe(
-      createHmac("sha256", KEY).update(canonical).digest("hex")
+    expect(inputHash).toBe(HMAC(canonical))
+  })
+
+  it("the requestId of the event is the one of the response", async () => {
+    const h = harness({ requestIdOf: () => "host-req-9" })
+    const { result } = await body(
+      await h.entry.fetch(call("modern", "describe", describeInput))
     )
+    await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    expect(h.events[0]!.requestId).toBe("host-req-9")
+    expect(result!._meta).toMatchObject({ "simetra/requestId": "host-req-9" })
+  })
+
+  // Без `diagnostics` вхід пише в типовий приймач T3: warn — рядок JSON.
+  it("without diagnostics the default sink gets the event", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const h = harness({
+        defaultSink: true,
+        call: async () =>
+          ({
+            code: "command.unavailable",
+            message: "m",
+          }) as unknown as AgentToolResult,
+      })
+      await h.entry.fetch(call("modern", "describe", describeInput))
+      await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
+      expect(JSON.parse(spy.mock.calls[0]![0] as string)).toMatchObject({
+        name: "agent.call",
+        outcome: "failed",
+      })
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it("no event for 401, initialize and tools/list", async () => {
@@ -845,7 +1024,7 @@ describe("the call event", () => {
     ],
     ["rejects", () => Promise.reject(new Error("sink down"))],
   ])("a sink that %s does not break the call", async (_, sink) => {
-    const h = harness({ onAgentCall: sink })
+    const h = harness({ diagnostics: sink })
     const response = await h.entry.fetch(
       call("modern", "describe", describeInput)
     )

@@ -13,7 +13,13 @@ import type {
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { currentCall } from "../call-scope"
-import { batchesOf, hookError, hookFailure, shape } from "./diagnostics-support"
+import {
+  batchesOf,
+  fullSink,
+  hookError,
+  hookFailure,
+  shape,
+} from "./diagnostics-support"
 import { prepareRead } from "../read"
 import {
   createCommandRuntime,
@@ -2046,6 +2052,75 @@ describe("command.nested", () => {
     await runtime.run(session, create)
     await nested
     expect(db.calls).toEqual(TWO_COMMANDS)
+  })
+  // І7 (#896, Р-Ж4-9): вкладений виклик з хука не кличе приймача посеред
+  // транзакції — його пакет іде в буфер зовнішнього виклику.
+  it("delivers the packet of a run nested in a hook with the outer call, after its connection settled", async () => {
+    const sink = fullSink()
+    let callsInHook: number | undefined
+    let dbCallsAtDelivery: number | undefined
+    const { db, runtime } = await setup(
+      (text, params) => rightsCore(text, params) ?? ticketCore(text, params),
+      {
+        diagnostics: sink,
+        objectModules: {
+          "Catalog.Client": {
+            async beforeWrite({ draft }) {
+              await failureOf(runtime.run(session, rights()))
+              callsInHook = sink.mock.calls.length
+              return draft
+            },
+          },
+        },
+      }
+    )
+    sink.mockClear()
+    sink.mockImplementation(() => {
+      dbCallsAtDelivery = db.calls.length
+    })
+    expect(await failureOf(runtime.run(session, create))).toEqual({
+      code: "command.nested",
+      fate: "not_applied",
+    })
+    expect(callsInHook).toBe(0)
+    expect(sink).toHaveBeenCalledTimes(1)
+    expect(dbCallsAtDelivery).toBe(db.calls.length)
+    expect(db.calls).toEqual(CLOSED)
+    const completions = sink.mock.calls[0]![0].map(({ event }) => event).filter(
+      ({ name }) => name === "runtime.call"
+    )
+    expect(completions).toMatchObject([
+      { method: "run", code: "command.nested" },
+      { method: "run", code: "command.nested" },
+    ])
+    expect(completions[0]!.callId).not.toBe(completions[1]!.callId)
+  })
+
+  // І7: виклик з дії `afterCommit` — незалежна команда з власною доставкою.
+  it("delivers the packet of a run from an afterCommit action on its own, before the action ends", async () => {
+    const sink = fullSink()
+    let callsAtActionEnd: number | undefined
+    const { runtime } = await setup(rightsCore, {
+      diagnostics: sink,
+      objectModules: {
+        "Catalog.Client": {
+          beforeWrite({ ctx, draft }) {
+            ctx.afterCommit(async () => {
+              await runtime.run(session, rights())
+              callsAtActionEnd = sink.mock.calls.length
+            })
+            return draft
+          },
+        },
+      },
+    })
+    sink.mockClear()
+    await runtime.run(session, create)
+    expect(callsAtActionEnd).toBe(1)
+    const [fromAction, main] = sink.mock.calls.map(([records]) => records)
+    expect(fromAction!.map(({ event }) => event.name)).toEqual(["runtime.call"])
+    expect(main!.map(({ event }) => event.name)).toEqual(["runtime.call"])
+    expect(fromAction![0]!.event.callId).not.toBe(main![0]!.event.callId)
   })
 })
 

@@ -43,13 +43,13 @@ import {
 } from "simetra/model"
 import { z } from "zod"
 import {
-  actorOf,
   addOptional,
-  defaultSink,
-  emitRecord,
-  eventBase,
+  diagnosticActorOf,
+  diagnosticEventBase,
+  emitDiagnostic,
 } from "./call-scope"
 import { checkCompatibility } from "./compatibility"
+import { defaultSink } from "./default-sink"
 import { originRefused, type RequestOrigin } from "./origin"
 import { decidingIssue, issueReason, operationRefusalPath } from "./read"
 import {
@@ -666,7 +666,7 @@ export function createDataHandler(
         : (COMMAND_ERROR_OUTCOME[code as keyof typeof COMMAND_ERROR_OUTCOME] ??
           "failed")
     const event = {
-      ...eventBase(request),
+      ...diagnosticEventBase(request),
       name: "data.request",
       severity: outcome === "failed" ? "error" : "info",
       outcome,
@@ -677,7 +677,9 @@ export function createDataHandler(
       addOptional(event, () => ({ reason: response.error.reason }))
     }
     if (claims !== undefined) {
-      addOptional(event, () => ({ actor: actorOf(claims, anonymousClaim) }))
+      addOptional(event, () => ({
+        actor: diagnosticActorOf(claims, anonymousClaim),
+      }))
     }
     return cause === undefined ? { event } : { event, cause }
   }
@@ -718,7 +720,7 @@ export function createDataHandler(
     response = { ...response, requestId: call.requestId }
     try {
       const record = recordOf(call, response, started, seen.claims, cause)
-      if (record !== undefined) emitRecord(sink, record)
+      if (record !== undefined) emitDiagnostic(sink, record)
     } catch {
       // журнал недоступний — відповідь однаково йде назовні
     }

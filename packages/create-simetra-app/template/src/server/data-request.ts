@@ -9,6 +9,7 @@ import {
 } from "simetra/model"
 import { refusedBeforeCall } from "simetra/server"
 import { onDataResponse } from "#instrument"
+import { journal } from "./journal"
 import { guardRequest } from "./request-guard"
 import { requestContextOf } from "./request-context"
 import { getDataHandler, serverHash } from "./runtime"
@@ -41,18 +42,35 @@ async function respond(
     // (`docs/architecture/host-template.md` «Server Function даних»)
     guard = await guardRequest(request, envelope)
     if (!guard.ok) {
+      // Відмова вартового — відповідь, а не збій: `info` (Р-Ж4-7)
+      const code =
+        guard.reason === "origin"
+          ? "command.forbidden"
+          : "command.unauthenticated"
+      journal().host(
+        "host.data-refusal",
+        "info",
+        {
+          code,
+          ...(guard.reason === "origin"
+            ? { attributes: { reason: LIMIT_REASONS.origin } }
+            : {}),
+        },
+        undefined,
+        request
+      )
       return refusal(
         envelope,
-        guard.reason === "origin"
-          ? { code: "command.forbidden", reason: LIMIT_REASONS.origin }
-          : { code: "command.unauthenticated" },
+        code === "command.forbidden"
+          ? { code, reason: LIMIT_REASONS.origin }
+          : { code },
         context.requestId
       )
     }
     handle = await getDataHandler()
   } catch (error) {
     // Текст винятку клієнту не йде
-    console.error("[simetra] data function", error)
+    journal().host("host.data-function", "error", undefined, error, request)
     return refusal(envelope, { code: "command.internal" }, context.requestId)
   }
   // Обробник ще раз застосує правило походження першим кроком. Його виняток
@@ -62,7 +80,7 @@ async function respond(
   try {
     return await handle(guard.claims, envelope, guard.origin, context)
   } catch (error) {
-    console.error("[simetra] data function", error)
+    journal().host("host.data-function", "error", undefined, error, request)
     throw new Error("data function failed")
   }
 }

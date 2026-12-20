@@ -18,9 +18,13 @@ import { withAgentOauth } from "../src/server/agent-oauth/mount"
 import { isAgentOauthPath } from "../src/server/agent-oauth/paths"
 import { createAgentOauthProvider } from "../src/server/agent-oauth/provider"
 import { agentOauthKeyEnv } from "./agent-oauth-keys"
+import { useJournalCapture } from "./journal-capture"
 
 const ORIGIN = "https://app.test"
 const RESOURCE = `${ORIGIN}/mcp`
+
+// `host.data-refusal` межі тіла журналу процесу не має йти у вивід тесту
+useJournalCapture({}, { reset: false })
 
 beforeEach(() => vi.stubEnv("SIMETRA_APP_ORIGIN", ORIGIN))
 afterEach(() => vi.unstubAllEnvs())

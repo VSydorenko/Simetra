@@ -14,6 +14,7 @@ import {
   recordingSink,
   shapesOf,
 } from "./diagnostics-support"
+import { contextFieldsOf } from "../runtime"
 import { create as createOp, session as userSession, setup } from "./harness"
 import {
   CommandFailure,
@@ -980,6 +981,24 @@ describe("withRequest (Р-Ж2-9)", () => {
       expect(event.requestId).toBe("req-2")
       expect(event).not.toHaveProperty("traceId")
       expect(event).not.toHaveProperty("spanId")
+    }
+  )
+
+  // Подія `host.*` хоста й `runtime.call` одного запиту — один розбір `traceparent`
+  it.each([PARENT, `ff-${TRACE}-${SPAN}-01`, "garbage"])(
+    "contextFieldsOf gives the host event the same trace fields as runtime.call (traceparent %j)",
+    async (traceparent) => {
+      const context = { requestId: "req-5", traceparent }
+      const event = await viewed(context)
+      const fields = contextFieldsOf(context)
+      expect(fields).toEqual({
+        requestId: event.requestId,
+        ...(event.traceId === undefined
+          ? {}
+          : { traceId: event.traceId, spanId: event.spanId }),
+      })
+      // Спершу наявність: дійсний `traceparent` справді дає поля
+      if (traceparent === PARENT) expect(fields.traceId).toBe(TRACE)
     }
   )
 

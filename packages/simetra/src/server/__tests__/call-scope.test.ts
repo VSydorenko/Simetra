@@ -13,13 +13,14 @@ import {
   addOptional,
   currentCall,
   databaseOf,
-  defaultSink,
-  emitRecord,
-  eventBase,
+  emitDiagnostic,
+  diagnosticEventBase,
   inCall,
+  inPacket,
   type CallSpec,
   type TransactionState,
 } from "../call-scope"
+import { defaultSink } from "../default-sink"
 import {
   FILE_STORE_REASON_OUTCOME,
   FileStoreError,
@@ -165,13 +166,13 @@ describe("call scope", () => {
     }
   })
 
-  it("the sink runs outside every call scope, also when its call ran inside another: a runtime call from it is a new call", async () => {
-    const outer = recordingSink()
+  it("the sink runs outside every call scope, also when its call ran inside an action packet: a runtime call from it is a new call", async () => {
+    const sink = recordingSink()
     let inner: ReturnType<typeof currentCall> | undefined
     let outerJournal: ReturnType<typeof currentCall> | undefined
     // Збій приймача рантайм поглинає: результат перевірки — у змінній.
     let scopeInSink: "present" | "absent" | undefined
-    outer.mockImplementation(() => {
+    sink.mockImplementation(() => {
       try {
         currentCall()
         scopeInSink = "present"
@@ -179,18 +180,19 @@ describe("call scope", () => {
         scopeInSink = "absent"
       }
     })
-    // Виклик із пакетом — усередині іншого виклику: приймач не бачить і
-    // зовнішньої області.
-    await inCall(recordingSink(), () =>
-      inCall(outer, async () => {
-        outerJournal = currentCall()
-        await inCall(recordingSink(), async () => {
+    // Виклик із пакетом — усередині пакета дії: приймач не бачить і області
+    // пакета (вкладений виклик в області виклику пакета не доставляє, Р-Ж4-9).
+    await inCall(recordingSink(), async () => {
+      outerJournal = currentCall()
+      const packet = currentCall().packet()
+      await inPacket(packet, () =>
+        inCall(sink, async () => {
           inner = currentCall()
+          currentCall().write(late)
         })
-        currentCall().write(late)
-      })
-    )
-    expect(outer).toHaveBeenCalledTimes(1)
+      )
+    })
+    expect(sink).toHaveBeenCalledTimes(1)
     expect(scopeInSink).toBe("absent")
     expect(inner!.callId).not.toBe(outerJournal!.callId)
   })
@@ -999,14 +1001,14 @@ describe("the call boundary (Р-Ж2-6)", () => {
 describe("the shared parts of an event (Р-Ж3-4)", () => {
   const record = (name: string): DiagnosticRecord => ({
     event: {
-      ...eventBase({ requestId: "req-e" }),
+      ...diagnosticEventBase({ requestId: "req-e" }),
       name,
       severity: "info",
     },
   })
 
   it("the base carries the request and no callId; a trace only when the request has one", () => {
-    const base = eventBase({
+    const base = diagnosticEventBase({
       requestId: "r",
       traceId: "a".repeat(32),
       spanId: "b".repeat(16),
@@ -1019,7 +1021,9 @@ describe("the shared parts of an event (Р-Ж3-4)", () => {
       spanId: "b".repeat(16),
     })
     expect(base).not.toHaveProperty("callId")
-    expect(eventBase({ requestId: "r" })).not.toHaveProperty("traceId")
+    expect(diagnosticEventBase({ requestId: "r" })).not.toHaveProperty(
+      "traceId"
+    )
   })
 
   it("an optional field joins the event only when it passes its schema; an unreadable one is dropped alone", () => {
@@ -1035,19 +1039,19 @@ describe("the shared parts of an event (Р-Ж3-4)", () => {
 
   it("outside a call scope the record goes straight to the sink, once", () => {
     const sink = fullSink()
-    emitRecord(sink, record("data.request"))
+    emitDiagnostic(sink, record("data.request"))
     expect(sink).toHaveBeenCalledTimes(1)
     expect(names(sink.mock.calls[0]![0])).toEqual(["data.request"])
   })
 
   it("outside a call scope a sink that throws or rejects changes nothing", async () => {
     expect(() =>
-      emitRecord(() => {
+      emitDiagnostic(() => {
         throw new Error("sink down")
       }, record("data.request"))
     ).not.toThrow()
     expect(() =>
-      emitRecord(
+      emitDiagnostic(
         () => Promise.reject(new Error("sink down")),
         record("data.request")
       )
@@ -1063,7 +1067,7 @@ describe("the shared parts of an event (Р-Ж3-4)", () => {
       outer,
       async () => {
         currentCall().write(late)
-        emitRecord(direct, record("data.request"))
+        emitDiagnostic(direct, record("data.request"))
         expect(outer).not.toHaveBeenCalled()
         expect(direct).not.toHaveBeenCalled()
       },
@@ -1083,7 +1087,7 @@ describe("the shared parts of an event (Р-Ж3-4)", () => {
     const direct = fullSink()
     await inCall(outer, async () => {
       for (let i = 0; i < CALL_DETAILS_MAX; i++) currentCall().write(late)
-      emitRecord(direct, record("data.request"))
+      emitDiagnostic(direct, record("data.request"))
     })
     expect(direct).not.toHaveBeenCalled()
     const last = outer.mock.calls[0]![0].at(-1)!.event
@@ -1103,5 +1107,164 @@ describe("the shared parts of an event (Р-Ж3-4)", () => {
     outer.mockClear()
     kept!.append(record("data.request"))
     expect(outer).toHaveBeenCalledTimes(1)
+  })
+})
+
+// #896, Р-Ж4-9: вид області — явна ознака. Вкладений виклик в області виклику
+// доставляє пакет у буфер цієї області; виклик з пакета дії — власна доставка.
+describe("a nested call (Р-Ж4-9)", () => {
+  const run: CallSpec = { method: "run", fate: "write" }
+
+  it("inside a call scope its packet joins the outer buffer: one delivery after the outer call, two runtime.call with different callId", async () => {
+    const outer = fullSink()
+    const nested = fullSink()
+    let callsInside: number | undefined
+    await inCall(
+      outer,
+      async () => {
+        await inCall(
+          nested,
+          async () => {
+            currentCall().write(late)
+          },
+          run
+        )
+        callsInside = outer.mock.calls.length + nested.mock.calls.length
+        currentCall().write(late)
+      },
+      run
+    )
+    expect(callsInside).toBe(0)
+    expect(nested).not.toHaveBeenCalled()
+    expect(outer).toHaveBeenCalledTimes(1)
+    const packet = outer.mock.calls[0]![0]
+    expect(names(packet)).toEqual([
+      "runtime.late-action",
+      "runtime.call",
+      "runtime.late-action",
+      "runtime.call",
+    ])
+    const [innerLate, innerCall, outerLate, outerCall] = packet.map(
+      ({ event }) => event.callId
+    )
+    expect(innerLate).toBe(innerCall)
+    expect(outerLate).toBe(outerCall)
+    expect(innerCall).not.toBe(outerCall)
+  })
+
+  it("a nested packet past the outer limit is counted in the outer runtime.buffer-overflow", async () => {
+    const outer = fullSink()
+    await inCall(
+      outer,
+      async () => {
+        for (let i = 0; i < CALL_DETAILS_MAX - 1; i++) currentCall().write(late)
+        // Вкладений пакет — подробиця й подія завершення: місце є лише одній.
+        await inCall(
+          fullSink(),
+          async () => {
+            currentCall().write(late)
+          },
+          run
+        )
+      },
+      run
+    )
+    expect(outer).toHaveBeenCalledTimes(1)
+    const packet = outer.mock.calls[0]![0]
+    expect(packet).toHaveLength(CALL_RECORDS_MAX)
+    expect(packet.at(-2)!.event).toMatchObject({
+      name: "runtime.buffer-overflow",
+      counts: { dropped: 1 },
+    })
+    expect(packet.at(-1)!.event.name).toBe("runtime.call")
+  })
+
+  it("a nested call that ends after the outer delivery sends its packet to the sink once, whole", async () => {
+    const outer = fullSink()
+    let open!: () => void
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    let continuation: Promise<unknown> | undefined
+    await inCall(
+      outer,
+      async () => {
+        // Продовження, яке виклик не чекав, лишається в його області.
+        continuation = gate.then(() =>
+          inCall(
+            fullSink(),
+            async () => {
+              currentCall().write(late)
+            },
+            run
+          )
+        )
+      },
+      run
+    )
+    expect(outer).toHaveBeenCalledTimes(1)
+    open()
+    await continuation
+    expect(outer).toHaveBeenCalledTimes(2)
+    expect(names(outer.mock.calls[1]![0])).toEqual([
+      "runtime.late-action",
+      "runtime.call",
+    ])
+  })
+
+  it("a call nested two deep waits for the outermost call", async () => {
+    const outer = fullSink()
+    await inCall(
+      outer,
+      () =>
+        inCall(
+          fullSink(),
+          () =>
+            inCall(
+              fullSink(),
+              async () => {
+                currentCall().write(late)
+              },
+              run
+            ),
+          run
+        ),
+      run
+    )
+    expect(outer).toHaveBeenCalledTimes(1)
+    expect(names(outer.mock.calls[0]![0])).toEqual([
+      "runtime.late-action",
+      "runtime.call",
+      "runtime.call",
+      "runtime.call",
+    ])
+  })
+
+  it("a call from an action packet has its own delivery, before the action ends, not under the packet limit", async () => {
+    const sink = fullSink()
+    let calledBeforeEnd: number | undefined
+    let packet: ReturnType<typeof currentCall> | undefined
+    await inCall(sink, async () => {
+      packet = currentCall().packet()
+    })
+    sink.mockClear()
+    await inPacket(packet!, async () => {
+      for (let i = 0; i < CALL_DETAILS_MAX; i++) currentCall().write(late)
+      await inCall(
+        sink,
+        async () => {
+          currentCall().write(late)
+        },
+        run
+      )
+      calledBeforeEnd = sink.mock.calls.length
+    })
+    packet!.deliver()
+    expect(calledBeforeEnd).toBe(1)
+    expect(names(sink.mock.calls[0]![0])).toEqual([
+      "runtime.late-action",
+      "runtime.call",
+    ])
+    const after = sink.mock.calls[1]![0]
+    expect(after).toHaveLength(CALL_DETAILS_MAX)
+    expect(names(after)).not.toContain("runtime.buffer-overflow")
   })
 })

@@ -1,13 +1,5 @@
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-  type MockInstance,
-} from "vitest"
-import { CommandFailure } from "simetra/model"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useJournalCapture } from "./journal-capture"
 
 const verifySession = vi.hoisted(() => vi.fn())
 const acceptInvitation = vi.hoisted(() => vi.fn())
@@ -19,10 +11,13 @@ vi.mock("../src/server/runtime", () => ({
   getRuntime: async () => ({ withRequest }),
 }))
 
-import {
-  handleAcceptInvitation,
-  handleWorkspaces,
-} from "../src/server/invitation-request"
+// Повний режим: саме в ньому секрет мав би протекти через причину (І3)
+const journal = useJournalCapture({ SIMETRA_JOURNAL_FULL: "1" })
+// Класи з того самого графа модулів, що й місце: після `resetModules` старі
+// дали б хибний `instanceof`
+let CommandFailure: typeof import("simetra/model").CommandFailure
+let handleAcceptInvitation: typeof import("../src/server/invitation-request").handleAcceptInvitation
+let handleWorkspaces: typeof import("../src/server/invitation-request").handleWorkspaces
 
 const APP = "https://app.test"
 const USER = { sub: "u1", is_anonymous: false }
@@ -33,9 +28,10 @@ function post(headers: Record<string, string>, query = "") {
   return new Request(`${APP}/_serverFn/x${query}`, { method: "POST", headers })
 }
 
-let consoleError: MockInstance<typeof console.error>
-
-beforeEach(() => {
+beforeEach(async () => {
+  ;({ CommandFailure } = await import("simetra/model"))
+  ;({ handleAcceptInvitation, handleWorkspaces } =
+    await import("../src/server/invitation-request"))
   vi.stubEnv("SIMETRA_APP_ORIGIN", APP)
   verifySession.mockReset().mockResolvedValue(USER)
   acceptInvitation.mockReset().mockResolvedValue(ACCEPTED)
@@ -43,7 +39,6 @@ beforeEach(() => {
   withRequest
     .mockReset()
     .mockImplementation(() => ({ acceptInvitation, workspaces }))
-  consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
 })
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -142,7 +137,8 @@ describe("handleAcceptInvitation", () => {
     ).toEqual({ ok: false, code: "invitation.rate-limited", fate: "unknown" })
   })
 
-  it("keeps the secret out of the response and the log on a crash", async () => {
+  // І3: подія є й у повному режимі, але без причини; секрет не в рядку
+  it("keeps the secret out of the response and the journal on a crash, also in the full mode", async () => {
     acceptInvitation.mockRejectedValue(new Error(`boom ${SECRET}`))
     const response = await handleAcceptInvitation(post({ origin: APP }), {
       secret: SECRET,
@@ -152,12 +148,37 @@ describe("handleAcceptInvitation", () => {
       code: "command.internal",
       fate: "unknown",
     })
-    // JSON.stringify не бачить полів Error: розгортаємо вручну
-    const logged = consoleError.mock.calls
-      .flat()
-      .map((arg) => (arg instanceof Error ? `${arg.stack}` : String(arg)))
-      .join("\n")
-    expect(logged).not.toContain(SECRET)
+    // Спершу доводимо наявність події, потім відсутність причини й секрету
+    expect(journal.named("host.invitation")).toMatchObject([
+      { SeverityText: "ERROR", Attributes: { "attributes.error": "Error" } },
+    ])
+    const [line] = journal.named("host.invitation")
+    expect(
+      Object.keys(line!.Attributes).filter((key) => key.startsWith("cause."))
+    ).toEqual([])
+    expect(JSON.stringify(journal.lines)).not.toContain(SECRET)
+  })
+
+  it("never writes the exception name outside the closed list", async () => {
+    const hostile = new Error("x")
+    hostile.name = `Err ${SECRET}`
+    acceptInvitation.mockRejectedValue(hostile)
+    await handleAcceptInvitation(post({ origin: APP }), { secret: SECRET })
+    expect(journal.named("host.invitation")).toMatchObject([
+      { Attributes: { "attributes.error": "Error" } },
+    ])
+    expect(JSON.stringify(journal.lines)).not.toContain(SECRET)
+  })
+
+  it("names an exception class from the closed list and carries the requestId", async () => {
+    const RID = "44444444-4444-4444-8444-444444444444"
+    workspaces.mockRejectedValue(new TypeError("t"))
+    await handleWorkspaces(post({ origin: APP, "x-simetra-request-id": RID }))
+    expect(journal.named("host.invitation")).toMatchObject([
+      {
+        Attributes: { "attributes.error": "TypeError", requestId: RID },
+      },
+    ])
   })
 })
 

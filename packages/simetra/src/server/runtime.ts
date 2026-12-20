@@ -68,12 +68,12 @@ import {
   newPrincipalKey,
   principalKeyHash,
 } from "./principal-key"
+import { defaultSink } from "./default-sink"
 import { originRefused, type RequestOrigin } from "./origin"
 import { rejectNested } from "./hook-context"
 import {
   anomalyDetail,
   currentCall,
-  defaultSink,
   inCall,
   randomUUID,
   thrownDetail,
@@ -1254,6 +1254,17 @@ export function callContextOf(context: unknown): CallContext {
   return typeof traceparent === "string"
     ? { requestId, traceparent }
     : { requestId }
+}
+
+/**
+ * Request fields of a host event (`host.*`): `requestId`, and `traceId` and
+ * `spanId` from `traceparent`. The parse is the one runtime events use, so a
+ * `host.*` event and `runtime.call` of one request carry equal trace fields;
+ * an invalid `traceparent` gives neither. Never throws.
+ */
+export function contextFieldsOf(context: unknown): CallRequest {
+  // `callContextOf` гарантує дійсний `requestId`, тож розбір не дає `undefined`
+  return parsedRequest(callContextOf(context))!
 }
 
 /** Id об'єкта каталогу за посиланням помилки. */

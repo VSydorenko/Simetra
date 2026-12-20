@@ -197,8 +197,16 @@ export interface CallSpec {
 }
 
 /**
+ * Вид області (Р-Ж4-9): область виклику (`inCall`) чи пакет дії (`packet()`
+ * для `afterCommit` і `defer`). Задає його той, хто створює журнал, — зі стану
+ * не виводиться: від виду залежить, куди вкладений виклик доставляє пакет.
+ */
+export type ScopeKind = "call" | "packet"
+
+/**
  * Пакет записів виклику: буфер до {@link CALL_DETAILS_MAX} подробиць і одна
- * доставка. Запис після доставки — нікуди.
+ * доставка — приймачу чи, для виклику, вкладеного в область виклику, у буфер
+ * зовнішньої області. Запис після доставки — нікуди.
  */
 export class CallJournal {
   readonly #records: DiagnosticRecord[] = []
@@ -213,10 +221,16 @@ export class CallJournal {
   #completion: DiagnosticEvent | undefined
   #claims: SessionClaims | undefined
 
+  /**
+   * `outer` — область виклику, у буфер якої йде пакет цього журналу замість
+   * приймача (вкладений виклик, Р-Ж4-9); без неї — приймач.
+   */
   constructor(
     readonly callId: string,
     private readonly sink: DiagnosticSink,
-    readonly request: CallRequest = { requestId: randomUUID() }
+    readonly request: CallRequest = { requestId: randomUUID() },
+    readonly kind: ScopeKind = "call",
+    private readonly outer?: CallJournal
   ) {}
 
   /** Подробиця в буфер; понад межу — лише лік відкинутих. */
@@ -366,7 +380,7 @@ export class CallJournal {
    * після основного пакета (спека §5.2), тож мають власну доставку.
    */
   packet(): CallJournal {
-    return new CallJournal(this.callId, this.sink, this.request)
+    return new CallJournal(this.callId, this.sink, this.request, "packet")
   }
 
   /**
@@ -386,7 +400,9 @@ export class CallJournal {
    * Єдина доставка: приймач — синхронно, поза кадром команди й поза
    * областю виклику, тож виклик рантайму з нього — нова команда. Виняток і
    * відмову приймача поглинаємо без очікування: приймач сам обробляє свої
-   * збої, а результату виклику вони не змінюють.
+   * збої, а результату виклику вони не змінюють. Вкладений виклик віддає
+   * пакет у буфер зовнішньої області: приймач посеред її транзакції не
+   * кличеться (#896).
    */
   deliver(): void {
     if (this.#delivered) return
@@ -401,8 +417,7 @@ export class CallJournal {
     if (this.#completion !== undefined) {
       this.#records.push({ event: this.#completion })
     }
-    if (this.#records.length === 0) return
-    deliverOutside(this.sink, [...this.#records])
+    this.#send([...this.#records])
   }
 
   /**
@@ -412,20 +427,34 @@ export class CallJournal {
    * бо пакет уже пішов.
    */
   append(record: DiagnosticRecord): void {
+    this.#take([record])
+  }
+
+  /**
+   * Записи ззовні буфера — запис виробника чи пакет вкладеного виклику: до
+   * доставки — у буфер під його межу, після — далі одним пакетом.
+   */
+  #take(records: readonly DiagnosticRecord[]): void {
     if (this.#delivered) {
-      deliverOutside(this.sink, [record])
+      this.#send(records)
       return
     }
-    if (this.#records.length >= CALL_DETAILS_MAX) {
-      this.#dropped++
-      return
+    for (const record of records) {
+      if (this.#records.length >= CALL_DETAILS_MAX) this.#dropped++
+      else this.#records.push(record)
     }
-    this.#records.push(record)
+  }
+
+  /** Вихід пакета: буфер зовнішньої області виклику, інакше приймач. */
+  #send(records: readonly DiagnosticRecord[]): void {
+    if (records.length === 0) return
+    if (this.outer !== undefined) this.outer.#take(records)
+    else deliverOutside(this.sink, records)
   }
 
   #event(name: string, fields: Partial<DiagnosticEvent>): DiagnosticEvent {
     return {
-      ...eventBase(this.request),
+      ...diagnosticEventBase(this.request),
       name,
       severity: SEVERITY[name as EventName],
       callId: this.callId,
@@ -435,12 +464,15 @@ export class CallJournal {
 }
 
 /**
- * Спільна основа подій T3 (Р-Ж3-4): схема, `eventId`, час, джерело й контекст
- * запиту. `name`, `severity` і `callId` додає виробник; обробник даних
- * `callId` не має.
+ * The one base of a diagnostic event: schema, `eventId`, time, source and the
+ * request fields. The producer adds `name`, `severity` and the fields of its
+ * row; a producer outside T3 calls this too and builds no base of its own
+ * (Р-Ж4-17). Without a request (a host event outside a request) the request
+ * fields are absent.
  */
-export function eventBase(
-  request: CallRequest
+// Р-Ж3-4: `callId` додає виробник; обробник даних його не має.
+export function diagnosticEventBase(
+  request: Partial<CallRequest> = {}
 ): Pick<
   DiagnosticEvent,
   "schema" | "eventId" | "time" | "source" | "requestId" | "traceId" | "spanId"
@@ -450,7 +482,9 @@ export function eventBase(
     eventId: randomUUID(),
     time: new Date().toISOString(),
     source: "server",
-    requestId: request.requestId,
+    ...(request.requestId === undefined
+      ? {}
+      : { requestId: request.requestId }),
     ...(request.traceId === undefined ? {} : { traceId: request.traceId }),
     ...(request.spanId === undefined ? {} : { spanId: request.spanId }),
   }
@@ -500,12 +534,15 @@ function deliverOutside(
 }
 
 /**
- * Доставка запису виробником поза рантаймом (обробник даних, Р-Ж3-4): усередині
- * області виклику (`activeCall()` визначений, зокрема обробник, якого покликав
- * хук) запис іде в буфер цієї області й виходить її пакетом; приймач кличеться
- * напряму лише поза областю.
+ * The one way to deliver a diagnostic record from outside the runtime (the
+ * data handler, the MCP entry, host events). Inside a runtime call scope the
+ * record goes into that call's buffer and leaves with its packet; outside a
+ * scope the sink is called outside the command frame, and its exception or
+ * rejection is swallowed. Never call a `DiagnosticSink` directly.
  */
-export function emitRecord(
+// Р-Ж4-15: єдиний вихід доставки для виробників поза T3 — інакше кожен
+// будує власне поглинання збою приймача.
+export function emitDiagnostic(
   sink: DiagnosticSink,
   record: DiagnosticRecord
 ): void {
@@ -517,15 +554,25 @@ export function emitRecord(
 /**
  * Runs `work` as one runtime call: a fresh `callId` and buffer; the batch
  * goes to `sink` once, after `work` settled and before its result returns.
- * With a `spec` the call is a method of the runtime: it ends with one
- * `runtime.call` event and crosses the call boundary (Р-Ж2-5, Р-Ж2-6).
+ * A call nested in another call scope hands its batch to the buffer of that
+ * scope instead, under its limit (Р-Ж4-9); a call from an action packet
+ * delivers its own. With a `spec` the call is a method of the runtime: it
+ * ends with one `runtime.call` event and crosses the call boundary (Р-Ж2-5,
+ * Р-Ж2-6).
  */
 export async function inCall<T>(
   sink: DiagnosticSink,
   work: () => Promise<T>,
   spec?: CallSpec
 ): Promise<T> {
-  const journal = new CallJournal(randomUUID(), sink, spec?.request)
+  const active = calls.getStore()
+  const journal = new CallJournal(
+    randomUUID(),
+    sink,
+    spec?.request,
+    "call",
+    active?.kind === "call" ? active : undefined
+  )
   const started = performance.now()
   try {
     const value = await calls.run(journal, work)
@@ -560,14 +607,17 @@ export function noteSentClaims(sent: unknown): void {
 }
 
 /**
- * `actor` з claims, які прийняв серіалізатор T3 (спека §5.1): `system` → `system`,
- * `principal_key` → `machine`, `act` → `agent`, claim анонімності провайдера
- * → `anonymous`, інакше `human`. Кожне поле — лише коли проходить свою схему:
- * `sub`, що не UUID (пошта), законний для провайдера, але в подію не йде.
+ * The `actor` of a diagnostic event from session claims — the one builder,
+ * also for producers outside the runtime. `system` → `system`,
+ * `principal_key` → `machine`, `act` → `agent`, the provider's anonymity
+ * claim → `anonymous`, otherwise `human`. Each field is set only when it
+ * passes its own schema: a `sub` that is not a UUID (an email) is valid for a
+ * provider but never goes into an event.
  */
-export function actorOf(
+// Р-Ж4-17: єдиний будівник `actor` — MCP-вхід і шаблон не тримають копій.
+export function diagnosticActorOf(
   claims: SessionClaims,
-  anonymousClaim: string | null | undefined
+  anonymousClaim?: string | null
 ): DiagnosticEvent["actor"] {
   const raw = claims as Record<string, unknown>
   const has = (key: string) => Object.hasOwn(raw, key) && raw[key] !== undefined
@@ -731,7 +781,7 @@ function completionOf(
     const claims = journal.claims
     return claims === undefined
       ? {}
-      : { actor: actorOf(claims, spec.anonymousClaim) }
+      : { actor: diagnosticActorOf(claims, spec.anonymousClaim) }
   })
   // Лічильники результату й `dropped` судяться окремо: недійсний лічильник
   // результату не забирає в оператора лік відкинутих подій застосунку.
@@ -777,16 +827,4 @@ export function currentCall(): CallJournal {
     )
   }
   return journal
-}
-
-/**
- * The default sink of T3: every `warn` and `error` event as one JSON line on
- * `console.error`, without the operator cause.
- */
-export const defaultSink: DiagnosticSink = (records) => {
-  for (const { event } of records) {
-    if (event.severity === "warn" || event.severity === "error") {
-      console.error(JSON.stringify(event))
-    }
-  }
 }

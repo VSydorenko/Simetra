@@ -20,7 +20,7 @@ way: [research](../../../docs/research/reviews/transaction-model-and-journal-rev
 1. **No `console.*` and no raw log callback** in platform code, the designer
    or the template. Emit a `DiagnosticRecord` (`{ event, cause? }`) to the
    `DiagnosticSink` of your tier. The template's listed exceptions are the only
-   ones.
+   ones. Host events take their trace fields from `contextFieldsOf`.
 2. **Never call host code inside a transaction.** Inside a call of the
    runtime, an event goes into the call's buffer; the sink receives the batch
    after the call ends, outside the transaction and the command frame. A sink
@@ -68,6 +68,10 @@ way: [research](../../../docs/research/reviews/transaction-model-and-journal-rev
    stay separate sources of truth; link them by identifiers, do not copy them
    into the technical journal. "Who changed what" belongs to object version
    history, not to this journal.
+10. **One delivery exit.** No producer outside `call-scope.ts` calls a
+    `DiagnosticSink` directly: deliver through `emitDiagnostic(sink, record)`
+    from `simetra/server` (MCP `agent.call`, the template's `host()`). A sink
+    failure is absorbed there and nowhere else.
 
 ## 2. Investigating a failure
 
@@ -85,6 +89,10 @@ way: [research](../../../docs/research/reviews/transaction-model-and-journal-rev
 - A new `catch`, refusal or error path emits an event (or returns a code that
   the completion event carries) — never silence, never `console.*`.
 - No event field holds a value; values go through `causeOf` only.
+- No producer outside `call-scope.ts` calls a `DiagnosticSink` directly
+  (`emitDiagnostic` only).
+- `git grep "schema: 1,"` outside `call-scope.ts` (tests aside) is empty; `actor` is built
+  only by `diagnosticActorOf`.
 - Nothing calls the sink, a host callback or the logger inside a transaction
   body.
 - A new response type carries `requestId`.
