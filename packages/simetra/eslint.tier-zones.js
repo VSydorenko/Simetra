@@ -459,11 +459,42 @@ export const purityConfigs = [
   },
 ]
 
+// Р-871-8: у виробничому коді T4 немає нативного `TypeError`: помилку
+// споживача кидає `DataError` з кодом (`data/errors.ts`). Це
+// `no-restricted-globals` + `no-restricted-properties`, а не
+// `no-restricted-syntax`: `identityConfigs` іде в `eslint.config.js` останнім і
+// задає власні опції `no-restricted-syntax` для `src/**/*.ts`, тож затер би
+// селектор. Глобаль ловить `new TypeError`, виклик і псевдонім
+// (`const T = TypeError`); `globalThis.TypeError` — окремо. Межа гарантії:
+// повторний кидок нативного винятку (`throw e` з чужого `catch`) і
+// `Reflect.construct(TypeError, …)` правило не бачить.
+const TYPE_ERROR_MESSAGE =
+  "T4 rule: src/data throws no native TypeError, a caller's mistake is a DataError with a code. Fix: throw new DataError(code, what`…`) with the code's row in src/data/errors.ts (host-states spec §5.6)."
+const dataErrorConfig = {
+  files: ["src/data/**/*.{ts,tsx,mts,cts}"],
+  ignores: ["**/__tests__/**"],
+  rules: {
+    "no-restricted-globals": [
+      "error",
+      { name: "TypeError", message: TYPE_ERROR_MESSAGE },
+    ],
+    "no-restricted-properties": [
+      "error",
+      {
+        object: "globalThis",
+        property: "TypeError",
+        message: TYPE_ERROR_MESSAGE,
+      },
+    ],
+  },
+}
+
 export const tierZoneConfigs = [
   ...tierConfigs,
   listImportConfig,
   ...uiRuleConfigs,
   ...purityConfigs,
+  dataErrorConfig,
 ]
 
 // Межа фреймворку для пакета `create-simetra-app` (AGENTS.md): TanStack Start —
