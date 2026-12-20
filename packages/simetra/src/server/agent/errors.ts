@@ -36,8 +36,10 @@ export type AgentOutcome =
   "retry" | "ask_user" | "fix_input" | "verify" | "refresh"
 
 // Рядки без повтору й без оновлення каталогу: повторювані коди й
-// `stale-client` сюди не входять — їх дає таблиця T0 нижче, тож агентський
-// повтор і `retry` мутації T4 не розходяться.
+// `stale-client` сюди не входять — їх дає таблиця T0 нижче. `outcomeOf` не
+// викликає `isRetryable` T0, але на записі збігається з ним: виробники помилок
+// запису завжди ставлять `fate`, тож `retry` лишається лише для `not_applied`
+// з повторюваним кодом — тим самим правилом, що й `retry` мутації T4.
 const OUTCOMES_BY_CODE: Readonly<
   Record<
     Exclude<AgentErrorCode, RetryableCode | "command.stale-client">,
@@ -164,6 +166,13 @@ const appliedHint = (code: string): string =>
  * The next step of an error: a write that stands or may stand (`applied`,
  * `unknown`) is always `verify`, whatever the code; otherwise the outcome of
  * the code, where `retry` is a code of the T0 table of retryable codes.
+ *
+ * On a write the producers guarantee `fate`, so a write error gets `retry`
+ * exactly when T0 `isRetryable` holds; a read error has no `fate` and takes
+ * the outcome of its code. The guarantee is held by the describes "every
+ * write-tool error carries fate" in `server/__tests__/agent-tools.test.ts`
+ * and "every write-tool error carries fate through callCatalog" in
+ * `shell/mcp/__tests__/entry.test.ts`.
  */
 export function outcomeOf(
   code: AgentErrorCode,
