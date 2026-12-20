@@ -1,50 +1,38 @@
-import type { DiagnosticRecord } from "simetra/model"
-import { diagnosticEventBase } from "simetra/server"
 import { describe, expect, it, vi } from "vitest"
-import { inCall } from "../../../simetra/src/server/call-scope"
-import { createJournal } from "../src/server/journal"
 
-// Р-Ж4-15: `host()` — виробник поза T3: усередині області виклику його запис
-// іде в буфер області й виходить пакетом разом з `runtime.call`; приймач
-// журналу (тут — рядок stdout) у цей час не кличеться.
-describe("host() inside a runtime call scope", () => {
-  it("waits for the packet of the call and does not reach the journal sink directly", async () => {
+// Р-Ж4-15 через публічний шов: `emitDiagnostic` — єдиний вихід доставки, а
+// поведінку буфера області виклику вже доводять тести T3. Тут перевіряється,
+// що виробник шаблону доставляє лише ним і сам приймач не кличе.
+vi.mock("simetra/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("simetra/server")>()),
+  emitDiagnostic: vi.fn(),
+}))
+
+const { emitDiagnostic } = await import("simetra/server")
+const { createJournal } = await import("../src/server/journal")
+
+describe("the template producers deliver through emitDiagnostic (Р-Ж4-15)", () => {
+  it("host() hands its record to emitDiagnostic with the journal sink and does not call the sink itself", () => {
     const write = vi.fn()
-    const { host } = createJournal({ env: {}, write })
-    const outer = vi.fn<(records: readonly DiagnosticRecord[]) => void>()
-    await inCall(
-      outer,
-      async () => {
-        host("host.probe", "info", { code: "command.invalid" })
-        expect(outer).not.toHaveBeenCalled()
-      },
-      { method: "read" }
-    )
+    const journal = createJournal({ env: {}, write })
+    vi.mocked(emitDiagnostic).mockClear()
+    journal.host("host.probe", "info", { code: "command.invalid" })
+    expect(emitDiagnostic).toHaveBeenCalledTimes(1)
+    const [sink, record] = vi.mocked(emitDiagnostic).mock.calls[0]!
+    expect(sink).toBe(journal.sink)
+    expect(record.event).toMatchObject({ name: "host.probe", source: "server" })
+    // emitDiagnostic замінено: якщо виробник кличе приймач сам, `write` бачив би рядок
     expect(write).not.toHaveBeenCalled()
-    expect(outer).toHaveBeenCalledTimes(1)
-    expect(outer.mock.calls[0]![0].map(({ event }) => event.name)).toEqual([
-      "host.probe",
-      "runtime.call",
-    ])
   })
 
-  // Р-Ж4-17: основа одна — `host.*` і `runtime.call` мають однакові ключі основи
-  it("carries the same base as runtime.call", async () => {
-    const { host } = createJournal({ env: {}, write: vi.fn() })
-    const outer = vi.fn<(records: readonly DiagnosticRecord[]) => void>()
-    await inCall(outer, async () => host("host.probe", "info"), {
-      method: "read",
-    })
-    const [probe, completion] = outer.mock.calls[0]![0].map(
-      ({ event }) => event
-    )
-    const base = Object.keys(
-      diagnosticEventBase({ requestId: completion!.requestId })
-    )
-    expect(Object.keys(probe!)).toEqual(
-      expect.arrayContaining(base.filter((key) => key !== "requestId"))
-    )
-    expect(Object.keys(completion!)).toEqual(expect.arrayContaining(base))
-    expect(probe).toMatchObject({ schema: 1, source: "server" })
+  it("journal.full-mode at start goes the same way", () => {
+    const write = vi.fn()
+    vi.mocked(emitDiagnostic).mockClear()
+    const journal = createJournal({ env: { SIMETRA_JOURNAL_FULL: "1" }, write })
+    expect(emitDiagnostic).toHaveBeenCalledTimes(1)
+    const [sink, record] = vi.mocked(emitDiagnostic).mock.calls[0]!
+    expect(sink).toBe(journal.sink)
+    expect(record.event.name).toBe("journal.full-mode")
+    expect(write).not.toHaveBeenCalled()
   })
 })
