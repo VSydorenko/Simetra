@@ -53,10 +53,13 @@ post]`; позначка проведеного — `[unpost, markDeletion]`.
 знімає ознаку без події, рухи лишає. Тож зміна проведеного вимагає права
 `unpost`, а `posting` перепроведення бачить ключі старих і нових рухів.
 Межі пакета й `ctx.run` рахують операції, а не фази замка й відкриття.
-Клієнт судить ті самі факти об'єкта (`operations.unpost.reopen`,
-`operations.unpost`): функція пакета записувача T4 додає `post` до `update`
-проведеного рядка й `unpost` перед його `markDeletion`, тож такого пакета сервер не відмовляє (П4-B §7.1
-«Пакет команди», [ADR-0168](../adr/0168-writer-perform-by-action-name.md)).
+Клієнтське доповнення пакета за тими самими фактами об'єкта
+(`operations.unpost.reopen`, `operations.unpost`) — `post` після `update`
+проведеного рядка й `unpost` перед його `markDeletion` — будується в К6a #581
+([спека пакета команди](../superpowers/specs/2026-12-20-client-command-batch-design.md)
+§5.2, [ADR-0168](../adr/0168-writer-perform-by-action-name.md)): нині функція
+пакета записувача T4 шле одну операцію, а `post` і `unpost` записувач
+відмовляє.
 
 ## Ядра проведення
 
