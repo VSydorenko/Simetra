@@ -502,8 +502,8 @@ describe("include: a Ref target outside the client catalog", () => {
     const attribute = entry.attributes.find((a) => a.ref !== undefined)!
     const index = catalogIndex([entry])
     expect(index.byId.has(attribute.ref!.object)).toBe(false)
-    expect(() =>
-      includeSteps(`Catalog.${entry.name}`, entry, index, [attribute.name])
-    ).toThrow(expect.objectContaining({ code: "data.include-not-ref" }))
+    expect(() => includeSteps(entry, index, [attribute.name])).toThrow(
+      expect.objectContaining({ code: "data.include-not-ref" })
+    )
   })
 })

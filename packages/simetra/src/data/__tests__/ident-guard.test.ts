@@ -41,10 +41,22 @@ const unwrap = (e: ts.Expression): ts.Expression =>
     ? unwrap(e.expression)
     : e
 
-/** Сирий `string`/`number` (чи об'єднання з ним), не літерал і не бренд. */
-function isRaw(checker: ts.TypeChecker, type: ts.Type): boolean {
-  if (type.isUnion()) return type.types.some((t) => isRaw(checker, t))
-  return (type.flags & (ts.TypeFlags.String | ts.TypeFlags.Number)) !== 0
+/**
+ * Дозволений тип параметра — лише закрите об'єднання літералів чи бренд
+ * (перетин примітива з об'єктом). Решта (`string`, `number`, шаблонний
+ * літерал, `unknown`, `any`) — червона: це білий список, не чорний.
+ */
+function isAllowed(type: ts.Type): boolean {
+  if (type.isUnion()) return type.types.every(isAllowed)
+  if (type.flags & (ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral))
+    return true
+  return (
+    type.isIntersection() &&
+    type.types.some(
+      (t) => (t.flags & (ts.TypeFlags.String | ts.TypeFlags.Number)) !== 0
+    ) &&
+    type.types.some((t) => (t.flags & ts.TypeFlags.Object) !== 0)
+  )
 }
 
 /** Параметр функції (зокрема деструктурований) чи `undefined`. */
@@ -56,41 +68,76 @@ function parameterOf(decl: ts.Node): ts.ParameterDeclaration | undefined {
   return n !== undefined && ts.isParameter(n) ? n : undefined
 }
 
+interface Scan {
+  readonly red: string[]
+  readonly files: number
+  readonly idents: number
+  readonly counts: number
+}
+
+/** Функціональні вузли експорту модуля: оголошення через `const` чи `function`. */
+function exportedFunctions(
+  checker: ts.TypeChecker,
+  errors: ts.SourceFile,
+  name: string
+): ts.Node[] {
+  const module = checker.getSymbolAtLocation(errors)
+  const symbol =
+    module && checker.getExportsOfModule(module).find((e) => e.name === name)
+  if (symbol === undefined) throw new Error(`errors.ts exports no ${name}`)
+  return (symbol.declarations ?? []).flatMap<ts.Node>((d) =>
+    ts.isVariableDeclaration(d) && d.initializer !== undefined
+      ? [d.initializer]
+      : [d]
+  )
+}
+
 function findings(
   program: ts.Program,
   files: readonly string[],
   errorsFile: string
-): string[] {
+): Scan {
   const checker = program.getTypeChecker()
-  const out: string[] = []
+  const errors = program.getSourceFile(errorsFile)
+  if (errors === undefined) throw new Error(`no ${errorsFile}`)
+  const identFns = exportedFunctions(checker, errors, "ident")
+  const countFns = exportedFunctions(checker, errors, "count")
+  const red: string[] = []
+  let idents = 0
+  let counts = 0
   for (const file of files) {
     const sf = program.getSourceFile(file)
     if (sf === undefined) throw new Error(`no source file ${file}`)
     const visit = (n: ts.Node): void => {
       if (ts.isCallExpression(n) && n.arguments.length === 1) {
         const decl = checker.getResolvedSignature(n)?.declaration
-        const owner = decl?.parent
         const brand =
-          owner !== undefined &&
-          ts.isVariableDeclaration(owner) &&
-          ts.isIdentifier(owner.name) &&
-          decl?.getSourceFile().fileName === errorsFile &&
-          (owner.name.text === "ident" || owner.name.text === "count")
-            ? owner.name.text
-            : undefined
+          decl === undefined
+            ? undefined
+            : identFns.includes(decl)
+              ? "ident"
+              : countFns.includes(decl)
+                ? "count"
+                : undefined
+        if (brand === "ident") idents++
+        if (brand === "count") counts++
         const arg = unwrap(n.arguments[0]!)
         if (brand !== undefined && ts.isIdentifier(arg)) {
           const symbol = checker.getSymbolAtLocation(arg)
           const param = symbol?.declarations
             ?.map(parameterOf)
             .find((p) => p !== undefined)
+          // Тип оголошення параметра, без звуження в місці виклику.
+          const declared =
+            symbol === undefined ? undefined : checker.getTypeOfSymbol(symbol)
           if (
             param !== undefined &&
-            isRaw(checker, checker.getTypeAtLocation(arg))
+            declared !== undefined &&
+            !isAllowed(declared)
           ) {
             const { line } = sf.getLineAndCharacterOfPosition(n.getStart())
-            out.push(
-              `${relative(DATA, file)}:${line + 1} ${brand}(${arg.text}): parameter of type ${checker.typeToString(checker.getTypeAtLocation(arg))}`
+            red.push(
+              `${relative(DATA, file)}:${line + 1} ${brand}(${arg.text}): parameter of type ${checker.typeToString(declared)}`
             )
           }
         }
@@ -99,7 +146,7 @@ function findings(
     }
     visit(sf)
   }
-  return out
+  return { red, files: files.length, idents, counts }
 }
 
 /** Програма з віртуальних файлів: `/v/errors.ts` — двійник `errors.ts`. */
@@ -124,7 +171,7 @@ function inline(sources: Record<string, string>) {
     program,
     files.filter((f) => f !== "/v/errors.ts"),
     "/v/errors.ts"
-  )
+  ).red
 }
 
 const ERRORS_STUB = `
@@ -181,6 +228,28 @@ describe("ident and count take no raw parameter", () => {
     ).toHaveLength(1)
   })
 
+  it("a template-literal type and an unknown cast are red", () => {
+    expect(
+      check("export const h = (v: `${string}.${string}`) => ident(v)\n")
+    ).toHaveLength(1)
+    expect(
+      check(`export const h = (v: unknown) => ident(v as string)\n`)
+    ).toHaveLength(1)
+  })
+
+  it("ident declared as a function is still recognised", () => {
+    const stub = ERRORS_STUB.replace(
+      "export const ident = (name: string): Ident => name as Ident",
+      "export function ident(name: string): Ident { return name as Ident }"
+    )
+    expect(
+      inline({
+        "/v/errors.ts": stub,
+        "/v/use.ts": HEAD + `export const h = (name: string) => ident(name)\n`,
+      })
+    ).toHaveLength(1)
+  })
+
   it("a closed literal union parameter is allowed", () => {
     expect(
       check(
@@ -215,6 +284,10 @@ describe("ident and count take no raw parameter", () => {
       lib: ["lib.es2022.d.ts"],
     })
     const found = findings(program, files, ERRORS)
-    expect(found).toEqual([])
-  })
+    // Контроль: страж справді бачив файли й обидва виклики, а не мовчить.
+    expect(found.files).toBeGreaterThan(0)
+    expect(found.idents).toBeGreaterThan(0)
+    expect(found.counts).toBeGreaterThan(0)
+    expect(found.red).toEqual([])
+  }, 60_000)
 })

@@ -2788,7 +2788,8 @@ export function createOverlay(deps: {
     action: "create" | "update",
     objectName: Ident,
     entry: CatalogEntry,
-    values: Values
+    values: Values,
+    source: "values" | "creatorMember" = "values"
   ): void {
     // Той самий перелік судить T3 (`operationFits` через `objectColumns`):
     // поле поза ним пішло б на дріт, і T3 відмовив би `stale-client` —
@@ -2801,7 +2802,9 @@ export function createOverlay(deps: {
     if (refused !== undefined)
       throw new DataError(
         "data.field-not-writable",
-        what`${ident(action)} on ${objectName}: values name ${knownField(entry.attributes, refused)}, which the ${ident(action)} does not write; it writes: ${namesOf(writable)}`
+        source === "values"
+          ? what`${ident(action)} on ${objectName}: values name ${knownField(entry.attributes, refused)}, which the ${ident(action)} does not write; it writes: ${namesOf(writable)}`
+          : what`${ident(action)} on ${objectName}: creatorMember names ${knownField(entry.attributes, refused)}, which the membership object ${ident(`${entry.kind}.${entry.name}`)} does not write; it writes: ${namesOf(writable)}`
       )
   }
 
@@ -2830,6 +2833,11 @@ export function createOverlay(deps: {
       )
     const section = s.name
     const sn = ident(section)
+    // Поля, які рядок бере: вставка — з `insert`, зміна — ще й з `update`.
+    const carried = new Set(sectionLineFields(s).map((f) => f.name))
+    const takes = s.attributes.filter(
+      (a) => carried.has(a.name) && (action !== "updateLine" || a.update)
+    )
     // Ключ рядка адресує `line`, а власник і номер рядка — серверні.
     const reserved = [s.keyName, s.parentName, s.lineNumberName].find((f) =>
       Object.hasOwn(values, f)
@@ -2837,12 +2845,11 @@ export function createOverlay(deps: {
     if (reserved !== undefined)
       throw new DataError(
         "data.field-not-writable",
-        what`${ident(action)} on ${on}.${sn}: values name ${ident(reserved)}, the key, the owner or the number of a line`
+        what`${ident(action)} on ${on}.${sn}: values name ${ident(reserved)}, the key, the owner or the number of a line; the line takes: ${namesOf(takes)}`
       )
     // Поле, якого T3 не приймає на рядку (не вставки) чи не змінює в наявному
     // рядку (не зміни), загубилось би мовчки або зробило б об'єкт
     // несумісним: помилка викликача.
-    const carried = new Set(sectionLineFields(s).map((f) => f.name))
     const writable = (f: string) => {
       const a = s.attributes.find((x) => x.name === f)
       return (
@@ -2854,7 +2861,7 @@ export function createOverlay(deps: {
     if (untaken !== undefined)
       throw new DataError(
         "data.field-not-writable",
-        what`${ident(action)} on ${on}.${sn}: values name ${knownField(s.attributes, untaken)}, which the line does not take`
+        what`${ident(action)} on ${on}.${sn}: values name ${knownField(s.attributes, untaken)}, which the line does not take; the line takes: ${namesOf(takes)}`
       )
     const mapped = operationToWire(index, {
       action: "update",
@@ -3050,7 +3057,13 @@ export function createOverlay(deps: {
           ? undefined
           : index.byId.get(o.entry.creatorMembership)
       if (creatorMember !== undefined && membership !== undefined)
-        refuseUnwritable("create", on, membership, creatorMember)
+        refuseUnwritable(
+          "create",
+          on,
+          membership,
+          creatorMember,
+          "creatorMember"
+        )
       const sent = Object.freeze({ ...values })
       const admitted = judge(object, key, { fresh: sent })
       const refusal = refusedNew(admitted, ident("create"), on)

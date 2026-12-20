@@ -5,6 +5,7 @@ import {
   count,
   ident,
   isDataCallerCode,
+  namesOf,
   what,
   type DataCallerCode,
   type DataErrorCode,
@@ -40,6 +41,19 @@ describe("DataError", () => {
       )
     }
   )
+})
+
+describe("namesOf", () => {
+  const item = (name: string) => ({ name })
+
+  it("lists the names, says (none) for an empty list and cuts a long one", () => {
+    expect(namesOf([item("a"), item("b")])).toBe("a, b")
+    expect(namesOf([])).toBe("(none)")
+    const long = namesOf(Array.from({ length: 25 }, (_, i) => item(`n${i}`)))
+    expect(long).toContain("n19")
+    expect(long).not.toContain("n20")
+    expect(long).toContain("… (25 in all)")
+  })
 })
 
 describe("what", () => {

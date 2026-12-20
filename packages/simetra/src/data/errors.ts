@@ -52,6 +52,7 @@ const NAMES_SHOWN = 20
  * "…" after {@link NAMES_SHOWN} names.
  */
 export function namesOf(items: readonly { readonly name: string }[]): What {
+  if (items.length === 0) return what`(none)`
   const shown = items
     .slice(0, NAMES_SHOWN)
     .map((item) => ident(item.name))

@@ -97,7 +97,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
       }
     }
     case "card": {
-      const include = includeSteps(spec.object, entry, ctx.index, spec.include)
+      const include = includeSteps(entry, ctx.index, spec.include)
       return {
         spec,
         specKey: canonical([
@@ -167,7 +167,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
           ],
         })
       }
-      const include = includeSteps(spec.object, entry, ctx.index, spec.include)
+      const include = includeSteps(entry, ctx.index, spec.include)
       return {
         spec,
         specKey: canonical([

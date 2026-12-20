@@ -32,7 +32,6 @@ export interface IncludeStep {
  * thrown before any request.
  */
 export function includeSteps(
-  object: ObjectName,
   entry: CatalogEntry,
   index: CatalogIndex,
   include: readonly string[] | undefined
