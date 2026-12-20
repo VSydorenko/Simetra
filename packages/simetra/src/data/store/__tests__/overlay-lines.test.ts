@@ -1066,3 +1066,25 @@ describe("the queue actions act on a delta like on any entry", () => {
     expect(h.port.runs).toHaveLength(0)
   })
 })
+
+describe("RowView.fields of the owner (host states spec §5.1)", () => {
+  it("a line delta carries no header field: the owner shows its mutation with empty fields", async () => {
+    const h = await owner({ card: true })
+    h.port.refuse = { code: "command.busy" }
+    const m = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { qty: 5 },
+      { baseValues: { qty: 1 } }
+    )
+    await pump()
+    expect((await m.settled).ok).toBe(false)
+    const row = h.core
+      .view({ kind: "card", object: TASK, key: K })
+      .getSnapshot().rows[0]!
+    expect(mutationOf(row)).toMatchObject({ id: m.id, state: "failed" })
+    expect(isValued(row) && row.fields).toEqual({})
+  })
+})
