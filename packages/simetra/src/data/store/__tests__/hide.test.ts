@@ -343,6 +343,8 @@ describe("Writer.hide", () => {
     fake.hold = () => true
     write(core, (w) => w.hide(TASK, [key(1)]))
     expect(lineView.getSnapshot().section?.lines).toEqual([])
+    // `RowState` власника не має `hidden`: схована шапка — `stale` (§5.1).
+    expect(lineView.getSnapshot().section?.ownerState).toBe("stale")
     expect(
       coreInternals(core).objects.get(TASK)!.sections.get(key(1), "lines")
     ).toBeUndefined()
