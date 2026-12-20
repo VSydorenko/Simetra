@@ -320,7 +320,7 @@ describe("command runtime over the engine target", () => {
     })
   })
 
-  // Відповідь `run` каже, яким шляхом сервер звіряв кожен `update` (див. client-data.md «Черга ключа запису й доказ бази»): ось що з
+  // Відповідь `run` каже, яким шляхом сервер звіряв кожен `update` (див. client-write.md «Черга ключа запису й доказ бази»): ось що з
   // `PreparedOperation` доходить до дроту через справжній `server/transaction.ts`.
   // Позиція не-`update` — `null`; з `expectedValues` без модуля — "fields", з `beforeWrite` — "version".
   it("run reports reconciliation by operation position: version with beforeWrite, fields without", async () => {
