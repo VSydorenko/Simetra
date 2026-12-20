@@ -1,4 +1,4 @@
-import { LIMIT_REASONS, type CommandError } from "simetra/model"
+import type { CommandError } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
 import { coreInternals } from "../core"
@@ -711,7 +711,11 @@ describe("the key queue (§7.1)", () => {
     })
     expect(await second.settled).toEqual({
       ok: false,
-      error: { code: "command.conflict", reason: "fields" },
+      error: {
+        code: "command.conflict",
+        reason: "fields",
+        fate: "not_applied",
+      },
     })
     await settle()
     expect(h.port.runs).toBe(1)
@@ -1161,12 +1165,17 @@ describe("the key queue (§7.1)", () => {
       { expectedVersion: version }
     )
     h.core.close("disposed")
-    const disposed = {
+    // Доля — кожної спроби своя (П4-B §7.3): перша передана джерелу без
+    // відповіді — `unknown`, друга чекала в черзі й не пішла — `not_applied`.
+    const disposed = { code: "command.unavailable", reason: "disposed" }
+    expect(await first.settled).toEqual({
       ok: false,
-      error: { code: "command.unavailable", reason: LIMIT_REASONS.disposed },
-    }
-    expect(await first.settled).toEqual(disposed)
-    expect(await second.settled).toEqual(disposed)
+      error: { ...disposed, fate: "unknown" },
+    })
+    expect(await second.settled).toEqual({
+      ok: false,
+      error: { ...disposed, fate: "not_applied" },
+    })
     h.port.release()
     await settle()
     expect(h.port.runs).toBe(1)

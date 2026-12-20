@@ -1285,7 +1285,12 @@ describe("CoreSource: run and version", () => {
     // Шлях — логічне ім'я реквізиту, як його дає мапінг T0.
     expect(result).toStrictEqual({
       ok: false,
-      error: { code: "command.invalid", path: "status", pathKind: "attribute" },
+      error: {
+        code: "command.invalid",
+        path: "status",
+        pathKind: "attribute",
+        fate: "not_applied",
+      },
     })
     expect(p.runs).toEqual([])
   })
@@ -1335,9 +1340,10 @@ describe("CoreSource: run and version", () => {
     ["a null row of an update", { rows: [null], changes: [], epoch: E }],
   ])("answers command.internal for %s", async (_, value) => {
     const p = port(() => Promise.resolve(value))
+    // Сервер відповів `ok`: запис стоїть, хоч відповідь і не розібрано.
     expect(await over(p.server).run(update)).toStrictEqual({
       ok: false,
-      error: { code: "command.internal" },
+      error: { code: "command.internal", fate: "applied" },
     })
   })
 

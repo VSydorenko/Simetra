@@ -1,6 +1,7 @@
 import { LIMIT_REASONS, type CommandError } from "simetra/model"
 import { settledMutation } from "./mutation-status"
 import type { ClosedError, CloseReason, Mutation } from "./types"
+import { notSent } from "./write-fate"
 
 // Окремий модуль, а не `overlay.ts`: закриту мутацію будує й React-міст
 // (`useWriter` без рантайму), і лічильник id мусить бути один на обидва входи
@@ -31,10 +32,10 @@ export const isClosedError = (error: CommandError): error is ClosedError =>
   error.code === "command.unavailable" ||
   error.code === "command.unauthenticated"
 
-/** A mutation of a closed runtime: settled with the close, never sent. */
+/** A mutation of a closed runtime: settled with the close, never sent (`not_applied`). */
 export function closedMutation(reason: CloseReason): Mutation {
   return settledMutation(nextMutationId(), {
     ok: false,
-    error: closedError(reason),
+    error: notSent(closedError(reason)),
   })
 }

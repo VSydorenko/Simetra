@@ -1036,9 +1036,14 @@ describe("close (§6.1)", () => {
     )
     await settle()
     h.core.close("disposed")
+    // `run` передано джерелу, відповіді ще немає — `unknown` (П4-B §7.3).
     const disposed = {
       ok: false,
-      error: { code: "command.unavailable", reason: LIMIT_REASONS.disposed },
+      error: {
+        code: "command.unavailable",
+        reason: "disposed",
+        fate: "unknown",
+      },
     }
     expect(await m.settled).toEqual(disposed)
     h.port.release()
@@ -1056,7 +1061,8 @@ describe("close (§6.1)", () => {
       ok: false,
       error: {
         code: "command.unauthenticated",
-        reason: LIMIT_REASONS.sessionChanged,
+        reason: "session-changed",
+        fate: "not_applied",
       },
     })
     expect(h.port.runs).toBe(0)

@@ -41,8 +41,17 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
   const beforeWrite = () => harness(undefined, { beforeWrite: [TASK] })
-  const conflict = { code: "command.conflict", reason: "fields" }
-  const unread = { code: "command.unavailable" }
+  // Обидві відмови клієнт будує до порту: `run` не пішов (П4-B §7.3).
+  const conflict = {
+    code: "command.conflict",
+    reason: "fields",
+    fate: "not_applied",
+  }
+  const unread = {
+    code: "command.unavailable",
+    reason: "base-unread",
+    fate: "not_applied",
+  }
 
   it("sends the given fields with their cells as expectedValues; a foreign change of another field survives", async () => {
     const h = harness()

@@ -8,6 +8,7 @@ import {
   type CommandError,
   type Operation,
   type Reconciliation,
+  type WriteFate,
 } from "simetra/model"
 import {
   DataError,
@@ -53,7 +54,9 @@ import {
   admitWrite,
   type WriteAnswer,
 } from "./sync/write-admission"
+import { fateAtClose, fateOf, notSent } from "./write-fate"
 import type {
+  ClosedError,
   CloseReason,
   CoreLogEntry,
   FieldMutation,
@@ -345,6 +348,13 @@ interface Attempt {
     | undefined
   /** The status of the mutation once it is outside the journal. */
   readonly outside: Outside
+  /** The attempt was handed to `source.run` at least once; never reset. */
+  sent: boolean
+  /**
+   * The fate of the last answer to its `run` (`applied` for an `ok`);
+   * `undefined` before it and while a re-send is in flight. The close reads it.
+   */
+  answered: WriteFate | undefined
   /**
    * The `key` of an `ok` result (host states spec §5.8): the key of the
    * entry; a root `create` has none until its answer names the root.
@@ -525,44 +535,39 @@ interface WriteQueue {
  * Розбіжна база — `conflict` без `run` (§7.1): та сама відповідь, яку дав би
  * CAS за полями сервера (ADR-0096).
  */
-const BASE_DIVERGED: CommandError = Object.freeze({
-  code: "command.conflict",
-  reason: "fields",
-})
+const BASE_DIVERGED: CommandError = Object.freeze(
+  notSent({ code: "command.conflict", reason: "fields" })
+)
 
 /*
  * Перечитування не дало рядка, з яким звірити клітинки (§7.1, S2): спроба з
  * базою не йде з версією, під якою клітинку не звірено, — `failed` з
- * повтором, без `run`.
+ * повтором, без `run`. Власна причина відрізняє її від недоступного сервера.
  */
-const BASE_UNREAD: CommandError = Object.freeze({
-  code: "command.unavailable",
-})
+const BASE_UNREAD: CommandError = Object.freeze(
+  notSent({ code: "command.unavailable", reason: LIMIT_REASONS.baseUnread })
+)
 
 /*
  * Відмови дельти рядка ТЧ без `run` (§7.1 «Дельта рядка»): `conflict` з
  * причиною — передперевірка старту, а не помилка розробника.
  */
 /** The owner is `removed` or its pair purged: no section to change. */
-const OWNER_REMOVED: CommandError = Object.freeze({
-  code: "command.conflict",
-  reason: "owner-removed",
-})
+const OWNER_REMOVED: CommandError = Object.freeze(
+  notSent({ code: "command.conflict", reason: "owner-removed" })
+)
 /** No own read proved the section within the budget, or none can. */
-const SECTION_UNCONFIRMED: CommandError = Object.freeze({
-  code: "command.conflict",
-  reason: "section-unconfirmed",
-})
+const SECTION_UNCONFIRMED: CommandError = Object.freeze(
+  notSent({ code: "command.conflict", reason: "section-unconfirmed" })
+)
 /** `updateLine`, `removeLine`: the line is gone (removed in parallel). */
-const LINE_MISSING: CommandError = Object.freeze({
-  code: "command.conflict",
-  reason: "line-missing",
-})
+const LINE_MISSING: CommandError = Object.freeze(
+  notSent({ code: "command.conflict", reason: "line-missing" })
+)
 /** `addLine`: the line is already there; no silent second insert. */
-const LINE_PRESENT: CommandError = Object.freeze({
-  code: "command.conflict",
-  reason: "line-present",
-})
+const LINE_PRESENT: CommandError = Object.freeze(
+  notSent({ code: "command.conflict", reason: "line-present" })
+)
 
 /**
  * The priority of a journal state in the row it shows (host states spec
@@ -952,6 +957,8 @@ export function createOverlay(deps: {
       lines: undefined,
       ran: undefined,
       outside: outside(id),
+      sent: false,
+      answered: undefined,
       // Локальний ключ слота кореня — лише адреса журналу, не ключ рядка.
       key: entry.root ? undefined : entry.key,
       resolve(result) {
@@ -1542,7 +1549,10 @@ export function createOverlay(deps: {
         onResult(
           entry,
           attempt,
-          { ok: false, error: { code: admitted.code!, object: o.ref } },
+          {
+            ok: false,
+            error: notSent({ code: admitted.code!, object: o.ref }),
+          },
           true
         )
       )
@@ -1554,16 +1564,26 @@ export function createOverlay(deps: {
     const lease = source.lease()
     lease.issue(new Set([entry.object]))
     attempt.lease = lease
+    // Ознака «передано джерелу» — до виклику: закриття під час `run` уже
+    // не може сказати `not_applied` (П4-B §7.3).
+    attempt.sent = true
+    attempt.answered = undefined
     source.run(operation()).then(
-      (result) => onResult(entry, attempt, result),
+      (result) => {
+        attempt.answered = result.ok ? "applied" : fateOf(result.error)
+        onResult(entry, attempt, result)
+      },
       (error: unknown) => {
         // Дефект шляху запису, а не відмова сервера: `settled` однаково
-        // осідає (§7.1 — ніколи не відхиляється).
+        // осідає (§7.1 — ніколи не відхиляється). Чи дійшов `run` до
+        // сервера, невідомо — `unknown`.
         deps.log({ kind: "listener-failed", error })
-        onResult(entry, attempt, {
-          ok: false,
-          error: { code: "command.internal" },
-        })
+        const failure: CommandError = {
+          code: "command.internal",
+          fate: "unknown",
+        }
+        attempt.answered = fateOf(failure)
+        onResult(entry, attempt, { ok: false, error: failure })
       }
     )
   }
@@ -3255,12 +3275,20 @@ export function createOverlay(deps: {
 
     close(reason) {
       // Спроби черги створено разом із записом, тож закриття осідає й їх.
-      const error = closedError(reason)
+      // Причина закриття долі не несе: доля — кожної спроби своя (§7.3).
+      const errorOf = (attempt: Attempt): ClosedError => ({
+        ...closedError(reason),
+        fate: fateAtClose(attempt),
+      })
       // Вихід — помилка закриття і для відмови, що чекала в журналі: її
       // `result` лишається давньою відмовою сервера (§5.2, `dropped`).
       for (const entry of entriesOf())
-        leave(entry.attempt.outside, { state: "dropped", error })
+        leave(entry.attempt.outside, {
+          state: "dropped",
+          error: errorOf(entry.attempt),
+        })
       for (const attempt of [...unsettled]) {
+        const error = errorOf(attempt)
         leave(attempt.outside, { state: "dropped", error })
         attempt.resolve({ ok: false, error })
       }
