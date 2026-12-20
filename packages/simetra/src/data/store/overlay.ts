@@ -473,8 +473,8 @@ interface JournalEntry {
 }
 
 /**
- * The facts of the store row that change the actions of a journal state
- *: `removed` for `queued` and `pending` (`cancel`),
+ * The facts of the store row that change the actions of a journal state:
+ * `removed` for `queued` and `pending` (`cancel`),
  * values shown for `failed` and `conflict` (`retry`, `overwrite`), none for
  * `unknown` (`dismiss` in every variant).
  */

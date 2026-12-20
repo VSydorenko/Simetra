@@ -741,7 +741,7 @@ export function limitsOf(
   for (const [name, value] of Object.entries(limits)) {
     if (!Number.isSafeInteger(value) || value < 1) {
       // Ім'я межі — ключ викликача: повторюємо лише ім'я з типових меж,
-      // невідоме ім'я не йде в `what` (правило (b), `docs/architecture/client-data.md` «Помилки T4»).
+      // невідоме ім'я не йде в `what` (`docs/architecture/client-data.md` «Помилки T4»).
       throw new DataError(
         "data.limit-invalid",
         Object.hasOwn(DEFAULT_CORE_LIMITS, name)
@@ -1131,8 +1131,8 @@ export function createCore(options: {
         epoch: sentEpoch,
         cause: causeOfFlight(flying),
       })
-      // Політ `rights` став — відповідь класу «вирішить знімок» тепер чекає
-      //. Область запису транспорту не кличе, тож
+      // Політ `rights` став — відповідь класу «вирішить знімок» тепер чекає.
+      // Область запису транспорту не кличе, тож
       // тут ми поза `commit`.
       notifyRights()
       try {
@@ -2579,7 +2579,7 @@ export function createCore(options: {
     return periodic === undefined ? required : Math.min(required, periodic)
   }
 
-  // Читання `rights` у польоті чи заплановане («Факт
+  // Читання `rights` у польоті чи заплановане (`docs/architecture/client-data.md` «Кеш прав клієнта», «Факт
   // бюджету»): політ частини стоїть, або стоїть вимога знімка, бюджет повтору
   // якої не вичерпано (`withRetry`: `attempt ≥ MIN_VERSION_RETRIES` без
   // строку). Без підписника й без польоту вимоги немає — читання теж.
@@ -3227,7 +3227,7 @@ export function createCore(options: {
           what`hydrate: the rights snapshot names another user than the core holds`
         )
       hydration = "hydrated"
-      // Гідратоване ядро вважає читання прав запланованим («SSR»):
+      // Гідратоване ядро вважає читання прав запланованим (`docs/architecture/client-data.md` «Кеш прав клієнта»):
       // сповіщення — на flush `commit` гідратації.
       rightsChanged = true
       // Знімок рендера — перший знімок сесії клієнта (П4-B §6.6), якщо свого ще
@@ -3264,7 +3264,7 @@ export function createCore(options: {
         [...registry.subsets()].filter((s) => s.hydrated)
       )
       registry.endHydration()
-      // Читання прав, заплановане гідратацією, — з новим бюджетом («SSR»):
+      // Читання прав, заплановане гідратацією, — з новим бюджетом (`docs/architecture/client-data.md` «Кеш прав клієнта»):
       // вимога, що стоїть, поновлюється до звірки,
       // тож збій її частини `rights` лишає вимогу з паузою повтору, а не
       // вичерпаний бюджет і суд бази.
@@ -3431,7 +3431,7 @@ export function createCore(options: {
         answer: "unknown",
         cause: "snapshot",
         catalogRights: rightsEnabled,
-        // Читання заплановане гідратацією («SSR»):
+        // Читання заплановане гідратацією (`docs/architecture/client-data.md` «Кеш прав клієнта»):
         // клієнт після `endHydration` гарантовано просить `rights` (`reconcile`).
         // Підписка хука ставить вимогу лише коли її ще немає: вимога з
         // вичерпаним бюджетом лишається й дає суд бази вже в першому кадрі.

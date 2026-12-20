@@ -99,7 +99,7 @@ export type CanAnswer =
   "allowed" | "denied" | "awaiting-snapshot" | "server-decides"
 
 /**
- * Відповідь грубого обчислювача («Межа шару»):
+ * Відповідь грубого обчислювача (`docs/architecture/client-data.md` «Кеш прав клієнта»):
  * `unknown` — знімок цього не вирішив; назовні не виходить.
  */
 export type CoarseAnswer = boolean | "unknown"
@@ -209,7 +209,7 @@ export function can(
 }
 
 /**
- * Клас причини `unknown` (таблиця класів) разом із
+ * Клас причини `unknown` (`docs/architecture/client-data.md` «Кеш прав клієнта») разом із
  * відповіддю обчислювача. `true` і `false` грубого `can` проходять як є
  * (`allowed` — «нинішнє `true`»): так `publicRead` скоупленого об'єкта без
  * скоупу лишається `true`. Класифікується лише `unknown`: запис без

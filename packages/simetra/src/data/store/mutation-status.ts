@@ -58,8 +58,8 @@ export const mutationStatus = (mutation: Mutation): MutationStatus =>
   sourceOf(mutation, ident("mutationStatus")).status()
 
 /**
- * Calls `listener` with the new status of a mutation each time it changes
- *; returns the unsubscribe. Throws `DataError`
+ * Calls `listener` with the new status of a mutation each time it changes;
+ * returns the unsubscribe. Throws `DataError`
  * `data.not-a-mutation` for an object no data writer returned.
  */
 export function onMutationStatus(
