@@ -12,6 +12,7 @@ import {
   changesObjectOf,
   channelOf,
   scopeOf,
+  seated,
   visibleRow,
   type RowEntry,
 } from "./object-store"
@@ -1146,8 +1147,9 @@ async function writeAgain(
       )
       return (scope) => {
         write(scope)
-        // Рядок, чий `put` відхилено, лишається `removed`: його цілей не беремо.
-        const alive = o.rows.get(spec.key)?.removed === undefined
+        // Рядок, чий `put` відхилено, лишається `removed` або не посаджений
+        // зовсім (надгробок ключа без запису): його цілей не беремо.
+        const alive = seated(o.rows.get(spec.key))
         applyIncluded(
           ctx,
           scope,
