@@ -61,6 +61,34 @@ describe("form nesting table", () => {
     )
   })
 
+  // Таблиця спеки §5.1 дослівно: тести нижче виводяться з неї, тож без цього
+  // зміна самої таблиці лишилася б непоміченою.
+  it("matches the spec table", () => {
+    const anyContent = [
+      "group",
+      "tabs",
+      "field",
+      "table",
+      "relatedList",
+      "slot",
+      "component",
+      "text",
+    ]
+    expect(FORM_NESTING).toEqual({
+      group: anyContent,
+      tab: anyContent,
+      tabs: ["tab"],
+      table: ["column"],
+      field: [],
+      column: [],
+      relatedList: [],
+      slot: [],
+      component: [],
+      text: [],
+    })
+    expect(FORM_ROOT_CHILDREN).toEqual(anyContent)
+  })
+
   // Позитив: кожна дозволена пара «батько → дитина» з таблиці.
   const containers = FORM_ELEMENT_TYPES.filter(
     (type) => FORM_NESTING[type].length > 0
