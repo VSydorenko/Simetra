@@ -4,6 +4,7 @@ import { defineConfig, globalIgnores } from "eslint/config"
 import { standardColumnConfigs } from "./eslint.standard-columns.js"
 import { identityConfigs } from "./eslint.identity.js"
 import { tierZoneConfigs } from "./eslint.tier-zones.js"
+import { writeFateConfigs } from "./eslint.write-fate.js"
 
 export default defineConfig([
   globalIgnores(["dist"]),
@@ -79,4 +80,5 @@ export default defineConfig([
   ...tierZoneConfigs,
   ...standardColumnConfigs,
   ...identityConfigs,
+  ...writeFateConfigs,
 ])

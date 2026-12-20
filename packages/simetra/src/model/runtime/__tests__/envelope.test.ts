@@ -7,6 +7,8 @@ import {
   versionValueSchema,
   wireChangeSchema,
   wireCommandErrorSchema,
+  wireWriteErrorSchema,
+  runResponseSchema,
   wireOperationSchema,
   wireRunResultSchema,
   wireRunResultFor,
@@ -24,6 +26,7 @@ import {
   type WireChange,
   type WireOperation,
   type WireCommandError,
+  type WireWriteError,
 } from "../envelope"
 import type { CommandError } from "../errors"
 import { rightsValueSchema } from "../rights-snapshot"
@@ -46,8 +49,12 @@ describe("wire schemas", () => {
   it("carry the same fields as the logical error and change", () => {
     // Місце несумісності моделі `section` і `id` лишається в процесі
     // (П4 §6.3): дріт їх не несе.
-    expectTypeOf<keyof WireCommandError>().toEqualTypeOf<
+    expectTypeOf<keyof WireWriteError>().toEqualTypeOf<
       Exclude<keyof CommandError, "section" | "id">
+    >()
+    // Читання долі запису не знає (Р-880-1).
+    expectTypeOf<keyof WireCommandError>().toEqualTypeOf<
+      Exclude<keyof CommandError, "section" | "id" | "fate">
     >()
     expectTypeOf<keyof WireChange>().toEqualTypeOf<keyof Change>()
   })
@@ -315,6 +322,58 @@ describe("wire schemas", () => {
     ],
   ])("wireCommandErrorSchema: %s", (_, ok, value) => {
     expect(wireCommandErrorSchema.safeParse(value).success).toBe(ok)
+  })
+
+  // І-880-1: помилка запису без `fate` не проходить; читання поля не знає.
+  it.each([
+    ["a write error without fate", false, { code: "command.unavailable" }],
+    [
+      "a write error with fate",
+      true,
+      { code: "command.unavailable", fate: "unknown" },
+    ],
+    [
+      "a write error with a foreign fate",
+      false,
+      { code: "command.unavailable", fate: "maybe" },
+    ],
+    [
+      "a foreign key next to fate",
+      false,
+      { code: "command.unavailable", fate: "unknown", verified: true },
+    ],
+    [
+      "a path without its kind",
+      false,
+      { code: "command.invalid", fate: "not_applied", path: "x" },
+    ],
+  ])("wireWriteErrorSchema: %s", (_, ok, value) => {
+    expect(wireWriteErrorSchema.safeParse(value).success).toBe(ok)
+  })
+
+  it("refuses fate in the error of a read", () => {
+    expect(
+      wireCommandErrorSchema.safeParse({
+        code: "command.unavailable",
+        fate: "unknown",
+      }).success
+    ).toBe(false)
+  })
+
+  it.each([
+    ["without fate", false, { code: "command.busy" }],
+    ["with fate", true, { code: "command.busy", fate: "not_applied" }],
+  ])("runResponseSchema: a failed response %s", (_, ok, error) => {
+    expect(
+      runResponseSchema.safeParse({ ok: false, error, serverHash: "h" }).success
+    ).toBe(ok)
+  })
+
+  it("runResponseSchema takes a successful response as is", () => {
+    expect(
+      runResponseSchema.safeParse({ ok: true, value: 1, serverHash: "h" })
+        .success
+    ).toBe(true)
   })
 
   it.each([

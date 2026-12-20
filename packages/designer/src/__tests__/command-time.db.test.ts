@@ -214,9 +214,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
     await whileRowLocked(id, async () => {
       expect(
         await commandRefusal(rt.run(env.session, update(id, version)))
-      ).toEqual({
-        code: "command.busy",
-      })
+      ).toEqual({ fate: "not_applied", code: "command.busy" })
     })
   })
 
@@ -229,9 +227,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
     await whileRowLocked(id, async () => {
       expect(
         await commandRefusal(rt.run(env.session, update(id, version)))
-      ).toEqual({
-        code: "command.timeout",
-      })
+      ).toEqual({ fate: "not_applied", code: "command.timeout" })
     })
   })
 
@@ -242,6 +238,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
     })
     const id = randomUUID()
     expect(await commandRefusal(rt.run(env.session, createGauge(id)))).toEqual({
+      fate: "not_applied",
       code: "command.timeout",
     })
     expect(await exists(id)).toBe(false)
@@ -263,9 +260,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
       const id = randomUUID()
       expect(
         await commandRefusal(rt.run(env.session, createGauge(id)))
-      ).toEqual({
-        code: "command.timeout",
-      })
+      ).toEqual({ fate: "not_applied", code: "command.timeout" })
       // Мертве з'єднання знищено, а не повернуто в пул
       expect(pool.totalCount).toBe(0)
       expect(await exists(id)).toBe(false)
@@ -316,9 +311,9 @@ describe("command time limits, codes and tabular arrays over the engine target",
     env.owner.query(`DELETE FROM public.${GAUGE_TABLE} WHERE id = $1`, [id])
 
   // Обрив до надсилання `COMMIT`: останній оператор тіла не доходить до бази,
-  // відкат певний, тож `commitUnknown` немає. Транзакція створення рантайму
+  // відкат певний, тож доля — `not_applied`. Транзакція створення рантайму
   // теж закінчується `COMMIT`, тому обрив — лише в команді (`armed`).
-  it("backend terminated before COMMIT is command.unavailable without commitUnknown", async () => {
+  it("backend terminated before COMMIT is command.unavailable with fate not_applied", async () => {
     const { records, sink } = collected()
     // Перший прогін лише записує оператори команди: останній оператор тіла —
     // той, що передує `COMMIT`; його номер від початку не відомий наперед.
@@ -356,8 +351,10 @@ describe("command time limits, codes and tabular arrays over the engine target",
     const id = randomUUID()
     try {
       const refusal = await commandRefusal(rt.run(env.session, createGauge(id)))
-      expect(refusal).toEqual({ code: "command.unavailable" })
-      expect(refusal).not.toHaveProperty("commitUnknown")
+      expect(refusal).toEqual({
+        code: "command.unavailable",
+        fate: "not_applied",
+      })
       expect(await exists(id)).toBe(false)
       const [call] = eventsOf(records, "runtime.call")
       expect(call!.event).toMatchObject({
@@ -372,7 +369,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
   // Бекенд знищено просто перед `COMMIT`: рантайм бачить втрату лише на
   // надісланому `COMMIT`, тож результат для нього невідомий (спека §5.3,
   // П4 §6.5), хоч рядка в базі немає.
-  it("backend terminated right before COMMIT is command.unavailable with commitUnknown, row absent", async () => {
+  it("backend terminated right before COMMIT is command.unavailable with fate unknown, row absent", async () => {
     let armed = false
     const rt = await runtime(
       {},
@@ -385,7 +382,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
     try {
       expect(
         await commandRefusal(rt.run(env.session, createGauge(id)))
-      ).toEqual({ code: "command.unavailable", commitUnknown: true })
+      ).toEqual({ code: "command.unavailable", fate: "unknown" })
       expect(await exists(id)).toBe(false)
     } finally {
       await dropGauge(id)
@@ -395,7 +392,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
   // Обрив після надсилання `COMMIT`: сервер міг зафіксувати, відповідь втрачено.
   // Обгортка пропускає справжній `COMMIT` і кидає втрату з'єднання замість
   // відповіді: рядок у базі є, а помилка каже, що результат невідомий.
-  it("a lost COMMIT answer is command.unavailable with commitUnknown, the row is committed", async () => {
+  it("a lost COMMIT answer is command.unavailable with fate unknown, the row is committed", async () => {
     const { records, sink } = collected()
     let armed = false
     const inner = fromPgPool(env.pool)
@@ -422,7 +419,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
     try {
       expect(
         await commandRefusal(rt.run(env.session, createGauge(id)))
-      ).toEqual({ code: "command.unavailable", commitUnknown: true })
+      ).toEqual({ code: "command.unavailable", fate: "unknown" })
       expect(await exists(id)).toBe(true)
       const [call] = eventsOf(records, "runtime.call")
       expect(call!.event).toMatchObject({
@@ -456,18 +453,18 @@ describe("command time limits, codes and tabular arrays over the engine target",
     const other = randomUUID()
     expect(
       await commandRefusal(rt.run(env.session, update(gauge, version, [l1])))
-    ).toEqual(missing)
+    ).toEqual({ ...missing, fate: "not_applied" })
     // Перша й друга фаза пакета
     expect(
       await commandRefusal(
         rt.run(env.session, [update(gauge, version, [l1]), createGauge(other)])
       )
-    ).toEqual(missing)
+    ).toEqual({ ...missing, fate: "not_applied" })
     expect(
       await commandRefusal(
         rt.run(env.session, [createGauge(other), update(gauge, version, [l1])])
       )
-    ).toEqual(missing)
+    ).toEqual({ ...missing, fate: "not_applied" })
     expect(await exists(other)).toBe(false)
     expect(await linesOf(gauge)).toEqual([l1, l2].sort())
 
@@ -529,6 +526,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
         })
       )
     ).toEqual({
+      fate: "not_applied",
       code: "command.constraint",
       kind: "check",
       object: GAUGE,

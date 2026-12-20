@@ -70,6 +70,11 @@ export const LIMIT_REASONS = {
   origin: "origin",
   /** A client request after its data runtime was disposed (`command.unavailable`). */
   disposed: "disposed",
+  /**
+   * The client could not re-read the row its attempt is checked against: the
+   * attempt is not sent (`command.unavailable`, `not_applied`; P4-B spec §7.1).
+   */
+  baseUnread: "base-unread",
 } as const
 
 /**
@@ -150,6 +155,36 @@ export const ERROR_PATH_KINDS = [
 
 export type ErrorPathKind = (typeof ERROR_PATH_KINDS)[number]
 
+/**
+ * What became of the effect of a write that ended in an error: `applied` — it
+ * stands, read the objects back, never repeat; `not_applied` — nothing was
+ * written, a repeat is safe where the code allows it; `unknown` — it may or
+ * may not stand, verify before any repeat.
+ */
+export const WRITE_FATES = ["applied", "not_applied", "unknown"] as const
+
+export type WriteFate = (typeof WRITE_FATES)[number]
+
+/**
+ * The codes where the same input may pass later without any other action
+ * (`command.stale-client` is not here: the client has to refresh first).
+ * The one table for the agent and for the `retry` of a failed mutation.
+ */
+export const RETRYABLE_CODES = [
+  "command.unavailable",
+  "command.timeout",
+  "command.busy",
+  "command.retry-exhausted",
+  "invitation.rate-limited",
+] as const satisfies readonly CommandErrorCode[]
+
+export type RetryableCode = (typeof RETRYABLE_CODES)[number]
+
+/** Whether the same input may pass later without any other action. */
+export function isRetryableCode(code: CommandErrorCode): code is RetryableCode {
+  return (RETRYABLE_CODES as readonly string[]).includes(code)
+}
+
 interface CommandErrorFields {
   code: CommandErrorCode
   reason?: string
@@ -177,11 +212,10 @@ interface CommandErrorFields {
    */
   shortage?: Shortage
   /**
-   * `COMMIT` was sent and its outcome is not known: it means "verify the
-   * write", not "not written" (the diagnostic journal spec §5.3). Set only on
-   * `command.unavailable` and `command.internal`; it crosses the wire.
+   * What became of the write (the diagnostic journal spec §5.3): set on every
+   * error of a write and only there; it crosses the wire (`wireWriteErrorSchema`).
    */
-  commitUnknown?: true
+  fate?: WriteFate
 }
 
 /**
@@ -201,6 +235,16 @@ export type CommandError = CommandErrorFields &
   )
 
 /**
+ * Whether a refused write may be sent again as is: nothing was written
+ * (`fate` `not_applied`) and the code is in `RETRYABLE_CODES`. An error
+ * without `fate`, or with `applied` or `unknown`, is never retryable — a
+ * repeat could write twice. The one retry condition of a write.
+ */
+export function isRetryable(error: CommandError): boolean {
+  return error.fate === "not_applied" && isRetryableCode(error.code)
+}
+
+/**
  * The rejection of `run` and `read`: `message` is the error code, no
  * `cause` — текст Postgres не має виходити назовні навіть через ланцюжок
  * причин.
@@ -212,5 +256,36 @@ export class CommandFailure extends Error {
     super(error.code)
     this.name = "CommandFailure"
     this.error = error
+  }
+}
+
+// Єдине місце, що звужує поле `fate` до `WriteFate` (спека журналу «Сервер»
+// §5.3): хибне `not_applied` дає дубль запису, тож будь-яке значення поза
+// `WRITE_FATES` — `unknown`. Його беруть `thrownFate` (сервер, агент і
+// маршрути шаблону) і клієнт шаблону, що читає відповідь; власну копію
+// звуження в `src/server` забороняє лінт (`eslint.write-fate.js`).
+/**
+ * Fate of a value read from the outside (an answer body, a thrown error's
+ * field): a member of `WRITE_FATES` as is, anything else — missing, foreign —
+ * `unknown`, the write may stand. Never throws.
+ */
+export function wireFate(value: unknown): WriteFate {
+  return (WRITE_FATES as readonly unknown[]).includes(value)
+    ? (value as WriteFate)
+    : "unknown"
+}
+
+/**
+ * Fate of a value a write method rejected with, after the request was handed
+ * to it: the `fate` of a `CommandFailure` read through {@link wireFate}. Never
+ * throws: a revoked `Proxy` or a getter that throws reads as `unknown`.
+ */
+export function thrownFate(error: unknown): WriteFate {
+  try {
+    return wireFate(
+      error instanceof CommandFailure ? error.error.fate : undefined
+    )
+  } catch {
+    return "unknown"
   }
 }

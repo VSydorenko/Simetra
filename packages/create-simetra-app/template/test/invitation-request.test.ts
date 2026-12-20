@@ -64,7 +64,11 @@ describe("handleAcceptInvitation", () => {
       post({ origin: APP }, `/${SECRET}?secret=${SECRET}`),
       {}
     )
-    expect(response).toEqual({ ok: false, code: "command.invalid" })
+    expect(response).toEqual({
+      ok: false,
+      code: "command.invalid",
+      fate: "not_applied",
+    })
     expect(acceptInvitation).not.toHaveBeenCalled()
   })
 
@@ -72,7 +76,7 @@ describe("handleAcceptInvitation", () => {
     "refuses a body without a string secret: %j",
     async (data) => {
       expect(await handleAcceptInvitation(post({ origin: APP }), data)).toEqual(
-        { ok: false, code: "command.invalid" }
+        { ok: false, code: "command.invalid", fate: "not_applied" }
       )
       expect(acceptInvitation).not.toHaveBeenCalled()
     }
@@ -83,7 +87,11 @@ describe("handleAcceptInvitation", () => {
       post({ origin: "https://evil.test" }),
       { secret: SECRET }
     )
-    expect(response).toEqual({ ok: false, code: "command.forbidden" })
+    expect(response).toEqual({
+      ok: false,
+      code: "command.forbidden",
+      fate: "not_applied",
+    })
     expect(verifySession).not.toHaveBeenCalled()
     expect(acceptInvitation).not.toHaveBeenCalled()
   })
@@ -92,17 +100,54 @@ describe("handleAcceptInvitation", () => {
     verifySession.mockResolvedValue(null)
     expect(
       await handleAcceptInvitation(post({ origin: APP }), { secret: SECRET })
-    ).toEqual({ ok: false, code: "command.unauthenticated" })
+    ).toEqual({
+      ok: false,
+      code: "command.unauthenticated",
+      fate: "not_applied",
+    })
     expect(acceptInvitation).not.toHaveBeenCalled()
   })
 
-  it("maps a command failure to its code only", async () => {
+  it("refuses with not_applied when the session step throws, before the method", async () => {
+    verifySession.mockRejectedValue(new Error("auth down"))
+    expect(
+      await handleAcceptInvitation(post({ origin: APP }), { secret: SECRET })
+    ).toEqual({ ok: false, code: "command.internal", fate: "not_applied" })
+    expect(acceptInvitation).not.toHaveBeenCalled()
+  })
+
+  it.each(["applied", "not_applied", "unknown"] as const)(
+    "maps a command failure to its code and passes its fate %s",
+    async (fate) => {
+      acceptInvitation.mockRejectedValue(
+        new CommandFailure({ code: "invitation.rate-limited", fate })
+      )
+      expect(
+        await handleAcceptInvitation(post({ origin: APP }), { secret: SECRET })
+      ).toEqual({ ok: false, code: "invitation.rate-limited", fate })
+    }
+  )
+
+  // Чуже значення поля не стає ні `not_applied`, ні собою: звуження — T0.
+  it("a command failure with a fate outside the write fates is unknown", async () => {
+    acceptInvitation.mockRejectedValue(
+      new CommandFailure({
+        code: "invitation.rate-limited",
+        fate: "maybe" as never,
+      })
+    )
+    expect(
+      await handleAcceptInvitation(post({ origin: APP }), { secret: SECRET })
+    ).toEqual({ ok: false, code: "invitation.rate-limited", fate: "unknown" })
+  })
+
+  it("a command failure without a fate is unknown", async () => {
     acceptInvitation.mockRejectedValue(
       new CommandFailure({ code: "invitation.rate-limited" })
     )
     expect(
       await handleAcceptInvitation(post({ origin: APP }), { secret: SECRET })
-    ).toEqual({ ok: false, code: "invitation.rate-limited" })
+    ).toEqual({ ok: false, code: "invitation.rate-limited", fate: "unknown" })
   })
 
   // І3: подія є й у повному режимі, але без причини; секрет не в рядку
@@ -111,7 +156,11 @@ describe("handleAcceptInvitation", () => {
     const response = await handleAcceptInvitation(post({ origin: APP }), {
       secret: SECRET,
     })
-    expect(response).toEqual({ ok: false, code: "command.internal" })
+    expect(response).toEqual({
+      ok: false,
+      code: "command.internal",
+      fate: "unknown",
+    })
     // Спершу доводимо наявність події, потім відсутність причини й секрету
     expect(journal.named("host.invitation")).toMatchObject([
       { SeverityText: "ERROR", Attributes: { "attributes.error": "Error" } },

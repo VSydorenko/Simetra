@@ -20,6 +20,7 @@ import {
   WIDE_WINDOW,
   STEP,
   type Profile,
+  type Step,
 } from "./core-model-steps"
 import {
   runState,
@@ -495,5 +496,27 @@ describe("the time budget of a property", () => {
       await new Promise<void>((resolve) => setImmediate(resolve))
     expect(started, "a run started after its test ended").toBe(at)
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+// Відмова сервера з відкатом і повторюваним кодом (`busy`, `not_applied`) —
+// єдина відповідь моделі, після якої `retry` доступний (Р-880-6): спрямований
+// прогін, щоб дія повтору ядра судилась і поза випадковим пошуком.
+describe("core model: retry after a rolled-back busy refusal", () => {
+  it("retries the refused update and the retry writes", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "update", k: 0, lazy: false, base: 0 },
+      { t: "run", pick: 0, how: "busy", at: 0 },
+      { t: "time", ms: 6000 },
+      { t: "act", k: 0, act: "retry" },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+    ]
+    const before = runState.retried
+    await modelRun(runModel(steps, false, "full", [], true))
+    // `retry` запропоновано й він надіслав другий `run`: без цього крок `act`
+    // мовчки пропускає повтор, і прогін зелений без дії, яку судить.
+    expect(runState.retried - before).toBe(1)
   })
 })

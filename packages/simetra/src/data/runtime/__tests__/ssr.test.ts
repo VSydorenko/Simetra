@@ -65,8 +65,11 @@ interface Wire {
   readonly foreign: Set<string>
   /** The `snapshotHash` and `serverHash` of the answers. */
   hash: string
-  /** The refusal every `run` gets, when set. */
-  runRefusal?: { code: "command.stale-client" }
+  /**
+   * The refusal every `run` gets, when set: the server refuses before the
+   * method, so the write did not happen.
+   */
+  runRefusal?: { code: "command.stale-client"; fate: "not_applied" }
   /** Every request is answered `session-changed`. */
   sessionChanged: boolean
   /** Holds every answer until {@link Wire.release}. */
@@ -717,7 +720,7 @@ describe("a stale-client object is closed until reload (client-data «Звірк
     if (cause === "refused part") a.wire.refuse.add(task.id)
     if (cause === "version answer") a.wire.foreign.add(task.id)
     if (cause === "refused write")
-      a.wire.runRefusal = { code: "command.stale-client" }
+      a.wire.runRefusal = { code: "command.stale-client", fate: "not_applied" }
     a.runtime.endHydration()
     await settle()
     if (cause === "refused write") {

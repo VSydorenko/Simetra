@@ -26,6 +26,18 @@ describe("withStartRefusal", () => {
     })
   })
 
+  it("a write refused by Start carries fate unknown: the stage of the refusal is not known", async () => {
+    const transport = withStartRefusal(async () => {
+      throw new Error("Forbidden")
+    }, "hash")
+    const write = { subject: "u", request: { type: "run", batch: [] } } as never
+    expect(await transport(write)).toEqual({
+      ok: false,
+      error: { code: "command.forbidden", reason: "origin", fate: "unknown" },
+      serverHash: "hash",
+    })
+  })
+
   it("does not swallow other failures", async () => {
     const transport = withStartRefusal(async () => {
       throw new Error("boom")

@@ -104,7 +104,7 @@ JS, імена `DOMException` транспорту й класи платфор�
 
 | Вид | Ім'я | Рівень | Поля | Причина |
 | --- | --- | --- | --- | --- |
-| `transport-failed` | `data.transport-failed` | `warn` | — | виняток |
+| `transport-failed` | `data.transport-failed` | `warn` | — | виняток або відповідь поза конвертом |
 | `full-truncated` | `data.full-truncated` | `warn` | `object`, `counts.limit` | — |
 | `late-response` | `data.late-response` | `debug` | `reason` — значення закритого переліку T4 замість вільного `what`: одне значення на кожне місце виклику `commit` з `what`, ім'я об'єкта — у `object`; `object` необов'язкове | — |
 | `listener-failed` | `data.listener-failed` | `error` | — | виняток |

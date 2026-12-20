@@ -180,6 +180,7 @@ describe("the issue phase", () => {
     expect(
       await failureOf(runtime.run(claims as typeof session, [create, issue]))
     ).toEqual({
+      fate: "not_applied",
       code: "command.forbidden",
       object: ORG_MEMBER,
       operation: "issueInvitation",
@@ -229,6 +230,7 @@ describe("the issue phase", () => {
       },
     })
     expect(await failureOf(runtime.run(agentSession, create))).toEqual({
+      fate: "not_applied",
       code: "command.forbidden",
       object: ORG_MEMBER,
       operation: "issueInvitation",
@@ -249,6 +251,7 @@ describe("the issue phase", () => {
         : undefined
     )
     expect(await failureOf(runtime.run(session, issue))).toEqual({
+      fate: "not_applied",
       code: "invitation.not-pending",
       object: ORG_MEMBER,
       operation: "issueInvitation",
@@ -271,6 +274,7 @@ describe("the issue phase", () => {
       thrown = error
     }
     expect((thrown as { error?: CommandError }).error).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     expect(log).toHaveBeenCalled()
@@ -280,6 +284,7 @@ describe("the issue phase", () => {
   it("an issue on an object without the issue core is command.invalid", async () => {
     const { db, runtime } = await setup(undefined, { catalog: rootCatalog })
     expect(await failureOf(runtime.run(session, issue))).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       path: "action",
       pathKind: "structural",
@@ -499,11 +504,12 @@ describe("acceptInvitation", () => {
     ],
   ])("%s: committed, then mapped", async (_, answer, error) => {
     const { db, runtime } = await setupInvitations(answered(answer))
+    // Відмова після коміту за контрактом методу: членства коміт не фіксує.
     expect(
       await failureOf(
         runtime.acceptInvitation(session, SECRET.text, SAME_ORIGIN)
       )
-    ).toEqual(error)
+    ).toEqual({ ...error, fate: "not_applied" })
     expect(db.calls).toEqual(accepted)
   })
 
@@ -516,7 +522,7 @@ describe("acceptInvitation", () => {
       await failureOf(
         runtime.acceptInvitation(session, SECRET.text, SAME_ORIGIN)
       )
-    ).toEqual({ code: "command.internal" })
+    ).toEqual({ fate: "not_applied", code: "command.internal" })
     expect(db.calls).toEqual([
       ...accepted.slice(0, 5),
       ROLLBACK,
@@ -538,7 +544,11 @@ describe("acceptInvitation", () => {
     const { db, runtime } = await setupInvitations(answered(ACCEPTED))
     expect(
       await failureOf(runtime.acceptInvitation(session, SECRET.text, origin))
-    ).toEqual({ code: "command.forbidden", reason: "origin" })
+    ).toEqual({
+      fate: "not_applied",
+      code: "command.forbidden",
+      reason: "origin",
+    })
     expect(db.calls).toEqual([])
   })
 
@@ -586,7 +596,7 @@ describe("acceptInvitation", () => {
       await failureOf(
         runtime.acceptInvitation(claims as typeof session, secret, SAME_ORIGIN)
       )
-    ).toEqual(error)
+    ).toEqual({ ...error, fate: "not_applied" })
     expect(db.calls).toEqual([])
   })
 
@@ -608,7 +618,11 @@ describe("acceptInvitation", () => {
           origin
         )
       )
-    ).toEqual({ code: "command.forbidden", reason: "origin" })
+    ).toEqual({
+      fate: "not_applied",
+      code: "command.forbidden",
+      reason: "origin",
+    })
     expect(db.calls).toEqual([])
   })
 
@@ -631,7 +645,7 @@ describe("acceptInvitation", () => {
       await failureOf(
         runtime.acceptInvitation(session, SECRET.text, SAME_ORIGIN)
       )
-    ).toEqual({ code: "invitation.invalid" })
+    ).toEqual({ fate: "not_applied", code: "invitation.invalid" })
     expect(db.calls).toEqual([
       { connect: true },
       BEGIN,
@@ -661,7 +675,7 @@ describe("acceptInvitation", () => {
       await failureOf(
         runtime.acceptInvitation(session, SECRET.text, SAME_ORIGIN)
       )
-    ).toEqual({ code: "command.invalid" })
+    ).toEqual({ fate: "not_applied", code: "command.invalid" })
     expect(db.calls).toEqual([])
   })
 })

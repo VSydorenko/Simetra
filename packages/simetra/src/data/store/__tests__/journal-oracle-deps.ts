@@ -10,6 +10,7 @@ import {
 } from "./journal-model"
 import { JOURNAL_MAX, KEYS } from "./journal-oracle-keys"
 import {
+  factOf,
   type ActionSnapshot,
   type CallRecord,
   type HeldRun,
@@ -17,6 +18,7 @@ import {
   type JournalHooks,
 } from "./journal-oracle-runner"
 import type { Act } from "./journal-oracle-steps"
+import { heardRun } from "./write-fate-judge"
 
 /*
  * Ж1–Ж4 (`createWriteModel`) у раннері журналу (Б0 #864, рішення архітекторки
@@ -271,6 +273,7 @@ export function journalWriteModel(
             )
         }
         if (bound === undefined || run.outcome === undefined) return
+        heardRun(bound.attempt, factOf(run))
         bound.answer = run.outcome
         bound.reason = run.reason
         bound.attempt.answer = run.outcome

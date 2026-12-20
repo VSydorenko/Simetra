@@ -259,7 +259,8 @@ function Actions(props: { card: UseRowResult; draft: CardDraft }) {
           onClick: card.refresh,
         })
       : null,
-    draft.state === "failed"
+    // «Повторити» — лише коли мутація її дає (ЗП-1); охорона запису вимикає.
+    draft.offersRetry
       ? createElement(Button, {
           messageKey: "action.retry",
           onClick: draft.retry,

@@ -29,6 +29,7 @@ export {
   AGENT_TOOLS,
   createToolCaller,
   DEFAULT_MAX_RESULT_CHARS,
+  isWriteTool,
   type AgentTool,
   type AgentToolAnnotations,
 } from "./tools"

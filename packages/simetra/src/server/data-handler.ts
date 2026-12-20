@@ -4,6 +4,7 @@ import {
   isPlainObject,
   CommandFailure,
   dataRequestSchema,
+  thrownFate,
   encodeRow,
   errorToWire,
   issueRowSchemaOf,
@@ -16,6 +17,7 @@ import {
   wireCommandErrorSchema,
   wireReadPartSchema,
   wireRunResultFor,
+  wireWriteErrorSchema,
   COMMAND_ERROR_OUTCOME,
   causeOf,
   PROVIDER_IDENTITY_SOURCES,
@@ -37,6 +39,8 @@ import {
   type VersionValue,
   type WireCommandError,
   type WireOperation,
+  type WireWriteError,
+  type WriteFate,
 } from "simetra/model"
 import { z } from "zod"
 import {
@@ -56,6 +60,7 @@ import {
   type WireReadItem,
 } from "./response-budget"
 import { callContextOf, parsedRequest, type CommandRuntime } from "./runtime"
+import { isWriteEnvelope, refusedBeforeCall } from "./write-fate"
 
 /**
  * Обробник конверта передачі (`docs/architecture/data-read.md`
@@ -67,6 +72,15 @@ import { callContextOf, parsedRequest, type CommandRuntime } from "./runtime"
 type Request = DataRequest["request"]
 type RunRequest = Extract<Request, { type: "run" }>
 type ReadRequest = Extract<Request, { type: "read" }>
+
+/**
+ * Етап запиту запису для долі помилки (спека журналу «Сервер» §5.3): до
+ * виклику методу — `not_applied`; метод відмовив — доля його помилки; метод
+ * повернув значення — `applied`. Читання поля не має.
+ */
+interface Stage {
+  fate?: WriteFate
+}
 
 /**
  * Дефект сервера (`unknown` мапінгу після звірки): назовні — лише
@@ -330,13 +344,16 @@ export function createDataHandler(
   const sink = options.diagnostics ?? defaultSink
   const anonymousClaim =
     PROVIDER_IDENTITY_SOURCES[catalog.provider].anonymousClaim
-  const failure = (error: WireCommandError): DataResponse => ({
-    ok: false,
+  const failure = (error: WireCommandError, stage: Stage): DataResponse => {
     // Сувора схема: поле поза `CommandError` (зокрема текст) не виходить —
-    // така помилка стає `command.internal` у зовнішньому `catch`.
-    error: wireCommandErrorSchema.parse(error),
-    serverHash,
-  })
+    // така помилка стає `command.internal` у зовнішньому `catch`. Помилка
+    // запису — зі своєю схемою й долею етапу, читання — без поля.
+    const wire: WireCommandError | WireWriteError =
+      stage.fate === undefined
+        ? wireCommandErrorSchema.parse(error)
+        : wireWriteErrorSchema.parse({ ...error, fate: stage.fate })
+    return { ok: false, error: wire, serverHash }
+  }
 
   const partFailure = (error: WireCommandError): WireReadItem => ({
     ok: false,
@@ -462,12 +479,13 @@ export function createDataHandler(
     }
     const value = budget.finish(result.epoch, failed)
     return "code" in value
-      ? failure(errorToWire(index, value))
+      ? failure(errorToWire(index, value), {})
       : { ok: true, value, serverHash }
   }
 
   async function run(
     runtime: CommandRuntime,
+    stage: Stage,
     claims: SessionClaims,
     request: RunRequest
   ): Promise<DataResponse> {
@@ -478,17 +496,31 @@ export function createDataHandler(
     for (const wire of operations) {
       const op = mappedOrRefused(operationFromWire(index, wire))
       if ("refused" in op) {
-        return failure(mappingRefusal(index, wire.object, op.refused))
+        return failure(mappingRefusal(index, wire.object, op.refused), stage)
       }
       logical.push(op.value)
     }
     // Одна операція йде як є, а не пакетом з однієї: так межі й шляхи
     // відмови T3 — ті самі, що в запиті клієнта.
-    const result = await runtime.run(
-      claims,
-      request.batch === undefined ? logical[0]! : logical,
-      { fullTabularArrays: true }
-    )
+    let result: Awaited<ReturnType<CommandRuntime["run"]>>
+    // Запит передано методу: відтепер без доказу — `unknown`, навіть якщо
+    // розбір його відмови сам кине.
+    stage.fate = "unknown"
+    try {
+      result = await runtime.run(
+        claims,
+        request.batch === undefined ? logical[0]! : logical,
+        { fullTabularArrays: true }
+      )
+    } catch (error) {
+      // Відмова методу — з долею, яку поставила межа рантайму; без поля
+      // (чужий рантайм) доказу немає.
+      stage.fate = thrownFate(error)
+      throw error
+    }
+    // Метод повернув значення: запис стоїть, тож будь-який виняток далі
+    // (кодування рядків, бюджет, перевірка форми) — `applied`, не повтор.
+    stage.fate = "applied"
     const rows = result.rows.map((row, i) => {
       // Позиція без рядка (спека принципалів §5.2) — лише в операції без
       // рядка; деінде `null` — дефект сервера, а не порожній рядок клієнту.
@@ -536,65 +568,79 @@ export function createDataHandler(
 
   async function handle(
     runtime: CommandRuntime,
+    stage: Stage,
     seen: { claims?: SessionClaims },
     session: SessionClaims,
     raw: unknown,
     origin: RequestOrigin
   ): Promise<DataResponse> {
     // Крок 0 — до будь-якого розбору: відмова походження на невалідному
-    // конверті — `forbidden`, а не `invalid`.
-    if (originRefused(origin, raw)) return failure(FORBIDDEN)
+    // конверті — `forbidden`, а не `invalid`. Тип для долі читається після
+    // кроку 0, а не перед ним: геттер, що міняє тип між читаннями, інакше
+    // «витратив» би на долю те читання, яке мав побачити крок 0.
+    const refusedOrigin = originRefused(origin, raw)
+    // Конверт запису — `not_applied`, доки метод не викликано: відмови до
+    // розбору знають тип лише з сирого входу.
+    if (isWriteEnvelope(raw)) stage.fate = "not_applied"
+    if (refusedOrigin) return failure(FORBIDDEN, stage)
     // Крок 1.
     let parsed: ReturnType<typeof dataRequestSchema.safeParse>
     try {
       parsed = dataRequestSchema.safeParse(raw)
     } catch {
       // Геттер, що кидає, чи відкликаний `Proxy` у вході.
-      return failure({ code: "command.invalid" })
+      return failure({ code: "command.invalid" }, stage)
     }
     if (!parsed.success) {
       return failure(
         staleRequest(raw)
           ? { code: "command.stale-client" }
-          : envelopeRefusal(index, raw, parsed.error)
+          : envelopeRefusal(index, raw, parsed.error),
+        stage
       )
     }
     // Повторна звірка типу: крок 0 читав сирий вхід, а розбір читає його
     // вдруге, тож геттер чи `Proxy` міг підмінити `read` на `run`. Розібране
     // значення — звичайні дані, і рішення приймається на ньому.
-    if (originRefused(origin, parsed.data)) return failure(FORBIDDEN)
+    if (originRefused(origin, parsed.data)) return failure(FORBIDDEN, stage)
     const { subject, request } = parsed.data
+    // Далі тип — з розібраного значення, а не з сирого входу.
+    stage.fate = request.type === "run" ? "not_applied" : undefined
     // Крок 2: далі йдуть розібрані claims, а не сирий об'єкт викликача.
     let claims: SessionClaims
     try {
       const checked = sessionClaimsSchema.safeParse(session)
-      if (!checked.success) return failure({ code: "command.unauthenticated" })
+      if (!checked.success)
+        return failure({ code: "command.unauthenticated" }, stage)
       claims = checked.data
       // Актор події — лише з claims, що пройшли цей крок, не з `subject`.
       seen.claims = claims
     } catch {
-      return failure({ code: "command.unauthenticated" })
+      return failure({ code: "command.unauthenticated" }, stage)
     }
     if (subject !== claims.sub) {
-      return failure({
-        code: "command.unauthenticated",
-        reason: LIMIT_REASONS.sessionChanged,
-      })
+      return failure(
+        {
+          code: "command.unauthenticated",
+          reason: LIMIT_REASONS.sessionChanged,
+        },
+        stage
+      )
     }
     // Крок 3: помилка звірки — уже форми передачі, з UUID із запиту. Частини
     // читання звіряються кожна окремо (`slotOf`).
     if (request.type === "run") {
       const stale = checkCompatibility(index, request)
-      if (stale !== undefined) return failure(stale)
+      if (stale !== undefined) return failure(stale, stage)
     }
     // Кроки 4–6.
     try {
       return request.type === "read"
         ? await read(runtime, claims, request)
-        : await run(runtime, claims, request)
+        : await run(runtime, stage, claims, request)
     } catch (error) {
       if (error instanceof CommandFailure) {
-        return failure(errorToWire(index, error.error))
+        return failure(errorToWire(index, error.error), stage)
       }
       throw error
     }
@@ -643,11 +689,15 @@ export function createDataHandler(
     const started = performance.now()
     const call = callContextOf(context)
     const seen: { claims?: SessionClaims } = {}
+    // Доля етапу ставить `handle`; виняток до нього (`withRequest`) — до
+    // виклику методу, тож конверт запису отримує `not_applied` у `catch`.
+    const stage: Stage = {}
     let cause: OperatorCause | undefined
     let response: DataResponse
     try {
       response = await handle(
         runtime.withRequest(call),
+        stage,
         seen,
         session,
         request,
@@ -659,7 +709,16 @@ export function createDataHandler(
       } catch {
         cause = { kind: "exception", name: "Error", message: "" }
       }
-      response = { ok: false, error: { code: "command.internal" }, serverHash }
+      // Доля — етапу, на якому стався виняток: після значення методу —
+      // `applied`, після його відмови — її доля. Етапу немає — виняток до
+      // `handle` чи на читанні: метод запису не викликано, тож конверт запису —
+      // `not_applied`. Сирий вхід читається лише тут, щоб не випередити
+      // читання кроку 0.
+      const internal: WireWriteError | WireCommandError =
+        stage.fate === undefined
+          ? refusedBeforeCall(request, { code: "command.internal" })
+          : { code: "command.internal", fate: stage.fate }
+      response = { ok: false, error: internal, serverHash }
     }
     response = { ...response, requestId: call.requestId }
     try {

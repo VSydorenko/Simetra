@@ -213,6 +213,7 @@ describe("service claims refused on every entry", () => {
     async (_, claims) => {
       const { db, runtime } = await setup()
       expect(await failureOf(runtime.run(asSession(claims), create))).toEqual({
+        fate: "not_applied",
         code: "command.unauthenticated",
       })
       expect(db.calls).toEqual([])
@@ -312,10 +313,11 @@ describe("the key issue row through the data handler", () => {
 
   it("an issue row of a wrong shape is command.internal, the key kept out of the log", async () => {
     const { handle, log } = await handlerWith({ ...issued, kind: "other" })
+    // Метод повернув значення: запис стоїть, тож доля — `applied`.
     expect(await handle(session, request, SAME_ORIGIN, CONTEXT)).toEqual({
       requestId: CONTEXT.requestId,
       ok: false,
-      error: { code: "command.internal" },
+      error: { code: "command.internal", fate: "applied" },
       serverHash: keysCatalog.snapshotHash,
     })
     // Журнал — лише опис дефекту: рядок несе ключ.
@@ -400,6 +402,7 @@ describe("the key phases", () => {
       { catalog: keysCatalog }
     )
     expect(await failureOf(runtime.run(session, issue))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     const text = logged(log)
@@ -438,6 +441,7 @@ describe("the key phases", () => {
         { catalog: keysCatalog }
       )
       expect(await failureOf(runtime.run(session, op))).toEqual({
+        fate: "not_applied",
         code,
         object: USERS,
         operation: op.action,
@@ -454,6 +458,7 @@ describe("the key phases", () => {
         catalog: withoutKeys,
       })
       expect(await failureOf(runtime.run(session, op))).toEqual({
+        fate: "not_applied",
         code: "command.invalid",
         path: "action",
         pathKind: "structural",
@@ -472,6 +477,7 @@ describe("key operations in a session with act", () => {
     async (op) => {
       const { db, runtime } = await setup(undefined, { catalog: keysCatalog })
       expect(await failureOf(runtime.run(agentSession, [create, op]))).toEqual({
+        fate: "not_applied",
         code: "command.forbidden",
         object: USERS,
         operation: op.action,
@@ -499,6 +505,7 @@ describe("a key operation in ctx.run", () => {
         },
       })
       expect(await failureOf(runtime.run(session, create))).toEqual({
+        fate: "not_applied",
         code: "command.invalid",
         path: "action",
         pathKind: "structural",
@@ -585,6 +592,7 @@ describe("the key methods", () => {
       catalog: keysCatalog,
     })
     expect(await failureOf(runtime.principalEnroll(ENTRY))).toEqual({
+      fate: "not_applied",
       code: "principal.invalid-key",
     })
     expect(db.calls.slice(-2)).toEqual([COMMIT, { release: false }])
@@ -596,6 +604,7 @@ describe("the key methods", () => {
       { catalog: keysCatalog }
     )
     expect(await failureOf(runtime.principalEnroll(ENTRY))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     expect(db.calls).not.toContainEqual(COMMIT)
@@ -731,6 +740,7 @@ describe("the key methods", () => {
     async (_, key) => {
       const { db, runtime } = await setup(undefined, { catalog: keysCatalog })
       expect(await failureOf(runtime.principalEnroll(key as string))).toEqual({
+        fate: "not_applied",
         code: "principal.invalid-key",
       })
       expect(await failureOf(runtime.principalSession(key as string))).toEqual({
@@ -744,8 +754,11 @@ describe("the key methods", () => {
   // методу: функцій немає, а `sub` службової сесії пройшов би як є.
   it("every key method is command.invalid without key operations, before the database", async () => {
     const { db, runtime } = await setup(undefined, { catalog: withoutKeys })
+    expect(await failureOf(runtime.principalEnroll(ENTRY))).toEqual({
+      code: "command.invalid",
+      fate: "not_applied",
+    })
     for (const call of [
-      () => runtime.principalEnroll(ENTRY),
       () => runtime.principalSession(ENTRY),
       () => runtime.systemSession(USER),
       () => runtime.principalKeys(session, USER),

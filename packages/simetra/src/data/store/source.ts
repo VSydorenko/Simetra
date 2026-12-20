@@ -42,6 +42,7 @@ import {
   type ReadRecord,
 } from "./sync/flight"
 import type { Key, KnownSnapshot, ObjectName, ServerRow } from "./types"
+import { notSent } from "./write-fate"
 
 // Причини `command.unavailable` частини, яку сервер не виконав
 // (`docs/architecture/data-read.md` «Транзакція й пакет»,
@@ -352,9 +353,11 @@ export interface CoreSource {
    * Runs one operation through the server port with the kernel hash of its
    * object, outside the read limiter. A value the mapping cannot encode is
    * `command.invalid` with its logical `path` and never reaches the port; a
-   * name outside the catalog throws a plain `Error`, not a `DataError` (unreachable: the writer has checked the name). An
-   * answer of the wrong form — the epoch missing or `null` included — is
-   * `command.internal`; a refused request is its error.
+   * name outside the catalog throws a plain `Error`, not a `DataError`
+   * (unreachable: the writer has checked the name); the local refusal carries
+   * `fate: "not_applied"`. An `ok` answer of the wrong form — the epoch
+   * missing or `null` included — is `command.internal` with `fate:
+   * "applied"`: the server committed; a refused request is its error.
    */
   run(operation: Operation): Promise<CoreRunResult>
   /**
@@ -372,6 +375,14 @@ export const BATCH_RETRY_MAX = 5
 const internal = (): { ok: false; error: CommandError } => ({
   ok: false,
   error: { code: "command.internal" },
+})
+
+// Відповідь `ok: true` на `run`, яку джерело не розібрало, — дефект сервера
+// вже після його `COMMIT`: запис стоїть (`applied`, П4-B §7.3), тож це не
+// спільна помилка читання `internal()`.
+const unreadRun = (): { ok: false; error: CommandError } => ({
+  ok: false,
+  error: { code: "command.internal", fate: "applied" },
 })
 
 /**
@@ -699,11 +710,11 @@ export function createCoreSource(
     value: unknown
   ): CoreRunResult => {
     const parsed = wireRunResultFor([operation]).safeParse(value)
-    if (!parsed.success) return internal()
+    if (!parsed.success) return unreadRun()
     const { rows, changes, epoch } = parsed.data
     const reconciliation = parsed.data.reconciliation[0] ?? null
     const mapped = changesFromWire(index, changes)
-    if (!mapped.ok) return internal()
+    if (!mapped.ok) return unreadRun()
     // Без `rows` — відповідь понад бюджет: рядок ядро перечитує за ключем.
     if (rows === undefined) {
       return {
@@ -714,7 +725,7 @@ export function createCoreSource(
         epoch,
       }
     }
-    if (rows.length !== 1) return internal()
+    if (rows.length !== 1) return unreadRun()
     // Операція без рядка, видимого клієнту (спека принципалів §5.2): ні
     // write-back, ні перечитування — читати нема чого.
     if (rows[0] === null) {
@@ -731,7 +742,7 @@ export function createCoreSource(
       const row = serverRow(entry, decodeRow(entry, rows[0]!), epoch)
       // Рядок чужого ключа write-back записав би не туди: це дефект сервера.
       if (id !== undefined && row.key.toLowerCase() !== id.toLowerCase()) {
-        return internal()
+        return unreadRun()
       }
       return {
         ok: true,
@@ -742,7 +753,7 @@ export function createCoreSource(
       }
     } catch (error) {
       if (error instanceof WireDecodeError || error instanceof CommandFailure) {
-        return internal()
+        return unreadRun()
       }
       throw error
     }
@@ -759,7 +770,8 @@ export function createCoreSource(
       }
       const mapped = operationToWire(index, operation)
       if (!mapped.ok) {
-        if ("invalid" in mapped) return { ok: false, error: mapped.invalid }
+        if ("invalid" in mapped)
+          return { ok: false, error: notSent(mapped.invalid) }
         throw new Error("unreachable: run: name outside the catalog")
       }
       // Хеш ядра лише об'єкта операції: за ним сервер звіряє контракт, з

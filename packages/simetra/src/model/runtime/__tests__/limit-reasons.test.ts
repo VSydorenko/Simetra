@@ -1,0 +1,10 @@
+import { describe, expect, it } from "vitest"
+import { LIMIT_REASONS } from "../errors"
+
+describe("LIMIT_REASONS", () => {
+  // Рядок причини — частина контракту дроту й журналу (П4-B §7.1): клієнт і
+  // хост порівнюють саме його, тож перейменування ключа його не змінює.
+  it("names the refusal of an unread base with the wire string base-unread", () => {
+    expect(LIMIT_REASONS.baseUnread).toBe("base-unread")
+  })
+})

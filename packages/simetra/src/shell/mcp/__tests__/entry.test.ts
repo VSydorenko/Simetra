@@ -2,6 +2,7 @@ import { createHash, createHmac } from "node:crypto"
 import { isLegacyRequest } from "@modelcontextprotocol/server"
 import { buildRuntimeCatalog } from "simetra/compiler"
 import {
+  CommandFailure,
   diagnosticEventSchema,
   type AgentTokenInfo,
   type DiagnosticEvent,
@@ -9,11 +10,15 @@ import {
   type DiagnosticSink,
   type RuntimeCatalog,
   type SessionClaims,
+  type WriteFate,
+  wireCommandErrorSchema,
 } from "simetra/model"
 import {
   createAgentToolCatalog,
   diagnosticEventBase,
+  type AgentOutcome,
   type AgentToolCatalog,
+  type AgentToolError,
   type AgentToolResult,
   type CommandRuntime,
 } from "simetra/server"
@@ -31,6 +36,10 @@ import {
   fullSink,
   recordsOf,
 } from "../../../server/__tests__/diagnostics-support"
+import {
+  expectWriteFate,
+  WRITE_TOOLS,
+} from "../../../server/__tests__/agent-write-fate-support"
 import { create, setup } from "../../../server/__tests__/harness"
 import { inCall } from "../../../server/call-scope"
 import { createMcpEntry, type McpEntryOptions } from ".."
@@ -408,24 +417,235 @@ describe("a verified call", () => {
     }
   )
 
+  const READ_TOOLS: [string, unknown][] = [
+    ["describe", {}],
+    [
+      "read",
+      { query: { object: { kind: "Catalog", name: "Project" }, limit: 2 } },
+    ],
+  ]
+  it.each(
+    ERAS.flatMap((era) =>
+      READ_TOOLS.map(([tool, input]) => [era, tool, input] as const)
+    )
+  )(
+    "%s: a throwing catalog on %s gives a coded read error without its text",
+    async (era, tool, input) => {
+      const h = harness({
+        call: async () => {
+          throw new Error(`boom ${SENTINEL}`)
+        },
+      })
+      const response = await h.entry.fetch(call(era, tool, input))
+      expect(response.status).toBe(200)
+      const { result } = await body(response)
+      expect(result!.isError).toBe(true)
+      const text = (result!.content as { text: string }[])[0]!.text
+      // Поля самого агента зняті; решта — помилка читання T0, строга схема
+      // якої відкидає `fate` (Р-880-1: читання долі не несе).
+      const { message, hint, outcome, requestId, ...error } = JSON.parse(
+        text
+      ) as Record<string, unknown>
+      expect([typeof message, typeof hint, outcome, typeof requestId]).toEqual([
+        "string",
+        "string",
+        "ask_user",
+        "string",
+      ])
+      expect(error).toEqual({ code: "command.internal" })
+      expect(wireCommandErrorSchema.safeParse(error).success).toBe(true)
+      expect(text).not.toContain(SENTINEL)
+      expect(h.events).toMatchObject([
+        { outcome: "failed", severity: "warn", code: "command.internal" },
+      ])
+    }
+  )
+
+  // Спека журналу «Сервер» §5.3: останній `catch` без доказу етапу — запис
+  // міг стати, тож явне `unknown` і `verify`, не `ask_user` за кодом.
   it.each(ERAS)(
-    "%s: a throwing catalog gives a coded error without its text",
+    "%s: a throwing catalog on a write gives fate unknown and verify",
     async (era) => {
       const h = harness({
         call: async () => {
           throw new Error(`boom ${SENTINEL}`)
         },
       })
-      const response = await h.entry.fetch(call(era, "describe", {}))
-      expect(response.status).toBe(200)
-      const { result } = await body(response)
+      const { result } = await body(
+        await h.entry.fetch(
+          call(era, "write", {
+            operations: [
+              {
+                action: "create",
+                object: { kind: "Catalog", name: "Project" },
+                values: {},
+              },
+            ],
+          })
+        )
+      )
       expect(result!.isError).toBe(true)
       const text = (result!.content as { text: string }[])[0]!.text
-      expect(JSON.parse(text)).toMatchObject({ code: "command.internal" })
+      expect(JSON.parse(text)).toMatchObject({
+        code: "command.internal",
+        fate: "unknown",
+        outcome: "verify",
+      })
       expect(text).not.toContain(SENTINEL)
-      expect(h.events).toMatchObject([
-        { outcome: "failed", severity: "warn", code: "command.internal" },
-      ])
+    }
+  )
+})
+
+// Інваріант долі (спека журналу «Сервер» §5.3), шляхи понад шар інструментів:
+// чужий виняток рантайму доходить до останнього `catch` `callCatalog`, відмова
+// контексту — з `withRequest` каталогу. Решта рядків — у
+// `server/__tests__/agent-tools.test.ts`.
+describe("every write-tool error carries fate through callCatalog", () => {
+  const inputs: Record<string, unknown> = {
+    write: {
+      operations: [
+        {
+          action: "create",
+          object: { kind: "Catalog", name: "Project" },
+          values: {},
+        },
+      ],
+    },
+    remove: {
+      operations: [
+        {
+          action: "markDeletion",
+          object: { kind: "Catalog", name: "Project" },
+          id: PIN,
+          expectedVersion: 1,
+          mark: true,
+        },
+      ],
+    },
+  }
+  const runtimeWith = (over: Record<string, unknown>): CommandRuntime => {
+    const runtime = {
+      catalog: unscoped,
+      read: async () => ({ rows: [] }),
+      run: async () => ({ rows: [], changes: [], epoch: "e" }),
+      withRequest: () => runtime,
+      ...over,
+    } as unknown as CommandRuntime
+    return runtime
+  }
+  type Row = [
+    string,
+    () => CommandRuntime,
+    { code: string; fate: WriteFate; outcome: AgentOutcome },
+  ]
+  const rows: Row[] = [
+    [
+      "a foreign exception of the runtime",
+      () =>
+        runtimeWith({
+          run: async () => {
+            throw new Error(`boom ${SENTINEL}`)
+          },
+        }),
+      { code: "command.internal", fate: "unknown", outcome: "verify" },
+    ],
+    [
+      "a refused call context",
+      () =>
+        runtimeWith({
+          withRequest: () => {
+            throw new CommandFailure({
+              code: "command.invalid",
+              reason: "request-id",
+            })
+          },
+        }),
+      { code: "command.invalid", fate: "not_applied", outcome: "fix_input" },
+    ],
+  ]
+
+  it.each(
+    WRITE_TOOLS.flatMap((tool) =>
+      rows.map(
+        ([label, runtime, expected]) =>
+          [tool, label, runtime, expected] as const
+      )
+    )
+  )("%s: %s", async (tool, _, runtime, expected) => {
+    const h = harness({ runtime: runtime() })
+    const { result } = await body(
+      await h.entry.fetch(call("modern", tool, inputs[tool]))
+    )
+    expect(result!.isError).toBe(true)
+    const text = (result!.content as { text: string }[])[0]!.text
+    expect(text).not.toContain(SENTINEL)
+    expectWriteFate(JSON.parse(text) as AgentToolError, expected)
+  })
+})
+
+// Збій хешу входу — збій діагностики (правило журналу, як `ctx.diagnose`):
+// готовий результат запису з його долею доходить до агента, подія — без хешу.
+describe("a failing input hash never changes the call result", () => {
+  it.each(["sign", "importKey"] as const)(
+    "%s rejects after a committed write: the agent gets applied and verify, the event goes without inputHash",
+    async (step) => {
+      const spy = vi
+        .spyOn(crypto.subtle, step)
+        .mockRejectedValue(new Error("key store down"))
+      try {
+        const run = vi.fn(async () => {
+          throw new CommandFailure({
+            code: "command.internal",
+            fate: "applied",
+          })
+        })
+        const runtime = {
+          catalog: unscoped,
+          read: async () => ({ rows: [] }),
+          run,
+          withRequest: () => runtime,
+        } as unknown as CommandRuntime
+        const h = harness({ runtime })
+        const { result } = await body(
+          await h.entry.fetch(
+            call("modern", "write", {
+              operations: [
+                {
+                  action: "create",
+                  object: { kind: "Catalog", name: "Project" },
+                  values: {},
+                },
+              ],
+            })
+          )
+        )
+        expect(run).toHaveBeenCalledTimes(1)
+        expect(result!.isError).toBe(true)
+        const text = (result!.content as { text: string }[])[0]!.text
+        // Виняток обробника SDK віддає агентові сирим текстом, без долі:
+        // розбір не падає, щоб відмову показала саме перевірка долі.
+        let error: AgentToolError
+        try {
+          error = JSON.parse(text) as AgentToolError
+        } catch {
+          error = { text } as unknown as AgentToolError
+        }
+        expectWriteFate(error, {
+          code: "command.internal",
+          fate: "applied",
+          outcome: "verify",
+        })
+        await vi.waitFor(() => expect(h.events).toHaveLength(1))
+        const [event] = h.events
+        expect(diagnosticEventSchema.safeParse(event).success).toBe(true)
+        expect(event!.agent).toEqual({ tool: "write" })
+        expect(event).toMatchObject({
+          name: "agent.call",
+          code: "command.internal",
+        })
+      } finally {
+        spy.mockRestore()
+      }
     }
   )
 })
@@ -732,7 +952,7 @@ describe("the call event", () => {
         expect(outer).not.toHaveBeenCalled()
         expect(h.events).toEqual([])
       },
-      { method: "read" }
+      { method: "read", fate: "outside" }
     )
     expect(h.events).toEqual([])
     expect(outer).toHaveBeenCalledTimes(1)

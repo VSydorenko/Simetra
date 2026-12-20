@@ -1,6 +1,6 @@
 import { CommandFailure, diagnosticEventSchema } from "simetra/model"
 import { describe, expect, it } from "vitest"
-import { currentCall, inCall } from "../call-scope"
+import { currentCall, inCall, type CallSpec } from "../call-scope"
 import { inTransaction, valueOrThrow } from "../db-transaction"
 import { NO_CLAIMS, type RuntimeState } from "../transaction"
 import { fakeDatabase, type Answer } from "./fake-database"
@@ -65,9 +65,12 @@ const run = (
     return value
   })
 
-async function method(work: () => Promise<unknown>) {
+async function method(
+  work: () => Promise<unknown>,
+  spec: CallSpec = { method: "run", fate: "write" }
+) {
   const sink = fullSink()
-  const thrown = await inCall(sink, work, { method: "run" }).then(
+  const thrown = await inCall(sink, work, spec).then(
     () => undefined,
     (error: unknown) => error
   )
@@ -83,32 +86,33 @@ const COMMIT_FAILS = (text: string): Answer | undefined =>
     : undefined
 
 describe("the boundary over the real shell end", () => {
-  it("write: the end throws after COMMIT was sent -> commitUnknown, unknown", async () => {
+  it("write: the end throws after COMMIT was sent -> fate unknown, unknown", async () => {
     const { thrown, call } = await method(() =>
       run("write", stateOf(COMMIT_FAILS, true))
     )
     expect((thrown as CommandFailure).error).toEqual({
       code: "command.internal",
-      commitUnknown: true,
+      fate: "unknown",
     })
     expect(call).toMatchObject({ transaction: "unknown", attempt: 1 })
   })
 
   it.each(["read", "snapshot"] as const)(
-    "%s: the end throws after COMMIT -> no flag, rolled_back",
+    "%s: the end throws after COMMIT -> fate not_applied, rolled_back",
     async (mode) => {
       const { thrown, call } = await method(() =>
         run(mode, stateOf(COMMIT_FAILS, true))
       )
       expect((thrown as CommandFailure).error).toEqual({
         code: "command.internal",
+        fate: "not_applied",
       })
       expect(call).toMatchObject({ transaction: "rolled_back", attempt: 1 })
     }
   )
 
   it.each(MODES)(
-    "%s: a throw before COMMIT (a statement after BEGIN fails) -> no flag, rolled_back",
+    "%s: a throw before COMMIT (a statement after BEGIN fails) -> fate not_applied, rolled_back",
     async (mode) => {
       const { thrown, call } = await method(() =>
         run(
@@ -124,12 +128,12 @@ describe("the boundary over the real shell end", () => {
           )
         )
       )
-      expect((thrown as CommandFailure).error.commitUnknown).toBeUndefined()
+      expect((thrown as CommandFailure).error.fate).toBe("not_applied")
       expect(call.transaction).toBe("rolled_back")
     }
   )
 
-  it("write: a throw after the COMMIT tag (settleOutcome, afterCommit) -> commitUnknown, committed", async () => {
+  it("write: a throw after the COMMIT tag (settleOutcome, afterCommit) -> fate applied, committed", async () => {
     const { thrown, call, names } = await method(() =>
       run(
         "write",
@@ -141,14 +145,14 @@ describe("the boundary over the real shell end", () => {
     )
     expect((thrown as CommandFailure).error).toEqual({
       code: "command.internal",
-      commitUnknown: true,
+      fate: "applied",
     })
     expect(call).toMatchObject({ transaction: "committed", outcome: "failed" })
     expect(names).toEqual(["runtime.internal-error", "runtime.call"])
   })
 
   it.each(["read", "snapshot"] as const)(
-    "%s: a throw after the COMMIT tag -> no flag, committed",
+    "%s: a throw after the COMMIT tag -> fate not_applied, committed",
     async (mode) => {
       const { thrown, call } = await method(() =>
         run(
@@ -161,14 +165,15 @@ describe("the boundary over the real shell end", () => {
       )
       expect((thrown as CommandFailure).error).toEqual({
         code: "command.internal",
+        fate: "not_applied",
       })
       expect(call.transaction).toBe("committed")
     }
   )
 
-  it("write: a CommandFailure after the COMMIT tag passes as is, committed", async () => {
+  it("write: a CommandFailure after the COMMIT tag keeps its code with fate applied, not_applied only for a refusal after commit by contract, committed", async () => {
     const failure = new CommandFailure({ code: "invitation.invalid" })
-    const { thrown, call } = await method(() =>
+    const refuse = () =>
       run(
         "write",
         stateOf(() => undefined, false),
@@ -176,9 +181,20 @@ describe("the boundary over the real shell end", () => {
           throw failure
         }
       )
-    )
-    expect(thrown).toBe(failure)
+    const { thrown, call } = await method(refuse)
+    expect((thrown as CommandFailure).error).toEqual({
+      code: "invitation.invalid",
+      fate: "applied",
+    })
     expect(call).toMatchObject({ outcome: "refused", transaction: "committed" })
+    const accept = await method(refuse, {
+      method: "acceptInvitation",
+      fate: "write-refusal-after-commit",
+    })
+    expect((accept.thrown as CommandFailure).error).toEqual({
+      code: "invitation.invalid",
+      fate: "not_applied",
+    })
   })
 
   it("the facts are the shell's: a call that sent no BEGIN stays none", async () => {

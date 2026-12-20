@@ -20,14 +20,22 @@ import type { Stimulus, SubStimulus } from "./journal-oracle-tags"
 /** How the model's server answers a held `run`. */
 export type AnswerHow =
   | "ok"
-  /** `command.internal`: the state `failed`. */
+  /**
+   * `command.unavailable` the server answers from a rolled-back transaction
+   * (`not_applied`): the state `failed` with `retry`.
+   */
   | "failed"
   /** A foreign write of the run's fields first: the fake's CAS refuses. */
   | "conflict"
-  /** `command.unavailable` before the commit: `unknown`, nothing written. */
+  /** No answer before the commit (`unknown`): nothing written. */
   | "unavailable"
-  /** The fake commits, then `command.unavailable`: `unknown`, written. */
+  /** The fake commits, then no answer (`unknown`): written. */
   | "committed"
+  /**
+   * The fake commits, then the answer fails to build: `command.internal`
+   * with `applied`, delivered — written, the state `unknown`.
+   */
+  | "applied"
   /** The kernel hash turns foreign, `command.stale-client`. */
   | "stale"
 
@@ -84,10 +92,12 @@ export type Step =
 const anyField = fc.constantFrom<Field>(...FIELDS)
 const valueOf = (field: Field) => fc.constantFrom(...VALUES[field])
 const anyKey = fc.nat(2)
+// Третє `ok` стало `applied` на місці: та сама кількість варіантів, тож
+// закріплене насіння дає ті самі кроки.
 const anyHow = fc.constantFrom<AnswerHow>(
   "ok",
   "ok",
-  "ok",
+  "applied",
   "failed",
   "conflict",
   "conflict",

@@ -281,7 +281,29 @@ describe("call scope", () => {
 // Подія завершення й межа виклику (Р-Ж2-5, Р-Ж2-6): виклик методу — `inCall`
 // зі `spec`, стан транзакції ставить кінець оболонки, тут — як факт області.
 
-const spec: CallSpec = { method: "run" }
+const spec: CallSpec = { method: "run", fate: "write" }
+
+/** Метод поза моделлю долі: звірка сховища. */
+const outsideSpec: CallSpec = { method: "reconcileFiles", fate: "outside" }
+/** Метод з оголошеною відмовою після коміту за контрактом. */
+const accept: CallSpec = {
+  method: "acceptInvitation",
+  fate: "write-refusal-after-commit",
+}
+
+/** Помилка, з якою виклик вийшов за межу. */
+const errorOf = (result: unknown): CommandError =>
+  ((result as { thrown: CommandFailure }).thrown as CommandFailure).error
+
+/** Кілька транзакцій одного виклику: кожна — `[стан, запис]`, остання — стан виклику. */
+const transactions =
+  (...ends: readonly (readonly [TransactionState, boolean])[]) =>
+  (journal: ReturnType<typeof currentCall>) => {
+    ends.forEach(([state, writes], i) => {
+      journal.beginTransaction(i + 1, writes)
+      journal.markTransaction(state)
+    })
+  }
 
 /** Виклик зі `spec`: `prepare` ставить факти транзакції, `body` — кидає чи повертає. */
 async function methodCall(
@@ -352,14 +374,21 @@ describe("the completion event (Р-Ж2-5)", () => {
   })
 
   it.each(Object.entries(COMMAND_ERROR_OUTCOME))(
-    "a CommandFailure %s passes as is: outcome %s",
+    "a CommandFailure %s keeps its code, before BEGIN a write gets fate not_applied: outcome %s",
     async (code, outcome) => {
       const failure = new CommandFailure({ code } as CommandError)
       const { result, call } = await methodCall(() => {
         throw failure
       })
-      expect(result).toEqual({ ok: false, thrown: failure })
-      expect((result as { thrown: unknown }).thrown).toBe(failure)
+      expect(errorOf(result)).toEqual({ code, fate: "not_applied" })
+      const outside = await methodCall(
+        () => {
+          throw failure
+        },
+        undefined,
+        outsideSpec
+      )
+      expect((outside.result as { thrown: unknown }).thrown).toBe(failure)
       expect(call).toMatchObject({
         outcome,
         code,
@@ -381,7 +410,11 @@ describe("the completion event (Р-Ж2-5)", () => {
           throw new CommandFailure({ code: "command.invalid", ...error })
         },
         undefined,
-        { method: "run", objectIdOf: (r) => (r === ref ? OBJECT : undefined) }
+        {
+          method: "run",
+          fate: "write",
+          objectIdOf: (r) => (r === ref ? OBJECT : undefined),
+        }
       )
     expect(
       (
@@ -412,6 +445,7 @@ describe("the completion event (Р-Ж2-5)", () => {
   it("never throws: a reader that throws drops its field alone, the call keeps its result", async () => {
     const { result, call } = await methodCall(() => "value", undefined, {
       method: "run",
+      fate: "write",
       countsOf: () => {
         throw new Error("counts")
       },
@@ -420,11 +454,13 @@ describe("the completion event (Р-Ж2-5)", () => {
     expect(call).not.toHaveProperty("counts")
     const withCounts = await methodCall(() => 1, undefined, {
       method: "run",
+      fate: "write",
       countsOf: () => ({ rows: 2, operations: -1 }),
     })
     expect(withCounts.call).not.toHaveProperty("counts")
     const good = await methodCall(() => 1, undefined, {
       method: "run",
+      fate: "write",
       countsOf: () => ({ rows: 2 }),
     })
     expect(good.call.counts).toEqual({ rows: 2 })
@@ -435,6 +471,7 @@ describe("the completion event (Р-Ж2-5)", () => {
       undefined,
       {
         method: "run",
+        fate: "write",
         objectIdOf: () => {
           throw new Error("catalog")
         },
@@ -455,7 +492,11 @@ describe("the completion event (Р-Ж2-5)", () => {
         return 1
       },
       undefined,
-      { method: "run", countsOf: () => ({ rows: 2, operations: -1 }) }
+      {
+        method: "run",
+        fate: "write",
+        countsOf: () => ({ rows: 2, operations: -1 }),
+      }
     )
     expect(call.counts).toEqual({ dropped: 1 })
   })
@@ -474,7 +515,7 @@ describe("the completion event (Р-Ж2-5)", () => {
         currentCall().write(late)
         packet = currentCall().packet()
       },
-      { method: "run", request }
+      { method: "run", fate: "write", request }
     )
     packet!.write(late)
     packet!.deliver()
@@ -495,12 +536,16 @@ describe("the completion event (Р-Ж2-5)", () => {
 
 describe("the call boundary (Р-Ж2-6)", () => {
   it.each(Object.keys(FILE_STORE_REASON_OUTCOME) as FileStoreErrorReason[])(
-    "FileStoreError %s passes as is: outcome from the map, reason without code",
+    "FileStoreError %s of a method outside the fate model passes as is: outcome from the map, reason without code",
     async (reason) => {
       const error = new FileStoreError(reason, "x")
-      const { result, call, records } = await methodCall(() => {
-        throw error
-      })
+      const { result, call, records } = await methodCall(
+        () => {
+          throw error
+        },
+        undefined,
+        outsideSpec
+      )
       expect((result as { thrown: unknown }).thrown).toBe(error)
       expect(call).toMatchObject({
         outcome: FILE_STORE_REASON_OUTCOME[reason],
@@ -510,6 +555,30 @@ describe("the call boundary (Р-Ж2-6)", () => {
       expect(names(records)).toEqual(["runtime.call"])
     }
   )
+
+  it("a FileStoreError of a write method is an undeclared exception judged by the call state", async () => {
+    const before = await methodCall(() => {
+      throw new FileStoreError("no-binding", "x")
+    })
+    expect(errorOf(before.result)).toEqual({
+      code: "command.internal",
+      fate: "not_applied",
+    })
+    expect(names(before.records)).toEqual([
+      "runtime.internal-error",
+      "runtime.call",
+    ])
+    const after = await methodCall(
+      () => {
+        throw new FileStoreError("no-binding", "x")
+      },
+      transaction("committed", true)
+    )
+    expect(errorOf(after.result)).toEqual({
+      code: "command.internal",
+      fate: "applied",
+    })
+  })
 
   it("splits the reasons: a rule refuses, the environment fails", () => {
     expect(FILE_STORE_REASON_OUTCOME).toEqual({
@@ -530,7 +599,7 @@ describe("the call boundary (Р-Ж2-6)", () => {
     ["undefined", () => undefined],
     ["a revoked Proxy", revoked],
   ])(
-    "%s becomes command.internal and runtime.internal-error with the exception as cause",
+    "%s becomes command.internal and runtime.internal-error with the exception as cause; before BEGIN a write is not_applied",
     async (_name, make) => {
       const thrown = make()
       const { result, call, records } = await methodCall(() => {
@@ -540,6 +609,7 @@ describe("the call boundary (Р-Ж2-6)", () => {
       expect(error).toBeInstanceOf(CommandFailure)
       expect((error as CommandFailure).error).toEqual({
         code: "command.internal",
+        fate: "not_applied",
       })
       expect(names(records)).toEqual(["runtime.internal-error", "runtime.call"])
       expect(records[0]!.event).toMatchObject({ severity: "error" })
@@ -551,6 +621,17 @@ describe("the call boundary (Р-Ж2-6)", () => {
       })
     }
   )
+
+  it("a method outside the fate model gets command.internal without fate", async () => {
+    const { result } = await methodCall(
+      () => {
+        throw new Error("x")
+      },
+      transaction("committed", true),
+      outsideSpec
+    )
+    expect(errorOf(result)).toEqual({ code: "command.internal" })
+  })
 
   it("the internal-error event carries the attempt of the last transaction, when there was one", async () => {
     const { records } = await methodCall(
@@ -569,25 +650,45 @@ describe("the call boundary (Р-Ж2-6)", () => {
     })
   })
 
-  it("a residual begun reads as rolled_back, without commitUnknown", async () => {
+  it("a residual begun reads as rolled_back; COMMIT was not sent, so a write is not_applied", async () => {
     const { result, call } = await methodCall(
       () => {
         throw new Error("x")
       },
       transaction("begun", true)
     )
-    expect((result as { thrown: CommandFailure }).thrown.error).toEqual({
+    expect(errorOf(result)).toEqual({
       code: "command.internal",
+      fate: "not_applied",
     })
     expect(call.transaction).toBe("rolled_back")
+  })
+
+  it("a declared refusal in a rolled-back write transaction is not_applied", async () => {
+    const { result, call } = await methodCall(
+      () => {
+        throw new CommandFailure({ code: "command.conflict" })
+      },
+      transaction("rolled_back", true)
+    )
+    expect(errorOf(result)).toEqual({
+      code: "command.conflict",
+      fate: "not_applied",
+    })
+    expect(call).toMatchObject({ outcome: "refused" })
   })
 
   describe("a residual in-doubt of a write is older than the class of the exception", () => {
     it.each([
       ["an Error", () => new Error("x")],
       [
-        "a CommandFailure without the flag",
+        "a CommandFailure without a fate",
         () => new CommandFailure({ code: "command.invalid" }),
+      ],
+      [
+        "a CommandFailure that says not_applied",
+        () =>
+          new CommandFailure({ code: "command.invalid", fate: "not_applied" }),
       ],
       [
         "a CommandFailure with another code",
@@ -596,54 +697,72 @@ describe("the call boundary (Р-Ж2-6)", () => {
       ["a FileStoreError", () => new FileStoreError("no-binding", "x")],
       ["a revoked Proxy", revoked],
     ])(
-      "%s gives command.internal with commitUnknown, transaction unknown",
+      "%s gives command.internal with fate unknown, transaction unknown",
       async (_n, make) => {
-        const { result, call } = await methodCall(
-          () => {
-            throw make()
-          },
-          transaction("in-doubt", true, 2)
-        )
-        expect((result as { thrown: CommandFailure }).thrown.error).toEqual({
-          code: "command.internal",
-          commitUnknown: true,
-        })
-        expect(call).toMatchObject({
-          outcome: "failed",
-          code: "command.internal",
-          transaction: "unknown",
-          attempt: 2,
-        })
+        for (const callSpec of [spec, accept]) {
+          const { result, call } = await methodCall(
+            () => {
+              throw make()
+            },
+            transaction("in-doubt", true, 2),
+            callSpec
+          )
+          expect(errorOf(result)).toEqual({
+            code: "command.internal",
+            fate: "unknown",
+          })
+          expect(call).toMatchObject({
+            outcome: "failed",
+            code: "command.internal",
+            transaction: "unknown",
+            attempt: 2,
+          })
+        }
       }
     )
+
+    it("outside the fate model the error carries no fate", async () => {
+      const { result } = await methodCall(
+        () => {
+          throw new Error("x")
+        },
+        transaction("in-doubt", true),
+        outsideSpec
+      )
+      expect(errorOf(result)).toEqual({ code: "command.internal" })
+    })
   })
 
   describe("after committed of a write transaction", () => {
-    it("any value but CommandFailure and FileStoreError becomes command.internal with commitUnknown; transaction stays committed", async () => {
-      for (const make of [() => new Error("x"), revoked]) {
-        const { result, call } = await methodCall(
-          () => {
-            throw make()
-          },
-          transaction("committed", true)
-        )
-        expect((result as { thrown: CommandFailure }).thrown.error).toEqual({
-          code: "command.internal",
-          commitUnknown: true,
-        })
-        expect(call.transaction).toBe("committed")
+    it("any value but CommandFailure becomes command.internal with fate applied; transaction stays committed", async () => {
+      for (const callSpec of [spec, accept]) {
+        for (const make of [() => new Error("x"), revoked]) {
+          const { result, call } = await methodCall(
+            () => {
+              throw make()
+            },
+            transaction("committed", true),
+            callSpec
+          )
+          expect(errorOf(result)).toEqual({
+            code: "command.internal",
+            fate: "applied",
+          })
+          expect(call.transaction).toBe("committed")
+        }
       }
     })
 
     it.each(Object.keys(FILE_STORE_REASON_OUTCOME) as FileStoreErrorReason[])(
-      "a FileStoreError %s passes as is: a retry of the committed step is safe, no commitUnknown",
+      "a FileStoreError %s outside the model passes as is: a retry of the committed step is safe",
       async (reason) => {
         const error = new FileStoreError(reason, "x")
         const { result, call } = await methodCall(
           () => {
             throw error
           },
-          transaction("committed", true)
+          transaction("committed", true),
+          outsideSpec
         )
         expect((result as { thrown: unknown }).thrown).toBe(error)
         expect(call).toMatchObject({
@@ -654,15 +773,35 @@ describe("the call boundary (Р-Ж2-6)", () => {
       }
     )
 
-    it("a CommandFailure passes as is (a refusal after the commit stays a refusal)", async () => {
-      const failure = new CommandFailure({ code: "invitation.invalid" })
+    it("a declared refusal of a method outside the list is applied: the write stands", async () => {
       const { result, call } = await methodCall(
         () => {
-          throw failure
+          throw new CommandFailure({ code: "invitation.invalid" })
         },
         transaction("committed", true)
       )
-      expect((result as { thrown: unknown }).thrown).toBe(failure)
+      expect(errorOf(result)).toEqual({
+        code: "invitation.invalid",
+        fate: "applied",
+      })
+      expect(call).toMatchObject({
+        outcome: "refused",
+        transaction: "committed",
+      })
+    })
+
+    it("a declared refusal of a method with a refusal after commit by contract is not_applied", async () => {
+      const { result, call } = await methodCall(
+        () => {
+          throw new CommandFailure({ code: "invitation.invalid" })
+        },
+        transaction("committed", true),
+        accept
+      )
+      expect(errorOf(result)).toEqual({
+        code: "invitation.invalid",
+        fate: "not_applied",
+      })
       expect(call).toMatchObject({
         outcome: "refused",
         transaction: "committed",
@@ -670,51 +809,183 @@ describe("the call boundary (Р-Ж2-6)", () => {
     })
   })
 
+  describe("the committed write is sticky: a later transaction of the call does not reset it", () => {
+    const later = transactions(["committed", true], ["rolled_back", true])
+
+    it("an exception after a later rolled-back transaction is applied", async () => {
+      const { result, call } = await methodCall(() => {
+        throw new Error("x")
+      }, later)
+      expect(errorOf(result)).toEqual({
+        code: "command.internal",
+        fate: "applied",
+      })
+      expect(call.transaction).toBe("rolled_back")
+    })
+
+    it("a declared refusal is applied, except for a method with a refusal after commit", async () => {
+      const refuse = () => {
+        throw new CommandFailure({ code: "command.conflict" })
+      }
+      expect(errorOf((await methodCall(refuse, later)).result)).toEqual({
+        code: "command.conflict",
+        fate: "applied",
+      })
+      expect(errorOf((await methodCall(refuse, later, accept)).result)).toEqual(
+        { code: "command.conflict", fate: "not_applied" }
+      )
+    })
+
+    it("a later read transaction does not reset it either", async () => {
+      const { result } = await methodCall(
+        () => {
+          throw new Error("x")
+        },
+        transactions(["committed", true], ["committed", false])
+      )
+      expect(errorOf(result)).toEqual({
+        code: "command.internal",
+        fate: "applied",
+      })
+    })
+  })
+
   describe("after committed of a read transaction", () => {
-    it("an Error becomes command.internal without commitUnknown", async () => {
+    it("an Error becomes command.internal with fate not_applied: nothing was written", async () => {
       const { result, call } = await methodCall(
         () => {
           throw new Error("x")
         },
         transaction("committed", false)
       )
-      expect((result as { thrown: CommandFailure }).thrown.error).toEqual({
+      expect(errorOf(result)).toEqual({
         code: "command.internal",
+        fate: "not_applied",
       })
       expect(call.transaction).toBe("committed")
     })
 
-    it("a FileStoreError passes as is", async () => {
+    it("a FileStoreError outside the model passes as is", async () => {
       const error = new FileStoreError("no-binding", "x")
       const { result } = await methodCall(
         () => {
           throw error
         },
-        transaction("committed", false)
+        transaction("committed", false),
+        outsideSpec
       )
       expect((result as { thrown: unknown }).thrown).toBe(error)
     })
   })
 
-  it("a CommandFailure that carries commitUnknown from the shell passes as is, transaction unknown", async () => {
-    const failure = new CommandFailure({
-      code: "command.unavailable",
-      commitUnknown: true,
+  describe("a fate already on the error is never weakened", () => {
+    it("a CommandFailure that carries fate unknown from the shell passes as is, transaction unknown", async () => {
+      const failure = new CommandFailure({
+        code: "command.unavailable",
+        fate: "unknown",
+      })
+      for (const prepare of [
+        transaction("unknown", true),
+        // Ранній `COMMIT` запису стоїть, а остання транзакція обірвалась.
+        transactions(["committed", true], ["unknown", true]),
+      ]) {
+        const { result, call } = await methodCall(() => {
+          throw failure
+        }, prepare)
+        expect((result as { thrown: unknown }).thrown).toBe(failure)
+        expect(call).toMatchObject({
+          outcome: "failed",
+          code: "command.unavailable",
+          transaction: "unknown",
+        })
+      }
     })
-    const { result, call } = await methodCall(
-      () => {
-        throw failure
-      },
-      transaction("unknown", true)
-    )
-    expect((result as { thrown: unknown }).thrown).toBe(failure)
-    expect(call).toMatchObject({
-      outcome: "failed",
-      code: "command.unavailable",
-      transaction: "unknown",
+
+    it("the unknown of the shell stays unknown when a later read transaction of the call ended", async () => {
+      // Межа бачить стан останньої транзакції (`committed` читання), а не
+      // обірваного `COMMIT` запису: доказ лише в полі помилки.
+      const failure = new CommandFailure({
+        code: "command.unavailable",
+        fate: "unknown",
+      })
+      const { result } = await methodCall(
+        () => {
+          throw failure
+        },
+        transactions(["unknown", true], ["committed", false])
+      )
+      expect(errorOf(result)).toEqual({
+        code: "command.unavailable",
+        fate: "unknown",
+      })
+    })
+
+    it("a raw unknown state makes a refusal without a fate unknown, also for a method with a refusal after commit", async () => {
+      const { result } = await methodCall(
+        () => {
+          throw new CommandFailure({ code: "command.unavailable" })
+        },
+        transaction("unknown", true),
+        accept
+      )
+      expect(errorOf(result)).toEqual({
+        code: "command.unavailable",
+        fate: "unknown",
+      })
+    })
+
+    it("a fate on the error that differs from the call state becomes unknown", async () => {
+      const notApplied = await methodCall(
+        () => {
+          throw new CommandFailure({
+            code: "command.invalid",
+            fate: "not_applied",
+          })
+        },
+        transaction("committed", true)
+      )
+      expect(errorOf(notApplied.result)).toEqual({
+        code: "command.invalid",
+        fate: "unknown",
+      })
+      const applied = await methodCall(() => {
+        throw new CommandFailure({ code: "command.invalid", fate: "applied" })
+      })
+      expect(errorOf(applied.result)).toEqual({
+        code: "command.invalid",
+        fate: "unknown",
+      })
+    })
+
+    it("outside the model the fate of the shell is dropped: those errors carry no field", async () => {
+      const { result } = await methodCall(
+        () => {
+          throw new CommandFailure({
+            code: "command.unavailable",
+            fate: "unknown",
+          })
+        },
+        transaction("unknown", true),
+        outsideSpec
+      )
+      expect(errorOf(result)).toEqual({ code: "command.unavailable" })
+    })
+
+    it("a shared refusal is never stamped: the fate goes on a new failure", async () => {
+      const shared = new CommandFailure({ code: "command.invalid" })
+      const { result } = await methodCall(
+        () => {
+          throw shared
+        },
+        transaction("committed", true)
+      )
+      expect(errorOf(result)).toEqual({
+        code: "command.invalid",
+        fate: "applied",
+      })
+      expect(shared.error).toEqual({ code: "command.invalid" })
     })
   })
-
   it("without a spec the call does not cross the boundary: the raw value stands, no completion event", async () => {
     const sink = fullSink()
     const boom = new Error("boom")
@@ -800,7 +1071,7 @@ describe("the shared parts of an event (Р-Ж3-4)", () => {
         expect(outer).not.toHaveBeenCalled()
         expect(direct).not.toHaveBeenCalled()
       },
-      { method: "run" }
+      { method: "run", fate: "write" }
     )
     expect(direct).not.toHaveBeenCalled()
     expect(outer).toHaveBeenCalledTimes(1)
@@ -842,7 +1113,7 @@ describe("the shared parts of an event (Р-Ж3-4)", () => {
 // #896, Р-Ж4-9: вид області — явна ознака. Вкладений виклик в області виклику
 // доставляє пакет у буфер цієї області; виклик з пакета дії — власна доставка.
 describe("a nested call (Р-Ж4-9)", () => {
-  const run: CallSpec = { method: "run" }
+  const run: CallSpec = { method: "run", fate: "write" }
 
   it("inside a call scope its packet joins the outer buffer: one delivery after the outer call, two runtime.call with different callId", async () => {
     const outer = fullSink()

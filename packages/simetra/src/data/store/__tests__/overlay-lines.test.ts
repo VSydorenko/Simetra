@@ -12,7 +12,7 @@ import { DataError } from "../../errors"
 import { coreInternals } from "../core"
 import { DISCARDS_MAX } from "../session"
 import type { ServerPort } from "../source"
-import { statusSourceOf } from "../mutation-status"
+import { mutationStatus, statusSourceOf } from "../mutation-status"
 import type {
   Mutation,
   MutationResult,
@@ -283,7 +283,11 @@ describe("a line delta goes as the full array with the confirmed ownerVersion", 
     expect(injected).toBe(true)
     expect(await m.settled).toMatchObject({
       ok: false,
-      error: { code: "command.conflict", reason: "section-unconfirmed" },
+      error: {
+        code: "command.conflict",
+        reason: "section-unconfirmed",
+        fate: "not_applied",
+      },
     })
     expect(h.port.runs).toHaveLength(0)
     expect(linesOf(h).map((l) => l.ref)).toEqual([L1, L2, C])
@@ -344,7 +348,11 @@ describe("the start pre-check of the line", () => {
     await pump()
     expect(await m.settled).toMatchObject({
       ok: false,
-      error: { code: "command.conflict", reason: "fields" },
+      error: {
+        code: "command.conflict",
+        reason: "fields",
+        fate: "not_applied",
+      },
     })
     expect(h.port.runs).toHaveLength(0)
     expect(linesOf(h)).toEqual([line(L1, 9, "theirs"), line(L2, 2, "b")])
@@ -372,7 +380,7 @@ describe("the start pre-check of the line", () => {
     ] as const)
       expect(await m.settled).toMatchObject({
         ok: false,
-        error: { code: "command.conflict", reason },
+        error: { code: "command.conflict", reason, fate: "not_applied" },
       })
     expect(h.port.runs).toHaveLength(0)
     expect(linesOf(h)).toEqual([line(L2, 2, "b")])
@@ -568,7 +576,11 @@ describe("refusals of a line delta", () => {
     const m = h.core.removeLine(TASK, K, "lines", L1)
     expect(await m.settled).toMatchObject({
       ok: false,
-      error: { code: "command.conflict", reason: "owner-removed" },
+      error: {
+        code: "command.conflict",
+        reason: "owner-removed",
+        fate: "not_applied",
+      },
     })
     expect(h.port.runs).toHaveLength(0)
   })
@@ -1109,19 +1121,48 @@ describe("the queue actions act on a delta like on any entry", () => {
     const h = await owner()
     const m = h.core.removeLine(TASK, K, "lines", L1)
     h.core.close("disposed")
-    expect(await m.settled).toMatchObject({
+    expect(await m.settled).toEqual({
       ok: false,
-      error: { code: "command.unavailable", reason: "disposed" },
+      error: {
+        code: "command.unavailable",
+        reason: "disposed",
+        fate: "not_applied",
+      },
     })
     await pump()
     expect(h.port.runs).toHaveLength(0)
+  })
+
+  it("close over a delta whose run answered ok and waits for the re-read of its section: dropped with fate applied", async () => {
+    const h = await owner({ card: true })
+    // Перечитування ТЧ після `run` висить: `ok` прийшов, підтвердження ні.
+    h.port.before = () => {
+      h.fake.hold = () => true
+    }
+    const m = h.core.removeLine(TASK, K, "lines", L1)
+    await pump()
+    expect(h.port.runs).toHaveLength(1)
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    h.core.close("disposed")
+    expect(await m.settled).toEqual({
+      ok: false,
+      error: {
+        code: "command.unavailable",
+        reason: "disposed",
+        fate: "applied",
+      },
+    })
+    expect(mutationStatus(m)).toMatchObject({
+      state: "dropped",
+      error: { fate: "applied" },
+    })
   })
 })
 
 describe("RowView.fields of the owner", () => {
   it("a line delta carries no header field: the owner shows its mutation with empty fields", async () => {
     const h = await owner({ card: true })
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const m = h.core.updateLine(
       TASK,
       K,

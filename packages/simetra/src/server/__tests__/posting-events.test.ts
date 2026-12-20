@@ -440,6 +440,7 @@ describe("ctx.balances", () => {
       },
     })
     expect(await failureOf(result)).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
     })
     expect(balanceCalls(db)).toEqual([])
@@ -465,7 +466,10 @@ describe("ctx.balances", () => {
         },
       }
     )
-    expect(await failureOf(result)).toEqual({ code: "command.internal" })
+    expect(await failureOf(result)).toEqual({
+      fate: "not_applied",
+      code: "command.internal",
+    })
     expect(caught).toHaveLength(1)
     expect(balanceCalls(db)).toEqual([])
   })
@@ -491,7 +495,10 @@ describe("ctx.balances", () => {
         },
       }
     )
-    expect(await failureOf(result)).toEqual({ code: "command.internal" })
+    expect(await failureOf(result)).toEqual({
+      fate: "not_applied",
+      code: "command.internal",
+    })
   })
 
   it("refuses an unknown enumeration label with command.internal (strict decoding)", async () => {
@@ -506,7 +513,10 @@ describe("ctx.balances", () => {
       },
       JSON.stringify({ ...JSON.parse(BALANCE_ROW), status: "zzz" })
     )
-    expect(await failureOf(result)).toEqual({ code: "command.internal" })
+    expect(await failureOf(result)).toEqual({
+      fate: "not_applied",
+      code: "command.internal",
+    })
   })
 
   it("decodes false and refuses a row outside the catalog with command.internal", async () => {
@@ -527,7 +537,10 @@ describe("ctx.balances", () => {
       },
       JSON.stringify({ ...JSON.parse(BALANCE_ROW), active: "t" })
     )
-    expect(await failureOf(result)).toEqual({ code: "command.internal" })
+    expect(await failureOf(result)).toEqual({
+      fate: "not_applied",
+      code: "command.internal",
+    })
   })
 })
 
@@ -545,6 +558,7 @@ describe("ctx.reject with shortage", () => {
       },
     })
     expect(await failureOf(result)).toEqual({
+      fate: "not_applied",
       code: "command.rejected",
       reason: "not-enough-stock",
       shortage,
@@ -587,7 +601,10 @@ describe("ctx.reject with shortage", () => {
           }),
       },
     })
-    expect(await failureOf(result)).toEqual({ code: "command.internal" })
+    expect(await failureOf(result)).toEqual({
+      fate: "not_applied",
+      code: "command.internal",
+    })
     expect(batchesOf(log)).toEqual([[hookFailure()]])
   })
 
@@ -608,6 +625,7 @@ describe("ctx.reject with shortage", () => {
       },
     })
     expect(await failureOf(result)).toEqual({
+      fate: "not_applied",
       code: "command.rejected",
       reason: "not-enough-stock",
       shortage,
@@ -621,6 +639,7 @@ describe("ctx.reject with shortage", () => {
       },
     })
     expect(await failureOf(result)).toEqual({
+      fate: "not_applied",
       code: "command.rejected",
       reason: "bad",
       shortage,

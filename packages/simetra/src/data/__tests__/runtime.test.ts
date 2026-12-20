@@ -13,6 +13,7 @@ import {
 import {
   createDataRuntime,
   createServerFunctionAdapter,
+  mutationStatus,
   writerOf,
   type DataLogEntry,
   type DataRuntime,
@@ -49,6 +50,7 @@ import {
   clientCatalog,
   controlledTransport,
   failed,
+  failedWrite,
   ok,
   sessionChanged,
 } from "./support"
@@ -1366,7 +1368,7 @@ describe("version check and the stale mark (client-data «Звірка сумі�
     const m = core.update(TASK, key(1), { title: "x" }, { expectedVersion: 1 })
     expect(await m.settled).toMatchObject({
       ok: false,
-      error: { code: "command.stale-client" },
+      error: { code: "command.stale-client", fate: "not_applied" },
     })
     await settle()
     expect(calls).toHaveLength(sent)
@@ -1530,11 +1532,31 @@ describe("version check and the stale mark (client-data «Звірка сумі�
     const handle = core.view(cardOf(1))
     handle.subscribe(() => {})
     await settle()
-    replies.push(sessionChanged())
+    // Сервер відмовляє до виклику методу: запис не стався.
+    replies.push(
+      failedWrite({
+        code: "command.unauthenticated",
+        reason: "session-changed",
+        fate: "not_applied",
+      })
+    )
     const m = core.update(TASK, key(1), { title: "x" }, { expectedVersion: 1 })
-    expect(await m.settled).toMatchObject({
+    // Відоме обмеження (П4-B §7.3): відповідь `session-changed` закриває
+    // рантайм до осідання спроби, тож її осідає закриття як «передано без
+    // відповіді» — `unknown`, а не `not_applied` сервера. Напрям безпечний:
+    // сесію закрито, повтору немає. Власну долю запиту несе відмова `send`
+    // (`runtime-fate.test.ts`).
+    expect(await m.settled).toEqual({
       ok: false,
-      error: { code: "command.unauthenticated", reason: "session-changed" },
+      error: {
+        code: "command.unauthenticated",
+        reason: "session-changed",
+        fate: "unknown",
+      },
+    })
+    expect(mutationStatus(m)).toMatchObject({
+      state: "dropped",
+      error: { fate: "unknown" },
     })
     await settle()
     expect(runtime.disposed).toBe(true)

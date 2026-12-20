@@ -311,7 +311,11 @@ describe("rights administration commands over a planned and applied target", () 
                 mark: true,
               })
             )
-          ).toEqual({ code: "command.forbidden", reason: "role-in-use" })
+          ).toEqual({
+            fate: "not_applied",
+            code: "command.forbidden",
+            reason: "role-in-use",
+          })
         })
       })
     })

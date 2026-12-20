@@ -2,12 +2,14 @@ import {
   LIMIT_REASONS,
   operationToWire,
   headerWriteFields,
+  isRetryable,
   sectionLineFields,
   type CatalogEntry,
   type CatalogIndex,
   type CommandError,
   type Operation,
   type Reconciliation,
+  type WriteFate,
 } from "simetra/model"
 import {
   DataError,
@@ -53,7 +55,9 @@ import {
   admitWrite,
   type WriteAnswer,
 } from "./sync/write-admission"
+import { fateAtClose, fateOf, notSent } from "./write-fate"
 import type {
+  ClosedError,
   CloseReason,
   CoreLogEntry,
   FieldMutation,
@@ -345,6 +349,13 @@ interface Attempt {
     | undefined
   /** The status of the mutation once it is outside the journal. */
   readonly outside: Outside
+  /** The attempt was handed to `source.run` at least once; never reset. */
+  sent: boolean
+  /**
+   * The fate of the last answer to its `run` (`applied` for an `ok`);
+   * `undefined` before it and while a re-send is in flight. The close reads it.
+   */
+  answered: WriteFate | undefined
   /**
    * The `key` of an `ok` result: the key of the
    * entry; a root `create` has none until its answer names the root.
@@ -525,44 +536,39 @@ interface WriteQueue {
  * Розбіжна база — `conflict` без `run` (§7.1): та сама відповідь, яку дав би
  * CAS за полями сервера (ADR-0096).
  */
-const BASE_DIVERGED: CommandError = Object.freeze({
-  code: "command.conflict",
-  reason: "fields",
-})
+const BASE_DIVERGED: CommandError = Object.freeze(
+  notSent({ code: "command.conflict", reason: "fields" })
+)
 
 /*
  * Перечитування не дало рядка, з яким звірити клітинки (§7.1, S2): спроба з
  * базою не йде з версією, під якою клітинку не звірено, — `failed` з
- * повтором, без `run`.
+ * повтором, без `run`. Власна причина відрізняє її від недоступного сервера.
  */
-const BASE_UNREAD: CommandError = Object.freeze({
-  code: "command.unavailable",
-})
+const BASE_UNREAD: CommandError = Object.freeze(
+  notSent({ code: "command.unavailable", reason: LIMIT_REASONS.baseUnread })
+)
 
 /*
  * Відмови дельти рядка ТЧ без `run` (§7.1 «Дельта рядка»): `conflict` з
  * причиною — передперевірка старту, а не помилка розробника.
  */
 /** The owner is `removed` or its pair purged: no section to change. */
-const OWNER_REMOVED: CommandError = Object.freeze({
-  code: "command.conflict",
-  reason: "owner-removed",
-})
+const OWNER_REMOVED: CommandError = Object.freeze(
+  notSent({ code: "command.conflict", reason: "owner-removed" })
+)
 /** No own read proved the section within the budget, or none can. */
-const SECTION_UNCONFIRMED: CommandError = Object.freeze({
-  code: "command.conflict",
-  reason: "section-unconfirmed",
-})
+const SECTION_UNCONFIRMED: CommandError = Object.freeze(
+  notSent({ code: "command.conflict", reason: "section-unconfirmed" })
+)
 /** `updateLine`, `removeLine`: the line is gone (removed in parallel). */
-const LINE_MISSING: CommandError = Object.freeze({
-  code: "command.conflict",
-  reason: "line-missing",
-})
+const LINE_MISSING: CommandError = Object.freeze(
+  notSent({ code: "command.conflict", reason: "line-missing" })
+)
 /** `addLine`: the line is already there; no silent second insert. */
-const LINE_PRESENT: CommandError = Object.freeze({
-  code: "command.conflict",
-  reason: "line-present",
-})
+const LINE_PRESENT: CommandError = Object.freeze(
+  notSent({ code: "command.conflict", reason: "line-present" })
+)
 
 /**
  * The priority of a journal state in the row it shows: a refusal that waits for the user outranks the attempts under way.
@@ -599,12 +605,16 @@ function sameValues(
 }
 
 /*
- * Таблиця «код → стан і дія» для запису (§7.3). `reread` — перечитати ключ за
- * ключем (лише з власником); `stale` — позначка й запит `version`, без повтору;
- * `close` — сесію закрито, мутація нічого не показує. `unavailable` на `run`
- * (зокрема тайм-аут чи обрив транспорту, які раннер зводить до нього) —
- * результат невідомий; `command.timeout` — відмова БД до `COMMIT`, тож `failed`.
- * `internal` може йти й після `COMMIT`, тож ключ теж перечитується.
+ * Стан запису з відмови (§7.3): спершу доля, потім код. Доля не
+ * `not_applied` (`applied` — запис стоїть, а рядків і `changes` немає;
+ * `unknown` — відповідь загубилась) — стан `unknown`, перечитування ключа,
+ * лише `dismiss`: повтор чи повтор версійного шляху дав би дубль запису.
+ * `not_applied` — таблиця за кодом: `reread` — перечитати ключ за ключем
+ * (лише з власником); `stale` — позначка й запит `version`, без повтору;
+ * `close` — сесію закрито, мутація нічого не показує. `unavailable` і
+ * `internal` перечитують ключ: рядок міг змінитися поруч, хоч ця спроба й
+ * не записала. Чи дає `failed` повтор — вирішує таблиця повторюваних кодів
+ * T0 (`isRetryable`), не цей перелік.
  */
 interface Policy {
   readonly state: MutationState | "closed"
@@ -613,20 +623,24 @@ interface Policy {
 }
 
 function policyOf(error: CommandError): Policy {
+  // `session-changed` закриває сесію за будь-якої долі: мутація виходить
+  // `dropped` (§7.3), стан журналу їй не потрібен.
+  if (
+    error.code === "command.unauthenticated" &&
+    error.reason === LIMIT_REASONS.sessionChanged
+  )
+    return { state: "closed", reread: false, stale: false }
+  if (fateOf(error) !== "not_applied")
+    return { state: "unknown", reread: true, stale: false }
   switch (error.code) {
     case "command.conflict":
       return { state: "conflict", reread: true, stale: false }
     case "command.forbidden":
     case "command.internal":
+    case "command.unavailable":
       return { state: "failed", reread: true, stale: false }
     case "command.stale-client":
       return { state: "failed", reread: false, stale: true }
-    case "command.unavailable":
-      return { state: "unknown", reread: true, stale: false }
-    case "command.unauthenticated":
-      return error.reason === LIMIT_REASONS.sessionChanged
-        ? { state: "closed", reread: false, stale: false }
-        : { state: "failed", reread: false, stale: false }
     default:
       // `invalid` (з логічним `path`), `busy`, `timeout` і решта: лише стан і дії.
       return { state: "failed", reread: false, stale: false }
@@ -722,6 +736,10 @@ export function createOverlay(deps: {
   // Дефект самотесту: відповідь скасованої спроби пишеться — і токеном
   // сесії, бо токен спроби її вже не пропустив би.
   const afterCancel = () => defects.has("answer-after-cancel")
+  // Дефект самотесту: стан і `retry` відмови не читають долі — кожна
+  // відмова для них `not_applied`.
+  const judged = (error: CommandError): CommandError =>
+    defects.has("fate-ignored") ? { ...error, fate: "not_applied" } : error
   const tokenOf = (attempt: Attempt) =>
     afterCancel() ? session.token() : attempt.token
   // Індекс журналу — черга ключа (§7.1): записи ключа в порядку викликів і
@@ -951,6 +969,8 @@ export function createOverlay(deps: {
       lines: undefined,
       ran: undefined,
       outside: outside(id),
+      sent: false,
+      answered: undefined,
       // Локальний ключ слота кореня — лише адреса журналу, не ключ рядка.
       key: entry.root ? undefined : entry.key,
       resolve(result) {
@@ -1539,7 +1559,10 @@ export function createOverlay(deps: {
         onResult(
           entry,
           attempt,
-          { ok: false, error: { code: admitted.code!, object: o.ref } },
+          {
+            ok: false,
+            error: notSent({ code: admitted.code!, object: o.ref }),
+          },
           true
         )
       )
@@ -1551,16 +1574,26 @@ export function createOverlay(deps: {
     const lease = source.lease()
     lease.issue(new Set([entry.object]))
     attempt.lease = lease
+    // Ознака «передано джерелу» — до виклику: закриття під час `run` уже
+    // не може сказати `not_applied` (П4-B §7.3).
+    attempt.sent = true
+    attempt.answered = undefined
     source.run(operation()).then(
-      (result) => onResult(entry, attempt, result),
+      (result) => {
+        attempt.answered = result.ok ? "applied" : fateOf(result.error)
+        onResult(entry, attempt, result)
+      },
       (error: unknown) => {
         // Дефект шляху запису, а не відмова сервера: `settled` однаково
-        // осідає (§7.1 — ніколи не відхиляється).
+        // осідає (§7.1 — ніколи не відхиляється). Чи дійшов `run` до
+        // сервера, невідомо — `unknown`.
         deps.log({ kind: "listener-failed", error })
-        onResult(entry, attempt, {
-          ok: false,
-          error: { code: "command.internal" },
-        })
+        const failure: CommandError = {
+          code: "command.internal",
+          fate: "unknown",
+        }
+        attempt.answered = fateOf(failure)
+        onResult(entry, attempt, { ok: false, error: failure })
       }
     )
   }
@@ -1918,7 +1951,7 @@ export function createOverlay(deps: {
       unlease(attempt)
       return
     }
-    const policy = policyOf(error)
+    const policy = policyOf(judged(error))
     if (policy.state === "closed") {
       // `session-changed` закриває рантайм; без нього (ядро саме) запис
       // просто не лишається висіти в журналі — вихід без дії користувача.
@@ -1941,6 +1974,7 @@ export function createOverlay(deps: {
     // відмовою `version` спроба з базою має один повтор.
     if (
       !local &&
+      fateOf(judged(error)) === "not_applied" &&
       error.code === "command.conflict" &&
       error.reason === "version" &&
       entry.based &&
@@ -2531,9 +2565,10 @@ export function createOverlay(deps: {
    * The actions of a journal entry by its state and the row variant: every action of the state is a field, one that
    * depends on facts is `undefined` without them. A row with values —
    * `failed`: `retry` (`undefined` after a purge or `removed` erased the
-   * fields), `cancel`; `conflict`: `cancel`, `overwrite` (`undefined` until
-   * #813). A `hidden` or `removed` row gives no `retry` or `overwrite`: its
-   * values are not the user's to repeat; `removed` cancels `pending` too.
+   * fields, or when the refusal is not {@link isRetryable}), `cancel`;
+   * `conflict`: `cancel`, `overwrite` (`undefined` until #813). A `hidden`
+   * or `removed` row gives no `retry` or `overwrite`: its values are not the
+   * user's to repeat; `removed` cancels `pending` too.
    * `unknown` — `dismiss`. One table for the row view, the field views and
    * the host status; an action of an attempt that is no longer the entry's
    * does nothing.
@@ -2552,7 +2587,7 @@ export function createOverlay(deps: {
         return withValues
           ? {
               retry:
-                entry.values === undefined
+                entry.values === undefined || !isRetryable(judged(entry.error!))
                   ? undefined
                   : () => retry(entry, attempt),
               cancel: cancelIt,
@@ -2714,6 +2749,7 @@ export function createOverlay(deps: {
       !held(entry, attempt) ||
       entry.state !== "failed" ||
       entry.values === undefined ||
+      !isRetryable(judged(entry.error!)) ||
       e?.stale.hidden !== undefined ||
       e?.removed !== undefined ||
       admitted.answer === "refuse"
@@ -3250,12 +3286,20 @@ export function createOverlay(deps: {
 
     close(reason) {
       // Спроби черги створено разом із записом, тож закриття осідає й їх.
-      const error = closedError(reason)
+      // Причина закриття долі не несе: доля — кожної спроби своя (§7.3).
+      const errorOf = (attempt: Attempt): ClosedError => ({
+        ...closedError(reason),
+        fate: fateAtClose(attempt),
+      })
       // Вихід — помилка закриття і для відмови, що чекала в журналі: її
       // `result` лишається давньою відмовою сервера (`dropped`).
       for (const entry of entriesOf())
-        leave(entry.attempt.outside, { state: "dropped", error })
+        leave(entry.attempt.outside, {
+          state: "dropped",
+          error: errorOf(entry.attempt),
+        })
       for (const attempt of [...unsettled]) {
+        const error = errorOf(attempt)
         leave(attempt.outside, { state: "dropped", error })
         attempt.resolve({ ok: false, error })
       }

@@ -246,7 +246,11 @@ describe("principal provision through the runtime", () => {
                 await run(sessionOf(globalAdmin), [provisionExecutor])
               ).toEqual({
                 ok: false,
-                error: { code: "command.conflict", reason: "exists" },
+                error: {
+                  code: "command.conflict",
+                  reason: "exists",
+                  fate: "not_applied",
+                },
                 serverHash: catalog.snapshotHash,
                 requestId: expect.any(String),
               })
@@ -270,6 +274,7 @@ describe("principal provision through the runtime", () => {
                 code: "command.forbidden",
                 object: USERS,
                 operation: "provisionPrincipal",
+                fate: "not_applied",
               })
               expect(await userRow(agent)).toEqual([])
             } finally {

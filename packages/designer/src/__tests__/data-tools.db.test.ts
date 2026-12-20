@@ -279,6 +279,7 @@ describe("data tools over a real database", () => {
       } satisfies Operation
       expect(errorOf(await command([update]))).toEqual({
         code: "command.invalid",
+        fate: "not_applied",
         reason: "tabular-rows-missing",
         object: GAUGE,
         path: "lines",

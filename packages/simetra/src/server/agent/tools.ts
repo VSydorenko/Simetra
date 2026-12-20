@@ -3,6 +3,7 @@ import {
   CommandFailure,
   metadataRefSchema,
   readQuerySchema,
+  thrownFate,
   type Batch,
   type MetadataRef,
   type ReadQuery,
@@ -138,6 +139,16 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   },
 ]
 
+/**
+ * Whether a tool of the catalog writes (`write`, `remove`): its errors carry
+ * `fate`; a `describe` or `read` error, or an unknown tool, has none.
+ */
+export function isWriteTool(name: string): boolean {
+  return (
+    AGENT_TOOLS.find((t) => t.name === name)?.annotations.readOnlyHint === false
+  )
+}
+
 const tooLarge = (what: string): AgentToolError =>
   agentError(
     "catalog.result-too-large",
@@ -243,7 +254,8 @@ interface CommandResultJson {
 
 // Після успішного `run` запис закомічено: помилка тут змусила б агента
 // повторити пакет (новий корінь, дублікати). Тому результат лише
-// урізається, ніколи не стає помилкою.
+// урізається; непередбачений виняток виклику стає помилкою з `applied`
+// (`verify`), не повтором.
 function cutCommandResult(
   catalog: RuntimeCatalog,
   object: MetadataRef,
@@ -280,7 +292,7 @@ function cutCommandResult(
 }
 
 /** The first issue of a failed parse as a catalog error. */
-function invalidInput(error: z.ZodError): AgentToolError {
+function invalidInput(error: z.ZodError, write: boolean): AgentToolError {
   const issue = error.issues[0]
   const path = issue?.path.join(".") ?? ""
   return agentError(
@@ -288,6 +300,7 @@ function invalidInput(error: z.ZodError): AgentToolError {
     issue?.message ?? "Invalid input",
     {
       path,
+      ...(write ? { fate: "not_applied" as const } : {}),
     }
   )
 }
@@ -363,10 +376,20 @@ export function createToolCaller(
           session,
           operations
         )) as CommandResultJson
-        const full: AgentToolSuccess = { state: "done", data }
-        return fits(full)
-          ? full
-          : cutCommandResult(catalog, operations[0]!.object, data, fits)
+        // `execute` повернув значення: запис стоїть, тож виняток розміру чи
+        // урізання — `applied`, не повтор (спека журналу «Сервер» §5.3).
+        try {
+          const full: AgentToolSuccess = { state: "done", data }
+          return fits(full)
+            ? full
+            : cutCommandResult(catalog, operations[0]!.object, data, fits)
+        } catch {
+          return agentError(
+            "command.internal",
+            "The change is committed, but its result could not be built",
+            { fate: "applied" }
+          )
+        }
       }
     }
   }
@@ -375,21 +398,30 @@ export function createToolCaller(
     const tool = AGENT_TOOLS.find((t) => t.name === name)
     if (tool === undefined)
       return agentError("catalog.unknown-tool", `Unknown tool "${name}"`)
+    // Відмова до `execute` — нічого не надіслано: `not_applied` для запису.
+    const write = isWriteTool(name)
     const parsed = tool.input.safeParse(input)
-    if (!parsed.success) return invalidInput(parsed.error)
+    if (!parsed.success) return invalidInput(parsed.error, write)
     try {
       return await run(session, tool, parsed.data)
     } catch (error) {
-      if (error instanceof CommandFailure) return failureError(error)
+      // Помилка рантайму на записі — з долею, яку поставила межа; без поля чи
+      // з чужим значенням доказу немає — `unknown` (спека журналу «Сервер»
+      // §5.3), звуження — лише функцією T0.
+      if (error instanceof CommandFailure)
+        return failureError(error, write ? thrownFate(error) : undefined)
+      // Невідомий об'єкт на записі — відмова до `run`: нічого не надіслано.
       if (error instanceof AgentUnknownObject)
         return agentError(
           "catalog.unknown-object",
-          `Unknown object ${error.object.kind}.${error.object.name}`
+          `Unknown object ${error.object.kind}.${error.object.name}`,
+          write ? { fate: "not_applied" } : {}
         )
       if (error instanceof AgentWriteRefused)
         return agentError(
           "catalog.rights-write-refused",
-          `Writing ${error.object.kind}.${error.object.name} changes rights`
+          `Writing ${error.object.kind}.${error.object.name} changes rights`,
+          { fate: "not_applied" }
         )
       throw error
     }

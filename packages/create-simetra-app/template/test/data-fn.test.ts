@@ -168,16 +168,32 @@ describe("dataFn", () => {
     expect(context.requestId).toMatch(/^[0-9a-f-]{36}$/)
   })
 
-  it("gives the catch refusal and the handler context the same requestId", async () => {
-    handler.mockRejectedValue(new Error("x"))
-    const bare = new Request(`${APP}/_serverFn/x`, {
-      method: "POST",
-      headers: { origin: APP },
+  it("a refusal over a write envelope before the handler is not_applied, a read has no fate", async () => {
+    const write = { subject: "u1", request: { type: "run", batch: [] } }
+    const read = { subject: "u1", request: { type: "read", items: [] } }
+    const origin = post({ origin: "https://evil.test" })
+    expect(await handleDataRequest(origin, write)).toEqual({
+      ...FORBIDDEN,
+      error: { ...FORBIDDEN.error, fate: "not_applied" },
     })
-    const refused = (await handleDataRequest(bare, {})) as { requestId: string }
-    const context = handler.mock.calls[0]?.[3] as { requestId: string }
-    expect(refused.requestId).toMatch(/^[0-9a-f-]{36}$/)
-    expect(refused.requestId).toBe(context.requestId)
+    expect(
+      await handleDataRequest(post({ origin: "https://evil.test" }), read)
+    ).toEqual(FORBIDDEN)
+    verifySession.mockResolvedValue(null)
+    expect(await handleDataRequest(post({ origin: APP }), write)).toEqual({
+      ok: false,
+      error: { code: "command.unauthenticated", fate: "not_applied" },
+      serverHash: "hash",
+      requestId: RID,
+    })
+    verifySession.mockRejectedValue(new Error("auth down"))
+    expect(await handleDataRequest(post({ origin: APP }), write)).toEqual({
+      ok: false,
+      error: { code: "command.internal", fate: "not_applied" },
+      serverHash: "hash",
+      requestId: RID,
+    })
+    expect(handler).not.toHaveBeenCalled()
   })
 
   it("takes expectedOrigin from SIMETRA_APP_ORIGIN, not from Host or X-Forwarded-Host", async () => {
@@ -201,18 +217,25 @@ describe("dataFn", () => {
     expect(handler.mock.calls[0]?.[2]).toMatchObject({ expectedOrigin: APP })
   })
 
-  it("answers command.internal without text when the handler throws", async () => {
+  // Запит уже в обробнику: доказу, що запису немає, нема — конверт з
+  // долею тут не будується, клієнт бачить «відповіді немає» (`unknown`).
+  it("lets a handler exception propagate without its text: no envelope once the request reached the handler", async () => {
     handler.mockRejectedValue(
       new Error("connect ECONNREFUSED db.internal:5432")
     )
-    const response = await handleDataRequest(post({ origin: APP }), {})
-    expect(response).toEqual({
-      ok: false,
-      error: { code: "command.internal" },
-      serverHash: "hash",
-      requestId: RID,
-    })
-    expect(JSON.stringify(response)).not.toContain("db.internal")
+    const outcome = await handleDataRequest(post({ origin: APP }), {
+      subject: "u1",
+      request: { type: "run", batch: [] },
+    }).then(
+      (response) => ({ response }),
+      (error: unknown) => ({ error })
+    )
+    expect(outcome).not.toHaveProperty("response")
+    const { error } = outcome as { error: Error }
+    expect(error).toBeInstanceOf(Error)
+    expect(error.message).not.toContain("db.internal")
+    expect(onDataResponse).not.toHaveBeenCalled()
+    // Оригінал — у журнал, без тексту поза повним режимом
     expect(journal.named("host.data-function")).toMatchObject([
       { SeverityText: "ERROR", Attributes: { requestId: RID } },
     ])
@@ -233,7 +256,10 @@ describe("dataFn", () => {
       {}
     )
     handler.mockRejectedValue(new Error("boom"))
-    await handleDataRequest(post({ origin: APP, traceparent }), {})
+    // Виняток обробника кидається далі: тут важлива лише подія
+    await handleDataRequest(post({ origin: APP, traceparent }), {}).catch(
+      () => undefined
+    )
     for (const name of ["host.data-refusal", "host.data-function"]) {
       const [line] = journal.named(name)
       expect(line, name).toMatchObject({
@@ -250,7 +276,9 @@ describe("dataFn", () => {
     const { handleDataRequest: fresh } =
       await import("../src/server/data-request")
     handler.mockRejectedValue(new Error("connect ECONNREFUSED db.internal"))
-    await fresh(post({ origin: APP }), {})
+    await expect(fresh(post({ origin: APP }), {})).rejects.toThrow(
+      "data function failed"
+    )
     expect(journal.named("host.data-function")).toMatchObject([
       { Attributes: { "cause.message": "connect ECONNREFUSED db.internal" } },
     ])
@@ -283,8 +311,7 @@ describe("dataFn", () => {
     )
     verifySession.mockResolvedValue(null)
     const unauth = await handleDataRequest(post({ origin: APP }), {})
-    handler.mockRejectedValue(new Error("x"))
-    verifySession.mockResolvedValue(USER)
+    verifySession.mockRejectedValue(new Error("x"))
     const internal = await handleDataRequest(post({ origin: APP }), {})
     expect(onDataResponse.mock.calls.map((call) => call[0])).toEqual([
       ok,

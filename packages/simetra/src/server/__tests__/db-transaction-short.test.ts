@@ -280,6 +280,7 @@ describe("a short write on the shell", () => {
         },
       })
       const log = recordingSink()
+      // Старт — поза моделлю долі (§5.3): межа знімає `fate` оболонки.
       expect(
         await failureOf(
           createCommandRuntime({
@@ -288,7 +289,7 @@ describe("a short write on the shell", () => {
             diagnostics: log,
           })
         )
-      ).toEqual({ code: "command.unavailable", commitUnknown: true })
+      ).toEqual({ code: "command.unavailable" })
       expect(db.calls.at(-1)).toEqual({ release: true })
     }
   )

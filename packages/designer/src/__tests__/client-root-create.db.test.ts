@@ -212,7 +212,7 @@ describe("root create with creatorMember through the data handler", () => {
     )
     expect(response).toEqual({
       ok: false,
-      error: { code: "command.unauthenticated" },
+      error: { code: "command.unauthenticated", fate: "not_applied" },
       serverHash: env.catalog.snapshotHash,
       requestId: expect.any(String),
     })
@@ -239,6 +239,7 @@ describe("root create with creatorMember through the data handler", () => {
         path: "creatorMember",
         pathKind: "structural",
         object: branch.id,
+        fate: "not_applied",
       },
       serverHash: env.catalog.snapshotHash,
       requestId: expect.any(String),

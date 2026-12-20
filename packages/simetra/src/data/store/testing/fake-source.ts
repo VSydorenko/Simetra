@@ -151,9 +151,20 @@ export interface FakeSource {
    * the catalog's is `command.stale-client`) and answers in a microtask with
    * the row without lazy columns, its change and {@link epoch}; `read` is the
    * {@link adapter}'s own, so the `version` part answers {@link snapshotHash}
-   * and {@link kernelHashes} in the request of the adapter's parts.
+   * and {@link kernelHashes} in the request of the adapter's parts. Every
+   * refusal of `run` comes before the write, from a rolled-back transaction:
+   * `fate: "not_applied"`; see {@link afterWrite} for the other ends.
    */
   readonly server: ServerPort
+  /**
+   * How the server ends each `run` it serves (P4-B spec §7.3); `undefined` —
+   * its answer. Otherwise the write commits and the answer is lost:
+   * `applied` — `command.internal` with `fate: "applied"` (the answer failed
+   * after the commit); `unknown` — `command.unavailable` with `fate:
+   * "unknown"` (the server is in doubt at `COMMIT`); `lost` — no answer: a
+   * rejection that is not a server refusal (the transport broke).
+   */
+  afterWrite: "applied" | "unknown" | "lost" | undefined
   /** The catalog snapshot hash a `version` part answers. */
   snapshotHash: string
   /**
@@ -743,6 +754,31 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     )
   }
 
+  /** `run` as the server ends it: a refusal rolls back, {@link FakeSource.afterWrite} — after the commit. */
+  const serveRun = (request: Parameters<ServerPort["run"]>[0]) => {
+    let value: ReturnType<typeof runWrite>
+    try {
+      value = runWrite(request)
+    } catch (error) {
+      if (error instanceof CommandFailure)
+        throw new CommandFailure({ ...error.error, fate: "not_applied" })
+      throw error
+    }
+    switch (fake.afterWrite) {
+      case undefined:
+        return value
+      case "applied":
+        throw new CommandFailure({ code: "command.internal", fate: "applied" })
+      case "unknown":
+        throw new CommandFailure({
+          code: "command.unavailable",
+          fate: "unknown",
+        })
+      case "lost":
+        throw new Error("fake: the transport broke after the commit")
+    }
+  }
+
   const rightsReads: (string | undefined)[] = []
   const rightsLog: {
     request: number
@@ -913,6 +949,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     },
     rightsVersion: "0".repeat(64),
     rightsError: undefined,
+    afterWrite: undefined,
     holdRights: false,
     releaseRights() {
       for (const answer of heldRights.splice(0)) answer()
@@ -931,7 +968,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     server: {
       // Запис і відповідь — мікрозадачею: викликач, як і з транспортом,
       // не бачить результату синхронно.
-      run: (request) => Promise.resolve().then(() => runWrite(request)),
+      run: (request) => Promise.resolve().then(() => serveRun(request)),
       read: adapter.read,
     },
     get requests() {

@@ -14,11 +14,17 @@ export interface RuntimeHandle {
    * The transport wrapper: adds `subject`, refuses a body over
    * `PAYLOAD_MAX_BYTES` and any request after `dispose()` without calling the
    * transport, handles `session-changed`. Resolves with `value`; rejects with
-   * a `CommandFailure` carrying the logical error. A transport exception
-   * becomes `command.unavailable` without a reason (the original goes to the
-   * runtime `log` as a `transport-failed` entry); after `dispose()` every
-   * request rejects with `command.unavailable` `disposed`, after
-   * `session-changed` — with that error.
+   * a `CommandFailure` carrying the logical error. The response is decoded
+   * by the envelope schema of its request (`runResponseSchema` for `run`,
+   * `dataResponseSchema` for `read`). A transport exception or a response
+   * outside the envelope becomes `command.unavailable` without a reason (the
+   * original goes to the runtime `log` as a `transport-failed` entry); after
+   * `dispose()` every request rejects with `command.unavailable` `disposed`,
+   * after `session-changed` — with that error. Every rejection of a `run`
+   * carries `fate` (P4-B spec §7.3): `not_applied` when it never reached the
+   * transport, the server's own on a decoded refusal, otherwise `unknown`, or
+   * `applied` when an `ok` arrived after the close; a `read` rejection never
+   * carries it, nor does the close error itself.
    */
   send(request: RuntimeRequest): Promise<unknown>
   /**

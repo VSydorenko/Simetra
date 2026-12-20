@@ -216,6 +216,7 @@ describe("runtime.authorizeChannels", () => {
       },
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.nested",
     })
     expect(inner).toEqual([{ code: "command.nested" }])

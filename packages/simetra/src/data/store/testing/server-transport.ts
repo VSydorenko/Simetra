@@ -4,8 +4,9 @@ import {
   type DataResponse,
   type DataTransport,
   type WireCommandError,
+  type WireWriteError,
 } from "simetra/model"
-import { failed, ok } from "../../__tests__/support"
+import { failed, failedWrite, ok } from "../../__tests__/support"
 import type { FakeSource } from "./fake-source"
 
 /*
@@ -24,8 +25,8 @@ export function serverTransport(fake: FakeSource) {
     const reply = replies.shift()
     if (reply instanceof Error) throw reply
     if (reply !== undefined) return reply
+    const { request } = body
     try {
-      const { request } = body
       const value =
         request.type === "run"
           ? await fake.server.run(
@@ -36,8 +37,13 @@ export function serverTransport(fake: FakeSource) {
             )
       return ok(value)
     } catch (error) {
-      if (error instanceof CommandFailure)
-        return failed(error.error as WireCommandError)
+      if (error instanceof CommandFailure) {
+        // Долю відмови `run` ставить сервер фейка; відмова без неї —
+        // не-конверт, як і в застосунку (П4-B §7.3).
+        return request.type === "run"
+          ? failedWrite(error.error as WireWriteError)
+          : failed(error.error as WireCommandError)
+      }
       throw error
     }
   }

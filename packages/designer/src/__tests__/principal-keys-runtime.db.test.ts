@@ -320,7 +320,15 @@ const expire = (keyId: string) =>
 
 const UNAUTHENTICATED: CommandError = { code: "command.unauthenticated" }
 const INVALID_KEY: CommandError = { code: "principal.invalid-key" }
+// Відмови методів запису несуть долю (спека журналу «Сервер» §5.3): до бази чи
+// за контрактом після коміту — `not_applied`.
+const WRITE_UNAUTHENTICATED: CommandError = {
+  ...UNAUTHENTICATED,
+  fate: "not_applied",
+}
+const WRITE_INVALID_KEY: CommandError = { ...INVALID_KEY, fate: "not_applied" }
 const NO_RIGHT: CommandError = { code: "command.forbidden", reason: "no-right" }
+const WRITE_NO_RIGHT: CommandError = { ...NO_RIGHT, fate: "not_applied" }
 
 describe("principal keys through the runtime", () => {
   it("registers in one transaction, enrolls and runs in the principal's scope only", async () => {
@@ -443,6 +451,7 @@ describe("principal keys through the runtime", () => {
       revoke(reg.principal),
     ])
       expect(await refusal(commands.run(claims, op))).toEqual({
+        fate: "not_applied",
         code: "principal.own-session-key",
         object: USERS,
         operation: "revokePrincipalKey",
@@ -453,7 +462,7 @@ describe("principal keys through the runtime", () => {
     const otherKey = await enroll(commands, other.entry.key)
     expect(
       await refusal(commands.run(claims, revoke(reg.principal, otherKey.keyId)))
-    ).toEqual(NO_RIGHT)
+    ).toEqual(WRITE_NO_RIGHT)
     await commands.run(otherKey.claims, createTask(other.org))
 
     const done = await commands.run(claims, revoke(reg.principal, second.keyId))
@@ -465,12 +474,12 @@ describe("principal keys through the runtime", () => {
     )
     expect(
       await refusal(commands.run(secondClaims, createTask(reg.org)))
-    ).toEqual(UNAUTHENTICATED)
+    ).toEqual(WRITE_UNAUTHENTICATED)
 
     // Інший актор із `fullAccess` рівня відкликає всі ключі.
     await commands.run(sessionOf(reg.founder), revoke(reg.principal))
     expect(await refusal(commands.run(claims, createTask(reg.org)))).toEqual(
-      UNAUTHENTICATED
+      WRITE_UNAUTHENTICATED
     )
   }, 120_000)
 
@@ -481,7 +490,7 @@ describe("principal keys through the runtime", () => {
     const next = await issued(commands, sessionOf(reg.founder), reg.principal)
     expect(next.kind).toBe("entry")
     expect(await refusal(commands.principalEnroll(reg.entry.key))).toEqual(
-      INVALID_KEY
+      WRITE_INVALID_KEY
     )
     expect(await refusal(commands.principalSession(next.key))).toEqual(
       INVALID_KEY
@@ -494,7 +503,7 @@ describe("principal keys through the runtime", () => {
           createTask(reg.org)
         )
       )
-    ).toEqual(UNAUTHENTICATED)
+    ).toEqual(WRITE_UNAUTHENTICATED)
 
     // Хеш, якого немає в жодному рядку ключів.
     expect(
@@ -504,17 +513,17 @@ describe("principal keys through the runtime", () => {
           createTask(reg.org)
         )
       )
-    ).toEqual(UNAUTHENTICATED)
+    ).toEqual(WRITE_UNAUTHENTICATED)
 
     const enrolled = await enroll(commands, next.key)
     expect(await refusal(commands.principalEnroll(next.key))).toEqual(
-      INVALID_KEY
+      WRITE_INVALID_KEY
     )
 
     const late = await issued(commands, sessionOf(reg.founder), reg.principal)
     await expire(late.keyId)
     expect(await refusal(commands.principalEnroll(late.key))).toEqual(
-      INVALID_KEY
+      WRITE_INVALID_KEY
     )
 
     // Сплилий постійний ключ — наступний `run` відмовлено.
@@ -522,7 +531,7 @@ describe("principal keys through the runtime", () => {
     await expire(enrolled.keyId)
     expect(
       await refusal(commands.run(enrolled.claims, createTask(reg.org)))
-    ).toEqual(UNAUTHENTICATED)
+    ).toEqual(WRITE_UNAUTHENTICATED)
   }, 120_000)
 
   // Перев'язка (спека ключів §5.3, крок 4): вхід принципала, що вже має
@@ -540,7 +549,7 @@ describe("principal keys through the runtime", () => {
       expect(await refusal(commands.principalSession(key))).toEqual(INVALID_KEY)
     expect(
       await refusal(commands.run(first.claims, createTask(reg.org)))
-    ).toEqual(UNAUTHENTICATED)
+    ).toEqual(WRITE_UNAUTHENTICATED)
     await commands.run(rebound.claims, createTask(reg.org))
     const live = (
       await commands.principalKeys(sessionOf(reg.founder), reg.principal)
@@ -583,12 +592,20 @@ describe("principal keys through the runtime", () => {
         [assignment]
       )
     })
+    // І-880-3: відмова після коміту за контрактом методу — `not_applied`:
+    // запитаного ефекту (постійного ключа) коміт не фіксує; побічна зміна —
+    // спожитий ключ входу (нижче: після відновлення видавця він не входить).
     expect(await refusal(commands.principalEnroll(entry.key))).toEqual(
-      INVALID_KEY
+      WRITE_INVALID_KEY
     )
+    expect(
+      (
+        await commands.principalKeys(sessionOf(reg.founder), reg.principal)
+      ).filter((k) => k.kind === "permanent" && k.entryKeyId === entry.keyId)
+    ).toEqual([])
     await seedUnderMaintenance(env.owner, assign)
     expect(await refusal(commands.principalEnroll(entry.key))).toEqual(
-      INVALID_KEY
+      WRITE_INVALID_KEY
     )
   }, 120_000)
 
@@ -606,6 +623,7 @@ describe("principal keys through the runtime", () => {
         commands.run(sessionOf(system.founder), issue(system.principal))
       )
     ).toEqual({
+      fate: "not_applied",
       code: "principal.not-machine",
       object: USERS,
       operation: "issuePrincipalKey",
@@ -631,7 +649,7 @@ describe("principal keys through the runtime", () => {
         await refusal(
           commands.run(await commands.systemSession(id), createTask(reg.org))
         )
-      ).toEqual(UNAUTHENTICATED)
+      ).toEqual(WRITE_UNAUTHENTICATED)
 
     // Недійсні: принципал, системний виконавець і людина.
     const human = await user(env)
@@ -644,10 +662,11 @@ describe("principal keys through the runtime", () => {
       code: "principal.not-machine",
       object: USERS,
       operation: "issuePrincipalKey",
+      fate: "not_applied",
     })
     for (const session of [machine.claims, executor, sessionOf(human)])
       expect(await refusal(commands.run(session, createTask(reg.org)))).toEqual(
-        UNAUTHENTICATED
+        WRITE_UNAUTHENTICATED
       )
   }, 120_000)
 
@@ -668,6 +687,7 @@ describe("principal keys through the runtime", () => {
     const agent = { ...sessionOf(reg.founder), act: { sub: "agent-1" } }
     for (const op of [issue(reg.principal), revoke(reg.principal)])
       expect(await refusal(watched.run(agent, op))).toEqual({
+        fate: "not_applied",
         code: "command.forbidden",
         object: USERS,
         operation: op.action,
@@ -677,7 +697,7 @@ describe("principal keys through the runtime", () => {
     })
     const service = { ...machine.claims, act: { sub: "agent-1" } }
     expect(await refusal(watched.run(service, createTask(reg.org)))).toEqual(
-      UNAUTHENTICATED
+      WRITE_UNAUTHENTICATED
     )
     expect(
       await refusal(watched.read(service, { object: TASK, limit: 1 }))
@@ -708,6 +728,7 @@ describe("principal keys through the runtime", () => {
         )
       )
     ).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       path: "action",
       pathKind: "structural",

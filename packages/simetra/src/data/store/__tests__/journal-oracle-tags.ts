@@ -242,14 +242,15 @@ export function countStatuses(facts: JournalFacts, tag: Tag) {
     )
       tag(c, "В22")
     if (!oneField(c)) continue
-    // Відмова поля `failed` — відповідь сервера на `run` спроби, а не
-    // локальна відмова старту (утримане перечитування, межа часу).
+    // Відмова поля `failed` — відповідь сервера на `run` спроби, що дійшла
+    // (`not_applied`), а не локальна відмова старту (утримане перечитування,
+    // межа часу) і не загублена відповідь.
     const answeredFailed = c.runs.some(
       (r) =>
         r.outcome !== undefined &&
         r.outcome !== "ok" &&
         r.outcome !== "command.conflict" &&
-        r.outcome !== "command.unavailable"
+        r.lost !== true
     )
     if (state === "failed" && answeredFailed)
       tag(c, facts.beforeWrite ? "В2" : "В1")

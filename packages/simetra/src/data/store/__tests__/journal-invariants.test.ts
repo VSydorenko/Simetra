@@ -71,6 +71,7 @@ interface Made {
   erased?: Erasure
   refused?: boolean
   runs?: (string | undefined)[]
+  retryable?: boolean
 }
 
 const call = (m: Made): JudgedCall => ({
@@ -103,6 +104,7 @@ const call = (m: Made): JudgedCall => ({
       : { kind: "erased", step: m.erasedAt }),
   refused: () => m.refused ?? false,
   attemptRuns: () => m.runs ?? [],
+  retryable: () => m.retryable ?? true,
 })
 
 /** Every judgement, with the label its path gave on a failure. */

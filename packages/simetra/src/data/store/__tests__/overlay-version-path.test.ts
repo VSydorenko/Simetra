@@ -81,10 +81,13 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
   })
 
   it.each<[CommandError, string]>([
-    [{ code: "command.conflict", reason: "version" }, "conflict"],
-    [{ code: "command.forbidden" }, "failed"],
-    [{ code: "command.busy" }, "failed"],
-    [{ code: "command.unavailable" }, "unknown"],
+    [
+      { code: "command.conflict", reason: "version", fate: "not_applied" },
+      "conflict",
+    ],
+    [{ code: "command.forbidden", fate: "not_applied" }, "failed"],
+    [{ code: "command.busy", fate: "not_applied" }, "failed"],
+    [{ code: "command.unavailable", fate: "unknown" }, "unknown"],
   ])(
     "the answer %j gives the state %s of the table (§7.3)",
     async (error, state) => {
@@ -119,7 +122,7 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
   it("unknown re-reads its key (§7.3): not a root create, whose slot key is never read", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.unavailable" }
+    h.port.refuse = { code: "command.unavailable", fate: "unknown" }
     const reads = keyReads(h.fake).length
     const m = h.core.markDeletion(TASK, K, true, { expectedVersion: version })
     expect(await m.settled).toMatchObject({ ok: false })
@@ -157,7 +160,7 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
   it("stale-client: failed, the object is marked and nothing is retried", async () => {
     const h = harness()
     const { version } = await mounted(h)
-    h.port.refuse = { code: "command.stale-client" }
+    h.port.refuse = { code: "command.stale-client", fate: "not_applied" }
     const m = h.core.markDeletion(TASK, K, true, { expectedVersion: version })
     expect(await m.settled).toMatchObject({
       ok: false,
@@ -172,7 +175,7 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
   it("a failed markDeletion offers retry, which runs it again", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     await h.core.markDeletion(TASK, K, true, { expectedVersion: version })
       .settled
     await settle()
@@ -186,7 +189,7 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
   it("«Перезаписати»: a refused markDeletion is replaced by another one, not by an update; an update leaves it in the journal", async () => {
     const h = harness()
     const { version } = await mounted(h)
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     await h.core.markDeletion(TASK, K, true, { expectedVersion: version })
       .settled
     await h.core.update(TASK, K, { title: "a" }, { expectedVersion: version })
@@ -706,7 +709,7 @@ describe("the version of a key queue successor on the version path (§7.1)", () 
     await settle()
     // Другий відмовлено; поки перечитування підтвердження в дорозі,
     // користувач його скасовує, тож позначка ще не стартувала.
-    h.port.refuse = { code: "command.internal" }
+    h.port.refuse = { code: "command.internal", fate: "not_applied" }
     holdReads(h.fake)
     h.port.release()
     expect(await second.settled).toMatchObject({ ok: false })
@@ -724,4 +727,80 @@ describe("the version of a key queue successor on the version path (§7.1)", () 
       expectedVersion: version + 1,
     })
   })
+})
+
+/*
+ * І-880-7: відмова `conflict` `version` запускає повтор версійного шляху
+ * лише з `not_applied` (П4-B §7.3, Р-880-5). Сценарій, де повтор справді
+ * йде: база, чужа зміна іншого поля (клітинка бази та сама), нова версія,
+ * перечитування завершено.
+ */
+describe("the version path retries only a refusal that wrote nothing (І-880-7)", () => {
+  async function versionRefused(fate: "not_applied" | "applied" | "unknown") {
+    const h = harness(undefined, { beforeWrite: [TASK] })
+    const { card, version } = await mounted(h)
+    const theirs = h.fake.edit(TASK, K, { notes: "theirs" })
+    h.port.refuse = {
+      code: "command.conflict",
+      reason: "version",
+      currentVersion: theirs,
+      fate,
+    }
+    holdReads(h.fake)
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await settle()
+    expect(h.port.runs).toBe(1)
+    // Друга відповідь сервера — його власна: повтор пройшов би.
+    h.port.refuse = undefined
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    const result = await m.settled
+    await settle()
+    return { h, card, m, result, version, theirs }
+  }
+
+  it("not_applied (the control): the re-read settles and the second run writes", async () => {
+    const { h, card, result, theirs } = await versionRefused("not_applied")
+    expect(result).toMatchObject({ ok: true })
+    expect(h.port.runs).toBe(2)
+    expect(h.port.requests[1]!.operation).toMatchObject({
+      expectedVersion: theirs,
+      expectedValues: { title: "t1" },
+    })
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({
+      title: "a",
+      notes: "theirs",
+    })
+    expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
+  })
+
+  it.each(["unknown", "applied"] as const)(
+    "%s: no rebase, no second run — the mutation is unknown with dismiss only",
+    async (fate) => {
+      const { h, card, m, result } = await versionRefused(fate)
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          code: "command.conflict",
+          reason: "version",
+          currentVersion: h.fake.row(TASK, K)!.version,
+          fate,
+        },
+      })
+      expect(h.port.runs).toBe(1)
+      expect(h.fake.row(TASK, K)!.values.title).toBe("t1")
+      const member = mutationOf(shown(rowOf(card)))!
+      expect(member).toMatchObject({ id: m.id, state: "unknown" })
+      expect(
+        Object.keys(member).filter(
+          (k) => k !== "id" && k !== "state" && k !== "error"
+        )
+      ).toEqual(["dismiss"])
+    }
+  )
 })

@@ -2,7 +2,12 @@ import { z } from "zod"
 import { elementIdSchema } from "../schemas/element-id"
 import { kernelHashSchema } from "./catalog"
 import { diagnosticEventSchema } from "./diagnostics"
-import { COMMAND_ERROR_CODES, ERROR_PATH_KINDS, LIMIT_REASONS } from "./errors"
+import {
+  COMMAND_ERROR_CODES,
+  ERROR_PATH_KINDS,
+  LIMIT_REASONS,
+  WRITE_FATES,
+} from "./errors"
 import {
   BATCH_MAX,
   lengthLimited,
@@ -91,47 +96,63 @@ export const wireOperationSchema = z.discriminatedUnion("action", [
 
 export type WireOperation = z.infer<typeof wireOperationSchema>
 
+const wireErrorShape = {
+  code: z.enum(COMMAND_ERROR_CODES),
+  reason: z.string().optional(),
+  object: wireObjectSchema.optional(),
+  operation: z.enum(OBJECT_OPERATIONS).optional(),
+  path: z.string().optional(),
+  pathKind: z.enum(ERROR_PATH_KINDS).optional(),
+  detail: z.string().optional(),
+  currentVersion: z.int().optional(),
+  kind: z.enum(["notNull", "unique", "check"]).optional(),
+  attributes: z.array(z.string()).optional(),
+  hashes: z
+    .strictObject({ catalog: z.string(), applied: z.string().nullable() })
+    .optional(),
+  role: z.string().optional(),
+  // Місце нестачі `ctx.reject` (`docs/architecture/posting.md` «Події й
+  // читання для контролю»): регістр — UUID, ресурс і ключі — фізичні колонки,
+  // значення — у формі передачі.
+  shortage: z
+    .strictObject({
+      register: wireObjectSchema,
+      resource: z.string(),
+      key: z.record(z.string(), z.unknown()),
+    })
+    .optional(),
+}
+
+// Шлях без виду мапер вгадував би за рядком — саме це вид і забороняє.
+const pathComesWithKind = (e: { path?: unknown; pathKind?: unknown }) =>
+  (e.path === undefined) === (e.pathKind === undefined)
+const PATH_KIND_ISSUE = {
+  message: "path and pathKind come together",
+  path: ["pathKind"],
+}
+
 /**
- * A command error in wire form: `object` by UUID; `path` (of `pathKind`) and
- * `attributes` physical (`<column>` of the header, `<section id>.<column>` of a section,
- * a pair by its id column).
+ * A command error of a read in wire form: `object` by UUID; `path` (of
+ * `pathKind`) and `attributes` physical (`<column>` of the header,
+ * `<section id>.<column>` of a section, a pair by its id column). A read has
+ * no write fate, so the field is refused here.
  */
 export const wireCommandErrorSchema = z
-  .strictObject({
-    code: z.enum(COMMAND_ERROR_CODES),
-    reason: z.string().optional(),
-    object: wireObjectSchema.optional(),
-    operation: z.enum(OBJECT_OPERATIONS).optional(),
-    path: z.string().optional(),
-    pathKind: z.enum(ERROR_PATH_KINDS).optional(),
-    detail: z.string().optional(),
-    currentVersion: z.int().optional(),
-    kind: z.enum(["notNull", "unique", "check"]).optional(),
-    attributes: z.array(z.string()).optional(),
-    hashes: z
-      .strictObject({ catalog: z.string(), applied: z.string().nullable() })
-      .optional(),
-    role: z.string().optional(),
-    // Утрата з'єднання після надісланого `COMMIT`: запис міг зафіксуватися.
-    commitUnknown: z.literal(true).optional(),
-    // Місце нестачі `ctx.reject` (`docs/architecture/posting.md` «Події й
-    // читання для контролю»): регістр — UUID, ресурс і ключі — фізичні колонки,
-    // значення — у формі передачі.
-    shortage: z
-      .strictObject({
-        register: wireObjectSchema,
-        resource: z.string(),
-        key: z.record(z.string(), z.unknown()),
-      })
-      .optional(),
-  })
-  // Шлях без виду мапер вгадував би за рядком — саме це вид і забороняє.
-  .refine((e) => (e.path === undefined) === (e.pathKind === undefined), {
-    message: "path and pathKind come together",
-    path: ["pathKind"],
-  })
+  .strictObject(wireErrorShape)
+  .refine(pathComesWithKind, PATH_KIND_ISSUE)
 
 export type WireCommandError = z.infer<typeof wireCommandErrorSchema>
+
+/**
+ * An error of a write in wire form: the read error plus `fate`, required. An
+ * error of a write without it does not pass: the client would have to guess
+ * whether the effect stands (the diagnostic journal spec §5.3).
+ */
+export const wireWriteErrorSchema = z
+  .strictObject({ ...wireErrorShape, fate: z.enum(WRITE_FATES) })
+  .refine(pathComesWithKind, PATH_KIND_ISSUE)
+
+export type WireWriteError = z.infer<typeof wireWriteErrorSchema>
 
 /** One changed row in wire form: object by UUID. */
 export const wireChangeSchema = z.strictObject({
@@ -550,3 +571,21 @@ export const dataResponseSchema = z.union([
 ])
 
 export type DataResponse = z.infer<typeof dataResponseSchema>
+
+/** The response to a `run` request: the error of a write carries `fate`. */
+export const runResponseSchema = z.union([
+  z.strictObject({
+    ok: z.literal(true),
+    value: z.unknown(),
+    serverHash: z.string(),
+    requestId: diagnosticEventSchema.shape.requestId.optional(),
+  }),
+  z.strictObject({
+    ok: z.literal(false),
+    error: wireWriteErrorSchema,
+    serverHash: z.string(),
+    requestId: diagnosticEventSchema.shape.requestId.optional(),
+  }),
+])
+
+export type RunResponse = z.infer<typeof runResponseSchema>

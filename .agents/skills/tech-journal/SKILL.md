@@ -50,10 +50,14 @@ way: [research](../../../docs/research/reviews/transaction-model-and-journal-rev
    needs a row in `RUNTIME_METHODS`. A host sets the request context with
    `runtime.withRequest(context)`; the event's `actor` comes from the claims
    the database received, never from the caller's object.
-7. **Unknown `COMMIT`** is a transaction state, not a retry: the error carries
-   `commitUnknown: true` (every `write` mode), the agent gets `verify`, never
-   `retry`, and a caller does not delete or repeat bytes blindly. The shell end
-   alone writes the transaction state into the call journal; see
+7. **Write fate decides a retry**, not the transaction state: every error of
+   a `write` method carries `fate` (`applied`, `not_applied`, `unknown`), and
+   a place without proof that the effect is absent sets an explicit
+   `unknown`. `retry` only for `not_applied` plus a retryable code from the T0
+   table; `applied` and `unknown` give the agent `verify`, and a caller never
+   deletes or repeats bytes unless the fate is `not_applied`. `fate` and the
+   event's `transaction` are separate enumerations; the shell end alone
+   writes the transaction state into the call journal; see
    [server-transaction](../../../docs/architecture/server-transaction.md).
    Application code reports through `ctx.diagnose({ name, severity,
    attributes? })` (`app.*` names, identifiers only); a dropped event shows in

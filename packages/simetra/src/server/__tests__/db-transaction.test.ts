@@ -373,7 +373,7 @@ describe("mode write", () => {
     expect(db.calls.at(-1)).toEqual({ release: true })
   })
 
-  it("a lost connection after COMMIT was sent is unavailable with commitUnknown, even when a late call refused in the meantime", async () => {
+  it("a lost connection after COMMIT was sent is unavailable with fate unknown, even when a late call refused in the meantime", async () => {
     const nested: unknown[] = []
     // Виклик рантайму, поки `COMMIT` у порту: той самий асинхронний
     // контекст — вкладений виклик.
@@ -392,7 +392,7 @@ describe("mode write", () => {
       terminal: expect.objectContaining({
         failure: new CommandFailure({
           code: "command.unavailable",
-          commitUnknown: true,
+          fate: "unknown",
         }),
         destroy: true,
       }),
@@ -496,7 +496,7 @@ describe("mode write", () => {
     )
   })
 
-  it("an exhausted budget before COMMIT is command.timeout without commitUnknown and without COMMIT", async () => {
+  it("an exhausted budget before COMMIT is command.timeout without fate unknown and without COMMIT", async () => {
     const { db, state } = stateOf()
     const outcome = await inTransaction(
       state,
@@ -513,7 +513,7 @@ describe("mode write", () => {
       }),
       exit: "end",
     })
-    expect(outcome).not.toHaveProperty("terminal.failure.error.commitUnknown")
+    expect(outcome).not.toHaveProperty("terminal.failure.error.fate")
     expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(false)
   })
 

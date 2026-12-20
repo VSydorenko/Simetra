@@ -2,18 +2,31 @@
 // (через `dataTransport`), і експортована тут функція тягла б у клієнтську
 // збірку `auth`, пул і каталог рантайму. Компілятор Start прибирає з клієнта
 // лише те, що не експортується.
-import { LIMIT_REASONS, type DataResponse } from "simetra/model"
+import {
+  LIMIT_REASONS,
+  type DataResponse,
+  type WireCommandError,
+} from "simetra/model"
+import { refusedBeforeCall } from "simetra/server"
 import { onDataResponse } from "#instrument"
 import { journal } from "./journal"
 import { guardRequest } from "./request-guard"
 import { requestContextOf } from "./request-context"
 import { getDataHandler, serverHash } from "./runtime"
 
+// Відмова до обробника: конверт запису несе `fate: "not_applied"` тією самою
+// функцією модуля долі T3 — до бази запит не дійшов.
 function refusal(
-  error: Extract<DataResponse, { ok: false }>["error"],
+  envelope: unknown,
+  error: WireCommandError,
   requestId: string
-) {
-  return { ok: false, error, serverHash, requestId } satisfies DataResponse
+): DataResponse {
+  return {
+    ok: false,
+    error: refusedBeforeCall(envelope, error),
+    serverHash,
+    requestId,
+  }
 }
 
 async function respond(
@@ -22,10 +35,12 @@ async function respond(
 ): Promise<DataResponse> {
   // Один контекст на виклик: відмови шаблону й обробник несуть той самий `requestId`
   const context = requestContextOf(request)
+  let handle: Awaited<ReturnType<typeof getDataHandler>>
+  let guard: Awaited<ReturnType<typeof guardRequest>>
   try {
     // Походження й сесія — спільний вартовий
     // (`docs/architecture/host-template.md` «Server Function даних»)
-    const guard = await guardRequest(request, envelope)
+    guard = await guardRequest(request, envelope)
     if (!guard.ok) {
       // Відмова вартового — відповідь, а не збій: `info` (Р-Ж4-7)
       const code =
@@ -45,20 +60,28 @@ async function respond(
         request
       )
       return refusal(
+        envelope,
         code === "command.forbidden"
           ? { code, reason: LIMIT_REASONS.origin }
           : { code },
         context.requestId
       )
     }
-    // Обробник ще раз застосує правило походження першим кроком
-    return await (
-      await getDataHandler()
-    )(guard.claims, envelope, guard.origin, context)
+    handle = await getDataHandler()
   } catch (error) {
     // Текст винятку клієнту не йде
     journal().host("host.data-function", "error", undefined, error, request)
-    return refusal({ code: "command.internal" }, context.requestId)
+    return refusal(envelope, { code: "command.internal" }, context.requestId)
+  }
+  // Обробник ще раз застосує правило походження першим кроком. Його виняток
+  // конвертом не стає: запит уже передано, тож клієнт бачить «відповіді
+  // немає» й читає запис як `unknown`. Текст винятку клієнту не йде — далі
+  // кидається новий виняток без нього, оригінал — у журнал.
+  try {
+    return await handle(guard.claims, envelope, guard.origin, context)
+  } catch (error) {
+    journal().host("host.data-function", "error", undefined, error, request)
+    throw new Error("data function failed")
   }
 }
 

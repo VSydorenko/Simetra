@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
-  wireCommandErrorSchema,
+  wireWriteErrorSchema,
   type WireOperation,
   type WireReadQuery,
   type WireReadResult,
@@ -603,19 +603,28 @@ describe("errorToWire / errorFromWire", () => {
     })
   })
 
-  it("carries commitUnknown both ways", () => {
+  it.each(["applied", "not_applied", "unknown"] as const)(
+    "carries fate %s both ways",
+    (fate) => {
+      const logical: CommandError = { code: "command.unavailable", fate }
+      const wire = errorToWire(index, logical)
+      expect(wire).toEqual({ code: "command.unavailable", fate })
+      expect(wireWriteErrorSchema.parse(wire)).toEqual(wire)
+      expect(errorFromWire(index, wire)).toEqual(logical)
+    }
+  )
+
+  it("keeps fate next to an object and a path", () => {
     const logical: CommandError = {
-      code: "command.unavailable",
-      commitUnknown: true,
+      code: "command.invalid",
+      object: TASK,
+      path: "lines.qty",
+      pathKind: "attribute",
+      fate: "not_applied",
     }
     const wire = errorToWire(index, logical)
-    expect(wire).toEqual({ code: "command.unavailable", commitUnknown: true })
-    expect(wireCommandErrorSchema.parse(wire)).toEqual(wire)
+    expect(wire.fate).toBe("not_applied")
     expect(errorFromWire(index, wire)).toEqual(logical)
-    expect(
-      wireCommandErrorSchema.safeParse({ ...wire, commitUnknown: false })
-        .success
-    ).toBe(false)
   })
 
   it("keeps the path and the attributes of an error without an object", () => {

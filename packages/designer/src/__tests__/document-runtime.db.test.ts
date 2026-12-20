@@ -152,6 +152,7 @@ describe("document through the command runtime", () => {
     const withoutId = createTask()
     delete withoutId.id
     expect(await commandRefusal(commands.run(writer(), withoutId))).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       path: "ref",
       pathKind: "attribute",
@@ -208,6 +209,7 @@ describe("document through the command runtime", () => {
         commands.run(writer(), createTask({ [number]: "DUP-1" }))
       )
     ).toEqual({
+      fate: "not_applied",
       code: "command.constraint",
       kind: "unique",
       attributes: ["number"],

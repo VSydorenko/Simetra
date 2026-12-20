@@ -68,6 +68,8 @@ describe("the transaction state of a call (Р-Ж2-1, І-Ж2-3)", () => {
     const refused = stateOf(undefined, () => ({ error: lost }))
     expect((await seen(() => write(refused.state))).transaction).toEqual({
       state: "none",
+      raw: "none",
+      writeCommitted: false,
       attempt: 0,
       writes: false,
       sent: false,
@@ -187,6 +189,8 @@ describe("the transaction state of a call (Р-Ж2-1, І-Ж2-3)", () => {
     )
     expect(transaction).toEqual({
       state: "rolled_back",
+      raw: "rolled_back",
+      writeCommitted: false,
       attempt: 1,
       writes: true,
       sent: false,
@@ -194,7 +198,7 @@ describe("the transaction state of a call (Р-Ж2-1, І-Ж2-3)", () => {
   })
 })
 
-describe("commitUnknown in the error (Р-Ж2-2, І-Ж2-1)", () => {
+describe("fate unknown in the error (Р-Ж2-2, І-Ж2-1)", () => {
   it.each([
     ["without SQLSTATE", new Error("driver")],
     ["a lost connection", lost],
@@ -202,7 +206,7 @@ describe("commitUnknown in the error (Р-Ж2-2, І-Ж2-1)", () => {
     ["25P04", { code: "25P04", message: "timeout" }],
     ["a drop with a SQLSTATE", { code: "57P01", message: "terminating" }],
   ])(
-    "a write whose COMMIT was sent and lost (%s) rejects with commitUnknown: true, unknown, and one database-error with the cause",
+    "a write whose COMMIT was sent and lost (%s) rejects with fate unknown, unknown, and one database-error with the cause",
     async (_, error) => {
       const { state } = stateOf((text) =>
         text === "COMMIT" ? { error } : undefined
@@ -220,7 +224,7 @@ describe("commitUnknown in the error (Р-Ж2-2, І-Ж2-1)", () => {
       expect(outcome.out.terminal.failure).toBeInstanceOf(CommandFailure)
       expect(outcome.out.terminal.failure.error).toEqual({
         code: "command.unavailable",
-        commitUnknown: true,
+        fate: "unknown",
       })
       const events = batches
         .flat()
@@ -229,16 +233,16 @@ describe("commitUnknown in the error (Р-Ж2-2, І-Ж2-1)", () => {
     }
   )
 
-  it("a database refusal at COMMIT is a known rollback: no commitUnknown", async () => {
+  it("a database refusal at COMMIT is a known rollback: no fate unknown", async () => {
     const { state } = stateOf((text) =>
       text === "COMMIT" ? { error: refusal } : undefined
     )
     const out = await inCall(noop, () => write(state))
     if (!("terminal" in out)) throw new Error("expected a refusal")
-    expect(out.terminal.failure.error).not.toHaveProperty("commitUnknown")
+    expect(out.terminal.failure.error).not.toHaveProperty("fate")
   })
 
-  it("a read never carries commitUnknown", async () => {
+  it("a read never carries a fate", async () => {
     const { state } = stateOf((text) =>
       text === "x" ? { error: lost } : undefined
     )
@@ -248,7 +252,7 @@ describe("commitUnknown in the error (Р-Ж2-2, І-Ж2-1)", () => {
       }).then(valueOrThrow)
     ).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(CommandFailure)
-    expect((error as CommandFailure).error).not.toHaveProperty("commitUnknown")
+    expect((error as CommandFailure).error).not.toHaveProperty("fate")
   })
 })
 
@@ -261,7 +265,7 @@ describe("the end of the shell that throws inside (І-Ж2-2)", () => {
       },
     }) as RuntimeState
 
-  it("a write that sent COMMIT keeps in-doubt: the event reads it as unknown and the boundary as commitUnknown", async () => {
+  it("a write that sent COMMIT keeps in-doubt: the event reads it as unknown and the boundary as fate unknown", async () => {
     const { state } = stateOf((text) =>
       text === "COMMIT" ? { error: refusal } : undefined
     )

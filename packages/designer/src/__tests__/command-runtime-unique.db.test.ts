@@ -66,6 +66,7 @@ describe("unique ignoreCase refusal", () => {
       rt.run(env.me.session, gaugeCreate(env, randomUUID(), { tag: "ALPHA" }))
     )
     expect(error).toEqual({
+      fate: "not_applied",
       code: "command.constraint",
       kind: "unique",
       object: { kind: "Catalog", name: "Gauge" },

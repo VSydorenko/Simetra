@@ -51,7 +51,18 @@ afterEach(() => {
 describe("ok only from the attempt's own run, which carries every given field (§7.1)", () => {
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
-  const conflict = { code: "command.conflict", reason: "fields" }
+  // Розбіжна база — відмова клієнта до порту: `run` не пішов (П4-B §7.3).
+  const conflict = {
+    code: "command.conflict",
+    reason: "fields",
+    fate: "not_applied",
+  }
+  // Та сама відмова від CAS сервера: транзакція з відкатом.
+  const refusedByServer = {
+    code: "command.conflict",
+    reason: "fields",
+    fate: "not_applied",
+  }
   const both = (version: number) => ({
     expectedVersion: version,
     baseValues: { title: "t1", notes: "body 1" },
@@ -85,7 +96,10 @@ describe("ok only from the attempt's own run, which carries every given field (�
 
   for (const code of ["command.forbidden", "command.internal"] as const) {
     it(`P refused ${code}, nothing committed: S sends title too — conflict without a run, never ok without title`, async () => {
-      const { h, s } = await refusedPredecessor({ code }, false)
+      const { h, s } = await refusedPredecessor(
+        { code, fate: "not_applied" },
+        false
+      )
       expect(await s.settled).toEqual({ ok: false, error: conflict })
       expect(h.port.runs).toBe(1)
       expect(h.fake.row(TASK, K)!.values).toMatchObject({
@@ -97,7 +111,7 @@ describe("ok only from the attempt's own run, which carries every given field (�
 
   it("P refused command.internal after it committed: S runs with title and notes over the confirmed row", async () => {
     const { h, s } = await refusedPredecessor(
-      { code: "command.internal" },
+      { code: "command.internal", fate: "applied" },
       true
     )
     expect(await s.settled).toMatchObject({ ok: true })
@@ -157,7 +171,7 @@ describe("ok only from the attempt's own run, which carries every given field (�
     return { h, m2, settledBeforeRead }
   }
 
-  const unknown = { code: "command.unavailable" } as const
+  const unknown = { code: "command.unavailable", fate: "unknown" } as const
 
   it("M1 unknown, its re-read open: M2 back to the base is no noop — conflict against the confirmed B", async () => {
     const { h, m2, settledBeforeRead } = await revertBehind(unknown)
@@ -168,9 +182,11 @@ describe("ok only from the attempt's own run, which carries every given field (�
   })
 
   it("M1 failed command.internal, its re-read open: M2 back to the base is no noop — conflict", async () => {
-    const { h, m2, settledBeforeRead } = await revertBehind({
-      code: "command.internal",
-    })
+    const { h, m2, settledBeforeRead } = await revertBehind(
+      { code: "command.internal", fate: "not_applied" },
+      // Шлях `failed`, не `unknown` сусіднього випадку.
+      (_, m1) => expect(mutationOf(shown(m1))!.state).toBe("failed")
+    )
     expect(settledBeforeRead).toBeUndefined()
     expect(await m2.settled).toEqual({ ok: false, error: conflict })
     expect(h.port.runs).toBe(1)
@@ -240,13 +256,13 @@ describe("ok only from the attempt's own run, which carries every given field (�
     return { h, result }
   }
 
-  it("PA: M1 failed internal, cancelled, re-read timed out — M2 back to the base runs and the server refuses it", async () => {
+  it("PA: M1 answered internal after its commit (applied — unknown), dismissed, re-read timed out — M2 back to the base runs and the server refuses it", async () => {
     const { h, result } = await afterTimedOutReread(
-      { code: "command.internal" },
-      (m1) => mutationOf(shown(m1))!.cancel!(),
+      { code: "command.internal", fate: "applied" },
+      (m1) => mutationOf(shown(m1))!.dismiss!(),
       { title: "t1" }
     )
-    expect(result).toMatchObject({ ok: false, error: conflict })
+    expect(result).toMatchObject({ ok: false, error: refusedByServer })
     expect(h.port.runs).toBe(2)
     expect(ops(h)[1]).toMatchObject({
       values: { title: "t1" },
@@ -261,18 +277,18 @@ describe("ok only from the attempt's own run, which carries every given field (�
       (m1) => mutationOf(shown(m1))!.dismiss!(),
       { title: "t1" }
     )
-    expect(result).toMatchObject({ ok: false, error: conflict })
+    expect(result).toMatchObject({ ok: false, error: refusedByServer })
     expect(h.port.runs).toBe(2)
     expect(h.fake.row(TASK, K)!.values.title).toBe("B")
   })
 
   it("PA3: as PA, M2 with another changed field — the run carries title too; nothing is written", async () => {
     const { h, result } = await afterTimedOutReread(
-      { code: "command.internal" },
-      (m1) => mutationOf(shown(m1))!.cancel!(),
+      { code: "command.internal", fate: "applied" },
+      (m1) => mutationOf(shown(m1))!.dismiss!(),
       { title: "t1", notes: "n" }
     )
-    expect(result).toMatchObject({ ok: false, error: conflict })
+    expect(result).toMatchObject({ ok: false, error: refusedByServer })
     expect(ops(h)[1]).toMatchObject({
       values: { title: "t1", notes: "n" },
       expectedValues: { title: "t1", notes: "body 1" },
@@ -283,14 +299,14 @@ describe("ok only from the attempt's own run, which carries every given field (�
     })
   })
 
-  it("PB: a key without an owner — M1 committed B and answered internal, cancelled; M2 back to the base gets conflict, not ok", async () => {
+  it("PB: a key without an owner — M1 committed B and answered internal (applied — unknown), dismissed; M2 back to the base gets conflict, not ok", async () => {
     const h = harness()
     await mounted(h)
     seed(h.fake, 2, 2)
     const loose = key(2)
     const version = h.fake.row(TASK, loose)!.version
     h.port.hold = true
-    h.port.refuse = { code: "command.internal" }
+    h.port.refuse = { code: "command.internal", fate: "applied" }
     const m1 = h.core.update(
       TASK,
       loose,
@@ -306,7 +322,7 @@ describe("ok only from the attempt's own run, which carries every given field (�
     await settle()
     expect(h.inspect.keyBusy(TASK, loose)).toBe(false)
     const refused: AnyMutationStatus = statusSourceOf(m1)!.status()
-    refused.cancel!()
+    refused.dismiss!()
     const m2 = h.core.update(
       TASK,
       loose,
@@ -669,7 +685,7 @@ describe("past the discard bound a write still settles and frees the key", () =>
   it("the confirmation re-read of a refusal", async () => {
     const h = harness()
     const { version } = await pastBound(h)
-    h.port.refuse = { code: "command.internal" }
+    h.port.refuse = { code: "command.internal", fate: "not_applied" }
     const m = h.core.update(
       TASK,
       K,
@@ -716,7 +732,11 @@ describe("past the discard bound a write still settles and frees the key", () =>
     await settle()
     expect(result).toEqual({
       ok: false,
-      error: { code: "command.unavailable" },
+      error: {
+        code: "command.unavailable",
+        reason: "base-unread",
+        fate: "not_applied",
+      },
     })
     expect(h.port.runs).toBe(0)
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
@@ -738,7 +758,11 @@ describe("past the discard bound a write still settles and frees the key", () =>
     await settle()
     expect(result).toEqual({
       ok: false,
-      error: { code: "command.unavailable" },
+      error: {
+        code: "command.unavailable",
+        reason: "base-unread",
+        fate: "not_applied",
+      },
     })
     expect(h.port.runs).toBe(0)
     expect(h.inspect.keyBusy(TASK, key(3))).toBe(false)
@@ -754,7 +778,17 @@ describe("past the discard bound a write still settles and frees the key", () =>
  * версії й іншими значеннями.
  */
 describe("a confirmed row is the only stored base (§7.1 «рядок підтверджено»)", () => {
-  const conflict: CommandError = { code: "command.conflict", reason: "fields" }
+  const conflict: CommandError = {
+    code: "command.conflict",
+    reason: "fields",
+    fate: "not_applied",
+  }
+  // Перечитування не довело бази: `run` не пішов (П4-B §7.1, §7.3).
+  const unread: CommandError = {
+    code: "command.unavailable",
+    reason: "base-unread",
+    fate: "not_applied",
+  }
 
   function coreOver(fake: FakeSource) {
     const runs = { n: 0 }
@@ -935,7 +969,7 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
     expect(e.stale).toEqual({})
     const version = fake.row(TASK, K)!.version
     ;(fake.row(TASK, K)!.values as Record<string, unknown>).title = "theirs"
-    await refusedOver(fake, client, version, { code: "command.unavailable" })
+    await refusedOver(fake, client, version, unread)
   })
 
   it("a row with only the epoch mark (a null-epoch answer after the switch) is no base (PROBE-S)", async () => {
@@ -1027,10 +1061,7 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
     values.title = "theirs"
     fake.epoch = OTHER_EPOCH
     fake.hold = undefined
-    expect(await m.settled).toEqual({
-      ok: false,
-      error: { code: "command.unavailable" },
-    })
+    expect(await m.settled).toEqual({ ok: false, error: unread })
     await settle()
     expect(client.runs.n).toBe(0)
     expect(fake.row(TASK, K)!.values.title).toBe("theirs")

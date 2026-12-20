@@ -540,7 +540,7 @@ const referenced = (object: RuntimeObject): CommandError => ({
 
 /**
  * Whether the full database error goes to the log: every `command.internal`,
- * every `commitUnknown` (also `25P03`/`25P04` and a drop with a code) and every
+ * every `fate: "unknown"` (also `25P03`/`25P04` and a drop with a code) and every
  * error without SQLSTATE. Без SQLSTATE на `COMMIT` назовні —
  * недоступність, але під нею може бути власна вада T3 чи драйвера
  * (`TypeError`), не лише обрив: без журналу вона зникла б.
@@ -551,7 +551,7 @@ export function logsDatabaseError(
 ): boolean {
   return (
     mapped.code === "command.internal" ||
-    mapped.commitUnknown === true ||
+    mapped.fate === "unknown" ||
     error.code === undefined
   )
 }

@@ -44,6 +44,7 @@ import type {
   WriteCall,
   createWriteModel,
 } from "./journal-model"
+import { judgedRetry } from "./write-fate-judge"
 
 /*
  * Судді журналу (`journal-invariants.ts`) у профілі запису раннера ядра
@@ -345,6 +346,12 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
         return result !== undefined && !result.ok
       },
       attemptRuns: () => current(c).runs.map((r) => r.answer),
+      retryable: () => {
+        const { result } = current(c)
+        return (
+          result?.ok === false && judgedRetry(current(c), result.error.code)
+        )
+      },
     }
   }
 

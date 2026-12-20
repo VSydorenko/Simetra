@@ -4,12 +4,15 @@ import {
   PAYLOAD_MAX_BYTES,
   catalogIndex,
   clientCatalogSchema,
+  dataResponseSchema,
   errorFromWire,
   jsonBytes,
+  runResponseSchema,
   type CommandError,
   type DataRequest,
   type DataResponse,
   type DataTransport,
+  type RunResponse,
   type SignalTransport,
   type SourceAdapter,
 } from "simetra/model"
@@ -22,6 +25,7 @@ import { createWriter } from "../data-writer"
 import { DataError, count, ident, namesOf, what } from "../errors"
 import { createCore, limitsOf } from "../store/core"
 import { createCoreSource, createReadLimiter } from "../store/source"
+import { notSent } from "../store/write-fate"
 import {
   answerOf,
   type CanAnswer,
@@ -216,7 +220,8 @@ export interface DataRuntimeOptions {
 
 /**
  * An entry of the runtime journal (P4-B spec §6.1). `transport-failed`: the
- * transport threw or rejected; the caller saw `command.unavailable`. The
+ * transport threw, rejected or answered outside the envelope (`error` is the
+ * exception or the schema error); the caller saw `command.unavailable`. The
  * other kinds come from the data core.
  */
 export type DataLogEntry =
@@ -253,7 +258,10 @@ const hasVersionPart = (request: RuntimeRequest): boolean =>
  * The response carries a rights snapshot: its `rights` item answered `ok`.
  * A refused read or a failed item brings none from the new server.
  */
-const rightsReceived = (request: RuntimeRequest, response: DataResponse) => {
+const rightsReceived = (
+  request: RuntimeRequest,
+  response: DataResponse | RunResponse
+) => {
   if (request.type !== "read" || !response.ok) return false
   const items = (response.value as { items?: unknown } | null)?.items
   if (!Array.isArray(items)) return false
@@ -365,7 +373,11 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   // відправив запиту.
   const close = (error: CommandError, reason: CloseReason) => {
     if (closedWith !== undefined) return
-    closedWith = error
+    // Причина закриття долі не несе: доля належить запиту, що її отримав, а
+    // не закриттю, яке бачать інші запити (П4-B §7.3).
+    const cause: CommandError = { ...error }
+    delete cause.fate
+    closedWith = cause
     // Транспорт закривається синхронно й першим: `core.close` усередині
     // `commit` відкладається, а host після колбека вже створює рантайм
     // нового користувача — старий не повинен більше нічого приймати.
@@ -430,45 +442,72 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   })
 
   const send = async (request: RuntimeRequest): Promise<unknown> => {
-    if (closedWith !== undefined) throw new CommandFailure(closedWith)
+    // Помилка запису несе долю ефекту (П4-B §7.3), читання — ні.
+    const write = request.type === "run"
+    // Відмова до транспорту: `run` не пішов (рядок (д)).
+    const unsent = (error: CommandError) =>
+      new CommandFailure(write ? notSent(error) : error)
+    // Відмова після передачі транспорту: доля — з того, що повернулось.
+    const sent = (error: CommandError, fate: "applied" | "unknown") =>
+      new CommandFailure(write ? { ...error, fate } : error)
+    if (closedWith !== undefined) throw unsent(closedWith)
     const body: DataRequest = { subject, request }
     // Та сама міра й той самий код, що в host-а
     // (`docs/architecture/data-read.md` «Інваріанти безпеки»): межу хоста
     // ловить лише чужий клієнт.
     if (jsonBytes(body) > PAYLOAD_MAX_BYTES) {
-      throw new CommandFailure({
+      throw unsent({
         code: "command.invalid",
         reason: LIMIT_REASONS.payloadTooLarge,
       })
     }
-    let response: DataResponse
+    // Відповідь — від транспорту, а не від ядра: форму перевіряє схема
+    // конверта. Без неї обірване тіло чи чужа відповідь з правдоподібними
+    // `fate: "not_applied"` і повторюваним кодом відкрила б повтор вже
+    // застосованого запису. Розбір — у тому самому `try`: кидок getter-а
+    // відповіді хоста (хоч би й `CommandFailure` з `not_applied`) — збій
+    // транспорту, а не відмова сервера.
+    let parsed:
+      | ReturnType<typeof runResponseSchema.safeParse>
+      | ReturnType<typeof dataResponseSchema.safeParse>
     try {
-      response = await transport(body)
+      const raw = await transport(body)
+      parsed = (write ? runResponseSchema : dataResponseSchema).safeParse(raw)
     } catch (error) {
       // Закритий рантайм важить більше за збій: `AbortError` після
       // `dispose()` чи пізня відмова — це «закрито», а не «недоступно».
-      if (closedWith !== undefined) throw new CommandFailure(closedWith)
+      if (closedWith !== undefined) throw sent(closedWith, "unknown")
       // Сирий виняток обійшов би таблицю §7.3: для `run` «недоступно» —
       // результат невідомий, і ядро перечитує ключі без повтору. Оригінал
       // іде в журнал, викликач бачить лише код.
       log({ kind: "transport-failed", error })
-      throw new CommandFailure({ code: "command.unavailable" })
+      throw sent({ code: "command.unavailable" }, "unknown")
     }
-    // Відповідь, що прийшла після закриття, нікуди не йде (спека §11, інв. 12).
-    if (closedWith !== undefined) throw new CommandFailure(closedWith)
+    // Відповідь, що прийшла після закриття, нікуди не йде (спека §11, інв. 12);
+    // `run` уже пішов, тож без `ok` його доля невідома (рядок (г)).
+    if (closedWith !== undefined)
+      throw sent(
+        closedWith,
+        parsed.success && parsed.data.ok ? "applied" : "unknown"
+      )
+    // Не-конверт — те саме, що виняток транспорту (рядок (б)): до хешу й
+    // зміни сесії він не доходить.
+    if (!parsed.success) {
+      log({ kind: "transport-failed", error: parsed.error })
+      throw sent({ code: "command.unavailable" }, "unknown")
+    }
+    const response = parsed.data
     // Хеш звіряється лише після перевірки закриття (вище): відповідь закритого
     // рантайму не запускає `version`. Відповідь з частиною `version` хеш лише
     // оновлює, а зі знімком прав, що справді прийшов, не просить його вдруге:
     // він уже від сервера з новим хешем. Відмова чи збій частини `rights`
     // знімка не несуть — його перечитує хвіст за частиною в польоті (ядро даних
     // «Кеш прав клієнта» «Свіжість»).
-    const seen = () => {
-      if (typeof response.serverHash === "string")
-        core.serverHash(response.serverHash, {
-          version: hasVersionPart(request),
-          rights: rightsReceived(request, response),
-        })
-    }
+    const seen = () =>
+      core.serverHash(response.serverHash, {
+        version: hasVersionPart(request),
+        rights: rightsReceived(request, response),
+      })
     if (response.ok) {
       seen()
       staleParts(request, response.value)

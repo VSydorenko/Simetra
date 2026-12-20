@@ -100,7 +100,7 @@ interface CallFacts {
   context: CallContext
   identity: AgentIdentity
   tool: string
-  inputHash: string
+  inputHash?: string
   outcome: CallOutcome
   durationMs: number
   code?: string
@@ -372,7 +372,10 @@ function callRecord(facts: CallFacts): DiagnosticRecord {
     ...diagnosticEventBase({ requestId: facts.context.requestId }),
     name: "agent.call",
     severity: facts.outcome === "failed" ? "warn" : "info",
-    agent: { tool: facts.tool, inputHash: facts.inputHash },
+    agent: {
+      tool: facts.tool,
+      ...(facts.inputHash === undefined ? {} : { inputHash: facts.inputHash }),
+    },
     outcome: facts.outcome,
     durationMs: facts.durationMs,
     actor: diagnosticActorOf(facts.identity.claims),
@@ -484,9 +487,12 @@ async function callCatalog(
     return await catalog.call(identity.claims, tool.name, input, context)
   } catch {
     // Текст винятку агентові не йде: він може нести значення даних чи SQL.
+    // Запис тут без доказу етапу — явне `unknown` (`verify`), не повтор;
+    // читання долі не несе (спека журналу «Сервер» §5.3).
     return agentError(
       "command.internal",
-      "The tool call failed with an internal error"
+      "The tool call failed with an internal error",
+      tool.annotations.readOnlyHint ? {} : { fate: "unknown" }
     )
   }
 }
@@ -504,18 +510,24 @@ function outcome(
 
 // Ключований хеш, а не простий SHA-256: вхід із малою множиною значень
 // (id, email у фільтрі) простий хеш віддав би перебором із журналу.
+// Збій ключа чи `sign` — збій діагностики: він не змінює результату виклику
+// (запис уже міг стати, і агент мусить отримати його долю), подія йде без хешу.
 async function inputHash(
   key: Promise<CryptoKey>,
   input: unknown
-): Promise<string> {
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    await key,
-    new TextEncoder().encode(canonicalJson(input))
-  )
-  return [...new Uint8Array(signature)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("")
+): Promise<string | undefined> {
+  try {
+    const signature = await crypto.subtle.sign(
+      "HMAC",
+      await key,
+      new TextEncoder().encode(canonicalJson(input))
+    )
+    return [...new Uint8Array(signature)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("")
+  } catch {
+    return undefined
+  }
 }
 
 // Ключі об'єкта відсортовано: однаковий вхід дає однаковий хеш.

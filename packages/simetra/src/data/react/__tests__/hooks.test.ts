@@ -186,30 +186,29 @@ describe("useWriter", () => {
     expect(view.last()).toBe(writerOf(b))
     expect(view.last()).not.toBe(writerOf(a))
     act(() => holder.replace(undefined, "signed-out"))
-    // Без рантайму мутація осідає причиною закриття й нікуди не йде.
+    // Без рантайму мутація осідає причиною закриття й нікуди не йде:
+    // `run` не пішов — `not_applied`.
     const mutation = view
       .last()
       .update(TASK, key(1), {}, { expectedVersion: 1 })
-    expect(await mutation.settled).toEqual({
+    const refused = {
       ok: false,
-      error: { code: "command.unavailable", reason: "disposed" },
-    })
-    expect(await view.last().create(TASK, { title: "x" }).settled).toEqual({
-      ok: false,
-      error: { code: "command.unavailable", reason: "disposed" },
-    })
+      error: {
+        code: "command.unavailable",
+        reason: "disposed",
+        fate: "not_applied",
+      },
+    }
+    expect(await mutation.settled).toEqual(refused)
+    expect(await view.last().create(TASK, { title: "x" }).settled).toEqual(
+      refused
+    )
     expect(
       await view.last().markDeletion(TASK, key(1), true, { expectedVersion: 1 })
         .settled
-    ).toEqual({
-      ok: false,
-      error: { code: "command.unavailable", reason: "disposed" },
-    })
+    ).toEqual(refused)
     // `perform` без каталогу: закрита мутація на ціль, масив для вибору.
-    const closed = {
-      ok: false,
-      error: { code: "command.unavailable", reason: "disposed" },
-    }
+    const closed = refused
     const row = { key: key(1), expectedVersion: 1 }
     expect(
       await view.last().perform(TASK, "update", row, { values: {} }).settled

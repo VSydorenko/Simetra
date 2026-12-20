@@ -13,7 +13,6 @@ import {
   readTextField,
   sessionClaimsSchema,
   sqlstateOf,
-  type CommandError,
   type DiagnosticEvent,
   type DiagnosticRecord,
   type DiagnosticSink,
@@ -22,6 +21,13 @@ import {
 } from "simetra/model"
 import { FILE_STORE_REASON_OUTCOME, FileStoreError } from "./file-store"
 import { outsideCommand } from "./hook-context"
+import {
+  callFate,
+  keptFate,
+  withoutFate,
+  type CallFacts,
+  type MethodFate,
+} from "./write-fate"
 
 // Область виклику (спека журналу «Сервер» §5.2): кожен виклик
 // рантайму має `callId` і буфер записів; приймач отримує пакет один раз, коли
@@ -179,6 +185,8 @@ type Counts = NonNullable<DiagnosticEvent["counts"]>
 /** Що межа знає про виклик методу рантайму (Р-Ж2-5): без нього подія завершення не будується. */
 export interface CallSpec {
   method: string
+  /** Клас методу для долі запису (спека журналу «Сервер» §5.3): лише `write*` несуть `fate`. */
+  fate: MethodFate
   /** Claim анонімності провайдера каталогу (`null` — без анонімних сесій): за ним `actor` бачить гостя. */
   anonymousClaim?: string | null
   request?: CallRequest
@@ -209,6 +217,7 @@ export class CallJournal {
   #transaction: TransactionState = "none"
   #attempt = 0
   #writes = false
+  #writeCommitted = false
   #completion: DiagnosticEvent | undefined
   #claims: SessionClaims | undefined
 
@@ -335,14 +344,18 @@ export class CallJournal {
   /** Новий стан останньої транзакції; пише лише кінець оболонки. */
   markTransaction(state: TransactionState): void {
     this.#transaction = state
+    // Стала ознака (§5.3): пізніша транзакція виклику, зокрема з відкатом, не
+    // скасовує вже зафіксованого запису.
+    if (state === "committed" && this.#writes) this.#writeCommitted = true
   }
 
   /**
    * Стан останньої транзакції для події: `in-doubt` без кінця — `unknown`,
    * `begun` без `COMMIT` — `rolled_back`. `attempt` — номер спроби, `writes` —
    * ознака «транзакція запису» (від кінця оболонки, не від імені методу).
+   * `raw` і `writeCommitted` — факти для модуля долі ({@link CallFacts}).
    */
-  get transaction(): {
+  get transaction(): CallFacts & {
     state: EventTransactionState
     attempt: number
     writes: boolean
@@ -352,9 +365,12 @@ export class CallJournal {
     return {
       state:
         raw === "in-doubt" ? "unknown" : raw === "begun" ? "rolled_back" : raw,
+      raw,
+      writeCommitted: this.#writeCommitted,
       attempt: this.#attempt,
       writes: this.#writes,
-      // `COMMIT` запису надіслано, а кінець не завершився: межа ставить `commitUnknown`.
+      // `COMMIT` запису надіслано, а кінець не завершився: оголошеної відмови
+      // тут немає, будь-яке значення — `command.internal`.
       sent: raw === "in-doubt",
     }
   }
@@ -568,7 +584,7 @@ export async function inCall<T>(
     return value
   } catch (error) {
     if (spec === undefined) throw error
-    const thrown = boundary(journal, error)
+    const thrown = boundary(journal, error, spec.fate)
     journal.complete(
       completionOf(journal, spec, started, { ok: false, thrown })
     )
@@ -648,33 +664,71 @@ const storeErrorOf = (value: unknown) =>
 
 /**
  * Межа виклику (Р-Ж2-6): оголошена відмова виходить як є; стан транзакції
- * старший за клас винятку — після надісланого `COMMIT` будь-яке значення, а
- * після `committed` запису будь-яке, крім `CommandFailure` і `FileStoreError`,
- * дає `command.internal` з `commitUnknown`. `FileStoreError` після `committed`
- * виходить як є: крок, зафіксований до неї (`storage_pending_sweep` у звірці),
- * ідемпотентний, повтор безпечний. Не кидає.
+ * старший за клас винятку — після надісланого `COMMIT` будь-яке значення дає
+ * `command.internal`. `FileStoreError` — помилка звірки й прив'язки сховища
+ * поза моделлю долі: метод поза моделлю пропускає її як є, а метод запису
+ * судить як неоголошений виняток за станом виклику. Долю помилки методу
+ * запису ставить модуль долі ({@link fated}). Не кидає.
  */
-function boundary(journal: CallJournal, error: unknown): unknown {
+function boundary(
+  journal: CallJournal,
+  error: unknown,
+  method: MethodFate
+): unknown {
   const transaction = journal.transaction
-  const writeCommitted = transaction.state === "committed" && transaction.writes
   const failure = failureOf(error)
-  const store = failure === undefined ? storeErrorOf(error) : undefined
+  const store =
+    failure === undefined && method === "outside"
+      ? storeErrorOf(error)
+      : undefined
   if (!transaction.sent) {
-    if (failure !== undefined) return error
+    if (failure !== undefined) return fated(failure, method, transaction, true)
     if (store !== undefined) return error
-  }
-  const internal: CommandError = {
-    code: "command.internal",
-    ...(transaction.sent || writeCommitted
-      ? { commitUnknown: true as const }
-      : {}),
   }
   journal.write({
     name: "runtime.internal-error",
     ...(transaction.state === "none" ? {} : { attempt: transaction.attempt }),
     error,
   })
-  return new CommandFailure(internal)
+  return fated(
+    new CommandFailure({ code: "command.internal" }),
+    method,
+    transaction,
+    false
+  )
+}
+
+/**
+ * Помилка з долею (спека журналу «Сервер» §5.3): метод запису — з полем
+ * `fate` модуля долі, поза моделлю — без поля. Новий екземпляр, а не запис у
+ * помилку: оголошені відмови T3 — спільні константи, і доля одного виклику
+ * інакше перейшла б на наступні.
+ */
+function fated(
+  failure: CommandFailure,
+  method: MethodFate,
+  facts: CallFacts,
+  declared: boolean
+): CommandFailure {
+  try {
+    const { error } = failure
+    if (method === "outside") {
+      return error.fate === undefined
+        ? failure
+        : new CommandFailure(withoutFate(error))
+    }
+    const fate = keptFate(error.fate, callFate(method, facts, declared))
+    return fate === error.fate
+      ? failure
+      : new CommandFailure({ ...error, fate })
+  } catch {
+    // Помилка, що не читається (`Proxy` у полі): відмова без її полів, доля —
+    // як у неоголошеного винятку.
+    return new CommandFailure({
+      code: "command.internal",
+      ...(method === "outside" ? {} : { fate: callFate(method, facts, false) }),
+    })
+  }
 }
 
 type CallEnd = { ok: true; value: unknown } | { ok: false; thrown: unknown }

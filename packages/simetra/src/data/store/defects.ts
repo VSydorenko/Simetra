@@ -68,6 +68,8 @@ export type DefectFlag =
   | "write-back-lifts-hidden"
   /** The answer of a cancelled attempt is written. */
   | "answer-after-cancel"
+  /** The state and `retry` of a refusal ignore its fate: every refusal reads `not_applied`. */
+  | "fate-ignored"
   /** A hidden slot of the SSR snapshot carries the values of its row. */
   | "hidden-values-in-snapshot"
   /** The check after hydration re-reads no visible view. */

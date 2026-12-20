@@ -293,6 +293,7 @@ describe("data handler between catalogs A and A′", () => {
       )
       const error = errorFromWire(client, errorOf(await runWire(update())))
       expect(error).toEqual({
+        fate: "not_applied",
         code: "command.constraint",
         kind: "notNull",
         attributes,

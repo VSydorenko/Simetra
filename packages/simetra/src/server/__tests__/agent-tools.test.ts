@@ -1,24 +1,32 @@
 import {
   CommandFailure,
   COMMAND_ERROR_CODES,
+  RETRYABLE_CODES,
   type Batch,
   type CommandResult,
   type ReadQuery,
   type SessionClaims,
+  type WriteFate,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import {
   AGENT_ERROR_CODES,
   AGENT_OUTCOMES,
+  AgentUnknownObject,
+  AgentWriteRefused,
   agentError,
   agentResultToMcp,
+  createToolCaller,
+  type AgentCore,
+  type AgentOutcome,
   type AgentToolError,
   type AgentToolResult,
   type AgentToolSuccess,
 } from "../agent"
 import { createAgentToolCatalog } from "../agent-catalog"
 import type { CommandRuntime } from "../runtime"
+import { expectWriteFate, WRITE_TOOLS } from "./agent-write-fate-support"
 import { fullSink, recordsOf } from "./diagnostics-support"
 import {
   CLIENT,
@@ -236,6 +244,7 @@ describe("input narrowing (І-F3-5)", () => {
       expect(r.code).toBe("catalog.invalid-input")
       expect(r.path).toBe(path)
       expect(r.outcome).toBe("fix_input")
+      expect(r.fate).toBe("not_applied")
       expect(f.runs).toEqual([])
     }
   )
@@ -286,6 +295,7 @@ describe("input narrowing (І-F3-5)", () => {
     )
     expect(r.code).toBe("catalog.invalid-input")
     expect(r.path).toContain("limit")
+    expect(r.fate).toBeUndefined()
     expect(f.reads).toEqual([])
   })
 })
@@ -306,6 +316,7 @@ describe("rights guard through every verb (І-F3-1)", () => {
       const r = failed(await f.tools.call(claims, tool, { operations: batch }))
       expect(r.code).toBe("catalog.rights-write-refused")
       expect(r.outcome).toBe("ask_user")
+      expect(r.fate).toBe("not_applied")
       expect(f.runs).toEqual([])
     }
   )
@@ -548,6 +559,16 @@ describe("errors (Р-F3-9)", () => {
     expect(AGENT_OUTCOMES["catalog.result-too-large"]).toBe("fix_input")
   })
 
+  // Р-880-7, Р-880-8: `retry` — рівно таблиця T0, `stale-client` — `refresh`.
+  it("retry — рівно коди таблиці T0, stale-client — refresh", () => {
+    const retry = Object.entries(AGENT_OUTCOMES)
+      .filter(([, outcome]) => outcome === "retry")
+      .map(([code]) => code)
+      .sort()
+    expect(retry).toEqual([...RETRYABLE_CODES].sort())
+    expect(AGENT_OUTCOMES["command.stale-client"]).toBe("refresh")
+  })
+
   it("помилка рантайму несе вихідний CommandError без втрат", async () => {
     const error = {
       code: "command.conflict" as const,
@@ -555,6 +576,7 @@ describe("errors (Р-F3-9)", () => {
       currentVersion: 5,
       path: "ref",
       pathKind: "attribute" as const,
+      fate: "not_applied" as const,
     }
     const f = fake({ run: () => new CommandFailure(error) })
     const r = failed(
@@ -612,20 +634,126 @@ describe("errors (Р-F3-9)", () => {
     )
     expect(r.code).toBe("command.forbidden")
     expect(r.outcome).toBe("ask_user")
+    expect(r.fate).toBeUndefined()
+  })
+})
+
+// І-880-8: агент — одне правило від долі й коду.
+describe("write fate (І-880-8)", () => {
+  const writeFailing = async (
+    error: ConstructorParameters<typeof CommandFailure>[0]
+  ) =>
+    failed(
+      await fake({ run: () => new CommandFailure(error) }).tools.call(
+        claims,
+        "write",
+        { operations: [update(CLIENT)] }
+      )
+    )
+
+  // Повторювані коди: за кодом вони дали б `retry`, тож `verify` тут — лише
+  // від долі.
+  it.each([
+    ["applied", "command.unavailable"],
+    ["applied", "command.retry-exhausted"],
+    ["unknown", "command.unavailable"],
+    ["unknown", "command.retry-exhausted"],
+  ] as const)("%s з повторюваним %s дає verify", async (fate, code) => {
+    const r = await writeFailing({ code, fate })
+    expect(r.outcome).toBe("verify")
+    expect(r.fate).toBe(fate)
   })
 
-  // І-Ж2-7: невідомий COMMIT — не `retry` за кодом, а `verify`.
-  it.each(["command.unavailable", "command.internal"] as const)(
-    "commitUnknown на %s дає verify з підказкою з чотирьох частин",
+  it.each(RETRYABLE_CODES)(
+    "not_applied з повторюваним %s дає retry",
     async (code) => {
-      const f = fake({
-        run: () => new CommandFailure({ code, commitUnknown: true }),
+      const r = await writeFailing({ code, fate: "not_applied" })
+      expect(r.outcome).toBe("retry")
+      expect(r.fate).toBe("not_applied")
+    }
+  )
+
+  it("not_applied з неповторюваним кодом — за кодом, без retry", async () => {
+    const r = await writeFailing({
+      code: "command.internal",
+      fate: "not_applied",
+    })
+    expect(r.outcome).toBe("ask_user")
+  })
+
+  it("stale-client: not_applied — refresh, applied — verify", async () => {
+    const refused = await writeFailing({
+      code: "command.stale-client",
+      fate: "not_applied",
+    })
+    expect(refused.outcome).toBe("refresh")
+    const stands = await writeFailing({
+      code: "command.stale-client",
+      fate: "applied",
+    })
+    expect(stands.outcome).toBe("verify")
+  })
+
+  it("stale-client читання — refresh", async () => {
+    const f = fake({
+      read: () => {
+        throw new CommandFailure({ code: "command.stale-client" })
+      },
+    })
+    const r = failed(
+      await f.tools.call(claims, "read", { query: { object: CLIENT, id: ID } })
+    )
+    expect(r.outcome).toBe("refresh")
+    expect(r.fate).toBeUndefined()
+  })
+
+  // Спека журналу «Сервер» §5.3: поля немає — доказу немає.
+  it("помилка запису без fate — unknown і verify", async () => {
+    const r = await writeFailing({ code: "command.unavailable" })
+    expect(r.fate).toBe("unknown")
+    expect(r.outcome).toBe("verify")
+  })
+
+  // Чуже значення поля з повторюваним кодом дало б `retry` — дубль запису.
+  it("помилка запису з fate поза WRITE_FATES — unknown і verify", async () => {
+    const r = await writeFailing({
+      code: "command.unavailable",
+      fate: "maybe" as never,
+    })
+    expect(r.fate).toBe("unknown")
+    expect(r.outcome).toBe("verify")
+  })
+
+  // Шов з рантаймом: долю ставить межа T3, а не фікстура тесту.
+  it("відмова справжнього рантайму на записі — not_applied і результат за кодом", async () => {
+    const { runtime } = await setup()
+    const r = failed(
+      await createAgentToolCatalog({ runtime }).call(claims, "write", {
+        operations: [{ ...create, values: { ...create.values, ghost: 1 } }],
       })
-      const r = failed(
-        await f.tools.call(claims, "write", { operations: [update(CLIENT)] })
-      )
-      expect(r.code).toBe(code)
-      expect(r.outcome).toBe("verify")
+    )
+    expect(r.fate).toBe("not_applied")
+    expect(r.outcome).toBe(AGENT_OUTCOMES[r.code])
+    expect(r.outcome).not.toBe("verify")
+  })
+
+  it("помилка читання з повторюваним кодом — retry без fate", async () => {
+    const f = fake({
+      read: () => {
+        throw new CommandFailure({ code: "command.unavailable" })
+      },
+    })
+    const r = failed(
+      await f.tools.call(claims, "read", { query: { object: CLIENT, id: ID } })
+    )
+    expect(r.outcome).toBe("retry")
+    expect(r.fate).toBeUndefined()
+  })
+
+  it.each(["command.unavailable", "command.internal"] as const)(
+    "unknown на %s — підказка з чотирьох частин",
+    async (code) => {
+      const r = await writeFailing({ code, fate: "unknown" })
       expect(r.hint).toMatch(/may or may not have been saved/)
       expect(r.hint).toMatch(/blind retry may duplicate/)
       expect(r.hint).toMatch(/Read the affected objects by key/)
@@ -634,14 +762,202 @@ describe("errors (Р-F3-9)", () => {
     }
   )
 
-  it("command.unavailable без commitUnknown лишається retry", async () => {
-    const f = fake({
-      run: () => new CommandFailure({ code: "command.unavailable" }),
-    })
+  it("applied — підказка «запис стоїть: прочитай, не повторюй»", async () => {
+    const r = await writeFailing({ code: "command.internal", fate: "applied" })
+    expect(r.hint).toMatch(/write is saved/)
+    expect(r.hint).toMatch(/Do not repeat the call/)
+    expect(r.hint).toMatch(/Read the affected objects by key/)
+    expect(r.hint).toContain("command.internal")
+    expect(r.hint).toMatch(/requestId/)
+  })
+
+  // Межа ядра: `toJson` після `run` кидає — запис стоїть.
+  it("виняток після run у ядрі — command.internal з applied", async () => {
+    const throwing = {
+      rows: [
+        {
+          get ref(): string {
+            throw new Error("boom secret")
+          },
+        },
+      ],
+      changes: [],
+      epoch: "e",
+      reconciliation: [null],
+    } as unknown as CommandResult
+    const f = fake({ run: () => throwing })
     const r = failed(
       await f.tools.call(claims, "write", { operations: [update(CLIENT)] })
     )
-    expect(r.outcome).toBe("retry")
+    expect(r.code).toBe("command.internal")
+    expect(r.fate).toBe("applied")
+    expect(r.outcome).toBe("verify")
+    expect(JSON.stringify(r)).not.toContain("boom secret")
+    expect(f.runs).toHaveLength(1)
+  })
+
+  // Межа шару інструментів: `execute` повернув значення, а рендер кидає.
+  it("виняток після execute у шарі інструментів — command.internal з applied", async () => {
+    const core = {
+      execute: async () => ({
+        rows: [{ ref: 1n }],
+        changes: [],
+        epoch: "e",
+      }),
+    } as unknown as AgentCore
+    const call = createToolCaller({
+      core,
+      catalog: () => catalog,
+      maxResultChars: 44_000,
+    })
+    const r = failed(
+      await call(claims, "remove", { operations: [mark(CLIENT)] })
+    )
+    expect(r.code).toBe("command.internal")
+    expect(r.fate).toBe("applied")
+    expect(r.outcome).toBe("verify")
+  })
+})
+
+// Інваріант долі (спека журналу «Сервер» §5.3): кожна помилка інструмента
+// запису несе `fate`, а `outcome` — від долі й `isRetryable` T0. Тут — шляхи
+// шару інструментів; виняток поза шаром і відмова контексту йдуть через
+// `callCatalog` у `shell/mcp/__tests__/entry.test.ts`.
+describe("every write-tool error carries fate", () => {
+  it("the write tools are write and remove", () => {
+    expect(WRITE_TOOLS).toEqual(["write", "remove"])
+  })
+
+  const inputs: Record<string, unknown> = {
+    write: { operations: [update(CLIENT)] },
+    remove: { operations: [mark(CLIENT)] },
+  }
+  const callerOver = (core: Partial<AgentCore>) =>
+    createToolCaller({
+      core: core as AgentCore,
+      catalog: () => catalog,
+      maxResultChars: 44_000,
+    })
+  const throwing = (error: unknown) =>
+    callerOver({
+      execute: async () => {
+        throw error
+      },
+    })
+
+  type Row = [
+    string,
+    () => ReturnType<typeof createToolCaller>,
+    "invalid" | "valid",
+    { code: string; fate: WriteFate; outcome: AgentOutcome },
+  ]
+  const rows: Row[] = [
+    [
+      "invalid input",
+      () => throwing(new Error("execute must not be reached")),
+      "invalid",
+      {
+        code: "catalog.invalid-input",
+        fate: "not_applied",
+        outcome: "fix_input",
+      },
+    ],
+    [
+      "CommandFailure not_applied, retryable code",
+      () =>
+        throwing(
+          new CommandFailure({ code: "command.busy", fate: "not_applied" })
+        ),
+      "valid",
+      { code: "command.busy", fate: "not_applied", outcome: "retry" },
+    ],
+    [
+      "CommandFailure not_applied, code without retry",
+      () =>
+        throwing(
+          new CommandFailure({ code: "command.conflict", fate: "not_applied" })
+        ),
+      "valid",
+      { code: "command.conflict", fate: "not_applied", outcome: "fix_input" },
+    ],
+    [
+      "CommandFailure applied, retryable code",
+      () =>
+        throwing(new CommandFailure({ code: "command.busy", fate: "applied" })),
+      "valid",
+      { code: "command.busy", fate: "applied", outcome: "verify" },
+    ],
+    [
+      "CommandFailure without fate, retryable code",
+      () => throwing(new CommandFailure({ code: "command.unavailable" })),
+      "valid",
+      { code: "command.unavailable", fate: "unknown", outcome: "verify" },
+    ],
+    [
+      "AgentWriteRefused",
+      () => throwing(new AgentWriteRefused(RIGHTS)),
+      "valid",
+      {
+        code: "catalog.rights-write-refused",
+        fate: "not_applied",
+        outcome: "ask_user",
+      },
+    ],
+    [
+      "AgentUnknownObject from execute",
+      () => throwing(new AgentUnknownObject(CLIENT)),
+      "valid",
+      {
+        code: "catalog.unknown-object",
+        fate: "not_applied",
+        outcome: "fix_input",
+      },
+    ],
+    [
+      "a result that cannot be built after execute",
+      () =>
+        callerOver({
+          execute: async () => ({
+            rows: [{ ref: 1n }],
+            changes: [],
+            epoch: "e",
+          }),
+        }),
+      "valid",
+      { code: "command.internal", fate: "applied", outcome: "verify" },
+    ],
+  ]
+
+  it.each(
+    WRITE_TOOLS.flatMap((tool) =>
+      rows.map(
+        ([label, caller, input, expected]) =>
+          [tool, label, caller, input, expected] as const
+      )
+    )
+  )("%s: %s", async (tool, _, caller, input, expected) => {
+    const r = failed(
+      await caller()(
+        claims,
+        tool,
+        input === "invalid" ? { bogus: 1 } : inputs[tool]
+      )
+    )
+    expectWriteFate(r, expected)
+  })
+
+  // Читання долі не несе: доля невідомого об'єкта — лише на записі.
+  it("describe of an unknown object carries no fate", async () => {
+    const r = failed(
+      await callerOver({
+        describe: () => {
+          throw new AgentUnknownObject(CLIENT)
+        },
+      })(claims, "describe", { object: CLIENT })
+    )
+    expect(r.code).toBe("catalog.unknown-object")
+    expect(r.fate).toBeUndefined()
+    expect(r.outcome).toBe("fix_input")
   })
 })
 
@@ -789,7 +1105,18 @@ describe("the call context of the host boundary", () => {
     )
     expect(r.code).toBe("command.invalid")
     expect(r.error?.reason).toBe("request-id")
+    expect(r.fate).toBe("not_applied")
     expect(seen).toEqual([{ requestId: "has space" }])
+    const read = failed(
+      await tools.call(
+        claims,
+        "read",
+        { query: { object: CLIENT, id: ID } },
+        { requestId: "has space" }
+      )
+    )
+    expect(read.code).toBe("command.invalid")
+    expect(read.fate).toBeUndefined()
   })
 
   it("agentResultToMcp puts the requestId in _meta and in an error", () => {

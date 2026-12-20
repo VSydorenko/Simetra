@@ -19,6 +19,7 @@ import type {
 } from "../types"
 import { REREAD_TIMEOUT_MS } from "../writer"
 import { isValued, same, type AnyMutationStatus } from "./core-support"
+import { judgedRetry, judgedState, retryAfterApplied } from "./write-fate-judge"
 
 /*
  * Модель запису ядра: власний журнал викликів моделі й спроб, які вони дали.
@@ -1381,14 +1382,6 @@ export function createWriteModel(deps: WriteModelDeps) {
     if (current(made).result === undefined) current(made).cancelled = true
   }
 
-  /** The refusal state of a code in the journal (§7.3). */
-  const refusedState = (code: string) =>
-    code === "command.conflict"
-      ? "conflict"
-      : code === "command.unavailable"
-        ? "unknown"
-        : "failed"
-
   /**
    * Ж3 «жодної загубленої правки» (§6.5, §7.1, §7.2 п. 10) на кожній
    * перевірці: кожен виклик — рівно в одному стані, і статус хоста та
@@ -1485,15 +1478,11 @@ export function createWriteModel(deps: WriteModelDeps) {
         continue
       }
       // Відмова лишається в журналі з діями свого стану, доки користувач не
-      // діє (§6.5). Локальна (без `run`) — `conflict` розбіжної бази чи
-      // `failed`: перечитування бази без доказу (`command.unavailable`) —
-      // не `unknown`, сервер нічого не отримав (§7.1).
-      const want =
-        a.runs.length === 0
-          ? error.code === "command.conflict"
-            ? "conflict"
-            : "failed"
-          : refusedState(error.code)
+      // діє (§6.5); стан і `retry` — з долі, яку записав сервер моделі.
+      // Локальна (без `run`) — `not_applied`: сервер нічого не отримав.
+      const twice = retryAfterApplied(c.attempts, !!statusOf(a)?.retry)
+      if (twice !== undefined) flag(`${at}: Ж3: ${twice}`)
+      const want = judgedState(a, error.code)
       const status = state(c, a, "refused", [want])
       expected.add(a.id)
       const m = inCore.get(a.id)
@@ -1509,6 +1498,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       const rows = deps.rowsOf(c.key)
       const retry =
         want === "failed" &&
+        judgedRetry(a, error.code) &&
         !c.erased &&
         rows.every((r) => r.state !== "removed" && r.state !== "hidden")
       if (

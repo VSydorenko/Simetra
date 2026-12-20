@@ -461,6 +461,7 @@ export function commandsCases(
         })
       )
     ).toEqual({
+      fate: "not_applied",
       code: "command.conflict",
       reason: "version",
       currentVersion: updatedVersion,
@@ -522,7 +523,11 @@ export function commandsCases(
           mark: true,
         })
       )
-    ).toEqual({ code: "command.forbidden", reason: "role-in-use" })
+    ).toEqual({
+      fate: "not_applied",
+      code: "command.forbidden",
+      reason: "role-in-use",
+    })
     expect(await rowOf("org_roles", role.id)).toMatchObject({
       deletion_mark: false,
     })
@@ -540,7 +545,11 @@ export function commandsCases(
           assign(org.id, admin().member, { archetype: TICKET_WRITER_ID }, id)
         )
       )
-    ).toEqual({ code: "command.forbidden", reason: "escalation" })
+    ).toEqual({
+      fate: "not_applied",
+      code: "command.forbidden",
+      reason: "escalation",
+    })
     const core = statements.findIndex((s) =>
       s.text.includes("org_role_assignments_save")
     )
@@ -570,7 +579,11 @@ export function commandsCases(
           )
         )
       )
-    ).toEqual({ code: "command.forbidden", reason: "escalation" })
+    ).toEqual({
+      fate: "not_applied",
+      code: "command.forbidden",
+      reason: "escalation",
+    })
     expect(await rowOf("org_role_assignments", id)).toBe(undefined)
   })
 
@@ -596,7 +609,11 @@ export function commandsCases(
       .version as number
     expect(
       await refusal(rt.run(last.people.holder!.session, unassign(own, version)))
-    ).toEqual({ code: "command.forbidden", reason: "last-full-access" })
+    ).toEqual({
+      fate: "not_applied",
+      code: "command.forbidden",
+      reason: "last-full-access",
+    })
     expect(await holdersOf(last.id)).toEqual([last.people.holder!.user])
   })
 
@@ -641,6 +658,7 @@ export function commandsCases(
       table: string
     ) => {
       expect(await refusal(rt.run(admin().session, batch))).toEqual({
+        fate: "not_applied",
         code: "command.forbidden",
         reason: "no-right",
       })
@@ -847,6 +865,7 @@ export function commandsCases(
           ])
         )
       ).toEqual({
+        fate: "not_applied",
         code: "command.constraint",
         kind: "unique",
         object: MEMBERS,
@@ -869,7 +888,11 @@ export function commandsCases(
       ).toEqual({ rows: [] })
       expect(
         await refusal(rt.run(actor().session, await updateOf(away.ticket)))
-      ).toEqual({ code: "command.forbidden", reason: "no-right" })
+      ).toEqual({
+        fate: "not_applied",
+        code: "command.forbidden",
+        reason: "no-right",
+      })
       expect(await rowOf(TICKET_TABLE, away.ticket)).toMatchObject({
         description: "",
       })

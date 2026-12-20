@@ -5,6 +5,7 @@ import {
   TABULAR_LINES_MAX,
   catalogIndex,
   dataResponseSchema,
+  runResponseSchema,
   diagnosticEventSchema,
   pathFromWire,
   pathToWire,
@@ -22,7 +23,7 @@ import {
 } from "simetra/model"
 import { describe, expect, it, vi } from "vitest"
 import { checkCompatibility } from "../compatibility"
-import { createDataHandler } from "../data-handler"
+import { createDataHandler as createRawHandler } from "../data-handler"
 import { prepareInput } from "../phase"
 import type { RequestOrigin } from "../origin"
 import type { CommandRuntime } from "../runtime"
@@ -177,6 +178,35 @@ function counted(runtime: CommandRuntime) {
   return { runtime: wrapped, calls }
 }
 
+/** Тип запиту з сирого конверта тесту; вхід, що кидає при читанні, — не запис. */
+function isRunRequest(request: unknown): boolean {
+  try {
+    return (
+      (request as { request?: { type?: unknown } } | null)?.request?.type ===
+      "run"
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Обробник під тестом: кожна відповідь проходить схему за типом запиту —
+ * `run` схемою відповіді запису (помилка без `fate` не пройде), решта —
+ * схемою читання (поле `fate` не пройде).
+ */
+function createDataHandler(...args: Parameters<typeof createRawHandler>) {
+  const handle = createRawHandler(...args)
+  return async (...call: Parameters<typeof handle>): Promise<DataResponse> => {
+    const response = await handle(...call)
+    const schema = isRunRequest(call[1])
+      ? runResponseSchema
+      : dataResponseSchema
+    expect(schema.parse(response)).toStrictEqual(response)
+    return response
+  }
+}
+
 async function harness(
   override?: Override,
   objectModules?: Record<string, ObjectModule<object>>
@@ -191,9 +221,8 @@ async function harness(
   return { db, calls, log, handle, runtime: wrapped }
 }
 
-/** Відповідь проходить схему конверта й несе `serverHash` каталогу. */
+/** Відповідь несе `serverHash` каталогу (схему судить обгортка обробника). */
 function checkedResponse(response: DataResponse): DataResponse {
-  expect(dataResponseSchema.parse(response)).toStrictEqual(response)
   expect(response.serverHash).toBe(HASH)
   return response
 }
@@ -261,7 +290,11 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       "inProcess + run — forbidden",
       runOf(createClient),
       IN_PROCESS,
-      { code: "command.forbidden", reason: LIMIT_REASONS.origin },
+      {
+        fate: "not_applied",
+        code: "command.forbidden",
+        reason: LIMIT_REASONS.origin,
+      },
     ],
     [
       "без заголовків — forbidden",
@@ -292,13 +325,18 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       "пакет понад BATCH_MAX — batch-too-large без path",
       batchOf(Array.from({ length: BATCH_MAX + 1 }, () => deleteLink)),
       HTTP,
-      { code: "command.invalid", reason: LIMIT_REASONS.batchTooLarge },
+      {
+        fate: "not_applied",
+        code: "command.invalid",
+        reason: LIMIT_REASONS.batchTooLarge,
+      },
     ],
     [
       "ТЧ понад межу — <id ТЧ> з object",
       runOf(overflowing),
       HTTP,
       {
+        fate: "not_applied",
         code: "command.invalid",
         reason: LIMIT_REASONS.tabularTooLarge,
         path: SECTION,
@@ -311,6 +349,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       batchOf([deleteLink, overflowing]),
       HTTP,
       {
+        fate: "not_applied",
         code: "command.invalid",
         reason: LIMIT_REASONS.tabularTooLarge,
         path: SECTION,
@@ -323,6 +362,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       runOf({ action: "delete", object: link.id, id: ID }),
       HTTP,
       {
+        fate: "not_applied",
         code: "command.invalid",
         path: "expectedVersion",
         pathKind: "structural",
@@ -334,6 +374,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       batchOf([deleteLink, { action: "delete", object: client.id, id: ID }]),
       HTTP,
       {
+        fate: "not_applied",
         code: "command.invalid",
         path: "expectedVersion",
         pathKind: "structural",
@@ -349,7 +390,12 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
         expectedVersion: 1,
       }),
       HTTP,
-      { code: "command.invalid", path: "object", pathKind: "structural" },
+      {
+        fate: "not_applied",
+        code: "command.invalid",
+        path: "object",
+        pathKind: "structural",
+      },
     ],
     // Старий запит — нове розгортання: вкладка перезавантажується (без шимів).
     [
@@ -389,6 +435,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       { ...runOf({ ...createClient, object: UNKNOWN }, {}), subject: "user-2" },
       HTTP,
       {
+        fate: "not_applied",
         code: "command.unauthenticated",
         reason: LIMIT_REASONS.sessionChanged,
       },
@@ -407,25 +454,25 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       "невідомий UUID об'єкта",
       runOf({ ...createClient, object: UNKNOWN }),
       HTTP,
-      { code: "command.stale-client", object: UNKNOWN },
+      { fate: "not_applied", code: "command.stale-client", object: UNKNOWN },
     ],
     [
       "операція без запису в kernels",
       runOf(createClient, {}),
       HTTP,
-      { code: "command.stale-client", object: client.id },
+      { fate: "not_applied", code: "command.stale-client", object: client.id },
     ],
     [
       "пакет з однією несумісною операцією — відмова цілком",
       batchOf([deleteLink, createClient], { [link.id]: link.kernelHash }),
       HTTP,
-      { code: "command.stale-client", object: client.id },
+      { fate: "not_applied", code: "command.stale-client", object: client.id },
     ],
     ...HOSTILE.map((name): [string, unknown, RequestOrigin, object] => [
       `run: вороже ім'я ${name}`,
       runOf({ ...createClient, values: { [name]: "x" } }),
       HTTP,
-      { code: "command.stale-client", object: client.id },
+      { fate: "not_applied", code: "command.stale-client", object: client.id },
     ]),
   ])("%s", async (_, request, origin, expected) => {
     const { db, calls, handle } = await harness()
@@ -521,7 +568,10 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       runOf(createClient),
       HTTP
     )
-    expect(errorOf(response)).toStrictEqual({ code: "command.unauthenticated" })
+    expect(errorOf(response)).toStrictEqual({
+      code: "command.unauthenticated",
+      fate: "not_applied",
+    })
     expect(calls).toStrictEqual({ run: 0, read: 0, readParts: 0 })
     expect(db.calls).toStrictEqual([])
   })
@@ -539,9 +589,11 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
     }
     const response = await handle(session, envelope(request), IN_PROCESS)
     expect(reads).toBeGreaterThan(1)
+    // Розібраний запит — запис, тож відмова повторної звірки несе долю.
     expect(errorOf(response)).toStrictEqual({
       code: "command.forbidden",
       reason: LIMIT_REASONS.origin,
+      fate: "not_applied",
     })
     expect(calls).toStrictEqual({ run: 0, read: 0, readParts: 0 })
     expect(db.calls).toStrictEqual([])
@@ -1076,6 +1128,7 @@ describe("createDataHandler: steps 4–6", () => {
       path: "status_col",
       pathKind: "attribute",
       object: sample.id,
+      fate: "not_applied",
     })
     expect(calls).toStrictEqual({ run: 0, read: 0, readParts: 0 })
   })
@@ -1112,17 +1165,24 @@ describe("createDataHandler: steps 4–6", () => {
         HTTP
       )
     )
-    expect(error).toStrictEqual({ code: "command.internal" })
+    // Дефект мапінгу до виклику методу: запису не було.
+    expect(error).toStrictEqual({
+      code: "command.internal",
+      fate: "not_applied",
+    })
     expect(log.causes()).toHaveLength(1)
     expect(calls).toStrictEqual({ run: 0, read: 0, readParts: 0 })
   })
 
   const SECRET = "relation secret_table does not exist"
-  it.each<[string, Partial<CommandRuntime>, unknown]>([
+  // Доля внутрішньої помилки запису — за етапом: відмова методу без поля
+  // (чужий рантайм) — `unknown`, виняток після значення методу — `applied`.
+  it.each<[string, Partial<CommandRuntime>, unknown, object]>([
     [
       "readParts throws a plain Error",
       { readParts: () => Promise.reject(new Error(SECRET)) },
       readOf({}),
+      {},
     ],
     [
       "a part error with a field outside the wire error",
@@ -1139,16 +1199,19 @@ describe("createDataHandler: steps 4–6", () => {
           }),
       },
       readOf({}),
+      {},
     ],
     [
       "readParts returns a part without an outcome",
       { readParts: () => Promise.resolve({ epoch: null, items: [] }) },
       readOf({}),
+      {},
     ],
     [
       "run throws a plain Error",
       { run: () => Promise.reject(new Error(SECRET)) },
       runOf(createClient),
+      { fate: "unknown" },
     ],
     [
       "run rows do not match the operations",
@@ -1162,6 +1225,7 @@ describe("createDataHandler: steps 4–6", () => {
           }),
       },
       runOf(createClient),
+      { fate: "applied" },
     ],
     [
       "a CommandFailure with a field outside the wire error",
@@ -1175,18 +1239,138 @@ describe("createDataHandler: steps 4–6", () => {
           ),
       },
       runOf(createClient),
+      { fate: "unknown" },
     ],
-  ])("%s — command.internal without text, logged", async (_, fake, request) => {
-    const { runtime } = await harness()
+  ])(
+    "%s — command.internal without text, logged",
+    async (_, fake, request, fate) => {
+      const { runtime } = await harness()
+      const log = handlerRecorder()
+      const handle = createDataHandler(viewKeeping(runtime, fake), {
+        diagnostics: log.diagnostics,
+      })
+      const response = await handle(session, request, HTTP)
+      expect(errorOf(response)).toStrictEqual({
+        code: "command.internal",
+        ...fate,
+      })
+      expect(JSON.stringify(response)).not.toContain("secret")
+      expect(log.causes()).toHaveLength(1)
+    }
+  )
+
+  // Виняток `withRequest` — до `handle`, метод не викликано: конверт запису
+  // несе `not_applied` (позиція доводить, що виклику не було), читання — без
+  // поля. Обидва рядки разом тримають і долю, і умову «це запис».
+  it.each<[string, unknown, object]>([
+    ["a write", runOf(createClient), { fate: "not_applied" }],
+    ["a read", readOf({}), {}],
+  ])(
+    "withRequest that throws on %s is command.internal before the call",
+    async (_, request, fate) => {
+      const { runtime, calls } = await harness()
+      const log = handlerRecorder()
+      const handle = createDataHandler(
+        {
+          ...runtime,
+          withRequest: () => {
+            throw new Error(SECRET)
+          },
+        },
+        { diagnostics: log.diagnostics }
+      )
+      const response = await handle(session, request, HTTP)
+      expect(errorOf(response)).toStrictEqual({
+        code: "command.internal",
+        ...fate,
+      })
+      expect(calls).toStrictEqual({ run: 0, read: 0, readParts: 0 })
+      expect(log.causes()).toHaveLength(1)
+    }
+  )
+
+  // І-880-4 (серверна половина): `create` зафіксовано, кодування рядка
+  // відповіді падає — помилка несе `applied`, тож клієнт не повторить запис.
+  it("a committed create whose row fails to encode is command.internal with fate applied", async () => {
+    const { runtime, db } = await harness()
     const log = handlerRecorder()
-    const handle = createDataHandler(viewKeeping(runtime, fake), {
-      diagnostics: log.diagnostics,
+    const handle = createDataHandler(
+      viewKeeping(runtime, {
+        run: async (...args) => {
+          const result = await runtime.run(...args)
+          return {
+            ...result,
+            rows: result.rows.map((row) => ({
+              ...row,
+              version: "not a number",
+            })),
+          }
+        },
+      }),
+      { diagnostics: log.diagnostics }
+    )
+    const response = await handle(session, runOf(createClient), HTTP)
+    expect(db.calls).toContainEqual(expect.objectContaining({ text: "COMMIT" }))
+    expect(errorOf(response)).toStrictEqual({
+      code: "command.internal",
+      fate: "applied",
     })
-    const response = await handle(session, request, HTTP)
-    expect(errorOf(response)).toStrictEqual({ code: "command.internal" })
-    expect(JSON.stringify(response)).not.toContain("secret")
     expect(log.causes()).toHaveLength(1)
   })
+
+  // Р-880-11: запит уже передано методу — відмову, долі якої не прочитати,
+  // обробник не робить `not_applied`.
+  it.each<[string, () => unknown, string]>([
+    ["a revoked Proxy", revoked, "command.internal"],
+    [
+      "a CommandFailure whose fate is not a write fate",
+      () =>
+        new CommandFailure({
+          code: "command.unavailable",
+          fate: "maybe" as never,
+        }),
+      "command.unavailable",
+    ],
+    [
+      "a CommandFailure whose fate getter throws",
+      () =>
+        new CommandFailure(
+          Object.defineProperty({ code: "command.unavailable" }, "fate", {
+            get() {
+              throw new Error("getter")
+            },
+            enumerable: true,
+          }) as never
+        ),
+      "command.internal",
+    ],
+  ])("a run rejected with %s is fate unknown", async (_, make, code) => {
+    const { runtime } = await harness()
+    const handle = createDataHandler(
+      viewKeeping(runtime, { run: () => Promise.reject(make()) })
+    )
+    expect(
+      errorOf(await handle(session, runOf(createClient), HTTP))
+    ).toStrictEqual({ code, fate: "unknown" })
+  })
+
+  it.each(["applied", "not_applied", "unknown"] as const)(
+    "the fate %s of a refusal of the runtime crosses the wire as is",
+    async (fate) => {
+      const { runtime } = await harness()
+      const handle = createDataHandler(
+        viewKeeping(runtime, {
+          run: () =>
+            Promise.reject(
+              new CommandFailure({ code: "command.unavailable", fate })
+            ),
+        })
+      )
+      expect(
+        errorOf(await handle(session, runOf(createClient), HTTP))
+      ).toStrictEqual({ code: "command.unavailable", fate })
+    }
+  )
 
   it("version is frozen: a caller that mutates it does not change later responses", async () => {
     const { handle } = await harness()
@@ -1447,6 +1631,7 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
       code: "command.invalid",
       path,
       pathKind: "structural",
+      fate: "not_applied",
     })
   })
 })
@@ -1559,6 +1744,7 @@ describe("expectedValues in wire form", () => {
       )
     ).toStrictEqual({
       code: "command.invalid",
+      fate: "not_applied",
       path: "expectedValues.region_id",
       pathKind: "expectedValues",
       object: link.id,
@@ -1774,7 +1960,6 @@ describe("createDataHandler: requestId and the data.request event", () => {
     async (_, fake, request, origin, claims, outcome) => {
       const { handle, sink } = await recorded(fake)
       const response = await handle(claims as never, request, origin, CONTEXT)
-      expect(dataResponseSchema.parse(response)).toStrictEqual(response)
       expect(response.requestId).toBe(CONTEXT.requestId)
       const events = sink.events()
       expect(events).toHaveLength(1)

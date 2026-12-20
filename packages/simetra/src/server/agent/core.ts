@@ -1,11 +1,12 @@
-import type {
-  Batch,
-  CommandResult,
-  RuntimeCatalog,
-  MetadataRef,
-  ServerReadQuery,
-  ReadResult,
-  SessionClaims,
+import {
+  CommandFailure,
+  type Batch,
+  type CommandResult,
+  type RuntimeCatalog,
+  type MetadataRef,
+  type ServerReadQuery,
+  type ReadResult,
+  type SessionClaims,
 } from "simetra/model"
 import {
   describeObject,
@@ -54,7 +55,8 @@ export interface AgentCoreOptions {
  * The core of the agent tool catalog: data in JSON form, with no presentation
  * limits. It calls only the command runtime methods; there is no other path to
  * the database. A refusal is the runtime's `CommandFailure`, the guard's
- * `AgentWriteRefused` or `AgentUnknownObject`.
+ * `AgentWriteRefused` or `AgentUnknownObject`; a failure after `run`
+ * returned is `command.internal` with `fate: "applied"`.
  */
 export interface AgentCore {
   /** Without a name: every catalog object; with a name: that object's description. */
@@ -100,7 +102,14 @@ export function createAgentCore(options: AgentCoreOptions): AgentCore {
       })
       if (refusal !== undefined) throw new AgentWriteRefused(refusal.object)
       const result: CommandResult = await runtime.run(session, batch)
-      return toJson(result)
+      // `run` повернув значення: запис стоїть, тож виняток далі — `applied`
+      // (спека журналу «Сервер» §5.3), інакше агент повторив би пакет і дав
+      // другий корінь. Текст винятку не йде: він може нести значення даних.
+      try {
+        return toJson(result)
+      } catch {
+        throw new CommandFailure({ code: "command.internal", fate: "applied" })
+      }
     },
   }
 }

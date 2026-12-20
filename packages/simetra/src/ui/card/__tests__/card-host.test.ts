@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog, SourceAdapter } from "simetra/model"
 import { writerOf } from "simetra/data"
 import { DataRuntimeProvider, useRow } from "simetra/data/react"
-import { failed } from "../../../data/__tests__/support"
+import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import { JOURNAL_MAX } from "../../../data/store/types"
@@ -276,7 +276,11 @@ async function reach(
 ) {
   const save = await editAndSave(o, via, "mine")
   if (state === "conflict") await foreignChange(o, { title: "theirs" })
-  else o.wire.replies.push(failed({ code: "command.forbidden" }))
+  // ЗП-1: повторюваний код, тож ядро дає `retry`, і «Повторити» є.
+  else
+    o.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
   await save()
   expect(o.draft.current?.state ?? draftState(o.c)).toBe(state)
 }
@@ -578,12 +582,17 @@ describe("useCardDraft — запис", () => {
     expect(o.blocks.at(-1)).toBe(false)
   })
 
-  it("failed лишає правки; command.invalid з path — біля поля; «Скасувати» — один кадр", async () => {
+  it("ЗП-1: failed лишає правки; command.invalid з path — біля поля; без «Повторити»; «Скасувати» — один кадр", async () => {
     const o = await opened()
     type(o.c, "title", "bad")
     type(o.c, "notes", "kept")
     o.wire.replies.push(
-      failed({ code: "command.invalid", path: "title", pathKind: "attribute" })
+      failedWrite({
+        code: "command.invalid",
+        path: "title",
+        pathKind: "attribute",
+        fate: "not_applied",
+      })
     )
     click(o.c, "action.save")
     await flush()
@@ -598,7 +607,9 @@ describe("useCardDraft — запис", () => {
         ?.getAttribute("data-field-error")
     ).toBe("command.invalid")
     expect(slot(o.c, "notes").querySelector("[data-field-error]")).toBeNull()
-    expect(button(o.c, "action.retry")).toBeDefined()
+    // Неповторюваний код: ядро не дає `retry`, тож кнопки немає зовсім.
+    expect(button(o.c, "action.retry")).toBeUndefined()
+    expect(button(o.c, "action.cancel")).toBeDefined()
     const before = o.frames.length
     click(o.c, "action.cancel")
     expect(o.frames.length).toBe(before + 1)
@@ -616,7 +627,12 @@ describe("useCardDraft — запис", () => {
     const o = await opened()
     type(o.c, "title", "bad")
     o.wire.replies.push(
-      failed({ code: "command.invalid", path: "title", pathKind: "structural" })
+      failedWrite({
+        code: "command.invalid",
+        path: "title",
+        pathKind: "structural",
+        fate: "not_applied",
+      })
     )
     click(o.c, "action.save")
     await flush()
@@ -638,10 +654,12 @@ describe("useCardDraft — запис", () => {
     expect(button(o.c, "action.save")?.disabled).toBe(false)
   })
 
-  it("failed — «Повторити» шле мутацію ще раз і переносить базу", async () => {
+  it("ЗП-1: failed з повторюваним кодом — «Повторити» шле мутацію ще раз і переносить базу", async () => {
     const o = await opened()
     type(o.c, "title", "again")
-    o.wire.replies.push(failed({ code: "command.forbidden" }))
+    o.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
     click(o.c, "action.save")
     await flush()
     expect(draftState(o.c)).toBe("failed")
@@ -651,6 +669,22 @@ describe("useCardDraft — запис", () => {
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "again" })
     expect(draftState(o.c)).toBe("idle")
     expect(o.blocks.at(-1)).toBe(false)
+  })
+
+  it("ЗП-1: failed з неповторюваним кодом — retry() хука нічого не шле", async () => {
+    const o = await opened({ probe: true })
+    const save = await editAndSave(o, "probe", "denied")
+    o.wire.replies.push(
+      failedWrite({ code: "command.forbidden", fate: "not_applied" })
+    )
+    await save()
+    expect(o.draft.current.state).toBe("failed")
+    expect(o.draft.current.canRetry).toBe(false)
+    const sent = runs(o).length
+    act(() => o.draft.current.retry())
+    await flush()
+    expect(runs(o)).toHaveLength(sent)
+    expect(o.draft.current.state).toBe("failed")
   })
 
   it("unknown — «Скасувати показ» (dismiss); чернетка лишається", async () => {
@@ -790,6 +824,7 @@ describe("useCardDraft — перечитування і відмова стан
     expect(button(o.c, "action.save")?.disabled).toBe(false)
   })
 
+  // ЗП-1: відмова до журналу (`refused`) — «Повторити» активна й шле нову спробу.
   it("журнал повний — код data.journal-full біля «Зберегти», правки лишаються; «Повторити» шле знову", async () => {
     const o = await opened()
     seed(o.fake, 2, JOURNAL_MAX + 1)

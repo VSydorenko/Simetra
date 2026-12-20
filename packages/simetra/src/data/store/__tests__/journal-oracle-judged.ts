@@ -41,6 +41,7 @@ import {
 } from "./journal-verdict"
 import { KEYS } from "./journal-oracle-keys"
 import {
+  factOf,
   type ActionSnapshot,
   type CallMethod,
   type CallRecord,
@@ -62,6 +63,7 @@ import {
   type Stimulus,
   type SubStimulus,
 } from "./journal-oracle-tags"
+import { retryAfter } from "./write-fate-judge"
 
 /*
  * Судді журналу в раннері журналу (Б0 #864): адаптер історії раннера
@@ -474,6 +476,14 @@ export function journalJudges(): JournalJudges {
         },
         attemptRuns: () =>
           c.runs.slice(attemptFrom.get(c) ?? 0).map((r) => r.outcome),
+        retryable: () => {
+          const m = c.attempts[c.attempts.length - 1]
+          const result = m === undefined ? undefined : c.results.get(m)
+          const runs = c.runs
+            .slice(attemptFrom.get(c) ?? 0)
+            .map((r) => (r.outcome === undefined ? undefined : factOf(r)))
+          return result?.ok === false && retryAfter(runs, result.error.code)
+        },
       }
     }
     /** Calls whose first status was a refusal held in the journal (`failed` with `cancel`). */

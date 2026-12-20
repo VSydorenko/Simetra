@@ -193,7 +193,7 @@ describe("attachFile", () => {
       runtime.attachFile(session, { ...input, ...patch })
     )
     expect(error.error.code).toBe("command.invalid")
-    expect(error.error.commitUnknown).toBeUndefined()
+    expect(error.error.fate).toBe("not_applied")
     expect(db.calls).toEqual([])
   })
 
@@ -213,8 +213,8 @@ describe("attachFile", () => {
     expect(error.error).toEqual({
       code: "command.rejected",
       reason: "storage.attach-invalid",
+      fate: "not_applied",
     })
-    expect(error.error.commitUnknown).toBeUndefined()
     expect(db.calls).toEqual([
       ...OPEN,
       FILES_ROLE,
@@ -232,6 +232,7 @@ describe("attachFile", () => {
     )
     const error = await failureOf(runtime.attachFile(session, input))
     expect(error.error).toEqual({
+      fate: "not_applied",
       code: "command.rejected",
       reason: "storage.attach-invalid",
     })
@@ -244,7 +245,10 @@ describe("attachFile", () => {
       text.includes("storage_pending_left") ? { rows: [] } : undefined
     )
     const error = await failureOf(runtime.attachFile(session, input))
-    expect(error.error).toEqual({ code: "command.internal" })
+    expect(error.error).toEqual({
+      fate: "not_applied",
+      code: "command.internal",
+    })
     expect(log).toHaveBeenCalled()
   })
 
@@ -269,18 +273,20 @@ describe("attachFile", () => {
     expect(db.calls).toContainEqual(ROLLBACK)
   })
 
-  it("exhausts the retries with command.retry-exhausted and commitUnknown false", async () => {
+  it("exhausts the retries with command.retry-exhausted and fate not_applied", async () => {
     const { runtime } = await make((text) =>
       text.includes("document_save")
         ? { error: { code: "40001", message: "retry" } }
         : undefined
     )
     const error = await failureOf(runtime.attachFile(session, input))
-    expect(error.error).toEqual({ code: "command.retry-exhausted" })
-    expect(error.error.commitUnknown).toBeUndefined()
+    expect(error.error).toEqual({
+      code: "command.retry-exhausted",
+      fate: "not_applied",
+    })
   })
 
-  it("flags commitUnknown when the session closes after COMMIT was sent", async () => {
+  it("gives fate unknown when the session closes after COMMIT was sent", async () => {
     // Два COMMIT старту: перевірка рантайму й ensure рядка прив'язки
     let commits = 0
     const { runtime } = await make((text) =>
@@ -295,7 +301,7 @@ describe("attachFile", () => {
     const error = await failureOf(runtime.attachFile(session, input))
     expect(error.error).toEqual({
       code: "command.unavailable",
-      commitUnknown: true,
+      fate: "unknown",
     })
   })
 
@@ -304,7 +310,7 @@ describe("attachFile", () => {
   // виклик іде з самого порту).
   // Пізня відмова не займає `terminal`: обрив з'єднання лишається невідомим
   // результатом, а байти файлу видаляти не можна.
-  it("keeps commitUnknown when a late ctx call fails while the lost COMMIT is answered", async () => {
+  it("keeps fate unknown when a late ctx call fails while the lost COMMIT is answered", async () => {
     let kept: HookContext | undefined
     const late: unknown[] = []
     // Два COMMIT старту: перевірка рантайму й ensure рядка прив'язки
@@ -339,11 +345,11 @@ describe("attachFile", () => {
     expect(late).toHaveLength(1)
     expect(error.error).toEqual({
       code: "command.unavailable",
-      commitUnknown: true,
+      fate: "unknown",
     })
   })
 
-  it("does not flag commitUnknown on a database refusal at COMMIT", async () => {
+  it("gives fate not_applied on a database refusal at COMMIT", async () => {
     // Два COMMIT старту: перевірка рантайму й ensure рядка прив'язки
     let commits = 0
     const { runtime } = await make((text) =>
@@ -352,10 +358,10 @@ describe("attachFile", () => {
         : undefined
     )
     const error = await failureOf(runtime.attachFile(session, input))
-    expect(error.error.commitUnknown).toBeUndefined()
+    expect(error.error.fate).toBe("not_applied")
   })
 
-  it("does not flag commitUnknown on an unavailable database before COMMIT", async () => {
+  it("gives fate not_applied on an unavailable database before COMMIT", async () => {
     const { runtime } = await make((text) =>
       text.includes("file_attach")
         ? {
@@ -366,8 +372,10 @@ describe("attachFile", () => {
         : undefined
     )
     const error = await failureOf(runtime.attachFile(session, input))
-    expect(error.error).toEqual({ code: "command.unavailable" })
-    expect(error.error.commitUnknown).toBeUndefined()
+    expect(error.error).toEqual({
+      code: "command.unavailable",
+      fate: "not_applied",
+    })
   })
 
   it("refuses a session without a user before file_attach", async () => {
@@ -377,7 +385,10 @@ describe("attachFile", () => {
         : undefined
     )
     const error = await failureOf(runtime.attachFile(session, input))
-    expect(error.error).toEqual({ code: "command.unauthenticated" })
+    expect(error.error).toEqual({
+      fate: "not_applied",
+      code: "command.unauthenticated",
+    })
     expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
   })
 })
@@ -609,7 +620,7 @@ describe("attachFile input", () => {
     const error = await failureOf(
       runtime.attachFile({ role: "authenticated" } as never, input)
     )
-    expect(error.error.commitUnknown).toBeUndefined()
+    expect(error.error.fate).toBe("not_applied")
     expect(db.calls).toEqual([])
   })
 
@@ -628,8 +639,10 @@ describe("attachFile input", () => {
           input
         )
       )
-      expect(error.error).toEqual({ code: "command.unauthenticated" })
-      expect(error.error.commitUnknown).toBeUndefined()
+      expect(error.error).toEqual({
+        code: "command.unauthenticated",
+        fate: "not_applied",
+      })
       expect(db.calls).toEqual([])
     }
   )

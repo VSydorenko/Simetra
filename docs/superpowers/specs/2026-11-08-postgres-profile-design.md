@@ -691,9 +691,9 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
      перевіркою межі — тригер §8.3. `UPDATE` після `create` не
      використовується: він піднімав би версію й запускав тригери прав,
      змісту й обліку;
-  5. відмова кроку 4 після відомого відкату — endpoint видаляє об'єкт; при
-     невідомому результаті `COMMIT` (`commitUnknown`) байти лишаються; що
-     лишилось після збою процесу — прибирає звірка.
+  5. відмова кроку 4 з `fate: "not_applied"` — endpoint видаляє об'єкт; за
+     `applied` і `unknown` байти лишаються; що лишилось після збою процесу —
+     прибирає звірка.
 
   Кількість одночасних завантажень на користувача, бюджет буфера й не більше
   10 хв між `put` і `attachFile` обмежує host (опції шаблону, ПГ-5 Б):
@@ -841,8 +841,8 @@ FileStore = {
   `{ maxBytes, mediaTypes, instance }` чи `null`), `runtime.attachFile(session, {
   object, scope, id, name, fields, size, contentType })` (крок 4; ім'я
   мапиться в стильований `file_name` за `naming.attributeCase`; відмова
-  `CommandFailure` з `commitUnknown: true`, коли `terminalOf` дав
-  `command.unavailable` після надісланого `COMMIT`), `runtime.reconcileFiles(store, { log })` (звірка) і
+  `CommandFailure` з обов'язковим `fate`, зокрема `fate: "unknown"`, коли
+  `terminalOf` дав `command.unavailable` після надісланого `COMMIT`), `runtime.reconcileFiles(store, { log })` (звірка) і
   `runtime.bindFileStore(store)` (оператор: перша прив'язка порожнього бакета) і
   `runtime.rebindFileStore(store)` (оператор після відновлення); відбиток
   прив'язки бази для `put` віддає `checkUpload` (`UploadLimits.instance`), кешу немає; опції `files` у

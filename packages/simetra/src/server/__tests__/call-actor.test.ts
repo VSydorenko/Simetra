@@ -17,7 +17,11 @@ async function actorOf(
   anonymousClaim: string | null = "is_anonymous"
 ) {
   const sink = fullSink()
-  await inCall(sink, async () => work(), { method: "run", anonymousClaim })
+  await inCall(sink, async () => work(), {
+    method: "run",
+    fate: "write",
+    anonymousClaim,
+  })
   const records = sink.mock.calls.flatMap(([batch]) => [...batch])
   const call = records.find(({ event }) => event.name === "runtime.call")!.event
   return call.actor
@@ -97,7 +101,7 @@ describe("actor of runtime.call", () => {
           if (wait) await gate
           else open()
         },
-        { method: "run", anonymousClaim: "is_anonymous" }
+        { method: "run", fate: "write", anonymousClaim: "is_anonymous" }
       )
     await Promise.all([one(USER, true), one(OTHER, false)])
     const actors = sink.mock.calls

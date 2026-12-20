@@ -312,18 +312,21 @@ describe("CommandRuntime.read", () => {
         `read ${name}`,
         (runtime: CommandRuntime) =>
           runtime.read(claims as never, { object: RIGHTS, id: OTHER }),
+        {},
       ] as const,
       [
         `run ${name}`,
         (runtime: CommandRuntime) => runtime.run(claims as never, create),
+        { fate: "not_applied" },
       ] as const,
     ])
   )(
     "refuses %s as command.unauthenticated before the database",
-    async (_, act) => {
+    async (_, act, fate) => {
       const { db, runtime } = await setup()
       expect(await failureOf(act(runtime))).toEqual({
         code: "command.unauthenticated",
+        ...fate,
       })
       expect(db.calls).toEqual([])
     }
@@ -666,6 +669,7 @@ describe("CommandRuntime.read", () => {
         },
       })
       expect(await failureOf(runtime.run(session, create))).toEqual({
+        fate: "not_applied",
         code: "command.nested",
       })
       expect(inner).toEqual([{ code: "command.nested" }])
