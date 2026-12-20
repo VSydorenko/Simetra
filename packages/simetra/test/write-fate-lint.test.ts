@@ -58,6 +58,26 @@ describe("own fate narrowing in src/server", () => {
       `export const f = (e?: { fate?: string }) => e?.fate ?? "unknown"\n`,
     ],
     [
+      "a fallback to unknown on a destructured fate",
+      `export const f = (e: { error: { fate?: string } }) => {\n  const { fate } = e.error\n  return fate ?? "unknown"\n}\n`,
+    ],
+    [
+      "an || fallback to unknown on the fate field",
+      `export const f = (e: { error: { fate?: string } }) => e.error.fate || "unknown"\n`,
+    ],
+    [
+      "a fallback to unknown on a bracket access",
+      `export const f = (e: { error: Record<string, string | undefined> }) => e.error["fate"] ?? "unknown"\n`,
+    ],
+    [
+      "a fallback to unknown under a cast",
+      `export const f = (e: { error: { fate?: unknown } }) => (e.error.fate as string | undefined) ?? "unknown"\n`,
+    ],
+    [
+      "an own switch over the fates",
+      `export const f = (v: string) => {\n  switch (v) {\n    case "not_applied":\n      return v\n    default:\n      return "unknown"\n  }\n}\n`,
+    ],
+    [
       "an own membership check of the fate field",
       `const known = new Set(["a"])\nexport const f = (e: { fate?: string }) => known.has(e.fate ?? "")\nexport const g = (e: { fate: string }) => ["x"].includes(e.fate)\n`,
     ],

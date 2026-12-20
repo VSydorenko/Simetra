@@ -6,8 +6,12 @@ import { STANDARD_COLUMN_SELECTORS } from "./eslint.standard-columns.js"
  * (`src/model/runtime/errors.ts`, спека журналу «Сервер» §5.3): власна копія
  * звуження в `src/server` уже раз пропустила чуже значення, а хибне
  * `not_applied` чи `retry` за ним дає дубль запису. Правило судить форму коду,
- * не ім'я функції: читання `.fate` з `?? "unknown"`, `.includes(….fate)`,
- * власний перелік доль у масиві чи будь-яке звертання до `WRITE_FATES`.
+ * не ім'я функції: поле `fate` (будь-якої форми) з `?? "unknown"` чи
+ * `|| "unknown"`, `.includes(….fate)`, `case "not_applied":`, власний перелік
+ * доль у масиві чи будь-яке звертання до `WRITE_FATES`.
+ * Відоме обмеження: правило ловить ідіоми запасного значення, членства й
+ * `switch`, а не кожне звуження потоком керування (як-от
+ * `if (f === undefined) return "unknown"`); таке тримає рев'ю.
  * Тест — `test/write-fate-lint.test.ts`.
  */
 const MESSAGE =
@@ -18,13 +22,19 @@ const MESSAGE =
 // ідентичності.
 export const WRITE_FATE_SELECTORS = [
   {
+    // Ліва частина — поле `fate` у будь-якій формі: ім'я з деструктуризації,
+    // `.fate`, `["fate"]`, `?.fate`, під `as`/`!`/`satisfies`.
     selector:
-      "LogicalExpression[operator='??'][right.value='unknown']:matches([left.property.name='fate'], [left.expression.property.name='fate'])",
+      "LogicalExpression[operator=/^(?:\\?\\?|\\|\\|)$/][right.value='unknown'] > .left:matches(Identifier[name='fate'], :has(Identifier[name='fate']), :has(Literal[value='fate']))",
     message: MESSAGE,
   },
   {
     selector:
       "CallExpression[callee.property.name=/^(?:includes|has|indexOf)$/] > :matches(MemberExpression[property.name='fate'], ChainExpression[expression.property.name='fate']).arguments",
+    message: MESSAGE,
+  },
+  {
+    selector: "SwitchCase[test.value='not_applied']",
     message: MESSAGE,
   },
   {
