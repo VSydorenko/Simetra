@@ -166,16 +166,16 @@ import {
 } from "./types"
 
 /*
- * Ядро даних T4 (спека П4-B §6): сесія, сховища об'єктів, реєстр виглядів,
+ * Ядро даних T4 (`docs/architecture/client-data.md`): сесія, сховища об'єктів, реєстр виглядів,
  * хвостове перечитування й API приймача сигналів (`writer.ts`) над одним
  * `CoreSource`.
  */
 
-/** The data core of one user session (P4-B spec §6.1). */
+/** The data core of one user session (`docs/architecture/client-data.md` «Сесія й рантайм»). */
 export interface CoreSession {
   readonly subject: string
   /**
-   * The seam of the freshness scheduler for the signal receiver (P4-B spec §8.4): reads
+   * The seam of the freshness scheduler for the signal receiver (`docs/architecture/client-data.md` «Кеш прав клієнта», «Службові частини звірки»): reads
    * and early due times in the one scheduler of the core.
    */
   readonly freshness: {
@@ -224,7 +224,7 @@ export interface CoreSession {
    */
   commit(fn: (writer: Writer) => void, token: GenerationToken): boolean
   /**
-   * Starts an `update` with the `await` policy (P4-B spec §7.1): mutations
+   * Starts an `update` with the `await` policy (`docs/architecture/client-write.md`): mutations
    * of one key go one `run` at a time through the key queue. Throws
    * synchronously, before the journal and the transport, only for a caller
    * error, as a `DataError`: `data.unknown-object` for a name outside the
@@ -239,7 +239,7 @@ export interface CoreSession {
     options: UpdateOptions
   ): Mutation
   /**
-   * Starts a `create` with the `await` policy (P4-B spec §7.1): the client
+   * Starts a `create` with the `await` policy (`docs/architecture/client-write.md`): the client
    * id, or none for a scope kind root (T3 generates it). Throws
    * synchronously only for a caller error, as a `DataError`: `data.unknown-object` for a
    * name outside the catalog, `data.creator-member-not-taken` for
@@ -248,7 +248,7 @@ export interface CoreSession {
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
-   * Starts a `markDeletion` with the `await` policy (P4-B spec §7.1): by id
+   * Starts a `markDeletion` with the `await` policy (`docs/architecture/client-write.md`): by id
    * and version, through the key queue like `update`. Throws synchronously
    * only for a caller error, as a `DataError`: `data.unknown-object` for a
    * name outside the catalog, `data.version-required`. After `close` it settles with the
@@ -261,7 +261,7 @@ export interface CoreSession {
     options: MarkDeletionOptions
   ): Mutation
   /**
-   * Performs a standard action by name (P4-B spec §7.1 «Пакет команди»): the
+   * Performs a standard action by name (`docs/architecture/client-write.md` «Пакет команди»): the
    * contract is the one of `DataWriter.perform` (`data/data-writer.ts`).
    */
   perform(
@@ -277,8 +277,8 @@ export interface CoreSession {
     payload?: PerformPayload
   ): readonly Mutation[]
   /**
-   * Starts a line delta of a tabular section (P4-B spec §7.1 «Дельта
-   * рядка»). The contract, the synchronous errors included, is the one of
+   * Starts a line delta of a tabular section (`docs/architecture/client-write.md`
+   * «Дельта ТЧ»). The contract, the synchronous errors included, is the one of
    * `DataWriter.addLine` (`data/data-writer.ts`). After `close` it settles
    * with the close reason.
    */
@@ -306,7 +306,7 @@ export interface CoreSession {
     line: Key
   ): Mutation
   /**
-   * The initial values of a new row (P4-B spec §3, §7.1): the
+   * The initial values of a new row (`docs/architecture/client-write.md`, `create`): the
    * literals and `empty` of the attributes' `defaultValue`, and the
    * attributes whose owner carrier is the user, filled with the `userId` of
    * the rights snapshot (not without a snapshot). `fill` stays the
@@ -322,7 +322,7 @@ export interface CoreSession {
    */
   setVisible(spec: ViewSpec, visible: boolean): void
   /**
-   * Re-reads the object's views by the stability rule (P4-B spec §8.4): all
+   * Re-reads the object's views by the stability rule (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»): all
    * reads first, then one `commit`; `visibleOnly` skips invisible views.
    * Views that never loaded are skipped (their first read is a load); a
    * purge after the start drops the results and re-reads those views again
@@ -382,7 +382,7 @@ export interface CoreSession {
     planned?: PlannedRead
   ): CoreCanAnswer
   /**
-   * Whether the row `key` of `object` may be edited now (P4-B spec §6.4):
+   * Whether the row `key` of `object` may be edited now (`docs/architecture/client-data.md` «Публічний API читання»):
    * `"ok"` or the first reason in this order — `stale-client`
    * (the object is marked stale-client); `stale-row` (no row in the store);
    * `removed`; `stale-row` (the row carries the stale mark); `hidden`;
@@ -426,7 +426,7 @@ export interface CoreSession {
    */
   staleClient(object: ObjectName): void
   /**
-   * The snapshot of the ready held views (P4-B spec §6.6): their rows,
+   * The snapshot of the ready held views (`docs/architecture/client-data.md` «SSR-гідратація»): their rows,
    * compositions and tabular section lines, and no value of a row the views
    * do not show (`hidden`, `removed`). Throws `DataError` `data.dehydrate-closed`
    * once the core is closed, and `data.dehydrate-after-write` while the
@@ -566,7 +566,7 @@ export type SyncState = {
   | { readonly refusal: SyncRefusal; readonly deferral?: never }
 )
 
-/** An object the narrowing pass hides (P4-B spec §6.2 rule 4): the pair scopes its tombstone takes; `only` — the lifted root scopes alone. */
+/** An object the narrowing pass hides (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»): the pair scopes its tombstone takes; `only` — the lifted root scopes alone. */
 interface Narrowed {
   readonly o: ObjectState
   readonly only?: ReadonlySet<string>
@@ -608,7 +608,7 @@ export interface CoreInspection {
   }
   /** Deliberate defects of the model test's self-check; empty by default. */
   readonly defects: Set<DefectFlag>
-  /** The version epoch state of the session (P4-B spec §6.2). */
+  /** The version epoch state of the session (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Епоха версій»). */
   versionEpochs(): {
     current: string | null
     previous: string | null
@@ -822,7 +822,7 @@ export function createCore(options: {
   /** Initial `visible` (default `true`). */
   visible?: boolean
   /**
-   * The client catalog has `rightsSnapshot` (P4-B spec §3): only then the core sends
+   * The client catalog has `rightsSnapshot`: only then the core sends
    * the `rights` part; without it nothing about rights is read or applied.
    */
   rightsSnapshot?: boolean
@@ -926,8 +926,9 @@ export function createCore(options: {
     staleObject: gate.staleObject,
     // Сон сесії йде в кожне читання джерела: власного таймера джерело не має.
     sleep: session.sleep,
-    // Строк знімка (П4-B §8.4 «Склад службових частин») — від справжньої відправки частини: пакет може
-    // чекати вільного слота читань довше за I (§8.4). Відправка — спроба
+    // Строк знімка (`docs/architecture/client-data.md` «Кеш прав клієнта»,
+    // «Службові частини звірки») — від справжньої відправки частини: пакет може
+    // чекати вільного слота читань довше за інтервал. Відправка — спроба
     // польоту, що вже стоїть: епоха відправки й причина лишаються.
     onRightsSent: () => {
       const state = services.rights.targetState
@@ -1038,7 +1039,8 @@ export function createCore(options: {
     parts: readonly CorePart[],
     flight: Flight
   ): Promise<CoreReadResult> {
-    // Старт читання частин виклику: правило першого знімка (П4-B §6.2, правило 4) порівнює
+    // Старт читання частин виклику: правило першого знімка («Втрата доступу» в
+    // `docs/architecture/client-data.md`) порівнює
     // його з епохою застосування знімка.
     const startEpoch = session.epochs.now()
     // Пізня відмова — запит шлюзу, до збирача: частина без запиту
@@ -1112,7 +1114,7 @@ export function createCore(options: {
     if (rightsAt < 0) {
       if (forward.length > 0) answered = await batcher.read(forward, origins)
     } else {
-      // Знімок один за раз: відправка бере `rightsEpoch` і `known` (П4-B §6.2, правило 4).
+      // Знімок один за раз: відправка бере `rightsEpoch` і `known`.
       // `rightsEpoch` лише впорядковує знімки між собою, а частина `rights`
       // летить одна й черга слотів — FIFO, тож епоха постановки дає той
       // самий порядок, що й епоха відправки. Строк — інша річ: його
@@ -1175,8 +1177,9 @@ export function createCore(options: {
     return { items }
   }
 
-  // Знімок прав сесії (П4-B §6.2 правило 4, ядро даних «Кеш прав клієнта»
-  // «Свіжість»; спека ядра §5.8): правило прав — стан і `known` частини в
+  // Знімок прав сесії (`docs/architecture/client-data.md` «Сховища, власність
+  // рядка й версія», «Втрата доступу», і «Кеш прав клієнта», «Свіжість»; спека
+  // ядра §5.8): правило прав — стан і `known` частини в
   // польоті; її політ, хвіст, епоха й мить відправки — запис службової цілі.
   const rightsEnabled = options.rightsSnapshot === true
   let rights: RightsState | undefined
@@ -1192,7 +1195,7 @@ export function createCore(options: {
   let firstRights:
     { appliedEpoch: number; request: number | undefined } | undefined
   // Об'єкти частин `query`, що осіли до першого знімка: їх уже не порівняти
-  // з ним, тож перший знімок їх звужує (П4-B §6.2, правило 4).
+  // з ним, тож перший знімок їх звужує.
   const beforeFirst = new Set<ObjectName>()
 
   // Виняток `create` кореня (§6.2 правило 4): скоуп R → епоха реєстрації.
@@ -1259,7 +1262,7 @@ export function createCore(options: {
   // Частини `query`, що стартували до першого знімка й пішли іншим запитом,
   // ніж частина `rights`: їхні рядки могли передувати звуженню
   // всередині дозволеної пари, а знімка, з яким їх порівняти, клієнт не має.
-  // Їхній об'єкт звужує той самий прохід (П4-B §6.2, правило 4): до першого знімка — сам
+  // Їхній об'єкт звужує той самий прохід: до першого знімка — сам
   // перший знімок, після нього — одразу, до `commit` відповіді, тож надгробок
   // пари її відкидає.
   function noteAnswered(
@@ -1378,7 +1381,7 @@ export function createCore(options: {
       rightsSessionChanged()
       return "closed"
     }
-    // Знімок замінює поточний лише з більшою `rightsEpoch` (П4-B §6.2, правило 4). `requestRights`
+    // Знімок замінює поточний лише з більшою `rightsEpoch`. `requestRights`
     // — один запит у польоті з хвостом, тож старша відповідь не приходить після
     // новішої; досяжна перевірка лише після гідратації прав (`hydrateRights`
     // бере нову епоху), коли читання `rights` летіло до `hydrate`: його
@@ -1503,7 +1506,8 @@ export function createCore(options: {
         )
         .map((owner) => ({ o, owner }))
     )
-    // Один прохід звуження для трьох входів (П4-B §6.2, правило 4): заміна — об'єкти, чий
+    // Один прохід звуження для трьох входів (`docs/architecture/client-data.md`
+    // «Сховища, власність рядка й версія», «Втрата доступу»): заміна — об'єкти, чий
     // зріз фактів прав змінився (зник, з'явився чи змінився будь-який
     // елемент; клієнт не судить, які рядки лишились видимими, — це вирішує
     // перечитування під RLS); перший знімок — об'єкти читань, що пройшли до
@@ -1561,7 +1565,7 @@ export function createCore(options: {
             const writer = createWriter(writerContext, scope)
             for (const { object, scope: pair } of judged)
               writer.purge(object, { scope: pair }, { rights: true })
-            // Прохід звуження (П4-B §6.2, правило 4) — після purge: рядки заборонених пар
+            // Прохід звуження — після purge: рядки заборонених пар
             // уже прибрано, решту підтверджених рядків об'єкта ховає `hide`.
             loads.push(...hideNarrowed(writer, narrowed, at))
             for (const { o, owner } of headerless) {
@@ -1636,8 +1640,8 @@ export function createCore(options: {
           ),
         ]
 
-  // Надгробок пари звуженого об'єкта (П4-B §6.2, правило 4, «Читання в
-  // польоті»): читання, що стартувало до `at`, рядків пари не пише. Пари R у
+  // Надгробок пари звуженого об'єкта (`docs/architecture/client-data.md`
+  // «Сховища, власність рядка й версія», «Втрата доступу»): читання, що стартувало до `at`, рядків пари не пише. Пари R у
   // вікні винятку не ховаються — той самий реєстр, що й `deniedBy`. Це
   // надгробок пари, а не поховання об'єкта: звужено лише пари скоупів
   // `prev ∪ next`, поховання відкинуло б і читання незвужених пар; читання,
@@ -2205,7 +2209,7 @@ export function createCore(options: {
     scheduler.request()
   }
 
-  // Хвиля приєднання (П4-B §8.4 «Після приєднання», п. 4): об'єкти каналів, що (пере)підписались,
+  // Хвиля приєднання (`docs/architecture/realtime.md` «Свіжість після розриву»): об'єкти каналів, що (пере)підписались,
   // перечитуються разом, з одним строком на хвилю — рестарт Centrifugo не дає
   // шквалу. Хвиля лише планує: свіжість після розриву доводять епохи
   // (`Epochs.channelProven`) у мить застосування відповіді, а не хвиля.
@@ -2289,7 +2293,7 @@ export function createCore(options: {
         }).catch((error: unknown) => log({ kind: "listener-failed", error }))
       }
     }
-    // Сплеск (П4-B §8.4 «Метрики»): хвиля, що справді перечитує; без читань запису немає.
+    // Сплеск (`docs/architecture/realtime.md` «Метрики»): хвиля, що справді перечитує; без читань запису немає.
     if (reads > 0)
       log({
         kind: "revalidate-burst",
@@ -2561,7 +2565,8 @@ export function createCore(options: {
   function rightsDueAt(interval = false): number | undefined {
     const required = interval ? undefined : rightsRequirementDue()
     const state = services.rights.targetState
-    // Інтервал (П4-B §8.4 «Склад службових частин»): `rightsAt + I` лише на видимій вкладці, коли частина не
+    // Інтервал (`docs/architecture/client-data.md` «Кеш прав клієнта», «Службові
+    // частини звірки»): `rightsAt + I` лише на видимій вкладці, коли частина не
     // летить (інакше прострочений строк давав би такти з таймером 0 мс) і є
     // інтерес (спека ядра §5.8): рядки в сховищі або утримувач `can`.
     // Вкладка — запит шлюзу для таймера.
@@ -2737,7 +2742,7 @@ export function createCore(options: {
         return
       }
       const minAgeMs = 0.9 * limits.revalidateIntervalMs
-      // Такт без цілей `lastTickAt` не рухає (шов приймача, П4-B §8.4).
+      // Такт без цілей `lastTickAt` не рухає (шов приймача).
       let read = false
       for (const o of objects.values()) {
         if (gate.staleObject(o.name)) continue
@@ -3048,7 +3053,8 @@ export function createCore(options: {
     why: ReadWhy,
     reconcileOptions: { minAgeMs?: number } = {},
     snapshotViews?: ReadonlySet<Subset>,
-    // Склад службових частин (П4-B §8.4): `endHydration` і `resume()` шлють
+    // Склад службових частин (`docs/architecture/client-data.md` «Кеш прав
+    // клієнта», «Службові частини звірки»): `endHydration` і `resume()` шлють
     // `version` і `rights`, такт — `rights`, коли настав строк знімка.
     services: readonly ServicePart[] = ["version", "rights"],
     rightsCause: ReadCause = RIGHTS_UNCONFIRMED
@@ -3209,11 +3215,12 @@ export function createCore(options: {
           what`hydrate: the core is hydrated or already holds views`
         )
       const parsed = parseSnapshot(ssr, snapshot)
-      // Без `rightsSnapshot` у каталозі ядро прав не читає й не застосовує
-      // (П4-B §3): частину прав знімка воно лише перевіряє на форму.
+      // Без `rightsSnapshot` у каталозі ядро прав не читає й не застосовує:
+      // частину прав знімка воно лише перевіряє на форму.
       const parsedRights = parseRightsPart(snapshot.rights)
       const sent = rightsEnabled ? parsedRights : undefined
-      // Знімок прав іншого користувача, ніж той, що ядро вже тримає (П4-B §6.6), —
+      // Знімок прав іншого користувача, ніж той, що ядро вже тримає
+      // (`docs/architecture/client-data.md` «SSR-гідратація»), —
       // відмова всього знімка: ні даних, ні прав.
       if (
         sent !== undefined &&
@@ -3230,7 +3237,7 @@ export function createCore(options: {
       // Гідратоване ядро вважає читання прав запланованим (`docs/architecture/client-data.md` «Кеш прав клієнта»):
       // сповіщення — на flush `commit` гідратації.
       rightsChanged = true
-      // Знімок рендера — перший знімок сесії клієнта (П4-B §6.6), якщо свого ще
+      // Знімок рендера — перший знімок сесії клієнта, якщо свого ще
       // немає: свій того самого користувача новіший і лишається.
       if (sent !== undefined && rights === undefined) hydrateRights(sent)
       session.commit(
@@ -3393,7 +3400,7 @@ export function createCore(options: {
       )
         return "stale-field"
       // Вигляди ключа: картки ключа й розділи власника з наявного списку
-      // тримачів; нового індексу чи полів знімка немає (П4-B §6.4).
+      // тримачів; нового індексу чи полів знімка немає.
       const snapshots = held
         .filter((s) => {
           const spec = s.form.spec
@@ -3974,7 +3981,8 @@ export function createCore(options: {
         if (!s.alive) out.push(`${by}: released but registered`)
         for (const key of s.owned) hold(s.form.object, key, by)
         // Вікно тримає лише склад: його сторінки — ключі в тому порядку, у
-        // якому показано список, без повторів і порожніх сторінок (спека П4-B §6.4).
+        // якому показано список, без повторів і порожніх сторінок
+        // (`docs/architecture/client-data.md` «Публічний API читання»).
         if (s.window !== undefined) {
           const keys = s.window.pages.flatMap((page) => [...page.keys])
           if (keys.join() !== s.layout.join())
@@ -4025,7 +4033,8 @@ export function coreInternals(session: CoreSession): CoreInternals {
 }
 
 /**
- * Початкові значення нового рядка (П4-B §3, §7.1): літерал і `empty` з
+ * Початкові значення нового рядка (`docs/architecture/client-write.md`,
+ * абзац «`create`»): літерал і `empty` з
  * `defaultValue`, носій власника «користувач» — `userId` знімка прав. `fill`
  * у клієнтський каталог не йде: його рахує база на вставці.
  */

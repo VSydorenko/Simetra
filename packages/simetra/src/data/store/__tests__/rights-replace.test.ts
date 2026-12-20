@@ -41,8 +41,8 @@ import {
 } from "./core-support"
 
 /*
- * Правило втрати доступу й звуження на заміні знімка прав (спека П4-B §6.2
- * правило 4, §14.1): прохід пар сховища, бар'єр
+ * Правило втрати доступу й звуження на заміні знімка прав (`docs/architecture/client-data.md`
+ * «Сховища, власність рядка й версія», «Втрата доступу»): прохід пар сховища, бар'єр
  * знімка як віртуальний надгробок пари в `Epochs`, звуження, перший
  * знімок і зміна користувача.
  */
@@ -260,7 +260,7 @@ describe("the pass on a snapshot replacement", () => {
       refs: { org: { key: T } },
     })
     // Звужений об'єкт (зріз фактів організацій змінився) ховає й ціль T, що
-    // лишилась дозволеною, тож батька перечитано раз (П4-B §6.2, правило 4, «Прохід звуження»).
+    // лишилась дозволеною, тож батька перечитано раз.
     expect(readsOf(fake, TASK).filter(isPage)).toHaveLength(listPages + 1)
     // Хвоста ключів задачі немає: сховано лише організацію.
     expect(readsOf(fake, TASK)).toHaveLength(listReads + 1)
@@ -350,7 +350,7 @@ describe("the pass on a snapshot replacement", () => {
     // Рядок 22 (рішення про R12): скоуп власника відомий (шапку тримає ТЧ) і пара дозволена,
     // тож заміна нічого не прибирає й ТЧ не перечитується. Заміна змінює лише
     // факти іншого об'єкта: зміна зрізу задачі сама ховає й перечитує
-    // (П4-B §6.2, правило 4, «Зріз»).
+    // (зріз фактів прав об'єкта).
     grant(fake, ORG_WIDER())
     core.requestRights()
     await settle()
@@ -1406,7 +1406,7 @@ describe("narrowing", () => {
     expect(gone()).toBe(true)
   })
 
-  // Чернетка `card` (П4-B §6.2, правило 4): мутація висить, звуження ховає рядок разом
+  // Чернетка `card`: мутація висить, звуження ховає рядок разом
   // з чернеткою; що поверне перечитування, те й видно.
   it.each<[string, boolean]>([
     ["сервер ще дає рядок — видно з мутацією", true],
@@ -1549,7 +1549,7 @@ describe("narrowing", () => {
     expect(readsOf(fake, TASK).length).toBeGreaterThan(reads)
   })
 
-  // П4-B §6.2, правило 4: додавання теж ховає й перечитує — ціна безпечного боку.
+  // Додавання теж ховає й перечитує — ціна безпечного боку.
   it("hides and re-reads on a widening of the object's facts too", async () => {
     const { core, fake } = harness()
     seed(fake, 1, 1)
@@ -1608,7 +1608,7 @@ describe("narrowing", () => {
     expect(fake.requests.slice(requests)).toHaveLength(2)
   })
 
-  // П4-B §6.2, правило 4: збійне перечитування лишає рядки схованими; вимога стоїть, повтор —
+  // Збійне перечитування лишає рядки схованими; вимога стоїть, повтор —
   // пауза збоїв, успіх показує.
   it("a failed re-read keeps the rows hidden; the requirement stands and the failure pause retries it", async () => {
     const h = harness()
@@ -1641,7 +1641,7 @@ describe("narrowing", () => {
   })
 })
 
-// П4-B §6.2, правило 4, «Читання в польоті»: читання, що стартувало до звуження, після нього не пише; тримача
+// Читання в польоті: читання, що стартувало до звуження, після нього не пише; тримача
 // перечитує вимога складу, і видно лише відповідь сервера після звуження.
 describe("reads in flight during a narrowing", () => {
   const U = CONTAINER
@@ -1933,7 +1933,7 @@ describe("the first snapshot", () => {
     expect(readsOfKey(fake, 16)).toHaveLength(2)
     expect(readsOfKey(fake, 17)).toHaveLength(2)
     // Перший знімок звужує об'єкт, а прохід ховає всі його рядки — і частин
-    // запиту `rights` теж (П4-B §6.2, правило 4: без винятку запиту знімка): кожен ключ
+    // запиту `rights` теж (без винятку запиту знімка): кожен ключ
     // перечитано раз, одним пакетом понад межу.
     for (let n = 1; n <= 15; n++) expect(readsOfKey(fake, n)).toHaveLength(2)
     expect(fake.requests).toEqual([16, 2, 16, 1])
@@ -2616,7 +2616,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     })
   })
 
-  // П4-B §6.2, правило 4, «Виняток R один»: прохід звуження читає той самий реєстр винятку, що й `deny`.
+  // Виняток R один: прохід звуження читає той самий реєстр винятку, що й `deny`.
   it("a narrowing snapshot in the window neither hides the rows of R nor buries its pairs", async () => {
     const h = await opened()
     const { r, child } = await staleBeforeSettle(h, scopes(S))

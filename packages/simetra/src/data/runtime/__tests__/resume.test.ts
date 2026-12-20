@@ -24,12 +24,12 @@ import { runtimeHandleOf } from "../handle"
 import { createDataRuntime, type DataRuntimeOptions } from "../runtime"
 
 /*
- * `resume()`, `suspend()` і відмітка свіжості вигляду (спека П4-B §6.3
- * «Частота», §6.1). Час — підроблений годинник vitest:
+ * `resume()`, `suspend()` і відмітка свіжості вигляду (`docs/architecture/client-data.md` «Швидкодія»,
+ * «Частота»). Час — підроблений годинник vitest:
  * `performance.now()` рухається разом із ним.
  */
 
-// Пауза після першого збою (спека П4-B §6.7), від старту невдалої спроби.
+// Пауза після першого збою (`docs/architecture/client-data.md` «Стан цілі», «Пауза збоїв»), від старту невдалої спроби.
 const PAUSE = failurePause(1, DEFAULT_CORE_LIMITS.revalidateIntervalMs)
 
 // Повторний `resume()` після вікна злиття (1 с у ядрі) не зливається з першим.

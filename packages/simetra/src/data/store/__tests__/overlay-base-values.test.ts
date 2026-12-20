@@ -41,7 +41,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
   const beforeWrite = () => harness(undefined, { beforeWrite: [TASK] })
-  // Обидві відмови клієнт будує до порту: `run` не пішов (П4-B §7.3).
+  // Обидві відмови клієнт будує до порту: `run` не пішов (`docs/architecture/client-write.md` «Помилки»).
   const conflict = {
     code: "command.conflict",
     reason: "fields",

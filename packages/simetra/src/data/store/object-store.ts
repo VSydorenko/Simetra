@@ -25,7 +25,8 @@ import type {
 } from "./types"
 
 /**
- * The version rule (P4-B spec §6.2 rule 1, Рд24) — one function for every
+ * The version rule (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»,
+ * «Правило версії») — one function for every
  * write path. Returns `undefined` when `incoming` is older; an equal or newer
  * version merges partially: a missing (lazy) field stays, an explicit `null`
  * is written. A row of another non-empty epoch replaces the current one
@@ -47,7 +48,7 @@ export function mergeVersioned(
 }
 
 /**
- * The logical scope field (P4-B plan П11): the key of a scope kind root, the
+ * The logical scope field: the key of a scope kind root, the
  * attribute on the scope column otherwise; none without a scope column.
  */
 export function scopeFieldOf(entry: CatalogEntry): string | undefined {
@@ -57,7 +58,7 @@ export function scopeFieldOf(entry: CatalogEntry): string | undefined {
 }
 
 /**
- * The scope of a row (P4-B plan П11): the key of a scope-kind root, the value
+ * The scope of a row: the key of a scope-kind root, the value
  * of the attribute on the scope column otherwise, `null` for an object
  * without a scope column.
  */
@@ -112,7 +113,8 @@ export interface RowEntry {
     /** `versionEpoch` — the version epoch `v` belongs to. */
     minVersion?: { v: number; epoch: number; versionEpoch: string | null }
     /**
-     * Channel → mark epoch (P4-B spec §8.4). Per channel: a row that moved
+     * Channel → mark epoch (`docs/architecture/realtime.md` «Свіжість після
+     * розриву»). Per channel: a row that moved
      * keeps the mark of its old channel, so a read proving the new channel
      * never drops a gap of the old one. Only an applied read lifts an entry
      * `g`: the channel joined after it (`joinAt > g`) and the read started at
@@ -121,8 +123,8 @@ export interface RowEntry {
     disconnect?: Map<string, number>
     hidden?: { epoch: number }
     /**
-     * The version epoch switched and no answer proved the row since (P4-B
-     * spec §6.2): only an answer of the current epoch whose read
+     * The version epoch switched and no answer proved the row since
+     * (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): only an answer of the current epoch whose read
      * started after the switch clears it.
      */
     epoch?: true
@@ -141,7 +143,8 @@ export const rowOutdated = (e: RowEntry): boolean =>
   e.stale.epoch !== undefined
 
 /**
- * The epoch condition of a base proof (P4-B spec §7.1): the current version
+ * The epoch condition of a base proof (`docs/architecture/client-write.md`
+ * «`update`: база — клітинки й версія»): the current version
  * epoch is known (`current` — `session.versions.current()`, not `null`) and
  * the row's version belongs to it. The one rule for both sources of a base —
  * the stored row ({@link rowConfirmed}) and the answer of a re-read by key.
@@ -154,7 +157,8 @@ export function epochProves(
 }
 
 /**
- * «Рядок підтверджено» (P4-B spec §6.2, §7.1), deny by default: the stored
+ * «Рядок підтверджено» (`docs/architecture/client-write.md` «`update`: база —
+ * клітинки й версія»), deny by default: the stored
  * row is a confirmed base only when it has values (not `removed`), they are
  * not hidden, it carries neither the epoch mark (`stale.epoch`) nor a known
  * newer version (`stale.minVersion`), the current version epoch is known
@@ -253,7 +257,7 @@ export interface RestoredRow {
   readonly stale: boolean
 }
 
-/** The header rows of one object (P4-B spec §6.1, §6.2). */
+/** The header rows of one object (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»). */
 export interface ObjectStore {
   put(
     scope: Scope,
@@ -262,7 +266,7 @@ export interface ObjectStore {
     lazyRead: boolean
   ): PutResult
   /**
-   * The `known` of a read of `keys` (P4-B spec §6.7): the keys the store may
+   * The `known` of a read of `keys` (`docs/architecture/client-data.md` «Швидкодія»): the keys the store may
    * answer with a marker. A key goes in only when its row shows values (not
    * `removed`, not hidden), has no unconfirmed version mark, was read in the
    * current version epoch, is complete for `form` (a list: every column of
@@ -277,7 +281,7 @@ export interface ObjectStore {
   ): KnownSnapshot | undefined
   /**
    * Applies a marked row (`row.marker`: the held row the request was built
-   * from) as a row of that version, by the path of `put` (P4-B spec §6.7).
+   * from) as a row of that version, by the path of `put` (`docs/architecture/client-data.md` «Швидкодія»).
    * It writes only while the store still holds that version with the same
    * values and no mark newer than the start of the read hides them;
    * otherwise it writes nothing, returns `"rejected"` and queues the key for
@@ -290,7 +294,7 @@ export interface ObjectStore {
     lazyRead: boolean
   ): PutResult
   /**
-   * Writes a row of an own command result (P4-B spec §7.2 step 3) by the version rule, without the read path's lifting of marks:
+   * Writes a row of an own command result (`docs/architecture/client-write.md` «Спроба й write-back») by the version rule, without the read path's lifting of marks:
    * `hidden`, `removed`, `stale` marks and tombstones stay. `"unowned"` — no
    * entry or no owner: nothing to write, the row of the answer stands
    * (§7.2 step 5), unless a key or pair tombstone (the pair of the answer
@@ -316,7 +320,7 @@ export interface ObjectStore {
   ): "written" | "inserted" | "older" | "unowned" | "skipped"
   /**
    * Marks the key `stale` after an own write of `version` in `epoch` that the
-   * store did not take and no read confirmed (P4-B spec §7.2 step 4): the
+   * store did not take and no read confirmed (`docs/architecture/client-write.md` «Спроба й write-back»): the
    * minimal version mark when `epoch` is the session's and the stored row's
    * (a later read of that version clears it), the epoch mark otherwise —
    * versions of different epochs do not compare, and a read of the current
@@ -356,7 +360,7 @@ export interface ObjectStore {
   hideByHorizon(scope: Scope, keys: readonly Key[]): Key[]
   /**
    * Marks rows of held channels — of `channel` only when given — with a gap
-   * at a fresh epoch each (P4-B spec §8.4).
+   * at a fresh epoch each (`docs/architecture/realtime.md` «Відмова й розрив»).
    */
   markDisconnected(
     scope: Scope,

@@ -16,7 +16,7 @@ import {
 } from "./core-support"
 
 /*
- * П15 (спека П4-B §6.2, правило 5): відповідь вигляду, чий рядок сховище
+ * П15 (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»): відповідь вигляду, чий рядок сховище
  * відхилило надгробком ключа, новішим за старт читання, лишає вимогу «склад
  * не підтверджено». Видимий вигляд читає ще раз тим самим польотом, доки
  * читання не підтвердить склад; невидимий — `needsRefresh`. Надгробок —
@@ -146,7 +146,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     expect(h.fake.log.filter(isPage)).toHaveLength(2)
   })
 
-  // Прихована вкладка — гілка невидимого вигляду (П4-B §8.4, п. 7; §12):
+  // Прихована вкладка — гілка невидимого вигляду (`docs/architecture/client-data.md` «Ціль і вимога»):
   // повтору П15 на ній немає, вигляд показує `needsRefresh`, а `resume()`
   // читає його рівно раз.
   it("window, visible on a hidden tab: no repeat while hidden, one read on resume()", async () => {
@@ -243,7 +243,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
   })
 
   // Сторінка, відхилена на прихованій вкладці, — та сама гілка невидимого
-  // (П4-B §8.4, п. 7; §12): повтору на ній немає, `resume()` читає раз.
+  // повтору на ній немає, `resume()` читає раз.
   it("window page of loadAfter rejected on a hidden tab: no repeat while hidden, one read on resume()", async () => {
     const h = setup({ limits: { windowPage: 2 } })
     seed(h.fake, 1, 5)

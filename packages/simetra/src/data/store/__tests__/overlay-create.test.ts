@@ -50,8 +50,8 @@ import {
 } from "./core-support"
 
 /*
- * Власне створення (спека П4-B §7.1 «`create`», «`create` кореня виду
- * скоупу», «`defaults`»; §6.5 правило стабільності, інваріант 19): справжнє
+ * Власне створення (`docs/architecture/client-write.md`, абзац «`create`»; `docs/architecture/client-data.md` «Стани рядка й правило
+ * стабільності»): справжнє
  * ядро над фейковим сервером, порт запису тримає відповідь `run`.
  */
 
@@ -339,7 +339,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     const m = h.core.create(TASK, { org: S, title: "new" })
     await settle()
     const id = (h.port.requests.at(-1)!.operation as { id: string }).id
-    // Відлуння раніше за відповідь (П4-B §8.6): користувач оновив список сам.
+    // Відлуння раніше за відповідь (`docs/architecture/client-write.md` «Відомі обмеження»): користувач оновив список сам.
     all!.handle.refresh()
     await settle()
     const shown = keysIn(all!.handle.getSnapshot().rows)
@@ -506,7 +506,8 @@ describe("create with a client id (§7.1, invariant 19)", () => {
 
   // Версії різних епох не порівнянні (Рд24): відповідь іншої епохи версій,
   // ніж поточна епоха сесії, не пишеться й не стає ні в який вигляд
-  // (відоме обмеження П4-B §8.6 — рядок покаже наступне читання).
+  // (відоме обмеження `docs/architecture/client-write.md` «Відомі обмеження», «Відповідь `create` іншої епохи
+  // версій», — рядок покаже наступне читання).
   it("an answer of another version epoch than the session's is placed nowhere", async () => {
     const h = harness()
     const [all] = await opened(h, [full()])

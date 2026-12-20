@@ -98,7 +98,7 @@ interface Base {
 }
 
 /*
- * Журнал власних мутацій (спека П4-B §6.1 `Overlay`, §7.1, §7.2): `update` і
+ * Журнал власних мутацій (`docs/architecture/client-write.md`): `update` і
  * `create` з політикою `await`, без рядків у журналі — показ бере
  * підтверджений рядок сховища, а журнал дає рядку лише стан і дії. Мутації
  * одного ключа — черга ключа (§7.1): наступна стартує лише в `commit`, що
@@ -107,7 +107,7 @@ interface Base {
  * сповіщення.
  */
 
-/** The options of `update` (P4-B spec §7.1 «База — клітинки й версія»). */
+/** The options of `update` (`docs/architecture/client-write.md` «`update`: база — клітинки й версія»). */
 export interface UpdateOptions {
   /** The confirmed version of the key the edit is based on. */
   readonly expectedVersion: number
@@ -132,7 +132,7 @@ export interface UpdateOptions {
   readonly baseValues?: Values
 }
 
-/** The options of `markDeletion` (P4-B spec §7.1): the version path only. */
+/** The options of `markDeletion` (`docs/architecture/client-write.md`): the version path only. */
 export interface MarkDeletionOptions {
   /**
    * The confirmed version of the key the mark is based on. Behind a live
@@ -143,7 +143,7 @@ export interface MarkDeletionOptions {
   readonly expectedVersion: number
 }
 
-/** The options of `updateLine` (P4-B spec §7.1 «Дельта рядка»). */
+/** The options of `updateLine` (`docs/architecture/client-write.md` «Дельта ТЧ»). */
 export interface UpdateLineOptions {
   /**
    * The value of each field of `values` in the line when the edit began (its
@@ -154,7 +154,7 @@ export interface UpdateLineOptions {
   readonly baseValues: Values
 }
 
-/** The options of `create` (P4-B spec §7.1 «`create` кореня виду скоупу»). */
+/** The options of `create` (`docs/architecture/client-write.md`, «`create` кореня виду скоупу»). */
 export interface CreateOptions {
   /**
    * The creator's membership row of a new scope kind root, by the logical
@@ -167,7 +167,7 @@ export interface CreateOptions {
 /** The journal of own mutations of one core. */
 export interface Overlay {
   /**
-   * Starts an `update` (P4-B spec §7.1). Throws synchronously, before the
+   * Starts an `update` (`docs/architecture/client-write.md`). Throws synchronously, before the
    * journal and the transport, only for a caller error, as a `DataError`:
    * `data.unknown-object` for a name outside the catalog,
    * `data.base-values-incomplete` for `baseValues` that do not cover every
@@ -192,7 +192,7 @@ export interface Overlay {
     options: UpdateOptions
   ): Mutation
   /**
-   * Starts a `create` with the `await` policy (P4-B spec §7.1): the writer
+   * Starts a `create` with the `await` policy (`docs/architecture/client-write.md`): the writer
    * generates the id (`crypto.randomUUID`) and `values` never carry the key,
    * except for a scope kind root, whose id T3 generates; the values go as
    * given, `create` fills none. The confirmed
@@ -208,7 +208,7 @@ export interface Overlay {
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
-   * Starts a `markDeletion` with the `await` policy (P4-B spec §7.1): by id
+   * Starts a `markDeletion` with the `await` policy (`docs/architecture/client-write.md`): by id
    * and version, no cells (the version path only); behind a live
    * predecessor in the key queue with a proved base the version comes from
    * its answer. It always sends a `run`,
@@ -228,8 +228,8 @@ export interface Overlay {
     options: MarkDeletionOptions
   ): Mutation
   /**
-   * Starts a line delta of a tabular section (P4-B spec §7.1 «Дельта
-   * рядка»). The contract, the synchronous errors included, is the one of
+   * Starts a line delta of a tabular section (`docs/architecture/client-write.md`
+   * «Дельта ТЧ»). The contract, the synchronous errors included, is the one of
    * `DataWriter.addLine` (`data/data-writer.ts`).
    */
   addLine(
@@ -673,7 +673,8 @@ export function createOverlay(deps: {
    * carries the root id R — the key of its answer row, or without a row the
    * id of the one `create` change of the root object in its `changes` —
    * before its write-back: registers the barrier exception for the pairs of
-   * scope R (P4-B §6.2 rule 4).
+   * scope R (`docs/architecture/client-data.md` «Сховища, власність рядка й
+   * версія», «Виняток `create` кореня»).
    */
   exceptRoot(scope: Key): void
   /** Reads the rights snapshot for that requirement; called after the `commit`. */
@@ -1297,7 +1298,8 @@ export function createOverlay(deps: {
     const cells = new Map<string, unknown>()
     for (const field of Object.keys(values)) {
       // Клітинка — (поле) шапки чи (ТЧ, рядок, поле) дельти: поле рядка не
-      // дає клітинки шапці, і навпаки (П4-B §7.1 «Черга ключа»).
+      // дає клітинки шапці, і навпаки (`docs/architecture/client-write.md`
+      // «Дельта ТЧ»).
       const carrier = before.find(
         (p) =>
           !p.cancelled &&
@@ -1569,13 +1571,14 @@ export function createOverlay(deps: {
       return
     }
     // Оренда запису на об'єкт — на кожен `run`, до `commit` його осідання
-    // (П4-B §8.4, правило 2; §7.1): запис відпущеного каналу не забувається,
+    // (`docs/architecture/realtime.md` «Свіжість після розриву»): запис
+    // відпущеного каналу не забувається,
     // поки відповідь може лягти в рядки.
     const lease = source.lease()
     lease.issue(new Set([entry.object]))
     attempt.lease = lease
     // Ознака «передано джерелу» — до виклику: закриття під час `run` уже
-    // не може сказати `not_applied` (П4-B §7.3).
+    // не може сказати `not_applied` (`docs/architecture/client-write.md` «Помилки»).
     attempt.sent = true
     attempt.answered = undefined
     source.run(operation()).then(
@@ -1969,7 +1972,7 @@ export function createOverlay(deps: {
     // Значень з відповіді немає, тож ключ перечитується; ключ без
     // власника перечитувати нема для кого.
     const owned = (objectOf(entry.object).rows.get(entry.key)?.owners ?? 0) > 0
-    // П4-B §7.1 «Конфлікт»: сервер з `beforeWrite` полів не звіряє, а спосіб
+    // `docs/architecture/client-write.md` «Конфлікт»: сервер з `beforeWrite` полів не звіряє, а спосіб
     // звірки клієнт дізнається лише з відповіді (`reconciliation`) — тож за
     // відмовою `version` спроба з базою має один повтор.
     if (
@@ -2938,7 +2941,7 @@ export function createOverlay(deps: {
       baseValues:
         baseValues === undefined ? undefined : Object.freeze({ ...baseValues }),
       // Дріт дельти — масив з версією власника, без `expectedValues`, і без
-      // повтору версійного шляху (П4-B §7.1 «Конфлікт»).
+      // повтору версійного шляху (`docs/architecture/client-write.md` «Конфлікт»).
       based: false,
       before: liveBefore(object, owner),
       delta,

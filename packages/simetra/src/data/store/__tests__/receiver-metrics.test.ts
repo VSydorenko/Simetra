@@ -7,7 +7,7 @@ import type { CoreLogEntry, Key, ViewSpec } from "../types"
 import { TASK, key, S, seed, settle, setup, task } from "./core-support"
 
 /*
- * Метрики приймача (спека П4-B §8.4 «Метрики»): записи
+ * Метрики приймача (`docs/architecture/realtime.md` «Метрики»): записи
  * `stale-age` і `revalidate-burst` у журналі ядра — лише вид об'єкта,
  * лічильники й час; без ключів і значень, і без запису, коли значення немає.
  */

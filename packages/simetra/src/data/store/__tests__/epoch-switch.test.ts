@@ -29,7 +29,7 @@ import { TEST_FLIGHT, withSleep } from "../testing/fake-source"
 import { harness, K1, row, S, type Harness } from "./store-support"
 
 /*
- * Перемикання епохи версій бази (спека П4-B §6.2): версії
+ * Перемикання епохи версій бази (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): версії
  * порівнюються лише в межах однієї епохи; надгробки, горизонт і поховання пар
  * від епохи не залежать.
  */

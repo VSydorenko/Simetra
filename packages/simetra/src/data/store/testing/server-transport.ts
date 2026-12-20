@@ -39,7 +39,7 @@ export function serverTransport(fake: FakeSource) {
     } catch (error) {
       if (error instanceof CommandFailure) {
         // Долю відмови `run` ставить сервер фейка; відмова без неї —
-        // не-конверт, як і в застосунку (П4-B §7.3).
+        // не-конверт, як і в застосунку (`docs/architecture/client-write.md` «Помилки»).
         return request.type === "run"
           ? failedWrite(error.error as WireWriteError)
           : failed(error.error as WireCommandError)

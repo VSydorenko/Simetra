@@ -23,7 +23,8 @@ export const DISCARDS_MAX = 8
 export const DISCARD_PAUSE_MS = 100
 
 /**
- * The version epoch state of a session (P4-B spec §6.2).
+ * The version epoch state of a session (`docs/architecture/client-data.md` «Сховища, власність рядка й
+ * версія», «Епоха версій»).
  * Versions compare only within one epoch; the session follows one current
  * epoch and keeps every epoch it switched from until it closes.
  */
@@ -55,7 +56,7 @@ export interface VersionEpochs {
   unavailable(): boolean
 }
 
-/** The session of the core: the single change point (P4-B spec §6.1). */
+/** The session of the core: the single change point (`docs/architecture/client-data.md` «Сесія й рантайм», «Точка змін»). */
 export interface Session {
   readonly subject: string
   /** Aborted when the session closes. */
@@ -64,8 +65,8 @@ export interface Session {
   readonly epochs: Epochs
   readonly versions: VersionEpochs
   /**
-   * The single check before an answer is written to the store (P4-B spec
-   * §6.2), called inside `commit` once per answer in the order
+   * The single check before an answer is written to the store
+   * (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Епоха версій»), called inside `commit` once per answer in the order
    * of application. `null` applies and changes nothing. The first non-empty
    * epoch becomes current without a switch. Another non-empty epoch is a
    * switch (the session epoch moves, `onSwitch` listeners run) and the
@@ -93,7 +94,7 @@ export interface Session {
   onSwitch(listener: (previous: string) => void): void
   token(): GenerationToken
   /**
-   * The session's sleep (P4-B spec §6.3): resolves after `ms`, and at once when the
+   * The session's sleep (`docs/architecture/client-data.md` «Життєвий цикл»): resolves after `ms`, and at once when the
    * session closes or `signal` aborts — the timer is cleared then, so a closed
    * session leaves none. The code after it checks its token (or the closed
    * read limiter refuses to send); a sleep never rejects. The session keeps

@@ -51,7 +51,7 @@ afterEach(() => {
 describe("ok only from the attempt's own run, which carries every given field (§7.1)", () => {
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
-  // Розбіжна база — відмова клієнта до порту: `run` не пішов (П4-B §7.3).
+  // Розбіжна база — відмова клієнта до порту: `run` не пішов (`docs/architecture/client-write.md` «Помилки»).
   const conflict = {
     code: "command.conflict",
     reason: "fields",
@@ -783,7 +783,8 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
     reason: "fields",
     fate: "not_applied",
   }
-  // Перечитування не довело бази: `run` не пішов (П4-B §7.1, §7.3).
+  // Перечитування не довело бази: `run` не пішов (`docs/architecture/client-write.md` «`update`: база —
+  // клітинки й версія», «Помилки»).
   const unread: CommandError = {
     code: "command.unavailable",
     reason: "base-unread",

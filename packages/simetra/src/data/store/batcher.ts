@@ -46,7 +46,8 @@ const isMappingRefusal = (error: unknown): boolean =>
   (error instanceof CommandFailure && error.error.code === "command.invalid")
 
 /**
- * Wraps a core source with the read batcher (P4-B spec §6.7): the reads asked
+ * Wraps a core source with the read batcher (`docs/architecture/client-data.md` «Швидкодія», «Пакет
+ * читань»): the reads asked
  * for in one synchronous run — the views of one `commit`, a `version` part —
  * go to `source` as one call, so the source makes one request per adapter.
  * The window is one microtask and there is no timer: a read of the next tick

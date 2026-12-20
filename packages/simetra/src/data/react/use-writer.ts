@@ -43,8 +43,8 @@ function closedWriter(reason: CloseReason): DataWriter {
 }
 
 /**
- * The {@link DataWriter} of the runtime the provider's holder holds (P4-B
- * spec §7.1). After `replace` the hook returns the writer of the new
+ * The {@link DataWriter} of the runtime the provider's holder holds
+ * (`docs/architecture/client-write.md`). After `replace` the hook returns the writer of the new
  * runtime; while the holder has none, every mutation settles with the close
  * reason (`disposed` before the first runtime) and is never sent.
  */

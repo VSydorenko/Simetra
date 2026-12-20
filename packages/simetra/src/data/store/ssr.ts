@@ -38,7 +38,7 @@ import type {
 } from "./types"
 
 /*
- * SSR-знімок ядра (спека П4-B §6.6): що ядро віддає на сервері й що клієнт
+ * SSR-знімок ядра (`docs/architecture/client-data.md` «SSR-гідратація»): що ядро віддає на сервері й що клієнт
  * бере до першого рендера. Знімок — довірча межа: усе, що потрапило в нього,
  * потрапляє в HTML. Тому він збирається від готових утриманих підмножин, а не
  * обходом сховища, а слот без значень (`removed`, `hidden`) не несе жодного.
@@ -181,7 +181,7 @@ function slotOf(
 }
 
 /**
- * The snapshot of a core (P4-B spec §6.6): the ready held views with the
+ * The snapshot of a core (`docs/architecture/client-data.md` «SSR-гідратація»): the ready held views with the
  * rows they own, in the composition they show. Rows nobody owns, the journal
  * of mutations, listeners and the epochs of the session stay out.
  */

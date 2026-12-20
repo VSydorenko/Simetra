@@ -90,7 +90,8 @@ import type {
 } from "./types"
 
 /*
- * Реєстр виглядів (спека П4-B §6.1 «Вигляди й форми підмножин», §6.2, §6.3):
+ * Реєстр виглядів (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Життєвий
+ * цикл»):
  * мемо хендлів за канонічним ключем форми, утримання (підписка, `preload`)
  * зі звільненням через `releaseDelayMs`, межа утриманих форм, single-flight
  * з одним хвостовим запитом і знімки виглядів. Форми — `forms.ts`, читання
@@ -143,7 +144,7 @@ export interface RegistryContext {
   becameVisible(s: Subset): void
   /**
    * Reads the view when its requirement «composition not confirmed» is
-   * pending (`requirementPending`, P4-B spec §8.4, item 7): the system
+   * pending (`requirementPending`, `docs/architecture/client-data.md` «Ціль і вимога»): the system
    * re-read that lifts it.
    */
   readRequirement(s: Subset): void
@@ -285,7 +286,8 @@ const copiesOf = (s: Subset): Map<Key, RowView> => {
 }
 
 /**
- * The pause after `failures` failed reads in a row (P4-B spec §6.7):
+ * The pause after `failures` failed reads in a row (`docs/architecture/client-data.md` «Стан цілі»,
+ * «Пауза збоїв»):
  * `min(I, 0.1 × I × 2^(n − 1))` from the start of the failed attempt.
  */
 export const failurePause = (failures: number, intervalMs: number): number =>
@@ -313,7 +315,7 @@ export const viewDueAt = (
 
 /**
  * The view requirement stands and waits for a read nobody else promises
- * (P4-B spec §8.4, item 7): the view is visible, no read of it started at the
+ * (`docs/architecture/client-data.md` «Ціль і вимога»): the view is visible, no read of it started at the
  * requirement's epoch or later is in flight or queued after the current one
  * (a `revalidate` tail, a trailing load), it is not in the failure pause. The
  * hidden tab and the discard limit of the session are judged by the gate at
@@ -494,7 +496,7 @@ export function settleTarget(
       !isVisible(s.targetState)
     )
       return false
-    // Прихована вкладка й тут — гілка невидимого (П4-B §8.4, п. 7; §12): без запиту;
+    // Прихована вкладка й тут — гілка невидимого (`docs/architecture/client-data.md` «Ціль і вимога»): без запиту;
     // `needsRefresh` знімок виводить із вимоги, а `resume()` читає вигляд.
     // Іменована перевірка, наслідок осідання (рішення архітекторки 25.11): вона
     // судить не читання, а мить зняття позначки сторінки — у цьому `commit`.
@@ -533,7 +535,7 @@ const ACCESS_CHANGED = purgedSnapshot("access-changed")
 
 /**
  * The error of a view once the session discarded too many answers in a row
- * (P4-B spec §6.2): the database keeps answering from an epoch the
+ * (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): the database keeps answering from an epoch the
  * session left; only a new session reads again.
  */
 export const EPOCH_UNAVAILABLE: CommandError = Object.freeze({

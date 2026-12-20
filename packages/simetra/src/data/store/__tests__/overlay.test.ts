@@ -18,8 +18,8 @@ import {
 } from "./overlay-harness"
 
 /*
- * Журнал мутацій і write-back (спека П4-B §6.5, §7.1,
- * §7.2): справжнє ядро над фейковим сервером. Порт запису керований: тест
+ * Журнал мутацій і write-back (`docs/architecture/client-write.md`; `docs/architecture/client-data.md` «Стани рядка й правило
+ * стабільності»): справжнє ядро над фейковим сервером. Порт запису керований: тест
  * тримає відповідь `run`, підміняє її форму чи відмовляє, а сервер виконує
  * запис лише на мить відповіді.
  */
@@ -1188,7 +1188,7 @@ describe("the key queue (§7.1)", () => {
       { expectedVersion: version }
     )
     h.core.close("disposed")
-    // Доля — кожної спроби своя (П4-B §7.3): перша передана джерелу без
+    // Доля — кожної спроби своя (`docs/architecture/client-write.md` «Помилки»): перша передана джерелу без
     // відповіді — `unknown`, друга чекала в черзі й не пішла — `not_applied`.
     const disposed = { code: "command.unavailable", reason: "disposed" }
     expect(await first.settled).toEqual({

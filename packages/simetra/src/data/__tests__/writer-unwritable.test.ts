@@ -17,7 +17,7 @@ import { createFakeSource } from "../store/testing/fake-source"
 import { createTestRuntime, testCatalog } from "../store/testing/test-runtime"
 
 /*
- * Помилка викликача шапки `create` і `update` (спека П4-B §7.1): ключ і
+ * Помилка викликача шапки `create` і `update` (`docs/architecture/client-write.md`): ключ і
  * версія рядка в `values` та реквізит поза грантом вставки чи зміни — це
  * синхронний `DataError` до журналу й транспорту. Інакше T3 відмовив би
  * `stale-client`, і екран хибно вимагав би оновити застосунок (#625).
@@ -146,7 +146,7 @@ describe("create and update refuse the values they cannot write", () => {
 })
 
 /*
- * Регістр у каталозі T4 лише читається (П4-B §3): запис його імені — той
+ * Регістр у каталозі T4 лише читається (`docs/architecture/client-data.md` «Регістр у клієнті»): запис його імені — той
  * самий `DataError` до журналу й транспорту, що й ім'я поза каталогом, без
  * окремої гілки в записувачі.
  */

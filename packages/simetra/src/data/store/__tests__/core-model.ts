@@ -389,7 +389,8 @@ export async function runModelOn(
   }
   // Пара → довжина журналу запитів на мить останнього застосування знімка,
   // що її забороняє: показаний рядок пари — лише з читання, що надійшло на
-  // сервер не раніше (П4-B §6.2, правило 4: бар'єр і надгробки знову відкритих пар).
+  // сервер не раніше (бар'єр і надгробки знову відкритих пар — `docs/architecture/client-data.md`
+  // «Сховища, власність рядка й версія», «Втрата доступу»).
   const rightsBarrier = new Map<string, number>()
   const pairKey = (object: ObjectName, scope: string) =>
     `${object}\u0000${scope}`
@@ -629,7 +630,8 @@ export async function runModelOn(
   // його один хвіст). Перечитування понад названі — не від сигналу: їх судять
   // перевірки планувальника.
   // Хвиля — окремо: межу відкинутих і приховану вкладку вона тримає, як
-  // планувальник, а паузу після збою й межу свіжості — ні (П4-B §8.4 «Після приєднання», п. 4).
+  // планувальник, а паузу після збою й межу свіжості — ні (`docs/architecture/realtime.md`
+  // «Свіжість після розриву», «Хвиля приєднання»).
   const owedRereads = new Map<Subset, { batch: number; wave: number }>()
   // Перечитування на старті кроку й скільки з них уже зараховано сигналу.
   let rereadsAtStep = new Map<Subset, number>()
@@ -1198,7 +1200,8 @@ export async function runModelOn(
     for (const scope of SCOPES)
       if (grantDenies(g, TASK, scope)) judges?.purgeScope(scope)
     // Звужений об'єкт: значення — лише з читання, що надійшло на сервер після
-    // заміни (П4-B §6.2, правило 4: прохід звуження й надгробок пари).
+    // заміни (прохід звуження й надгробок пари — `docs/architecture/client-data.md`
+    // «Сховища, власність рядка й версія», «Втрата доступу»).
     // Бар'єр — мить початку проходу: перечитування, яке прохід сам запустив,
     // уже після звуження.
     if (!first && appliedGrant !== undefined)
@@ -1206,7 +1209,7 @@ export async function runModelOn(
         if (narrowedBy(appliedGrant, g, object))
           narrowBarrier.set(object, passStart)
     // Перший знімок порівняти нема з чим: він звужує об'єкти читань, що
-    // осіли до нього іншим запитом, ніж частина `rights` (П4-B §6.2, правило 4, «Один прохід для трьох входів»).
+    // осіли до нього іншим запитом, ніж частина `rights` (один прохід для трьох входів).
     if (first) {
       const rightsRequest = fake.rightsLog.at(-1)?.request
       for (const list of deliveries.values())
@@ -1342,7 +1345,7 @@ export async function runModelOn(
     )
       fail(label, `${at}: version ${row.version} never delivered`)
     // Пара, яку забороняє застосований знімок: рядок — лише з дозволу після
-    // нього (П4-B §6.2, правило 4).
+    // нього.
     if (deniedRow(object, row.key, row.version))
       fail(label, `${at}: shown, ${deniedHow(object, row.key, row.version)}`)
     const server = fake.row(object, row.key, row.version)
@@ -1637,7 +1640,7 @@ export async function runModelOn(
         }
         wasRemoved.delete(id(name, k))
         const values = visibleRow(e)
-        // Рядок забороненої пари прибирає прохід (`purge`), а не ховає (П4-B §6.2, правило 4):
+        // Рядок забороненої пари прибирає прохід (`purge`), а не ховає:
         // схований рядок такої пари в сховищі — теж пропущений purge.
         if (
           values === undefined &&
@@ -1691,7 +1694,7 @@ export async function runModelOn(
   }
 
   /**
-   * `hasNewRows` (П4-B §6.2, правило 4): відповідь читань, що стартували до знімка, ставить
+   * `hasNewRows` (прохід звуження): відповідь читань, що стартували до знімка, ставить
    * ознаку лише рядком поза складом вигляду, якого знімок не забороняє, —
    * інакше ознака виказала б, що заборонений рядок існує. `reads` — читання,
    * на які модель щойно відповіла.
@@ -2068,7 +2071,7 @@ export async function runModelOn(
       if (answer === "command.conflict" && reason === "fields")
         writeCounters.fieldsRefusals++
     }
-    // Сервер моделі сам записує долю `run` (суддя долі, П4-B §7.3).
+    // Сервер моделі сам записує долю `run` (суддя долі, `docs/architecture/client-write.md` «Помилки»).
     const refuse = (error: CommandError, applied = false) => {
       if (attempt !== undefined) attempt.answer = error.code
       heard(error.code, error.reason)
@@ -4811,7 +4814,7 @@ export async function runModelOn(
           overdue && !young(sub, at, 0.9 * runInterval)
         // Читання не бере вигляд, чий строк не настав (молодша за межу відмітка,
         // пауза після збою чи вигляд, що ще не читався), вигляд у польоті й
-        // вигляд, що вичерпав межу відкинутих (спека П4-B §6.7).
+        // вигляд, що вичерпав межу відкинутих (`docs/architecture/client-data.md` «Стан цілі»).
         const youngNow = (sub: Subset) =>
           young(sub, at, s.minAge) && !byTick(sub)
         for (const sub of readers) {
@@ -5441,14 +5444,14 @@ export async function runModelOn(
           was.failedAt !== undefined &&
           clock < was.failedAt + pauseAfter(was.failures) &&
           !readsObject(sub, dueNow) &&
-          // Хвиля приєднання перечитує вигляд явно (П4-B §8.4 «Після приєднання», п. 4), як `revalidate`.
+          // Хвиля приєднання перечитує вигляд явно, як `revalidate`.
           !bySignal(sub, true)
         )
           fail(label, "a view was read inside its failure pause")
       }
     }
     // Хвиля приєднання й пачка сигналів перечитують за подією каналу, а не
-    // за межею свіжості: `resume()` бере хвилю разом зі звіркою (П4-B §8.4, п. 4).
+    // за межею свіжості: `resume()` бере хвилю разом зі звіркою.
     for (const [sub, rereads] of youngViews) {
       if (bySignal(sub, true)) continue
       if (tracker.rereads(sub.targetId) !== rereads)

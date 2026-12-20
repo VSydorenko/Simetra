@@ -305,7 +305,8 @@ describe("sync(): a requirement of each kind main holds, with its promise or con
     h.fake.releaseRights()
     await settle()
     // Перший знімок звужує об'єкт: рядок, що осів до нього, сховано
-    // (П4-B §6.2, правило 4); частину запиту самого знімка відкидає надгробок пари, і її
+    // (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»,
+    // «Втрата доступу»); частину запиту самого знімка відкидає надгробок пари, і її
     // вигляд перечитується.
     expect(stateOf(h, rowTarget(2))?.requirements).toContainEqual(
       expect.objectContaining({ kind: "value-hidden" })

@@ -980,7 +980,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "(iii) Публічні ознаки й відмова запису: `ops.put`/`putSection` відмовляють запису рядка несумісного об'єкта, `applyIncluded` — цілі `include`; `writeBack` ховає рядок власного `create` несумісного об'єкта тим самим правилом, що й `hide` позначки (П4-B §10); знімок вигляду (`isStale`, `needsRefresh`) після `commit`",
+      "(iii) Публічні ознаки й відмова запису: `ops.put`/`putSection` відмовляють запису рядка несумісного об'єкта, `applyIncluded` — цілі `include`; `writeBack` ховає рядок власного `create` несумісного об'єкта тим самим правилом, що й `hide` позначки (docs/architecture/client-data.md «Звірка сумісності й контракт сесії»); знімок вигляду (`isStale`, `needsRefresh`) після `commit`",
     sites: [
       "core.ts::createCore.ops.put staleObjects",
       "writer.ts::createWriter.writeBack staleObjects via ReaderContextBase.isStale",

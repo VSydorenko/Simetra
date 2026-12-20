@@ -41,7 +41,7 @@ import type {
 } from "../store/types"
 import { bindRuntimeHandle, type RuntimeRequest } from "./handle"
 
-/** The data runtime of one user session (P4-B spec §6.1). */
+/** The data runtime of one user session (`docs/architecture/client-data.md` «Сесія й рантайм»). */
 export interface DataRuntime {
   /** The session `sub`; every request of this runtime carries it. */
   readonly subject: string
@@ -49,15 +49,15 @@ export interface DataRuntime {
   dispose(): void
   /**
    * Holds the view `spec` until its first subscription or `ttlMs` (default
-   * 5 s) and resolves after its first load: for a router loader (P4-B spec
-   * §6.1, §6.6). Throws synchronously on a refused spec (a `DataError`: `data.view-spec-invalid`, `data.unknown-object`, …).
+   * 5 s) and resolves after its first load: for a router loader
+   * (`docs/architecture/client-data.md` «Сесія й рантайм»). Throws synchronously on a refused spec (a `DataError`: `data.view-spec-invalid`, `data.unknown-object`, …).
    */
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<void>
   /** The list strategy of `object` (`"<kind>.<name>"`): `window` unless the settings name it. */
   residencyOf(object: string): "full" | "window"
   readonly disposed: boolean
   /**
-   * The snapshot of the ready held views for the client (P4-B spec §6.6):
+   * The snapshot of the ready held views for the client (`docs/architecture/client-data.md` «SSR-гідратація»):
    * `meta` names the subject the rows were read for. Throws
    * `DataError` `data.dehydrate-closed` once the runtime is disposed, and
    * `data.dehydrate-after-write` while a write is in the journal. The server calls it, then `dispose()`.
@@ -136,7 +136,7 @@ export interface DataRuntime {
 }
 
 /**
- * What the server hands to the client runtime (P4-B spec §6.6): plain JSON,
+ * What the server hands to the client runtime (`docs/architecture/client-data.md` «SSR-гідратація»): plain JSON,
  * the same after `JSON.parse(JSON.stringify(...))`.
  */
 export interface DataSnapshot {
@@ -206,11 +206,11 @@ export interface DataRuntimeOptions {
   fullLimit?: number
   /** `full` over its limit fails with `data.full-too-large` (default `false`). */
   strict?: boolean
-  /** Memory and request limits of the core (P4-B spec §6.2); positive integers. */
+  /** Memory and request limits of the core (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»); positive integers. */
   limits?: Partial<CoreLimits>
   /**
-   * The signal transport of this runtime's `subject` (P4-B spec §6.1;
-   * `docs/architecture/realtime.md` «Порт каналу (T0)»): called once on
+   * The signal transport of this runtime's `subject`
+   * (`docs/architecture/realtime.md` «Порт каналу (T0)»): called once on
    * creation, only when the catalog has `rightsSnapshot`. The runtime owns the
    * transport: every way of closing it calls `close()` synchronously, before
    * `onSessionChanged`. A transport of another subject is never reused.
@@ -219,7 +219,7 @@ export interface DataRuntimeOptions {
 }
 
 /**
- * An entry of the runtime journal (P4-B spec §6.1). `transport-failed`: the
+ * An entry of the runtime journal (`docs/architecture/client-data.md` «Сесія й рантайм»). `transport-failed`: the
  * transport threw, rejected or answered outside the envelope (`error` is the
  * exception or the schema error); the caller saw `command.unavailable`. The
  * other kinds come from the data core.
@@ -278,7 +278,7 @@ const isSessionChanged = (error: CommandError) =>
   error.code === "command.unauthenticated" &&
   error.reason === LIMIT_REASONS.sessionChanged
 
-/** Creates the data runtime of one user session (P4-B spec §6.1). */
+/** Creates the data runtime of one user session (`docs/architecture/client-data.md` «Сесія й рантайм»). */
 export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   const parsed = clientCatalogSchema.safeParse(options.catalog)
   if (!parsed.success) {
@@ -374,7 +374,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   const close = (error: CommandError, reason: CloseReason) => {
     if (closedWith !== undefined) return
     // Причина закриття долі не несе: доля належить запиту, що її отримав, а
-    // не закриттю, яке бачать інші запити (П4-B §7.3).
+    // не закриттю, яке бачать інші запити (`docs/architecture/client-write.md` «Помилки»).
     const cause: CommandError = { ...error }
     delete cause.fate
     closedWith = cause
@@ -442,7 +442,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   })
 
   const send = async (request: RuntimeRequest): Promise<unknown> => {
-    // Помилка запису несе долю ефекту (П4-B §7.3), читання — ні.
+    // Помилка запису несе долю ефекту (`docs/architecture/client-write.md` «Помилки»), читання — ні.
     const write = request.type === "run"
     // Відмова до транспорту: `run` не пішов.
     const unsent = (error: CommandError) =>
@@ -565,7 +565,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     })
   }
 
-  // Без `rightsSnapshot` приймача немає (П4-B §3): транспорт не створюється.
+  // Без `rightsSnapshot` приймача немає: транспорт не створюється.
   const signalTransport =
     catalog.rightsSnapshot === true ? options.signals?.(subject) : undefined
   const serverFunction = serverFunctionAdapter(send)

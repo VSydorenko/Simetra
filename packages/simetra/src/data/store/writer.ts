@@ -84,9 +84,10 @@ import type {
 } from "./types"
 
 /*
- * API ядра для приймача сигналів (спека П4-B §8.4 «Ядро дає приймачу»):
- * `Writer` усередині `commit`, `purge` як виняток безпеки (§6.5), позначки,
- * перелік активних виглядів і двофазний `revalidate` (§6.3). Кожне
+ * API ядра для приймача сигналів (`docs/architecture/realtime.md` «Приймач»):
+ * `Writer` усередині `commit`, `purge` як виняток безпеки (`docs/architecture/client-data.md` «Стани
+ * рядка й правило стабільності»), позначки, перелік активних виглядів і
+ * двофазний `revalidate` (`docs/architecture/client-data.md` «Життєвий цикл»). Кожне
  * перечитування за ключем іде через `readKeys` — єдиний шлях.
  */
 
@@ -95,7 +96,7 @@ export interface WriterContext extends ReaderHost {
   readonly session: Session
   /**
    * Reads the view when its requirement «composition not confirmed» is
-   * pending (`requirementPending`, P4-B spec §8.4, item 7).
+   * pending (`requirementPending`, `docs/architecture/client-data.md` «Ціль і вимога»).
    */
   readonly readRequirement: (s: Subset) => void
   readonly registry: SubsetRegistry
@@ -580,11 +581,12 @@ function placeCreated(
 /**
  * Підтверджений власний запис (`update`, `markDeletion`) судить підтверджений
  * рядок ключа — по спорожнінні черги ключа, одним судом — фільтром кожного живого вигляду `full`/`window`, що тримає ключ
- * (§6.5): рядок, якого фільтр не приймає, виходить зі складу без перечитування;
+ * (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»): рядок, якого фільтр не приймає, виходить зі складу без перечитування;
  * прийнятий, але зі зміненим полем сортування лишається на місці, а вигляд
  * отримує `needsRefresh`. Це дія користувача, тож правило стабільності, що
- * береже від чужих і системних змін, на неї не поширюється. Зсув сторінок
- * вікна за сортуванням — відоме обмеження (П4-B §8.6).
+ * береже від чужих і системних змін, на неї не поширюється. Зсуву сторінок
+ * вікна за сортуванням немає: рядок лишається на місці з `needsRefresh`
+ * («Суд власного запису — одна точка» там само).
  */
 function judgeOwnRow(
   ctx: WriterContext,
@@ -795,7 +797,7 @@ const listKnown = (s: Subset) => (keys: readonly Key[]) =>
   s.form.object.rows.knownFor(keys, { owned: s.owned, form: "list" })
 
 /**
- * The system re-read of the `include` targets of a view (P4-B spec §6.7): a `keys` part
+ * The system re-read of the `include` targets of a view (`docs/architecture/client-data.md` «Швидкодія»): a `keys` part
  * per target, started in the same tick as the parts of the view, so both go in
  * one request. The keys are the ones the view holds plus the ones its
  * composition rows refer to now: a target the view never held a row for (the
@@ -943,7 +945,7 @@ async function readFullAgain(
 }
 
 /**
- * The system re-read of a window (P4-B spec §6.4): every
+ * The system re-read of a window (`docs/architecture/client-data.md` «Швидкодія»): every
  * own page again by a keyset from its lower bound, all in one call of the
  * source, with the `known` of its own keys (§6.7). The composition stays: a value goes to its place,
  * a key that is not in the pages of the answer is read by key — absent is
@@ -1279,7 +1281,8 @@ type RevalidateOptions = Eligibility & {
 }
 
 /**
- * The session ran out of the discard limit (P4-B spec §6.2): every answer to
+ * The session ran out of the discard limit (`docs/architecture/client-data.md` «Сховища, власність рядка й
+ * версія», «Епоха версій»): every answer to
  * the view is discarded until a new session, so a read would only burn
  * requests without a pause.
  */
@@ -1353,7 +1356,7 @@ export function dueFirstLoads(
 
 /**
  * The earliest due time of the object's views the interval tick would read
- * (P4-B spec §6.7): visible, loaded, not in flight, not out of the discard
+ * (`docs/architecture/client-data.md` «Стан цілі»): visible, loaded, not in flight, not out of the discard
  * limit — the same filter `revalidate` applies with `minAgeMs`, so the timer
  * never fires for a view the tick then skips.
  */
@@ -1851,7 +1854,7 @@ export async function revalidateViews(
 }
 
 /**
- * The re-read of one key after an own write (P4-B spec §7.2): by key through `readKeys` — the list form, or
+ * The re-read of one key after an own write (`docs/architecture/client-write.md` «Спроба й write-back»): by key through `readKeys` — the list form, or
  * the card form with lazy columns for a lazy-field edit — never a re-read of
  * the views that hold it. The answer passes the same epoch gate as
  * `Writer.apply` and is written with its start epoch only into slots with an
@@ -2027,7 +2030,8 @@ export async function rereadKey(
 }
 
 /**
- * The pairs a rights snapshot replacement purges (P4-B spec §6.2 rule 4):
+ * The pairs a rights snapshot replacement purges (`docs/architecture/client-data.md` «Сховища, власність
+ * рядка й версія», «Втрата доступу»):
  * every pair (stored scope, object) of the store that `denies` gives — a
  * scope of a stored row, or of tabular section lines written with a known
  * owner scope. An object without a rights contract is not judged; the
@@ -2071,7 +2075,7 @@ export function holdersOf(ctx: WriterContext, object: ObjectName): Subset[] {
 
 /**
  * Invalidates the first loads in flight of the views that started before
- * `before`: a pair tombstone of the narrowing pass (P4-B spec §6.2 rule 4)
+ * `before`: a pair tombstone of the narrowing pass
  * rejects their answer, and a view never loaded has no re-read — the load
  * runs again (П12). A load that started later read under the new rights.
  */

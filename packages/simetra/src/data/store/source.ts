@@ -66,7 +66,7 @@ export class ReadLimiterClosed extends Error {
 }
 
 /**
- * Bounds the reads in flight (P4-B spec §8.4): at most `parallel` tasks run
+ * Bounds the reads in flight (`docs/architecture/client-data.md` «Швидкодія», «Пакет читань»): at most `parallel` tasks run
  * at once, the rest wait in FIFO order; a settled task — resolved or
  * rejected — frees its slot.
  */
@@ -128,7 +128,7 @@ export function createReadLimiter(parallel: number): ReadLimiter {
 }
 
 /**
- * A part of a core read (P4-B spec §6.7): a rows query, with the rows the
+ * A part of a core read (`docs/architecture/client-data.md` «Швидкодія»): a rows query, with the rows the
  * core already holds (`known`), the catalog `version` or the rights snapshot
  * (`known` — the `rightsVersion` the core holds). A part without an object
  * goes first in its request.
@@ -145,7 +145,7 @@ export type CoreReadItem =
   | { ok: true; type: "rights"; value: RightsValue }
 
 // Запит до сервера, яким прийшла відповідь частини: правило першого знімка
-// (П4-B §6.2, правило 4) відрізняє частини запиту `rights` від частин інших запитів пакета.
+// (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Втрата доступу») відрізняє частини запиту `rights` від частин інших запитів пакета.
 // Окрема мапа, а не поле відповіді: форма відповіді частини не змінюється.
 const requestOfItem = new WeakMap<CoreReadItem, number>()
 
@@ -216,7 +216,8 @@ export interface ReadOptions {
   readonly sleep: (ms: number) => Promise<void>
   /**
    * Called when a request carrying the `rights` part actually goes out: a
-   * read slot was free (P4-B spec §8.4, the deadline counts from sending).
+   * read slot was free (the deadline counts from sending, `docs/architecture/client-data.md` «Кеш прав
+   * клієнта», «Службові частини звірки»).
    */
   readonly onRightsSent?: () => void
   /**
@@ -317,7 +318,7 @@ export function bound(source: StoreSource, flight: Flight): BoundSource {
 }
 
 /**
- * The write lease of one flight (P4-B spec §8.4, rule 2): the source issues
+ * The write lease of one flight (`docs/architecture/realtime.md` «Свіжість після розриву»): the source issues
  * it at dispatch, by the parts of each read, for every object whose rows the
  * answer may write; the entry of a released channel of such an object is
  * kept while the lease exists. Released once, by the settle pass
@@ -342,7 +343,7 @@ export interface CoreSource {
    * every part of a request the adapter rejected with `CommandFailure`. A
    * `version` part goes in the request of the Server Function, first; an
    * answer of the wrong form is `command.internal`. The pause between the
-   * re-sends sleeps through `options.sleep` — the session's (P4-B spec §6.3): the
+   * re-sends sleeps through `options.sleep` — the session's (`docs/architecture/client-data.md` «Життєвий цикл»): the
    * source has no timer of its own, so a closed session leaves none.
    */
   read(
@@ -378,7 +379,7 @@ const internal = (): { ok: false; error: CommandError } => ({
 })
 
 // Відповідь `ok: true` на `run`, яку джерело не розібрало, — дефект сервера
-// вже після його `COMMIT`: запис стоїть (`applied`, П4-B §7.3), тож це не
+// вже після його `COMMIT`: запис стоїть (`applied`, `docs/architecture/client-write.md` «Помилки»), тож це не
 // спільна помилка читання `internal()`.
 const unreadRun = (): { ok: false; error: CommandError } => ({
   ok: false,
@@ -858,7 +859,7 @@ export function createCoreSource(
 /**
  * A view of `source` that records the epoch of every answered part, in the
  * order of arrival: a read applies only after the session accepted every
- * epoch it carries (P4-B spec §6.2) — a key absent from an answer has no
+ * epoch it carries (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Епоха версій») — a key absent from an answer has no
  * row to carry it. Its reads carry `flight`.
  */
 export function tracked(
@@ -939,7 +940,7 @@ export type ReadKeysOptions = (
   | { readonly form: "card" }
 ) & {
   /**
-   * The `known` of a read of these keys (P4-B spec §6.7); asked for each
+   * The `known` of a read of these keys (`docs/architecture/client-data.md` «Швидкодія»); asked for each
    * request, the halves of a split one included. Without it no part
    * carries `known`.
    */
@@ -1088,7 +1089,7 @@ export async function readSectionWithHeader(
 }
 
 /**
- * Reads rows of the object of `entry` by keys (P4-B spec §6.1, form `keys`) — the single
+ * Reads rows of the object of `entry` by keys (form `keys`, `docs/architecture/client-data.md` «Сховища, власність рядка й версія») — the single
  * path of every re-read by key. The list form goes by `keysPerRequest` keys
  * per request; on `response-too-large` a chunk is halved down to one key,
  * and one key over the budget passes the failure on. A key without a row in

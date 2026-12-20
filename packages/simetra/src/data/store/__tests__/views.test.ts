@@ -1021,7 +1021,7 @@ describe("fix round 1", () => {
   })
 })
 
-describe("window-open filter budget with the worst keyset (spec P4-B 6.4)", () => {
+describe("window-open filter budget with the worst keyset", () => {
   // Спадний порядок: найгірша умова — `before` з не-NULL курсором, 11 вузлів,
   // а зразок курсора з напрямом «після» давав лише 7.
   const orderBy: OrderBy = [{ attribute: "title", direction: "desc" }]

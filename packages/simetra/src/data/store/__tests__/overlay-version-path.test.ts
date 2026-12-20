@@ -731,7 +731,7 @@ describe("the version of a key queue successor on the version path (§7.1)", () 
 
 /*
  * Відмова `conflict` `version` запускає повтор версійного шляху
- * лише з `not_applied` (П4-B §7.3). Сценарій, де повтор справді
+ * лише з `not_applied` (`docs/architecture/client-write.md` «Помилки»). Сценарій, де повтор справді
  * йде: база, чужа зміна іншого поля (клітинка бази та сама), нова версія,
  * перечитування завершено.
  */

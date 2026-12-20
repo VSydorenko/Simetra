@@ -27,7 +27,7 @@ export interface SectionEntry {
   readonly scope: OwnerScope
   /**
    * After a version epoch switch a `null` answer was not ordered with these
-   * lines of the current epoch (P4-B spec §6.2): they are `stale`
+   * lines of the current epoch (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): they are `stale`
    * until the next written answer replaces the entry.
    */
   readonly staleEpoch?: true
@@ -48,7 +48,7 @@ export function sectionLinesStale(
 }
 
 /**
- * «ТЧ підтверджено» against the header (P4-B spec §6.2 rule 3, §7.1): the
+ * «ТЧ підтверджено» against the header (`docs/architecture/client-write.md` «Дельта ТЧ»): the
  * header is a confirmed row ({@link rowConfirmed}; `current` —
  * `session.versions.current()`), and the lines are the full subset of an
  * owner-section read, not marked stale by an epoch switch, with
@@ -71,7 +71,7 @@ export function sectionConfirmed(
   )
 }
 
-/** Tabular section lines by (owner, section) (P4-B spec §6.1, §6.2 rule 3). */
+/** Tabular section lines by (owner, section) (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Повнота ТЧ»). */
 export interface SectionStore {
   /**
    * `source: "other"` writes `complete = false` (Рд27). `"stale"` — after a

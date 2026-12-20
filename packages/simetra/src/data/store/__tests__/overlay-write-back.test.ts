@@ -199,7 +199,7 @@ describe("write-back without a full row", () => {
       { expectedVersion: h.fake.row(TASK, K)!.version }
     )
     // Значень іншої епохи немає, а перечитування ключа без власника нічого
-    // не пише (спека П4-B §7.2): осідання без читання.
+    // не пише (`docs/architecture/client-write.md` «Спроба й write-back»): осідання без читання.
     expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     await settle()
     expect(h.fake.log.slice(reads)).toHaveLength(0)
@@ -1035,7 +1035,7 @@ describe("close (§6.1)", () => {
     )
     await settle()
     h.core.close("disposed")
-    // `run` передано джерелу, відповіді ще немає — `unknown` (П4-B §7.3).
+    // `run` передано джерелу, відповіді ще немає — `unknown` (`docs/architecture/client-write.md` «Помилки»).
     const disposed = {
       ok: false,
       error: {

@@ -13,7 +13,7 @@ import type { CloseReason } from "../store/types"
 
 const HolderContext = createContext<RuntimeHolder | undefined>(undefined)
 
-/** Gives the hooks of `children` the runtime of `holder` (P4-B spec §6.4). */
+/** Gives the hooks of `children` the runtime of `holder` (`docs/architecture/client-data.md` «Публічний API читання»). */
 export function DataRuntimeProvider(props: {
   holder: RuntimeHolder
   children?: ReactNode

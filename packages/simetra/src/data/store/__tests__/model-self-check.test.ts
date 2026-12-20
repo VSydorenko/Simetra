@@ -244,7 +244,7 @@ const SIGNAL_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
 // дефект проходу пар видно з насінням 1, хоч прохід звуження і ховає рядки, яких прохід пар не прибрав.
 const RIGHTS_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {}
 
-// Дефекти правила втрати доступу (П4-B §6.2, правило 4): їх ловлять прогони зі знімком прав.
+// Дефекти правила втрати доступу (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»): їх ловлять прогони зі знімком прав.
 const RIGHTS_DEFECTS: readonly DefectFlag[] = [
   "rights-no-barrier",
   "rights-first-no-pass",

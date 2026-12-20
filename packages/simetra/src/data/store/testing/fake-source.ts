@@ -157,7 +157,7 @@ export interface FakeSource {
    */
   readonly server: ServerPort
   /**
-   * How the server ends each `run` it serves (P4-B spec §7.3); `undefined` —
+   * How the server ends each `run` it serves (`docs/architecture/client-write.md` «Помилки»); `undefined` —
    * its answer. Otherwise the write commits and the answer is lost:
    * `applied` — `command.internal` with `fate: "applied"` (the answer failed
    * after the commit); `unknown` — `command.unavailable` with `fate:

@@ -53,7 +53,7 @@ afterEach(() => {
  */
 
 // Відмова сервера в транзакції з відкатом — `not_applied`; відповідь, що
-// загубилась, — `unknown` (П4-B §7.3).
+// загубилась, — `unknown` (`docs/architecture/client-write.md` «Помилки»).
 const BUSY = { code: "command.busy", fate: "not_applied" } as const
 const CONFLICT = {
   code: "command.conflict",
