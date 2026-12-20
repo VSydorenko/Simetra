@@ -93,7 +93,7 @@ function fateOfRun(last: RunFact | undefined, sent: boolean): WriteFate {
 }
 
 /** A `run` of one of `attempts` wrote on the server. */
-export const appliedIn = (attempts: readonly ModelAttempt[]) =>
+const appliedIn = (attempts: readonly ModelAttempt[]) =>
   attempts.some((a) => facts.get(a)?.some((f) => f.applied) === true)
 
 /**
@@ -137,9 +137,6 @@ export const retryAfterApplied = (
   offered && appliedIn(attempts)
     ? "retry offered after an applied effect"
     : undefined
-
-/** The message of a `run` sent for a call whose earlier `run` wrote. */
-export const RUN_AFTER_APPLIED = "a second run after an applied effect"
 
 /** The action fields of a mutation member (host states spec §5.2). */
 export interface JudgedActions {

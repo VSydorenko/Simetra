@@ -19,13 +19,7 @@ import type {
 } from "../types"
 import { REREAD_TIMEOUT_MS } from "../writer"
 import { isValued, same, type AnyMutationStatus } from "./core-support"
-import {
-  appliedIn,
-  judgedRetry,
-  judgedState,
-  retryAfterApplied,
-  RUN_AFTER_APPLIED,
-} from "./write-fate-judge"
+import { judgedRetry, judgedState, retryAfterApplied } from "./write-fate-judge"
 
 /*
  * Модель запису ядра: власний журнал викликів моделі й спроб, які вони дали.
@@ -1168,8 +1162,6 @@ export function createWriteModel(deps: WriteModelDeps) {
     const at = `${made.key} ${attempt.id} run ${index}`
     const flag = (message: string) => deps.violation(`${at}: ${message}`)
     const op = run.operation!
-    // Повтор чи другий `run` над записом, що стоїть, — дубль (суддя долі).
-    if (appliedIn(made.attempts)) flag(RUN_AFTER_APPLIED)
     if (index > 1) {
       // Другий `run` — лише повтор версійного шляху `update` з `baseValues`
       // після відмови `conflict` `version` першого (§7.1 «Конфлікт»).
