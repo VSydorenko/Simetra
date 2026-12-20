@@ -591,12 +591,14 @@ export function noteSentClaims(sent: unknown): void {
 }
 
 /**
- * `actor` from the claims the T3 serializer accepted (spec §5.1) — the one
- * builder, also for producers outside T3 (Р-Ж4-17). `system` → `system`,
- * `principal_key` → `machine`, `act` → `agent`, claim анонімності провайдера
- * → `anonymous`, інакше `human`. Кожне поле — лише коли проходить свою схему:
- * `sub`, що не UUID (пошта), законний для провайдера, але в подію не йде.
+ * The `actor` of a diagnostic event from session claims — the one builder,
+ * also for producers outside the runtime. `system` → `system`,
+ * `principal_key` → `machine`, `act` → `agent`, the provider's anonymity
+ * claim → `anonymous`, otherwise `human`. Each field is set only when it
+ * passes its own schema: a `sub` that is not a UUID (an email) is valid for a
+ * provider but never goes into an event.
  */
+// Р-Ж4-17: єдиний будівник `actor` — MCP-вхід і шаблон не тримають копій.
 export function diagnosticActorOf(
   claims: SessionClaims,
   anonymousClaim?: string | null
