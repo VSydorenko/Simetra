@@ -2,7 +2,6 @@ import { createServerOnlyFn } from "@tanstack/react-start"
 import { getRequest } from "@tanstack/react-start/server"
 import { verifySession, type AppClaims } from "./auth"
 import { journal } from "./journal"
-import { requestFieldsOf } from "./request-context"
 
 // Усе, що імпортує `auth` і `pg`, не має потрапити в клієнтський граф: корінь
 // кличе `sessionClaims` з `beforeLoad`. Компілятор Start прибирає з клієнтської
@@ -26,7 +25,7 @@ const readSessionClaimsInProcess = createServerOnlyFn(
     try {
       return await sessionOrNull(request)
     } catch (error) {
-      journal().host("host.session", "error", requestFieldsOf(request), error)
+      journal().host("host.session", "error", undefined, error, request)
       return null
     }
   }

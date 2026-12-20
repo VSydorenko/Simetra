@@ -331,6 +331,7 @@ describe("consumer lint", () => {
     for (const file of [
       "src/server/auth.ts",
       "src/server/a-new-file.ts",
+      "src/server/a-new-file.tsx",
       "src/server.ts",
       "src/router.tsx",
     ])

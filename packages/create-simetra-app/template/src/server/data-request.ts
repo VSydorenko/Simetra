@@ -32,13 +32,18 @@ async function respond(
         guard.reason === "origin"
           ? "command.forbidden"
           : "command.unauthenticated"
-      journal().host("host.data-refusal", "info", {
-        requestId: context.requestId,
-        code,
-        ...(guard.reason === "origin"
-          ? { attributes: { reason: LIMIT_REASONS.origin } }
-          : {}),
-      })
+      journal().host(
+        "host.data-refusal",
+        "info",
+        {
+          code,
+          ...(guard.reason === "origin"
+            ? { attributes: { reason: LIMIT_REASONS.origin } }
+            : {}),
+        },
+        undefined,
+        request
+      )
       return refusal(
         code === "command.forbidden"
           ? { code, reason: LIMIT_REASONS.origin }
@@ -52,12 +57,7 @@ async function respond(
     )(guard.claims, envelope, guard.origin, context)
   } catch (error) {
     // Текст винятку клієнту не йде
-    journal().host(
-      "host.data-function",
-      "error",
-      { requestId: context.requestId },
-      error
-    )
+    journal().host("host.data-function", "error", undefined, error, request)
     return refusal({ code: "command.internal" }, context.requestId)
   }
 }

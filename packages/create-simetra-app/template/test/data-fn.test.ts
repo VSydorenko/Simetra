@@ -219,6 +219,31 @@ describe("dataFn", () => {
     expect(JSON.stringify(journal.lines)).not.toContain("db.internal")
   })
 
+  // Поля запиту події — з одного розбору `traceparent`, що й у рантайму
+  it("host.data-refusal and host.data-function carry traceId and spanId of a valid traceparent", async () => {
+    const traceparent =
+      "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+    const trace = {
+      requestId: RID,
+      TraceId: "0af7651916cd43dd8448eb211c80319c",
+      SpanId: "b7ad6b7169203331",
+    }
+    await handleDataRequest(
+      post({ origin: "https://evil.test", traceparent }),
+      {}
+    )
+    handler.mockRejectedValue(new Error("boom"))
+    await handleDataRequest(post({ origin: APP, traceparent }), {})
+    for (const name of ["host.data-refusal", "host.data-function"]) {
+      const [line] = journal.named(name)
+      expect(line, name).toMatchObject({
+        TraceId: trace.TraceId,
+        SpanId: trace.SpanId,
+        Attributes: { requestId: RID },
+      })
+    }
+  })
+
   it("carries the exception text of the handler in the cause in the full mode", async () => {
     vi.stubEnv("SIMETRA_JOURNAL_FULL", "1")
     vi.resetModules()

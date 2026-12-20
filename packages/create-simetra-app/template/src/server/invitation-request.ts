@@ -5,7 +5,7 @@ import { CommandFailure } from "simetra/model"
 import type { AcceptedInvitation, Workspace } from "simetra/server"
 import { journal, journalErrorName } from "./journal"
 import { guardRequest } from "./request-guard"
-import { requestContextOf, requestFieldsOf } from "./request-context"
+import { requestContextOf } from "./request-context"
 import { getRuntime } from "./runtime"
 
 /** Відповідь без тексту сервера: клієнт бачить лише код відмови. */
@@ -24,10 +24,13 @@ function failure(
   request: Request
 ): { ok: false; code: string } {
   if (error instanceof CommandFailure) return refusal(error.error.code)
-  journal().host("host.invitation", "error", {
-    ...requestFieldsOf(request),
-    attributes: { error: journalErrorName(error) },
-  })
+  journal().host(
+    "host.invitation",
+    "error",
+    { attributes: { error: journalErrorName(error) } },
+    undefined,
+    request
+  )
   return refusal("command.internal")
 }
 

@@ -11,7 +11,8 @@ import {
   type DiagnosticSink,
   type OperatorCause,
 } from "simetra/model"
-import { emitDiagnostic } from "simetra/server"
+import { diagnosticEventBase, emitDiagnostic } from "simetra/server"
+import { requestFieldsOf } from "./request-context"
 
 export interface JournalOptions {
   /** Типово — `process.env`. */
@@ -25,20 +26,24 @@ export interface JournalOptions {
 type Severity = DiagnosticEvent["severity"]
 type Source = DiagnosticEvent["source"]
 
-/** Поля події `host.*`, які дозволяє таблиця імен, крім основи запису. */
-export type HostFields = Pick<
-  DiagnosticEvent,
-  "requestId" | "traceId" | "spanId" | "http" | "code" | "attributes"
->
+/**
+ * Поля події `host.*`, які дозволяє таблиця імен, крім основи запису; поля
+ * запиту (`requestId`, `traceId`, `spanId`) `host()` виводить із `request`.
+ */
+export type HostFields = Pick<DiagnosticEvent, "http" | "code" | "attributes">
 
 export interface Journal {
   sink: DiagnosticSink
-  /** Подія простору `host.`; `cause` — кинуте значення, причину будує `causeOf`. */
+  /**
+   * Подія простору `host.`; `cause` — кинуте значення, причину будує `causeOf`;
+   * `request` — запит події: з нього йдуть `requestId`, `traceId`, `spanId`.
+   */
   host(
     name: string,
     severity: Severity,
     fields?: HostFields,
-    cause?: unknown
+    cause?: unknown,
+    request?: Request
   ): void
   /** Лічильник утрат: одна `journal.dropped` на пару за хвилину. */
   dropped(source: Source, kind: "queue" | "intake"): void
@@ -284,15 +289,16 @@ export function createJournal(o: JournalOptions = {}): Journal {
   const ownEvent = (
     name: string,
     severity: Severity,
-    fields: Partial<DiagnosticEvent>
+    fields: Partial<DiagnosticEvent>,
+    request?: Request
   ): DiagnosticEvent | undefined => {
+    // Основа події — одна для всіх виробників (Р-Ж4-17)
     const event = {
-      schema: 1,
-      eventId: crypto.randomUUID(),
-      time: new Date().toISOString(),
+      ...diagnosticEventBase(
+        request === undefined ? undefined : requestFieldsOf(request)
+      ),
       name,
       severity,
-      source: "server",
       ...fields,
     }
     // Подія, що не пройшла схему, — дефект шаблону: не пишемо її
@@ -316,24 +322,55 @@ export function createJournal(o: JournalOptions = {}): Journal {
     schedule()
   }
 
+  // Хвіст вікна: утрати, накопичені після видачі, не мають лишатися без
+  // події, якщо нових не буде — таймер на кінці вікна видає залишок
+  const tails = new Set<string>()
+  const emitDropped = (source: Source, kind: "queue" | "intake") => {
+    const key = `${source}/${kind}`
+    const count = lost.get(key) ?? 0
+    lost.set(key, 0)
+    const event = ownEvent("journal.dropped", "warn", {
+      counts: { dropped: count },
+      attributes: { source, kind },
+    })
+    if (event === undefined || !passes(event)) return
+    const log = logRecord({ event }, full)
+    if (endpoint === undefined) write(stdoutLine(log, service))
+    else {
+      control.push(log)
+      schedule()
+    }
+  }
+
+  const scheduleTail = (source: Source, kind: "queue" | "intake") => {
+    const key = `${source}/${kind}`
+    if (tails.has(key)) return
+    tails.add(key)
+    const remaining = WINDOW_MS - (Date.now() - (lastEmitted.get(key) ?? 0))
+    const tail = setTimeout(
+      () => {
+        tails.delete(key)
+        try {
+          if ((lost.get(key) ?? 0) === 0) return
+          if (windowOpen(key)) emitDropped(source, kind)
+          // Таймер спрацював до кінця вікна за годинником — ще раз
+          else scheduleTail(source, kind)
+        } catch {
+          // журнал не ламає процесу
+        }
+      },
+      Math.max(remaining, 0)
+    )
+    // Таймер хвоста не тримає процес
+    tail.unref?.()
+  }
+
   function dropped(source: Source, kind: "queue" | "intake"): void {
     try {
       const key = `${source}/${kind}`
-      const count = (lost.get(key) ?? 0) + 1
-      lost.set(key, count)
-      if (!windowOpen(key)) return
-      lost.set(key, 0)
-      const event = ownEvent("journal.dropped", "warn", {
-        counts: { dropped: count },
-        attributes: { source, kind },
-      })
-      if (event === undefined || !passes(event)) return
-      const log = logRecord({ event }, full)
-      if (endpoint === undefined) write(stdoutLine(log, service))
-      else {
-        control.push(log)
-        schedule()
-      }
+      lost.set(key, (lost.get(key) ?? 0) + 1)
+      if (!windowOpen(key)) return scheduleTail(source, kind)
+      emitDropped(source, kind)
     } catch {
       // журнал не ламає виклику, що його кличе
     }
@@ -390,8 +427,8 @@ export function createJournal(o: JournalOptions = {}): Journal {
     }
   }
 
-  const host: Journal["host"] = (name, severity, fields, cause) => {
-    const event = ownEvent(name, severity, { ...fields })
+  const host: Journal["host"] = (name, severity, fields, cause, request) => {
+    const event = ownEvent(name, severity, { ...fields }, request)
     if (event === undefined) return
     // Лише через вихід доставки: усередині області виклику запис іде в її
     // буфер, поза нею — приймач кличеться з поглинанням збою

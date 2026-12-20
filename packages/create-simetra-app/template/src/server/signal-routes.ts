@@ -10,7 +10,7 @@ import {
 } from "simetra/server/signals"
 import { journal } from "./journal"
 import { guardRequest } from "./request-guard"
-import { requestContextOf, requestFieldsOf } from "./request-context"
+import { requestContextOf } from "./request-context"
 import { getRuntime } from "./runtime"
 import { getSignalTokens } from "./signal-tokens"
 
@@ -38,10 +38,13 @@ function refusalOf(error: unknown, request?: Request): Response {
       case "signals.no-signing-key":
       case "signals.no-mature-key":
         // Штатна фаза ротації чи відсутній ключ: тривога, не помилка клієнта
-        journal().host("host.signal-tokens-unavailable", "warn", {
-          ...(request === undefined ? {} : requestFieldsOf(request)),
-          code: error.code,
-        })
+        journal().host(
+          "host.signal-tokens-unavailable",
+          "warn",
+          { code: error.code },
+          undefined,
+          request
+        )
         return failure(503, "unavailable")
     }
   } else if (error instanceof CommandFailure) {
@@ -52,12 +55,7 @@ function refusalOf(error: unknown, request?: Request): Response {
         return failure(401, "unauthenticated")
     }
   }
-  journal().host(
-    "host.signal-route",
-    "error",
-    request === undefined ? undefined : requestFieldsOf(request),
-    error
-  )
+  journal().host("host.signal-route", "error", undefined, error, request)
   return failure(500, "internal")
 }
 

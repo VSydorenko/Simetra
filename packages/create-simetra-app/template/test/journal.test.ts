@@ -551,7 +551,7 @@ describe("queue (I8) and journal.dropped", () => {
     ).toEqual(["queue", "intake"])
   })
 
-  it("after a minute a new loss gives a second event counting the interval", () => {
+  it("a loss inside the window is emitted at the window end, and a loss at that moment starts a new window", () => {
     vi.useFakeTimers()
     const out = stdout()
     const { dropped } = createJournal({ env: {}, write: out.write })
@@ -560,11 +560,34 @@ describe("queue (I8) and journal.dropped", () => {
     dropped("server", "queue")
     expect(droppedLines(out)).toHaveLength(1)
     vi.advanceTimersByTime(1)
+    // хвіст вікна (Р-Ж4 фінальне рев'ю): утрата проміжку не чекає нової
     dropped("server", "queue")
     const lines = droppedLines(out)
     expect(lines).toHaveLength(2)
-    // утрата хвилини, що минула, не губиться: лічильник — за проміжок від попередньої події
-    expect(lines[1]!.Attributes["counts.dropped"]).toBe(2)
+    expect(lines[1]!.Attributes["counts.dropped"]).toBe(1)
+    // утрата тієї ж миті — уже в новому вікні, ще не видана
+    vi.advanceTimersByTime(60_000)
+    const all = droppedLines(out)
+    expect(all).toHaveLength(3)
+    expect(all[2]!.Attributes["counts.dropped"]).toBe(1)
+  })
+
+  it("the tail of a window is not lost: N losses give the first at once and the rest at the window end, no more than one a minute", () => {
+    vi.useFakeTimers()
+    const out = stdout()
+    const { dropped } = createJournal({ env: {}, write: out.write })
+    for (let i = 0; i < 5; i++) dropped("browser", "intake")
+    expect(droppedLines(out)).toHaveLength(1)
+    vi.advanceTimersByTime(59_999)
+    expect(droppedLines(out)).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    const lines = droppedLines(out)
+    expect(lines).toHaveLength(2)
+    expect(lines[0]!.Attributes["counts.dropped"]).toBe(1)
+    expect(lines[1]!.Attributes["counts.dropped"]).toBe(4)
+    // без нових утрат далі тиша: хвіст не повторюється
+    vi.advanceTimersByTime(300_000)
+    expect(droppedLines(out)).toHaveLength(2)
   })
 
   it("on OTLP journal.dropped leads the next batch", async () => {
@@ -670,13 +693,22 @@ describe("host()", () => {
   it("builds a host event with the base, validated by the event schema", () => {
     const out = stdout()
     const { host } = createJournal({ env: {}, write: out.write })
-    host("host.probe", "warn", {
-      requestId: "req-1",
-      traceId: TRACE,
-      http: { status: 413 },
-      code: "command.invalid",
-      attributes: { reason: "payload-too-large" },
-    })
+    host(
+      "host.probe",
+      "warn",
+      {
+        http: { status: 413 },
+        code: "command.invalid",
+        attributes: { reason: "payload-too-large" },
+      },
+      undefined,
+      new Request("https://app.test/x", {
+        headers: {
+          "x-simetra-request-id": "req-1",
+          traceparent: `00-${TRACE}-${SPAN}-01`,
+        },
+      })
+    )
     expect(out.names()).toEqual(["host.probe"])
     const line = JSON.parse(out.lines[0]!)
     expect(line).toMatchObject({
@@ -697,7 +729,7 @@ describe("host()", () => {
     const out = stdout()
     const { host } = createJournal({ env: {}, write: out.write })
     host("host.Bad_Name", "info")
-    host("host.probe", "info", { requestId: "has space" })
+    host("host.probe", "info", { code: "has space" })
     host("data.request", "info")
     expect(out.lines).toEqual([])
   })

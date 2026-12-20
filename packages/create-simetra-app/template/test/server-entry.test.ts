@@ -197,6 +197,21 @@ describe("host.data-refusal of the body limit", () => {
     ])
   })
 
+  it("carries traceId and spanId of a valid traceparent", async () => {
+    const request = oversized()
+    request.headers.set(
+      "traceparent",
+      "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+    )
+    await entry().fetch(request)
+    expect(journal.named("host.data-refusal")).toMatchObject([
+      {
+        TraceId: "0af7651916cd43dd8448eb211c80319c",
+        SpanId: "b7ad6b7169203331",
+      },
+    ])
+  })
+
   it("is emitted when Start throws BodyTooLarge", async () => {
     const { fetch } = entry(() => {
       throw new BodyTooLarge()
