@@ -31,28 +31,3 @@ export type VerifyAgentToken = (
   token: string,
   resource: string
 ) => Promise<AgentTokenInfo | null>
-
-/**
- * One agent tool call that passed token verification. Carries no data values,
- * input text or tokens: the input appears only as a keyed hash.
- */
-export interface AgentCallEvent {
-  /** ISO 8601 time the call started. */
-  time: string
-  durationMs: number
-  tool: string
-  /** HMAC-SHA-256 hex of the canonical JSON input, keyed by the host. */
-  inputHash: string
-  status: "ok" | "error"
-  errorCode?: string
-  rows?: number
-  /** The human user (`sub`) the agent acts for. */
-  sub: string
-  /** The acting agent client. */
-  actor: string
-  /** Scope pin of the token, when present. */
-  pin?: string
-}
-
-/** The host's sink for agent call events; a failure must not break the call. */
-export type OnAgentCall = (event: AgentCallEvent) => void | Promise<void>

@@ -44,7 +44,7 @@ function entryOver(catalog?: (real: AgentToolCatalog) => AgentToolCatalog) {
     resource: RESOURCE,
     authorizationServer: ORIGIN,
     verifyAgentToken: async () => token,
-    onAgentCall: () => {},
+    diagnostics: () => {},
     appOrigin: ORIGIN,
     inputHashKey: new Uint8Array(32).fill(1),
   })

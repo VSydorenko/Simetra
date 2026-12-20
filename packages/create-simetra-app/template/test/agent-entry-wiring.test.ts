@@ -164,4 +164,48 @@ describe("the MCP entry of the server entry", () => {
     expect(id).not.toBe("boundary-id")
     expect(text).toContain(`"simetra/requestId":"${id}"`)
   })
+
+  // Страж проводки: `loadEntry` віддає вхідові `journal().sink`, тож `agent.call`
+  // потрапляє в stdout процесу, а не в мовчазний типовий приймач.
+  it("writes agent.call to the process journal on stdout", async () => {
+    state.accept = true
+    const lines: string[] = []
+    const write = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation((chunk: string | Uint8Array) => {
+        lines.push(String(chunk))
+        return true
+      })
+    try {
+      const response = await (
+        await entry()
+      ).fetch(
+        new Request(`${ORIGIN}/mcp`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            authorization: "Bearer t",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "describe", arguments: {} },
+          }),
+        })
+      )
+      expect(response.status).toBe(200)
+      await vi.waitFor(() =>
+        expect(lines.some((l) => l.includes("agent.call"))).toBe(true)
+      )
+      const line = JSON.parse(lines.find((l) => l.includes("agent.call"))!)
+      expect(line).toMatchObject({
+        EventName: "agent.call",
+        Attributes: { "agent.tool": "describe", outcome: "ok" },
+      })
+    } finally {
+      write.mockRestore()
+    }
+  })
 })

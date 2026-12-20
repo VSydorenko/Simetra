@@ -23,7 +23,7 @@ async function loadEntry(): Promise<Handler> {
     { agentInputHashKey },
     { createVerifyAgentToken },
     { AGENT_MCP_PATH },
-    { createAgentCallLog },
+    { journal },
   ] = await Promise.all([
     import("simetra/shell/mcp"),
     import("simetra/server"),
@@ -34,7 +34,7 @@ async function loadEntry(): Promise<Handler> {
     import("./agent-oauth/keys"),
     import("./agent-oauth/verify-token"),
     import("./agent-oauth/paths"),
-    import("../agent-call-log"),
+    import("./journal"),
   ])
   // Той самий рантайм процесу, що й у Server Function даних: агент не має
   // свого шляху до бази
@@ -53,7 +53,8 @@ async function loadEntry(): Promise<Handler> {
       // видами скоупу вимагає закріплення
       requiresTenant: runtime.catalog.scopeKinds,
     }),
-    onAgentCall: createAgentCallLog(),
+    // Один приймач процесу: `agent.call` іде тим самим журналом, що й `host.*`
+    diagnostics: journal().sink,
     appOrigin: origin,
     requestIdOf: (request) => requestContextOf(request).requestId,
     inputHashKey: agentInputHashKey(agentOauthKeys()),
