@@ -519,6 +519,47 @@ describe("refusals of a line delta", () => {
     expect(await m.settled).toMatchObject({ ok: true })
   })
 
+  // Список полів, які рядок бере, дає агентові точне виправлення без
+  // повторного читання каталогу; зміна бере менше, ніж вставка.
+  it("field-not-writable of a line names the field and the fields the line takes", async () => {
+    const h = await owner()
+    const messageOf = (fn: () => unknown) => {
+      try {
+        fn()
+      } catch (error) {
+        expect(error).toMatchObject({ code: "data.field-not-writable" })
+        return (error as DataError).message
+      }
+      throw new Error("no error")
+    }
+    expect(
+      messageOf(() => h.core.addLine(TASK, K, "lines", C, { ref: C, qty: 1 }))
+    ).toContain(
+      "addLine on Catalog.Task.lines: values name ref, the key, the owner or the number of a line; the line takes: qty, comment, origin."
+    )
+    expect(
+      messageOf(() =>
+        h.core.addLine(TASK, K, "lines", C, { qty: 1, stamp: "x" })
+      )
+    ).toContain(
+      "addLine on Catalog.Task.lines: values name stamp, which the line does not take; the line takes: qty, comment, origin."
+    )
+    expect(
+      messageOf(() =>
+        h.core.updateLine(
+          TASK,
+          K,
+          "lines",
+          L1,
+          { origin: "x" },
+          { baseValues: { origin: null } }
+        )
+      )
+    ).toContain(
+      "updateLine on Catalog.Task.lines: values name origin, which the line does not take; the line takes: qty, comment."
+    )
+  })
+
   it("removeLine after the owner became removed: conflict with a reason, not a developer error", async () => {
     const h = await owner({ card: true })
     h.fake.remove(TASK, K)

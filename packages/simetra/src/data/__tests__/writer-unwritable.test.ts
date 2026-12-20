@@ -127,6 +127,22 @@ describe("create and update refuse the values they cannot write", () => {
       expect(h.runs()).toHaveLength(0)
     }
   )
+
+  // Поле судить об'єкт членства, а не корінь: текст називає саме його, щоб
+  // агент шукав грант там.
+  it("creatorMember: the text names the membership object and what it writes", async () => {
+    const h = await opened(members)
+    let thrown: unknown
+    try {
+      h.writer.create(ORG, {}, { creatorMember: { user: key(8) } })
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toMatchObject({ code: "data.field-not-writable" })
+    expect((thrown as Error).message).toContain(
+      "create on Catalog.Organization: creatorMember names user, which the membership object Catalog.OrgMember does not write; it writes: org."
+    )
+  })
 })
 
 /*
