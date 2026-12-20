@@ -182,9 +182,11 @@ describe("ok only from the attempt's own run, which carries every given field (�
   })
 
   it("M1 failed command.internal, its re-read open: M2 back to the base is no noop — conflict", async () => {
-    const { h, m2, settledBeforeRead } = await revertBehind({
-      code: "command.internal",
-    })
+    const { h, m2, settledBeforeRead } = await revertBehind(
+      { code: "command.internal", fate: "not_applied" },
+      // Шлях `failed`, не `unknown` сусіднього випадку.
+      (_, m1) => expect(mutationOf(shown(m1))!.state).toBe("failed")
+    )
     expect(settledBeforeRead).toBeUndefined()
     expect(await m2.settled).toEqual({ ok: false, error: conflict })
     expect(h.port.runs).toBe(1)
