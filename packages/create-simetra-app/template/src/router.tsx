@@ -125,6 +125,7 @@ export function getRouter() {
       } catch (error) {
         // Негідний знімок не валить гідратацію роутера: клієнт лишається без
         // даних, як анонімний
+        // eslint-disable-next-line no-console -- Ж5 #877: гідратація на клієнті ще без журналу
         console.error("[simetra] snapshot rejected", error)
         return
       }

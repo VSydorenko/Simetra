@@ -19,7 +19,8 @@ export {
   type Workspace,
 } from "./runtime"
 export { createDataHandler } from "./data-handler"
-export { defaultSink, emitDiagnostic } from "./call-scope"
+export { defaultSink } from "./default-sink"
+export { emitDiagnostic } from "./call-scope"
 export {
   type AttachFileInput,
   type CheckUploadInput,

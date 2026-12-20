@@ -983,6 +983,32 @@ describe("tier zones", () => {
 
 // Межа фреймворку пакета `create-simetra-app`: зона з `eslint.tier-zones.js`
 // підключена його власним конфігом, тож і лінт іде з теки того пакета.
+describe("no-console zone", () => {
+  const code = 'console.warn("x")\nexport const x = 1\n'
+  const consoleRule = (file: string) => byRule("no-console", code, file)
+
+  it("refuses console in production sources of every checked folder", async () => {
+    // Сусіди винятків — у тих самих теках (Р-Ж4-11)
+    for (const file of [
+      "src/server/__fixture.ts",
+      "src/data/runtime/__fixture.ts",
+      "src/ui/__fixture.ts",
+      "src/shell/__fixture.ts",
+    ])
+      expect(await consoleRule(file), file).toHaveLength(1)
+  })
+
+  it("allows console in default-sink.ts, data/runtime/runtime.ts and __tests__", async () => {
+    for (const file of [
+      "src/server/default-sink.ts",
+      "src/data/runtime/runtime.ts",
+      "src/server/__tests__/x.ts",
+      "src/ui/__tests__/x.ts",
+    ])
+      expect(await consoleRule(file), file).toEqual([])
+  })
+})
+
 describe("create-simetra-app framework boundary", () => {
   const APP = join(PKG, "..", "create-simetra-app")
   const appEslint = new ESLint({ cwd: APP })

@@ -39,14 +39,9 @@ import {
   type WireOperation,
 } from "simetra/model"
 import { z } from "zod"
-import {
-  actorOf,
-  addOptional,
-  defaultSink,
-  emitDiagnostic,
-  eventBase,
-} from "./call-scope"
+import { actorOf, addOptional, emitDiagnostic, eventBase } from "./call-scope"
 import { checkCompatibility } from "./compatibility"
+import { defaultSink } from "./default-sink"
 import { originRefused, type RequestOrigin } from "./origin"
 import { decidingIssue, issueReason, operationRefusalPath } from "./read"
 import {

@@ -236,6 +236,17 @@ export default defineConfig([
       ),
     },
   },
+  {
+    // Журнал процесу (Р-Ж4-10): `console.*` на сервері шаблону — дефект,
+    // подію пише `host()` журналу (`src/server/journal.ts`). Виняток файлу —
+    // `ignores`; виняток рядка гідратації `router.tsx` — коментар у файлі.
+    files: ["src/server/**/*.ts", "src/server.ts", "src/router.tsx"],
+    ignores: [
+      // Dev-пошта друкує лист у термінал розробника: це не журнал
+      "src/server/mail-dev.ts",
+    ],
+    rules: { "no-console": "error" },
+  },
   srcBlock(["src/**/*"], []),
   srcBlock(["src/server/**/*.ts", "src/server.ts"], [ALLOW.server]),
   ...Object.entries(GRANTS).map(([file, allowed]) =>

@@ -68,12 +68,12 @@ import {
   newPrincipalKey,
   principalKeyHash,
 } from "./principal-key"
+import { defaultSink } from "./default-sink"
 import { originRefused, type RequestOrigin } from "./origin"
 import { rejectNested } from "./hook-context"
 import {
   anomalyDetail,
   currentCall,
-  defaultSink,
   inCall,
   randomUUID,
   thrownDetail,

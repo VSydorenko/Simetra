@@ -13,7 +13,6 @@ import {
   addOptional,
   currentCall,
   databaseOf,
-  defaultSink,
   emitDiagnostic,
   eventBase,
   inCall,
@@ -21,6 +20,7 @@ import {
   type CallSpec,
   type TransactionState,
 } from "../call-scope"
+import { defaultSink } from "../default-sink"
 import {
   FILE_STORE_REASON_OUTCOME,
   FileStoreError,
