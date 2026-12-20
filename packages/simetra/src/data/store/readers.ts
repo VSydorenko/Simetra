@@ -751,9 +751,10 @@ async function readFull(
         requireSince(s, rejectedSince(ctx, o, row.key, readEpoch))
     }
     s.owned = diffOwn(ops, scope, o, s.owned, values.keys())
-    // Рядок, чий `put` відхилено, лишається `removed`: його цілі не беремо
-    // (§6.2, правило 5). Рядок, якого це читання щойно відновило, тут уже живий.
-    const alive = shown.filter((r) => o.rows.get(r.key)?.removed === undefined)
+    // Рядок, чий `put` відхилено, лишається `removed` або без запису зовсім
+    // (надгробок ключа з доказу відсутності): його цілі не беремо (§6.2,
+    // правило 5). Рядок, якого це читання щойно відновило, тут уже живий.
+    const alive = shown.filter((r) => seated(o.rows.get(r.key)))
     applyIncluded(
       ctx,
       scope,
@@ -831,9 +832,9 @@ function writePage(
     ...(replace ? [] : [...s.owned].filter((key) => !instead.has(key))),
     ...fresh.map((row) => row.key),
   ])
-  const alive = page.rows.filter(
-    (row) => o.rows.get(row.key)?.removed === undefined
-  )
+  // Рядок сторінки, чий `put` відхилено, лишається `removed` або без запису
+  // (надгробок ключа з доказу відсутності): його цілей не беремо.
+  const alive = page.rows.filter((row) => seated(o.rows.get(row.key)))
   applyIncluded(
     ctx,
     scope,

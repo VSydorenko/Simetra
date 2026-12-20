@@ -13,6 +13,7 @@ import {
   TASK,
   isCard,
   isKeys,
+  isPage,
   isSection,
   isValued,
   key,
@@ -389,4 +390,35 @@ describe("a system re-read of a card whose row another read's proof rejected", (
       state: "synced",
     })
   })
+})
+
+/*
+ * Список (`full`, вікно) з `include`, чий рядок відкинув доказ відсутності
+ * картки зі старої репліки (надгробок ключа без запису): цілей відкинутого
+ * рядка список не пише й не тримає — той самий предикат `seated`.
+ */
+const LISTS_WITH_ORG: readonly (readonly [string, ViewSpec])[] = [
+  ["full", { kind: "full", object: TASK, include: ["org"] }],
+  ["window", { kind: "window", object: TASK, orderBy: [], include: ["org"] }],
+]
+
+describe("a list whose row another read's proof rejected", () => {
+  it.each(LISTS_WITH_ORG)(
+    "a %s view writes and holds none of the include targets of the row",
+    async (_, spec: ViewSpec) => {
+      const h = setup({ mode: "manual" })
+      const before = h.fake.clock
+      h.fake.insert(ORG, { ref: orgKey(1) })
+      h.fake.insert(TASK, taskValues(1, { org: orgKey(1) }))
+      const list = await mount(h, spec, isPage)
+      const card = await mount(h, CARD, isCard)
+      // Стара репліка: рядка ще немає — свіжий надгробок ключа.
+      await answer(card.read, before)
+      await answer(list.read)
+      expect(entryOf(h, TASK, key(1))).toBeUndefined()
+      expect(list.handle.getSnapshot().rows).toEqual([])
+      expect(entryOf(h, ORG, orgKey(1))).toBeUndefined()
+      expect(h.inspect.owners(ORG, orgKey(1))).toBe(0)
+    }
+  )
 })

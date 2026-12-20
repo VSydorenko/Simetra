@@ -225,10 +225,12 @@ export function visibleRow(e: RowEntry): Values | undefined {
 }
 
 /**
- * The row of a by-key answer is seated: the store has an entry for it and the
- * entry is not `removed`. A `put` the store rejected leaves the key either
- * `removed` or without an entry (a key tombstone of an absence proof); a card
- * takes the `include` targets only of a seated row.
+ * The key is seated: the store has an entry for it and the entry is not
+ * `removed`. A `put` the store rejected leaves the key `removed`, without an
+ * entry (a key tombstone of an absence proof), or with a live entry (the
+ * version rule rejects an older row), so `seated` does not prove the answer
+ * row was accepted. It is the interim check of the readers that take
+ * `include` targets only of a seated row, until #900.
  */
 export function seated(e: RowEntry | undefined): e is RowEntry {
   return e !== undefined && e.removed === undefined
