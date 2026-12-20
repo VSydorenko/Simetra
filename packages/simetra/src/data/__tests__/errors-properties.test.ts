@@ -8,7 +8,6 @@ import {
   CommandFailure,
   type CatalogEntry,
   type ClientCatalog,
-  type Operation,
 } from "simetra/model"
 import {
   catalogEntryAttribute,
@@ -30,8 +29,8 @@ import { createDataRuntime } from "../runtime/runtime"
 import { writerOf } from "../data-writer"
 import { failureOf } from "../store/attempts"
 import { createBatcher } from "../store/batcher"
-import { createCore } from "../store/core"
-import { mutationStatus } from "../store/mutation-status"
+import { coreInternals, createCore } from "../store/core"
+import { mutationStatus, onMutationStatus } from "../store/mutation-status"
 import {
   bound,
   createCoreSource,
@@ -50,6 +49,9 @@ import {
   OBJECTS,
   ROOT_OBJECTS,
   ORG,
+  isCard,
+  mutationOf,
+  taskValues,
   TASK,
   key,
   orgMember,
@@ -59,7 +61,16 @@ import {
   task,
   watch,
 } from "../store/__tests__/core-support"
-import { K, harness, mounted, rowOf } from "../store/__tests__/overlay-harness"
+import {
+  EPOCH,
+  K,
+  cardOf,
+  harness,
+  mounted,
+  rowOf,
+  shown,
+  type Harness,
+} from "../store/__tests__/overlay-harness"
 import { SUBJECT, answeringTransport, clientCatalog, ok } from "./support"
 
 /*
@@ -271,15 +282,18 @@ const runtimeWith = (
 const EMPTY_CORE = { format: 1, objects: {}, sections: {}, subsets: [] }
 
 /** Знімок SSR: рядок із ключем-сторожем, який тримає ядро над сервером. */
-const rendered = async (objects: readonly CatalogEntry[] = OBJECTS) => {
+const rendered = async (
+  k: string,
+  objects: readonly CatalogEntry[] = OBJECTS
+) => {
   const h = coreOf(objects)
   h.fake.insert(TASK, {
-    ref: GUARD.key,
+    ref: k,
     org: "00000000-0000-4000-8000-0000000000b1",
     title: "t",
     notes: "n",
   })
-  watch(h.core.view({ kind: "keys", object: TASK, keys: [GUARD.key] }))
+  watch(h.core.view({ kind: "keys", object: TASK, keys: [k] }))
   await settle()
   return JSON.parse(JSON.stringify(h.core.dehydrate())) as {
     objects: Record<string, { slots: unknown[] }>
@@ -301,6 +315,39 @@ const performOn =
   (action: string, target: unknown, payload?: unknown, object: string = TASK) =>
   () =>
     freshCore().perform(object, action, target as never, payload as never)
+
+/** Ядро-обв'язка журналу з рядком, чий ключ — сторож. */
+async function mountedAt(h: Harness, k: string) {
+  h.fake.insert(TASK, taskValues(1, { ref: k }))
+  const card = cardOf(h.core, k)
+  watch(card)
+  await settle()
+  return { card, version: shown(rowOf(card)).version }
+}
+
+/** Список тримає ключ, чиє ліниве поле застаріло: старт мусить перечитати його. */
+async function staleLazy(k: string) {
+  const h = harness(undefined, { beforeWrite: [TASK] })
+  h.fake.insert(TASK, taskValues(1, { ref: k }))
+  const list = h.core.view({ kind: "keys", object: TASK, keys: [k] })
+  watch(list)
+  const card = cardOf(h.core, k)
+  const unsubscribe = card.subscribe(() => {})
+  await settle()
+  unsubscribe()
+  h.fake.edit(TASK, k, { notes: "theirs" })
+  list.refresh()
+  await settle()
+  return { h, list, current: shown(rowOf(list)).version }
+}
+
+/** Таймер планувальника і відповіді фейка — кілька кругів. */
+const pump = async (rounds = 4) => {
+  for (let i = 0; i < rounds; i++) {
+    await vi.advanceTimersByTimeAsync(0)
+    await settle()
+  }
+}
 
 const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
   "data.unsupported-predicate": [
@@ -510,27 +557,27 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
     ),
   ],
   "data.mutation-erased": [
+    // Запис черги стерто до старту: ключ зник зі скоупу (`erased`).
     {
       site: "store/overlay.ts",
       channels: ["rowKey", "values"],
       delivery: "settled",
       run: async (p) => {
         const h = harness()
-        const { card, version } = await mounted(h)
+        const { card, version } = await mountedAt(h, p.key("rowKey"))
         h.port.hold = true
-        h.core.update(TASK, K, { title: "a" }, { expectedVersion: version })
+        const k = p.key("rowKey")
+        h.core.update(TASK, k, { title: "a" }, { expectedVersion: version })
         const second = h.core.update(
           TASK,
-          K,
+          k,
           { title: p.text("values") },
           { expectedVersion: version }
         )
-        // Ключ-сторож — ключ засіяного рядка, який зникає зі скоупу.
         h.fake.setVisibleScopes([])
         card.refresh()
         await settle()
         expect(rowOf(card).state).toBe("removed")
-        void p.key("rowKey")
         try {
           return await settledError(second)
         } finally {
@@ -539,24 +586,144 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
         }
       },
     },
-  ],
-  "data.not-a-mutation": [
+    // Дельта рядка чекає ТЧ до `run`, власник зник: `cancelled`.
     {
+      site: "store/overlay.ts",
+      channels: ["rowKey", "lineKey"],
+      delivery: "settled",
+      run: async (p) => {
+        const h = setup({ epoch: EPOCH })
+        const k = p.key("rowKey")
+        h.fake.insert(TASK, taskValues(1, { ref: k }))
+        h.fake.setLines(TASK, k, "lines", [
+          { ref: p.line("lineKey"), qty: 1, comment: "a" },
+        ])
+        watch(
+          h.core.view({
+            kind: "section",
+            object: TASK,
+            owner: k,
+            section: "lines",
+          })
+        )
+        watch(h.core.view({ kind: "card", object: TASK, key: k }))
+        await pump()
+        h.fake.hold = () => true
+        const m = h.core.removeLine(TASK, k, "lines", GUARD.line)
+        await pump()
+        h.core.commit(
+          (w) =>
+            w.apply(
+              TASK,
+              { rows: [], absent: [k] },
+              coreInternals(h.core).epochs.next(),
+              EPOCH
+            ),
+          h.core.token()
+        )
+        await pump()
+        return settledError(m)
+      },
+    },
+    // Скасовано до читання підтвердження бази (`confirm`, до відправки).
+    {
+      site: "store/overlay.ts",
+      channels: ["rowKey", "values"],
+      delivery: "settled",
+      run: async (p) => {
+        const { h, list, current } = await staleLazy(p.key("rowKey"))
+        h.fake.setVisibleScopes([])
+        list.refresh()
+        await settle()
+        let cancelled = false
+        list.subscribe(() => {
+          const m = mutationOf(rowOf(list))
+          if (!cancelled && m?.cancel !== undefined) {
+            cancelled = true
+            m.cancel()
+          }
+        })
+        const m = h.core.update(
+          TASK,
+          p.key("rowKey"),
+          { notes: p.text("values") },
+          { expectedVersion: current, baseValues: { notes: "body 1" } }
+        )
+        await settle()
+        return settledError(m)
+      },
+    },
+    // Скасовано, поки читання підтвердження висить (`confirm`, на відповіді).
+    {
+      site: "store/overlay.ts",
+      channels: ["rowKey", "values"],
+      delivery: "settled",
+      run: async (p) => {
+        const { h, list, current } = await staleLazy(p.key("rowKey"))
+        h.fake.hold = (read) => isCard(read)
+        const m = h.core.update(
+          TASK,
+          p.key("rowKey"),
+          { notes: p.text("values") },
+          { expectedVersion: current, baseValues: { notes: "body 1" } }
+        )
+        await settle()
+        h.fake.setVisibleScopes([])
+        list.refresh()
+        await settle()
+        mutationOf(rowOf(list))!.cancel!()
+        h.fake.hold = undefined
+        h.fake.deliverAll()
+        return settledError(m)
+      },
+    },
+    // Скасовано до відправки `run` (`dispatch`).
+    {
+      site: "store/overlay.ts",
+      channels: ["rowKey", "values"],
+      delivery: "settled",
+      run: async (p) => {
+        const h = harness()
+        const { card, version } = await mountedAt(h, p.key("rowKey"))
+        h.fake.setVisibleScopes([])
+        card.refresh()
+        await settle()
+        let cancelled = false
+        card.subscribe(() => {
+          const m = mutationOf(rowOf(card))
+          if (!cancelled && m?.cancel !== undefined) {
+            cancelled = true
+            m.cancel()
+          }
+        })
+        const m = h.core.update(
+          TASK,
+          p.key("rowKey"),
+          { title: p.text("values") },
+          { expectedVersion: version }
+        )
+        await settle()
+        return settledError(m)
+      },
+    },
+  ],
+  "data.not-a-mutation": (["mutationStatus", "onMutationStatus"] as const).map(
+    (call): Scenario => ({
       site: "store/mutation-status.ts",
       channels: ["values", "rowKey"],
       delivery: "thrown",
-      run: (p) =>
-        mutationStatus({
+      run: (p) => {
+        const foreign = {
           id: p.text("values"),
           key: p.key("rowKey"),
-          settled: Promise.resolve({
-            ok: true,
-            key: p.key("rowKey"),
-            rows: [],
-          }),
-        } as unknown as Mutation),
-    },
-  ],
+          settled: Promise.resolve({ ok: true, key: GUARD.key, rows: [] }),
+        } as unknown as Mutation
+        return call === "mutationStatus"
+          ? mutationStatus(foreign)
+          : onMutationStatus(foreign, () => {})
+      },
+    })
+  ),
   "data.unknown-object": [
     {
       site: "store/core.ts",
@@ -893,10 +1060,9 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
       channels: ["rowKey"],
       delivery: "thrown",
       run: async (p) => {
-        const snapshot = await rendered()
+        const snapshot = await rendered(p.key("rowKey"))
         const group = snapshot.objects[TASK]
         group.slots.push(group.slots[0])
-        void p.key("rowKey")
         return freshCore().hydrate(snapshot as never)
       },
     },
@@ -1258,35 +1424,90 @@ const productionFiles = readdirSync(DATA, {
   .map((e) => join(e.parentPath, e.name))
   .filter((f) => !f.includes("/__tests__/") && !f.includes("/testing/"))
 
-/** Скільки разів файл будує код: `new DataError(` з кодом, багаторядково. */
-function constructed(): Map<string, Map<DataErrorCode, number>> {
+/**
+ * Помічники, що будують код за `what`/ідентифікаторами виклику: код, чи
+ * сидить `new DataError` у самому помічнику (`own`) — тоді місце побудови
+ * замінюють його виклики.
+ */
+const HELPERS: Record<
+  string,
+  { code: DataErrorCode; own: boolean; builds: boolean }
+> = {
+  // `builds`: помічник сам будує `what` з ідентифікаторів — кожен виклик місце.
+  erasedError: { code: "data.mutation-erased", own: true, builds: true },
+  refusedNew: { code: "data.journal-full", own: false, builds: true },
+  unknownAttribute: { code: "data.unknown-attribute", own: true, builds: true },
+  sourceOf: { code: "data.not-a-mutation", own: true, builds: true },
+  // Інакше `what` дає виклик: місце лише з інтерполяцією.
+  journalFull: { code: "data.journal-full", own: true, builds: false },
+  bad: { code: "data.snapshot-invalid", own: true, builds: false },
+  parseRuns: { code: "data.snapshot-invalid", own: false, builds: false },
+}
+
+/** Аргументи виклику від відкритої дужки до парної закритої. */
+function argsFrom(text: string, open: number): string {
+  let depth = 0
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "(") depth++
+    else if (text[i] === ")" && --depth === 0) return text.slice(open + 1, i)
+  }
+  throw new Error("unbalanced call")
+}
+
+/**
+ * Виклик помічника — місце зі своїм сценарієм, коли його `what` чи
+ * ідентифікатор не літерал: `${…}` або `ident(x)`/`count(x)` не від рядка чи
+ * числа. Літерал без інтерполяції витікти не може, тож поза лічбою.
+ */
+const interpolated = (args: string): boolean =>
+  /\$\{/.test(args) || /\b(?:ident|count)\(\s*(?!["'`\d])/.test(args)
+
+interface Scan {
+  /** Місця за файлом і кодом: побудови й виклики-з-інтерполяцією. */
+  readonly sites: Map<string, Map<DataErrorCode, number>>
+  /** Усі знайдені виклики помічника (для контролю сканера). */
+  readonly calls: Map<string, number>
+  /** `new DataError(` з нелітеральним кодом: сканер їх не бачить. */
+  readonly opaque: string[]
+}
+
+function constructed(): Scan {
   const sites = new Map<string, Map<DataErrorCode, number>>()
+  const calls = new Map<string, number>()
+  const opaque: string[] = []
   const add = (file: string, code: DataErrorCode, n: number) => {
     const rel = relative(DATA, file)
     const byCode = sites.get(rel) ?? new Map<DataErrorCode, number>()
+    // Запис з нулем лишається: файл будує код, хоч місць у ньому немає.
     byCode.set(code, (byCode.get(code) ?? 0) + n)
     sites.set(rel, byCode)
   }
   for (const file of productionFiles) {
     if (file === join(DATA, "errors.ts")) continue
     const text = readFileSync(file, "utf8")
-    for (const m of text.matchAll(/new DataError\(\s*"(data\.[a-z-]+)"/g))
-      add(file, m[1] as DataErrorCode, 1)
-    // Помічник, що будує код, а місць у нього кілька: кожен виклик — місце.
-    const helper = text.match(
-      /function unknownAttribute\([\s\S]*?new DataError\(\s*"(data\.[a-z-]+)"/
-    )
-    if (helper !== null) {
-      const calls = [...text.matchAll(/(?<!function )\bunknownAttribute\(/g)]
-        .length
-      add(file, helper[1] as DataErrorCode, calls - 1)
+    const literal = [...text.matchAll(/new DataError\(\s*"(data\.[a-z-]+)"/g)]
+    for (const m of literal) add(file, m[1] as DataErrorCode, 1)
+    const all = [...text.matchAll(/new DataError\(/g)].length
+    if (all !== literal.length) opaque.push(relative(DATA, file))
+    for (const [name, { code, own, builds }] of Object.entries(HELPERS)) {
+      const defined = new RegExp(`(?:const|function)\\s+${name}\\b`).test(text)
+      if (!defined) continue
+      if (own) add(file, code, -1)
+      for (const m of text.matchAll(
+        new RegExp(`(?<!function )\\b${name}\\(`, "g")
+      )) {
+        calls.set(name, (calls.get(name) ?? 0) + 1)
+        if (builds || interpolated(argsFrom(text, m.index + name.length)))
+          add(file, code, 1)
+        else add(file, code, 0)
+      }
     }
   }
-  return sites
+  return { sites, calls, opaque }
 }
 
 describe("every site that builds a code has a scenario (І-871-4)", () => {
-  const sites = constructed()
+  const { sites, calls, opaque } = constructed()
 
   it("the scan sees the sites it must see", () => {
     // Контроль: сканер мовчить не через зламаний регекс.
@@ -1295,6 +1516,25 @@ describe("every site that builds a code has a scenario (І-871-4)", () => {
     )
     expect(sites.get("store/core.ts")?.get("data.limit-invalid")).toBe(4)
     expect(sites.get("store/overlay.ts")?.get("data.unknown-attribute")).toBe(3)
+    expect(sites.get("store/overlay.ts")?.get("data.mutation-erased")).toBe(5)
+    expect(calls.get("erasedError")).toBe(5)
+    expect(calls.get("bad")).toBeGreaterThan(30)
+    for (const name of Object.keys(HELPERS))
+      expect(calls.get(name), name).toBeGreaterThan(0)
+  })
+
+  it("every new DataError names its code as a literal, so the scan sees it", () => {
+    expect(opaque).toEqual([])
+  })
+
+  it("the helper calls outside the count pass only literals", () => {
+    // `bad` і `parseRuns` у ssr.ts беруть літеральний `what`: їх не лічать.
+    expect(sites.get("store/ssr.ts")?.get("data.snapshot-invalid")).toBe(0)
+  })
+
+  it("the table holds no value of a channel handed out without reaching the call", () => {
+    const source = readFileSync(import.meta.filename, "utf8")
+    expect(source).not.toMatch(/void p\./)
   })
 
   it.each(
@@ -1435,6 +1675,5 @@ describe("a code of the caller never settles into a state (І-871-8)", () => {
   it("the wire refusal of the mapping still settles as the code of the command", () => {
     const failure = new CommandFailure({ code: "command.unavailable" })
     expect(failureOf(failure)).toEqual({ error: "command.unavailable" })
-    void (undefined as unknown as Operation)
   })
 })
