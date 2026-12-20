@@ -338,9 +338,9 @@ describe("wire schemas", () => {
       { code: "command.unavailable", fate: "maybe" },
     ],
     [
-      "the old commitUnknown flag",
+      "a foreign key next to fate",
       false,
-      { code: "command.unavailable", fate: "unknown", commitUnknown: true },
+      { code: "command.unavailable", fate: "unknown", verified: true },
     ],
     [
       "a path without its kind",
