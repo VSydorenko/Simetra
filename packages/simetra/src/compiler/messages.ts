@@ -27,6 +27,18 @@ function interfaceTargetOf(role: string | number | undefined): string {
   }
 }
 
+/** Те саме українською: текст uk не змішує мови. */
+function interfaceTargetOfUk(role: string | number | undefined): string {
+  switch (role) {
+    case "subsystem.nested":
+      return "об'єкт виду Subsystem"
+    case "presentation.component":
+      return "об'єкт виду InterfaceComponent"
+    default:
+      return "об'єкт зі сховищем (таблицею)"
+  }
+}
+
 export type Locale = "en" | "uk"
 
 type Text = (params: DiagnosticParams) => string
@@ -2347,10 +2359,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) =>
       `${p.role} names ${p.kind} "${p.name}", but the target must be ${interfaceTargetOf(p.role)}`,
     uk: (p) =>
-      `${p.role} називає ${p.kind} "${p.name}", а ціль має бути: ${interfaceTargetOf(p.role)}`,
+      `${p.role} називає ${p.kind} "${p.name}", а ціль має бути: ${interfaceTargetOfUk(p.role)}`,
     hint: {
       en: (p) => `Name ${interfaceTargetOf(p.role)}.`,
-      uk: (p) => `Назвіть: ${interfaceTargetOf(p.role)}.`,
+      uk: (p) => `Назвіть: ${interfaceTargetOfUk(p.role)}.`,
     },
   },
   "reference.ambiguous": {

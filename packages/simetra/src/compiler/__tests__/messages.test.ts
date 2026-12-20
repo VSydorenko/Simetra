@@ -117,54 +117,250 @@ describe("messages catalog", () => {
     )
   })
 
-  it("the codes of the presentation block state what is wrong, the rule and the fix", () => {
-    const codes: RuleCode[] = [
-      "condition.value-invalid",
-      "condition.limits",
-      "form.nesting",
-      "form.limits",
-      "formLayer.add-source",
-      "formLayer.limits",
-      "command.target",
-      "command.mark",
-      "interface.name-duplicate",
-      "form.element-duplicate",
-      "interface.target-kind",
-      "file.unknown-key",
-    ]
-    const params = {
-      parent: "tab",
-      child: "tab",
-      expected: "required",
-      action: "mark",
-      element: "field",
-      attribute: "x",
-      first: "/a",
-      at: "/b",
-      role: "presentation.component",
-      kind: "Catalog",
-      name: "X",
-      key: "bogus",
+  it("the codes of the presentation block name the rule and the exact fix", () => {
+    // Кожен рядок: код, параметри, і за локаллю — фрагменти повідомлення та
+    // підказки, що називають саме правило й виправлення цього коду. Підказка
+    // «для годиться» без цих слів червоніє.
+    type Row = {
+      code: RuleCode
+      params: Record<string, string>
+      en: { message: string[]; hint: string[] }
+      uk: { message: string[]; hint: string[] }
     }
-    for (const code of codes) {
-      const d = diagnostic(code, "a.meta.json", "/x", params)
+    const rows: Row[] = [
+      {
+        code: "condition.value-invalid",
+        params: {},
+        en: {
+          message: ["isNull takes none", "1 to 200"],
+          hint: ['"op": "isNull"', "a list for in"],
+        },
+        uk: {
+          message: ["isNull не бере", "1–200"],
+          hint: ['"op": "isNull"', "для in — список"],
+        },
+      },
+      {
+        code: "condition.limits",
+        params: {},
+        en: {
+          message: ["8 levels", "64 nodes"],
+          hint: ["Flatten nested and/or/not"],
+        },
+        uk: {
+          message: ["8 рівнів", "64 вузли"],
+          hint: ["Сплющіть вкладені and/or/not"],
+        },
+      },
+      {
+        code: "form.nesting",
+        params: { parent: "group", child: "tab", expected: "group, field" },
+        en: {
+          message: ['type "tab"', "inside group"],
+          hint: [
+            "Allowed children of group: group, field",
+            "A tab goes only into tabs",
+          ],
+        },
+        uk: {
+          message: ['типу "tab"', "усередині group"],
+          hint: [
+            "Дозволені діти group: group, field",
+            "Вкладка (tab) лише в tabs",
+          ],
+        },
+      },
+      {
+        code: "form.limits",
+        params: {},
+        en: {
+          message: ["8 levels", "200 elements"],
+          hint: ["Flatten nested groups", "component"],
+        },
+        uk: {
+          message: ["8 рівнів", "200 елементів"],
+          hint: ["Сплющіть вкладені групи", "компонент"],
+        },
+      },
+      {
+        code: "formLayer.limits",
+        params: {},
+        en: {
+          message: ["200 operations", "50 keys", "1000 characters"],
+          hint: ["differ from the base form"],
+        },
+        uk: {
+          message: ["200 операцій", "50 ключів", "1000 символів"],
+          hint: ["відрізняються від базової форми"],
+        },
+      },
+      {
+        code: "formLayer.add-source",
+        params: {},
+        en: {
+          message: ["exactly one source"],
+          hint: [
+            "attribute",
+            "relatedList",
+            "component",
+            "UUID of an InterfaceComponent",
+          ],
+        },
+        uk: {
+          message: ["рівно одне джерело"],
+          hint: [
+            "attribute",
+            "relatedList",
+            "component",
+            "UUID об'єкта InterfaceComponent",
+          ],
+        },
+      },
+      {
+        code: "command.target",
+        params: {},
+        en: {
+          message: ["exactly one of action, handler and standard"],
+          hint: [
+            "handler (with optional requires and writes)",
+            "placement and title are required",
+          ],
+        },
+        uk: {
+          message: ["рівно один з action, handler і standard"],
+          hint: [
+            "handler (з необов'язковими requires і writes)",
+            "placement і title обов'язкові",
+          ],
+        },
+      },
+      {
+        code: "command.mark",
+        params: { action: "mark", expected: "required" },
+        en: {
+          message: ['"mark" goes both ways and needs mark'],
+          hint: ['"mark": true', '"mark": false'],
+        },
+        uk: {
+          message: ['"mark" діє в обидва боки й потребує mark'],
+          hint: ['"mark": true', '"mark": false'],
+        },
+      },
+      {
+        code: "command.mark",
+        params: { action: "create", expected: "forbidden" },
+        en: {
+          message: ['"create" has one direction and takes no mark'],
+          hint: ['Remove the "mark" key'],
+        },
+        uk: {
+          message: ['"create" діє в один бік і не бере mark'],
+          hint: ['Приберіть ключ "mark"'],
+        },
+      },
+      {
+        code: "interface.name-duplicate",
+        params: { name: "save", expected: "duplicate" },
+        en: {
+          message: ['"save" is declared twice'],
+          hint: ["unique within their array", "remove the repeated entry"],
+        },
+        uk: {
+          message: ['"save" оголошено двічі'],
+          hint: ["унікальні в межах свого масиву", "приберіть повторний запис"],
+        },
+      },
+      {
+        code: "interface.name-duplicate",
+        params: { name: "table", expected: "built-in" },
+        en: {
+          message: ['"table" is built in'],
+          hint: ['Remove "table" from interface.listViews'],
+        },
+        uk: {
+          message: ['"table" вбудований'],
+          hint: ['Приберіть "table" з interface.listViews'],
+        },
+      },
+      {
+        code: "form.element-duplicate",
+        params: {
+          element: "field",
+          attribute: "total",
+          first: "/a/0",
+          at: "/a/1",
+        },
+        en: {
+          message: ['Attribute "total" already has a field', "/a/0", "/a/1"],
+          hint: [
+            "by the id of the model element",
+            "remove the repeated element",
+          ],
+        },
+        uk: {
+          message: ['Реквізит "total" уже має поле', "/a/0", "/a/1"],
+          hint: ["за id елемента моделі", "приберіть повторний елемент"],
+        },
+      },
+      {
+        code: "form.element-duplicate",
+        params: {
+          element: "table",
+          attribute: "goods",
+          first: "/a/0",
+          at: "/a/1",
+        },
+        en: {
+          message: ['Tabular section "goods" already has a table'],
+          hint: ["one tabular section has one table"],
+        },
+        uk: {
+          message: ['Табличну частину "goods" уже показує table'],
+          hint: ["однієї ТЧ"],
+        },
+      },
+      {
+        code: "interface.target-kind",
+        params: {
+          role: "presentation.component",
+          kind: "Catalog",
+          name: "Item",
+        },
+        en: {
+          message: ['Catalog "Item"', "an object of kind InterfaceComponent"],
+          hint: ["Name an object of kind InterfaceComponent"],
+        },
+        uk: {
+          message: ['Catalog "Item"', "об'єкт виду InterfaceComponent"],
+          hint: ["Назвіть: об'єкт виду InterfaceComponent"],
+        },
+      },
+      {
+        code: "file.unknown-key",
+        params: { key: "bogus" },
+        en: {
+          message: ['Unknown key "bogus"'],
+          hint: ["strict at every depth", "move the key", "remove it"],
+        },
+        uk: {
+          message: ['Невідомий ключ "bogus"'],
+          hint: ["строгі на будь-якій глибині", "перенесіть ключ", "приберіть"],
+        },
+      },
+    ]
+    for (const row of rows) {
+      const d = diagnostic(row.code, "a.meta.json", "/x", row.params)
       for (const locale of ["en", "uk"] as const) {
         const { message, hint } = localize(d, locale)
-        expect(message.trim(), `${code} ${locale} message`).not.toBe("")
-        // Підказка — точне виправлення, а не повтор повідомлення.
-        expect(hint, `${code} ${locale} hint`).toBeDefined()
-        expect(hint, `${code} ${locale} hint`).not.toBe(message)
-        expect(hint!.length, `${code} ${locale} hint`).toBeGreaterThan(20)
+        for (const part of row[locale].message) {
+          expect(message, `${row.code} ${locale} message`).toContain(part)
+        }
+        expect(hint, `${row.code} ${locale} hint`).toBeDefined()
+        for (const part of row[locale].hint) {
+          expect(hint, `${row.code} ${locale} hint`).toContain(part)
+        }
       }
     }
-    // Правило й виправлення невідомого ключа називає сама підказка.
-    const unknown = localize(
-      diagnostic("file.unknown-key", "a.meta.json", "/x", { key: "bogus" }),
-      "en"
-    )
-    expect(unknown.message).toBe('Unknown key "bogus"')
-    expect(unknown.hint).toContain("strict")
-    expect(unknown.hint).toContain("move the key")
   })
 
   it("saveMode.reopen-autosave states the rule and the fix in both locales", () => {
