@@ -40,13 +40,6 @@ export interface UseRowsResult {
    * `staleFields`.
    */
   readonly isStale: boolean
-  /**
-   * The composition of the view is not confirmed (P4-B spec §6.4, §6.5): a
-   * create, a delete or an edit may have passed by — after a gap of the
-   * object's channel or while a «not confirmed since e» requirement stands.
-   * Not a row's `stale`.
-   */
-  readonly staleComposition: boolean
   /** Window only: changes with every new composition; a list host remounts by it. */
   readonly chain?: number
   /** Window only: where the host scrolls when a new chain replaces the old one. */
@@ -64,10 +57,12 @@ function toResult(
   snapshot: ViewSnapshot,
   handle: ViewHandle | undefined
 ): UseRowsResult {
+  // `staleComposition` — факт знімка вигляду, не результату хука (Р-870-12).
+  const shown = { ...snapshot }
+  delete shown.staleComposition
   return {
-    ...snapshot,
+    ...shown,
     isStale: snapshot.isStale === true,
-    staleComposition: snapshot.staleComposition === true,
     setVisibleRange: handle ? (r) => handle.setVisibleRange(r) : noop,
     loadBefore: handle ? () => handle.loadBefore() : noop,
     loadAfter: handle ? () => handle.loadAfter() : noop,

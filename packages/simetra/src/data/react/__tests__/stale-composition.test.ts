@@ -1,8 +1,5 @@
-// @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react"
-import { createElement } from "react"
 import { afterEach, describe, expect, it } from "vitest"
-import { createRuntimeHolder } from "../../runtime/holder"
+import { runtimeHandleOf } from "../../runtime/handle"
 import type { DataRuntime } from "../../runtime/runtime"
 import {
   OBJECTS,
@@ -12,89 +9,84 @@ import {
   seed,
   settle,
 } from "../../store/__tests__/core-support"
+import type { CoreSession } from "../../store/core"
+import type { ViewSpec } from "../../store/types"
 import { createFakeSource } from "../../store/testing/fake-source"
 import { serverEvents } from "../../store/testing/server-events"
 import { createTestRuntime } from "../../store/testing/test-runtime"
-import { DataRuntimeProvider } from "../provider"
-import { useRow } from "../use-row"
-import { useRows } from "../use-rows"
 
-// Склад вигляду після розриву каналу його об'єкта (П4-B §6.4, §6.5): хуки
-// переносять стан ядра `staleComposition`, а не гублять його.
+// Склад вигляду після розриву каналу його об'єкта (П4-B §6.4, §6.5) — факт
+// знімка вигляду `ViewSnapshot`, не результату хука (Р-870-12): тут його
+// читають із ядра напряму, як читав би хук.
 
 const runtimes: DataRuntime[] = []
+const releases: (() => void)[] = []
 afterEach(() => {
-  cleanup()
+  for (const release of releases.splice(0)) release()
   for (const runtime of runtimes.splice(0)) runtime.dispose()
 })
 
-const flush = () => act(async () => void (await settle()))
-
-/** Renders the hook over a runtime of the fake server; `last` is its latest frame. */
-async function mounted<T>(useIt: () => T) {
+/** Holds the views `specs` of a runtime over the fake server; `read` is their latest state. */
+async function mounted(specs: (core: CoreSession) => ViewSpec[]) {
   const fake = createFakeSource({ objects: OBJECTS })
   seed(fake, 1, 2)
   fake.setLines(TASK, key(1), "lines", [{ ref: key(2), lineNumber: 1, qty: 1 }])
   const { runtime } = createTestRuntime({ fake })
   runtimes.push(runtime)
-  let last: T | undefined
-  const Probe = () => {
-    last = useIt()
-    return null
+  const core = runtimeHandleOf(runtime).core
+  const handles = specs(core).map((spec) => core.view(spec))
+  for (const handle of handles) releases.push(handle.subscribe(() => {}))
+  await settle()
+  return {
+    fake,
+    handles,
+    events: serverEvents(runtime),
+    status: () => handles.map((h) => h.getSnapshot().status),
+    stale: () => handles.some((h) => h.getSnapshot().staleComposition === true),
   }
-  render(
-    createElement(DataRuntimeProvider, {
-      holder: createRuntimeHolder(runtime),
-      children: createElement(Probe),
-    })
-  )
-  await flush()
-  return { fake, events: serverEvents(runtime), last: () => last! }
 }
 
-describe("staleComposition у хуках", () => {
-  type Probe = () => { status: string; staleComposition: boolean }
-  it.each<[string, Probe]>([
-    ["useRows", () => useRows({ object: TASK })],
+describe("staleComposition знімка вигляду", () => {
+  it.each<[string, (core: CoreSession) => ViewSpec[]]>([
+    ["список", (core) => [{ kind: core.residencyOf(TASK), object: TASK }]],
     [
-      "useRow з ТЧ",
-      () => useRow({ object: TASK, id: key(1), tabularSections: ["lines"] }),
+      "картка з ТЧ",
+      () => [
+        { kind: "card", object: TASK, key: key(1) },
+        { kind: "section", object: TASK, owner: key(1), section: "lines" },
+      ],
     ],
   ])(
     "%s: розрив каналу — true; читання після повторного приєднання — false",
-    async (_, useIt) => {
-      const h = await mounted(useIt)
-      expect(h.last().status).toBe("ready")
-      expect(h.last().staleComposition).toBe(false)
-      await act(() => h.events.channelLost(TASK))
-      expect(h.last().staleComposition).toBe(true)
-      await act(() => h.events.channelRejoined(TASK))
-      expect(h.last().status).toBe("ready")
-      expect(h.last().staleComposition).toBe(false)
+    async (_, specs) => {
+      const h = await mounted(specs)
+      expect(h.status().every((s) => s === "ready")).toBe(true)
+      expect(h.stale()).toBe(false)
+      await h.events.channelLost(TASK)
+      expect(h.stale()).toBe(true)
+      await h.events.channelRejoined(TASK)
+      expect(h.status().every((s) => s === "ready")).toBe(true)
+      expect(h.stale()).toBe(false)
     }
   )
 
   // Шапку й ТЧ судить той самий канал, тож розрив знімають разом; щоб
   // розвести їх, читання ТЧ у хвилі повторного приєднання завершується
-  // збоєм: шапку вже підтверджено, ТЧ — ні, і картка з ТЧ усе ще показує
-  // непідтверджений склад.
-  it("useRow — true, поки склад ТЧ не підтверджено, хоча шапку вже підтверджено", async () => {
-    const h = await mounted(() => ({
-      header: useRow({ object: TASK, id: key(1) }),
-      withLines: useRow({
-        object: TASK,
-        id: key(1),
-        tabularSections: ["lines"],
-      }),
-    }))
-    await act(() => h.events.channelLost(TASK))
-    expect(h.last().withLines.staleComposition).toBe(true)
+  // збоєм: шапку вже підтверджено, ТЧ — ні.
+  it("ТЧ — true, поки склад ТЧ не підтверджено, хоча шапку вже підтверджено", async () => {
+    const h = await mounted(() => [
+      { kind: "card", object: TASK, key: key(1) },
+      { kind: "section", object: TASK, owner: key(1), section: "lines" },
+    ])
+    await h.events.channelLost(TASK)
+    expect(h.stale()).toBe(true)
     h.fake.hold = isSection
-    await act(() => h.events.channelRejoined(TASK))
+    await h.events.channelRejoined(TASK)
     h.fake.hold = undefined
     h.fake.take(isSection).fail("command.unavailable")
-    await flush()
-    expect(h.last().header.staleComposition).toBe(false)
-    expect(h.last().withLines.staleComposition).toBe(true)
+    await settle()
+    const [header, section] = h.handles
+    expect(header!.getSnapshot().staleComposition).toBeUndefined()
+    expect(section!.getSnapshot().staleComposition).toBe(true)
   })
 })
