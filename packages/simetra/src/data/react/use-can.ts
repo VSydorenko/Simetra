@@ -1,7 +1,13 @@
 import { useCallback, useSyncExternalStore } from "react"
-import { answerOf, type CanAnswer, type CanOptions } from "../store/rights"
+import type { CanAnswer, CanOptions } from "../store/rights"
 import { runtimeHandleOf } from "../runtime/handle"
 import { useHolder } from "./provider"
+
+// Відповідь без живого рантайму — літерал, а не `answerOf(undefined)`:
+// значення з `store/rights` у входах `simetra/data` і `simetra/data/react`
+// зробили б модуль прав спільним чанком двох входів (тест пакування
+// «each tier is self-contained in dist»).
+const NO_RUNTIME: CanAnswer = "server-decides"
 
 /**
  * The rights answer for `action` on `object` (`"<Kind>.<Name>"`), as
@@ -45,7 +51,7 @@ export function useCan(
   // так, як після неї (спека станів хоста §5.5), без кадру `server-decides`.
   const answer = (): CanAnswer =>
     runtime === undefined
-      ? answerOf(undefined)
+      ? NO_RUNTIME
       : runtimeHandleOf(runtime).can(action, object, options, "subscription")
   // Знімок сервера React бере саме на сервері й у кадрі гідратації: читання
   // прав там заплановане гідратацією (клієнт просить `rights` після
@@ -54,7 +60,7 @@ export function useCan(
   // §5.5 «SSR»).
   const serverAnswer = (): CanAnswer =>
     runtime === undefined
-      ? answerOf(undefined)
+      ? NO_RUNTIME
       : runtimeHandleOf(runtime).can(action, object, options, "hydration")
   return useSyncExternalStore(subscribe, answer, serverAnswer)
 }
