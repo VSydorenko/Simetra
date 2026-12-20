@@ -230,6 +230,17 @@ describe("form layer limits", () => {
     ).toEqual(["formLayer.limits"])
   })
 
+  it("does not walk a deeply nested value, rejecting it by the schema", () => {
+    let nested: unknown = 1
+    for (let i = 0; i < 100_000; i++) nested = { n: nested }
+    const parse = () =>
+      formLayerSchema.safeParse(
+        layer({ op: "settings", element: A, values: { k: nested } })
+      )
+    expect(parse).not.toThrow()
+    expect(parse().success).toBe(false)
+  })
+
   it("accepts a string at the limit", () => {
     const edge = "x".repeat(FORM_LAYER_STRING_MAX)
     expect(
