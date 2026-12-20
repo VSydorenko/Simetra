@@ -353,6 +353,35 @@ describe("agent core JSON values", () => {
       reconciliation: [null],
     })
   })
+
+  // І-880-8: `run` повернув значення — запис стоїть; виняток перетворення —
+  // `applied`, без тексту винятку.
+  it("виняток після run — command.internal з fate applied", async () => {
+    const c = createAgentCore({
+      runtime: {
+        catalog,
+        read: async () => ({ rows: [] }),
+        run: async () => ({
+          rows: [
+            {
+              get big(): never {
+                throw new Error("boom secret")
+              },
+            },
+          ],
+          changes: [],
+          epoch: "e",
+          reconciliation: [null],
+        }),
+      },
+    })
+    const error = await c.execute(session, [create]).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(CommandFailure)
+    expect((error as CommandFailure).error).toEqual({
+      code: "command.internal",
+      fate: "applied",
+    })
+  })
 })
 
 describe("agent core describe allow-list", () => {

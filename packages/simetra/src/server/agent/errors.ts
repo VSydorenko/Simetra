@@ -1,7 +1,10 @@
 import {
   COMMAND_ERROR_CODES,
+  RETRYABLE_CODES,
   type CommandError,
   type CommandFailure,
+  type RetryableCode,
+  type WriteFate,
 } from "simetra/model"
 import { toJson } from "./json"
 
@@ -23,17 +26,24 @@ export const AGENT_ERROR_CODES = [
 export type AgentErrorCode = (typeof AGENT_ERROR_CODES)[number]
 
 /**
- * The next step for an agent: `retry` — the same call may work later;
- * `ask_user` — a human has to decide or fix something; `fix_input` — change
- * the call and send it again; `verify` — the write may or may not have been
- * saved (unknown `COMMIT`): read the objects back before any retry.
+ * The next step for an agent: `retry` — nothing was written and the same call
+ * may work later; `ask_user` — a human has to decide or fix something;
+ * `fix_input` — change the call and send it again; `verify` — the write stands
+ * or may stand (`fate` `applied` or `unknown`): read the objects back before
+ * any repeat; `refresh` — the catalog is out of date: call `describe` again.
  */
-export type AgentOutcome = "retry" | "ask_user" | "fix_input" | "verify"
+export type AgentOutcome =
+  "retry" | "ask_user" | "fix_input" | "verify" | "refresh"
 
-// Повне відображення за кодом: новий код не компілюється без рядка, тож
-// агент ніколи не отримає помилку без наступного кроку.
-/** The outcome of every error code. */
-export const AGENT_OUTCOMES: Readonly<Record<AgentErrorCode, AgentOutcome>> = {
+// Рядки без повтору й без оновлення каталогу: повторювані коди й
+// `stale-client` сюди не входять — їх дає таблиця T0 нижче, тож агентський
+// повтор і `retry` мутації T4 не розходяться.
+const OUTCOMES_BY_CODE: Readonly<
+  Record<
+    Exclude<AgentErrorCode, RetryableCode | "command.stale-client">,
+    "ask_user" | "fix_input"
+  >
+> = {
   "command.forbidden": "ask_user",
   "command.conflict": "fix_input",
   "command.invalid": "fix_input",
@@ -43,18 +53,12 @@ export const AGENT_OUTCOMES: Readonly<Record<AgentErrorCode, AgentOutcome>> = {
   "command.rejected": "fix_input",
   "command.nested": "fix_input",
   "command.depth": "fix_input",
-  "command.retry-exhausted": "retry",
   "command.model-mismatch": "ask_user",
   "command.read-role-missing": "ask_user",
   "command.privileged-login": "ask_user",
-  "command.unavailable": "retry",
-  "command.timeout": "retry",
-  "command.busy": "retry",
-  "command.stale-client": "retry",
   "command.internal": "ask_user",
   "invitation.invalid": "ask_user",
   "invitation.already-member": "ask_user",
-  "invitation.rate-limited": "retry",
   "invitation.not-pending": "ask_user",
   "principal.not-pending": "ask_user",
   "principal.not-machine": "ask_user",
@@ -66,6 +70,18 @@ export const AGENT_OUTCOMES: Readonly<Record<AgentErrorCode, AgentOutcome>> = {
   "catalog.unknown-object": "fix_input",
   "catalog.rights-write-refused": "ask_user",
   "catalog.result-too-large": "fix_input",
+}
+
+// Повне відображення за кодом: новий код не компілюється без рядка, тож
+// агент ніколи не отримає помилку без наступного кроку. `retry` — рівно коди
+// таблиці повторюваних кодів T0.
+/** The outcome of every error code when nothing was written (`fate` `not_applied`, or a read). */
+export const AGENT_OUTCOMES: Readonly<Record<AgentErrorCode, AgentOutcome>> = {
+  ...OUTCOMES_BY_CODE,
+  ...(Object.fromEntries(
+    RETRYABLE_CODES.map((code) => [code, "retry"])
+  ) as Record<RetryableCode, "retry">),
+  "command.stale-client": "refresh",
 }
 
 const HINTS: Readonly<Record<AgentErrorCode, string>> = {
@@ -129,14 +145,36 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
     "The result is too large for one answer. Narrow the request: fewer fields, tabular sections or a smaller limit.",
 }
 
-// Підказка `verify` (спека журналу §5.3): що сталося, правило, точний крок і
+// Підказки `verify` (спека журналу §5.3): що сталося, правило, точний крок і
 // код для оператора. `requestId` у тексті підказки не вигадуємо: його агент
 // бере з відповіді виклику.
-const verifyHint = (code: string): string =>
+const unknownHint = (code: string): string =>
   "The write may or may not have been saved: the connection was lost while the database was confirming it. " +
   "A blind retry may duplicate it. " +
   "Read the affected objects by key (for a server-generated id, by distinguishing fields) and repeat only what is missing. " +
   `If it stays unclear, give the user the code ${code} and the requestId of this call for the operator.`
+
+const appliedHint = (code: string): string =>
+  "The write is saved, but its result could not be returned. " +
+  "Do not repeat the call: a repeat would write it again. " +
+  "Read the affected objects by key (for a server-generated id, by distinguishing fields) to see them. " +
+  `If something looks wrong, give the user the code ${code} and the requestId of this call for the operator.`
+
+/**
+ * The next step of an error: a write that stands or may stand (`applied`,
+ * `unknown`) is always `verify`, whatever the code; otherwise the outcome of
+ * the code, where `retry` is a code of the T0 table of retryable codes.
+ */
+export function outcomeOf(
+  code: AgentErrorCode,
+  fate: WriteFate | undefined
+): AgentOutcome {
+  // `verify` старший за `refresh` і `retry`: повтор після запису, що стоїть,
+  // дав би дубль, а не оновлений виклик.
+  return fate === "applied" || fate === "unknown"
+    ? "verify"
+    : AGENT_OUTCOMES[code]
+}
 
 /** An error result of a tool: always with `hint` and `outcome`. */
 export interface AgentToolError {
@@ -144,6 +182,12 @@ export interface AgentToolError {
   message: string
   hint: string
   outcome: AgentOutcome
+  /**
+   * The fate of a write (`write` and `remove`): `applied` — the write stands;
+   * `not_applied` — nothing was written; `unknown` — it may or may not stand.
+   * A `describe` or `read` error has none.
+   */
+  fate?: WriteFate
   /** Logical path of the offending input (`catalog.invalid-input`). */
   path?: string
   /** The runtime's error in its JSON form (`toJson`: bigint as a decimal string; `command.*` codes). */
@@ -152,25 +196,46 @@ export interface AgentToolError {
   requestId?: string
 }
 
-/** An error result with the `hint` and `outcome` of its code. */
+/** An error result with the `hint` and `outcome` of its code and fate. */
 export function agentError(
   code: AgentErrorCode,
   message: string,
-  extra: { path?: string; error?: CommandError; unknownCommit?: true } = {}
+  extra: { path?: string; error?: CommandError; fate?: WriteFate } = {}
 ): AgentToolError {
-  const verify = extra.unknownCommit === true
+  const { fate } = extra
   return {
     code,
     message,
-    hint: verify ? verifyHint(code) : HINTS[code],
-    outcome: verify ? "verify" : AGENT_OUTCOMES[code],
+    hint:
+      fate === "applied"
+        ? appliedHint(code)
+        : fate === "unknown"
+          ? unknownHint(code)
+          : HINTS[code],
+    outcome: outcomeOf(code, fate),
+    ...(fate === undefined ? {} : { fate }),
     ...(extra.path === undefined ? {} : { path: extra.path }),
     ...(extra.error === undefined ? {} : { error: extra.error }),
   }
 }
 
-/** The error result of a runtime failure; its `CommandError` arrives in its JSON form (`toJson`: bigint as a decimal string). */
-export function failureError(failure: CommandFailure): AgentToolError {
+/**
+ * The fate a runtime failure of a write carries; without the field there is no
+ * proof that nothing was written, so it is `unknown`.
+ */
+export function carriedFate(failure: CommandFailure): WriteFate {
+  return failure.error.fate ?? "unknown"
+}
+
+/**
+ * The error result of a runtime failure; its `CommandError` arrives in its
+ * JSON form (`toJson`: bigint as a decimal string). `fate` — the fate of a
+ * write or remove; a `describe` or `read` failure has none.
+ */
+export function failureError(
+  failure: CommandFailure,
+  fate: WriteFate | undefined
+): AgentToolError {
   const e = failure.error
   const where = [
     e.object === undefined ? undefined : `${e.object.kind}.${e.object.name}`,
@@ -188,8 +253,6 @@ export function failureError(failure: CommandFailure): AgentToolError {
   // конверсія, що в рядках успіху, інакше `renderResult` кинув би.
   return agentError(e.code, message, {
     error: toJson(e) as CommandError,
-    ...(e.fate === "unknown" || e.fate === "applied"
-      ? { unknownCommit: true as const }
-      : {}),
+    ...(fate === undefined ? {} : { fate }),
   })
 }

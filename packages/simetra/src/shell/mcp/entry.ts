@@ -484,9 +484,12 @@ async function callCatalog(
     return await catalog.call(identity.claims, tool.name, input, context)
   } catch {
     // Текст винятку агентові не йде: він може нести значення даних чи SQL.
+    // Запис тут без доказу етапу — явне `unknown` (`verify`), не повтор;
+    // читання долі не несе (спека журналу «Сервер» §5.3).
     return agentError(
       "command.internal",
-      "The tool call failed with an internal error"
+      "The tool call failed with an internal error",
+      tool.annotations.readOnlyHint ? {} : { fate: "unknown" }
     )
   }
 }

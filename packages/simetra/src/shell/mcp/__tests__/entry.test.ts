@@ -422,10 +422,45 @@ describe("a verified call", () => {
       expect(result!.isError).toBe(true)
       const text = (result!.content as { text: string }[])[0]!.text
       expect(JSON.parse(text)).toMatchObject({ code: "command.internal" })
+      expect(JSON.parse(text).fate).toBeUndefined()
       expect(text).not.toContain(SENTINEL)
       expect(h.events).toMatchObject([
         { outcome: "failed", severity: "warn", code: "command.internal" },
       ])
+    }
+  )
+
+  // Спека журналу «Сервер» §5.3: останній `catch` без доказу етапу — запис
+  // міг стати, тож явне `unknown` і `verify`, не `ask_user` за кодом.
+  it.each(ERAS)(
+    "%s: a throwing catalog on a write gives fate unknown and verify",
+    async (era) => {
+      const h = harness({
+        call: async () => {
+          throw new Error(`boom ${SENTINEL}`)
+        },
+      })
+      const { result } = await body(
+        await h.entry.fetch(
+          call(era, "write", {
+            operations: [
+              {
+                action: "create",
+                object: { kind: "Catalog", name: "Project" },
+                values: {},
+              },
+            ],
+          })
+        )
+      )
+      expect(result!.isError).toBe(true)
+      const text = (result!.content as { text: string }[])[0]!.text
+      expect(JSON.parse(text)).toMatchObject({
+        code: "command.internal",
+        fate: "unknown",
+        outcome: "verify",
+      })
+      expect(text).not.toContain(SENTINEL)
     }
   )
 })

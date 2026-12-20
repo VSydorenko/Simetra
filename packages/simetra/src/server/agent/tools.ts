@@ -11,7 +11,12 @@ import {
 } from "simetra/model"
 import { z } from "zod"
 import { AgentUnknownObject, type AgentCore } from "./core"
-import { agentError, failureError, type AgentToolError } from "./errors"
+import {
+  agentError,
+  carriedFate,
+  failureError,
+  type AgentToolError,
+} from "./errors"
 import {
   renderResult,
   type AgentToolResult,
@@ -137,6 +142,16 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     annotations: WRITES,
   },
 ]
+
+/**
+ * Whether a tool of the catalog writes (`write`, `remove`): its errors carry
+ * `fate`; a `describe` or `read` error, or an unknown tool, has none.
+ */
+export function isWriteTool(name: string): boolean {
+  return (
+    AGENT_TOOLS.find((t) => t.name === name)?.annotations.readOnlyHint === false
+  )
+}
 
 const tooLarge = (what: string): AgentToolError =>
   agentError(
@@ -280,7 +295,7 @@ function cutCommandResult(
 }
 
 /** The first issue of a failed parse as a catalog error. */
-function invalidInput(error: z.ZodError): AgentToolError {
+function invalidInput(error: z.ZodError, write: boolean): AgentToolError {
   const issue = error.issues[0]
   const path = issue?.path.join(".") ?? ""
   return agentError(
@@ -288,6 +303,7 @@ function invalidInput(error: z.ZodError): AgentToolError {
     issue?.message ?? "Invalid input",
     {
       path,
+      ...(write ? { fate: "not_applied" as const } : {}),
     }
   )
 }
@@ -363,10 +379,20 @@ export function createToolCaller(
           session,
           operations
         )) as CommandResultJson
-        const full: AgentToolSuccess = { state: "done", data }
-        return fits(full)
-          ? full
-          : cutCommandResult(catalog, operations[0]!.object, data, fits)
+        // `execute` повернув значення: запис стоїть, тож виняток розміру чи
+        // урізання — `applied`, не повтор (спека журналу «Сервер» §5.3).
+        try {
+          const full: AgentToolSuccess = { state: "done", data }
+          return fits(full)
+            ? full
+            : cutCommandResult(catalog, operations[0]!.object, data, fits)
+        } catch {
+          return agentError(
+            "command.internal",
+            "The change is committed, but its result could not be built",
+            { fate: "applied" }
+          )
+        }
       }
     }
   }
@@ -375,12 +401,17 @@ export function createToolCaller(
     const tool = AGENT_TOOLS.find((t) => t.name === name)
     if (tool === undefined)
       return agentError("catalog.unknown-tool", `Unknown tool "${name}"`)
+    // Відмова до `execute` — нічого не надіслано: `not_applied` для запису.
+    const write = isWriteTool(name)
     const parsed = tool.input.safeParse(input)
-    if (!parsed.success) return invalidInput(parsed.error)
+    if (!parsed.success) return invalidInput(parsed.error, write)
     try {
       return await run(session, tool, parsed.data)
     } catch (error) {
-      if (error instanceof CommandFailure) return failureError(error)
+      // Помилка рантайму на записі — з долею, яку поставила межа; без поля
+      // доказу немає (спека журналу «Сервер» §5.3).
+      if (error instanceof CommandFailure)
+        return failureError(error, write ? carriedFate(error) : undefined)
       if (error instanceof AgentUnknownObject)
         return agentError(
           "catalog.unknown-object",
@@ -389,7 +420,8 @@ export function createToolCaller(
       if (error instanceof AgentWriteRefused)
         return agentError(
           "catalog.rights-write-refused",
-          `Writing ${error.object.kind}.${error.object.name} changes rights`
+          `Writing ${error.object.kind}.${error.object.name} changes rights`,
+          { fate: "not_applied" }
         )
       throw error
     }

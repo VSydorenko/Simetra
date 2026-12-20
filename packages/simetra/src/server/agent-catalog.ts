@@ -8,6 +8,7 @@ import {
   createAgentCore,
   createToolCaller,
   DEFAULT_MAX_RESULT_CHARS,
+  isWriteTool,
   type AgentCore,
   type AgentCorePermissions,
   type AgentTool,
@@ -69,7 +70,12 @@ export function createAgentToolCatalog(
       try {
         view = runtime.withRequest(context)
       } catch (error) {
-        if (error instanceof CommandFailure) return failureError(error)
+        // Відмова контексту — до `execute`: для запису нічого не надіслано.
+        if (error instanceof CommandFailure)
+          return failureError(
+            error,
+            isWriteTool(name) ? "not_applied" : undefined
+          )
         throw error
       }
       return callerOver(view)(session, name, input)
