@@ -139,7 +139,7 @@ const readsOfKey = (fake: FakeSource, n: number) =>
       (r.query !== undefined && "owner" in r.query && r.query.owner === key(n))
   )
 
-/** The answer layer over the internal answer of the core (host states spec §5.5). */
+/** The answer layer over the internal answer of the core. */
 const canOf = (
   core: CoreSession,
   action: string,
@@ -2277,7 +2277,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     // Вимога знімка після осідання кореня стоїть: R чекає знімка.
     expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
     // Виняток і вимога знімка — одне сповіщення на flush осідання; старт
-    // польоту `rights` після `commit` — друге (Р-870-7).
+    // польоту `rights` після `commit` — друге.
     expect(calls).toBe(2)
     expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
     h.fake.releaseRights()
@@ -2289,7 +2289,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
   })
 
-  // Спека станів хоста §5.5 «Кінець очікування», Р-870-7: вимога сигналу
+  // Вимога сигналу
   // прав поновлює вичерпаний бюджет — R знову чекає знімка одразу, ще до
   // польоту після джитера.
   it("a rights signal after a spent budget awaits the snapshot for R at once", async () => {
@@ -2396,7 +2396,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     return answered
   }
 
-  // Спека станів хоста §5.8, рішення архітекторки 19.12: ключ винятку R — id
+  // Ключ винятку R — id
   // єдиної зміни `create` кореня з `changes`, і без рядка відповіді.
   it("a root create answered without rows: R awaits the snapshot, then a snapshot without R denies it", async () => {
     const h = await opened()
@@ -2455,7 +2455,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     const { r, slot, result } = await rootAnswered(h, TWO_CREATES, {
       rows: true,
     })
-    // Проєкція `key` результату — лише з `changes` (§5.8).
+    // Проєкція `key` результату — лише з `changes`.
     expect(result).toMatchObject({
       key: undefined,
       rows: [expect.objectContaining({ key: r })],
@@ -2849,7 +2849,7 @@ const inspectRows = (core: CoreSession) =>
 describe("the coarse can of the core (client-data «Кеш прав клієнта» «Обчислювач»)", () => {
   it("server-decides before the first snapshot without a holder; a replacement changes the answer and notifies outside commit", async () => {
     const h = harness()
-    // Без підписника читання немає: не вічне очікування (§5.5).
+    // Без підписника читання немає: не вічне очікування.
     expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
     const seen: CanAnswer[] = []
     h.core.onRightsChange(() => {
@@ -2860,7 +2860,7 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     // Вимога першого утримувача без знімка — сповіщення одразу.
     expect(seen).toEqual(["awaiting-snapshot"])
     await firstSnapshot(h.core)
-    // Старт польоту, заміна знімка, звільнення місця польоту (Р-870-7).
+    // Старт польоту, заміна знімка, звільнення місця польоту.
     expect(seen).toEqual([
       "awaiting-snapshot",
       "awaiting-snapshot",
@@ -2892,7 +2892,7 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     grant(h.fake, ONLY_T_PLUS_OWN())
     h.core.requestRights()
     await settle()
-    // Старт польоту, заміна знімка, звільнення місця польоту (Р-870-7).
+    // Старт польоту, заміна знімка, звільнення місця польоту.
     expect(calls).toBe(3)
     expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
     off()
@@ -2914,7 +2914,7 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     h.core.close("disposed")
     expect(calls).toBe(1)
   })
-  // Спека станів хоста §5.5 «Кінець очікування», І-870-4: `awaiting-snapshot`
+  // `awaiting-snapshot`
   // лише поки читання `rights` у польоті чи заплановане.
   it("a spent retry budget answers server-decides; the next read awaits again, with no foreign notification between", async () => {
     const h = harness({ now: () => Date.now() })
@@ -2952,7 +2952,7 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     expect(seen.at(-1)).toBe("allowed")
   })
 
-  // Спека станів хоста §5.5 «SSR»: гідратоване ядро вважає читання прав
+  // Гідратоване ядро вважає читання прав
   // запланованим — і сповіщає про це утримувача, чий бюджет уже вичерпано.
   it("hydrate without a rights part awaits the snapshot again and notifies a holder with a spent budget", async () => {
     const server = harness()
@@ -2980,7 +2980,7 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     expect(seen.at(-1)).toBe("awaiting-snapshot")
   })
 
-  // Спека станів хоста §5.5 «SSR»: гідратація ставить читання прав «з новим
+  // Гідратація ставить читання прав «з новим
   // бюджетом» — збій звірки після `endHydration` ще чекає з повтором.
   it("hydrate renews a spent budget: a failed reconcile still awaits and retries", async () => {
     const server = harness()

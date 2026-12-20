@@ -282,6 +282,31 @@ export const unpostAction: KindAction = {
   transition: { column: "posted", from: true, to: false },
 }
 
+/**
+ * Words of the actions that go both ways: a transition without `from`/`to`.
+ * A command that runs such an action says the direction (`mark`). The set is
+ * filtered by the transition of the listed action definitions, not by names;
+ * the list itself is hand-kept, and a test walks every kind of the registry
+ * so that a two-way action missing from it fails.
+ */
+export const TWO_WAY_ACTIONS: ReadonlySet<string> = new Set<string>(
+  [
+    markDeletionAction,
+    unpublishingMarkDeletionAction,
+    publishAction,
+    unpublishAction,
+    postAction,
+    unpostAction,
+  ]
+    .filter(
+      (action) =>
+        action.transition !== undefined &&
+        action.transition.from === undefined &&
+        action.transition.to === undefined
+    )
+    .map((action) => action.name)
+)
+
 export const writeAction: KindAction = {
   name: "write",
   requires: [],

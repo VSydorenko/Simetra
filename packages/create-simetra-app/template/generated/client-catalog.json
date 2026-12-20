@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "6245a3507c001a6ee51eb71a39adf4004779b194534aad46391bc5dbf54cec71",
+  "snapshotHash": "0b668d716b204a899d563b6aed21a2698c16086c5b34a0ec17f270094ddbdcfa",
   "provider": "postgres",
   "rightsSnapshot": true,
   "roles": [

@@ -1272,7 +1272,7 @@ export async function runModelOn(
   ) => {
     const at = `${where} ${object}/${row.key}`
     if (row.state === "removed") return
-    // Варіант без значень (§5.1): ні значень, ні фактів рядка — лише ключ,
+    // Варіант без значень: ні значень, ні фактів рядка — лише ключ,
     // стан і мутація (тип їх не дає, перевірка — над самим об'єктом).
     if (row.state === "hidden") {
       if (
@@ -3503,7 +3503,7 @@ export async function runModelOn(
     const where = `after hydrate: view ${v}`
     const to = nextCore.view(SPECS[v]!).getSnapshot()
     // Слот `hidden` лишає місце, а не факти рядка: варіант `hidden` несе лише
-    // ключ і стан (§5.1), решта порівнюється повністю.
+    // ключ і стан, решта порівнюється повністю.
     const shape = (row: RowView): unknown =>
       !isValued(row)
         ? { key: row.key, state: row.state }
@@ -4738,7 +4738,7 @@ export async function runModelOn(
           break
         }
         const entry = journal.get(k)
-        // Дія — поле члена свого стану (§5.2); відсутнє поле — дії немає.
+        // Дія — поле члена свого стану; відсутнє поле — дії немає.
         const shown = mutationOf(rowsOf(k)[0]) as
           | {
               readonly id: string

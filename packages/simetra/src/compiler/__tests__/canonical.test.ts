@@ -7,6 +7,12 @@ import {
   type CompiledModel,
 } from "simetra/compiler"
 import {
+  allowsMetadataRef,
+  refPositionsRoot,
+  stepRefPositions,
+  type RefNode,
+} from "../ref-positions"
+import {
   expectClean,
   SALE_FILE,
   STOCK_FILE,
@@ -19,6 +25,7 @@ import {
   scopedProject,
   uuid,
 } from "./helpers"
+import { kitchenSink } from "./fixtures/kitchen-sink"
 
 const MISC = "sql/public/misc.sql"
 
@@ -570,6 +577,114 @@ describe("references in the snapshot", () => {
     })
     expect(camel.node).toEqual(node(camel.id))
     expect(snake.node).toEqual(node(snake.id))
+  })
+})
+
+describe("reference recognition in the snapshot is positional", () => {
+  const X = { kind: "Catalog", name: "X" }
+
+  it("a scalar record shaped like a reference compiles and stays verbatim", async () => {
+    const model = await compileModel(
+      metaFiles({
+        "project.meta.json": project(),
+        // `component` посилається на об'єкт, тож компонент мусить існувати.
+        "interface-components/Widget/Widget.meta.json": {
+          id: uuid(77),
+          kind: "InterfaceComponent",
+          name: "Widget",
+        },
+        "catalogs/Org/Org.meta.json": catalog("Org", {
+          presentation: {
+            form: {
+              elements: [
+                { type: "field", attribute: "code", editor: X },
+                {
+                  type: "component",
+                  id: uuid(78),
+                  component: "Widget",
+                  params: X,
+                },
+              ],
+            },
+          },
+        }),
+      })
+    )
+    const data = fragment(model, "Org").data as unknown as {
+      presentation: {
+        form: { elements: { editor?: unknown; params?: unknown }[] }
+      }
+    }
+    expect(data.presentation.form.elements[0]!.editor).toEqual(X)
+    expect(data.presentation.form.elements[1]!.params).toEqual(X)
+  })
+
+  it("positions come from the schema: nesting of any depth, records are not references", () => {
+    const at = (...path: (string | number)[]) =>
+      allowsMetadataRef(
+        path.reduce<ReadonlySet<RefNode>>(
+          (states, segment) => stepRefPositions(states, segment),
+          refPositionsRoot("Catalog")
+        )
+      )
+    const group = (depth: number, leaf: (string | number)[]) => [
+      "presentation",
+      "form",
+      "elements",
+      ...Array.from({ length: depth }, () => [0, "children"]).flat(),
+      ...leaf,
+    ]
+    expect(at("attributes", 0, "ref")).toBe(true)
+    expect(at("attributes", 0, "allowedTypes", 0)).toBe(true)
+    expect(at(...group(0, [0, "object"]))).toBe(true)
+    expect(at(...group(3, [0, "object"]))).toBe(true)
+    expect(at(...group(3, [0, "editor"]))).toBe(false)
+    expect(at(...group(3, [0, "params", "kind"]))).toBe(false)
+    expect(at("attributes", 0, "name")).toBe(false)
+  })
+
+  it("a reference missing from the index at a schema position still throws", async () => {
+    const model = await compileModel(
+      metaFiles({
+        "project.meta.json": project(),
+        "catalogs/Currency/Currency.meta.json": catalog("Currency"),
+        "catalogs/Org/Org.meta.json": catalog("Org", {
+          attributes: [
+            attribute("currency", {
+              type: "Ref",
+              ref: { kind: "Catalog", name: "Currency" },
+            }),
+          ],
+        }),
+      })
+    )
+    expect(() => canonicalSnapshot(model)).not.toThrow()
+    const withoutIndex = { ...model, references: [] }
+    expect(() => canonicalSnapshot(withoutIndex)).toThrow(
+      "canonicalSnapshot: unresolved reference at /attributes/0/ref"
+    )
+  })
+})
+
+describe("an enum reference of an accepted table column", () => {
+  it("is a schema position: missing from the index, it throws", async () => {
+    // Посилання колонки на PgEnum — `{ kind: "PgEnum", name }` з літералом
+    // виду, а не зі схемою всіх видів: позиція однаково посилання.
+    const result = await compile(kitchenSink())
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const model = result.model!
+    const enumRef = model.references.find((r) =>
+      /^\/columns\/\d+\/enum$/.test(r.from.pointer)
+    )
+    expect(enumRef).toBeDefined()
+    expect(() => canonicalSnapshot(model)).not.toThrow()
+    const withoutEnum = {
+      ...model,
+      references: model.references.filter((r) => r !== enumRef),
+    }
+    expect(() => canonicalSnapshot(withoutEnum)).toThrow(
+      `canonicalSnapshot: unresolved reference at ${enumRef!.from.pointer}`
+    )
   })
 })
 

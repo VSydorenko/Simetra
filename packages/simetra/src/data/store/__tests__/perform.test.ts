@@ -469,7 +469,7 @@ describe("perform: selection", () => {
     expect(new Set(ms.map((m: Mutation) => m.id)).size).toBe(2)
     const results = await Promise.all(ms.map((m: Mutation) => m.settled))
     expect(results.every((r) => r.ok)).toBe(true)
-    // Ключ результату — ключ своєї цілі (специфікація станів хоста §5.8).
+    // Ключ результату — ключ своєї цілі.
     expect(results.map((r) => r.ok && r.key)).toEqual([key(2), key(1)])
     await settle()
     expect(t.runs).toHaveLength(2)

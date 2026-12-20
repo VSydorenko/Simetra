@@ -1460,7 +1460,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       if (error instanceof DataError) {
         // Відмова поза журналом — `refused` (до журналу) чи `dropped`
         // (вийшла з нього) лише з «Скасувати показ»; після дії користувача —
-        // термінальна (спека станів хоста §5.2).
+        // термінальна.
         const acted = c.cancelled || c.dismissed
         if (error.code === "data.journal-full") {
           if (!c.full)

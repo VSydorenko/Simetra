@@ -812,7 +812,7 @@ describe("useRow", () => {
     expect(card.last().writable).toBe("stale-row")
   })
 
-  it("answers stale-client after a direct dispose of the held runtime (§5.4)", async () => {
+  it("answers stale-client after a direct dispose of the held runtime", async () => {
     const { runtime, card } = await editableCard()
     // Тримач і далі повертає закритий рантайм: живість читається з ядра.
     act(() => {
@@ -824,7 +824,7 @@ describe("useRow", () => {
     expect(shown.editable).toBe(false)
   })
 
-  it("writable and fieldWritable give one answer after hide, then a stale mark (§5.4)", async () => {
+  it("writable and fieldWritable give one answer after hide, then a stale mark", async () => {
     const { core, card } = await editableCard()
     const version = versionOf(card.last().row)
     act(() => {
@@ -1063,8 +1063,7 @@ describe("useCan", () => {
     const probe = mount(createRuntimeHolder(runtime), () =>
       useCan("read", TASK, { scope: S })
     )
-    // Перший кадр — уже як після підписки: хук сам поставить вимогу знімка
-    // (§5.5, рішення архітекторки до Р-870-6).
+    // Перший кадр — уже як після підписки: хук сам поставить вимогу знімка.
     expect(probe.frames).toEqual(["awaiting-snapshot"])
     expect(runtime.can("read", TASK, { scope: S })).toBe("awaiting-snapshot")
     // Перший утримувач без знімка читає його сам.
@@ -1190,7 +1189,7 @@ describe("useCan", () => {
     act(() => root!.unmount())
   })
 
-  // Спека станів хоста §5.5 «SSR і кадр гідратації», І-870-5: читання прав
+  // Читання прав
   // заплановане гідратацією, тож «вирішить знімок» чекає на обох боках.
   it("without a rights snapshot the server and the hydration frame both await it, also when the server read failed; endHydration goes straight to the snapshot", async () => {
     const server = rightsRuntime()
@@ -1311,7 +1310,7 @@ describe("useCan", () => {
       vi.useRealTimers()
     })
 
-    // Спека станів хоста §5.5 «Сповіщення», І-870-4: змонтований хук сам
+    // Змонтований хук сам
     // проходить очікування, суд бази після вичерпаного бюджету й нове
     // очікування на наступному читанні.
     it("a mounted useCan goes awaiting-snapshot → server-decides → awaiting-snapshot with no foreign render", async () => {

@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../../../node_modules/simetra/schemas/subsystems.schema.json",
+  "id": "43c45ded-8a14-470a-8c36-9d00d74aafdd",
+  "kind": "Subsystem",
+  "name": "Service",
+  "title": {
+    "uk": "Сервіс"
+  },
+  "icon": "wrench",
+  "items": [
+    {
+      "type": "object",
+      "object": {
+        "kind": "Catalog",
+        "name": "Counterparty"
+      }
+    },
+    {
+      "type": "object",
+      "object": {
+        "kind": "Document",
+        "name": "ServiceAccrual"
+      }
+    }
+  ]
+}

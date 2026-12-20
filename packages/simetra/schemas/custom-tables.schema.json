@@ -167,6 +167,14 @@
             "description": "Comment on the column.",
             "type": "string"
           },
+          "offerToUser": {
+            "description": "Whether the attribute is offered in the element catalog of the form (default true); false also removes the related list of a reference attribute.",
+            "type": "boolean"
+          },
+          "filledByCode": {
+            "description": "Whether a command or hook fills a required attribute (default false); true lifts the demand to have a field in the form.",
+            "type": "boolean"
+          },
           "type": {
             "type": "string",
             "enum": [
@@ -225,7 +233,9 @@
                   "EventSubscription",
                   "RightsSet",
                   "Role",
-                  "Numerator"
+                  "Numerator",
+                  "InterfaceComponent",
+                  "Subsystem"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -262,7 +272,9 @@
                     "EventSubscription",
                     "RightsSet",
                     "Role",
-                    "Numerator"
+                    "Numerator",
+                    "InterfaceComponent",
+                    "Subsystem"
                   ],
                   "description": "Kind of the referenced metadata object."
                 },
@@ -468,7 +480,9 @@
                           "EventSubscription",
                           "RightsSet",
                           "Role",
-                          "Numerator"
+                          "Numerator",
+                          "InterfaceComponent",
+                          "Subsystem"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -522,7 +536,9 @@
                           "EventSubscription",
                           "RightsSet",
                           "Role",
-                          "Numerator"
+                          "Numerator",
+                          "InterfaceComponent",
+                          "Subsystem"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -884,6 +900,891 @@
         "explicit"
       ],
       "description": "Save mode of the object card: autosave (writes on change) or explicit (a Save action); the kind's default when omitted."
+    },
+    "presentation": {
+      "type": "object",
+      "properties": {
+        "form": {
+          "type": "object",
+          "properties": {
+            "arrangement": {
+              "default": "auto",
+              "type": "string",
+              "enum": [
+                "auto",
+                "stream",
+                "tabs",
+                "column"
+              ]
+            },
+            "threshold": {
+              "default": 4,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "customizable": {
+              "default": true,
+              "type": "boolean"
+            },
+            "elements": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  {
+                    "$ref": "#/$defs/__schema2"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "field"
+                      },
+                      "attribute": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                        "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                      },
+                      "editor": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null"
+                          ]
+                        }
+                      },
+                      "visibleWhen": {
+                        "$ref": "#/$defs/__schema1"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "movable": {
+                        "default": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "attribute"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "table"
+                      },
+                      "section": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                        "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                      },
+                      "visibleWhen": {
+                        "$ref": "#/$defs/__schema1"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "movable": {
+                        "default": true,
+                        "type": "boolean"
+                      },
+                      "children": {
+                        "type": "array",
+                        "items": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "const": "column"
+                                },
+                                "attribute": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                                  "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                                },
+                                "visibleWhen": {
+                                  "$ref": "#/$defs/__schema1"
+                                },
+                                "pinned": {
+                                  "type": "boolean"
+                                },
+                                "movable": {
+                                  "default": true,
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "attribute"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "section",
+                      "children"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "relatedList"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                        "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                      },
+                      "object": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "Catalog",
+                              "Document",
+                              "Enumeration",
+                              "InformationRegister",
+                              "AccumulationRegister",
+                              "Constant",
+                              "CustomTable",
+                              "PgEnum",
+                              "EventSubscription",
+                              "RightsSet",
+                              "Role",
+                              "Numerator",
+                              "InterfaceComponent",
+                              "Subsystem"
+                            ],
+                            "description": "Kind of the referenced metadata object."
+                          },
+                          "name": {
+                            "type": "string",
+                            "pattern": "^[A-Z][A-Za-z0-9]*$",
+                            "description": "Logical name of the referenced object."
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name"
+                        ],
+                        "additionalProperties": false,
+                        "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
+                      },
+                      "attribute": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                        "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                      },
+                      "visibleWhen": {
+                        "$ref": "#/$defs/__schema1"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "movable": {
+                        "default": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "object",
+                      "attribute"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "slot"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                        "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                      },
+                      "key": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "pattern": "^[a-z][A-Za-z0-9]*$",
+                        "description": "Code name in camelCase: letters and digits, starting with a lowercase letter."
+                      },
+                      "visibleWhen": {
+                        "$ref": "#/$defs/__schema1"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "movable": {
+                        "default": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "key"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "component"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                        "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                      },
+                      "component": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Za-z0-9]*$",
+                        "description": "Logical object name in PascalCase."
+                      },
+                      "params": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null"
+                          ]
+                        }
+                      },
+                      "visibleWhen": {
+                        "$ref": "#/$defs/__schema1"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "movable": {
+                        "default": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "component"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "text"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                        "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                      },
+                      "text": {
+                        "type": "object",
+                        "properties": {
+                          "uk": {
+                            "description": "Ukrainian text.",
+                            "type": "string"
+                          },
+                          "en": {
+                            "description": "English text.",
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "description": "Text per locale; at least one of uk or en is required."
+                      },
+                      "visibleWhen": {
+                        "$ref": "#/$defs/__schema1"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "movable": {
+                        "default": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "elements"
+          ],
+          "additionalProperties": false
+        },
+        "list": {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "description": "Header attributes shown as list columns, in order.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+              }
+            },
+            "sort": {
+              "description": "Default sort of the list: attributes with a direction.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "attribute": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                    "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  }
+                },
+                "required": [
+                  "attribute",
+                  "direction"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "groupBy": {
+              "description": "Header attribute the list is grouped by.",
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+            },
+            "filterFields": {
+              "description": "Header attributes offered as filter fields; by default derived from the search declaration and the attribute types.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+              }
+            },
+            "views": {
+              "description": "Allowed list views (names of project.interface.listViews); the table view is always allowed and is not declared.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][A-Za-z0-9]*$",
+                "description": "Code name in camelCase: letters and digits, starting with a lowercase letter."
+              }
+            },
+            "variants": {
+              "description": "Standard list variants shipped with the object.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                    "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                  },
+                  "title": {
+                    "type": "object",
+                    "properties": {
+                      "uk": {
+                        "description": "Ukrainian text.",
+                        "type": "string"
+                      },
+                      "en": {
+                        "description": "English text.",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "description": "Text per locale; at least one of uk or en is required."
+                  },
+                  "columns": {
+                    "description": "Header attributes shown as list columns, in order.",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                      "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                    }
+                  },
+                  "sort": {
+                    "description": "Default sort of the list: attributes with a direction.",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "attribute": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                          "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                        },
+                        "direction": {
+                          "type": "string",
+                          "enum": [
+                            "asc",
+                            "desc"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "attribute",
+                        "direction"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "groupBy": {
+                    "description": "Header attribute the list is grouped by.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+                  },
+                  "filter": {
+                    "description": "Filter of the variant: the same data-only condition tree as visibleWhen.",
+                    "$ref": "#/$defs/__schema1"
+                  },
+                  "view": {
+                    "description": "List view of the variant (a name of project.interface.listViews).",
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[a-z][A-Za-z0-9]*$"
+                  }
+                },
+                "required": [
+                  "title"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+              },
+              "action": {
+                "description": "Target: a standard action of the kind or a name from customActions; the command's right is the right of this action.",
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+              },
+              "handler": {
+                "description": "Target: a client handler (a name of project.interface.handlers).",
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][A-Za-z0-9]*$"
+              },
+              "requires": {
+                "description": "Action a handler command requires; with handler only.",
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+              },
+              "writes": {
+                "description": "Whether a handler command writes data (default false); with handler only.",
+                "type": "boolean"
+              },
+              "standard": {
+                "description": "Target: a standard command of the kind that this declaration moves or removes.",
+                "type": "string",
+                "enum": [
+                  "read",
+                  "administerRights",
+                  "create",
+                  "update",
+                  "markDeletion",
+                  "delete",
+                  "post",
+                  "unpost",
+                  "write",
+                  "publish",
+                  "unpublish",
+                  "acceptInvitation",
+                  "provisionPrincipal"
+                ]
+              },
+              "mark": {
+                "description": "Direction of a standard command whose action goes both ways: true sets the mark, false clears it; required exactly for such an action.",
+                "type": "boolean"
+              },
+              "removed": {
+                "description": "Removes the standard command; the reason says why (a standard command only).",
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "object",
+                    "properties": {
+                      "uk": {
+                        "description": "Ukrainian text.",
+                        "type": "string"
+                      },
+                      "en": {
+                        "description": "English text.",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "description": "Text per locale; at least one of uk or en is required."
+                  }
+                },
+                "required": [
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              "placement": {
+                "description": "Where the command is shown: bar, menu, row or bulk (required unless the command is removed).",
+                "type": "string",
+                "enum": [
+                  "bar",
+                  "menu",
+                  "row",
+                  "bulk"
+                ]
+              },
+              "title": {
+                "type": "object",
+                "properties": {
+                  "uk": {
+                    "description": "Ukrainian text.",
+                    "type": "string"
+                  },
+                  "en": {
+                    "description": "English text.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Text per locale; at least one of uk or en is required."
+              },
+              "icon": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+                "description": "Icon identifier in kebab-case (for example `file-text`); never a URL or markup."
+              },
+              "shortcut": {
+                "description": "Keyboard shortcut of the command, for example Ctrl+S.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "confirm": {
+                "description": "Confirmation question shown before the command runs.",
+                "type": "object",
+                "properties": {
+                  "uk": {
+                    "description": "Ukrainian text.",
+                    "type": "string"
+                  },
+                  "en": {
+                    "description": "English text.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "openMode": {
+          "description": "How a record opens: panel, window or page.",
+          "type": "string",
+          "enum": [
+            "panel",
+            "window",
+            "page"
+          ]
+        },
+        "contributions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slot": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][A-Za-z0-9]*$",
+                "description": "Key of the slot to fill."
+              },
+              "element": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "field"
+                      },
+                      "attribute": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                        "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                      },
+                      "editor": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null"
+                          ]
+                        }
+                      },
+                      "visibleWhen": {
+                        "$ref": "#/$defs/__schema1"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "movable": {
+                        "default": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "attribute"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "relatedList"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                        "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                      },
+                      "object": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "Catalog",
+                              "Document",
+                              "Enumeration",
+                              "InformationRegister",
+                              "AccumulationRegister",
+                              "Constant",
+                              "CustomTable",
+                              "PgEnum",
+                              "EventSubscription",
+                              "RightsSet",
+                              "Role",
+                              "Numerator",
+                              "InterfaceComponent",
+                              "Subsystem"
+                            ],
+                            "description": "Kind of the referenced metadata object."
+                          },
+                          "name": {
+                            "type": "string",
+                            "pattern": "^[A-Z][A-Za-z0-9]*$",
+                            "description": "Logical name of the referenced object."
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name"
+                        ],
+                        "additionalProperties": false,
+                        "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
+                      },
+                      "attribute": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                        "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                      },
+                      "visibleWhen": {
+                        "$ref": "#/$defs/__schema1"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "movable": {
+                        "default": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "object",
+                      "attribute"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "component"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                        "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                      },
+                      "component": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Za-z0-9]*$",
+                        "description": "Logical object name in PascalCase."
+                      },
+                      "params": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null"
+                          ]
+                        }
+                      },
+                      "visibleWhen": {
+                        "$ref": "#/$defs/__schema1"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "movable": {
+                        "default": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "component"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "text"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                        "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                      },
+                      "text": {
+                        "type": "object",
+                        "properties": {
+                          "uk": {
+                            "description": "Ukrainian text.",
+                            "type": "string"
+                          },
+                          "en": {
+                            "description": "English text.",
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "description": "Text per locale; at least one of uk or en is required."
+                      },
+                      "visibleWhen": {
+                        "$ref": "#/$defs/__schema1"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "movable": {
+                        "default": true,
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "slot",
+              "element"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "Presentation of the object: form, list, commands."
     }
   },
   "required": [
@@ -892,5 +1793,872 @@
     "columns"
   ],
   "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "group"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+          "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+        },
+        "collapsible": {
+          "type": "boolean"
+        },
+        "visibleWhen": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "movable": {
+          "default": true,
+          "type": "boolean"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/__schema0"
+              },
+              {
+                "$ref": "#/$defs/__schema2"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "field"
+                  },
+                  "attribute": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                    "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                  },
+                  "editor": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "visibleWhen": {
+                    "$ref": "#/$defs/__schema1"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "movable": {
+                    "default": true,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "type",
+                  "attribute"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "table"
+                  },
+                  "section": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                    "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                  },
+                  "visibleWhen": {
+                    "$ref": "#/$defs/__schema1"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "movable": {
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "children": {
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "column"
+                            },
+                            "attribute": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                            },
+                            "visibleWhen": {
+                              "$ref": "#/$defs/__schema1"
+                            },
+                            "pinned": {
+                              "type": "boolean"
+                            },
+                            "movable": {
+                              "default": true,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "attribute"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "type",
+                  "section",
+                  "children"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "relatedList"
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                    "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                  },
+                  "object": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "Catalog",
+                          "Document",
+                          "Enumeration",
+                          "InformationRegister",
+                          "AccumulationRegister",
+                          "Constant",
+                          "CustomTable",
+                          "PgEnum",
+                          "EventSubscription",
+                          "RightsSet",
+                          "Role",
+                          "Numerator",
+                          "InterfaceComponent",
+                          "Subsystem"
+                        ],
+                        "description": "Kind of the referenced metadata object."
+                      },
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Za-z0-9]*$",
+                        "description": "Logical name of the referenced object."
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
+                  },
+                  "attribute": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                    "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                  },
+                  "visibleWhen": {
+                    "$ref": "#/$defs/__schema1"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "movable": {
+                    "default": true,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "type",
+                  "object",
+                  "attribute"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "slot"
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                    "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                  },
+                  "key": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[a-z][A-Za-z0-9]*$",
+                    "description": "Code name in camelCase: letters and digits, starting with a lowercase letter."
+                  },
+                  "visibleWhen": {
+                    "$ref": "#/$defs/__schema1"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "movable": {
+                    "default": true,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "type",
+                  "key"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "component"
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                    "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                  },
+                  "component": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Za-z0-9]*$",
+                    "description": "Logical object name in PascalCase."
+                  },
+                  "params": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "visibleWhen": {
+                    "$ref": "#/$defs/__schema1"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "movable": {
+                    "default": true,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "type",
+                  "component"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "text"
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                    "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                  },
+                  "text": {
+                    "type": "object",
+                    "properties": {
+                      "uk": {
+                        "description": "Ukrainian text.",
+                        "type": "string"
+                      },
+                      "en": {
+                        "description": "English text.",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "description": "Text per locale; at least one of uk or en is required."
+                  },
+                  "visibleWhen": {
+                    "$ref": "#/$defs/__schema1"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "movable": {
+                    "default": true,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "type",
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "type",
+        "children"
+      ],
+      "additionalProperties": false
+    },
+    "__schema1": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "and": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema1"
+              }
+            }
+          },
+          "required": [
+            "and"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "or": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema1"
+              }
+            }
+          },
+          "required": [
+            "or"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/__schema1"
+            }
+          },
+          "required": [
+            "not"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "attribute": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "eq",
+                "ne",
+                "lt",
+                "lte",
+                "gt",
+                "gte",
+                "in",
+                "isNull",
+                "contains",
+                "startsWith"
+              ]
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "attribute",
+            "op"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "__schema2": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "tabs"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+          "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+        },
+        "visibleWhen": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "movable": {
+          "default": true,
+          "type": "boolean"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "tab"
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                    "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                  },
+                  "title": {
+                    "type": "object",
+                    "properties": {
+                      "uk": {
+                        "description": "Ukrainian text.",
+                        "type": "string"
+                      },
+                      "en": {
+                        "description": "English text.",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "description": "Text per locale; at least one of uk or en is required."
+                  },
+                  "visibleWhen": {
+                    "$ref": "#/$defs/__schema1"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "movable": {
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "children": {
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/__schema0"
+                        },
+                        {
+                          "$ref": "#/$defs/__schema2"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "field"
+                            },
+                            "attribute": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                            },
+                            "editor": {
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "additionalProperties": {
+                                "type": [
+                                  "string",
+                                  "number",
+                                  "boolean",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "visibleWhen": {
+                              "$ref": "#/$defs/__schema1"
+                            },
+                            "pinned": {
+                              "type": "boolean"
+                            },
+                            "movable": {
+                              "default": true,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "attribute"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "table"
+                            },
+                            "section": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                            },
+                            "visibleWhen": {
+                              "$ref": "#/$defs/__schema1"
+                            },
+                            "pinned": {
+                              "type": "boolean"
+                            },
+                            "movable": {
+                              "default": true,
+                              "type": "boolean"
+                            },
+                            "children": {
+                              "type": "array",
+                              "items": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "const": "column"
+                                      },
+                                      "attribute": {
+                                        "type": "string",
+                                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                                        "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                                      },
+                                      "visibleWhen": {
+                                        "$ref": "#/$defs/__schema1"
+                                      },
+                                      "pinned": {
+                                        "type": "boolean"
+                                      },
+                                      "movable": {
+                                        "default": true,
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "attribute"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "section",
+                            "children"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "relatedList"
+                            },
+                            "id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                              "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                            },
+                            "object": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "Catalog",
+                                    "Document",
+                                    "Enumeration",
+                                    "InformationRegister",
+                                    "AccumulationRegister",
+                                    "Constant",
+                                    "CustomTable",
+                                    "PgEnum",
+                                    "EventSubscription",
+                                    "RightsSet",
+                                    "Role",
+                                    "Numerator",
+                                    "InterfaceComponent",
+                                    "Subsystem"
+                                  ],
+                                  "description": "Kind of the referenced metadata object."
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z][A-Za-z0-9]*$",
+                                  "description": "Logical name of the referenced object."
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "name"
+                              ],
+                              "additionalProperties": false,
+                              "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
+                            },
+                            "attribute": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                            },
+                            "visibleWhen": {
+                              "$ref": "#/$defs/__schema1"
+                            },
+                            "pinned": {
+                              "type": "boolean"
+                            },
+                            "movable": {
+                              "default": true,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "object",
+                            "attribute"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "slot"
+                            },
+                            "id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                              "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                            },
+                            "key": {
+                              "type": "string",
+                              "maxLength": 64,
+                              "pattern": "^[a-z][A-Za-z0-9]*$",
+                              "description": "Code name in camelCase: letters and digits, starting with a lowercase letter."
+                            },
+                            "visibleWhen": {
+                              "$ref": "#/$defs/__schema1"
+                            },
+                            "pinned": {
+                              "type": "boolean"
+                            },
+                            "movable": {
+                              "default": true,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "key"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "component"
+                            },
+                            "id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                              "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                            },
+                            "component": {
+                              "type": "string",
+                              "pattern": "^[A-Z][A-Za-z0-9]*$",
+                              "description": "Logical object name in PascalCase."
+                            },
+                            "params": {
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "additionalProperties": {
+                                "type": [
+                                  "string",
+                                  "number",
+                                  "boolean",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "visibleWhen": {
+                              "$ref": "#/$defs/__schema1"
+                            },
+                            "pinned": {
+                              "type": "boolean"
+                            },
+                            "movable": {
+                              "default": true,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "component"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "text"
+                            },
+                            "id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                              "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                            },
+                            "text": {
+                              "type": "object",
+                              "properties": {
+                                "uk": {
+                                  "description": "Ukrainian text.",
+                                  "type": "string"
+                                },
+                                "en": {
+                                  "description": "English text.",
+                                  "type": "string"
+                                }
+                              },
+                              "additionalProperties": false,
+                              "description": "Text per locale; at least one of uk or en is required."
+                            },
+                            "visibleWhen": {
+                              "$ref": "#/$defs/__schema1"
+                            },
+                            "pinned": {
+                              "type": "boolean"
+                            },
+                            "movable": {
+                              "default": true,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "text"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "type",
+                  "title",
+                  "children"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "type",
+        "children"
+      ],
+      "additionalProperties": false
+    }
+  },
   "$id": "custom-tables.schema.json"
 }

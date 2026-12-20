@@ -17,14 +17,17 @@ import {
 import { documentKind } from "./document"
 import { enumerationKind } from "./enumeration"
 import { eventSubscriptionKind } from "./event-subscription"
+import { interfaceComponentKind } from "./interface-component"
 import { informationRegisterKind } from "./information-register"
 import { numeratorKind } from "./numerator"
 import { pgEnumKind } from "./pg-enum"
 import { rightsSetKind } from "./rights-set"
 import { roleKind } from "./role"
 import type { KindDefinition } from "./standard"
+import { subsystemKind } from "./subsystem"
 
 export { isUuidColumn, singleUuidKeyColumn }
+export { presentationDuplicateElements } from "./presentation"
 export {
   RIGHTS_COLUMNS,
   RIGHTS_DELTA_SECTION,
@@ -44,6 +47,7 @@ export {
   provisionPrincipalMemberAction,
   provisionPrincipalUsersAction,
   STANDARD_ACTIONS,
+  TWO_WAY_ACTIONS,
   actionRequires,
   markDeletionAction,
   closeRequires,
@@ -75,6 +79,7 @@ export {
   type FoundElementReference,
   type FoundProjectReference,
   type FoundReference,
+  type IdentifiedElement,
   type KindDefinition,
   type EffectiveNumbering,
   type NumberingAssignment,
@@ -107,6 +112,8 @@ export const KIND_REGISTRY: Readonly<Record<MetadataKind, KindDefinition>> = {
   RightsSet: rightsSetKind,
   Role: roleKind,
   Numerator: numeratorKind,
+  InterfaceComponent: interfaceComponentKind,
+  Subsystem: subsystemKind,
 }
 
 const KINDS_BY_DIR = new Map(

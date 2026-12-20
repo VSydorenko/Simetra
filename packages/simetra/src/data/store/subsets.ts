@@ -546,7 +546,7 @@ export const errorOf = (
 ): CommandError | DataError<DataStateCode> => {
   if (error instanceof CommandFailure) return error.error
   // Помилка викликача, що дійшла сюди через `sources.override`, — як будь-який
-  // інший виняток: код викликача не осідає у `view.error` (Р-871-6).
+  // інший виняток: код викликача не осідає у `view.error`.
   if (error instanceof DataError && !isDataCallerCode(error.code)) return error
   return { code: "command.internal" }
 }

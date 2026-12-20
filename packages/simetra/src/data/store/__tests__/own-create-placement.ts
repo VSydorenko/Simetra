@@ -6,7 +6,7 @@ import { acceptsFilter, shownValues } from "./placement-oracle"
 
 /*
  * Суд розміщення власного `create` моделі ядра (`core-model.ts`): факти слота
- * в мить осідання, `settled.rows` (§5.8 спеки станів хоста) і «один раз
+ * в мить осідання, `settled.rows` і «один раз
  * першим» у складі. Окремий модуль — щоб `core-model.ts` лише проганяв кроки
  * й передавав сюди публічні факти, а не тримав суд у своєму тілі (ратчет #818).
  */
@@ -23,7 +23,7 @@ export function ownCreateSlots() {
   // значеннями (§5.3: значення розміщення — лише з видимого слота).
   const shownAt = new Map<number, Values>()
   // Слот рядка створення в мить осідання схований чи `removed` хоч в одному
-  // вигляді: `settled.rows` тоді значень не несе (§5.8).
+  // вигляді: `settled.rows` тоді значень не несе.
   let veiled = false
   return {
     shownAt,
@@ -40,13 +40,12 @@ export function ownCreateSlots() {
       answered: ServerRow | undefined,
       violation: (message: string) => void
     ) => {
-      // §5.8: рядок, схований чи `removed` у мить осідання, `settled` не
-      // віддає.
+      // Рядок, схований чи `removed` у мить осідання, `settled` не віддає.
       if (veiled && answered !== undefined)
         violation(
           `${key}: settled rows gives the values of a hidden or removed row`
         )
-      // І навпаки: видимий розміщений слот `settled` віддає — §5.8 знімає
+      // І навпаки: видимий розміщений слот `settled` віддає — знімається
       // рядок лише схованого чи `removed` слота.
       if (shownAt.size > 0 && !veiled && answered === undefined)
         violation(`${key}: own create placed visible, settled rows has no row`)
@@ -58,7 +57,7 @@ export function ownCreateSlots() {
  * Рядок відповіді `run` фейка власному `create`: версія — з `changes`
  * відповіді, бо рядок фейка на ту мить і є рядком відповіді `run`. Джерело
  * факту розміщення публічне (відповідь сервера й склад вигляду), а не сховище
- * ядра чи `settled.rows`, які модель судить окремо (§5.8).
+ * ядра чи `settled.rows`, які модель судить окремо.
  */
 export const createdRowOf = (
   answer: Record<string, unknown>,

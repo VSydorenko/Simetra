@@ -109,6 +109,29 @@ export const defaultValueSchema = z.union([
   }),
 ])
 
+/**
+ * Скаляр JSON: рядок, число, логічне чи `null`. Єдина схема значень, що
+ * приходять у метадані «як дані» (умова видимості, `values` шару, параметри
+ * компонента): об'єкт чи вкладений масив сюди не проходять.
+ */
+export const jsonScalarSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.null(),
+])
+export type JsonScalar = z.infer<typeof jsonScalarSchema>
+
+/** Запис «ім'я → скаляр JSON»: `values` шару, `editor` поля, параметри компонента. */
+export const jsonScalarRecordSchema = z.record(z.string(), jsonScalarSchema)
+
+/** Скаляр JSON або плоский масив скалярів (для `in`). */
+export const jsonScalarOrListSchema = z.union([
+  jsonScalarSchema,
+  z.array(jsonScalarSchema),
+])
+export type JsonScalarOrList = z.infer<typeof jsonScalarOrListSchema>
+
 /** Скаляр відрізняється від об'єктної форми заповнення. */
 export function isScalarDefault(
   value: DefaultValue

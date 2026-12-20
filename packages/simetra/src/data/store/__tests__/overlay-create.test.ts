@@ -548,8 +548,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
 
-  // Ключ результату `create` — id, який згенерував записувач (специфікація
-  // станів хоста §5.8); випадки з відкинутим рядком — вище.
+  // Ключ результату `create` — id, який згенерував записувач; випадки з відкинутим рядком — вище.
   it("the key of a create is the id the writer generated", async () => {
     const h = harness()
     await opened(h, [full()])
@@ -564,7 +563,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
 
   // Рядок власного створення об'єкта з позначкою stale-client вставлено й
   // одразу сховано (слот є, значень немає): `rows` підкоряються правилу
-  // `RowView` (специфікація станів хоста §5.8), ключ лишається.
+  // `RowView`, ключ лишається.
   it("a create hidden by the stale-client mark right after its insert settles with its key and no row", async () => {
     const h = harness()
     await opened(h, [full()])
@@ -763,7 +762,7 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
     expect(status.retry).toBeTypeOf("function")
   })
 
-  // Ключ результату кореня (специфікація станів хоста §5.8) — id єдиної
+  // Ключ результату кореня — id єдиної
   // зміни `create` об'єкта кореня у відповіді: `create` іншого об'єкта й
   // `update` кореня не рахуються, а двох таких змін ключ не має.
   const rootAnswer =
@@ -818,7 +817,7 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
   })
 
   // Слот рядка кореня — за ключем рядка відповіді, а не за локальним ключем
-  // слота журналу (специфікація станів хоста §5.8).
+  // слота журналу.
   it("a root create hidden by the stale-client mark right after its insert settles with its key and no row", async () => {
     const h = harness()
     await opened(h, [rootFull])

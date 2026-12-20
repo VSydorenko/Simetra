@@ -18,6 +18,7 @@ import {
 } from "./identity"
 import { metadataRefSchema } from "./metadata-ref"
 import { storageSchema } from "./storage"
+import { presentationSchema } from "./presentation"
 import { saveModeSchema } from "./save-mode"
 import { searchSchema } from "./search"
 import { numberingSettingsSchema } from "./numerator"
@@ -167,6 +168,7 @@ export const catalogSchema = z
     }),
     search: searchSchema.optional(),
     saveMode: saveModeSchema.optional(),
+    presentation: presentationSchema.optional(),
   })
   .superRefine((catalog, ctx) => {
     if (catalog.numerator !== undefined && catalog.numbering !== undefined) {

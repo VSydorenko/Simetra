@@ -1,5 +1,5 @@
 /*
- * Коди помилок T4 і їхній текст — одне джерело (спека станів хоста §5.6).
+ * Коди помилок T4 і їхній текст — одне джерело.
  * Файл без імпортів: він лежить у спільному чанку `handle`, який ділять
  * входи `simetra/data` і `simetra/data/react`.
  */
@@ -26,7 +26,7 @@ export const ident = (name: string): Ident => name as Ident
 export const count = (n: number): Count => n as Count
 
 // Сирий `string` чи `number` не проходить за типом: значення даних (сума,
-// ключ рядка, операнд фільтра) не повинно потрапити в `what` (Р-871-10).
+// ключ рядка, операнд фільтра) не повинно потрапити в `what`.
 /**
  * The tag that builds the `what` of a {@link DataError}: ``what`…${ident(name)}…` ``.
  * Only {@link ident}, {@link count} and nested `what` parts are accepted.

@@ -758,7 +758,7 @@ describe("a stale-client object is closed until reload (client-data «Звірк
         expect(snap.isStale).toBe(true)
         expect(snap.rows.length).toBeGreaterThan(0)
         for (const row of snap.rows) {
-          // Варіант `hidden` (§5.1): лише ключ, стан і мутація — без значень.
+          // Варіант `hidden`: лише ключ, стан і мутація — без значень.
           expect(row.state).toBe("hidden")
           expect(
             Object.keys(row)

@@ -22,5 +22,29 @@
       "length": 12,
       "unique": true
     }
-  ]
+  ],
+  "presentation": {
+    "form": {
+      "elements": [
+        {
+          "type": "field",
+          "attribute": "taxId"
+        },
+        {
+          "type": "relatedList",
+          "id": "4e14c298-465f-4d4a-bd0a-114245c51900",
+          "object": {
+            "kind": "Document",
+            "name": "ServiceAccrual"
+          },
+          "attribute": "counterparty"
+        }
+      ]
+    },
+    "list": {
+      "columns": [
+        "taxId"
+      ]
+    }
+  }
 }

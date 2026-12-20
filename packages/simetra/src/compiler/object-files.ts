@@ -81,6 +81,15 @@ export function namedElementsOf(file: ObjectFile): Located[] {
   ]
 }
 
+/**
+ * Вкладені елементи з власним `id` (форма, команди, варіанти списку): за
+ * фактом реєстру `identifiedElements`, тим самим переліком, що й стадія 2.
+ * Імені чи `physicalName` вони не мають, тож у `namedElementsOf` не входять.
+ */
+export function identifiedElementsOf(file: ObjectFile): Located[] {
+  return file.def.identifiedElements?.(file.raw) ?? []
+}
+
 export function parseJson(text: string): Json | undefined {
   try {
     const value: unknown = JSON.parse(text)

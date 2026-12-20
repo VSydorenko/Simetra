@@ -21,6 +21,7 @@ import {
   type Expr,
   NO_SCOPE,
   PLATFORM_SCHEMA,
+  type MetadataKind,
   type MetadataRef,
   type MovementDecl,
   type PhysicalTable,
@@ -93,9 +94,9 @@ import {
   kindKeyColumns,
   mainTableIn,
   membershipUserOf,
-  usersCatalogOf,
   type ModelStageResult,
 } from "./model"
+import { usersCatalogOf } from "./standard-targets"
 
 /** NAMEDATALEN Postgres мінус завершальний нуль: довше ім'я БД мовчки обріже. */
 const MAX_IDENT_BYTES = 63
@@ -113,7 +114,22 @@ const REF_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
   "constant.ref",
   "constant.allowedType",
   "customTable.foreignKey",
+  "component.parameterRef",
 ])
+
+/**
+ * Ролі посилань інтерфейсу з обмеженою ціллю (доповнення до задачі 7 блоку
+ * UI-1): вкладена підсистема — `Subsystem`, запит читання й пов'язаний
+ * список — об'єкт зі сховищем. Елемент `component` називає компонент лише
+ * іменем, тож ціль завжди `InterfaceComponent` і сюди не входить.
+ */
+const INTERFACE_TARGET_ROLES: Partial<
+  Record<ReferenceRole, MetadataKind | "storage">
+> = {
+  "subsystem.nested": "Subsystem",
+  "component.readQuery": "storage",
+  "presentation.relatedObject": "storage",
+}
 
 /** Ролі, чия ціль — регістр, у який документ пише рухи (спека §8.2). */
 const REGISTER_TARGET_ROLES: ReadonlySet<ReferenceRole> =
@@ -123,12 +139,14 @@ const REGISTER_TARGET_ROLES: ReadonlySet<ReferenceRole> =
 const DEFAULT_VALUE_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
   "attribute.ref",
   "constant.ref",
+  "component.parameterRef",
 ])
 
 /** Ролі резолвленого типового значення-перерахування (стадія 2). */
 const ENUM_DEFAULT_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
   "attribute.enumDefault",
   "constant.enumDefault",
+  "component.parameterEnumDefault",
 ])
 
 /**
@@ -160,6 +178,7 @@ export function checkIntegrity(
         diagnostic(code, reference.from.file, reference.from.pointer, {
           kind: target.kind,
           name: target.name,
+          ...(code === "interface.target-kind" ? { role: reference.role } : {}),
         })
       )
     }
@@ -666,6 +685,14 @@ function referenceTargetError(
   // Регістр і вид, що проводиться, — факти реєстру, а не перелік імен видів.
   if (REGISTER_TARGET_ROLES.has(role)) {
     return registerTargetError(target)
+  }
+  const interfaceTarget = INTERFACE_TARGET_ROLES[role]
+  if (interfaceTarget !== undefined) {
+    const fits =
+      interfaceTarget === "storage"
+        ? def.materializes === "table"
+        : target.kind === interfaceTarget
+    return fits ? undefined : "interface.target-kind"
   }
   // Тригер підписки стоїть на таблиці, тож джерело без неї слухати нічого.
   if (role === "eventSubscription.source") {

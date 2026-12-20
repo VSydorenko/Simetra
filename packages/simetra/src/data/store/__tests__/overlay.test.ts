@@ -743,7 +743,7 @@ describe("the key queue (§7.1)", () => {
     await settle()
     expect(h.port.runs).toBe(1)
     // Обидві осіли тим самим `commit`; рядок показує мутацію за пріоритетом
-    // §5.1 (Р-870-14): `conflict` наступника старший за `failed` попередника.
+    // `conflict` наступника старший за `failed` попередника.
     expect(seen.seen.length).toBe(before + 1)
     expect(shown(rowOf(card))).toMatchObject({
       state: "conflict",
@@ -1207,11 +1207,11 @@ describe("the key queue (§7.1)", () => {
 })
 
 /*
- * Мутація рядка за пріоритетом §5.1 (Р-870-14): серед записів черги ключа
+ * Мутація рядка за пріоритетом: серед записів черги ключа
  * рядок показує запис зі станом найвищого пріоритету, за рівності — старший;
  * голова черги — лише окремий випадок.
  */
-describe("the row shows the mutation by priority (§5.1, Р-870-14)", () => {
+describe("the row shows the mutation by priority", () => {
   const BUSY = { code: "command.busy", fate: "not_applied" } as const
   const UNAVAILABLE = { code: "command.unavailable", fate: "unknown" } as const
   const CONFLICT = {

@@ -42,7 +42,7 @@ const write = (core: CoreSession, fn: (w: Writer) => void) =>
 const rowOf = (handle: ViewHandle, n: number) =>
   handle.getSnapshot().rows.find((r) => r.key === key(n))
 
-// Варіант `hidden` (§5.1): лише ключ, стан і мутація — жодного значення.
+// Варіант `hidden`: лише ключ, стан і мутація — жодного значення.
 const expectHidden = (row: ReturnType<typeof rowOf>) => {
   expect(row).toBeDefined()
   expect(row!.state).toBe("hidden")

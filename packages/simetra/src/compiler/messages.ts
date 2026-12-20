@@ -15,6 +15,26 @@ import type { HeadConstruct } from "./sql/query-shape"
 /** Опції `SET` налаштувань сесії, які фіксує корінь голови, — з одного джерела. */
 const PINNED_SETTINGS = pinnedSettingsClause()
 
+/** Яку ціль вимагає роль посилання інтерфейсу — для `interface.target-kind`. */
+function interfaceTargetOf(role: string | number | undefined): string {
+  switch (role) {
+    case "subsystem.nested":
+      return "an object of kind Subsystem"
+    default:
+      return "an object with storage (a table)"
+  }
+}
+
+/** Те саме українською: текст uk не змішує мови. */
+function interfaceTargetOfUk(role: string | number | undefined): string {
+  switch (role) {
+    case "subsystem.nested":
+      return "об'єкт виду Subsystem"
+    default:
+      return "об'єкт зі сховищем (таблицею)"
+  }
+}
+
 export type Locale = "en" | "uk"
 
 type Text = (params: DiagnosticParams) => string
@@ -1205,6 +1225,116 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Вираз мусить компілюватися через new RegExp(pattern, "u") і не містити іменованих груп, \\p{...}, \\k<...>, \\b та \\B: Postgres читає їх інакше або не знає.',
     },
   },
+  "condition.value-invalid": {
+    en: () =>
+      "A condition leaf has a value its operator does not accept: isNull takes none, in takes a list of 1 to 200 scalars, every other operator takes one scalar, and null is written only with isNull",
+    uk: () =>
+      "Лист умови має значення, якого його оператор не приймає: isNull не бере значення, in бере список із 1–200 скалярів, решта операторів — один скаляр, а null пишуть лише через isNull",
+    hint: {
+      en: 'Write { "attribute": "x", "op": "isNull" } for null, a list for in, one string, number or boolean for the other operators.',
+      uk: 'Для null пишіть { "attribute": "x", "op": "isNull" }, для in — список, для решти операторів — один рядок, число чи логічне.',
+    },
+  },
+  "condition.limits": {
+    en: () =>
+      "A condition tree exceeds 8 levels or 64 nodes (combinators included)",
+    uk: () =>
+      "Дерево умови перевищує 8 рівнів або 64 вузли (разом із and/or/not)",
+    hint: {
+      en: "Flatten nested and/or/not or drop redundant conditions.",
+      uk: "Сплющіть вкладені and/or/not або приберіть зайві умови.",
+    },
+  },
+  "form.nesting": {
+    en: (p) =>
+      `A form element of type "${p.child ?? "?"}" is not allowed inside ${p.parent ?? "its parent"}`,
+    uk: (p) =>
+      `Елемент форми типу "${p.child ?? "?"}" не дозволений усередині ${p.parent ?? "свого батька"}`,
+    hint: {
+      en: (p) =>
+        `Allowed children of ${p.parent ?? "this parent"}: ${p.expected ?? "see the nesting table"}. A tab goes only into tabs, a column only into table.`,
+      uk: (p) =>
+        `Дозволені діти ${p.parent ?? "цього батька"}: ${p.expected ?? "див. таблицю вкладеності"}. Вкладка (tab) лише в tabs, колонка (column) лише в table.`,
+    },
+  },
+  "form.limits": {
+    en: () => "A form exceeds 8 levels or 200 elements",
+    uk: () => "Форма перевищує 8 рівнів або 200 елементів",
+    hint: {
+      en: "Flatten nested groups or move part of the elements into a component.",
+      uk: "Сплющіть вкладені групи або винесіть частину елементів у компонент.",
+    },
+  },
+  "formLayer.limits": {
+    en: () =>
+      "A form layer exceeds 200 operations, 50 keys in values or 1000 characters in a string",
+    uk: () =>
+      "Шар налаштувань форми перевищує 200 операцій, 50 ключів у values або 1000 символів у рядку",
+    hint: {
+      en: "Keep only the operations that differ from the base form; merge repeated settings into one operation and shorten long strings.",
+      uk: "Залиште лише операції, що відрізняються від базової форми; зведіть повторні settings в одну операцію і скоротіть довгі рядки.",
+    },
+  },
+  "formLayer.add-source": {
+    en: () =>
+      "A form layer operation add must name exactly one source, and it names none or several",
+    uk: () =>
+      "Операція add шару налаштувань форми має називати рівно одне джерело, а називає жодного чи кілька",
+    hint: {
+      en: "Keep exactly one of attribute (the id of a model element), relatedList ({ object, attribute }: the object UUID and the id of its reference attribute) or component (the UUID of an InterfaceComponent object).",
+      uk: "Залиште рівно один з ключів: attribute (id елемента моделі), relatedList ({ object, attribute }: UUID об'єкта й id його реквізиту-посилання) або component (UUID об'єкта InterfaceComponent).",
+    },
+  },
+  "interfaceCommand.target": {
+    en: () =>
+      "An interface command has a wrong set of keys: it names exactly one of action, handler and standard",
+    uk: () =>
+      "Команда інтерфейсу має хибний набір ключів: вона називає рівно один з action, handler і standard",
+    hint: {
+      en: "Use action for a standard or custom action, handler (with optional requires and writes) for a client handler, standard (with mark or removed) to move or remove a standard command; placement and title are required unless the command is removed. A command carries no rights of its own.",
+      uk: "Для стандартної чи кастомної дії — action, для клієнтського обробника — handler (з необов'язковими requires і writes), щоб перенести чи прибрати стандартну команду — standard (з mark або removed); placement і title обов'язкові, якщо команду не прибрано. Власних прав команда не має.",
+    },
+  },
+  "interfaceCommand.mark": {
+    en: (p) =>
+      p.expected === "required"
+        ? `A standard command "${p.action ?? "?"}" goes both ways and needs mark`
+        : `A standard command "${p.action ?? "?"}" has one direction and takes no mark`,
+    uk: (p) =>
+      p.expected === "required"
+        ? `Стандартна команда "${p.action ?? "?"}" діє в обидва боки й потребує mark`
+        : `Стандартна команда "${p.action ?? "?"}" діє в один бік і не бере mark`,
+    hint: {
+      en: (p) =>
+        p.expected === "required"
+          ? 'Declare two commands: "mark": true sets the mark, "mark": false clears it.'
+          : 'Remove the "mark" key: the direction of this action is fixed.',
+      uk: (p) =>
+        p.expected === "required"
+          ? 'Оголосіть дві команди: "mark": true ставить позначку, "mark": false знімає її.'
+          : 'Приберіть ключ "mark": напрямок цієї дії сталий.',
+    },
+  },
+  "interface.name-duplicate": {
+    en: (p) =>
+      p.expected === "built-in"
+        ? `List view "${p.name ?? "table"}" is built in and cannot be declared`
+        : `Name "${p.name ?? "?"}" is declared twice in the interface part of the project`,
+    uk: (p) =>
+      p.expected === "built-in"
+        ? `Вид списку "${p.name ?? "table"}" вбудований і не оголошується`
+        : `Ім'я "${p.name ?? "?"}" оголошено двічі в частині interface проєкту`,
+    hint: {
+      en: (p) =>
+        p.expected === "built-in"
+          ? 'Remove "table" from interface.listViews: the table view is built in and always allowed.'
+          : "Names in handlers, listViews and pages are unique within their array: remove the repeated entry.",
+      uk: (p) =>
+        p.expected === "built-in"
+          ? 'Приберіть "table" з interface.listViews: вид "table" вбудований і завжди дозволений.'
+          : "Імена в handlers, listViews і pages унікальні в межах свого масиву: приберіть повторний запис.",
+    },
+  },
   "customTable.column-type": {
     en: (p) =>
       `Field "${p.field}" does not fit the column type form (logical type, PgEnum or Raw)`,
@@ -2103,8 +2233,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `Unknown key "${p.key}"`,
     uk: (p) => `Невідомий ключ "${p.key}"`,
     hint: {
-      en: "Check the spelling against the JSON Schema of the file, or remove the key.",
-      uk: "Звірте написання з JSON Schema файлу або приберіть ключ.",
+      en: "Metadata files are strict at every depth: only keys the JSON Schema of the kind declares are allowed, and a key valid on one object is unknown on another. Fix the spelling against the schema, move the key to the object that declares it, or remove it.",
+      uk: "Файли метаданих строгі на будь-якій глибині: дозволені лише ключі, які оголошує JSON Schema виду, а ключ, чинний в одному об'єкті, в іншому невідомий. Виправте написання за схемою, перенесіть ключ в об'єкт, що його оголошує, або приберіть його.",
     },
   },
   "file.kind-mismatch": {
@@ -2196,6 +2326,52 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   "reference.unresolved": {
     en: (p) => `${p.kind} "${p.name}" does not exist`,
     uk: (p) => `${p.kind} "${p.name}" не існує`,
+    hint: {
+      en: "References name the declared element by its logical name (a standard attribute in the project naming style): fix the spelling or declare the element.",
+      uk: "Посилання називає оголошений елемент за логічним іменем (стандартний реквізит — у стилі імен проєкту): виправте написання або оголосіть елемент.",
+    },
+  },
+  "form.element-duplicate": {
+    en: (p) =>
+      p.element === "table"
+        ? `Tabular section "${p.attribute}" already has a table in this form (first at ${p.first}, repeated at ${p.at})`
+        : p.element === "column"
+          ? `Attribute "${p.attribute}" already has a column in this table (first at ${p.first}, repeated at ${p.at})`
+          : `Attribute "${p.attribute}" already has a field in this form (first at ${p.first}, repeated at ${p.at})`,
+    uk: (p) =>
+      p.element === "table"
+        ? `Табличну частину "${p.attribute}" уже показує table у цій формі (перша в ${p.first}, повтор у ${p.at})`
+        : p.element === "column"
+          ? `Реквізит "${p.attribute}" уже має колонку в цій таблиці (перша в ${p.first}, повтор у ${p.at})`
+          : `Реквізит "${p.attribute}" уже має поле в цій формі (перше в ${p.first}, повтор у ${p.at})`,
+    hint: {
+      en: (p) =>
+        `An element of the form layer addresses a ${p.element} by the id of the model element, so one ${p.element === "table" ? "tabular section" : "attribute"} has one ${p.element}: remove the repeated element.`,
+      uk: (p) =>
+        `Шар форми адресує ${p.element} за id елемента моделі, тож у ${p.element === "table" ? "однієї ТЧ" : "одного реквізиту"} один ${p.element}: приберіть повторний елемент.`,
+    },
+  },
+  "form.standard-section-column": {
+    en: (p) =>
+      `Column "${p.name}" is placed under table "${p.section}", a standard tabular section`,
+    uk: (p) =>
+      `Колонку "${p.name}" розміщено під table "${p.section}" — стандартною табличною частиною`,
+    hint: {
+      en: (p) =>
+        `Columns of a standard tabular section are not addressed: the table shows them in the standard order. Remove the column element from table "${p.section}".`,
+      uk: (p) =>
+        `Колонки стандартної табличної частини не адресуються: таблиця показує їх у стандартному порядку. Приберіть елемент column з table "${p.section}".`,
+    },
+  },
+  "interface.target-kind": {
+    en: (p) =>
+      `${p.role} names ${p.kind} "${p.name}", but the target must be ${interfaceTargetOf(p.role)}`,
+    uk: (p) =>
+      `${p.role} називає ${p.kind} "${p.name}", а ціль має бути: ${interfaceTargetOfUk(p.role)}`,
+    hint: {
+      en: (p) => `Name ${interfaceTargetOf(p.role)}.`,
+      uk: (p) => `Назвіть: ${interfaceTargetOfUk(p.role)}.`,
+    },
   },
   "reference.ambiguous": {
     en: (p) => `Name "${p.name}" is ambiguous between ${p.candidates}`,

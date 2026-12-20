@@ -74,5 +74,79 @@
     {
       "attributes": ["description"]
     }
-  ]
+  ],
+  "presentation": {
+    "form": {
+      "arrangement": "tabs",
+      "elements": [
+        {
+          "type": "group",
+          "children": [
+            {
+              "type": "field",
+              "attribute": "description"
+            },
+            {
+              "type": "field",
+              "attribute": "country"
+            },
+            {
+              "type": "field",
+              "attribute": "owner"
+            }
+          ],
+          "id": "aebc9056-48c8-49a6-af6a-c479b82f880a"
+        },
+        {
+          "type": "tabs",
+          "children": [
+            {
+              "type": "tab",
+              "title": {
+                "en": "Contacts"
+              },
+              "children": [
+                {
+                  "type": "table",
+                  "section": "contacts",
+                  "children": [
+                    {
+                      "type": "column",
+                      "attribute": "name"
+                    },
+                    {
+                      "type": "column",
+                      "attribute": "phone"
+                    }
+                  ]
+                }
+              ],
+              "id": "62f5b63b-2b34-475f-a00a-473e68e3a5e9"
+            }
+          ],
+          "id": "4db6ec34-1d28-4d7b-8722-79d0a24efad9"
+        }
+      ]
+    },
+    "list": {
+      "columns": ["description", "country", "owner"],
+      "sort": [
+        {
+          "attribute": "description",
+          "direction": "asc"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "id": "6a313393-b47b-4b5a-878f-ebca18b8f4a0",
+        "action": "create",
+        "placement": "bar",
+        "title": {
+          "en": "New client"
+        },
+        "icon": "plus"
+      }
+    ]
+  }
 }

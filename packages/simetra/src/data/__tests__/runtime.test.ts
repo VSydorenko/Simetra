@@ -621,7 +621,7 @@ describe("runtime core", () => {
       log: () => {},
     })
     const core = runtimeHandleOf(runtime).core
-    // Без підписника читання прав немає — суд бази (§5.5).
+    // Без підписника читання прав немає — суд бази.
     expect(runtime.can("read", TASK, { scope: S })).toBe("server-decides")
     core.requestRights()
     await settle()

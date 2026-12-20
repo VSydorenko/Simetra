@@ -172,7 +172,7 @@ export interface Overlay {
    * `data.base-values-incomplete` for `baseValues` that do not cover every
    * field of `values`, `data.version-required`. A refusal
    * by the write state — `data.journal-full` — is a mutation that settles
-   * with that `DataError` and stays `refused` (host states spec §5.2), the
+   * with that `DataError` and stays `refused`, the
    * journal and the row unchanged. A key
    * whose attempt is in flight or not yet confirmed takes the mutation into
    * its queue (`queued`); it starts once the one before it settles. The confirmed row
@@ -356,7 +356,7 @@ interface Attempt {
    */
   answered: WriteFate | undefined
   /**
-   * The `key` of an `ok` result (host states spec §5.8): the key of the
+   * The `key` of an `ok` result: the key of the
    * entry; a root `create` has none until its answer names the root.
    */
   key: Key | undefined
@@ -365,7 +365,7 @@ interface Attempt {
 
 /**
  * What a settle path hands {@link Attempt.resolve}: the `key` and the slot
- * rule of `rows` are added there, once for every path (host states spec §5.8).
+ * rule of `rows` are added there, once for every path.
  */
 type Settle =
   | { readonly ok: true; readonly rows: readonly (ServerRow | undefined)[] }
@@ -373,7 +373,7 @@ type Settle =
 
 /**
  * The own mutation of a row view: its write mode, its actions and the field
- * mutations of the key queue (host states spec §5.1, §5.2).
+ * mutations of the key queue.
  */
 export interface OwnMutation {
   readonly policy: WritePolicy
@@ -483,8 +483,8 @@ interface JournalEntry {
 }
 
 /**
- * The facts of the store row that change the actions of a journal state
- * (host states spec §5.2): `removed` for `queued` and `pending` (`cancel`),
+ * The facts of the store row that change the actions of a journal state:
+ * `removed` for `queued` and `pending` (`cancel`),
  * values shown for `failed` and `conflict` (`retry`, `overwrite`), none for
  * `unknown` (`dismiss` in every variant).
  */
@@ -570,8 +570,7 @@ const LINE_PRESENT: CommandError = Object.freeze(
 )
 
 /**
- * The priority of a journal state in the row it shows (host states spec
- * §5.1): a refusal that waits for the user outranks the attempts under way.
+ * The priority of a journal state in the row it shows: a refusal that waits for the user outranks the attempts under way.
  */
 const RANK: Readonly<Record<JournalState, number>> = {
   conflict: 3,
@@ -750,7 +749,7 @@ export function createOverlay(deps: {
   const queueOf = (object: ObjectName, key: Key) =>
     journal.get(object)?.get(key)
   /**
-   * The mutation a row of the key shows (host states spec §5.1, Р-870-14):
+   * The mutation a row of the key shows:
    * the live entry of the key queue in the state of the highest priority —
    * `conflict` > `failed` > `unknown` > `pending` (`queued` shows as
    * `pending`); of equals, the older.
@@ -994,8 +993,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The row of an `ok` result by its store slot at the settle (host states
-   * spec §5.8): a slot `hidden` or `removed` gives none, as its `RowView`
+   * The row of an `ok` result by its store slot at the settle: a slot `hidden` or `removed` gives none, as its `RowView`
    * shows no values. The slot is the answer row's key — a root `create`'s
    * entry key is only its local journal slot. No slot (a key without an
    * owner) keeps the row: `marked` already judged it.
@@ -1080,7 +1078,7 @@ export function createOverlay(deps: {
       count++
       if (queue.entries[0] === entry) changed(entry)
       // Не-головний запис рядка не змінює, лише проєкцію (`fields`): вигляд
-      // застарів, а ревізія шапки — та сама (Р-870-5).
+      // застарів, а ревізія шапки — та сама.
       else invalidateKey(entry.object, entry.key)
     }, session.token())
     return mutationOfAttempt(attempt)
@@ -1095,7 +1093,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The status of the mutation of an attempt (host states spec §5.2): the
+   * The status of the mutation of an attempt: the
    * state and actions of its journal entry while the attempt is that
    * entry's, head of the key queue or not; outside the journal — by its
    * result and exit (`refused`, `dropped`, `settled`).
@@ -1120,7 +1118,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The member of a journal entry's status (host states spec §5.2): exactly
+   * The member of a journal entry's status: exactly
    * the actions of its state, the same closures as the row view; an action
    * the row variant does not give is `undefined`.
    */
@@ -1394,8 +1392,7 @@ export function createOverlay(deps: {
 
   /**
    * Inside a `commit`: a mutation erased before its start never starts — it
-   * leaves the journal `dropped` with `data.mutation-erased` (host states
-   * spec §5.2): its values are gone, so neither `retry` nor «Перезаписати».
+   * leaves the journal `dropped` with `data.mutation-erased`: its values are gone, so neither `retry` nor «Перезаписати».
    */
   function erased(entry: JournalEntry) {
     const error = erasedError(ident(entry.action), ident(entry.object))
@@ -1829,7 +1826,7 @@ export function createOverlay(deps: {
     // Корінь з відомим id: виняток бар'єра скоупу R — до write-back, щоб
     // рядок R не судив знімок, у якого R ще немає (§6.2, правило 4). Ключ
     // винятку — ключ рядка відповіді; без рядка — id єдиної зміни `create`
-    // кореня з `changes` (`attempt.key`, §5.8): R чекає знімка, а не
+    // кореня з `changes` (`attempt.key`): R чекає знімка, а не
     // відмовляє. Без рядка й не рівно одна така зміна — винятку немає;
     // локальний ключ слота — лише адреса журналу.
     const root = row !== undefined ? row.key : attempt.key
@@ -1859,7 +1856,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The key of a root `create` (host states spec §5.8): the id of the one
+   * The key of a root `create`: the id of the one
    * `create` change of the root object in the answer of its `run` — the
    * answer budget does not cut `changes`; none when there is not exactly one.
    */
@@ -2564,8 +2561,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The actions of a journal entry by its state and the row variant (host
-   * states spec §5.2): every action of the state is a field, one that
+   * The actions of a journal entry by its state and the row variant: every action of the state is a field, one that
    * depends on facts is `undefined` without them. A row with values —
    * `failed`: `retry` (`undefined` after a purge or `removed` erased the
    * fields, or when the refusal is not {@link retryable}), `cancel`;
@@ -2630,8 +2626,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The field mutation of one header field the entry carries (host states
-   * spec §5.2, `FieldMutation`): `resolve: "field"` — an `update` with
+   * The field mutation of one header field the entry carries (`FieldMutation`): `resolve: "field"` — an `update` with
    * `baseValues` of this one field, with the actions of the row view of the
    * entry (the same closures); `"row"` — several fields, no actions.
    */
@@ -2689,7 +2684,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * `RowView.fields` of a key (host states spec §5.1): every header field in
+   * `RowView.fields` of a key: every header field in
    * the values of a live entry of the key queue, carried by the newest such
    * entry. Erased entries and line deltas carry no header field.
    */
@@ -3250,7 +3245,7 @@ export function createOverlay(deps: {
       return {
         policy: entry.policy,
         view: buildView(entry, removed, hidden),
-        // Варіант без значень полів не несе (§5.1).
+        // Варіант без значень полів не несе.
         fields:
           removed || hidden
             ? NO_FIELD_MUTATIONS
@@ -3296,7 +3291,7 @@ export function createOverlay(deps: {
         fate: fateAtClose(attempt),
       })
       // Вихід — помилка закриття і для відмови, що чекала в журналі: її
-      // `result` лишається давньою відмовою сервера (§5.2, `dropped`).
+      // `result` лишається давньою відмовою сервера (`dropped`).
       for (const entry of entriesOf())
         leave(entry.attempt.outside, {
           state: "dropped",

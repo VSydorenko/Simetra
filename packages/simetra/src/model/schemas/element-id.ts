@@ -50,4 +50,12 @@ const syntheticElementIdSchema = z
  * The id of a model element: the UUID of a declared element or the synthetic
  * id of a standard one (see {@link standardElementId}).
  */
-export const elementIdSchema = z.union([z.guid(), syntheticElementIdSchema])
+// Лише текст помилки союзу: форма схеми (вхід, вихід, JSON Schema) — контракт
+// T4. Zod 4 не дає прикріпити `params.rule` до `invalid_union`, тож стабільний
+// код стоїть у тексті, а не в реєстрі `SCHEMA_RULES`.
+export const ELEMENT_ID_INVALID_MESSAGE =
+  "Not an element id (elementId.invalid): an element id is the UUID of a declared element, or <ownerUUID>#<name> for a standard element of an object (one # and no dots in the name). Use the id from the model catalog, not the logical name."
+
+export const elementIdSchema = z.union([z.guid(), syntheticElementIdSchema], {
+  error: ELEMENT_ID_INVALID_MESSAGE,
+})
