@@ -604,12 +604,27 @@ describe("ObjectStore.remove (П15)", () => {
     })
   })
 
-  it("is a no-op for a key without an entry", () => {
+  // #897: доказ відсутності без запису — надгробок ключа зі свіжою епохою.
+  it("buries a key without an entry at a fresh epoch: an older read is rejected, a later one writes", () => {
     const h = harness()
     const before = h.now()
-    remove(h, K1)
+    // Читання, що стартувало після старту доказу, але до його застосування.
+    const between = before + 1
+    h.session.epochs.next()
+    remove(h, K1, before)
     expect(h.store.get(K1)).toBeUndefined()
+    expect(h.session.epochs.buriedSince(keyId(OBJECT, K1), between)).toBe(true)
+    expect(put(h, row(K1, 1), between)).toBe("rejected")
+    expect(h.store.get(K1)).toBeUndefined()
+    expect(put(h, row(K1, 1), h.now())).toBe("written")
+  })
+
+  it("buries no key without an entry under the defect absence-unrecorded", () => {
+    const h = harness({ defects: new Set(["absence-unrecorded"]) })
+    const before = h.now()
+    remove(h, K1)
     expect(h.now()).toBe(before)
+    expect(put(h, row(K1, 1), before)).toBe("written")
   })
 })
 

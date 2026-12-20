@@ -322,8 +322,10 @@ export interface ObjectStore {
   ): void
   /**
    * Always marks `removed` (П15); a repeated non-divergent remove from a read
-   * started after the mark is a new mark and moves its epoch. A no-op only for
-   * a key with a newer key or pair tombstone and for a key without an entry.
+   * started after the mark is a new mark and moves its epoch. A no-op for a
+   * key with a newer key or pair tombstone. A key without an entry gets a key
+   * tombstone at a fresh epoch: an answer of a read that started before the
+   * proof is applied cannot plant the row.
    */
   remove(scope: Scope, key: Key, readEpoch: number): void
   /** Buries the keys and drops their entries; returns the dropped keys. */
@@ -954,7 +956,17 @@ export function createObjectStore(options: {
     remove(scope, key, readEpoch) {
       scope.assert()
       const e = rows.get(key)
-      if (e === undefined || buried(key, e.scope, readEpoch)) return
+      if (e === undefined) {
+        // Доказ відсутності без запису — надгробок ключа зі свіжою епохою, як
+        // позначка `removed`: інакше старше читання, що несе рядок, посадило б
+        // його, хоча сервер суб'єкту його вже не показує (видалення чи RLS).
+        // Епоха старту доказу не годиться: вона не впорядковує серверних
+        // знімків, а читання між стартом доказу й його застосуванням могло
+        // прочитати старішу репліку.
+        if (!defects.has("absence-unrecorded")) bury(keyId(object, key))
+        return
+      }
+      if (buried(key, e.scope, readEpoch)) return
       // Епоха старту не впорядковує серверних знімків: відсутній рядок ховає
       // значення завжди, а розбіжність вирішує одне хвостове перечитування.
       const divergent = readEpoch < e.writtenEpoch

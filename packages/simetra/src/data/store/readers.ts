@@ -304,9 +304,10 @@ function setLayout(s: ReaderTarget, layout: readonly Key[]) {
 
 /**
  * Читання за ключем не знайшло рядка: з шапкою — `removed` на місці; без
- * шапки сховище нічого не фіксує, але рядки ТЧ цього власника (вигляд ТЧ
- * писав їх за невідомим скоупом) показали б власника, якого сервер не
- * повертає (Р36).
+ * шапки — надгробок ключа зі свіжою епохою, щоб старше читання не посадило
+ * рядка, якого сервер суб'єкту вже не показує. Обидва шляхи прибирають і
+ * рядки ТЧ цього власника (вигляд ТЧ писав їх за невідомим скоупом): вони
+ * показали б власника, якого сервер не повертає (Р36).
  */
 function missed(
   ops: StoreOps,
@@ -315,8 +316,7 @@ function missed(
   key: Key,
   readEpoch: number
 ) {
-  if (o.rows.get(key) !== undefined) ops.remove(scope, o, key, readEpoch)
-  else ops.clearOwner(scope, o, key)
+  ops.remove(scope, o, key, readEpoch)
 }
 
 /**
@@ -345,7 +345,14 @@ export function applyIncluded(
     const target = ctx.objectOf(name)
     const got = new Set<Key>()
     for (const row of rows) {
-      ops.put(scope, target, row, readEpoch, false)
+      // Відкинута ціль без запису (доказ відсутності новіший за читання)
+      // вигляду не дістанеться: `diffOwn` ключа без запису не бере, тож
+      // вигляд чекає її, як рядок свого складу (П15).
+      if (
+        ops.put(scope, target, row, readEpoch, false) === "rejected" &&
+        target.rows.get(row.key) === undefined
+      )
+        requireSince(s, rejectedSince(ctx, target, row.key, readEpoch))
       got.add(row.key)
     }
     // Зникла ціль — `removed` на місці; `refs` на неї — `null`.
@@ -657,11 +664,12 @@ function requireSince(s: ReaderTarget, since: number | undefined) {
 }
 
 /**
- * A row of a window or `keys` answer the store rejected and holds no slot
- * of: the view drops it from its composition, so it waits as in `full`
+ * A row of a window, `keys` or card answer the store rejected and holds no
+ * slot of: the view drops it from its composition, so it waits as in `full`
  * (П15). A rejected row with a `removed` slot stays in the composition, and
- * the tail re-read of the slot restores it. A card owns its key from the
- * mount, so its slot is never gone at its answer.
+ * the tail re-read of the slot restores it. A card holds no slot before its
+ * first answer lands, so an absence proof applied meanwhile leaves it only
+ * the key tombstone.
  */
 function requireDropped(
   ctx: ReaderContext,
@@ -1076,8 +1084,9 @@ async function readCard(
     limits.keysPerRequest
   )
   return (scope) => {
-    if (row !== undefined) ops.put(scope, o, row, readEpoch, true)
-    else missed(ops, scope, o, key, readEpoch)
+    if (row === undefined) missed(ops, scope, o, key, readEpoch)
+    else if (ops.put(scope, o, row, readEpoch, true) === "rejected")
+      requireDropped(ctx, s, row, readEpoch)
     ownDeclaredKeys(ops, scope, s, [key])
     if (form.include.length === 0) return
     // Рядок, чий `put` відхилено, лишається `removed`: його цілей не беремо.
