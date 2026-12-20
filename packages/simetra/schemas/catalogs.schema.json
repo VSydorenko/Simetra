@@ -98,7 +98,9 @@
             "EventSubscription",
             "RightsSet",
             "Role",
-            "Numerator"
+            "Numerator",
+            "InterfaceComponent",
+            "Subsystem"
           ],
           "description": "Kind of the referenced metadata object."
         },
@@ -201,7 +203,9 @@
               "EventSubscription",
               "RightsSet",
               "Role",
-              "Numerator"
+              "Numerator",
+              "InterfaceComponent",
+              "Subsystem"
             ],
             "description": "Kind of the referenced metadata object."
           },
@@ -672,7 +676,9 @@
                   "EventSubscription",
                   "RightsSet",
                   "Role",
-                  "Numerator"
+                  "Numerator",
+                  "InterfaceComponent",
+                  "Subsystem"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -709,7 +715,9 @@
                     "EventSubscription",
                     "RightsSet",
                     "Role",
-                    "Numerator"
+                    "Numerator",
+                    "InterfaceComponent",
+                    "Subsystem"
                   ],
                   "description": "Kind of the referenced metadata object."
                 },
@@ -1085,7 +1093,9 @@
                         "EventSubscription",
                         "RightsSet",
                         "Role",
-                        "Numerator"
+                        "Numerator",
+                        "InterfaceComponent",
+                        "Subsystem"
                       ],
                       "description": "Kind of the referenced metadata object."
                     },
@@ -1122,7 +1132,9 @@
                           "EventSubscription",
                           "RightsSet",
                           "Role",
-                          "Numerator"
+                          "Numerator",
+                          "InterfaceComponent",
+                          "Subsystem"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -1601,7 +1613,9 @@
                               "EventSubscription",
                               "RightsSet",
                               "Role",
-                              "Numerator"
+                              "Numerator",
+                              "InterfaceComponent",
+                              "Subsystem"
                             ],
                             "description": "Kind of the referenced metadata object."
                           },
@@ -1909,6 +1923,10 @@
                     "type": "string",
                     "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
                   },
+                  "filter": {
+                    "description": "Filter of the variant: the same data-only condition tree as visibleWhen.",
+                    "$ref": "#/$defs/__schema1"
+                  },
                   "view": {
                     "description": "List view of the variant (a name of project.interface.listViews).",
                     "type": "string",
@@ -2155,7 +2173,9 @@
                               "EventSubscription",
                               "RightsSet",
                               "Role",
-                              "Numerator"
+                              "Numerator",
+                              "InterfaceComponent",
+                              "Subsystem"
                             ],
                             "description": "Kind of the referenced metadata object."
                           },
@@ -2485,7 +2505,9 @@
                           "EventSubscription",
                           "RightsSet",
                           "Role",
-                          "Numerator"
+                          "Numerator",
+                          "InterfaceComponent",
+                          "Subsystem"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -2980,7 +3002,9 @@
                                     "EventSubscription",
                                     "RightsSet",
                                     "Role",
-                                    "Numerator"
+                                    "Numerator",
+                                    "InterfaceComponent",
+                                    "Subsystem"
                                   ],
                                   "description": "Kind of the referenced metadata object."
                                 },
