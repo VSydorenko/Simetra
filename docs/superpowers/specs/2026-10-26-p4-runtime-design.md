@@ -664,7 +664,7 @@ T3 повторює над чернеткою, яку повернув хук «
 
   | Режим | Ізоляція | Налаштування | Мапер | Повтор | `COMMIT` |
   | --- | --- | --- | --- | --- | --- |
-  | `write` | `READ COMMITTED` | claims, `PINNED_SESSION_SETTINGS`, `statement_timeout` від бюджету команди, `lock_timeout`, `idle_in_transaction_session_timeout` і `transaction_timeout` (бюджет + 1 с), скидання `simetra.signal_mode`, `SET LOCAL ROLE` ролі параметра | `terminalOf` | `40001`, `40P01` | значення лише після тегу `COMMIT`; обрив з надісланим `COMMIT` — `command.unavailable` і `commitUnknown` |
+  | `write` | `READ COMMITTED` | claims, `PINNED_SESSION_SETTINGS`, `statement_timeout` від бюджету команди, `lock_timeout`, `idle_in_transaction_session_timeout` і `transaction_timeout` (бюджет + 1 с), скидання `simetra.signal_mode`, `SET LOCAL ROLE` ролі параметра | `terminalOf` | `40001`, `40P01` | значення лише після тегу `COMMIT`; обрив з надісланим `COMMIT` — `command.unavailable` з `fate: "unknown"` |
   | `read` | `READ COMMITTED READ ONLY` | claims, `PINNED_SESSION_SETTINGS`, `statement_timeout` від `ReadBudget`, `transaction_timeout`, роль запиту | `readRefusal` | немає | правило READ ONLY (§6.10) |
   | `snapshot` | `REPEATABLE READ READ ONLY` | як `read` | `readRefusal` | немає | правило READ ONLY (§6.10) |
   | `start` | `READ COMMITTED READ ONLY` | немає: гейт фактів ролі входу — перший оператор | утрата з'єднання — `command.unavailable`, `25P03`/`25P04` — `command.timeout` зі знищенням, решта — `command.internal` | немає | правило READ ONLY (§6.10) |
@@ -683,7 +683,7 @@ T3 повторює над чернеткою, яку повернув хук «
   запам'ятовується: після неї оболонка не повертає значення в жодному режимі,
   навіть коли тіло її перехопило. Межа відмов — одна синхронна точка перед
   надсиланням `COMMIT`: відмова до неї — лише `ROLLBACK`; пізніша не
-  заступає відповіді на `COMMIT`, тож `commitUnknown` не губиться.
+  заступає відповіді на `COMMIT`, тож невідомий результат `COMMIT` не губиться.
   Тіло, що відмовляє, кидає `CommandFailure`. Ручка тіла закривається з
   виходом тіла: `send`, `asRole` і запит відмови після нього до порту не
   доходять — до межі транзакція відмовляє `command.internal` (тіло лишило
@@ -730,9 +730,10 @@ T3 повторює над чернеткою, яку повернув хук «
   Збережений `25P04` чи `25P03` до надсилання `COMMIT` — `command.timeout`
   і знищення з'єднання без `ROLLBACK`; утрата з'єднання з надсиланням
   `COMMIT` і після — `command.unavailable` (результат невідомий).
-  Кожен `commitUnknown` пише `runtime.database-error` у журнал (SQLSTATE не
-  потрібен: `25P03`/`25P04` і обрив з кодом теж), а помилка несе
-  `commitUnknown: true` у кожному режимі `write`, не лише в `attachFile`.
+  Кожен невідомий результат `COMMIT` пише `runtime.database-error` у журнал
+  (SQLSTATE не потрібен: `25P03`/`25P04` і обрив з кодом теж), а помилка
+  несе `fate: "unknown"` у кожному методі режиму `write` (модель долі —
+  [спека журналу, частина «Сервер»](2026-12-18-tech-journal-server-design.md) §5.3).
   `connectionLost` класифікує порт, бо лише він знає драйвер. Чи значення —
   SQLSTATE, вирішує предикат T0 `sqlstateOf` за класом, а не за переліком
   кодів; перелік мережевих кодів порту лишається лише для обриву без SQLSTATE.
@@ -748,7 +749,7 @@ T3 повторює над чернеткою, яку повернув хук «
   журнал, результат лишається успіхом. З'єднання знищується в обох гілках.
   Відоме обмеження: код, який кидає застосунок чи розширення з класом поза
   переліком `SQLSTATE_PATTERN`, вважається «без SQLSTATE»: з'єднання
-  знищується, збій на `COMMIT` дає `commitUnknown`; втрат даних немає; правило
+  знищується, збій на `COMMIT` дає `fate: "unknown"`; втрат даних немає; правило
   за походженням помилки — issue #888.
 - **`afterCommit`** — після звільнення з'єднання, «щонайбільше раз», лише для
   некритичних дій: падіння процесу після `COMMIT` губить дію. Помилка дії не
