@@ -2117,7 +2117,12 @@ describe("the root create exception (§6.2 rule 4)", () => {
     limits?: Partial<CoreLimits>,
     signals?: FakeSignalTransport
   ) {
-    const port: { hold: boolean; release: () => void } = {
+    const port: {
+      hold: boolean
+      release: () => void
+      /** Rewrites the `run` answer of the fake (`rows`, `changes`). */
+      transform?: (value: Record<string, unknown>) => unknown
+    } = {
       hold: false,
       release: () => {},
     }
@@ -2133,7 +2138,10 @@ describe("the root create exception (§6.2 rule 4)", () => {
         run: async (request) => {
           if (port.hold)
             await new Promise<void>((resolve) => (port.release = resolve))
-          return fake.server.run(request)
+          const value = await fake.server.run(request)
+          return port.transform === undefined
+            ? value
+            : port.transform(value as Record<string, unknown>)
         },
       }),
     })
@@ -2347,6 +2355,82 @@ describe("the root create exception (§6.2 rule 4)", () => {
       rows: [{ key: key(3) }],
     })
   })
+
+  /**
+   * A root create whose `run` answer carries no `rows` (over the answer
+   * budget) and the `changes` `shape` makes of the one create change of the
+   * root; R is the id of that change. The rights read after the settle is held.
+   */
+  async function rootWithoutRow(
+    h: Opened,
+    shape: (change: Record<string, unknown>) => unknown[] = (c) => [c]
+  ) {
+    let r: string | undefined
+    h.port.transform = (value) => {
+      const [change] = value.changes as Record<string, unknown>[]
+      r = change!.id as string
+      const rest: Record<string, unknown> = { ...value }
+      delete rest.rows
+      return { ...rest, changes: shape(change!) }
+    }
+    h.fake.holdRights = true
+    const result = await h.core.create(ORG, {}).settled
+    await settle()
+    expect(result).toMatchObject({ ok: true, rows: [undefined] })
+    expect(typeof r).toBe("string")
+    return { r: r!, result }
+  }
+
+  // Спека станів хоста §5.8, рішення архітекторки 19.12: ключ винятку R — id
+  // єдиної зміни `create` кореня з `changes`, і без рядка відповіді.
+  it("a root create answered without rows: R awaits the snapshot, then a snapshot without R denies it", async () => {
+    const h = await opened()
+    const { r, result } = await rootWithoutRow(h)
+    expect(result).toMatchObject({ key: r })
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
+    h.fake.releaseRights()
+    await settle()
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("denied")
+  })
+
+  it("a root create answered without rows: a snapshot after the settle that carries R allows it", async () => {
+    const h = await opened()
+    const { r } = await rootWithoutRow(h)
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
+    grant(h.fake, scopes(S, T, r))
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.snapshot).toEqual(scopes(S, T, r))
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("allowed")
+  })
+
+  it.each([
+    // Зміна R є, але не `create`: виняток не бере id будь-якої зміни кореня.
+    [
+      "no create change",
+      (c: Record<string, unknown>): unknown[] => [
+        { ...c, operation: "update" },
+      ],
+    ],
+    [
+      "two create changes",
+      (c: Record<string, unknown>): unknown[] => [
+        c,
+        { ...c, id: "00000000-0000-4000-8000-0000000000f9" },
+      ],
+    ],
+  ])(
+    "a root create answered without rows and with %s of the root: no exception, R stays denied",
+    async (_, shape) => {
+      const h = await opened()
+      const { r, result } = await rootWithoutRow(h, shape)
+      expect(result).toMatchObject({ key: undefined })
+      expect(canOf(h.core, "read", ORG, { scope: r })).toBe("denied")
+      h.fake.releaseRights()
+      await settle()
+      expect(canOf(h.core, "read", ORG, { scope: r })).toBe("denied")
+    }
+  )
 
   it("the own row lands though a snapshot without R was applied while run was in flight (registration before write-back)", async () => {
     const h = await opened()
