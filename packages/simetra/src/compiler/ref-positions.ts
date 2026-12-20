@@ -1,8 +1,4 @@
-import {
-  KIND_REGISTRY,
-  metadataKindSchema,
-  type MetadataKind,
-} from "simetra/model"
+import { KIND_REGISTRY, METADATA_KINDS, type MetadataKind } from "simetra/model"
 import type { z } from "zod"
 
 /**
@@ -37,6 +33,30 @@ type Def = {
   getter?: () => z.core.$ZodType
 }
 
+const KINDS: ReadonlySet<unknown> = new Set(METADATA_KINDS)
+
+/**
+ * Схема `kind` посилання: лише види метаданих — схема всіх видів чи літерал
+ * або енам одного з них (`{ kind: "PgEnum", name }` колонки прийнятої
+ * таблиці). За значеннями, а не за тотожністю схеми: `meta()` клонує схему.
+ */
+function isKindSchema(schema: z.core.$ZodType | undefined): boolean {
+  const def = schema?._zod.def as
+    | { type: string; values?: unknown[]; entries?: Record<string, unknown> }
+    | undefined
+  const values =
+    def?.type === "literal"
+      ? def.values
+      : def?.type === "enum"
+        ? Object.values(def.entries ?? {})
+        : undefined
+  return (
+    values !== undefined &&
+    values.length > 0 &&
+    values.every((value) => KINDS.has(value))
+  )
+}
+
 const WRAPPERS = new Set([
   "optional",
   "default",
@@ -61,9 +81,12 @@ function build(
     s === undefined ? [] : [build(s, nodes)]
   if (def.type === "object") {
     const shape = def.shape ?? {}
-    // `MetadataRef` — об'єкт, чий `kind` — схема виду метаданих; `meta()`
-    // клонує обгортку, але не `shape`, тож тотожність ключа стійка.
-    node.isRef = shape.kind === metadataKindSchema && "name" in shape
+    // `MetadataRef` — об'єкт рівно з `kind` і `name`, де `kind` — вид
+    // метаданих. Рівно два ключі: корінь файлу виду теж має літерал `kind` і
+    // `name`, але посиланням не є.
+    const keys = Object.keys(shape)
+    node.isRef =
+      keys.length === 2 && "name" in shape && isKindSchema(shape.kind)
     for (const [key, value] of Object.entries(shape)) {
       node.keys.set(key, build(value, nodes))
     }

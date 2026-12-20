@@ -25,6 +25,7 @@ import {
   scopedProject,
   uuid,
 } from "./helpers"
+import { kitchenSink } from "./fixtures/kitchen-sink"
 
 const MISC = "sql/public/misc.sql"
 
@@ -661,6 +662,28 @@ describe("reference recognition in the snapshot is positional", () => {
     const withoutIndex = { ...model, references: [] }
     expect(() => canonicalSnapshot(withoutIndex)).toThrow(
       "canonicalSnapshot: unresolved reference at /attributes/0/ref"
+    )
+  })
+})
+
+describe("an enum reference of an accepted table column", () => {
+  it("is a schema position: missing from the index, it throws", async () => {
+    // Посилання колонки на PgEnum — `{ kind: "PgEnum", name }` з літералом
+    // виду, а не зі схемою всіх видів: позиція однаково посилання.
+    const result = await compile(kitchenSink())
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const model = result.model!
+    const enumRef = model.references.find((r) =>
+      /^\/columns\/\d+\/enum$/.test(r.from.pointer)
+    )
+    expect(enumRef).toBeDefined()
+    expect(() => canonicalSnapshot(model)).not.toThrow()
+    const withoutEnum = {
+      ...model,
+      references: model.references.filter((r) => r !== enumRef),
+    }
+    expect(() => canonicalSnapshot(withoutEnum)).toThrow(
+      `canonicalSnapshot: unresolved reference at ${enumRef!.from.pointer}`
     )
   })
 })
