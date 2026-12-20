@@ -1,6 +1,6 @@
 import { LIMIT_REASONS, type CommandError } from "simetra/model"
 import { settledMutation } from "./mutation-status"
-import type { CloseReason, Mutation } from "./types"
+import type { ClosedError, CloseReason, Mutation } from "./types"
 
 // Окремий модуль, а не `overlay.ts`: закриту мутацію будує й React-міст
 // (`useWriter` без рантайму), і лічильник id мусить бути один на обидва входи
@@ -17,7 +17,7 @@ export const nextMutationId = (): string => `m${++mutationSeq}`
  * signal transport lost its credentials for good, the session itself did not
  * change), is `unavailable`.
  */
-export function closedError(reason: CloseReason): CommandError {
+export function closedError(reason: CloseReason): ClosedError {
   return reason === "session-changed"
     ? {
         code: "command.unauthenticated",
@@ -25,6 +25,11 @@ export function closedError(reason: CloseReason): CommandError {
       }
     : { code: "command.unavailable", reason: LIMIT_REASONS.disposed }
 }
+
+/** A refusal with a code of the close error (the closed write policy). */
+export const isClosedError = (error: CommandError): error is ClosedError =>
+  error.code === "command.unavailable" ||
+  error.code === "command.unauthenticated"
 
 /** A mutation of a closed runtime: settled with the close, never sent. */
 export function closedMutation(reason: CloseReason): Mutation {

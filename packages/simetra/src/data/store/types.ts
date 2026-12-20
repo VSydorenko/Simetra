@@ -273,6 +273,20 @@ export type FieldMutation =
  * - `settled` with `result` — terminal: a success, a local `noop`, or a
  *   refusal the user acted on (`cancel`, `dismiss`, `retry`, «Перезаписати»).
  */
+/**
+ * The close error of a runtime (`closedError`): `command.unavailable`
+ * (`disposed` and the rest) or `command.unauthenticated` (`session-changed`).
+ */
+export type ClosedError = CommandError & {
+  readonly code: "command.unavailable" | "command.unauthenticated"
+}
+
+/** The error of a `refused` mutation (host states spec §5.2): a closed set. */
+export type RefusedError = DataError<"data.journal-full"> | ClosedError
+
+/** The error of a `dropped` mutation (host states spec §5.2): a closed set. */
+export type DroppedError = DataError<"data.mutation-erased"> | ClosedError
+
 export type MutationStatus =
   | { readonly id: string; readonly state: "queued" }
   | {
@@ -312,14 +326,14 @@ export type MutationStatus =
   | {
       readonly id: string
       readonly state: "refused"
-      readonly error: CommandError | DataError
+      readonly error: RefusedError
       /** Drops the shown refusal: the status becomes `settled` with the same result. */
       readonly dismiss: () => void
     }
   | {
       readonly id: string
       readonly state: "dropped"
-      readonly error: CommandError | DataError
+      readonly error: DroppedError
       /** Drops the shown refusal: the status becomes `settled` with the same result. */
       readonly dismiss: () => void
     }

@@ -60,10 +60,10 @@ export const DATA_ERROR_TEXT: Readonly<
  * into `MutationResult` and the host shows and journals it. `message` is
  * `what`, the rule, the fix and `(code)`.
  */
-export class DataError extends Error {
-  readonly code: DataErrorCode
+export class DataError<C extends DataErrorCode = DataErrorCode> extends Error {
+  readonly code: C
 
-  constructor(code: DataErrorCode, what: string) {
+  constructor(code: C, what: string) {
     const { rule, fix } = DATA_ERROR_TEXT[code]
     super(`${what}. ${rule} ${fix} (${code})`)
     this.name = "DataError"

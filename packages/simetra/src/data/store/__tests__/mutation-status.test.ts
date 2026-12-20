@@ -1,12 +1,19 @@
 import type { CommandError } from "simetra/model"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import { DataError } from "../../errors"
 import {
+  leave,
   mutationStatus,
   onMutationStatus,
+  outside,
   settledMutation,
 } from "../mutation-status"
-import type { Mutation, MutationResult, MutationStatus } from "../types"
+import type {
+  ClosedError,
+  Mutation,
+  MutationResult,
+  MutationStatus,
+} from "../types"
 import { TASK, key, settle, type AnyMutationStatus } from "./core-support"
 import { K, harness, holdReads, mounted, type Harness } from "./overlay-harness"
 
@@ -406,4 +413,35 @@ describe("mutationStatus and onMutationStatus without React (§5.3)", () => {
       expect((thrown as DataError).code).toBe("data.not-a-mutation")
     }
   )
+})
+
+describe("the error of refused and dropped: the closed set of §5.2 in the type", () => {
+  type Refused = Extract<MutationStatus, { state: "refused" }>["error"]
+  type Dropped = Extract<MutationStatus, { state: "dropped" }>["error"]
+  const erased = new DataError("data.mutation-erased", "A test erasure")
+  const full = new DataError("data.journal-full", "A test refusal")
+  const busy: CommandError = { code: "command.busy" }
+
+  it("refused: data.journal-full or the close error, nothing else", () => {
+    expectTypeOf(full).toExtend<Refused>()
+    expectTypeOf<ClosedError>().toExtend<Refused>()
+    expectTypeOf(erased).not.toExtend<Refused>()
+    expectTypeOf(busy).not.toExtend<Refused>()
+    expectTypeOf<DataError>().not.toExtend<Refused>()
+    // @ts-expect-error — стерта мутація не є відмовою до журналу
+    leave(outside("m-type"), { state: "refused", error: erased })
+    // @ts-expect-error — відмова сервера не є помилкою закриття
+    settledMutation("m-type", { ok: false, error: busy })
+  })
+
+  it("dropped: data.mutation-erased or the close error, nothing else", () => {
+    expectTypeOf(erased).toExtend<Dropped>()
+    expectTypeOf<ClosedError>().toExtend<Dropped>()
+    expectTypeOf(full).not.toExtend<Dropped>()
+    expectTypeOf(busy).not.toExtend<Dropped>()
+    // @ts-expect-error — межа журналу не є виходом з нього
+    leave(outside("m-type"), { state: "dropped", error: full })
+    // @ts-expect-error — відмова сервера не є помилкою закриття
+    leave(outside("m-type"), { state: "dropped", error: busy })
+  })
 })

@@ -9,8 +9,13 @@ import {
   type Operation,
   type Reconciliation,
 } from "simetra/model"
-import { DataError, type DataErrorCode } from "../errors"
-import { closedError, closedMutation, nextMutationId } from "./closed-mutation"
+import { DataError } from "../errors"
+import {
+  closedError,
+  closedMutation,
+  isClosedError,
+  nextMutationId,
+} from "./closed-mutation"
 import { NO_DEFECTS, type Defects } from "./defects"
 import { heldEpoch, markedSince } from "./epoch"
 import {
@@ -952,11 +957,11 @@ export function createOverlay(deps: {
       : row
   }
 
-  /** A mutation refused by the write state: `refused`, never sent. */
-  const refused = (code: DataErrorCode, what: string): Mutation =>
+  /** A mutation refused by the full journal: `refused`, never sent. */
+  const journalFull = (what: string): Mutation =>
     settledMutation(nextMutationId(), {
       ok: false,
-      error: new DataError(code, what),
+      error: new DataError("data.journal-full", what),
     })
 
   /** The erasure error: names the action and object of the entry, never its key. */
@@ -983,8 +988,7 @@ export function createOverlay(deps: {
     if (admitted.answer !== "refuse") return undefined
     return admitted.condition === "closed"
       ? closedMutation(session.closed ?? "disposed")
-      : refused(
-          "data.journal-full",
+      : journalFull(
           `${action} on ${object} was refused: the journal holds ${deps.journalMax} mutations`
         )
   }
@@ -1321,7 +1325,7 @@ export function createOverlay(deps: {
   function cancelled(attempt: Attempt): Settle {
     if (attempt.ran !== undefined) return { ok: true, rows: [undefined] }
     const error = erasedError(attempt.entry)
-    leave(attempt.outside, "dropped", error)
+    leave(attempt.outside, { state: "dropped", error })
     return { ok: false, error }
   }
 
@@ -1332,7 +1336,7 @@ export function createOverlay(deps: {
    */
   function erased(entry: JournalEntry) {
     const error = erasedError(entry)
-    leave(entry.attempt.outside, "dropped", error)
+    leave(entry.attempt.outside, { state: "dropped", error })
     drop(entry)
     entry.attempt.resolve({ ok: false, error })
   }
@@ -1873,7 +1877,9 @@ export function createOverlay(deps: {
     if (policy.state === "closed") {
       // `session-changed` закриває рантайм; без нього (ядро саме) запис
       // просто не лишається висіти в журналі — вихід без дії користувача.
-      leave(attempt.outside, "dropped", error)
+      if (!isClosedError(error))
+        throw new Error(`unreachable: the closed policy for ${error.code}`)
+      leave(attempt.outside, { state: "dropped", error })
       commit(() => {
         drop(entry)
         attempt.resolve({ ok: false, error })
@@ -3127,9 +3133,9 @@ export function createOverlay(deps: {
       // Вихід — помилка закриття і для відмови, що чекала в журналі: її
       // `result` лишається давньою відмовою сервера (§5.2, `dropped`).
       for (const entry of entriesOf())
-        leave(entry.attempt.outside, "dropped", error)
+        leave(entry.attempt.outside, { state: "dropped", error })
       for (const attempt of [...unsettled]) {
-        leave(attempt.outside, "dropped", error)
+        leave(attempt.outside, { state: "dropped", error })
         attempt.resolve({ ok: false, error })
       }
       journal.clear()

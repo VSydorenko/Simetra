@@ -1,6 +1,11 @@
-import type { CommandError } from "simetra/model"
 import { DataError } from "../errors"
-import type { Mutation, MutationResult, MutationStatus } from "./types"
+import type {
+  DroppedError,
+  Mutation,
+  MutationResult,
+  MutationStatus,
+  RefusedError,
+} from "./types"
 
 // Окремий малий модуль, а не `overlay.ts`: стан мутації читає й React-міст
 // (`useMutation`), а закриту мутацію будує `useWriter` без рантайму — журнал
@@ -78,10 +83,9 @@ export function onMutationStatus(
  * error is kept apart from the result: after `close()` it is the close
  * error, even over an older refusal of the server.
  */
-export interface OutsideExit {
-  readonly state: "refused" | "dropped"
-  readonly error: CommandError | DataError
-}
+export type OutsideExit =
+  | { readonly state: "refused"; readonly error: RefusedError }
+  | { readonly state: "dropped"; readonly error: DroppedError }
 
 /** A mutation outside the journal: its terminal status by its result. */
 export interface Outside {
@@ -101,12 +105,8 @@ export const outside = (id: string): Outside => ({
 })
 
 /** Records the exit of a mutation from the journal; an earlier one stays. */
-export function leave(
-  o: Outside,
-  state: OutsideExit["state"],
-  error: OutsideExit["error"]
-): void {
-  o.exit ??= { state, error }
+export function leave(o: Outside, exit: OutsideExit): void {
+  o.exit ??= exit
 }
 
 /**
@@ -150,8 +150,7 @@ function build(
     o.acted = true
     dismissed()
   }
-  const exit = o.exit!
-  return { id: o.id, state: exit.state, error: exit.error, dismiss }
+  return { id: o.id, ...o.exit!, dismiss }
 }
 
 /**
@@ -159,11 +158,16 @@ function build(
  * `noop` (`settled`), or a refusal by the write state or of a closed runtime
  * (`refused`); it is never sent.
  */
-export function settledMutation(id: string, result: MutationResult): Mutation {
+export function settledMutation(
+  id: string,
+  result:
+    | Extract<MutationResult, { ok: true }>
+    | { readonly ok: false; readonly error: RefusedError }
+): Mutation {
   const frozen = Object.freeze(result)
   const o = outside(id)
   // Відмова до журналу: мутація в нього не ставала (§5.2, `refused`).
-  if (!frozen.ok) leave(o, "refused", frozen.error)
+  if (!frozen.ok) leave(o, { state: "refused", error: frozen.error })
   const listeners = new Set<() => void>()
   return trackedMutation(id, Promise.resolve(frozen), {
     status: () =>
