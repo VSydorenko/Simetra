@@ -128,6 +128,7 @@ const INTERFACE_TARGET_ROLES: Partial<
   "subsystem.nested": "Subsystem",
   "presentation.component": "InterfaceComponent",
   "component.readQuery": "storage",
+  "presentation.relatedObject": "storage",
 }
 
 /** Ролі, чия ціль — регістр, у який документ пише рухи (спека §8.2). */

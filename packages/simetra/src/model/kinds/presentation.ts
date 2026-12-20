@@ -301,8 +301,8 @@ export function presentationElementReferences(
 }
 
 /**
- * Повтор `field` одного реквізиту у формі й `column` однієї колонки в одній
- * `table` (Р-UI1-15): адреса елемента в шарі — id елемента моделі, тож дубль
+ * Повтор `field` одного реквізиту, `table` однієї ТЧ у формі й `column` однієї
+ * колонки в одній `table` (Р-UI1-15): адреса елемента в шарі — id елемента моделі, тож дубль
  * зробив би її неоднозначною. Повертає pointer на `attribute` кожного повтору
  * (другого й далі) і перший pointer, на який посилається діагностика.
  */
@@ -310,25 +310,27 @@ export function presentationDuplicateElements(obj: unknown): {
   pointer: string
   attribute: string
   first: string
-  element: "field" | "column"
+  element: "field" | "column" | "table"
 }[] {
   const presentation = (obj as { presentation?: Presentation }).presentation
   if (presentation === undefined) return []
   const duplicates: ReturnType<typeof presentationDuplicateElements> = []
   const seen =
-    (scope: Map<string, string>, kind: "field" | "column") =>
+    (scope: Map<string, string>, kind: "field" | "column" | "table") =>
     (pointer: string, attribute: string) => {
       const first = scope.get(attribute)
       if (first === undefined) scope.set(attribute, pointer)
       else duplicates.push({ pointer, attribute, first, element: kind })
     }
   const fields = seen(new Map(), "field")
+  const tables = seen(new Map(), "table")
   const walk = (list: readonly FormElement[], base: string) => {
     list.forEach((element, index) => {
       const pointer = `${base}/${index}`
       if (element.type === "field") {
         fields(`${pointer}/attribute`, element.attribute)
       } else if (element.type === "table") {
+        tables(`${pointer}/section`, element.section)
         const columns = seen(new Map(), "column")
         element.children.forEach((child, i) => {
           if (child.type === "column") {

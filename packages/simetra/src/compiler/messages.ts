@@ -2325,18 +2325,22 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "form.element-duplicate": {
     en: (p) =>
-      p.element === "column"
-        ? `Attribute "${p.attribute}" already has a column in this table (first at ${p.first})`
-        : `Attribute "${p.attribute}" already has a field in this form (first at ${p.first})`,
+      p.element === "table"
+        ? `Tabular section "${p.attribute}" already has a table in this form (first at ${p.first}, repeated at ${p.at})`
+        : p.element === "column"
+          ? `Attribute "${p.attribute}" already has a column in this table (first at ${p.first}, repeated at ${p.at})`
+          : `Attribute "${p.attribute}" already has a field in this form (first at ${p.first}, repeated at ${p.at})`,
     uk: (p) =>
-      p.element === "column"
-        ? `Реквізит "${p.attribute}" уже має колонку в цій таблиці (перша в ${p.first})`
-        : `Реквізит "${p.attribute}" уже має поле в цій формі (перше в ${p.first})`,
+      p.element === "table"
+        ? `Табличну частину "${p.attribute}" уже показує table у цій формі (перша в ${p.first}, повтор у ${p.at})`
+        : p.element === "column"
+          ? `Реквізит "${p.attribute}" уже має колонку в цій таблиці (перша в ${p.first}, повтор у ${p.at})`
+          : `Реквізит "${p.attribute}" уже має поле в цій формі (перше в ${p.first}, повтор у ${p.at})`,
     hint: {
       en: (p) =>
-        `An element of the form layer addresses a ${p.element} by the id of the model element, so one attribute has one ${p.element}: remove the repeated element.`,
+        `An element of the form layer addresses a ${p.element} by the id of the model element, so one ${p.element === "table" ? "tabular section" : "attribute"} has one ${p.element}: remove the repeated element.`,
       uk: (p) =>
-        `Шар форми адресує ${p.element} за id елемента моделі, тож в одного реквізиту один ${p.element}: приберіть повторний елемент.`,
+        `Шар форми адресує ${p.element} за id елемента моделі, тож у ${p.element === "table" ? "однієї ТЧ" : "одного реквізиту"} один ${p.element}: приберіть повторний елемент.`,
     },
   },
   "interface.target-kind": {

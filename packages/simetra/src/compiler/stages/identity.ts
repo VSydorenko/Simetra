@@ -719,6 +719,7 @@ export function checkIdentity(
             element: duplicate.element,
             attribute: duplicate.attribute,
             first: duplicate.first,
+            at: duplicate.pointer,
           })
         )
       }
@@ -1123,6 +1124,9 @@ function resolveElementReferences(
         )
         continue
       }
+      // Ім'я дії — слово словника виду чи помилка імені: звітує UI-2, а не
+      // колонка прийнятої таблиці.
+      if (of === "customAction") continue
       // Прийнята таблиця описує фізику сама, тож невідома колонка — її
       // помилка тут; в інших видів ім'я звітує правило поля (`rights.*`).
       if (!KIND_REGISTRY[object.kind].declared) continue
@@ -1156,10 +1160,13 @@ function resolveElementReferences(
 function sectionNames(
   object: ParsedObject
 ): Map<string, string | undefined> | undefined {
-  const def = KIND_REGISTRY[object.kind]
-  if (def.tabularSectionColumns === undefined) return undefined
-  const data = object.data as Element
+  // Вид без ТЧ (прийнята таблиця) має порожній перелік, а не «немає»: ім'я
+  // `table.section` тоді невідоме й звітується, а не мовчки пропускається.
   const names = new Map<string, string | undefined>()
+  if (KIND_REGISTRY[object.kind].tabularSectionColumns === undefined) {
+    return names
+  }
+  const data = object.data as Element
   for (const section of (data.tabularSections as Element[] | undefined) ?? []) {
     names.set(
       String(section.name),
@@ -1169,21 +1176,14 @@ function sectionNames(
   return names
 }
 
-/** Кастомні дії об'єкта (елементи з `id` і `name` без колонок). */
-function actionNames(
-  object: ParsedObject
-): Map<string, string | undefined> | undefined {
-  const data = object.data as Element
-  const names = new Map<string, string | undefined>()
-  for (const field of KIND_REGISTRY[object.kind].idElementFields ?? []) {
-    for (const action of (data[field] as Element[] | undefined) ?? []) {
-      names.set(
-        String(action.name),
-        typeof action.id === "string" ? action.id : undefined
-      )
-    }
-  }
-  return names
+/** Кастомні дії об'єкта за іменем — тим самим читачем, що й права. */
+function actionNames(object: ParsedObject): Map<string, string | undefined> {
+  return new Map(
+    customActionsOf(object).map((action) => [
+      action.name,
+      typeof action.id === "string" ? action.id : undefined,
+    ])
+  )
 }
 
 /**

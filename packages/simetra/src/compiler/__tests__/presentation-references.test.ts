@@ -338,7 +338,7 @@ describe("one field per attribute in a form (Р-UI1-15)", () => {
           },
           {
             type: "table",
-            section: "lines",
+            section: "others",
             children: [{ type: "column", attribute: "qty" }],
           },
         ],
@@ -347,6 +347,38 @@ describe("one field per attribute in a form (Р-UI1-15)", () => {
     expect(await errorsOf({ [PARTY]: party(presentation) })).toEqual([
       `form.element-duplicate ${PARTY} /presentation/form/elements/0/children/1/attribute`,
     ])
+  })
+
+  it("reports a second table of one tabular section, naming the section and both places", async () => {
+    const presentation = {
+      form: {
+        elements: [
+          { type: "table", section: "lines", children: [] },
+          {
+            type: "group",
+            id: uuid(721),
+            children: [{ type: "table", section: "lines", children: [] }],
+          },
+        ],
+      },
+    }
+    const result = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+        [PARTY]: party(presentation),
+      })
+    )
+    const found = result.diagnostics.filter(
+      (d) => d.code === "form.element-duplicate"
+    )
+    expect(found.map((d) => d.pointer)).toEqual([
+      "/presentation/form/elements/1/children/0/section",
+    ])
+    expect(found[0]!.message).toContain('"lines"')
+    expect(found[0]!.message).toContain("/presentation/form/elements/0/section")
+    expect(found[0]!.message).toContain(
+      "/presentation/form/elements/1/children/0/section"
+    )
   })
 
   it("tells the agent what to do", async () => {
@@ -432,6 +464,29 @@ describe("references of the interface kinds to objects", () => {
     ).toEqual([`interface.target-kind ${MENU} /items/0/subsystem`])
   })
 
+  it("rejects a related list over an object without storage", async () => {
+    const presentation = {
+      form: {
+        elements: [
+          {
+            type: "relatedList",
+            id: uuid(722),
+            object: { kind: "Subsystem", name: "Menu" },
+            attribute: "party",
+          },
+        ],
+      },
+    }
+    expect(
+      await errorsOf({
+        [PARTY]: party(presentation),
+        [MENU]: subsystem("Menu", 731, []),
+      })
+    ).toEqual([
+      `interface.target-kind ${PARTY} /presentation/form/elements/0/object`,
+    ])
+  })
+
   it("reports an unknown object of a subsystem item", async () => {
     expect(
       await errorsOf({
@@ -503,6 +558,24 @@ describe("references of the interface kinds to objects", () => {
   })
 })
 
+/** Усі `id` усіх файлів метаданих — відсортований перелік. */
+function idsOf(files: ReadonlyMap<string, string>): string[] {
+  const found: string[] = []
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) node.forEach(walk)
+    else if (typeof node === "object" && node !== null) {
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "id" && typeof value === "string") found.push(value)
+        else walk(value)
+      }
+    }
+  }
+  for (const [path, text] of files) {
+    if (path.endsWith(".meta.json")) walk(JSON.parse(text))
+  }
+  return found.sort()
+}
+
 describe("rename cascades into the presentation and the interface kinds", () => {
   const rename = async (
     files: ReadonlyMap<string, string>,
@@ -512,7 +585,11 @@ describe("rename cascades into the presentation and the interface kinds", () => 
     const result = await renameElement(files, { target, newName })
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect(result.ok).toBe(true)
-    return applyChanges(files, result.changes)
+    const after = applyChanges(files, result.changes)
+    // Перейменування змінює ім'я, а не ідентичність: id елементів моделі,
+    // елементів форми й об'єктів ті самі (файли об'єкта можуть переїхати).
+    expect(idsOf(after)).toEqual(idsOf(files))
+    return after
   }
   const presentationOf = (files: ReadonlyMap<string, string>, path: string) =>
     json(files, path).presentation as Json
@@ -609,18 +686,15 @@ describe("rename cascades into the presentation and the interface kinds", () => 
       form: { elements: unknown[] }
     }
     // `amount` є і в `services`, і в `performers`: колонка адресується разом з ТЧ.
-    presentation.form.elements.push(
-      {
-        type: "table",
-        section: "performers",
-        children: [{ type: "column", attribute: "amount" }],
-      },
-      {
-        type: "table",
-        section: "services",
-        children: [{ type: "column", attribute: "amount" }],
-      }
-    )
+    ;(presentation.form.elements[2] as { children: unknown[] }).children.push({
+      type: "column",
+      attribute: "amount",
+    })
+    presentation.form.elements.push({
+      type: "table",
+      section: "performers",
+      children: [{ type: "column", attribute: "amount" }],
+    })
     files.set(ACCRUAL, JSON.stringify(accrual))
     const after = await rename(
       files,
@@ -640,8 +714,8 @@ describe("rename cascades into the presentation and the interface kinds", () => 
     ).form.elements
     expect(elements[4]!.section).toBe("performers")
     expect(elements[4]!.children![0]!.attribute).toBe("amount")
-    expect(elements[5]!.section).toBe("services")
-    expect(elements[5]!.children![0]!.attribute).toBe("total")
+    expect(elements[2]!.section).toBe("services")
+    expect(elements[2]!.children![2]!.attribute).toBe("total")
   })
 
   it("renames a custom action named by a command, as action and as requires", async () => {
