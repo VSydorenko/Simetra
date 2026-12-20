@@ -449,7 +449,7 @@ interface JournalEntry {
 
 /** The key queue of the journal (§7.1 «Черга ключа»). */
 interface WriteQueue {
-  /** The mutations of the key in call order; the head is the one rows show. */
+  /** The mutations of the key in call order; rows show one by `shownEntry`. */
   readonly entries: JournalEntry[]
   /**
    * The attempt that holds the key: in flight, or settled with its
@@ -515,6 +515,18 @@ const LINE_PRESENT: CommandError = Object.freeze({
   code: "command.conflict",
   reason: "line-present",
 })
+
+/**
+ * The priority of a journal state in the row it shows (host states spec
+ * §5.1): a refusal that waits for the user outranks the attempts under way.
+ */
+const RANK: Readonly<Record<JournalState, number>> = {
+  conflict: 3,
+  failed: 2,
+  unknown: 1,
+  pending: 0,
+  queued: 0,
+}
 
 const sameKey = (a: Key, b: Key) => a.toLowerCase() === b.toLowerCase()
 
@@ -670,8 +682,21 @@ export function createOverlay(deps: {
   let count = 0
   const queueOf = (object: ObjectName, key: Key) =>
     journal.get(object)?.get(key)
-  const entryOf = (object: ObjectName, key: Key) =>
-    queueOf(object, key)?.entries[0]
+  /**
+   * The mutation a row of the key shows (host states spec §5.1, Р-870-14):
+   * the live entry of the key queue in the state of the highest priority —
+   * `conflict` > `failed` > `unknown` > `pending` (`queued` shows as
+   * `pending`); of equals, the older.
+   */
+  const shownEntry = (object: ObjectName, key: Key) => {
+    let shown: JournalEntry | undefined
+    for (const entry of queueOf(object, key)?.entries ?? []) {
+      // Строга нерівність: за рівного пріоритету лишається старший запис.
+      if (shown === undefined || RANK[entry.state] > RANK[shown.state])
+        shown = entry
+    }
+    return shown
+  }
   // Власна мутація чи відкладений суд (Р-797-1): одне місце, з якого B2
   // читає, чи ключ ще належить журналу.
   const pending = (queue: WriteQueue | undefined) =>
@@ -2886,7 +2911,7 @@ export function createOverlay(deps: {
       lineDelta("removeLine", object, owner, section, line, {}),
 
     mutationOf(object, key, e) {
-      const entry = entryOf(object, key)
+      const entry = shownEntry(object, key)
       if (entry === undefined) return undefined
       const flags = `${e.removed !== undefined}/${e.stale.hidden !== undefined}`
       let view = entry.views.get(flags)
