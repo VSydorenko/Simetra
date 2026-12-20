@@ -11,6 +11,7 @@ import {
   signalsConfig,
 } from "./server/config"
 import { withAgentEntry } from "./server/agent-entry"
+import { journal } from "./server/journal"
 import { withAgentOauth } from "./server/agent-oauth/mount"
 import { assertAuthStartable } from "./server/start-checks"
 import { BodyTooLarge, bodyExceeded, limitBody } from "./server/body-limit"
@@ -23,7 +24,11 @@ import { serverHash } from "./server/runtime"
 import "./server/data-fn"
 
 // Відмова старту (`docs/architecture/host-template.md` «Будова»): хибне
-// оточення має зупинити сервер при імпорті entry, а не першим запитом
+// оточення має зупинити сервер при імпорті entry, а не першим запитом.
+//
+// Рівень журналу перевіряється тут, як решта конфігу; `journal.full-mode`
+// видається на старті процесу
+journal()
 appOrigin()
 authSecret()
 agentOauthKeys()
@@ -45,7 +50,18 @@ type Fetch<Rest extends unknown[]> = (
  * пропускає асети, а `POST /assets/*` теж доходить до межі тіла: тіло й
  * заголовок завжди несуть той самий `requestId`.
  */
-function refusal(requestId: string): Response {
+function refusal(requestId: string, request: Request): Response {
+  journal().host(
+    "host.data-refusal",
+    "info",
+    {
+      code: "command.invalid",
+      http: { status: 413 },
+      attributes: { reason: LIMIT_REASONS.payloadTooLarge },
+    },
+    undefined,
+    request
+  )
   return Response.json(
     {
       ok: false,
@@ -147,15 +163,14 @@ export function createEntryFetch<Rest extends unknown[]>(inner: Fetch<Rest>) {
   return async (request: Request, ...rest: Rest): Promise<Response> => {
     // Один `requestId` на запит, до межі тіла; значення клієнта не діє
     const requestId = crypto.randomUUID()
+    // Копія з `requestId` межі: з неї журнал бере поля запиту відмови
+    const bounded = withBoundaryHeaders(request, requestId)
     let limited: Request
     try {
-      limited = limitBody(
-        withBoundaryHeaders(request, requestId),
-        PAYLOAD_MAX_BYTES
-      )
+      limited = limitBody(bounded, PAYLOAD_MAX_BYTES)
     } catch (error) {
       if (error instanceof BodyTooLarge) {
-        return decorate(request, refusal(requestId), requestId)
+        return decorate(request, refusal(requestId, bounded), requestId)
       }
       throw error
     }
@@ -164,12 +179,12 @@ export function createEntryFetch<Rest extends unknown[]>(inner: Fetch<Rest>) {
       response = await inner(limited, ...rest)
     } catch (error) {
       if (error instanceof BodyTooLarge || bodyExceeded(limited)) {
-        return decorate(request, refusal(requestId), requestId)
+        return decorate(request, refusal(requestId, bounded), requestId)
       }
       throw error
     }
     if (bodyExceeded(limited)) {
-      return decorate(request, refusal(requestId), requestId)
+      return decorate(request, refusal(requestId, bounded), requestId)
     }
     return decorate(request, response, requestId)
   }

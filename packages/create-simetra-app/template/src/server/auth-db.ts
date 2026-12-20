@@ -1,5 +1,6 @@
 import { Pool } from "pg"
 import { requiredEnv } from "./config"
+import { journal } from "./journal"
 
 /**
  * Параметри пула Better Auth. `search_path` ставиться опцією з'єднання, а не
@@ -23,7 +24,9 @@ export function getAuthPool(): Pool {
   if (pool === undefined) {
     pool = new Pool(authPoolConfig())
     // Обрив вільного з'єднання без слухача валить процес (див. `runtime.ts`)
-    pool.on("error", (error) => console.error("[simetra] auth pool", error))
+    pool.on("error", (error) =>
+      journal().host("host.auth-pool", "error", undefined, error)
+    )
   }
   return pool
 }

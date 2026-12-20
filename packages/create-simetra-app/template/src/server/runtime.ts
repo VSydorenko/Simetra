@@ -8,6 +8,7 @@ import { wrapDatabase } from "#instrument"
 import runtimeCatalog from "../../generated/runtime-catalog.json"
 import { requiredEnv } from "./config"
 import { defer } from "./defer"
+import { journal } from "./journal"
 
 /** Хеш каталогу сервера: його несе кожна відповідь, і відмови до обробника теж. */
 export const serverHash: string = runtimeCatalog.snapshotHash
@@ -22,7 +23,9 @@ function getPool(): Pool {
     })
     // Без слухача обрив вільного з'єднання (рестарт бази) — необроблена
     // подія `error`, що валить процес; пул сам замінить з'єднання
-    pool.on("error", (error) => console.error("[simetra] runtime pool", error))
+    pool.on("error", (error) =>
+      journal().host("host.runtime-pool", "error", undefined, error)
+    )
   }
   return pool
 }
@@ -39,6 +42,7 @@ export function getRuntime(): Promise<Runtime> {
     database: wrapDatabase(fromPgPool(getPool())),
     catalog: runtimeCatalog,
     defer,
+    diagnostics: journal().sink,
   }).catch((error: unknown) => {
     // Невдалий старт не кешується: наступний запит пробує ще раз
     runtime = undefined
@@ -50,7 +54,7 @@ export function getRuntime(): Promise<Runtime> {
 /** Обробник даних над єдиним рантаймом. */
 export function getDataHandler(): Promise<DataHandler> {
   handler ??= getRuntime().then(
-    (ready) => createDataHandler(ready),
+    (ready) => createDataHandler(ready, { diagnostics: journal().sink }),
     (error: unknown) => {
       handler = undefined
       throw error

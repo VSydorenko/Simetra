@@ -489,7 +489,25 @@ const dataErrorConfig = {
   },
 }
 
+// Журнал T0–T6: `console.*` у production-коді — дефект, подія йде через
+// `DiagnosticSink`/`emitDiagnostic` (Р-Ж4-11). Винятки — `ignores`, не
+// коментарі: файл-приймач за замовчуванням і рантайм T4 до Ж5 #877.
+const noConsoleConfig = {
+  files: ["src/**/*.{ts,tsx,mts,cts}"],
+  ignores: [
+    ...PURITY_IGNORES,
+    // Типовий приймач T3: єдине місце, де подію пишуть у `console.error`
+    "src/server/default-sink.ts",
+    // Ж5 #877: журнал рантайму даних T4 ще пише в `console.warn`
+    "src/data/runtime/runtime.ts",
+  ],
+  rules: {
+    "no-console": "error",
+  },
+}
+
 export const tierZoneConfigs = [
+  noConsoleConfig,
   ...tierConfigs,
   listImportConfig,
   ...uiRuleConfigs,

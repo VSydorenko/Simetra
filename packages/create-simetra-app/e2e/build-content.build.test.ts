@@ -50,14 +50,18 @@ const MARKERS = [
 /**
  * Серверний код, якого в клієнтських асетах бути не може (клієнтський граф
  * імпортує `data-transport.ts`, тож серверні імпорти можуть протекти разом із ним). Маркери — рядки, що переживають мініфікацію:
- * назва змінної пулу, рядок журналу помилки пулу, текст помилки драйвера `pg` і
- * назва секрету Better Auth.
+ * назва змінної пулу, текст помилки драйвера `pg`, назва секрету Better Auth,
+ * назва внутрішнього заголовка `requestId` (є лише в серверному entry й
+ * `request-context.ts`) і два рядки коду журналу: змінна рівня (живе лише в
+ * `journal.ts`) та назва події помилки маршруту (лише в `route-error.ts`).
  */
 const SERVER_MARKERS = [
   "SIMETRA_RUNTIME_DATABASE_URL",
-  "[simetra] runtime pool",
+  "x-simetra-request-id",
   "Connection terminated unexpectedly",
   "BETTER_AUTH_SECRET",
+  "SIMETRA_JOURNAL_LEVEL",
+  "host.route-error",
 ]
 
 /**
@@ -102,6 +106,15 @@ describe("production build content", () => {
       centrifugeInServer: {},
       serverInClient: {},
     })
+    // Кожен серверний маркер справді є в серверному бандлі: інакше «відсутній
+    // у клієнтському» нічого б не довело (маркер, якого немає ніде, не бачить витоку)
+    const server = await findNeedles(
+      join(dir, ".output/server"),
+      SERVER_MARKERS
+    )
+    expect([...new Set(Object.values(server).flat())].sort()).toEqual(
+      [...SERVER_MARKERS].sort()
+    )
     // Позитивний контроль маркера: у клієнтських асетах `centrifuge` є, тож
     // порожній серверний результат означає відсутність модуля, а не сліпий маркер
     const client = await findNeedles(
@@ -135,15 +148,20 @@ console.log(typeof Centrifuge)
 
   it("the server-in-client check finds a server import in the client graph (negative control)", async () => {
     const dir = await copyTemplate("server-in-client")
-    // Клієнтський маршрут тягне серверний модуль із пулом і каталогом рантайму
+    // Клієнтський маршрут тягне серверний модуль із пулом і каталогом рантайму,
+    // заголовок `requestId` і назву події журналу. Вираз вживає самі сталі, а не
+    // `createServerOnlyFn`: компілятор Start вирізає тіло такої обгортки, і
+    // маркер зник би сам, а не через гейт
     await mkdir(join(dir, "src/routes"), { recursive: true })
     await writeFile(
       join(dir, "src/routes/server-leak.tsx"),
       `import { createFileRoute } from "@tanstack/react-router"
 import { getDataHandler, serverHash } from "../server/runtime"
 import { verifySession } from "../server/auth"
+import { REQUEST_ID_HEADER } from "../server/request-context"
+import { ROUTE_ERROR_EVENT } from "../server/route-error"
 export const Route = createFileRoute("/server-leak")({
-  component: () => <p>{serverHash}{typeof verifySession}{typeof getDataHandler}</p>,
+  component: () => <p>{serverHash}{typeof verifySession}{typeof getDataHandler}{REQUEST_ID_HEADER}{ROUTE_ERROR_EVENT}</p>,
 })
 `
     )

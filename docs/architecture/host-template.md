@@ -158,6 +158,64 @@ dev-check` над тим самим DSN ([глосарій](../GLOSSARY.md) «Б
   поточного рантайму. `onStaleClient` вмикає банер оновлення.
 - **`defer`** бере `waitUntil` поточного запиту на кожен виклик.
 
+## Журнал
+
+Шаблон — єдиний приймач технологічного журналу процесу: події платформи й
+власні події `host.*` проходять через `journal()` (`src/server/journal.ts`).
+Контракт, модель OpenTelemetry і безпека — [спека «Хост»](../superpowers/specs/2026-12-18-tech-journal-host-design.md)
+§5.5; правила полів — скіл `tech-journal`. Тут лише те, що оператор бачить у
+шаблоні.
+
+- **Приймач.** Без змінних експортера — один JSON-рядок на подію в stdout
+  (`process.stdout.write`); з `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` чи
+  `OTEL_EXPORTER_OTLP_ENDPOINT` — OTLP/HTTP JSON через `fetch`, без SDK.
+  Збій приймача й експорту журнал поглинає: він не ламає запит і старт.
+- **Змінні.** `SIMETRA_JOURNAL_LEVEL` (`debug`, `info`, `warn`, `error`;
+  порожня — `info`) відсікає події нижчого рівня; недійсне значення
+  відмовляє старт із кодом `journal.level-invalid`. Повний режим (причина
+  для оператора в записі) вмикає лише `SIMETRA_JOURNAL_FULL=1`; про це
+  процес пише `journal.full-mode` на старті.
+- **Черга OTLP.** Обмежена, з окремою часткою для подій браузера; переповнення
+  відкидає новий запис і лічиться в `journal.dropped`; пакет зі збою не
+  повторюється, збій — `journal.export-failed`, щонайбільше раз на хвилину.
+- **Події шаблону.** Ім'я — контракт для оператора; нове ім'я — рядок тут.
+  Подія не несе значень; ім'я помилки в `attributes.error` — із закритого
+  переліку журналу. Події з запиту несуть `requestId` і трасові поля з
+  `contextFieldsOf`.
+
+| Подія | Рівень | Коли |
+| --- | --- | --- |
+| `host.runtime-pool` | `error` | помилка пулу `simetra_runtime` |
+| `host.auth-pool` | `error` | помилка пулу бази Better Auth |
+| `host.session` | `error` | збій читання сесії |
+| `host.data-function` | `error` | необроблений виняток Server Function даних |
+| `host.data-refusal` | `info` | відмова вартового походження чи межі тіла; відповідь, не збій |
+| `host.signal-tokens-unavailable` | `warn` | маршрут токенів сигналів відповів 503: див. нижче |
+| `host.signal-route` | `error` | інший збій маршруту сигналів |
+| `host.invitation` | `error` | збій запрошення; лише ім'я класу помилки, секрет запрошення не потрапляє й у повному режимі |
+| `host.agent-oauth-revoke` | `error` | збій відкликання в OAuth агентів |
+| `host.agent-oauth-sweep` | `error` | збій очищення сховища OAuth агентів |
+| `host.agent-oauth-ephemeral-keys` | `warn` | див. нижче |
+| `host.deferred` | `error` | збій відкладеного завдання `defer` |
+| `host.signals-key` | `warn` | ключі сигналів у перехідній фазі чи з вадою (`attributes.problem`) |
+| `host.route-error` | `error` | помилка збігу маршруту під SSR |
+
+Виклик інструмента агента — подія `agent.call` (опція `diagnostics` MCP-входу;
+типово `defaultSink`).
+
+**Ефемерні ключі agent-oauth.** Без `SIMETRA_AGENT_OAUTH_COOKIE_KEYS` і
+`SIMETRA_AGENT_OAUTH_SIGNING_KEY` (розробка) процес генерує ключі сам; після
+перезапуску видані токени й cookie недійсні, і клієнти ШІ мають підключитися
+знову. Подія `host.agent-oauth-ephemeral-keys` — одна на процес. У
+production задайте обидві змінні.
+
+**Ключі сигналів і 503.** Маршрути токенів сигналів відповідають 503, коли
+`SIMETRA_SIGNALS_KEYS` не має ключа підпису чи достатньо зрілого ключа
+(`signals.no-signing-key`, `signals.no-mature-key`). Подію
+`host.signals-key` видає старт, `host.signal-tokens-unavailable` — кожну
+таку відповідь, із `code` причини. Штатна фаза ротації — попередження, не
+помилка; правило ротації — [realtime](realtime.md) «Токени».
+
 ## Лінт споживача
 
 Код, що володіє пулом `simetra_runtime`, — домен довіри `runCommand`; лінт
@@ -172,7 +230,12 @@ dev-check` над тим самим DSN ([глосарій](../GLOSSARY.md) «Б
   обидва не вживають `createServerFn`; `#instrument` — лише точки з гранту;
 - `createRequire`, `import()` з нелітеральним аргументом, імпорт `scripts/` і
   тестового входу designer у `src/` — помилка; пакет оракула й
-  `simetra/*/testing` заборонені всьому шаблону.
+  `simetra/*/testing` заборонені всьому шаблону;
+- `no-console` — помилка в `src/server/**`, `src/server.ts`, `src/router.tsx`:
+  подію пише `journal().host(…)`. Винятки — файл `src/server/mail-dev.ts`
+  (dev-лист у термінал) і рядок гідратації `router.tsx`. Та сама заборона в
+  `packages/simetra/src` (`eslint.tier-zones.js`); винятки — `server/default-sink.ts`
+  і `data/runtime/runtime.ts`.
 
 ## Інваріанти
 

@@ -15,6 +15,7 @@ import {
 } from "./host-session"
 import { routeTree } from "./routeTree.gen"
 import { signalsConfig } from "./server/config"
+import { logRouteError } from "./server/route-error"
 import { sessionClaims } from "./server/session"
 import { clientSignals } from "./signals-client"
 import { ssrTransport } from "./server/ssr-transport"
@@ -124,6 +125,7 @@ export function getRouter() {
       } catch (error) {
         // Негідний знімок не валить гідратацію роутера: клієнт лишається без
         // даних, як анонімний
+        // eslint-disable-next-line no-console -- Ж5 #877: гідратація на клієнті ще без журналу
         console.error("[simetra] snapshot rejected", error)
         return
       }
@@ -141,9 +143,7 @@ export function getRouter() {
       await load(options)
     } finally {
       if (router.serverSsr !== undefined) {
-        sanitizeMatchErrors(router.state.matches, (error) =>
-          console.error("[simetra] route error", error)
-        )
+        sanitizeMatchErrors(router.state.matches, logRouteError)
       }
     }
   }
