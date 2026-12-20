@@ -86,10 +86,15 @@ export function wireFate(fact: RunFact): WriteFate {
 const heldFate = (attempt: ModelAttempt): WriteFate =>
   fateOfRun(facts.get(attempt)?.at(-1), attempt.sent)
 
-/** The fate the client holds after the last `run` of an attempt. */
+/**
+ * The fate the client holds after the last `run` of an attempt, from the
+ * facts alone — not through {@link wireFate}: a server stub that stamps the
+ * wrong fate must not pass with the same mistake in the judge.
+ */
 function fateOfRun(last: RunFact | undefined, sent: boolean): WriteFate {
   if (last === undefined) return sent ? "unknown" : "not_applied"
-  return wireFate(last)
+  if (!last.delivered) return "unknown"
+  return last.applied ? "applied" : "not_applied"
 }
 
 /** A `run` of one of `attempts` wrote on the server. */
