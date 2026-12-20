@@ -270,6 +270,8 @@ host-а) приймає `mutationId` необов'язково; без ньог�
 
 ### 5.3 B3 Розклад прибирання
 
+Нове лінт-правило шаблону змінює eslint-конфіг шаблону, спільний з UI-12 і Ж4: погодити з VISUAL-architect і chief-architect до плану B3.
+
 Прибирання платформних таблиць сьогодні лише операторське:
 `simetra.signal_outbox_prune(interval)` і, з B1, `simetra.mutation_receipt_prune(interval)`.
 Планувальника в T3 і в host-шаблоні немає, тож без оператора обидві таблиці
