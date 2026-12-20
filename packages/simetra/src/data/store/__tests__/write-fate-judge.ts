@@ -3,7 +3,7 @@ import type { MutationState } from "../types"
 import type { ModelAttempt } from "./journal-model"
 
 /*
- * Суддя долі запису в моделях журналу (П4-B §7.3, #880). Сервер моделі сам
+ * Суддя долі запису в моделях журналу (П4-B §7.3). Сервер моделі сам
  * записує, що сталося з кожним `run` спроби: чи застосовано запис і чи
  * дійшла відповідь. З цих фактів, а не з поля `fate` помилки клієнта, суддя
  * виводить стан відмови й дію `retry`; клієнтського `fateOf` і таблиці T0 він
@@ -11,7 +11,7 @@ import type { ModelAttempt } from "./journal-model"
  * літеральна.
  */
 
-// Коди, де той самий вхід може пройти пізніше без іншої дії (Р-880-7).
+// Коди, де той самий вхід може пройти пізніше без іншої дії (склад — журнал «Сервер» §5.3 «Повтор»).
 const RETRYABLE: ReadonlySet<string> = new Set([
   "command.unavailable",
   "command.timeout",
@@ -115,7 +115,7 @@ export const judgedState = (
       ? "conflict"
       : "failed"
 
-/** `retry` of a `failed` refusal: nothing written and the code retryable (Р-880-6). */
+/** `retry` of a `failed` refusal: nothing written and the code retryable. */
 export const judgedRetry = (attempt: ModelAttempt, code: string) =>
   heldFate(attempt) === "not_applied" && RETRYABLE.has(code)
 

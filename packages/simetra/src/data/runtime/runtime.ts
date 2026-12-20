@@ -444,7 +444,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   const send = async (request: RuntimeRequest): Promise<unknown> => {
     // Помилка запису несе долю ефекту (П4-B §7.3), читання — ні.
     const write = request.type === "run"
-    // Відмова до транспорту: `run` не пішов (рядок (д)).
+    // Відмова до транспорту: `run` не пішов.
     const unsent = (error: CommandError) =>
       new CommandFailure(write ? notSent(error) : error)
     // Відмова після передачі транспорту: доля — з того, що повернулось.
@@ -484,13 +484,13 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       throw sent({ code: "command.unavailable" }, "unknown")
     }
     // Відповідь, що прийшла після закриття, нікуди не йде (спека §11, інв. 12);
-    // `run` уже пішов, тож без `ok` його доля невідома (рядок (г)).
+    // `run` уже пішов, тож без `ok` його доля невідома.
     if (closedWith !== undefined)
       throw sent(
         closedWith,
         parsed.success && parsed.data.ok ? "applied" : "unknown"
       )
-    // Не-конверт — те саме, що виняток транспорту (рядок (б)): до хешу й
+    // Не-конверт — те саме, що виняток транспорту: до хешу й
     // зміни сесії він не доходить.
     if (!parsed.success) {
       log({ kind: "transport-failed", error: parsed.error })

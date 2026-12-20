@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { retryAfter } from "./write-fate-judge"
 
-// Суддя `retry` моделей журналу (Р-880-6) за фактами `run` спроби. Запобіжник
+// Суддя `retry` моделей журналу за фактами `run` спроби. Запобіжник
 // судді: `run` надіслано, а факту про нього немає (`undefined`) — доля
 // `unknown`, не `not_applied`, тож суддя ніколи не вимагає `retry` наосліп.
 describe("retryAfter: the judge of retry over the runs of an attempt", () => {

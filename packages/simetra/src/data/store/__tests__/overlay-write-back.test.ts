@@ -1091,7 +1091,7 @@ describe("the table of refusals of a write (§7.3)", () => {
     readonly actions: readonly string[]
     /**
      * `retry` holds an action: nothing written (`not_applied`) and a code of
-     * the T0 retryable table (Р-880-6); otherwise the input has to change.
+     * the T0 retryable table; otherwise the input has to change.
      */
     readonly retry: boolean
   }

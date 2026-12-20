@@ -535,12 +535,12 @@ describe("the type keeps the values of a hidden row out of reach", () => {
 })
 
 /*
- * І-880-6: `retry` лише за `not_applied` і кодом таблиці повторюваних кодів
- * T0 (Р-880-6) — у мутації рядка й у мутації поля (та сама функція й умова).
+ * `retry` лише за `not_applied` і кодом таблиці повторюваних кодів
+ * T0 (client-data.md «Дії мутації в рядку») — у мутації рядка й у мутації поля (та сама функція й умова).
  * Повторюваний код з долею `applied` чи `unknown` — стан `unknown` без
  * `retry`; неповторюваний з `not_applied` — `failed` з `retry: undefined`.
  */
-describe("retry by the fate and the retryable code (І-880-6)", () => {
+describe("retry by the fate and the retryable code", () => {
   it.each([
     [
       "applied, unavailable",

@@ -144,7 +144,7 @@ export interface JudgedCall {
   readonly refused: () => boolean
   /** What the server answered each `run` of its current attempt (`undefined` — not yet). */
   readonly attemptRuns: () => readonly (string | undefined)[]
-  /** The fate judge: its refusal offers `retry` — nothing written, a retryable code (Р-880-6). */
+  /** The fate judge: its refusal offers `retry` — nothing written, a retryable code (client-data.md «Помилки»). */
   readonly retryable: () => boolean
 }
 

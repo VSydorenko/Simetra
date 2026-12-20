@@ -1289,8 +1289,9 @@ describe("createDataHandler: steps 4–6", () => {
     }
   )
 
-  // І-880-4 (серверна половина): `create` зафіксовано, кодування рядка
-  // відповіді падає — помилка несе `applied`, тож клієнт не повторить запис.
+  // `create` зафіксовано, кодування рядка відповіді падає — помилка несе
+  // `applied`, тож клієнт не повторить запис (серверна половина; клієнтська —
+  // `write-fate-state.test.ts`).
   it("a committed create whose row fails to encode is command.internal with fate applied", async () => {
     const { runtime, db } = await harness()
     const log = handlerRecorder()
@@ -1318,7 +1319,7 @@ describe("createDataHandler: steps 4–6", () => {
     expect(log.causes()).toHaveLength(1)
   })
 
-  // Р-880-11: запит уже передано методу — відмову, долі якої не прочитати,
+  // Правило безпеки (журнал «Сервер» §5.3): запит уже передано методу — відмову, долі якої не прочитати,
   // обробник не робить `not_applied`.
   it.each<[string, () => unknown, string]>([
     ["a revoked Proxy", revoked, "command.internal"],
