@@ -320,6 +320,28 @@ describe("messages catalog", () => {
         },
       },
       {
+        code: "form.standard-section-column",
+        params: { section: "delta", name: "archetype" },
+        en: {
+          message: [
+            'Column "archetype"',
+            'table "delta"',
+            "standard tabular section",
+          ],
+          hint: [
+            "Columns of a standard tabular section are not addressed",
+            'Remove the column element from table "delta"',
+          ],
+        },
+        uk: {
+          message: ['Колонку "archetype"', 'table "delta"', "стандартною"],
+          hint: [
+            "Колонки стандартної табличної частини не адресуються",
+            'Приберіть елемент column з table "delta"',
+          ],
+        },
+      },
+      {
         code: "interface.target-kind",
         params: {
           role: "presentation.component",

@@ -49,6 +49,7 @@ function elementReferences(obj: unknown): FoundElementReference[] {
       owner: query.object,
       role: "component.keyAttribute",
       required: true,
+      model: true,
     })
   )
 }

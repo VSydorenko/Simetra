@@ -174,7 +174,7 @@ export function presentationElementReferences(
     role: ReferenceRole,
     extra: Partial<FoundElementReference> = {}
   ) => {
-    found.push({ pointer, name, role, required: true, ...extra })
+    found.push({ pointer, name, role, required: true, model: true, ...extra })
   }
   const condition = (tree: VisibleWhen | undefined, pointer: string) => {
     if (tree === undefined) return

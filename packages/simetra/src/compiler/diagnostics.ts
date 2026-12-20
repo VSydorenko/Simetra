@@ -87,6 +87,7 @@ export const COMPILER_RULES = [
   "reference.unresolved",
   "reference.ambiguous",
   "form.element-duplicate",
+  "form.standard-section-column",
   "interface.target-kind",
   "customTable.column-unknown",
   "customTable.index-derived-column",

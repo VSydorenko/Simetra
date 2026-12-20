@@ -2355,6 +2355,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Шар форми адресує ${p.element} за id елемента моделі, тож у ${p.element === "table" ? "однієї ТЧ" : "одного реквізиту"} один ${p.element}: приберіть повторний елемент.`,
     },
   },
+  "form.standard-section-column": {
+    en: (p) =>
+      `Column "${p.name}" is placed under table "${p.section}", a standard tabular section`,
+    uk: (p) =>
+      `Колонку "${p.name}" розміщено під table "${p.section}" — стандартною табличною частиною`,
+    hint: {
+      en: (p) =>
+        `Columns of a standard tabular section are not addressed: the table shows them in the standard order. Remove the column element from table "${p.section}".`,
+      uk: (p) =>
+        `Колонки стандартної табличної частини не адресуються: таблиця показує їх у стандартному порядку. Приберіть елемент column з table "${p.section}".`,
+    },
+  },
   "interface.target-kind": {
     en: (p) =>
       `${p.role} names ${p.kind} "${p.name}", but the target must be ${interfaceTargetOf(p.role)}`,

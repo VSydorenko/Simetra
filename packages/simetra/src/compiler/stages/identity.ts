@@ -108,6 +108,8 @@ interface Namespace {
    * фізичних імен перевіряє стадія 4 у межах таблиці.
    */
   uniqueLabels?: true
+  /** Простір колонок рядка ТЧ з файлу: сама ТЧ. */
+  section?: Element
 }
 
 interface NamedElement {
@@ -1018,6 +1020,7 @@ function namespacesOf(
       styled: true,
       reserved: sectionColumns,
       elements: elementsAt(section.element, "attributes", section.pointer),
+      section: section.element,
     })
   }
 
@@ -1059,7 +1062,9 @@ function namespacesOf(
  * 3–4 читають індекс, а не ім'я вдруге, а перейменування колонки чи реквізиту
  * цілі бачить каскад. Колонку чужого об'єкта шукаємо лише в таблиці: ціль без
  * таблиці звітує стадія 4 (`reference.not-referenceable`), а невідома ціль —
- * `reference.unresolved`.
+ * `reference.unresolved`. Посилання на елемент моделі (`model`: подання,
+ * ключ запиту читання) читають таблицю імен моделі (`modelNames`), фізичні
+ * ролі — таблицю колонок (`columnTable`) до #906.
  */
 function resolveElementReferences(
   object: ParsedObject,
@@ -1078,7 +1083,21 @@ function resolveElementReferences(
     if (!tables.has(target)) tables.set(target, columnTable(target, style))
     return tables.get(target)
   }
-  for (const { pointer, name, owner, role, section, of, required } of found) {
+  const models = new Map<ParsedObject, ModelNames | undefined>()
+  const modelOf = (target: ParsedObject) => {
+    if (!models.has(target)) models.set(target, modelNames(target, style))
+    return models.get(target)
+  }
+  for (const {
+    pointer,
+    name,
+    owner,
+    role,
+    section,
+    of,
+    required,
+    model,
+  } of found) {
     const target =
       owner === undefined
         ? object
@@ -1100,14 +1119,28 @@ function resolveElementReferences(
     ) {
       continue
     }
+    const names = model === true ? modelOf(target) : undefined
+    // Колонки стандартної ТЧ не адресуються (спека UI-1 §5.1): її id
+    // синтетичний, а id колонки від нього мав би два роздільники.
+    if (section !== undefined && names?.standardSections.has(section)) {
+      diagnostics.push(
+        diagnostic("form.standard-section-column", object.file, pointer, {
+          section,
+          name,
+        })
+      )
+      continue
+    }
     const table =
-      of === "tabularSection"
-        ? sectionNames(target)
+      model === true
+        ? of === "tabularSection"
+          ? names?.sections
+          : section === undefined
+            ? names?.fields
+            : names?.rows.get(section)
         : of === "customAction"
           ? actionNames(target)
-          : section === undefined
-            ? tableOf(target)
-            : sectionTable(target, section, style)
+          : tableOf(target)
     if (table === undefined) continue
     if (!table.has(name)) {
       if (required === true) {
@@ -1153,25 +1186,89 @@ function resolveElementReferences(
   }
 }
 
+/** Імена елементів моделі об'єкта за роллю в поданні → id елемента. */
+interface ModelNames {
+  /** Поля шапки: реквізити й стандартні колонки, поліморфні теж. */
+  fields: Map<string, string | undefined>
+  /** ТЧ з файлу й стандартні ТЧ. */
+  sections: Map<string, string | undefined>
+  standardSections: Set<string>
+  /** Колонки рядка ТЧ з файлу за іменем ТЧ. */
+  rows: Map<string, Map<string, string | undefined>>
+}
+
 /**
- * Імена ТЧ об'єкта: ТЧ з файлу несуть id, стандартна ТЧ id не має (імені
- * досить, щоб не звітувати «невідомо»; резолвити нічого).
+ * Таблиця імен елементів моделі — над тими самими просторами імен, що й
+ * перевірка імен (`namespacesOf`), а не над власним переліком: що є ім'ям
+ * елемента, вирішує один власник (Р4.1). Id — як у моделі: оголошений
+ * елемент — свій UUID; стандартний, поліморфна пара й стандартна ТЧ —
+ * синтетичний id від об'єкта (`elementColumns`, `objectEntity`); стандартна
+ * колонка рядка ТЧ з файлу — від id ТЧ. Дії імені поля чи ТЧ не дають.
+ * Без стилю проєкту логічні імена стандартних елементів невідомі — таблиці
+ * немає, а про проєкт звітує стадія 1.
  */
-function sectionNames(
-  object: ParsedObject
-): Map<string, string | undefined> | undefined {
-  // Вид без ТЧ (прийнята таблиця) має порожній перелік, а не «немає»: ім'я
-  // `table.section` тоді невідоме й звітується, а не мовчки пропускається.
-  const names = new Map<string, string | undefined>()
-  if (KIND_REGISTRY[object.kind].tabularSectionColumns === undefined) {
-    return names
-  }
+function modelNames(
+  object: ParsedObject,
+  style: AttributeCase | undefined
+): ModelNames | undefined {
+  const def = KIND_REGISTRY[object.kind]
   const data = object.data as Element
-  for (const section of (data.tabularSections as Element[] | undefined) ?? []) {
-    names.set(
-      String(section.name),
-      typeof section.id === "string" ? section.id : undefined
-    )
+  if (
+    style === undefined &&
+    (def.standardColumns(data, undefined).length > 0 ||
+      (def.standardTabularSections?.(data) ?? []).length > 0 ||
+      (def.tabularSectionColumns?.(data) ?? []).length > 0)
+  ) {
+    return undefined
+  }
+  const idOf = (element: Element) =>
+    typeof element.id === "string" ? element.id : undefined
+  const synthetic = (
+    ownerId: string | undefined,
+    element: { logicalName: string }
+  ) => (ownerId === undefined ? undefined : standardElementId(ownerId, element))
+  const names: ModelNames = {
+    fields: new Map(),
+    sections: new Map(),
+    standardSections: new Set(),
+    rows: new Map(),
+  }
+  const [main, ...rest] = namespacesOf(object, style)
+  if (main === undefined) return names
+  if (style !== undefined) {
+    for (const column of main.reserved) {
+      names.fields.set(
+        standardLogicalName(column, style),
+        synthetic(object.id, column)
+      )
+    }
+    for (const section of main.reservedSections ?? []) {
+      const name = standardLogicalName(section, style)
+      names.sections.set(name, synthetic(object.id, section))
+      names.standardSections.add(name)
+    }
+  }
+  for (const named of main.elements) {
+    if (named.unlabelled) continue
+    const target = named.column ? names.fields : names.sections
+    target.set(String(named.element.name), idOf(named.element))
+  }
+  for (const namespace of rest) {
+    if (namespace.section === undefined) continue
+    const sectionId = idOf(namespace.section)
+    const row = new Map<string, string | undefined>()
+    if (style !== undefined) {
+      for (const column of namespace.reserved) {
+        row.set(
+          standardLogicalName(column, style),
+          synthetic(sectionId, column)
+        )
+      }
+    }
+    for (const named of namespace.elements) {
+      row.set(String(named.element.name), idOf(named.element))
+    }
+    names.rows.set(String(namespace.section.name), row)
   }
   return names
 }
@@ -1184,49 +1281,6 @@ function actionNames(object: ParsedObject): Map<string, string | undefined> {
       typeof action.id === "string" ? action.id : undefined,
     ])
   )
-}
-
-/**
- * Колонки ТЧ власника (контекст ТЧ у `FoundElementReference`): реквізити
- * ТЧ з файлу й стандартні колонки рядка. Невідома ТЧ — `undefined`: її
- * звітує посилання `table`, колонки під нею вдруге не звітують.
- */
-function sectionTable(
-  object: ParsedObject,
-  sectionName: string,
-  style: AttributeCase | undefined
-): Map<string, string | undefined> | undefined {
-  const def = KIND_REGISTRY[object.kind]
-  const data = object.data as Element
-  const section = ((data.tabularSections as Element[] | undefined) ?? []).find(
-    (candidate) => candidate.name === sectionName
-  )
-  if (section === undefined) return undefined
-  const standard = (def.tabularSectionColumns?.(data) ?? []).filter(
-    (column) => column.polymorphic === undefined
-  )
-  // Без стилю проєкту логічні імена стандартних колонок невідомі, тож
-  // «невідомого» імені не звітуємо (про стиль звітує стадія 1).
-  if (style === undefined && standard.length > 0) return undefined
-  const sectionId = typeof section.id === "string" ? section.id : undefined
-  const table = new Map<string, string | undefined>()
-  if (style !== undefined) {
-    for (const column of standard) {
-      table.set(
-        standardLogicalName(column, style),
-        sectionId === undefined
-          ? undefined
-          : standardElementId(sectionId, column)
-      )
-    }
-  }
-  for (const column of (section.attributes as Element[] | undefined) ?? []) {
-    table.set(
-      String(column.name),
-      typeof column.id === "string" ? column.id : undefined
-    )
-  }
-  return table
 }
 
 /**
