@@ -3,7 +3,9 @@ import type {
   DataRequest,
   DataResponse,
   DataTransport,
+  RunResponse,
   WireCommandError,
+  WireWriteError,
 } from "simetra/model"
 import { OBJECT_ID, catalogEntry } from "../../model/runtime/__tests__/entries"
 
@@ -35,6 +37,13 @@ export const ok = (value: unknown): DataResponse => ({
 })
 
 export const failed = (error: WireCommandError): DataResponse => ({
+  ok: false,
+  error,
+  serverHash: SERVER_HASH,
+})
+
+/** A refusal of a `run`: the write error carries its `fate`. */
+export const failedWrite = (error: WireWriteError): RunResponse => ({
   ok: false,
   error,
   serverHash: SERVER_HASH,

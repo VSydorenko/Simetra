@@ -5,7 +5,7 @@ import {
   type DataTransport,
   type WireCommandError,
 } from "simetra/model"
-import { failed, ok } from "../../__tests__/support"
+import { failed, failedWrite, ok } from "../../__tests__/support"
 import type { FakeSource } from "./fake-source"
 
 /*
@@ -24,8 +24,8 @@ export function serverTransport(fake: FakeSource) {
     const reply = replies.shift()
     if (reply instanceof Error) throw reply
     if (reply !== undefined) return reply
+    const { request } = body
     try {
-      const { request } = body
       const value =
         request.type === "run"
           ? await fake.server.run(
@@ -36,8 +36,14 @@ export function serverTransport(fake: FakeSource) {
             )
       return ok(value)
     } catch (error) {
-      if (error instanceof CommandFailure)
-        return failed(error.error as WireCommandError)
+      if (error instanceof CommandFailure) {
+        const refusal = error.error as WireCommandError
+        // Фейк відмовляє в транзакції з відкатом: запис не стався. Відповідь
+        // `run` без `fate` рантайм читав би як не-конверт (П4-B §7.3).
+        return request.type === "run"
+          ? failedWrite({ ...refusal, fate: "not_applied" })
+          : failed(refusal)
+      }
       throw error
     }
   }

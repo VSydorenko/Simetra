@@ -49,6 +49,7 @@ import {
   clientCatalog,
   controlledTransport,
   failed,
+  failedWrite,
   ok,
   sessionChanged,
 } from "./support"
@@ -1366,7 +1367,7 @@ describe("version check and the stale mark (client-data «Звірка сумі�
     const m = core.update(TASK, key(1), { title: "x" }, { expectedVersion: 1 })
     expect(await m.settled).toMatchObject({
       ok: false,
-      error: { code: "command.stale-client" },
+      error: { code: "command.stale-client", fate: "not_applied" },
     })
     await settle()
     expect(calls).toHaveLength(sent)
@@ -1530,8 +1531,18 @@ describe("version check and the stale mark (client-data «Звірка сумі�
     const handle = core.view(cardOf(1))
     handle.subscribe(() => {})
     await settle()
-    replies.push(sessionChanged())
+    // Сервер відмовляє до виклику методу: запис не стався.
+    replies.push(
+      failedWrite({
+        code: "command.unauthenticated",
+        reason: "session-changed",
+        fate: "not_applied",
+      })
+    )
     const m = core.update(TASK, key(1), { title: "x" }, { expectedVersion: 1 })
+    // Рантайм закривається раніше, ніж відповідь доходить до спроби: її
+    // осідає закриття (доля «передано без відповіді»); власну долю запиту
+    // перевіряє тест обгортки `send` нижче.
     expect(await m.settled).toMatchObject({
       ok: false,
       error: { code: "command.unauthenticated", reason: "session-changed" },

@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog, SourceAdapter } from "simetra/model"
 import { writerOf } from "simetra/data"
 import { DataRuntimeProvider, useRow } from "simetra/data/react"
-import { failed } from "../../../data/__tests__/support"
+import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import { JOURNAL_MAX } from "../../../data/store/types"
@@ -276,7 +276,10 @@ async function reach(
 ) {
   const save = await editAndSave(o, via, "mine")
   if (state === "conflict") await foreignChange(o, { title: "theirs" })
-  else o.wire.replies.push(failed({ code: "command.forbidden" }))
+  else
+    o.wire.replies.push(
+      failedWrite({ code: "command.forbidden", fate: "not_applied" })
+    )
   await save()
   expect(o.draft.current?.state ?? draftState(o.c)).toBe(state)
 }
@@ -583,7 +586,12 @@ describe("useCardDraft — запис", () => {
     type(o.c, "title", "bad")
     type(o.c, "notes", "kept")
     o.wire.replies.push(
-      failed({ code: "command.invalid", path: "title", pathKind: "attribute" })
+      failedWrite({
+        code: "command.invalid",
+        path: "title",
+        pathKind: "attribute",
+        fate: "not_applied",
+      })
     )
     click(o.c, "action.save")
     await flush()
@@ -616,7 +624,12 @@ describe("useCardDraft — запис", () => {
     const o = await opened()
     type(o.c, "title", "bad")
     o.wire.replies.push(
-      failed({ code: "command.invalid", path: "title", pathKind: "structural" })
+      failedWrite({
+        code: "command.invalid",
+        path: "title",
+        pathKind: "structural",
+        fate: "not_applied",
+      })
     )
     click(o.c, "action.save")
     await flush()
@@ -641,7 +654,9 @@ describe("useCardDraft — запис", () => {
   it("failed — «Повторити» шле мутацію ще раз і переносить базу", async () => {
     const o = await opened()
     type(o.c, "title", "again")
-    o.wire.replies.push(failed({ code: "command.forbidden" }))
+    o.wire.replies.push(
+      failedWrite({ code: "command.forbidden", fate: "not_applied" })
+    )
     click(o.c, "action.save")
     await flush()
     expect(draftState(o.c)).toBe("failed")
