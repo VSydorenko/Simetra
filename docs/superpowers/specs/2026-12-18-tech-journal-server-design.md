@@ -399,6 +399,15 @@ CommandRuntime` повертає вид того самого рантайму, 
 повтор наосліп може дати дубль; прочитай об'єкти за ключем (для id, який дає
 сервер, — за відмітними полями) і повтори лише відсутнє; код і `requestId`
 для оператора.
+Відоме обмеження: `outcomeOf(code, undefined)` дає результат коду, тож
+помилка запису без `fate` отримала б правило читання. Сьогодні виробники
+гарантують `fate` на записі: це тримають лінт-зона
+`packages/simetra/eslint.write-fate.js` і describe-інваріанти «every
+write-tool error carries fate» (`packages/simetra/src/server/__tests__/agent-tools.test.ts`)
+та «every write-tool error carries fate through callCatalog»
+(`packages/simetra/src/shell/mcp/__tests__/entry.test.ts`). «Помилка запису
+без `fate` → `verify` за типом» —
+[#922](https://github.com/VSydorenko/Simetra/issues/922).
 
 **`ctx.diagnose`.** Контекст хука отримує `diagnose({ name, severity,
 attributes? })` з іменем у просторі `app.`; подія йде в буфер виклику з
