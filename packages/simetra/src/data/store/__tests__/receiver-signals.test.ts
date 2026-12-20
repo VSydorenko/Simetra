@@ -495,6 +495,35 @@ describe("expected minimum version, new keys, sections and invalidate", () => {
     expect(list.getSnapshot().hasNewRows).toBe(false)
   })
 
+  // #897, ціна надгробка (а): доказ відсутності ключа без запису приймач
+  // читає як purge — підказка сигналу, чиє читання старше за доказ, гасне;
+  // сигнал, прочитаний після доказу, її ставить.
+  it("does not mark hasNewRows for a new key proven absent while its signal read is in flight; the next signal does", async () => {
+    const h = await open(keysView(key(1)))
+    const list = h.core.view({ kind: "full", object: TASK })
+    list.subscribe(() => {})
+    await settle()
+    h.fake.mode = "manual"
+    const v = h.fake.insert(TASK, taskValues(79))
+    emit(h, change("create", key(79), v))
+    await closeBatch()
+    expect(h.fake.pending).toHaveLength(1)
+    const { epochs } = coreInternals(h.core)
+    h.core.commit(
+      (w) =>
+        w.apply(TASK, { rows: [], absent: [key(79)] }, epochs.next(), null),
+      h.core.token()
+    )
+    h.fake.mode = "auto"
+    h.fake.deliverAll()
+    await settle()
+    expect(list.getSnapshot().hasNewRows).toBe(false)
+    const again = h.fake.edit(TASK, key(79), { title: "again" })
+    emit(h, change("update", key(79), again))
+    await closeBatch()
+    expect(list.getSnapshot().hasNewRows).toBe(true)
+  })
+
   it("re-reads the section of a mounted owner when the header version grows", async () => {
     const h = await open(keysView(key(1)))
     const lines = [{ ref: key(900), qty: 1, lineNumber: 1 }]

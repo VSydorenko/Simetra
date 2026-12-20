@@ -26,11 +26,12 @@ export interface DataWriter {
    * confirmed version the edit is based on. The shown row keeps its values
    * until the answer and has the state `pending`; `settled` resolves when
    * the attempt settles and never rejects. Throws synchronously, before the
-   * transport, only for a caller error: `TypeError` for a name outside the
-   * catalog, for the key or the version of the row in `values`, for an
-   * attribute the catalog does not let `update` write, or for `baseValues`
-   * that do not cover every field of `values`, `DataError`
-   * `data.version-required`. A refusal by the write
+   * transport, only for a caller error, as a `DataError`: `data.unknown-object`
+   * for a name outside the catalog, `data.field-not-writable` for the key or
+   * the version of the row in `values` or for an attribute the catalog does
+   * not let `update` write, `data.unknown-attribute` for a field the object
+   * does not declare, `data.base-values-incomplete` for `baseValues` that do
+   * not cover every field of `values`, `data.version-required`. A refusal by the write
    * state settles failed with its `DataError`, without the transport and
    * with the journal unchanged: `data.journal-full`. An update of a key
    * whose attempt is in flight waits in the key queue and starts once that
@@ -88,11 +89,13 @@ export interface DataWriter {
    * view with `include` shows the row's references as `null` until its next
    * re-read. A refusal
    * leaves the mutation in the journal with its state and actions. Throws
-   * synchronously only for a caller error: `TypeError` for a name outside the
-   * catalog, for the key or the version of the row in `values` or in
-   * `creatorMember`, for an attribute the catalog does not let `create`
-   * write in either, or for `creatorMember` on an object that is not a
-   * scope root with a creator;
+   * synchronously only for a caller error, as a `DataError`:
+   * `data.unknown-object` for a name outside the catalog,
+   * `data.field-not-writable` for the key or the version of the row in
+   * `values` or in `creatorMember`, or for an attribute the catalog does not
+   * let `create` write in either, `data.unknown-attribute` for a field the
+   * object does not declare, `data.creator-member-not-taken` for
+   * `creatorMember` on an object that is not a scope root with a creator;
    * `data.journal-full` settles failed without the transport.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
@@ -106,9 +109,9 @@ export interface DataWriter {
    * and states are those of `update`: a refusal leaves the mutation in the
    * journal with its state and actions, and a failed `markDeletion` is
    * replaced only by another one. Throws synchronously, before the
-   * transport, only for a caller error: `TypeError` for a name outside the
-   * catalog, `DataError` `data.version-required`; `data.journal-full`
-   * settles failed without the transport.
+   * transport, only for a caller error, as a `DataError`: `data.unknown-object`
+   * for a name outside the catalog, `data.version-required`;
+   * `data.journal-full` settles failed without the transport.
    * The confirmed row of the own write is judged once the key queue empties and no
    * refusal is left unresolved, as for `update`: a view whose filter refuses it drops the row without a
    * re-read.
@@ -134,8 +137,8 @@ export interface DataWriter {
    * the target) locally, without the transport, only when the row is
    * confirmed, already has the requested mark and the key has no own
    * mutation; otherwise it sends a `run` as the method does. Throws synchronously, before the transport, only for a
-   * caller error. A `TypeError` states a stable code in its text: an object
-   * outside the catalog (`data.perform-unknown-object`), a name that is not a
+   * caller error, as a `DataError` with a stable code: an object
+   * outside the catalog (`data.unknown-object`), a name that is not a
    * standard action (`data.perform-unknown-action`; custom actions arrive
    * with #816), a standard action the writer does not perform
    * (`data.perform-not-performable`), `delete` until #208
@@ -174,11 +177,14 @@ export interface DataWriter {
    * `section-unconfirmed`), the owner is removed or purged
    * (`owner-removed`), or the line already exists (`line-present`); a
    * version refusal is a `conflict` without a retry. Throws synchronously,
-   * before the transport, only for a caller error: `TypeError` for a name
-   * outside the catalog, for `values` that name the line id, owner or
+   * before the transport, only for a caller error, as a `DataError`:
+   * `data.unknown-object` for a name outside the catalog,
+   * `data.unknown-section` for a section the object does not declare,
+   * `data.field-not-writable` for `values` that name the line id, owner or
    * number, or for a field the line does not take (an attribute without
-   * `insert`: on the wire a line is its key and its insert attributes);
-   * `DataError` `data.tabular-incomplete` for an owner with neither the full
+   * `insert`: on the wire a line is its key and its insert attributes),
+   * `data.unknown-attribute` for a field the section does not declare;
+   * `data.tabular-incomplete` for an owner with neither the full
    * lines of the section in the store nor a held `section` view. An owner
    * that is `removed` settles `conflict` (`owner-removed`) instead.
    */
@@ -196,8 +202,8 @@ export interface DataWriter {
    * carries. The bases are checked against the line in the confirmed
    * section: a difference settles `conflict` (reason `fields`), a line that
    * is gone `conflict` (`line-missing`), both without the transport.
-   * `TypeError` also for `baseValues` that do not cover every field, and
-   * for a field without `update`: stricter than the server on purpose, which
+   * `data.base-values-incomplete` also for `baseValues` that do not cover
+   * every field, and `data.field-not-writable` for a field without `update`: stricter than the server on purpose, which
    * checks a line against the insert attributes only.
    */
   updateLine(
@@ -223,28 +229,98 @@ export interface DataWriter {
    * of its attributes' `defaultValue`, and the attributes that carry the
    * owning user, filled with the current user's id (none before the rights
    * snapshot arrives). Values the database computes (`now`, `today`,
-   * `newUuid`) stay out. A fresh object every call; `TypeError` for a name
-   * outside the catalog.
+   * `newUuid`) stay out. A fresh object every call; `data.unknown-object` for a
+   * name outside the catalog.
    */
   defaults(object: ObjectName): Values
 }
 
+const isPlain = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v)
+
+// Не-об'єкт, `null` і масив лишаються як є: їх відхиляє перевірка з кодом,
+// а копія приховала б вид помилки.
+const copy = <T>(v: T): T => (isPlain(v) ? ({ ...v } as T) : v)
+
+/**
+ * Опції запису: сам об'єкт і ті його поля, що самі є записами значень.
+ * Копія знімається одним проходом власних полів до будь-якої перевірки.
+ */
+function optionsOf<T>(options: T): T {
+  if (!isPlain(options)) return options
+  const out: Record<string, unknown> = { ...options }
+  for (const name of ["baseValues", "creatorMember"])
+    if (name in out) out[name] = copy(out[name])
+  return out as T
+}
+
+/**
+ * Ціль `perform`: рядок чи вибір рядків копіюється як є, а ціль `create`
+ * (`{ new: true, creatorMember }`) ще й знімає `creatorMember` — інакше
+ * перевірка й дріт прочитали б живий об'єкт викликача двічі.
+ */
+function targetOf(target: unknown): unknown {
+  const out = copy(target)
+  if (isPlain(out) && "creatorMember" in out)
+    out.creatorMember = copy(out.creatorMember)
+  return out
+}
+
+/** `payload` і його `values`, у тому ж виді, що дав викликач. */
+function payloadOf(payload: unknown): unknown {
+  if (!isPlain(payload)) return payload
+  const out: Record<string, unknown> = { ...payload }
+  if ("values" in out) out.values = copy(out.values)
+  return out
+}
+
 /**
  * Builds the writer of a core; `createDataRuntime` calls it once and keeps
- * the writer in the runtime handle.
+ * the writer in the runtime handle. The input of the caller (`values`,
+ * `baseValues`, `creatorMember`, `payload`, the targets of `perform`) is
+ * copied once here, on the public boundary: the core judges and journals only
+ * the copy, so a getter or a later change by the caller cannot make the check
+ * and the journal see different values.
  */
 export function createWriter(core: CoreSession): DataWriter {
+  const perform = core.perform as (
+    object: ObjectName,
+    action: string,
+    target: PerformTarget,
+    payload?: PerformPayload
+  ) => Mutation | readonly Mutation[]
   return Object.freeze({
     update: (object, id, values, options) =>
-      core.update(object, id, values, options),
-    create: (object, values, options) => core.create(object, values, options),
+      core.update(object, id, copy(values), optionsOf(options)),
+    create: (object, values, options) =>
+      core.create(object, copy(values), optionsOf(options)),
     markDeletion: (object, id, mark, options) =>
-      core.markDeletion(object, id, mark, options),
-    perform: core.perform,
+      core.markDeletion(object, id, mark, optionsOf(options)),
+    perform: ((
+      object: ObjectName,
+      action: string,
+      target: PerformTarget,
+      payload?: PerformPayload
+    ) =>
+      perform(
+        object,
+        action,
+        Array.isArray(target)
+          ? target.map(copy)
+          : (targetOf(target) as PerformTarget),
+        payloadOf(payload) as PerformPayload | undefined
+      )) as DataWriter["perform"],
     addLine: (object, owner, section, line, values) =>
-      core.addLine(object, owner, section, line, values),
+      core.addLine(object, owner, section, line, copy(values)),
     updateLine: (object, owner, section, line, values, options) =>
-      core.updateLine(object, owner, section, line, values, options),
+      core.updateLine(
+        object,
+        owner,
+        section,
+        line,
+        copy(values),
+        optionsOf(options)
+      ),
     removeLine: (object, owner, section, line) =>
       core.removeLine(object, owner, section, line),
     defaults: (object) => core.defaults(object),

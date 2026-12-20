@@ -42,6 +42,8 @@ export type DefectFlag =
   | "repeated-remove-keeps-epoch"
   /** A by-key read that finds no row changes nothing. */
   | "absent-row-ignored"
+  /** A "row absent" proof for a key without an entry writes no key tombstone. */
+  | "absence-unrecorded"
   /** The version memory is never trimmed. */
   | "unbounded-seen"
   /** `revalidate` re-reads the views through a full load. */

@@ -5,7 +5,7 @@ import type {
   OrderBy,
   RightsSnapshot,
 } from "simetra/model"
-import type { DataError } from "../errors"
+import type { DataError, DataStateCode } from "../errors"
 
 /** Logical object name: `"<kind>.<name>"`. */
 export type ObjectName = string
@@ -109,7 +109,10 @@ export type MutationResult =
    * write state before the transport — `DataError` `data.journal-full`
    * (P4-B spec §7.1).
    */
-  | { readonly ok: false; readonly error: CommandError | DataError }
+  | {
+      readonly ok: false
+      readonly error: CommandError | DataError<DataStateCode>
+    }
 
 /** One logical mutation of the data writer (P4-B spec §7.1). */
 export interface Mutation {
@@ -424,7 +427,7 @@ export type CloseReason =
 export interface ViewSnapshot {
   readonly status: "loading" | "ready" | "refreshing" | "error" | "purged"
   /** A server refusal, or a developer error found while loading (`data.full-too-large`). */
-  readonly error?: CommandError | DataError
+  readonly error?: CommandError | DataError<DataStateCode>
   readonly reason?: CloseReason | "access-changed"
   readonly rows: readonly RowView[]
   readonly hasNewRows: boolean
@@ -664,7 +667,7 @@ export interface CoreLimits {
   /**
    * The least age of a view's freshness mark for `resume()` to re-read it
    * (P4-B spec §6.3 «Частота»). The default is 15 s, but not above
-   * `revalidateIntervalMs`; an explicit value above it is a `TypeError`.
+   * `revalidateIntervalMs`; an explicit value above it is `DataError` `data.limit-order`.
    */
   readonly resumeMinIntervalMs: number
 }

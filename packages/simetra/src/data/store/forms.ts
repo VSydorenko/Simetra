@@ -4,6 +4,7 @@ import {
   type CatalogIndex,
   type MetadataRef,
 } from "simetra/model"
+import { DataError, ident, namesOf, what } from "../errors"
 import {
   checkFilterBudget,
   compareRows,
@@ -73,9 +74,10 @@ function canonical(value: unknown): string {
 
 /**
  * Validates a view spec and gives its form. Every refusal comes here, before
- * any request: an unknown object or section and a bad `include` are
- * `TypeError`; a `full` filter or order the core cannot evaluate is
- * `DataError` / `CommandFailure` from the evaluator.
+ * any request: an unknown object or section, a bad `include` and a `kind`
+ * outside the kinds of a view are a `DataError` of their code; a `full` filter
+ * or order the core cannot evaluate is `DataError` / `CommandFailure` from the
+ * evaluator.
  */
 export function formOf(ctx: FormContext, spec: ViewSpec): Form {
   const object = ctx.objectOf(spec.object)
@@ -95,7 +97,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
       }
     }
     case "card": {
-      const include = includeSteps(spec.object, entry, ctx.index, spec.include)
+      const include = includeSteps(entry, ctx.index, spec.include)
       return {
         spec,
         specKey: canonical([
@@ -113,7 +115,10 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
     }
     case "section":
       if (!entry.tabularSections.some((s) => s.name === spec.section)) {
-        throw new TypeError(`${spec.object}: unknown section ${spec.section}`)
+        throw new DataError(
+          "data.unknown-section",
+          what`view of ${ident(`${entry.kind}.${entry.name}`)}: the section name is not a section of the object; sections: ${namesOf(entry.tabularSections)}`
+        )
       }
       return {
         spec,
@@ -162,7 +167,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
           ],
         })
       }
-      const include = includeSteps(spec.object, entry, ctx.index, spec.include)
+      const include = includeSteps(entry, ctx.index, spec.include)
       return {
         spec,
         specKey: canonical([
@@ -179,5 +184,12 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         include,
       }
     }
+    // Вигляд із JS чи через каст: `kind` поза набором. Значення `kind` у
+    // `what` не йде — це вхід викликача (Р-871-10).
+    default:
+      throw new DataError(
+        "data.view-spec-invalid",
+        what`a view spec has a kind outside the kinds of a view`
+      )
   }
 }

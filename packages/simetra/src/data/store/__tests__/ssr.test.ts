@@ -547,6 +547,16 @@ describe("hydrate", () => {
       }),
     ],
     [
+      "a view of an unknown kind",
+      (s: CoreSnapshot) => ({
+        ...s,
+        subsets: s.subsets.map((sub) => ({
+          ...sub,
+          spec: { ...sub.spec, kind: "nope" },
+        })),
+      }),
+    ],
+    [
       "a layout out of the slots",
       (s: CoreSnapshot) => ({
         ...s,
@@ -572,21 +582,44 @@ describe("hydrate", () => {
         },
       }),
     ],
-  ])("refuses %s with a TypeError and writes nothing", async (_, break_) => {
+  ])(
+    "refuses %s with data.snapshot-invalid and writes nothing",
+    async (_, break_) => {
+      const { core, fake } = setup()
+      seed(fake, 1, 2)
+      watch(core.view(keysView(1, 2)))
+      await settle()
+      const snapshot = through(core.dehydrate())
+      const next = coreOver(fake)
+      expect(() => next.core.hydrate(break_(snapshot) as CoreSnapshot)).toThrow(
+        expect.objectContaining({ code: "data.snapshot-invalid" })
+      )
+      expect(next.inspect.rowCount()).toBe(0)
+      expect(heldSpecs(next.core)).toEqual([])
+      // Отказ не витрачає гідратацію: правильний знімок ще береться.
+      next.core.hydrate(snapshot)
+      expect(heldSpecs(next.core)).toHaveLength(1)
+    }
+  )
+
+  it("names the part of the snapshot, never its strings", async () => {
     const { core, fake } = setup()
     seed(fake, 1, 2)
     watch(core.view(keysView(1, 2)))
     await settle()
     const snapshot = through(core.dehydrate())
     const next = coreOver(fake)
-    expect(() => next.core.hydrate(break_(snapshot) as CoreSnapshot)).toThrow(
-      TypeError
-    )
-    expect(next.inspect.rowCount()).toBe(0)
-    expect(heldSpecs(next.core)).toEqual([])
-    // Отказ не витрачає гідратацію: правильний знімок ще береться.
-    next.core.hydrate(snapshot)
-    expect(heldSpecs(next.core)).toHaveLength(1)
+    let error: unknown
+    try {
+      next.core.hydrate({
+        ...snapshot,
+        objects: { "Catalog.NAME-FROM-SNAPSHOT": { epoch: null, slots: [] } },
+      })
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toMatchObject({ code: "data.snapshot-invalid" })
+    expect((error as Error).message).not.toContain("NAME-FROM-SNAPSHOT")
   })
 
   it("is taken once, and only into a core without views", async () => {
@@ -598,11 +631,15 @@ describe("hydrate", () => {
 
     const hydrated = coreOver(fake)
     hydrated.core.hydrate(snapshot)
-    expect(() => hydrated.core.hydrate(snapshot)).toThrow(TypeError)
+    expect(() => hydrated.core.hydrate(snapshot)).toThrow(
+      expect.objectContaining({ code: "data.hydrate-not-fresh" })
+    )
 
     const busy = coreOver(fake)
     watch(busy.core.view(keysView(2)))
-    expect(() => busy.core.hydrate(snapshot)).toThrow(TypeError)
+    expect(() => busy.core.hydrate(snapshot)).toThrow(
+      expect.objectContaining({ code: "data.hydrate-not-fresh" })
+    )
     expect(busy.inspect.rowCount()).toBe(0)
   })
 
@@ -620,7 +657,9 @@ describe("hydrate", () => {
     await settle()
     expect(fake.log.length).toBe(before)
     expect(next.inspect.rowCount()).toBe(0)
-    expect(() => next.core.dehydrate()).toThrow(TypeError)
+    expect(() => next.core.dehydrate()).toThrow(
+      expect.objectContaining({ code: "data.dehydrate-closed" })
+    )
   })
 })
 
@@ -897,7 +936,7 @@ describe("a hydrated view first shown after the reconciliation", () => {
 })
 
 describe("dehydrate after a write", () => {
-  it("throws a TypeError while the journal of mutations is not empty and writes nothing", async () => {
+  it("throws data.dehydrate-after-write while the journal of mutations is not empty and writes nothing", async () => {
     const { core, fake } = setup()
     seed(fake, 1, 1)
     watch(core.view(keysView(1)))
@@ -910,7 +949,9 @@ describe("dehydrate after a write", () => {
       { title: "x" },
       { expectedVersion: version }
     )
-    expect(() => core.dehydrate()).toThrow(TypeError)
+    expect(() => core.dehydrate()).toThrow(
+      expect.objectContaining({ code: "data.dehydrate-after-write" })
+    )
     expect(fake.log.length).toBe(rows)
     await mutation.settled
     await settle()

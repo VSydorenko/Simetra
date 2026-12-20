@@ -4,7 +4,13 @@ export {
   type ServerFunctionAdapter,
 } from "./adapter"
 export { writerOf, type DataWriter } from "./data-writer"
-export { DataError, type DataErrorCode } from "./errors"
+export {
+  DataError,
+  isDataCallerCode,
+  type DataCallerCode,
+  type DataErrorCode,
+  type DataStateCode,
+} from "./errors"
 export {
   createDataRuntime,
   type DataLogEntry,

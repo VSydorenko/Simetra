@@ -250,7 +250,9 @@ describe("the snapshot of a runtime", () => {
   it("refuses to dehydrate once disposed", async () => {
     const { runtime } = runtimeOver(serverWorld())
     runtime.dispose()
-    expect(() => runtime.dehydrate()).toThrow(TypeError)
+    expect(() => runtime.dehydrate()).toThrow(
+      expect.objectContaining({ code: "data.dehydrate-closed" })
+    )
   })
 })
 
@@ -323,7 +325,9 @@ describe("the rights part with the rightsSnapshot flag", () => {
       catalog: rightsCatalog(),
       subject: SUBJECT_B,
     })
-    expect(() => other.runtime.hydrate(snapshot)).toThrow(TypeError)
+    expect(() => other.runtime.hydrate(snapshot)).toThrow(
+      expect.objectContaining({ code: "data.snapshot-subject-mismatch" })
+    )
     expect(other.wire.calls).toHaveLength(0)
   })
 })
@@ -333,7 +337,9 @@ describe("hydrate refuses without writing", () => {
     const fake = serverWorld()
     const snapshot = await takeSnapshot(fake, [card(1)])
     const b = runtimeOver(fake, { subject: SUBJECT_B })
-    expect(() => b.runtime.hydrate(snapshot)).toThrow(TypeError)
+    expect(() => b.runtime.hydrate(snapshot)).toThrow(
+      expect.objectContaining({ code: "data.snapshot-subject-mismatch" })
+    )
     expect(inspectCore(b.core).rowCount()).toBe(0)
     expect([...coreInternals(b.core).registry.subsets()]).toHaveLength(0)
     b.runtime.endHydration()
@@ -347,12 +353,16 @@ describe("hydrate refuses without writing", () => {
     const once = runtimeOver(fake)
     once.runtime.hydrate(snapshot)
     const shown = once.core.view(card(1)).getSnapshot()
-    expect(() => once.runtime.hydrate(snapshot)).toThrow(TypeError)
+    expect(() => once.runtime.hydrate(snapshot)).toThrow(
+      expect.objectContaining({ code: "data.hydrate-not-fresh" })
+    )
     expect(once.core.view(card(1)).getSnapshot()).toBe(shown)
 
     const held = runtimeOver(fake)
     held.core.view(card(2)).subscribe(() => {})
-    expect(() => held.runtime.hydrate(snapshot)).toThrow(TypeError)
+    expect(() => held.runtime.hydrate(snapshot)).toThrow(
+      expect.objectContaining({ code: "data.hydrate-not-fresh" })
+    )
     expect(inspectCore(held.core).rowCount()).toBe(0)
   })
 
@@ -365,13 +375,13 @@ describe("hydrate refuses without writing", () => {
         meta: snapshot.meta,
         core: { ...snapshot.core, format: 2 } as never,
       })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.snapshot-invalid" }))
     expect([...coreInternals(a.core).registry.subsets()]).toHaveLength(0)
     a.runtime.endHydration()
     await settle()
     expect(a.wire.calls).toHaveLength(0)
     expect(() => a.runtime.hydrate({ core: snapshot.core } as never)).toThrow(
-      TypeError
+      expect.objectContaining({ code: "data.snapshot-invalid" })
     )
     expect(inspectCore(a.core).rowCount()).toBe(0)
   })
@@ -421,7 +431,7 @@ describe("RuntimeHolder.hydrateFrom", () => {
         created = runtimeOver(fake, { subject: SUBJECT_B }).runtime
         return created
       })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.hydrate-factory-invalid" }))
     expect(created!.disposed).toBe(true)
     expect(holder.current()).toBe(previous)
     expect(previous.disposed).toBe(false)
@@ -435,7 +445,9 @@ describe("RuntimeHolder.hydrateFrom", () => {
     const holder = createRuntimeHolder(held)
     const listener = vi.fn()
     holder.subscribe(listener)
-    expect(() => holder.hydrateFrom(snapshot, () => held)).toThrow(TypeError)
+    expect(() => holder.hydrateFrom(snapshot, () => held)).toThrow(
+      expect.objectContaining({ code: "data.hydrate-factory-invalid" })
+    )
     expect(holder.current()).toBe(held)
     expect(held.disposed).toBe(false)
     expect(listener).not.toHaveBeenCalled()
@@ -454,7 +466,7 @@ describe("RuntimeHolder.hydrateFrom", () => {
         dead.dispose()
         return dead
       })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.hydrate-factory-invalid" }))
     expect(holder.current()).toBe(held)
     expect(held.disposed).toBe(false)
     expect(listener).not.toHaveBeenCalled()
@@ -473,7 +485,7 @@ describe("RuntimeHolder.hydrateFrom", () => {
           return created
         }
       )
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.snapshot-invalid" }))
     expect(created!.disposed).toBe(true)
     expect(holder.current()).toBeUndefined()
   })

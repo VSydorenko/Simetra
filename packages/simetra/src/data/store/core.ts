@@ -1,3 +1,4 @@
+import { DataError, count, ident, namesOf, what } from "../errors"
 import { createAttempts, type AttemptEvent } from "./attempts"
 import {
   FILTER_IN_MAX,
@@ -226,8 +227,8 @@ export interface CoreSession {
    * Starts an `update` with the `await` policy (P4-B spec §7.1): mutations
    * of one key go one `run` at a time through the key queue. Throws
    * synchronously, before the journal and the transport, only for a caller
-   * error: `TypeError` for a name outside the catalog, `DataError`
-   * `data.version-required`. `data.journal-full` settles the mutation
+   * error, as a `DataError`: `data.unknown-object` for a name outside the
+   * catalog, `data.version-required`. `data.journal-full` settles the mutation
    * failed with that `DataError`. After `close` it settles with the close
    * reason.
    */
@@ -240,16 +241,17 @@ export interface CoreSession {
   /**
    * Starts a `create` with the `await` policy (P4-B spec §7.1): the client
    * id, or none for a scope kind root (T3 generates it). Throws
-   * synchronously only for a caller error: `TypeError` for a name outside the
-   * catalog or for `creatorMember` on an entry without `creatorMembership`.
+   * synchronously only for a caller error, as a `DataError`: `data.unknown-object` for a
+   * name outside the catalog, `data.creator-member-not-taken` for
+   * `creatorMember` on an entry without `creatorMembership`.
    * After `close` it settles with the close reason.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
    * Starts a `markDeletion` with the `await` policy (P4-B spec §7.1): by id
    * and version, through the key queue like `update`. Throws synchronously
-   * only for a caller error: `TypeError` for a name outside the catalog,
-   * `DataError` `data.version-required`. After `close` it settles with the
+   * only for a caller error, as a `DataError`: `data.unknown-object` for a
+   * name outside the catalog, `data.version-required`. After `close` it settles with the
    * close reason.
    */
   markDeletion(
@@ -308,7 +310,7 @@ export interface CoreSession {
    * literals and `empty` of the attributes' `defaultValue`, and the
    * attributes whose owner carrier is the user, filled with the `userId` of
    * the rights snapshot (not without a snapshot). `fill` stays the
-   * database's. `TypeError` for a name outside the catalog.
+   * database's. `DataError` `data.unknown-object` for a name outside the catalog.
    */
   defaults(object: ObjectName): Values
   /** Held views of the object, visible first. */
@@ -371,8 +373,8 @@ export interface CoreSession {
    * reads the rights after `endHydration` — or `planned` `"subscription"` —
    * the client snapshot of a mounted `useCan` while no snapshot requirement
    * stands yet: its subscription sets one), the session is `unavailable`. A
-   * closed core is judged by the runtime. Throws `TypeError` on an object
-   * outside the catalog.
+   * closed core is judged by the runtime. Throws `DataError`
+   * `data.unknown-object` on an object outside the catalog.
    */
   can(
     action: string,
@@ -427,17 +429,17 @@ export interface CoreSession {
   /**
    * The snapshot of the ready held views (P4-B spec §6.6): their rows,
    * compositions and tabular section lines, and no value of a row the views
-   * do not show (`hidden`, `removed`). Throws `TypeError` once the core is
-   * closed, and while the journal of mutations is not empty (an SSR runtime
-   * writes nothing).
+   * do not show (`hidden`, `removed`). Throws `DataError` `data.dehydrate-closed`
+   * once the core is closed, and `data.dehydrate-after-write` while the
+   * journal of mutations is not empty (an SSR runtime writes nothing).
    */
   dehydrate(): CoreSnapshot
   /**
    * Takes a snapshot into an empty core before its first render (§6.6): every
    * view of it is held, loaded and ready, and a subscription to one starts no
-   * read. Throws `TypeError`, writing nothing, for a snapshot of another
-   * `format` or catalog, or when the core was hydrated or already holds a
-   * view. Does nothing after `close`.
+   * read. Throws a `DataError`, writing nothing: `data.snapshot-invalid` for a
+   * snapshot of another `format` or catalog, `data.hydrate-not-fresh` when the
+   * core was hydrated or already holds a view. Does nothing after `close`.
    */
   hydrate(snapshot: CoreSnapshot): void
   /**
@@ -672,7 +674,7 @@ const internals = new WeakMap<CoreSession, CoreInternals>()
 /** The inspection of a core created by {@link createCore} (tests only). */
 export function inspectCore(session: CoreSession): CoreInspection {
   const found = inspections.get(session)
-  if (found === undefined) throw new TypeError("not a core session")
+  if (found === undefined) throw new Error("not a core session")
   return found
 }
 
@@ -718,7 +720,7 @@ const KEYS_PER_REQUEST_MAX = Math.min(READ_LIMIT_MAX, FILTER_IN_MAX)
 /**
  * Merges `overrides` with {@link DEFAULT_CORE_LIMITS} (an `undefined` field
  * takes the default) and checks them; a limit that is not a positive
- * integer is a `TypeError`.
+ * integer is `DataError` `data.limit-invalid`.
  */
 export function limitsOf(
   overrides: Partial<CoreLimits> | undefined
@@ -739,21 +741,36 @@ export function limitsOf(
   }
   for (const [name, value] of Object.entries(limits)) {
     if (!Number.isSafeInteger(value) || value < 1) {
-      throw new TypeError(`limits.${name} must be a positive integer`)
+      // Ім'я межі — ключ викликача: повторюємо лише ім'я з типових меж,
+      // невідоме ім'я не йде в `what` (правило (b), §5.6 «Текст»).
+      throw new DataError(
+        "data.limit-invalid",
+        Object.hasOwn(DEFAULT_CORE_LIMITS, name)
+          ? what`limits.${ident(name)} is not a positive integer`
+          : what`limits names a limit that does not exist; limits: ${namesOf(Object.keys(DEFAULT_CORE_LIMITS).map((n) => ({ name: n })))}`
+      )
     }
   }
   if (limits.fullPageSize > READ_LIMIT_MAX)
-    throw new TypeError(`limits.fullPageSize must not exceed ${READ_LIMIT_MAX}`)
+    throw new DataError(
+      "data.limit-invalid",
+      what`limits.fullPageSize exceeds the maximum ${count(READ_LIMIT_MAX)}`
+    )
   if (limits.windowPage > READ_LIMIT_MAX)
-    throw new TypeError(`limits.windowPage must not exceed ${READ_LIMIT_MAX}`)
+    throw new DataError(
+      "data.limit-invalid",
+      what`limits.windowPage exceeds the maximum ${count(READ_LIMIT_MAX)}`
+    )
   if (limits.keysPerRequest > KEYS_PER_REQUEST_MAX)
-    throw new TypeError(
-      `limits.keysPerRequest must not exceed ${KEYS_PER_REQUEST_MAX}`
+    throw new DataError(
+      "data.limit-invalid",
+      what`limits.keysPerRequest exceeds the maximum ${count(KEYS_PER_REQUEST_MAX)}`
     )
   // Лише для явної межі: типова вже не більша за інтервал.
   if (limits.resumeMinIntervalMs > limits.revalidateIntervalMs)
-    throw new TypeError(
-      `limits.resumeMinIntervalMs (${limits.resumeMinIntervalMs}) must not exceed limits.revalidateIntervalMs (${limits.revalidateIntervalMs})`
+    throw new DataError(
+      "data.limit-order",
+      what`limits.resumeMinIntervalMs (${count(limits.resumeMinIntervalMs)}) exceeds limits.revalidateIntervalMs (${count(limits.revalidateIntervalMs)})`
     )
   return limits
 }
@@ -1724,7 +1741,11 @@ export function createCore(options: {
   }
   const objectOf = (name: ObjectName): ObjectState => {
     const o = objects.get(name)
-    if (o === undefined) throw new TypeError(`unknown object ${name}`)
+    if (o === undefined)
+      throw new DataError(
+        "data.unknown-object",
+        what`The object name of the call is not in the client catalog`
+      )
     return o
   }
 
@@ -1759,8 +1780,11 @@ export function createCore(options: {
     },
     remove(scope, o, key, readEpoch) {
       if (defects.has("absent-row-ignored")) return
+      const held = o.rows.get(key) !== undefined
       o.rows.remove(scope, key, readEpoch)
-      rowViews.touch(o.name, key)
+      // Ключ без запису лишає лише надгробок: показаного рядка вигляди не
+      // мають, а рух ревізії без зміни перечитував би їх без кінця.
+      if (held) rowViews.touch(o.name, key)
       // Перехід у `removed` стирає поля мутації ключа тим самим `commit`.
       if (o.rows.get(key)?.removed !== undefined) overlay.erase(o.name, key)
       // `removed` стирає й рядки ТЧ власника (§6.2, правило 5); власник без
@@ -3153,11 +3177,18 @@ export function createCore(options: {
     dehydrate() {
       // Запит умови шлюзу: знімок закриття ставить `core.close`
       // разом із недійсним токеном.
-      if (gate.closed()) throw new TypeError("the core is closed")
+      if (gate.closed())
+        throw new DataError(
+          "data.dehydrate-closed",
+          what`dehydrate: the core is closed`
+        )
       // SSR-рантайм нічого не пише: знімок після запису — помилка host-а, а
       // журнал мутацій у знімок не переходить.
       if (overlay.size() > 0)
-        throw new TypeError("the journal of mutations is not empty")
+        throw new DataError(
+          "data.dehydrate-after-write",
+          what`dehydrate: the journal of mutations is not empty`
+        )
       // Знімок прав, з яким сервер рендерив (§6.6): `useCan` у HTML і в
       // першому кадрі клієнта судить той самий.
       const snapshot = dehydrate(ssr)
@@ -3174,7 +3205,10 @@ export function createCore(options: {
     hydrate(snapshot) {
       if (gate.closed()) return
       if (hydration !== "none" || [...registry.subsets()].length > 0)
-        throw new TypeError("the core is hydrated or already holds views")
+        throw new DataError(
+          "data.hydrate-not-fresh",
+          what`hydrate: the core is hydrated or already holds views`
+        )
       const parsed = parseSnapshot(ssr, snapshot)
       // Без `rightsSnapshot` у каталозі ядро прав не читає й не застосовує
       // (П4-B §3): частину прав знімка воно лише перевіряє на форму.
@@ -3189,7 +3223,10 @@ export function createCore(options: {
         sent.snapshot.userId !== null &&
         rights.snapshot.userId !== sent.snapshot.userId
       )
-        throw new TypeError("the rights snapshot names another user")
+        throw new DataError(
+          "data.snapshot-subject-mismatch",
+          what`hydrate: the rights snapshot names another user than the core holds`
+        )
       hydration = "hydrated"
       // Гідратоване ядро вважає читання прав запланованим (спека станів хоста
       // §5.5 «SSR»): сповіщення — на flush `commit` гідратації.
@@ -3984,7 +4021,7 @@ export function createCore(options: {
 /** The internals of a core (tests only; not exported from `simetra/data`). */
 export function coreInternals(session: CoreSession): CoreInternals {
   const found = internals.get(session)
-  if (found === undefined) throw new TypeError("not a core session")
+  if (found === undefined) throw new Error("not a core session")
   return found
 }
 

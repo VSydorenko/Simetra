@@ -2908,7 +2908,9 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     let calls = 0
     h.core.onRightsChange(() => calls++)
     expect(canOf(h.core, "read", TASK, { scope: S })).toBe("allowed")
-    expect(() => h.core.can("read", "Catalog.Nope")).toThrow(TypeError)
+    expect(() => h.core.can("read", "Catalog.Nope")).toThrow(
+      expect.objectContaining({ code: "data.unknown-object" })
+    )
     h.core.close("disposed")
     expect(calls).toBe(1)
   })

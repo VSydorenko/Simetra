@@ -209,7 +209,7 @@ describe("readKeys", () => {
     for (const keysPerRequest of [0, 201, 1.5]) {
       await expect(
         readKeys(source, task, [key(1)], { keysPerRequest })
-      ).rejects.toBeInstanceOf(RangeError)
+      ).rejects.toThrow(/^unreachable: keysPerRequest/)
     }
     expect(fake.log).toHaveLength(0)
   })
@@ -1290,15 +1290,15 @@ describe("CoreSource: run and version", () => {
     expect(p.runs).toEqual([])
   })
 
-  it("throws TypeError for a name outside the catalog, without the port", async () => {
+  it("rejects as unreachable for a name outside the catalog, without the port", async () => {
     const p = port(() => Promise.reject(new Error("unexpected")))
     const source = over(p.server)
     await expect(
       source.run({ ...update, object: { kind: "Catalog", name: "Nope" } })
-    ).rejects.toThrow(TypeError)
+    ).rejects.toThrow(/^unreachable: run: object/)
     await expect(
       source.run({ ...update, values: { nope: 1 } })
-    ).rejects.toThrow(TypeError)
+    ).rejects.toThrow(/^unreachable: run: name/)
     expect(p.runs).toEqual([])
   })
 

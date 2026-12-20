@@ -1,5 +1,5 @@
 import { CommandFailure, type VersionValue } from "simetra/model"
-import { DataError } from "../errors"
+import { DataError, isDataCallerCode } from "../errors"
 import {
   ReadLimiterClosed,
   type CorePart,
@@ -42,7 +42,7 @@ interface Call {
 // Відмова відображення запиту: кидається до будь-якого запиту, тож чужий
 // пакет можна перечитати без дубля на сервері.
 const isMappingRefusal = (error: unknown): boolean =>
-  error instanceof DataError ||
+  (error instanceof DataError && !isDataCallerCode(error.code)) ||
   (error instanceof CommandFailure && error.error.code === "command.invalid")
 
 /**

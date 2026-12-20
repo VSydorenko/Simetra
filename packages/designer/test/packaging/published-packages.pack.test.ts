@@ -167,8 +167,10 @@ describe("simetra", () => {
     // код входу, що втік у спільний чанк.
     const CHUNKS: Record<string, string[]> = {
       handle: [
-        "src/data/runtime/handle.ts",
+        // `handle.ts` імпортує `errors.ts`, тож бандлер ставить залежність
+        // першою: порядок — порядок залежностей, а набір модулів — інваріант.
         "src/data/errors.ts",
+        "src/data/runtime/handle.ts",
         "src/data/store/mutation-status.ts",
         "src/data/store/closed-mutation.ts",
       ],

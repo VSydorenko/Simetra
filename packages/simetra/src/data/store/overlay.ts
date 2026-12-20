@@ -9,7 +9,15 @@ import {
   type Operation,
   type Reconciliation,
 } from "simetra/model"
-import { DataError } from "../errors"
+import {
+  DataError,
+  count as countOf,
+  ident,
+  namesOf,
+  what,
+  type Ident,
+  type What,
+} from "../errors"
 import {
   closedError,
   closedMutation,
@@ -101,8 +109,8 @@ export interface UpdateOptions {
   readonly expectedVersion: number
   /**
    * The value of each field of `values` when the edit began (its base
-   * cell, in the main language); a field without one is a `TypeError`.
-   * Every given field is sent, even one equal to its base: only the
+   * cell, in the main language); a field without one is `DataError`
+   * `data.base-values-incomplete`. Every given field is sent, even one equal to its base: only the
    * server's answer to the attempt's own `run` settles it `ok` (§7.1). The
    * cells are checked
    * against the confirmed row — or the answer of a re-read by key — before
@@ -135,7 +143,7 @@ export interface MarkDeletionOptions {
 export interface UpdateLineOptions {
   /**
    * The value of each field of `values` in the line when the edit began (its
-   * base cell); a field without one is a `TypeError`. The cells are checked
+   * base cell); a field without one is `DataError` `data.base-values-incomplete`. The cells are checked
    * against the line in the confirmed section before the attempt: a
    * difference settles `conflict` without a `run`.
    */
@@ -147,7 +155,7 @@ export interface CreateOptions {
   /**
    * The creator's membership row of a new scope kind root, by the logical
    * names of the membership catalog; only for an entry with
-   * `creatorMembership`, otherwise a `TypeError`.
+   * `creatorMembership`, otherwise `DataError` `data.creator-member-not-taken`.
    */
   readonly creatorMember?: Values
 }
@@ -156,9 +164,10 @@ export interface CreateOptions {
 export interface Overlay {
   /**
    * Starts an `update` (P4-B spec §7.1). Throws synchronously, before the
-   * journal and the transport, only for a caller error: `TypeError` for a
-   * name outside the catalog or for `baseValues` that do not cover every
-   * field of `values`, `DataError` `data.version-required`. A refusal
+   * journal and the transport, only for a caller error, as a `DataError`:
+   * `data.unknown-object` for a name outside the catalog,
+   * `data.base-values-incomplete` for `baseValues` that do not cover every
+   * field of `values`, `data.version-required`. A refusal
    * by the write state — `data.journal-full` — is a mutation that settles
    * with that `DataError` and stays `refused` (host states spec §5.2), the
    * journal and the row unchanged. A key
@@ -186,10 +195,12 @@ export interface Overlay {
    * row of the answer becomes, once and first, part of every live `full` and
    * `window` view of the object whose filter accepts it — unless its pair was
    * purged or denied since the start of the attempt. Throws synchronously
-   * only for a caller error: `TypeError` for a name outside the catalog, for
-   * the key or the version of the row in `values` or in `creatorMember`, for
-   * an attribute without the insert grant in either, or for `creatorMember`
-   * on an entry without `creatorMembership`.
+   * only for a caller error, as a `DataError`: `data.unknown-object` for a
+   * name outside the catalog, `data.field-not-writable` for the key or the
+   * version of the row in `values` or in `creatorMember`, or for an
+   * attribute without the insert grant in either,
+   * `data.creator-member-not-taken` for `creatorMember` on an entry without
+   * `creatorMembership`.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
@@ -203,8 +214,8 @@ export interface Overlay {
    * `markDeletion`. The confirmed row of the own write is judged once the key
    * queue empties and no refusal is left unresolved, as for `update`: a view whose filter refuses it drops the
    * row without a re-read. Throws synchronously, before the journal and the
-   * transport, only for a caller error: `TypeError` for a name outside the
-   * catalog, `DataError` `data.version-required`.
+   * transport, only for a caller error, as a `DataError`: `data.unknown-object` for a
+   * name outside the catalog, `data.version-required`.
    */
   markDeletion(
     object: ObjectName,
@@ -983,21 +994,19 @@ export function createOverlay(deps: {
   }
 
   /** A mutation refused by the full journal: `refused`, never sent. */
-  const journalFull = (what: string): Mutation =>
+  const journalFull = (text: What): Mutation =>
     settledMutation(nextMutationId(), {
       ok: false,
-      error: new DataError("data.journal-full", what),
+      error: new DataError("data.journal-full", text),
     })
 
   /** The erasure error: names the action and object of the entry, never its key. */
-  const erasedError = (
-    entry: Pick<JournalEntry, "action" | "object"> | undefined
-  ) =>
+  const erasedError = (action?: Ident, object?: Ident) =>
     new DataError(
       "data.mutation-erased",
-      entry === undefined
-        ? "A mutation was erased before it started"
-        : `${entry.action} on ${entry.object} was erased before it started`
+      action === undefined || object === undefined
+        ? what`A mutation was erased before it started`
+        : what`${action} on ${object} was erased before it started`
     )
 
   /**
@@ -1007,14 +1016,14 @@ export function createOverlay(deps: {
    */
   const refusedNew = (
     admitted: WriteAnswer,
-    action: string,
-    object: ObjectName
+    action: Ident,
+    object: Ident
   ): Mutation | undefined => {
     if (admitted.answer !== "refuse") return undefined
     return admitted.condition === "closed"
       ? closedMutation(session.closed ?? "disposed")
       : journalFull(
-          `${action} on ${object} was refused: the journal holds ${deps.journalMax} mutations`
+          what`${action} on ${object} was refused: the journal holds ${countOf(deps.journalMax)} mutations`
         )
   }
 
@@ -1031,7 +1040,11 @@ export function createOverlay(deps: {
       state: Extract<JournalEntry["state"], "queued" | "pending">
     ) => JournalEntry
   ): Mutation {
-    const refusal = refusedNew(admitted, shape.action, shape.object)
+    const refusal = refusedNew(
+      admitted,
+      ident(shape.action),
+      ident(shape.object)
+    )
     if (refusal !== undefined) return refusal
     const queued = admitted.answer === "queue"
     const attempt = newAttempt(shape)
@@ -1352,7 +1365,10 @@ export function createOverlay(deps: {
    */
   function cancelled(attempt: Attempt): Settle {
     if (attempt.ran !== undefined) return { ok: true, rows: [undefined] }
-    const error = erasedError(attempt.entry)
+    const error = erasedError(
+      attempt.entry && ident(attempt.entry.action),
+      attempt.entry && ident(attempt.entry.object)
+    )
     leave(attempt.outside, { state: "dropped", error })
     return { ok: false, error }
   }
@@ -1363,7 +1379,7 @@ export function createOverlay(deps: {
    * spec §5.2): its values are gone, so neither `retry` nor «Перезаписати».
    */
   function erased(entry: JournalEntry) {
-    const error = erasedError(entry)
+    const error = erasedError(ident(entry.action), ident(entry.object))
     leave(entry.attempt.outside, { state: "dropped", error })
     drop(entry)
     entry.attempt.resolve({ ok: false, error })
@@ -2116,7 +2132,7 @@ export function createOverlay(deps: {
       // Скасовано чи закрито між `commit` і читанням.
       attempt.resolve({
         ok: false,
-        error: erasedError(entry),
+        error: erasedError(ident(entry.action), ident(entry.object)),
       })
       if (queueOf(entry.object, entry.key)?.busy === attempt)
         commit(() => release(entry, attempt), session.token())
@@ -2130,7 +2146,7 @@ export function createOverlay(deps: {
         if (!attempt.live && !afterCancel()) {
           attempt.resolve({
             ok: false,
-            error: erasedError(entry),
+            error: erasedError(ident(entry.action), ident(entry.object)),
           })
           release(entry, attempt)
           return
@@ -2497,7 +2513,7 @@ export function createOverlay(deps: {
       if (!attempt.live) {
         attempt.resolve({
           ok: false,
-          error: erasedError(entry),
+          error: erasedError(ident(entry.action), ident(entry.object)),
         })
         if (queueOf(entry.object, entry.key)?.busy === attempt)
           commit(() => release(entry, attempt), session.token())
@@ -2738,6 +2754,39 @@ export function createOverlay(deps: {
       .reverse()
 
   /**
+   * The caller error of a name outside the catalog in `values`. The unknown
+   * name is the caller's and is never repeated: `what` lists the attributes
+   * the object (or the section) declares. A name inside `creatorMember` is
+   * judged against the membership object: `membership` names it and lists
+   * its attributes instead.
+   */
+  function unknownAttribute(
+    action: "create" | "update" | "addLine" | "updateLine" | "removeLine",
+    object: Ident,
+    attributes: readonly { readonly name: string }[],
+    membership?: CatalogEntry
+  ): DataError<"data.unknown-attribute"> {
+    return new DataError(
+      "data.unknown-attribute",
+      membership === undefined
+        ? what`${ident(action)} on ${object}: values name a field that is not an attribute; attributes: ${namesOf(attributes)}`
+        : what`${ident(action)} on ${object}: creatorMember names a field that is not an attribute of the membership object ${ident(`${membership.kind}.${membership.name}`)}; attributes: ${namesOf(membership.attributes)}`
+    )
+  }
+
+  // Ім'я поля з `values` потрапляє в `what` лише знайдене в каталозі:
+  // ключ чи версія (поза атрибутами) лишаються без імені.
+  const knownField = (
+    fields: readonly { readonly name: string }[],
+    name: string
+  ): What => {
+    const field = fields.find((f) => f.name === name)
+    return field === undefined
+      ? what`a field outside the attributes`
+      : what`${ident(field.name)}`
+  }
+
+  /**
    * Caller errors of the header `values` of `create` and `update` and of the
    * `creatorMember` record: a name outside the fields the operation writes
    * (`headerWriteFields`) — the key, the version or an attribute without the
@@ -2745,18 +2794,25 @@ export function createOverlay(deps: {
    */
   function refuseUnwritable(
     action: "create" | "update",
+    objectName: Ident,
     entry: CatalogEntry,
-    values: Values
+    values: Values,
+    source: "values" | "creatorMember" = "values"
   ): void {
     // Той самий перелік судить T3 (`operationFits` через `objectColumns`):
     // поле поза ним пішло б на дріт, і T3 відмовив би `stale-client` —
     // хибно, бо каталоги збігаються. Гранти — статичні колонки ролі команд
     // (однакові для всіх користувачів; право судить сервер), тож це помилка
     // викликача, а не відмова права.
-    const writes = new Set(headerWriteFields(entry, action).map((f) => f.name))
-    if (!Object.keys(values).every((name) => writes.has(name)))
-      throw new TypeError(
-        `${action}: values name a field the ${action} does not write (the key, the version or an attribute without the grant)`
+    const writable = headerWriteFields(entry, action)
+    const writes = new Set(writable.map((f) => f.name))
+    const refused = Object.keys(values).find((name) => !writes.has(name))
+    if (refused !== undefined)
+      throw new DataError(
+        "data.field-not-writable",
+        source === "values"
+          ? what`${ident(action)} on ${objectName}: values name ${knownField(entry.attributes, refused)}, which the ${ident(action)} does not write; it writes: ${namesOf(writable)}`
+          : what`${ident(action)} on ${objectName}: creatorMember names ${knownField(entry.attributes, refused)}, which the membership object ${ident(`${entry.kind}.${entry.name}`)} does not write; it writes: ${namesOf(writable)}`
       )
   }
 
@@ -2767,30 +2823,41 @@ export function createOverlay(deps: {
    */
   function lineDelta(
     action: "addLine" | "updateLine" | "removeLine",
-    object: ObjectName,
+    objectName: ObjectName,
     owner: Key,
-    section: string,
+    sectionName: string,
     line: Key,
     values: Values,
     baseValues?: Values
   ): Mutation {
-    const o = objectOf(object)
-    const s = o.entry.tabularSections.find((t) => t.name === section)
+    const o = objectOf(objectName)
+    const object = o.name
+    const on = ident(object)
+    const s = o.entry.tabularSections.find((t) => t.name === sectionName)
     if (s === undefined)
-      throw new TypeError(`${action}: ${object} has no section ${section}`)
-    // Ключ рядка адресує `line`, а власник і номер рядка — серверні.
-    if (
-      [s.keyName, s.parentName, s.lineNumberName].some((f) =>
-        Object.hasOwn(values, f)
+      throw new DataError(
+        "data.unknown-section",
+        what`${ident(action)} on ${on}: the section name is not a section of the object; sections: ${namesOf(o.entry.tabularSections)}`
       )
+    const section = s.name
+    const sn = ident(section)
+    // Поля, які рядок бере: вставка — з `insert`, зміна — ще й з `update`.
+    const carried = new Set(sectionLineFields(s).map((f) => f.name))
+    const takes = s.attributes.filter(
+      (a) => carried.has(a.name) && (action !== "updateLine" || a.update)
     )
-      throw new TypeError(
-        `${action}: values name the key, the owner or the number of a line`
+    // Ключ рядка адресує `line`, а власник і номер рядка — серверні.
+    const reserved = [s.keyName, s.parentName, s.lineNumberName].find((f) =>
+      Object.hasOwn(values, f)
+    )
+    if (reserved !== undefined)
+      throw new DataError(
+        "data.field-not-writable",
+        what`${ident(action)} on ${on}.${sn}: values name ${ident(reserved)}, the key, the owner or the number of a line; the line takes: ${namesOf(takes)}`
       )
     // Поле, якого T3 не приймає на рядку (не вставки) чи не змінює в наявному
     // рядку (не зміни), загубилось би мовчки або зробило б об'єкт
     // несумісним: помилка викликача.
-    const carried = new Set(sectionLineFields(s).map((f) => f.name))
     const writable = (f: string) => {
       const a = s.attributes.find((x) => x.name === f)
       return (
@@ -2798,9 +2865,11 @@ export function createOverlay(deps: {
         (carried.has(f) && (action !== "updateLine" || a.update))
       )
     }
-    if (!Object.keys(values).every(writable))
-      throw new TypeError(
-        `${action}: values name an attribute the line does not take`
+    const untaken = Object.keys(values).find((f) => !writable(f))
+    if (untaken !== undefined)
+      throw new DataError(
+        "data.field-not-writable",
+        what`${ident(action)} on ${on}.${sn}: values name ${knownField(s.attributes, untaken)}, which the line does not take; the line takes: ${namesOf(takes)}`
       )
     const mapped = operationToWire(index, {
       action: "update",
@@ -2810,14 +2879,15 @@ export function createOverlay(deps: {
       tabularSections: { [section]: [{ ...values, [s.keyName]: line }] },
     })
     if (!mapped.ok && "unknown" in mapped)
-      throw new TypeError(`${action}: ${object} has no such attribute`)
+      throw unknownAttribute(action, on, s.attributes)
     if (
       action === "updateLine" &&
       (baseValues === undefined ||
         !Object.keys(values).every((f) => Object.hasOwn(baseValues, f)))
     )
-      throw new TypeError(
-        "updateLine: baseValues must cover every field of values"
+      throw new DataError(
+        "data.base-values-incomplete",
+        what`updateLine on ${on}.${sn}: baseValues do not cover every field of values`
       )
     // Неповний масив тихо видалив би незавантажені рядки: без повної
     // підмножини й без вигляду, що її прочитає, — помилка розробника. Власник
@@ -2829,7 +2899,7 @@ export function createOverlay(deps: {
     )
       throw new DataError(
         "data.tabular-incomplete",
-        `${action} on ${object}.${section} needs the full section, which is neither held nor complete`
+        what`${ident(action)} on ${on}.${sn} needs the full section, which is neither held nor complete`
       )
     const sent = Object.freeze({ ...values })
     const delta: LineDelta = Object.freeze({ section, line })
@@ -2874,6 +2944,7 @@ export function createOverlay(deps: {
   return {
     update(object, key, values, options) {
       const o = objectOf(object)
+      const on = ident(o.name)
       const expectedVersion = (options as Partial<UpdateOptions> | undefined)
         ?.expectedVersion
       if (
@@ -2883,7 +2954,7 @@ export function createOverlay(deps: {
       )
         throw new DataError(
           "data.version-required",
-          `update on ${object} has no valid expectedVersion`
+          what`update on ${on} has no valid expectedVersion`
         )
       // Ім'я поза каталогом — дефект викликача: синхронно, до журналу й
       // транспорту, а не відмовою `settled`. Значення, що не кодується, —
@@ -2896,8 +2967,8 @@ export function createOverlay(deps: {
         values,
       })
       if (!mapped.ok && "unknown" in mapped)
-        throw new TypeError(`update: ${object} has no such attribute`)
-      refuseUnwritable("update", o.entry, values)
+        throw unknownAttribute("update", on, o.entry.attributes)
+      refuseUnwritable("update", on, o.entry, values)
       const baseValues = (options as Partial<UpdateOptions>).baseValues
       const based = baseValues !== undefined
       // Поле без клітинки не звірити й не покласти в `expectedValues`: така
@@ -2906,8 +2977,9 @@ export function createOverlay(deps: {
         based &&
         !Object.keys(values).every((f) => Object.hasOwn(baseValues, f))
       )
-        throw new TypeError(
-          "update: baseValues must cover every field of values"
+        throw new DataError(
+          "data.base-values-incomplete",
+          what`update on ${on}: baseValues do not cover every field of values`
         )
       // Живі попередники черги ключа (§7.1): їхні значення — клітинки
       // полів, які вони несуть.
@@ -2960,6 +3032,7 @@ export function createOverlay(deps: {
 
     create(object, values, options) {
       const o = objectOf(object)
+      const on = ident(o.name)
       // Ознака кореня з власним ядром створення — з каталогу (§7.1).
       const root = o.entry.rootCreate === true
       const creatorMember = (options as Partial<CreateOptions> | undefined)
@@ -2969,8 +3042,9 @@ export function createOverlay(deps: {
         creatorMember !== undefined &&
         o.entry.creatorMembership === undefined
       )
-        throw new TypeError(
-          `create: ${object} takes no creatorMember (not a scope root with a creator)`
+        throw new DataError(
+          "data.creator-member-not-taken",
+          what`create on ${on}: the object takes no creatorMember`
         )
       // Id генерує writer; у кореня — лише ключ слота журналу, на дріт не йде.
       const key = crypto.randomUUID()
@@ -2981,20 +3055,35 @@ export function createOverlay(deps: {
         values,
         ...(creatorMember === undefined ? {} : { creatorMember }),
       })
-      if (!mapped.ok && "unknown" in mapped)
-        throw new TypeError(`create: ${object} has no such attribute`)
-      refuseUnwritable("create", o.entry, values)
       // Запис членства творця T3 звіряє з грантом вставки довідника членства
       // так само, як `values` (`operationFits`): те саме правило.
       const membership =
         o.entry.creatorMembership === undefined
           ? undefined
           : index.byId.get(o.entry.creatorMembership)
+      if (!mapped.ok && "unknown" in mapped)
+        // Невідоме ім'я всередині `creatorMember` — з довідника членства,
+        // тож текст називає його, а не `values` кореня.
+        throw unknownAttribute(
+          "create",
+          on,
+          o.entry.attributes,
+          mapped.unknown.object === o.entry.creatorMembership
+            ? membership
+            : undefined
+        )
+      refuseUnwritable("create", on, o.entry, values)
       if (creatorMember !== undefined && membership !== undefined)
-        refuseUnwritable("create", membership, creatorMember)
+        refuseUnwritable(
+          "create",
+          on,
+          membership,
+          creatorMember,
+          "creatorMember"
+        )
       const sent = Object.freeze({ ...values })
       const admitted = judge(object, key, { fresh: sent })
-      const refusal = refusedNew(admitted, "create", object)
+      const refusal = refusedNew(admitted, ident("create"), on)
       if (refusal !== undefined) return refusal
       const shape = {
         object,
@@ -3041,6 +3130,7 @@ export function createOverlay(deps: {
 
     markDeletion(object, key, mark, options) {
       const o = objectOf(object)
+      const on = ident(o.name)
       const expectedVersion = (
         options as Partial<MarkDeletionOptions> | undefined
       )?.expectedVersion
@@ -3051,7 +3141,7 @@ export function createOverlay(deps: {
       )
         throw new DataError(
           "data.version-required",
-          `markDeletion on ${object} has no valid expectedVersion`
+          what`markDeletion on ${on} has no valid expectedVersion`
         )
       const mapped = operationToWire(index, {
         action: "markDeletion",
@@ -3060,8 +3150,9 @@ export function createOverlay(deps: {
         expectedVersion,
         mark,
       })
+      // Позначка не несе імен полів: гілка недосяжна, код для неї не потрібен.
       if (!mapped.ok && "unknown" in mapped)
-        throw new TypeError(`markDeletion: ${object} has no such attribute`)
+        throw new Error("unreachable: markDeletion carries no field names")
       // Позначка не несе полів: клітинок і бази немає, лише версія (§7.1).
       const sent = Object.freeze({})
       const shape = {

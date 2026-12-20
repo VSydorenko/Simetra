@@ -4,7 +4,14 @@ import {
   type CatalogIndex,
   type CommandError,
 } from "simetra/model"
-import { DataError } from "../errors"
+import {
+  DataError,
+  count,
+  ident,
+  isDataCallerCode,
+  what,
+  type DataStateCode,
+} from "../errors"
 import type { Defects } from "./defects"
 import { keyId } from "./epoch"
 import { formOf, type Form, type ObjectState } from "./forms"
@@ -169,7 +176,7 @@ export interface Subset extends ReaderTarget {
   /** The system re-reads started for this view; the model test counts them. */
   rereads: number
   status: "loading" | "ready" | "refreshing" | "error"
-  error: CommandError | DataError | undefined
+  error: CommandError | DataError<DataStateCode> | undefined
   /**
    * The user's refresh is due (the new-rows banner of a system re-read,
    * §6.5; a failed key read of the receiver). The snapshot's `needsRefresh`
@@ -230,7 +237,10 @@ export interface SubsetRegistry {
   forgetChannel(channel: string): void
   /** The held subset of a form, if any; throws on a refused form as `view` does. */
   find(spec: ViewSpec): Subset | undefined
-  /** The validated form of a spec; throws on a refused form as `view` does. */
+  /**
+   * The validated form of a spec. Throws a `DataError` on a refused form as
+   * `view` does, also `data.view-spec-invalid` for a `kind` outside the kinds.
+   */
   formOf(spec: ViewSpec): Form
   /**
    * Creates the held subset of a form from a core snapshot, loaded and ready,
@@ -531,9 +541,13 @@ export const EPOCH_UNAVAILABLE: CommandError = Object.freeze({
 })
 
 /** The error a view shows for a failed read. */
-export const errorOf = (error: unknown): CommandError | DataError => {
+export const errorOf = (
+  error: unknown
+): CommandError | DataError<DataStateCode> => {
   if (error instanceof CommandFailure) return error.error
-  if (error instanceof DataError) return error
+  // Помилка викликача, що дійшла сюди через `sources.override`, — як будь-який
+  // інший виняток: код викликача не осідає у `view.error` (Р-871-6).
+  if (error instanceof DataError && !isDataCallerCode(error.code)) return error
   return { code: "command.internal" }
 }
 
@@ -1363,7 +1377,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       if (spare === undefined)
         throw new DataError(
           "data.views-limit",
-          `A form of ${form.object.name} needs a new subset, but ${limits.viewsMax} forms are held`
+          what`A form of ${ident(form.object.name)} needs a new subset, but ${count(limits.viewsMax)} forms are held`
         )
       release(spare)
     }
