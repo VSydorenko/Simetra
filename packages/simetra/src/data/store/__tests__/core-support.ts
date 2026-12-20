@@ -343,8 +343,19 @@ export function takeSection(
   }
 }
 
-/** Deterministic generator for the pinned runs of the model (mulberry32). */
-export const seededRandom = () => {
+/**
+ * Deterministic generator for the pinned runs of the model: mulberry32 by
+ * default, an LCG started from `seed` (`seed * 2654435761`, as the replay of #897
+ * counts it) when a number is given.
+ */
+export const seededRandom = (seed: boolean | number = true) => {
+  if (typeof seed === "number") {
+    let s = (seed * 2654435761) >>> 0
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0
+      return s / 2 ** 32
+    }
+  }
   let a = 0x9e3779b9
   return () => {
     a = (a + 0x6d2b79f5) | 0

@@ -63,6 +63,8 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
+const WRITE_JITTER_SEED = 35
+
 describe("core model", () => {
   it(
     "holds the invariants over random interleavings",
@@ -232,10 +234,17 @@ describe("core model", () => {
     async () => {
       runState.tickReads = 0
       resetWriteCounters()
-      await fc.assert(writeProperty(searchOracles), {
-        numRuns: WRITE_RUNS,
-        ...interruptWithin(RIGHTS_BUDGET_MS),
-      })
+      // Р-897-3: джитер профілю запису закріплено LCG із засівом 35, тож засів
+      // fast-check і шлях відтворюють падіння; пошук лишає справжній random.
+      runState.pinnedRandom = !searchOracles && WRITE_JITTER_SEED
+      try {
+        await fc.assert(writeProperty(searchOracles), {
+          numRuns: WRITE_RUNS,
+          ...interruptWithin(RIGHTS_BUDGET_MS),
+        })
+      } finally {
+        runState.pinnedRandom = false
+      }
       expect(runState.tickReads, "no tick with a read").toBeGreaterThan(0)
       // Повтор версійного шляху рідкий (запис з базою, відмова версії й
       // перечитування з рядком): його лічильник судить закріплений сид, тут
