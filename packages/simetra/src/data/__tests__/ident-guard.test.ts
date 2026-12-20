@@ -4,9 +4,13 @@ import ts from "typescript"
 import { describe, expect, it } from "vitest"
 
 /*
- * Страж Р-871-10 (1): `ident(x)` і `count(x)` не приймають параметр функції
- * типу `string` чи `number`. Брендований параметр помічника (`Ident`, `What`)
- * чи параметр закритого об'єднання літералів дозволені.
+ * Страж Р-871-10 (1): `ident(x)` і `count(x)` не приймають параметр функції,
+ * тип якого допускає сирий рядок чи число. Одне правило без переліку форм:
+ * оголошений тип параметра (без звуження в місці виклику) дозволений, лише
+ * якщо checker доводить, що він вужчий за бренд (`isTypeAssignableTo` до
+ * `Ident` чи `Count` з експортів `errors.ts`), або це об'єднання рядкових
+ * чи числових літералів. Решта червона: структурний білий список форм уже
+ * двічі пропускав тип, що допускає сирий рядок (`string & {}`).
  *
  * Аналіз за символами й типами type checker-а, а не за іменами (патерн
  * `store/__tests__/read-gate-guard.test.ts`): виклик впізнається за
@@ -14,9 +18,11 @@ import { describe, expect, it } from "vitest"
  * `const f = ident`, деструктуризація й імпорт під іншим іменем не обходять
  * перевірку.
  *
- * Межа гарантії: локальна змінна, якій значення присвоєно не з параметра
- * (`const s = String(v); ident(s)`), поза правилом; її тримає лінза безпеки
- * фінального рев'ю. Так само виклик функції чи каст у самому аргументі.
+ * Межа гарантії: the guard sees only a direct call `ident(parameter)` /
+ * `count(parameter)`; outside it: an element of a rest parameter (`xs[0]`),
+ * a template `ident(\`${v}\`)`, `vs.map(ident)`, `ident.call(…)`, a local
+ * variable assigned from a value. These belong to the security lens of the
+ * final review.
  */
 
 const DATA = join(import.meta.dirname, "..")
@@ -41,22 +47,23 @@ const unwrap = (e: ts.Expression): ts.Expression =>
     ? unwrap(e.expression)
     : e
 
+const isLiteral = (t: ts.Type): boolean =>
+  (t.flags & (ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral)) !== 0
+
 /**
- * Дозволений тип параметра — лише закрите об'єднання літералів чи бренд
- * (перетин примітива з об'єктом). Решта (`string`, `number`, шаблонний
- * літерал, `unknown`, `any`) — червона: це білий список, не чорний.
+ * Дозволений тип параметра: об'єднання літералів чи тип, доведено вужчий за
+ * бренд. `any` (і нерозв'язаний тип) присвоюваний будь-чому, тож він
+ * відсікається до перевірки присвоюваності.
  */
-function isAllowed(type: ts.Type): boolean {
-  if (type.isUnion()) return type.types.every(isAllowed)
-  if (type.flags & (ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral))
+function isAllowed(
+  checker: ts.TypeChecker,
+  type: ts.Type,
+  brand: ts.Type
+): boolean {
+  if ((type.flags & ts.TypeFlags.Any) !== 0) return false
+  if (type.isUnion() ? type.types.every(isLiteral) : isLiteral(type))
     return true
-  return (
-    type.isIntersection() &&
-    type.types.some(
-      (t) => (t.flags & (ts.TypeFlags.String | ts.TypeFlags.Number)) !== 0
-    ) &&
-    type.types.some((t) => (t.flags & ts.TypeFlags.Object) !== 0)
-  )
+  return checker.isTypeAssignableTo(type, brand)
 }
 
 /** Параметр функції (зокрема деструктурований) чи `undefined`. */
@@ -75,16 +82,25 @@ interface Scan {
   readonly counts: number
 }
 
+function exported(
+  checker: ts.TypeChecker,
+  errors: ts.SourceFile,
+  name: string
+): ts.Symbol {
+  const module = checker.getSymbolAtLocation(errors)
+  const symbol =
+    module && checker.getExportsOfModule(module).find((e) => e.name === name)
+  if (symbol === undefined) throw new Error(`errors.ts exports no ${name}`)
+  return symbol
+}
+
 /** Функціональні вузли експорту модуля: оголошення через `const` чи `function`. */
 function exportedFunctions(
   checker: ts.TypeChecker,
   errors: ts.SourceFile,
   name: string
 ): ts.Node[] {
-  const module = checker.getSymbolAtLocation(errors)
-  const symbol =
-    module && checker.getExportsOfModule(module).find((e) => e.name === name)
-  if (symbol === undefined) throw new Error(`errors.ts exports no ${name}`)
+  const symbol = exported(checker, errors, name)
   return (symbol.declarations ?? []).flatMap<ts.Node>((d) =>
     ts.isVariableDeclaration(d) && d.initializer !== undefined
       ? [d.initializer]
@@ -102,6 +118,10 @@ function findings(
   if (errors === undefined) throw new Error(`no ${errorsFile}`)
   const identFns = exportedFunctions(checker, errors, "ident")
   const countFns = exportedFunctions(checker, errors, "count")
+  const brands = {
+    ident: checker.getDeclaredTypeOfSymbol(exported(checker, errors, "Ident")),
+    count: checker.getDeclaredTypeOfSymbol(exported(checker, errors, "Count")),
+  }
   const red: string[] = []
   let idents = 0
   let counts = 0
@@ -133,7 +153,7 @@ function findings(
           if (
             param !== undefined &&
             declared !== undefined &&
-            !isAllowed(declared)
+            !isAllowed(checker, declared, brands[brand])
           ) {
             const { line } = sf.getLineAndCharacterOfPosition(n.getStart())
             red.push(
@@ -228,13 +248,22 @@ describe("ident and count take no raw parameter", () => {
     ).toHaveLength(1)
   })
 
-  it("a template-literal type and an unknown cast are red", () => {
-    expect(
-      check("export const h = (v: `${string}.${string}`) => ident(v)\n")
-    ).toHaveLength(1)
-    expect(
-      check(`export const h = (v: unknown) => ident(v as string)\n`)
-    ).toHaveLength(1)
+  it.each([
+    ["string & {}", "(v: string & {}) => ident(v)"],
+    [
+      "string & { length: number }",
+      "(v: string & { length: number }) => ident(v)",
+    ],
+    ['"a" | (string & {})', '(v: "a" | (string & {})) => ident(v)'],
+    ["number & {}", "(n: number & {}) => count(n)"],
+    ["a template literal", "(v: `${string}.${string}`) => ident(v)"],
+    ["unknown", "(v: unknown) => ident(v as string)"],
+    ["any", "(v: any) => ident(v)"],
+    ["an alias of string", "(v: S) => ident(v)"],
+  ])("a parameter of type %s is red", (_, fn) => {
+    expect(check(`type S = string\nexport const h = ${fn}\n`)).toEqual([
+      expect.stringMatching(/(ident|count)\((v|n)\)/),
+    ])
   })
 
   it("ident declared as a function is still recognised", () => {
@@ -261,7 +290,7 @@ describe("ident and count take no raw parameter", () => {
   it("a branded parameter and a literal argument are allowed", () => {
     expect(
       check(
-        `import type { Ident } from "./errors"\nexport const h = (a: Ident) => ident(a)\nexport const k = () => ident("create")\n`
+        `import type { Ident, Count } from "./errors"\nexport const h = (a: Ident) => ident(a)\nexport const c = (n: Count) => count(n)\nexport const k = () => ident("create")\n`
       )
     ).toEqual([])
   })
