@@ -494,7 +494,7 @@ describe("useRows", () => {
     expect(caught.length).toBe(1)
   })
 
-  it("throws a TypeError in render for an unknown object", () => {
+  it("throws data.unknown-object in render for an unknown object", () => {
     const { runtime } = makeRuntime()
     const Bad = () => {
       useRows({ object: "Catalog.Nope" })
@@ -510,7 +510,32 @@ describe("useRows", () => {
             children: createElement(Bad),
           })
         )
-      ).toThrow(TypeError)
+      ).toThrow(expect.objectContaining({ code: "data.unknown-object" }))
+    } finally {
+      console.error = quiet
+    }
+  })
+
+  it("throws data.unsupported-predicate in render for a bigint operand of the filter", () => {
+    const { runtime } = makeRuntime()
+    const Bad = () => {
+      useRows({
+        object: TASK,
+        where: { attribute: "title", op: "eq", value: 1n as never },
+      })
+      return null
+    }
+    const quiet = console.error
+    console.error = () => {}
+    try {
+      expect(() =>
+        render(
+          createElement(DataRuntimeProvider, {
+            holder: createRuntimeHolder(runtime),
+            children: createElement(Bad),
+          })
+        )
+      ).toThrow(expect.objectContaining({ code: "data.unsupported-predicate" }))
     } finally {
       console.error = quiet
     }

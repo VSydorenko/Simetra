@@ -606,7 +606,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(rowsOf(h.core).get(id)).toBeUndefined()
   })
 
-  it("throws a TypeError for creatorMember on an object that is not a root with a creator", () => {
+  it("throws data.creator-member-not-taken for creatorMember on an object that is not a root with a creator", () => {
     const h = harness()
     expect(() =>
       h.core.create(
@@ -614,7 +614,9 @@ describe("create with a client id (§7.1, invariant 19)", () => {
         { org: S, title: "x" },
         { creatorMember: { user: USER } }
       )
-    ).toThrow(TypeError)
+    ).toThrow(
+      expect.objectContaining({ code: "data.creator-member-not-taken" })
+    )
     expect(h.port.requests).toHaveLength(0)
     // Те саме створення без `creatorMember` викликач уже не помиляється.
     expect(() => h.core.create(TASK, { org: S, title: "x" })).not.toThrow()
@@ -851,9 +853,11 @@ describe("defaults (§7.1)", () => {
     expect(createWriter(h.core).defaults(TASK)).not.toHaveProperty("author")
   })
 
-  it("throws a TypeError for a name outside the catalog", () => {
+  it("throws data.unknown-object for a name outside the catalog", () => {
     const h = withCatalog()
     expect(h.core.defaults(TASK)).toBeDefined()
-    expect(() => h.core.defaults("Catalog.Nope")).toThrow(TypeError)
+    expect(() => h.core.defaults("Catalog.Nope")).toThrow(
+      expect.objectContaining({ code: "data.unknown-object" })
+    )
   })
 })

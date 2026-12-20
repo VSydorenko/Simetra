@@ -2750,6 +2750,21 @@ export function createOverlay(deps: {
       .reverse()
 
   /**
+   * The caller error of a name outside the catalog in `values`: the key of
+   * `values` is a field name, so it is an identifier for `what`.
+   */
+  function unknownAttribute(
+    action: "create" | "update" | "addLine" | "updateLine" | "removeLine",
+    object: Ident,
+    unknown: { readonly name?: string }
+  ): DataError<"data.unknown-attribute"> {
+    return new DataError(
+      "data.unknown-attribute",
+      what`${ident(action)} on ${object}: values name ${ident(unknown.name ?? "")}, which the object does not declare`
+    )
+  }
+
+  /**
    * Caller errors of the header `values` of `create` and `update` and of the
    * `creatorMember` record: a name outside the fields the operation writes
    * (`headerWriteFields`) — the key, the version or an attribute without the
@@ -2757,6 +2772,7 @@ export function createOverlay(deps: {
    */
   function refuseUnwritable(
     action: "create" | "update",
+    objectName: Ident,
     entry: CatalogEntry,
     values: Values
   ): void {
@@ -2766,9 +2782,11 @@ export function createOverlay(deps: {
     // (однакові для всіх користувачів; право судить сервер), тож це помилка
     // викликача, а не відмова права.
     const writes = new Set(headerWriteFields(entry, action).map((f) => f.name))
-    if (!Object.keys(values).every((name) => writes.has(name)))
-      throw new TypeError(
-        `${action}: values name a field the ${action} does not write (the key, the version or an attribute without the grant)`
+    const refused = Object.keys(values).find((name) => !writes.has(name))
+    if (refused !== undefined)
+      throw new DataError(
+        "data.field-not-writable",
+        what`${ident(action)} on ${objectName}: values name ${ident(refused)}, which the ${ident(action)} does not write`
       )
   }
 
@@ -2789,15 +2807,18 @@ export function createOverlay(deps: {
     const o = objectOf(object)
     const s = o.entry.tabularSections.find((t) => t.name === section)
     if (s === undefined)
-      throw new TypeError(`${action}: ${object} has no section ${section}`)
-    // Ключ рядка адресує `line`, а власник і номер рядка — серверні.
-    if (
-      [s.keyName, s.parentName, s.lineNumberName].some((f) =>
-        Object.hasOwn(values, f)
+      throw new DataError(
+        "data.unknown-section",
+        what`${ident(action)} on ${object}: no section ${section}`
       )
+    // Ключ рядка адресує `line`, а власник і номер рядка — серверні.
+    const reserved = [s.keyName, s.parentName, s.lineNumberName].find((f) =>
+      Object.hasOwn(values, f)
     )
-      throw new TypeError(
-        `${action}: values name the key, the owner or the number of a line`
+    if (reserved !== undefined)
+      throw new DataError(
+        "data.field-not-writable",
+        what`${ident(action)} on ${object}.${section}: values name ${ident(reserved)}, the key, the owner or the number of a line`
       )
     // Поле, якого T3 не приймає на рядку (не вставки) чи не змінює в наявному
     // рядку (не зміни), загубилось би мовчки або зробило б об'єкт
@@ -2810,9 +2831,11 @@ export function createOverlay(deps: {
         (carried.has(f) && (action !== "updateLine" || a.update))
       )
     }
-    if (!Object.keys(values).every(writable))
-      throw new TypeError(
-        `${action}: values name an attribute the line does not take`
+    const untaken = Object.keys(values).find((f) => !writable(f))
+    if (untaken !== undefined)
+      throw new DataError(
+        "data.field-not-writable",
+        what`${ident(action)} on ${object}.${section}: values name ${ident(untaken)}, which the line does not take`
       )
     const mapped = operationToWire(index, {
       action: "update",
@@ -2822,14 +2845,15 @@ export function createOverlay(deps: {
       tabularSections: { [section]: [{ ...values, [s.keyName]: line }] },
     })
     if (!mapped.ok && "unknown" in mapped)
-      throw new TypeError(`${action}: ${object} has no such attribute`)
+      throw unknownAttribute(action, object, mapped.unknown)
     if (
       action === "updateLine" &&
       (baseValues === undefined ||
         !Object.keys(values).every((f) => Object.hasOwn(baseValues, f)))
     )
-      throw new TypeError(
-        "updateLine: baseValues must cover every field of values"
+      throw new DataError(
+        "data.base-values-incomplete",
+        what`updateLine on ${object}.${section}: baseValues do not cover every field of values`
       )
     // Неповний масив тихо видалив би незавантажені рядки: без повної
     // підмножини й без вигляду, що її прочитає, — помилка розробника. Власник
@@ -2908,8 +2932,8 @@ export function createOverlay(deps: {
         values,
       })
       if (!mapped.ok && "unknown" in mapped)
-        throw new TypeError(`update: ${object} has no such attribute`)
-      refuseUnwritable("update", o.entry, values)
+        throw unknownAttribute("update", ident(object), mapped.unknown)
+      refuseUnwritable("update", ident(object), o.entry, values)
       const baseValues = (options as Partial<UpdateOptions>).baseValues
       const based = baseValues !== undefined
       // Поле без клітинки не звірити й не покласти в `expectedValues`: така
@@ -2918,8 +2942,9 @@ export function createOverlay(deps: {
         based &&
         !Object.keys(values).every((f) => Object.hasOwn(baseValues, f))
       )
-        throw new TypeError(
-          "update: baseValues must cover every field of values"
+        throw new DataError(
+          "data.base-values-incomplete",
+          what`update on ${ident(object)}: baseValues do not cover every field of values`
         )
       // Живі попередники черги ключа (§7.1): їхні значення — клітинки
       // полів, які вони несуть.
@@ -2981,8 +3006,9 @@ export function createOverlay(deps: {
         creatorMember !== undefined &&
         o.entry.creatorMembership === undefined
       )
-        throw new TypeError(
-          `create: ${object} takes no creatorMember (not a scope root with a creator)`
+        throw new DataError(
+          "data.creator-member-not-taken",
+          what`create on ${ident(object)}: the object takes no creatorMember`
         )
       // Id генерує writer; у кореня — лише ключ слота журналу, на дріт не йде.
       const key = crypto.randomUUID()
@@ -2994,8 +3020,8 @@ export function createOverlay(deps: {
         ...(creatorMember === undefined ? {} : { creatorMember }),
       })
       if (!mapped.ok && "unknown" in mapped)
-        throw new TypeError(`create: ${object} has no such attribute`)
-      refuseUnwritable("create", o.entry, values)
+        throw unknownAttribute("create", ident(object), mapped.unknown)
+      refuseUnwritable("create", ident(object), o.entry, values)
       // Запис членства творця T3 звіряє з грантом вставки довідника членства
       // так само, як `values` (`operationFits`): те саме правило.
       const membership =
@@ -3003,7 +3029,7 @@ export function createOverlay(deps: {
           ? undefined
           : index.byId.get(o.entry.creatorMembership)
       if (creatorMember !== undefined && membership !== undefined)
-        refuseUnwritable("create", membership, creatorMember)
+        refuseUnwritable("create", ident(object), membership, creatorMember)
       const sent = Object.freeze({ ...values })
       const admitted = judge(object, key, { fresh: sent })
       const refusal = refusedNew(admitted, ident("create"), ident(object))
@@ -3072,8 +3098,9 @@ export function createOverlay(deps: {
         expectedVersion,
         mark,
       })
+      // Позначка не несе імен полів: гілка недосяжна, код для неї не потрібен.
       if (!mapped.ok && "unknown" in mapped)
-        throw new TypeError(`markDeletion: ${object} has no such attribute`)
+        throw new Error("unreachable: markDeletion carries no field names")
       // Позначка не несе полів: клітинок і бази немає, лише версія (§7.1).
       const sent = Object.freeze({})
       const shape = {

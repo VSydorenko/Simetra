@@ -1,3 +1,4 @@
+import { DataError, ident, what } from "../errors"
 import { createAttempts, type AttemptEvent } from "./attempts"
 import {
   FILTER_IN_MAX,
@@ -1724,7 +1725,11 @@ export function createCore(options: {
   }
   const objectOf = (name: ObjectName): ObjectState => {
     const o = objects.get(name)
-    if (o === undefined) throw new TypeError(`unknown object ${name}`)
+    if (o === undefined)
+      throw new DataError(
+        "data.unknown-object",
+        what`${ident(name)} is not an object of the catalog`
+      )
     return o
   }
 

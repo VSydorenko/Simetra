@@ -265,10 +265,10 @@ describe("DataWriter.update — developer errors before the journal (§6.1)", ()
     const { version } = await mounted(h)
     expect(() =>
       h.core.update("Catalog.Nope", K, {}, { expectedVersion: version })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.unknown-object" }))
     expect(() =>
       h.core.update(TASK, K, { nope: 1 }, { expectedVersion: version })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.unknown-attribute" }))
     expect(h.port.runs).toBe(0)
   })
 

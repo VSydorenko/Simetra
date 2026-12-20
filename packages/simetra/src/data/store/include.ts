@@ -1,3 +1,4 @@
+import { DataError, ident, what } from "../errors"
 import {
   CommandFailure,
   type CatalogEntry,
@@ -27,7 +28,7 @@ export interface IncludeStep {
 
 /**
  * Resolves the `include` attributes of a view: each must be a single-target
- * `Ref` of the object; anything else is a developer error (`TypeError`),
+ * `Ref` of the object; anything else is a developer error (`DataError`),
  * thrown before any request.
  */
 export function includeSteps(
@@ -39,12 +40,17 @@ export function includeSteps(
   if (include === undefined) return []
   return [...new Set(include)].map((attribute) => {
     const ref = entry.attributes.find((a) => a.name === attribute)?.ref
-    const target = ref === undefined ? undefined : index.byId.get(ref.object)
-    if (target === undefined) {
-      throw new TypeError(
-        `${object}: include ${attribute} is not a single-target Ref`
+    if (ref === undefined) {
+      throw new DataError(
+        "data.include-not-ref",
+        what`view of ${ident(object)}: include names ${ident(attribute)}, which is not a single-target Ref`
       )
     }
+    // Ціль `Ref` поза каталогом — правило каталогу: його судить
+    // `clientCatalogSchema`, до вхідного виклику це не доходить.
+    const target = index.byId.get(ref.object)
+    if (target === undefined)
+      throw new Error("unreachable: a Ref target outside the catalog")
     return {
       attribute,
       target: `${target.kind}.${target.name}`,

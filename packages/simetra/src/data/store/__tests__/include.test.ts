@@ -325,9 +325,11 @@ describe("a card with its own include", () => {
     section: "lines",
   }
 
-  it("validates include as a list does: a bad attribute is a TypeError, a form with include is another form", () => {
+  it("validates include as a list does: a bad attribute is a DataError, a form with include is another form", () => {
     const { core } = setup()
-    expect(() => core.view({ ...CARD, include: ["title"] })).toThrow(TypeError)
+    expect(() => core.view({ ...CARD, include: ["title"] })).toThrow(
+      expect.objectContaining({ code: "data.include-not-ref" })
+    )
     expect(core.view(CARD)).not.toBe(
       core.view({ kind: "card", object: TASK, key: key(1) })
     )

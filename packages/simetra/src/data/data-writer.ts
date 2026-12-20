@@ -229,22 +229,78 @@ export interface DataWriter {
   defaults(object: ObjectName): Values
 }
 
+const isPlain = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v)
+
+// Не-об'єкт, `null` і масив лишаються як є: їх відхиляє перевірка з кодом,
+// а копія приховала б вид помилки.
+const copy = <T>(v: T): T => (isPlain(v) ? ({ ...v } as T) : v)
+
+/**
+ * Опції запису: сам об'єкт і ті його поля, що самі є записами значень.
+ * Копія знімається одним проходом власних полів до будь-якої перевірки.
+ */
+function optionsOf<T>(options: T): T {
+  if (!isPlain(options)) return options
+  const out: Record<string, unknown> = { ...options }
+  for (const name of ["baseValues", "creatorMember"])
+    if (name in out) out[name] = copy(out[name])
+  return out as T
+}
+
+/** `payload` і його `values`, у тому ж виді, що дав викликач. */
+function payloadOf(payload: unknown): unknown {
+  if (!isPlain(payload)) return payload
+  const out: Record<string, unknown> = { ...payload }
+  if ("values" in out) out.values = copy(out.values)
+  return out
+}
+
 /**
  * Builds the writer of a core; `createDataRuntime` calls it once and keeps
- * the writer in the runtime handle.
+ * the writer in the runtime handle. The input of the caller (`values`,
+ * `baseValues`, `creatorMember`, `payload`, the targets of `perform`) is
+ * copied once here, on the public boundary: the core judges and journals only
+ * the copy, so a getter or a later change by the caller cannot make the check
+ * and the journal see different values.
  */
 export function createWriter(core: CoreSession): DataWriter {
+  const perform = core.perform as (
+    object: ObjectName,
+    action: string,
+    target: PerformTarget,
+    payload?: PerformPayload
+  ) => Mutation | readonly Mutation[]
   return Object.freeze({
     update: (object, id, values, options) =>
-      core.update(object, id, values, options),
-    create: (object, values, options) => core.create(object, values, options),
+      core.update(object, id, copy(values), optionsOf(options)),
+    create: (object, values, options) =>
+      core.create(object, copy(values), optionsOf(options)),
     markDeletion: (object, id, mark, options) =>
-      core.markDeletion(object, id, mark, options),
-    perform: core.perform,
+      core.markDeletion(object, id, mark, optionsOf(options)),
+    perform: ((
+      object: ObjectName,
+      action: string,
+      target: PerformTarget,
+      payload?: PerformPayload
+    ) =>
+      perform(
+        object,
+        action,
+        Array.isArray(target) ? target.map(copy) : copy(target),
+        payloadOf(payload) as PerformPayload | undefined
+      )) as DataWriter["perform"],
     addLine: (object, owner, section, line, values) =>
-      core.addLine(object, owner, section, line, values),
+      core.addLine(object, owner, section, line, copy(values)),
     updateLine: (object, owner, section, line, values, options) =>
-      core.updateLine(object, owner, section, line, values, options),
+      core.updateLine(
+        object,
+        owner,
+        section,
+        line,
+        copy(values),
+        optionsOf(options)
+      ),
     removeLine: (object, owner, section, line) =>
       core.removeLine(object, owner, section, line),
     defaults: (object) => core.defaults(object),

@@ -484,24 +484,24 @@ describe("refusals of a line delta", () => {
     expect(h.inspect.serviceSizes().journal).toBe(0)
   })
 
-  it("a name outside the catalog or values naming the line id: a TypeError before the journal", async () => {
+  it("a name outside the catalog or values naming the line id: a DataError before the journal", async () => {
     const h = await owner()
     expect(() => h.core.addLine(TASK, K, "nope", C, { qty: 1 })).toThrow(
-      TypeError
+      expect.objectContaining({ code: "data.unknown-section" })
     )
     expect(() => h.core.addLine(TASK, K, "lines", C, { nope: 1 })).toThrow(
-      TypeError
+      expect.objectContaining({ code: "data.unknown-attribute" })
     )
     expect(() =>
       h.core.addLine(TASK, K, "lines", C, { ref: C, qty: 1 })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.field-not-writable" }))
     expect(() =>
       h.core.updateLine(TASK, K, "lines", L1, { qty: 1 }, { baseValues: {} })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.base-values-incomplete" }))
     // Реквізит не вставки T3 на рядку не приймає; не зміни — не змінює.
     expect(() =>
       h.core.addLine(TASK, K, "lines", C, { qty: 1, stamp: "x" })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.field-not-writable" }))
     expect(() =>
       h.core.updateLine(
         TASK,
@@ -511,7 +511,7 @@ describe("refusals of a line delta", () => {
         { origin: "x" },
         { baseValues: { origin: null } }
       )
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.field-not-writable" }))
     expect(h.inspect.serviceSizes().journal).toBe(0)
     // Та сама дельта з чесними значеннями — не помилка викликача.
     const m = h.core.addLine(TASK, K, "lines", C, { qty: 1, origin: "o" })

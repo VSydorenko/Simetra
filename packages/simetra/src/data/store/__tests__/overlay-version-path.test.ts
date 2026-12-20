@@ -239,7 +239,7 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
     ).toThrow(DataError)
     expect(() =>
       h.core.markDeletion("nothing", K, true, { expectedVersion: 1 })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.unknown-object" }))
     expect(h.port.runs).toBe(0)
     expect(h.inspect.mutations()).toHaveLength(0)
   })

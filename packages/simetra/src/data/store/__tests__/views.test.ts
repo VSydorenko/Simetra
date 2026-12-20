@@ -463,6 +463,13 @@ describe("card", () => {
 describe("section", () => {
   const lines = [{ ref: key(901), qty: 1, lineNumber: 1 }]
 
+  it("refuses a section the object does not declare with data.unknown-section", () => {
+    const { core } = setup()
+    expect(() =>
+      core.view({ ...section(1), section: "nope" } as ViewSpec)
+    ).toThrow(expect.objectContaining({ code: "data.unknown-section" }))
+  })
+
   it("discards a result with a lower ownerVersion", async () => {
     const { core, fake } = setup()
     seed(fake, 1, 1)

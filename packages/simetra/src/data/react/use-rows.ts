@@ -1,6 +1,6 @@
 import { useMemo } from "react"
 import type { Filter, OrderBy } from "simetra/model"
-import type { DataError, DataStateCode } from "../errors"
+import { DataError, ident, what, type DataStateCode } from "../errors"
 import type { CommandError } from "simetra/model"
 import type {
   CloseReason,
@@ -71,6 +71,19 @@ function toResult(
   }
 }
 
+// Ключ хука — `JSON.stringify` операнда; `bigint` дав би нативний
+// `TypeError` поза кодом, тож відмова — код предиката, як у `compileFilter`.
+function viewKey(object: string, parts: readonly unknown[]): string {
+  return JSON.stringify([object, ...parts], (_, v: unknown) => {
+    if (typeof v === "bigint")
+      throw new DataError(
+        "data.unsupported-predicate",
+        what`The filter of the view of ${ident(object)} holds an operand the evaluator does not know`
+      )
+    return v
+  })
+}
+
 /**
  * The rows of an object: `full` or `window` by the runtime `residency`. The
  * result is the same object while the view is unchanged; no Suspense.
@@ -89,7 +102,7 @@ export function useRows(input: UseRowsInput): UseRowsResult {
         include,
       },
     ],
-    JSON.stringify([object, where ?? null, orderBy ?? null, include ?? null])
+    viewKey(object, [where ?? null, orderBy ?? null, include ?? null])
   )
   const snapshot = snapshots[0]!
   const handle = handles[0]

@@ -4501,12 +4501,13 @@ export async function runModelOn(
         if (write === undefined) break
         // Ключ і версія рядка в `values` `create` і `update`, реквізит поза
         // грантом зміни (`org` — лише вставка), `creatorMember` не кореня й
-        // `baseValues`, що не покривають поля (§7.1): синхронний `TypeError`
-        // до журналу й транспорту.
+        // `baseValues`, що не покривають поля (§7.1): синхронний `DataError`
+        // свого коду до журналу й транспорту.
         const v = { expectedVersion: 1 }
-        // Метод, що кидає, — у тексті відмови: `TypeError` з іншого місця
-        // (не перевірка викликача) кроку не зараховується.
-        const method = s.which < 3 ? /^create: / : /^update: /
+        const code =
+          ["data.creator-member-not-taken", "data.base-values-incomplete"][
+            [2, 6].indexOf(s.which)
+          ] ?? "data.field-not-writable"
         const calls: readonly (() => unknown)[] = [
           () => core.create(TASK, { ref: key(90), org: S, title: "e" }),
           () => core.create(TASK, { version: 1, org: S, title: "e" }),
@@ -4528,11 +4529,8 @@ export async function runModelOn(
         } catch (error) {
           thrown = error
         }
-        if (!(thrown instanceof TypeError) || !method.test(thrown.message))
-          fail(
-            label,
-            `caller error ${s.which}: ${String(thrown)}, no TypeError of the call`
-          )
+        if (!(thrown instanceof DataError) || thrown.code !== code)
+          fail(label, `caller error ${s.which}: ${String(thrown)}, no ${code}`)
         await flush()
         // Журнал моделі: виклику не записано, `run` і читання не пішли.
         if (writes.callCount() !== callsBefore)
