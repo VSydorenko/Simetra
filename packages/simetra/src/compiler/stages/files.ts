@@ -597,6 +597,11 @@ function zodDiagnostics(
           ...(field === undefined ? {} : { field: String(field) }),
           // Форма, яку слід ужити замість хибної (підказка правил типового значення).
           ...(typeof expected === "string" ? { expected } : {}),
+          // Батько, чиї діти порушили таблицю вкладеності (`form.nesting`).
+          ...(issue.code === "custom" &&
+          typeof issue.params?.parent === "string"
+            ? { parent: issue.params.parent }
+            : {}),
           // Помилка розбору виразу: текст парсера й зміщення в рядку виразу.
           ...(typeof offset === "number"
             ? { offset, detail: issue.message }

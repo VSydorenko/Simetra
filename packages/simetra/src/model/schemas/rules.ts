@@ -50,6 +50,8 @@ export const SCHEMA_RULES = [
   "declarations.not-canonical",
   "condition.value-invalid",
   "condition.limits",
+  "form.nesting",
+  "form.limits",
 ] as const
 
 export type SchemaRule = (typeof SCHEMA_RULES)[number]

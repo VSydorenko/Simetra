@@ -98,6 +98,19 @@ export {
   type ValueType,
 } from "./value-type"
 export { SCHEMA_RULES, type SchemaRule } from "./rules"
+export {
+  FORM_ARRANGEMENTS,
+  FORM_DEPTH_MAX,
+  FORM_ELEMENT_TYPES,
+  FORM_ELEMENTS_MAX,
+  FORM_NESTING,
+  FORM_ROOT_CHILDREN,
+  FORM_THRESHOLD_DEFAULT,
+  formSchema,
+  type Form,
+  type FormElement,
+  type FormElementType,
+} from "./form"
 export { visibleWhenSchema, type VisibleWhen } from "./visible-when"
 export { STORAGE_MAX_BYTES, storageSchema, type Storage } from "./storage"
 

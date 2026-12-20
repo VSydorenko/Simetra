@@ -1225,6 +1225,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Сплющіть вкладені and/or/not або приберіть зайві умови.",
     },
   },
+  "form.nesting": {
+    en: (p) =>
+      `A form element of this type is not allowed inside ${p.parent ?? "its parent"}`,
+    uk: (p) =>
+      `Елемент форми цього типу не дозволений усередині ${p.parent ?? "свого батька"}`,
+    hint: {
+      en: (p) =>
+        `Allowed children of ${p.parent ?? "this parent"}: ${p.expected ?? "see the nesting table"}. A tab goes only into tabs, a column only into table.`,
+      uk: (p) =>
+        `Дозволені діти ${p.parent ?? "цього батька"}: ${p.expected ?? "див. таблицю вкладеності"}. Вкладка (tab) лише в tabs, колонка (column) лише в table.`,
+    },
+  },
+  "form.limits": {
+    en: () => "A form exceeds 8 levels or 200 elements",
+    uk: () => "Форма перевищує 8 рівнів або 200 елементів",
+    hint: {
+      en: "Flatten nested groups or move part of the elements into a component.",
+      uk: "Сплющіть вкладені групи або винесіть частину елементів у компонент.",
+    },
+  },
   "customTable.column-type": {
     en: (p) =>
       `Field "${p.field}" does not fit the column type form (logical type, PgEnum or Raw)`,
