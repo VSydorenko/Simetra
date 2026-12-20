@@ -451,8 +451,8 @@ describe("attribute load", () => {
 })
 
 // `maxBytes` (`docs/architecture/server-command.md` «Межі входу»): лише для
-// значень без межі типу; реквізит регістра його не задає — регістрів у
-// каталозі рантайму ще немає.
+// значень без межі типу; реквізит регістра його не задає — регістр у каталозі
+// рантайму лише читається (`docs/architecture/registers.md` «Каталог рантайму»).
 describe("attribute maxBytes", () => {
   const issues = (
     schema: z.ZodType,

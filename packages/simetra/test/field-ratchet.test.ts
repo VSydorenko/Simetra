@@ -96,9 +96,10 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
       ])
     ),
   // `load` — подання (`docs/architecture/data-read.md` «Запит читання»): реквізит ТЧ лінивим не буває, а
-  // реквізит регістра `load` не задає зовсім — регістрів у каталозі рантайму
-  // ще немає. Обидва тримає схема (до шва); виняток регістрів знімуть
-  // разом із правилом `attribute.load-not-allowed`, коли регістри ввійдуть у каталог.
+  // реквізит регістра `load` не задає зовсім — регістр у каталозі рантайму
+  // лише читається, лінивих колонок не має (`docs/architecture/registers.md`
+  // «Каталог рантайму»). Обидва тримає схема (до шва); виняток регістрів
+  // знімуть разом із правилом `attribute.load-not-allowed`.
   ...["Catalog", "Document"].map((kind) => [
     `${kind}.tabularSections.attributes.load`,
     "a tabular section attribute is always eager",
