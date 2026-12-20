@@ -260,6 +260,7 @@ describe("ident and count take no raw parameter", () => {
     ["unknown", "(v: unknown) => ident(v as string)"],
     ["any", "(v: any) => ident(v)"],
     ["an alias of string", "(v: S) => ident(v)"],
+    ["string | number", "(v: string | number) => ident(v as string)"],
   ])("a parameter of type %s is red", (_, fn) => {
     expect(check(`type S = string\nexport const h = ${fn}\n`)).toEqual([
       expect.stringMatching(/(ident|count)\((v|n)\)/),
