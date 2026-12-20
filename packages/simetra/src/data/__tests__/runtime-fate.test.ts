@@ -213,15 +213,15 @@ describe("refused before the transport (row д)", () => {
 
 describe("a run handed to the transport before the close (row г)", () => {
   it.each([
-    ["ok", () => ok(null), "applied"],
+    ["ok", "applied", () => ok(null)],
     [
       "a refusal",
-      () => failedWrite({ code: "command.busy", fate: "not_applied" }),
       "unknown",
+      () => failedWrite({ code: "command.busy", fate: "not_applied" }),
     ],
   ] as const)(
     "answered %s after dispose(): the close error with fate %s",
-    async (_, answer, fate) => {
+    async (_, fate, answer) => {
       const t = setup()
       const pending = failureOf(t.send(RUN))
       t.runtime.dispose()
