@@ -35,6 +35,7 @@ import {
   type CoreHarness,
   mutationOf,
   isValued,
+  type AnyMutationStatus,
 } from "./core-support"
 
 /*
@@ -881,7 +882,8 @@ describe("the queue actions act on a delta like on any entry", () => {
     let busyAfterCancel: boolean | undefined
     const source = statusSourceOf(m)!
     source.subscribe(() => {
-      const cancel = source.status().cancel
+      const status: AnyMutationStatus = source.status()
+      const cancel = status.cancel
       if (cancel === undefined || busyAfterCancel !== undefined) return
       cancel()
       busyAfterCancel = h.inspect.keyBusy(TASK, K)
@@ -910,7 +912,10 @@ describe("the queue actions act on a delta like on any entry", () => {
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
     const source = statusSourceOf(m)!
     const offered: boolean[] = []
-    source.subscribe(() => offered.push(source.status().cancel !== undefined))
+    source.subscribe(() => {
+      const status: AnyMutationStatus = source.status()
+      offered.push(status.cancel !== undefined)
+    })
     h.core.commit(
       (w) =>
         w.apply(

@@ -1,5 +1,6 @@
 import type {
   CatalogEntry,
+  CommandError,
   ReadQuery,
   SignalTransport,
   SourceAdapter,
@@ -10,6 +11,7 @@ import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
+import type { DataError } from "../../errors"
 import { createCore, inspectCore, type CoreSession } from "../core"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { collectReads, type ReadCollector } from "./oracles"
@@ -25,6 +27,8 @@ import {
   type CoreLogEntry,
   type Key,
   type Mutation,
+  type MutationResult,
+  type MutationStatus,
   type RowMutation,
   type RowView,
   type Values,
@@ -280,6 +284,20 @@ export const isValued = (row: RowView | undefined): row is ValuedRow =>
  * `undefined`.
  */
 export type AnyRowMutation = RowMutation & {
+  readonly retry?: () => Mutation | undefined
+  readonly cancel?: () => void
+  readonly dismiss?: () => void
+  readonly overwrite?: () => Mutation | undefined
+}
+
+/**
+ * A mutation status with every field of any member as an optional field: a
+ * test reads what its state gives (host states spec §5.2), an absent one is
+ * `undefined`.
+ */
+export type AnyMutationStatus = MutationStatus & {
+  readonly error?: CommandError | DataError
+  readonly result?: MutationResult
   readonly retry?: () => Mutation | undefined
   readonly cancel?: () => void
   readonly dismiss?: () => void

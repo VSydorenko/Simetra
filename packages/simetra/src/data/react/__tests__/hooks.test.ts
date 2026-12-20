@@ -16,6 +16,7 @@ import {
 } from "../../../model/runtime/__tests__/entries"
 import { SUBJECT, clientCatalog, ok } from "../../__tests__/support"
 import { writerOf } from "../../data-writer"
+import { DataError } from "../../errors"
 import { runtimeHandleOf } from "../../runtime/handle"
 import { coreInternals } from "../../store/core"
 import { createRuntimeHolder, type RuntimeHolder } from "../../runtime/holder"
@@ -240,32 +241,36 @@ describe("useMutation", () => {
     const view = mount(holder, () => useMutation(mutation))
     expect(view.last()).toEqual({ id: mutation.id, state: "pending" })
     await flush()
-    expect(view.last()).toMatchObject({
+    const unknown = view.last()
+    expect(unknown).toMatchObject({
       id: mutation.id,
       state: "unknown",
       error: { code: "command.unavailable" },
     })
-    act(() => view.last()!.dismiss!())
+    if (unknown?.state !== "unknown") throw new Error("not unknown")
+    act(() => unknown.dismiss())
     expect(view.last()).toMatchObject({
       state: "settled",
       result: { ok: false, error: { code: "command.unavailable" } },
     })
   })
 
-  it("a mutation of a holder without a runtime: failed with dismiss only, no state of the host", () => {
+  it("a mutation of a holder without a runtime: refused with dismiss only, no state of the host", () => {
     const holder = createRuntimeHolder(undefined)
     const writer = mount(holder, () => useWriter()).last()
     const mutation = writer.update(TASK, key(1), {}, { expectedVersion: 1 })
     const view = mount(holder, () => useMutation(mutation))
-    expect(view.last()).toMatchObject({
-      state: "failed",
+    const refused = view.last()
+    expect(refused).toMatchObject({
+      state: "refused",
       error: { code: "command.unavailable", reason: "disposed" },
     })
-    act(() => view.last()!.dismiss!())
+    if (refused?.state !== "refused") throw new Error("not refused")
+    act(() => refused.dismiss())
     expect(view.last()).toMatchObject({ state: "settled" })
   })
 
-  it("no mutation — undefined; an object no data writer made — TypeError", () => {
+  it("no mutation — undefined; an object no data writer made — DataError data.not-a-mutation", () => {
     const holder = createRuntimeHolder(undefined)
     expect(mount(holder, () => useMutation(undefined)).last()).toBeUndefined()
     const foreign: Mutation = {
@@ -274,11 +279,16 @@ describe("useMutation", () => {
     }
     const quiet = console.error
     console.error = () => {}
+    let thrown: unknown
     try {
-      expect(() => mount(holder, () => useMutation(foreign))).toThrow(TypeError)
+      mount(holder, () => useMutation(foreign))
+    } catch (error) {
+      thrown = error
     } finally {
       console.error = quiet
     }
+    expect(thrown).toBeInstanceOf(DataError)
+    expect((thrown as DataError).code).toBe("data.not-a-mutation")
   })
 })
 

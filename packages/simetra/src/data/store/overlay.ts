@@ -14,6 +14,7 @@ import { closedError, closedMutation, nextMutationId } from "./closed-mutation"
 import { NO_DEFECTS, type Defects } from "./defects"
 import { heldEpoch, markedSince } from "./epoch"
 import {
+  leave,
   outside,
   outsideStatus,
   settledMutation,
@@ -154,7 +155,8 @@ export interface Overlay {
    * name outside the catalog or for `baseValues` that do not cover every
    * field of `values`, `DataError` `data.version-required`. A refusal
    * by the write state — `data.journal-full` — is a mutation that settles
-   * failed with that `DataError`, the journal and the row unchanged. A key
+   * with that `DataError` and stays `refused` (host states spec §5.2), the
+   * journal and the row unchanged. A key
    * whose attempt is in flight or not yet confirmed takes the mutation into
    * its queue (`queued`); it starts once the one before it settles. The confirmed row
    * of the own write (its `run` answer or the confirmation re-read) is judged
@@ -769,7 +771,7 @@ export function createOverlay(deps: {
     )
     for (const settled of replaced) {
       // «Перезаписати» — дія користувача над відмовою: її стан термінальний.
-      settled.attempt.outside.acknowledged = true
+      settled.attempt.outside.acted = true
       remove(settled)
     }
     // Після заміни черга могла піти з індексу (`tidy`): беремо її знову.
@@ -950,7 +952,7 @@ export function createOverlay(deps: {
       : row
   }
 
-  /** A mutation refused by the write state: settled failed, never sent. */
+  /** A mutation refused by the write state: `refused`, never sent. */
   const refused = (code: DataErrorCode, what: string): Mutation =>
     settledMutation(nextMutationId(), {
       ok: false,
@@ -1032,10 +1034,10 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The status of the mutation of an attempt (P4-B spec §6.5 «Стан мутації
-   * для хоста»): the state and actions of its journal entry while the
-   * attempt is that entry's, head of the key queue or not; outside the
-   * journal — terminal by its result.
+   * The status of the mutation of an attempt (host states spec §5.2): the
+   * state and actions of its journal entry while the attempt is that
+   * entry's, head of the key queue or not; outside the journal — by its
+   * result and exit (`refused`, `dropped`, `settled`).
    */
   function statusOf(attempt: Attempt): MutationStatus {
     const entry = attempt.entry
@@ -1047,15 +1049,51 @@ export function createOverlay(deps: {
     const flags = `${removed}/${hidden}`
     let status = entry.statuses.get(flags)
     if (status === undefined) {
-      status = Object.freeze({
-        id: attempt.id,
-        state: entry.state,
-        ...(entry.error === undefined ? {} : { error: entry.error }),
-        ...actionsOf(entry, removed, hidden),
-      })
+      status = Object.freeze(journalStatus(entry, removed, hidden))
       entry.statuses.set(flags, status)
     }
     return status
+  }
+
+  /**
+   * The member of a journal entry's status (host states spec §5.2): exactly
+   * the actions of its state, the same closures as the row view; an action
+   * the row variant does not give is `undefined`.
+   */
+  function journalStatus(
+    entry: JournalEntry,
+    removed: boolean,
+    hidden: boolean
+  ): MutationStatus {
+    const id = entry.attempt.id
+    if (entry.state === "queued") return { id, state: "queued" }
+    const row = buildView(entry, removed, hidden)
+    switch (row.state) {
+      case "pending":
+        return {
+          id,
+          state: row.state,
+          cancel: "cancel" in row ? row.cancel : undefined,
+        }
+      case "failed":
+        return {
+          id,
+          state: row.state,
+          error: row.error,
+          retry: "retry" in row ? row.retry : undefined,
+          cancel: row.cancel,
+        }
+      case "conflict":
+        return {
+          id,
+          state: row.state,
+          error: row.error,
+          cancel: row.cancel,
+          overwrite: "overwrite" in row ? row.overwrite : undefined,
+        }
+      case "unknown":
+        return { id, state: row.state, error: row.error, dismiss: row.dismiss }
+    }
   }
 
   /** Removes the entry in the current `commit` (one notification with the row). */
@@ -1276,23 +1314,27 @@ export function createOverlay(deps: {
     return true
   }
 
-  /** A cancelled delta: erased before its `run`, `ok` without a row after it. */
-  const cancelled = (attempt: Attempt): Settle =>
-    attempt.ran !== undefined
-      ? { ok: true, rows: [undefined] }
-      : { ok: false, error: erasedError(attempt.entry) }
+  /**
+   * A cancelled delta: erased before its `run` — `dropped` unless the user
+   * cancelled it (§5.2) — `ok` without a row after it.
+   */
+  function cancelled(attempt: Attempt): Settle {
+    if (attempt.ran !== undefined) return { ok: true, rows: [undefined] }
+    const error = erasedError(attempt.entry)
+    leave(attempt.outside, "dropped", error)
+    return { ok: false, error }
+  }
 
   /**
    * Inside a `commit`: a mutation erased before its start never starts — it
-   * leaves the journal and settles `failed` with `data.mutation-erased`
-   * (§6.5): its values are gone, so neither `retry` nor «Перезаписати».
+   * leaves the journal `dropped` with `data.mutation-erased` (host states
+   * spec §5.2): its values are gone, so neither `retry` nor «Перезаписати».
    */
   function erased(entry: JournalEntry) {
+    const error = erasedError(entry)
+    leave(entry.attempt.outside, "dropped", error)
     drop(entry)
-    entry.attempt.resolve({
-      ok: false,
-      error: erasedError(entry),
-    })
+    entry.attempt.resolve({ ok: false, error })
   }
 
   /**
@@ -1830,7 +1872,8 @@ export function createOverlay(deps: {
     const policy = policyOf(error)
     if (policy.state === "closed") {
       // `session-changed` закриває рантайм; без нього (ядро саме) запис
-      // просто не лишається висіти в журналі.
+      // просто не лишається висіти в журналі — вихід без дії користувача.
+      leave(attempt.outside, "dropped", error)
       commit(() => {
         drop(entry)
         attempt.resolve({ ok: false, error })
@@ -2585,7 +2628,7 @@ export function createOverlay(deps: {
     commit(() => {
       const queue = queueOf(entry.object, entry.key)
       attempt.live = false
-      attempt.outside.acknowledged = true
+      attempt.outside.acted = true
       entry.cancelled = true
       drop(entry)
       rebaseQueued(entry.object, entry.key)
@@ -2606,7 +2649,7 @@ export function createOverlay(deps: {
     commit(() => {
       const queue = queueOf(entry.object, entry.key)
       attempt.live = false
-      attempt.outside.acknowledged = true
+      attempt.outside.acted = true
       drop(entry)
       if (queue !== undefined) judgeIfDone(entry.object, entry.key, queue)
     }, session.token())
@@ -2628,7 +2671,7 @@ export function createOverlay(deps: {
     next.entry = entry
     commit(() => {
       // Повтор — нова мутація: стан відмови осідає термінальним.
-      attempt.outside.acknowledged = true
+      attempt.outside.acted = true
       if (admitted.answer !== "queue") {
         begin(entry, next)
         return
@@ -3081,8 +3124,14 @@ export function createOverlay(deps: {
     close(reason) {
       // Спроби черги створено разом із записом, тож закриття осідає й їх.
       const error = closedError(reason)
-      for (const attempt of [...unsettled])
+      // Вихід — помилка закриття і для відмови, що чекала в журналі: її
+      // `result` лишається давньою відмовою сервера (§5.2, `dropped`).
+      for (const entry of entriesOf())
+        leave(entry.attempt.outside, "dropped", error)
+      for (const attempt of [...unsettled]) {
+        leave(attempt.outside, "dropped", error)
         attempt.resolve({ ok: false, error })
+      }
       journal.clear()
       count = 0
       // Закриття — поза `commit`: хости дізнаються про осідання одразу.

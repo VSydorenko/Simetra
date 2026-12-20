@@ -1,3 +1,5 @@
+import type { CommandError } from "simetra/model"
+import { DataError } from "../errors"
 import type { Mutation, MutationResult, MutationStatus } from "./types"
 
 // Окремий малий модуль, а не `overlay.ts`: стан мутації читає й React-міст
@@ -30,24 +32,87 @@ export const statusSourceOf = (
   mutation: Mutation
 ): MutationStatusSource | undefined => sources.get(mutation)
 
+/** The status source of a mutation, or the caller error of a foreign object. */
+function sourceOf(mutation: Mutation, call: string): MutationStatusSource {
+  const source = sources.get(mutation)
+  // Текст не описує аргумент: чужий об'єкт може нести що завгодно (§5.6).
+  if (source === undefined)
+    throw new DataError(
+      "data.not-a-mutation",
+      `${call} got an object that no data writer returned`
+    )
+  return source
+}
+
+/**
+ * The current status of a mutation (host states spec §5.3): the same object
+ * while it is unchanged. Throws `DataError` `data.not-a-mutation` for an
+ * object no data writer returned.
+ */
+export const mutationStatus = (mutation: Mutation): MutationStatus =>
+  sourceOf(mutation, "mutationStatus").status()
+
+/**
+ * Calls `listener` with the new status of a mutation each time it changes
+ * (host states spec §5.3); returns the unsubscribe. Throws `DataError`
+ * `data.not-a-mutation` for an object no data writer returned.
+ */
+export function onMutationStatus(
+  mutation: Mutation,
+  listener: (status: MutationStatus) => void
+): () => void {
+  const source = sourceOf(mutation, "onMutationStatus")
+  // Джерело кличе на кожен `commit`; змінений стан — інший об'єкт.
+  let last = source.status()
+  return source.subscribe(() => {
+    const now = source.status()
+    if (now === last) return
+    last = now
+    listener(now)
+  })
+}
+
+/**
+ * How a mutation is outside the journal without a user action (host states
+ * spec §5.2): `refused` — it never entered it; `dropped` — it left it. The
+ * error is kept apart from the result: after `close()` it is the close
+ * error, even over an older refusal of the server.
+ */
+export interface OutsideExit {
+  readonly state: "refused" | "dropped"
+  readonly error: CommandError | DataError
+}
+
 /** A mutation outside the journal: its terminal status by its result. */
 export interface Outside {
   readonly id: string
   /** The user acted on the refusal: `cancel`, `dismiss`, `retry`, «Перезаписати». */
-  acknowledged: boolean
+  acted: boolean
+  /** The exit without a user action; the first one recorded stays. */
+  exit: OutsideExit | undefined
   cache: MutationStatus | undefined
 }
 
 export const outside = (id: string): Outside => ({
   id,
-  acknowledged: false,
+  acted: false,
+  exit: undefined,
   cache: undefined,
 })
 
+/** Records the exit of a mutation from the journal; an earlier one stays. */
+export function leave(
+  o: Outside,
+  state: OutsideExit["state"],
+  error: OutsideExit["error"]
+): void {
+  o.exit ??= { state, error }
+}
+
 /**
- * The status of a mutation outside the journal (P4-B spec §6.5 «Стан мутації
- * для хоста»): `pending` until its result, then `settled` — or, for a
- * refusal the user has not acted on, `failed` with `dismiss` only.
+ * The status of a mutation outside the journal (host states spec §5.2):
+ * `pending` until its result; `settled` for a success or after a user
+ * action; otherwise `refused` or `dropped` by its exit, with `dismiss` only.
  */
 export function outsideStatus(
   o: Outside,
@@ -57,38 +122,48 @@ export function outsideStatus(
   const state =
     result === undefined
       ? "pending"
-      : result.ok || o.acknowledged
+      : result.ok || o.acted
         ? "settled"
-        : "failed"
+        : o.exit?.state
+  if (state === undefined)
+    throw new Error(
+      `unreachable: mutation ${o.id} is outside the journal with a refusal and no exit`
+    )
   if (o.cache?.state === state) return o.cache
-  o.cache = Object.freeze(build(o, result, dismissed))
+  o.cache = Object.freeze(build(o, state, result, dismissed))
   return o.cache
 }
 
 function build(
   o: Outside,
+  state: MutationStatus["state"],
   result: MutationResult | undefined,
   dismissed: () => void
 ): MutationStatus {
-  if (result === undefined) return { id: o.id, state: "pending" }
-  if (result.ok || o.acknowledged) return { id: o.id, state: "settled", result }
-  // Відмова поза журналом не має запису, який знімали б дії: лишається
+  if (result === undefined)
+    return { id: o.id, state: "pending", cancel: undefined }
+  if (state === "settled") return { id: o.id, state, result }
+  // Мутація поза журналом не має запису, який знімали б дії: лишається
   // тільки зняти її показ — після нього стан термінальний.
   const dismiss = () => {
-    if (o.acknowledged) return
-    o.acknowledged = true
+    if (o.acted) return
+    o.acted = true
     dismissed()
   }
-  return { id: o.id, state: "failed", error: result.error, dismiss }
+  const exit = o.exit!
+  return { id: o.id, state: exit.state, error: exit.error, dismiss }
 }
 
 /**
- * A mutation settled before any journal (P4-B spec §6.5): a refusal by the
- * write state or of a closed runtime; it is never sent.
+ * A mutation settled before any journal (host states spec §5.2): a local
+ * `noop` (`settled`), or a refusal by the write state or of a closed runtime
+ * (`refused`); it is never sent.
  */
 export function settledMutation(id: string, result: MutationResult): Mutation {
   const frozen = Object.freeze(result)
   const o = outside(id)
+  // Відмова до журналу: мутація в нього не ставала (§5.2, `refused`).
+  if (!frozen.ok) leave(o, "refused", frozen.error)
   const listeners = new Set<() => void>()
   return trackedMutation(id, Promise.resolve(frozen), {
     status: () =>

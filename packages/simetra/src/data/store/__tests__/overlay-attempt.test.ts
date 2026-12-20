@@ -24,6 +24,7 @@ import {
   taskValues,
   watch,
   mutationOf,
+  type AnyMutationStatus,
 } from "./core-support"
 import {
   EPOCH,
@@ -304,7 +305,8 @@ describe("ok only from the attempt's own run, which carries every given field (Â
     h.port.hold = false
     await settle()
     expect(h.inspect.keyBusy(TASK, loose)).toBe(false)
-    statusSourceOf(m1)!.status().cancel!()
+    const refused: AnyMutationStatus = statusSourceOf(m1)!.status()
+    refused.cancel!()
     const m2 = h.core.update(
       TASK,
       loose,

@@ -30,6 +30,7 @@ import {
   taskValues,
   mutationOf,
   isValued,
+  type AnyMutationStatus,
 } from "./core-support"
 import {
   JOURNAL_MAX,
@@ -72,7 +73,7 @@ type HeaderMethod = "field" | "fields" | "command" | "overwrite" | "repeat"
  */
 export interface ActionSnapshot {
   readonly call: CallRecord
-  readonly status: MutationStatus
+  readonly status: AnyMutationStatus
   /** The row of the key in the view the model reads the key from; `undefined` — none. */
   readonly row: RowView | undefined
   /** The line of a line call in the section view at that moment. */
@@ -225,7 +226,7 @@ export interface JournalFacts {
   /** The `run`s not answered yet. */
   readonly held: () => readonly HeldRun[]
   /** The host status of the call's current attempt. */
-  readonly statusOf: (call: CallRecord) => MutationStatus | undefined
+  readonly statusOf: (call: CallRecord) => AnyMutationStatus | undefined
   /** The row of the key in the view the model reads it from. */
   readonly rowOf: (key: Key) => RowView | undefined
   /** The line in the section view of K1. */
@@ -348,7 +349,7 @@ export async function createJournalRun(options: JournalRunOptions) {
 
   // ── Публічні факти ──
 
-  const statusOf = (c: CallRecord): MutationStatus | undefined =>
+  const statusOf = (c: CallRecord): AnyMutationStatus | undefined =>
     c.mutation === undefined ? undefined : statusSourceOf(c.mutation)?.status()
   const stateOf = (c: CallRecord) => statusOf(c)?.state
 
@@ -398,7 +399,10 @@ export async function createJournalRun(options: JournalRunOptions) {
   }
 
   /** Records the status and row of each call after a step, by identity. */
-  const snapOf = (c: CallRecord, status: MutationStatus): ActionSnapshot => ({
+  const snapOf = (
+    c: CallRecord,
+    status: AnyMutationStatus
+  ): ActionSnapshot => ({
     call: c,
     status,
     row: rowOf(c.key),

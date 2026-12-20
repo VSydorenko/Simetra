@@ -20,6 +20,7 @@ import {
   type Tri,
   type Unknown,
 } from "./journal-facts"
+import type { AnyMutationStatus } from "./core-support"
 import {
   carrierAt,
   judgeAction,
@@ -64,7 +65,7 @@ interface Made {
   recounted?: JudgedCall[]
   accepted?: boolean
   full?: boolean
-  status?: Partial<MutationStatus> & { state: MutationStatus["state"] }
+  status?: Partial<AnyMutationStatus> & { state: MutationStatus["state"] }
   inJournal?: boolean
   erasedAt?: number
   erased?: Erasure
@@ -591,7 +592,7 @@ describe("the classifier of model facts (§5.11): erased, kept, unknown", () => 
       moment(shown("synced"), { statuses: [[gone, status("queued")]] })
       gone.journal = false
       moment(shown("synced"), {
-        statuses: [[gone, status("failed", true)]],
+        statuses: [[gone, status("dropped", true)]],
       })
       expect(c.of(a)).toEqual({ kind: "erased", step: 1 })
       expect(c.of(gone)).toEqual({ kind: "erased", step: 1 })
@@ -605,7 +606,7 @@ describe("the classifier of model facts (§5.11): erased, kept, unknown", () => 
       const a = make()
       gone.journal = false
       moment(shown("synced"), {
-        statuses: [[gone, status("failed", true)]],
+        statuses: [[gone, status("dropped", true)]],
       })
       expect(c.of(a)).toEqual({ kind: "kept" })
     })

@@ -256,35 +256,78 @@ export type FieldMutation =
     })
 
 /**
- * The state of one mutation for a host (P4-B spec §6.5 «Стан мутації для
- * хоста»), read only from the journal of its core:
+ * The state of one mutation for a host (host states spec §5.2), read only
+ * from the journal of its core; every member carries `id`, every action of
+ * its state is a required field:
  *
  * - `queued` — waits for the key queue; `pending` — its attempt is under
  *   way, or it waits for the results of the queued mutations it repeats;
  * - `failed`, `conflict`, `unknown` — a refusal held in the journal, with the
  *   actions of its state (as {@link RowMutation}), whether or not the row
  *   shows it;
- * - `failed` with `dismiss` only — a refusal outside the journal: refused
- *   before it (a closed runtime, `data.journal-full`), or erased before its
- *   start or its `run` (`data.mutation-erased`);
- * - `settled` with `result` — terminal: a success, or a refusal the user
- *   acted on (`cancel`, `dismiss`, `retry`, «Перезаписати»).
+ * - `refused` — refused before the journal: `DataError`
+ *   `data.journal-full`, or the close error of a closed runtime;
+ * - `dropped` — left the journal without a user action: `DataError`
+ *   `data.mutation-erased`, or the close error of the runtime (after
+ *   `close()` the close error, even over an older refusal of the server);
+ * - `settled` with `result` — terminal: a success, a local `noop`, or a
+ *   refusal the user acted on (`cancel`, `dismiss`, `retry`, «Перезаписати»).
  */
-export interface MutationStatus {
-  /** The {@link Mutation.id} the status is of. */
-  readonly id: string
-  readonly state: MutationState | "queued" | "settled"
-  /** The refusal of `failed`, `conflict` and `unknown`. */
-  readonly error?: CommandError | DataError
-  /** What the mutation settled with; only in `settled`. */
-  readonly result?: MutationResult
-  /** A new attempt with the same fields and base (a new mutation). */
-  readonly retry?: () => Mutation | undefined
-  /** Drops the mutation from the journal: the row shows the confirmed values. */
-  readonly cancel?: () => void
-  /** Drops the shown refusal: `unknown` in the journal, any refusal outside it. */
-  readonly dismiss?: () => void
-}
+export type MutationStatus =
+  | { readonly id: string; readonly state: "queued" }
+  | {
+      readonly id: string
+      readonly state: "pending"
+      /** Drops the mutation; only over a `removed` row, else `undefined`. */
+      readonly cancel: (() => void) | undefined
+    }
+  | {
+      readonly id: string
+      readonly state: "failed"
+      readonly error: CommandError
+      /**
+       * A new attempt with the same fields and base (a new mutation);
+       * `undefined` — the fields were erased, or the row is `hidden` or
+       * `removed`.
+       */
+      readonly retry: (() => Mutation | undefined) | undefined
+      /** Drops the mutation from the journal: the row shows the confirmed values. */
+      readonly cancel: () => void
+    }
+  | {
+      readonly id: string
+      readonly state: "conflict"
+      readonly error: CommandError
+      readonly cancel: () => void
+      /** «Перезаписати» of a field mutation; `undefined` until #813. */
+      readonly overwrite: (() => Mutation | undefined) | undefined
+    }
+  | {
+      readonly id: string
+      readonly state: "unknown"
+      readonly error: CommandError
+      /** Drops the shown refusal; its cells stay with its successors. */
+      readonly dismiss: () => void
+    }
+  | {
+      readonly id: string
+      readonly state: "refused"
+      readonly error: CommandError | DataError
+      /** Drops the shown refusal: the status becomes `settled` with the same result. */
+      readonly dismiss: () => void
+    }
+  | {
+      readonly id: string
+      readonly state: "dropped"
+      readonly error: CommandError | DataError
+      /** Drops the shown refusal: the status becomes `settled` with the same result. */
+      readonly dismiss: () => void
+    }
+  | {
+      readonly id: string
+      readonly state: "settled"
+      readonly result: MutationResult
+    }
 
 /**
  * The state a row shows (host states spec §5.1): the row state vocabulary of

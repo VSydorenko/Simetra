@@ -15,6 +15,7 @@ export {
 } from "./runtime/runtime"
 export { createRuntimeHolder, type RuntimeHolder } from "./runtime/holder"
 export { MAX_BATCH_MS, RIGHTS_JITTER_MS } from "./store/receiver"
+export { mutationStatus, onMutationStatus } from "./store/mutation-status"
 export { DEFAULT_CORE_LIMITS } from "./store/types"
 export type { CanAnswer, CanOptions } from "./store/rights"
 export type {
@@ -27,6 +28,7 @@ export type {
   Mutation,
   MutationResult,
   MutationState,
+  MutationStatus,
   PerformPayload,
   PerformTarget,
   RowMutation,

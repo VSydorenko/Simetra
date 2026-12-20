@@ -144,7 +144,7 @@ export interface KeyAnswer {
  * the fake, and the fake's answers by key; it decides:
  *
  * - `erased` only from exact causes: a `purge`, a call of the queue
- *   (`queued` at the last moment) settled `failed` with
+ *   (`queued` at the last moment) settled `dropped` with
  *   `data.mutation-erased` (the core settles a queued call at the erasure
  *   itself; a call in flight settles later, so its settling dates nothing;
  *   the caller's own `cancel` gives `settled`), the first transition of the
@@ -242,7 +242,7 @@ export function erasureClassifier<R>(deps: {
         .filter(
           ([c, s]) =>
             queued.has(c) &&
-            s?.state === "failed" &&
+            s?.state === "dropped" &&
             s.error instanceof DataError &&
             s.error.code === "data.mutation-erased"
         )

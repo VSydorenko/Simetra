@@ -11,6 +11,7 @@ import {
   taskValues,
   watch,
   mutationOf,
+  type AnyMutationStatus,
 } from "./core-support"
 import {
   EPOCH,
@@ -631,7 +632,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
  */
 describe("the status of a mutation for a host (Е3, §6.5 «Стан мутації для хоста»)", () => {
   const sourceOf = (m: Mutation) => statusSourceOf(m)!
-  const statusOf = (m: Mutation) => sourceOf(m).status()
+  const statusOf = (m: Mutation): AnyMutationStatus => sourceOf(m).status()
 
   it("in the journal: queued and pending, then settled with the result; the same object while unchanged", async () => {
     const h = harness()
@@ -720,14 +721,14 @@ describe("the status of a mutation for a host (Е3, §6.5 «Стан мутац�
     })
   })
 
-  it("a refusal before the journal (closed runtime): failed with dismiss only, then settled", () => {
+  it("a refusal before the journal (closed runtime): refused with dismiss only, then settled", () => {
     const h = harness()
     h.core.close("disposed")
     const m = h.core.update(TASK, K, { title: "a" }, { expectedVersion: 1 })
     const refused = statusOf(m)
     expect(refused).toMatchObject({
       id: m.id,
-      state: "failed",
+      state: "refused",
       error: { code: "command.unavailable" },
     })
     expect(Object.keys(refused).sort()).toEqual([
@@ -747,7 +748,7 @@ describe("the status of a mutation for a host (Е3, §6.5 «Стан мутац�
     })
   })
 
-  it("erased before its start: failed with data.mutation-erased and dismiss only", async () => {
+  it("erased before its start: dropped with data.mutation-erased and dismiss only", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -762,7 +763,7 @@ describe("the status of a mutation for a host (Е3, §6.5 «Стан мутац�
     await queued.settled
     const erased = statusOf(queued)
     expect(erased).toMatchObject({
-      state: "failed",
+      state: "dropped",
       error: { code: "data.mutation-erased" },
     })
     expect(Object.keys(erased).sort()).toEqual([

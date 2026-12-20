@@ -11,7 +11,7 @@ import {
   type Tri,
   type Unknown,
 } from "./journal-facts"
-import { mutationOf, isValued } from "./core-support"
+import { mutationOf, isValued, type AnyMutationStatus } from "./core-support"
 import type { Key, MutationStatus, RowView, Values } from "../types"
 
 /*
@@ -135,7 +135,7 @@ export interface JudgedCall {
   readonly accepted: () => boolean
   /** Refused `data.journal-full` before the journal. */
   readonly full: () => boolean
-  readonly status: () => MutationStatus | undefined
+  readonly status: () => AnyMutationStatus | undefined
   /** In the journal now: in flight, or a refusal with the journal's actions. */
   readonly inJournal: () => boolean
   /** Whether its fields were erased while it was in the journal: the classifier's fact. */

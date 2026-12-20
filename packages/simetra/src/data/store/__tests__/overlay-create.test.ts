@@ -46,6 +46,7 @@ import {
   task,
   taskValues,
   watch,
+  type AnyMutationStatus,
 } from "./core-support"
 
 /*
@@ -697,7 +698,8 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
     expect(h.inspect.mutations()).toMatchObject([
       { state: "failed", erased: false },
     ])
-    expect(statusSourceOf(m)!.status().retry).toBeTypeOf("function")
+    const status: AnyMutationStatus = statusSourceOf(m)!.status()
+    expect(status.retry).toBeTypeOf("function")
   })
 
   // Ключ результату кореня (специфікація станів хоста §5.8) — id єдиної
