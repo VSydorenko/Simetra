@@ -15,7 +15,7 @@ import type { Values } from "./types"
 declare const packageBrand: unique symbol
 
 /**
- * The operations one user command sends (P4-B spec §7.1 «Пакет команди»): one
+ * The operations one user command sends (`docs/architecture/client-write.md` «Пакет команди»): one
  * operation now, an empty package for a local `noop`. Only {@link commandPackage}
  * makes one.
  */

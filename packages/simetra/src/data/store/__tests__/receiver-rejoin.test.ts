@@ -35,8 +35,8 @@ import {
 } from "./core-support"
 
 /*
- * Приєднання, розрив і відмови каналів (спека П4-B §8.4 «Після приєднання»,
- * «Відмова авторизації»): хвиля приєднання з одним строком у ядрі, `recovered`, позначки
+ * Приєднання, розрив і відмови каналів (`docs/architecture/realtime.md` «Свіжість після розриву»,
+ * «Відмова й розрив»): хвиля приєднання з одним строком у ядрі, `recovered`, позначки
  * «розрив», відмови `auth` і `final`. Фейковий канал над справжнім ядром;
  * кожен кейс рахує запити сервера.
  */
@@ -170,7 +170,7 @@ describe("the rejoin wave", () => {
     expect(states(h)).not.toContain("stale")
   })
 
-  // §8.4, п. 7: вимогу «склад не підтверджено» хвиля ставить кожному
+  // `client-data.md` «Ціль і вимога»: вимогу «склад не підтверджено» хвиля ставить кожному
   // вигляду, і видимому; хвіст, якого не взято, бо вигляд тим часом сховали,
   // її просто не знімає.
   it("keeps the requirement of a view visible at the wave that turns invisible before its tail: needsRefresh, no read, then one read on becoming visible", async () => {
@@ -221,7 +221,7 @@ describe("the rejoin wave", () => {
     h.core.setVisible(full, true)
     await settle()
     // Збій читання повторює пауза збоїв, а не перехід у видимість
-    // (`requirementPending`, §8.4, п. 7): вимога стоїть, читання — у строк.
+    // (`requirementPending`, `client-data.md` «Ціль і вимога»): вимога стоїть, читання — у строк.
     expect(requestsSince(h, from)).toHaveLength(0)
     // До кінця паузи — стан збою й непідтверджений склад, а не чистий кадр.
     expect(h.handle.getSnapshot()).toMatchObject({
@@ -544,7 +544,7 @@ describe("recovered: true is not trusted for freshness", () => {
     }
   )
 
-  // §8.4, п. 7: вимога, поставлена видимому вигляду, чиє перше завантаження
+  // `client-data.md` «Ціль і вимога»: вимога, поставлена видимому вигляду, чиє перше завантаження
   // в польоті, лишається після нього (readEpoch < e) — той самий політ читає
   // ще раз, а не чекає інтервалу.
   it.each(["wave", "invalidate"] as const)(
@@ -582,7 +582,7 @@ describe("recovered: true is not trusted for freshness", () => {
     }
   )
 
-  // §8.4, п. 7: системне перечитування підтверджує весь вигляд — те саме
+  // `client-data.md` «Ціль і вимога»: системне перечитування підтверджує весь вигляд — те саме
   // правило, що в завантаження (`requirementPending`): вимога, поставлена,
   // поки воно летіло, лишається після нього (startEpoch < e), і той самий
   // системний шлях читає ще раз, а не чекає інтервалу; склад не змінюється.
@@ -1284,7 +1284,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     expect(coreInternals(h.core).epochs.releasedAt(channel)).toBe(0)
   })
 
-  // §8.4, правило 2: читання в польоті ще запише рядки каналу — запис
+  // `realtime.md` «Свіжість після розриву»: читання в польоті ще запише рядки каналу — запис
   // відпущеного каналу тримається, хоч сховище їх поки не має.
   it("keeps the entry of a released channel without rows while a view read that will write its row is in flight", async () => {
     const h = await open(keysView(key(9)), 3, [S, S2])
@@ -1311,7 +1311,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     expect(view.getSnapshot().rows.map((r) => r.state)).toEqual(["stale"])
   })
 
-  // §8.4, правило 2: читання сторінки вікна в польоті ще запише рядки
+  // `realtime.md` «Свіжість після розриву»: читання сторінки вікна в польоті ще запише рядки
   // каналу — вікно, чиї рядки поки лише з іншого скоупу, тримає запис.
   it("keeps the entry of a released channel without rows while a window page read that will write its row is in flight", async () => {
     const transport = createFakeSignalTransport()
@@ -1358,7 +1358,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     ])
   })
 
-  // §8.4, правило 2: читання ключів приймача в польоті ще запише рядок, що
+  // `realtime.md` «Свіжість після розриву»: читання ключів приймача в польоті ще запише рядок, що
   // переїхав у скоуп відпущеного каналу, — запис тримається до його осідання.
   it("keeps the entry of a released channel without rows while a receiver key read that will write its row is in flight", async () => {
     const h = harness([S, S2])
@@ -1396,7 +1396,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     expect(view.getSnapshot().rows.map((r) => r.state)).toEqual(["stale"])
   })
 
-  // §8.4, правило 2, з цілями `include`: читання вигляду іншого об'єкта, що
+  // `realtime.md` «Свіжість після розриву», з цілями `include`: читання вигляду іншого об'єкта, що
   // включає організацію, ще запише її рядок — запис каналу організації
   // тримається, хоч її власний вигляд рядків не має.
   const withOrgRights = (
@@ -1469,7 +1469,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     await includeTarget(true)
   })
 
-  // Одне джерело (§8.4, правило 2): читання знімає свій облік на кожному
+  // Одне джерело (`realtime.md` «Свіжість після розриву»): читання знімає свій облік на кожному
   // кінці польоту, інакше запис відпущеного каналу застряг би назавжди.
   const ends = [
     "success",

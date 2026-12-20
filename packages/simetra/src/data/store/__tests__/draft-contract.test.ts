@@ -23,8 +23,8 @@ import {
 } from "./core-support"
 
 /*
- * Контракт чернетки форми шапки (спека П4-B §7.1 «Чернетка форми», §13 рядок
- * B3-4; правило архітекторки 2026-11-17, #227): фейкова форма над
+ * Контракт чернетки форми шапки (`docs/architecture/page-hosts.md` «Чернетка
+ * картки»; правило архітекторки 2026-11-17, #227): фейкова форма над
  * `DataWriter` і карткою ядра — так, як її збудує хук форми П4-D. Чернетка
  * живе у формі, не в ядрі: ядро дає підтверджений рядок, стан мутації й
  * `purged`; форма тримає базову версію, ревізії й правки.
@@ -139,7 +139,7 @@ class FakeForm {
   private onCard() {
     const snapshot: ViewSnapshot = this.card.getSnapshot()
     // `purged` (а `removed` за звуженням — так само) скидає чернетку й
-    // показує причину (§9.4).
+    // показує причину (`client-data.md` «Стани рядка й правило стабільності», «Виняток безпеки»).
     if (snapshot.status === "purged" || this.row?.state === "removed") {
       this.reset()
       this.emit(snapshot.reason ?? "removed")
@@ -255,7 +255,7 @@ async function foreignChange(
   expect(form.row).toMatchObject({ values: { title: "theirs" } })
 }
 
-describe("the draft contract of a header form (§7.1, §13 B3-4)", () => {
+describe("the draft contract of a header form (page-hosts.md «Чернетка картки»)", () => {
   it("an answer to revision A does not overwrite the edits of revision B", async () => {
     const h = harness()
     const form = await opened(h)

@@ -137,7 +137,7 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   "min-age-ignored": /a view younger than the limit (got a read|was re-read)/,
   "min-age-ignored-sections": /a view younger than the limit was re-read/,
   "min-age-all-young": /^o3: view \d+ past its bound/,
-  // Пізня підписка гідрованого вигляду (§6.6): рядок знімка без читання.
+  // Пізня підписка гідрованого вигляду (`client-data.md` «SSR-гідратація»): рядок знімка без читання.
   "late-hydrated-not-reread": /after hydrate: view \d+ .*(server|hidden)/,
   // Довіра — факт рядка: картка над рядком непідписаного гідрованого списку.
   "hydrated-row-not-reread": /after hydrate: card over a hydration-only row/,
@@ -244,7 +244,7 @@ const SIGNAL_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
 // дефект проходу пар видно з насінням 1, хоч прохід звуження і ховає рядки, яких прохід пар не прибрав.
 const RIGHTS_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {}
 
-// Дефекти правила втрати доступу (П4-B §6.2, правило 4): їх ловлять прогони зі знімком прав.
+// Дефекти правила втрати доступу (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»): їх ловлять прогони зі знімком прав.
 const RIGHTS_DEFECTS: readonly DefectFlag[] = [
   "rights-no-barrier",
   "rights-first-no-pass",
@@ -411,7 +411,7 @@ describe("core model self-check", () => {
     await modelRun(runModel(steps, false, "full", [], true))
   })
 
-  // Межа стану `section-owner-hidden` (рядок 19 §5.14): ТЧ над схованим
+  // Межа стану `section-owner-hidden` (рядок 19 §5.14 спеки ядра): ТЧ над схованим
   // власником. Без тримача шапки (крок -372539610) вона лишається станом; коли
   // ключовий вигляд власника з'являється, його читання знімає позначку, і ТЧ
   // сходиться; мутація «читання не знімає позначку» лишає її — О3 червоний.

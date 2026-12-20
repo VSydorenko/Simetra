@@ -2,7 +2,7 @@
 
 Status: superseded by ADR-0169
 Decided by: architect (approved by owner)
-Spec: [рішення про рушій T4](../research/runtime/t4-engine-decision-2026-11.md) §3.4; [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §7.1 (Рд34 у §2); [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р37)
+Spec: [рішення про рушій T4](../research/runtime/t4-engine-decision-2026-11.md) §3.4; П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §7.1 (Рд34 у §2); [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р37)
 
 ## Context
 

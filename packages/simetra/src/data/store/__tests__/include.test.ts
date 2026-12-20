@@ -35,7 +35,7 @@ afterEach(() => {
 })
 
 /*
- * `include` тим самим запитом (спека П4-B §6.7): цілі приходять
+ * `include` тим самим запитом (`docs/architecture/client-data.md` «Швидкодія»): цілі приходять
  * рядками `included` частини вигляду; системне перечитування шле цілі, які
  * вигляд тримає, частиною `keys` з `known` у тому самому запиті.
  */
@@ -318,7 +318,7 @@ describe("an incompatible include target", () => {
   })
 })
 
-// Картка має власний `include` (§6.7): цілі — тим самим запитом.
+// Картка має власний `include` (`client-data.md` «Швидкодія», «`include` тим самим запитом»): цілі — тим самим запитом.
 describe("a card with its own include", () => {
   const CARD: ViewSpec = { kind: "card", object: TASK, key: key(1), ...LIST }
   const SECTION: ViewSpec = {
@@ -406,7 +406,7 @@ describe("a card with its own include", () => {
     await core.revalidate(TASK, { visibleOnly: false })
     await settle()
     // Звірка — два запити; третій — перевірка лінивих полів змонтованої
-    // картки, бо версія рядка зросла (§6.2, правило 2).
+    // картки, бо версія рядка зросла (`client-data.md` «Сховища, власність рядка й версія», «Часткове злиття»).
     const revalidation = fake.log
       .slice(from)
       .filter((r) => r.request < requests + 2)

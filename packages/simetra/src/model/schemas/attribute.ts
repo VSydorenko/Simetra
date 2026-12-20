@@ -111,7 +111,7 @@ export const presentationFlagsShape = {
 }
 
 /**
- * Типові `maxBytes` (спека П4-B Рд26): `Json`, `RichText` і `Bytes` несуть документи й
+ * Типові `maxBytes` (`docs/architecture/server-command.md` «Межі входу»): `Json`, `RichText` і `Bytes` несуть документи й
  * файли, `Text` і масиви — довгий текст; більше — лише явним `maxBytes`, щоб
  * важке значення не проходило мовчки крізь бюджет відповіді.
  */
@@ -179,7 +179,7 @@ function refinePersonalData(
 }
 
 /**
- * Поліморфна пара лінивою не буває (Рд25): фасад звіряє обидві колонки пари
+ * Поліморфна пара лінивою не буває: фасад звіряє обидві колонки пари
  * разом, а списочний рядок без однієї з них — напівпосилання.
  */
 function refineLoad(
@@ -266,7 +266,7 @@ export type DocumentAttribute = z.infer<typeof documentAttributeSchema>
 export type CatalogAttribute = z.infer<typeof catalogAttributeSchema>
 
 /**
- * Реквізити регістра: рантайм регістрів ще не читає (Рд1), тож `load` і
+ * Реквізити регістра: рантайм регістрів ще не читає, тож `load` і
  * `maxBytes` на них нічого б не робили — споживач чекав би ефекту, якого
  * немає. Правила знімуть разом із винятками ратчета полів, коли регістри
  * ввійдуть у каталог рантайму.

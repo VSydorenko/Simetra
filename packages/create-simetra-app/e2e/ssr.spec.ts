@@ -26,7 +26,7 @@ const CLIENT = "08f4943e-0296-4fbd-8d89-61b6f11355ee"
 const SEED_ROW = /Client \d+/
 // Один елемент `resume()` дальше `resumeMinIntervalMs` (за замовчуванням 15 с)
 const BEYOND_RESUME_INTERVAL_MS = 16_000
-// Типовий інтервал такту свіжості `revalidateIntervalMs` (§6.7)
+// Типовий інтервал такту свіжості `revalidateIntervalMs` (`client-data.md` «Швидкодія»)
 const REVALIDATE_INTERVAL_MS = 60_000
 
 const ORDER = [{ attribute: "description", direction: "asc" }] as const
@@ -421,7 +421,7 @@ test.describe("scenario 10: sign-out in another tab, then focus", () => {
     const cookie = await freshSession(app, app.users.a)
     const context = await contextWithCookie(browser, app, cookie)
     const first = await context.newPage()
-    // Шлях Дх14 без шини вкладок (П4-B §6.3): із шиною перша вкладка пішла б на
+    // Шлях Дх14 без шини вкладок (`docs/architecture/client-data.md` «Життєвий цикл»): із шиною перша вкладка пішла б на
     // вхід одразу після виходу в другій, а тут перевіряється саме запасний
     // шлях — браузер без `BroadcastChannel`
     await first.addInitScript(() => {

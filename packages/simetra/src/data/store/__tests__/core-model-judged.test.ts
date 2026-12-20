@@ -47,7 +47,7 @@ const replay = (
 describe("the journal judges in the core runner read the facts of the run", () => {
   // Ключ `removed` приходить у відповіді списку кількох ключів, яка його не
   // містить: ядро могло стерти чергу ключа, модель цього не бачить (Н-2,
-  // §5.11) — виклик над `removed` лишається «невідомо», таблиця дій його не
+  // спека #810 §5.11) — виклик над `removed` лишається «невідомо», таблиця дій його не
   // судить.
   it("a list answer without a removed key leaves a call made over it unknown (Н-2)", async () => {
     resetCoreJournalJudgements()
@@ -118,7 +118,7 @@ describe("the journal judges in the core runner read the facts of the run", () =
       true
     )
   })
-  // «Не доказ» (§5.12): `overwrite` нинішній код не дає, тож його судження
+  // «Не доказ» (спека #810 §5.12): `overwrite` нинішній код не дає, тож його судження
   // стало-істинне. Конфлікт з відомим `server` і відмова `failed` дають на
   // кожній перевірці по три судження дій, які код може дати; судження
   // `overwrite` не бере ні вимогливий лічильник, ні вибачення ЗП-4.

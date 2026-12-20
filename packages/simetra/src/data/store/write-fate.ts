@@ -1,6 +1,6 @@
 import type { CommandError, WriteFate } from "simetra/model"
 
-// Доля ефекту запису на клієнті (П4-B §7.3): одне місце, що читає поле
+// Доля ефекту запису на клієнті (`docs/architecture/client-write.md` «Помилки»): одне місце, що читає поле
 // `fate` збереженої помилки запису, і одне, що ставить `not_applied` помилці,
 // яку клієнт будує до виклику порту. Хибне `not_applied` дає дубль запису,
 // тож його ставить лише `notSent` — місце, що доводить: `run` не пішов.
@@ -32,7 +32,7 @@ export interface SendTrace {
 }
 
 /**
- * The fate a close settles an attempt with (P4-B spec §7.3): never handed to
+ * The fate a close settles an attempt with (`docs/architecture/client-write.md` «Помилки»): never handed to
  * the source — `not_applied`; answered — the fate of that answer (`applied`
  * for an `ok`); handed over without an answer — `unknown`.
  */

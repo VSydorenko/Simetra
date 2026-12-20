@@ -1873,7 +1873,7 @@ export function runtimeValuesLayer(): Layer {
 
 /**
  * `runtimeValuesLayer()` з `load` реквізитів шапки `Gauge` за іменем і
- * реквізитом `Bytes` у ТЧ `lines` (Рд25): типова лінивість `Bytes` діє лише в
+ * реквізитом `Bytes` у ТЧ `lines`: типова лінивість `Bytes` діє лише в
  * шапці.
  */
 export function gaugeLoadLayer(loads: Record<string, "eager" | "lazy">): Layer {
@@ -2006,7 +2006,7 @@ export function wideBigintLayer(count = 60): Layer {
 
 /**
  * `runtimeValuesLayer()` з `Text` `body` у шапці й `Text` `memo` у ТЧ `lines`
- * та явним `maxBytes` реквізитів за іменем (Рд26): решта бере типове за типом.
+ * та явним `maxBytes` реквізитів за іменем: решта бере типове за типом.
  */
 export function gaugeMaxBytesLayer(maxBytes: Record<string, number>): Layer {
   const layer = runtimeValuesLayer()

@@ -82,7 +82,7 @@ import {
 } from "./rights-admin-commands.support"
 
 /**
- * Стенд транспорту й приймача (рядок «стенд сигналу» §12 П4-B, частина B5):
+ * Стенд транспорту й приймача (`docs/architecture/realtime.md` «Приймач», частина B5):
  * рантайм даних справжнього клієнта — `createDataRuntime`
  * над обробником даних розгорнутої цілі — з транспортом
  * `createCentrifugoTransport` до Centrifugo прогону. Токени — як у host-а:
@@ -262,7 +262,8 @@ interface Card {
 }
 
 /**
- * `rightsDelivery` — гейт доставки сигналів прав (Рд16, §12 «стенд сигналу»):
+ * `rightsDelivery` — гейт доставки сигналів прав
+ * (`docs/architecture/realtime.md` «Приймач»):
  * лише профіль postgres, профіль Supabase заморожено (ADR-0117).
  */
 export function describeSignalReceiver(
@@ -388,7 +389,7 @@ export function describeSignalReceiver(
       throw error
     }
 
-    // Канали прав, які приймач тримає за знімком особи (П4-B §8.4): скоуп її
+    // Канали прав, які приймач тримає за знімком особи (`docs/architecture/realtime.md` «Підписки»): скоуп її
     // організації, глобальний і користувача — і без права `read`.
     const rightsChannelsOf = (org: Org, person: Person) => [
       channelTopic({ kind: "rights", scopeKindId: ORG_KIND_ID, scope: org.id }),
@@ -629,7 +630,7 @@ export function describeSignalReceiver(
       )
       await sleep(QUIET_MS)
       // Учасник без `read` тримає канали прав свого скоупу, глобальний і
-      // користувача (П4-B §8.4): права в скоупі можуть з'явитись; каналу змін — ні.
+      // користувача (`docs/architecture/realtime.md` «Підписки»): права в скоупі можуть з'явитись; каналу змін — ні.
       const rights = rightsChannelsOf(a, member)
       expect(c.channelCalls).toEqual(rights)
       expect(
@@ -933,7 +934,7 @@ export function describeSignalReceiver(
       })
       expect(errorsOf(c)).toContainEqual({ kind: "transport" })
       // Значення може принести й читання, що стартувало до приєднання: позначку
-      // розриву знімає лише перше читання після нього (§8.4)
+      // розриву знімає лише перше читання після нього (`realtime.md` «Свіжість після розриву»)
       await until(
         () =>
           versionIn(view, ticket.id) === changed!.version &&
@@ -952,7 +953,7 @@ export function describeSignalReceiver(
       expect(rowOf(marked!, ticket.id)?.version).toBe(ticket.version)
     }, 90_000)
 
-    // Втрата на живому з'єднанні (передумова правила епох §8.4): у Memory
+    // Втрата на живому з'єднанні (передумова правила епох, `realtime.md` «Свіжість після розриву»): у Memory
     // engine одного вузла публікація потоку завжди доходить до хаба, тож
     // відтворюється лише втрата стану потоку — метадані спливли, наступна
     // публікація відкрила нову епоху й не дійшла. Окремий контейнер прогону
@@ -1026,7 +1027,7 @@ export function describeSignalReceiver(
       expect(left.map((container) => container.name)).toEqual([stand.name])
     }, 120_000)
 
-    // Гейт доставки сигналів прав (Рд16): сигнал прав, а не канал змін, веде
+    // Гейт доставки сигналів прав: сигнал прав, а не канал змін, веде
     // приймач до перечитування знімка, поновлення токенів і `purge`. Що
     // Centrifugo доставляє сигнал прав лише підписнику свого каналу й
     // відмовляє токен каналу прав після виходу зі скоупу — вирішує справжній
@@ -1219,7 +1220,7 @@ export function describeSignalReceiver(
           ).toEqual([])
         }, 60_000)
 
-        // П4-B §6.2 правило 4 і §8.4: рядки скоупу прибирає заміна знімка — без `resume()`
+        // `docs/architecture/client-data.md` «Сховища, власність рядка й версія» («Втрата доступу»): рядки скоупу прибирає заміна знімка — без `resume()`
         // хоста. Поновлення токенів затримано, тож відмови каналів у кейсі
         // немає і `purge` дає лише знімок
         it("a membership deleted under a live subscription: the user signal re-reads the snapshot and the rows of the scope go without resume()", async () => {
@@ -1259,7 +1260,7 @@ export function describeSignalReceiver(
           }
         }, 60_000)
 
-        // Відмова токена каналу прав скоупу (§8.4): `purge` пар скоупу. Читання
+        // Відмова токена каналу прав скоупу (`realtime.md` «Відмова й розрив»): `purge` пар скоупу. Читання
         // знімка й поновлення токена каналу змін затримано — інший шлях
         // `purge` у кейсі не відкривається
         it("the token of a scope rights channel refused after the membership is deleted: auth for the rights channel and the pairs of the scope purged before the snapshot", async () => {

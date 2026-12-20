@@ -5,7 +5,7 @@ import { TASK, settle } from "./core-support"
 import { K, harness, holdReads, mounted, type Harness } from "./overlay-harness"
 
 /*
- * Доля запису на джерелах ядра (П4-B §7.3): кожна помилка запису несе
+ * Доля запису на джерелах ядра (`docs/architecture/client-write.md` «Помилки»): кожна помилка запису несе
  * `fate`, а закриття осідає спробу її власною долею за ознакою «передано
  * джерелу». Стан мутації тут не судиться — лише поле помилки.
  */
@@ -93,7 +93,7 @@ describe("close over a re-send of the version path", () => {
   })
 })
 
-describe("a rejected source.run (П4-B §7.3)", () => {
+describe("a rejected source.run", () => {
   it("settles command.internal with fate unknown: the run may have reached the server", async () => {
     const h = harness(undefined, {}, () => {
       throw new Error("a defect of the write path")

@@ -802,7 +802,7 @@ describe("runtime core", () => {
     seed(fake, 1, 1)
     fake.insert(ORG, { ref: S })
     const events: string[] = []
-    // Адаптер звіряє `sub` сам (§5.3) і відмовляє без запиту.
+    // Адаптер звіряє `sub` сам і відмовляє без запиту.
     let refuse = false
     const override: SourceAdapter = {
       capabilities: fake.adapter.capabilities,
@@ -1541,7 +1541,7 @@ describe("version check and the stale mark (client-data «Звірка сумі�
       })
     )
     const m = core.update(TASK, key(1), { title: "x" }, { expectedVersion: 1 })
-    // Відоме обмеження (П4-B §7.3): відповідь `session-changed` закриває
+    // Відоме обмеження (`docs/architecture/client-write.md` «Помилки»): відповідь `session-changed` закриває
     // рантайм до осідання спроби, тож її осідає закриття як «передано без
     // відповіді» — `unknown`, а не `not_applied` сервера. Напрям безпечний:
     // сесію закрито, повтору немає. Власну долю запиту несе відмова `send`

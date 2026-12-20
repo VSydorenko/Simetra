@@ -43,7 +43,7 @@ import {
 } from "./journal-invariants"
 
 /*
- * Умови шляху винятків `JOURNAL_EXCEPTIONS` над ручними записами (Б0 #864):
+ * Умови шляху винятків `JOURNAL_EXCEPTIONS` над ручними записами (Б0 #864, спека #810):
  * кожен рядок ЗП вибачає лише свою послідовність, а поряд — від'ємний
  * випадок, якого він не вибачає. Модель журналу цього не бачить: нинішній
  * код не дає падінь поза рядками, тож розширена умова там непомітна.
@@ -150,7 +150,7 @@ const row = (values: Values): RowView => ({
 })
 const noop = () => {}
 
-describe("journal judges: the path of each exception (§5.13)", () => {
+describe("journal judges: the path of each exception (field-refusal spec §5.13)", () => {
   // ЗП-1 / ЗП-5: носій — попередник у польоті, чий `cancel` не подіяв.
   const p = call({ seq: 0, values: { title: "v" }, base: { title: "a" } })
   const queued = (recounted: boolean) =>
@@ -526,7 +526,7 @@ describe("journal judges: the path of each exception (§5.13)", () => {
   })
 })
 
-describe("the classifier of model facts (§5.11): erased, kept, unknown", () => {
+describe("the classifier of model facts (field-refusal spec §5.11): erased, kept, unknown", () => {
   /** A call of the classifier: its key, and whether it is in the journal. */
   interface Rec {
     key: Key

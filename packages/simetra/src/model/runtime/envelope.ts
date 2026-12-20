@@ -325,12 +325,13 @@ export const reconciliationSchema = z.enum(["fields", "version"])
 export type Reconciliation = z.infer<typeof reconciliationSchema>
 
 /**
- * The value of a `run` response as the client accepts it (P4-B spec §4.5,
- * §7.2): a row per operation in wire form (absent over the response budget),
+ * The value of a `run` response as the client accepts it (`docs/architecture/data-read.md`
+ * «Конверт і обробник», `docs/architecture/client-write.md` «Спроба й write-back»): a row per operation in wire form (absent over the response budget),
  * the change set and the row version epoch of the command transaction.
  */
 // Епоха обов'язкова й не `null`: версії результату порівнянні з версіями
-// сховища лише в одній епосі, а шляху write-back без епохи немає (§7.2 п. 3).
+// сховища лише в одній епосі, а шляху write-back без епохи немає
+// (`client-write.md` «Спроба й write-back»).
 // `null` від сервера — база без епохи, дефект для клієнта.
 export const wireRunResultSchema = z.strictObject({
   // Рядок видачі форма сама не відрізняє: record приймає будь-який об'єкт.

@@ -673,7 +673,7 @@ describe("constraints: unique ignoreCase", () => {
 })
 
 /**
- * Ціль одноцільового `Ref` і FK власника ТЧ (спека П4-B Рд1, В12): за ними
+ * Ціль одноцільового `Ref` і FK власника ТЧ (`docs/architecture/client-data.md` «Клієнтський каталог»): за ними
  * будівник читання робить `include` і корелює ТЧ з власником. FK скоупленої
  * таблиці на ціль того самого виду — складений `(скоуп, колонка)`.
  */
@@ -1015,7 +1015,8 @@ describe("buildRuntimeCatalog on runtime values", () => {
 })
 
 /**
- * Лінивий атрибут (Рд25, В3): у каталозі лише ефективно лінивий реквізит
+ * Лінивий атрибут (`docs/architecture/data-read.md` «Запит читання», В3): у
+ * каталозі лише ефективно лінивий реквізит
  * шапки — явний `load: "lazy"` чи `Bytes` або `RichText` без `load`
  * (Р-B7-10); у ТЧ лінивих немає.
  */
@@ -1070,7 +1071,8 @@ describe("buildRuntimeCatalog: lazy attributes", () => {
 })
 
 /**
- * Межа входу (Рд26, П1): у каталозі — ефективне `maxBytes` кожного `Text`,
+ * Межа входу (`docs/architecture/server-command.md` «Межі входу», П1): у
+ * каталозі — ефективне `maxBytes` кожного `Text`,
  * `Json`, `Bytes` і масиву, шапки й ТЧ, явне чи типове за типом; у решти
  * типів і в стандартних атрибутів без такого типу межі немає.
  */
@@ -1330,7 +1332,7 @@ describe("buildRuntimeCatalog: scope root creation", () => {
   })
 
   // Клієнт не має `operations`: ознаку кореня з ядром створення дає
-  // `rootCreate` (П4-B §7.1), той самий факт, що й `operations.create.root`.
+  // `rootCreate` (`docs/architecture/client-write.md`, вступ), той самий факт, що й `operations.create.root`.
   it("rootCreate: only a root with its own create core", () => {
     expect(object("Organization").rootCreate).toBe(true)
     expect(object("Branch").rootCreate).toBe(true)
@@ -1374,8 +1376,9 @@ describe("buildRuntimeCatalog: scope root creation", () => {
 })
 
 /**
- * Контракт ядра (Рд12, В5): `kernelHash` — хеш лише функцій і контекстів
- * операцій. Сумісна зміна метаданих не робить стару збірку застарілою, а
+ * Контракт ядра (`docs/architecture/client-data.md`
+ * «Звірка сумісності й контракт сесії», В5): `kernelHash` — хеш лише функцій
+ * і контекстів операцій. Сумісна зміна метаданих не робить стару збірку застарілою, а
  * зміна форми ядра — робить.
  */
 describe("kernelHash", () => {
@@ -1538,7 +1541,7 @@ describe("kernelHash", () => {
   })
 })
 
-// Поля прав клієнтського каталогу (П4-B §3): публічне читання, контракт прав і прапорець каталогу.
+// Поля прав клієнтського каталогу (`docs/architecture/client-data.md` «Кеш прав клієнта»): публічне читання, контракт прав і прапорець каталогу.
 describe("buildRuntimeCatalog: rights snapshot fields", () => {
   it("publicRead follows access.publicRead: authenticated for the user role only", () => {
     expect(objectOf("Bulletin").publicRead).toBe("authenticated")
@@ -1658,7 +1661,7 @@ describe("buildRuntimeCatalog: publicRead moves snapshotHash only", () => {
   })
 })
 
-// Контракт прав запису (спека П4-B §9.2).
+// Контракт прав запису (`docs/architecture/client-data.md` «Кеш прав клієнта»).
 describe("buildRuntimeCatalog: rights contract", () => {
   const dimension = { form: "dimension", dimensionId: REGION_DIMENSION_ID }
   const actions = (names: readonly string[], extents: readonly unknown[]) =>

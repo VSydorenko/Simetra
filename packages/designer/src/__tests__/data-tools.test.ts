@@ -128,7 +128,7 @@ function answer(
     }
   if (text.includes("pg_has_role")) return { rows: [{ member: "t" }] }
   // Оператор епохи читання й команди: база з рядком епохи. Без нього команда
-  // відкочується (П4-B §7.4).
+  // відкочується (`docs/architecture/client-write.md` «Версія рядка»).
   if (text.includes(ROW_VERSION_EPOCH_FUNCTION_NAME))
     return { rows: [{ epoch: "e".repeat(64) }] }
   // Знімок прав користувача без членства: скоупу, який можна взяти, немає.

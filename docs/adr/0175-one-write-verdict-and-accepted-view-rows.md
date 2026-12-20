@@ -2,7 +2,7 @@
 
 Status: accepted 2026-12-20
 Decided by: architect (client-data-architect), за вказівкою власника стандартизувати механізм
-Spec: [Вердикт сховища й прийняті рядки](../superpowers/specs/2026-12-20-write-verdict-design.md); [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §6.2, §7.1, §8.4 · Ревізія: [ревізія механізму](../research/reviews/2026-12-20-write-verdict-mechanism-review.md)
+Spec: [Вердикт сховища й прийняті рядки](../superpowers/specs/2026-12-20-write-verdict-design.md); П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §6.2, §7.1, §8.4 · Ревізія: [ревізія механізму](../research/reviews/2026-12-20-write-verdict-mechanism-review.md)
 
 ## Context
 

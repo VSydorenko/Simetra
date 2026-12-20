@@ -800,7 +800,7 @@ describe("include", () => {
     }
   }
 
-  // Адаптер без `capabilities.include`: цілі дочитує ядро за ключами (§6.7).
+  // Адаптер без `capabilities.include`: цілі дочитує ядро за ключами (`client-data.md` «Швидкодія», «`include` тим самим запитом»).
   it("reads 450 targets in three requests through the limiter", async () => {
     const { core, fake } = setup({
       adapter: (fake) => ({
@@ -1021,7 +1021,7 @@ describe("fix round 1", () => {
   })
 })
 
-describe("window-open filter budget with the worst keyset (spec P4-B 6.4)", () => {
+describe("window-open filter budget with the worst keyset", () => {
   // Спадний порядок: найгірша умова — `before` з не-NULL курсором, 11 вузлів,
   // а зразок курсора з напрямом «після» давав лише 7.
   const orderBy: OrderBy = [{ attribute: "title", direction: "desc" }]

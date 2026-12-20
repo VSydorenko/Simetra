@@ -20,8 +20,8 @@ import { DataError, what } from "../errors"
 import type { Values } from "./types"
 
 /*
- * Обчислювач фільтра T0 у ядрі (спека П4-B §6.1 «Предикати» й «Порядок
- * рядків», інв. 16): та сама множина, що в будівника T3
+ * Обчислювач фільтра T0 у ядрі (`docs/architecture/client-data.md` «Сесія й рантайм»,
+ * «Предикати»): та сама множина, що в будівника T3
  * (`server/read-filter.ts`), — ті самі перевірки в тому самому порядку, те
  * саме кодування значення T0 і тризначна логіка SQL. Служить вигляду `full` і
  * перевірці предиката за сигналом; вікно фільтр локально не обчислює.
@@ -288,7 +288,7 @@ const OPERATORS: ReadonlySet<string> = new Set(FILTER_OPERATORS)
 
 /**
  * Вузли, яких обчислювач не знає: невідомий вузол, оператор чи поле — помилка
- * розробника, а не відмова сервера (спека П4-B §6.1).
+ * розробника, а не відмова сервера (`docs/architecture/client-data.md` «Сесія й рантайм», «Предикати»).
  */
 function checkKnown(value: unknown, info: FieldInfo): void {
   const node = objectAt(value) ?? unsupported()
@@ -528,7 +528,7 @@ export function compileFilter(
 
 /**
  * Whether a row passes a filter, with the semantics of the server read
- * builder (P4-B spec §6.1): SQL three-valued logic, the collator for string
+ * builder (`docs/architecture/client-data.md` «Сесія й рантайм», «Предикати»): SQL three-valued logic, the collator for string
  * order with UTF-8 bytes on a tie, enumerations ordered by label.
  */
 export function evaluateFilter(
@@ -552,7 +552,7 @@ const sortable = (field: FieldDescriptor) =>
   field.type !== "Raw"
 
 /**
- * The row comparator of a `full` view (P4-B spec §6.1 «Порядок рядків»):
+ * The row comparator of a `full` view (`docs/architecture/client-data.md` «Сесія й рантайм», «Предикати»):
  * strings by the user's collator, enumerations by label, `Numeric` by value,
  * moments lexically; `nulls` from the order or the Postgres default (`asc` —
  * last, `desc` — first); the key last. Refuses what the builder refuses to
@@ -582,7 +582,7 @@ export function compareRows(
     const nullsFirst =
       (entry.nulls ?? (entry.direction === "asc" ? "last" : "first")) ===
       "first"
-    // Рядки — мовою користувача (Рд29); нічия — далі за кортежем, ключ останнім.
+    // Рядки — мовою користувача (`client-data.md` «Сесія й рантайм», «Предикати»); нічия — далі за кортежем, ключ останнім.
     const compare =
       kind === "text" || kind === "label"
         ? (x: unknown, y: unknown) =>
@@ -619,8 +619,8 @@ export function compareRows(
  * Whether a field of the catalog entry may hold NULL: a column without NOT NULL
  * does. Reads the column fact `notNull`, not `required` ("required on insert":
  * a NOT NULL column with a DEFAULT is not required, yet holds no NULL). The
- * keyset condition takes `isNull` branches only for nullable fields (P4-B
- * spec §6.4).
+ * keyset condition takes `isNull` branches only for nullable fields
+ * (`docs/architecture/client-data.md` «Публічний API читання»).
  */
 export function nullableOf(info: FieldInfo): (name: string) => boolean {
   return (name) => {

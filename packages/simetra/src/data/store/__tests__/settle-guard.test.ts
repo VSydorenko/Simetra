@@ -1171,7 +1171,7 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
   "writer.ts::markViews field:hasNewRows":
     "`Writer.markViews` — банер нових рядків, позначка приймача",
   "writer.ts::judgeOwnRow field:needsRefresh":
-    "власний підтверджений запис змінив поле сортування: рядок на місці з банером (§6.5), суд по спорожнінні черги ключа, не відповідь читання",
+    "власний підтверджений запис змінив поле сортування: рядок на місці з банером (client-data.md «Стани рядка й правило стабільності»), суд по спорожнінні черги ключа, не відповідь читання",
   "writer.ts::.write field:needsRefresh ×2":
     "замикання запису читача (крок 5): банер зміни складу, клітинка `setsBanners` виду польоту",
   "writer.ts::.write field:hasNewRows ×3":
@@ -1181,7 +1181,7 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "гідратація знімка створює запис вигляду ТЧ з нуля (`createTargetState` з доказом знімка: епоха гідратації як `sectionRead` і `readStart`): переходу з попереднього стану немає, бо гідратація відмовляє ядру, що вже тримає вигляди (`hydrate`)",
   // ---- Решта винятків.
   "core.ts::applyVersion sweep":
-    "відповідь `version` — рівень пакета, не відповідь читання виду (спека §5.5): її осідання не крок проходу",
+    "відповідь `version` — рівень пакета, не відповідь читання виду (спека ядра §5.5): її осідання не крок проходу",
   "core.ts::commit sweep":
     "запис власної мутації (`core.commit`) прибирає рядки без власника сам; це не осідання читання",
   "core.ts::hydrate sweep":
@@ -1193,7 +1193,7 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
   "ssr.ts::applySnapshot accept":
     "гідратація: знімок судить власну епоху одним `acceptEpoch`, проходу в нього немає",
   "writer.ts::apply accept":
-    "внутрішня брама `Writer.apply`, яку лишає §3 (SK-5 дає єдину форму брами): приймач гейтить двічі",
+    "внутрішня брама `Writer.apply`, яку лишає §3 спеки ядра (SK-5 дає єдину форму брами): приймач гейтить двічі",
 }
 
 function realProgram() {

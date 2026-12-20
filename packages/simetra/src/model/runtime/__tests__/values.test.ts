@@ -196,7 +196,8 @@ describe("encodeAttributes", () => {
   })
 })
 
-// `maxBytes` (Рд26): міра — `jsonBytes` закодованого значення форми
+// `maxBytes` (`docs/architecture/server-command.md` «Межі входу»): міра —
+// `jsonBytes` закодованого значення форми
 // передачі, тож лапки JSON, екранування й UTF-8 кирилиці входять у межу.
 describe("encodeAttributes: maxBytes", () => {
   const INPUT = { ...HEADER, maxBytes: true } as const

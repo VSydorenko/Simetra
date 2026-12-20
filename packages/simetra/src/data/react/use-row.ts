@@ -37,7 +37,7 @@ export interface UseRowResult {
   readonly version: number | undefined
   /**
    * Why the row may not be edited now (`"ok"` or the first reason of the
-   * closed list, P4-B spec §6.4): `core.writable(object, id)`;
+   * closed list, `docs/architecture/client-data.md` «Публічний API читання»): `core.writable(object, id)`;
    * `"stale-client"` without a live core (none held, or the held one is
    * disposed).
    */

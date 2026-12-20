@@ -41,7 +41,7 @@ import { seedSignals, signalModel } from "./signal-topic-allowed.support"
 
 /**
  * Еквівалентність предикатів T4 (`canSubscribe`, `readAllowed`) з базою
- * (спека П4-B §8.4, `docs/architecture/client-data.md` «Кеш прав клієнта»
+ * (`docs/architecture/client-data.md` «Кеш прав клієнта»
  * «Знімок», Р9 плану B5b-1): знімок бере той самий користувач викликом
  * `rights_client_snapshot()`, а еталон — `signal_topic_allowed(…, false)` для
  * підписки й «хоч один фікстурний рядок пари видимий `SELECT`» для читання.

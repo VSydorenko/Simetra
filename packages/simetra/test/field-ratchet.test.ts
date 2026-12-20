@@ -95,13 +95,14 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
         "rights.public-read-published-kind or -immutable: no conditional publicRead on this kind",
       ])
     ),
-  // `load` — подання (спека П4-B Рд25, В3): реквізит ТЧ лінивим не буває, а
-  // реквізит регістра `load` не задає зовсім — регістрів у каталозі рантайму
-  // ще немає (Рд1). Обидва тримає схема (до шва); виняток регістрів знімуть
-  // разом із правилом `attribute.load-not-allowed`, коли регістри ввійдуть у каталог.
+  // `load` — подання (`docs/architecture/data-read.md` «Запит читання»): реквізит ТЧ лінивим не буває, а
+  // реквізит регістра `load` не задає зовсім — регістр у каталозі рантайму
+  // лише читається, лінивих колонок не має (`docs/architecture/registers.md`
+  // «Каталог рантайму»). Обидва тримає схема (до шва); виняток регістрів
+  // знімуть разом із правилом `attribute.load-not-allowed`.
   ...["Catalog", "Document"].map((kind) => [
     `${kind}.tabularSections.attributes.load`,
-    "a tabular section attribute is always eager (Рд25)",
+    "a tabular section attribute is always eager",
   ]),
   // Регістр накопичення читається серверним читанням, але лишається
   // лише читаним: запису й `load`/`maxBytes` атрибута каталог не несе. Регістр
@@ -110,16 +111,16 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
     ["AccumulationRegister", "a register in the catalog is read-only"],
     [
       "InformationRegister",
-      "a register attribute cannot set load: registers are not in the runtime catalog yet (Рд1)",
+      "a register attribute cannot set load: registers are not in the runtime catalog yet",
     ],
   ].map(([kind, reason]) => [`${kind}.attributes.load`, reason]),
-  // `maxBytes` (Рд26) — той самий випадок, що `load` регістра: правило
+  // `maxBytes` — той самий випадок, що `load` регістра: правило
   // `attribute.max-bytes-not-allowed` знімуть разом із цим винятком.
   ...[
     ["AccumulationRegister", "a register in the catalog is read-only"],
     [
       "InformationRegister",
-      "a register attribute cannot set maxBytes: registers are not in the runtime catalog yet (Рд1)",
+      "a register attribute cannot set maxBytes: registers are not in the runtime catalog yet",
     ],
   ].map(([kind, reason]) => [`${kind}.attributes.maxBytes`, reason]),
   // `principals` (спека М9 §5.2) — лише профіль `postgres`, а kitchen sink
@@ -498,7 +499,7 @@ async function unreadPaths(
   const model = result.model!
   emitEntityTypes(model)
   // Каталог рантайму — проєкція моделі для T3 і клієнта: поле подання, яке
-  // читає лише він (`maxBytes`, Рд26), має споживача саме тут.
+  // читає лише він (`maxBytes`), має споживача саме тут.
   buildRuntimeCatalog(model)
   await engineScope(model)
   recording.paused = true

@@ -515,7 +515,7 @@ describe("read batch with known over the engine target", () => {
     expect(value.rows).toEqual(
       rows.map((row, i) => ({ known: i, copies: { site: row.site } }))
     )
-    // Рд40: невидима ціль відсутня, хоча рядок прийшов маркером; рядок лишається.
+    // Невидима ціль відсутня, хоча рядок прийшов маркером; рядок лишається.
     expect(value.included).toEqual({
       "Catalog.Region": [expect.objectContaining({ ref: own })],
     })
@@ -780,7 +780,7 @@ describe("read batch with known over the engine target", () => {
     expect(value.items).toEqual([{ ok: true, value: { rows: [0] } }])
   })
 
-  // Епоха `run` (спека П4-B §7.2 п. 3, §7.4) — той самий оператор, що й у
+  // Епоха `run` (`docs/architecture/client-write.md` «Версія рядка») — той самий оператор, що й у
   // читанні, у транзакції команди після запису: ядро звіряє її з епохою
   // сховища перед write-back, тож вона мусить збігатися з епохою читання
   // тієї самої бази й іти за скиданням.

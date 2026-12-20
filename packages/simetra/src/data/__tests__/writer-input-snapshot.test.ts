@@ -15,7 +15,7 @@ import { createFakeSource } from "../store/testing/fake-source"
 import { createTestRuntime, testCatalog } from "../store/testing/test-runtime"
 
 /*
- * Знімок входу викликача (спека П4-B §7.1): `values`, `baseValues`,
+ * Знімок входу викликача (`docs/architecture/client-write.md` «Пакет команди», «Знімок входу»): `values`, `baseValues`,
  * `creatorMember`, `payload` і його `values` береться один раз на публічній
  * межі записувача. Геттер, що при другому читанні дає інше значення, не
  * розводить перевірку, журнал і дріт.

@@ -66,7 +66,7 @@ import type {
 } from "./types"
 
 /*
- * Читачі форм виглядів (спека П4-B §6.1, §6.2): кожен читає свою форму без
+ * Читачі форм виглядів (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»): кожен читає свою форму без
  * запису й повертає `apply`, який вигляд застосовує одним `commit` з
  * епохою старту першого запиту.
  */
@@ -193,7 +193,7 @@ export interface ReaderTarget extends TargetOwner {
    */
   readonly paging: Map<"after" | "before", number>
   /**
-   * Keys an own `create` put first (§6.5): a system re-read takes them as in
+   * Keys an own `create` put first (`client-write.md`, «`create`»): a system re-read takes them as in
    * place — no `needsRefresh` for their position — until a load composes the
    * list again by the server order (a `full` load, a new window chain).
    */
@@ -287,7 +287,7 @@ export function diffOwn(
  * Правило складу картки: вона бере ключ у власність, коли відповідь
  * (завантаження чи системне перечитування) несе рядок оголошеного ключа — одне
  * правило для обох шляхів (рядок 20). `keys` має інше правило стабільності
- * складу (§6.5): нові ключі лише ставлять `hasNewRows`.
+ * складу (`client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»): нові ключі лише ставлять `hasNewRows`.
  */
 export function ownsDeclaredKeys(s: ReaderTarget): boolean {
   return s.form.spec.kind === "card"
@@ -439,10 +439,10 @@ function fullLayout(s: ReaderTarget, fetched: ReadonlyMap<Key, Values>): Key[] {
 const NOTHING: Write = () => {}
 
 /**
- * The keyset fetch of a `full` form (§6.1): pages in the view's order up to
+ * The keyset fetch of a `full` form (`client-data.md` «Сховища, власність рядка й версія», «Стратегія списку»): pages in the view's order up to
  * `fullLimit`; `over` — the visible set is larger. `undefined` once `token`
  * is invalid: a released or re-requested view reads no further page. `own`
- * — the keys the view holds (§6.7): each page carries the `known` of those
+ * — the keys the view holds (`client-data.md` «Швидкодія», «`known`»): each page carries the `known` of those
  * the earlier pages did not answer, the view's order first, so a page
  * without changes comes back as markers.
  */
@@ -464,12 +464,12 @@ export async function fetchFull(
   // keyset-ом від останнього рядка.
   const pages: ServerRow[] = [...prefix]
   const answered = new Set<Key>(prefix.map((r) => r.key))
-  // Цілі `include` просить лише перша сторінка (§6.7): наступні дочитує
+  // Цілі `include` просить лише перша сторінка (`client-data.md` «Швидкодія», «`include` тим самим запитом»): наступні дочитує
   // частина `keys` наступного пакета.
   let included: Included = includedFrom(include, [], undefined, null)
   let last: Record<string, unknown> | undefined = prefix.at(-1)?.values
   // Сторінки — поза сховищем до кінця вибірки; зупинка лише на сторінці
-  // без `more` і коротшій за `limit` (§6.1).
+  // без `more` і коротшій за `limit` (`client-data.md` «Сховища, власність рядка й версія», «Стратегія списку»).
   for (;;) {
     const where =
       last === undefined
@@ -526,7 +526,7 @@ export async function fetchFull(
 }
 
 /**
- * The system re-read of a `full` view (§6.7, Рд41): the pages go as parts of
+ * The system re-read of a `full` view (`client-data.md` «Швидкодія», «Системне перечитування вікна й `full`»): the pages go as parts of
  * ONE package, each from the stored bound of the composition (the stored last
  * row of the previous page, in the view's order) and with the `known` of its
  * own stored keys, so an unchanged list is one request of markers. A page
@@ -651,7 +651,7 @@ function rejectedSince(
 
 /**
  * Raises the view's requirement «composition not confirmed since `since`»
- * (§8.4, item 7): never lowers a newer one.
+ * (`client-data.md` «Ціль і вимога»): never lowers a newer one.
  */
 export function requireConfirmation(s: ReaderTarget, since: number) {
   const stands = requirementOf(s.targetState, "composition-unconfirmed")
@@ -752,8 +752,8 @@ async function readFull(
     }
     s.owned = diffOwn(ops, scope, o, s.owned, values.keys())
     // Рядок, чий `put` відхилено, лишається `removed` або без запису зовсім
-    // (надгробок ключа з доказу відсутності): його цілі не беремо (§6.2,
-    // правило 5). Рядок, якого це читання щойно відновило, тут уже живий.
+    // (надгробок ключа з доказу відсутності): його цілі не беремо (`client-data.md` «Сховища, власність рядка й версія»,
+    // «Відсутній рядок»). Рядок, якого це читання щойно відновило, тут уже живий.
     const alive = shown.filter((r) => seated(o.rows.get(r.key)))
     applyIncluded(
       ctx,
@@ -908,7 +908,7 @@ async function readWindowIncluded(
   skipHeld: boolean
 ): Promise<Included | undefined> {
   const { form } = s
-  // Ціль, яку вигляд уже тримає, не дочитується (§6.7): наступна сторінка
+  // Ціль, яку вигляд уже тримає, не дочитується (`client-data.md` «Швидкодія», «`include` тим самим запитом»): наступна сторінка
   // просить лише відсутні.
   const held = (name: ObjectName) =>
     skipHeld ? s.included.get(name) : undefined
@@ -1041,7 +1041,7 @@ async function readKeysForm(
         requireDropped(ctx, s, row, readEpoch)
       got.add(row.key)
     }
-    // Перечитування за ключем без рядка — `removed` на місці (§6.2, правило 5).
+    // Перечитування за ключем без рядка — `removed` на місці (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»).
     for (const key of form.keys) {
       if (!got.has(key)) missed(ops, scope, o, key, readEpoch)
     }
@@ -1062,7 +1062,7 @@ async function readCard(
   const { form } = s
   const o = form.object
   const key = form.keys[0]!
-  // Картка просить `include` тим самим запитом (§6.7); читання за id — та сама
+  // Картка просить `include` тим самим запитом (`client-data.md` «Швидкодія», «`include` тим самим запитом»); читання за id — та сама
   // форма картки, що й читання за ключем.
   const answer = await readRows(
     ctx.source,
@@ -1167,7 +1167,7 @@ async function readSection(
     // власника ТЧ, і тієї самої епохи версій: власник міг переїхати в інший
     // скоуп і після версії рядків, і після версії шапки, а версії різних епох
     // не впорядковані, тож інша шапка пари не підтверджує — рядки судяться як
-    // без шапки (§6.2 правило 4). Об'єкт без колонки скоупу має один скоуп, `null`,
+    // без шапки (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»). Об'єкт без колонки скоупу має один скоуп, `null`,
     // відомий і без шапки: інакше «невідомий» скоуп обминав би бар'єр
     // знімка й надгробок пари `(об'єкт, null)`, які судять лише скоуплені.
     const held = o.rows.get(spec.owner)
@@ -1189,9 +1189,9 @@ async function readSection(
           : held.scope
     )
     // ТЧ, відкинута бар'єром знімка, не рухає `sectionRead`: її змонтований
-    // вигляд читає її ще раз, уже після знімка (§6.2 правило 4).
+    // вигляд читає її ще раз, уже після знімка (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»).
     if (put === "barred" && report !== undefined) report.sectionRead = undefined
-    // Доказ вимоги «ТЧ підтверджено перед записом» (§5.2) — лише з того, що
+    // Доказ вимоги «ТЧ підтверджено перед записом» (спека ядра §5.2) — лише з того, що
     // записало саме це читання, за тим самим предикатом, яким старт дельти
     // рядка судить сховище (`sectionConfirmed`): доказ, що старт відкинув би,
     // зняв би вимогу й дав `conflict` без повтору. Розрив каналу

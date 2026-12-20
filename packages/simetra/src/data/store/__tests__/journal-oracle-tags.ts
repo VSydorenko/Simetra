@@ -124,8 +124,8 @@ const erasedNoBase = new WeakMap<JournalFacts, Map<Key, Set<string>>>()
 const refusedAt = new WeakMap<CallRecord, RefusedAt>()
 
 /**
- * Whether the confirming re-read of the refusal of `c` holds the key (§7.1
- * «Черга ключа»; `keyReadHeld`, unknown — Н-4). One predicate for the step
+ * Whether the confirming re-read of the refusal of `c` holds the key (`client-write.md`
+ * «Черга ключа запису й доказ бази»; `keyReadHeld`, unknown — Н-4). One predicate for the step
  * В7 and the path of ЗП-3 (a busy key).
  */
 export const heldReread = (facts: JournalFacts, c: CallRecord): KeyHold => {

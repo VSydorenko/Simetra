@@ -44,10 +44,10 @@ afterEach(() => {
 })
 
 /*
- * Бюджети «1 запит» (спека П4-B §12): сценарії читання над фейковим
+ * Бюджети «1 запит» (`docs/superpowers/specs/2026-12-20-client-quality-design.md` §5.3): сценарії читання над фейковим
  * транспортом, що рахує запити, частини й байти. Кожен запит перевіряється
  * за обома стовпцями: відповідь (у кожного сценарію своя) і тіло
- * (межа за кодеком §12: стала частини, 39 Б на ключ `where`, 58 Б на ключ
+ * (межа за кодеком: стала частини, 39 Б на ключ `where`, 58 Б на ключ
  * `known` з конвертом, 2 КіБ — `bodyBound` у `body-bound.ts`).
  */
 
@@ -138,7 +138,7 @@ function counted(fake: FakeSource, from: number): Counted[] {
   })
 }
 
-/** The body column of §12, held by every request of every scenario. */
+/** The body column of the client quality spec §5.3, held by every request of every scenario. */
 const expectBodyBudget = (requests: readonly Counted[]) => {
   for (const request of requests)
     expect(request.body).toBeLessThanOrEqual(request.bound)
@@ -387,7 +387,8 @@ describe("a flood of views", () => {
 })
 
 /*
- * Такт інтервалу (спека П4-B §6.7, §8.4, §12): ядро з годинником `Date.now()`,
+ * Такт інтервалу (`docs/architecture/client-data.md` «Стан цілі»; «Кеш прав клієнта», «Службові частини
+ * звірки»): ядро з годинником `Date.now()`,
  * щоб фейкові таймери вели і строки, і таймер планувальника. Такт частини
  * `version` не шле; відповідь — маркери (8 Б на ключ) і 2 КіБ, тіло — за
  * кодеком (`bodyBound`); це дві окремі межі, і кожна перевіряється.
@@ -539,7 +540,7 @@ describe("the rights part of the service points", () => {
     return h
   }
 
-  /** The `rights` parts of the requests from `from` on: no snapshot back (P4-B spec §12). */
+  /** The `rights` parts of the requests from `from` on: no snapshot back. */
   const expectConfirmed = (fake: FakeSource, from: number) => {
     const parts = fake.rightsLog.filter((r) => r.request >= from)
     expect(parts).toHaveLength(1)
@@ -569,7 +570,7 @@ describe("the rights part of the service points", () => {
     expect(requests[0]!.parts).toBe(2)
     expect(requests[0]!.hasVersion).toBe(true)
     expectConfirmed(h.fake, from)
-    // Версія каталогу (§12) і відповідь `rights` без знімка: 128 Б.
+    // Версія каталогу (спека якості клієнта §5.3) і відповідь `rights` без знімка: 128 Б.
     expect(requests[0]!.response).toBeLessThanOrEqual(
       VERSION_BOUND(2) + RIGHTS_CONFIRMED_BYTES
     )

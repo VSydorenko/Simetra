@@ -122,7 +122,7 @@ function mount<T>(
 
 /**
  * Транспорт, що відповідає лише на `version`: kernelHash задачі дає тест,
- * тож інший хеш ставить об'єкту позначку stale-client (§6.4,
+ * тож інший хеш ставить об'єкту позначку stale-client (
  * `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»).
  */
 const versionTransport =
@@ -1138,7 +1138,7 @@ describe("useCan", () => {
     expect(html).toBe("allowed")
   })
 
-  it("dehydrate → hydrate: the client answers as the HTML, with no commit after the hydration (§6.6)", async () => {
+  it("dehydrate → hydrate: the client answers as the HTML, with no commit after the hydration (client-data.md «SSR-гідратація»)", async () => {
     const server = rightsRuntime()
     server.core.requestRights()
     await settle()

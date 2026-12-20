@@ -3,7 +3,8 @@ import type { CoreLimits } from "./types"
 
 /**
  * Session epoch counter with key/pair tombstones, version memory and the
- * eviction horizon (P4-B spec §6.1, §6.2 rule 1). Ids are
+ * eviction horizon (`docs/architecture/client-data.md` «Сесія й рантайм», «Токени й надгробки»;
+ * «Сховища, власність рядка й версія», «Правило версії»). Ids are
  * `"<object>\u0000<key>"` for a key and `"<object>\u0000scope\u0000<scope>"`
  * for a pair.
  */
@@ -21,7 +22,7 @@ export interface Epochs {
   /**
    * Records a version with epoch `next()`: the max with the known one in the
    * same version epoch; a known version of another non-empty version epoch
-   * is replaced (P4-B spec §6.2).
+   * is replaced (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Епоха версій»).
    */
   remember(id: string, version: number, versionEpoch: string | null): void
   seen(id: string): Seen | undefined
@@ -36,7 +37,7 @@ export interface Epochs {
   /**
    * `buriedSince` or `evictedSince`: the one question "was the id buried
    * since the read started", where an evicted tombstone counts as the burial
-   * it may have been (§6.2 rule 1). The paths that only skip a stale answer
+   * it may have been (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»). The paths that only skip a stale answer
    * ask this; the stores that treat a horizon differently (hide the value, do
    * not drop the row) ask the two predicates separately.
    */
@@ -61,21 +62,21 @@ export interface Epochs {
    */
   lastPairBurial(object: string): number
   /**
-   * Sets the rights barrier of the current snapshot (P4-B spec §6.2 rule 4):
+   * Sets the rights barrier of the current snapshot (`docs/architecture/client-data.md` «Сховища, власність
+   * рядка й версія», «Втрата доступу»):
    * a virtual tombstone of every pair the snapshot denies, newer than any
    * read that started before the snapshot was applied. `undefined` — none.
    */
   setBarrier(barrier: PairBarrier | undefined): void
   /**
    * Buries every pair of the object for a read that started before `at`
-   * (a snapshot reopened pairs the previous one denied, P4-B spec §6.2
-   * rule 4); unlike a pair tombstone it is never evicted; never lowers an
+   * (a snapshot reopened pairs the previous one denied); unlike a pair tombstone it is never evicted; never lowers an
    * earlier mark.
    */
   buryObject(object: string, at: number): void
   /**
-   * The receiver holds the channel (subscribed or subscribing; P4-B spec
-   * §8.4). A channel released before whose entry is still kept rejoins
+   * The receiver holds the channel (subscribed or subscribing;
+   * `docs/architecture/realtime.md` «Свіжість після розриву»). A channel released before whose entry is still kept rejoins
    * after a gap: its `gapAt` becomes the release epoch, which is returned —
    * the caller marks the channel's stored rows with it. Otherwise (never
    * held, or the entry was forgotten) no gap: `undefined`.
@@ -139,7 +140,8 @@ export interface Epochs {
 }
 
 /**
- * The rights barrier of one snapshot (P4-B spec §6.2 rule 4). A read that
+ * The rights barrier of one snapshot (`docs/architecture/client-data.md` «Сховища, власність рядка й
+ * версія», «Втрата доступу»). A read that
  * started before `appliedEpoch` may have run before the snapshot's
  * transaction, in any request of the packet: a pair it denies is buried for
  * such a read on the one path both stores ask (`buriedSince`).
@@ -175,7 +177,7 @@ export interface Seen {
 
 /**
  * Two version epochs that cannot be ordered: both non-empty and different
- * (P4-B spec §6.2). `null` or absent — a replica or a database without
+ * (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Епоха версій»). `null` or absent — a replica or a database without
  * an epoch — compares with any epoch by version as usual.
  */
 export function differentEpochs(
@@ -186,7 +188,8 @@ export function differentEpochs(
 }
 
 /**
- * The epoch a write keeps in store state (P4-B spec §6.2): the incoming
+ * The epoch a write keeps in store state (`docs/architecture/client-data.md` «Сховища, власність рядка й
+ * версія», «Епоха версій»): the incoming
  * one, and for a `null` answer (a replica, a database without an epoch) the
  * epoch already held. Every write of an epoch into the store goes through it
  * (guarded by `__tests__/epoch-write-guard.test.ts`).
@@ -222,10 +225,10 @@ export const pairId = (object: string, scope: string | null): string =>
 const PAIR_MARK = "\u0000scope\u0000"
 
 /**
- * A mark of an own write newer than the start of its attempt (P4-B spec
- * §7.1): a key or pair tombstone, a `hide` of the key, or an eviction
+ * A mark of an own write newer than the start of its attempt
+ * (`docs/architecture/client-write.md` «Спроба й write-back»): a key or pair tombstone, a `hide` of the key, or an eviction
  * horizon — an evicted tombstone may have been the purge of this key, as on
- * the read path (§6.2 rule 1). `scope` `undefined` — the pair is unknown and
+ * the read path (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»). `scope` `undefined` — the pair is unknown and
  * not asked.
  */
 export function markedSince(
@@ -329,7 +332,7 @@ export function createEpochs(
     const pair = pairOf(id)
     if (pair === undefined) return false
     // Підлога об'єкта — частина того самого бар'єра: пар R вона не судить,
-    // як і `denies` (§6.2 правило 4, виняток `create` кореня).
+    // як і `denies` (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня»).
     if (
       readEpoch < (objectBurials.get(pair.object) ?? 0) &&
       barrier?.exempts(pair.scope) !== true

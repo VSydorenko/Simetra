@@ -23,8 +23,8 @@ import {
 import type { z } from "zod"
 
 /**
- * Бюджет відповіді (`docs/architecture/data-read.md` «Конверт і обробник»,
- * Рд26). Міряється вся відповідь `DataResponse`, як її серіалізує обробник —
+ * Бюджет відповіді (`docs/architecture/data-read.md` «Конверт і обробник»).
+ * Міряється вся відповідь `DataResponse`, як її серіалізує обробник —
  * `{ ok: true, value, serverHash }`, — мірою `jsonBytes`. Розмір рахується
  * лінійно: база (відповідь без рядків і рядків `included`) — один раз, далі
  * кожен рядок — раз, з комами між елементами масиву.
@@ -444,11 +444,11 @@ export interface WireRunResult {
   reconciliation: (Reconciliation | null)[]
 }
 
-// Ключ ТЧ закодованого рядка (`encodeRow`): рядок `run` їх не несе (Рд27).
+// Ключ ТЧ закодованого рядка (`encodeRow`): рядок `run` їх не несе.
 const SECTIONS = "tabularSections"
 
 /**
- * Fits a `run` result into the response budget (P4-B spec §4.5):
+ * Fits a `run` result into the response budget (`docs/architecture/data-read.md` «Конверт і обробник»):
  * rows lose their lazy columns and tabular sections; if the whole
  * `DataResponse` still exceeds the budget, the result goes without `rows`
  * and the client rereads by key. A batch with an issue operation
@@ -514,7 +514,7 @@ export function fitRunResult(
   if (!issues.includes(true)) return { changes, epoch, reconciliation }
   // Секрет чи ключ видачі не повторити (повторна видача — новий), тож рядки
   // лишаються на своїх позиціях: рядок каталогу — лише ключ і версія, тобто
-  // неповний рядок, який ядро перечитує за ключем (спека П4-B §7.2), а рядок
+  // неповний рядок, який ядро перечитує за ключем (`docs/architecture/client-write.md` «Спроба й write-back»), а рядок
   // видачі — цілий. Такий результат вміщується завжди: ≤ `BATCH_MAX` коротких
   // рядків.
   return {

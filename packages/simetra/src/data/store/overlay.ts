@@ -88,7 +88,7 @@ type RereadOptions = Parameters<typeof rereadKey>[3]
  */
 export type SectionOutcome = "confirmed" | "gave-up"
 
-/** The cells of a mutation checked against one row (§7.1). */
+/** The cells of a mutation checked against one row (`client-write.md` «`update`: база — клітинки й версія»). */
 interface Base {
   readonly diverged: boolean
   /** Every cell was compared with the row. */
@@ -98,16 +98,16 @@ interface Base {
 }
 
 /*
- * Журнал власних мутацій (спека П4-B §6.1 `Overlay`, §7.1, §7.2): `update` і
+ * Журнал власних мутацій (`docs/architecture/client-write.md`): `update` і
  * `create` з політикою `await`, без рядків у журналі — показ бере
  * підтверджений рядок сховища, а журнал дає рядку лише стан і дії. Мутації
- * одного ключа — черга ключа (§7.1): наступна стартує лише в `commit`, що
+ * одного ключа — черга ключа (`client-write.md` «Черга ключа запису й доказ бази»): наступна стартує лише в `commit`, що
  * осідає попередню разом з її перечитуванням підтвердження. Кожна зміна
  * журналу — усередині `commit`, тож разом із записом рядка вона дає одне
  * сповіщення.
  */
 
-/** The options of `update` (P4-B spec §7.1 «База — клітинки й версія»). */
+/** The options of `update` (`docs/architecture/client-write.md` «`update`: база — клітинки й версія»). */
 export interface UpdateOptions {
   /** The confirmed version of the key the edit is based on. */
   readonly expectedVersion: number
@@ -115,7 +115,7 @@ export interface UpdateOptions {
    * The value of each field of `values` when the edit began (its base
    * cell, in the main language); a field without one is `DataError`
    * `data.base-values-incomplete`. Every given field is sent, even one equal to its base: only the
-   * server's answer to the attempt's own `run` settles it `ok` (§7.1). The
+   * server's answer to the attempt's own `run` settles it `ok` (`client-write.md` «`update`: база — клітинки й версія»). The
    * cells are checked
    * against the confirmed row — or the answer of a re-read by key — before
    * the attempt and go on the wire as `expectedValues`; without a row to
@@ -126,24 +126,24 @@ export interface UpdateOptions {
    * key, and the attempt sends the row version only when every sent field
    * has such a cell checked against the row, otherwise the version the
    * server answered for the write of the nearest live predecessor that
-   * settled `ok` with a proved base (§7.1 «Черга ключа»), and without one
+   * settled `ok` with a proved base (`client-write.md` «Черга ключа запису й доказ бази»), and without one
    * `expectedVersion`.
    */
   readonly baseValues?: Values
 }
 
-/** The options of `markDeletion` (P4-B spec §7.1): the version path only. */
+/** The options of `markDeletion` (`docs/architecture/client-write.md`): the version path only. */
 export interface MarkDeletionOptions {
   /**
    * The confirmed version of the key the mark is based on. Behind a live
    * predecessor in the key queue the mark sends the version the server
    * answered for the write of the nearest one that settled `ok`, when its
-   * chain proves no foreign write since this version (§7.1 «Черга ключа»).
+   * chain proves no foreign write since this version (`client-write.md` «Черга ключа запису й доказ бази»).
    */
   readonly expectedVersion: number
 }
 
-/** The options of `updateLine` (P4-B spec §7.1 «Дельта рядка»). */
+/** The options of `updateLine` (`docs/architecture/client-write.md` «Дельта ТЧ»). */
 export interface UpdateLineOptions {
   /**
    * The value of each field of `values` in the line when the edit began (its
@@ -154,7 +154,7 @@ export interface UpdateLineOptions {
   readonly baseValues: Values
 }
 
-/** The options of `create` (P4-B spec §7.1 «`create` кореня виду скоупу»). */
+/** The options of `create` (`docs/architecture/client-write.md`, «`create` кореня виду скоупу»). */
 export interface CreateOptions {
   /**
    * The creator's membership row of a new scope kind root, by the logical
@@ -167,7 +167,7 @@ export interface CreateOptions {
 /** The journal of own mutations of one core. */
 export interface Overlay {
   /**
-   * Starts an `update` (P4-B spec §7.1). Throws synchronously, before the
+   * Starts an `update` (`docs/architecture/client-write.md`). Throws synchronously, before the
    * journal and the transport, only for a caller error, as a `DataError`:
    * `data.unknown-object` for a name outside the catalog,
    * `data.base-values-incomplete` for `baseValues` that do not cover every
@@ -192,7 +192,7 @@ export interface Overlay {
     options: UpdateOptions
   ): Mutation
   /**
-   * Starts a `create` with the `await` policy (P4-B spec §7.1): the writer
+   * Starts a `create` with the `await` policy (`docs/architecture/client-write.md`): the writer
    * generates the id (`crypto.randomUUID`) and `values` never carry the key,
    * except for a scope kind root, whose id T3 generates; the values go as
    * given, `create` fills none. The confirmed
@@ -208,7 +208,7 @@ export interface Overlay {
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
-   * Starts a `markDeletion` with the `await` policy (P4-B spec §7.1): by id
+   * Starts a `markDeletion` with the `await` policy (`docs/architecture/client-write.md`): by id
    * and version, no cells (the version path only); behind a live
    * predecessor in the key queue with a proved base the version comes from
    * its answer. It always sends a `run`,
@@ -228,8 +228,8 @@ export interface Overlay {
     options: MarkDeletionOptions
   ): Mutation
   /**
-   * Starts a line delta of a tabular section (P4-B spec §7.1 «Дельта
-   * рядка»). The contract, the synchronous errors included, is the one of
+   * Starts a line delta of a tabular section (`docs/architecture/client-write.md`
+   * «Дельта ТЧ»). The contract, the synchronous errors included, is the one of
    * `DataWriter.addLine` (`data/data-writer.ts`).
    */
   addLine(
@@ -277,7 +277,7 @@ export interface Overlay {
   keyBusy(object: ObjectName, key: Key): boolean
   /**
    * Whether the key queue holds a mutation in any state or a confirmed own
-   * write still waiting to be judged (§6.5). A change of the answer always
+   * write still waiting to be judged (`client-data.md` «Стани рядка й правило стабільності»). A change of the answer always
    * touches the row views of the key.
    */
   ownPending(object: ObjectName, key: Key): boolean
@@ -299,7 +299,7 @@ export interface JournalInspection {
 }
 
 /**
- * One attempt of a mutation: one `run` (§7.1), plus at most one more after
+ * One attempt of a mutation: one `run` (`client-write.md` «Спроба й write-back»), plus at most one more after
  * a version refusal (the retry of the version path) under the same
  * id and `settled`.
  */
@@ -313,14 +313,14 @@ interface Attempt {
   live: boolean
   /** The `expectedVersion` the attempt sends, chosen at its start. */
   version: number
-  /** The one retry of the version path was taken (§7.1 «Конфлікт»). */
+  /** The one retry of the version path was taken (`client-write.md` «Конфлікт»). */
   rebased: boolean
   token: GenerationToken
   /** The journal entry the attempt is of; `undefined` until it is made. */
   entry: JournalEntry | undefined
   readonly settled: Promise<MutationResult>
   /**
-   * The write lease of the `run` in flight (§8.4, rule 2): held from the send
+   * The write lease of the `run` in flight (`realtime.md` «Свіжість після розриву»): held from the send
    * to the `commit` of its settle; a retry of the version path takes a new one.
    */
   lease: WriteLease | undefined
@@ -337,8 +337,8 @@ interface Attempt {
   /**
    * The delta's `run` committed: the header row of its answer (`undefined` —
    * none), the epoch of the answer and the stored values before it. The
-   * attempt waits for the re-read of the section before it settles (§7.2
-   * step 7); the row is written in the `commit` of that settle.
+   * attempt waits for the re-read of the section before it settles (`client-write.md`
+   * «Спроба й write-back»); the row is written in the `commit` of that settle.
    */
   ran:
     | {
@@ -407,7 +407,7 @@ interface JournalEntry {
   /** The mark of a `markDeletion`; `undefined` for the other actions. */
   readonly mark: boolean | undefined
   /**
-   * The line a delta addresses (§7.1 «Дельта рядка»); `undefined` for the
+   * The line a delta addresses (`client-write.md` «Дельта ТЧ»); `undefined` for the
    * header actions. Its `values` are the fields of that line, never of the
    * header: cells and «Перезаписати» match by (section, line, field).
    */
@@ -419,7 +419,7 @@ interface JournalEntry {
   /** The write mode: the row view reads the shown values through it. */
   readonly policy: WritePolicy
   /**
-   * The sent fields: every field the caller gave (§7.1). `undefined` —
+   * The sent fields: every field the caller gave (`client-write.md` «`update`: база — клітинки й версія»). `undefined` —
    * erased by a purge or `removed`: no `retry`, no start.
    */
   values: Values | undefined
@@ -429,11 +429,11 @@ interface JournalEntry {
    * The version the attempt sends without a checked cell: the caller's, or —
    * fixed at the first start, only with a proved base — the version the
    * server answered for the write of the nearest live predecessor in the
-   * key queue (§7.1 «Черга ключа»).
+   * key queue (`client-write.md` «Черга ключа запису й доказ бази»).
    */
   expectedVersion: number
   /**
-   * The base cells of the sent fields (§7.1 «База — клітинки й версія»):
+   * The base cells of the sent fields (`client-write.md` «`update`: база — клітинки й версія»):
    * the value of the nearest live predecessor in the key queue that carries
    * the field, else the caller's `baseValues`.
    */
@@ -445,18 +445,18 @@ interface JournalEntry {
   before: readonly JournalEntry[]
   /**
    * The version the server answered for its committed write — the row of the
-   * `run` answer, else its change (§7.1 «Черга ключа»): a successor of the
+   * `run` answer, else its change (`client-write.md` «Черга ключа запису й доказ бази»): a successor of the
    * version path sends it.
    */
   writtenVersion: number | undefined
   /**
-   * The proved base of its version path (§7.1 «Черга ключа»): the version
+   * The proved base of its version path (`client-write.md` «Черга ключа запису й доказ бази»): the version
    * its chain of own version-path writes starts from, set when it inherited
    * a version; `undefined` — the version it sent itself.
    */
   provedBase: number | undefined
   /**
-   * How the server judged its `update` (§7.1 «Черга ключа»): the answer of the
+   * How the server judged its `update` (`client-write.md` «Черга ключа запису й доказ бази»): the answer of the
    * `run`, next to `writtenVersion`; `undefined` — no answer yet or not an
    * `update`.
    */
@@ -506,7 +506,7 @@ function actionsKey(
   }
 }
 
-/** The key queue of the journal (§7.1 «Черга ключа»). */
+/** The key queue of the journal (`client-write.md` «Черга ключа запису й доказ бази»). */
 interface WriteQueue {
   /** The mutations of the key in call order; rows show one by `shownEntry`. */
   readonly entries: JournalEntry[]
@@ -517,7 +517,7 @@ interface WriteQueue {
   busy: Attempt | undefined
   /**
    * A confirmed own write of the current run of the queue waits to be judged
-   * by the filter of the views (§6.5): `before` — the stored row values before
+   * by the filter of the views (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»): `before` — the stored row values before
    * the first of them. Judged once, when the queue empties and no refusal
    * (`failed`, `conflict`, `unknown`) awaits the user. `scope` — the
    * stored scope of the confirmed row, `undefined` — unknown: the purge of a
@@ -533,7 +533,7 @@ interface WriteQueue {
 }
 
 /*
- * Розбіжна база — `conflict` без `run` (§7.1): та сама відповідь, яку дав би
+ * Розбіжна база — `conflict` без `run` (`client-write.md` «`update`: база — клітинки й версія»): та сама відповідь, яку дав би
  * CAS за полями сервера (ADR-0096).
  */
 const BASE_DIVERGED: CommandError = Object.freeze(
@@ -541,7 +541,7 @@ const BASE_DIVERGED: CommandError = Object.freeze(
 )
 
 /*
- * Перечитування не дало рядка, з яким звірити клітинки (§7.1, S2): спроба з
+ * Перечитування не дало рядка, з яким звірити клітинки (`client-write.md` «`update`: база — клітинки й версія», «Версія спроби»): спроба з
  * базою не йде з версією, під якою клітинку не звірено, — `failed` з
  * повтором, без `run`. Власна причина відрізняє її від недоступного сервера.
  */
@@ -550,7 +550,7 @@ const BASE_UNREAD: CommandError = Object.freeze(
 )
 
 /*
- * Відмови дельти рядка ТЧ без `run` (§7.1 «Дельта рядка»): `conflict` з
+ * Відмови дельти рядка ТЧ без `run` (`client-write.md` «Дельта ТЧ»): `conflict` з
  * причиною — передперевірка старту, а не помилка розробника.
  */
 /** The owner is `removed` or its pair purged: no section to change. */
@@ -605,7 +605,7 @@ function sameValues(
 }
 
 /*
- * Стан запису з відмови (§7.3): спершу доля, потім код. Доля не
+ * Стан запису з відмови (`client-write.md` «Помилки»): спершу доля, потім код. Доля не
  * `not_applied` (`applied` — запис стоїть, а рядків і `changes` немає;
  * `unknown` — відповідь загубилась) — стан `unknown`, перечитування ключа,
  * лише `dismiss`: повтор чи повтор версійного шляху дав би дубль запису.
@@ -624,7 +624,7 @@ interface Policy {
 
 function policyOf(error: CommandError): Policy {
   // `session-changed` закриває сесію за будь-якої долі: мутація виходить
-  // `dropped` (§7.3), стан журналу їй не потрібен.
+  // `dropped`, стан журналу їй не потрібен.
   if (
     error.code === "command.unauthenticated" &&
     error.reason === LIMIT_REASONS.sessionChanged
@@ -673,7 +673,8 @@ export function createOverlay(deps: {
    * carries the root id R — the key of its answer row, or without a row the
    * id of the one `create` change of the root object in its `changes` —
    * before its write-back: registers the barrier exception for the pairs of
-   * scope R (P4-B §6.2 rule 4).
+   * scope R (`docs/architecture/client-data.md` «Сховища, власність рядка й
+   * версія», «Виняток `create` кореня»).
    */
   exceptRoot(scope: Key): void
   /** Reads the rights snapshot for that requirement; called after the `commit`. */
@@ -697,7 +698,7 @@ export function createOverlay(deps: {
   /** A `section` view of the owner's section is held. */
   sectionHeld(object: ObjectName, owner: Key, section: string): boolean
   log(entry: CoreLogEntry): void
-  /** `CoreLimits.journalMax`: the journal limit, a key queue included (§6.2). */
+  /** `CoreLimits.journalMax`: the journal limit, a key queue included (`client-data.md` «Сховища, власність рядка й версія»). */
   journalMax: number
   /** Deliberate defects of the model test's self-check. */
   defects?: Defects
@@ -742,9 +743,9 @@ export function createOverlay(deps: {
     defects.has("fate-ignored") ? { ...error, fate: "not_applied" } : error
   const tokenOf = (attempt: Attempt) =>
     afterCancel() ? session.token() : attempt.token
-  // Індекс журналу — черга ключа (§7.1): записи ключа в порядку викликів і
+  // Індекс журналу — черга ключа (`client-write.md` «Черга ключа запису й доказ бази»): записи ключа в порядку викликів і
   // спроба, що тримає ключ, доки не осяде разом з перечитуванням
-  // підтвердження. Межа журналу рахує мутації, а не ключі (§6.2).
+  // підтвердження. Межа журналу рахує мутації, а не ключі.
   const journal = new Map<ObjectName, Map<Key, WriteQueue>>()
   let count = 0
   const queueOf = (object: ObjectName, key: Key) =>
@@ -800,7 +801,7 @@ export function createOverlay(deps: {
   }
   /**
    * The settled refusals of a free key a new mutation of these fields
-   * replaces (§6.5 «Перезаписати»): those whose fields it covers; an erased
+   * replaces (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): those whose fields it covers; an erased
    * refusal has no fields left, so any new mutation covers it.
    */
   const covered = (
@@ -1029,7 +1030,7 @@ export function createOverlay(deps: {
 
   /**
    * The refusal of a new mutation (`update`, `create`) by the write state
-   * before the journal (§7.1): the close reason of a closed core, else
+   * before the journal (`client-write.md`, «Мутація»): the close reason of a closed core, else
    * `data.journal-full`; `undefined` — admitted.
    */
   const refusedNew = (
@@ -1046,7 +1047,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The shell of a new `update` or `markDeletion` (§7.1): a refusal of the
+   * The shell of a new `update` or `markDeletion` (`client-write.md`, «Допуск»): a refusal of the
    * judgement is the result; otherwise the entry is placed and begins, or —
    * the key busy — waits in its queue, not merged with the previous one.
    */
@@ -1106,7 +1107,7 @@ export function createOverlay(deps: {
     const e = objectOf(entry.object).rows.get(entry.key)
     const removed = e?.removed !== undefined
     const hidden = e?.stale.hidden !== undefined
-    // Той самий об'єкт, поки публічний статус не змінився (§5.3): ключ — лише
+    // Той самий об'єкт, поки публічний статус не змінився (`client-data.md` «Стани рядка й правило стабільності», «Стан мутації для хоста»): ключ — лише
     // факти, що змінюють дії стану; `queued` дій не має.
     const flags =
       entry.state === "queued" ? "" : actionsKey(entry.state, removed, hidden)
@@ -1182,7 +1183,7 @@ export function createOverlay(deps: {
   /**
    * Inside a `commit`: the attempt no longer holds its key — it settled, and
    * so did its confirmation re-read, if it set one. The next mutation of the
-   * key queue starts in this very `commit` (§7.1 «Черга ключа»).
+   * key queue starts in this very `commit` (`client-write.md` «Черга ключа запису й доказ бази»).
    */
   function release(entry: JournalEntry, attempt: Attempt) {
     const queue = free(entry, attempt)
@@ -1196,7 +1197,7 @@ export function createOverlay(deps: {
   /**
    * Inside a `commit`: the key queue is empty and holds no unresolved refusal —
    * the confirmed row of the own write is judged by the filter of the views
-   * (§6.5). While a successor waits the row stays in the views and the store
+   * (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»). While a successor waits the row stays in the views and the store
    * (the successor takes its base from it); while a refusal (`failed`,
    * `conflict`, `unknown`) waits for the user, the row stays too, or the
    * refused edit would vanish from where the user saw it. The judge is
@@ -1237,11 +1238,11 @@ export function createOverlay(deps: {
     if (entry.values === undefined) return
     const queue = queueOf(entry.object, entry.key)
     // Судиться саме останній підтверджений рядок власного запису, а не рядок
-    // сховища: після відмови перечитування могло принести чужий (§6.5).
+    // сховища: після відмови перечитування могло принести чужий (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»).
     // База — лише значення перед першим записом черги: невідома база не
     // підміняється значеннями перед наступником, які вже могло принести
     // чуже читання за ключем — без бази поле сортування не судиться.
-    // Скоуп суду — слота після запису рядка (§5.2): `purge` пари, куди
+    // Скоуп суду — слота після запису рядка (спека розміщення рядка §5.2): `purge` пари, куди
     // рядок пішов, стирає й суд. Корінь `create` сюди не доходить — його
     // осідає `settleCreate`, а ключ його черги лише адреса слота журналу.
     if (queue !== undefined)
@@ -1272,7 +1273,7 @@ export function createOverlay(deps: {
       if (at < 0) break
       const next = queue.entries[at]!
       // Осілі відмови перед ним лишаються з діями, доки користувач не діє
-      // (§6.5): черга їх обходить, а не замінює.
+      // (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): черга їх обходить, а не замінює.
       begin(next, next.attempt)
       // Закрита сесія лишає запис `queued` (його осідає закриття): без
       // зупинки цикл знаходив би той самий запис знову.
@@ -1282,7 +1283,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The cells of a mutation (§7.1 «успадкування»): the
+   * The cells of a mutation (`client-write.md` «Черга ключа запису й доказ бази»): the
    * value of each given field in the nearest predecessor in `before` — not
    * cancelled, fields not erased — that sends it, else the caller's
    * `baseValues`. A predecessor's value only sets the cell the start
@@ -1297,7 +1298,8 @@ export function createOverlay(deps: {
     const cells = new Map<string, unknown>()
     for (const field of Object.keys(values)) {
       // Клітинка — (поле) шапки чи (ТЧ, рядок, поле) дельти: поле рядка не
-      // дає клітинки шапці, і навпаки (П4-B §7.1 «Черга ключа»).
+      // дає клітинки шапці, і навпаки (`docs/architecture/client-write.md`
+      // «Дельта ТЧ»).
       const carrier = before.find(
         (p) =>
           !p.cancelled &&
@@ -1313,8 +1315,8 @@ export function createOverlay(deps: {
   }
 
   /**
-   * Inside a `commit`: a cancelled mutation no longer gives cells (§7.1
-   * «Черга ключа», §6.5): every mutation of the key queue that has not
+   * Inside a `commit`: a cancelled mutation no longer gives cells (`client-write.md`
+   * «Черга ключа запису й доказ бази»): every mutation of the key queue that has not
    * started recomputes its cells without it — from the
    * predecessor before it, else the caller's `baseValues`. Its sent fields
    * stay as they are, and it never settles here.
@@ -1326,7 +1328,7 @@ export function createOverlay(deps: {
       const values = entry.values
       if (values === undefined) continue
       // Чи закомітив скасований попередник, знає лише підтверджений рядок:
-      // базу судить передперевірка старту, а не цей перерахунок (§7.1).
+      // базу судить передперевірка старту, а не цей перерахунок.
       const cells = cellsOf({ ...entry, values })
       if (sameValues(cells, entry.cells)) continue
       entry.cells = cells
@@ -1335,7 +1337,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * Inside a `commit`: erases the fields of every mutation of the queue (§6.5).
+   * Inside a `commit`: erases the fields of every mutation of the queue (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»).
    * A started line delta whose section requirement stands before its `run`
    * leaves it and settles erased at once, as on a cancel (sync kernel spec
    * §5.2: the requirement lifts with an erased attempt). After its `run` it
@@ -1349,7 +1351,7 @@ export function createOverlay(deps: {
       if (entry.state === "queued") erased(entry)
       else if (entry.attempt.ran === undefined && unwait(entry.attempt)) {
         // Без полів `run` уже не піде: вимога ТЧ лише перечитувала б ТЧ до
-        // бюджету (§5.2, «стерта» поряд зі «скасована»).
+        // бюджету (спека ядра §5.2, «стерта» поряд зі «скасована»).
         drop(entry)
         waiting = entry
       } else changed(entry)
@@ -1379,7 +1381,7 @@ export function createOverlay(deps: {
 
   /**
    * A cancelled delta: erased before its `run` — `dropped` unless the user
-   * cancelled it (§5.2) — `ok` without a row after it.
+   * cancelled it (`client-data.md` «Стани рядка й правило стабільності», «Стан мутації для хоста») — `ok` without a row after it.
    */
   function cancelled(attempt: Attempt): Settle {
     if (attempt.ran !== undefined) return { ok: true, rows: [undefined] }
@@ -1403,7 +1405,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The cells of the entry against one row (§7.1 «База — клітинки й
+   * The cells of the entry against one row (`client-write.md` «`update`: база — клітинки й
    * версія»): `diverged` — a cell not equal to the row; `checked` — every
    * cell compared (a field the row lacks, or that `fresh` refuses, checks
    * nothing); the version is the row's only when every sent field has a
@@ -1457,7 +1459,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The cells against the row a re-read by key answered (§7.1): the answer
+   * The cells against the row a re-read by key answered (`client-write.md` «`update`: база — клітинки й версія»): the answer
    * itself, not the store — so a hidden row and a key without an owner are
    * checked too. It proves under the epoch condition of the stored row
    * (`epochProves`); no row, or a row of no or another epoch, checks nothing.
@@ -1569,13 +1571,14 @@ export function createOverlay(deps: {
       return
     }
     // Оренда запису на об'єкт — на кожен `run`, до `commit` його осідання
-    // (П4-B §8.4, правило 2; §7.1): запис відпущеного каналу не забувається,
+    // (`docs/architecture/realtime.md` «Свіжість після розриву»): запис
+    // відпущеного каналу не забувається,
     // поки відповідь може лягти в рядки.
     const lease = source.lease()
     lease.issue(new Set([entry.object]))
     attempt.lease = lease
     // Ознака «передано джерелу» — до виклику: закриття під час `run` уже
-    // не може сказати `not_applied` (П4-B §7.3).
+    // не може сказати `not_applied` (`docs/architecture/client-write.md` «Помилки»).
     attempt.sent = true
     attempt.answered = undefined
     source.run(operation()).then(
@@ -1585,7 +1588,7 @@ export function createOverlay(deps: {
       },
       (error: unknown) => {
         // Дефект шляху запису, а не відмова сервера: `settled` однаково
-        // осідає (§7.1 — ніколи не відхиляється). Чи дійшов `run` до
+        // осідає (`client-write.md`, «Мутація»: ніколи не відхиляється). Чи дійшов `run` до
         // сервера, невідомо — `unknown`.
         deps.log({ kind: "listener-failed", error })
         const failure: CommandError = {
@@ -1599,7 +1602,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The wire of a line delta (Рд27, §7.1 «Дельта рядка»): the full array of
+   * The wire of a line delta (`client-write.md` «Дельта ТЧ»): the full array of
    * the section built at the start with `expectedVersion` = its
    * `ownerVersion`; no `expectedValues` — CAS by fields does not cover lines.
    */
@@ -1664,7 +1667,7 @@ export function createOverlay(deps: {
     if (entry.action === "create") {
       const ran = commit((writer) => {
         const shown = settleCreate(writer, entry, attempt, result)
-        // Запис рядка й зняття мутації — одне сповіщення (§7.2, крок 3).
+        // Запис рядка й зняття мутації — одне сповіщення (`client-write.md` «Спроба й write-back»).
         drop(entry)
         attempt.resolve({ ok: true, rows: [shown] })
         release(entry, attempt)
@@ -1688,18 +1691,18 @@ export function createOverlay(deps: {
     )
     // Версія власного запису — з відповіді сервера, а не з рядка сховища:
     // ключ без власника рядка не пише, а перечитування могло принести чужий
-    // новіший рядок, який наступник шляху версії перекрив би (§7.1).
+    // новіший рядок, який наступник шляху версії перекрив би.
     entry.writtenVersion = row?.version ?? change?.version
     entry.reconciliation = result.reconciliation
     settleChain(entry, attempt)
     const prior = storedValues(entry)
-    // Рядок `run` — без лінивих колонок (§4.5): змінене ліниве поле він не
+    // Рядок `run` — без лінивих колонок (`data-read.md` «Конверт і обробник»): змінене ліниве поле він не
     // підтверджує, тож власник отримує його з форми картки до осідання.
     const lazy = o.lazyFields.some((f) => Object.hasOwn(entry.values ?? {}, f))
     const owned = () => (o.rows.get(entry.key)?.owners ?? 0) > 0
     let form: "list" | "card" | undefined
     let separate = false
-    // Перечитування ключа без власника нічого не пише (§7.2, крок 5), тож
+    // Перечитування ключа без власника нічого не пише (`client-write.md` «Спроба й write-back»), тож
     // без значень з відповіді (немає `rows` чи інша епоха) він осідає з
     // `rows: [undefined]` без читання.
     const unread = () => {
@@ -1721,7 +1724,7 @@ export function createOverlay(deps: {
           return
         }
         // Повний рядок тієї самої епохи: осідання з рядка `run` без
-        // перечитування; ключ без власника не пише нічого (§7.2, крок 5).
+        // перечитування; ключ без власника не пише нічого.
         const skipped = writer.writeBack(
           entry.object,
           [row],
@@ -1738,7 +1741,7 @@ export function createOverlay(deps: {
           separate = true
           return
         }
-        // Запис рядка й зняття мутації — одне сповіщення (§7.2, крок 3); у
+        // Запис рядка й зняття мутації — одне сповіщення (`client-write.md` «Спроба й write-back»); у
         // ньому ж стартує наступна мутація ключа — з уже записаною базою.
         drop(entry)
         attempt.resolve({
@@ -1771,7 +1774,7 @@ export function createOverlay(deps: {
 
   /**
    * The key without a confirmed row of the result: re-read by key before
-   * settling (§7.2 step 4); the mutation leaves in the `commit` that writes
+   * settling (`client-write.md` «Спроба й write-back»); the mutation leaves in the `commit` that writes
    * the re-read row. A failure leaves the key `stale` (`unconfirmed`).
    */
   function reread(
@@ -1798,7 +1801,7 @@ export function createOverlay(deps: {
         drop(entry)
         attempt.resolve({ ok: true, rows: [row] })
         // Рядок перечитування підтверджує власний запис так само, як рядок
-        // `run` (§6.5): суд — по спорожнінні черги.
+        // `run` (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»): суд — по спорожнінні черги.
         if (row !== undefined) confirmed(entry, prior, row.values)
         release(entry, attempt)
         queueMicrotask(sendQueued)
@@ -1808,7 +1811,7 @@ export function createOverlay(deps: {
 
   /**
    * Inside the `commit` that settles a `create` with any result — the one
-   * place of its settle (§7.1). The answer row is written with the start
+   * place of its settle (`client-write.md`, «`create`»). The answer row is written with the start
    * epoch of the attempt through the «buried since start» judgement of its
    * pair (`Writer.writeBack` with `created`); a refusal and `unknown` write nothing — a
    * root's local slot key never reaches the store. Returns the row `settled`
@@ -1825,7 +1828,7 @@ export function createOverlay(deps: {
     if (row === null)
       throw new Error("unreachable: positional schema of decodeRun")
     // Корінь з відомим id: виняток бар'єра скоупу R — до write-back, щоб
-    // рядок R не судив знімок, у якого R ще немає (§6.2, правило 4). Ключ
+    // рядок R не судив знімок, у якого R ще немає (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня»). Ключ
     // винятку — ключ рядка відповіді; без рядка — id єдиної зміни `create`
     // кореня з `changes` (`attempt.key`): R чекає знімка, а не
     // відмовляє. Без рядка й не рівно одна така зміна — винятку немає;
@@ -1845,10 +1848,10 @@ export function createOverlay(deps: {
             }
           )
     // Після write-back, за будь-якого результату — вимога знімка прав (ядро
-    // даних «Кеш прав клієнта» «Свіжість», §6.2 правило 4): права на новий
+    // даних «Кеш прав клієнта» «Свіжість», «Сховища, власність рядка й версія», «Виняток `create` кореня»): права на новий
     // корінь чи їхня відсутність приходять лише знімком. Читання — по виході з
     // `commit`: область запису транспорту не кличе; на прихованій вкладці
-    // таймер не спрацював би, а вимогу шлюз допускає (§5.2).
+    // таймер не спрацював би, а вимогу шлюз допускає (спека ядра §5.2).
     if (entry.root) {
       deps.requireRights()
       outbox.push(() => deps.readRights())
@@ -1876,7 +1879,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * A mark newer than the start of the attempt (`markedSince`, §7.1):
+   * A mark newer than the start of the attempt (`markedSince`, `client-write.md` «Спроба й write-back»):
    * `settled` then carries no row.
    */
   function marked(entry: JournalEntry, attempt: Attempt): boolean {
@@ -1890,7 +1893,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The one retry of the version path (§7.1 «Конфлікт»): the key is
+   * The one retry of the version path (`client-write.md` «Конфлікт»): the key is
    * re-read by key — the card form for a lazy field — and in the `commit`
    * that settles the re-read the cells are checked against the row the
    * re-read answered (not the store, so a key without an owner too). Every
@@ -1942,7 +1945,7 @@ export function createOverlay(deps: {
     error: CommandError,
     local: boolean
   ) {
-    // Рантайм закрито: ні стану, ні перечитування (§7.3).
+    // Рантайм закрито: ні стану, ні перечитування (`client-write.md` «Помилки»).
     if (
       error.code === "command.unavailable" &&
       error.reason === LIMIT_REASONS.disposed
@@ -1969,7 +1972,7 @@ export function createOverlay(deps: {
     // Значень з відповіді немає, тож ключ перечитується; ключ без
     // власника перечитувати нема для кого.
     const owned = (objectOf(entry.object).rows.get(entry.key)?.owners ?? 0) > 0
-    // П4-B §7.1 «Конфлікт»: сервер з `beforeWrite` полів не звіряє, а спосіб
+    // `docs/architecture/client-write.md` «Конфлікт»: сервер з `beforeWrite` полів не звіряє, а спосіб
     // звірки клієнт дізнається лише з відповіді (`reconciliation`) — тож за
     // відмовою `version` спроба з базою має один повтор.
     if (
@@ -1985,8 +1988,8 @@ export function createOverlay(deps: {
       return
     }
     // Ключ створення з id клієнта перечитується, хоч рядка в сховищі й
-    // немає (§7.3); ключ слота кореня — лише адреса в журналі: id кореня
-    // невідомий, тож перечитувати нічого (§7.3, рядок `unavailable`).
+    // немає (`client-write.md` «Помилки»); ключ слота кореня — лише адреса в журналі: id кореня
+    // невідомий, тож перечитувати нічого.
     const rereads =
       policy.reread && !entry.root && (owned || entry.action === "create")
     // Позначку `stale-client` наступник черги мусить побачити на своєму
@@ -2014,7 +2017,7 @@ export function createOverlay(deps: {
         Object.hasOwn(entry.values ?? {}, f)
       )
       // Наступник черги стартує в `commit` осідання перечитування чи на
-      // його строку `REREAD_TIMEOUT_MS` (§7.1 «Черга ключа»).
+      // його строку `REREAD_TIMEOUT_MS` (`client-write.md` «Черга ключа запису й доказ бази»).
       deps.reread(entry.object, entry.key, {
         form: lazy ? "card" : "list",
         onCommit: atScope(() => {
@@ -2029,7 +2032,7 @@ export function createOverlay(deps: {
    * Inside a `commit`: starts an attempt of the entry — a fresh `update`, a
    * `retry` or the next mutation of the key queue; its `run` leaves after
    * the `commit`. The admission judges it here, with the pre-check of its
-   * inherited base (§7.1): a diverged base settles `conflict` without a
+   * inherited base (`client-write.md` «`update`: база — клітинки й версія», «Передперевірка на старті»): a diverged base settles `conflict` without a
    * `run`.
    */
   function begin(entry: JournalEntry, attempt: Attempt) {
@@ -2043,7 +2046,7 @@ export function createOverlay(deps: {
     // Старт звіряє клітинки: перерахунку бази від попередників (скасування)
     // вони вже не потребують, а запис не тримає попередників у пам'яті.
     entry.before = []
-    // Стертий запис не стартує (§6.5): значень для `run` немає.
+    // Стертий запис не стартує (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): значень для `run` немає.
     if (entry.values === undefined) {
       erased(entry)
       return
@@ -2056,7 +2059,7 @@ export function createOverlay(deps: {
     const admitted = judge(entry.object, entry.key, {
       diverged: base.diverged,
     })
-    // Інваріант (§7.1): спроба з базою не шле версії, під якою клітинку не
+    // Інваріант (`client-write.md` «`update`: база — клітинки й версія», «Версія спроби»): спроба з базою не шле версії, під якою клітинку не
     // звірено з підтвердженим рядком. Незвірена клітинка (лінива відсутня чи
     // застаріла; рядок не підтверджено — немає, прихований, з позначкою епохи
     // чи новішої версії, іншої епохи чи поточна невідома) — спершу
@@ -2073,7 +2076,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The base a settled write of the key queue proves (§7.1 «Черга ключа»):
+   * The base a settled write of the key queue proves (`client-write.md` «Черга ключа запису й доказ бази»):
    * the version its chain of version-judged writes starts from, `undefined` —
    * it proves nothing. A write without `baseValues` went the version path
    * from the version it sent, itself or through the chain it proved. A write
@@ -2091,7 +2094,7 @@ export function createOverlay(deps: {
       : p.attempt.version
   }
 
-  /** The nearest live predecessor of the key queue (§7.1). */
+  /** The nearest live predecessor of the key queue. */
   function nearestOf(entry: JournalEntry): JournalEntry | undefined {
     return entry.before.find((p) => !p.cancelled && p.values !== undefined)
   }
@@ -2119,7 +2122,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The version of the version path (§7.1 «Черга ключа»): a mutation
+   * The version of the version path (`client-write.md` «Черга ключа запису й доказ бази»): a mutation
    * without `baseValues` that had a live predecessor at the call takes the
    * version the server answered for the write of the nearest one not
    * cancelled — only with a proved base (`proofOf`): that one settled `ok`
@@ -2151,7 +2154,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The start re-read of an unchecked cell (§7.1 «версія спроби»): the key
+   * The start re-read of an unchecked cell (`client-write.md` «`update`: база — клітинки й версія», «Версія спроби»): the key
    * in card form; in the `commit` that settles it the cells are checked
    * against the answer row. No row — failed, cancelled or timed out,
    * discarded, refused by the gate, the key gone — the attempt settles
@@ -2173,7 +2176,7 @@ export function createOverlay(deps: {
       form: "card",
       onCommit: atScope((outcome) => {
         queueMicrotask(sendQueued)
-        // Скасовано чи стерто до відправлення `run` (§6.5).
+        // Скасовано чи стерто до відправлення `run`.
         if (!attempt.live && !afterCancel()) {
           attempt.resolve({
             ok: false,
@@ -2206,7 +2209,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * Inside a `commit`: the start of a line delta (§7.1 «Дельта рядка»). The
+   * Inside a `commit`: the start of a line delta (`client-write.md` «Дельта ТЧ»). The
    * attempt holds the owner key and stays `pending`; the write admission
    * defers it while «section confirmed before a write» stands, and only an
    * own read that proves the section lets the pre-check of the line run
@@ -2246,7 +2249,7 @@ export function createOverlay(deps: {
   /**
    * Inside a `commit`: sets «section confirmed before a write» for the
    * attempt — before its pre-check, or after its `run` committed (the
-   * re-read before the settle, §7.2 step 7). The outcome comes in the
+   * re-read before the settle). The outcome comes in the
    * flush of the deciding `commit`, or at once inside this one (the gate
    * refuses the read): the journal is changed only in its own `commit` after
    * it, never inside `done`.
@@ -2409,7 +2412,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * A delta's `run` committed (§7.2 steps 3, 4, 7, 8): the attempt settles
+   * A delta's `run` committed (`client-write.md` «Спроба й write-back»): the attempt settles
    * only after the section is re-read — the same requirement «section
    * confirmed», the one path of a section proof — and the header row of its
    * answer goes through `writeBack` in that settle `commit` (`finishDelta`).
@@ -2426,10 +2429,10 @@ export function createOverlay(deps: {
     // unreachable: positional schema of decodeRun — `null` осів у `onResult`.
     if (row === null)
       throw new Error("unreachable: positional schema of decodeRun")
-    // Версія шапки, яку записала дельта (§7.1 «Черга ключа»).
+    // Версія шапки, яку записала дельта (`client-write.md` «Черга ключа запису й доказ бази»).
     entry.writtenVersion = row?.version
     // Рядок шапки чекає осідання: запис підтвердженого рядка й зняття
-    // мутації — одне сповіщення (§7.2 п. 3), тож до нього кадр показує
+    // мутації — одне сповіщення (`client-write.md` «Спроба й write-back»), тож до нього кадр показує
     // старий рядок з `pending`, а не рядок `run` з мутацією в журналі.
     const answer = { row, epoch: result.epoch, prior: storedValues(entry) }
     const ran = commit(() => {
@@ -2446,8 +2449,8 @@ export function createOverlay(deps: {
    * Inside a `commit`: the delta settles `ok`. The header row of its `run`
    * goes through `writeBack` in this very `commit`, whatever the outcome of
    * the section re-read (confirmed, budget spent, unreadable): the confirmed
-   * row and the removal of the mutation are one notification (§7.2 steps
-   * 3–4). `settled` carries the confirmed owner row of the store — the row of
+   * row and the removal of the mutation are one notification (`client-write.md`
+   * «Спроба й write-back»). `settled` carries the confirmed owner row of the store — the row of
    * its `run` or the newer one the re-read brought; none when `writeBack`
    * skipped the answer or a mark came since the start.
    */
@@ -2614,7 +2617,7 @@ export function createOverlay(deps: {
     if (view !== undefined) return view
     view = Object.freeze({
       id: attempt.id,
-      // За `await` запис у черзі рядок показує як `pending` (§7.2, крок 1).
+      // За `await` запис у черзі рядок показує як `pending` (`client-write.md` «Спроба й write-back»).
       state: state === "queued" ? "pending" : state,
       // Стан відмови журнал ставить лише разом з її помилкою.
       ...(state === "queued" || state === "pending"
@@ -2706,9 +2709,9 @@ export function createOverlay(deps: {
   }
 
   /**
-   * «Скасувати» (§6.5): the mutation leaves the journal; the mutations of
+   * «Скасувати» (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): the mutation leaves the journal; the mutations of
    * the key queue that have not started recompute their cells without it
-   * (§7.1 «Черга ключа»).
+   * (`client-write.md` «Черга ключа запису й доказ бази»).
    */
   function cancel(entry: JournalEntry, attempt: Attempt) {
     if (!held(entry, attempt)) return
@@ -2722,13 +2725,13 @@ export function createOverlay(deps: {
       // Дельта, що чекає вимоги ТЧ, відповіді не дочекається: ключ звільняє
       // скасування, а наступник стартує з перерахованими клітинками.
       if (unwait(attempt)) release(entry, attempt)
-      // Відмову розв'язано: відкладений суд власного запису (§6.5).
+      // Відмову розв'язано: відкладений суд власного запису (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»).
       if (queue !== undefined) judgeIfDone(entry.object, entry.key, queue)
     }, session.token())
   }
 
   /**
-   * «Скасувати показ» of `unknown` (§6.5): the mutation leaves the journal,
+   * «Скасувати показ» of `unknown` (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): the mutation leaves the journal,
    * but its cells stay with its successors — its `run` may have committed.
    */
   function dismiss(entry: JournalEntry, attempt: Attempt) {
@@ -2765,7 +2768,7 @@ export function createOverlay(deps: {
         return
       }
       // Повтор — нова спроба ключа: поки ключ тримає перечитування
-      // підтвердження відмови, вона чекає в черзі (§7.1 «Черга ключа»).
+      // підтвердження відмови, вона чекає в черзі (`client-write.md` «Черга ключа запису й доказ бази»).
       entry.attempt = next
       entry.state = "queued"
       entry.error = undefined
@@ -2774,7 +2777,7 @@ export function createOverlay(deps: {
     return mutationOfAttempt(next)
   }
 
-  /** The live predecessors of a new mutation of the key, nearest first (§7.1). */
+  /** The live predecessors of a new mutation of the key, nearest first. */
   const liveBefore = (object: ObjectName, key: Key) =>
     (queueOf(object, key)?.entries ?? [])
       .filter(
@@ -2848,7 +2851,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * A line delta of a tabular section (§7.1 «Дельта рядка»): a mutation of
+   * A line delta of a tabular section (`client-write.md` «Дельта ТЧ»): a mutation of
    * the owner key through the one admission shell of the journal. Caller
    * errors throw before the journal and the transport.
    */
@@ -2938,7 +2941,7 @@ export function createOverlay(deps: {
       baseValues:
         baseValues === undefined ? undefined : Object.freeze({ ...baseValues }),
       // Дріт дельти — масив з версією власника, без `expectedValues`, і без
-      // повтору версійного шляху (П4-B §7.1 «Конфлікт»).
+      // повтору версійного шляху (`docs/architecture/client-write.md` «Конфлікт»).
       based: false,
       before: liveBefore(object, owner),
       delta,
@@ -2989,7 +2992,7 @@ export function createOverlay(deps: {
         )
       // Ім'я поза каталогом — дефект викликача: синхронно, до журналу й
       // транспорту, а не відмовою `settled`. Значення, що не кодується, —
-      // відмова `command.invalid` з `path` (§7.3), її дає спроба.
+      // відмова `command.invalid` з `path` (`client-write.md` «Помилки»), її дає спроба.
       const mapped = operationToWire(index, {
         action: "update",
         object: o.ref,
@@ -3012,11 +3015,11 @@ export function createOverlay(deps: {
           "data.base-values-incomplete",
           what`update on ${on}: baseValues do not cover every field of values`
         )
-      // Живі попередники черги ключа (§7.1): їхні значення — клітинки
+      // Живі попередники черги ключа (`client-write.md` «Черга ключа запису й доказ бази»): їхні значення — клітинки
       // полів, які вони несуть.
       const before = liveBefore(object, key)
       // Хост чує `ok` лише з відповіді сервера на `run` цієї спроби, і
-      // `run` несе кожне дане поле (§7.1): поле, рівне базі, теж іде —
+      // `run` несе кожне дане поле (`client-write.md` «`update`: база — клітинки й версія», «Дріт»): поле, рівне базі, теж іде —
       // чи значення між базою й сервером підтверджене, знає лише сервер.
       const sent = Object.freeze({ ...values })
       const base = {
@@ -3027,7 +3030,7 @@ export function createOverlay(deps: {
       }
       const cells = cellsOf({ ...base, values: sent })
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
-      // сервера (`settled` з `failed`), без журналу й транспорту (§7.1).
+      // сервера (`settled` з `failed`), без журналу й транспорту.
       const shape = {
         object,
         key,
@@ -3064,11 +3067,11 @@ export function createOverlay(deps: {
     create(object, values, options) {
       const o = objectOf(object)
       const on = ident(o.name)
-      // Ознака кореня з власним ядром створення — з каталогу (§7.1).
+      // Ознака кореня з власним ядром створення — з каталогу.
       const root = o.entry.rootCreate === true
       const creatorMember = (options as Partial<CreateOptions> | undefined)
         ?.creatorMember
-      // `creatorMember` поза коренем з творцем — помилка викликача (§7.1).
+      // `creatorMember` поза коренем з творцем — помилка викликача (`client-write.md`, «`create`»).
       if (
         creatorMember !== undefined &&
         o.entry.creatorMembership === undefined
@@ -3184,7 +3187,7 @@ export function createOverlay(deps: {
       // Позначка не несе імен полів: гілка недосяжна, код для неї не потрібен.
       if (!mapped.ok && "unknown" in mapped)
         throw new Error("unreachable: markDeletion carries no field names")
-      // Позначка не несе полів: клітинок і бази немає, лише версія (§7.1).
+      // Позначка не несе полів: клітинок і бази немає, лише версія.
       const sent = Object.freeze({})
       const shape = {
         object,
@@ -3204,7 +3207,7 @@ export function createOverlay(deps: {
           delta: undefined,
           baseValues: undefined,
           based: false,
-          // Позначка клітинок не дає, але версію успадковує (§7.1).
+          // Позначка клітинок не дає, але версію успадковує.
           before: liveBefore(object, key),
           expectedVersion,
           cells: new Map(),
@@ -3275,7 +3278,7 @@ export function createOverlay(deps: {
                 entry.attempt.scope === scope)
           ) ||
           // Черга, що тримає лише суд, — за скоупом підтвердженого рядка
-          // (§5.2). Записи черги судить їхній скоуп: суд не стирає мутацій,
+          // (спека розміщення рядка §5.2). Записи черги судить їхній скоуп: суд не стирає мутацій,
           // що вже пішли за рядком в іншу пару.
           (queue.entries.length === 0 &&
             queue.judge !== undefined &&
@@ -3286,7 +3289,7 @@ export function createOverlay(deps: {
 
     close(reason) {
       // Спроби черги створено разом із записом, тож закриття осідає й їх.
-      // Причина закриття долі не несе: доля — кожної спроби своя (§7.3).
+      // Причина закриття долі не несе: доля — кожної спроби своя (`client-write.md` «Помилки»).
       const errorOf = (attempt: Attempt): ClosedError => ({
         ...closedError(reason),
         fate: fateAtClose(attempt),

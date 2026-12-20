@@ -309,7 +309,7 @@ const within = (host: readonly string[], applied: readonly string[]) =>
   host.every((column) => applied.includes(column))
 
 /**
- * Контракт об'єкта (Рд12, те саме правило, що `checkCompatibility`):
+ * Контракт об'єкта (те саме правило, що `checkCompatibility`):
  * `kernelHash` рівний, і переліки `objectColumns` хоста — підмножини переліків
  * застосованого; читання — об'єднання звичайного й лінивого, бо зміна `load`
  * — подання, не контракт.

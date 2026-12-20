@@ -470,7 +470,7 @@ test.describe("M4 acceptance", () => {
         )
       }
 
-      // B отримав кадр і перечитав ключ, якого не знає (П4-B §8.4, Рд23);
+      // B отримав кадр і перечитав ключ, якого не знає (`docs/architecture/realtime.md` «Розбір і пачка»);
       // відповідь саме цього перечитування рядка не несе
       const reread = async () => {
         await observers.b.flush()
@@ -744,7 +744,7 @@ test.describe("M4 acceptance", () => {
 
       // Кінцевий стан: картка A — `removed`; у списку рядки R
       // на своїх місцях зі значеннями, решта слотів — `removed` без значень
-      // (слот лишається, щоб не рухати сусідів, П4-B §6.5); сторінки R не на
+      // (слот лишається, щоб не рухати сусідів, `docs/architecture/page-hosts.md` «Геометрія й розмітка»); сторінки R не на
       // вході
       const own = new Set(rRows.map((row) => row.id))
       const listState = async () => {
@@ -814,7 +814,7 @@ test.describe("M4 acceptance", () => {
         )
         snapshotRead.set(o, verdict.read)
         if (o !== cardA) continue
-        // Картка A — `removed` з перечитування без рядка (П4-B §6.2 правило 5)
+        // Картка A — `removed` з перечитування без рядка (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»)
         const reread = o.log.requests.find((q) => {
           if (q.kind !== "data" || q.sentAt < verdict.read.sentAt) return false
           const at = partOfKey(q, aRow!.id)
@@ -823,7 +823,7 @@ test.describe("M4 acceptance", () => {
         expect(reread, "the card re-read without the row").toBeDefined()
       }
 
-      // «Жодного разу» (П4-B §6.2 правило 4): прохід звуження ховає
+      // «Жодного разу» (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»): прохід звуження ховає
       // значення в тому самому `commit`, що застосовує новий знімок прав. Тож
       // від відповіді читання `rights` з цим знімком (кадр сторінки, коли вона
       // його отримала) стан DOM на кінець наступного кадру анімації й усі

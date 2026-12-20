@@ -28,7 +28,7 @@
 **Спека.** [мультимовні дані](../specs/2026-11-24-multilingual-data-design.md)
 §3 (рядок B7), §4 (рядок `RichText`), §5.7; споживачі — §5.3 (CHECK з
 `simetra.rich_text_is_empty`), §5.4 (`maxBytes` і профіль на кожну мову в
-`encodeAttributes`), §5.8 (поле Tiptap). ADR-0116. [П4-B](../specs/2026-11-05-p4-b-client-data-design.md)
+`encodeAttributes`), §5.8 (поле Tiptap). ADR-0116. П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md`
 Рд25 (лінивий атрибут) і рядок `maxBytes` (правило `Json`). [П2](../specs/2026-09-28-p2-metamodel-compiler-design.md)
 §4 (система типів), §5 («Лінивий реквізит», `maxBytes`).
 

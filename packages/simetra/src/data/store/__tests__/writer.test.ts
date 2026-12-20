@@ -37,8 +37,8 @@ import {
 } from "./core-support"
 
 /*
- * API ядра для приймача сигналів (спека П4-B §6.2
- * правило 5, §6.5, §8.4): `commit` з `Writer`, `purge` як виняток безпеки,
+ * API ядра для приймача сигналів (`docs/architecture/realtime.md` «Приймач»; `docs/architecture/client-data.md` «Сховища, власність рядка й версія»,
+ * «Відсутній рядок»; «Стани рядка й правило стабільності»): `commit` з `Writer`, `purge` як виняток безпеки,
  * позначки, `activeViews`, `setVisible` і двофазний `revalidate`.
  */
 
@@ -264,7 +264,7 @@ describe("Writer", () => {
     const version = fake.edit(TASK, key(1), { title: "fresh" })
     const from = fake.requests.length
     write(core, (w) => w.hideByHorizon(TASK, [key(1), key(2)]))
-    // Горизонт дає варіант `hidden` (§5.1): лише ключ і стан.
+    // Горизонт дає варіант `hidden` (`client-data.md` «Стани рядка й правило стабільності», «Стан показу»): лише ключ і стан.
     expect(view.getSnapshot().rows[0]).toEqual({ key: key(1), state: "hidden" })
     await settle()
     // Прочитано лише ключ з рядком у сховищі, без мінімальної версії.
@@ -805,7 +805,7 @@ describe("purge", () => {
       )
     )
     const hidden = view.getSnapshot().rows[0]!
-    // Варіант `hidden` (§5.1): лише ключ і стан, жодного значення чи факту рядка.
+    // Варіант `hidden` (`client-data.md` «Стани рядка й правило стабільності», «Стан показу»): лише ключ і стан, жодного значення чи факту рядка.
     expect(hidden).toMatchObject({ state: "hidden" })
     expect(Object.keys(hidden).sort()).toEqual(["key", "state"])
     expect(log).toContainEqual({
@@ -956,7 +956,7 @@ describe("purge", () => {
     const { core, fake, inspect } = setup()
     fake.insert(ORG, { ref: S })
     seed(fake, 1, 1)
-    // Цілі йдуть тим самим запитом, що й сторінка вигляду (§6.7).
+    // Цілі йдуть тим самим запитом, що й сторінка вигляду (`client-data.md` «Швидкодія», «`include` тим самим запитом»).
     fake.hold = (read) => read.object === TASK
     const full = core.view({ kind: "full", object: TASK, include: ["org"] })
     watch(full)
@@ -1103,7 +1103,7 @@ describe("revalidate", () => {
     // Пізніше розпочате читання встигає записати рядок.
     bump(core)
     fake.hold = undefined
-    // П4-B §6.3: два системні перечитування одного вигляду не йдуть разом, тож
+    // Single-flight: два системні перечитування одного вигляду не йдуть разом, тож
     // пізніше читання ключа — завантаження другого вигляду, що стартує після
     // раннього читання першого й встигає записати рядок.
     watch(core.view(card(1)))
@@ -1118,7 +1118,7 @@ describe("revalidate", () => {
     await done
     await settle()
     expect(stateOf(view.getSnapshot(), 1)).toBe("removed")
-    // Ключовий хвіст перечитування й хвіст явного `revalidate` вигляду (§6.3).
+    // Ключовий хвіст перечитування й хвіст явного `revalidate` вигляду (`client-data.md` «Життєвий цикл», «Single-flight»).
     expect(fake.pending).toHaveLength(2)
     fake.deliverAll()
     await second
@@ -1154,7 +1154,7 @@ describe("revalidate", () => {
     const early = fake.take()
     bump(core)
     fake.hold = undefined
-    // П4-B §6.3: два системні перечитування одного вигляду не йдуть разом, тож
+    // Single-flight: два системні перечитування одного вигляду не йдуть разом, тож
     // пізніше читання ключа — завантаження другого вигляду, що стартує після
     // раннього читання першого й встигає записати рядок.
     watch(core.view(card(1)))
@@ -1198,7 +1198,7 @@ describe("revalidate", () => {
     const early = fake.take()
     bump(core)
     fake.hold = undefined
-    // П4-B §6.3: два системні перечитування одного вигляду не йдуть разом, тож
+    // Single-flight: два системні перечитування одного вигляду не йдуть разом, тож
     // пізніше читання ключа — завантаження другого вигляду, що стартує після
     // раннього читання першого й встигає записати рядок.
     watch(core.view(card(1)))

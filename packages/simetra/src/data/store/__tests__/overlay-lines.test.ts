@@ -39,7 +39,7 @@ import {
 } from "./core-support"
 
 /*
- * Дельти рядка ТЧ (спека П4-B §7.1 «Дельта рядка», §7.2 п. 7–8):
+ * Дельти рядка ТЧ (`docs/architecture/client-write.md` «Дельта ТЧ», «Спроба й write-back»):
  * справжнє ядро над фейковим сервером, чий масив ТЧ — повна заміна (рядок
  * поза масивом видаляється), тож неповний масив чи чужа версія губили б
  * дані. Вимогу «ТЧ підтверджено перед записом» читає планувальник ядра, тож
@@ -258,7 +258,7 @@ describe("a line delta goes as the full array with the confirmed ownerVersion", 
       line(L2, 2, "b"),
       line(C, 3, "c"),
     ])
-    // Підмножина не з форми «ТЧ власника» (Рд27) тієї самої версії
+    // Підмножина не з форми «ТЧ власника» (`client-data.md` «Сховища, власність рядка й версія», «Повнота ТЧ») тієї самої версії
     // з'являється після доказу, у сповіщенні того самого `commit`: старт
     // мусить її побачити.
     let injected = false
@@ -434,7 +434,7 @@ describe("the start pre-check of the line", () => {
     expect(linesOf(h)[0]).toEqual(line(L1, 1, "x"))
   })
 
-  it("a mark behind a delta of the owner sends the header version the delta wrote (§7.1 «Черга ключа»)", async () => {
+  it("a mark behind a delta of the owner sends the header version the delta wrote (client-write.md «Черга ключа запису й доказ бази»)", async () => {
     const h = await owner()
     const seen = version(h)
     const delta = h.core.updateLine(
@@ -718,7 +718,7 @@ describe("refusals of a line delta", () => {
   })
 })
 
-describe("the header of a delta's run lands in the commit that settles it (§7.2 п. 3, 4, 7)", () => {
+describe("the header of a delta's run lands in the commit that settles it (client-write.md «Спроба й write-back»)", () => {
   const isLines = (read: { query: unknown }) =>
     typeof read.query === "object" &&
     read.query !== null &&
@@ -956,7 +956,7 @@ describe("the queue actions act on a delta like on any entry", () => {
   }
 
   it("the owner removed while a delta waits for its section before the run: erased in the removal commit — «Скасувати» is never offered, the key free at once", async () => {
-    // Стирання до відправлення `run` осідає спробу одразу (§6.5; ядро §5.2 —
+    // Стирання до відправлення `run` осідає спробу одразу (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»; спека ядра §5.2 —
     // вимога знімається зі стертою спробою): чекати «Скасувати» нема чого.
     const h = await owner({ card: true })
     h.fake.hold = () => true

@@ -3,7 +3,7 @@
 Status: accepted 2026-11-08
 Supersedes: ADR-0027
 Decided by: architect (approved by owner)
-Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §6.2, §7.4 (Рд24, Рд35 у §2); [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р24, Р38)
+Spec: П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §6.2, §7.4 (Рд24, Рд35 у §2); [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р24, Р38)
 Doc: [Читання даних](../architecture/data-read.md)
 
 ## Context

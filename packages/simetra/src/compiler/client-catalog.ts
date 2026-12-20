@@ -107,7 +107,7 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
 
 /**
  * The client catalog of a runtime catalog: each entry projected onto the
- * shared part, in the runtime order (P4-B spec §3).
+ * shared part, in the runtime order (`docs/architecture/client-data.md` «Клієнтський каталог»).
  */
 export function buildClientCatalog(runtime: RuntimeCatalog): ClientCatalog {
   return {

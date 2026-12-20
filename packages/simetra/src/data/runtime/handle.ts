@@ -21,14 +21,14 @@ export interface RuntimeHandle {
    * original goes to the runtime `log` as a `transport-failed` entry); after
    * `dispose()` every request rejects with `command.unavailable` `disposed`,
    * after `session-changed` — with that error. Every rejection of a `run`
-   * carries `fate` (P4-B spec §7.3): `not_applied` when it never reached the
+   * carries `fate` (`docs/architecture/client-write.md` «Помилки»): `not_applied` when it never reached the
    * transport, the server's own on a decoded refusal, otherwise `unknown`, or
    * `applied` when an `ok` arrived after the close; a `read` rejection never
    * carries it, nor does the close error itself.
    */
   send(request: RuntimeRequest): Promise<unknown>
   /**
-   * The core session of the runtime (P4-B spec §6.1); closed by `dispose()`
+   * The core session of the runtime (`docs/architecture/client-data.md` «Сесія й рантайм»); closed by `dispose()`
    * (`disposed`) and by `session-changed`.
    */
   readonly core: CoreSession
@@ -52,7 +52,7 @@ export interface RuntimeHandle {
 
 // Хендл живе в окремому модулі, а не в `runtime.ts`: `runtime.ts` входить у
 // публічний `.d.ts` `simetra/data`, а внутрішній хендл у ньому з'являтися не
-// повинен (спека §3).
+// повинен (`client-data.md` «Шари»).
 const handles = new WeakMap<DataRuntime, RuntimeHandle>()
 
 /** Binds the handle to a runtime; called once by `createDataRuntime`. */

@@ -50,7 +50,7 @@ export const SIGNAL_OUTBOX_POLICIES = {
 /** Ключі запиту публікації Centrifugo, які несе `payload`, — і лише вони. */
 const PAYLOAD_KEYS = ["channel", "data", "idempotency_key"] as const
 
-/** Форма топіків П4-B (`channelTopic`): префікс і сегменти з UUID. */
+/** Форма топіків (`channelTopic`, `docs/architecture/realtime.md` «Канали»): префікс і сегменти з UUID. */
 const CHANNEL_PATTERN = "^simetra(-rights|-user)?:[0-9a-f:-]+$"
 
 /**

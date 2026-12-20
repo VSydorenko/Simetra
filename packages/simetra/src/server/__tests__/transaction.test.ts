@@ -78,7 +78,7 @@ const VERSION_EPOCH = "e".repeat(64)
 
 describe("command transaction", () => {
   it("runs a create as the exact statement sequence", async () => {
-    // Епоха — після запису ядра, у тій самій транзакції (П4-B §7.2 п. 3).
+    // Епоха — після запису ядра, у тій самій транзакції (`docs/architecture/client-write.md` «Версія рядка»).
     const { db, runtime } = await setup((text) =>
       text === EPOCH.text ? { rows: [{ epoch: VERSION_EPOCH }] } : undefined
     )
@@ -950,7 +950,7 @@ describe("command transaction", () => {
     ])
   })
 
-  // У пакеті — об'єкт операції, що відмовила (спека П4-B §6.10); помилка
+  // У пакеті — об'єкт операції, що відмовила (`docs/architecture/data-read.md` «Дві форми»); помилка
   // бази — об'єкт знайденої таблиці, і на `COMMIT`, де фази немає.
   const rights = {
     action: "create",

@@ -117,7 +117,7 @@ export function ListRow(props: ListRowProps): ReactElement {
             remove
           )
         : null,
-      // «Скасувати» на `removed` — дія мутації рядка (П4-B §6.5): без неї
+      // «Скасувати» на `removed` — дія мутації рядка (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»): без неї
       // невідправлена правка зникла б разом зі слотом.
       cancelRemoved !== undefined
         ? createElement(
@@ -142,7 +142,7 @@ export function ListRow(props: ListRowProps): ReactElement {
     },
     createElement(StateCell, {
       state,
-      // Код відмови — у підказці комірки (П4-B §6.5).
+      // Код відмови — у підказці комірки (`docs/architecture/page-hosts.md` «Стан → показ → дії»).
       title: row.state === "failed" ? row.mutation.error.code : undefined,
       stale: row.stale,
     }),

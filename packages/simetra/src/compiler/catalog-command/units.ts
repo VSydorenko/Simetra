@@ -2551,7 +2551,7 @@ function deleteFunction(
 ): string {
   const { table, key, scopeColumn } = contract
   const root = "p_id"
-  // Скоуп рядка «до» потрібен набору змін для write-back (П4-B); у кореня
+  // Скоуп рядка «до» потрібен набору змін для write-back (`docs/architecture/client-write.md` «Спроба й write-back»); у кореня
   // виду скоупу скоуп — сам ключ, і другий запис його лише дублював би.
   const scope =
     scopeColumn === undefined || scopeColumn === key

@@ -383,7 +383,8 @@ export function prepareInput(
     throw new CommandFailure(schemaRefusal(catalog, input, parsed.error))
   }
   // Пакет — лише вхід `run`: фаза `ctx.run` приходить однією операцією, тож
-  // зменшений `maxBatch` хуків не обмежує (їх тримає `BATCH_MAX`, §7.1).
+  // зменшений `maxBatch` хуків не обмежує (їх тримає `BATCH_MAX`,
+  // `server-command.md` «Фази `ctx.run`»).
   if (Array.isArray(input) && parsed.data.length > limits.maxBatch) {
     throw new CommandFailure({
       code: "command.invalid",
@@ -405,7 +406,7 @@ export function prepareInput(
           : error
       )
     }
-    // У пакеті — об'єкт операції, що відмовила (спека П4-B §6.10).
+    // У пакеті — об'єкт операції, що відмовила (`docs/architecture/data-read.md` «Дві форми»).
     const fail: (error: CommandError) => never = (error) => {
       throw new CommandFailure(withObject(error, found.object))
     }
@@ -650,7 +651,7 @@ function tabularCheckOf(
 }
 
 /**
- * Сувора перевірка масивів ТЧ `update` (спека П4-B §7.1): кожен наявний
+ * Сувора перевірка масивів ТЧ `update` (`docs/architecture/server-command.md` «Повні масиви ТЧ»): кожен наявний
  * рядок — у вхідному масиві чи в `deleteIds`, інакше `command.invalid`
  * `reason: "tabular-rows-missing"` до хуків і ядра. Перевіряється вхід
  * викликача; правка масиву хуком — свідома дія довіреного коду.
@@ -660,7 +661,7 @@ function tabularCheckOf(
  * замка тримається на двох умовах механіки:
  * (1) версію дає носій версій пакета (ефективна версія фази); без версії
  *     перевірка відмовляє, а не пропускає;
- * (2) кожна зміна змістових колонок рядків ТЧ підвищує версію власника (Рд27),
+ * (2) кожна зміна змістових колонок рядків ТЧ підвищує версію власника,
  *     тож паралельна вставка між перевіркою й ядром дає `command.conflict`.
  * Власника не видно чи версія інша — вердикт за ядром.
  */

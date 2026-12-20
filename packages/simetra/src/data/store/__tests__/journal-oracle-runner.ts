@@ -744,7 +744,7 @@ export async function createJournalRun(options: JournalRunOptions) {
     const { run, resolve, reject } = taken!
     run.how = how
     // Відмова з відкатом доходить із `not_applied`; без відповіді (`lost`)
-    // рантайм дає `unknown` (П4-B §7.3).
+    // рантайм дає `unknown` (`docs/architecture/client-write.md` «Помилки»).
     const refuse = (error: CommandError, lost = false) => {
       run.outcome = error.code
       run.reason = error.reason

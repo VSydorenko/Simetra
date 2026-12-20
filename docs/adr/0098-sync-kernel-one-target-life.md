@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-23
 Decided by: architect (direction approved by owner)
-Spec: [спека ядра синхронізації](../superpowers/specs/2026-11-23-t4-sync-kernel-design.md) §5.1, §5.6, §5.7, §5.12; [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §9.3 (Рд31)
+Spec: [спека ядра синхронізації](../superpowers/specs/2026-11-23-t4-sync-kernel-design.md) §5.1, §5.6, §5.7, §5.12; П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §9.3 (Рд31)
 Doc: [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context

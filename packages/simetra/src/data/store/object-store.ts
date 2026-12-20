@@ -25,7 +25,8 @@ import type {
 } from "./types"
 
 /**
- * The version rule (P4-B spec §6.2 rule 1, Рд24) — one function for every
+ * The version rule (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»,
+ * «Правило версії») — one function for every
  * write path. Returns `undefined` when `incoming` is older; an equal or newer
  * version merges partially: a missing (lazy) field stays, an explicit `null`
  * is written. A row of another non-empty epoch replaces the current one
@@ -47,7 +48,7 @@ export function mergeVersioned(
 }
 
 /**
- * The logical scope field (P4-B plan П11): the key of a scope kind root, the
+ * The logical scope field: the key of a scope kind root, the
  * attribute on the scope column otherwise; none without a scope column.
  */
 export function scopeFieldOf(entry: CatalogEntry): string | undefined {
@@ -57,7 +58,7 @@ export function scopeFieldOf(entry: CatalogEntry): string | undefined {
 }
 
 /**
- * The scope of a row (P4-B plan П11): the key of a scope-kind root, the value
+ * The scope of a row: the key of a scope-kind root, the value
  * of the attribute on the scope column otherwise, `null` for an object
  * without a scope column.
  */
@@ -103,16 +104,17 @@ export interface RowEntry {
    */
   hiddenAt?: number
   /**
-   * Four `stale` marks, each cleared by its own rule (spec §6.1). While
-   * `hidden` is set, the values are hidden: by the eviction horizon (§6.2
-   * rule 1) or by `hideKeys` (rights). Only a read that
+   * Four `stale` marks, each cleared by its own rule (`client-data.md` «Сховища, власність рядка й версія», «Сховища»). While
+   * `hidden` is set, the values are hidden: by the eviction horizon (`client-data.md` «Сховища, власність рядка й версія»,
+   * «Правило версії») or by `hideKeys` (rights). Only a read that
    * started after the mark clears it; a write-back does not.
    */
   stale: {
     /** `versionEpoch` — the version epoch `v` belongs to. */
     minVersion?: { v: number; epoch: number; versionEpoch: string | null }
     /**
-     * Channel → mark epoch (P4-B spec §8.4). Per channel: a row that moved
+     * Channel → mark epoch (`docs/architecture/realtime.md` «Свіжість після
+     * розриву»). Per channel: a row that moved
      * keeps the mark of its old channel, so a read proving the new channel
      * never drops a gap of the old one. Only an applied read lifts an entry
      * `g`: the channel joined after it (`joinAt > g`) and the read started at
@@ -121,8 +123,8 @@ export interface RowEntry {
     disconnect?: Map<string, number>
     hidden?: { epoch: number }
     /**
-     * The version epoch switched and no answer proved the row since (P4-B
-     * spec §6.2): only an answer of the current epoch whose read
+     * The version epoch switched and no answer proved the row since
+     * (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): only an answer of the current epoch whose read
      * started after the switch clears it.
      */
     epoch?: true
@@ -130,7 +132,7 @@ export interface RowEntry {
 }
 
 /**
- * The row carries a stale mark of its values (spec §6.1): a lower version, a
+ * The row carries a stale mark of its values (`client-data.md` «Сховища, власність рядка й версія», «Сховища»): a lower version, a
  * switch of the version epoch, or a gap of signals. `hidden` is not one — it
  * hides the values instead. The one predicate for the row view, `writable`
  * and the SSR snapshot.
@@ -141,7 +143,8 @@ export const rowOutdated = (e: RowEntry): boolean =>
   e.stale.epoch !== undefined
 
 /**
- * The epoch condition of a base proof (P4-B spec §7.1): the current version
+ * The epoch condition of a base proof (`docs/architecture/client-write.md`
+ * «`update`: база — клітинки й версія»): the current version
  * epoch is known (`current` — `session.versions.current()`, not `null`) and
  * the row's version belongs to it. The one rule for both sources of a base —
  * the stored row ({@link rowConfirmed}) and the answer of a re-read by key.
@@ -154,7 +157,8 @@ export function epochProves(
 }
 
 /**
- * «Рядок підтверджено» (P4-B spec §6.2, §7.1), deny by default: the stored
+ * «Рядок підтверджено» (`docs/architecture/client-write.md` «`update`: база —
+ * клітинки й версія»), deny by default: the stored
  * row is a confirmed base only when it has values (not `removed`), they are
  * not hidden, it carries neither the epoch mark (`stale.epoch`) nor a known
  * newer version (`stale.minVersion`), the current version epoch is known
@@ -253,7 +257,7 @@ export interface RestoredRow {
   readonly stale: boolean
 }
 
-/** The header rows of one object (P4-B spec §6.1, §6.2). */
+/** The header rows of one object (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»). */
 export interface ObjectStore {
   put(
     scope: Scope,
@@ -262,7 +266,7 @@ export interface ObjectStore {
     lazyRead: boolean
   ): PutResult
   /**
-   * The `known` of a read of `keys` (P4-B spec §6.7): the keys the store may
+   * The `known` of a read of `keys` (`docs/architecture/client-data.md` «Швидкодія»): the keys the store may
    * answer with a marker. A key goes in only when its row shows values (not
    * `removed`, not hidden), has no unconfirmed version mark, was read in the
    * current version epoch, is complete for `form` (a list: every column of
@@ -277,7 +281,7 @@ export interface ObjectStore {
   ): KnownSnapshot | undefined
   /**
    * Applies a marked row (`row.marker`: the held row the request was built
-   * from) as a row of that version, by the path of `put` (P4-B spec §6.7).
+   * from) as a row of that version, by the path of `put` (`docs/architecture/client-data.md` «Швидкодія»).
    * It writes only while the store still holds that version with the same
    * values and no mark newer than the start of the read hides them;
    * otherwise it writes nothing, returns `"rejected"` and queues the key for
@@ -290,18 +294,18 @@ export interface ObjectStore {
     lazyRead: boolean
   ): PutResult
   /**
-   * Writes a row of an own command result (P4-B spec §7.2 step 3) by the version rule, without the read path's lifting of marks:
+   * Writes a row of an own command result (`docs/architecture/client-write.md` «Спроба й write-back») by the version rule, without the read path's lifting of marks:
    * `hidden`, `removed`, `stale` marks and tombstones stay. `"unowned"` — no
    * entry or no owner: nothing to write, the row of the answer stands
-   * (§7.2 step 5), unless a key or pair tombstone (the pair of the answer
+   * (`client-write.md` «Спроба й write-back»), unless a key or pair tombstone (the pair of the answer
    * row's scope), its horizon or a `hide` of the key is newer than
-   * `readEpoch` — then `"skipped"` (§6.2 rule 4). `"skipped"` — not written, the caller re-reads the key:
+   * `readEpoch` — then `"skipped"` (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»). `"skipped"` — not written, the caller re-reads the key:
    * `removed` or `hidden`, a key or pair tombstone newer than `readEpoch`, a
    * scope move, or a row epoch other than the session's (for an unowned key
    * too, once the session has one) and the stored row's. `"older"` — the
    * store holds a newer version.
    *
-   * `created` — the row of an own `create` (§7.1): a key without an entry is
+   * `created` — the row of an own `create` (`client-write.md`, «`create`»): a key without an entry is
    * inserted (`"inserted"`, no owner yet: the caller owns it or disowns it in
    * the same `commit`) by the same judgement with `readEpoch` the start of the
    * attempt — a key or pair tombstone newer than it, an evicted one (the
@@ -316,7 +320,7 @@ export interface ObjectStore {
   ): "written" | "inserted" | "older" | "unowned" | "skipped"
   /**
    * Marks the key `stale` after an own write of `version` in `epoch` that the
-   * store did not take and no read confirmed (P4-B spec §7.2 step 4): the
+   * store did not take and no read confirmed (`docs/architecture/client-write.md` «Спроба й write-back»): the
    * minimal version mark when `epoch` is the session's and the stored row's
    * (a later read of that version clears it), the epoch mark otherwise —
    * versions of different epochs do not compare, and a read of the current
@@ -349,14 +353,14 @@ export interface ObjectStore {
   purgeScope(scope: Scope, scopeId: string | null): Key[]
   markStale(scope: Scope, keys: readonly Key[], minVersion: number): void
   /**
-   * The horizon reaction of the store (§6.2 rule 1) for keys that have an
+   * The horizon reaction of the store (`client-data.md` «Сховища, власність рядка й версія», «Правило версії») for keys that have an
    * entry: hides the values and queues the tail re-read, counted as
    * `horizon-hidden`. Returns the keys that have an entry.
    */
   hideByHorizon(scope: Scope, keys: readonly Key[]): Key[]
   /**
    * Marks rows of held channels — of `channel` only when given — with a gap
-   * at a fresh epoch each (P4-B spec §8.4).
+   * at a fresh epoch each (`docs/architecture/realtime.md` «Відмова й розрив»).
    */
   markDisconnected(
     scope: Scope,
@@ -534,7 +538,7 @@ export function createObjectStore(options: {
     markChannels(e, readEpoch)
   }
 
-  // «Розрив» за відповіддю (§8.4): запис утримуваного каналу знімає лише
+  // «Розрив» за відповіддю (`realtime.md` «Свіжість після розриву»): запис утримуваного каналу знімає лише
   // читання, що почалось не раніше приєднання після позначки, запис
   // відпущеного — читання після відпускання (сигналів він не чекає). Рядок,
   // записаний читанням, якого власний канал не доводить (утримуваний у
@@ -757,7 +761,7 @@ export function createObjectStore(options: {
         if (e === undefined || e.removed !== undefined) return "rejected"
         // Рядок у сховищі переїхав у скоуп, прибраний після старту читання:
         // його збережені значення вже не підтверджені, а цей рядок писати не
-        // можна. Ховаємо значення, як горизонт (§6.2, правило 1), і
+        // можна. Ховаємо значення, як горизонт (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»), і
         // перечитуємо: доступ втрачено — `removed`, інакше — нові значення.
         if (e.stale.hidden === undefined) hideByHorizon(e, row.key)
         else tail.add(row.key)
@@ -794,7 +798,7 @@ export function createObjectStore(options: {
         incomingScope !== e.scope &&
         epochs.evictedSince(pairId(object, incomingScope), readEpoch)
       // Слот `removed` воскрешає читання, старше за горизонт ключа чи пари:
-      // витіснений надгробок міг належати звуженню прав (§6.2 правило 4), тож
+      // витіснений надгробок міг належати звуженню прав (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»), тож
       // значення ховаємо до перечитування, як при першому записі.
       const revivedPastHorizon =
         e.removed !== undefined &&
@@ -860,14 +864,14 @@ export function createObjectStore(options: {
       const e = rows.get(row.key)
       const epoch = row.versionEpoch
       // Витіснений надгробок ключа чи пари, новіший за старт спроби, міг
-      // належати purge чи надгробку знову відкритої пари (§6.2, правило 1 і 4):
+      // належати purge чи надгробку знову відкритої пари (`client-data.md` «Сховища, власність рядка й версія», «Правило версії», «Втрата доступу»):
       // горизонт його кошика заступає надгробок, тож рядок результату не
       // пишеться, а ключ перечитується — як і `marked` журналу.
       const lost = (scopeId: string | null) =>
         buried(row.key, scopeId, readEpoch) ||
         epochs.evictedSince(keyId(object, row.key), readEpoch) ||
         epochs.evictedSince(pairId(object, scopeId), readEpoch)
-      // Версії порівнянні лише в одній епосі (Рд24): епоха результату мусить
+      // Версії порівнянні лише в одній епосі (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): епоха результату мусить
       // бути поточною епохою сесії.
       const comparable = epoch != null && epoch === versions.current()
       if (e === undefined && created) {
@@ -904,7 +908,7 @@ export function createObjectStore(options: {
         if (epoch == null || (current !== null && epoch !== current))
           return "skipped"
         // Рядок результату, почату до звуження чи purge, не віддаємо й без
-        // збереженого рядка (§6.2 правило 4): суд надгробка ключа й пари
+        // збереженого рядка (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»): суд надгробка ключа й пари
         // скоупу рядка результату, як `marked` журналу.
         const incoming =
           scopeField === undefined

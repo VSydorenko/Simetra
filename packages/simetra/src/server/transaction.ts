@@ -78,7 +78,7 @@ export interface RuntimeState {
    * anonymous session.
    */
   readRoles: { user?: string; anonymous?: string }
-  /** Time budget of one `run` call with its retries, ms (P4-B spec §7.1). */
+  /** Time budget of one `run` call with its retries, ms (`docs/architecture/server-command.md` «Час»). */
   budgetMs: number
   /** `lock_timeout` of a command transaction, ms. */
   lockTimeoutMs: number
@@ -212,7 +212,7 @@ async function commandTransaction(
       // Епоха — після записів команди, у її транзакції: скидання епохи бере
       // `LOCK … IN SHARE MODE` на таблиці видів і чекає `COMMIT` цієї
       // транзакції, тож версії результату належать саме прочитаній епосі
-      // (§7.2 п. 3, §7.4). Прочитана до записів, вона могла б змінитися між
+      // (`client-write.md` «Спроба й write-back», «Версія рядка»). Прочитана до записів, вона могла б змінитися між
       // оператором і записом.
       const { rows: epochRows } = await tx.send(EPOCH)
       let read: string | null = null

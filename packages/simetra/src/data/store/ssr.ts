@@ -38,7 +38,7 @@ import type {
 } from "./types"
 
 /*
- * SSR-знімок ядра (спека П4-B §6.6): що ядро віддає на сервері й що клієнт
+ * SSR-знімок ядра (`docs/architecture/client-data.md` «SSR-гідратація»): що ядро віддає на сервері й що клієнт
  * бере до першого рендера. Знімок — довірча межа: усе, що потрапило в нього,
  * потрапляє в HTML. Тому він збирається від готових утриманих підмножин, а не
  * обходом сховища, а слот без значень (`removed`, `hidden`) не несе жодного.
@@ -173,7 +173,7 @@ function slotOf(
     ...(e.versionEpoch === epoch ? {} : { epoch: e.versionEpoch }),
     ...(e.lazyVersions.size === 0 ? {} : { lazy }),
     ...(Object.keys(lazyIn).length === 0 ? {} : { lazyIn }),
-    // Чотири позначки `stale` рядка (§6.1) не переносяться — їхні епохи
+    // Чотири позначки `stale` рядка (`client-data.md` «Сховища, власність рядка й версія», «Сховища») не переносяться — їхні епохи
     // належать серверній сесії; рядок іде з однією ознакою.
     ...(rowOutdated(e) ? { stale: true as const } : {}),
   }
@@ -181,7 +181,7 @@ function slotOf(
 }
 
 /**
- * The snapshot of a core (P4-B spec §6.6): the ready held views with the
+ * The snapshot of a core (`docs/architecture/client-data.md` «SSR-гідратація»): the ready held views with the
  * rows they own, in the composition they show. Rows nobody owns, the journal
  * of mutations, listeners and the epochs of the session stay out.
  */
@@ -338,7 +338,7 @@ function parseLower(raw: unknown): WindowLower {
 }
 
 /**
- * Частина прав знімка (§6.6): та сама сувора схема, що й відповідь частини
+ * Частина прав знімка (`client-data.md` «SSR-гідратація»): та сама сувора схема, що й відповідь частини
  * `rights`, і обов'язковий `snapshot` — без нього знімка прав немає.
  */
 export function parseRightsPart(
@@ -672,7 +672,7 @@ export function applySnapshot(
   for (const [object, row] of parsed.rows)
     ctx.ops.restore(scope, object, row, at)
   // Сесія бере епоху версій знімка: без неї перечитування після гідратації
-  // не має `known` (умова §6.7 — рядок прочитано за поточної епохи) і
+  // не має `known` (умова `client-data.md` «Швидкодія», «`known`» — рядок прочитано за поточної епохи) і
   // повертає повні рядки. Лише коли епоха одна: знімок з рядками різних
   // епох (SSR зробив кілька читань, епоха змінилась між ними) не вгадує, яка
   // поточна, — тоді `known` не буде, а перша відповідь сервера скаже.

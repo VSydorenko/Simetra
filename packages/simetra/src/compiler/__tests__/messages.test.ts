@@ -49,7 +49,7 @@ describe("messages catalog", () => {
     }
   })
 
-  it("lists the laziness rules of Рд25", () => {
+  it("lists the laziness rules", () => {
     expect(ALL_RULES as string[]).toEqual(
       expect.arrayContaining([
         "attribute.lazy-not-allowed",
@@ -58,7 +58,7 @@ describe("messages catalog", () => {
     )
   })
 
-  it("lists the row budget rules of Рд26: an error and a warning", () => {
+  it("lists the row budget rules: an error and a warning", () => {
     const row = diagnostic("attribute.row-over-budget", "a.meta.json", "", {
       row: "Gauge.lines",
       bytes: "5000000",

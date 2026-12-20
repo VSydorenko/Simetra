@@ -115,7 +115,7 @@ export function createCentrifugoTransport(
     sub.on("subscribed", (ctx) => {
       if (!current()) return
       // Пропущене віддано лише тоді, коли клієнт відновлював з позиції й
-      // відновив; свіжість вирішує приймач за епохами (§8.4), не адаптер.
+      // відновив; свіжість вирішує приймач за епохами (`realtime.md` «Свіжість після розриву»), не адаптер.
       const recovered = ctx.wasRecovering && ctx.recovered
       for (const handler of [...subscribedHandlers]) {
         handler({ channel, recovered })

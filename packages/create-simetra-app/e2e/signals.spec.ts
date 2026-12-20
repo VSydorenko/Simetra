@@ -244,7 +244,7 @@ function watchSignalFrames(page: Page, app: App) {
   }
 }
 
-// Шина вкладок (П4-B §6.3)
+// Шина вкладок (`docs/architecture/client-data.md` «Життєвий цикл»)
 test.describe("tab bus", () => {
   test("(а) sign-out in one page of a cookie sends the other to login without its own data request", async ({
     app,
@@ -262,7 +262,7 @@ test.describe("tab bus", () => {
         await page.waitForSelector("html[data-hydrated]")
       }
       // З сигналами гідратація — це запит знімка й одне читання хвилі
-      // приєднання (Рд37): чекаємо обох за лічильником, а не за паузою
+      // приєднання: чекаємо обох за лічильником, а не за паузою
       await settle(second, log, expectedHydrationRequests() + 1)
       const before = log.calls.length
 
@@ -332,7 +332,8 @@ test.describe("signal delivery", () => {
   })
 })
 
-// Бюджет запитів із сигналами (Рд37): після приєднання до каналу рантайм
+// Бюджет запитів із сигналами (`docs/architecture/realtime.md` «Потік»): після
+// приєднання до каналу рантайм
 // робить одне додаткове читання (хвиля «приєднання»). Без сигналів його немає,
 // тому `ssr.spec` лишається на «один запит і тиша».
 test.describe("request budget with signals", () => {
@@ -349,7 +350,7 @@ test.describe("request budget with signals", () => {
       await page.goto(`${app.origin}/clients`)
       await page.waitForSelector("html[data-hydrated]")
       await expect.poll(() => frames.subscribed()).toBe(true)
-      // Гідратація + одне читання хвилі приєднання (Рд37), далі тиша на тому
+      // Гідратація + одне читання хвилі приєднання, далі тиша на тому
       // ж вікні, що в `ssr.spec`. Друга хвиля чи періодичне читання дали б
       // третій запит і провалили б «тишу»
       await settle(page, log, expectedHydrationRequests() + 1)

@@ -6,7 +6,7 @@ Spec: [мультимовні дані](../superpowers/specs/2026-11-24-multilin
 
 ## Context
 
-Застосунку потрібні значення текстових реквізитів кількома мовами даних (назва, опис, адреса сторінки), а набір мов — дані, які додають без деплою. Кожен механізм платформи читає реквізит як колонку шапки: CHECK `pattern`/`minLength`/непорожність (`compiler/stages/model.ts`), `unique` зі скоупом, keyset-сортування з індексом на порядок (П4-B Рд43), пошук `startsWith` через збережену префіксну колонку (ADR-0097), представлення посилань і пікери (`model/runtime/catalog.ts`), бюджет рядка (`compiler/row-budget.ts`), CAS за полями (`compiler/catalog-command/units.ts`). Розглянуто п'ять форм зберігання; порівняння за механізмами Simetra й прецеденти — [дослідження](../research/analogues/multilingual-data-2026-11.md).
+Застосунку потрібні значення текстових реквізитів кількома мовами даних (назва, опис, адреса сторінки), а набір мов — дані, які додають без деплою. Кожен механізм платформи читає реквізит як колонку шапки: CHECK `pattern`/`minLength`/непорожність (`compiler/stages/model.ts`), `unique` зі скоупом, keyset-сортування з індексом на порядок (П4-B Рд43, `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §2), пошук `startsWith` через збережену префіксну колонку (ADR-0097), представлення посилань і пікери (`model/runtime/catalog.ts`), бюджет рядка (`compiler/row-budget.ts`), CAS за полями (`compiler/catalog-command/units.ts`). Розглянуто п'ять форм зберігання; порівняння за механізмами Simetra й прецеденти — [дослідження](../research/analogues/multilingual-data-2026-11.md).
 
 ## Decision
 

@@ -34,8 +34,8 @@ import { withRollback } from "./connection"
 import { testProvider } from "./profile"
 
 /*
- * Еквівалентність обчислювача фільтра T4 будівнику T3 (спека П4-B інв. 16,
- * §14.1). DB, а не юніт: множину будівника дає лише справжній Postgres — його
+ * Еквівалентність обчислювача фільтра T4 будівнику T3 (`docs/architecture/client-data.md`
+ * «Сесія й рантайм»). DB, а не юніт: множину будівника дає лише справжній Postgres — його
  * колляція, `ILIKE`, приведення `castType` і тризначна логіка. Таблиця
  * тимчасова в транзакції `withRollback`: на стеку нічого не лишається.
  */
@@ -224,7 +224,7 @@ describe("T4 filter evaluator against the T3 read builder", () => {
 
   // Порядок `full` (компаратор) і порядок `window` (`ORDER BY` бази й
   // keyset) мають збігатися для не-рядкових типів, з NULL з обох боків.
-  // Рядки тут не звіряються: `full` сортує їх мовою користувача (Рд29).
+  // Рядки тут не звіряються: `full` сортує їх мовою користувача.
   it("orders like ORDER BY and pages by keyset without loss or duplicates", async () => {
     await withRollback(async (client) => {
       const rows = await seeded(client)

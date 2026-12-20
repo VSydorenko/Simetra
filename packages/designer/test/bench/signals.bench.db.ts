@@ -15,8 +15,8 @@ import {
 } from "../../src/__tests__/rights-admin-commands.support"
 
 /**
- * Бенчмарк порогу злиття сигналів (`docs/architecture/realtime.md` «Злиття»,
- * Рд28): ціна сигналу `c` — рядка outbox — і фази `f` на пакеті з `BATCH_MAX`
+ * Бенчмарк порогу злиття сигналів (`docs/architecture/realtime.md` «Злиття»):
+ * ціна сигналу `c` — рядка outbox — і фази `f` на пакеті з `BATCH_MAX`
  * фаз через `runtime.run` на стеку postgres. Пакет з outbox — поріг понад пакет
  * (сигнал на кожну фазу); без outbox — поріг 1 (сигнал першої фази й один
  * `invalidate` пари: два рядки на пакет). Поріг `T` — найбільше кратне 10, для

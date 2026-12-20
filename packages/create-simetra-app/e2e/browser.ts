@@ -148,7 +148,7 @@ export async function settle(
 
 /**
  * Скільки запитів `dataFn` іде після гідратації списку: один, хоч скільки
- * виглядів і `include` у знімку (§6.7) — збирач віддає частину
+ * виглядів і `include` у знімку (`client-data.md` «Швидкодія») — збирач віддає частину
  * `version` і перечитування всіх видимих виглядів одним пакетом.
  */
 export function expectedHydrationRequests(): number {
@@ -157,7 +157,7 @@ export function expectedHydrationRequests(): number {
 
 /**
  * Objects whose `query` parts the single request after hydration must carry
- * (§6.7): the list object itself and, per `include`, the target object of
+ * (`client-data.md` «Швидкодія»): the list object itself and, per `include`, the target object of
  * each reference that is not empty in at least one row of the snapshot (an
  * empty reference holds no target, so no held-target part exists). The
  * snapshot is the HTML of the SSR response. One function for every scenario:

@@ -19,7 +19,8 @@ import type {
 } from "./types"
 
 /*
- * Знімки виглядів (спека П4-B §6.1 «Знімок рядка — незмінна посилка», §6.5):
+ * Знімки виглядів (`docs/architecture/client-data.md` «Публічний API читання», «Стани рядка й правило
+ * стабільності»):
  * спільний `RowView` рядка з кешем за ревізією, `refs` вигляду поверх нього
  * і збирання знімка вигляду зі структурним спільним використанням.
  */
@@ -37,8 +38,8 @@ export const LOADING: ViewSnapshot = Object.freeze({
 })
 
 /**
- * The stable empty snapshot of a closed core (§6.1 «Закриття з причиною»),
- * which every handle returns, or of a view whose key was purged (§6.5).
+ * The stable empty snapshot of a closed core (`client-data.md` «Сесія й рантайм», «Закриття з причиною»),
+ * which every handle returns, or of a view whose key was purged (`client-data.md` «Стани рядка й правило стабільності», «Виняток безпеки»).
  */
 export const purgedSnapshot = (
   reason: CloseReason | "access-changed"
@@ -129,7 +130,7 @@ const OUTDATED_HIDDEN = new WeakSet<RowView>()
  * `removed` > `hidden` > the state of the own mutation > `stale` > `synced`;
  * `removed` and `hidden` carry only the key and the mutation, never a value
  * of the row. `staleFields` are the lazy fields read with an older row
- * version (§6.2 rule 2). The shown values come through the write mode
+ * version (`client-data.md` «Сховища, власність рядка й версія», «Часткове злиття»). The shown values come through the write mode
  * `policy` of the mutation; `fields` are the field mutations of the key
  * queue (`Overlay.mutationOf`).
  */
@@ -389,7 +390,7 @@ export function createRowViews(
   }
 }
 
-/** The parts of a view snapshot before sharing (§6.4). */
+/** The parts of a view snapshot before sharing (`client-data.md` «Знімок для хоста»). */
 export type SnapshotParts = Omit<ViewSnapshot, "rows"> & {
   readonly rows: readonly RowView[]
 }

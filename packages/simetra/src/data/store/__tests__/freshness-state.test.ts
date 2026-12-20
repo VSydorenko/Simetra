@@ -6,8 +6,8 @@ import { DEFAULT_CORE_LIMITS, type ViewSpec } from "../types"
 import { TASK, isKeys, key, seed, settle, setup, watch } from "./core-support"
 
 /*
- * Стан збоїв вигляду, строк вигляду й хвіст `revalidate` (спека П4-B §6.3,
- * §6.7): відмітки, пауза після збою, single-flight системного перечитування.
+ * Стан збоїв вигляду, строк вигляду й хвіст `revalidate` (`docs/architecture/client-data.md` «Життєвий
+ * цикл», «Стан цілі»): відмітки, пауза після збою, single-flight системного перечитування.
  */
 
 const I = DEFAULT_CORE_LIMITS.revalidateIntervalMs

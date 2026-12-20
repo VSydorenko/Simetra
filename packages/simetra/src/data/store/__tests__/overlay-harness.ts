@@ -141,7 +141,7 @@ export async function mounted(h: Harness) {
 export const keyReads = (fake: FakeSource) =>
   readsOf(fake, TASK).filter((r) => isKeys(r) || isCard(r))
 
-// Відповідь понад бюджет приходить без `rows` (Рд26).
+// Відповідь понад бюджет приходить без `rows` (`data-read.md` «Конверт і обробник»).
 export const withoutRows = (value: Record<string, unknown>) => {
   const rest = { ...value }
   delete rest.rows

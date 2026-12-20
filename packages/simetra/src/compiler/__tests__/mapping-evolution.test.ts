@@ -39,8 +39,8 @@ const { object, attribute, section, lineAttribute, added, removed } = EVOLUTION
 /**
  * Клієнт на каталозі `A` (стара вкладка), сервер на каталозі рантайму `A′`
  * після перейменування й сумісного розширення
- * (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»,
- * Рд12): форма передачі тримається на UUID і фізичних колонках, тож обидві
+ * (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»):
+ * форма передачі тримається на UUID і фізичних колонках, тож обидві
  * сторони розуміють одна одну без спільних логічних імен.
  */
 let a: RuntimeCatalog
@@ -304,7 +304,7 @@ describe("mapping between catalogs A and A′", () => {
       }
     }
     // Окремо: колонка видаленого реквізиту зникла з переліків `A′`, тож
-    // запит, що її називає, — несумісний (Рд12).
+    // запит, що її називає, — несумісний.
     const all = [after.insert, after.update, after.read, after.lazy].flat()
     for (const column of goneColumns) expect(all).not.toContain(column)
   })

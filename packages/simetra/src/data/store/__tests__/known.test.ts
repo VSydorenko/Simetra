@@ -31,7 +31,7 @@ afterEach(() => {
 })
 
 /*
- * Умовне читання на клієнті (спека П4-B §6.7): правило «ключ іде в `known`»
+ * Умовне читання на клієнті (`docs/architecture/client-data.md` «Швидкодія»): правило «ключ іде в `known`»
  * (`ObjectStore.knownFor`) і застосування маркера (`applyMarker`) на сховищі;
  * системне перечитування власних сторінок і `full` над фейковим сервером.
  */
@@ -97,7 +97,7 @@ describe("knownFor", () => {
     expect(snapshot?.held).toEqual([listRow(K1, 3)])
   })
 
-  // П'ять умов правила (§6.7); кожен випадок ламає рівно одну.
+  // П'ять умов правила (`client-data.md` «Швидкодія», «`known`»); кожен випадок ламає рівно одну.
   const BROKEN: readonly {
     name: string
     form?: "list" | "card"
@@ -486,7 +486,7 @@ describe.each(OBJECT_SETS)("system re-read of own rows, $name", (set) => {
       expect(jsonBytes(page.response)).toBeLessThanOrEqual(
         8 * ROWS + 2048 + copies
       )
-      // Тіло: межа §12 за кодеком (`bodyBound`), не оцінка «64 Б на ключ».
+      // Тіло: межа спеки якості клієнта §5.3 за кодеком (`bodyBound`), не оцінка «64 Б на ключ».
       expect(
         jsonBytes({ ...page.wire, known: page.known })
       ).toBeLessThanOrEqual(bodyBound(fake, [page], false))
@@ -514,7 +514,7 @@ describe("a marker on a row that changed between the start and the answer", () =
     // відповідає знімком сервера на мить свого старту — маркером v1.
     fake.hold = undefined
     fake.edit(TASK, key(2), { title: "newer" })
-    // П4-B §6.3: два системні перечитування одного вигляду не йдуть разом, тож v2 у
+    // Single-flight: два системні перечитування одного вигляду не йдуть разом, тож v2 у
     // сховище приносить завантаження другого вигляду (картки), що стартує після
     // перечитування вікна; явний `revalidate` вікна — його хвіст після осідання.
     const card = core.view({ kind: "card", object: TASK, key: key(2) })

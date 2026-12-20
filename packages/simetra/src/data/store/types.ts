@@ -21,13 +21,15 @@ export interface ServerRow {
   readonly key: Key
   readonly version: number
   /**
-   * The row version epoch of the database that answered (P4-B spec §6.2);
+   * The row version epoch of the database that answered
+   * (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»);
    * absent or `null` — the database has none, so versions compare as usual.
    */
   readonly versionEpoch?: string | null
   readonly values: Values
   /**
-   * Set on a row a `known` marker stands for (P4-B spec §6.7): the held row
+   * Set on a row a `known` marker stands for (`docs/architecture/client-data.md`
+   * «Швидкодія»): the held row
    * the request was built from. Such a row confirms the held one — the
    * store applies it as a marker, never as new values.
    */
@@ -49,7 +51,7 @@ export interface SectionLine {
   readonly values: Values
 }
 
-/** What a view reads (P4-B spec §6.2). */
+/** What a view reads (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»). */
 export type ViewSpec =
   | { kind: "keys"; object: ObjectName; keys: readonly Key[] }
   | {
@@ -75,14 +77,14 @@ export type ViewSpec =
       include?: readonly string[]
     }
 
-/** Row state vocabulary (P4-B spec §6.5). */
+/** Row state vocabulary (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»). */
 export type RowState =
   "synced" | "pending" | "failed" | "conflict" | "unknown" | "stale" | "removed"
 
-/** The state of an own mutation in the journal (P4-B spec §6.5). */
+/** The state of an own mutation in the journal (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»). */
 export type MutationState = "pending" | "failed" | "conflict" | "unknown"
 
-/** What a mutation settled with (P4-B spec §7.1); `settled` never rejects. */
+/** What a mutation settled with (`docs/architecture/client-write.md`); `settled` never rejects. */
 export type MutationResult =
   | {
       readonly ok: true
@@ -107,14 +109,14 @@ export type MutationResult =
   /**
    * A refusal: of the server or the transport (`CommandError`), or of the
    * write state before the transport — `DataError` `data.journal-full`
-   * (P4-B spec §7.1).
+   * (`docs/architecture/client-write.md`).
    */
   | {
       readonly ok: false
       readonly error: CommandError | DataError<DataStateCode>
     }
 
-/** One logical mutation of the data writer (P4-B spec §7.1). */
+/** One logical mutation of the data writer (`docs/architecture/client-write.md`). */
 export interface Mutation {
   /** A local id of this attempt, not the `mutationId` of the envelope. */
   readonly id: string
@@ -122,7 +124,7 @@ export interface Mutation {
 }
 
 /**
- * The write mode of an own mutation (P4-B spec §7.1). The thin M3 slice has
+ * The write mode of an own mutation (`docs/architecture/client-write.md`). The thin M3 slice has
  * `await` only: the row shows its confirmed values until the answer.
  */
 export type WritePolicy = "await"
@@ -357,7 +359,7 @@ interface RowWithValues {
   readonly key: Key
   readonly version: number
   readonly values: Values
-  /** The lazy fields read with an older row version (§6.2 rule 2). */
+  /** The lazy fields read with an older row version (`client-data.md` «Сховища, власність рядка й версія», «Часткове злиття»). */
   readonly staleFields: readonly string[]
   /**
    * Header field → the mutation that carries it; the shared empty record
@@ -439,7 +441,8 @@ export interface ViewSnapshot {
    */
   readonly isStale?: boolean
   /**
-   * The composition of the view is not confirmed (P4-B spec §6.5, §8.4): a
+   * The composition of the view is not confirmed (`docs/architecture/client-data.md`
+   * «Знімок для хоста», «Ціль і вимога»): a
    * create, a delete or an edit may have been missed — after a gap of a
    * channel of its object (cleared by the first successful read that started
    * at or after the channel's next join), or while the requirement «not
@@ -465,14 +468,15 @@ export interface ViewSnapshot {
   readonly atStart?: boolean
   /**
    * Window only: the number of the composition. It changes only together
-   * with a new composition (P4-B spec §6.4), so a list host remounts by it.
+   * with a new composition (`docs/architecture/client-data.md` «Публічний API
+   * читання»), so a list host remounts by it.
    */
   readonly chain?: number
   /** Window only: where the host scrolls when a new chain replaces the old one. */
   readonly target?: "start" | "end" | "keep"
 }
 
-/** A memoized handle of one view form (P4-B spec §6.4). */
+/** A memoized handle of one view form (`docs/architecture/client-data.md` «Публічний API читання»). */
 export interface ViewHandle {
   /** The immutable snapshot; the same object while the view is unchanged. */
   getSnapshot(): ViewSnapshot
@@ -498,7 +502,7 @@ export interface ViewHandle {
 }
 
 /**
- * A row of a core snapshot (P4-B spec §6.6). A row with values is a tuple
+ * A row of a core snapshot (`docs/architecture/client-data.md` «SSR-гідратація»). A row with values is a tuple
  * `[values, extra?]`: its key and version are the key and version fields of
  * `values`, so nothing is repeated. A `removed` or `hidden` slot carries no
  * values and no facts of the row (a slot keeps the place, nothing more):
@@ -559,7 +563,7 @@ export interface CursorSnapshot {
   readonly key: Key
 }
 
-/** The lower bound a window page was read with (P4-B spec §6.4). */
+/** The lower bound a window page was read with (`docs/architecture/client-data.md` «Публічний API читання»). */
 export type LowerSnapshot =
   | { readonly kind: "start" }
   | { readonly kind: "after" | "from"; readonly cursor: CursorSnapshot }
@@ -605,8 +609,8 @@ export interface SubsetSnapshot {
 }
 
 /**
- * The state of a core a client takes over before its first render (P4-B spec
- * §6.6): only what ready held views show — never the journal of mutations,
+ * The state of a core a client takes over before its first render
+ * (`docs/architecture/client-data.md` «SSR-гідратація»): only what ready held views show — never the journal of mutations,
  * the listeners, the rows nobody owns or the epochs of the session.
  */
 export interface CoreSnapshot {
@@ -615,8 +619,9 @@ export interface CoreSnapshot {
   readonly sections: Readonly<Record<ObjectName, readonly SectionSnapshot[]>>
   readonly subsets: readonly SubsetSnapshot[]
   /**
-   * The rights snapshot the server rendered with (P4-B spec §6.6,
-   * `docs/architecture/client-data.md` «Кеш прав клієнта» «Обчислювач»), so
+   * The rights snapshot the server rendered with
+   * (`docs/architecture/client-data.md` «SSR-гідратація», «Кеш прав клієнта»
+   * «Обчислювач»), so
    * `useCan` answers the same in the HTML and the first client frame. Only the
    * user's own facts; absent when the server held none.
    */
@@ -636,7 +641,8 @@ export interface CoreLimits {
   readonly seenMax: number
   readonly tombstonesMax: number
   /**
-   * The journal limit (P4-B spec §6.2): it counts mutations, a key queue
+   * The journal limit (`docs/architecture/client-data.md` «Сховища, власність
+   * рядка й версія»): it counts mutations, a key queue
    * included; a new mutation over it is `data.journal-full`. A knob of the
    * core for the model test, which needs a small journal; hosts keep the
    * default.
@@ -648,7 +654,7 @@ export interface CoreLimits {
   readonly keysPerRequest: number
   readonly fullPageSize: number
   /**
-   * The rows of a window page (P4-B spec §6.4: 100). A knob of the core for
+   * The rows of a window page (default 100). A knob of the core for
    * the model test, which needs small pages; hosts keep the default.
    */
   readonly windowPage: number
@@ -657,21 +663,22 @@ export interface CoreLimits {
   readonly preloadTtlMs: number
   /**
    * After a version epoch switch, visible views are re-read at a moment
-   * uniform on `[0, revalidateIntervalMs)` (P4-B spec §6.2): a primary
+   * uniform on `[0, revalidateIntervalMs)` (`docs/architecture/client-data.md`
+   * «Сховища, власність рядка й версія», «Епоха версій»): a primary
    * restart switches every client at once. It is also the interval of the
    * freshness tick: a visible view is re-read this long after its last read
-   * (P4-B spec §6.7).
+   * (`docs/architecture/client-data.md` «Стан цілі»).
    */
   readonly revalidateIntervalMs: number
   /**
    * The least age of a view's freshness mark for `resume()` to re-read it
-   * (P4-B spec §6.3 «Частота»). The default is 15 s, but not above
+   * (`docs/architecture/client-data.md` «Швидкодія», «Частота»). The default is 15 s, but not above
    * `revalidateIntervalMs`; an explicit value above it is `DataError` `data.limit-order`.
    */
   readonly resumeMinIntervalMs: number
 }
 
-/** The default journal limit (P4-B spec §6.2). */
+/** The default journal limit (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»). */
 export const JOURNAL_MAX = 500
 
 /** Default limits of the core; frozen, override per store through options. */
@@ -705,7 +712,8 @@ export type CoreLogEntry =
   | { kind: "rights-failed" }
   /**
    * The age of the oldest own mark of the signal receiver (`minVersion` or a
-   * disconnect gap), written on a tick while a mark exists (P4-B spec §8.4).
+   * disconnect gap), written on a tick while a mark exists
+   * (`docs/architecture/realtime.md` «Метрики»).
    * No keys, no values.
    */
   | { kind: "stale-age"; ageMs: number; object?: ObjectName }
@@ -729,7 +737,7 @@ export interface RightsState {
   readonly appliedEpoch: number
 }
 
-/** A view the signal receiver re-reads (P4-B spec §8.4). */
+/** A view the signal receiver re-reads (`docs/architecture/realtime.md` «Обробка пачки об'єкта»). */
 export interface ActiveView {
   readonly spec: ViewSpec
   /** The composition keys; a card — its key, a section — its owner. */
@@ -737,10 +745,11 @@ export interface ActiveView {
   readonly visible: boolean
 }
 
-/** The only way to change the store (P4-B spec §6.1). */
+/** The only way to change the store (`docs/architecture/client-data.md` «Сесія й рантайм», «Точка змін»). */
 export interface Writer {
   /**
-   * Applies one answer of a receiver re-read (P4-B spec §6.2): the
+   * Applies one answer of a receiver re-read (`docs/architecture/client-data.md`
+   * «Сховища, власність рядка й версія», «Епоха версій»): the
    * session gates it once by `versionEpoch` and the epochs of its rows
    * (`acceptEpochs`), so a row of an abandoned epoch discards the whole
    * answer; a discard counts toward the pass of its `commit`, not once per
@@ -765,13 +774,14 @@ export interface Writer {
   markStale(object: ObjectName, keys: readonly Key[], minVersion: number): void
   /**
    * The reaction of the store to an eviction horizon newer than a read
-   * (§6.2 rule 1): hides the values of the keys and re-reads them; the
+   * (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»): hides the values of the keys and re-reads them; the
    * receiver asks it where the horizon alone says an answer may have crossed
    * a purge, instead of a mark that a purge could make unreachable.
    */
   hideByHorizon(object: ObjectName, keys: readonly Key[]): void
   /**
-   * Writes the rows of an own command result (P4-B spec §7.2 step 3), and
+   * Writes the rows of an own command result (`docs/architecture/client-write.md`
+   * «Спроба й write-back»), and
    * only the journal calls it. A row is written by the version rule only for
    * a key with an owner, whose stored row and session are in `epoch`; it
    * never lifts `hidden`, `removed` or a tombstone. Returns the keys the
@@ -781,15 +791,16 @@ export interface Writer {
    * (nothing to write — the answer row stands), nor is a row older than the
    * stored one (the store holds a newer confirmed version).
    *
-   * `created` — the rows of an own `create` (P4-B spec §7.1): a key without
+   * `created` — the rows of an own `create` (`docs/architecture/client-write.md`,
+   * «`create`»): a key without
    * an entry is inserted by the same judgement with `readEpoch` the start of
    * the attempt, so a pair purged or denied by the rights after the start —
    * also a tombstone evicted since (the horizon) or a `hide` of the key —
    * keeps the row out of the store and every view, and so does another
    * epoch; such a key is returned and nothing re-reads it. An inserted row
    * becomes, once and first, part of every live `full` and `window` view of
-   * the object whose local filter accepts it, and those views own it (§6.5
-   * stability rule, invariant 19); with no accepting view it is not kept.
+   * the object whose local filter accepts it, and those views own it (`client-write.md`,
+   * «`create`»); with no accepting view it is not kept.
    */
   writeBack(
     object: ObjectName,
@@ -801,7 +812,7 @@ export interface Writer {
   /**
    * Judges the row the last own settle of the key confirmed (`values`; not
    * whatever the store holds by then) by the filter of every live
-   * `full`/`window` view that holds the key (§6.5), once, when the key
+   * `full`/`window` view that holds the key (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»), once, when the key
    * queue of the journal empties and no refusal is left unresolved, in the
    * `commit` where that happens: a view
    * whose filter refuses the row drops it without a re-read; one that still
@@ -829,7 +840,8 @@ export interface Writer {
   hide(object: ObjectName, keys: readonly Key[]): void
   /**
    * A gap of the held `channel` (of every held channel when omitted) began:
-   * records its `gapAt` and marks its rows `stale` (P4-B spec §8.4). Marks
+   * records its `gapAt` and marks its rows `stale` (`docs/architecture/realtime.md`
+   * «Відмова й розрив»). Marks
    * are kept per channel; only an applied read lifts them — of a held channel
    * one that started at or after its next join.
    */
@@ -851,7 +863,7 @@ export interface Writer {
   /**
    * Sets the flags of the object's views (`spec` — of that view only).
    * `unconfirmedSince` (a `readEpoch()` value) raises the requirement «the
-   * composition is not confirmed since this epoch» (§8.4): only a successful
+   * composition is not confirmed since this epoch» (`client-data.md` «Ціль і вимога»): only a successful
    * read of the view that started at it or later lifts it; a visible view is read
    * by the mechanism that raised it, an invisible one on becoming visible,
    * and until then its snapshot shows `needsRefresh`.
@@ -867,7 +879,7 @@ export interface Writer {
   ): void
 }
 
-/** Why a row may not be edited now; the closed list of P4-B spec §6.4. */
+/** Why a row may not be edited now; the closed list of `docs/architecture/client-data.md` «Публічний API читання». */
 export type WritableReason =
   | "removed"
   | "hidden"

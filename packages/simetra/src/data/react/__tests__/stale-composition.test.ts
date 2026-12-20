@@ -15,7 +15,7 @@ import { createFakeSource } from "../../store/testing/fake-source"
 import { serverEvents } from "../../store/testing/server-events"
 import { createTestRuntime } from "../../store/testing/test-runtime"
 
-// Склад вигляду після розриву каналу його об'єкта (П4-B §6.4, §6.5) — факт
+// Склад вигляду після розриву каналу його об'єкта (`docs/architecture/client-data.md` «Знімок для хоста») — факт
 // знімка вигляду `ViewSnapshot`, не результату хука: тут його
 // читають із ядра напряму, як читав би хук.
 

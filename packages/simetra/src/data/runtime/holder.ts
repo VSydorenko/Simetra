@@ -3,7 +3,8 @@ import type { CloseReason } from "../store/types"
 import type { DataRuntime, DataSnapshot } from "./runtime"
 
 /**
- * The public holder of the runtime a host's hooks read (P4-B spec §6.4). It
+ * The public holder of the runtime a host's hooks read (`docs/architecture/client-data.md` «Публічний API
+ * читання»). It
  * lives outside `react`, so a server consumer builds and swaps runtimes
  * without the peer.
  */
@@ -25,7 +26,7 @@ export interface RuntimeHolder {
   replace(next: DataRuntime | undefined, reason?: CloseReason): void
   /**
    * Builds the runtime of the snapshot's subject with `create`, hydrates it
-   * and swaps it in (P4-B spec §6.6). The runtime `create` returns must have
+   * and swaps it in (`docs/architecture/client-data.md` «SSR-гідратація»). The runtime `create` returns must have
    * that `subject` and must be a new live runtime (not the held one, not a
    * disposed one): otherwise `DataError` and the held runtime is untouched.
    * On any refusal after `create` the new runtime is disposed before the

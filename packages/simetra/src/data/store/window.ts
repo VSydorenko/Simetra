@@ -24,10 +24,10 @@ import type {
 } from "./types"
 
 /*
- * Вікно (спека П4-B §6.4 «Вікно `useRows`»): сторінки keyset-читання в
+ * Вікно (`docs/architecture/client-data.md` «Публічний API читання», «Вікно `useRows`»): сторінки keyset-читання в
  * серверному порядку. Модуль не знає сховища — лише склад вікна й побудову
  * та читання однієї сторінки; запис рядків і власність — `readers.ts`.
- * Вікно не тримає значень рядків (Рд20): сторінка — ключі й курсор, значення
+ * Вікно не тримає значень рядків (`client-data.md` «Публічний API читання», «Вікно `useRows`»): сторінка — ключі й курсор, значення
  * показує рядок `ObjectStore`.
  */
 
@@ -59,7 +59,7 @@ export interface WindowPage {
 /** The composition of a window: its pages in list order. */
 export interface WindowState {
   readonly pages: readonly WindowPage[]
-  /** Changes only with a new composition (§6.4). */
+  /** Changes only with a new composition (`client-data.md` «Публічний API читання», «Вікно `useRows`»). */
   readonly chain: number
   readonly target: "start" | "end" | "keep"
   /** The first page starts the order: nothing lies before it. */
@@ -262,12 +262,12 @@ export async function fetchPage(
 }
 
 /**
- * The system re-read of a window's pages (§6.4): every page again from its
+ * The system re-read of a window's pages (`client-data.md` «Швидкодія», «Системне перечитування вікна й `full`»): every page again from its
  * lower bound, all of them in one call of the source per round, `pageSize`
- * rows each. `known` gives the `known` of a page from its own keys (§6.7): a
+ * rows each. `known` gives the `known` of a page from its own keys (`client-data.md` «Швидкодія», «`known`»): a
  * row the core still holds comes back as a marker, resolved to the held row
  * (`ServerRow.marker`). A page that holds more keys than `pageSize` (an own
- * `create` put first, §6.5) reads as many rows as it holds, so the rows it
+ * `create` put first, `client-write.md` «`create`») reads as many rows as it holds, so the rows it
  * pushed past the page stay read in place. One query asks for at most
  * `READ_LIMIT_MAX` rows: a page cut by that limit or by the response budget
  * (`more`) goes on from its last row in the next round, with the `known` of

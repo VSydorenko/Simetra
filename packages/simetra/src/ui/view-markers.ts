@@ -6,7 +6,7 @@ import type { RowView } from "simetra/data/react"
  * чекає `[data-view-state="ready"][data-writes="idle"]` замість таймера.
  */
 
-/** Значення `data-view-state`: стан вибірки П4-B §6.5, решта станів — `ready`. */
+/** Значення `data-view-state`: стан вибірки (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»), решта станів — `ready`. */
 export type ViewState = "loading" | "refreshing" | "ready"
 
 /** Значення `data-writes`. */

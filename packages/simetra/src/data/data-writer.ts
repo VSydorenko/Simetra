@@ -17,7 +17,7 @@ import type {
 } from "./store/types"
 
 /**
- * The write API of the data runtime (P4-B spec §7.1). Each call is one
+ * The write API of the data runtime (`docs/architecture/client-write.md`). Each call is one
  * mutation in the journal and one `run`, with the `await` policy.
  */
 export interface DataWriter {
@@ -123,7 +123,7 @@ export interface DataWriter {
     options: MarkDeletionOptions
   ): Mutation
   /**
-   * Performs a standard action by name (P4-B spec §7.1 «Пакет команди»):
+   * Performs a standard action by name (`docs/architecture/client-write.md` «Пакет команди»):
    * `update` and `markDeletion` take a row `{ key, expectedVersion }` or an
    * array of rows, `create` takes `{ new: true, creatorMember? }`. The action
    * goes to the method of the same name with the target and the payload

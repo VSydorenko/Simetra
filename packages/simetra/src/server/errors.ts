@@ -48,8 +48,8 @@ export const refOf = (object: ReadTarget): MetadataRef => ({
 })
 
 /**
- * Adds `object` to an error that names a `path` or `attributes` (P4-B spec
- * §6.10): шлях логічний лише відносно об'єкта, і форма передачі мапить його
+ * Adds `object` to an error that names a `path` or `attributes` (`docs/architecture/data-read.md`
+ * «Дві форми»): шлях логічний лише відносно об'єкта, і форма передачі мапить його
  * за записом цього об'єкта. Помилка без шляху лишається як є; наявний
  * `object` не замінюється — його поставило джерело, що знало точніше.
  */
@@ -353,8 +353,8 @@ export function mapDatabaseError(
       return phase?.kind === "read" ? { code: "command.invalid" } : INTERNAL
     case "57014":
       // `statement_timeout` — межа часу, а не вада: у читанні клієнт звужує
-      // запит (В7), у команді стелю оператора ставить бюджет часу (спека
-      // П4-B §7.1), тож і на `COMMIT` це той самий тайм-аут.
+      // запит (В7), у команді стелю оператора ставить бюджет часу
+      // (`docs/architecture/server-command.md` «Час»), тож і на `COMMIT` це той самий тайм-аут.
       return { code: "command.timeout" }
     case "55P03":
       // `lock_timeout`: рядок тримає інша транзакція — повтор пізніше може

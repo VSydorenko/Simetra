@@ -3,7 +3,7 @@
 Status: accepted 2026-11-08
 Supersedes: ADR-0022
 Decided by: architect (approved by owner)
-Spec: [рішення про рушій T4](../research/runtime/t4-engine-decision-2026-11.md) §1–§3; [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §6 (Рд5, Рд15, Рд21, Рд22 у §2); [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р35)
+Spec: [рішення про рушій T4](../research/runtime/t4-engine-decision-2026-11.md) §1–§3; П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §6 (Рд5, Рд15, Рд21, Рд22 у §2); [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р35)
 Doc: [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context

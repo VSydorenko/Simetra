@@ -234,7 +234,7 @@ function Actions(props: { card: UseRowResult; draft: CardDraft }) {
   return createElement(
     "div",
     { "data-region": "card-actions" },
-    // Несумісний клієнт (П4-B §6.4): запис не пройде, тож замість дії —
+    // Несумісний клієнт (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): запис не пройде, тож замість дії —
     // вимога оновити застосунок.
     card.isStale
       ? createElement("span", { "data-app": "update-required" }, updateRequired)
@@ -347,7 +347,7 @@ function CardBody(props: CardHostProps): ReactElement {
   const showValues =
     live !== undefined && draft.state !== "hidden" && draft.state !== "purged"
   // Стан мутації старший за `stale` у назві, але факт застарілості рядка
-  // показується підказкою поруч (П4-B §6.5).
+  // показується підказкою поруч (`docs/architecture/page-hosts.md` «Стан → показ → дії»).
   const staleHint =
     showValues && live.stale && key !== undefined && key !== "state.stale"
   return createElement(

@@ -59,7 +59,7 @@ export interface RightsSignalInput {
  * «Відомі обмеження»); `adoptedOnly` — форма відома, але її факти доходять до
  * прав лише через прийняті джерела (контейнер без довідників прав моделі).
  * Факти обох класів свіжіють за строком знімка прав клієнта (реалтайм
- * «Сигнали прав», П4-B §8.4: `rightsAt + I`), межа — `I` плюс одне читання; `I`
+ * «Сигнали прав»: `rightsAt + I`), межа — `I` плюс одне читання; `I`
  * — `DEFAULT_CORE_LIMITS.revalidateIntervalMs` (`src/data/store/types.ts`).
  */
 export type RightsSignalExemptReason = "verbatimFunction" | "adoptedOnly"

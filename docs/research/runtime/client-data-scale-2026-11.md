@@ -7,7 +7,7 @@
   пошуком і фільтрами, оптимістичним записом і кешуванням, не навантажуючи
   клієнта; де межа платформи й застосунку.
 - **Дата.** 2026-11-06. Версії бібліотек перевірено на цю дату.
-- **Метод.** Звірка [спеки П4-B](../../superpowers/specs/2026-11-05-p4-b-client-data-design.md)
+- **Метод.** Звірка спеки П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md`
   з кодом (`main` 19a020ce); код опублікованих тарболів `@tanstack/db`
   1.0.0-rc.1.4 і `@tanstack/query-db-collection` 1.5.1; документація
   TanStack, Postgres, Supabase, Vercel, Centrifugo, 1С (ITS), Frappe, Odoo.

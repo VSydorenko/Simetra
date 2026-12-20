@@ -194,7 +194,7 @@ export function answer(text: string, applied = catalog): Answer {
   // Факти ролі входу — раніше за членство: той самий `pg_has_role` у тексті.
   if (text.includes("AS provider_login")) return { rows: [LOGIN_FACTS_NONE] }
   if (text.includes("pg_has_role")) return { rows: [{ member: "t" }] }
-  // База з епохою: без неї команда відкочується (П4-B §7.4).
+  // База з епохою: без неї команда відкочується (`docs/architecture/client-write.md` «Версія рядка»).
   if (text.includes("row_version_epoch"))
     return { rows: [{ epoch: HARNESS_EPOCH }] }
   if (text.includes("rights_role_")) {
@@ -223,7 +223,7 @@ function rawObjectOf(
 }
 
 /**
- * Спільна перевірка правила `object` (спека П4-B §6.10): помилка з `path` чи
+ * Спільна перевірка правила `object` (`docs/architecture/data-read.md` «Дві форми»): помилка з `path` чи
  * `attributes` називає відомий каталогу `object`, і ключ запису в її шляху —
  * `keyName`, а не структурне `id`. Винятки — немає об'єкта, до якого
  * прив'язати: `path: "object"` невідомого об'єкта і відмови схеми до розбору

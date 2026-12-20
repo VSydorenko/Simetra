@@ -134,7 +134,7 @@ export const invalidateSignalSchema = z.strictObject({
 
 /**
  * Tells the client that its rights changed. No version: the client re-reads
- * the rights snapshot on every rights signal (реалтайм «Формат сигналу», §9.3).
+ * the rights snapshot on every rights signal (реалтайм «Формат сигналу», `client-data.md` «Кеш прав клієнта»).
  */
 export const rightsSignalSchema = z.strictObject({
   op: z.literal("rights"),

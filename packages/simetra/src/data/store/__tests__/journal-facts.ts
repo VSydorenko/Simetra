@@ -20,7 +20,7 @@ import { keysOf } from "./core-support"
 // ── Неспостережні факти (§5.11, Н-1…Н-5) ──
 
 /**
- * A cause of an unobservable fact of the model (spec §5.11 «Неспостережні
+ * A cause of an unobservable fact of the model (spec #810 §5.11 «Неспостережні
  * факти оракула журналу»), a closed list: Н-1 — a repeated answer «no row» in
  * a `removed` episode; Н-2 — a list answer of several keys without the key;
  * Н-3 — a key no view shows; Н-4 — the confirming re-read waits in a full
@@ -56,7 +56,7 @@ export const or = (...ts: Tri[]): Tri =>
   ts.includes(true) ? true : (ts.find(isUnknown) ?? false)
 
 /**
- * Whether the fields of a call were erased (§6.5): `erased` at the step of
+ * Whether the fields of a call were erased (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): `erased` at the step of
  * an exact cause, `kept`, or `unknown` since the step of a cause of §5.11.
  * Every judge branches on the kind: a collapse to «erased or not» is the
  * guess this type removes.
@@ -71,7 +71,7 @@ export type Erasure =
       readonly step: number
     }
 
-/** Whether the key is held for a call (§7.1 «Черга ключа»): `held`, `free`, or `unknown` (Н-4). */
+/** Whether the key is held for a call (`client-write.md` «Черга ключа запису й доказ бази»): `held`, `free`, or `unknown` (Н-4). */
 export type KeyHold =
   | { readonly kind: "held" }
   | { readonly kind: "free" }
@@ -137,7 +137,7 @@ export interface KeyAnswer {
 }
 
 /**
- * The classifier of erasure (§6.5, §5.11): the one place that decides
+ * The classifier of erasure (`client-data.md` «Стани рядка й правило стабільності»; спека #810 §5.11): the one place that decides
  * whether the fields of a call were erased. Adapters only hand it the facts
  * of a moment — a purge of the model (of a key or of a pair), the public
  * statuses of the calls, the rows the views show, the scopes of the keys on
@@ -345,7 +345,7 @@ export interface RefusedAt {
 }
 
 /**
- * The confirming re-read of a refusal holds the key (§7.1 «Черга ключа»):
+ * The confirming re-read of a refusal holds the key (`client-write.md` «Черга ключа запису й доказ бази»):
  * `free` once `REREAD_TIMEOUT_MS` passed since the refusal — the core
  * releases the key at that deadline, though the fake may still hold the read;
  * before it, `held` — the fake holds a read of the key it received at log

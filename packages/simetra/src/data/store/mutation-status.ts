@@ -165,7 +165,7 @@ export function settledMutation(
 ): Mutation {
   const frozen = Object.freeze(result)
   const o = outside(id)
-  // Відмова до журналу: мутація в нього не ставала (§5.2, `refused`).
+  // Відмова до журналу: мутація в нього не ставала (`refused`, `client-data.md` «Стани рядка й правило стабільності», «Стан мутації для хоста»).
   if (!frozen.ok) leave(o, { state: "refused", error: frozen.error })
   const listeners = new Set<() => void>()
   return trackedMutation(id, Promise.resolve(frozen), {

@@ -31,17 +31,17 @@ afterEach(() => {
 })
 
 /*
- * База — клітинки й версія (§7.1): `baseValues` дає
+ * База — клітинки й версія (`client-write.md` «`update`: база — клітинки й версія»): `baseValues` дає
  * клітинки змінених полів; поле, рівне клітинці, не йде на сервер; клітинка,
  * що розійшлась із підтвердженим рядком, — `conflict` без `run`; на дроті —
  * `expectedValues` (ADR-0096). Об'єкт з `beforeWrite` сервер звіряє лише за
  * версією, тож розбіжну базу там тримає тільки передперевірка.
  */
-describe("update with baseValues (§7.1 «База — клітинки й версія»)", () => {
+describe("update with baseValues (client-write.md «update: база — клітинки й версія»)", () => {
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
   const beforeWrite = () => harness(undefined, { beforeWrite: [TASK] })
-  // Обидві відмови клієнт будує до порту: `run` не пішов (П4-B §7.3).
+  // Обидві відмови клієнт будує до порту: `run` не пішов (`docs/architecture/client-write.md` «Помилки»).
   const conflict = {
     code: "command.conflict",
     reason: "fields",
@@ -632,12 +632,12 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
 })
 
 /*
- * Одна повторна спроба версійного шляху (§7.1 «Конфлікт»): сервер
+ * Одна повторна спроба версійного шляху (`client-write.md` «Конфлікт»): сервер
  * з `beforeWrite` звіряє лише версію, тож на відмову `version` ядро
  * перечитує ключ і, якщо кожна клітинка звірена й дорівнює новішому рядку,
  * повторює спробу рівно раз — лише зі зміненими полями.
  */
-describe("the status of a mutation for a host (Е3, §6.5 «Стан мутації для хоста»)", () => {
+describe("the status of a mutation for a host (Е3, client-data.md «Стан мутації для хоста»)", () => {
   const sourceOf = (m: Mutation) => statusSourceOf(m)!
   const statusOf = (m: Mutation): AnyMutationStatus => sourceOf(m).status()
 
@@ -803,7 +803,7 @@ describe("the status of a mutation for a host (Е3, §6.5 «Стан мутац�
   })
 })
 
-describe("a cancelled predecessor gives no cells (K1, §7.1 «Черга ключа»)", () => {
+describe("a cancelled predecessor gives no cells (K1, client-write.md «Черга ключа запису й доказ бази»)", () => {
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
   const base = (version: number) => ({

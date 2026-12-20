@@ -114,7 +114,7 @@ async function behindRefusal(h: Harness, held: boolean) {
   return { card, sorted }
 }
 
-describe("a refusal left after an own write keeps the judge across «Перезаписати» (§5.2 (1), (2))", () => {
+describe("a refusal left after an own write keeps the judge across «Перезаписати» (row-placement spec §5.2 (1), (2))", () => {
   it("(1) «Перезаписати» by a markDeletion that settles: the sort change of the first update is judged", async () => {
     const h = harness()
     const { card, sorted } = await behindRefusal(h, false)
@@ -172,7 +172,7 @@ describe("a refusal left after an own write keeps the judge across «Перез�
   })
 })
 
-describe("the erase of a key and the purge of a pair lift the judge of a queue with no mutation (§5.2 (3), (4′))", () => {
+describe("the erase of a key and the purge of a pair lift the judge of a queue with no mutation (row-placement spec §5.2 (3), (4′))", () => {
   const purged = [
     [
       "the purge of the key",

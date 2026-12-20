@@ -33,8 +33,8 @@ export interface UseRowsResult {
   readonly hasNewRows: boolean
   readonly needsRefresh: boolean
   /**
-   * The object is marked stale-client (P4-B spec §6.4,
-   * `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»):
+   * The object is marked stale-client
+   * (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»):
    * this build no longer matches the server contract of its kernel and no write
    * passes. Row staleness is another fact: `RowView.state` `stale`,
    * `staleFields`.

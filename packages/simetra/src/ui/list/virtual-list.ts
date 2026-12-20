@@ -70,7 +70,7 @@ function readRowTop(node: HTMLElement, key: string): number | null {
 }
 
 /**
- * A virtualized list over the rows of `useRows` (P4-B spec §6.4, spike 4 §6).
+ * A virtualized list over the rows of `useRows` (`docs/architecture/page-hosts.md` «Віртуалізатор списку», spike 4 §6).
  * Slots are keyed by the row key and stand under one `translateY`; the
  * virtualizer's own scroll compensation of a grown row is off, the first
  * visible row is anchored in a layout effect instead (one frame, no shift).

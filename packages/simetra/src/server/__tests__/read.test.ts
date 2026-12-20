@@ -188,7 +188,7 @@ describe("prepareRead", () => {
   })
 
   it("a page without orderBy lists named columns ordered by key", () => {
-    // Без `to_jsonb(t)` і без `COLLATE` (Рд29): лише перелік колонок.
+    // Без `to_jsonb(t)` і без `COLLATE`: лише перелік колонок.
     expect(statementOf({ object: ref, limit: 200 })).toEqual({
       text: `${LIST} ORDER BY t."id" LIMIT $1`,
       params: ["200"],

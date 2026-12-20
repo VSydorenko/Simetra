@@ -15,7 +15,7 @@ import type { Flight } from "./sync/flight"
  * `StoreSource` one: the flight is optional here, so a part without one is a
  * finding of the O1 oracle, not a compile error in the batcher tests.
  */
-// Оренди запису видає джерело ядра над збирачем, не сам збирач (§8.4).
+// Оренди запису видає джерело ядра над збирачем, не сам збирач (`client-data.md` «Політ читання»).
 export interface Batcher extends Omit<CoreSource, "read"> {
   /**
    * `origins` — the flight of each part by slot (the length of `parts`): the
@@ -46,7 +46,8 @@ const isMappingRefusal = (error: unknown): boolean =>
   (error instanceof CommandFailure && error.error.code === "command.invalid")
 
 /**
- * Wraps a core source with the read batcher (P4-B spec §6.7): the reads asked
+ * Wraps a core source with the read batcher (`docs/architecture/client-data.md` «Швидкодія», «Пакет
+ * читань»): the reads asked
  * for in one synchronous run — the views of one `commit`, a `version` part —
  * go to `source` as one call, so the source makes one request per adapter.
  * The window is one microtask and there is no timer: a read of the next tick

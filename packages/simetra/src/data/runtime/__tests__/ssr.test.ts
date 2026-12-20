@@ -35,8 +35,8 @@ import {
 } from "../runtime"
 
 /*
- * Знімок рантайму, гідрація й звірка (спека П4-B §6.6,
- * `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»).
+ * Знімок рантайму, гідрація й звірка (`docs/architecture/client-data.md` «SSR-гідратація»,
+ * «Звірка сумісності й контракт сесії»).
  * Транспорт — міст до фейкового сервера, що вміє відповісти `stale-client`
  * об'єкта (частиною читання, записом чи відповіддю `version`).
  */
@@ -270,7 +270,7 @@ describe("the rights part with the rightsSnapshot flag", () => {
       known?: string
     }[]
 
-  it("the first packet of the server runtime carries rights without known; the snapshot names the subject and carries rights only under core.rights (§6.6)", async () => {
+  it("the first packet of the server runtime carries rights without known; the snapshot names the subject and carries rights only under core.rights (client-data.md «SSR-гідратація»)", async () => {
     const fake = serverWorld()
     const server = runtimeOver(fake, { catalog: rightsCatalog() })
     server.core.view(card(1)).subscribe(() => {})

@@ -133,7 +133,7 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
   const topicSignature = `${qualified(SIGNAL_FUNCTIONS.topicAllowed)}(text, boolean)`
   const payloadSignature = `${qualified(SIGNAL_FUNCTIONS.payloadAllowed)}(jsonb)`
   // Відправка: форму не перевіряє (реалтайм «Авторизація каналу») — її судить
-  // політика `INSERT`, тож `EXECUTE` лише ролі команд (П4-B §14.3): інша роль
+  // політика `INSERT`, тож `EXECUTE` лише ролі команд (`docs/architecture/realtime.md` «Авторизація каналу»): інша роль
   // дала б тій самій політиці вставку від себе.
   const senders = [
     {
@@ -439,7 +439,7 @@ function payloadAllowedFunction(facts: readonly SignalFacts[]): string {
       `    OR NOT (${exact(["keys", "object", "op", "row_ver"])}) THEN`,
       "    RETURN false;",
       "  END IF;",
-      // Версія — ціле додатне число з послідовності (П4-B §7.4).
+      // Версія — ціле додатне число з послідовності (`docs/architecture/client-write.md` «Версія рядка»).
       "  IF jsonb_typeof(v_data -> 'row_ver') IS DISTINCT FROM 'number'",
       "    OR (v_data ->> 'row_ver')::numeric < 1",
       "    OR (v_data ->> 'row_ver')::numeric % 1 <> 0 THEN",

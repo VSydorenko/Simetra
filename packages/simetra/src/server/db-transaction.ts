@@ -68,7 +68,7 @@ export const statement = (text: string, ...params: (string | null)[]) => ({
   params,
 })
 const TIMEOUT: CommandError = { code: "command.timeout" }
-// Стеля одного оператора команди (спека П4-B §7.1, Ф6).
+// Стеля одного оператора команди (`docs/architecture/server-command.md` «Час», Ф6).
 const STATEMENT_CEILING_MS = 30_000
 // Значення — зв'язаним параметром: текстовий `SET` не приймає `$1`.
 const STATEMENT_TIMEOUT =

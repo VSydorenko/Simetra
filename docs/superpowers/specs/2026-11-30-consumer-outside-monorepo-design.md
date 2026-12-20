@@ -10,7 +10,7 @@ Issue: #501 — статус лише в GitHub (`track`), не в цьому ф
 [тестового входу](2026-11-30-consumer-testing-design.md). Огляд тримає мету, блоки, інтерфейси й малі блоки Н1 і Г1.
 Уточнює [спеку прав](2026-10-17-rights-design.md) §2 (Рх21), §3, §4.1, §4.3, §4.6, §5.1,
 §5.2, §7, Додаток А, [спеку П4](2026-10-26-p4-runtime-design.md) §6.1, §6.3, §6.4, §6.6, §6.15,
-§6.16, [спеку П4-B](2026-11-05-p4-b-client-data-design.md) §9.1, [спеку
+§6.16, спеку П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §9.1, [спеку
 системної схеми й користувачів](2026-10-07-system-schema-users-design.md) С6,
 §8, [спеку промоції](2026-10-06-promotion-design.md) §9.8, [спеку публічної
 частини](2026-11-25-public-app-part-design.md) §2 і [спеку
@@ -118,8 +118,8 @@ e2e-збірці ([спека П4-D](2026-11-08-p4-d-hosts-design.md) §5.5).
 | Атрибут | Де | Значення | Хто ставить |
 | --- | --- | --- | --- |
 | `data-hydrated="true"` | `<html>` | раз, після кінця гідратації | T6: `markHydrated` оболонки (`packages/simetra/src/shell/hydration.ts`), яку кличе ефект гідратації кореня шаблону (`visibility.ts`) |
-| `data-view-state` | `[data-region="list"]` і `[data-region="card"]` (внутрішні області картки — ні) | стан вибірки П4-B §6.5: `loading` — вибірка `loading` (даних ще немає); `refreshing` — вибірка `refreshing`; `ready` — решта | хости T5 (`packages/simetra/src/ui/view-markers.ts`) |
-| `data-writes` | ті самі області | `pending` — хоч один рядок області в стані `pending` чи `unknown` (П4-B §6.5); інакше `idle` | хости T5 (`packages/simetra/src/ui/view-markers.ts`) |
+| `data-view-state` | `[data-region="list"]` і `[data-region="card"]` (внутрішні області картки — ні) | стан вибірки ([ядро даних клієнта](../../architecture/client-data.md) «Стани рядка й правило стабільності»): `loading` — вибірка `loading` (даних ще немає); `refreshing` — вибірка `refreshing`; `ready` — решта | хости T5 (`packages/simetra/src/ui/view-markers.ts`) |
+| `data-writes` | ті самі області | `pending` — хоч один рядок області в стані `pending` чи `unknown` ([ядро даних клієнта](../../architecture/client-data.md) «Стани рядка й правило стабільності»); інакше `idle` | хости T5 (`packages/simetra/src/ui/view-markers.ts`) |
 
 Рядки лишаються з `data-state` (§5.5 спеки П4-D). Тест чекає селектора
 `html[data-hydrated] [data-region="list"][data-view-state="ready"][data-writes="idle"]`

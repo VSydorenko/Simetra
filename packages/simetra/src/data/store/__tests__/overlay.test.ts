@@ -18,8 +18,8 @@ import {
 } from "./overlay-harness"
 
 /*
- * Журнал мутацій і write-back (спека П4-B §6.5, §7.1,
- * §7.2): справжнє ядро над фейковим сервером. Порт запису керований: тест
+ * Журнал мутацій і write-back (`docs/architecture/client-write.md`; `docs/architecture/client-data.md` «Стани рядка й правило
+ * стабільності»): справжнє ядро над фейковим сервером. Порт запису керований: тест
  * тримає відповідь `run`, підміняє її форму чи відмовляє, а сервер виконує
  * запис лише на мить відповіді.
  */
@@ -28,7 +28,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe("the write lease of a run (§8.4, rule 2)", () => {
+describe("the write lease of a run (realtime.md «Свіжість після розриву»)", () => {
   const leases = (h: Harness) => coreInternals(h.core).pendingWrites(TASK)
 
   it("is held from the send to the commit that settles the run", async () => {
@@ -243,7 +243,7 @@ describe("DataWriter.update — the await policy", () => {
   })
 })
 
-describe("DataWriter.update — developer errors before the journal (§6.1)", () => {
+describe("DataWriter.update — developer errors before the journal (client-write.md «Мутація»)", () => {
   it("refuses an update without expectedVersion with data.version-required", async () => {
     const h = harness()
     await mounted(h)
@@ -322,9 +322,9 @@ describe("DataWriter.update — developer errors before the journal (§6.1)", ()
 /*
  * Стан запису (повний журнал) — не помилка викликача, а
  * відмова запису: `update` не кидає, а повертає мутацію, що осідає `failed`
- * з кодом, — одна форма відмови для всього шляху запису (§7.1, #242).
+ * з кодом, — одна форма відмови для всього шляху запису (`client-write.md`, «Мутація»; #242).
  */
-describe("DataWriter.update — a refusal by the write state settles failed (§7.1)", () => {
+describe("DataWriter.update — a refusal by the write state settles failed (client-write.md «Мутація»)", () => {
   /** The refusal of a mutation: a `DataError` with its code in `settled`. */
   async function refusedWith(mutation: Mutation, code: DataError["code"]) {
     const result = await mutation.settled
@@ -402,15 +402,15 @@ describe("DataWriter.update — a refusal by the write state settles failed (§7
 })
 
 /*
- * Черга ключа (§7.1 «Черга ключа», спека ядра §5.3 `key-busy`): мутації
+ * Черга ключа (`client-write.md` «Черга ключа запису й доказ бази»; спека ядра §5.3 `key-busy`): мутації
  * одного ключа йдуть по одній — наступна стартує в `commit`, що осідає
  * попередню разом з її перечитуванням підтвердження, і бере базу з неї.
  */
-describe("the key queue (§7.1)", () => {
+describe("the key queue (client-write.md «Черга ключа запису й доказ бази»)", () => {
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
 
-  /** A mutation erased before its start: terminal, never sent (§6.5). */
+  /** A mutation erased before its start: terminal, never sent (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»). */
   async function erasedWith(mutation: Mutation) {
     const result = await mutation.settled
     expect(result).toMatchObject({
@@ -568,7 +568,7 @@ describe("the key queue (§7.1)", () => {
     await settle()
     const failed = mutationOf(shown(rowOf(card)))!
     expect(failed.state).toBe("failed")
-    // Поле дії є, дії немає (спека станів хоста §5.2).
+    // Поле дії є, дії немає (`client-data.md` «Стани рядка й правило стабільності», «Дії за станом»).
     expect(failed).toHaveProperty("retry", undefined)
     expect(keyReads(h.fake).length).toBe(reads + 1)
     expect(h.port.runs).toBe(1)
@@ -756,7 +756,7 @@ describe("the key queue (§7.1)", () => {
     ])
   })
 
-  it("two quick edits, the first refused: the second goes through, the first stays failed with its actions (§6.5)", async () => {
+  it("two quick edits, the first refused: the second goes through, the first stays failed with its actions (client-data.md «Дії мутації в рядку»)", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
@@ -807,7 +807,7 @@ describe("the key queue (§7.1)", () => {
     expect(h.inspect.mutations()).toEqual([])
   })
 
-  it("a field without a cell behind a live predecessor sends the version the server answered for its write, with a proved base (§7.1 «Черга ключа»)", async () => {
+  it("a field without a cell behind a live predecessor sends the version the server answered for its write, with a proved base (client-write.md «Черга ключа запису й доказ бази»)", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -902,7 +902,7 @@ describe("the key queue (§7.1)", () => {
     expect(await second.settled).toMatchObject({ ok: true })
   })
 
-  it("«Перезаписати» replaces only the refusals whose fields it covers; a refusal of other fields stays (§6.5)", async () => {
+  it("«Перезаписати» replaces only the refusals whose fields it covers; a refusal of other fields stays (client-data.md «Дії мутації в рядку»)", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.refuse = { code: "command.busy", fate: "not_applied" }
@@ -1188,7 +1188,7 @@ describe("the key queue (§7.1)", () => {
       { expectedVersion: version }
     )
     h.core.close("disposed")
-    // Доля — кожної спроби своя (П4-B §7.3): перша передана джерелу без
+    // Доля — кожної спроби своя (`docs/architecture/client-write.md` «Помилки»): перша передана джерелу без
     // відповіді — `unknown`, друга чекала в черзі й не пішла — `not_applied`.
     const disposed = { code: "command.unavailable", reason: "disposed" }
     expect(await first.settled).toEqual({

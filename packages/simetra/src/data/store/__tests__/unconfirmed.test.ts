@@ -16,7 +16,7 @@ import {
 } from "./core-support"
 
 /*
- * П15 (спека П4-B §6.2, правило 5): відповідь вигляду, чий рядок сховище
+ * П15 (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»): відповідь вигляду, чий рядок сховище
  * відхилило надгробком ключа, новішим за старт читання, лишає вимогу «склад
  * не підтверджено». Видимий вигляд читає ще раз тим самим польотом, доки
  * читання не підтвердить склад; невидимий — `needsRefresh`. Надгробок —
@@ -136,7 +136,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     expect(keysIn(handle.getSnapshot())).toEqual([key(1), key(3)])
     expect(handle.getSnapshot().needsRefresh).toBe(true)
     expect(h.fake.log.filter(isPage)).toHaveLength(1)
-    // Склад не підтверджено (§8.4): видимість читає вигляд рівно раз.
+    // Склад не підтверджено (`client-data.md` «Ціль і вимога»): видимість читає вигляд рівно раз.
     h.core.setVisible(spec, true)
     await drain(h)
     expect(h.fake.log.filter(isPage)).toHaveLength(2)
@@ -146,7 +146,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     expect(h.fake.log.filter(isPage)).toHaveLength(2)
   })
 
-  // Прихована вкладка — гілка невидимого вигляду (П4-B §8.4, п. 7; §12):
+  // Прихована вкладка — гілка невидимого вигляду (`docs/architecture/client-data.md` «Ціль і вимога»):
   // повтору П15 на ній немає, вигляд показує `needsRefresh`, а `resume()`
   // читає його рівно раз.
   it("window, visible on a hidden tab: no repeat while hidden, one read on resume()", async () => {
@@ -176,7 +176,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
   })
 
   // Повтор сторінки вимоги не знімає (сторінка підтверджує лише себе): після
-  // нього та сама умова, що й після завантаження (§8.4, п. 7), — системне
+  // нього та сама умова, що й після завантаження (`client-data.md` «Ціль і вимога»), — системне
   // перечитування вигляду одразу, а не такт інтервалу.
   it("window page of loadAfter: after its repeat the system re-read lifts the requirement at once", async () => {
     const h = setup({ limits: { windowPage: 2 } })
@@ -209,7 +209,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
   })
 
   // Системне перечитування, чию відповідь пропущено, бо завантаження вигляду
-  // осіло раніше, — теж точка осідання (§8.4, п. 7): завантаження не
+  // осіло раніше, — теж точка осідання (`client-data.md` «Ціль і вимога»): завантаження не
   // повторилось, бо бачило його в польоті, тож вимогу читає те саме правило
   // одразу, а не такт інтервалу.
   it("full, visible: a system re-read skipped because the load settled first reads the requirement at once", async () => {
@@ -243,7 +243,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
   })
 
   // Сторінка, відхилена на прихованій вкладці, — та сама гілка невидимого
-  // (П4-B §8.4, п. 7; §12): повтору на ній немає, `resume()` читає раз.
+  // повтору на ній немає, `resume()` читає раз.
   it("window page of loadAfter rejected on a hidden tab: no repeat while hidden, one read on resume()", async () => {
     const h = setup({ limits: { windowPage: 2 } })
     seed(h.fake, 1, 5)
@@ -375,8 +375,8 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
       key(3),
       key(4),
     ])
-    // Після повтору — одне системне перечитування обох сторінок вікна (§8.4,
-    // п. 7: сторінка вимоги не знімає), і жодної сторінки понад нього.
+    // Після повтору — одне системне перечитування обох сторінок вікна (`client-data.md` «Ціль і вимога»:
+    // сторінка вимоги не знімає), і жодної сторінки понад нього.
     expect(h.fake.log.filter(isPage)).toHaveLength(5)
   })
 })

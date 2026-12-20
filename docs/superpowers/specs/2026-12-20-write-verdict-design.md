@@ -1,7 +1,7 @@
 # Ядро даних T4: один вердикт сховища й прийняті рядки вигляду
 
 Issue: #900 — статус у GitHub (`track`), не в цьому файлі
-Glossary: [позначка свіжості](../../GLOSSARY.md), [вердикт сховища](../../GLOSSARY.md), [прийняті рядки](../../GLOSSARY.md), [надгробок](../../GLOSSARY.md), [вимога свіжості](../../GLOSSARY.md) · ADR: [ADR-0175](../../adr/0175-one-write-verdict-and-accepted-view-rows.md) · Parent: [П4-B](2026-11-05-p4-b-client-data-design.md) §6.2, §7.1, §8.4
+Glossary: [позначка свіжості](../../GLOSSARY.md), [вердикт сховища](../../GLOSSARY.md), [прийняті рядки](../../GLOSSARY.md), [надгробок](../../GLOSSARY.md), [вимога свіжості](../../GLOSSARY.md) · ADR: [ADR-0175](../../adr/0175-one-write-verdict-and-accepted-view-rows.md) · Parent: `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §6.2, §7.1, §8.4
 Додаток А (цільова таблиця, розбіжності, кейси): [2026-12-20-write-verdict-inventory.md](2026-12-20-write-verdict-inventory.md) · Ревізія: [ревізія механізму](../../research/reviews/2026-12-20-write-verdict-mechanism-review.md)
 Mechanisms touched: сховища клієнта й позначки свіжості (`data/store/{epoch,object-store,section-store,core,readers,writer,receiver,overlay,subsets}.ts`, [ядро даних клієнта](../../architecture/client-data.md) «Токени й надгробки», «Відсутній рядок», «Стани рядка й правило стабільності», «Відомі обмеження»); лінт-зони пакета `simetra` (`packages/simetra/eslint.config.js`); модельні тести ядра (`data/store/__tests__`)
 
@@ -40,7 +40,7 @@ Mechanisms touched: сховища клієнта й позначки свіжо
   вердикту.
 - Регістри каналів і склад вигляду за доказом каналу — без змін.
 - Склад вигляду: `diffOwn`, `ownDeclaredKeys`, П15, стабільність складу
-  системного перечитування (§6.5 П4-B) — семантика виду, без змін, крім Р24:
+  системного перечитування ([ядро даних клієнта](../../architecture/client-data.md) «Стани рядка й правило стабільності») — семантика виду, без змін, крім Р24:
   склад фіксованих ключів бере оголошений ключ в обох режимах.
 - Публічний контракт T4 (`simetra/data`, `simetra/data/react`) не
   змінюється: `PutResult`, `ops.put` і вердикт — внутрішні.
