@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
 import { compileFilter, fieldInfoOf, filterCollator } from "../filter"
 import { commandPackage } from "../command-package"
+import { mutationStatus, onMutationStatus } from "../mutation-status"
 import { bound, createCoreSource, createReadLimiter, readOne } from "../source"
 import {
   createFakeSource,
@@ -251,4 +252,25 @@ describe("data.unsupported-predicate", () => {
     expect(error).toMatchObject({ code: "data.unsupported-predicate" })
     clean(error)
   })
+})
+
+describe("data.not-a-mutation", () => {
+  // Чужий об'єкт несе що завгодно: текст не описує його вміст.
+  const foreign = {
+    id: GUARD,
+    key: GUARD_KEY,
+    values: { title: GUARD_LINE },
+    settled: Promise.resolve({ ok: true, key: GUARD_KEY, rows: [] }),
+  } as unknown as Mutation
+  it.each([
+    ["mutationStatus", () => mutationStatus(foreign)],
+    ["onMutationStatus", () => onMutationStatus(foreign, () => {})],
+  ] as const)(
+    "%s: the content of the foreign object is not in the text",
+    (_, call) => {
+      const error = thrown(call)
+      expect(error).toMatchObject({ code: "data.not-a-mutation" })
+      clean(error)
+    }
+  )
 })
