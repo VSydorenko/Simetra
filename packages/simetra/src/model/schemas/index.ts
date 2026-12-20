@@ -113,6 +113,15 @@ export {
   type FormElement,
   type FormElementType,
 } from "./form"
+export {
+  FORM_LAYER_OPERATIONS_MAX,
+  FORM_LAYER_STRING_MAX,
+  FORM_LAYER_VALUES_MAX,
+  FORM_LAYER_VERSION,
+  formLayerSchema,
+  type FormLayer,
+  type FormLayerOperation,
+} from "./form-layer"
 export { visibleWhenSchema, type VisibleWhen } from "./visible-when"
 export {
   COMMAND_PLACEMENTS,

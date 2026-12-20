@@ -1245,6 +1245,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Сплющіть вкладені групи або винесіть частину елементів у компонент.",
     },
   },
+  "formLayer.limits": {
+    en: () =>
+      "A form layer exceeds 200 operations, 50 keys in values or 1000 characters in a string",
+    uk: () =>
+      "Шар налаштувань форми перевищує 200 операцій, 50 ключів у values або 1000 символів у рядку",
+    hint: {
+      en: "Keep only the operations that differ from the base form; merge repeated settings into one operation and shorten long strings.",
+      uk: "Залиште лише операції, що відрізняються від базової форми; зведіть повторні settings в одну операцію і скоротіть довгі рядки.",
+    },
+  },
   "command.target": {
     en: () =>
       "An interface command has a wrong set of keys: it names exactly one of action, handler and standard",
