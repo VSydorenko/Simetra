@@ -421,9 +421,9 @@ export function createObjectStore(options: {
   }
   const scopeField = scopeFieldOf(entry)
   if (entry.scopeColumn !== undefined && scopeField === undefined) {
-    throw new TypeError(
-      `${object}: the scope column ${entry.scopeColumn} has no attribute`
-    )
+    // Колонка скоупу без поля — правило каталогу: його судить
+    // `clientCatalogSchema` до створення рантайму.
+    throw new Error("unreachable: a scope column without an attribute")
   }
   const lazyFields = entry.attributes
     .filter((a) => a.load === "lazy")

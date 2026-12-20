@@ -190,7 +190,7 @@ export const DATA_ERROR_TEXT = {
   "data.catalog-invalid": {
     channel: "caller",
     rule: "The client catalog passes clientCatalogSchema.",
-    fix: "Regenerate the client catalog with the compiler command (simetra compile) and pass its output unchanged to createDataRuntime.",
+    fix: "Regenerate client-catalog.json with the compiler command `simetra compile --out <dir>` and pass its content unchanged to createDataRuntime.",
   },
   "data.perform-unknown-action": {
     channel: "caller",

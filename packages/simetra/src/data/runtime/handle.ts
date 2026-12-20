@@ -1,4 +1,5 @@
 import type { DataRequest } from "simetra/model"
+import { DataError, what } from "../errors"
 import type { DataWriter } from "../data-writer"
 import type { CoreSession } from "../store/core"
 import type { CanAnswer, CanOptions, PlannedRead } from "../store/rights"
@@ -60,7 +61,10 @@ export function bindRuntimeHandle(
 export function runtimeHandleOf(runtime: DataRuntime): RuntimeHandle {
   const handle = handles.get(runtime)
   if (handle === undefined) {
-    throw new Error("not a data runtime made by createDataRuntime")
+    throw new DataError(
+      "data.not-a-runtime",
+      what`the value is not a runtime made by createDataRuntime`
+    )
   }
   return handle
 }

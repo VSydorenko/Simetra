@@ -364,9 +364,15 @@ describe("view registry and holds", () => {
   })
 
   it("rejects limits that are not positive integers", () => {
-    expect(() => setup({ limits: { horizonBuckets: 0 } })).toThrow(TypeError)
-    expect(() => setup({ limits: { viewsMax: 1.5 } })).toThrow(TypeError)
-    expect(() => setup({ limits: { releaseDelayMs: -1 } })).toThrow(TypeError)
+    expect(() => setup({ limits: { horizonBuckets: 0 } })).toThrow(
+      expect.objectContaining({ code: "data.limit-invalid" })
+    )
+    expect(() => setup({ limits: { viewsMax: 1.5 } })).toThrow(
+      expect.objectContaining({ code: "data.limit-invalid" })
+    )
+    expect(() => setup({ limits: { releaseDelayMs: -1 } })).toThrow(
+      expect.objectContaining({ code: "data.limit-invalid" })
+    )
   })
 })
 

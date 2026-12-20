@@ -336,6 +336,17 @@ describe("useRows", () => {
     expect(rowsOf(view.last())).toEqual(["t1", "t2"])
   })
 
+  it("throws data.provider-missing for a hook without a provider", () => {
+    expect(() =>
+      renderToString(
+        createElement(() => {
+          useRows({ object: TASK })
+          return null
+        })
+      )
+    ).toThrow(expect.objectContaining({ code: "data.provider-missing" }))
+  })
+
   it("renders the first frame on the server from the same snapshot", () => {
     const { runtime } = makeRuntime()
     const html = renderToString(
@@ -1273,7 +1284,9 @@ describe("useCan", () => {
         ...snapshot,
         meta: { subject: "another-user" },
       })
-    ).toThrow(TypeError)
+    ).toThrow(
+      expect.objectContaining({ code: "data.snapshot-subject-mismatch" })
+    )
     expect(client.runtime.can("read", TASK, { scope: S })).toBe(
       "server-decides"
     )

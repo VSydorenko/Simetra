@@ -86,7 +86,7 @@ export interface ReadLimiter {
 /** Creates a {@link ReadLimiter} of `parallel` slots shared by every read. */
 export function createReadLimiter(parallel: number): ReadLimiter {
   if (!Number.isSafeInteger(parallel) || parallel < 1) {
-    throw new RangeError("readParallel must be a positive integer")
+    throw new Error("unreachable: readParallel is validated by limitsOf")
   }
   let active = 0
   let closed = false
@@ -755,12 +755,12 @@ export function createCoreSource(
         `${operation.object.kind}.${operation.object.name}`
       )
       if (entry === undefined) {
-        throw new TypeError("run: object outside the catalog")
+        throw new Error("unreachable: run: object outside the catalog")
       }
       const mapped = operationToWire(index, operation)
       if (!mapped.ok) {
         if ("invalid" in mapped) return { ok: false, error: mapped.invalid }
-        throw new TypeError("run: name outside the catalog")
+        throw new Error("unreachable: run: name outside the catalog")
       }
       // Хеш ядра лише об'єкта операції: за ним сервер звіряє контракт, з
       // яким клієнт зібрав команду (Рд12). Запис не займає слота читання.
@@ -1149,9 +1149,7 @@ export async function readKeys(
     keysPerRequest < 1 ||
     keysPerRequest > KEYS_PER_REQUEST_MAX
   ) {
-    throw new RangeError(
-      `keysPerRequest must be an integer from 1 to ${KEYS_PER_REQUEST_MAX}`
-    )
+    throw new Error("unreachable: keysPerRequest is validated by limitsOf")
   }
   const queryOf = (chunk: readonly Key[]): RowsQuery => ({
     object,

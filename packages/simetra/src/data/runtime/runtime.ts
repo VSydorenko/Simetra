@@ -19,6 +19,7 @@ import {
   serverFunctionPort,
 } from "../adapter"
 import { createWriter } from "../data-writer"
+import { DataError, ident, what } from "../errors"
 import { createCore, limitsOf } from "../store/core"
 import { createCoreSource, createReadLimiter } from "../store/source"
 import {
@@ -269,7 +270,19 @@ const isSessionChanged = (error: CommandError) =>
 
 /** Creates the data runtime of one user session (P4-B spec §6.1). */
 export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
-  const catalog = clientCatalogSchema.parse(options.catalog)
+  const parsed = clientCatalogSchema.safeParse(options.catalog)
+  if (!parsed.success) {
+    // Лише шляхи: значення каталогу в `what` не йдуть (Р-871-5).
+    const paths = parsed.error.issues
+      .slice(0, 5)
+      .map((issue) => issue.path.join(".") || "(root)")
+      .join(", ")
+    throw new DataError(
+      "data.catalog-invalid",
+      what`createDataRuntime: the catalog fails clientCatalogSchema at ${ident(paths)}`
+    )
+  }
+  const catalog = parsed.data
   const index = catalogIndex(catalog.objects, catalog.registers)
   const { transport, subject, onSessionChanged } = options
   // Усі перевірки — до першої фабрики адаптера: відмова створення не лишає
@@ -277,17 +290,26 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   const overrides = Object.entries(options.sources?.override ?? {})
   for (const [name] of overrides) {
     if (!index.byRef.has(name)) {
-      throw new TypeError(`sources.override: unknown object ${name}`)
+      throw new DataError(
+        "data.unknown-object",
+        what`sources.override: unknown object ${ident(name)}`
+      )
     }
   }
   const residency = new Map<string, "full" | "window">()
   for (const [name, strategy] of Object.entries(options.residency ?? {})) {
     const entry = index.byRef.get(name)
     if (entry === undefined) {
-      throw new TypeError(`residency: unknown object ${name}`)
+      throw new DataError(
+        "data.unknown-object",
+        what`residency: unknown object ${ident(name)}`
+      )
     }
     if (strategy !== "full" && strategy !== "window") {
-      throw new TypeError(`residency: ${name} must be "full" or "window"`)
+      throw new DataError(
+        "data.residency-invalid",
+        what`residency: ${ident(name)} is neither "full" nor "window"`
+      )
     }
     residency.set(entry.id, strategy)
   }
@@ -296,10 +318,13 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     fullLimit !== undefined &&
     (!Number.isSafeInteger(fullLimit) || fullLimit < 1)
   ) {
-    throw new TypeError("fullLimit must be a positive integer")
+    throw new DataError(
+      "data.limit-invalid",
+      what`fullLimit is not a positive integer`
+    )
   }
   // Межі перевіряються тут, до обмежувача й фабрик: кожна хибна межа —
-  // той самий `TypeError` ядра, а не `RangeError` обмежувача.
+  // той самий `DataError` ядра, а не `RangeError` обмежувача.
   const limits = limitsOf({
     ...options.limits,
     ...(fullLimit === undefined ? {} : { fullLimit }),
@@ -581,11 +606,17 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       const meta = (snapshot as { meta?: unknown } | null)?.meta as
         { subject?: unknown } | undefined
       if (typeof meta?.subject !== "string")
-        throw new TypeError("snapshot: meta is malformed")
+        throw new DataError(
+          "data.snapshot-invalid",
+          what`hydrate: the snapshot has no meta.subject`
+        )
       // Знімок іншого суб'єкта не входить у цей рантайм: ні рядка, ні
       // підмножини; сервер на звірці однаково відповів би `session-changed`.
       if (meta.subject !== subject)
-        throw new TypeError("snapshot: the subject differs from the runtime's")
+        throw new DataError(
+          "data.snapshot-subject-mismatch",
+          what`hydrate: the snapshot was made for another subject than the runtime's`
+        )
       core.hydrate(snapshot.core)
     },
     // Збірку клієнта, що розійшлась зі збіркою рендера, ловить `version`, який

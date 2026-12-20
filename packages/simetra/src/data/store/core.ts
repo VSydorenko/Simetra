@@ -1,4 +1,4 @@
-import { DataError, ident, what } from "../errors"
+import { DataError, count, ident, what } from "../errors"
 import { createAttempts, type AttemptEvent } from "./attempts"
 import {
   FILTER_IN_MAX,
@@ -673,7 +673,7 @@ const internals = new WeakMap<CoreSession, CoreInternals>()
 /** The inspection of a core created by {@link createCore} (tests only). */
 export function inspectCore(session: CoreSession): CoreInspection {
   const found = inspections.get(session)
-  if (found === undefined) throw new TypeError("not a core session")
+  if (found === undefined) throw new Error("not a core session")
   return found
 }
 
@@ -740,21 +740,32 @@ export function limitsOf(
   }
   for (const [name, value] of Object.entries(limits)) {
     if (!Number.isSafeInteger(value) || value < 1) {
-      throw new TypeError(`limits.${name} must be a positive integer`)
+      throw new DataError(
+        "data.limit-invalid",
+        what`limits.${ident(name)} is not a positive integer`
+      )
     }
   }
   if (limits.fullPageSize > READ_LIMIT_MAX)
-    throw new TypeError(`limits.fullPageSize must not exceed ${READ_LIMIT_MAX}`)
+    throw new DataError(
+      "data.limit-invalid",
+      what`limits.fullPageSize exceeds the maximum ${count(READ_LIMIT_MAX)}`
+    )
   if (limits.windowPage > READ_LIMIT_MAX)
-    throw new TypeError(`limits.windowPage must not exceed ${READ_LIMIT_MAX}`)
+    throw new DataError(
+      "data.limit-invalid",
+      what`limits.windowPage exceeds the maximum ${count(READ_LIMIT_MAX)}`
+    )
   if (limits.keysPerRequest > KEYS_PER_REQUEST_MAX)
-    throw new TypeError(
-      `limits.keysPerRequest must not exceed ${KEYS_PER_REQUEST_MAX}`
+    throw new DataError(
+      "data.limit-invalid",
+      what`limits.keysPerRequest exceeds the maximum ${count(KEYS_PER_REQUEST_MAX)}`
     )
   // Лише для явної межі: типова вже не більша за інтервал.
   if (limits.resumeMinIntervalMs > limits.revalidateIntervalMs)
-    throw new TypeError(
-      `limits.resumeMinIntervalMs (${limits.resumeMinIntervalMs}) must not exceed limits.revalidateIntervalMs (${limits.revalidateIntervalMs})`
+    throw new DataError(
+      "data.limit-order",
+      what`limits.resumeMinIntervalMs (${count(limits.resumeMinIntervalMs)}) exceeds limits.revalidateIntervalMs (${count(limits.revalidateIntervalMs)})`
     )
   return limits
 }
@@ -3158,11 +3169,18 @@ export function createCore(options: {
     dehydrate() {
       // Запит умови шлюзу: знімок закриття ставить `core.close`
       // разом із недійсним токеном.
-      if (gate.closed()) throw new TypeError("the core is closed")
+      if (gate.closed())
+        throw new DataError(
+          "data.dehydrate-closed",
+          what`dehydrate: the core is closed`
+        )
       // SSR-рантайм нічого не пише: знімок після запису — помилка host-а, а
       // журнал мутацій у знімок не переходить.
       if (overlay.size() > 0)
-        throw new TypeError("the journal of mutations is not empty")
+        throw new DataError(
+          "data.dehydrate-after-write",
+          what`dehydrate: the journal of mutations is not empty`
+        )
       // Знімок прав, з яким сервер рендерив (§6.6): `useCan` у HTML і в
       // першому кадрі клієнта судить той самий.
       const snapshot = dehydrate(ssr)
@@ -3179,7 +3197,10 @@ export function createCore(options: {
     hydrate(snapshot) {
       if (gate.closed()) return
       if (hydration !== "none" || [...registry.subsets()].length > 0)
-        throw new TypeError("the core is hydrated or already holds views")
+        throw new DataError(
+          "data.hydrate-not-fresh",
+          what`hydrate: the core is hydrated or already holds views`
+        )
       const parsed = parseSnapshot(ssr, snapshot)
       // Без `rightsSnapshot` у каталозі ядро прав не читає й не застосовує
       // (П4-B §3): частину прав знімка воно лише перевіряє на форму.
@@ -3194,7 +3215,10 @@ export function createCore(options: {
         sent.snapshot.userId !== null &&
         rights.snapshot.userId !== sent.snapshot.userId
       )
-        throw new TypeError("the rights snapshot names another user")
+        throw new DataError(
+          "data.snapshot-subject-mismatch",
+          what`hydrate: the rights snapshot names another user than the core holds`
+        )
       hydration = "hydrated"
       // Гідратоване ядро вважає читання прав запланованим (спека станів хоста
       // §5.5 «SSR»): сповіщення — на flush `commit` гідратації.
@@ -3989,7 +4013,7 @@ export function createCore(options: {
 /** The internals of a core (tests only; not exported from `simetra/data`). */
 export function coreInternals(session: CoreSession): CoreInternals {
   const found = internals.get(session)
-  if (found === undefined) throw new TypeError("not a core session")
+  if (found === undefined) throw new Error("not a core session")
   return found
 }
 

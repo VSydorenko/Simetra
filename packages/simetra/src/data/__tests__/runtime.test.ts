@@ -12,6 +12,8 @@ import {
 } from "simetra/model"
 import {
   createDataRuntime,
+  createServerFunctionAdapter,
+  writerOf,
   type DataLogEntry,
   type DataRuntime,
   type DataRuntimeOptions,
@@ -78,7 +80,7 @@ async function failureOf(promise: Promise<unknown>) {
 }
 
 describe("createDataRuntime", () => {
-  it("validates the catalog", () => {
+  it("validates the catalog with data.catalog-invalid", () => {
     const { transport } = answeringTransport(ok(null))
     expect(() =>
       createDataRuntime({
@@ -86,7 +88,40 @@ describe("createDataRuntime", () => {
         transport,
         subject: SUBJECT,
       })
-    ).toThrow()
+    ).toThrow(expect.objectContaining({ code: "data.catalog-invalid" }))
+  })
+
+  it("refuses a scope column without a field, naming the path and no value", () => {
+    const { transport } = answeringTransport(ok(null))
+    const catalog = clientCatalog()
+    const [first, ...rest] = catalog.objects
+    let error: unknown
+    try {
+      createDataRuntime({
+        catalog: {
+          ...catalog,
+          snapshotHash: "VALUE-NOT-FOR-WHAT",
+          objects: [{ ...first!, scopeColumn: "VALUE-NOT-FOR-WHAT" }, ...rest],
+        },
+        transport,
+        subject: SUBJECT,
+      })
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toMatchObject({ code: "data.catalog-invalid" })
+    expect((error as Error).message).toContain("objects.0.scopeColumn")
+    expect((error as Error).message).not.toContain("VALUE-NOT-FOR-WHAT")
+  })
+
+  it("refuses writerOf and createServerFunctionAdapter on a value that is not a runtime", () => {
+    const fake = {} as DataRuntime
+    expect(() => writerOf(fake)).toThrow(
+      expect.objectContaining({ code: "data.not-a-runtime" })
+    )
+    expect(() => createServerFunctionAdapter(fake)).toThrow(
+      expect.objectContaining({ code: "data.not-a-runtime" })
+    )
   })
 
   it("exposes the subject and starts undisposed", () => {
@@ -709,19 +744,24 @@ describe("runtime core", () => {
     expect(handle.getSnapshot().rows).toHaveLength(4)
   })
 
-  it.each([0, 1.5, -1])("refuses fullLimit %s with TypeError", (fullLimit) => {
-    const fake = createFakeSource({ objects: OBJECTS })
-    expect(() => runtimeOver(fake, { fullLimit })).toThrow(TypeError)
-  })
+  it.each([0, 1.5, -1])(
+    "refuses fullLimit %s with data.limit-invalid",
+    (fullLimit) => {
+      const fake = createFakeSource({ objects: OBJECTS })
+      expect(() => runtimeOver(fake, { fullLimit })).toThrow(
+        expect.objectContaining({ code: "data.limit-invalid" })
+      )
+    }
+  )
 
-  it("refuses an override of an object outside the catalog with TypeError", () => {
+  it("refuses an override of an object outside the catalog with data.unknown-object", () => {
     const fake = createFakeSource({ objects: OBJECTS })
     const factory = vi.fn(() => fake.adapter)
     expect(() =>
       runtimeOver(fake, {
         sources: { override: { "Catalog.Missing": factory } },
       })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.unknown-object" }))
     expect(factory).not.toHaveBeenCalled()
   })
 
@@ -795,10 +835,10 @@ describe("runtime core", () => {
     expect(inspectCore(core).rowCount()).toBe(0)
   })
 
-  it("refuses limits.readParallel 0 with TypeError and takes the default for undefined", () => {
+  it("refuses limits.readParallel 0 with data.limit-invalid and takes the default for undefined", () => {
     const fake = createFakeSource({ objects: OBJECTS })
     expect(() => runtimeOver(fake, { limits: { readParallel: 0 } })).toThrow(
-      TypeError
+      expect.objectContaining({ code: "data.limit-invalid" })
     )
     expect(() =>
       runtimeOver(fake, { limits: { readParallel: undefined } })
@@ -893,12 +933,12 @@ describe("residency", () => {
     const fake = createFakeSource({ objects: OBJECTS })
     expect(() =>
       runtimeOver(fake, { residency: { "Catalog.Nope": "full" } })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.unknown-object" }))
     expect(() =>
       runtimeOver(fake, {
         residency: { [TASK]: "both" as unknown as "full" },
       })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.residency-invalid" }))
   })
 })
 

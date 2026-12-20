@@ -5011,14 +5011,16 @@ export async function runModelOn(
       }
       case "rehydrate":
         // Журнал мутацій у знімок не йде: `dehydrate` після запису — помилка
-        // host-а (`TypeError`), тож крок виконується лише з порожнім журналом.
+        // host-а (`data.dehydrate-after-write`), тож крок виконується лише з порожнім журналом.
         if (closed !== undefined) break
         if (inspect.serviceSizes().journal > 0) {
           let refused = false
           try {
             core.dehydrate()
           } catch (error) {
-            refused = error instanceof TypeError
+            refused =
+              error instanceof DataError &&
+              error.code === "data.dehydrate-after-write"
           }
           if (!refused) fail(label, "dehydrate with a non-empty journal")
           break

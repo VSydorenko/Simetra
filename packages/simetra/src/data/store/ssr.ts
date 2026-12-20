@@ -1,4 +1,5 @@
 import { rightsValueSchema, type RightsSnapshot } from "simetra/model"
+import { DataError, what, type What } from "../errors"
 import type { Defects } from "./defects"
 import { heldEpoch } from "./epoch"
 import type { Form, ObjectState } from "./forms"
@@ -304,9 +305,16 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
 
 // ------------------------------------------------------------ гідратація
 
-const bad = (what: string): never => {
-  throw new TypeError(`invalid core snapshot: ${what}`)
+// Знімок — зовнішній вхід: `part` називає частину форми, а не рядки знімка
+// (імена, ключі) — вони не потрапляють у `what` (Р-871-7).
+const bad = (part: What): never => {
+  throw new DataError(
+    "data.snapshot-invalid",
+    what`hydrate: the snapshot is invalid at ${part}`
+  )
 }
+
+const unknownKind = (form: Form | undefined) => form
 
 const isRecord = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x)
@@ -319,16 +327,16 @@ const isInt = (x: unknown): x is number =>
 
 function parseCursor(raw: unknown): WindowCursor {
   if (!isRecord(raw) || !isRecord(raw.values) || typeof raw.key !== "string")
-    return bad("a window cursor")
+    return bad(what`a window cursor`)
   return { values: raw.values, key: raw.key }
 }
 
 function parseLower(raw: unknown): WindowLower {
-  if (!isRecord(raw)) return bad("a page lower bound")
+  if (!isRecord(raw)) return bad(what`a page lower bound`)
   if (raw.kind === "start") return { kind: "start" }
   if (raw.kind === "after" || raw.kind === "from")
     return { kind: raw.kind, cursor: parseCursor(raw.cursor) }
-  return bad("a page lower bound")
+  return bad(what`a page lower bound`)
 }
 
 /**
@@ -341,7 +349,7 @@ export function parseRightsPart(
   if (raw === undefined) return undefined
   const parsed = rightsValueSchema.safeParse(raw)
   if (!parsed.success || parsed.data.snapshot === undefined)
-    return bad("rights")
+    return bad(what`rights`)
   return {
     rightsVersion: parsed.data.rightsVersion,
     snapshot: parsed.data.snapshot,
@@ -371,23 +379,23 @@ function parseSlot(
   const { keyName, versionName } = o.entry
   if (Array.isArray(raw)) {
     const [values, extra = {}] = raw as [unknown, unknown?]
-    if (!isRecord(values) || !isRecord(extra)) return bad("a row slot")
+    if (!isRecord(values) || !isRecord(extra)) return bad(what`a row slot`)
     const key = values[keyName]
     const version = values[versionName]
     if (typeof key !== "string" || typeof version !== "number")
-      return bad("a row without its key or version")
+      return bad(what`a row without its key or version`)
     const own = extra.epoch === undefined ? epoch : extra.epoch
-    if (!isEpoch(own)) return bad("a row epoch")
+    if (!isEpoch(own)) return bad(what`a row epoch`)
     const lazy = extra.lazy ?? {}
     const lazyIn = extra.lazyIn ?? {}
-    if (!isRecord(lazy) || !isRecord(lazyIn)) return bad("lazy fields")
+    if (!isRecord(lazy) || !isRecord(lazyIn)) return bad(what`lazy fields`)
     const lazyVersions = new Map<string, number>()
     const lazyOwn = new Map<string, string | null>()
     for (const [field, v] of Object.entries(lazy)) {
-      if (typeof v !== "number") return bad("a lazy field version")
+      if (typeof v !== "number") return bad(what`a lazy field version`)
       lazyVersions.set(field, v)
       const e = lazyIn[field]
-      if (e !== undefined && !isEpoch(e)) return bad("a lazy field epoch")
+      if (e !== undefined && !isEpoch(e)) return bad(what`a lazy field epoch`)
       lazyOwn.set(field, e === undefined ? own : e)
     }
     const restored: RestoredRow = {
@@ -403,9 +411,11 @@ function parseSlot(
     }
     return restored
   }
-  if (!isRecord(raw) || typeof raw.key !== "string") return bad("a row slot")
+  if (!isRecord(raw) || typeof raw.key !== "string")
+    return bad(what`a row slot`)
   const scope = raw.scope
-  if (scope !== null && typeof scope !== "string") return bad("a slot scope")
+  if (scope !== null && typeof scope !== "string")
+    return bad(what`a slot scope`)
   if (raw.state === "removed") {
     const restored: RestoredRow = {
       key: raw.key,
@@ -435,35 +445,35 @@ function parseSlot(
     }
     return restored
   }
-  return bad("a slot state")
+  return bad(what`a slot state`)
 }
 
-function parseRuns(raw: unknown, keys: readonly Key[], what: string): Key[] {
+function parseRuns(raw: unknown, keys: readonly Key[], part: What): Key[] {
   if (raw === undefined) return []
-  if (!Array.isArray(raw) || raw.length % 2 !== 0) return bad(what)
+  if (!Array.isArray(raw) || raw.length % 2 !== 0) return bad(part)
   const out: Key[] = []
   for (let i = 0; i < raw.length; i += 2) {
     const start: unknown = raw[i]
     const length: unknown = raw[i + 1]
     if (!isInt(start) || !isInt(length) || start + length > keys.length)
-      return bad(what)
+      return bad(part)
     for (let at = start; at < start + length; at++) out.push(keys[at]!)
   }
   return out
 }
 
 function parseWindow(raw: unknown, layout: readonly Key[]): WindowState {
-  if (!isRecord(raw) || !Array.isArray(raw.pages)) return bad("a window")
+  if (!isRecord(raw) || !Array.isArray(raw.pages)) return bad(what`a window`)
   let from = 0
   const pages = (raw.pages as unknown[]).map((page) => {
     if (!isRecord(page) || !isInt(page.size) || !isInt(page.generation))
-      return bad("a window page")
+      return bad(what`a window page`)
     const keys = layout.slice(from, from + page.size)
     from += page.size
-    if (keys.length !== page.size) return bad("a window page size")
+    if (keys.length !== page.size) return bad(what`a window page size`)
     return { keys, lower: parseLower(page.lower), generation: page.generation }
   })
-  if (from !== layout.length) return bad("window pages and layout differ")
+  if (from !== layout.length) return bad(what`window pages and layout differ`)
   if (
     !isInt(raw.chain) ||
     !isInt(raw.generation) ||
@@ -471,7 +481,7 @@ function parseWindow(raw: unknown, layout: readonly Key[]): WindowState {
     typeof raw.atStart !== "boolean" ||
     !isRecord(raw.frontier)
   )
-    return bad("a window")
+    return bad(what`a window`)
   const { after, before } = raw.frontier
   return {
     pages,
@@ -495,17 +505,17 @@ export function parseSnapshot(
   ctx: SsrContext,
   snapshot: CoreSnapshot
 ): ParsedSnapshot {
-  if (!isRecord(snapshot) || snapshot.format !== 1) return bad("format")
+  if (!isRecord(snapshot) || snapshot.format !== 1) return bad(what`format`)
   const { objects: rawObjects, sections: rawSections, subsets } = snapshot
   if (
     !isRecord(rawObjects) ||
     !isRecord(rawSections) ||
     !Array.isArray(subsets)
   )
-    return bad("shape")
-  if (subsets.length > ctx.limits.viewsMax) return bad("too many views")
+    return bad(what`shape`)
+  if (subsets.length > ctx.limits.viewsMax) return bad(what`too many views`)
   const objectOf = (name: string): ObjectState =>
-    ctx.objects.get(name) ?? bad(`unknown object ${name}`)
+    ctx.objects.get(name) ?? bad(what`an object outside the catalog`)
 
   const rows: [ObjectState, RestoredRow][] = []
   const keysOf = new Map<ObjectName, readonly Key[]>()
@@ -516,12 +526,13 @@ export function parseSnapshot(
       !isEpoch(group.epoch) ||
       !Array.isArray(group.slots)
     )
-      return bad(`objects.${name}`)
+      return bad(what`object group`)
     const keys: Key[] = []
     const seen = new Set<Key>()
     for (const raw of group.slots as unknown[]) {
       const row = parseSlot(o, raw, group.epoch)
-      if (seen.has(row.key)) return bad(`a key twice in ${name}`)
+      if (seen.has(row.key))
+        return bad(what`row slots (a key twice in an object)`)
       seen.add(row.key)
       keys.push(row.key)
       rows.push([o, row])
@@ -535,36 +546,41 @@ export function parseSnapshot(
     state: Omit<AdoptedView, "at">
   }[] = []
   for (const raw of subsets as unknown[]) {
-    if (!isRecord(raw) || !isRecord(raw.spec)) return bad("a view")
+    if (!isRecord(raw) || !isRecord(raw.spec)) return bad(what`a view`)
     const sub = raw as unknown as SubsetSnapshot
-    let form: Form
+    let made: Form | undefined
     try {
-      form = ctx.registry.formOf(sub.spec)
+      made = ctx.registry.formOf(sub.spec)
     } catch {
-      return bad("a view form")
+      return bad(what`a view form`)
     }
-    if (forms.has(form.specKey)) return bad("a view twice")
+    // `kind` знімка поза набором форм: `formOf` не кидає, а повертає
+    // `undefined`; без цієї перевірки `specKey` дав би нативний `TypeError`.
+    const form = unknownKind(made)
+    if (form === undefined) return bad(what`a view form`)
+    if (forms.has(form.specKey)) return bad(what`a view twice`)
     forms.set(form.specKey, { form, raw: sub })
     const { spec } = form
     const keys = keysOf.get(form.object.name) ?? []
-    const layout = parseRuns(sub.layout, keys, "a layout")
-    const unshown = parseRuns(sub.unshown, keys, "an unshown list")
+    const layout = parseRuns(sub.layout, keys, what`layout`)
+    const unshown = parseRuns(sub.unshown, keys, what`unshown list`)
     if (
       new Set([...layout, ...unshown]).size !==
       layout.length + unshown.length
     )
-      return bad("a row twice in a view")
+      return bad(what`a row twice in a view`)
     if (spec.kind === "section" && (layout.length > 0 || unshown.length > 0))
-      return bad("rows in a section view")
+      return bad(what`rows in a section view`)
     if (spec.kind === "card" && (unshown.length > 0 || layout.length > 1))
-      return bad("a card with several rows")
+      return bad(what`a card with several rows`)
     if (spec.kind === "card" && layout.length === 1 && layout[0] !== spec.key)
-      return bad("a card of another key")
+      return bad(what`a card of another key`)
     const listed = spec.kind === "full" || spec.kind === "window"
-    if (sub.window !== undefined && !listed) return bad("a window of a view")
+    if (sub.window !== undefined && !listed)
+      return bad(what`a window of a view`)
     if (spec.kind === "window" && sub.window === undefined)
-      return bad("a window without pages")
-    if (listed && typeof sub.atEnd !== "boolean") return bad("atEnd")
+      return bad(what`a window without pages`)
+    if (listed && typeof sub.atEnd !== "boolean") return bad(what`atEnd`)
     const ownerStates = [
       "synced",
       "pending",
@@ -578,7 +594,7 @@ export function parseSnapshot(
       sub.ownerState !== undefined &&
       (spec.kind !== "section" || !ownerStates.includes(sub.ownerState))
     )
-      return bad("an owner state")
+      return bad(what`an owner state`)
     parsedSubsets.push({
       form,
       state: {
@@ -598,9 +614,9 @@ export function parseSnapshot(
   const sections: ParsedSnapshot["sections"][number][] = []
   for (const [name, list] of Object.entries(rawSections)) {
     const o = objectOf(name)
-    if (!Array.isArray(list)) return bad(`sections.${name}`)
+    if (!Array.isArray(list)) return bad(what`section group`)
     for (const raw of list as unknown[]) {
-      if (!isRecord(raw)) return bad("a section")
+      if (!isRecord(raw)) return bad(what`a section`)
       const section = o.entry.tabularSections.find(
         (s) => s.name === raw.section
       )
@@ -613,7 +629,7 @@ export function parseSnapshot(
         typeof raw.complete !== "boolean" ||
         (raw.scope !== null && typeof raw.scope !== "string")
       )
-        return bad("a section")
+        return bad(what`a section`)
       const owner = raw.owner
       // Рядки ТЧ без вигляду, що їх тримає, лишились би в сховищі назавжди.
       const held = [...forms.values()].some(
@@ -623,11 +639,11 @@ export function parseSnapshot(
           spec.owner === owner &&
           spec.section === section.name
       )
-      if (!held) return bad("lines of a section nobody holds")
+      if (!held) return bad(what`lines of a section nobody holds`)
       const lines: SectionLine[] = (raw.lines as unknown[]).map((values) => {
         const key = isRecord(values) ? values[section.keyName] : undefined
         if (!isRecord(values) || typeof key !== "string")
-          return bad("a section line")
+          return bad(what`a section line`)
         return { key, values }
       })
       sections.push({
