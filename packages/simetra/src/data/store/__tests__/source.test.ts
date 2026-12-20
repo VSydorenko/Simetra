@@ -1400,6 +1400,7 @@ describe("CoreSource: run and version", () => {
         code: "command.conflict",
         reason: "version",
         currentVersion: next,
+        fate: "not_applied",
       },
     })
   })

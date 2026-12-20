@@ -57,8 +57,12 @@ describe("ok only from the attempt's own run, which carries every given field (�
     reason: "fields",
     fate: "not_applied",
   }
-  // Та сама відмова від CAS сервера (фейк долі ще не ставить).
-  const refusedByServer = { code: "command.conflict", reason: "fields" }
+  // Та сама відмова від CAS сервера: транзакція з відкатом.
+  const refusedByServer = {
+    code: "command.conflict",
+    reason: "fields",
+    fate: "not_applied",
+  }
   const both = (version: number) => ({
     expectedVersion: version,
     baseValues: { title: "t1", notes: "body 1" },
