@@ -329,6 +329,24 @@ describe("unknown keys at depth (Б6)", () => {
   })
 })
 
+// Б7: ім'я компонента й ключ слота — ім'я коду, а не шлях, URL чи довільний
+// рядок: його резолвить реєстр коду за іменем.
+describe("code names in component and slot (Б7)", () => {
+  const paths = (elements: unknown) => issues(elements).map((i) => i.path)
+
+  it.each(["../x", "a/b", "a.b", "https://x", "bad name"])(
+    "rejects %j as a component name and as a slot key",
+    (bad) => {
+      expect(
+        paths([{ ...(make("component") as object), component: bad }])
+      ).toContainEqual(["elements", 0, "component"])
+      expect(paths([{ ...(make("slot") as object), key: bad }])).toContainEqual(
+        ["elements", 0, "key"]
+      )
+    }
+  )
+})
+
 describe("form limits", () => {
   it("accepts the maximum depth and element count", () => {
     expect(issues(nest(FORM_DEPTH_MAX + 1))).toEqual([])

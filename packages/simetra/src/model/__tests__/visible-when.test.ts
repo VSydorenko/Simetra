@@ -88,8 +88,13 @@ describe("visibleWhen", () => {
     expect(
       rulesOf({ and: Array.from({ length: FILTER_NODES_MAX }, () => leaf()) })
     ).toEqual(["condition.limits"])
-    // Вороже дерево не доходить до рекурсивного розбору.
-    expect(rulesOf(nested(5000))).toEqual(["condition.limits"])
+    // Вороже дерево не доходить до рекурсивного розбору: сторожовий ключ на
+    // кожному рівні дав би unrecognized_keys, якби межу перевіряли після.
+    const hostile = (depth: number): unknown =>
+      depth === 1
+        ? { ...leaf(), bogus: 1 }
+        : { not: hostile(depth - 1), bogus: 1 }
+    expect(rulesOf(hostile(5000))).toEqual(["condition.limits"])
   })
 })
 
