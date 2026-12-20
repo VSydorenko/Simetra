@@ -23,6 +23,9 @@ import { describe, expect, it } from "vitest"
  * a template `ident(\`${v}\`)`, `vs.map(ident)`, `ident.call(…)`, a local
  * variable assigned from a value. These belong to the security lens of the
  * final review.
+ * Також поза перевіркою (рішення 12 задачі 5, клас — у #899): параметр
+ * числового `enum` (його члени — числові літерали, а сирий `number` йому
+ * присвоюється) і явний параметр `this` (`ident(this)` — не ідентифікатор).
  */
 
 const DATA = join(import.meta.dirname, "..")
