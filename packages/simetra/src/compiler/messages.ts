@@ -2225,8 +2225,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `Unknown key "${p.key}"`,
     uk: (p) => `Невідомий ключ "${p.key}"`,
     hint: {
-      en: "Check the spelling against the JSON Schema of the file, or remove the key.",
-      uk: "Звірте написання з JSON Schema файлу або приберіть ключ.",
+      en: "Metadata files are strict at every depth: only keys the JSON Schema of the kind declares are allowed, and a key valid on one object is unknown on another. Fix the spelling against the schema, move the key to the object that declares it, or remove it.",
+      uk: "Файли метаданих строгі на будь-якій глибині: дозволені лише ключі, які оголошує JSON Schema виду, а ключ, чинний в одному об'єкті, в іншому невідомий. Виправте написання за схемою, перенесіть ключ в об'єкт, що його оголошує, або приберіть його.",
     },
   },
   "file.kind-mismatch": {

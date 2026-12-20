@@ -117,6 +117,56 @@ describe("messages catalog", () => {
     )
   })
 
+  it("the codes of the presentation block state what is wrong, the rule and the fix", () => {
+    const codes: RuleCode[] = [
+      "condition.value-invalid",
+      "condition.limits",
+      "form.nesting",
+      "form.limits",
+      "formLayer.add-source",
+      "formLayer.limits",
+      "command.target",
+      "command.mark",
+      "interface.name-duplicate",
+      "form.element-duplicate",
+      "interface.target-kind",
+      "file.unknown-key",
+    ]
+    const params = {
+      parent: "tab",
+      child: "tab",
+      expected: "required",
+      action: "mark",
+      element: "field",
+      attribute: "x",
+      first: "/a",
+      at: "/b",
+      role: "presentation.component",
+      kind: "Catalog",
+      name: "X",
+      key: "bogus",
+    }
+    for (const code of codes) {
+      const d = diagnostic(code, "a.meta.json", "/x", params)
+      for (const locale of ["en", "uk"] as const) {
+        const { message, hint } = localize(d, locale)
+        expect(message.trim(), `${code} ${locale} message`).not.toBe("")
+        // Підказка — точне виправлення, а не повтор повідомлення.
+        expect(hint, `${code} ${locale} hint`).toBeDefined()
+        expect(hint, `${code} ${locale} hint`).not.toBe(message)
+        expect(hint!.length, `${code} ${locale} hint`).toBeGreaterThan(20)
+      }
+    }
+    // Правило й виправлення невідомого ключа називає сама підказка.
+    const unknown = localize(
+      diagnostic("file.unknown-key", "a.meta.json", "/x", { key: "bogus" }),
+      "en"
+    )
+    expect(unknown.message).toBe('Unknown key "bogus"')
+    expect(unknown.hint).toContain("strict")
+    expect(unknown.hint).toContain("move the key")
+  })
+
   it("saveMode.reopen-autosave states the rule and the fix in both locales", () => {
     const entry = MESSAGES["saveMode.reopen-autosave"]
     const params = { kind: "Document", object: "Invoice" }
