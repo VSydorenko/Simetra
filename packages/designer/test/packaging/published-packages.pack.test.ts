@@ -172,6 +172,8 @@ describe("simetra", () => {
         "src/data/errors.ts",
         "src/data/runtime/handle.ts",
         "src/data/store/mutation-status.ts",
+        // Без стану, одна копія: залежність `closed-mutation` (`notSent`).
+        "src/data/store/write-fate.ts",
         "src/data/store/closed-mutation.ts",
       ],
       "channel-grant": ["src/server/signals/grant.ts"],

@@ -543,6 +543,7 @@ export function throughCases(target: Targets, port: Port): void {
     const rt = await runtime(a, fromPgPool(port(a)))
     expect(await refusal(rt.run(sessionOf(creator), op))).toEqual({
       code: "command.invalid",
+      fate: "not_applied",
       object: ORGANIZATION,
       ...error,
     })
@@ -717,6 +718,7 @@ export function throughCases(target: Targets, port: Port): void {
     const auditor = randomUUID()
     expect(await refusal(run(TENANT_AUDITOR_ID, auditor))).toEqual({
       code: "command.forbidden",
+      fate: "not_applied",
       reason: "escalation",
     })
     const { rows } = await b.owner.query(
