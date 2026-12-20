@@ -353,3 +353,7 @@ export const seededRandom = () => {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
 }
+
+/** Значення порівнюються як їх звіряє сервер: `null` і відсутнє — одне. */
+export const same = (a: unknown, b: unknown) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null)

@@ -18,7 +18,7 @@ import type {
   Values,
 } from "../types"
 import { REREAD_TIMEOUT_MS } from "../writer"
-import { isValued, type AnyMutationStatus } from "./core-support"
+import { isValued, same, type AnyMutationStatus } from "./core-support"
 
 /*
  * Модель запису ядра: власний журнал викликів моделі й спроб, які вони дали.
@@ -306,10 +306,6 @@ export function resetWriteCounters() {
 /** The Ж3 states no check of the property saw. */
 export const unseenJournalStates = () =>
   JOURNAL_STATES.filter((state) => writeCounters.states[state] === 0)
-
-/** Значення порівнюються як їх звіряє сервер: `null` і відсутнє — одне. */
-const same = (a: unknown, b: unknown) =>
-  JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
 /** What the write model reads from the run it judges. */
 export interface WriteModelDeps {

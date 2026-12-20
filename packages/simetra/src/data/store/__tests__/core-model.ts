@@ -104,6 +104,13 @@ import {
 } from "./journal-model"
 import { coreJournalJudges } from "./core-model-judged"
 import {
+  createdRowOf,
+  ownCreateSlots,
+  placedExcused,
+  placedFirst,
+  placedRowOf,
+} from "./own-create-placement"
+import {
   T,
   SCOPES,
   KEYS,
@@ -1909,10 +1916,7 @@ export async function runModelOn(
   // Власні `create`, що осіли `ok` за крок: склад їх судить
   // перевірка стабільності цього кроку.
   const ownPlaced: { key: Key }[] = []
-  // Рядок, який повернула відповідь `run` фейка власному `create`: джерело
-  // факту розміщення — публічне (відповідь сервера й склад вигляду), а не
-  // сховище ядра чи `settled.rows`, які модель судить окремо (§5.8 спеки
-  // станів хоста).
+  // Рядок відповіді `run` фейка власному `create` (`createdRowOf`).
   const createdRows = new Map<WriteCall, ServerRow | undefined>()
   // `run`, що дійшли до порту запису: помилка викликача їх не шле.
   let runsArrived = 0
@@ -2131,15 +2135,11 @@ export async function runModelOn(
         // моделі — репліка читання чи база до першого перемикання.
         const raw = value as Record<string, unknown>
         if (raw.epoch === null) value = { ...raw, epoch: primaryEpoch }
-        // Версія рядка створення — з `changes` відповіді: рядок фейка на ту
-        // мить і є рядком відповіді `run`.
-        if (creating) {
-          const [change] = (raw.changes ?? []) as { version: number }[]
+        if (creating)
           createdRows.set(
             made,
-            change === undefined ? undefined : fake.row(TASK, k, change.version)
+            createdRowOf(raw, (at) => fake.row(TASK, k, at))
           )
-        }
         // Відповідь скасованої спроби чи після `close` показати не можна.
         if (!attempt!.cancelled && closed === undefined) {
           attempt!.runVersion = fake.row(TASK, k)!.version
@@ -2206,12 +2206,7 @@ export async function runModelOn(
     // осідання, до будь-якої наступної події, тож «першим» судиться саме
     // там, а не на перевірці кроку.
     let atSettle: Map<number, readonly Key[]> | undefined
-    // Вигляди, де рядок створення в мить осідання видимий, з показаними
-    // значеннями (§5.3: значення розміщення — лише з видимого слота).
-    const shownAt = new Map<number, Values>()
-    // Слот рядка створення в мить осідання схований чи `removed` хоч в одному
-    // вигляді: `settled.rows` тоді значень не несе (§5.8).
-    let veiled = false
+    const slots = ownCreateSlots()
     const source = statusSourceOf(mutation)
     const stop = source?.subscribe(() => {
       if (source!.status().state !== "settled" || atSettle !== undefined) return
@@ -2226,45 +2221,25 @@ export async function runModelOn(
       if (closed === undefined)
         for (const [v, spec] of SPECS.entries())
           if (isPlaced(spec))
-            for (const row of handles[v]!.getSnapshot().rows) {
-              if (row.key !== made.key) continue
-              const values = shownValues(row)
-              if (values !== undefined) shownAt.set(v, values)
-              else veiled = true
-            }
+            slots.see(made.key, v, handles[v]!.getSnapshot().rows)
     })
     void mutation.settled.then((result) => {
       stop?.()
       if (!result.ok) return
       const answered = result.rows[0]
       ownPlaced.push({ key: made.key })
-      // §5.8: рядок, схований чи `removed` у мить осідання, `settled` не
-      // віддає.
-      if (veiled && answered !== undefined)
-        asyncViolations.push(
-          `${made.key}: settled rows gives the values of a hidden or removed row`
-        )
-      // І навпаки: видимий розміщений слот `settled` віддає — §5.8 знімає
-      // рядок лише схованого чи `removed` слота.
-      if (shownAt.size > 0 && !veiled && answered === undefined)
-        asyncViolations.push(
-          `${made.key}: own create placed visible, settled rows has no row`
-        )
+      slots.judgeSettledRows(made.key, answered, (m) => asyncViolations.push(m))
       if (atSettle === undefined) {
         asyncViolations.push(
           `${made.key}: own create settled ok with no settle notification`
         )
         return
       }
-      // Розміщено — ключ у складі хоч одного вигляду в мить осідання; рядок
-      // `settled` — твердження ядра «записано», яке склад мусить підтвердити.
-      const inViews = [...atSettle.values()].some((keys) =>
-        keys.includes(made.key)
+      const row = placedRowOf(made.key, atSettle, answered, () =>
+        createdRows.get(made)
       )
-      const row =
-        inViews || answered !== undefined ? createdRows.get(made) : undefined
-      if (closed === undefined) placeCreated(made.key, shownAt)
-      placedFirst(made.key, row, atSettle)
+      if (closed === undefined) placeCreated(made.key, slots.shownAt)
+      placedFirst(made.key, row, atSettle, (m) => asyncViolations.push(m))
     })
   }
 
@@ -2923,67 +2898,6 @@ export async function runModelOn(
     }
   }
   if (preloaded) noteGens(true)
-
-  /**
-   * Власний `create` (§7.1, інваріант 19): рядок відповіді `run`, який
-   * склад прийняв (ключ у складі в мить осідання) чи який `settled` назвав
-   * записаним, у `commit` осідання стає один раз першим у складі кожного
-   * живого `full` чи `window` задач, чий фільтр його приймає, і в жоден
-   * інший — зокрема схованим слотом без значень; без рядка (епоха чи пара,
-   * поховані від старту) — ні в який. Судить склад у мить осідання; лічильник — лише вигляди, де поряд є
-   * інші рядки (лише там «першим» щось розрізняє).
-   */
-  const placedFirst = (
-    key: Key,
-    row: ServerRow | undefined,
-    atSettle: ReadonlyMap<number, readonly Key[]>
-  ) => {
-    for (const [v, keys] of atSettle) {
-      const spec = SPECS[v]!
-      const accepts =
-        (spec.kind === "full" || spec.kind === "window") &&
-        spec.object === TASK &&
-        row !== undefined &&
-        acceptsFilter(spec, row.values)
-      const count = keys.filter((k) => k === key).length
-      if (!accepts) {
-        if (count > 0)
-          asyncViolations.push(
-            `view ${v}: own create ${key} entered, not accepted`
-          )
-        continue
-      }
-      if (count !== 1 || keys[0] !== key)
-        asyncViolations.push(
-          `view ${v}: own create ${key} not once first in ${keys.join()}`
-        )
-      else if (keys.length > 1) writeCounters.placed++
-    }
-  }
-
-  /**
-   * Перевірка кроку: власне створення — дія користувача (§6.5), тож його
-   * рядок спереду складу виправданий; ключ двічі в складі — червоний.
-   * Повертає склад без таких рядків.
-   */
-  const placedExcused = (
-    label: string,
-    v: number,
-    was: readonly Key[],
-    now: readonly Key[],
-    placed: readonly { key: Key }[]
-  ) => {
-    if (new Set(now).size !== now.length)
-      fail(label, `view ${v}: a key twice in ${now.join()}`)
-    let rest = now
-    while (
-      rest.length > 0 &&
-      !was.includes(rest[0]!) &&
-      placed.some((p) => p.key === rest[0])
-    )
-      rest = rest.slice(1)
-    return rest
-  }
 
   /**
    * Суд власного запису (§6.5 «Суд власного запису», інваріант 19): ключ із
