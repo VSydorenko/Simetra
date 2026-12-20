@@ -13,6 +13,7 @@ import {
 import {
   createDataRuntime,
   createServerFunctionAdapter,
+  mutationStatus,
   writerOf,
   type DataLogEntry,
   type DataRuntime,
@@ -1540,12 +1541,22 @@ describe("version check and the stale mark (client-data «Звірка сумі�
       })
     )
     const m = core.update(TASK, key(1), { title: "x" }, { expectedVersion: 1 })
-    // Рантайм закривається раніше, ніж відповідь доходить до спроби: її
-    // осідає закриття (доля «передано без відповіді»); власну долю запиту
-    // перевіряє тест обгортки `send` нижче.
-    expect(await m.settled).toMatchObject({
+    // Відоме обмеження (П4-B §7.3): відповідь `session-changed` закриває
+    // рантайм до осідання спроби, тож її осідає закриття як «передано без
+    // відповіді» — `unknown`, а не `not_applied` сервера. Напрям безпечний:
+    // сесію закрито, повтору немає. Власну долю запиту несе відмова `send`
+    // (`runtime-fate.test.ts`).
+    expect(await m.settled).toEqual({
       ok: false,
-      error: { code: "command.unauthenticated", reason: "session-changed" },
+      error: {
+        code: "command.unauthenticated",
+        reason: "session-changed",
+        fate: "unknown",
+      },
+    })
+    expect(mutationStatus(m)).toMatchObject({
+      state: "dropped",
+      error: { fate: "unknown" },
     })
     await settle()
     expect(runtime.disposed).toBe(true)
