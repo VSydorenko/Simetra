@@ -249,24 +249,32 @@ export class CommandFailure extends Error {
   }
 }
 
-// Єдине місце, що звужує поле `fate` помилки до `WriteFate` (спека журналу
-// «Сервер» §5.3): хибне `not_applied` дає дубль запису, тож будь-яке значення
-// поза `WRITE_FATES` — `unknown`. Сервер, агент і маршрути шаблону беруть цю
-// функцію; власну копію звуження в `src/server` забороняє лінт
-// (`eslint.write-fate.js`).
+// Єдине місце, що звужує поле `fate` до `WriteFate` (спека журналу «Сервер»
+// §5.3): хибне `not_applied` дає дубль запису, тож будь-яке значення поза
+// `WRITE_FATES` — `unknown`. Його беруть `thrownFate` (сервер, агент і
+// маршрути шаблону) і клієнт шаблону, що читає відповідь; власну копію
+// звуження в `src/server` забороняє лінт (`eslint.write-fate.js`).
+/**
+ * Fate of a value read from the outside (an answer body, a thrown error's
+ * field): a member of `WRITE_FATES` as is, anything else — missing, foreign —
+ * `unknown`, the write may stand. Never throws.
+ */
+export function wireFate(value: unknown): WriteFate {
+  return (WRITE_FATES as readonly unknown[]).includes(value)
+    ? (value as WriteFate)
+    : "unknown"
+}
+
 /**
  * Fate of a value a write method rejected with, after the request was handed
- * to it: the `fate` of a `CommandFailure` when it is a member of
- * `WRITE_FATES`, otherwise `unknown` — the write may stand. Never throws: a
- * revoked `Proxy` or a getter that throws reads as `unknown`.
+ * to it: the `fate` of a `CommandFailure` read through {@link wireFate}. Never
+ * throws: a revoked `Proxy` or a getter that throws reads as `unknown`.
  */
 export function thrownFate(error: unknown): WriteFate {
   try {
-    const fate: unknown =
+    return wireFate(
       error instanceof CommandFailure ? error.error.fate : undefined
-    return (WRITE_FATES as readonly unknown[]).includes(fate)
-      ? (fate as WriteFate)
-      : "unknown"
+    )
   } catch {
     return "unknown"
   }

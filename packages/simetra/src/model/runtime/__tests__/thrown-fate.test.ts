@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { CommandFailure, thrownFate } from "../errors"
+import { CommandFailure, thrownFate, wireFate } from "../errors"
 
 // Єдине звуження `fate` (спека журналу «Сервер» §5.3): чуже значення, виняток
 // без поля й пастка читання — `unknown`, ніколи `not_applied`.
@@ -33,5 +33,21 @@ describe("thrownFate", () => {
     ],
   ])("%s gives %s", (_, expected, make) => {
     expect(thrownFate(make())).toBe(expected)
+  })
+})
+
+// Звуження значення з відповіді: член `WRITE_FATES` — як є, решта — `unknown`.
+describe("wireFate", () => {
+  it.each<[unknown, string]>([
+    ["applied", "applied"],
+    ["not_applied", "not_applied"],
+    ["unknown", "unknown"],
+    ["maybe", "unknown"],
+    ["NOT_APPLIED", "unknown"],
+    [{ fate: "not_applied" }, "unknown"],
+    [null, "unknown"],
+    [undefined, "unknown"],
+  ])("%o gives %s", (value, expected) => {
+    expect(wireFate(value)).toBe(expected)
   })
 })

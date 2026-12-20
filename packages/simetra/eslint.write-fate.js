@@ -2,20 +2,21 @@ import { IDENTITY_SELECTORS } from "./eslint.identity.js"
 import { STANDARD_COLUMN_SELECTORS } from "./eslint.standard-columns.js"
 
 /**
- * Поле `fate` помилки до `WriteFate` звужує лише `thrownFate` T0
- * (`src/model/runtime/errors.ts`, спека журналу «Сервер» §5.3): власна копія
- * звуження в `src/server` уже раз пропустила чуже значення, а хибне
- * `not_applied` чи `retry` за ним дає дубль запису. Правило судить форму коду,
- * не ім'я функції: поле `fate` (будь-якої форми) з `?? "unknown"` чи
- * `|| "unknown"`, `.includes(….fate)`, `case "not_applied":`, власний перелік
- * доль у масиві чи будь-яке звертання до `WRITE_FATES`.
+ * Поле `fate` помилки до `WriteFate` звужує лише `wireFate` T0 (кинуту
+ * помилку — через `thrownFate`; `src/model/runtime/errors.ts`, спека журналу
+ * «Сервер» §5.3): власна копія звуження в `src/server` уже раз пропустила
+ * чуже значення, а хибне `not_applied` чи `retry` за ним дає дубль запису.
+ * Правило судить форму коду, не ім'я функції: поле `fate` (будь-якої
+ * форми) з `?? "unknown"` чи `|| "unknown"`, `.includes(….fate)`,
+ * `case "not_applied":`, власний перелік доль у масиві чи будь-яке звертання
+ * до `WRITE_FATES`.
  * Відоме обмеження: правило ловить ідіоми запасного значення, членства й
  * `switch`, а не кожне звуження потоком керування (як-от
  * `if (f === undefined) return "unknown"`); таке тримає рев'ю.
  * Тест — `test/write-fate-lint.test.ts`.
  */
 const MESSAGE =
-  "write-fate/own-narrowing: this code narrows the fate field of an error by itself. Rule: only thrownFate of simetra/model turns a fate field into a WriteFate (a foreign value reads as unknown). Fix: call thrownFate(error) from simetra/model instead (spec tech-journal server §5.3)."
+  "write-fate/own-narrowing: this code narrows the fate field of an error by itself. Rule: only wireFate of simetra/model turns a fate field into a WriteFate (a foreign value reads as unknown). Fix: call thrownFate(error) from simetra/model for a thrown error, or wireFate(value) for a value read from an answer (spec tech-journal server §5.3)."
 
 // Селектори окремо від блоку: опції `no-restricted-syntax` flat config
 // замінює цілком, тож блок нижче несе й селектори стандартних колонок та
