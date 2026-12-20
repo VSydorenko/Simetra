@@ -141,7 +141,7 @@ Mechanisms touched: журнал запису й черга ключа (`data/st
 | Стан | Дії | Дія робить |
 | --- | --- | --- |
 | `queued`, `pending` | — | — |
-| `failed` | `retry` («Повторити»), `cancel` («Скасувати») | `retry`, `cancel` журналу — ті самі функції, що й у `RowMutation` (`overlay.ts`, `actionsOf`) |
+| `failed` | `retry` («Повторити»; лише коли T4 дає `retry` рядка: відкат і повторюваний код), `cancel` («Скасувати») | `retry`, `cancel` журналу — ті самі функції, що й у `RowMutation` (`overlay.ts`, `actionsOf`) |
 | `conflict` | `cancel` («Взяти серверне»), `overwrite` («Перезаписати») | `cancel` — як у `RowMutation`; `overwrite` — нижче |
 | `unknown` | `dismiss` («Скасувати показ») | `dismiss` журналу |
 

@@ -123,7 +123,7 @@ undefined`, `cancel: () => void`, `dismiss: () => void`. Значення й
 | Стан мутації | `RowMutation<"live">` | `RowMutation<"hidden">` | `RowMutation<"removed">` |
 | --- | --- | --- | --- |
 | `pending` | — | — | `cancel \| undefined` (залежить від: мутація чекає черги ключа — `queued` показано як `pending`, дії немає) |
-| `failed` | `retry \| undefined` (залежить від: значення мутації стерто), `cancel` | `cancel` | `cancel` |
+| `failed` | `retry \| undefined` (немає, коли значення стерто або код не з таблиці повторюваних кодів T0), `cancel` | `cancel` | `cancel` |
 | `conflict` | `cancel`, `overwrite \| undefined` (залежить від: мутація поля з базою, `server` відомий, мутація — носій поля; до #813 — завжди `undefined`) | `cancel` | `cancel` |
 | `unknown` | `dismiss` | `dismiss` | `dismiss` |
 
@@ -138,7 +138,7 @@ undefined`, `cancel: () => void`, `dismiss: () => void`. Значення й
 | `state` | `resolve: "field"` | `resolve: "row"` |
 | --- | --- | --- |
 | `queued`, `pending` | — (поля `resolve` немає) | — |
-| `failed` | `retry \| undefined`, `cancel` | — |
+| `failed` | `retry \| undefined` (немає, коли значення стерто або код не з таблиці повторюваних кодів T0), `cancel` | — |
 | `conflict` | `server`, `cancel`, `overwrite \| undefined` | `server` |
 | `unknown` | `dismiss` | — |
 
@@ -155,7 +155,7 @@ undefined`, `cancel: () => void`, `dismiss: () => void`. Значення й
 | --- | --- | --- |
 | `queued` | — | чекає черги ключа |
 | `pending` | `cancel \| undefined` (залежить від: рядок `removed`) | спроба йде або чекає результатів мутацій черги, які повторює |
-| `failed` | `error: CommandError`, `retry \| undefined` (залежить від: значення стерто, рядок `hidden` чи `removed`), `cancel` | відмова в журналі |
+| `failed` | `error: CommandError`, `retry \| undefined` (немає, коли значення стерто, рядок `hidden` чи `removed` або код не з таблиці повторюваних кодів T0), `cancel` | відмова в журналі |
 | `conflict` | `error: CommandError`, `cancel`, `overwrite \| undefined` (залежить від: як у `RowMutation<"live">`; рядок `hidden` чи `removed` — `undefined`) | відмова в журналі |
 | `unknown` | `error: CommandError`, `dismiss` | результат невідомий, мутація в журналі |
 | `refused` | `error`, `dismiss` | **відмова до журналу**: мутація не ставала в журнал — `DataError` `data.journal-full` або відмова закритого рантайму (`CommandError`, `closedError`) |
