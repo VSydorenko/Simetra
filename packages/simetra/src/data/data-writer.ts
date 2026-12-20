@@ -130,10 +130,10 @@ export interface DataWriter {
    * targets, each an independent mutation of its own key; an empty array gives
    * `[]`. Every target of a selection is validated before the first mutation
    * starts, so a synchronous error never leaves half of a selection running.
-   * `markDeletion` settles `{ ok: true, rows: [undefined] }` locally, without
-   * the transport, only when the row is confirmed, already has the requested
-   * mark and the key has no own mutation; otherwise it sends a `run` as the
-   * method does. Throws synchronously, before the transport, only for a
+   * `markDeletion` settles `{ ok: true, key, rows: [undefined] }` (`key` of
+   * the target) locally, without the transport, only when the row is
+   * confirmed, already has the requested mark and the key has no own
+   * mutation; otherwise it sends a `run` as the method does. Throws synchronously, before the transport, only for a
    * caller error. A `TypeError` states a stable code in its text: an object
    * outside the catalog (`data.perform-unknown-object`), a name that is not a
    * standard action (`data.perform-unknown-action`; custom actions arrive
