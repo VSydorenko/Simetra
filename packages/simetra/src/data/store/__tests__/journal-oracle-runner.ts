@@ -47,6 +47,7 @@ import {
   type LineField,
 } from "./journal-oracle-keys"
 import { markCall } from "./journal-oracle-mark"
+import { wireFate, type RunFact } from "./write-fate-judge"
 import type { Act, AnswerHow, Step } from "./journal-oracle-steps"
 
 /*
@@ -144,6 +145,12 @@ export interface HeldRun {
   /** Its answer never reached the core: the core holds `unknown`. */
   lost?: boolean
 }
+
+/** What the model's server did with an answered `run`: the one mapping to the fate judge's fact. */
+export const factOf = (run: HeldRun): RunFact => ({
+  applied: run.committed === true,
+  delivered: run.lost !== true,
+})
 
 /** What the views showed after a step: the public rows and lines. */
 export interface Frame {
@@ -743,8 +750,7 @@ export async function createJournalRun(options: JournalRunOptions) {
       run.reason = error.reason
       run.lost = lost
       notify("answered", run)
-      const fate = lost ? "unknown" : "not_applied"
-      reject(new CommandFailure({ ...error, fate }))
+      reject(new CommandFailure({ ...error, fate: wireFate(factOf(run)) }))
     }
     // Рядка вже немає (чужий `remove`): сервер відмовляє, як `forbidden` у `core-model.ts`.
     if (run.key !== undefined && fake.row(TASK, run.key) === undefined)

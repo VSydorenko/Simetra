@@ -10,6 +10,7 @@ import {
 } from "./journal-model"
 import { JOURNAL_MAX, KEYS } from "./journal-oracle-keys"
 import {
+  factOf,
   type ActionSnapshot,
   type CallRecord,
   type HeldRun,
@@ -272,7 +273,7 @@ export function journalWriteModel(
             )
         }
         if (bound === undefined || run.outcome === undefined) return
-        heardRun(bound.attempt, run.committed === true, run.lost !== true)
+        heardRun(bound.attempt, factOf(run))
         bound.answer = run.outcome
         bound.reason = run.reason
         bound.attempt.answer = run.outcome

@@ -40,45 +40,48 @@ export const answeredOk = (attempt: ModelAttempt | undefined) =>
   note(attempt, { applied: true, delivered: true })
 
 /**
- * The model's server ends a `run` of `attempt` with `error` and records it.
- * `command.unavailable` is the answer that never came — the transport broke,
- * after the write (`applied`) or before it — so the client holds `unknown`;
- * any other refusal comes from a rolled-back transaction — `not_applied`.
- * Returns the error as the client receives it.
+ * The core model's server ends a `run` of `attempt` with `error` and records
+ * it. `command.unavailable` is the answer that never came — the transport
+ * broke, after the write (`applied`) or before it; any other refusal is the
+ * server's answer, from a rolled-back transaction or after the commit
+ * (`applied`: the answer failed to build). The fate on the wire comes from
+ * the recorded fact, so the two never disagree. Returns the error as the
+ * client receives it.
  */
 export function refusedRun(
   attempt: ModelAttempt | undefined,
   error: CommandError,
   applied = false
 ): CommandError {
-  const lost = error.code === "command.unavailable"
-  note(attempt, { applied, delivered: !lost })
-  return { ...error, fate: lost ? "unknown" : "not_applied" }
+  const fact = { applied, delivered: error.code !== "command.unavailable" }
+  note(attempt, fact)
+  return { ...error, fate: wireFate(fact) }
+}
+
+/** The oracle runner's own record of a `run` it ended (the fact its wire fate came from). */
+export const heardRun = (attempt: ModelAttempt | undefined, fact: RunFact) =>
+  note(attempt, fact)
+
+/** The fate a delivered answer carries, or the client's `unknown` for a lost one. */
+export function wireFate(fact: RunFact): WriteFate {
+  if (!fact.delivered) return "unknown"
+  return fact.applied ? "applied" : "not_applied"
 }
 
 /**
- * The oracle runner's own record of a `run` it ended: `delivered` with the
- * fate it put on the wire, or lost.
- */
-export const heardRun = (
-  attempt: ModelAttempt | undefined,
-  applied: boolean,
-  delivered: boolean
-) => note(attempt, { applied, delivered })
-
-/**
  * The fate the client must hold for the refusal of `attempt`: its last
- * `run`'s — `unknown` without an answer, else `applied` or `not_applied`; no
- * `run` at all — a local refusal, nothing sent (`not_applied`).
+ * `run`'s — `unknown` without an answer, else `applied` or `not_applied`.
+ * No `run` at all — a local refusal, nothing sent (`not_applied`); a `run`
+ * sent without a recorded fact is a gap of the model, judged `unknown`
+ * (never toward `retry`).
  */
 const heldFate = (attempt: ModelAttempt): WriteFate =>
-  fateOfRun(facts.get(attempt)?.at(-1))
+  fateOfRun(facts.get(attempt)?.at(-1), attempt.sent)
 
-/** The fate the client holds after the last `run` of an attempt (`undefined` — none sent). */
-function fateOfRun(last: RunFact | undefined): WriteFate {
-  if (last === undefined) return "not_applied"
-  if (!last.delivered) return "unknown"
-  return last.applied ? "applied" : "not_applied"
+/** The fate the client holds after the last `run` of an attempt. */
+function fateOfRun(last: RunFact | undefined, sent: boolean): WriteFate {
+  if (last === undefined) return sent ? "unknown" : "not_applied"
+  return wireFate(last)
 }
 
 /** A `run` of one of `attempts` wrote on the server. */
@@ -101,11 +104,18 @@ export const judgedState = (
 
 /** `retry` of a `failed` refusal: nothing written and the code retryable (Р-880-6). */
 export const judgedRetry = (attempt: ModelAttempt, code: string) =>
-  retryAfter(facts.get(attempt)?.at(-1), code)
+  heldFate(attempt) === "not_applied" && RETRYABLE.has(code)
 
-/** The same over the last `run` of the attempt as the oracle runner records it. */
-export const retryAfter = (last: RunFact | undefined, code: string) =>
-  fateOfRun(last) === "not_applied" && RETRYABLE.has(code)
+/**
+ * The same over the `run`s of the attempt as the oracle runner records them
+ * (`undefined` — not answered yet).
+ */
+export const retryAfter = (
+  runs: readonly (RunFact | undefined)[],
+  code: string
+) =>
+  fateOfRun(runs.at(-1), runs.length > 0) === "not_applied" &&
+  RETRYABLE.has(code)
 
 /**
  * A `retry` offered over a write that stands would write it twice: judged

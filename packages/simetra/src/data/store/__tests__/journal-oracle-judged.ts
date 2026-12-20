@@ -41,6 +41,7 @@ import {
 } from "./journal-verdict"
 import { KEYS } from "./journal-oracle-keys"
 import {
+  factOf,
   type ActionSnapshot,
   type CallMethod,
   type CallRecord,
@@ -478,17 +479,10 @@ export function journalJudges(): JournalJudges {
         retryable: () => {
           const m = c.attempts[c.attempts.length - 1]
           const result = m === undefined ? undefined : c.results.get(m)
-          const last = c.runs.slice(attemptFrom.get(c) ?? 0).at(-1)
-          return (
-            result?.ok === false &&
-            retryAfter(
-              last && {
-                applied: last.committed === true,
-                delivered: last.lost !== true,
-              },
-              result.error.code
-            )
-          )
+          const runs = c.runs
+            .slice(attemptFrom.get(c) ?? 0)
+            .map((r) => (r.outcome === undefined ? undefined : factOf(r)))
+          return result?.ok === false && retryAfter(runs, result.error.code)
         },
       }
     }
