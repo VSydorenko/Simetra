@@ -10,6 +10,7 @@ import {
   STANDARD_ACTIONS,
   actionRequires,
   closeRequires,
+  TWO_WAY_ACTIONS,
 } from "../kinds/actions"
 import {
   PLATFORM_ACTIONS,
@@ -239,5 +240,43 @@ describe("provisionPrincipal", () => {
   it("is in no kind's own vocabulary", () => {
     const actions = KIND_REGISTRY.Catalog.actions(minimalCatalog)
     expect(actions.map((a) => a.name)).not.toContain("provisionPrincipal")
+  })
+})
+
+describe("TWO_WAY_ACTIONS", () => {
+  // Факт читається з визначень дій; тест звіряє його з діями кожного виду.
+  const samples = (
+    [
+      ["Catalog", minimalCatalog],
+      ["Document", minimalDocument],
+      ["Constant", minimalConstant],
+    ] as const
+  ).flatMap(([kind, obj]) => KIND_REGISTRY[kind].actions(obj))
+
+  it("holds exactly the actions with a transition and no direction", () => {
+    const twoWay = new Set(
+      samples
+        .filter(
+          (a) =>
+            a.transition !== undefined &&
+            a.transition.from === undefined &&
+            a.transition.to === undefined
+        )
+        .map((a) => a.name)
+    )
+    expect([...TWO_WAY_ACTIONS].sort()).toEqual([...twoWay].sort())
+    expect(TWO_WAY_ACTIONS.size).toBeGreaterThan(0)
+  })
+
+  it("names no action that has a direction or no transition", () => {
+    for (const action of samples) {
+      if (
+        action.transition?.from !== undefined ||
+        action.transition?.to !== undefined ||
+        action.transition === undefined
+      ) {
+        expect(TWO_WAY_ACTIONS.has(action.name), action.name).toBe(false)
+      }
+    }
   })
 })

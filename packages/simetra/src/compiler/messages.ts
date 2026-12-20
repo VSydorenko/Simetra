@@ -1245,6 +1245,36 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Сплющіть вкладені групи або винесіть частину елементів у компонент.",
     },
   },
+  "command.target": {
+    en: () =>
+      "An interface command has a wrong set of keys: it names exactly one of action, handler and standard",
+    uk: () =>
+      "Команда інтерфейсу має хибний набір ключів: вона називає рівно один з action, handler і standard",
+    hint: {
+      en: "Use action for a standard or custom action, handler (with optional requires and writes) for a client handler, standard (with mark or removed) to move or remove a standard command; placement and title are required unless the command is removed. A command carries no rights of its own.",
+      uk: "Для стандартної чи кастомної дії — action, для клієнтського обробника — handler (з необов'язковими requires і writes), щоб перенести чи прибрати стандартну команду — standard (з mark або removed); placement і title обов'язкові, якщо команду не прибрано. Власних прав команда не має.",
+    },
+  },
+  "command.mark": {
+    en: (p) =>
+      p.expected === "required"
+        ? `A standard command "${p.action ?? "?"}" goes both ways and needs mark`
+        : `A standard command "${p.action ?? "?"}" has one direction and takes no mark`,
+    uk: (p) =>
+      p.expected === "required"
+        ? `Стандартна команда "${p.action ?? "?"}" діє в обидва боки й потребує mark`
+        : `Стандартна команда "${p.action ?? "?"}" діє в один бік і не бере mark`,
+    hint: {
+      en: (p) =>
+        p.expected === "required"
+          ? 'Declare two commands: "mark": true sets the mark, "mark": false clears it.'
+          : 'Remove the "mark" key: the direction of this action is fixed.',
+      uk: (p) =>
+        p.expected === "required"
+          ? 'Оголосіть дві команди: "mark": true ставить позначку, "mark": false знімає її.'
+          : 'Приберіть ключ "mark": напрямок цієї дії сталий.',
+    },
+  },
   "customTable.column-type": {
     en: (p) =>
       `Field "${p.field}" does not fit the column type form (logical type, PgEnum or Raw)`,

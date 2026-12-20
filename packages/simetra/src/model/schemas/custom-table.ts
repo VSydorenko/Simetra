@@ -1,4 +1,6 @@
 import { z } from "zod"
+import { presentationFlagsShape } from "./attribute"
+import { presentationSchema } from "./presentation"
 import { saveModeSchema } from "./save-mode"
 import { searchSchema } from "./search"
 import { appSchemaNameSchema } from "./pg-schema"
@@ -100,6 +102,7 @@ export const customTableColumnSchema = z
       .string()
       .optional()
       .meta({ description: "Comment on the column." }),
+    ...presentationFlagsShape,
 
     type: z.enum([...LOGICAL_TYPES, "PgEnum", "Raw"]).meta({
       description:
@@ -440,6 +443,7 @@ export const customTableSchema = z.strictObject({
   }),
   search: searchSchema.optional(),
   saveMode: saveModeSchema.optional(),
+  presentation: presentationSchema.optional(),
 })
 
 export type CustomTable = z.infer<typeof customTableSchema>

@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest"
+import { compile } from "simetra/compiler"
+import { TWO_WAY_ACTIONS } from "simetra/model"
+import { catalog, metaFiles, project } from "./helpers"
+
+// Подання в стадії 1: невідомий ключ команди — `file.unknown-key` з
+// вказівником на сам ключ (Б5), а правило схеми — власний код.
+
+const FILE = "catalogs/Party/Party.meta.json"
+
+async function codesOf(presentation: unknown) {
+  const result = await compile(
+    metaFiles({
+      "project.meta.json": project(),
+      [FILE]: catalog("Party", { presentation }),
+    })
+  )
+  return result.diagnostics
+    .filter((d) => d.severity === "error")
+    .map((d) => `${d.code} ${d.pointer}`)
+}
+
+const command = (extra: object) => ({
+  placement: "bar",
+  title: { uk: "Дія" },
+  action: "update",
+  ...extra,
+})
+
+describe("presentation in stage 1", () => {
+  it("accepts a command", async () => {
+    expect(await codesOf({ commands: [command({})] })).toEqual([])
+  })
+
+  it("a command carries no rights of its own (Б5)", async () => {
+    for (const key of ["roles", "allow", "grant"]) {
+      expect(
+        await codesOf({ commands: [command({ [key]: ["admin"] })] }),
+        key
+      ).toEqual([`file.unknown-key /presentation/commands/0/${key}`])
+    }
+  })
+
+  it("an unknown key deep in the list is file.unknown-key", async () => {
+    expect(
+      await codesOf({
+        list: { variants: [{ title: { uk: "В" }, bogus: 1 }] },
+      })
+    ).toEqual(["file.unknown-key /presentation/list/variants/0/bogus"])
+  })
+
+  it("a command with two targets is command.target on the command", async () => {
+    expect(
+      await codesOf({ commands: [command({ handler: "sendMail" })] })
+    ).toEqual(["command.target /presentation/commands/0"])
+  })
+
+  it("a two-way standard command without mark is command.mark", async () => {
+    expect(
+      await codesOf({ commands: [{ standard: [...TWO_WAY_ACTIONS][0] }] })
+    ).toEqual(["command.mark /presentation/commands/0/mark"])
+  })
+})

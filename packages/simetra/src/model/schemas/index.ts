@@ -23,9 +23,11 @@ export { metadataRefSchema, type MetadataRef } from "./metadata-ref"
 export {
   attributeSchema,
   catalogAttributeSchema,
+  documentAttributeSchema,
   effectiveMaxBytes,
   type Attribute,
   type CatalogAttribute,
+  type DocumentAttribute,
 } from "./attribute"
 export {
   PLATFORM_SCHEMA,
@@ -112,6 +114,19 @@ export {
   type FormElementType,
 } from "./form"
 export { visibleWhenSchema, type VisibleWhen } from "./visible-when"
+export {
+  COMMAND_PLACEMENTS,
+  OPEN_MODES,
+  interfaceCommandSchema,
+  listDeclarationSchema,
+  presentationSchema,
+  slotContributionSchema,
+  type InterfaceCommand,
+  type ListDeclaration,
+  type OpenMode,
+  type Presentation,
+  type SlotContribution,
+} from "./presentation"
 export { STORAGE_MAX_BYTES, storageSchema, type Storage } from "./storage"
 
 // Metadata types

@@ -543,6 +543,12 @@ export interface KindDefinition {
    */
   saveMode?: SaveMode
   /**
+   * Вид приймає `presentation` (спека UI-1 §5.1): поле є в схемі лише там,
+   * де є цей факт, а реквізити шапки виду несуть ознаки `offerToUser` і
+   * `filledByCode`.
+   */
+  presentation?: true
+  /**
    * Вид приймає `trackAuthor` (авторство `createdBy`/`updatedBy` на
    * «Користувачі»): поле є в схемі лише там, де є цей факт, а компілятор
    * читає його звідси.

@@ -232,6 +232,17 @@ const schemaMatchesType: SchemaMatchesType = {
 void schemaMatchesType
 
 /**
+ * Елемент без дітей, що годиться як внесок у слот: безрекурсивний, тож межі
+ * глибини й кількості форми його не обходять.
+ */
+export const formLeafElementSchema = z.discriminatedUnion("type", [
+  elementSchemas.field,
+  elementSchemas.relatedList,
+  elementSchemas.component,
+  elementSchemas.text,
+])
+
+/**
  * Діти одного батька: дискримінований союз за `type` лише з дозволених типів.
  * Дискримінатор лишає невідомий ключ строгій гілці (`file.unknown-key` з
  * вказівником на ключ). Недозволений тип ловить передперевірка — з назвою

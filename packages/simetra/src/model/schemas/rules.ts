@@ -52,6 +52,8 @@ export const SCHEMA_RULES = [
   "condition.limits",
   "form.nesting",
   "form.limits",
+  "command.target",
+  "command.mark",
 ] as const
 
 export type SchemaRule = (typeof SCHEMA_RULES)[number]

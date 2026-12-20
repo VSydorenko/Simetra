@@ -94,6 +94,23 @@ const attributeShape = {
 }
 
 /**
+ * Ознаки подання реквізиту шапки (спека UI-1 §5.1): лише у видів з фактом
+ * `presentation`. Реквізит ТЧ і регістра їх не має — строга схема відкидає
+ * ключ. Типові значення (`true`, `false`) не записуються в розібраний
+ * реквізит, щоб не зсунути знімки наявних об'єктів.
+ */
+export const presentationFlagsShape = {
+  offerToUser: z.boolean().optional().meta({
+    description:
+      "Whether the attribute is offered in the element catalog of the form (default true); false also removes the related list of a reference attribute.",
+  }),
+  filledByCode: z.boolean().optional().meta({
+    description:
+      "Whether a command or hook fills a required attribute (default false); true lifts the demand to have a field in the form.",
+  }),
+}
+
+/**
  * Типові `maxBytes` (спека П4-B Рд26): `Json`, `RichText` і `Bytes` несуть документи й
  * файли, `Text` і масиви — довгий текст; більше — лише явним `maxBytes`, щоб
  * важке значення не проходило мовчки крізь бюджет відповіді.
@@ -198,6 +215,7 @@ export const attributeSchema = z
 export const catalogAttributeSchema = z
   .strictObject({
     ...attributeShape,
+    ...presentationFlagsShape,
     uniqueWithin: z.enum(["owner", "parent"]).optional().meta({
       description:
         "Narrows uniqueness to the owner or the parent of the object (needs unique; own attributes of an object whose kind has that standard attribute).",
@@ -211,6 +229,21 @@ export const catalogAttributeSchema = z
     refineLoad(value, ctx)
     refineMaxBytes(value, ctx)
     refineUniqueWithin(value, ctx)
+  })
+
+/**
+ * Реквізит шапки документа: форма реквізиту з ознаками подання. Окрема схема,
+ * бо `attributeSchema` обслуговує й ТЧ та регістри.
+ */
+export const documentAttributeSchema = z
+  .strictObject({ ...attributeShape, ...presentationFlagsShape })
+  .superRefine((value, ctx) => {
+    refineValueType(value, ctx)
+    refineUnique(value, ctx)
+    refineValueChecks(value, ctx)
+    refinePersonalData(value, ctx)
+    refineLoad(value, ctx)
+    refineMaxBytes(value, ctx)
   })
 
 /**
@@ -229,6 +262,7 @@ export const registerFieldSchema = z
   })
 
 export type Attribute = z.infer<typeof attributeSchema>
+export type DocumentAttribute = z.infer<typeof documentAttributeSchema>
 export type CatalogAttribute = z.infer<typeof catalogAttributeSchema>
 
 /**

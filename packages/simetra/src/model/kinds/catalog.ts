@@ -603,6 +603,7 @@ export const catalogKind: KindDefinition = {
   referenceable: true,
   compositeIndexes: true,
   saveMode: "autosave",
+  presentation: true,
   search: {
     defaultFields(obj) {
       // Поле представлення — реквізит, який вказує `mainPresentation`; якщо

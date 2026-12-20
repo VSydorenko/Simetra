@@ -104,6 +104,7 @@ export const documentKind: KindDefinition = {
   referenceable: true,
   compositeIndexes: true,
   saveMode: "explicit",
+  presentation: true,
   search: { defaultFields: () => ["number"] },
   writePattern: "server",
   conditionalPublicRead: false,

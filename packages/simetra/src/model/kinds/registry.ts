@@ -44,6 +44,7 @@ export {
   provisionPrincipalMemberAction,
   provisionPrincipalUsersAction,
   STANDARD_ACTIONS,
+  TWO_WAY_ACTIONS,
   actionRequires,
   markDeletionAction,
   closeRequires,
