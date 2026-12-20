@@ -513,11 +513,14 @@ function deliverOutside(
 }
 
 /**
- * Доставка запису виробником поза рантаймом (обробник даних, Р-Ж3-4): усередині
- * області виклику (`activeCall()` визначений, зокрема обробник, якого покликав
- * хук) запис іде в буфер цієї області й виходить її пакетом; приймач кличеться
- * напряму лише поза областю.
+ * The one way to deliver a diagnostic record from outside the runtime (the
+ * data handler, the MCP entry, host events). Inside a runtime call scope the
+ * record goes into that call's buffer and leaves with its packet; outside a
+ * scope the sink is called outside the command frame, and its exception or
+ * rejection is swallowed. Never call a `DiagnosticSink` directly.
  */
+// Р-Ж4-15: єдиний вихід доставки для виробників поза T3 — інакше кожен
+// будує власне поглинання збою приймача.
 export function emitDiagnostic(
   sink: DiagnosticSink,
   record: DiagnosticRecord

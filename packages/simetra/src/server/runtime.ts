@@ -1239,10 +1239,10 @@ export function callContextOf(context: unknown): CallContext {
 }
 
 /**
- * Поля запиту для події хоста (`host.*`): `requestId` та `traceId`/`spanId` з
- * `traceparent`. Той самий розбір, що й у подій рантайму, тож `host.*` і
- * `runtime.call` одного запиту мають рівні трасові поля; недійсний
- * `traceparent` — без них. Не кидає.
+ * Request fields of a host event (`host.*`): `requestId`, and `traceId` and
+ * `spanId` from `traceparent`. The parse is the one runtime events use, so a
+ * `host.*` event and `runtime.call` of one request carry equal trace fields;
+ * an invalid `traceparent` gives neither. Never throws.
  */
 export function contextFieldsOf(context: unknown): CallRequest {
   // `callContextOf` гарантує дійсний `requestId`, тож розбір не дає `undefined`
