@@ -131,6 +131,7 @@ describe("shortage through the data handler", () => {
     if (response.ok) throw new Error(JSON.stringify(response.value))
     expect(response.requestId).toBe(CONTEXT.requestId)
     expect(response.error).toEqual({
+      fate: "not_applied",
       code: "command.rejected",
       reason: "not-enough-hours",
       shortage: {
@@ -148,6 +149,7 @@ describe("shortage through the data handler", () => {
     ).toEqual({
       code: "command.rejected",
       reason: "not-enough-hours",
+      fate: "not_applied",
       shortage,
     })
   })
@@ -210,6 +212,7 @@ describe("shortage of a register with a pair dimension", () => {
     const response = await post(pairCatalog, pairShortage)
     if (response.ok) throw new Error(JSON.stringify(response.value))
     expect(response.error).toEqual({
+      fate: "not_applied",
       code: "command.rejected",
       reason: "not-enough-hours",
       shortage: {
@@ -233,6 +236,7 @@ describe("shortage of a register with a pair dimension", () => {
     ).toEqual({
       code: "command.rejected",
       reason: "not-enough-hours",
+      fate: "not_applied",
       shortage: pairShortage,
     })
   })

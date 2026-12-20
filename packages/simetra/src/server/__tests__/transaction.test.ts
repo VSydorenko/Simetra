@@ -122,6 +122,7 @@ describe("command transaction", () => {
         { diagnostics: log }
       )
       expect(await failureOf(runtime.run(session, create))).toEqual({
+        fate: "not_applied",
         code: "command.internal",
       })
       expect(db.calls).not.toContainEqual(COMMIT)
@@ -155,6 +156,7 @@ describe("command transaction", () => {
       // а не зафіксувати запис і віддати клієнтові `command.internal`.
       const { db, runtime } = await setup(answer)
       expect(await failureOf(runtime.run(session, create))).toEqual({
+        fate: "not_applied",
         code: "command.internal",
       })
       expect(db.calls).toEqual([
@@ -481,6 +483,7 @@ describe("command transaction", () => {
         : undefined
     )
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.unauthenticated",
     })
     expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
@@ -532,6 +535,7 @@ describe("command transaction", () => {
         : undefined
     )
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.retry-exhausted",
     })
     const attempt = [
@@ -553,6 +557,7 @@ describe("command transaction", () => {
       text === "COMMIT" && commits++ > 0 ? { command: "ROLLBACK" } : undefined
     )
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     expect(db.calls).toEqual([
@@ -592,7 +597,7 @@ describe("command transaction", () => {
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
       code: "command.unavailable",
-      commitUnknown: true,
+      fate: "unknown",
     })
     const [again] = (await Promise.all(nested)) as { rows: unknown[] }[]
     expect(again!.rows).toEqual([
@@ -620,6 +625,7 @@ describe("command transaction", () => {
         : undefined
     )
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.forbidden",
       reason: "escalation",
     })
@@ -641,6 +647,7 @@ describe("command transaction", () => {
     const raw = new Error("ECONNREFUSED")
     const { db, runtime, log } = await setup(undefined, {}, raw)
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.unavailable",
     })
     expect(db.calls).toEqual([{ connect: true }])
@@ -656,6 +663,7 @@ describe("command transaction", () => {
       text.endsWith("AS r") ? { error: raw } : undefined
     )
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     expect(db.calls).toEqual([
@@ -675,6 +683,7 @@ describe("command transaction", () => {
       text.endsWith("AS r") ? { error: raw } : undefined
     )
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.unavailable",
     })
     expect(db.calls.at(-1)).toEqual({ release: true })
@@ -733,7 +742,12 @@ describe("command transaction", () => {
           expectedVersion: 5,
         })
       )
-    ).toEqual({ code: "command.invalid", reason: "referenced", object: CLIENT })
+    ).toEqual({
+      fate: "not_applied",
+      code: "command.invalid",
+      reason: "referenced",
+      object: CLIENT,
+    })
   })
 
   it("destroys a lost connection", async () => {
@@ -743,6 +757,7 @@ describe("command transaction", () => {
         : undefined
     )
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.unavailable",
     })
     expect(db.calls).toEqual([
@@ -764,7 +779,7 @@ describe("command transaction", () => {
     const error = await failureOf(
       runtime.run(session, [create, { ...create, id: OTHER }])
     )
-    expect(error).toEqual({ code: "command.internal" })
+    expect(error).toEqual({ fate: "not_applied", code: "command.internal" })
     // Пара неподільна: виклик ядра після відмови контексту не йде в порт.
     expect(db.calls).toEqual([
       ...OPEN,
@@ -785,6 +800,7 @@ describe("command transaction", () => {
       text.endsWith("AS r") ? { rows: [row] } : undefined
     )
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     expect(db.calls).toEqual([
@@ -825,6 +841,7 @@ describe("command transaction", () => {
         : undefined
     )
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
@@ -1009,7 +1026,7 @@ describe("command transaction", () => {
     )
     live = true
     expect(await failureOf(runtime.run(session, input as Operation[]))).toEqual(
-      expected
+      { ...expected, fate: "not_applied" }
     )
   })
 })
@@ -1151,6 +1168,7 @@ describe("scope root creation", () => {
     const { db, runtime } = await setupRoots()
     // `creatorMember.*` теж мапиться через об'єкт операції, не членства.
     expect(await failureOf(runtime.run(session, input as Operation))).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       path,
       // Контейнери — структурні, `creatorMember.<ім'я>` — запис членства.
@@ -1211,7 +1229,7 @@ describe("scope root creation", () => {
       await failureOf(
         runtime.run(session, { action: "create", object: BRANCH })
       )
-    ).toEqual({ code: "command.internal" })
+    ).toEqual({ fate: "not_applied", code: "command.internal" })
     expect(shapesOf(log)).not.toEqual([])
   })
 })
@@ -1415,6 +1433,7 @@ describe("command time budget", () => {
     async (_, ms) => {
       const { db, runtime } = await setup(elapse("current_user_id", ms))
       expect(await failureOf(runtime.run(session, create))).toEqual({
+        fate: "not_applied",
         code: "command.timeout",
       })
       expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
@@ -1455,6 +1474,7 @@ describe("command time budget", () => {
       },
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.timeout",
     })
     expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
@@ -1473,6 +1493,7 @@ describe("command time budget", () => {
       },
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.timeout",
     })
     expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
@@ -1504,6 +1525,7 @@ describe("COMMIT boundary", () => {
         text.endsWith("AS r") ? { error: { code, message: "x" } } : undefined
       )
       expect(await failureOf(runtime.run(session, create))).toEqual({
+        fate: "not_applied",
         code: "command.timeout",
       })
       expect(db.calls).toEqual([...OPEN, ...phase, { release: true }])
@@ -1522,7 +1544,7 @@ describe("COMMIT boundary", () => {
     const { db, runtime } = await setup(atCommit(error))
     expect(await failureOf(runtime.run(session, create))).toEqual({
       code: "command.unavailable",
-      commitUnknown: true,
+      fate: "unknown",
     })
     expect(db.calls).toEqual([
       ...OPEN,
@@ -1542,6 +1564,7 @@ describe("COMMIT boundary", () => {
         : undefined
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.timeout",
     })
     expect(db.calls).toEqual([
@@ -1604,6 +1627,7 @@ describe("retry pause", () => {
       commandBudgetMs: 1000,
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.timeout",
     })
     expect(connects(db.calls)).toBe(1)

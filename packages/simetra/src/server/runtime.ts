@@ -79,6 +79,7 @@ import {
   thrownDetail,
   type CallRequest,
 } from "./call-scope"
+import { type MethodFate } from "./write-fate"
 import { type CommandDatabase } from "./port"
 import {
   executeRead,
@@ -360,11 +361,12 @@ export interface CommandRuntime {
    * Creates the row of an uploaded file (platform spec §8.2 step 4): one
    * transaction — `file_attach` with the size and type under the storage
    * role, then the `create` phase under the command role — with the retries
-   * and the budget of `run`. Rejects with a `CommandFailure`: its error
-   * carries `commitUnknown: true` when `COMMIT` was sent and the session closed
-   * (the row may exist, the bytes must stay); without it the transaction is
-   * known to have rolled back and the caller deletes the bytes. The error
-   * `command.rejected` with `reason` `storage.<reason>` is a storage refusal.
+   * and the budget of `run`. Rejects with a `CommandFailure` whose error
+   * carries `fate` (the diagnostic journal spec §5.3): only `not_applied`
+   * proves the row was not written, so the caller deletes the bytes only
+   * then; `unknown` (`COMMIT` sent and the session closed) and `applied` keep
+   * them. The error `command.rejected` with `reason` `storage.<reason>` is a
+   * storage refusal.
    */
   attachFile(
     session: SessionClaims,
@@ -376,8 +378,9 @@ export interface CommandRuntime {
    * nothing, `report.refused`) for a bucket of another database, a marker of a
    * copied or restored database, a database in recovery, or when the guard
    * trips. Rejects with `command.nested` from inside a hook.
-   * A `FileStoreError` may arrive after a committed step (the pending sweep);
-   * a retry is safe.
+   * A `FileStoreError` may arrive after a committed step (the pending sweep).
+   * Its errors carry no `fate`: a failed reconciliation may have done part of
+   * its work; a retry is safe.
    */
   reconcileFiles(
     store: FileStore,
@@ -416,7 +419,10 @@ export interface CommandRuntime {
    * expired, used or changed secret and an issuer who no longer covers the
    * acceptance alike — `invitation.invalid`;
    * `invitation.already-member`; `invitation.rate-limited`;
-   * `command.forbidden` when the database sees no actor.
+   * `command.forbidden` when the database sees no actor. Every error carries
+   * `fate`; such a refusal after the commit is `not_applied`: the commit never
+   * holds the membership, only the attempt count (`invitation.rate-limited` —
+   * a later retry may pass) and a deleted invitation.
    */
   acceptInvitation(
     session: SessionClaims,
@@ -449,7 +455,9 @@ export interface CommandRuntime {
    * entry key stays consumed), then an unknown, expired, consumed or revoked
    * entry key and an issuer who no longer holds `fullAccess` at the
    * principal's level alike are `principal.invalid-key`. The permanent key
-   * is in the result once and nowhere else.
+   * is in the result once and nowhere else. Every error carries `fate`; the
+   * refusal after the commit is `not_applied`: no permanent key is held, but
+   * the consumed entry key stays consumed — a retry needs a new entry key.
    */
   principalEnroll(entryKey: string): Promise<PrincipalEnrollment>
   /**
@@ -933,6 +941,7 @@ export async function createCommandRuntime(
       }),
     {
       method: "start",
+      fate: "outside",
       objectIdOf: objectIdOf(catalog),
       ...(startRequest === undefined ? {} : { request: startRequest }),
     }
@@ -1133,10 +1142,16 @@ type CountsOf = (
 
 /**
  * Рядок на метод (Р-Ж2-8): повноту тримає `Record` — метод без рядка не
- * компілюється. Атрибуцію визначає лише `claimsText`, не таблиця.
+ * компілюється. Атрибуцію визначає лише `claimsText`, не таблиця. `fate` —
+ * клас методу для долі запису (спека журналу «Сервер» §5.3): методи режиму
+ * `write` і ті, чия оголошена відмова за контрактом іде після коміту.
  */
-export const RUNTIME_METHODS: Record<RuntimeMethod, { counts?: CountsOf }> = {
+export const RUNTIME_METHODS: Record<
+  RuntimeMethod,
+  { fate: MethodFate; counts?: CountsOf }
+> = {
   run: {
+    fate: "write",
     counts: ([, input], value) => {
       const result = value as CommandResult
       return {
@@ -1146,26 +1161,29 @@ export const RUNTIME_METHODS: Record<RuntimeMethod, { counts?: CountsOf }> = {
       }
     },
   },
-  read: {},
+  read: { fate: "outside" },
   readParts: {
+    fate: "outside",
     counts: ([, parts], value) => ({
       parts: (parts as readonly unknown[]).length,
       partsFailed: (value as ReadPartsResult).items.filter((i) => !i.ok).length,
     }),
   },
-  rightsSnapshot: {},
-  authorizeChannels: {},
-  checkUpload: {},
-  attachFile: {},
-  reconcileFiles: {},
-  bindFileStore: {},
-  rebindFileStore: {},
-  acceptInvitation: {},
-  workspaces: {},
-  principalEnroll: {},
-  principalSession: {},
-  systemSession: {},
-  principalKeys: {},
+  rightsSnapshot: { fate: "outside" },
+  authorizeChannels: { fate: "outside" },
+  checkUpload: { fate: "outside" },
+  attachFile: { fate: "write" },
+  // Звірка — поза моделлю: її помилка означає, що частину могло виконано, а
+  // повтор безпечний (§5.3).
+  reconcileFiles: { fate: "outside" },
+  bindFileStore: { fate: "outside" },
+  rebindFileStore: { fate: "outside" },
+  acceptInvitation: { fate: "write-refusal-after-commit" },
+  workspaces: { fate: "outside" },
+  principalEnroll: { fate: "write-refusal-after-commit" },
+  principalSession: { fate: "outside" },
+  systemSession: { fate: "outside" },
+  principalKeys: { fate: "outside" },
 }
 
 const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/
@@ -1266,6 +1284,7 @@ function inCalls(
             (methods[method] as (...a: unknown[]) => Promise<unknown>)(...args),
           {
             method,
+            fate: RUNTIME_METHODS[method].fate,
             request,
             anonymousClaim:
               PROVIDER_IDENTITY_SOURCES[catalog.provider].anonymousClaim,

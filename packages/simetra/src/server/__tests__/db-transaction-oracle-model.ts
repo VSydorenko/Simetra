@@ -196,7 +196,7 @@ export interface Expected {
     | { value: unknown; transaction: TransactionOutcome }
     | {
         code: string
-        commitUnknown: boolean
+        fateUnknown: boolean
         transaction: TransactionOutcome
       }
   /** Точна послідовність порту: оператори за мітками, `release`/`destroy`. */
@@ -280,7 +280,7 @@ export const CLOSED_ON_COMMIT: ReadonlySet<CommitAnswer> = new Set([
  * Правило журналу (спека П4 §6.5, «Утрата з'єднання»; помилка бази):
  * повну помилку порту мапер пише, коли вона стає `command.internal` чи не
  * має SQLSTATE (обрив, вада драйвера); `25P03`/`25P04` — ні. Для `COMMIT`
- * запису є ще `commitUnknown` ({@link commitLogged}).
+ * запису є ще `fate: "unknown"` ({@link commitLogged}).
  */
 export const LOGGED: ReadonlySet<Kind | CommitAnswer> = new Set([
   "sqlstate",
@@ -290,7 +290,7 @@ export const LOGGED: ReadonlySet<Kind | CommitAnswer> = new Set([
 
 /**
  * Відповідь `COMMIT` у журналі: у режимі запису кожна відповідь, що закриває
- * сесію, — це `commitUnknown`, а він пишеться незалежно від SQLSTATE (§5.3
+ * сесію, — це `fate: "unknown"`, а він пишеться незалежно від SQLSTATE (§5.3
  * «Невідомий `COMMIT`»); у читанні — за правилом {@link LOGGED}.
  */
 export const commitLogged = (mode: Mode, answer: CommitAnswer): boolean =>
@@ -324,7 +324,7 @@ export function verdict(e: Eager, lazy: Lazy, seen: Seen): Expected {
   const logs: unknown[] = lazy.releaseThrows ? [RELEASE_ERROR] : []
   const refused = (code: string, calls: string[], second: unknown[] = []) => ({
     row: "В2" as Row,
-    result: { code, commitUnknown: false, transaction: "rolled_back" as const },
+    result: { code, fateUnknown: false, transaction: "rolled_back" as const },
     calls,
     logs: [...atAttempt(1, logs), ...atAttempt(2, second)],
   })
@@ -384,10 +384,10 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
     row: Row,
     code: string,
     transaction: TransactionOutcome,
-    commitUnknown = false
+    fateUnknown = false
   ): AttemptExpected => ({
     row,
-    result: { code, commitUnknown, transaction },
+    result: { code, fateUnknown, transaction },
     calls,
     logs,
   })

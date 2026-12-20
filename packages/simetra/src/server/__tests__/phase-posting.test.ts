@@ -200,6 +200,7 @@ describe("lock and reopen phases of a document update", () => {
     const w = world({ version: 10, posted: true })
     const { db, result } = await run(w, upd())
     expect(await failureOf(result)).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       reason: "reopen-without-post",
       object: DOC,

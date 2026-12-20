@@ -81,7 +81,7 @@ interface Fault {
   release?: unknown
 }
 
-/** Код відмови чи `ok`; `+commitUnknown` — ознака невідомого `COMMIT` у помилці. */
+/** Код відмови чи `ok`; `+unknown` — `fate: "unknown"` у помилці (невідомий `COMMIT`). */
 type Verdict = string
 
 interface Observed {
@@ -102,6 +102,8 @@ interface Path {
   failBody: string
   /** Транзакція читання: збій `COMMIT` значення не скасовує (спека П4 §6.10). */
   keepsValue?: true
+  /** Виклик поза моделлю долі (старт): межа знімає `fate` оболонки (§5.3). */
+  outsideFate?: true
   observe(fault: Fault): Promise<Observed>
 }
 
@@ -113,7 +115,7 @@ const verdictOf = async (
     return ok(await call)
   } catch (error) {
     if (error instanceof CommandFailure) {
-      return `${error.error.code}${error.error.commitUnknown ? "+commitUnknown" : ""}`
+      return `${error.error.code}${error.error.fate === "unknown" ? "+unknown" : ""}`
     }
     throw error
   }
@@ -481,6 +483,7 @@ const shortReadPath: Path = {
 const ensurePath: Path = {
   name: "short write (ensureInstanceRow)",
   begin: BEGIN_WRITE,
+  outsideFate: true,
   setup: ["claims", "role:simetra_files"],
   body: ["ensure"],
   failBody: "ensure",
@@ -648,7 +651,11 @@ describe.each(PATHS)("transaction path: $name", (path) => {
       over: (text) => (text === "COMMIT" ? { error: lost } : undefined),
     })
     expect(observed.verdict).toBe(
-      path.keepsValue ? "ok" : "command.unavailable+commitUnknown"
+      path.keepsValue
+        ? "ok"
+        : path.outsideFate
+          ? "command.unavailable"
+          : "command.unavailable+unknown"
     )
     expect(observed.calls).toEqual([
       ...through(path, "body"),

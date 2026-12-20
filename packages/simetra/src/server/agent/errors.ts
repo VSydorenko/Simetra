@@ -188,6 +188,6 @@ export function failureError(failure: CommandFailure): AgentToolError {
   // конверсія, що в рядках успіху, інакше `renderResult` кинув би.
   return agentError(e.code, message, {
     error: toJson(e) as CommandError,
-    ...(e.commitUnknown === true ? { unknownCommit: true as const } : {}),
+    ...(e.fate === "unknown" ? { unknownCommit: true as const } : {}),
   })
 }

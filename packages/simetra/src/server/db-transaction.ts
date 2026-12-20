@@ -173,12 +173,12 @@ function terminalOf(
   let terminal: Omit<Terminal, "code">
   let entry: AttemptDetail | undefined
   if (commitSent && closed) {
-    // `commitUnknown` — у помилці, а не в `Terminal`: його читає кожен режим
+    // `fate: "unknown"` — у помилці, а не в `Terminal`: його читає кожен режим
     // запису й викликач (запис міг стояти — повтор і видалення байтів наосліп
-    // дали б дубль чи втрату; ПГ-5 Р6, І14).
+    // дали б дубль чи втрату; ПГ-5 Р6, І14). Межа виклику цієї долі не послаблює.
     const mapped: CommandError = {
       code: "command.unavailable",
-      commitUnknown: true,
+      fate: "unknown",
     }
     entry = entryOf(raw, error, mapped)
     terminal = {
@@ -964,9 +964,7 @@ class Transaction implements TransactionHandle {
         const failure = this.refused(
           this.map(answer.raw, undefined, true, undefined, [...this.deletes])
         )
-        this.#mark(
-          failure.error.commitUnknown === true ? "unknown" : "rolled_back"
-        )
+        this.#mark(failure.error.fate === "unknown" ? "unknown" : "rolled_back")
         return false
       }
       // Транзакція лише читала: збій `COMMIT` значення не скасовує, з'єднання

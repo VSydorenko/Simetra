@@ -689,6 +689,7 @@ describe("an object without operations", () => {
       )
     )
     expect(error).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       path: "action",
       pathKind: "structural",

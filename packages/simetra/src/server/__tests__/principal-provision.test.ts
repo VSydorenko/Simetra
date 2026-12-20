@@ -269,6 +269,7 @@ describe("the provision phase", () => {
         : undefined
     )
     expect(await failureOf(runtime.run(session, onUsers))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     expect(log).toHaveBeenCalled()
@@ -285,6 +286,7 @@ describe("the provision phase", () => {
         : undefined
     )
     expect(await failureOf(runtime.run(session, onMember))).toEqual({
+      fate: "not_applied",
       code: "principal.not-pending",
       object: ORG_MEMBER,
       operation: "provisionPrincipal",
@@ -301,6 +303,7 @@ describe("a provision in a session with act", () => {
   ])("%s is command.forbidden before the database", async (_, op, object) => {
     const { db, runtime } = await setupProvision()
     expect(await failureOf(runtime.run(agentSession, [create, op]))).toEqual({
+      fate: "not_applied",
       code: "command.forbidden",
       object,
       operation: "provisionPrincipal",
@@ -320,6 +323,7 @@ describe("a provision in a session with act", () => {
       },
     })
     expect(await failureOf(runtime.run(agentSession, create))).toEqual({
+      fate: "not_applied",
       code: "command.forbidden",
       object: ORG_MEMBER,
       operation: "provisionPrincipal",
@@ -364,6 +368,7 @@ describe("the provision input", () => {
     async (_, op, path, object) => {
       const { db, runtime } = await setupProvision()
       expect(await failureOf(runtime.run(session, [op]))).toEqual({
+        fate: "not_applied",
         code: "command.invalid",
         path,
         pathKind: "structural",
@@ -385,6 +390,7 @@ describe("the provision input", () => {
   it("an object without the provision core is command.invalid: no principals", async () => {
     const { db, runtime } = await setup(undefined, { catalog: rootCatalog })
     expect(await failureOf(runtime.run(session, onMember))).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       path: "action",
       pathKind: "structural",
@@ -451,10 +457,11 @@ describe("the null row through the data handler", () => {
       { diagnostics: log.diagnostics }
     )
     const response = await handle(session, request(batch), SAME_ORIGIN, CONTEXT)
+    // Метод повернув значення: запис стоїть, тож доля — `applied`.
     expect(response).toEqual({
       requestId: CONTEXT.requestId,
       ok: false,
-      error: { code: "command.internal" },
+      error: { code: "command.internal", fate: "applied" },
       serverHash: expect.any(String),
     })
     expect(log.causes()).not.toHaveLength(0)

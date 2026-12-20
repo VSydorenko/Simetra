@@ -474,6 +474,7 @@ describe("tenant creation hooks", () => {
       // Відмова чернетки членства — шлях `creatorMember` операції кореня.
       expect(await failureOf(runtime.run(session, createOrganization))).toEqual(
         {
+          fate: "not_applied",
           code: "command.invalid",
           path,
           pathKind,
@@ -565,6 +566,7 @@ describe("draft of beforeWrite", () => {
         ? { ...update, object: { kind: "Catalog" as const, name: "Order" } }
         : update
       expect(await failureOf(runtime.run(session, target))).toEqual({
+        fate: "not_applied",
         code: "command.invalid",
         path,
         pathKind,
@@ -596,6 +598,7 @@ describe("draft of beforeWrite", () => {
         })
       )
       expect(error).toEqual({
+        fate: "not_applied",
         code: "command.invalid",
         path: key,
         pathKind: "structural",
@@ -628,6 +631,7 @@ describe("draft of beforeWrite", () => {
           })
         )
       ).toEqual({
+        fate: "not_applied",
         code: "command.invalid",
         path: "values",
         pathKind: "structural",
@@ -648,6 +652,7 @@ describe("draft of beforeWrite", () => {
         "Catalog.Client": { beforeWrite: () => value as object },
       })
       expect(await failureOf(runtime.run(session, create))).toEqual({
+        fate: "not_applied",
         code: "command.internal",
       })
       expect(db.calls).toEqual(CLOSED)
@@ -689,6 +694,7 @@ describe("draft of beforeWrite", () => {
         },
       })
       expect(await failureOf(runtime.run(session, create))).toEqual({
+        fate: "not_applied",
         code: "command.internal",
       })
       expect(db.calls).toEqual(CLOSED)
@@ -719,6 +725,7 @@ describe("draft of beforeWrite", () => {
       "Catalog.Client": { beforeWrite: () => trap },
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
@@ -782,6 +789,7 @@ describe("hook failures", () => {
         }
       )
       expect(await failureOf(runtime.run(session, create))).toEqual({
+        fate: "not_applied",
         code: "command.internal",
       })
       // Подія завершення — остання в пакеті, і її відмова приймача теж не чіпає.
@@ -813,6 +821,7 @@ describe("hook failures", () => {
       const thrown = await runtime.run(session, create).catch((e: unknown) => e)
       expect(thrown).toBeInstanceOf(CommandFailure)
       expect((thrown as CommandFailure).error).toEqual({
+        fate: "not_applied",
         code: "command.internal",
       })
       expect((thrown as CommandFailure).message).toBe("command.internal")
@@ -845,6 +854,7 @@ describe("hook failures", () => {
       },
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.rejected",
       reason: "busy",
     })
@@ -872,7 +882,11 @@ describe("hook failures", () => {
     const error = await failureOf(
       runtime.run(session, [create, { ...create, id: OTHER }])
     )
-    expect(error).toEqual({ code: "command.rejected", reason: "busy" })
+    expect(error).toEqual({
+      fate: "not_applied",
+      code: "command.rejected",
+      reason: "busy",
+    })
     // Фаза з перехопленою відмовою не йде далі: `beforeWrite` op2 не викликано.
     expect(before).toEqual([ID])
     expect(db.calls).toEqual([
@@ -897,6 +911,7 @@ describe("hook failures", () => {
       },
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.rejected",
       reason: "busy",
     })
@@ -917,6 +932,7 @@ describe("hook failures", () => {
       },
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     expect(db.calls).toEqual(CLOSED)
@@ -973,6 +989,7 @@ describe("hook failures", () => {
       })
       // `ctx.reject` — об'єкт фази хука, а не операції команди.
       expect(await failureOf(runtime.run(session, create))).toEqual({
+        fate: "not_applied",
         code: "command.rejected",
         reason: "nope",
         path: "code",
@@ -1009,6 +1026,7 @@ describe("depth and queue", () => {
       },
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.depth",
     })
     expect(db.calls).toEqual(CLOSED)
@@ -1030,6 +1048,7 @@ describe("depth and queue", () => {
       },
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.depth",
       reason: "phases",
     })
@@ -1099,6 +1118,7 @@ describe("depth and queue", () => {
       },
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.depth",
     })
     expect(nested).toBe(3)
@@ -1349,6 +1369,7 @@ describe("depth and queue", () => {
           : undefined
     )
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: mapped,
     })
     expect(db.calls).toEqual([
@@ -1388,6 +1409,7 @@ describe("a ctx call rejected without a failure", () => {
     })
     const { db, runtime, log } = await readsSubject(null)
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     expect(db.calls).toEqual(CLOSED)
@@ -1405,6 +1427,7 @@ describe("a ctx call rejected without a failure", () => {
     const { db, runtime, log } = await readsSubject(subject)
     // Відмова `ctx.read` — об'єкт запиту.
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       path: "where.value",
       pathKind: "structural",
@@ -1656,6 +1679,7 @@ describe("ctx lifetime", () => {
     const running = first.run(session, create)
     const read = await a.next()
     expect(await failureOf(second.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     expect(b.calls).toEqual(CLOSED)
@@ -1684,6 +1708,7 @@ describe("ctx lifetime", () => {
       },
     })
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     // Без `opB` команда не комітить частково.
@@ -1710,7 +1735,7 @@ describe("ctx lifetime", () => {
     const error = await failureOf(
       runtime.run(session, [create, { ...create, id: OTHER }])
     )
-    expect(error).toEqual({ code: "command.internal" })
+    expect(error).toEqual({ fate: "not_applied", code: "command.internal" })
     expect(db.calls).toEqual([
       ...OPEN,
       ...clientPhase,
@@ -1758,7 +1783,7 @@ describe("hook events", () => {
     })
     expect(
       await failureOf(runtime.run(session, [create, { ...create, id: OTHER }]))
-    ).toEqual({ code: "command.internal" })
+    ).toEqual({ fate: "not_applied", code: "command.internal" })
     expect(batchesOf(log)).toEqual([
       [hookError(boom, 1, { object: clientId, phase: 1 })],
     ])
@@ -1782,7 +1807,7 @@ describe("hook events", () => {
           { ...create, id: OTHER },
         ])
       )
-    ).toEqual({ code: "command.internal" })
+    ).toEqual({ fate: "not_applied", code: "command.internal" })
     expect(batchesOf(log)).toEqual([
       [hookError(boom, 1, { object: clientId, phase: 1 })],
     ])
@@ -1803,7 +1828,7 @@ describe("hook events", () => {
         },
       })
       expect(await failureOf(runtime.run(session, createOrganization))).toEqual(
-        { code: "command.internal" }
+        { fate: "not_applied", code: "command.internal" }
       )
       const memberId = rootCatalog.objects.find(
         (o) => o.name === "OrgMember"
@@ -1835,6 +1860,7 @@ describe("hook events", () => {
           : (rightsCore(text, params) ?? ticketCore(text, params))
     )
     expect(await failureOf(runtime.run(session, create))).toEqual({
+      fate: "not_applied",
       code: "command.internal",
     })
     expect(batchesOf(log)).toEqual([
@@ -1976,9 +2002,10 @@ describe("command.nested", () => {
       })
       otherDb.calls.splice(0)
       expect(await failureOf(runtime.run(session, create))).toEqual({
+        fate: "not_applied",
         code: "command.nested",
       })
-      expect(inner).toEqual([{ code: "command.nested" }])
+      expect(inner).toEqual([{ code: "command.nested", fate: "not_applied" }])
       expect(db.calls).toEqual(CLOSED)
       expect(otherDb.calls).toEqual([])
     }
@@ -2172,6 +2199,7 @@ describe("tabular section arrays", () => {
         runtime.run(session, update({ tabularSections: { lines: [] } }))
       )
     ).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       reason: "tabular-rows-missing",
       path: "lines",
@@ -2195,6 +2223,7 @@ describe("tabular section arrays", () => {
         runtime.run(session, update({ deleteIds: { lines: [OTHER, LINE] } }))
       )
     ).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       path: "deleteIds.lines.1",
       pathKind: "structural",
@@ -2238,6 +2267,7 @@ describe("tabular section arrays", () => {
         })
       )
     ).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       path: "deleteIds",
       pathKind: "structural",
@@ -2334,7 +2364,7 @@ describe("tabular section arrays", () => {
         ...limits,
       })
       expect(await failureOf(runtime.run(session, input as Operation))).toEqual(
-        error
+        { ...error, fate: "not_applied" }
       )
       expect(db.calls).toEqual([])
     })
@@ -2362,7 +2392,10 @@ describe("tabular section arrays", () => {
           },
         },
       })
-      expect(await failureOf(runtime.run(session, create))).toEqual(tooLarge)
+      expect(await failureOf(runtime.run(session, create))).toEqual({
+        ...tooLarge,
+        fate: "not_applied",
+      })
       expect(db.calls).toEqual(CLOSED)
     })
 
@@ -2401,7 +2434,7 @@ describe("tabular section arrays", () => {
       const { db, runtime } = await withOrder(fresh)
       expect(
         await failureOf(runtime.run(session, full(TABULAR_LINES_MAX + 1)))
-      ).toEqual(tooLarge)
+      ).toEqual({ ...tooLarge, fate: "not_applied" })
       expect(db.calls).toEqual([])
     })
   })

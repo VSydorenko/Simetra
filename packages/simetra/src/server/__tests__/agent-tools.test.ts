@@ -616,10 +616,10 @@ describe("errors (Р-F3-9)", () => {
 
   // І-Ж2-7: невідомий COMMIT — не `retry` за кодом, а `verify`.
   it.each(["command.unavailable", "command.internal"] as const)(
-    "commitUnknown на %s дає verify з підказкою з чотирьох частин",
+    "fate unknown на %s дає verify з підказкою з чотирьох частин",
     async (code) => {
       const f = fake({
-        run: () => new CommandFailure({ code, commitUnknown: true }),
+        run: () => new CommandFailure({ code, fate: "unknown" }),
       })
       const r = failed(
         await f.tools.call(claims, "write", { operations: [update(CLIENT)] })
@@ -634,7 +634,7 @@ describe("errors (Р-F3-9)", () => {
     }
   )
 
-  it("command.unavailable без commitUnknown лишається retry", async () => {
+  it("command.unavailable без fate unknown лишається retry", async () => {
     const f = fake({
       run: () => new CommandFailure({ code: "command.unavailable" }),
     })

@@ -238,7 +238,7 @@ const labelOfCall = (call: Call): string =>
 
 type Result =
   | { value: unknown; transaction: TransactionOutcome }
-  | { code: string; commitUnknown: boolean; transaction: TransactionOutcome }
+  | { code: string; fateUnknown: boolean; transaction: TransactionOutcome }
   | { threw: string }
 
 /** Подія тіла: оператор чи дія ручки поставлена; `at` — довжина журналу тоді. */
@@ -326,7 +326,7 @@ interface Handle {
 
 /**
  * Єдиний адаптер публічного входу оболонки:
- * результат — значення, код відмови з `commitUnknown`, або виняток, що
+ * результат — значення, код відмови з ознакою `fate: "unknown"`, або виняток, що
  * вийшов назовні не як `CommandFailure`. Транзакція — у власному виклику
  * рантайму: його пакет журналу йде в `diagnostics`.
  */
@@ -373,8 +373,7 @@ async function enterShell(
       return "terminal" in outcome
         ? {
             code: outcome.terminal.failure.error.code,
-            commitUnknown:
-              outcome.terminal.failure.error.commitUnknown === true,
+            fateUnknown: outcome.terminal.failure.error.fate === "unknown",
             transaction: transactionOf(),
           }
         : { value: outcome.value, transaction: transactionOf() }
@@ -395,7 +394,7 @@ async function enterShell(
     if (error instanceof CommandFailure) {
       return {
         code: error.error.code,
-        commitUnknown: error.error.commitUnknown === true,
+        fateUnknown: error.error.fate === "unknown",
         transaction: transactionOf(),
       }
     }
@@ -1121,19 +1120,19 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
     }
   }
 
-  // `write` — значення лише після тегу `COMMIT`; `commitUnknown`
+  // `write` — значення лише після тегу `COMMIT`; `fate: "unknown"`
   // — лише коли `COMMIT` надіслано, а відповідь невідома.
   if (isWrite(e.mode) && o.result !== undefined) {
     const commit = queries.find((q) => q.label === "COMMIT")
     if (isValue(o.result) && commit?.answer !== "tag:COMMIT") {
       flag("I-368-13", "value without a COMMIT tag")
     }
-    if ("code" in o.result && o.result.commitUnknown) {
+    if ("code" in o.result && o.result.fateUnknown) {
       const closed = commit !== undefined && DESTROY_ANSWERS.has(commit.answer!)
       if (!closed)
         flag(
           "I-368-13",
-          "commitUnknown without a COMMIT whose outcome is unknown"
+          "fate unknown without a COMMIT whose outcome is unknown"
         )
     }
   }
@@ -1520,7 +1519,7 @@ describe("the end of a transaction: every combination of the product", () => {
     for (const r of cell) {
       expect(r.o.result).toEqual({
         code: refusalOf("sqlstate").code,
-        commitUnknown: false,
+        fateUnknown: false,
         transaction: "rolled_back",
       })
     }
@@ -1967,7 +1966,7 @@ describe("the end of a transaction: every combination of the product", () => {
           cell
         ).toEqual({
           code: "command.internal",
-          commitUnknown: false,
+          fateUnknown: false,
           transaction: "rolled_back",
         })
         await settleHost()
@@ -2427,7 +2426,7 @@ describe("a late action and the end of a transaction for any body exception", ()
           JSON.stringify(result) !==
           JSON.stringify({
             code: "command.internal",
-            commitUnknown: false,
+            fateUnknown: false,
             transaction: "rolled_back",
           })
         ) {
