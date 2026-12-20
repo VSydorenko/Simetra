@@ -23,7 +23,7 @@ import {
 } from "simetra/model"
 import { describe, expect, it, vi } from "vitest"
 import { checkCompatibility } from "../compatibility"
-import { createDataHandler } from "../data-handler"
+import { createDataHandler as createRawHandler } from "../data-handler"
 import { prepareInput } from "../phase"
 import type { RequestOrigin } from "../origin"
 import type { CommandRuntime } from "../runtime"
@@ -178,6 +178,35 @@ function counted(runtime: CommandRuntime) {
   return { runtime: wrapped, calls }
 }
 
+/** Тип запиту з сирого конверта тесту; вхід, що кидає при читанні, — не запис. */
+function isRunRequest(request: unknown): boolean {
+  try {
+    return (
+      (request as { request?: { type?: unknown } } | null)?.request?.type ===
+      "run"
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Обробник під тестом: кожна відповідь проходить схему за типом запиту —
+ * `run` схемою відповіді запису (помилка без `fate` не пройде), решта —
+ * схемою читання (поле `fate` не пройде).
+ */
+function createDataHandler(...args: Parameters<typeof createRawHandler>) {
+  const handle = createRawHandler(...args)
+  return async (...call: Parameters<typeof handle>): Promise<DataResponse> => {
+    const response = await handle(...call)
+    const schema = isRunRequest(call[1])
+      ? runResponseSchema
+      : dataResponseSchema
+    expect(schema.parse(response)).toStrictEqual(response)
+    return response
+  }
+}
+
 async function harness(
   override?: Override,
   objectModules?: Record<string, ObjectModule<object>>
@@ -192,17 +221,8 @@ async function harness(
   return { db, calls, log, handle, runtime: wrapped }
 }
 
-/**
- * Відповідь проходить схему конверта (помилка з `fate` — схему відповіді
- * запису) й несе `serverHash` каталогу. Чи несе помилка поле, вирішує
- * літерал кожного тесту.
- */
+/** Відповідь несе `serverHash` каталогу (схему судить обгортка обробника). */
 function checkedResponse(response: DataResponse): DataResponse {
-  const schema =
-    !response.ok && "fate" in response.error
-      ? runResponseSchema
-      : dataResponseSchema
-  expect(schema.parse(response)).toStrictEqual(response)
   expect(response.serverHash).toBe(HASH)
   return response
 }
@@ -1910,11 +1930,6 @@ describe("createDataHandler: requestId and the data.request event", () => {
     async (_, fake, request, origin, claims, outcome) => {
       const { handle, sink } = await recorded(fake)
       const response = await handle(claims as never, request, origin, CONTEXT)
-      const schema =
-        !response.ok && "fate" in response.error
-          ? runResponseSchema
-          : dataResponseSchema
-      expect(schema.parse(response)).toStrictEqual(response)
       expect(response.requestId).toBe(CONTEXT.requestId)
       const events = sink.events()
       expect(events).toHaveLength(1)
