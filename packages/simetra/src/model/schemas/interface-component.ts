@@ -2,17 +2,16 @@ import { z } from "zod"
 import { elementNameSchema } from "./identity"
 import { metadataRefSchema } from "./metadata-ref"
 import { objectHeaderShape } from "./object-header"
-import {
-  defaultValueSchema,
-  refineValueType,
-  valueTypeShape,
-} from "./value-type"
+import { jsonScalarSchema, refineValueType, valueTypeShape } from "./value-type"
 
 /**
  * Параметр компонента (спека UI-1 §5.1): тип із профілю T0 — скалярні типи й
  * одиночний `Ref`. Масив, поліморфна пара й міжскоуповий `Ref` не входять до
- * форми, тож строга схема відкидає їх як невідомий ключ; типове значення
- * перевіряє той самий `refineValueType`, що й `defaultValue` реквізиту.
+ * форми, тож строга схема відкидає їх як невідомий ключ. Типове значення —
+ * лише скаляр JSON (Б2, ADR-0174: новий код не спирається на
+ * `defaultValueSchema`, тож виразів заповнення бази тут немає); його тип
+ * перевіряє той самий `refineValueType`, що й `defaultValue` реквізиту, а
+ * `null` — «без значення», тож типу не перевіряє.
  */
 export const interfaceComponentParameterSchema = z
   .strictObject({
@@ -22,11 +21,17 @@ export const interfaceComponentParameterSchema = z
     required: z.boolean().default(false).meta({
       description: "Whether the element that uses the component must pass it.",
     }),
-    defaultValue: defaultValueSchema.optional().meta({
-      description: "Default value of the parameter.",
+    defaultValue: jsonScalarSchema.optional().meta({
+      description:
+        "Default value of the parameter: a JSON scalar of the parameter type, or null.",
     }),
   })
-  .superRefine((value, ctx) => refineValueType(value, ctx))
+  .superRefine(({ defaultValue, ...value }, ctx) =>
+    refineValueType(
+      defaultValue === null ? value : { ...value, defaultValue },
+      ctx
+    )
+  )
 
 /**
  * Запит читання компонента: `keyAttribute` — реквізит-посилання об'єкта, у

@@ -91,6 +91,22 @@ describe("InterfaceComponent in stage 1", () => {
     ])
   })
 
+  it("a parameter default is a JSON scalar, not a fill expression (Б2)", async () => {
+    const found = await errors({
+      [COMPONENT]: component({
+        parameters: {
+          day: { type: "Date", defaultValue: { fill: "today" } },
+          blob: { type: "Json", defaultValue: { empty: "object" } },
+          none: { type: "Integer", defaultValue: null },
+        },
+      }),
+    })
+    expect(found.map((d) => d.pointer).sort()).toEqual([
+      "/parameters/blob/defaultValue",
+      "/parameters/day/defaultValue",
+    ])
+  })
+
   it("a parameter String needs length, a Ref needs a target", async () => {
     const found = await errors({
       [COMPONENT]: component({

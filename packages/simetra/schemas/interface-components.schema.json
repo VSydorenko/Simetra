@@ -147,60 +147,12 @@
             "type": "boolean"
           },
           "defaultValue": {
-            "description": "Default value of the parameter.",
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "fill": {
-                    "type": "string",
-                    "enum": [
-                      "now",
-                      "today",
-                      "newUuid"
-                    ],
-                    "description": "Fill expression computed by the database: now (DateTime), today (Date), newUuid (UUID)."
-                  }
-                },
-                "required": [
-                  "fill"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "empty": {
-                    "anyOf": [
-                      {
-                        "type": "boolean",
-                        "const": true
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "object",
-                          "array"
-                        ]
-                      }
-                    ],
-                    "description": "Empty value: true for an array of any type, object or array for a scalar Json."
-                  }
-                },
-                "required": [
-                  "empty"
-                ],
-                "additionalProperties": false
-              }
+            "description": "Default value of the parameter: a JSON scalar of the parameter type, or null.",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
             ]
           }
         },
