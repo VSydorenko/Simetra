@@ -20,7 +20,8 @@ Mechanisms touched: функція пакета й диспетчер `perform` 
   «Операції й пакет», [ADR-0157](../../adr/0157-document-composite-operations.md).
 - `perform` з однією операцією (`update`, `create`, `markDeletion`), знімок
   входу, вибір, коди `data.perform-*`, локальний `noop` —
-  [Ядро даних клієнта](../../architecture/client-data.md) «Запис».
+  [Ядро даних клієнта](../../architecture/client-data.md) «Запис» (правила
+  `perform` з однією операцією переносить туди розбір П4-B).
 - Джерела регістра на клієнті, перехід T4 на `ServerReadQuery`,
   `catalogIndex` з регістрами, `Writer.hide` виглядів регістра, `shortage` у
   помилці, причина `reopen-without-post` з T0 —
@@ -35,8 +36,9 @@ Mechanisms touched: функція пакета й диспетчер `perform` 
 - Повна перевірка ТЧ у пакеті: `tabularSections` у `perform` — блок #806.
 - Збереження чернетки картки через `perform` замість `writer.update`
   (`packages/simetra/src/ui/card/use-card-draft.ts`) — блок UI-4 лінії
-  інтерфейсу (#476, [ADR-0168](../../adr/0168-writer-perform-by-action-name.md)),
-  до К6a: без нього рядок `update` з повторним відкриттям до картки не доходить.
+  інтерфейсу (#476, [ADR-0168](../../adr/0168-writer-perform-by-action-name.md)).
+  Обмеження застосування: картка бачить рядок `update` з повторним
+  відкриттям лише після UI-4.
 
 ## 3. Блоки
 
