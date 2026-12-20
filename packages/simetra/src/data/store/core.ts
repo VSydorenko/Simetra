@@ -3227,6 +3227,15 @@ export function createCore(options: {
         [...registry.subsets()].filter((s) => s.hydrated)
       )
       registry.endHydration()
+      // Читання прав, заплановане гідратацією, — з новим бюджетом (спека
+      // станів хоста §5.5 «SSR»): вимога, що стоїть, поновлюється до звірки,
+      // тож збій її частини `rights` лишає вимогу з паузою повтору, а не
+      // вичерпаний бюджет і суд бази.
+      if (
+        requirementOf(services.rights.targetState, "rights-unconfirmed") !==
+        undefined
+      )
+        requireRights(now())
       if (defects.has("hydrate-without-revalidate")) core.requestVersion()
       // Дефекти самотесту дають колишню звірку лише видимих: без них довіра до
       // рядків знімка тримається на пізньому читанні, яке вони вимикають.

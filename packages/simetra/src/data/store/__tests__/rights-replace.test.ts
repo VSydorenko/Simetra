@@ -2856,6 +2856,38 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     expect(seen.at(-1)).toBe("awaiting-snapshot")
   })
 
+  // Спека станів хоста §5.5 «SSR»: гідратація ставить читання прав «з новим
+  // бюджетом» — збій звірки після `endHydration` ще чекає з повтором.
+  it("hydrate renews a spent budget: a failed reconcile still awaits and retries", async () => {
+    const server = harness()
+    server.fake.rightsError = { code: "command.unavailable" }
+    seed(server.fake, 1, 1)
+    watch(server.core.view(keys(1)))
+    await settle()
+    const snapshot = JSON.parse(JSON.stringify(server.core.dehydrate()))
+    expect(snapshot.rights).toBeUndefined()
+
+    const h = harness({ now: () => Date.now() })
+    h.fake.rightsError = { code: "command.unavailable" }
+    h.core.onRightsChange(() => {})
+    for (let i = 0; i < 50; i++) {
+      await vi.advanceTimersByTimeAsync(200)
+      await settle()
+    }
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
+    h.core.hydrate(snapshot)
+    watch(h.core.view(keys(1)))
+    h.core.endHydration()
+    await settle()
+    const reads = h.fake.rightsReads.length
+    // Читання звірки не вдалося: вимога з новим бюджетом чекає повтору.
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
+    await vi.advanceTimersByTimeAsync(1_000)
+    await settle()
+    expect(h.fake.rightsReads.length).toBeGreaterThan(reads)
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
+  })
+
   it("an unavailable session stops awaiting the snapshot and notifies", async () => {
     const h = harness({ now: () => Date.now() })
     seed(h.fake, 1, 2)
