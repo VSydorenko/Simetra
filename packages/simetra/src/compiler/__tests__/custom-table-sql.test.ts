@@ -83,7 +83,8 @@ const NON_STRING_LEAVES = new Set([
 /**
  * Шляхи (масив — `*`) усіх рядкових полів схеми. Невідомий контейнер
  * (`record`, `lazy`, `tuple`…) — помилка обходу, а не порожньо: інакше SQL-поле
- * в ньому тест повноти не побачив би.
+ * в ньому тест повноти не побачив би. Єдиний виняток — корінь `presentation`:
+ * оголошення інтерфейсу (форма, список, команди) не містить SQL.
  */
 function stringPaths(schema: z.core.$ZodType, path: string[]): string[] {
   const def = schema._zod.def as unknown as {
@@ -98,9 +99,9 @@ function stringPaths(schema: z.core.$ZodType, path: string[]): string[] {
     case "string":
       return [`/${path.join("/")}`]
     case "object":
-      return Object.entries(def.shape ?? {}).flatMap(([key, child]) =>
-        stringPaths(child, [...path, key])
-      )
+      return Object.entries(def.shape ?? {})
+        .filter(([key]) => !(path.length === 0 && key === "presentation"))
+        .flatMap(([key, child]) => stringPaths(child, [...path, key]))
     case "optional":
     case "default":
     case "nullable":
