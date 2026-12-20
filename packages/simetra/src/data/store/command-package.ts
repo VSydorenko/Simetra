@@ -5,7 +5,7 @@ import {
   type Operation,
   type StandardAction,
 } from "simetra/model"
-import { DataError, ident, what } from "../errors"
+import { DataError, ident, what, type Ident } from "../errors"
 import type { Values } from "./types"
 
 // Приватний для модуля символ бренду: пакет команди може зробити лише
@@ -105,11 +105,11 @@ const VOCABULARY = new Set<string>(STANDARD_ACTIONS)
  * Looks an action name up in {@link WRITER_ACTIONS}; throws a `DataError`
  * (`data.perform-*`) for a name the writer does not perform.
  */
-export function performableAction(name: string): PerformableAction {
+export function performableAction(name: Ident): PerformableAction {
   if (!VOCABULARY.has(name))
     throw new DataError(
       "data.perform-unknown-action",
-      what`perform got the action ${ident(name)}, which is not a standard action`
+      what`perform got the action ${name}, which is not a standard action`
     )
   const row: ActionRow = WRITER_ACTIONS[name as StandardAction]
   if ("performs" in row) return name as PerformableAction
@@ -120,7 +120,7 @@ export function performableAction(name: string): PerformableAction {
     )
   throw new DataError(
     "data.perform-not-performable",
-    what`perform got the action ${ident(name)}, which the writer does not perform`
+    what`perform got the action ${name}, which the writer does not perform`
   )
 }
 

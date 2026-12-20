@@ -9,7 +9,14 @@ import {
   type Operation,
   type Reconciliation,
 } from "simetra/model"
-import { DataError, count as countOf, ident, what, type What } from "../errors"
+import {
+  DataError,
+  count as countOf,
+  ident,
+  what,
+  type Ident,
+  type What,
+} from "../errors"
 import {
   closedError,
   closedMutation,
@@ -990,14 +997,12 @@ export function createOverlay(deps: {
     })
 
   /** The erasure error: names the action and object of the entry, never its key. */
-  const erasedError = (
-    entry: Pick<JournalEntry, "action" | "object"> | undefined
-  ) =>
+  const erasedError = (action?: Ident, object?: Ident) =>
     new DataError(
       "data.mutation-erased",
-      entry === undefined
+      action === undefined || object === undefined
         ? what`A mutation was erased before it started`
-        : what`${ident(entry.action)} on ${ident(entry.object)} was erased before it started`
+        : what`${action} on ${object} was erased before it started`
     )
 
   /**
@@ -1007,14 +1012,14 @@ export function createOverlay(deps: {
    */
   const refusedNew = (
     admitted: WriteAnswer,
-    action: string,
-    object: ObjectName
+    action: Ident,
+    object: Ident
   ): Mutation | undefined => {
     if (admitted.answer !== "refuse") return undefined
     return admitted.condition === "closed"
       ? closedMutation(session.closed ?? "disposed")
       : journalFull(
-          what`${ident(action)} on ${ident(object)} was refused: the journal holds ${countOf(deps.journalMax)} mutations`
+          what`${action} on ${object} was refused: the journal holds ${countOf(deps.journalMax)} mutations`
         )
   }
 
@@ -1031,7 +1036,11 @@ export function createOverlay(deps: {
       state: Extract<JournalEntry["state"], "queued" | "pending">
     ) => JournalEntry
   ): Mutation {
-    const refusal = refusedNew(admitted, shape.action, shape.object)
+    const refusal = refusedNew(
+      admitted,
+      ident(shape.action),
+      ident(shape.object)
+    )
     if (refusal !== undefined) return refusal
     const queued = admitted.answer === "queue"
     const attempt = newAttempt(shape)
@@ -1352,7 +1361,10 @@ export function createOverlay(deps: {
    */
   function cancelled(attempt: Attempt): Settle {
     if (attempt.ran !== undefined) return { ok: true, rows: [undefined] }
-    const error = erasedError(attempt.entry)
+    const error = erasedError(
+      attempt.entry && ident(attempt.entry.action),
+      attempt.entry && ident(attempt.entry.object)
+    )
     leave(attempt.outside, { state: "dropped", error })
     return { ok: false, error }
   }
@@ -1363,7 +1375,7 @@ export function createOverlay(deps: {
    * spec §5.2): its values are gone, so neither `retry` nor «Перезаписати».
    */
   function erased(entry: JournalEntry) {
-    const error = erasedError(entry)
+    const error = erasedError(ident(entry.action), ident(entry.object))
     leave(entry.attempt.outside, { state: "dropped", error })
     drop(entry)
     entry.attempt.resolve({ ok: false, error })
@@ -2116,7 +2128,7 @@ export function createOverlay(deps: {
       // Скасовано чи закрито між `commit` і читанням.
       attempt.resolve({
         ok: false,
-        error: erasedError(entry),
+        error: erasedError(ident(entry.action), ident(entry.object)),
       })
       if (queueOf(entry.object, entry.key)?.busy === attempt)
         commit(() => release(entry, attempt), session.token())
@@ -2130,7 +2142,7 @@ export function createOverlay(deps: {
         if (!attempt.live && !afterCancel()) {
           attempt.resolve({
             ok: false,
-            error: erasedError(entry),
+            error: erasedError(ident(entry.action), ident(entry.object)),
           })
           release(entry, attempt)
           return
@@ -2497,7 +2509,7 @@ export function createOverlay(deps: {
       if (!attempt.live) {
         attempt.resolve({
           ok: false,
-          error: erasedError(entry),
+          error: erasedError(ident(entry.action), ident(entry.object)),
         })
         if (queueOf(entry.object, entry.key)?.busy === attempt)
           commit(() => release(entry, attempt), session.token())
@@ -2767,9 +2779,9 @@ export function createOverlay(deps: {
    */
   function lineDelta(
     action: "addLine" | "updateLine" | "removeLine",
-    object: ObjectName,
+    object: Ident,
     owner: Key,
-    section: string,
+    section: Ident,
     line: Key,
     values: Values,
     baseValues?: Values
@@ -2829,7 +2841,7 @@ export function createOverlay(deps: {
     )
       throw new DataError(
         "data.tabular-incomplete",
-        what`${ident(action)} on ${ident(object)}.${ident(section)} needs the full section, which is neither held nor complete`
+        what`${ident(action)} on ${object}.${section} needs the full section, which is neither held nor complete`
       )
     const sent = Object.freeze({ ...values })
     const delta: LineDelta = Object.freeze({ section, line })
@@ -2994,7 +3006,7 @@ export function createOverlay(deps: {
         refuseUnwritable("create", membership, creatorMember)
       const sent = Object.freeze({ ...values })
       const admitted = judge(object, key, { fresh: sent })
-      const refusal = refusedNew(admitted, "create", object)
+      const refusal = refusedNew(admitted, ident("create"), ident(object))
       if (refusal !== undefined) return refusal
       const shape = {
         object,
@@ -3102,19 +3114,19 @@ export function createOverlay(deps: {
     },
 
     addLine: (object, owner, section, line, values) =>
-      lineDelta("addLine", object, owner, section, line, values),
+      lineDelta("addLine", ident(object), owner, ident(section), line, values),
     updateLine: (object, owner, section, line, values, options) =>
       lineDelta(
         "updateLine",
-        object,
+        ident(object),
         owner,
-        section,
+        ident(section),
         line,
         values,
         (options as Partial<UpdateLineOptions> | undefined)?.baseValues
       ),
     removeLine: (object, owner, section, line) =>
-      lineDelta("removeLine", object, owner, section, line, {}),
+      lineDelta("removeLine", ident(object), owner, ident(section), line, {}),
 
     mutationOf(object, key, e) {
       const entry = shownEntry(object, key)

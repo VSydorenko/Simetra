@@ -119,7 +119,7 @@ export function createPerform(context: PerformContext) {
         "data.unknown-object",
         what`perform got the object ${ident(object)}, which is not in the catalog`
       )
-    const performable = performableAction(action)
+    const performable = performableAction(ident(action))
     // Перевірка виклику — раз, до мапи цілей: порожній вибір теж її проходить.
     checkCall(performable, target, payload as CommandPayload | undefined)
     const build = (t: CommandTarget): CommandPackage =>
