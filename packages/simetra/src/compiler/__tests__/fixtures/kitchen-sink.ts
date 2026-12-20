@@ -506,6 +506,56 @@ export function kitchenSink(): Map<string, string> {
     ],
     standardAttributeOverrides: overrides("number"),
     attributes: attributes("sale"),
+    // Подання (спека UI-1 §5.1): кожна форма посилання на реквізит, ТЧ, її
+    // колонку, дію, компонент і об'єкт.
+    presentation: {
+      form: {
+        elements: [
+          { type: "field", attribute: "saleItem" },
+          {
+            type: "field",
+            attribute: "saleNote",
+            visibleWhen: { attribute: "saleAmount", op: "isNull" },
+          },
+          {
+            type: "table",
+            section: "goods",
+            children: [
+              { type: "column", attribute: "item" },
+              { type: "column", attribute: "qty" },
+            ],
+          },
+          {
+            type: "component",
+            id: uuid(9973),
+            component: "ItemPanel",
+            params: { limit: 5 },
+          },
+        ],
+      },
+      list: {
+        columns: ["number", "date", "saleItem"],
+        filterFields: ["saleItem"],
+        sort: [{ attribute: "date", direction: "desc" }],
+        groupBy: "saleItem",
+        variants: [
+          {
+            id: uuid(9974),
+            title: text("variant"),
+            columns: ["number"],
+            filter: { attribute: "saleAmount", op: "isNull" },
+          },
+        ],
+      },
+      commands: [
+        {
+          id: uuid(9975),
+          action: "post",
+          placement: "bar",
+          title: text("post"),
+        },
+      ],
+    },
     indexes: [{ attributes: ["saleSku", { name: "date", order: "desc" }] }],
     tabularSections: [
       {
@@ -1014,10 +1064,8 @@ export function kitchenSink(): Map<string, string> {
     kind,
     name,
   })
-  // Види без сховища інтерфейсу (спека UI-1 §5.1): компонент з параметром, підсистеми зі
-  // сторінкою. Посилання на об'єкти (параметр-`Ref`, запит читання, елементи
-  // підсистем) додає задача, що вводить їх в індекс: до того `canonicalSnapshot`
-  // не знав би, чим їх розв'язати.
+  // Види без сховища інтерфейсу (спека UI-1 §5.1): компонент з параметром-`Ref`
+  // і запитом читання, підсистеми зі сторінкою й посиланнями на об'єкти.
   const itemPanel = {
     ...schemaHint("InterfaceComponent"),
     id: uuid(9970),
@@ -1027,7 +1075,11 @@ export function kitchenSink(): Map<string, string> {
     offerToUser: true,
     parameters: {
       limit: { type: "Integer", required: true, defaultValue: 10 },
+      owner: { type: "Ref", ref: ref("Catalog", "Partner") },
     },
+    readQueries: [
+      { object: ref("Document", "Sale"), keyAttribute: "saleItem" },
+    ],
   }
   const sales = {
     ...schemaHint("Subsystem"),
@@ -1036,7 +1088,12 @@ export function kitchenSink(): Map<string, string> {
     name: "Sales",
     title: text("Sales"),
     icon: "shopping-cart",
-    items: [{ type: "page", page: "dashboard" }],
+    items: [
+      { type: "page", page: "dashboard" },
+      { type: "object", object: ref("Catalog", "Item") },
+      { type: "command", object: ref("Document", "Sale"), command: uuid(9975) },
+      { type: "subsystem", subsystem: ref("Subsystem", "Reports") },
+    ],
   }
   const reports = {
     ...schemaHint("Subsystem"),

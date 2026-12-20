@@ -11,6 +11,23 @@
       "type": "Integer",
       "required": false,
       "defaultValue": 5
+    },
+    "owner": {
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Counterparty"
+      },
+      "required": false
     }
-  }
+  },
+  "readQueries": [
+    {
+      "object": {
+        "kind": "Document",
+        "name": "ServiceAccrual"
+      },
+      "keyAttribute": "counterparty"
+    }
+  ]
 }

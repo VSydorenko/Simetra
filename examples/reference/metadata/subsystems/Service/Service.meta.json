@@ -6,5 +6,21 @@
   "title": {
     "uk": "Сервіс"
   },
-  "icon": "wrench"
+  "icon": "wrench",
+  "items": [
+    {
+      "type": "object",
+      "object": {
+        "kind": "Catalog",
+        "name": "Counterparty"
+      }
+    },
+    {
+      "type": "object",
+      "object": {
+        "kind": "Document",
+        "name": "ServiceAccrual"
+      }
+    }
+  ]
 }
