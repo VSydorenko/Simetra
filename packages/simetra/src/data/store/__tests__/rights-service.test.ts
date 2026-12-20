@@ -520,8 +520,8 @@ describe("the rights requirement after a root create settles (client-data «Ке
 
   it.each([
     ["committed", undefined],
-    ["a refusal", { code: "command.forbidden" } as const],
-    ["unknown", { code: "command.unavailable" } as const],
+    ["a refusal", { code: "command.forbidden", fate: "not_applied" } as const],
+    ["unknown", { code: "command.unavailable", fate: "unknown" } as const],
   ])(
     "%s: the settle asks for the snapshot at once, and its answer lifts the requirement",
     async (_, refuse) => {

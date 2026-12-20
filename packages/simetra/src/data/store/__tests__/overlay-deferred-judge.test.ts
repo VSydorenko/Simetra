@@ -49,7 +49,7 @@ afterEach(() => {
  */
 
 const T = "00000000-0000-4000-8000-0000000000b2"
-const forbidden = { code: "command.forbidden" } as const
+const forbidden = { code: "command.forbidden", fate: "not_applied" } as const
 
 const byTitle: ViewSpec = {
   kind: "full",

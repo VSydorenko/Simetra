@@ -52,9 +52,15 @@ afterEach(() => {
  * ревізії шапки. Справжнє ядро над фейковим сервером.
  */
 
-const BUSY = { code: "command.busy" } as const
-const CONFLICT = { code: "command.conflict", reason: "version" } as const
-const UNAVAILABLE = { code: "command.unavailable" } as const
+// Відмова сервера в транзакції з відкатом — `not_applied`; відповідь, що
+// загубилась, — `unknown` (П4-B §7.3).
+const BUSY = { code: "command.busy", fate: "not_applied" } as const
+const CONFLICT = {
+  code: "command.conflict",
+  reason: "version",
+  fate: "not_applied",
+} as const
+const UNAVAILABLE = { code: "command.unavailable", fate: "unknown" } as const
 
 /** The keys of an object besides `id`, `state` and `error`, sorted. */
 const actions = (m: object | undefined) =>

@@ -24,9 +24,15 @@ import { K, harness, holdReads, mounted, type Harness } from "./overlay-harness"
  * користувача). Справжнє ядро над фейковим сервером.
  */
 
-const BUSY = { code: "command.busy" } as const
-const CONFLICT = { code: "command.conflict", reason: "version" } as const
-const UNAVAILABLE = { code: "command.unavailable" } as const
+// Відмова сервера в транзакції з відкатом — `not_applied`; відповідь, що
+// загубилась, — `unknown` (П4-B §7.3).
+const BUSY = { code: "command.busy", fate: "not_applied" } as const
+const CONFLICT = {
+  code: "command.conflict",
+  reason: "version",
+  fate: "not_applied",
+} as const
+const UNAVAILABLE = { code: "command.unavailable", fate: "unknown" } as const
 const SESSION_CHANGED = {
   code: "command.unauthenticated",
   reason: "session-changed",
@@ -330,7 +336,7 @@ describe("dropped: the mutation left the journal without a user action (§5.2)",
   it("a server refusal that closes the session (closed policy): dropped with that error", async () => {
     const h = harness()
     const { version } = await mounted(h)
-    h.port.refuse = SESSION_CHANGED
+    h.port.refuse = { ...SESSION_CHANGED, fate: "not_applied" }
     const m = update(h, { title: "a" }, version)
     await m.settled
     await settle()

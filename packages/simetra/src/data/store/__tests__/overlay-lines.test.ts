@@ -1162,7 +1162,7 @@ describe("the queue actions act on a delta like on any entry", () => {
 describe("RowView.fields of the owner (host states spec §5.1)", () => {
   it("a line delta carries no header field: the owner shows its mutation with empty fields", async () => {
     const h = await owner({ card: true })
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const m = h.core.updateLine(
       TASK,
       K,

@@ -611,7 +611,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
   it("a refusal leaves the mutation failed in the journal and writes nothing", async () => {
     const h = harness()
     await opened(h, [full()])
-    h.port.refuse = { code: "command.forbidden" }
+    h.port.refuse = { code: "command.forbidden", fate: "not_applied" }
     const m = h.core.create(TASK, { org: S, title: "new" })
     const result = await value(m)
     expect(result).toMatchObject({
@@ -626,7 +626,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
   it("unknown re-reads the client id by key (§7.3), writing nothing", async () => {
     const h = harness()
     await opened(h, [full()])
-    h.port.refuse = { code: "command.unavailable" }
+    h.port.refuse = { code: "command.unavailable", fate: "unknown" }
     const m = h.core.create(TASK, { org: S, title: "new" })
     const result = await value(m)
     await settle()
@@ -713,8 +713,16 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
   })
 
   it.each([
-    ["a refusal", { code: "command.forbidden" } as const, "failed"],
-    ["unknown", { code: "command.unavailable" } as const, "unknown"],
+    [
+      "a refusal",
+      { code: "command.forbidden", fate: "not_applied" } as const,
+      "failed",
+    ],
+    [
+      "unknown",
+      { code: "command.unavailable", fate: "unknown" } as const,
+      "unknown",
+    ],
   ])(
     "%s leaves nothing in the store under the local slot key and re-reads no key",
     async (_, refusal, state) => {
@@ -744,7 +752,7 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
     const m = h.core.create(ORG, {})
     await settle()
     h.core.commit((w) => w.purge(ORG, { scope: T }), h.core.token())
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     h.port.release()
     await value(m)
     await settle()

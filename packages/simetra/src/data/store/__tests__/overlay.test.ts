@@ -75,7 +75,7 @@ describe("the write lease of a run (§8.4, rule 2)", () => {
   it("is released by a refusal, and a cancelled attempt holds it until its answer", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.unavailable" }
+    h.port.refuse = { code: "command.unavailable", fate: "unknown" }
     const failed = h.core.update(
       TASK,
       K,
@@ -288,7 +288,7 @@ describe("DataWriter.update — developer errors before the journal (§6.1)", ()
   it("an update of a failed key replaces its mutation", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const first = h.core.update(
       TASK,
       K,
@@ -297,7 +297,7 @@ describe("DataWriter.update — developer errors before the journal (§6.1)", ()
     )
     expect(await first.settled).toEqual({
       ok: false,
-      error: { code: "command.busy" },
+      error: { code: "command.busy", fate: "not_applied" },
     })
     expect(mutationOf(shown(rowOf(card)))).toMatchObject({ state: "failed" })
     h.port.refuse = undefined
@@ -481,7 +481,7 @@ describe("the key queue (§7.1)", () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
-    h.port.refuse = { code: "command.internal" }
+    h.port.refuse = { code: "command.internal", fate: "not_applied" }
     const first = h.core.update(
       TASK,
       K,
@@ -518,7 +518,7 @@ describe("the key queue (§7.1)", () => {
   it("a retry while the confirmation re-read of the refusal is open waits queued", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.internal" }
+    h.port.refuse = { code: "command.internal", fate: "not_applied" }
     holdReads(h.fake)
     const first = h.core.update(
       TASK,
@@ -590,7 +590,7 @@ describe("the key queue (§7.1)", () => {
     vi.useFakeTimers()
     const h = harness()
     const { version } = await mounted(h)
-    h.port.refuse = { code: "command.unavailable" }
+    h.port.refuse = { code: "command.unavailable", fate: "unknown" }
     holdReads(h.fake)
     const first = h.core.update(
       TASK,
@@ -690,7 +690,7 @@ describe("the key queue (§7.1)", () => {
     const h = harness()
     const { card, seen, version } = await mounted(h)
     h.port.hold = true
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const first = h.core.update(
       TASK,
       K,
@@ -737,7 +737,7 @@ describe("the key queue (§7.1)", () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const first = h.core.update(
       TASK,
       K,
@@ -833,7 +833,7 @@ describe("the key queue (§7.1)", () => {
     expect(stored.values.notes).toBe("body 1")
     expect(stored.staleFields).toEqual(["notes"])
     h.port.hold = true
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     h.core.update(
       TASK,
       K,
@@ -857,7 +857,7 @@ describe("the key queue (§7.1)", () => {
     const { version } = await mounted(h)
     holdReads(h.fake)
     h.port.hold = true
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     h.core.update(TASK, K, { title: "a" }, { expectedVersion: version })
     const second = h.core.update(
       TASK,
@@ -882,7 +882,7 @@ describe("the key queue (§7.1)", () => {
   it("«Перезаписати» replaces only the refusals whose fields it covers; a refusal of other fields stays (§6.5)", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const first = h.core.update(
       TASK,
       K,
@@ -918,7 +918,7 @@ describe("the key queue (§7.1)", () => {
     expect(h.inspect.mutations().map((m) => m.id)).toEqual([both.id])
     expect(await both.settled).toMatchObject({ ok: true })
     // Та сама поля — так само.
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const again = h.core.update(
       TASK,
       K,
@@ -1016,7 +1016,7 @@ describe("the key queue (§7.1)", () => {
   it("a refusal stays and erases nothing: an update of a refused key that does not cover it grows the journal", async () => {
     const h = harness()
     const { version } = await mounted(h)
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const refusal = h.core.update(
       TASK,
       K,
@@ -1061,7 +1061,7 @@ describe("the key queue (§7.1)", () => {
     const h = harness()
     const { version } = await mounted(h)
     holdReads(h.fake)
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const refusal = h.core.update(
       TASK,
       K,
@@ -1189,9 +1189,13 @@ describe("the key queue (§7.1)", () => {
  * голова черги — лише окремий випадок.
  */
 describe("the row shows the mutation by priority (§5.1, Р-870-14)", () => {
-  const BUSY = { code: "command.busy" } as const
-  const UNAVAILABLE = { code: "command.unavailable" } as const
-  const CONFLICT = { code: "command.conflict", reason: "version" } as const
+  const BUSY = { code: "command.busy", fate: "not_applied" } as const
+  const UNAVAILABLE = { code: "command.unavailable", fate: "unknown" } as const
+  const CONFLICT = {
+    code: "command.conflict",
+    reason: "version",
+    fate: "not_applied",
+  } as const
 
   /** Two refused mutations of other fields: the older one, then the newer. */
   async function refusedPair(

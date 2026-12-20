@@ -384,7 +384,7 @@ describe("perform: the inputs of the local noop", () => {
     "a key whose mutation is %s in the journal (key free) is not a noop",
     async (code) => {
       const t = await opened()
-      t.port.refuse = { code } as CommandError
+      t.port.refuse = { code, fate: "not_applied" } as CommandError
       const first = t.h.core.perform(TASK, "markDeletion", t.target(1), {
         mark: true,
       })
@@ -407,7 +407,10 @@ describe("perform: the inputs of the local noop", () => {
   // рядок має позначку = `mark`, тож без `busy` намір губився б як `noop`.
   it("a key held by the re-read of a cancelled refusal is not a noop", async () => {
     const t = await opened()
-    t.port.refuse = { code: "command.forbidden" } as CommandError
+    t.port.refuse = {
+      code: "command.forbidden",
+      fate: "not_applied",
+    } as CommandError
     t.h.fake.hold = () => true
     const first = t.h.core.perform(TASK, "markDeletion", t.target(1), {
       mark: true,

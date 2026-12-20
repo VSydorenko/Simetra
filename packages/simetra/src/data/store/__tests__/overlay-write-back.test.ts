@@ -696,7 +696,7 @@ describe("mutation actions", () => {
   it("failed offers retry and cancel; retry is a new attempt with a new Mutation", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const first = h.core.update(
       TASK,
       K,
@@ -806,7 +806,7 @@ describe("mutation actions", () => {
   it("unavailable on run is unknown with dismiss only, and the key is re-read", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.unavailable" }
+    h.port.refuse = { code: "command.unavailable", fate: "unknown" }
     const reads = keyReads(h.fake).length
     const m = h.core.update(
       TASK,
@@ -833,7 +833,7 @@ describe("mutation actions", () => {
   it("command.internal on run is failed and re-reads the key without values of the answer", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.internal" }
+    h.port.refuse = { code: "command.internal", fate: "not_applied" }
     const reads = keyReads(h.fake).length
     const m = h.core.update(
       TASK,
@@ -882,7 +882,7 @@ describe("mutation actions", () => {
     const h = harness()
     const { card, version } = await mounted(h)
     holdReads(h.fake)
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const m = h.core.update(
       TASK,
       K,
@@ -909,7 +909,7 @@ describe("mutation actions", () => {
   it("removed erases the fields of the mutation: no retry after the row returns", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const m = h.core.update(
       TASK,
       K,
@@ -941,7 +941,7 @@ describe("mutation actions", () => {
     const list = h.core.view({ kind: "keys", object: TASK, keys: [K] })
     watch(list)
     await settle()
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const m = h.core.update(
       TASK,
       K,
@@ -968,7 +968,7 @@ describe("mutation actions", () => {
     const card = cardOf(h.core)
     watch(card)
     await settle()
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const m = h.core.update(
       TASK,
       K,
@@ -991,7 +991,7 @@ describe("mutation actions", () => {
   it("the purge of the pair erases the fields of a mutation of that scope or of an unknown one", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const m = h.core.update(
       TASK,
       K,
@@ -1094,7 +1094,11 @@ describe("the table of refusals of a write (§7.3)", () => {
   const rows: Row[] = [
     {
       name: "conflict",
-      error: { code: "command.conflict", reason: "version" },
+      error: {
+        code: "command.conflict",
+        reason: "version",
+        fate: "not_applied",
+      },
       state: "conflict",
       reread: true,
       // `overwrite` — поле члена `conflict`, до #813 без дії (§5.2).
@@ -1102,21 +1106,26 @@ describe("the table of refusals of a write (§7.3)", () => {
     },
     {
       name: "forbidden",
-      error: { code: "command.forbidden" },
+      error: { code: "command.forbidden", fate: "not_applied" },
       state: "failed",
       reread: true,
       actions: FAILED,
     },
     {
       name: "invalid",
-      error: { code: "command.invalid", path: "title", pathKind: "attribute" },
+      error: {
+        code: "command.invalid",
+        path: "title",
+        pathKind: "attribute",
+        fate: "not_applied",
+      },
       state: "failed",
       reread: false,
       actions: FAILED,
     },
     {
       name: "stale-client",
-      error: { code: "command.stale-client" },
+      error: { code: "command.stale-client", fate: "not_applied" },
       state: "failed",
       shown: "hidden",
       reread: false,
@@ -1125,35 +1134,35 @@ describe("the table of refusals of a write (§7.3)", () => {
     },
     {
       name: "unavailable (transport broke or timed out)",
-      error: { code: "command.unavailable" },
+      error: { code: "command.unavailable", fate: "unknown" },
       state: "unknown",
       reread: true,
       actions: ["dismiss"],
     },
     {
       name: "busy",
-      error: { code: "command.busy" },
+      error: { code: "command.busy", fate: "not_applied" },
       state: "failed",
       reread: false,
       actions: FAILED,
     },
     {
       name: "timeout",
-      error: { code: "command.timeout" },
+      error: { code: "command.timeout", fate: "not_applied" },
       state: "failed",
       reread: false,
       actions: FAILED,
     },
     {
       name: "internal",
-      error: { code: "command.internal" },
+      error: { code: "command.internal", fate: "not_applied" },
       state: "failed",
       reread: true,
       actions: FAILED,
     },
     {
       name: "the rest (constraint)",
-      error: { code: "command.constraint" },
+      error: { code: "command.constraint", fate: "not_applied" },
       state: "failed",
       reread: false,
       actions: FAILED,
@@ -1194,8 +1203,15 @@ describe("the table of refusals of a write (§7.3)", () => {
   )
 
   it.each([
-    ["conflict", { code: "command.conflict", reason: "version" } as const],
-    ["forbidden", { code: "command.forbidden" } as const],
+    [
+      "conflict",
+      {
+        code: "command.conflict",
+        reason: "version",
+        fate: "not_applied",
+      } as const,
+    ],
+    ["forbidden", { code: "command.forbidden", fate: "not_applied" } as const],
   ])("%s re-reads the card form for a lazy field", async (_, error) => {
     const h = harness()
     const { version } = await mounted(h)
@@ -1254,7 +1270,7 @@ describe("the table of refusals of a write (§7.3)", () => {
   it("forbidden with the row gone from the server makes the row removed", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.forbidden" }
+    h.port.refuse = { code: "command.forbidden", fate: "not_applied" }
     h.fake.remove(TASK, K)
     const m = h.core.update(
       TASK,
@@ -1291,7 +1307,7 @@ describe("the table of refusals of a write (§7.3)", () => {
   it("stale-client: failed, one version request, onStaleClient(object), no second run", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.stale-client" }
+    h.port.refuse = { code: "command.stale-client", fate: "not_applied" }
     const m = h.core.update(
       TASK,
       K,
@@ -1314,6 +1330,7 @@ describe("the table of refusals of a write (§7.3)", () => {
     h.port.refuse = {
       code: "command.unavailable",
       reason: LIMIT_REASONS.disposed,
+      fate: "unknown",
     }
     const reads = keyReads(h.fake).length
     const m = h.core.update(
@@ -1332,7 +1349,8 @@ describe("the table of refusals of a write (§7.3)", () => {
   it("session-changed: settles with the refusal, leaves no mutation, re-reads nothing", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = SESSION_CHANGED
+    const refusal: CommandError = { ...SESSION_CHANGED, fate: "not_applied" }
+    h.port.refuse = refusal
     const reads = keyReads(h.fake).length
     const m = h.core.update(
       TASK,
@@ -1340,7 +1358,7 @@ describe("the table of refusals of a write (§7.3)", () => {
       { title: "a" },
       { expectedVersion: version }
     )
-    expect(await m.settled).toEqual({ ok: false, error: SESSION_CHANGED })
+    expect(await m.settled).toEqual({ ok: false, error: refusal })
     await settle()
     expect(keyReads(h.fake).length).toBe(reads)
     expect(mutationOf(shown(rowOf(card)))).toBeUndefined()

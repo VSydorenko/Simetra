@@ -92,7 +92,10 @@ describe("ok only from the attempt's own run, which carries every given field (Â
 
   for (const code of ["command.forbidden", "command.internal"] as const) {
     it(`P refused ${code}, nothing committed: S sends title too â€” conflict without a run, never ok without title`, async () => {
-      const { h, s } = await refusedPredecessor({ code }, false)
+      const { h, s } = await refusedPredecessor(
+        { code, fate: "not_applied" },
+        false
+      )
       expect(await s.settled).toEqual({ ok: false, error: conflict })
       expect(h.port.runs).toBe(1)
       expect(h.fake.row(TASK, K)!.values).toMatchObject({
@@ -104,7 +107,7 @@ describe("ok only from the attempt's own run, which carries every given field (Â
 
   it("P refused command.internal after it committed: S runs with title and notes over the confirmed row", async () => {
     const { h, s } = await refusedPredecessor(
-      { code: "command.internal" },
+      { code: "command.internal", fate: "applied" },
       true
     )
     expect(await s.settled).toMatchObject({ ok: true })
@@ -164,7 +167,7 @@ describe("ok only from the attempt's own run, which carries every given field (Â
     return { h, m2, settledBeforeRead }
   }
 
-  const unknown = { code: "command.unavailable" } as const
+  const unknown = { code: "command.unavailable", fate: "unknown" } as const
 
   it("M1 unknown, its re-read open: M2 back to the base is no noop â€” conflict against the confirmed B", async () => {
     const { h, m2, settledBeforeRead } = await revertBehind(unknown)
@@ -249,7 +252,7 @@ describe("ok only from the attempt's own run, which carries every given field (Â
 
   it("PA: M1 failed internal, cancelled, re-read timed out â€” M2 back to the base runs and the server refuses it", async () => {
     const { h, result } = await afterTimedOutReread(
-      { code: "command.internal" },
+      { code: "command.internal", fate: "applied" },
       (m1) => mutationOf(shown(m1))!.cancel!(),
       { title: "t1" }
     )
@@ -275,7 +278,7 @@ describe("ok only from the attempt's own run, which carries every given field (Â
 
   it("PA3: as PA, M2 with another changed field â€” the run carries title too; nothing is written", async () => {
     const { h, result } = await afterTimedOutReread(
-      { code: "command.internal" },
+      { code: "command.internal", fate: "applied" },
       (m1) => mutationOf(shown(m1))!.cancel!(),
       { title: "t1", notes: "n" }
     )
@@ -297,7 +300,7 @@ describe("ok only from the attempt's own run, which carries every given field (Â
     const loose = key(2)
     const version = h.fake.row(TASK, loose)!.version
     h.port.hold = true
-    h.port.refuse = { code: "command.internal" }
+    h.port.refuse = { code: "command.internal", fate: "applied" }
     const m1 = h.core.update(
       TASK,
       loose,
@@ -676,7 +679,7 @@ describe("past the discard bound a write still settles and frees the key", () =>
   it("the confirmation re-read of a refusal", async () => {
     const h = harness()
     const { version } = await pastBound(h)
-    h.port.refuse = { code: "command.internal" }
+    h.port.refuse = { code: "command.internal", fate: "not_applied" }
     const m = h.core.update(
       TASK,
       K,

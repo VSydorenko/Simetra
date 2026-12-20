@@ -381,7 +381,11 @@ describe("one judgement point: the key queue empties (§6.5)", () => {
     expect((await a.settled).ok).toBe(true)
     expect(keysIn(rowsOf(view!))).toEqual([key(2)])
     port.hold = false
-    port.refuse = { code } as CommandError
+    // Сервер відмовляє з відкатом — `not_applied`; обрив — `unknown`.
+    port.refuse = {
+      code,
+      fate: code === "command.unavailable" ? "unknown" : "not_applied",
+    } as CommandError
     port.release()
     expect((await b.settled).ok).toBe(false)
     await settle()
@@ -445,7 +449,7 @@ describe("one judgement point: the key queue empties (§6.5)", () => {
       expect(keysIn(rowsOf(view!))).toEqual([key(2)])
       h.fake.edit(TASK, key(2), { title: "foreign" })
       port.hold = false
-      port.refuse = { code }
+      port.refuse = { code, fate: "not_applied" }
       port.release()
       expect((await b.settled).ok).toBe(false)
       await settle()

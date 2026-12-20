@@ -390,7 +390,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     h.core.update(
       TASK,
       K,
@@ -412,7 +412,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const first = h.core.update(
       TASK,
       K,
@@ -544,7 +544,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
       const h = harness()
       const { version } = await mounted(h)
       h.port.hold = true
-      if (refused) h.port.refuse = { code: "command.busy" }
+      if (refused) h.port.refuse = { code: "command.busy", fate: "not_applied" }
       const first = h.core.update(
         TASK,
         K,
@@ -674,7 +674,7 @@ describe("the status of a mutation for a host (Е3, §6.5 «Стан мутац�
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
-    h.port.refuse = { code: "command.busy" }
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
     const first = h.core.update(
       TASK,
       K,
@@ -825,7 +825,7 @@ describe("a cancelled predecessor gives no cells (K1, §7.1 «Черга клю�
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
-    h.port.refuse = { code: "command.internal" }
+    h.port.refuse = { code: "command.internal", fate: "not_applied" }
     const head = h.core.update(TASK, K, { title: "a" }, base(version))
     const next = successor(h, version)
     holdReads(h.fake)
@@ -997,7 +997,7 @@ describe("a cancelled predecessor gives no cells (K1, §7.1 «Черга клю�
     await settle()
     // Друга стартувала з клітинкою першої; її відхиляє сервер, а
     // перечитування підтвердження тримає ключ.
-    h.port.refuse = { code: "command.internal" }
+    h.port.refuse = { code: "command.internal", fate: "not_applied" }
     holdReads(h.fake)
     h.port.release()
     await second.settled
