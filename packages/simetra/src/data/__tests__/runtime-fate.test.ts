@@ -1,5 +1,6 @@
 import {
   CommandFailure,
+  isRetryable,
   PAYLOAD_MAX_BYTES,
   type DataRequest,
   type DataResponse,
@@ -162,6 +163,43 @@ describe("a response outside the envelope (row б)", () => {
     })
     expect(t.runtime.disposed).toBe(false)
     expect(t.onSessionChanged).not.toHaveBeenCalled()
+  })
+})
+
+// Відповідь хоста з getter-ом, що кидає `CommandFailure` з `not_applied`:
+// кидок під час розбору — той самий не-конверт, а не відмова сервера, що
+// відкрила б повтор. Звичайний об'єкт, не Proxy: Proxy кидав би вже на
+// `then` під час розв'язання промісу, ще в `try` транспорту.
+const throwingAnswer = () =>
+  Object.defineProperty({}, "ok", {
+    enumerable: true,
+    get() {
+      throw new CommandFailure({ code: "command.busy", fate: "not_applied" })
+    },
+  })
+
+describe("an answer whose parse throws (row б)", () => {
+  it("run: command.unavailable with fate unknown, no retry, logged", async () => {
+    const t = setup()
+    const pending = failureOf(t.send(RUN))
+    respondRaw(t, throwingAnswer())
+    const error = await pending
+    expect(error).toEqual({ code: "command.unavailable", fate: "unknown" })
+    expect(isRetryable(error)).toBe(false)
+    expect(transportFailures(t.log)).toBe(1)
+  })
+
+  it("run answered after dispose(): the close error with fate unknown", async () => {
+    const t = setup()
+    const pending = failureOf(t.send(RUN))
+    t.runtime.dispose()
+    respondRaw(t, throwingAnswer())
+    expect(await pending).toEqual({
+      code: "command.unavailable",
+      reason: "disposed",
+      fate: "unknown",
+    })
+    expect(transportFailures(t.log)).toBe(0)
   })
 })
 

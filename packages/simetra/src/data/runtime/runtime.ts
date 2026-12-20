@@ -461,9 +461,18 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
         reason: LIMIT_REASONS.payloadTooLarge,
       })
     }
-    let raw: unknown
+    // Відповідь — від транспорту, а не від ядра: форму перевіряє схема
+    // конверта. Без неї обірване тіло чи чужа відповідь з правдоподібними
+    // `fate: "not_applied"` і повторюваним кодом відкрила б повтор вже
+    // застосованого запису. Розбір — у тому самому `try`: кидок getter-а
+    // відповіді хоста (хоч би й `CommandFailure` з `not_applied`) — збій
+    // транспорту, а не відмова сервера.
+    let parsed:
+      | ReturnType<typeof runResponseSchema.safeParse>
+      | ReturnType<typeof dataResponseSchema.safeParse>
     try {
-      raw = await transport(body)
+      const raw = await transport(body)
+      parsed = (write ? runResponseSchema : dataResponseSchema).safeParse(raw)
     } catch (error) {
       // Закритий рантайм важить більше за збій: `AbortError` після
       // `dispose()` чи пізня відмова — це «закрито», а не «недоступно».
@@ -474,13 +483,6 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       log({ kind: "transport-failed", error })
       throw sent({ code: "command.unavailable" }, "unknown")
     }
-    // Відповідь — від транспорту, а не від ядра: форму перевіряє схема
-    // конверта. Без неї обірване тіло чи чужа відповідь з правдоподібними
-    // `fate: "not_applied"` і повторюваним кодом відкрила б повтор вже
-    // застосованого запису.
-    const parsed = (write ? runResponseSchema : dataResponseSchema).safeParse(
-      raw
-    )
     // Відповідь, що прийшла після закриття, нікуди не йде (спека §11, інв. 12);
     // `run` уже пішов, тож без `ok` його доля невідома (рядок (г)).
     if (closedWith !== undefined)
