@@ -438,7 +438,7 @@ export class CallJournal {
 
   #event(name: string, fields: Partial<DiagnosticEvent>): DiagnosticEvent {
     return {
-      ...eventBase(this.request),
+      ...diagnosticEventBase(this.request),
       name,
       severity: SEVERITY[name as EventName],
       callId: this.callId,
@@ -448,12 +448,15 @@ export class CallJournal {
 }
 
 /**
- * Спільна основа подій T3 (Р-Ж3-4): схема, `eventId`, час, джерело й контекст
- * запиту. `name`, `severity` і `callId` додає виробник; обробник даних
- * `callId` не має.
+ * The one base of a diagnostic event: schema, `eventId`, time, source and the
+ * request fields. The producer adds `name`, `severity` and the fields of its
+ * row; a producer outside T3 calls this too and builds no base of its own
+ * (Р-Ж4-17). Without a request (a host event outside a request) the request
+ * fields are absent.
  */
-export function eventBase(
-  request: CallRequest
+// Р-Ж3-4: `callId` додає виробник; обробник даних його не має.
+export function diagnosticEventBase(
+  request: Partial<CallRequest> = {}
 ): Pick<
   DiagnosticEvent,
   "schema" | "eventId" | "time" | "source" | "requestId" | "traceId" | "spanId"
@@ -463,7 +466,9 @@ export function eventBase(
     eventId: randomUUID(),
     time: new Date().toISOString(),
     source: "server",
-    requestId: request.requestId,
+    ...(request.requestId === undefined
+      ? {}
+      : { requestId: request.requestId }),
     ...(request.traceId === undefined ? {} : { traceId: request.traceId }),
     ...(request.spanId === undefined ? {} : { spanId: request.spanId }),
   }
@@ -586,14 +591,15 @@ export function noteSentClaims(sent: unknown): void {
 }
 
 /**
- * `actor` з claims, які прийняв серіалізатор T3 (спека §5.1): `system` → `system`,
+ * `actor` from the claims the T3 serializer accepted (spec §5.1) — the one
+ * builder, also for producers outside T3 (Р-Ж4-17). `system` → `system`,
  * `principal_key` → `machine`, `act` → `agent`, claim анонімності провайдера
  * → `anonymous`, інакше `human`. Кожне поле — лише коли проходить свою схему:
  * `sub`, що не UUID (пошта), законний для провайдера, але в подію не йде.
  */
-export function actorOf(
+export function diagnosticActorOf(
   claims: SessionClaims,
-  anonymousClaim: string | null | undefined
+  anonymousClaim?: string | null
 ): DiagnosticEvent["actor"] {
   const raw = claims as Record<string, unknown>
   const has = (key: string) => Object.hasOwn(raw, key) && raw[key] !== undefined
@@ -719,7 +725,7 @@ function completionOf(
     const claims = journal.claims
     return claims === undefined
       ? {}
-      : { actor: actorOf(claims, spec.anonymousClaim) }
+      : { actor: diagnosticActorOf(claims, spec.anonymousClaim) }
   })
   // Лічильники результату й `dropped` судяться окремо: недійсний лічильник
   // результату не забирає в оператора лік відкинутих подій застосунку.

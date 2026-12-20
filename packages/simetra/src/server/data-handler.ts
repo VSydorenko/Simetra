@@ -39,7 +39,12 @@ import {
   type WireOperation,
 } from "simetra/model"
 import { z } from "zod"
-import { actorOf, addOptional, emitDiagnostic, eventBase } from "./call-scope"
+import {
+  addOptional,
+  diagnosticActorOf,
+  diagnosticEventBase,
+  emitDiagnostic,
+} from "./call-scope"
 import { checkCompatibility } from "./compatibility"
 import { defaultSink } from "./default-sink"
 import { originRefused, type RequestOrigin } from "./origin"
@@ -616,7 +621,7 @@ export function createDataHandler(
         : (COMMAND_ERROR_OUTCOME[code as keyof typeof COMMAND_ERROR_OUTCOME] ??
           "failed")
     const event = {
-      ...eventBase(request),
+      ...diagnosticEventBase(request),
       name: "data.request",
       severity: outcome === "failed" ? "error" : "info",
       outcome,
@@ -627,7 +632,9 @@ export function createDataHandler(
       addOptional(event, () => ({ reason: response.error.reason }))
     }
     if (claims !== undefined) {
-      addOptional(event, () => ({ actor: actorOf(claims, anonymousClaim) }))
+      addOptional(event, () => ({
+        actor: diagnosticActorOf(claims, anonymousClaim),
+      }))
     }
     return cause === undefined ? { event } : { event, cause }
   }

@@ -20,7 +20,11 @@ export {
 } from "./runtime"
 export { createDataHandler } from "./data-handler"
 export { defaultSink } from "./default-sink"
-export { emitDiagnostic } from "./call-scope"
+export {
+  diagnosticActorOf,
+  diagnosticEventBase,
+  emitDiagnostic,
+} from "./call-scope"
 export {
   type AttachFileInput,
   type CheckUploadInput,

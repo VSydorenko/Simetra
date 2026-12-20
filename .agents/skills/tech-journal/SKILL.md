@@ -87,6 +87,8 @@ way: [research](../../../docs/research/reviews/transaction-model-and-journal-rev
 - No event field holds a value; values go through `causeOf` only.
 - No producer outside `call-scope.ts` calls a `DiagnosticSink` directly
   (`emitDiagnostic` only).
+- `git grep "schema: 1,"` outside `call-scope.ts` (tests aside) is empty; `actor` is built
+  only by `diagnosticActorOf`.
 - Nothing calls the sink, a host callback or the logger inside a transaction
   body.
 - A new response type carries `requestId`.

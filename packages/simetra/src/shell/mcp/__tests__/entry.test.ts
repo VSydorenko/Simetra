@@ -5,12 +5,14 @@ import {
   diagnosticEventSchema,
   type AgentTokenInfo,
   type DiagnosticEvent,
+  type DiagnosticRecord,
   type DiagnosticSink,
   type RuntimeCatalog,
   type SessionClaims,
 } from "simetra/model"
 import {
   createAgentToolCatalog,
+  diagnosticEventBase,
   type AgentToolCatalog,
   type AgentToolResult,
   type CommandRuntime,
@@ -30,6 +32,7 @@ import {
   recordsOf,
 } from "../../../server/__tests__/diagnostics-support"
 import { create, setup } from "../../../server/__tests__/harness"
+import { inCall } from "../../../server/call-scope"
 import { createMcpEntry, type McpEntryOptions } from ".."
 
 const APP = "https://app.example"
@@ -701,6 +704,42 @@ describe("the call event", () => {
       expect(JSON.stringify(h.events)).not.toContain(SENTINEL)
     }
   )
+
+  // Р-Ж4-17: основа події — функція T3; агентська подія не будує власної
+  it("the base of agent.call is the one of diagnosticEventBase", async () => {
+    const h = harness()
+    await h.entry.fetch(call("modern", "describe", describeInput))
+    await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    const event = h.events[0]!
+    const base = diagnosticEventBase({ requestId: event.requestId })
+    expect(Object.keys(event)).toEqual(
+      expect.arrayContaining(Object.keys(base))
+    )
+    expect(event).toMatchObject({ schema: 1, source: "server" })
+  })
+
+  // Р-Ж4-15: усередині області виклику T3 запис агентського входу йде в
+  // буфер області й виходить пакетом разом з `runtime.call`; прямий приймач не кличеться
+  it("inside a runtime call scope agent.call leaves with the packet of the call, not through the direct sink", async () => {
+    const h = harness()
+    const outer = fullSink()
+    await inCall(
+      outer,
+      async () => {
+        await h.entry.fetch(call("modern", "describe", describeInput))
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        // запис ще в буфері області: ні зовнішній, ні прямий приймач нічого не бачили
+        expect(outer).not.toHaveBeenCalled()
+        expect(h.events).toEqual([])
+      },
+      { method: "read" }
+    )
+    expect(h.events).toEqual([])
+    expect(outer).toHaveBeenCalledTimes(1)
+    expect(
+      outer.mock.calls[0]![0].map(({ event }: DiagnosticRecord) => event.name)
+    ).toEqual(["agent.call", "runtime.call"])
+  })
 
   // Поле `actor` — лише коли проходить схему: `sub` не-UUID не йде в подію.
   it("actor leaves out a field that fails its schema", async () => {

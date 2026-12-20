@@ -14,7 +14,7 @@ import {
   currentCall,
   databaseOf,
   emitDiagnostic,
-  eventBase,
+  diagnosticEventBase,
   inCall,
   inPacket,
   type CallSpec,
@@ -730,14 +730,14 @@ describe("the call boundary (Р-Ж2-6)", () => {
 describe("the shared parts of an event (Р-Ж3-4)", () => {
   const record = (name: string): DiagnosticRecord => ({
     event: {
-      ...eventBase({ requestId: "req-e" }),
+      ...diagnosticEventBase({ requestId: "req-e" }),
       name,
       severity: "info",
     },
   })
 
   it("the base carries the request and no callId; a trace only when the request has one", () => {
-    const base = eventBase({
+    const base = diagnosticEventBase({
       requestId: "r",
       traceId: "a".repeat(32),
       spanId: "b".repeat(16),
@@ -750,7 +750,9 @@ describe("the shared parts of an event (Р-Ж3-4)", () => {
       spanId: "b".repeat(16),
     })
     expect(base).not.toHaveProperty("callId")
-    expect(eventBase({ requestId: "r" })).not.toHaveProperty("traceId")
+    expect(diagnosticEventBase({ requestId: "r" })).not.toHaveProperty(
+      "traceId"
+    )
   })
 
   it("an optional field joins the event only when it passes its schema; an unreadable one is dropped alone", () => {

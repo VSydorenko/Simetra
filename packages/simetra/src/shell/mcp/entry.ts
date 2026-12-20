@@ -5,7 +5,6 @@ import {
   type StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server"
 import {
-  actorSchema,
   AGENT_TOOL_INVALID,
   AGENT_TOOL_NAME_PATTERN,
   agentTokenInfoSchema,
@@ -28,6 +27,8 @@ import {
   type AgentToolResult,
   callContextOf,
   defaultSink,
+  diagnosticActorOf,
+  diagnosticEventBase,
   emitDiagnostic,
 } from "simetra/server"
 
@@ -363,38 +364,18 @@ function contextOf(
   })
 }
 
-// Кожне поле `actor` — лише коли проходить свою схему: `sub` не-UUID
-// (провайдер дозволяє) в подію не йде, але виклик не губиться.
-function actorOf(identity: AgentIdentity): DiagnosticEvent["actor"] {
-  const fields: Record<string, unknown> = { kind: "agent" }
-  const accept = (
-    key: "userId" | "agentClient" | "pin",
-    value: string | undefined
-  ) => {
-    if (value !== undefined && actorSchema.shape[key].safeParse(value).success)
-      fields[key] = value
-  }
-  accept("userId", identity.claims.sub)
-  accept("agentClient", identity.token.clientId)
-  accept("pin", identity.token.pin)
-  return fields as DiagnosticEvent["actor"]
-}
-
 // Подія без значень: лише ім'я інструмента, ключований хеш входу, результат і
 // лічильник рядків. `traceId`/`spanId` рядок таблиці не дозволяє.
 function callRecord(facts: CallFacts): DiagnosticRecord {
   const event: DiagnosticEvent = {
-    schema: 1,
-    eventId: crypto.randomUUID(),
-    time: new Date().toISOString(),
+    // Основа й `actor` — функції T3 (Р-Ж4-17): копії виробника поза T3 немає
+    ...diagnosticEventBase({ requestId: facts.context.requestId }),
     name: "agent.call",
     severity: facts.outcome === "failed" ? "warn" : "info",
-    source: "server",
-    requestId: facts.context.requestId,
     agent: { tool: facts.tool, inputHash: facts.inputHash },
     outcome: facts.outcome,
     durationMs: facts.durationMs,
-    actor: actorOf(facts.identity),
+    actor: diagnosticActorOf(facts.identity.claims),
     ...(facts.code === undefined ? {} : { code: facts.code }),
     ...(facts.rows === undefined ? {} : { counts: { rows: facts.rows } }),
   }
