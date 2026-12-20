@@ -232,8 +232,17 @@ export function presentationElementReferences(
       case "tab":
         walk(element.children, `${pointer}/children`, undefined)
         break
-      default:
+      // Ні імені реквізиту, ні дітей; об'єкт `component` — посилання
+      // `presentationReferences`.
+      case "slot":
+      case "component":
+      case "text":
         break
+      default: {
+        // Новий тип елемента (контейнер у FORM_NESTING теж) не пройде мимо обходу мовчки.
+        const unhandled: never = element
+        return unhandled
+      }
     }
   }
   const rootBase = `${BASE}/form/elements`

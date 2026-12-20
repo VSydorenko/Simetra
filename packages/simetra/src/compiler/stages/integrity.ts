@@ -119,14 +119,14 @@ const REF_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
 
 /**
  * Ролі посилань інтерфейсу з обмеженою ціллю (доповнення до задачі 7 блоку
- * UI-1): вкладена підсистема — `Subsystem`, елемент `component` —
- * `InterfaceComponent`, запит читання — об'єкт зі сховищем.
+ * UI-1): вкладена підсистема — `Subsystem`, запит читання й пов'язаний
+ * список — об'єкт зі сховищем. Елемент `component` називає компонент лише
+ * іменем, тож ціль завжди `InterfaceComponent` і сюди не входить.
  */
 const INTERFACE_TARGET_ROLES: Partial<
   Record<ReferenceRole, MetadataKind | "storage">
 > = {
   "subsystem.nested": "Subsystem",
-  "presentation.component": "InterfaceComponent",
   "component.readQuery": "storage",
   "presentation.relatedObject": "storage",
 }

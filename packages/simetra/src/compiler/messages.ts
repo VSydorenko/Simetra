@@ -20,8 +20,6 @@ function interfaceTargetOf(role: string | number | undefined): string {
   switch (role) {
     case "subsystem.nested":
       return "an object of kind Subsystem"
-    case "presentation.component":
-      return "an object of kind InterfaceComponent"
     default:
       return "an object with storage (a table)"
   }
@@ -32,8 +30,6 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
   switch (role) {
     case "subsystem.nested":
       return "об'єкт виду Subsystem"
-    case "presentation.component":
-      return "об'єкт виду InterfaceComponent"
     default:
       return "об'єкт зі сховищем (таблицею)"
   }

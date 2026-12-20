@@ -173,15 +173,14 @@ const PRESENTATION_READ_TABULAR: readonly string[] = [
   ".form.elements.children.type",
   ".form.elements.section",
 ]
-const TABULAR_PRESENTATION_KINDS: readonly string[] = ["Catalog", "Document"]
-
 const STAGE2_READ: readonly string[] = [
   ...Object.values(KIND_REGISTRY)
     .filter(({ presentation }) => presentation === true)
-    .flatMap(({ kind }) =>
+    // Шляхи ТЧ читає стадія 2 у видів з ТЧ — за фактом реєстру, не за іменем виду.
+    .flatMap(({ kind, tabularSectionColumns }) =>
       [
         ...PRESENTATION_READ,
-        ...(TABULAR_PRESENTATION_KINDS.includes(kind)
+        ...(tabularSectionColumns !== undefined
           ? PRESENTATION_READ_TABULAR
           : []),
       ].map((suffix) => `${kind}.presentation${suffix}`)

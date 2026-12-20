@@ -344,17 +344,17 @@ describe("messages catalog", () => {
       {
         code: "interface.target-kind",
         params: {
-          role: "presentation.component",
+          role: "subsystem.nested",
           kind: "Catalog",
           name: "Item",
         },
         en: {
-          message: ['Catalog "Item"', "an object of kind InterfaceComponent"],
-          hint: ["Name an object of kind InterfaceComponent"],
+          message: ['Catalog "Item"', "an object of kind Subsystem"],
+          hint: ["Name an object of kind Subsystem"],
         },
         uk: {
-          message: ['Catalog "Item"', "об'єкт виду InterfaceComponent"],
-          hint: ["Назвіть: об'єкт виду InterfaceComponent"],
+          message: ['Catalog "Item"', "об'єкт виду Subsystem"],
+          hint: ["Назвіть: об'єкт виду Subsystem"],
         },
       },
       {
