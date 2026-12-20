@@ -232,6 +232,19 @@ export {
   type EventSubscription,
   type SubscriptionEvent,
 } from "./event-subscription"
+export {
+  interfaceComponentParameterSchema,
+  interfaceComponentReadQuerySchema,
+  interfaceComponentSchema,
+  type InterfaceComponent,
+  type InterfaceComponentParameter,
+} from "./interface-component"
+export {
+  subsystemItemSchema,
+  subsystemSchema,
+  type Subsystem,
+  type SubsystemItem,
+} from "./subsystem"
 
 // Debt ratchet of verbatim SQL
 export { SQL_DEBT_FILE, sqlDebtSchema, type SqlDebt } from "./sql-debt"

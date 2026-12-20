@@ -1,0 +1,16 @@
+{
+  "$schema": "../../../../../node_modules/simetra/schemas/interface-components.schema.json",
+  "id": "16b3fd5e-e846-453b-9c33-df8d56f273f1",
+  "kind": "InterfaceComponent",
+  "name": "RecordSummary",
+  "title": {
+    "uk": "Зведення запису"
+  },
+  "parameters": {
+    "limit": {
+      "type": "Integer",
+      "required": false,
+      "defaultValue": 5
+    }
+  }
+}

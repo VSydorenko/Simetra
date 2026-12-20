@@ -56,6 +56,7 @@ export const SCHEMA_RULES = [
   "formLayer.add-source",
   "command.target",
   "command.mark",
+  "interface.name-duplicate",
 ] as const
 
 export type SchemaRule = (typeof SCHEMA_RULES)[number]

@@ -602,6 +602,10 @@ function zodDiagnostics(
           typeof issue.params?.parent === "string"
             ? { parent: issue.params.parent }
             : {}),
+          // Ім'я, що порушило правило (`interface.name-duplicate`).
+          ...(issue.code === "custom" && typeof issue.params?.name === "string"
+            ? { name: issue.params.name }
+            : {}),
           ...(issue.code === "custom" && typeof issue.params?.child === "string"
             ? { child: issue.params.child }
             : {}),

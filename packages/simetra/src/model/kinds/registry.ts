@@ -17,12 +17,14 @@ import {
 import { documentKind } from "./document"
 import { enumerationKind } from "./enumeration"
 import { eventSubscriptionKind } from "./event-subscription"
+import { interfaceComponentKind } from "./interface-component"
 import { informationRegisterKind } from "./information-register"
 import { numeratorKind } from "./numerator"
 import { pgEnumKind } from "./pg-enum"
 import { rightsSetKind } from "./rights-set"
 import { roleKind } from "./role"
 import type { KindDefinition } from "./standard"
+import { subsystemKind } from "./subsystem"
 
 export { isUuidColumn, singleUuidKeyColumn }
 export {
@@ -108,6 +110,8 @@ export const KIND_REGISTRY: Readonly<Record<MetadataKind, KindDefinition>> = {
   RightsSet: rightsSetKind,
   Role: roleKind,
   Numerator: numeratorKind,
+  InterfaceComponent: interfaceComponentKind,
+  Subsystem: subsystemKind,
 }
 
 const KINDS_BY_DIR = new Map(

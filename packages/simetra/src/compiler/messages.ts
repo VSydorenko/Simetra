@@ -1295,6 +1295,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : 'Приберіть ключ "mark": напрямок цієї дії сталий.',
     },
   },
+  "interface.name-duplicate": {
+    en: (p) =>
+      p.expected === "built-in"
+        ? `List view "${p.name ?? "table"}" is built in and cannot be declared`
+        : `Name "${p.name ?? "?"}" is declared twice in the interface part of the project`,
+    uk: (p) =>
+      p.expected === "built-in"
+        ? `Вид списку "${p.name ?? "table"}" вбудований і не оголошується`
+        : `Ім'я "${p.name ?? "?"}" оголошено двічі в частині interface проєкту`,
+    hint: {
+      en: (p) =>
+        p.expected === "built-in"
+          ? 'Remove "table" from interface.listViews: the table view is built in and always allowed.'
+          : "Names in handlers, listViews and pages are unique within their array: remove the repeated entry.",
+      uk: (p) =>
+        p.expected === "built-in"
+          ? 'Приберіть "table" з interface.listViews: вид "table" вбудований і завжди дозволений.'
+          : "Імена в handlers, listViews і pages унікальні в межах свого масиву: приберіть повторний запис.",
+    },
+  },
   "customTable.column-type": {
     en: (p) =>
       `Field "${p.field}" does not fit the column type form (logical type, PgEnum or Raw)`,

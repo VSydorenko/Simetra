@@ -209,6 +209,12 @@ export function kitchenSink(): Map<string, string> {
     naming: { attributeCase: "camelCase" },
     timezone: "Europe/Kyiv",
     selfSignUp: true,
+    // Оголошені імена клієнтського коду: обробник, вид списку, сторінка.
+    interface: {
+      handlers: ["openCard"],
+      listViews: ["board"],
+      pages: ["dashboard"],
+    },
     invitations: { expiresInHours: 72 },
     // Обидві форми обсягу прийнятого гранту: слово й вимір (посилання індексу).
     selfSignUpAccepted: {
@@ -1008,6 +1014,38 @@ export function kitchenSink(): Map<string, string> {
     kind,
     name,
   })
+  // Види без сховища інтерфейсу (спека UI-1 §5.1): компонент з параметром, підсистеми зі
+  // сторінкою. Посилання на об'єкти (параметр-`Ref`, запит читання, елементи
+  // підсистем) додає задача, що вводить їх в індекс: до того `canonicalSnapshot`
+  // не знав би, чим їх розв'язати.
+  const itemPanel = {
+    ...schemaHint("InterfaceComponent"),
+    id: uuid(9970),
+    kind: "InterfaceComponent",
+    name: "ItemPanel",
+    title: text("ItemPanel"),
+    offerToUser: true,
+    parameters: {
+      limit: { type: "Integer", required: true, defaultValue: 10 },
+    },
+  }
+  const sales = {
+    ...schemaHint("Subsystem"),
+    id: uuid(9971),
+    kind: "Subsystem",
+    name: "Sales",
+    title: text("Sales"),
+    icon: "shopping-cart",
+    items: [{ type: "page", page: "dashboard" }],
+  }
+  const reports = {
+    ...schemaHint("Subsystem"),
+    id: uuid(9972),
+    kind: "Subsystem",
+    name: "Reports",
+    title: text("Reports"),
+    items: [{ type: "page", page: "dashboard" }],
+  }
   const viewers = {
     ...declaration(9940, "RightsSet", "Viewers"),
     title: { en: "Viewers" },
@@ -1180,6 +1218,9 @@ export function kitchenSink(): Map<string, string> {
     "custom-tables/SourceRole/SourceRole.meta.json": sourceRole,
     "event-subscriptions/StampItem/StampItem.meta.json": stampItem,
     "event-subscriptions/UserDeleted/UserDeleted.meta.json": userDeleted,
+    "interface-components/ItemPanel/ItemPanel.meta.json": itemPanel,
+    "subsystems/Sales/Sales.meta.json": sales,
+    "subsystems/Reports/Reports.meta.json": reports,
     "rights-sets/Viewers/Viewers.meta.json": viewers,
     "rights-sets/Editors/Editors.meta.json": editors,
     "rights-sets/Posters/Posters.meta.json": posters,

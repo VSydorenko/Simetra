@@ -3,7 +3,7 @@ import { appSchemaNameSchema } from "./pg-schema"
 import { localizedStringSchema } from "./localized-string"
 import { LANGUAGE_CODE_PATTERN } from "./language-code"
 import type { SchemaRule } from "./rules"
-import { ATTRIBUTE_CASES, elementNameSchema } from "./identity"
+import { ATTRIBUTE_CASES, codeNameSchema, elementNameSchema } from "./identity"
 import { metadataRefSchema } from "./metadata-ref"
 import { NO_SCOPE, scopeKindSchema } from "./scope"
 import {
@@ -618,6 +618,54 @@ export function loginRoleParentNames(
 }
 
 /** Файл проєкту: ідентичність, правила іменування й часовий пояс застосунку. */
+/** Вид списку, який є завжди й не оголошується (спека UI-1 §5.1). */
+export const BUILT_IN_LIST_VIEW = "table"
+
+const interfaceSchema = z.strictObject({
+  handlers: z.array(codeNameSchema).default([]).meta({
+    description: "Client handlers that interface commands may name.",
+  }),
+  listViews: z
+    .array(codeNameSchema)
+    .default([])
+    .meta({
+      description: `List views of the application; the built-in "${BUILT_IN_LIST_VIEW}" view is always allowed and is not declared.`,
+    }),
+  pages: z.array(codeNameSchema).default([]).meta({
+    description: "Pages that subsystems may name.",
+  }),
+})
+
+/** Повтор імені в масиві й оголошений вбудований вид `table` — одне правило. */
+function refineInterfaceNames(
+  declared: z.infer<typeof interfaceSchema> | undefined,
+  ctx: z.RefinementCtx
+): void {
+  if (declared === undefined) return
+  for (const key of ["handlers", "listViews", "pages"] as const) {
+    const seen = new Set<string>()
+    declared[key].forEach((name, index) => {
+      const builtIn = key === "listViews" && name === BUILT_IN_LIST_VIEW
+      if (!builtIn && !seen.has(name)) {
+        seen.add(name)
+        return
+      }
+      ctx.addIssue({
+        code: "custom",
+        message: builtIn
+          ? `List view "${name}" is built in and is not declared`
+          : `Name "${name}" is declared twice in interface.${key}`,
+        path: ["interface", key, index],
+        params: {
+          rule: "interface.name-duplicate" satisfies SchemaRule,
+          name,
+          expected: builtIn ? "built-in" : "unique",
+        },
+      })
+    })
+  }
+}
+
 export const projectSchema = z
   .strictObject({
     $schema: z.string().optional().meta({
@@ -773,6 +821,12 @@ export const projectSchema = z
         description:
           "What the self sign-up warning no longer reports: it names only objects and grants open to anyone that are not listed here.",
       }),
+    // Без дефолту, як `invitations`: дефолт ліг би в канонічний знімок і змінив
+    // хеш кожного проєкту без оголошень інтерфейсу.
+    interface: interfaceSchema.optional().meta({
+      description:
+        "Names of the client code the application declares: handlers, list views and pages.",
+    }),
     scopeKinds: z.array(scopeKindSchema).default([]).meta({
       description:
         "Scope kinds of the application; leave empty for a single-tenant application.",
@@ -810,6 +864,7 @@ export const projectSchema = z
       }),
   })
   .superRefine((project, ctx) => {
+    refineInterfaceNames(project.interface, ctx)
     project.scopeKinds.forEach((kind, index) => {
       // `none` — значення `scope` об'єкта «поза скоупом»; вид з таким іменем
       // зробив би його неоднозначним.
