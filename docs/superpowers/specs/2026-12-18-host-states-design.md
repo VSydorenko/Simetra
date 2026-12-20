@@ -41,7 +41,7 @@ TypeScript через помічник зіставлення, без типіз
 | Блок | Обсяг | Готово, коли | Залежить від |
 | --- | --- | --- | --- |
 | #805-А Закриті стани й дії | T4: каркас `DataError` — закритий `DataErrorCode` і таблиця «код → правило, виправлення» з наявними кодами й `data.not-a-mutation` (§5.6); стан показу рядка (§5.1); `RowMutation`, `FieldMutation`, `MutationStatus` — union «стан → дії» (§5.2); доступ до стану мутації без React (§5.3); `writable` з причиною в `useRow` (§5.4); `CanAnswer` з чотирма відповідями й правилом кінця очікування (§5.5); помічник зіставлення (§5.7); `key` у `MutationResult` (§5.8); `staleComposition` поза публічним API (§5.9); експорти (§5.10). Без шимів: старі поля прибрано, `src/ui/card` і `src/ui/list` компілюються на новій формі (§5.11); навичка споживача `simetra-metadata` про `useCan` переписана | typecheck пакета зелений без `// @ts-expect-error` у `src/ui/**`; тести типів §5.7 (пропущений і зайвий обробник — помилка компілятора); unit T4 на кожен рядок таблиць §5.1, §5.2, §5.5 і §5.8 (зокрема `mutationStatus` мутації рядка `hidden`/`removed` дає `retry` і `overwrite` — `undefined`); модельний тест журналу зелений без змін очікувань станів журналу, крім клітинки відмови поза журналом (`refused`/`dropped`, §5.2); мутація пріоритету §5.1 і правила кінця очікування §5.5 червонить unit-тест | — |
-| #805-Б Повідомлення T4 | коди помилок викликача, які сьогодні кидає `TypeError`, — нові члени `DataErrorCode` і рядки таблиці #805-А (§5.6); кожен `throw` production-коду `src/data/**` переписано за нею; `perform` — на `DataError` (поправка П4-B §7.1); правило лінту «у production `src/data/**` немає `new TypeError`» з негативним тестом зони | typecheck: таблиця покриває кожен код (`Record<DataErrorCode, …>`); тест форми — одна властивість над усіма кодами таблиці (текст має правило, виправлення й код) і властивість значення-сторожа §5.6 над кожною парою «код × канал»; мутація — вставити значення в `what` — червонить її; негативний тест лінт-зони червоний на `new TypeError` у `src/data/**`; `git grep -n "new TypeError" -- packages/simetra/src/data ':!**/__tests__/**'` порожній | #805-А (той самий `overlay.ts`, `data-writer.ts`; один рядок — одна гілка); лінт-зону T5 UI-12 (`eslint.tier-zones.js`) — гілка, що зливається другою, бере `origin/main` перед злиттям |
+| #805-Б Повідомлення T4 | коди помилок викликача, які сьогодні кидає `TypeError`, — нові члени `DataErrorCode` і рядки таблиці #805-А (§5.6); кожен `throw` production-коду `src/data/**` переписано за нею; `perform` — на `DataError` (поправка П4-B §7.1); правило лінту «у production `src/data/**` немає глобалі `TypeError`» з негативним тестом зони | typecheck: таблиця покриває кожен код (`Record<DataErrorCode, …>`); тест форми — одна властивість над усіма кодами таблиці (текст має правило, виправлення й код) і властивість значення-сторожа §5.6 над кожною парою «код × канал»; мутація — вставити значення в `what` — червонить її; негативний тест лінт-зони червоний на `new TypeError` у `src/data/**`; `git grep -n "new TypeError" -- packages/simetra/src/data ':!**/__tests__/**'` порожній | #805-А (той самий `overlay.ts`, `data-writer.ts`; один рядок — одна гілка); лінт-зону T5 UI-12 (`eslint.tier-zones.js`) — гілка, що зливається другою, бере `origin/main` перед злиттям |
 
 Порядок з іншими блоками: код #805 іде перед блоком Р #865 спеки відмови поля
 (рішення client-data-architect): Р ставить свою таблицю дій поверх форми
@@ -289,23 +289,87 @@ undefined`, `cancel: () => void`, `dismiss: () => void`. Значення й
 повторне використання старої.
 
 **Один клас.** Помилка викликача T4 (синхронна) і відмова стану запису T4
-(осідає в `MutationResult`) — `DataError` з `code: DataErrorCode`.
-`DataErrorCode` — закритий union усіх кодів T4, зокрема `data.perform-*` і
-кодів, які отримують нинішні `TypeError` `src/data/**`. Інвентар місць —
-`git grep -n -E "new (TypeError|DataError)" -- packages/simetra/src/data ':!**/__tests__/**'`;
-одному порушеному правилу — один код, а не код на місце виклику.
-`throw new Error("unreachable: …")` — дефект ядра, не повідомлення
-споживачу; він лишається `Error`.
+(осідає в `MutationResult` чи `view.error`) — `DataError` з
+`code: DataErrorCode`. `DataErrorCode` — закритий union усіх кодів T4,
+зокрема `data.perform-*` і кодів, які отримують нинішні `TypeError`
+`src/data/**`. Два закриті підтипи, що не перетинаються:
+`DataErrorCode = DataStateCode | DataCallerCode`. Склад визначає код, а не
+перелік: `DataStateCode` — код, що потрапляє в `RefusedError`, `DroppedError`
+чи `view.error`; `DataCallerCode` — решта, зокрема всі коди помилок викликача
+нижче. Рядок таблиці тексту несе ознаку каналу (`state` чи `caller`);
+підтипи — типи, виведені з таблиці, окремого поля в `DataError` немає.
+Експорт: `DataStateCode`, `DataCallerCode` і guard `isDataCallerCode` (§5.10).
+Код стану: `data.unsupported-predicate` (він і кидається синхронно, і
+відхиляє читання джерела — осідає у `view.error`), `data.full-too-large`,
+`data.journal-full`, `data.mutation-erased`. Решта кодів — коди викликача:
+код викликача ніколи не осідає у `view.error` чи `MutationStatus`.
+`RefusedError` і `DroppedError` лишаються вузькими літералами §5.2, а
+`DataStateCode` містить їхні коди; `ViewSnapshot.error`, `MutationResult`
+`ok: false`, `UseRowResult.error`, `UseRowsResult.error` звужені до
+`CommandError | DataError<DataStateCode>`.
 
-**Текст.** Таблиця `Record<DataErrorCode, { rule: string; fix: string }>` у
+Інвентар місць —
+`git grep -n -E "new (TypeError|RangeError|DataError|Error)\(" -- packages/simetra/src/data ':!**/__tests__/**'`;
+одному порушеному правилу — один код, а не код на місце виклику.
+
+Коди помилок викликача (#805-Б), правило кожного:
+
+| Код | Правило |
+| --- | --- |
+| `data.unknown-object` | Ім'я об'єкта — з каталогу: записувач, вигляд, `sources.override`, `residency`, `perform`. Замінює `data.perform-unknown-object` |
+| `data.unknown-section` | ТЧ — з об'єкта: форма ТЧ, дельта рядка |
+| `data.unknown-attribute` | Поле — з об'єкта: `update`, `create`, дельта рядка. `markDeletion` імен полів не несе |
+| `data.include-not-ref` | `include` називає поле, що є одноцільовим `Ref` (ціль поза каталогом — правило каталогу, нижче) |
+| `data.field-not-writable` | `values` називає лише поля, які дія пише: шапка — не ключ, не версія, не поле без гранту; рядок ТЧ — не ключ, не власник, не номер, лише поле, яке рядок бере і яке `updateLine` змінює |
+| `data.base-values-incomplete` | `baseValues` покриває кожне поле `values` (`update`, `updateLine`) |
+| `data.creator-member-not-taken` | `creatorMember` — лише для кореня з творцем |
+| `data.residency-invalid` | Стратегія розміщення — `"full"` або `"window"` |
+| `data.limit-invalid` | Межа — додатне ціле не вище свого максимуму (`fullLimit`, `limits.*`) |
+| `data.limit-order` | `limits.resumeMinIntervalMs` не більший за `limits.revalidateIntervalMs` |
+| `data.snapshot-invalid` | Знімок SSR має форму, яку дає `dehydrate` (`meta` холдера й рантайму, ядро, частина прав) |
+| `data.snapshot-subject-mismatch` | Знімок — того самого суб'єкта (рантайм) і того самого користувача (знімок прав) |
+| `data.hydrate-factory-invalid` | Фабрика `hydrateFrom` повертає новий, відкритий рантайм того самого суб'єкта |
+| `data.hydrate-not-fresh` | Гідрується ядро без гідрації й без виглядів |
+| `data.dehydrate-closed` | `dehydrate` — лише відкритого ядра |
+| `data.dehydrate-after-write` | `dehydrate` — лише з порожнім журналом мутацій |
+| `data.provider-missing` | Хук `simetra/data/react` викликається під `DataRuntimeProvider` |
+| `data.not-a-runtime` | `writerOf` і `createServerFunctionAdapter` беруть рантайм з `createDataRuntime` |
+| `data.catalog-invalid` | Каталог клієнта проходить `clientCatalogSchema`; відмову `parse` у `createDataRuntime` код загортає (`what` — лише шляхи issues) |
+
+Решта `data.perform-*` (§7.1 П4-B) лишають свої імена. Перевірка, що виконується
+до виклику, — синхронна: така помилка не осідає у стан.
+
+**Не код T4.** `throw new Error("unreachable: …")` — дефект ядра, не
+повідомлення споживачу; він лишається `Error`, так само як `inspectCore` і
+`coreInternals` (`store/core.ts`, лише тести, поза `simetra/data`) — тестові
+входи ядра. `run` джерела ядра (об'єкт чи ім'я поза каталогом) — теж
+`Error("unreachable: …")`: операцію будує записувач після перевірки імен, а
+вхід викликача знімається один раз на публічній межі (П4-B §7.1).
+Колонка скоупу без поля — правило каталогу: відмова `clientCatalogSchema`
+(`model/runtime/client-catalog.ts`, разом з перевіркою «ціль `Ref` — об'єкт
+каталогу»), не код T4; у `object-store.ts` і `include.ts` для цього лишається
+`Error("unreachable: …")`.
+
+**Класифікатори читання.** Відмову, що осідає у `view.error` чи спробу
+(`errorOf`, `failureOf`, `isMappingRefusal`), `DataError` вважається лише за
+кодом стану (`!isDataCallerCode`). Помилка викликача, що дійшла сюди шляхом
+`sources.override` (адаптер кидає її синхронно), — як будь-який інший виняток:
+`command.internal`.
+
+**Текст.** Таблиця `Record<DataErrorCode, { channel; rule: string; fix: string }>` у
 `data/errors.ts` — одне джерело правила й виправлення кожного коду; повнота
 — від компілятора. `new DataError(code, what)` будує `message` з чотирьох
 частин: `what` (що не так, зі значеннями місця виклику: ім'я об'єкта,
 поля, дії), правило одним рядком, точне виправлення (який API чи поле ужити),
 код у дужках. Текст англійською. `what` несе лише ідентифікатори метаданих
 (імена об'єкта, поля, ТЧ, дії), коди й межі — ніколи значення полів,
-вміст `payload`, операнди фільтра чи ключі рядків: `DataError` осідає в
-`MutationResult` і `MutationStatus`, хост його показує й пише в журнал. JSDoc записувача й хуків називає код, а не
+вміст `payload`, операнди фільтра, ключі рядків чи рядки зі знімка SSR:
+`DataError` осідає в `MutationResult` і `MutationStatus`, хост його показує й
+пише в журнал. Форму тримає тип: другий параметр — результат тегованого
+шаблону ``what`…${x}` ``, де `x` — лише брендована частина (`ident(name)` —
+ім'я метаданих чи код, `count(n)` — межа, лічильник, індекс); сирий `string`
+чи `number` не проходить. Текст `data.snapshot-invalid` називає частину форми
+знімка, а не його рядки. JSDoc записувача й хуків називає код, а не
 клас `TypeError`.
 
 **Тест форми** — одна властивість над усіма членами таблиці (текст має
@@ -320,7 +384,8 @@ undefined`, `cancel: () => void`, `dismiss: () => void`. Значення й
 
 **`CommandError`** — відмова сервера, не повідомлення T4. Хост гілкується лише
 за `code` з `COMMAND_ERROR_CODES`; таблиця наслідків (UI-3) закрита над
-`CommandErrorCode | DataErrorCode`. `reason` лишається рядком: `command.rejected`
+`CommandErrorCode | DataStateCode`; помилка викликача (`DataCallerCode`) —
+один рядок категорії. `reason` лишається рядком: `command.rejected`
 несе код `ctx.reject` застосунку (`model/runtime/module.ts`), тож закрити його
 не можна; платформні значення `reason` — константи `LIMIT_REASONS` і
 сусідніх переліків `model/runtime/errors.ts`. `reason` уточнює текст
@@ -384,8 +449,9 @@ undefined`, `cancel: () => void`, `dismiss: () => void`. Значення й
 - `simetra/data` (без React) експортує: `RowView`, `RowDisplayState`,
   `RowState`, `RowMutation`, `FieldMutation`, `MutationStatus`,
   `MutationResult`, `Mutation`, `WritableReason`, `WritableAnswer`,
-  `CanAnswer`, `CanOptions`, `DataError`, `DataErrorCode`, `matchState`,
-  `mutationStatus`, `onMutationStatus`.
+  `CanAnswer`, `CanOptions`, `DataError`, `DataErrorCode`, `DataStateCode`,
+  `DataCallerCode`, `isDataCallerCode`, `matchState`, `mutationStatus`,
+  `onMutationStatus`.
 - `simetra/data/react` дає хуки й ще раз експортує типи, які повертають його
   хуки; нових типів не оголошує.
 - Нова внутрішня функція T4 не експортується; експорт — рядок цього переліку
@@ -417,7 +483,7 @@ Pre-release, без шимів: старе прибирається в тому 
 - Модель інтерфейсу (правки погоджено з VISUAL-architect): §3 рядок UI-0 і
   §5.0 «Показ значень» — показ значень тримає тип (§5.1); §5.0 ЗП-1 — `refused`;
   §5.3 розв'язувач команд — `denied`, `awaiting-snapshot` (§5.5), таблиця
-  наслідків — над `CommandErrorCode | DataErrorCode` і станами `MutationStatus`,
+  наслідків — над `CommandErrorCode | DataStateCode` і станами `MutationStatus`,
   правила форми без правила «показ значень прихованого рядка»; §5.4 вхід
   `writable`; Додаток Б, рядки Е1, Е2.
 - [Спека відмови поля](2026-12-18-field-refusal-design.md) §5.5 рядки 5–7
