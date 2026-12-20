@@ -43,6 +43,12 @@ import {
   type ParsedFunctionsFile,
   type ParsedObject,
 } from "./files"
+import {
+  materializedStandardColumns,
+  standardRefTargets,
+  usersCatalogOf,
+  type StandardRefTargets,
+} from "./standard-targets"
 
 /**
  * Власник посилання з файлу проєкту, що не має власного id (запис прийняття
@@ -140,6 +146,12 @@ export function checkIdentity(
   const diagnostics: Diagnostic[] = []
   // Без валідного проєкту стиль невідомий; про сам проєкт уже звітує стадія 1.
   const style = project?.naming.attributeCase
+  // Цілі стандартних посилань — для таблиці імен елементів моделі: колонка
+  // «лише коли є ціль» без цілі елементом не стає.
+  const targets = standardRefTargets(
+    objects,
+    project ?? { membershipSources: [] }
+  )
   const idOwners = new Map<string, string>()
   const objectsByName = new Map<string, ParsedObject>()
   // Мітка виду — літерал даних у колонці виду поліморфних пар і в контракті
@@ -711,6 +723,7 @@ export function checkIdentity(
       object,
       objectsByName,
       style,
+      targets,
       references,
       diagnostics
     )
@@ -1070,6 +1083,7 @@ function resolveElementReferences(
   object: ParsedObject,
   objectsByName: ReadonlyMap<string, ParsedObject>,
   style: AttributeCase | undefined,
+  targets: StandardRefTargets,
   references: ResolvedReference[],
   diagnostics: Diagnostic[]
 ) {
@@ -1085,7 +1099,9 @@ function resolveElementReferences(
   }
   const models = new Map<ParsedObject, ModelNames | undefined>()
   const modelOf = (target: ParsedObject) => {
-    if (!models.has(target)) models.set(target, modelNames(target, style))
+    if (!models.has(target)) {
+      models.set(target, modelNames(target, style, targets))
+    }
     return models.get(target)
   }
   for (const {
@@ -1102,7 +1118,7 @@ function resolveElementReferences(
       owner === undefined
         ? object
         : owner === "users"
-          ? usersCatalog(objectsByName)
+          ? usersCatalogOf([...objectsByName.values()])
           : objectsByName.get(objectKey(owner.kind, owner.name))
     if (
       target === undefined ||
@@ -1203,13 +1219,15 @@ interface ModelNames {
  * елемента, вирішує один власник (Р4.1). Id — як у моделі: оголошений
  * елемент — свій UUID; стандартний, поліморфна пара й стандартна ТЧ —
  * синтетичний id від об'єкта (`elementColumns`, `objectEntity`); стандартна
- * колонка рядка ТЧ з файлу — від id ТЧ. Дії імені поля чи ТЧ не дають.
+ * колонка рядка ТЧ з файлу — від id ТЧ. Дії імені поля чи ТЧ не дають, а
+ * стандартна колонка без поля сутності (без цілі, ключ-одинак) — теж.
  * Без стилю проєкту логічні імена стандартних елементів невідомі — таблиці
  * немає, а про проєкт звітує стадія 1.
  */
 function modelNames(
   object: ParsedObject,
-  style: AttributeCase | undefined
+  style: AttributeCase | undefined,
+  targets: StandardRefTargets
 ): ModelNames | undefined {
   const def = KIND_REGISTRY[object.kind]
   const data = object.data as Element
@@ -1227,6 +1245,13 @@ function modelNames(
     ownerId: string | undefined,
     element: { logicalName: string }
   ) => (ownerId === undefined ? undefined : standardElementId(ownerId, element))
+  // Стандартна колонка — елемент моделі, лише коли стає полем сутності: як у
+  // стадії 3 (`materializedStandardColumns`) і без службового ключа-одинака,
+  // якого сутність не показує (`entityFields`).
+  const elementsOf = (columns: readonly StandardColumnDef[]) =>
+    materializedStandardColumns(columns, data, targets).filter(
+      (column) => column.singleton !== true
+    )
   const names: ModelNames = {
     fields: new Map(),
     sections: new Map(),
@@ -1236,7 +1261,7 @@ function modelNames(
   const [main, ...rest] = namespacesOf(object, style)
   if (main === undefined) return names
   if (style !== undefined) {
-    for (const column of main.reserved) {
+    for (const column of elementsOf(main.reserved)) {
       names.fields.set(
         standardLogicalName(column, style),
         synthetic(object.id, column)
@@ -1258,7 +1283,7 @@ function modelNames(
     const sectionId = idOf(namespace.section)
     const row = new Map<string, string | undefined>()
     if (style !== undefined) {
-      for (const column of namespace.reserved) {
+      for (const column of elementsOf(namespace.reserved)) {
         row.set(
           standardLogicalName(column, style),
           synthetic(sectionId, column)
@@ -1314,19 +1339,6 @@ function derivedIndexKey(
     column: name,
     field: derived.field,
   })
-}
-
-/**
- * «Користувачі» — за роллю, перший за шляхом файлу, як `usersCatalogOf`
- * стадії 3 (дубль звітує стадія 4); стадія 3 імпортує цей модуль, тож
- * функцію не беремо звідти.
- */
-function usersCatalog(
-  objectsByName: ReadonlyMap<string, ParsedObject>
-): ParsedObject | undefined {
-  return [...objectsByName.values()]
-    .filter((o) => (o.data as { role?: string }).role === "users")
-    .sort((a, b) => compareStrings(a.file, b.file))[0]
 }
 
 /**

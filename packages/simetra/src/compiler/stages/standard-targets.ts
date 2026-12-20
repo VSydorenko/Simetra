@@ -59,6 +59,24 @@ export function standardRefTargets(
   return { users: usersRefOf(objects), membership, rightsRoles }
 }
 
+/**
+ * Стандартні колонки, що справді стають колонками таблиці: колонка «лише
+ * коли є ціль» без цілі не створюється (без помилки). Один фільтр для
+ * стадії 3 (таблиця) і стадії 2 (таблиця імен елементів моделі), тож ім'я
+ * без колонки не резолвиться в id елемента, якого модель не має.
+ */
+export function materializedStandardColumns(
+  columns: readonly StandardColumnDef[],
+  data: unknown,
+  targets: StandardRefTargets
+): StandardColumnDef[] {
+  return columns.filter(
+    (column) =>
+      column.onlyWithTarget !== true ||
+      standardTargetRefs(column, data, targets).length > 0
+  )
+}
+
 /** Рівень таблиці для цілей `member` і `rightsRoles`: її вид скоупу чи `none`. */
 function levelOf(data: unknown): string {
   return (data as { scope?: string }).scope ?? "none"

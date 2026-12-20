@@ -81,6 +81,7 @@ import {
 import type { EffectiveNumberings } from "../numerators"
 import { COLUMN_NAME_ROLES, type ResolvedReference } from "./identity"
 import {
+  materializedStandardColumns,
   standardRefTargets,
   standardTargetRefs,
   usersCatalogOf,
@@ -644,14 +645,11 @@ class SnapshotBuilder {
               partitioned: true,
             }
     const registerKeys = def.registerKeys?.(data)
-    // Колонка «лише коли є ціль» без цілі не створюється (без помилки).
-    const standard = def
-      .standardColumns(data, this.numberings.get(object.id ?? ""))
-      .filter(
-        (column) =>
-          column.onlyWithTarget !== true ||
-          standardTargetRefs(column, data, this.targets).length > 0
-      )
+    const standard = materializedStandardColumns(
+      def.standardColumns(data, this.numberings.get(object.id ?? "")),
+      data,
+      this.targets
+    )
     const dimensions =
       registerKeys === undefined ? [] : (data.dimensions as Attribute[])
     const singleton = registerSingletonOf(object)

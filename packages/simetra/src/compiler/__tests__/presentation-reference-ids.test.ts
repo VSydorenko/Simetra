@@ -4,6 +4,7 @@ import {
   KIND_REGISTRY,
   METADATA_KINDS,
   standardElementId,
+  standardLogicalName,
   type MetadataKind,
 } from "simetra/model"
 import { entityFields, objectEntity } from "../entity-fields"
@@ -43,6 +44,8 @@ const SALE = "documents/Sale/Sale.meta.json"
 const STOCK = "accumulation-registers/Stock/Stock.meta.json"
 const RATES = "information-registers/Rates/Rates.meta.json"
 const HOST = "catalogs/Host/Host.meta.json"
+const RATE = "constants/Rate/Rate.meta.json"
+const LIMIT = "constants/Limit/Limit.meta.json"
 const PANEL = "interface-components/Panel/Panel.meta.json"
 
 /** Варіанти видів з `presentation`: кожен вид реєстру має хоч один. */
@@ -53,6 +56,18 @@ const VARIANTS: { file: string; kind: MetadataKind; name: string }[] = [
   { file: NOTE, kind: "Catalog", name: "Note" },
   { file: SALE, kind: "Document", name: "Sale" },
   { file: LOG, kind: "CustomTable", name: "Log" },
+]
+
+/**
+ * Цілі без подання, які називають лише чужі позиції (`relatedList.attribute`,
+ * `keyAttribute`): константа без скоупу й скоуплена — ключ-одинак у
+ * стандартних колонках виду, але не поле сутності. Документ `Sale` тут без
+ * «Користувачів», тож `postedBy` теж не стає полем.
+ */
+const TARGETS: { file: string; kind: MetadataKind; name: string }[] = [
+  ...VARIANTS,
+  { file: RATE, kind: "Constant", name: "Rate" },
+  { file: LIMIT, kind: "Constant", name: "Limit" },
 ]
 
 /** Тека без подання: з неї оракул бере імена й id. */
@@ -133,7 +148,57 @@ function domain(): Record<string, unknown> {
       ],
     },
     [HOST]: catalog("Host", { scope: "none" }),
+    [RATE]: {
+      id: uuid(9030),
+      kind: "Constant",
+      name: "Rate",
+      physicalName: "rate",
+      kindLabel: "rate",
+      scope: "none",
+      type: "Numeric",
+      precision: 9,
+      scale: 4,
+    },
+    [LIMIT]: {
+      id: uuid(9031),
+      kind: "Constant",
+      name: "Limit",
+      physicalName: "limit_value",
+      kindLabel: "limit_value",
+      scope: "org",
+      type: "Integer",
+    },
   })
+}
+
+/**
+ * Імена, які вид відкриває за реєстром (стандартні колонки шапки й рядка ТЧ),
+ * але модель не показує полем сутності: кожне — `reference.unresolved`.
+ */
+function exposedNotInModel(
+  model: CompiledModel,
+  kind: string,
+  name: string
+): { header: string[]; rows: Map<string, string[]> } {
+  const object = model.objects.find((o) => o.kind === kind && o.name === name)!
+  const def = KIND_REGISTRY[object.kind]
+  const style = model.project.naming.attributeCase
+  const names = namesOf(model, kind, name)
+  const styled = (columns: readonly { logicalName: string }[]) =>
+    columns.map((column) => standardLogicalName(column, style))
+  const header = styled(def.standardColumns(object.data, undefined)).filter(
+    (n) => !names.header.has(n)
+  )
+  const rows = new Map<string, string[]>()
+  for (const section of names.sections.filter((s) => !s.standard)) {
+    rows.set(
+      section.name,
+      styled(def.tabularSectionColumns?.(object.data) ?? []).filter(
+        (n) => !section.columns.has(n)
+      )
+    )
+  }
+  return { header, rows }
 }
 
 interface Names {
@@ -314,17 +379,19 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
     const expected: string[] = []
     const related: Json[] = []
     const queries: Json[] = []
-    for (const variant of VARIANTS) {
+    for (const variant of TARGETS) {
       const names = namesOf(model, variant.kind, variant.name)
       // Перевірка самої фікстури: варіант несе те, заради чого він тут.
       expect(names.header.size, variant.name).toBeGreaterThan(0)
-      const built = presentationOf(names)
-      entries[variant.file] = {
-        ...(base[variant.file] as Json),
-        presentation: built.presentation,
-      }
-      for (const [pointer, id] of built.expected) {
-        expected.push(`${variant.file} ${pointer} → ${id}`)
+      if (KIND_REGISTRY[variant.kind].presentation === true) {
+        const built = presentationOf(names)
+        entries[variant.file] = {
+          ...(base[variant.file] as Json),
+          presentation: built.presentation,
+        }
+        for (const [pointer, id] of built.expected) {
+          expected.push(`${variant.file} ${pointer} → ${id}`)
+        }
       }
       // Реквізит пов'язаного списку й ключ запиту читання — у чужому об'єкті.
       for (const [name, id] of names.header) {
@@ -361,7 +428,7 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
 
     const after = await modelOf(entries)
     expect(
-      indexed(after, [...VARIANTS.map((v) => v.file), HOST, PANEL])
+      indexed(after, [...TARGETS.map((v) => v.file), HOST, PANEL])
     ).toEqual(expected.sort())
   })
 
@@ -454,6 +521,83 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
         ]),
       ].sort()
     )
+  })
+
+  it("a name the kind exposes but the model does not show stays unresolved", async () => {
+    const base = domain()
+    const model = await modelOf(base)
+    const entries: Record<string, unknown> = { ...base }
+    const unresolved: string[] = []
+    const related: Json[] = []
+    const queries: Json[] = []
+    const found = new Map<string, number>()
+    for (const variant of TARGETS) {
+      const hidden = exposedNotInModel(model, variant.kind, variant.name)
+      found.set(variant.name, hidden.header.length)
+      const object = { kind: variant.kind, name: variant.name }
+      for (const name of hidden.header) {
+        unresolved.push(
+          `reference.unresolved ${HOST} /presentation/form/elements/${related.length}/attribute`,
+          `reference.unresolved ${PANEL} /readQueries/${queries.length}/keyAttribute`
+        )
+        related.push({
+          type: "relatedList",
+          id: uuid(9600 + related.length),
+          object,
+          attribute: name,
+        })
+        queries.push({ object, keyAttribute: name })
+      }
+      if (KIND_REGISTRY[variant.kind].presentation !== true) continue
+      const elements: Json[] = hidden.header.map((name) => ({
+        type: "field",
+        attribute: name,
+      }))
+      hidden.header.forEach((_, i) => {
+        unresolved.push(
+          `reference.unresolved ${variant.file} /presentation/form/elements/${i}/attribute`
+        )
+      })
+      for (const [section, columns] of hidden.rows) {
+        if (columns.length === 0) continue
+        const at = elements.length
+        elements.push({
+          type: "table",
+          section,
+          children: columns.map((name) => ({
+            type: "column",
+            attribute: name,
+          })),
+        })
+        columns.forEach((_, j) => {
+          unresolved.push(
+            `reference.unresolved ${variant.file} /presentation/form/elements/${at}/children/${j}/attribute`
+          )
+        })
+      }
+      if (elements.length > 0) {
+        entries[variant.file] = {
+          ...(base[variant.file] as Json),
+          presentation: { form: { elements } },
+        }
+      }
+    }
+    // Перевірка самої фікстури: варіанти, заради яких тест існує.
+    expect(found.get("Sale")).toBeGreaterThan(0)
+    expect(found.get("Rate")).toBeGreaterThan(0)
+    expect(found.get("Limit")).toBeGreaterThan(0)
+    entries[HOST] = {
+      ...(base[HOST] as Json),
+      presentation: { form: { elements: related } },
+    }
+    entries[PANEL] = {
+      id: uuid(9700),
+      kind: "InterfaceComponent",
+      name: "Panel",
+      readQueries: queries,
+    }
+    const result = await compile(metaFiles(entries))
+    expect(errors(result).sort()).toEqual(unresolved.sort())
   })
 
   it("a column under a standard tabular section is refused with its own code (Р4.2)", async () => {
