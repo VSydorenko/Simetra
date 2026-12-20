@@ -95,7 +95,7 @@
 Після задачі 1. Перевірка: `run-tests unit --filter absence-epoch-replay`, `run-tests unit --filter model.test`. Вага: стандартна.
 
 ### Задача 3 — Заміри для PR (Sonnet)
-Файли: лише тіло PR. Контрприклад з 18 кроків (`zz-replay.test.ts` у `/home/vsydorenko/Simetra/.agents/briefs/870-host-states-code/flaky-stability/`) — 100 прогонів зі справжнім `Math.random` і 100 засівів LCG `i = 1..100` (як у `zz-min.test.ts`): 0 падінь. Один засів, повторений 100 разів, — не замір. Числа й команда — у тіло PR. Файл відтворення в git не йде. Після задачі 2. Вага: тривіальна.
+Файли: лише тіло PR. Контрприклад з 18 кроків (`zz-replay.test.ts` у `/home/vsydorenko/Simetra/.agents/briefs/897-absence-epoch/flaky-stability/`) — 100 прогонів зі справжнім `Math.random` і 100 засівів LCG `i = 1..100` (як у `zz-min.test.ts`): 0 падінь. Один засів, повторений 100 разів, — не замір. Числа й команда — у тіло PR. Файл відтворення в git не йде. Після задачі 2. Вага: тривіальна.
 
 ### Задача 4 — Завершення
 `git merge origin/main`; `run-tests unit --changed`; `wc -l` ратчету; фінальне рев'ю лінзами `correctness`, `test-honesty`, `data-layer` (Opus). Після задачі 3.

@@ -16,7 +16,7 @@ import { K, harness, mounted, rowOf } from "./overlay-harness"
 import type { MetadataRef } from "simetra/model"
 
 /*
- * `what` помилки `DataError` несе лише ідентифікатори (І-870-7): значення
+ * `what` помилки `DataError` несе лише ідентифікатори: значення
  * полів, `baseValues`, `creatorMember`, ключі рядків і рядків ТЧ, операнди
  * фільтра не потрапляють у текст, бо помилка осідає в `MutationResult` і її
  * показує й журналить хост. Випадок на кожне місце `new DataError`

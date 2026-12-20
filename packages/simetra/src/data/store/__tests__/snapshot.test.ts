@@ -183,7 +183,7 @@ describe("computeRowView with an own mutation", () => {
 })
 
 /*
- * Позначка «вигляд застарів» без ревізії (Р-870-5): зміна проєкції (черга
+ * Позначка «вигляд застарів» без ревізії: зміна проєкції (черга
  * ключа) дає новий вигляд у тому ж `commit`, а ревізія, яку `subsets.ts`
  * читає як зміну шапки, лишається.
  */
@@ -236,11 +236,11 @@ describe("createRowViews invalidate", () => {
 })
 
 /*
- * Таблиця §5.1: варіант `RowView` за пріоритетом `removed` > `hidden` >
+ * Варіант `RowView` за пріоритетом `removed` > `hidden` >
  * `conflict` > `failed` > `unknown` > `pending` > `stale` > `synced`; поля
- * кожного варіанта — рівно ті, що в таблиці (І-870-1, І-870-2).
+ * кожного варіанта — рівно ті, що в таблиці.
  */
-describe("computeRowView: the variant by the priority of §5.1", () => {
+describe("computeRowView: the variant by the priority", () => {
   const error = { code: "command.busy" } as const
   const mutations = {
     conflict: Object.freeze({
@@ -345,7 +345,7 @@ describe("computeRowView: the variant by the priority of §5.1", () => {
   })
 })
 
-describe("computeRowView: fields (§5.1, Р-870-5)", () => {
+describe("computeRowView: fields", () => {
   const carried = (id: string): FieldMutation =>
     Object.freeze({ id, state: "pending" as const, value: id })
   const stored = () => {

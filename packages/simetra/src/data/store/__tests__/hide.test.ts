@@ -216,7 +216,7 @@ describe("Writer.hide", () => {
     await settle()
     fake.hold = () => true
     write(core, (w) => w.hide(TASK, [key(1)]))
-    // Варіант `hidden` (§5.1): лише ключ і стан — значення не доходять.
+    // Варіант `hidden`: лише ключ і стан — значення не доходять.
     expect(first(core, keys(1))).toEqual({ key: key(1), state: "hidden" })
     await settle()
     expect(fake.pending.length).toBeGreaterThan(0)
@@ -343,7 +343,7 @@ describe("Writer.hide", () => {
     fake.hold = () => true
     write(core, (w) => w.hide(TASK, [key(1)]))
     expect(lineView.getSnapshot().section?.lines).toEqual([])
-    // `RowState` власника не має `hidden`: схована шапка — `stale` (§5.1).
+    // `RowState` власника не має `hidden`: схована шапка — `stale`.
     expect(lineView.getSnapshot().section?.ownerState).toBe("stale")
     expect(
       coreInternals(core).objects.get(TASK)!.sections.get(key(1), "lines")

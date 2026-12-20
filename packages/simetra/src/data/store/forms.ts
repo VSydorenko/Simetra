@@ -185,7 +185,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
       }
     }
     // Вигляд із JS чи через каст: `kind` поза набором. Значення `kind` у
-    // `what` не йде — це вхід викликача (Р-871-10).
+    // `what` не йде — це вхід викликача.
     default:
       throw new DataError(
         "data.view-spec-invalid",

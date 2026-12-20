@@ -5,7 +5,7 @@ import type { Mutation, MutationStatus } from "../store/types"
 const noop = () => {}
 
 /**
- * The status of a mutation of a data writer (host states spec §5.2, §5.3):
+ * The status of a mutation of a data writer:
  * the React wrapper of `mutationStatus` and `onMutationStatus`. `undefined`
  * for no mutation; throws `DataError` `data.not-a-mutation` for an object no
  * data writer returned.

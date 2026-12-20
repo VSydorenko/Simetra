@@ -138,8 +138,7 @@ describe("write-back without a full row", () => {
     expect(keysOf(sent.find((r) => !isCard(r))!.query)).toEqual([K])
   })
 
-  // Ключ результату `update` і `markDeletion` — ключ цілі (специфікація
-  // станів хоста §5.8).
+  // Ключ результату `update` і `markDeletion` — ключ цілі.
   it("update and markDeletion settle with the key of their target", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
@@ -585,7 +584,7 @@ describe("write-back without a full row", () => {
     h.core.commit((w) => w.hide(TASK, [K]), h.core.token())
     h.port.release()
     await settle()
-    // `hidden` старший за стан мутації (§5.1); варіант несе лише ключ, стан і
+    // `hidden` старший за стан мутації; варіант несе лише ключ, стан і
     // мутацію.
     expect(rowOf(card)).toMatchObject({
       state: "hidden",
@@ -648,7 +647,7 @@ describe("write-back without a full row", () => {
 
   // Рядок став `removed` після старту підтверджувального перечитування, а
   // відповідь того перечитування ще несе рядок: `rows` — за слотом сховища в
-  // мить осідання (специфікація станів хоста §5.8).
+  // мить осідання.
   it("a row removed after the start of the confirmation re-read settles with rows [undefined]", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
@@ -752,7 +751,7 @@ describe("mutation actions", () => {
     await settle()
     const view = shown(rowOf(card))
     expect(view.state).toBe("conflict")
-    // `overwrite` — обов'язкове поле, до #813 без дії (§5.2).
+    // `overwrite` — обов'язкове поле, до #813 без дії.
     expect(Object.keys(mutationOf(view)!).sort()).toEqual([
       "cancel",
       "error",
@@ -897,7 +896,7 @@ describe("mutation actions", () => {
       state: "hidden",
       mutation: { state: "failed" },
     })
-    // `RowMutation<"hidden">` у `failed` — лише `cancel` (§5.2).
+    // `RowMutation<"hidden">` у `failed` — лише `cancel`.
     expect(Object.keys(mutationOf(view)!).sort()).toEqual([
       "cancel",
       "error",
@@ -930,7 +929,7 @@ describe("mutation actions", () => {
     await settle()
     const back = shown(rowOf(card))
     expect(back).toMatchObject({ state: "failed", values: { title: "t1" } })
-    // Стерті поля: `retry` — обов'язкове поле без дії (§5.2).
+    // Стерті поля: `retry` — обов'язкове поле без дії.
     expect(mutationOf(back)).toHaveProperty("retry", undefined)
     expect(mutationOf(back)).toHaveProperty("cancel")
   })
@@ -1091,7 +1090,7 @@ describe("the table of refusals of a write (§7.3)", () => {
       error: { code: "command.conflict", reason: "version" },
       state: "conflict",
       reread: true,
-      // `overwrite` — поле члена `conflict`, до #813 без дії (§5.2).
+      // `overwrite` — поле члена `conflict`, до #813 без дії.
       actions: ["cancel", "overwrite"],
     },
     {

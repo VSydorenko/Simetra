@@ -57,7 +57,7 @@ function toResult(
   snapshot: ViewSnapshot,
   handle: ViewHandle | undefined
 ): UseRowsResult {
-  // `staleComposition` — факт знімка вигляду, не результату хука (Р-870-12).
+  // `staleComposition` — факт знімка вигляду, не результату хука.
   const shown = { ...snapshot }
   delete shown.staleComposition
   return {

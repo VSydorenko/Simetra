@@ -136,7 +136,7 @@ function coreOver(
 
 /**
  * Every view of the old core must show in the new one what it showed. A hidden
- * row carries no facts of the row on either side (host states spec §5.1), so
+ * row carries no facts of the row on either side, so
  * the whole snapshot compares.
  */
 const expectSameViews = (
@@ -361,7 +361,7 @@ describe("what the snapshot never carries", () => {
     const next = coreOver(fake)
     next.core.hydrate(through(snapshot))
     expectSameViews(core, next.core, specs)
-    // Слот `hidden` дає варіант `hidden` (§5.1): лише ключ і стан.
+    // Слот `hidden` дає варіант `hidden`: лише ключ і стан.
     expect(next.core.view(keysView(1, 2)).getSnapshot().rows[0]).toEqual({
       key: key(1),
       state: "hidden",
