@@ -383,7 +383,8 @@ export function prepareInput(
     throw new CommandFailure(schemaRefusal(catalog, input, parsed.error))
   }
   // Пакет — лише вхід `run`: фаза `ctx.run` приходить однією операцією, тож
-  // зменшений `maxBatch` хуків не обмежує (їх тримає `BATCH_MAX`, §7.1).
+  // зменшений `maxBatch` хуків не обмежує (їх тримає `BATCH_MAX`,
+  // `server-command.md` «Фази `ctx.run`»).
   if (Array.isArray(input) && parsed.data.length > limits.maxBatch) {
     throw new CommandFailure({
       code: "command.invalid",

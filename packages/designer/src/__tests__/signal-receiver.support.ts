@@ -934,7 +934,7 @@ export function describeSignalReceiver(
       })
       expect(errorsOf(c)).toContainEqual({ kind: "transport" })
       // Значення може принести й читання, що стартувало до приєднання: позначку
-      // розриву знімає лише перше читання після нього (§8.4)
+      // розриву знімає лише перше читання після нього (`realtime.md` «Свіжість після розриву»)
       await until(
         () =>
           versionIn(view, ticket.id) === changed!.version &&
@@ -953,7 +953,7 @@ export function describeSignalReceiver(
       expect(rowOf(marked!, ticket.id)?.version).toBe(ticket.version)
     }, 90_000)
 
-    // Втрата на живому з'єднанні (передумова правила епох §8.4): у Memory
+    // Втрата на живому з'єднанні (передумова правила епох, `realtime.md` «Свіжість після розриву»): у Memory
     // engine одного вузла публікація потоку завжди доходить до хаба, тож
     // відтворюється лише втрата стану потоку — метадані спливли, наступна
     // публікація відкрила нову епоху й не дійшла. Окремий контейнер прогону
@@ -1260,7 +1260,7 @@ export function describeSignalReceiver(
           }
         }, 60_000)
 
-        // Відмова токена каналу прав скоупу (§8.4): `purge` пар скоупу. Читання
+        // Відмова токена каналу прав скоупу (`realtime.md` «Відмова й розрив»): `purge` пар скоупу. Читання
         // знімка й поновлення токена каналу змін затримано — інший шлях
         // `purge` у кейсі не відкривається
         it("the token of a scope rights channel refused after the membership is deleted: auth for the rights channel and the pairs of the scope purged before the snapshot", async () => {

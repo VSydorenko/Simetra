@@ -111,7 +111,7 @@ export interface WriterContext extends ReaderHost {
   invalidateTail(o: ObjectState): void
   /**
    * Called by every `Writer.purge` with its target: the signal receiver drops
-   * the pending signals and re-reads of the purged pair or keys (`realtime.md` «Відмова й розрив»).
+   * the pending signals and re-reads of the purged pair or keys.
    */
   onPurge(
     object: ObjectName,
@@ -158,7 +158,7 @@ export interface WriterContext extends ReaderHost {
 /** The context a flight's readers get: its source carries the flight. */
 type BoundWriter = WithSource<WriterContext, BoundSource>
 
-/** The longest wait for a re-read the journal settles a mutation by (`client-write.md` «Спроба й write-back»). */
+/** The longest wait for a re-read the journal settles a mutation by (`client-write.md` «Допуск», the `write-confirm` flight). */
 export const REREAD_TIMEOUT_MS = 5_000
 
 const isVisible = (s: Subset) => targetVisible(s.targetState)
@@ -1942,7 +1942,7 @@ export async function rereadKey(
     limit.abort()
     required(flight.requester, "its requester")(outcome, scope)
   }
-  // Межа часу (`client-write.md` «Спроба й write-back»): мутація не чекає перечитування без кінця; це
+  // Межа часу (`client-write.md` «Допуск», політ `write-confirm`): мутація не чекає перечитування без кінця; це
   // окрема область запису. Очікування — сон сесії: закриття будить
   // його одразу й таймера не лишає.
   void session

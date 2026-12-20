@@ -26,7 +26,7 @@ const CLIENT = "08f4943e-0296-4fbd-8d89-61b6f11355ee"
 const SEED_ROW = /Client \d+/
 // Один елемент `resume()` дальше `resumeMinIntervalMs` (за замовчуванням 15 с)
 const BEYOND_RESUME_INTERVAL_MS = 16_000
-// Типовий інтервал такту свіжості `revalidateIntervalMs` (§6.7)
+// Типовий інтервал такту свіжості `revalidateIntervalMs` (`client-data.md` «Швидкодія»)
 const REVALIDATE_INTERVAL_MS = 60_000
 
 const ORDER = [{ attribute: "description", direction: "asc" }] as const

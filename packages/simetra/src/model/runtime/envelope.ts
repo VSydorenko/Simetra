@@ -330,7 +330,8 @@ export type Reconciliation = z.infer<typeof reconciliationSchema>
  * the change set and the row version epoch of the command transaction.
  */
 // Епоха обов'язкова й не `null`: версії результату порівнянні з версіями
-// сховища лише в одній епосі, а шляху write-back без епохи немає (§7.2 п. 3).
+// сховища лише в одній епосі, а шляху write-back без епохи немає
+// (`client-write.md` «Спроба й write-back»).
 // `null` від сервера — база без епохи, дефект для клієнта.
 export const wireRunResultSchema = z.strictObject({
   // Рядок видачі форма сама не відрізняє: record приймає будь-який об'єкт.

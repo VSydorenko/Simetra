@@ -6,7 +6,7 @@ Spec: [мультимовні дані](../superpowers/specs/2026-11-24-multilin
 
 ## Context
 
-Список мовою L має сортуватися й шукати за тим, що бачить читач: перекладом, а без нього — значенням основною мовою (fallback). Вираз `coalesce(переклад, джерело)` охоплює дві таблиці, тож його не обслуговує жоден індекс; під RLS він ще й не буває умовою індексу: `CoalesceExpr` не входить до leak-safe вузлів `contain_leaked_vars_walker` (postgres `REL_17_STABLE`, `src/backend/optimizer/util/clauses.c`). Leakproof у Postgres 17.12: `texteq`, `text_lt/le/gt/ge`, `bttextcmp`, `starts_with`, `uuid_eq/lt/gt/cmp`; не leakproof: `lower`, `left`, `textlike` (запит до `pg_proc.proleakproof` на стеку `postgres`). Без рішення keyset-сортування (П4-B Рд43) і `startsWith` (ADR-0097) мовою L неможливі.
+Список мовою L має сортуватися й шукати за тим, що бачить читач: перекладом, а без нього — значенням основною мовою (fallback). Вираз `coalesce(переклад, джерело)` охоплює дві таблиці, тож його не обслуговує жоден індекс; під RLS він ще й не буває умовою індексу: `CoalesceExpr` не входить до leak-safe вузлів `contain_leaked_vars_walker` (postgres `REL_17_STABLE`, `src/backend/optimizer/util/clauses.c`). Leakproof у Postgres 17.12: `texteq`, `text_lt/le/gt/ge`, `bttextcmp`, `starts_with`, `uuid_eq/lt/gt/cmp`; не leakproof: `lower`, `left`, `textlike` (запит до `pg_proc.proleakproof` на стеку `postgres`). Без рішення keyset-сортування (П4-B Рд43, `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §2) і `startsWith` (ADR-0097) мовою L неможливі.
 
 ## Decision
 
