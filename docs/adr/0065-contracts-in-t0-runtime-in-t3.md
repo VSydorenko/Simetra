@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-26
 Decided by: architect
-Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт1, Рт15); [спека П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §2 (Рд4, Рд17)
+Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт1, Рт15); спека П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §2 (Рд4, Рд17)
 Doc: [Читання даних](../architecture/data-read.md)
 
 ## Context

@@ -3,7 +3,7 @@
 Status: accepted 2026-11-05
 Decided by: architect
 Amended 2026-12-14: ключ кешу — відбиток `rightsVersion` (sha-256 канонічного тексту знімка `rights_mine()`), а не версії прав скоупів: знімок версій скоупів не несе, а відбиток рухає будь-яка зміна знімка; свіжість — сигнали прав скоупу й користувача, без змін. Код: `packages/simetra/src/compiler/rights/client-snapshot.ts`.
-Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §9 (Рд11 у §2)
+Spec: П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §9 (Рд11 у §2)
 Doc: [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context
@@ -28,7 +28,7 @@ PostgREST, і профіль `supabase` не може віддати функц�
 ## Why
 
 - Відкрити `simetra` у PostgREST означало б зробити HTTP-ендпоінтом кожну
-  функцію з `EXECUTE` для `authenticated` (Рд11, [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §2).
+  функцію з `EXECUTE` для `authenticated` (Рд11, П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §2).
 - Контракт опирається на спеку прав ([права](../superpowers/specs/2026-10-17-rights-design.md)
   §6.3) і системну схему: знімок «про себе» не розкриває прав інших.
 - `unknown` відрізняє «не знаю» від «заборонено» і не веде до прихованої

@@ -17,7 +17,7 @@
   спайків ([realtime](t4-realtime-spike-2026-11.md),
   [UI й SSR](t4-ux-spike-2026-11.md),
   [вікно](t4-window-spike-2026-11.md)).
-- **Куди лягли рішення:** [спека П4-B](../../superpowers/specs/2026-11-05-p4-b-client-data-design.md)
+- **Куди лягли рішення:** спека П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md`
   Рд39–Рд45, §4.1, §4.5, §6.7, §12, §13; [платформна
   спека](../../superpowers/specs/2026-09-24-simetra-platform-design.md) Р42.
 - **Статус:** вхід поправки «швидкодія й мінімальне мережеве навантаження».

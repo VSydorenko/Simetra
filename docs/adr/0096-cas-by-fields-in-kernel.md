@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-22
 Decided by: architect
-Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §6.4, §6.6, §6.9, §6.10; [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §7.1
+Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §6.4, §6.6, §6.9, §6.10; П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §7.1
 
 ## Context
 

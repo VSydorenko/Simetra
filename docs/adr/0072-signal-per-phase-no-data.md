@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-05
 Decided by: architect
-Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §8 (Рд8, Рд9, Рд28 у §2)
+Spec: П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §8 (Рд8, Рд9, Рд28 у §2)
 Doc: [Реалтайм](../architecture/realtime.md)
 
 ## Context

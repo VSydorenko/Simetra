@@ -80,6 +80,6 @@
 ## Джерела
 
 - **Код** на `main` d80f5346: `packages/simetra/src/server/`, `packages/simetra/src/compiler/`, `packages/simetra/src/schema/apply/`, `packages/simetra/src/data/store/rights.ts`, `packages/designer/src/schema-engine/`.
-- **Спеки:** [права](../../superpowers/specs/2026-10-17-rights-design.md) §5.1, §6.3; [П4-B](../../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §9.2; [оголошення функцій SQL](../../superpowers/specs/2026-11-18-sql-function-declarations-design.md).
+- **Спеки:** [права](../../superpowers/specs/2026-10-17-rights-design.md) §5.1, §6.3; П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §9.2; [оголошення функцій SQL](../../superpowers/specs/2026-11-18-sql-function-declarations-design.md).
 - **Історія:** журнали виконання блоків і таблиці рішень архітекторок (локальні, поза git); `git log` з 2026-10-01 за теками ярусів.
 - **GitHub:** #111, #148, #155, #158, #160, #161, #162, #164, #167, #177, #180, #182, #194, #218, #219, #264, #316, #323, #336, #348.

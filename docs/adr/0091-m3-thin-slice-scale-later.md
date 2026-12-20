@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-16
 Decided by: owner
-Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §13 (і §6.2, §6.4, §6.6, §8.4, §12); [П4-D](../superpowers/specs/2026-11-08-p4-d-hosts-design.md) §1, §5.1, §8, §11
+Spec: П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §13 (і §6.2, §6.4, §6.6, §8.4, §12); [П4-D](../superpowers/specs/2026-11-08-p4-d-hosts-design.md) §1, §5.1, §8, §11
 
 ## Context
 

@@ -3,7 +3,7 @@
 Status: accepted 2026-12-14
 Supersedes: ADR-0081
 Decided by: architect (режим збереження за видом — рішення власника 2026-11-17)
-Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §7.1 «Політика дії», «Автозбереження», `update`; [П2](../superpowers/specs/2026-09-28-p2-metamodel-compiler-design.md) §5 «Режим збереження»
+Spec: П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §7.1 «Політика дії», «Автозбереження», `update`; [П2](../superpowers/specs/2026-09-28-p2-metamodel-compiler-design.md) §5 «Режим збереження»
 
 ## Context
 
