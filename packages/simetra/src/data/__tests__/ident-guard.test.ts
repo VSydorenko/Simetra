@@ -4,7 +4,7 @@ import ts from "typescript"
 import { describe, expect, it } from "vitest"
 
 /*
- * Страж Р-871-10 (1): `ident(x)` і `count(x)` не приймають параметр функції,
+ * Страж (1): `ident(x)` і `count(x)` не приймають параметр функції,
  * тип якого допускає сирий рядок чи число. Одне правило без переліку форм:
  * оголошений тип параметра (без звуження в місці виклику) дозволений, лише
  * якщо checker доводить, що він вужчий за бренд (`isTypeAssignableTo` до
@@ -23,7 +23,7 @@ import { describe, expect, it } from "vitest"
  * a template `ident(\`${v}\`)`, `vs.map(ident)`, `ident.call(…)`, a local
  * variable assigned from a value. These belong to the security lens of the
  * final review.
- * Також поза перевіркою (рішення 12 задачі 5, клас — у #899): параметр
+ * Також поза перевіркою (клас — у #899): параметр
  * числового `enum` (його члени — числові літерали, а сирий `number` йому
  * присвоюється) і явний параметр `this` (`ident(this)` — не ідентифікатор).
  */

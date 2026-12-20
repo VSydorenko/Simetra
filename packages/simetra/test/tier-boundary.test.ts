@@ -763,7 +763,7 @@ describe("tier zones", () => {
     })
   })
 
-  // Р-871-8: `TypeError` у виробничому T4. Тест іде на конфігу цілком, з
+  // `TypeError` у виробничому T4. Тест іде на конфігу цілком, з
   // `identityConfigs` після зони: окреме `no-restricted-syntax` було б затерте.
   describe("T4 TypeError rule", () => {
     const typeErrorHits = async (code: string, file: string) => [

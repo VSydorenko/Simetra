@@ -17,7 +17,7 @@ import { STANDARD_ACTIONS } from "simetra/model"
 const CODES = Object.keys(DATA_ERROR_TEXT) as DataErrorCode[]
 
 /*
- * Форма тексту (спека §5.6): одна властивість над усіма кодами таблиці.
+ * Форма тексту: одна властивість над усіма кодами таблиці.
  * Повноту таблиці ґарантує компілятор: `DataErrorCode` — ключі самої таблиці,
  * тож код без рядка неможливий, а рядок без каналу не проходить `satisfies`.
  */
@@ -66,7 +66,7 @@ describe("what", () => {
   it("takes a nested what and no raw value", () => {
     const inner = what`inner ${ident("a")}`
     expect(what`outer ${inner}`).toBe("outer inner a")
-    // Сирий рядок чи число — значення даних, а не ідентифікатор (Р-871-10).
+    // Сирий рядок чи число — значення даних, а не ідентифікатор.
     // @ts-expect-error a raw string is not an identifier
     expect(what`raw ${"value"}`).toBe("raw value")
     // @ts-expect-error a raw number is not a counter
@@ -84,7 +84,7 @@ describe("the channel of a code", () => {
     >().toEqualTypeOf<DataErrorCode>()
   })
 
-  it("the state codes are those that settle into a state (Р-871-9)", () => {
+  it("the state codes are those that settle into a state", () => {
     expectTypeOf<DataStateCode>().toEqualTypeOf<
       | "data.unsupported-predicate"
       | "data.full-too-large"
@@ -106,7 +106,7 @@ describe("the channel of a code", () => {
   })
 })
 
-describe("data.perform-* fix lists the actions the writer performs (І-871-6)", () => {
+describe("data.perform-* fix lists the actions the writer performs", () => {
   const performed = STANDARD_ACTIONS.filter(
     (a) => "performs" in WRITER_ACTIONS[a]
   )

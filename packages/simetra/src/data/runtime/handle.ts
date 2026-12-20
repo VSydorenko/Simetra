@@ -30,7 +30,7 @@ export interface RuntimeHandle {
   readonly writer: DataWriter
   /**
    * {@link DataRuntime.can} with the internal mark of a planned rights read
-   * from `useCan` (host states spec §5.5): `"hydration"` for its server
+   * from `useCan`: `"hydration"` for its server
    * snapshot (the server render and the hydration frame — the client reads
    * the rights after `endHydration`), `"subscription"` for its client
    * snapshot (the hook subscribes, which sets a snapshot requirement when

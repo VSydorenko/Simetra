@@ -459,7 +459,7 @@ export const purityConfigs = [
   },
 ]
 
-// Р-871-8: у виробничому коді T4 немає нативного `TypeError`: помилку
+// У виробничому коді T4 немає нативного `TypeError`: помилку
 // споживача кидає `DataError` з кодом (`data/errors.ts`). Це
 // `no-restricted-globals` + `no-restricted-properties`, а не
 // `no-restricted-syntax`: `identityConfigs` іде в `eslint.config.js` останнім і
