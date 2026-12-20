@@ -569,9 +569,11 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
     }
     const response = await handle(session, envelope(request), IN_PROCESS)
     expect(reads).toBeGreaterThan(1)
+    // Розібраний запит — запис, тож відмова повторної звірки несе долю.
     expect(errorOf(response)).toStrictEqual({
       code: "command.forbidden",
       reason: LIMIT_REASONS.origin,
+      fate: "not_applied",
     })
     expect(calls).toStrictEqual({ run: 0, read: 0, readParts: 0 })
     expect(db.calls).toStrictEqual([])

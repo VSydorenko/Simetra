@@ -573,8 +573,14 @@ export function createDataHandler(
     origin: RequestOrigin
   ): Promise<DataResponse> {
     // Крок 0 — до будь-якого розбору: відмова походження на невалідному
-    // конверті — `forbidden`, а не `invalid`.
-    if (originRefused(origin, raw)) return failure(FORBIDDEN, stage)
+    // конверті — `forbidden`, а не `invalid`. Тип для долі читається після
+    // кроку 0, а не перед ним: геттер, що міняє тип між читаннями, інакше
+    // «витратив» би на долю те читання, яке мав побачити крок 0.
+    const refusedOrigin = originRefused(origin, raw)
+    // Конверт запису — `not_applied`, доки метод не викликано: відмови до
+    // розбору знають тип лише з сирого входу.
+    if (isWriteEnvelope(raw)) stage.fate = "not_applied"
+    if (refusedOrigin) return failure(FORBIDDEN, stage)
     // Крок 1.
     let parsed: ReturnType<typeof dataRequestSchema.safeParse>
     try {
@@ -679,9 +685,10 @@ export function createDataHandler(
     const started = performance.now()
     const call = callContextOf(context)
     const seen: { claims?: SessionClaims } = {}
-    // Конверт запису — `not_applied`, доки метод не викликано: відмови до
-    // розбору (походження, схема) знають тип лише з сирого входу.
-    const stage: Stage = isWriteEnvelope(request) ? { fate: "not_applied" } : {}
+    // Доля етапу ставить `handle`; виняток до нього (`withRequest` з
+    // перевіреним `callContextOf` не кидає) лишає запис без поля — клієнт
+    // читає таку відповідь як `unknown`.
+    const stage: Stage = {}
     let cause: OperatorCause | undefined
     let response: DataResponse
     try {
