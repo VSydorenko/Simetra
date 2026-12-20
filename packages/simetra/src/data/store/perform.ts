@@ -91,7 +91,7 @@ export function createPerform(context: PerformContext) {
             expectedVersion: need(op.expectedVersion),
           })
         default:
-          throw new Error(`perform: unexpected operation ${op.action}`)
+          throw new Error(`unreachable: perform got operation ${op.action}`)
       }
     }
 

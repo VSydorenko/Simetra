@@ -197,7 +197,7 @@ describe("command package: DataErrors", () => {
 
   it("the messages carry the code and the fix", () => {
     expect(() => performableAction(ident("post"))).toThrow(
-      /does not perform.*\(data\.perform-not-performable\)$/
+      /perform got the action post\b.*does not perform.*\(data\.perform-not-performable\)$/
     )
   })
 })
