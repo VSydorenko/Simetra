@@ -79,6 +79,93 @@ describe("client address", () => {
   })
 })
 
+describe("requestId of the boundary", () => {
+  const UUID =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+  it("I-Ж3-3: a client value neither reaches the route nor the response", async () => {
+    const { fetch, seen } = entry()
+    const response = await fetch(
+      get({ "x-simetra-request-id": "client-id", "request-id": "client-id" })
+    )
+    const routeSees = seen[0]!.headers.get("x-simetra-request-id")
+    expect(routeSees).toMatch(UUID)
+    expect(routeSees).not.toBe("client-id")
+    expect(response.headers.get("request-id")).toBe(routeSees)
+  })
+
+  it("every request gets its own id, equal in route and response", async () => {
+    const { fetch, seen } = entry()
+    const a = await fetch(get())
+    const b = await fetch(get())
+    expect(a.headers.get("request-id")).toBe(
+      seen[0]!.headers.get("x-simetra-request-id")
+    )
+    expect(a.headers.get("request-id")).not.toBe(b.headers.get("request-id"))
+  })
+
+  it("the id is the entry's even when the route answers with its own Request-Id", async () => {
+    const { fetch, seen } = entry(
+      () => new Response("x", { headers: { "request-id": "route-id" } })
+    )
+    const response = await fetch(get({}, "/_serverFn/x"))
+    expect(response.headers.get("request-id")).toBe(
+      seen[0]!.headers.get("x-simetra-request-id")
+    )
+  })
+
+  it.each(["/api/auth/sign-in/email", "/assets/app.js"])(
+    "413 on %s carries the same id in the body and the header",
+    async (path) => {
+      const { fetch } = entry()
+      const response = await fetch(
+        new Request(`https://app.test${path}`, {
+          method: "POST",
+          body: "x",
+          headers: {
+            "content-length": String(PAYLOAD_MAX_BYTES + 1),
+            "x-simetra-request-id": "client-id",
+          },
+        })
+      )
+      expect(response.status).toBe(413)
+      const body = (await response.json()) as { requestId: string }
+      expect(body.requestId).toMatch(UUID)
+      expect(response.headers.get("request-id")).toBe(body.requestId)
+    }
+  )
+
+  it("a chunked overflow caught after Start carries the id of the request", async () => {
+    const { fetch, seen } = entry(async (request) => {
+      await request.text().catch(() => undefined)
+      return html()
+    })
+    const chunk = new Uint8Array(PAYLOAD_MAX_BYTES / 2 + 1)
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(chunk)
+        c.enqueue(chunk)
+        c.close()
+      },
+    })
+    const response = await fetch(
+      new Request("https://app.test/api/auth/sign-in/email", {
+        method: "POST",
+        body,
+        duplex: "half",
+      } as RequestInit & { duplex: "half" })
+    )
+    const json = (await response.json()) as { requestId: string }
+    expect(json.requestId).toBe(seen[0]!.headers.get("x-simetra-request-id"))
+    expect(response.headers.get("request-id")).toBe(json.requestId)
+  })
+
+  it("an asset response gets no Request-Id", async () => {
+    const response = await entry().fetch(get({}, "/assets/app.js"))
+    expect(response.headers.get("request-id")).toBeNull()
+  })
+})
+
 describe("body limit", () => {
   it("refuses an oversized Content-Length without calling Start", async () => {
     const { fetch, seen } = entry()

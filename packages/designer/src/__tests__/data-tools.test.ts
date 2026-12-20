@@ -42,7 +42,7 @@ import { createMcpServer } from "../mcp/server"
 import {
   dataCommandTool,
   dataReadTool,
-  runtimeDiagnostics,
+  createRuntimeDiagnostics,
   summarizeData,
   warningsFor,
   withCreateIds,
@@ -52,6 +52,10 @@ import { invoke } from "../tools/invoke"
 import type { DataResource, InvokeOptions } from "../tools/types"
 import { TOOL_PIPELINE } from "./helpers/budget"
 import { withObjectModule } from "./helpers/object-module"
+
+const UUID_V4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const runtimeDiagnostics = createRuntimeDiagnostics()
 
 const AS = "00000000-0000-4000-8000-0000000000a1"
 const AGENT = "00000000-0000-4000-8000-0000000000a2"
@@ -212,12 +216,14 @@ async function callMcp(
   data: DataResource | undefined,
   name: string,
   args: Record<string, unknown>,
-  at = dir
+  at = dir,
+  launch: { fullDatabaseErrors?: boolean } = {}
 ) {
   const server = createMcpServer({
     dir: at,
     readOnly: false,
     allowDataWrite: true,
+    ...launch,
     ...(data === undefined ? {} : { data }),
   })
   const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair()
@@ -468,7 +474,10 @@ describe("summarizeData", () => {
       "data-read: over 10000 rows counted",
     ],
     [
-      { error: { code: "command.invalid" as const, reason: "lazy" } },
+      {
+        error: { code: "command.invalid" as const, reason: "lazy" },
+        requestId: ID,
+      },
       "data-read: command.invalid: lazy",
     ],
   ])("summarizes %j", (data, text) => {
@@ -502,8 +511,10 @@ describe("data tools", TOOL_PIPELINE, () => {
       options(stub.resource)
     )
     expect(r.ok).toBe(false)
+    // Відмова політики подій не має, але `requestId` несе так само
     expect(r.data).toEqual({
       error: { code: "command.invalid", reason: "object-module", object: LOG },
+      requestId: expect.stringMatching(UUID_V4),
     })
     expect(stub.counts.open).toBe(0)
   })
@@ -949,6 +960,189 @@ describe("data tools", TOOL_PIPELINE, () => {
     expect(write.mock.calls.map((c) => String(c[0])).join("")).not.toContain(
       MARKER
     )
+  })
+
+  /** Рядки stderr, що є подіями рантайму: JSON з `name`. */
+  const eventsOf = (write: { mock: { calls: unknown[][] } }) =>
+    write.mock.calls
+      .map((c) => String(c[0]))
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line) as DiagnosticEvent)
+
+  it("a failed start carries the requestId of its start events", async () => {
+    const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+    const stale = stubData({
+      script: (text) =>
+        text.includes("applied_runtime_catalog")
+          ? answer(text, { ...buildRuntimeCatalog(model), objects: [] })
+          : answer(text),
+    })
+    const r = await invoke(dataReadTool, readGauge, options(stale.resource))
+    const requestId = (r.data as { requestId: string }).requestId
+    expect(requestId).toMatch(UUID_V4)
+    expect(r.data).toMatchObject({ error: { code: "command.model-mismatch" } })
+    const starts = eventsOf(write).filter(
+      (e) => e.name === "runtime.call" && e.method === "start"
+    )
+    // Порожній набір довів би рівність нічого
+    expect(starts.length).toBeGreaterThan(0)
+    expect(starts.map((e) => e.requestId)).toEqual(starts.map(() => requestId))
+  })
+
+  it.each([
+    ["data-read", dataReadTool, readGauge],
+    [
+      "data-command",
+      dataCommandTool,
+      { operations: [{ ...updateGauge, values: { reading: 1 } }] },
+    ],
+  ])(
+    "%s: the requestId of a runtime error is the requestId of every event of the call",
+    async (_name, tool, input) => {
+      const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+      const refused = Object.assign(new Error("boom"), {
+        code: "XX000",
+        table: "gauge",
+      })
+      const { resource } = stubData({
+        script: (text) =>
+          text.includes(" AS row ") ||
+          text.includes(ROW_VERSION_EPOCH_FUNCTION_NAME)
+            ? { error: refused }
+            : answer(text),
+      })
+      const r = await invoke(
+        tool as typeof dataReadTool,
+        input,
+        options(resource)
+      )
+      expect(r.ok).toBe(false)
+      const requestId = (r.data as { requestId: string }).requestId
+      expect(requestId).toMatch(UUID_V4)
+      const calls = eventsOf(write).filter((e) => e.name === "runtime.call")
+      expect(calls.length).toBeGreaterThan(1)
+      expect(calls.map((e) => e.requestId)).toEqual(calls.map(() => requestId))
+    }
+  )
+
+  it("every call mints its own requestId", async () => {
+    vi.spyOn(process.stderr, "write").mockReturnValue(true)
+    const ids = new Set<string>()
+    for (let i = 0; i < 2; i++) {
+      const { resource } = stubData({
+        script: (text) =>
+          text.includes("applied_runtime_catalog")
+            ? answer(text, { ...buildRuntimeCatalog(model), objects: [] })
+            : answer(text),
+      })
+      const r = await invoke(dataReadTool, readGauge, options(resource))
+      ids.add((r.data as { requestId: string }).requestId)
+    }
+    expect(ids.size).toBe(2)
+  })
+
+  // І-Ж3-8: причина бази — лише в stderr і лише з прапорцем; у результат
+  // інструмента не йде ніколи
+  describe("--full-database-errors", () => {
+    const dbError = () =>
+      Object.assign(new Error(`insert failed near ${MARKER}`), {
+        code: "23505",
+        table: "gauge",
+        detail: `Key (code)=(${MARKER}) already exists.`,
+      })
+    const failing = () =>
+      stubData({
+        script: (text) =>
+          text.includes(" AS row ") ||
+          text.includes(ROW_VERSION_EPOCH_FUNCTION_NAME)
+            ? { error: dbError() }
+            : answer(text),
+      })
+    const tools = [
+      ["data-read", dataReadTool, readGauge],
+      [
+        "data-command",
+        dataCommandTool,
+        { operations: [{ ...updateGauge, values: { reading: 1 } }] },
+      ],
+    ] as const
+
+    it.each(tools)(
+      "%s: without the flag stderr has no database text; with it the whole cause; the result never",
+      async (_name, tool, input) => {
+        const run = async (fullDatabaseErrors: boolean | undefined) => {
+          const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+          const r = await invoke(tool as typeof dataReadTool, input, {
+            ...options(failing().resource),
+            ...(fullDatabaseErrors === undefined ? {} : { fullDatabaseErrors }),
+          })
+          const out = write.mock.calls.map((c) => String(c[0])).join("")
+          write.mockRestore()
+          return { out, result: JSON.stringify(r) }
+        }
+        for (const flag of [undefined, false]) {
+          const off = await run(flag)
+          expect(off.out).toContain("23505")
+          expect(off.out).not.toContain(MARKER)
+          expect(off.result).not.toContain(MARKER)
+        }
+        const on = await run(true)
+        expect(on.out).toContain(`Key (code)=(${MARKER}) already exists.`)
+        expect(on.result).not.toContain(MARKER)
+      }
+    )
+
+    it.each(tools)(
+      "%s: the MCP launch flag reaches the tool, and the result stays without the cause",
+      async (name, _tool, input) => {
+        const run = async (fullDatabaseErrors: boolean) => {
+          const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+          const r = await callMcp(
+            failing().resource,
+            name,
+            input as Record<string, unknown>,
+            dir,
+            { fullDatabaseErrors }
+          )
+          const out = write.mock.calls.map((c) => String(c[0])).join("")
+          write.mockRestore()
+          return { out, result: r.raw }
+        }
+        const off = await run(false)
+        expect(off.out).not.toContain(MARKER)
+        const on = await run(true)
+        expect(on.out).toContain(MARKER)
+        expect(on.result).not.toContain(MARKER)
+      }
+    )
+
+    it("the sink prints the whole cause only for a database error", () => {
+      const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+      const sink = createRuntimeDiagnostics({ fullDatabaseErrors: true })
+      const event = runtimeEvent({
+        name: "runtime.database-error",
+        database: { sqlstate: "23505" },
+      })
+      const hook = runtimeEvent({
+        name: "runtime.hook-error",
+        attempt: 1,
+        object: "00000000-0000-4000-8000-000000000002",
+        phase: 0,
+      })
+      sink([
+        { event, cause: causeOf(dbError()) },
+        { event: hook, cause: causeOf(dbError()) },
+      ])
+      const lines = write.mock.calls.map(
+        (c) => JSON.parse(String(c[0])) as Record<string, unknown>
+      )
+      expect(lines[0]).toMatchObject({
+        cause: { kind: "database", sqlstate: "23505" },
+      })
+      expect(JSON.stringify(lines[0])).toContain(MARKER)
+      // Причина збою хука й тут не друкується
+      expect(JSON.stringify(lines[1])).not.toContain(MARKER)
+    })
   })
 
   it("the runtime sink writes no database text", () => {

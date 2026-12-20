@@ -11,6 +11,7 @@ import { z } from "zod"
 import {
   AGENT_ERROR_CODES,
   AGENT_OUTCOMES,
+  agentError,
   agentResultToMcp,
   type AgentToolError,
   type AgentToolResult,
@@ -18,7 +19,16 @@ import {
 } from "../agent"
 import { createAgentToolCatalog } from "../agent-catalog"
 import type { CommandRuntime } from "../runtime"
-import { CLIENT, RIGHTS, ROLE_ASSIGNMENT, TICKET, session } from "./harness"
+import { fullSink, recordsOf } from "./diagnostics-support"
+import {
+  CLIENT,
+  RIGHTS,
+  ROLE_ASSIGNMENT,
+  TICKET,
+  create,
+  session,
+  setup,
+} from "./harness"
 import { ID, catalog } from "./fixtures"
 
 const claims = session as SessionClaims
@@ -721,3 +731,76 @@ describe("MCP presentation (Р-F3-10)", () => {
     })
   })
 })
+
+describe("the call context of the host boundary", () => {
+  const CONTEXT = { requestId: "host-req-7" }
+
+  it("every runtime.call of the tool carries the requestId of the context", async () => {
+    const log = fullSink()
+    const { runtime } = await setup(undefined, { diagnostics: log })
+    log.mockClear()
+    const tools = createAgentToolCatalog({ runtime })
+    ok(await tools.call(claims, "write", { operations: [create] }, CONTEXT))
+    const calls = recordsOf(log)
+      .map((r) => r.event)
+      .filter((e) => e.name === "runtime.call")
+    // Порожнє порівняння нічого не довело б.
+    expect(calls.length).toBeGreaterThan(0)
+    for (const event of calls) expect(event.requestId).toBe("host-req-7")
+  })
+
+  it("without a context the runtime makes its own requestId per call", async () => {
+    const log = fullSink()
+    const { runtime } = await setup(undefined, { diagnostics: log })
+    log.mockClear()
+    const tools = createAgentToolCatalog({ runtime })
+    ok(await tools.call(claims, "write", { operations: [create] }))
+    const ids = recordsOf(log)
+      .map((r) => r.event)
+      .filter((e) => e.name === "runtime.call")
+      .map((e) => e.requestId)
+    expect(ids.length).toBeGreaterThan(0)
+    expect(ids).not.toContain("host-req-7")
+  })
+
+  it("an invalid context is a command.invalid result and no runtime call", async () => {
+    const seen: unknown[] = []
+    const runtime = {
+      catalog,
+      run: () => {
+        throw new Error("run must not be reached")
+      },
+      withRequest(context: unknown) {
+        seen.push(context)
+        throw new CommandFailure({
+          code: "command.invalid",
+          reason: "request-id",
+        })
+      },
+    } as unknown as CommandRuntime
+    const tools = createAgentToolCatalog({ runtime })
+    const r = failed(
+      await tools.call(
+        claims,
+        "write",
+        { operations: [createOp] },
+        { requestId: "has space" }
+      )
+    )
+    expect(r.code).toBe("command.invalid")
+    expect(r.error?.reason).toBe("request-id")
+    expect(seen).toEqual([{ requestId: "has space" }])
+  })
+
+  it("agentResultToMcp puts the requestId in _meta and in an error", () => {
+    const error = failedOf()
+    const mcp = agentResultToMcp(error, "r-1")
+    expect(mcp._meta).toEqual({ "simetra/requestId": "r-1" })
+    expect(JSON.parse(mcp.content[0].text)).toMatchObject({ requestId: "r-1" })
+    expect(agentResultToMcp({ state: "done" })._meta).toBeUndefined()
+  })
+})
+
+function failedOf(): AgentToolError {
+  return agentError("catalog.unknown-tool", "x")
+}

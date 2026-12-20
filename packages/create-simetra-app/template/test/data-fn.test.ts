@@ -22,8 +22,14 @@ const APP = "https://app.test"
 const USER = { sub: "u1", is_anonymous: false }
 const OK = { ok: true, value: 1, serverHash: "hash" }
 
+// Контекст, який дав entry: заголовок межі, що його читає лише модуль доступу
+const RID = "11111111-1111-4111-8111-111111111111"
+
 function post(headers: Record<string, string>) {
-  return new Request(`${APP}/_serverFn/x`, { method: "POST", headers })
+  return new Request(`${APP}/_serverFn/x`, {
+    method: "POST",
+    headers: { "x-simetra-request-id": RID, ...headers },
+  })
 }
 
 beforeEach(() => {
@@ -42,6 +48,7 @@ const FORBIDDEN = {
   ok: false,
   error: { code: "command.forbidden", reason: "origin" },
   serverHash: "hash",
+  requestId: RID,
 }
 
 describe("dataFn", () => {
@@ -76,6 +83,7 @@ describe("dataFn", () => {
       ok: false,
       error: { code: "command.unauthenticated" },
       serverHash: "hash",
+      requestId: RID,
     })
     expect(handler).not.toHaveBeenCalled()
   })
@@ -109,6 +117,41 @@ describe("dataFn", () => {
     expect(origin).not.toHaveProperty("inProcess")
   })
 
+  it("hands the handler the context of the boundary, with the incoming traceparent", async () => {
+    const traceparent =
+      "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+    await handleDataRequest(post({ origin: APP, traceparent }), {})
+    expect(handler.mock.calls[0]?.[3]).toEqual({ requestId: RID, traceparent })
+  })
+
+  it("creates one requestId when the request did not pass the entry", async () => {
+    const bare = new Request(`${APP}/_serverFn/x`, {
+      method: "POST",
+      headers: { origin: "https://evil.test" },
+    })
+    const refused = (await handleDataRequest(bare, {})) as { requestId: string }
+    expect(refused.requestId).toMatch(/^[0-9a-f-]{36}$/)
+    const ok = new Request(`${APP}/_serverFn/x`, {
+      method: "POST",
+      headers: { origin: APP },
+    })
+    await handleDataRequest(ok, {})
+    const context = handler.mock.calls[0]?.[3] as { requestId: string }
+    expect(context.requestId).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it("gives the catch refusal and the handler context the same requestId", async () => {
+    handler.mockRejectedValue(new Error("x"))
+    const bare = new Request(`${APP}/_serverFn/x`, {
+      method: "POST",
+      headers: { origin: APP },
+    })
+    const refused = (await handleDataRequest(bare, {})) as { requestId: string }
+    const context = handler.mock.calls[0]?.[3] as { requestId: string }
+    expect(refused.requestId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(refused.requestId).toBe(context.requestId)
+  })
+
   it("takes expectedOrigin from SIMETRA_APP_ORIGIN, not from Host or X-Forwarded-Host", async () => {
     const response = await handleDataRequest(
       post({
@@ -139,6 +182,7 @@ describe("dataFn", () => {
       ok: false,
       error: { code: "command.internal" },
       serverHash: "hash",
+      requestId: RID,
     })
     expect(JSON.stringify(response)).not.toContain("db.internal")
     expect(console.error).toHaveBeenCalled()

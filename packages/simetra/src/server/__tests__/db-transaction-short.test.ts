@@ -22,10 +22,10 @@ import {
 } from "./harness"
 
 /**
- * Короткі транзакції рантайму на оболонці (план #368, задача 3): що змінилося
- * проти бази — рядки (1), (4)–(10) Р-368-7. Оракул — спека П4 §6.5, §6.10,
- * §6.11. Час стоїть, доки тест його не просуне: `statement_timeout` — від
- * залишку бюджету, а відлік іде ще до `connect()`.
+ * Короткі транзакції рантайму на оболонці: режими `write` і `read` коротких
+ * шляхів. Оракул — спека П4 §6.5, §6.10, §6.11. Час стоїть, доки тест його не
+ * просуне: `statement_timeout` — від залишку бюджету, а відлік іде ще до
+ * `connect()`.
  */
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["performance"] })
@@ -133,7 +133,7 @@ describe("a short read on the shell", () => {
     return undefined
   }
 
-  it("reads the recovery state and the binding under the storage role with claims, pinned settings, the read budget and no lock_timeout (rows 8, 9)", async () => {
+  it("reads the recovery state and the binding under the storage role with claims, pinned settings, the read budget and no lock_timeout", async () => {
     const { db, runtime } = await setup(answers, { catalog: storageCatalog })
     const s = rebindStore()
     await runtime.rebindFileStore(s.store)
@@ -158,7 +158,7 @@ describe("a short read on the shell", () => {
     expect(JSON.stringify(db.calls)).not.toContain("lock_timeout")
   })
 
-  it("an exhausted budget is command.timeout without the statement of the body (row 9)", async () => {
+  it("an exhausted budget is command.timeout without the statement of the body", async () => {
     const { db, runtime } = await setup(
       (text, params) => {
         // Бюджет читання вичерпано, поки відкривалася транзакція.
@@ -181,7 +181,7 @@ describe("a short read on the shell", () => {
     ])
   })
 
-  it("a connect failure without SQLSTATE and not from the pool adapter is command.unavailable (row 1)", async () => {
+  it("a connect failure without SQLSTATE and not from the pool adapter is command.unavailable", async () => {
     const { runtime, log } = await setup(
       undefined,
       {},
@@ -194,7 +194,7 @@ describe("a short read on the shell", () => {
   })
 })
 
-describe("authorizeChannels: the read-only COMMIT rule (rows 6, 7; I-368-4)", () => {
+describe("authorizeChannels: the read-only COMMIT rule", () => {
   const CHANNEL = channelTopic({
     kind: "changes",
     scopeKindId: ZERO_UUID,
@@ -237,7 +237,7 @@ describe("authorizeChannels: the read-only COMMIT rule (rows 6, 7; I-368-4)", ()
   })
 })
 
-describe("a short write on the shell (rows 5, 10)", () => {
+describe("a short write on the shell", () => {
   it("runs as a command transaction without claims under the storage role", async () => {
     const { calls } = await ensureCalls()
     expect(calls).toEqual([

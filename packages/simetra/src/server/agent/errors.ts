@@ -148,6 +148,8 @@ export interface AgentToolError {
   path?: string
   /** The runtime's error in its JSON form (`toJson`: bigint as a decimal string; `command.*` codes). */
   error?: CommandError
+  /** The id of the call, for the operator; set by the MCP entry. */
+  requestId?: string
 }
 
 /** An error result with the `hint` and `outcome` of its code. */

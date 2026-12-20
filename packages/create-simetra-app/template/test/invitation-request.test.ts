@@ -12,10 +12,11 @@ import { CommandFailure } from "simetra/model"
 const verifySession = vi.hoisted(() => vi.fn())
 const acceptInvitation = vi.hoisted(() => vi.fn())
 const workspaces = vi.hoisted(() => vi.fn())
+const withRequest = vi.hoisted(() => vi.fn())
 
 vi.mock("../src/server/auth", () => ({ verifySession }))
 vi.mock("../src/server/runtime", () => ({
-  getRuntime: async () => ({ acceptInvitation, workspaces }),
+  getRuntime: async () => ({ withRequest }),
 }))
 
 import {
@@ -39,6 +40,9 @@ beforeEach(() => {
   verifySession.mockReset().mockResolvedValue(USER)
   acceptInvitation.mockReset().mockResolvedValue(ACCEPTED)
   workspaces.mockReset().mockResolvedValue([])
+  withRequest
+    .mockReset()
+    .mockImplementation(() => ({ acceptInvitation, workspaces }))
   consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
 })
 afterEach(() => {
@@ -118,6 +122,23 @@ describe("handleAcceptInvitation", () => {
       .map((arg) => (arg instanceof Error ? `${arg.stack}` : String(arg)))
       .join("\n")
     expect(logged).not.toContain(SECRET)
+  })
+})
+
+describe("request context", () => {
+  const RID = "33333333-3333-4333-8333-333333333333"
+  const withId = () => post({ origin: APP, "x-simetra-request-id": RID })
+
+  it("accepts over withRequest with the requestId of the boundary, body unchanged", async () => {
+    const response = await handleAcceptInvitation(withId(), { secret: SECRET })
+    expect(withRequest).toHaveBeenCalledWith({ requestId: RID })
+    expect(response).toEqual({ ok: true, value: ACCEPTED })
+  })
+
+  it("lists workspaces over withRequest with the requestId of the boundary", async () => {
+    await handleWorkspaces(withId())
+    expect(withRequest).toHaveBeenCalledWith({ requestId: RID })
+    expect(workspaces).toHaveBeenCalledTimes(1)
   })
 })
 

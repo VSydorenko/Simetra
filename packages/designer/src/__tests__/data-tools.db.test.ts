@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { withDatabaseName } from "@supabase/pg-delta"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
   PLATFORM_ROLES,
@@ -443,6 +443,74 @@ describe("data tools over a real database", () => {
         [id]
       )
       expect(rows).toEqual([{ org_id: env.me.org }])
+    })
+
+    // І-Ж3-8 на справжній базі: `DETAIL` збою бази (Postgres цитує в ньому
+    // значення) — у stderr лише з прапорцем, у результаті ніколи. Збій дає
+    // тригер: порушення обмеження ядро відображає у `command.constraint`, а
+    // не в `runtime.database-error`.
+    it("a database failure prints its DETAIL to stderr only with --full-database-errors, on MCP and CLI, never in the result", async () => {
+      const detail = "detail_marker_5b1e quoted row value"
+      const fn = `public.${GAUGE_TABLE}_detail_probe`
+      await env.owner.query(
+        `CREATE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'probe failure' USING DETAIL = '${detail}'; END $f$`
+      )
+      await env.owner.query(
+        `CREATE TRIGGER detail_probe BEFORE INSERT ON public.${GAUGE_TABLE} FOR EACH ROW EXECUTE FUNCTION ${fn}()`
+      )
+      const create = {
+        action: "create",
+        object: GAUGE,
+        values: { reading: 1 },
+      } satisfies Operation
+      const run = async (
+        launch: "mcp" | "cli",
+        fullDatabaseErrors: boolean
+      ) => {
+        const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+        try {
+          const r =
+            launch === "mcp"
+              ? await command([create], { fullDatabaseErrors })
+              : await runTool(
+                  dataCommandTool,
+                  {
+                    _: [JSON.stringify({ operations: [create] }), env.dir],
+                    "data-url-env": ENV,
+                    as: env.me.user,
+                    format: "json",
+                    ...(fullDatabaseErrors
+                      ? { "full-database-errors": true }
+                      : {}),
+                  },
+                  () => Promise.resolve(""),
+                  process.cwd(),
+                  { [ENV]: env.login }
+                )
+          return {
+            stderr: write.mock.calls.map((c) => String(c[0])).join(""),
+            result: JSON.stringify(r),
+          }
+        } finally {
+          write.mockRestore()
+        }
+      }
+      try {
+        for (const launch of ["mcp", "cli"] as const) {
+          const off = await run(launch, false)
+          expect(off.stderr, launch).toContain("runtime.database-error")
+          expect(off.stderr, launch).not.toContain(detail)
+          expect(off.result, launch).not.toContain(detail)
+          const on = await run(launch, true)
+          expect(on.stderr, launch).toContain(detail)
+          expect(on.result, launch).not.toContain(detail)
+        }
+      } finally {
+        await env.owner.query(
+          `DROP TRIGGER detail_probe ON public.${GAUGE_TABLE}`
+        )
+        await env.owner.query(`DROP FUNCTION ${fn}()`)
+      }
     })
 
     it("a model change between calls is command.model-mismatch until it is undone", async () => {

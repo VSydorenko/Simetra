@@ -20,9 +20,9 @@ import { fakeDatabase, type Answer } from "./fake-database"
 import { catalog } from "./fixtures"
 
 /**
- * Оболонка транзакції сервера (план #368, задача 3): правила, які шляхи
- * рантайму самі не показують. Оракул — спека П4 §6.5, §6.10; інваріанти
- * І-368-1…І-368-5, І-368-8, І-368-10.
+ * Оболонка транзакції сервера: правила, які шляхи рантайму самі не
+ * показують. Оракул — спека П4 §6.5, §6.10 і інваріанти
+ * `docs/architecture/server-transaction.md` «Інваріанти оболонки».
  */
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["performance"] })
@@ -35,7 +35,7 @@ const dbError = { code: "53200", message: "out of memory" }
 const lost = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })
 
 /**
- * Кожна транзакція тесту — власний виклик рантайму (Р-368-16): її пакет
+ * Кожна транзакція тесту — власний виклик рантайму: її пакет
  * журналу йде в приймач `testSink` стану (поле лише тесту, переживає
  * `{ ...state }`).
  */
@@ -87,7 +87,7 @@ const codeOf = (outcome: { value?: unknown; error?: unknown }) =>
 
 describe("modes read and snapshot", () => {
   it.each(["read", "snapshot"] as const)(
-    "%s: a body that catches the refusal of an operator still gets the refusal, not its default (I-368-4)",
+    "%s: a body that catches the refusal of an operator still gets the refusal, not its default",
     async (mode) => {
       const { db, state } = stateOf((text) =>
         text === "SELECT 1" ? { error: dbError } : undefined
@@ -126,7 +126,7 @@ describe("modes read and snapshot", () => {
   })
 
   it.each(["read", "snapshot"] as const)(
-    "%s: a tag other than COMMIT is command.internal and the connection is destroyed, not returned to the pool (I-368-2)",
+    "%s: a tag other than COMMIT is command.internal and the connection is destroyed, not returned to the pool",
     async (mode) => {
       const { db, state, log } = stateOf((text) =>
         text === "COMMIT" ? { command: "ROLLBACK" } : undefined
@@ -211,7 +211,7 @@ describe("modes read and snapshot", () => {
     expect(log).not.toHaveBeenCalled()
   })
 
-  // Повтор і кадр команди — поля рядка лише `write` (Р-368-12): читання не
+  // Повтор і кадр команди — поля рядка лише `write` (рядок режиму): читання не
   // повторюється (§6.11) і не є командою.
   it.each(["read", "snapshot"] as const)(
     "%s: a 40001 of an operator is command.internal after one attempt, not retried",
@@ -286,7 +286,7 @@ async function sentThroughShell(text: string) {
   return { db, log, result, reached }
 }
 
-describe("the statement sender refuses shell verbs (I-368-9)", () => {
+describe("the statement sender refuses shell verbs", () => {
   it.each([
     "COMMIT",
     "  begin",
@@ -358,7 +358,7 @@ describe("the statement sender refuses shell verbs (I-368-9)", () => {
 describe("mode write", () => {
   const WRITE = () => ({ claims: NO_CLAIMS, role: "files" as const })
 
-  it("returns the value only after the COMMIT tag; another tag is internal and destroys the connection (I-368-3)", async () => {
+  it("returns the value only after the COMMIT tag; another tag is internal and destroys the connection", async () => {
     const { db, state } = stateOf((text) =>
       text === "COMMIT" ? { command: "ROLLBACK" } : undefined
     )
@@ -373,7 +373,7 @@ describe("mode write", () => {
     expect(db.calls.at(-1)).toEqual({ release: true })
   })
 
-  it("a lost connection after COMMIT was sent is unavailable with commitUnknown, even when a late call refused in the meantime (I-368-3, I-368-10)", async () => {
+  it("a lost connection after COMMIT was sent is unavailable with commitUnknown, even when a late call refused in the meantime", async () => {
     const nested: unknown[] = []
     // Виклик рантайму, поки `COMMIT` у порту: той самий асинхронний
     // контекст — вкладений виклик.
@@ -401,7 +401,7 @@ describe("mode write", () => {
     expect(db.calls.at(-1)).toEqual({ release: true })
   })
 
-  it("a call refused before the COMMIT boundary sends only ROLLBACK (I-368-10)", async () => {
+  it("a call refused before the COMMIT boundary sends only ROLLBACK", async () => {
     const { db, state } = stateOf()
     const outcome = await inTransaction(
       state,
@@ -447,8 +447,8 @@ describe("mode write", () => {
     )
     expect(refused).toEqual(new CommandFailure({ code: "command.nested" }))
     // Тіло вже вийшло: пізня відмова до межі — ознака «тіло лишило роботу»,
-    // `command.internal` (Р-368-7 (16)), а не код самої відмови; вона не з
-    // журналу черги, тож — запис оболонки (П9).
+    // `command.internal`, а не код самої відмови; вона не з журналу черги,
+    // тож — запис оболонки.
     expect(outcome).toEqual({
       terminal: expect.objectContaining({
         failure: new CommandFailure({ code: "command.internal" }),
@@ -605,7 +605,7 @@ describe("the end of a failed attempt (through inTransaction)", () => {
   })
 })
 
-// Мутації фінального дерева (задача 14): правила, яких оракул не виражає.
+// Мутації фінального дерева: правила, яких оракул не виражає.
 describe("the shell keeps what the body, the sender and the entry rely on", () => {
   const WRITE = () => ({ claims: NO_CLAIMS, role: "files" as const })
   const drain = () => new Promise((resolve) => setTimeout(resolve, 5))
@@ -692,9 +692,8 @@ describe("the shell keeps what the body, the sender and the entry rely on", () =
     )
   })
 
-  // Рядок Р-368-7 (14): приймач отримує пакет після кінця виклику, тож
-  // виклик рантайму з нього — нова команда, а не `command.nested` (було:
-  // хост-`log` на запис черги дістав власну відмову).
+  // Приймач отримує пакет після кінця виклику, тож виклик рантайму з нього —
+  // нова команда, а не `command.nested`.
   it("a sink that calls the runtime is called after the call: the call is not nested, the operator's code stands", async () => {
     const { state, log } = stateOf((text) =>
       text === SELECT.text

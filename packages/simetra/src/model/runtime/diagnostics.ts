@@ -26,7 +26,13 @@ export const AGENT_TOOL_INVALID = "<invalid>"
  */
 export const DIAGNOSTIC_OPEN_NAME_PATTERN = /^(app|host)\.[a-z][a-z0-9-]{0,62}$/
 
-const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/
+/**
+ * Maximum length of a `requestId`: the one source of the bound for the
+ * journal pattern, the response budget reserve and their tests.
+ */
+export const REQUEST_ID_MAX = 64
+
+const REQUEST_ID_PATTERN = new RegExp(`^[A-Za-z0-9._-]{1,${REQUEST_ID_MAX}}$`)
 const CODE_PATTERN = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/
 const REASON_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/
 const ATTRIBUTE_KEY_PATTERN = /^[a-z][a-z0-9_.]{0,63}$/

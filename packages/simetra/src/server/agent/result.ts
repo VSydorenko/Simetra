@@ -32,15 +32,32 @@ export interface AgentMcpResult {
   structuredContent?: AgentToolSuccess
   content: [{ type: "text"; text: string }]
   isError?: true
+  /** The call's `requestId` under `simetra/requestId`; set when the host gives one. */
+  _meta?: { "simetra/requestId": string }
 }
 
 /**
  * Presents a result for MCP without the SDK. Clients show the model different
  * parts, so both are self-contained: `structuredContent` is the result object
  * and `content` its full JSON text. An error carries only `content`: clients
- * show nothing else when `isError` is set.
+ * show nothing else when `isError` is set. With a `requestId` the result gets
+ * `_meta["simetra/requestId"]`, and an error carries it in its text too.
  */
-export function agentResultToMcp(result: AgentToolResult): AgentMcpResult {
+export function agentResultToMcp(
+  result: AgentToolResult,
+  requestId?: string
+): AgentMcpResult {
+  // Р-Ж3-8: `requestId` ставить ця одна функція — і в `_meta`, і (для помилки)
+  // в самому результаті, тож він є в тексті `content`.
+  if (requestId === undefined) return present(result)
+  const meta = { _meta: { "simetra/requestId": requestId } }
+  return {
+    ...present(isAgentError(result) ? { ...result, requestId } : result),
+    ...meta,
+  }
+}
+
+function present(result: AgentToolResult): AgentMcpResult {
   const content: AgentMcpResult["content"] = [
     { type: "text", text: renderResult(result) },
   ]

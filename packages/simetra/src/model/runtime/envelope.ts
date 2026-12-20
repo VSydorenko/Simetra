@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { elementIdSchema } from "../schemas/element-id"
 import { kernelHashSchema } from "./catalog"
+import { diagnosticEventSchema } from "./diagnostics"
 import { COMMAND_ERROR_CODES, ERROR_PATH_KINDS, LIMIT_REASONS } from "./errors"
 import {
   BATCH_MAX,
@@ -528,17 +529,23 @@ export const dataRequestSchema = z.strictObject({
 
 export type DataRequest = z.infer<typeof dataRequestSchema>
 
-/** A response of the data transport; `serverHash` is the server's catalog hash. */
+/**
+ * A response of the data transport; `serverHash` is the server's catalog
+ * hash, `requestId` the id of the request (the field pattern of the
+ * diagnostic event). Optional: a refusal the client synthesizes has none.
+ */
 export const dataResponseSchema = z.union([
   z.strictObject({
     ok: z.literal(true),
     value: z.unknown(),
     serverHash: z.string(),
+    requestId: diagnosticEventSchema.shape.requestId.optional(),
   }),
   z.strictObject({
     ok: z.literal(false),
     error: wireCommandErrorSchema,
     serverHash: z.string(),
+    requestId: diagnosticEventSchema.shape.requestId.optional(),
   }),
 ])
 

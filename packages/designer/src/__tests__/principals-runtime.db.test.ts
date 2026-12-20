@@ -124,7 +124,7 @@ describe("principal provision through the runtime", () => {
                 diagnostics: () => undefined,
               })
               const handle = createDataHandler(runtime, {
-                log: () => undefined,
+                diagnostics: () => undefined,
               })
               const run = (session: SessionClaims, batch: Operation[]) =>
                 handle(
@@ -230,6 +230,7 @@ describe("principal provision through the runtime", () => {
                   reconciliation: [null],
                 },
                 serverHash: catalog.snapshotHash,
+                requestId: expect.any(String),
               })
               expect(await userRow(executor)).toEqual([
                 {
@@ -247,6 +248,7 @@ describe("principal provision through the runtime", () => {
                 ok: false,
                 error: { code: "command.conflict", reason: "exists" },
                 serverHash: catalog.snapshotHash,
+                requestId: expect.any(String),
               })
 
               // І13: агентська сесія — `command.forbidden` до бази.

@@ -10,9 +10,12 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   CALL_DETAILS_MAX,
   CALL_RECORDS_MAX,
+  addOptional,
   currentCall,
   databaseOf,
   defaultSink,
+  emitRecord,
+  eventBase,
   inCall,
   type CallSpec,
   type TransactionState,
@@ -25,7 +28,7 @@ import {
 import { inCommand, rejectNested } from "../hook-context"
 import { fullSink, recordingSink } from "./diagnostics-support"
 
-// Область виклику (Р-368-16): буфер, межа, одна доставка й типовий приймач.
+// Область виклику: буфер, межа, одна доставка й типовий приймач.
 
 const late = { name: "runtime.late-action", attempt: 1 } as const
 
@@ -45,7 +48,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe("call scope (Р-368-16)", () => {
+describe("call scope", () => {
   it("reserves two of 64 places: 62 details, the overflow and the completion event", () => {
     expect(CALL_RECORDS_MAX).toBe(64)
     expect(CALL_DETAILS_MAX).toBe(62)
@@ -719,5 +722,115 @@ describe("the call boundary (Р-Ж2-6)", () => {
       })
     ).rejects.toBe(boom)
     expect(sink).not.toHaveBeenCalled()
+  })
+})
+
+describe("the shared parts of an event (Р-Ж3-4)", () => {
+  const record = (name: string): DiagnosticRecord => ({
+    event: {
+      ...eventBase({ requestId: "req-e" }),
+      name,
+      severity: "info",
+    },
+  })
+
+  it("the base carries the request and no callId; a trace only when the request has one", () => {
+    const base = eventBase({
+      requestId: "r",
+      traceId: "a".repeat(32),
+      spanId: "b".repeat(16),
+    })
+    expect(base).toMatchObject({
+      schema: 1,
+      source: "server",
+      requestId: "r",
+      traceId: "a".repeat(32),
+      spanId: "b".repeat(16),
+    })
+    expect(base).not.toHaveProperty("callId")
+    expect(eventBase({ requestId: "r" })).not.toHaveProperty("traceId")
+  })
+
+  it("an optional field joins the event only when it passes its schema; an unreadable one is dropped alone", () => {
+    const event = { ...record("data.request").event }
+    addOptional(event, () => ({ code: "command.invalid", reason: "a b\nc" }))
+    expect(event.code).toBe("command.invalid")
+    expect(event).not.toHaveProperty("reason")
+    addOptional(event, () => {
+      throw new Error("unreadable")
+    })
+    expect(event.code).toBe("command.invalid")
+  })
+
+  it("outside a call scope the record goes straight to the sink, once", () => {
+    const sink = fullSink()
+    emitRecord(sink, record("data.request"))
+    expect(sink).toHaveBeenCalledTimes(1)
+    expect(names(sink.mock.calls[0]![0])).toEqual(["data.request"])
+  })
+
+  it("outside a call scope a sink that throws or rejects changes nothing", async () => {
+    expect(() =>
+      emitRecord(() => {
+        throw new Error("sink down")
+      }, record("data.request"))
+    ).not.toThrow()
+    expect(() =>
+      emitRecord(
+        () => Promise.reject(new Error("sink down")),
+        record("data.request")
+      )
+    ).not.toThrow()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+
+  // І-Ж3-11: запис усередині області йде пакетом зовнішнього виклику.
+  it("inside a call scope the record waits for the packet of that call, before its completion", async () => {
+    const outer = fullSink()
+    const direct = fullSink()
+    await inCall(
+      outer,
+      async () => {
+        currentCall().write(late)
+        emitRecord(direct, record("data.request"))
+        expect(outer).not.toHaveBeenCalled()
+        expect(direct).not.toHaveBeenCalled()
+      },
+      { method: "run" }
+    )
+    expect(direct).not.toHaveBeenCalled()
+    expect(outer).toHaveBeenCalledTimes(1)
+    expect(names(outer.mock.calls[0]![0])).toEqual([
+      "runtime.late-action",
+      "data.request",
+      "runtime.call",
+    ])
+  })
+
+  it("inside a scope a record past the buffer limit is counted as dropped, not delivered early", async () => {
+    const outer = fullSink()
+    const direct = fullSink()
+    await inCall(outer, async () => {
+      for (let i = 0; i < CALL_DETAILS_MAX; i++) currentCall().write(late)
+      emitRecord(direct, record("data.request"))
+    })
+    expect(direct).not.toHaveBeenCalled()
+    const last = outer.mock.calls[0]![0].at(-1)!.event
+    expect(last).toMatchObject({
+      name: "runtime.buffer-overflow",
+      counts: { dropped: 1 },
+    })
+  })
+
+  it("a handle kept past the delivery sends the record to its sink, outside the scope", async () => {
+    const outer = fullSink()
+    let kept: ReturnType<typeof currentCall> | undefined
+    await inCall(outer, async () => {
+      kept = currentCall()
+      kept.write(late)
+    })
+    outer.mockClear()
+    kept!.append(record("data.request"))
+    expect(outer).toHaveBeenCalledTimes(1)
   })
 })

@@ -56,9 +56,16 @@ export type JsonReadResult =
     }
   | ReadCount
 
-export type DataReadData = JsonReadResult | { error: CommandError }
-export type DataCommandData =
-  { result: JsonCommandResult } | { error: CommandError }
+/**
+ * Помилка інструмента даних: код T3 і `requestId` виклику — той самий, що в
+ * подіях stderr, тож агент і розробник зводять відповідь із журналом.
+ */
+export interface DataError {
+  error: CommandError
+  requestId: string
+}
+export type DataReadData = JsonReadResult | DataError
+export type DataCommandData = { result: JsonCommandResult } | DataError
 
 /**
  * Зведення результату даних для тексту MCP і CLI: кількість рядків чи змін
@@ -205,18 +212,34 @@ async function membersOf(
  * Рядок JSON на подію — усі її поля (лише ідентифікатори); з причини для
  * оператора — лише `name` і `message` винятку хука чи внутрішнього винятку
  * оболонки: текст помилки бази й `detail`, де Postgres цитує значення, сюди не
- * йдуть.
+ * йдуть, хіба що запуск з `--full-database-errors` (причина
+ * `runtime.database-error` цілком).
  */
-export const runtimeDiagnostics: DiagnosticSink = (records) => {
-  for (const { event, cause } of records) {
-    const hook =
-      (event.name === "runtime.hook-error" ||
-        event.name === "runtime.internal-error") &&
-      cause?.kind === "exception"
-        ? { cause: { name: cause.name, message: cause.message } }
-        : {}
-    // `JSON.stringify` екранує перенос рядка в ідентифікаторі: подія — один рядок.
-    process.stderr.write(`${JSON.stringify({ ...event, ...hook })}\n`)
+export function createRuntimeDiagnostics(
+  options: { fullDatabaseErrors?: boolean } = {}
+): DiagnosticSink {
+  return (records) => {
+    for (const { event, cause } of records) {
+      const hook =
+        (event.name === "runtime.hook-error" ||
+          event.name === "runtime.internal-error") &&
+        cause?.kind === "exception"
+          ? { cause: { name: cause.name, message: cause.message } }
+          : {}
+      // Лише `--full-database-errors` і лише причина збою бази: `detail`
+      // Postgres цитує значення рядка, тож за замовчуванням її тут немає.
+      // У результат інструмента причина не йде ніколи — лише в stderr.
+      const full =
+        options.fullDatabaseErrors === true &&
+        event.name === "runtime.database-error" &&
+        cause?.kind === "database"
+          ? { cause }
+          : {}
+      // `JSON.stringify` екранує перенос рядка в ідентифікаторі: подія — один рядок.
+      process.stderr.write(
+        `${JSON.stringify({ ...event, ...hook, ...full })}\n`
+      )
+    }
   }
 }
 
@@ -278,23 +301,32 @@ async function onRuntime<D>(
   ctx: ToolContext,
   model: CompiledModel,
   warnings: Diagnostic[],
+  requestId: string,
   act: (runtime: CommandRuntime, session: SessionClaims) => Promise<D>
-): Promise<RunOutcome<D | { error: CommandError }, "read">> {
+): Promise<RunOutcome<D | DataError, "read">> {
   try {
     const ran = await withData(
       required(ctx.data),
       model.project.database.provider,
       async (s) => {
         try {
+          // Відмова старту (`command.model-mismatch`) несе той самий
+          // `requestId`, що й події виклику `start`: його контекст — `startRequest`.
           const runtime = await createCommandRuntime({
             database: s.database,
             catalog: buildRuntimeCatalog(model),
-            diagnostics: runtimeDiagnostics,
+            diagnostics: createRuntimeDiagnostics({
+              fullDatabaseErrors: ctx.fullDatabaseErrors === true,
+            }),
+            startRequest: { requestId },
           })
-          return { ok: true, data: await act(runtime, s.session) }
+          return {
+            ok: true,
+            data: await act(runtime.withRequest({ requestId }), s.session),
+          }
         } catch (error) {
           if (error instanceof CommandFailure)
-            return { ok: false, data: { error: error.error } }
+            return { ok: false, data: { error: error.error, requestId } }
           throw error
         }
       }
@@ -323,6 +355,7 @@ export const dataReadTool = defineTool({
   data: "read",
   destructive: false,
   async run(ctx, input): Promise<RunOutcome<DataReadData, "read">> {
+    const requestId = crypto.randomUUID()
     const compiled = await compileDir(ctx.dir)
     if ("failed" in compiled) return compiled.failed
     return onRuntime(
@@ -332,6 +365,7 @@ export const dataReadTool = defineTool({
       warningsFor(compiled.model, compiled.diagnostics, [
         "register" in input.query ? input.query.register : input.query.object,
       ]),
+      requestId,
       async (rt, session) =>
         (await createAgentCore({ runtime: rt }).read(
           session,
@@ -383,6 +417,8 @@ export const dataCommandTool = defineTool({
   data: "write",
   destructive: false,
   async run(ctx, input): Promise<RunOutcome<DataCommandData, "read">> {
+    // До перевірки політики: її відмова теж несе `requestId`.
+    const requestId = crypto.randomUUID()
     // Дії, яких агент не виконує (`ACT_REFUSED_ACTIONS`), тут відмовлені за
     // будь-яких прапорців і до компіляції й з'єднання. Перевірка йде за
     // порядком набору, тож відмова пакета з кількома такими діями не залежить
@@ -417,7 +453,7 @@ export const dataCommandTool = defineTool({
         ok: false,
         changes: [],
         diagnostics: [],
-        data: { error: refusal.error },
+        data: { error: refusal.error, requestId },
       }
     if (refusal !== undefined)
       return {
@@ -431,6 +467,7 @@ export const dataCommandTool = defineTool({
       ctx,
       model,
       warnings,
+      requestId,
       async (rt, session) => {
         const scoped = await withCreateScopes(model, catalog, operations, () =>
           membersOf(rt, session)

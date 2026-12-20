@@ -190,6 +190,7 @@ export function dataToolsHelpers(env: () => Env) {
       agent?: string
       allowDataWrite?: boolean
       allowRightsWrite?: boolean
+      fullDatabaseErrors?: boolean
     } = {}
   ) =>
     invoke(tool, input, {
@@ -198,6 +199,7 @@ export function dataToolsHelpers(env: () => Env) {
       allowDatabaseWrite: false,
       allowDataWrite: o.allowDataWrite ?? true,
       allowRightsWrite: o.allowRightsWrite ?? false,
+      fullDatabaseErrors: o.fullDatabaseErrors ?? false,
       dryRun: false,
       confirmed: false,
       channel: "mcp",

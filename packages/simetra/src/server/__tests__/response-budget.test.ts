@@ -3,6 +3,7 @@ import {
   catalogIndex,
   jsonBytes,
   LIMIT_REASONS,
+  REQUEST_ID_MAX,
   RESPONSE_BUDGET_BYTES,
   RIGHTS_DIMENSION_VALUES_MAX,
   type WireChange,
@@ -35,12 +36,16 @@ const uuid = (n: number) =>
 // Епоха завдовжки з ту, якою міряє бюджет: межі в тестах — точні.
 const EPOCH = "e".repeat(64)
 
+// Обробник додає `requestId` до 64 символів (Р-Ж3-5): міра несе резерв.
+const REQUEST_ID = "r".repeat(REQUEST_ID_MAX)
+
 /** Розмір відповіді `read` з однією частиною так, як її серіалізує обробник. */
 const responseSize = (value: unknown, serverHash = HASH) =>
   jsonBytes({
     ok: true,
     value: { epoch: EPOCH, items: [{ ok: true, value }] },
     serverHash,
+    requestId: REQUEST_ID,
   })
 
 /** Бюджет запиту з однієї частини: значення частини чи її помилка. */
@@ -456,6 +461,7 @@ describe("fitParts: кілька частин", () => {
           ],
         },
         serverHash: HASH,
+        requestId: REQUEST_ID,
       })
     const tight = shape("z".repeat(RESPONSE_BUDGET_BYTES - pair("")))
     const batch = fitParts(
@@ -586,6 +592,7 @@ describe("fitRunResult", () => {
         ok: true,
         value: { rows: [{ id: ID, code }], changes: [], epoch },
         serverHash: HASH,
+        requestId: REQUEST_ID,
       })
     // Рядок, з яким відповідь з епохою на байт понад бюджет, а з `null` —
     // у межах: різниця лише в довжині епохи.
@@ -613,6 +620,45 @@ describe("fitRunResult", () => {
       epoch: null,
       reconciliation: ["version"],
     })
+  })
+
+  it("відповідь, підігнана упритул, разом з requestId у 64 символи не виходить за бюджет", () => {
+    const measure = (code: string) =>
+      jsonBytes({
+        ok: true,
+        value: { rows: [{ id: ID, code }], changes: [], epoch: null },
+        serverHash: HASH,
+        requestId: REQUEST_ID,
+      })
+    // Рядок, з яким відповідь без поля вміщується рівно, а з полем — ні:
+    // без резерву `requestId` рядок лишився б, і відповідь вийшла б за межу.
+    const code = "x".repeat(RESPONSE_BUDGET_BYTES - measure("") + 1)
+    const withoutField = jsonBytes({
+      ok: true,
+      value: { rows: [{ id: ID, code }], changes: [], epoch: null },
+      serverHash: HASH,
+    })
+    expect(withoutField).toBeLessThanOrEqual(RESPONSE_BUDGET_BYTES)
+    expect(measure(code)).toBeGreaterThan(RESPONSE_BUDGET_BYTES)
+    const fitted = fitRunResult(
+      index,
+      [update(link.id)],
+      {
+        rows: [{ id: ID, code }],
+        changes: [],
+        epoch: null,
+        reconciliation: ["version"],
+      },
+      HASH
+    )
+    expect(
+      jsonBytes({
+        ok: true,
+        value: fitted,
+        serverHash: HASH,
+        requestId: REQUEST_ID,
+      })
+    ).toBeLessThanOrEqual(RESPONSE_BUDGET_BYTES)
   })
 
   // Рядок видачі (спека запрошень §4, крок 5; спека ключів §5.3): секрет чи

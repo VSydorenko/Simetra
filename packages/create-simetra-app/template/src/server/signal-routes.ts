@@ -9,6 +9,7 @@ import {
   type SignalTokens,
 } from "simetra/server/signals"
 import { guardRequest } from "./request-guard"
+import { requestContextOf } from "./request-context"
 import { getRuntime } from "./runtime"
 import { getSignalTokens } from "./signal-tokens"
 
@@ -103,7 +104,7 @@ async function handleTokens(
     ) {
       return failure(400, "invalid")
     }
-    const runtime = await getRuntime()
+    const runtime = (await getRuntime()).withRequest(requestContextOf(request))
     // Грант на кожен запит (реалтайм «Авторизація каналу»); `sub` токена бере
     // порт із гранту, не з `claims.sub`
     const grant = await runtime.authorizeChannels(

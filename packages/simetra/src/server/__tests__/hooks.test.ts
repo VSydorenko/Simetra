@@ -754,8 +754,8 @@ describe("draft of beforeWrite", () => {
 })
 
 describe("hook failures", () => {
-  // Р-368-7 (19): відмову асинхронного sink рантайм ігнорує; sink сам
-  // обробляє свої збої, а необробленої відмови немає.
+  // Відмову асинхронного sink рантайм ігнорує; sink сам обробляє свої збої,
+  // а необробленої відмови немає.
   it("ignores the rejection of an async log sink: the refusal stands, no unhandled rejection", async () => {
     const unhandledHere = vi.fn()
     process.on("unhandledRejection", unhandledHere)
@@ -1607,8 +1607,8 @@ describe("ctx lifetime", () => {
     await runtime.run(session, create)
     db.calls.splice(0)
     log.mockClear()
-    // Р-368-16: виклик уже доставив пакет — запис зловживання йде нікуди
-    // (було: діагностика `hook` на кожен виклик), а відмова — викликачеві.
+    // Виклик уже доставив пакет: запис зловживання йде нікуди, а відмова —
+    // викликачеві.
     expect(await failureOf(kept!.read({ object: RIGHTS, id: OTHER }))).toEqual({
       code: "command.internal",
     })
@@ -1743,7 +1743,7 @@ describe("ctx lifetime", () => {
   })
 })
 
-describe("hook events (Р-368-16)", () => {
+describe("hook events", () => {
   const clientId = catalog.objects.find((o) => o.name === "Client")!.id
 
   it("name the object of the hook and the number of its phase in the attempt", async () => {

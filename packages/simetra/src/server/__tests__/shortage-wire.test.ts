@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, vi } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
 import { buildClientCatalog, buildRuntimeCatalog } from "simetra/compiler"
 import {
   catalogIndex,
@@ -18,6 +18,7 @@ import {
 import { postingK3Layer } from "../../compiler/__tests__/fixtures/posting-k3"
 import { uuid } from "../../compiler/__tests__/helpers"
 import { createDataHandler } from "../data-handler"
+import { handlerRecorder } from "./handler-recorder"
 import type { RequestOrigin } from "../origin"
 import { session, setup } from "./harness"
 
@@ -79,6 +80,8 @@ const shortage = {
   key: { org: ORG, region: REGION, grade: "1.5" },
 }
 
+const CONTEXT = { requestId: "shortage-request-1" }
+
 async function post(
   built: RuntimeCatalog,
   shortage: Shortage
@@ -99,7 +102,9 @@ async function post(
     }
   )
   const report = built.objects.find((o) => o.id === TASK_REPORT)!
-  const handler = createDataHandler(runtime, { log: vi.fn() })
+  const handler = createDataHandler(runtime, {
+    diagnostics: handlerRecorder().diagnostics,
+  })
   return handler(
     session,
     {
@@ -115,7 +120,8 @@ async function post(
         kernels: { [TASK_REPORT]: report.kernelHash },
       },
     },
-    HTTP
+    HTTP,
+    CONTEXT
   )
 }
 
@@ -123,6 +129,7 @@ describe("shortage through the data handler", () => {
   it("puts the register UUID and physical columns on the wire; the client index maps them back", async () => {
     const response = await post(catalog, shortage)
     if (response.ok) throw new Error(JSON.stringify(response.value))
+    expect(response.requestId).toBe(CONTEXT.requestId)
     expect(response.error).toEqual({
       code: "command.rejected",
       reason: "not-enough-hours",

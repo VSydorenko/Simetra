@@ -23,6 +23,11 @@ import {
   singleTenantRights,
   writeRoles,
 } from "../../../compiler/__tests__/fixtures/rights"
+import {
+  fullSink,
+  recordsOf,
+} from "../../../server/__tests__/diagnostics-support"
+import { create, setup } from "../../../server/__tests__/harness"
 import { createMcpEntry, type McpEntryOptions } from ".."
 
 const APP = "https://app.example"
@@ -84,14 +89,19 @@ function harness(
     runtimeCatalog?: RuntimeCatalog
     call?: AgentToolCatalog["call"]
     onAgentCall?: McpEntryOptions["onAgentCall"]
+    requestIdOf?: McpEntryOptions["requestIdOf"]
+    runtime?: CommandRuntime
   } = {}
 ): Harness {
   const runtimeCatalog = options.runtimeCatalog ?? unscoped
-  const runtime = {
-    catalog: runtimeCatalog,
-    read: async () => ({ rows: [{ ref: "a" }, { ref: "b" }] }),
-    run: async () => ({ rows: [], changes: [], epoch: "e" }),
-  } as unknown as CommandRuntime
+  const runtime =
+    options.runtime ??
+    ({
+      catalog: runtimeCatalog,
+      read: async () => ({ rows: [{ ref: "a" }, { ref: "b" }] }),
+      run: async () => ({ rows: [], changes: [], epoch: "e" }),
+      withRequest: () => runtime,
+    } as unknown as CommandRuntime)
   const real = createAgentToolCatalog({ runtime })
   const calls: Harness["calls"] = []
   const events: AgentCallEvent[] = []
@@ -101,9 +111,9 @@ function harness(
   })
   const catalog: AgentToolCatalog = {
     ...real,
-    call: async (claims, name, input) => {
+    call: async (claims, name, input, context) => {
       calls.push({ claims, name, input })
-      return (options.call ?? real.call)(claims, name, input)
+      return (options.call ?? real.call)(claims, name, input, context)
     },
   }
   const entry = createMcpEntry({
@@ -119,6 +129,9 @@ function harness(
       }),
     appOrigin: APP,
     inputHashKey: KEY,
+    ...(options.requestIdOf === undefined
+      ? {}
+      : { requestIdOf: options.requestIdOf }),
   })
   return { entry, port, calls, events }
 }
@@ -407,6 +420,164 @@ describe("a verified call", () => {
       ])
     }
   )
+})
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const META = "simetra/requestId"
+
+// Р-Ж3-8: `requestId` — на тілі, яке повернув `entry.fetch`, а не на
+// `agentResultToMcp`: так перевіряється й те, що SDK пропускає свій ключ `_meta`.
+describe("requestId in a tool result", () => {
+  const read = {
+    query: { object: { kind: "Catalog", name: "Project" }, limit: 2 },
+  }
+
+  it.each(ERAS)("%s: a success carries it in _meta", async (era) => {
+    const h = harness({ requestIdOf: () => "host-req-1" })
+    const { result } = await body(await h.entry.fetch(call(era, "read", read)))
+    expect(result!.isError).toBeUndefined()
+    expect(result!._meta).toMatchObject({ [META]: "host-req-1" })
+  })
+
+  it.each(ERAS)(
+    "%s: an error carries it in _meta and in the text of content",
+    async (era) => {
+      const h = harness({ requestIdOf: () => "host-req-1" })
+      const { result } = await body(
+        await h.entry.fetch(call(era, "describe", { bogus: 1 }))
+      )
+      expect(result!.isError).toBe(true)
+      expect(result!._meta).toMatchObject({ [META]: "host-req-1" })
+      const text = (result!.content as { text: string }[])[0]!.text
+      expect(JSON.parse(text)).toMatchObject({
+        code: "catalog.invalid-input",
+        requestId: "host-req-1",
+      })
+    }
+  )
+
+  it.each(ERAS)(
+    "%s: a throwing catalog gives command.internal with the requestId too",
+    async (era) => {
+      const h = harness({
+        requestIdOf: () => "host-req-1",
+        call: async () => {
+          throw new Error(`boom ${SENTINEL}`)
+        },
+      })
+      const { result } = await body(
+        await h.entry.fetch(call(era, "describe", {}))
+      )
+      expect(result!._meta).toMatchObject({ [META]: "host-req-1" })
+      const text = (result!.content as { text: string }[])[0]!.text
+      expect(JSON.parse(text)).toMatchObject({
+        code: "command.internal",
+        requestId: "host-req-1",
+      })
+      expect(text).not.toContain(SENTINEL)
+    }
+  )
+
+  it.each(ERAS)("%s: the catalog gets the same context", async (era) => {
+    const seen: unknown[] = []
+    const h = harness({
+      requestIdOf: () => "host-req-1",
+      call: async (_s, _n, _i, context) => {
+        seen.push(context)
+        return { state: "done" }
+      },
+    })
+    const request = call(
+      era,
+      "describe",
+      {},
+      {
+        authorization: "Bearer t-1",
+        traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+      }
+    )
+    await h.entry.fetch(request)
+    expect(seen).toEqual([
+      {
+        requestId: "host-req-1",
+        traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+      },
+    ])
+  })
+
+  it.each<[string, McpEntryOptions["requestIdOf"]]>([
+    ["no option", undefined],
+    ["an empty value", () => ""],
+    ["a value outside the pattern", () => "has space"],
+    ["a value over 64 characters", () => "a".repeat(65)],
+    ["a value that is not a string", (() => 42) as never],
+    [
+      "a throw",
+      () => {
+        throw new Error(`host down ${SENTINEL}`)
+      },
+    ],
+  ])("%s gives a fresh UUID, never the value", async (_, requestIdOf) => {
+    const h = harness(requestIdOf === undefined ? {} : { requestIdOf })
+    const first = await body(await h.entry.fetch(call("modern", "read", read)))
+    const second = await body(await h.entry.fetch(call("modern", "read", read)))
+    const ids = [first, second].map(
+      (b) => (b.result!._meta as Record<string, string>)[META]!
+    )
+    expect(ids[0]).toMatch(UUID)
+    expect(ids[1]).toMatch(UUID)
+    expect(ids[1]).not.toBe(ids[0])
+    expect(JSON.stringify([first, second])).not.toContain(SENTINEL)
+  })
+
+  it.each(ERAS)(
+    "%s: _meta equals the requestId of the runtime.call events of the call",
+    async (era) => {
+      const log = fullSink()
+      const { runtime } = await setup(undefined, { diagnostics: log })
+      log.mockClear()
+      const h = harness({ runtime })
+      const { result } = await body(
+        await h.entry.fetch(call(era, "write", { operations: [create] }))
+      )
+      const id = (result!._meta as Record<string, string>)[META]!
+      expect(id).toMatch(UUID)
+      const events = recordsOf(log)
+        .map((r) => r.event)
+        .filter((e) => e.name === "runtime.call")
+      // Порожнє порівняння нічого не довело б.
+      expect(events.length).toBeGreaterThan(0)
+      for (const event of events) expect(event.requestId).toBe(id)
+    }
+  )
+
+  it("one JSON-RPC batch shares one requestId", async () => {
+    const h = harness()
+    const message = (id: number) => ({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "read", arguments: read },
+    })
+    const response = await h.entry.fetch(
+      new Request(RESOURCE, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer t-1",
+        },
+        body: JSON.stringify([message(1), message(2)]),
+      })
+    )
+    const text = await response.text()
+    const ids = [...text.matchAll(/"simetra\/requestId":"([^"]+)"/g)].map(
+      (m) => m[1]
+    )
+    expect(ids.length).toBe(2)
+    expect(ids[0]).toMatch(UUID)
+    expect(ids[1]).toBe(ids[0])
+  })
 })
 
 describe("outside the catalog", () => {

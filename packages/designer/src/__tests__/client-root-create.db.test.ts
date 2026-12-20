@@ -214,6 +214,7 @@ describe("root create with creatorMember through the data handler", () => {
       ok: false,
       error: { code: "command.unauthenticated" },
       serverHash: env.catalog.snapshotHash,
+      requestId: expect.any(String),
     })
     expect(await counts()).toEqual(before)
   })
@@ -240,6 +241,7 @@ describe("root create with creatorMember through the data handler", () => {
         object: branch.id,
       },
       serverHash: env.catalog.snapshotHash,
+      requestId: expect.any(String),
     })
     expect(await counts()).toEqual(before)
 

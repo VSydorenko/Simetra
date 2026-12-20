@@ -9,11 +9,12 @@ import {
   sessionClaimsSchema,
   type SessionClaims,
 } from "simetra/model"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import { describeObject, summarizeObject } from "../agent/describe"
 import { agentWriteRefusal } from "../agent/write-refusal"
 import { inChain } from "../batch-version"
 import { createDataHandler } from "../data-handler"
+import { handlerRecorder, viewKeeping } from "./handler-recorder"
 import type { RequestOrigin } from "../origin"
 import { failureOf } from "./fake-database"
 import { fullSink } from "./diagnostics-support"
@@ -274,12 +275,12 @@ describe("the key issue row through the data handler", () => {
     },
   }
   // Рантайм, що віддає рядок `row` без бази: обробник судить лише його.
+  const CONTEXT = { requestId: "keys-request-1" }
   const handlerWith = async (row: Record<string, unknown>) => {
     const { runtime } = await setup(undefined, { catalog: keysCatalog })
-    const log = vi.fn()
+    const log = handlerRecorder()
     const handle = createDataHandler(
-      {
-        ...runtime,
+      viewKeeping(runtime, {
         run: () =>
           Promise.resolve({
             rows: [row],
@@ -287,15 +288,16 @@ describe("the key issue row through the data handler", () => {
             reconciliation: [null],
             epoch: HARNESS_EPOCH,
           }),
-      },
-      { log }
+      }),
+      { diagnostics: log.diagnostics }
     )
     return { handle, log }
   }
 
   it("sends the issue row as it is, not as a row of the catalog", async () => {
     const { handle, log } = await handlerWith(issued)
-    expect(await handle(session, request, SAME_ORIGIN)).toEqual({
+    expect(await handle(session, request, SAME_ORIGIN, CONTEXT)).toEqual({
+      requestId: CONTEXT.requestId,
       ok: true,
       value: {
         rows: [issued],
@@ -305,18 +307,23 @@ describe("the key issue row through the data handler", () => {
       },
       serverHash: keysCatalog.snapshotHash,
     })
-    expect(log).not.toHaveBeenCalled()
+    expect(log.causes()).toHaveLength(0)
   })
 
   it("an issue row of a wrong shape is command.internal, the key kept out of the log", async () => {
     const { handle, log } = await handlerWith({ ...issued, kind: "other" })
-    expect(await handle(session, request, SAME_ORIGIN)).toEqual({
+    expect(await handle(session, request, SAME_ORIGIN, CONTEXT)).toEqual({
+      requestId: CONTEXT.requestId,
       ok: false,
       error: { code: "command.internal" },
       serverHash: keysCatalog.snapshotHash,
     })
     // Журнал — лише опис дефекту: рядок несе ключ.
-    expect(log.mock.calls).toEqual([["issuePrincipalKey row of a wrong shape"]])
+    expect(log.causes()).toEqual([
+      expect.objectContaining({
+        message: "issuePrincipalKey row of a wrong shape",
+      }),
+    ])
   })
 })
 
