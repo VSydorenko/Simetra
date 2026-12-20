@@ -739,6 +739,10 @@
 **Конверт** — відповідь Server Function `{ok, value} | {ok: false, error}`: помилка як значення.
 *See:* ADR-0065
 
+**Результат обслуговування** — `outcome` інструментів обслуговування T1/designer (`applied | not-applied | unknown`, `compiler/messages.ts`, код `maintenance.outcome-unknown`): той самий факт, що доля запиту `fate` помилки запису, інший шар; не `WriteFate`.
+*Avoid:* «доля» (для нього)
+*See:* [спека журналу «Сервер»](superpowers/specs/2026-12-18-tech-journal-server-design.md) §5.3
+
 **Форма передачі** — фізична форма даних між T4 і T3 (UUID об'єкта, фізичні колонки); логічна — лише в процесі.
 *Avoid:* «wire form», «дріт»
 *See:* ADR-0065
