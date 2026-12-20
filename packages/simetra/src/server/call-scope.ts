@@ -189,8 +189,16 @@ export interface CallSpec {
 }
 
 /**
+ * Вид області (Р-Ж4-9): область виклику (`inCall`) чи пакет дії (`packet()`
+ * для `afterCommit` і `defer`). Задає його той, хто створює журнал, — зі стану
+ * не виводиться: від виду залежить, куди вкладений виклик доставляє пакет.
+ */
+export type ScopeKind = "call" | "packet"
+
+/**
  * Пакет записів виклику: буфер до {@link CALL_DETAILS_MAX} подробиць і одна
- * доставка. Запис після доставки — нікуди.
+ * доставка — приймачу чи, для виклику, вкладеного в область виклику, у буфер
+ * зовнішньої області. Запис після доставки — нікуди.
  */
 export class CallJournal {
   readonly #records: DiagnosticRecord[] = []
@@ -204,10 +212,16 @@ export class CallJournal {
   #completion: DiagnosticEvent | undefined
   #claims: SessionClaims | undefined
 
+  /**
+   * `outer` — область виклику, у буфер якої йде пакет цього журналу замість
+   * приймача (вкладений виклик, Р-Ж4-9); без неї — приймач.
+   */
   constructor(
     readonly callId: string,
     private readonly sink: DiagnosticSink,
-    readonly request: CallRequest = { requestId: randomUUID() }
+    readonly request: CallRequest = { requestId: randomUUID() },
+    readonly kind: ScopeKind = "call",
+    private readonly outer?: CallJournal
   ) {}
 
   /** Подробиця в буфер; понад межу — лише лік відкинутих. */
@@ -350,7 +364,7 @@ export class CallJournal {
    * після основного пакета (спека §5.2), тож мають власну доставку.
    */
   packet(): CallJournal {
-    return new CallJournal(this.callId, this.sink, this.request)
+    return new CallJournal(this.callId, this.sink, this.request, "packet")
   }
 
   /**
@@ -370,7 +384,9 @@ export class CallJournal {
    * Єдина доставка: приймач — синхронно, поза кадром команди й поза
    * областю виклику, тож виклик рантайму з нього — нова команда. Виняток і
    * відмову приймача поглинаємо без очікування: приймач сам обробляє свої
-   * збої, а результату виклику вони не змінюють.
+   * збої, а результату виклику вони не змінюють. Вкладений виклик віддає
+   * пакет у буфер зовнішньої області: приймач посеред її транзакції не
+   * кличеться (#896).
    */
   deliver(): void {
     if (this.#delivered) return
@@ -385,8 +401,7 @@ export class CallJournal {
     if (this.#completion !== undefined) {
       this.#records.push({ event: this.#completion })
     }
-    if (this.#records.length === 0) return
-    deliverOutside(this.sink, [...this.#records])
+    this.#send([...this.#records])
   }
 
   /**
@@ -396,15 +411,29 @@ export class CallJournal {
    * бо пакет уже пішов.
    */
   append(record: DiagnosticRecord): void {
+    this.#take([record])
+  }
+
+  /**
+   * Записи ззовні буфера — запис виробника чи пакет вкладеного виклику: до
+   * доставки — у буфер під його межу, після — далі одним пакетом.
+   */
+  #take(records: readonly DiagnosticRecord[]): void {
     if (this.#delivered) {
-      deliverOutside(this.sink, [record])
+      this.#send(records)
       return
     }
-    if (this.#records.length >= CALL_DETAILS_MAX) {
-      this.#dropped++
-      return
+    for (const record of records) {
+      if (this.#records.length >= CALL_DETAILS_MAX) this.#dropped++
+      else this.#records.push(record)
     }
-    this.#records.push(record)
+  }
+
+  /** Вихід пакета: буфер зовнішньої області виклику, інакше приймач. */
+  #send(records: readonly DiagnosticRecord[]): void {
+    if (records.length === 0) return
+    if (this.outer !== undefined) this.outer.#take(records)
+    else deliverOutside(this.sink, records)
   }
 
   #event(name: string, fields: Partial<DiagnosticEvent>): DiagnosticEvent {
@@ -501,15 +530,25 @@ export function emitRecord(
 /**
  * Runs `work` as one runtime call: a fresh `callId` and buffer; the batch
  * goes to `sink` once, after `work` settled and before its result returns.
- * With a `spec` the call is a method of the runtime: it ends with one
- * `runtime.call` event and crosses the call boundary (Р-Ж2-5, Р-Ж2-6).
+ * A call nested in another call scope hands its batch to the buffer of that
+ * scope instead, under its limit (Р-Ж4-9); a call from an action packet
+ * delivers its own. With a `spec` the call is a method of the runtime: it
+ * ends with one `runtime.call` event and crosses the call boundary (Р-Ж2-5,
+ * Р-Ж2-6).
  */
 export async function inCall<T>(
   sink: DiagnosticSink,
   work: () => Promise<T>,
   spec?: CallSpec
 ): Promise<T> {
-  const journal = new CallJournal(randomUUID(), sink, spec?.request)
+  const active = calls.getStore()
+  const journal = new CallJournal(
+    randomUUID(),
+    sink,
+    spec?.request,
+    "call",
+    active?.kind === "call" ? active : undefined
+  )
   const started = performance.now()
   try {
     const value = await calls.run(journal, work)
