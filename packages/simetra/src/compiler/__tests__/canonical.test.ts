@@ -7,6 +7,12 @@ import {
   type CompiledModel,
 } from "simetra/compiler"
 import {
+  allowsMetadataRef,
+  refPositionsRoot,
+  stepRefPositions,
+  type RefNode,
+} from "../ref-positions"
+import {
   expectClean,
   SALE_FILE,
   STOCK_FILE,
@@ -601,21 +607,49 @@ describe("reference recognition in the snapshot is positional", () => {
     expect(data.presentation.form.elements[1]!.params).toEqual(X)
   })
 
-  it("an unreported reference outside a value record still throws", async () => {
-    const model = await compileModel(metaFiles(fixture()))
-    const broken = clone(model)
-    ;(broken.objects[0]!.data as Record<string, unknown>).note = X
-    expect(() => canonicalSnapshot(broken)).toThrow(
-      "canonicalSnapshot: unresolved reference at /note"
-    )
+  it("positions come from the schema: nesting of any depth, records are not references", () => {
+    const at = (...path: (string | number)[]) =>
+      allowsMetadataRef(
+        path.reduce<ReadonlySet<RefNode>>(
+          (states, segment) => stepRefPositions(states, segment),
+          refPositionsRoot("Catalog")
+        )
+      )
+    const group = (depth: number, leaf: (string | number)[]) => [
+      "presentation",
+      "form",
+      "elements",
+      ...Array.from({ length: depth }, () => [0, "children"]).flat(),
+      ...leaf,
+    ]
+    expect(at("attributes", 0, "ref")).toBe(true)
+    expect(at("attributes", 0, "allowedTypes", 0)).toBe(true)
+    expect(at(...group(0, [0, "object"]))).toBe(true)
+    expect(at(...group(3, [0, "object"]))).toBe(true)
+    expect(at(...group(3, [0, "editor"]))).toBe(false)
+    expect(at(...group(3, [0, "params", "kind"]))).toBe(false)
+    expect(at("attributes", 0, "name")).toBe(false)
   })
 
-  it("a value record outside presentation still throws", async () => {
-    const model = await compileModel(metaFiles(fixture()))
-    const broken = clone(model)
-    ;(broken.objects[0]!.data as Record<string, unknown>).editor = X
-    expect(() => canonicalSnapshot(broken)).toThrow(
-      "canonicalSnapshot: unresolved reference at /editor"
+  it("a reference missing from the index at a schema position still throws", async () => {
+    const model = await compileModel(
+      metaFiles({
+        "project.meta.json": project(),
+        "catalogs/Currency/Currency.meta.json": catalog("Currency"),
+        "catalogs/Org/Org.meta.json": catalog("Org", {
+          attributes: [
+            attribute("currency", {
+              type: "Ref",
+              ref: { kind: "Catalog", name: "Currency" },
+            }),
+          ],
+        }),
+      })
+    )
+    expect(() => canonicalSnapshot(model)).not.toThrow()
+    const withoutIndex = { ...model, references: [] }
+    expect(() => canonicalSnapshot(withoutIndex)).toThrow(
+      "canonicalSnapshot: unresolved reference at /attributes/0/ref"
     )
   })
 })

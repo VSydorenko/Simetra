@@ -1,5 +1,4 @@
 import {
-  FORM_VALUE_RECORD_KEYS,
   METADATA_KINDS,
   parseExpression,
   type Expr,
@@ -9,6 +8,12 @@ import {
 } from "simetra/model"
 import type { CompiledModel } from "./compile"
 import { compareStrings, toPointer } from "./diagnostics"
+import {
+  allowsMetadataRef,
+  refPositionsRoot,
+  stepRefPositions,
+  type RefNode,
+} from "./ref-positions"
 import { isMovementQuery } from "./sql/units"
 import { COLUMN_NAME_ROLES, type ResolvedReference } from "./stages/identity"
 
@@ -147,20 +152,6 @@ function serializeObject(value: Record<string, unknown>): string {
 
 const METADATA_KIND_SET: ReadonlySet<string> = new Set(METADATA_KINDS)
 
-const FORM_VALUE_RECORD_KEY_SET: ReadonlySet<unknown> = new Set(
-  Object.values(FORM_VALUE_RECORD_KEYS)
-)
-
-/**
- * Позиція вільного запису скалярів у поданні (`field.editor`,
- * `component.params`): ключі `kind`/`name` там — дані, не посилання.
- */
-function isValueRecordPosition(path: readonly (string | number)[]): boolean {
-  return (
-    path[0] === "presentation" && FORM_VALUE_RECORD_KEY_SET.has(path.at(-1))
-  )
-}
-
 /** Індекс посилань одного файлу: pointer → посилання з нього. */
 type FileReferences = ReadonlyMap<string, readonly ResolvedReference[]>
 
@@ -223,7 +214,8 @@ export function canonicalSnapshot(model: Omit<CompiledModel, "hash">): unknown {
         : { scopeKindId: object.scopeKindId }),
       data: canonicalData(
         object.data,
-        refsByFile.get(object.file) ?? new Map()
+        refsByFile.get(object.file) ?? new Map(),
+        object.kind
       ),
     })),
     scopeKinds: model.scopeKinds.map((kind) => {
@@ -313,13 +305,20 @@ interface MovementSource {
  * конструктора — з id замість імен (див. `canonicalMovement`). Без перевірки
  * виду: поле `posting` так само читає стадія ідентичності.
  */
-function canonicalData(data: unknown, refs: FileReferences): unknown {
+function canonicalData(
+  data: unknown,
+  refs: FileReferences,
+  kind: MetadataKind
+): unknown {
   const walk = (
     value: unknown,
-    path: readonly (string | number)[]
+    path: readonly (string | number)[],
+    positions: ReadonlySet<RefNode>
   ): unknown => {
     if (Array.isArray(value)) {
-      return value.map((item, index) => walk(item, [...path, index]))
+      return value.map((item, index) =>
+        walk(item, [...path, index], stepRefPositions(positions, index))
+      )
     }
     if (typeof value === "string") {
       const column = refs
@@ -335,29 +334,34 @@ function canonicalData(data: unknown, refs: FileReferences): unknown {
     if (reference !== undefined) {
       return { kind: reference.to.kind as MetadataKind, id: reference.to.id }
     }
-    // Запис скалярів не містить посилань: форму `{ kind, name }` він має
-    // випадково, тож пропуск у `references()` тут нічого не означає.
-    if (isValueRecordPosition(path)) return value
-    const entries = Object.entries(value)
     // Пропущене посилання тихо лишило б ім'я в хеші: пропуск у `references()`
     // реєстру видів має падати тут, а не зсувати хеш при перейменуванні.
-    const kind = (value as { kind?: unknown }).kind
+    // Позиція — зі схеми виду: запис скалярів `{ kind, name }` — дані. Форма
+    // значення лише розрізняє гілки союзу (`MetadataRef` чи `providerTable`).
+    const refKind = (value as { kind?: unknown }).kind
     if (
-      entries.length === 2 &&
+      allowsMetadataRef(positions) &&
       "name" in value &&
-      typeof kind === "string" &&
-      METADATA_KIND_SET.has(kind)
+      typeof refKind === "string" &&
+      METADATA_KIND_SET.has(refKind)
     ) {
       throw new Error(`canonicalSnapshot: unresolved reference at ${pointer}`)
     }
+    const entries = Object.entries(value)
     return Object.fromEntries(
       entries
         // `$schema` — шлях до JSON Schema для редактора, не модель.
         .filter(([key]) => path.length > 0 || key !== "$schema")
-        .map(([key, child]) => [key, walk(child, [...path, key])])
+        .map(([key, child]) => [
+          key,
+          walk(child, [...path, key], stepRefPositions(positions, key)),
+        ])
     )
   }
-  const result = walk(data, []) as Record<string, unknown>
+  const result = walk(data, [], refPositionsRoot(kind)) as Record<
+    string,
+    unknown
+  >
   const movements = (data as { posting?: { movements: MovementSource[] } })
     .posting?.movements
   if (movements === undefined) return result

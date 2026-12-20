@@ -2,7 +2,7 @@ import { z } from "zod"
 import { elementIdSchema } from "./element-id"
 import { metadataIdSchema } from "./identity"
 import type { SchemaRule } from "./rules"
-import { jsonScalarSchema, type JsonScalar } from "./value-type"
+import { jsonScalarRecordSchema, type JsonScalar } from "./value-type"
 
 /** Номер версії формату шару налаштувань форми (спека UI-1 §5.1). */
 export const FORM_LAYER_VERSION = 1
@@ -16,8 +16,6 @@ export const FORM_LAYER_STRING_MAX = 1000
 const ruleLimits = "formLayer.limits" satisfies SchemaRule
 const ruleAddSource = "formLayer.add-source" satisfies SchemaRule
 
-const valuesSchema = z.record(z.string(), jsonScalarSchema)
-
 // Адреса: `into` відсутній — корінь форми, `after` відсутній — перша позиція.
 const placement = {
   into: elementIdSchema.optional(),
@@ -28,7 +26,7 @@ const addBase = {
   op: z.literal("add"),
   id: metadataIdSchema,
   ...placement,
-  values: valuesSchema.optional(),
+  values: jsonScalarRecordSchema.optional(),
 }
 
 /** Операція шару; тип незнайомої операції строга схема відхиляє. */
@@ -99,7 +97,7 @@ const operationSchema = z.discriminatedUnion("op", [
   z.strictObject({
     op: z.literal("settings"),
     element: elementIdSchema,
-    values: valuesSchema,
+    values: jsonScalarRecordSchema,
   }),
   addSchema,
 ])

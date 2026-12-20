@@ -122,6 +122,9 @@ export const jsonScalarSchema = z.union([
 ])
 export type JsonScalar = z.infer<typeof jsonScalarSchema>
 
+/** Запис «ім'я → скаляр JSON»: `values` шару, `editor` поля, параметри компонента. */
+export const jsonScalarRecordSchema = z.record(z.string(), jsonScalarSchema)
+
 /** Скаляр JSON або плоский масив скалярів (для `in`). */
 export const jsonScalarOrListSchema = z.union([
   jsonScalarSchema,

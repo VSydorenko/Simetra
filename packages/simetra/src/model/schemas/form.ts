@@ -8,7 +8,7 @@ import {
 import { localizedStringSchema } from "./localized-string"
 import { metadataRefSchema } from "./metadata-ref"
 import type { SchemaRule } from "./rules"
-import { jsonScalarSchema, type JsonScalar } from "./value-type"
+import { jsonScalarRecordSchema, type JsonScalar } from "./value-type"
 import { visibleWhenSchema, type VisibleWhen } from "./visible-when"
 import type { MetadataRef } from "./metadata-ref"
 import type { LocalizedString } from "./localized-string"
@@ -119,19 +119,6 @@ export type Form = {
 const ruleNesting = "form.nesting" satisfies SchemaRule
 const ruleLimits = "form.limits" satisfies SchemaRule
 
-const valuesSchema = z.record(z.string(), jsonScalarSchema)
-
-/**
- * Поля елемента форми, чий зміст — вільний запис скалярів, а не структура
- * метаданих: ключі `kind`/`name` там — звичайні дані, не посилання. Схеми
- * елементів беруть ключі звідси, а канонічний знімок (T1) — за ними розпізнає
- * позиції, де об'єкт `{ kind, name }` не посилання (Р-UI1-14).
- */
-export const FORM_VALUE_RECORD_KEYS = {
-  field: "editor",
-  component: "params",
-} as const
-
 const commonProps = {
   visibleWhen: visibleWhenSchema.optional(),
   pinned: z.boolean().optional(),
@@ -171,7 +158,7 @@ const elementSchemas = {
   field: z.strictObject({
     type: z.literal("field"),
     attribute: elementNameSchema,
-    [FORM_VALUE_RECORD_KEYS.field]: valuesSchema.optional(),
+    editor: jsonScalarRecordSchema.optional(),
     ...commonProps,
   }),
   table: z.strictObject({
@@ -204,7 +191,7 @@ const elementSchemas = {
     type: z.literal("component"),
     ...optionalId,
     component: objectNameSchema,
-    [FORM_VALUE_RECORD_KEYS.component]: valuesSchema.optional(),
+    params: jsonScalarRecordSchema.optional(),
     ...commonProps,
   }),
   text: z.strictObject({
