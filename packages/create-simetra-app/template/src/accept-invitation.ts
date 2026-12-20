@@ -1,4 +1,4 @@
-import { WRITE_FATES, type WriteFate } from "simetra/model"
+import { wireFate, type WriteFate } from "simetra/model"
 
 /**
  * Результат прийняття для інтерфейсу: код відмови без тексту сервера й доля
@@ -6,13 +6,6 @@ import { WRITE_FATES, type WriteFate } from "simetra/model"
  */
 export type AcceptResult =
   { ok: true } | { ok: false; code: string; fate: WriteFate }
-
-/** Доля з відповіді; відсутня чи чужа (проксі, обірване тіло) — `unknown`. */
-function answerFate(value: unknown): WriteFate {
-  return (WRITE_FATES as readonly unknown[]).includes(value)
-    ? (value as WriteFate)
-    : "unknown"
-}
 
 /**
  * Секрет запрошення з фрагмента адреси (`#<секрет>`). Фрагмент не йде на
@@ -62,6 +55,7 @@ export async function acceptFromFragment(
   return {
     ok: false,
     code: typeof body?.code === "string" ? body.code : "command.internal",
-    fate: answerFate(body?.fate),
+    // Доля з відповіді; відсутня чи чужа (проксі, обірване тіло) — `unknown`.
+    fate: wireFate(body?.fate),
   }
 }
