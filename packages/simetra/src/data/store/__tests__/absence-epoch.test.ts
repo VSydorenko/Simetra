@@ -90,17 +90,17 @@ const KEYS_FORM = [KEYS, isKeys] as const
 
 describe("І-897-1: an absence proof without an entry rejects an older read by key", () => {
   it.each([
-    ["card", CARD_FORM, KEYS_FORM, undefined, false],
-    ["card", CARD_FORM, KEYS_FORM, "absence-unrecorded", true],
-    ["list", KEYS_FORM, CARD_FORM, undefined, false],
-    ["list", KEYS_FORM, CARD_FORM, "absence-unrecorded", true],
+    ["card", undefined, CARD_FORM, KEYS_FORM, false],
+    ["card", "absence-unrecorded", CARD_FORM, KEYS_FORM, true],
+    ["list", undefined, KEYS_FORM, CARD_FORM, false],
+    ["list", "absence-unrecorded", KEYS_FORM, CARD_FORM, true],
   ] as const)(
     "the older %s read started before the proof (defect %s)",
     async (
       _,
+      defect,
       [olderSpec, olderRead],
       [proofSpec, proofRead],
-      defect,
       leaks
     ) => {
       const h = setup({ mode: "manual" })
