@@ -875,7 +875,7 @@ export type WritableReason =
   | "stale-client"
   | "section-incomplete"
 
-/** The answer of `CoreSession.writable`: `"ok"` or the first reason. */
+/** Whether a row or a field may be edited now: `"ok"` or the first reason. */
 export type WritableAnswer = "ok" | WritableReason
 
 /** The target of `DataWriter.perform`: one row, a new row, or a selection. */
