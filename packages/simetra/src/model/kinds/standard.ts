@@ -193,6 +193,42 @@ export type ReferenceRole =
   | "grant.dimension"
   /** Кастомна дія єдиного об'єкта гранту в `actions` (спека прав §4.1). */
   | "grant.customAction"
+  /** Реквізит шапки в елементі `field` форми (`presentation.form`). */
+  | "presentation.field"
+  /** Таблична частина в елементі `table` форми. */
+  | "presentation.table"
+  /** Колонка ТЧ в елементі `column` форми: контекст ТЧ — `section`. */
+  | "presentation.column"
+  /** Реквізит шапки в `visibleWhen` елемента форми чи варіанта списку. */
+  | "presentation.visibleWhen"
+  /** Реквізит шапки в `columns` списку чи варіанта. */
+  | "presentation.listColumn"
+  /** Реквізит шапки в `filterFields` списку. */
+  | "presentation.filterField"
+  /** Реквізит шапки в `sort` списку чи варіанта. */
+  | "presentation.sort"
+  /** Реквізит шапки в `groupBy` списку чи варіанта. */
+  | "presentation.groupBy"
+  /** Дія (стандартна чи кастомна) команди інтерфейсу — `action`. */
+  | "presentation.commandAction"
+  /** Дія, яку вимагає команда з обробником — `requires`. */
+  | "presentation.commandRequires"
+  /** Реквізит-посилання пов'язаного списку в об'єкті `relatedList.object`. */
+  | "presentation.relatedAttribute"
+  /** Об'єкт пов'язаного списку. */
+  | "presentation.relatedObject"
+  /** Компонент інтерфейсу в елементі `component` форми. */
+  | "presentation.component"
+  /** Об'єкт елемента підсистеми (`object` і `command`). */
+  | "subsystem.object"
+  /** Вкладена підсистема. */
+  | "subsystem.nested"
+  /** Об'єкт запиту читання компонента інтерфейсу. */
+  | "component.readQuery"
+  /** Реквізит-ключ запиту читання в його об'єкті. */
+  | "component.keyAttribute"
+  /** `Ref` параметра компонента інтерфейсу. */
+  | "component.parameterRef"
 
 export interface FoundReference {
   /** JSON Pointer (RFC 6901) на місце посилання у файлі. */
@@ -232,6 +268,25 @@ export interface FoundElementReference {
    * тож ціль стандартного `ref: "users"` вона й підставляє.
    */
   owner?: MetadataRef | "users"
+  /**
+   * Контекст табличної частини: ім'я — колонка цієї ТЧ власника, а не
+   * реквізит шапки. Одне загальне розширення стандарту, а не окремий
+   * розв'язувач: колонка ТЧ лежить в іншій таблиці імен, ніж шапка.
+   */
+  section?: string
+  /**
+   * Ім'я називає не реквізит шапки, а інший іменований елемент власника зі
+   * спільного простору імен: `tabularSection` — ТЧ, `customAction` — кастомну
+   * дію. Невідоме ім'я дії не звітується тут: слово словника виду — не
+   * посилання, а помилку імені дії звітує UI-2.
+   */
+  of?: "tabularSection" | "customAction"
+  /**
+   * Ім'я мусить існувати: невідоме — `reference.unresolved`. Без прапорця
+   * невідоме ім'я звітує правило, що володіє полем (`rights.*`), чи вид, що
+   * описує фізику сам (`declared`); подання такого правила не має.
+   */
+  required?: true
   role: ReferenceRole
 }
 
@@ -251,6 +306,13 @@ export interface FoundProjectReference {
     | "membershipSources"
     | "assignmentSources"
   role: ReferenceRole
+}
+
+/** Вкладений елемент з власним `id` у файлі виду. */
+export interface IdentifiedElement {
+  /** JSON Pointer (RFC 6901) на елемент. */
+  pointer: string
+  element: Record<string, unknown>
 }
 
 export type VirtualTableKind =
@@ -548,6 +610,12 @@ export interface KindDefinition {
    * `filledByCode`.
    */
   presentation?: true
+  /**
+   * Вкладені елементи з власним `id` (спека UI-1 §5.1): вказівник і сам
+   * елемент у сирому JSON, тож перелік читають і стадія 2, і `fix` — на
+   * файлі, що ще не пройшов схему. Немає — вид таких елементів не має.
+   */
+  identifiedElements?(obj: unknown): IdentifiedElement[]
   /**
    * Вид приймає `trackAuthor` (авторство `createdBy`/`updatedBy` на
    * «Користувачі»): поле є в схемі лише там, де є цей факт, а компілятор

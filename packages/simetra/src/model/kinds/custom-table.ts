@@ -1,6 +1,11 @@
 import { createAction, deleteAction, readAction, updateAction } from "./actions"
 import { customTableSchema, type CustomTable } from "../schemas/custom-table"
 import {
+  presentationElementReferences,
+  presentationIdentifiedElements,
+  presentationReferences,
+} from "./presentation"
+import {
   ATTRIBUTE_ROLES,
   valueTypeReferences,
   keyOrderOf,
@@ -44,6 +49,7 @@ function references(obj: unknown): FoundReference[] {
       })
     }
   })
+  found.push(...presentationReferences(table))
   return found
 }
 
@@ -105,6 +111,7 @@ function elementReferences(obj: unknown): FoundElementReference[] {
     })
     own(index.include, `/indexes/${i}/include`)
   })
+  found.push(...presentationElementReferences(table))
   return found
 }
 
@@ -158,6 +165,7 @@ export const customTableKind: KindDefinition = {
   consumerData: true,
   saveMode: "explicit",
   presentation: true,
+  identifiedElements: presentationIdentifiedElements,
   search: { defaultFields: () => [] },
   kindLabel: true,
   columnFields: ["columns"],

@@ -13,6 +13,11 @@ import { LANGUAGE_CODE_PATTERN } from "../schemas/language-code"
 import { NUMBERING_DEFAULTS } from "../schemas/numerator"
 import { parsePublicRead } from "../schemas/public-read"
 import {
+  presentationElementReferences,
+  presentationIdentifiedElements,
+  presentationReferences,
+} from "./presentation"
+import {
   authorColumns,
   deletionMarkColumn,
   publishedColumn,
@@ -604,6 +609,7 @@ export const catalogKind: KindDefinition = {
   compositeIndexes: true,
   saveMode: "autosave",
   presentation: true,
+  identifiedElements: presentationIdentifiedElements,
   search: {
     defaultFields(obj) {
       // Поле представлення — реквізит, який вказує `mainPresentation`; якщо
@@ -671,6 +677,7 @@ export const catalogKind: KindDefinition = {
   systemRole: (obj) => (obj as Catalog).role !== undefined,
   tabularSectionColumns: () => tabularRowColumns(false),
   elementReferences: (obj) => [
+    ...presentationElementReferences(obj),
     ...customActionReferences(obj as Catalog),
     ...ownershipReferences(obj as Catalog, standardColumns(obj, undefined)),
     ...bindingReferences(obj as Catalog, standardColumns(obj, undefined)),
@@ -682,6 +689,7 @@ export const catalogKind: KindDefinition = {
     const catalog = obj as Catalog
     return [
       ...objectFieldReferences(catalog),
+      ...presentationReferences(obj),
       ...numeratorReferences(catalog),
       ...standardRefReferences(
         standardColumns(catalog, undefined),

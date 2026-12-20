@@ -586,12 +586,23 @@ describe("reference recognition in the snapshot is positional", () => {
     const model = await compileModel(
       metaFiles({
         "project.meta.json": project(),
+        // `component` посилається на об'єкт, тож компонент мусить існувати.
+        "interface-components/Widget/Widget.meta.json": {
+          id: uuid(77),
+          kind: "InterfaceComponent",
+          name: "Widget",
+        },
         "catalogs/Org/Org.meta.json": catalog("Org", {
           presentation: {
             form: {
               elements: [
                 { type: "field", attribute: "code", editor: X },
-                { type: "component", component: "Widget", params: X },
+                {
+                  type: "component",
+                  id: uuid(78),
+                  component: "Widget",
+                  params: X,
+                },
               ],
             },
           },

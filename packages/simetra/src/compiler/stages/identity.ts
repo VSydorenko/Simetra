@@ -7,6 +7,7 @@ import {
   walkExpr,
   standardLogicalName,
   namedCollections,
+  presentationDuplicateElements,
   projectSchema,
   standardElementId,
   type AccessDimension,
@@ -471,6 +472,14 @@ export function checkIdentity(
         }
       }
     }
+    // Вкладені елементи з власним `id` (форма, команди, варіанти списку) — за
+    // фактом реєстру, після елементів моделі: повтор звітується на пізнішому
+    // в файлі, а `id` ділять той самий простір.
+    for (const { pointer, element } of KIND_REGISTRY[
+      object.kind
+    ].identifiedElements?.(data) ?? []) {
+      checkIdentified(object.file, pointer, element as Element, false)
+    }
   }
 
   // Декларація не має `physicalName`: ім'я функції — ім'я з її `CREATE`.
@@ -703,6 +712,17 @@ export function checkIdentity(
       references,
       diagnostics
     )
+    if (KIND_REGISTRY[object.kind].presentation === true) {
+      for (const duplicate of presentationDuplicateElements(object.data)) {
+        diagnostics.push(
+          diagnostic("form.element-duplicate", object.file, duplicate.pointer, {
+            element: duplicate.element,
+            attribute: duplicate.attribute,
+            first: duplicate.first,
+          })
+        )
+      }
+    }
     checkDimensionTypes(object, diagnostics)
     checkResources(object, diagnostics)
     resolveMembershipUser(object, references)
@@ -1057,7 +1077,7 @@ function resolveElementReferences(
     if (!tables.has(target)) tables.set(target, columnTable(target, style))
     return tables.get(target)
   }
-  for (const { pointer, name, owner, role } of found) {
+  for (const { pointer, name, owner, role, section, of, required } of found) {
     const target =
       owner === undefined
         ? object
@@ -1079,9 +1099,30 @@ function resolveElementReferences(
     ) {
       continue
     }
-    const table = tableOf(target)
+    const table =
+      of === "tabularSection"
+        ? sectionNames(target)
+        : of === "customAction"
+          ? actionNames(target)
+          : section === undefined
+            ? tableOf(target)
+            : sectionTable(target, section, style)
     if (table === undefined) continue
     if (!table.has(name)) {
+      if (required === true) {
+        diagnostics.push(
+          diagnostic("reference.unresolved", object.file, pointer, {
+            kind:
+              of === "tabularSection"
+                ? `Tabular section of ${target.kind} ${target.name}`
+                : section === undefined
+                  ? `Attribute of ${target.kind} ${target.name}`
+                  : `Column of tabular section ${section} of ${target.kind} ${target.name}`,
+            name,
+          })
+        )
+        continue
+      }
       // Прийнята таблиця описує фізику сама, тож невідома колонка — її
       // помилка тут; в інших видів ім'я звітує правило поля (`rights.*`).
       if (!KIND_REGISTRY[object.kind].declared) continue
@@ -1106,6 +1147,86 @@ function resolveElementReferences(
       role,
     })
   }
+}
+
+/**
+ * Імена ТЧ об'єкта: ТЧ з файлу несуть id, стандартна ТЧ id не має (імені
+ * досить, щоб не звітувати «невідомо»; резолвити нічого).
+ */
+function sectionNames(
+  object: ParsedObject
+): Map<string, string | undefined> | undefined {
+  const def = KIND_REGISTRY[object.kind]
+  if (def.tabularSectionColumns === undefined) return undefined
+  const data = object.data as Element
+  const names = new Map<string, string | undefined>()
+  for (const section of (data.tabularSections as Element[] | undefined) ?? []) {
+    names.set(
+      String(section.name),
+      typeof section.id === "string" ? section.id : undefined
+    )
+  }
+  return names
+}
+
+/** Кастомні дії об'єкта (елементи з `id` і `name` без колонок). */
+function actionNames(
+  object: ParsedObject
+): Map<string, string | undefined> | undefined {
+  const data = object.data as Element
+  const names = new Map<string, string | undefined>()
+  for (const field of KIND_REGISTRY[object.kind].idElementFields ?? []) {
+    for (const action of (data[field] as Element[] | undefined) ?? []) {
+      names.set(
+        String(action.name),
+        typeof action.id === "string" ? action.id : undefined
+      )
+    }
+  }
+  return names
+}
+
+/**
+ * Колонки ТЧ власника (контекст ТЧ у `FoundElementReference`): реквізити
+ * ТЧ з файлу й стандартні колонки рядка. Невідома ТЧ — `undefined`: її
+ * звітує посилання `table`, колонки під нею вдруге не звітують.
+ */
+function sectionTable(
+  object: ParsedObject,
+  sectionName: string,
+  style: AttributeCase | undefined
+): Map<string, string | undefined> | undefined {
+  const def = KIND_REGISTRY[object.kind]
+  const data = object.data as Element
+  const section = ((data.tabularSections as Element[] | undefined) ?? []).find(
+    (candidate) => candidate.name === sectionName
+  )
+  if (section === undefined) return undefined
+  const standard = (def.tabularSectionColumns?.(data) ?? []).filter(
+    (column) => column.polymorphic === undefined
+  )
+  // Без стилю проєкту логічні імена стандартних колонок невідомі, тож
+  // «невідомого» імені не звітуємо (про стиль звітує стадія 1).
+  if (style === undefined && standard.length > 0) return undefined
+  const sectionId = typeof section.id === "string" ? section.id : undefined
+  const table = new Map<string, string | undefined>()
+  if (style !== undefined) {
+    for (const column of standard) {
+      table.set(
+        standardLogicalName(column, style),
+        sectionId === undefined
+          ? undefined
+          : standardElementId(sectionId, column)
+      )
+    }
+  }
+  for (const column of (section.attributes as Element[] | undefined) ?? []) {
+    table.set(
+      String(column.name),
+      typeof column.id === "string" ? column.id : undefined
+    )
+  }
+  return table
 }
 
 /**

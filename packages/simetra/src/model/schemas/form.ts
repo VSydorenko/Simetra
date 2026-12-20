@@ -297,6 +297,14 @@ function childrenSchema(
 }
 
 /**
+ * Типи елементів з власним `id`: виведено зі схем, тож новий тип чи `id` у
+ * наявного не розійдеться з переліком, який читають стадія 2 і `fix`.
+ */
+export const FORM_IDENTIFIED_TYPES: ReadonlySet<string> = new Set(
+  FORM_ELEMENT_TYPES.filter((type) => "id" in elementSchemas[type].shape)
+)
+
+/**
  * Глибина й кількість елементів — до рекурсивного розбору, зупинка на першому
  * перевищенні: недовірений файл не змушує Zod іти вглиб.
  */

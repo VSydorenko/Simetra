@@ -71,6 +71,40 @@ function fullLog({
       },
     ],
     indexes: [{ keys: [{ column: "code" }], include: ["currency"] }],
+    // Подання: кожне місце логічного імені реквізиту в списку.
+    presentation: {
+      contributions: [
+        {
+          slot: "side",
+          element: { type: "field", attribute: "code", movable: true },
+        },
+        {
+          slot: "side",
+          element: {
+            type: "relatedList",
+            id: uuid(10),
+            object: { kind: "CustomTable", name: "Stock" },
+            attribute: "id",
+            movable: true,
+          },
+        },
+      ],
+      list: {
+        columns: ["code"],
+        filterFields: ["currency"],
+        sort: [{ attribute: "code", direction: "asc" }],
+        groupBy: "currency",
+        variants: [
+          {
+            id: uuid(9),
+            title: { en: "Variant" },
+            columns: ["code"],
+            sort: [{ attribute: "currency", direction: "desc" }],
+            groupBy: "code",
+          },
+        ],
+      },
+    },
     ...overrides,
   })
 }
@@ -289,6 +323,14 @@ describe("custom table column references", () => {
     const paths = namePaths(customTableSchema, [])
       // Імена самих колонок — оголошення, а не посилання.
       .filter((path) => path.join("/") !== "columns/*/name")
+      // Дія команди — слово словника виду чи кастомна дія; прийнята таблиця
+      // кастомних дій не має, тож у індекс її імена не потрапляють.
+      .filter(
+        (path) =>
+          !/^presentation\/commands\/\*\/(action|requires)$/.test(
+            path.join("/")
+          )
+      )
       .map((path) => `/${path.join("/")}`)
     expect(paths.length).toBeGreaterThan(0)
 

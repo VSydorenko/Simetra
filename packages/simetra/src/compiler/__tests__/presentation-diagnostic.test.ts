@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
 import { TWO_WAY_ACTIONS } from "simetra/model"
-import { catalog, metaFiles, project } from "./helpers"
+import { catalog, metaFiles, project, uuid } from "./helpers"
 
 // Подання в стадії 1: невідомий ключ команди — `file.unknown-key` з
 // вказівником на сам ключ (Б5), а правило схеми — власний код.
@@ -21,6 +21,7 @@ async function codesOf(presentation: unknown) {
 }
 
 const command = (extra: object) => ({
+  id: uuid(1),
   placement: "bar",
   title: { uk: "Дія" },
   action: "update",

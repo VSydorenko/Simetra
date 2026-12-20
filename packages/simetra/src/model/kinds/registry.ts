@@ -27,6 +27,7 @@ import type { KindDefinition } from "./standard"
 import { subsystemKind } from "./subsystem"
 
 export { isUuidColumn, singleUuidKeyColumn }
+export { presentationDuplicateElements } from "./presentation"
 export {
   RIGHTS_COLUMNS,
   RIGHTS_DELTA_SECTION,
@@ -78,6 +79,7 @@ export {
   type FoundElementReference,
   type FoundProjectReference,
   type FoundReference,
+  type IdentifiedElement,
   type KindDefinition,
   type EffectiveNumbering,
   type NumberingAssignment,

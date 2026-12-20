@@ -15,6 +15,18 @@ import type { HeadConstruct } from "./sql/query-shape"
 /** Опції `SET` налаштувань сесії, які фіксує корінь голови, — з одного джерела. */
 const PINNED_SETTINGS = pinnedSettingsClause()
 
+/** Яку ціль вимагає роль посилання інтерфейсу — для `interface.target-kind`. */
+function interfaceTargetOf(role: string | number | undefined): string {
+  switch (role) {
+    case "subsystem.nested":
+      return "an object of kind Subsystem"
+    case "presentation.component":
+      return "an object of kind InterfaceComponent"
+    default:
+      return "an object with storage (a table)"
+  }
+}
+
 export type Locale = "en" | "uk"
 
 type Text = (params: DiagnosticParams) => string
@@ -2306,6 +2318,36 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   "reference.unresolved": {
     en: (p) => `${p.kind} "${p.name}" does not exist`,
     uk: (p) => `${p.kind} "${p.name}" не існує`,
+    hint: {
+      en: "References name the declared element by its logical name (a standard attribute in the project naming style): fix the spelling or declare the element.",
+      uk: "Посилання називає оголошений елемент за логічним іменем (стандартний реквізит — у стилі імен проєкту): виправте написання або оголосіть елемент.",
+    },
+  },
+  "form.element-duplicate": {
+    en: (p) =>
+      p.element === "column"
+        ? `Attribute "${p.attribute}" already has a column in this table (first at ${p.first})`
+        : `Attribute "${p.attribute}" already has a field in this form (first at ${p.first})`,
+    uk: (p) =>
+      p.element === "column"
+        ? `Реквізит "${p.attribute}" уже має колонку в цій таблиці (перша в ${p.first})`
+        : `Реквізит "${p.attribute}" уже має поле в цій формі (перше в ${p.first})`,
+    hint: {
+      en: (p) =>
+        `An element of the form layer addresses a ${p.element} by the id of the model element, so one attribute has one ${p.element}: remove the repeated element.`,
+      uk: (p) =>
+        `Шар форми адресує ${p.element} за id елемента моделі, тож в одного реквізиту один ${p.element}: приберіть повторний елемент.`,
+    },
+  },
+  "interface.target-kind": {
+    en: (p) =>
+      `${p.role} names ${p.kind} "${p.name}", but the target must be ${interfaceTargetOf(p.role)}`,
+    uk: (p) =>
+      `${p.role} називає ${p.kind} "${p.name}", а ціль має бути: ${interfaceTargetOf(p.role)}`,
+    hint: {
+      en: (p) => `Name ${interfaceTargetOf(p.role)}.`,
+      uk: (p) => `Назвіть: ${interfaceTargetOf(p.role)}.`,
+    },
   },
   "reference.ambiguous": {
     en: (p) => `Name "${p.name}" is ambiguous between ${p.candidates}`,
