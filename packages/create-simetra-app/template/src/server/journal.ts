@@ -388,10 +388,21 @@ export function createJournal(o: JournalOptions = {}): Journal {
     }
   }
 
+  // Власні записи пакета, що не доїхав, — у stdout (спека «Хост» §5.5):
+  // вікно `journal.dropped` уже закрите, нової події хвилину не буде
+  const failedOwn = (own: readonly LogRecord[]) => {
+    try {
+      for (const log of own) write(stdoutLine(log, service))
+    } catch {
+      // запис про збій не має ламати процес
+    }
+  }
+
   async function flush(): Promise<void> {
     timer = undefined
     if (inFlight) return
-    const batch: LogRecord[] = control.splice(0, BATCH_MAX)
+    const own = control.splice(0, BATCH_MAX)
+    const batch: LogRecord[] = [...own]
     for (const entry of queue.splice(0, BATCH_MAX - batch.length)) {
       if (entry.source === "browser") browserQueued--
       batch.push(entry.log)
@@ -408,9 +419,14 @@ export function createJournal(o: JournalOptions = {}): Journal {
       // Тіло відповіді не потрібне, але має бути прочитане: інакше з'єднання
       // лишається зайнятим
       await response.body?.cancel()
-      if (!response.ok) exportFailed({ http: { status: response.status } })
+      if (!response.ok) {
+        failedOwn(own)
+        exportFailed({ http: { status: response.status } })
+      }
     } catch (error) {
-      // Пакет зі збою не повторюється (ADR-0172: журнал губить)
+      // Пакет зі збою не повторюється (ADR-0172: журнал губить), але власні
+      // записи журналу (лічильник утрат) не губляться разом із ним
+      failedOwn(own)
       exportFailed({ attributes: { error: journalErrorName(error) } })
     } finally {
       inFlight = false

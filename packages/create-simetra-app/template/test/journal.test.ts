@@ -607,6 +607,31 @@ describe("queue (I8) and journal.dropped", () => {
 })
 
 describe("export failure (I9)", () => {
+  it("a failed batch writes its journal.dropped record to stdout: the counter survives a refusing collector; a later batch does not repeat it", async () => {
+    vi.useFakeTimers()
+    const out = stdout()
+    const f = fakeFetch(() => new Response(null, { status: 503 }))
+    const journal = createJournal({ env: OTLP, write: out.write, fetch: f.fn })
+    journal.dropped("browser", "intake")
+    // доказ, що запис існує: він у пакеті, який бачить збирач
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(f.records().map((r) => r.eventName)).toEqual(["journal.dropped"])
+    await vi.advanceTimersByTimeAsync(1_000)
+    journal.sink([rec("host.next")])
+    await vi.advanceTimersByTimeAsync(2_000)
+    const dropped = out
+      .parsed()
+      .filter((l) => l.EventName === "journal.dropped") as unknown as {
+      Attributes: Record<string, unknown>
+    }[]
+    expect(dropped).toHaveLength(1)
+    expect(dropped[0]!.Attributes).toMatchObject({
+      "attributes.source": "browser",
+      "attributes.kind": "intake",
+      "counts.dropped": 1,
+    })
+  })
+
   it("a rejecting fetch gives exactly one journal.export-failed on stdout, no text, no unhandled rejection", async () => {
     vi.useFakeTimers()
     const unhandled = vi.fn()
@@ -802,7 +827,12 @@ describe("journal.* events pass the event schema", () => {
       "journal.dropped",
       "journal.full-mode",
     ])
-    expect(out.names()).toEqual(["journal.export-failed"])
+    // пакет не доїхав: власні записи журналу — у stdout поруч зі збоєм
+    expect(out.names()).toEqual([
+      "journal.dropped",
+      "journal.dropped",
+      "journal.export-failed",
+    ])
   })
 })
 
