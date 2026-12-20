@@ -70,6 +70,11 @@ export const LIMIT_REASONS = {
   origin: "origin",
   /** A client request after its data runtime was disposed (`command.unavailable`). */
   disposed: "disposed",
+  /**
+   * The client could not re-read the row its attempt is checked against: the
+   * attempt is not sent (`command.unavailable`, `not_applied`; P4-B spec §7.1).
+   */
+  baseUnread: "base-unread",
 } as const
 
 /**
@@ -150,6 +155,36 @@ export const ERROR_PATH_KINDS = [
 
 export type ErrorPathKind = (typeof ERROR_PATH_KINDS)[number]
 
+/**
+ * What became of the effect of a write that ended in an error: `applied` — it
+ * stands, read the objects back, never repeat; `not_applied` — nothing was
+ * written, a repeat is safe where the code allows it; `unknown` — it may or
+ * may not stand, verify before any repeat.
+ */
+export const WRITE_FATES = ["applied", "not_applied", "unknown"] as const
+
+export type WriteFate = (typeof WRITE_FATES)[number]
+
+/**
+ * The codes where the same input may pass later without any other action
+ * (`command.stale-client` is not here: the client has to refresh first).
+ * The one table for the agent and for the `retry` of a failed mutation.
+ */
+export const RETRYABLE_CODES = [
+  "command.unavailable",
+  "command.timeout",
+  "command.busy",
+  "command.retry-exhausted",
+  "invitation.rate-limited",
+] as const satisfies readonly CommandErrorCode[]
+
+export type RetryableCode = (typeof RETRYABLE_CODES)[number]
+
+/** Whether the same input may pass later without any other action. */
+export function isRetryableCode(code: CommandErrorCode): code is RetryableCode {
+  return (RETRYABLE_CODES as readonly string[]).includes(code)
+}
+
 interface CommandErrorFields {
   code: CommandErrorCode
   reason?: string
@@ -177,11 +212,10 @@ interface CommandErrorFields {
    */
   shortage?: Shortage
   /**
-   * `COMMIT` was sent and its outcome is not known: it means "verify the
-   * write", not "not written" (the diagnostic journal spec §5.3). Set only on
-   * `command.unavailable` and `command.internal`; it crosses the wire.
+   * What became of the write (the diagnostic journal spec §5.3): set on every
+   * error of a write and only there; it crosses the wire (`wireWriteErrorSchema`).
    */
-  commitUnknown?: true
+  fate?: WriteFate
 }
 
 /**

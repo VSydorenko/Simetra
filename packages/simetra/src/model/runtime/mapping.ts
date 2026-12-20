@@ -16,7 +16,7 @@ import type {
   WireReadResult,
   WireServerReadQuery,
 } from "./envelope"
-import type { CommandError, ErrorPathKind } from "./errors"
+import type { CommandError, ErrorPathKind, WriteFate } from "./errors"
 import type { Shortage } from "./module"
 import type { Operation } from "./operation"
 import { pathFromWire, pathToWire } from "./path"
@@ -529,6 +529,13 @@ export function operationFromWire(
 // ------------------------------------------------------- errors, changes
 
 /**
+ * An error in wire form as the mappers see it: the read form plus the `fate`
+ * of a write, which they keep untouched (`wireWriteErrorSchema` requires it,
+ * `wireCommandErrorSchema` refuses it).
+ */
+export type WireMappedError = WireCommandError & { fate?: WriteFate }
+
+/**
  * Maps a command error to its wire form: `object` becomes its UUID, `path`
  * maps through that object's entry by its `pathKind`, `attributes` map as
  * `attribute` paths (constraint attributes of the object, never prefixed).
@@ -538,7 +545,7 @@ export function operationFromWire(
 export function errorToWire(
   index: CatalogIndex,
   error: CommandError
-): WireCommandError {
+): WireMappedError {
   const { object, path, pathKind, attributes, shortage, ...rest } = error
   // Місце несумісності моделі (`section`, `id`) лишається в процесі: відмова
   // старту не має рантайму й дротом не йде.
@@ -569,7 +576,7 @@ export function errorToWire(
 /** The inverse of {@link errorToWire}. */
 export function errorFromWire(
   index: CatalogIndex,
-  error: WireCommandError
+  error: WireMappedError
 ): CommandError {
   const { object, path, pathKind, attributes, shortage, ...rest } = error
   const entry =
