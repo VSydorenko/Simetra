@@ -1098,6 +1098,16 @@ function resolveElementReferences(
     if (!tables.has(target)) tables.set(target, columnTable(target, style))
     return tables.get(target)
   }
+  // Дії цілі — раз на ціль, як і таблиці: команд і дій схема не обмежує.
+  const actions = new Map<ParsedObject, Map<string, string | undefined>>()
+  const actionsOf = (target: ParsedObject) => {
+    let found = actions.get(target)
+    if (found === undefined) {
+      found = actionNames(target)
+      actions.set(target, found)
+    }
+    return found
+  }
   const models = new Map<ParsedObject, ModelNames | undefined>()
   const modelOf = (target: ParsedObject) => {
     if (!models.has(target)) {
@@ -1156,7 +1166,7 @@ function resolveElementReferences(
             ? names?.fields
             : names?.rows.get(section)
         : of === "customAction"
-          ? actionNames(target)
+          ? actionsOf(target)
           : tableOf(target)
     if (table === undefined) continue
     if (!table.has(name)) {
