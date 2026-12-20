@@ -644,6 +644,41 @@ describe("rename cascades into the presentation and the interface kinds", () => 
     expect(elements[5]!.children![0]!.attribute).toBe("total")
   })
 
+  it("renames a custom action named by a command, as action and as requires", async () => {
+    const files = metaFiles({
+      "project.meta.json": project(),
+      [PARTY]: party(
+        {
+          commands: [
+            {
+              id: uuid(741),
+              action: "approve",
+              placement: "bar",
+              title: { uk: "А" },
+            },
+            {
+              id: uuid(742),
+              handler: "notify",
+              requires: "approve",
+              placement: "menu",
+              title: { uk: "Б" },
+            },
+          ],
+        },
+        { customActions: [{ id: uuid(740), name: "approve" }] }
+      ),
+    })
+    const after = await rename(
+      files,
+      { kind: "Catalog", name: "Party", element: ["approve"] },
+      "confirm"
+    )
+    const commands = (presentationOf(after, PARTY) as { commands: Json[] })
+      .commands
+    expect(commands[0]!.action).toBe("confirm")
+    expect(commands[1]!.requires).toBe("confirm")
+  })
+
   it("renames an object in a related list, a subsystem item and a read query", async () => {
     const after = await rename(
       readReferenceDomain(),

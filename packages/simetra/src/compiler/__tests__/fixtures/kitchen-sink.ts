@@ -550,9 +550,9 @@ export function kitchenSink(): Map<string, string> {
       commands: [
         {
           id: uuid(9975),
-          action: "post",
+          action: "approve",
           placement: "bar",
-          title: text("post"),
+          title: text("approve"),
         },
       ],
     },
