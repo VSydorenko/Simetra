@@ -4,6 +4,7 @@
 // лише те, що не експортується.
 import { LIMIT_REASONS, type DataResponse } from "simetra/model"
 import { onDataResponse } from "#instrument"
+import { journal } from "./journal"
 import { guardRequest } from "./request-guard"
 import { requestContextOf } from "./request-context"
 import { getDataHandler, serverHash } from "./runtime"
@@ -26,10 +27,27 @@ async function respond(
     // (`docs/architecture/host-template.md` «Server Function даних»)
     const guard = await guardRequest(request, envelope)
     if (!guard.ok) {
-      return refusal(
+      // Відмова вартового — відповідь, а не збій: `info` (Р-Ж4-7)
+      const code =
         guard.reason === "origin"
-          ? { code: "command.forbidden", reason: LIMIT_REASONS.origin }
-          : { code: "command.unauthenticated" },
+          ? "command.forbidden"
+          : "command.unauthenticated"
+      journal().host(
+        "host.data-refusal",
+        "info",
+        {
+          code,
+          ...(guard.reason === "origin"
+            ? { attributes: { reason: LIMIT_REASONS.origin } }
+            : {}),
+        },
+        undefined,
+        request
+      )
+      return refusal(
+        code === "command.forbidden"
+          ? { code, reason: LIMIT_REASONS.origin }
+          : { code },
         context.requestId
       )
     }
@@ -39,7 +57,7 @@ async function respond(
     )(guard.claims, envelope, guard.origin, context)
   } catch (error) {
     // Текст винятку клієнту не йде
-    console.error("[simetra] data function", error)
+    journal().host("host.data-function", "error", undefined, error, request)
     return refusal({ code: "command.internal" }, context.requestId)
   }
 }

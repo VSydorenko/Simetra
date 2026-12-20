@@ -3,6 +3,7 @@ import type { CommandRuntime } from "./runtime"
 
 export {
   callContextOf,
+  contextFieldsOf,
   createCommandRuntime,
   readRoleOf,
   sessionKind,
@@ -18,6 +19,12 @@ export {
   type Workspace,
 } from "./runtime"
 export { createDataHandler } from "./data-handler"
+export { defaultSink } from "./default-sink"
+export {
+  diagnosticActorOf,
+  diagnosticEventBase,
+  emitDiagnostic,
+} from "./call-scope"
 export {
   type AttachFileInput,
   type CheckUploadInput,

@@ -8,6 +8,7 @@ import {
   randomBytes,
 } from "node:crypto"
 import type { AgentOauthKeys } from "../config"
+import { journal } from "../journal"
 
 export interface ProviderKeys {
   cookieKeys: string[]
@@ -21,9 +22,9 @@ let ephemeral: AgentOauthKeys | undefined
 // й cookie недійсні — клієнт підключається знову; попередження одне на процес
 function ephemeralKeys(): AgentOauthKeys {
   if (ephemeral !== undefined) return ephemeral
-  console.warn(
-    "[simetra] SIMETRA_AGENT_OAUTH_COOKIE_KEYS and SIMETRA_AGENT_OAUTH_SIGNING_KEY are not set: the agent authorization server uses ephemeral process keys, so AI clients must reconnect after a restart"
-  )
+  // Подія несе лише ім'я: текст про змінні й перезапуск клієнтів ШІ був у
+  // рядку журналу, а тепер його місце — розділ журналу host-template (Р-Ж4-6)
+  journal().host("host.agent-oauth-ephemeral-keys", "warn")
   const jwk = generateKeyPairSync("ed25519").privateKey.export({
     format: "jwk",
   })

@@ -11,6 +11,7 @@ import Provider, {
 } from "oidc-provider"
 import { getAuthPool } from "../auth-db"
 import { agentOauthKeys, appOrigin, type AgentOauthKeys } from "../config"
+import { journal } from "../journal"
 import { AGENT_MCP_PATH, agentConnectPath } from "./paths"
 import { providerKeys } from "./keys"
 import { safeFetch, withCimdNormalization } from "./safe-fetch"
@@ -242,10 +243,7 @@ export function createAgentOauthProvider(o: AgentOauthOptions): Provider {
   // Повторне вживання й `/revoke` лишають рядок `agent_grants` живим без цього слухача
   provider.on("grant.revoked", (_ctx: never, grantId: never) => {
     markGrantRevoked(pool, grantId as string).catch((error: unknown) => {
-      console.error(
-        "[simetra] agent oauth: failed to mark a revoked grant",
-        error
-      )
+      journal().host("host.agent-oauth-revoke", "error", undefined, error)
     })
   })
   return provider

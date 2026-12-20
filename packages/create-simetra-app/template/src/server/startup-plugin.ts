@@ -1,4 +1,5 @@
 import { agentOauthKeys, appOrigin, authSecret, signalsConfig } from "./config"
+import { journal } from "./journal"
 import { assertAuthStartable } from "./start-checks"
 import { signingKeyProblem } from "simetra/server/signals"
 
@@ -11,6 +12,9 @@ import { signingKeyProblem } from "simetra/server/signals"
 // слухає порт. Плагін має бути синхронним: Nitro не чекає проміс плагіна, а
 // відхилення проміса процес не зупиняє.
 export default function startupPlugin(): void {
+  // Журнал процесу створюється тут, поза областю виклику: недійсний рівень —
+  // відмова старту, а `journal.full-mode` видається на старті, не з першою подією
+  const log = journal()
   appOrigin()
   authSecret()
   agentOauthKeys()
@@ -21,8 +25,8 @@ export default function startupPlugin(): void {
   // (`docs/architecture/realtime.md` «Токени»)
   const problem = signingKeyProblem(signals.keys)
   if (problem !== undefined) {
-    console.warn(
-      `[simetra] SIMETRA_SIGNALS_KEYS: ${problem}; token routes answer 503 until a key may sign`
-    )
+    // Перелічення без значень; що маршрути токенів відповідають 503, оператор
+    // бачить з розділу журналу host-template (Р-Ж4-6)
+    log.host("host.signals-key", "warn", { attributes: { problem } })
   }
 }

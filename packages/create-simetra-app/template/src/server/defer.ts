@@ -1,4 +1,5 @@
 import { useRequest } from "nitro/context"
+import { journal } from "./journal"
 
 /**
  * Фонова робота поза відповіддю: її беруть і рантайм, і Better Auth
@@ -16,5 +17,7 @@ export function defer(work: Promise<unknown>): void {
     return
   }
   // Платформа без `waitUntil`: робота не губиться, а її збій — у журнал
-  work.catch((error: unknown) => console.error("[simetra] deferred", error))
+  work.catch((error: unknown) =>
+    journal().host("host.deferred", "error", undefined, error)
+  )
 }

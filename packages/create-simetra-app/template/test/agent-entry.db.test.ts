@@ -5,7 +5,7 @@ import {
 } from "@modelcontextprotocol/client"
 import {
   runtimeCatalogSchema,
-  type AgentCallEvent,
+  type DiagnosticEvent,
   type ReadQuery,
 } from "simetra/model"
 import { createAgentToolCatalog, type CommandRuntime } from "simetra/server"
@@ -59,7 +59,7 @@ let mcp: Fetch
 // Вхід застосунку з видами скоупу (Р-F4-4): порт вимагає закріплення сам
 let pinnedMcp: Fetch
 let port: ReturnType<typeof createVerifyAgentToken>
-const events: AgentCallEvent[] = []
+const events: DiagnosticEvent[] = []
 const reads: ReadQuery[] = []
 const hooks: AdapterHooks = {}
 
@@ -113,8 +113,8 @@ beforeAll(async () => {
       resource: RESOURCE,
       authorizationServer: ORIGIN,
       verifyAgentToken,
-      onAgentCall: (event) => {
-        events.push(event)
+      diagnostics: (records) => {
+        for (const { event } of records) events.push(event)
       },
       appOrigin: ORIGIN,
       // Як `loadEntry`: `requestId` дає модуль доступу шаблону
@@ -289,9 +289,14 @@ describe("a granted agent calls the MCP entry", () => {
       // Службові методи (`initialize`, `server/discover`, `tools/list`)
       // події не дають: одна подія — один `tools/call`
       expect(events).toMatchObject([
-        { tool: "describe", status: "ok", sub: l.userId, actor: CLIENT },
+        {
+          name: "agent.call",
+          outcome: "ok",
+          agent: { tool: "describe" },
+          actor: { kind: "agent", userId: l.userId, agentClient: CLIENT },
+        },
       ])
-      expect(events[0]!.pin).toBeUndefined()
+      expect(events[0]!.actor!.pin).toBeUndefined()
     },
     60_000
   )
@@ -333,13 +338,13 @@ describe("a granted agent calls the MCP entry", () => {
       await vi.waitFor(() => expect(events).toHaveLength(1))
       const [event] = events
       expect(event).toMatchObject({
-        tool: "read",
-        status: "ok",
-        rows: 1,
-        sub: l.userId,
-        actor: CLIENT,
+        name: "agent.call",
+        outcome: "ok",
+        agent: { tool: "read" },
+        counts: { rows: 1 },
+        actor: { kind: "agent", userId: l.userId, agentClient: CLIENT },
       })
-      expect(event!.inputHash).toMatch(/^[0-9a-f]{64}$/)
+      expect(event!.agent!.inputHash).toMatch(/^[0-9a-f]{64}$/)
       expect(JSON.stringify(event)).not.toContain(DATA_SENTINEL)
       expect(JSON.stringify(event)).not.toContain(INPUT_SENTINEL)
       expect(JSON.stringify(event)).not.toContain(at(l))
@@ -371,7 +376,7 @@ describe("a granted agent calls the MCP entry", () => {
     const l = await login({ tenant })
     const response = await mcp(describeCall("modern", at(l)))
     expect(response.status).toBe(200)
-    expect(events).toMatchObject([{ pin: tenant }])
+    expect(events).toMatchObject([{ actor: { pin: tenant } }])
   }, 60_000)
 })
 
