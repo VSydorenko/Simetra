@@ -94,6 +94,8 @@ describe("visibleWhen", () => {
       depth === 1
         ? { ...leaf(), bogus: 1 }
         : { not: hostile(depth - 1), bogus: 1 }
+    // Одразу за межею: розбір дав би unrecognized_keys, а не переповнення стеку.
+    expect(rulesOf(hostile(FILTER_DEPTH_MAX + 1))).toEqual(["condition.limits"])
     expect(rulesOf(hostile(5000))).toEqual(["condition.limits"])
   })
 })
