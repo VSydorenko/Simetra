@@ -23,9 +23,11 @@ const MESSAGE =
 export const WRITE_FATE_SELECTORS = [
   {
     // Ліва частина — поле `fate` у будь-якій формі: ім'я з деструктуризації,
-    // `.fate`, `["fate"]`, `?.fate`, під `as`/`!`/`satisfies`.
+    // `.fate`, `["fate"]`, `?.fate`, під `as`/`!`/`satisfies`. `:has` esquery
+    // перевіряє й сам вузол, тож голе ім'я `fate` окремої гілки не потребує
+    // (тест «destructured fate» це тримає).
     selector:
-      "LogicalExpression[operator=/^(?:\\?\\?|\\|\\|)$/][right.value='unknown'] > .left:matches(Identifier[name='fate'], :has(Identifier[name='fate']), :has(Literal[value='fate']))",
+      "LogicalExpression[operator=/^(?:\\?\\?|\\|\\|)$/][right.value='unknown'] > .left:matches(:has(Identifier[name='fate']), :has(Literal[value='fate']))",
     message: MESSAGE,
   },
   {
