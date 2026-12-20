@@ -646,10 +646,10 @@ export function createOverlay(deps: {
   requireRights(): void
   /**
    * Inside the settle `commit` of a scope kind root `create` whose answer
-   * carries the root id R — the id of the one `create` change of the root
-   * object in its `changes`, with or without the answer row — before its
-   * write-back: registers the barrier exception for the pairs of scope R
-   * (P4-B §6.2 rule 4).
+   * carries the root id R — the key of its answer row, or without a row the
+   * id of the one `create` change of the root object in its `changes` —
+   * before its write-back: registers the barrier exception for the pairs of
+   * scope R (P4-B §6.2 rule 4).
    */
   exceptRoot(scope: Key): void
   /** Reads the rights snapshot for that requirement; called after the `commit`. */
@@ -1780,11 +1780,12 @@ export function createOverlay(deps: {
       throw new Error("unreachable: positional schema of decodeRun")
     // Корінь з відомим id: виняток бар'єра скоупу R — до write-back, щоб
     // рядок R не судив знімок, у якого R ще немає (§6.2, правило 4). Ключ
-    // винятку — id кореня з `changes` відповіді (`attempt.key`, §5.8), і
-    // без рядка відповіді: R чекає знімка, а не відмовляє. Не рівно одна
-    // зміна `create` кореня — винятку немає; локальний ключ слота — лише
-    // адреса журналу.
-    if (entry.root && attempt.key !== undefined) deps.exceptRoot(attempt.key)
+    // винятку — ключ рядка відповіді; без рядка — id єдиної зміни `create`
+    // кореня з `changes` (`attempt.key`, §5.8): R чекає знімка, а не
+    // відмовляє. Без рядка й не рівно одна така зміна — винятку немає;
+    // локальний ключ слота — лише адреса журналу.
+    const root = row !== undefined ? row.key : attempt.key
+    if (entry.root && root !== undefined) deps.exceptRoot(root)
     const skipped =
       answer === undefined || row === undefined
         ? undefined

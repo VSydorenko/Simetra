@@ -2448,19 +2448,24 @@ describe("the root create exception (§6.2 rule 4)", () => {
     }
   )
 
-  // Рядок відповіді є, а `changes` не дають рівно однієї зміни `create`
-  // кореня: винятку немає й за ключем рядка (рішення архітекторки 19.12).
-  it("a root create with its answer row and two create changes of the root: no exception by the row key either", async () => {
+  // Рядок відповіді є: ключ винятку — ключ рядка, хоч `changes` і не дають
+  // рівно однієї зміни `create` кореня (рішення архітекторки 19.12).
+  it("a root create with its answer row and two create changes of the root: the exception by the row key", async () => {
     const h = await opened()
     const { r, slot, result } = await rootAnswered(h, TWO_CREATES, {
       rows: true,
     })
-    // Рядок відповіді не дає ключа: `key` лише з `changes` (§5.8).
-    expect(result).toMatchObject({ key: undefined })
-    for (const scope of [r, SECOND, slot])
+    // Проєкція `key` результату — лише з `changes` (§5.8).
+    expect(result).toMatchObject({
+      key: undefined,
+      rows: [expect.objectContaining({ key: r })],
+    })
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
+    for (const scope of [SECOND, slot])
       expect(canOf(h.core, "read", ORG, { scope })).toBe("denied")
     h.fake.releaseRights()
     await settle()
+    // Підтвердження `known` без R знімає виняток.
     for (const scope of [r, SECOND, slot])
       expect(canOf(h.core, "read", ORG, { scope })).toBe("denied")
   })
