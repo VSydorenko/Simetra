@@ -93,6 +93,24 @@ case (`AGENTS.md`, principle 8; the rule and its trigger: agent-kit
 mutation (remove the rule → red). A test that scans source is the fallback
 only where neither can state the rule.
 
+**A guard test** (a test that scans source) follows one contract:
+
+- it finds its target by symbol through the type checker (aliases, re-exports,
+  wrappers), never by name or text;
+- it judges against a list of what is allowed, not a list of what is banned;
+- it has a positive control: files scanned > 0 and targets found > 0;
+- it derives its inventory (entries, anchors, helpers) from the code; a
+  hand-written list holds only exceptions, each with its reason;
+- a header comment states its guarantee boundary and threat model: it catches
+  an accidental regression, not a deliberate bypass written in this repo, so a
+  bypass built on purpose in a scratch file is not a major finding;
+- the third bypass of the same class ends the rounds: write the boundary down
+  and open an issue for the mechanism.
+
+A rule that several blocks of a lint config set over the same files has a test
+of the effective config (`calculateConfigForFile`) on a sample file of each
+zone.
+
 | Behaviour | Level |
 | --- | --- |
 | metamodel, compiler stages, contracts, diagnostics, rendered SQL text | unit (`*.test.ts`) |
