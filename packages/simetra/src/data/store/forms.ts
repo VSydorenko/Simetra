@@ -74,11 +74,12 @@ function canonical(value: unknown): string {
 
 /**
  * Validates a view spec and gives its form. Every refusal comes here, before
- * any request: an unknown object or section and a bad `include` are
- * `TypeError`; a `full` filter or order the core cannot evaluate is
- * `DataError` / `CommandFailure` from the evaluator.
+ * any request: an unknown object or section, a bad `include` and a `kind`
+ * outside the kinds of a view are a `DataError` of their code; a `full` filter
+ * or order the core cannot evaluate is `DataError` / `CommandFailure` from the
+ * evaluator.
  */
-export function formOf(ctx: FormContext, spec: ViewSpec): Form | undefined {
+export function formOf(ctx: FormContext, spec: ViewSpec): Form {
   const object = ctx.objectOf(spec.object)
   const { entry } = object
   const all = () => true
@@ -183,5 +184,12 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form | undefined {
         include,
       }
     }
+    // Вигляд із JS чи через каст: `kind` поза набором. Значення `kind` у
+    // `what` не йде — це вхід викликача (Р-871-10).
+    default:
+      throw new DataError(
+        "data.view-spec-invalid",
+        what`a view spec has a kind outside the kinds of a view`
+      )
   }
 }

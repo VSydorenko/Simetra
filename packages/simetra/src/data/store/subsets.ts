@@ -237,9 +237,11 @@ export interface SubsetRegistry {
   forgetChannel(channel: string): void
   /** The held subset of a form, if any; throws on a refused form as `view` does. */
   find(spec: ViewSpec): Subset | undefined
-  /** The validated form of a spec; throws on a refused form as `view` does. */
-  /** `undefined` for a `kind` outside the set of forms (a snapshot is outside input). */
-  formOf(spec: ViewSpec): Form | undefined
+  /**
+   * The validated form of a spec. Throws a `DataError` on a refused form as
+   * `view` does, also `data.view-spec-invalid` for a `kind` outside the kinds.
+   */
+  formOf(spec: ViewSpec): Form
   /**
    * Creates the held subset of a form from a core snapshot, loaded and ready,
    * and owns its rows (the hydration, inside its `commit`). The snapshot holds
@@ -574,14 +576,6 @@ export function required<T>(value: T | undefined, what: string): T {
 let pageGenerations = 0
 
 export function createRegistry(ctx: RegistryContext): SubsetRegistry {
-  // Вигляд із типізованого виклику має відомий `kind`: `undefined` лише для
-  // знімка SSR, який перевіряє `parseSnapshot`.
-  const knownForm = (spec: ViewSpec): Form => {
-    const form = formOf(ctx, spec)
-    if (form === undefined)
-      throw new Error("unreachable: a view spec of an unknown kind")
-    return form
-  }
   const { session, limits, ops, rowViews } = ctx
   const subsets = new Map<string, Subset>()
   let nextTargetId = 0
@@ -1711,7 +1705,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   return {
     view(spec) {
       if (isClosed()) return closedHandle()
-      const form = knownForm(spec)
+      const form = formOf(ctx, spec)
       const found = handles.get(form.specKey)
       if (found !== undefined) {
         handles.delete(form.specKey)
@@ -1736,7 +1730,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       // відмови тут `acquire` тримав би вигляд після закриття, а `load`, якому
       // шлюз відмовляє, не осідає — обіцянка не виконалась би.
       if (ctx.closed()) return Promise.resolve()
-      const s = acquire(knownForm(spec))
+      const s = acquire(formOf(ctx, spec))
       if (s.listeners.size === 0) {
         s.preloads++
         if (s.releaseTimer !== undefined) clearTimeout(s.releaseTimer)
@@ -1756,7 +1750,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
 
     subsets: () => subsets.values(),
     snapshotOf,
-    find: (spec) => subsets.get(knownForm(spec).specKey),
+    find: (spec) => subsets.get(formOf(ctx, spec).specKey),
     formOf: (spec) => formOf(ctx, spec),
     load,
 

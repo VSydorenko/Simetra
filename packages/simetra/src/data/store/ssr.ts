@@ -546,15 +546,12 @@ export function parseSnapshot(
   for (const raw of subsets as unknown[]) {
     if (!isRecord(raw) || !isRecord(raw.spec)) return bad(what`a view`)
     const sub = raw as unknown as SubsetSnapshot
-    let made: Form | undefined
+    let form: Form
     try {
-      made = ctx.registry.formOf(sub.spec)
+      form = ctx.registry.formOf(sub.spec)
     } catch {
       return bad(what`a view form`)
     }
-    // `kind` знімка поза набором форм: `formOf` повертає `undefined`; без цієї перевірки `specKey` дав би нативний `TypeError`.
-    if (made === undefined) return bad(what`a view form`)
-    const form = made
     if (forms.has(form.specKey)) return bad(what`a view twice`)
     forms.set(form.specKey, { form, raw: sub })
     const { spec } = form

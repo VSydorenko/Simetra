@@ -466,6 +466,27 @@ describe("card", () => {
   })
 })
 
+describe("a view spec of an unknown kind", () => {
+  it("is refused by view and preload with data.view-spec-invalid, naming no kind", async () => {
+    const { core } = setup()
+    const spec = {
+      kind: "KIND-FROM-CALLER",
+      object: TASK,
+    } as unknown as ViewSpec
+    let error: unknown
+    try {
+      core.view(spec)
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toMatchObject({ code: "data.view-spec-invalid" })
+    expect((error as Error).message).not.toContain("KIND-FROM-CALLER")
+    expect(() => void core.preload(spec)).toThrow(
+      expect.objectContaining({ code: "data.view-spec-invalid" })
+    )
+  })
+})
+
 describe("section", () => {
   const lines = [{ ref: key(901), qty: 1, lineNumber: 1 }]
 

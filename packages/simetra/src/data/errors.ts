@@ -107,6 +107,11 @@ export const DATA_ERROR_TEXT = {
     rule: "A tabular section is one of the sections of its object.",
     fix: "Pass the name of a section the object declares (the section of a form, the section of addLine, updateLine, removeLine).",
   },
+  "data.view-spec-invalid": {
+    channel: "caller",
+    rule: "A view takes a ViewSpec of one of the kinds keys, card, section, full or window.",
+    fix: "Build the spec through the ViewSpec type of simetra/data, with one of those kinds.",
+  },
   "data.unknown-attribute": {
     channel: "caller",
     rule: "A field in values is an attribute the object declares.",

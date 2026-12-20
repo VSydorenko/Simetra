@@ -317,6 +317,7 @@ undefined`, `cancel: () => void`, `dismiss: () => void`. Значення й
 | Код | Правило |
 | --- | --- |
 | `data.unknown-object` | Ім'я об'єкта — з каталогу: записувач, вигляд, `sources.override`, `residency`, `perform`. Замінює `data.perform-unknown-object` |
+| `data.view-spec-invalid` | `view`, `preload` і форма беруть `ViewSpec` одного з видів `keys`, `card`, `section`, `full`, `window` (`kind` поза набором — виклик із JS чи через каст) |
 | `data.unknown-section` | ТЧ — з об'єкта: форма ТЧ, дельта рядка |
 | `data.unknown-attribute` | Поле — з об'єкта: `update`, `create`, дельта рядка. `markDeletion` імен полів не несе |
 | `data.include-not-ref` | `include` називає одноцільовий `Ref` на об'єкт клієнтського каталогу (ціль поза каталогом — законний вихід компілятора, теж цей код) |
