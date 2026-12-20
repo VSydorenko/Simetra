@@ -19,7 +19,7 @@ import {
   serverFunctionPort,
 } from "../adapter"
 import { createWriter } from "../data-writer"
-import { DataError, ident, what } from "../errors"
+import { DataError, count, ident, what } from "../errors"
 import { createCore, limitsOf } from "../store/core"
 import { createCoreSource, createReadLimiter } from "../store/source"
 import {
@@ -272,14 +272,21 @@ const isSessionChanged = (error: CommandError) =>
 export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   const parsed = clientCatalogSchema.safeParse(options.catalog)
   if (!parsed.success) {
-    // Лише шляхи: значення каталогу в `what` не йдуть (Р-871-5).
-    const paths = parsed.error.issues
-      .slice(0, 5)
-      .map((issue) => issue.path.join(".") || "(root)")
-      .join(", ")
+    // Лише шляхи (імена полів схеми й індекси): значення каталогу в `what`
+    // не йдуть (Р-871-5).
+    let paths = what``
+    parsed.error.issues.slice(0, 5).forEach((issue, at) => {
+      let path = what``
+      for (const segment of issue.path) {
+        if (typeof segment === "number") path = what`${path}[${count(segment)}]`
+        else if (typeof segment === "string")
+          path = what`${path}/${ident(segment)}`
+      }
+      paths = at === 0 ? path : what`${paths}, ${path}`
+    })
     throw new DataError(
       "data.catalog-invalid",
-      what`createDataRuntime: the catalog fails clientCatalogSchema at ${ident(paths)}`
+      what`createDataRuntime: the catalog fails clientCatalogSchema at ${paths}`
     )
   }
   const catalog = parsed.data

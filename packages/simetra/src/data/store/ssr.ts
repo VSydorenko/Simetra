@@ -314,8 +314,6 @@ const bad = (part: What): never => {
   )
 }
 
-const unknownKind = (form: Form | undefined) => form
-
 const isRecord = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x)
 
@@ -554,10 +552,9 @@ export function parseSnapshot(
     } catch {
       return bad(what`a view form`)
     }
-    // `kind` знімка поза набором форм: `formOf` не кидає, а повертає
-    // `undefined`; без цієї перевірки `specKey` дав би нативний `TypeError`.
-    const form = unknownKind(made)
-    if (form === undefined) return bad(what`a view form`)
+    // `kind` знімка поза набором форм: `formOf` повертає `undefined`; без цієї перевірки `specKey` дав би нативний `TypeError`.
+    if (made === undefined) return bad(what`a view form`)
+    const form = made
     if (forms.has(form.specKey)) return bad(what`a view twice`)
     forms.set(form.specKey, { form, raw: sub })
     const { spec } = form

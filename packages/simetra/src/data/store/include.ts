@@ -46,11 +46,15 @@ export function includeSteps(
         what`view of ${ident(object)}: include names ${ident(attribute)}, which is not a single-target Ref`
       )
     }
-    // Ціль `Ref` поза каталогом — правило каталогу: його судить
-    // `clientCatalogSchema`, до вхідного виклику це не доходить.
+    // Ціль `Ref` поза клієнтським каталогом — законний вихід компілятора
+    // (об'єкт без контракту): приєднувати її нема до чого.
     const target = index.byId.get(ref.object)
-    if (target === undefined)
-      throw new Error("unreachable: a Ref target outside the catalog")
+    if (target === undefined) {
+      throw new DataError(
+        "data.include-not-ref",
+        what`view of ${ident(object)}: include names ${ident(attribute)}, whose Ref target is not in the client catalog`
+      )
+    }
     return {
       attribute,
       target: `${target.kind}.${target.name}`,

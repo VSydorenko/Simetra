@@ -110,7 +110,7 @@ describe("createDataRuntime", () => {
       error = caught
     }
     expect(error).toMatchObject({ code: "data.catalog-invalid" })
-    expect((error as Error).message).toContain("objects.0.scopeColumn")
+    expect((error as Error).message).toContain("/objects[0]/scopeColumn")
     expect((error as Error).message).not.toContain("VALUE-NOT-FOR-WHAT")
   })
 

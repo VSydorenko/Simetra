@@ -114,8 +114,8 @@ export const DATA_ERROR_TEXT = {
   },
   "data.include-not-ref": {
     channel: "caller",
-    rule: "An include names a field that is a single-target Ref of the object.",
-    fix: "Put in include only the names of Ref fields of the object with one target (ref, not allowedTypes).",
+    rule: "An include names a single-target Ref to an object of the client catalog.",
+    fix: "Put in include only fields whose target is in the client catalog: Ref fields with one target (ref, not allowedTypes).",
   },
   "data.field-not-writable": {
     channel: "caller",

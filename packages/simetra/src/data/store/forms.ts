@@ -78,7 +78,7 @@ function canonical(value: unknown): string {
  * `TypeError`; a `full` filter or order the core cannot evaluate is
  * `DataError` / `CommandFailure` from the evaluator.
  */
-export function formOf(ctx: FormContext, spec: ViewSpec): Form {
+export function formOf(ctx: FormContext, spec: ViewSpec): Form | undefined {
   const object = ctx.objectOf(spec.object)
   const { entry } = object
   const all = () => true

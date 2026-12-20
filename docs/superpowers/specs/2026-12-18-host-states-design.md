@@ -319,7 +319,7 @@ undefined`, `cancel: () => void`, `dismiss: () => void`. Значення й
 | `data.unknown-object` | Ім'я об'єкта — з каталогу: записувач, вигляд, `sources.override`, `residency`, `perform`. Замінює `data.perform-unknown-object` |
 | `data.unknown-section` | ТЧ — з об'єкта: форма ТЧ, дельта рядка |
 | `data.unknown-attribute` | Поле — з об'єкта: `update`, `create`, дельта рядка. `markDeletion` імен полів не несе |
-| `data.include-not-ref` | `include` називає поле, що є одноцільовим `Ref` (ціль поза каталогом — правило каталогу, нижче) |
+| `data.include-not-ref` | `include` називає одноцільовий `Ref` на об'єкт клієнтського каталогу (ціль поза каталогом — законний вихід компілятора, теж цей код) |
 | `data.field-not-writable` | `values` називає лише поля, які дія пише: шапка — не ключ, не версія, не поле без гранту; рядок ТЧ — не ключ, не власник, не номер, лише поле, яке рядок бере і яке `updateLine` змінює |
 | `data.base-values-incomplete` | `baseValues` покриває кожне поле `values` (`update`, `updateLine`) |
 | `data.creator-member-not-taken` | `creatorMember` — лише для кореня з творцем |
@@ -346,9 +346,8 @@ undefined`, `cancel: () => void`, `dismiss: () => void`. Значення й
 `Error("unreachable: …")`: операцію будує записувач після перевірки імен, а
 вхід викликача знімається один раз на публічній межі (П4-B §7.1).
 Колонка скоупу без поля — правило каталогу: відмова `clientCatalogSchema`
-(`model/runtime/client-catalog.ts`, разом з перевіркою «ціль `Ref` — об'єкт
-каталогу»), не код T4; у `object-store.ts` і `include.ts` для цього лишається
-`Error("unreachable: …")`.
+(`model/runtime/client-catalog.ts`), не код T4; у `object-store.ts` для цього
+лишається `Error("unreachable: …")`.
 
 **Класифікатори читання.** Відмову, що осідає у `view.error` чи спробу
 (`errorOf`, `failureOf`, `isMappingRefusal`), `DataError` вважається лише за
