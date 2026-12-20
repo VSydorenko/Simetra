@@ -368,6 +368,25 @@ describe("core model self-check", () => {
     }
   )
 
+  // `fate-ignored` над відповіддю, що дійшла з `applied` (`internal` після
+  // коміту): код не повторюваний, тож `retry` немає й під дефектом — ловить
+  // суддя стану (`failed` замість `unknown`). Насіння 1 — перший такий прогін.
+  it("turns red with fate-ignored over a delivered applied answer", async () => {
+    const result = await fc.check(property(["fate-ignored"], true), {
+      numRuns: SELF_CHECK_RUNS,
+      seed: 1,
+      endOnFailure: true,
+      ...interruptWithin(BUDGET_MS),
+    })
+    expect(result.failed).toBe(true)
+    expect(result.errorInstance).toBeInstanceOf(ModelFailure)
+    const message = (result.errorInstance as Error).message
+    expect(message).toMatch(/"how":"internal".*mutation failed, model unknown/)
+    // Контроль: той самий прогін без дефекту зелений.
+    const [steps, preloaded, profile] = result.counterexample!
+    await modelRun(runModel(steps, preloaded, profile, [], true))
+  })
+
   // `retry-pause` — названий стан О3 лише доти, доки пауза скінченна: пауза, що
   // не кінчається в межах часу моделі, червонить О3, а не лишається умовою.
   it("turns O3 red when the retry pause of a discarded load never ends", async () => {
