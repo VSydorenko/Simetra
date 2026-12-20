@@ -1,7 +1,13 @@
 import type { CommandError } from "simetra/model"
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import type { RowViews } from "../snapshot"
-import type { FieldMutation, Mutation, RowView, ViewSpec } from "../types"
+import type {
+  FieldMutation,
+  Mutation,
+  RowMutation,
+  RowView,
+  ViewSpec,
+} from "../types"
 import {
   ORG,
   TASK,
@@ -201,6 +207,28 @@ describe("RowMutation: the actions of each state in each row variant (§5.2)", (
     expect(mutationOf(queued)!.cancel).toBeUndefined()
     h.port.release()
     await settle()
+  })
+})
+
+describe("RowMutation<S>: the type carries only the actions of its variant (§5.2)", () => {
+  type In<S extends "live" | "hidden" | "removed", M> = Extract<
+    RowMutation<S>,
+    { state: M }
+  >
+
+  it("live: failed has retry, conflict has overwrite", () => {
+    expectTypeOf<In<"live", "failed">>().toHaveProperty("retry")
+    expectTypeOf<In<"live", "conflict">>().toHaveProperty("overwrite")
+  })
+
+  it("hidden: no retry, no overwrite", () => {
+    expectTypeOf<In<"hidden", "failed">>().not.toHaveProperty("retry")
+    expectTypeOf<In<"hidden", "conflict">>().not.toHaveProperty("overwrite")
+  })
+
+  it("removed: no retry, no overwrite", () => {
+    expectTypeOf<In<"removed", "failed">>().not.toHaveProperty("retry")
+    expectTypeOf<In<"removed", "conflict">>().not.toHaveProperty("overwrite")
   })
 })
 
@@ -444,16 +472,7 @@ describe("the type keeps the values of a hidden row out of reach (І-870-1)", ()
   const check = (view: RowView) => {
     // @ts-expect-error `values` є лише у варіантах зі значеннями (§5.1).
     expect(view.values).toBeUndefined()
-    if (view.state === "hidden" || view.state === "removed") {
-      // @ts-expect-error варіант без значень не має `values`.
-      void view.values
-      // @ts-expect-error … ні `version`,
-      void view.version
-      // @ts-expect-error … ні `fields`,
-      void view.fields
-      // @ts-expect-error … ні `refs`.
-      void view.refs
-    } else {
+    if (view.state !== "hidden" && view.state !== "removed") {
       expectTypeOf(view.values).toEqualTypeOf<
         Readonly<Record<string, unknown>>
       >()
@@ -461,7 +480,29 @@ describe("the type keeps the values of a hidden row out of reach (І-870-1)", ()
     }
   }
 
-  it("values, version, fields and refs need narrowing; hidden and removed have none", () => {
+  it("values, version, fields and refs need narrowing", () => {
     check(Object.freeze({ key: K, state: "hidden" as const }))
+  })
+
+  // Кожен варіант окремо: перевірка над `hidden | removed` пройшла б, навіть
+  // якби член мав лише один із них.
+  it("hidden has none of the members of values", () => {
+    type Hidden = Extract<RowView, { state: "hidden" }>
+    expectTypeOf<Hidden>().not.toHaveProperty("values")
+    expectTypeOf<Hidden>().not.toHaveProperty("version")
+    expectTypeOf<Hidden>().not.toHaveProperty("fields")
+    expectTypeOf<Hidden>().not.toHaveProperty("staleFields")
+    expectTypeOf<Hidden>().not.toHaveProperty("refs")
+    expectTypeOf<Hidden>().not.toHaveProperty("stale")
+  })
+
+  it("removed has none of the members of values", () => {
+    type Removed = Extract<RowView, { state: "removed" }>
+    expectTypeOf<Removed>().not.toHaveProperty("values")
+    expectTypeOf<Removed>().not.toHaveProperty("version")
+    expectTypeOf<Removed>().not.toHaveProperty("fields")
+    expectTypeOf<Removed>().not.toHaveProperty("staleFields")
+    expectTypeOf<Removed>().not.toHaveProperty("refs")
+    expectTypeOf<Removed>().not.toHaveProperty("stale")
   })
 })
