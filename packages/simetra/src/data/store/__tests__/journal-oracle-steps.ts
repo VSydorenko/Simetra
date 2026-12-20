@@ -31,6 +31,11 @@ export type AnswerHow =
   | "unavailable"
   /** The fake commits, then no answer (`unknown`): written. */
   | "committed"
+  /**
+   * The fake commits, then the answer fails to build: `command.internal`
+   * with `applied`, delivered — written, the state `unknown`.
+   */
+  | "applied"
   /** The kernel hash turns foreign, `command.stale-client`. */
   | "stale"
 
@@ -87,10 +92,12 @@ export type Step =
 const anyField = fc.constantFrom<Field>(...FIELDS)
 const valueOf = (field: Field) => fc.constantFrom(...VALUES[field])
 const anyKey = fc.nat(2)
+// Третє `ok` стало `applied` на місці: та сама кількість варіантів, тож
+// закріплене насіння дає ті самі кроки.
 const anyHow = fc.constantFrom<AnswerHow>(
   "ok",
   "ok",
-  "ok",
+  "applied",
   "failed",
   "conflict",
   "conflict",

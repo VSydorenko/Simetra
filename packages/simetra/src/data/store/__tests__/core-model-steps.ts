@@ -251,8 +251,14 @@ export type How = "ok" | "stale" | "forbidden" | "missing" | "unavailable"
 export type SignalOp =
   "create" | "update" | "markDeletion" | "delete" | "invalidate" | "garbage"
 
-/** How the model answers a held `run`. */
-export type RunHow = "ok" | "conflict" | "forbidden" | "unavailable"
+/**
+ * How the model answers a held `run`: `busy` — a refusal from a rolled-back
+ * transaction (`not_applied`, retryable); `internal` — the write commits,
+ * then the answer fails to build (`applied`, delivered); `unavailable` — no
+ * answer, before the commit (`at` 0) or after it.
+ */
+export type RunHow =
+  "ok" | "conflict" | "forbidden" | "busy" | "internal" | "unavailable"
 
 export type Step =
   | { t: "sub"; v: number }
@@ -560,7 +566,11 @@ export const STEP_ENTRIES: fc.WeightedArbitrary<Step>[] = [
     [
       ["ok", 10],
       ["conflict", 3],
-      ["forbidden", 3],
+      // Частка `forbidden` поділена на місці: сума ваг і межі решти ті самі,
+      // тож закріплене насіння дає ті самі кроки.
+      ["forbidden", 1],
+      ["busy", 1],
+      ["internal", 1],
       ["unavailable", 4],
     ] as const
   ).map(([how, weight]) => ({
@@ -853,7 +863,9 @@ export const WRITE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
     [
       ["ok", 24],
       ["conflict", 8],
-      ["forbidden", 4],
+      ["forbidden", 2],
+      ["busy", 1],
+      ["internal", 1],
       ["unavailable", 8],
     ] as const
   ).map(([how, weight]) => ({

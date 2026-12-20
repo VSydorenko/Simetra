@@ -58,6 +58,14 @@ export function refusedRun(
   return { ...error, fate: wireFate(fact) }
 }
 
+/** The refusal codes of the model servers' answers. */
+export const CODE_OF = {
+  forbidden: "command.forbidden",
+  busy: "command.busy",
+  unavailable: "command.unavailable",
+  internal: "command.internal",
+} as const
+
 /** The oracle runner's own record of a `run` it ended (the fact its wire fate came from). */
 export const heardRun = (attempt: ModelAttempt | undefined, fact: RunFact) =>
   note(attempt, fact)

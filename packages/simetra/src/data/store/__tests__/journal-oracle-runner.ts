@@ -813,6 +813,8 @@ export async function createJournalRun(options: JournalRunOptions) {
     // Обрив після `COMMIT`: запис є, ядро чує `unknown`.
     if (how === "committed")
       return refuse({ code: "command.unavailable" }, true)
+    // Відповідь після `COMMIT` не зібралась: доходить `applied` (Р-880-2).
+    if (how === "applied") return refuse({ code: "command.internal" })
     run.outcome = "ok"
     notify("answered", run)
     resolve(value)

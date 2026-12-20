@@ -105,6 +105,7 @@ import {
 import { coreJournalJudges } from "./core-model-judged"
 import {
   answeredOk,
+  CODE_OF,
   judgedState,
   judgeRowActions,
   refusedRun,
@@ -2110,20 +2111,21 @@ export async function runModelOn(
       })
       return
     }
-    if (how === "forbidden") {
-      refuse({ code: "command.forbidden" })
-      return
-    }
-    // `unavailable` — обрив після `COMMIT` (через раз) чи до нього.
-    if (how === "unavailable" && at === 0) {
-      refuse({ code: "command.unavailable" })
+    // Відмова з відкатом чи обрив до `COMMIT`; після нього — обрив чи
+    // відповідь, що не зібралась (`internal`, `applied`).
+    if (
+      how === "forbidden" ||
+      how === "busy" ||
+      (how === "unavailable" && !at)
+    ) {
+      refuse({ code: CODE_OF[how] })
       return
     }
     fake.server.run(held.request).then(
       (value) => {
         judges?.wrote(held.arrived)
-        if (how === "unavailable") {
-          refuse({ code: "command.unavailable" }, true)
+        if (how === "unavailable" || how === "internal") {
+          refuse({ code: CODE_OF[how] }, true)
           return
         }
         answeredOk(attempt)

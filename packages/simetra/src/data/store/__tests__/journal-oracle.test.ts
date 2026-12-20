@@ -765,6 +765,22 @@ describe("journal model (Б0 #864): a step credits only its own judgements", () 
     expect([...creditsOf(made(5, second), () => marks)]).toEqual([])
   })
 
+  // Відповідь після `COMMIT`, що не зібралась, доходить з `applied` (Р-880-2):
+  // стан `unknown` (В5) судиться вимогливо, як і обрив. Поза SCENARIOS:
+  // новий сценарій зсунув би закріплений прогін генератора.
+  it("В5: a delivered command.internal applied is judged unknown", async () => {
+    resetJournalJudgements()
+    await runJournal(
+      [
+        { t: "drain" },
+        { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+        { t: "answer", pick: 0, how: "applied" },
+      ],
+      false
+    )
+    expect(judgementsOf("В5").demanding).toBeGreaterThan(0)
+  })
+
   // `run` нової спроби `retry` приходить у самій дії: його судження дроту —
   // над новою спробою, тож відмова першої (В1) його не бере.
   it("В1: the wire of the retry's run is not the refused attempt's", async () => {
