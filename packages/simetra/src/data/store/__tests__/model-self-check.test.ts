@@ -80,6 +80,7 @@ const DEFECTS: readonly DefectFlag[] = [
   "settle-separate-commit",
   "write-back-lifts-hidden",
   "answer-after-cancel",
+  "fate-ignored",
   "hidden-values-in-snapshot",
   "hydrate-without-revalidate",
   "stale-mark-lifts",
@@ -124,6 +125,9 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   "settle-separate-commit": /the run row shown with its mutation pending/,
   "write-back-lifts-hidden": /after hide without a later read/,
   "answer-after-cancel": /a cancelled attempt settled with a row/,
+  // Доля запису (#880): повтор над записом, що стоїть, — суддя долі, а не
+  // ширша звірка стану відмови.
+  "fate-ignored": /(retry offered|a second run) after an applied effect/,
   // Перегідратація: знімок і звірка.
   "hidden-values-in-snapshot": /snapshot: a hidden slot carries values/,
   "hydrate-without-revalidate": /after hydrate: view \d+ .*(server|hidden)/,
@@ -200,6 +204,10 @@ const SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
   // Вікно спокою О4 відкрите (вкладка прихована, нічого в польоті) раніше, ніж
   // наявна перевірка планувальника бачить такт.
   "scheduler-fires-hidden": 4,
+  // Перша відмова без відповіді — після запису (`at` ≠ 0): дефект видно
+  // повтором над записом, що стоїть, раніше, ніж звіркою стану відмови без
+  // запису (знайдено пошуком насіння 1–55).
+  "fate-ignored": 39,
 }
 
 // Явний контрприклад самотесту: мутацію знаходить лише вузька послідовність, яку

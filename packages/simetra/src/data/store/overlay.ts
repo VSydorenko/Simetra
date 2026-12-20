@@ -736,6 +736,10 @@ export function createOverlay(deps: {
   // Дефект самотесту: відповідь скасованої спроби пишеться — і токеном
   // сесії, бо токен спроби її вже не пропустив би.
   const afterCancel = () => defects.has("answer-after-cancel")
+  // Дефект самотесту: стан і `retry` відмови не читають долі — кожна
+  // відмова для них `not_applied`.
+  const judged = (error: CommandError): CommandError =>
+    defects.has("fate-ignored") ? { ...error, fate: "not_applied" } : error
   const tokenOf = (attempt: Attempt) =>
     afterCancel() ? session.token() : attempt.token
   // Індекс журналу — черга ключа (§7.1): записи ключа в порядку викликів і
@@ -1949,7 +1953,7 @@ export function createOverlay(deps: {
       unlease(attempt)
       return
     }
-    const policy = policyOf(error)
+    const policy = policyOf(judged(error))
     if (policy.state === "closed") {
       // `session-changed` закриває рантайм; без нього (ядро саме) запис
       // просто не лишається висіти в журналі — вихід без дії користувача.
@@ -1972,7 +1976,7 @@ export function createOverlay(deps: {
     // відмовою `version` спроба з базою має один повтор.
     if (
       !local &&
-      fateOf(error) === "not_applied" &&
+      fateOf(judged(error)) === "not_applied" &&
       error.code === "command.conflict" &&
       error.reason === "version" &&
       entry.based &&
@@ -2586,7 +2590,7 @@ export function createOverlay(deps: {
         return withValues
           ? {
               retry:
-                entry.values === undefined || !retryable(entry.error!)
+                entry.values === undefined || !retryable(judged(entry.error!))
                   ? undefined
                   : () => retry(entry, attempt),
               cancel: cancelIt,
@@ -2749,7 +2753,7 @@ export function createOverlay(deps: {
       !held(entry, attempt) ||
       entry.state !== "failed" ||
       entry.values === undefined ||
-      !retryable(entry.error!) ||
+      !retryable(judged(entry.error!)) ||
       e?.stale.hidden !== undefined ||
       e?.removed !== undefined ||
       admitted.answer === "refuse"
