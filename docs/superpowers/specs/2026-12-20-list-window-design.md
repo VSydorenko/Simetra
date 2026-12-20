@@ -2,7 +2,7 @@
 
 Issue: #206 (вікно), #602 (межі службових мап) — статус у GitHub (`track`), не в цьому файлі
 Glossary: [жива мутація](../../GLOSSARY.md), [правило стабільності](../../GLOSSARY.md) · ADR: [ADR-0075](../../adr/0075-list-strategies-from-metadata.md), [ADR-0079](../../adr/0079-own-t4-data-core.md), [ADR-0080](../../adr/0080-visual-stability-invariant.md), [ADR-0091](../../adr/0091-m3-thin-slice-scale-later.md), [ADR-0153](../../adr/0153-sync-kernel-stops-after-sk-3.md)
-Mechanisms touched: ядро даних T4 — сховища й власність рядка, реєстр виглядів, вікно `useRows`, журнал мутацій, SSR-гідратація ([ядро даних клієнта](../../architecture/client-data.md)); службові мапи ядра синхронізації ([спека ядра](2026-11-23-t4-sync-kernel-design.md) §5.11); список T5 (`ui/list/virtual-list.ts`, `ui/list/list-host.ts`)
+Mechanisms touched: ядро даних T4 — сховища й власність рядка, реєстр виглядів, вікно `useRows`, журнал мутацій, SSR-гідратація ([ядро даних клієнта](../../architecture/client-data.md)); службові мапи ядра даних (§5.5); список T5 (`ui/list/virtual-list.ts`, `ui/list/list-host.ts`)
 Історичне джерело правил: `47363adfc:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §6.1–§6.4, §6.6, §11 (інв. 15, 26), §12
 
 ## 1. Мета
