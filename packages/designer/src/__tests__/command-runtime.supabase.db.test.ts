@@ -93,7 +93,7 @@ describe("command runtime over the engine target", () => {
     )
     expect(
       await refusal(pooled.run(sessionOf(randomUUID()), createGauge(id)))
-    ).toEqual({ code: "command.unauthenticated" })
+    ).toEqual({ code: "command.unauthenticated", fate: "not_applied" })
   })
 
   // Роль і claims команди — `SET LOCAL` і `set_config(…, true)`: після

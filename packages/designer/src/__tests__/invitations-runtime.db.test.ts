@@ -105,10 +105,12 @@ describe("invitations through the runtime", () => {
         let invitee = ""
         let viewer = ""
         let stranger = ""
+        let late = ""
         await seedUnderMaintenance(owner, async () => {
           invitee = await signUp(owner)
           viewer = await signUp(owner)
           stranger = await signUp(owner)
+          late = await signUp(owner)
         })
         await withRuntimeLogin(
           url,
@@ -314,6 +316,41 @@ describe("invitations through the runtime", () => {
               expect(await memberUser(twice.member)).toEqual([null])
               expect(await pending(twice.member)).toBe(1)
               expect(await failedOf(stranger)).toHaveLength(FAILED_LIMIT)
+
+              // Набір видачі змінився: запис запрошення видалено — названа
+              // побічна зміна, учасника не заповнено.
+              const changed = await invite(ORG_ADMIN_ID)
+              await seedUnderMaintenance(owner, async () => {
+                await owner.query(
+                  "DELETE FROM public.org_role_assignments WHERE subject = $1",
+                  [changed.member]
+                )
+              })
+              const gone = await refusal(
+                runtime.acceptInvitation(as(late), changed.secret, HTTP)
+              )
+              expect(gone.error).toEqual({
+                code: "invitation.invalid",
+                fate: "not_applied",
+              })
+              exposed.push(gone.thrown)
+              expect(await memberUser(changed.member)).toEqual([null])
+              expect(await pending(changed.member)).toBe(0)
+              expect(await failedOf(late)).toEqual(["changed"])
+              expect(await scopesOf(late)).toEqual([])
+
+              // Актора база не бачить (користувача немає): відмова
+              // `command.forbidden` після коміту, запис лишається.
+              const ghost = await refusal(
+                runtime.acceptInvitation(as(randomUUID()), twice.secret, HTTP)
+              )
+              expect(ghost.error).toEqual({
+                code: "command.forbidden",
+                fate: "not_applied",
+              })
+              exposed.push(ghost.thrown)
+              expect(await memberUser(twice.member)).toEqual([null])
+              expect(await pending(twice.member)).toBe(1)
 
               // Учасник уже заповнений — видача відмовляє своїм кодом.
               const filled = await run(as(admin.user), [
