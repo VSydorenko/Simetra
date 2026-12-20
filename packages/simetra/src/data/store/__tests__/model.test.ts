@@ -305,7 +305,7 @@ describe("core model", () => {
         writeCounters.fieldsRefusals,
         "no conflict fields from the fake's CAS (pinned)"
       ).toBeGreaterThan(0)
-      // Доказ бази над попередником з `baseValues` (client-data.md «Черга ключа запису й доказ бази», «Діагностика й оракули»).
+      // Доказ бази над попередником з `baseValues` (client-write.md «Черга ключа запису й доказ бази», client-data.md «Діагностика й оракули»).
       expect(
         writeCounters.proofAccepted,
         "no proof accepted over a based predecessor in a beforeWrite run (pinned)"
@@ -500,7 +500,7 @@ describe("the time budget of a property", () => {
 })
 
 // Відмова сервера з відкатом і повторюваним кодом (`busy`, `not_applied`) —
-// єдина відповідь моделі, після якої `retry` доступний (client-data.md «Помилки»): спрямований
+// єдина відповідь моделі, після якої `retry` доступний (client-write.md «Помилки»): спрямований
 // прогін, щоб дія повтору ядра судилась і поза випадковим пошуком.
 describe("core model: retry after a rolled-back busy refusal", () => {
   it("retries the refused update and the retry writes", async () => {
