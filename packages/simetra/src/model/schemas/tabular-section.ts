@@ -29,7 +29,7 @@ export const tabularSectionSchema = z
     }),
   })
   .superRefine((section, ctx) => {
-    // Реквізит ТЧ лінивим не буває (Рд25): масив ТЧ — повна заміна, і рядок
+    // Реквізит ТЧ лінивим не буває: масив ТЧ — повна заміна, і рядок
     // без лінивого поля стер би його значення.
     section.attributes.forEach((attribute, index) => {
       if (attribute.load !== "lazy") return

@@ -23,8 +23,8 @@ import {
 import type { z } from "zod"
 
 /**
- * Бюджет відповіді (`docs/architecture/data-read.md` «Конверт і обробник»,
- * Рд26). Міряється вся відповідь `DataResponse`, як її серіалізує обробник —
+ * Бюджет відповіді (`docs/architecture/data-read.md` «Конверт і обробник»).
+ * Міряється вся відповідь `DataResponse`, як її серіалізує обробник —
  * `{ ok: true, value, serverHash }`, — мірою `jsonBytes`. Розмір рахується
  * лінійно: база (відповідь без рядків і рядків `included`) — один раз, далі
  * кожен рядок — раз, з комами між елементами масиву.
@@ -444,7 +444,7 @@ export interface WireRunResult {
   reconciliation: (Reconciliation | null)[]
 }
 
-// Ключ ТЧ закодованого рядка (`encodeRow`): рядок `run` їх не несе (Рд27).
+// Ключ ТЧ закодованого рядка (`encodeRow`): рядок `run` їх не несе.
 const SECTIONS = "tabularSections"
 
 /**

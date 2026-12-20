@@ -1045,7 +1045,7 @@ function attributes(
     insert: ReadonlySet<string>
     update: ReadonlySet<string>
     references: readonly CommandReference[]
-    /** Шапка, а не ТЧ: лише в шапці реквізит буває лінивим (Рд25). */
+    /** Шапка, а не ТЧ: лише в шапці реквізит буває лінивим. */
     header: boolean
     /** Колонки реквізитів, обов'язкових при проведенні (контракт проведення). */
     requiredOnPost: ReadonlySet<string>

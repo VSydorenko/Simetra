@@ -136,7 +136,7 @@ const regions = {
   params: [R1],
 }
 
-// Довідник з лінивим реквізитом: фільтр за ним — відмова до бази (Рд25).
+// Довідник з лінивим реквізитом: фільтр за ним — відмова до бази.
 const DOC = { kind: "Catalog" as const, name: "Doc" }
 const docCatalog = runtimeCatalogSchema.parse({
   ...catalog,

@@ -92,7 +92,7 @@ export const catalogEntryAttributeSchema = z.strictObject({
   ref: z
     .strictObject({ object: z.string(), constraint: z.string() })
     .optional(),
-  /** Лише ефективно лінивий реквізит шапки (Рд25): списочне читання його не віддає. */
+  /** Лише ефективно лінивий реквізит шапки: списочне читання його не віддає. */
   load: z.literal("lazy").optional(),
   /**
    * The effective byte limit of a command input value (`docs/architecture/server-command.md` «Межі входу»):

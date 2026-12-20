@@ -325,7 +325,7 @@ describe("judgeCatalogCompatibility", () => {
       runtimeCatalog({ objects: [] }),
       incompatible("objects", OBJECT_ID),
     ],
-    // ------------------------------------------- контракт об'єкта (Рд12)
+    // ------------------------------------------- контракт об'єкта
     [
       "another kernelHash",
       base,

@@ -262,7 +262,8 @@ interface Card {
 }
 
 /**
- * `rightsDelivery` — гейт доставки сигналів прав (Рд16, §12 «стенд сигналу»):
+ * `rightsDelivery` — гейт доставки сигналів прав
+ * (`docs/architecture/realtime.md` «Приймач»):
  * лише профіль postgres, профіль Supabase заморожено (ADR-0117).
  */
 export function describeSignalReceiver(
@@ -1026,7 +1027,7 @@ export function describeSignalReceiver(
       expect(left.map((container) => container.name)).toEqual([stand.name])
     }, 120_000)
 
-    // Гейт доставки сигналів прав (Рд16): сигнал прав, а не канал змін, веде
+    // Гейт доставки сигналів прав: сигнал прав, а не канал змін, веде
     // приймач до перечитування знімка, поновлення токенів і `purge`. Що
     // Centrifugo доставляє сигнал прав лише підписнику свого каналу й
     // відмовляє токен каналу прав після виходу зі скоупу — вирішує справжній

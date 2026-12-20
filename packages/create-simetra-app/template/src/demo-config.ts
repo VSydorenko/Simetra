@@ -2,7 +2,7 @@
 // лише цей файл; `scripts/strip-demo.mjs` замінює його порожньою формою разом
 // із видаленням демо-метаданих, маршрутів і seed.
 
-/** Рд19: стратегія резидентності за об'єктом; решта об'єктів — вікном. */
+/** Стратегія резидентності за об'єктом; решта об'єктів — вікном. */
 export const RESIDENCY: Readonly<Record<string, "full" | "window">> = {
   "Catalog.Country": "full",
   "Catalog.Client": "window",

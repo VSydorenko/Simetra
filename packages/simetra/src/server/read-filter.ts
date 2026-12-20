@@ -159,7 +159,7 @@ function condition(
 ): Part[] {
   const column = columns.get(node.attribute)
   if (column === undefined) return refuse(`${path}.attribute`)
-  // Списочна форма лінивої колонки не має (Рд25): фільтр за нею — відмова.
+  // Списочна форма лінивої колонки не має: фільтр за нею — відмова.
   if (column.lazy) return refuse(`${path}.attribute`, "lazy")
   const { op, value } = node
   if (!allows(column, op)) return refuse(`${path}.op`)

@@ -1217,7 +1217,7 @@ export const KNOWN_MARKER = "$known"
 
 /**
  * The marker rule of a wire row of an object read
- * (`docs/architecture/data-read.md` «Умовне читання й епоха версій», Рд40),
+ * (`docs/architecture/data-read.md` «Умовне читання й епоха версій»),
  * shared by the client codec and the server decoder: an integer is a marker at
  * that position of `known`; an object with `$known` and without the key column
  * `keyColumn` is a partial marker with its copies in wire form. Anything else

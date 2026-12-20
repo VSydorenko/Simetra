@@ -352,7 +352,7 @@ describe("encodeItem", () => {
     })
   })
 
-  // Вхід команди міряє `maxBytes` (Рд26) і в шапці, і в рядку ТЧ; причина
+  // Вхід команди міряє `maxBytes` і в шапці, і в рядку ТЧ; причина
   // доходить до помилки, щоб клієнт відрізнив межу від хибного значення.
   it.each<[string, Parameters<typeof encodeItem>[2], string]>([
     ["a header value", { values: { note: "abcd" } }, "note"],

@@ -153,7 +153,7 @@ function attributePairs(
 /**
  * Рядок картки — та сама форма, що й результат ядра (`to_jsonb` і
  * `numeric`/`bigint` текстом, Рт1), тож декодує його той самий декодер шапки.
- * Картка віддає й ліниві колонки (Рд25).
+ * Картка віддає й ліниві колонки.
  */
 function cardProjection(object: RuntimeObject): string {
   return rowProjection(object.attributes)
@@ -387,7 +387,7 @@ interface OrderKey {
 /**
  * `ORDER BY` сторінки: реквізити запиту (без них — типовий порядок форми),
  * потім ключ (В4) — порядок сталий, і keyset-умові фільтра є на що
- * спертися. Без явного `COLLATE` (Рд29). Ключ не останнім і понад
+ * спертися. Без явного `COLLATE`. Ключ не останнім і понад
  * `ORDER_BY_MAX` реквізитів відхиляє будівник, а не схема: ім'я ключа знає
  * лише каталог. Кожен член — з аліасом `t`: голе ім'я в `ORDER BY` Postgres
  * спершу шукає серед вихідних колонок, і колонка `row` списку чи `r`
@@ -430,7 +430,7 @@ function orderTerm(
   const column = columns.get(entry.attribute)
   const path = `orderBy.${i}.attribute`
   if (column === undefined) return invalid(path, "structural")
-  // Списочна форма лінивої колонки не має (Рд25).
+  // Списочна форма лінивої колонки не має.
   if (column.lazy) return invalid(path, "structural", "lazy")
   if (!sortable(column)) return invalid(path, "structural")
   const direction = entry.direction === "desc" ? " DESC" : ""
@@ -989,7 +989,7 @@ const decodeRows = (
 /**
  * ТЧ з колонки `tabular` у формі передачі (за id ТЧ) — декодує їх
  * `decodeReadRow`. Понад `TABULAR_LINES_MAX` рядків — відмова, а не
- * обрізання (Рд27): межу перевіряє T3 до декодування.
+ * обрізання: межу перевіряє T3 до декодування.
  */
 function decodeSections(
   object: RuntimeObject,

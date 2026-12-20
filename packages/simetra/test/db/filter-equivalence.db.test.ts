@@ -224,7 +224,7 @@ describe("T4 filter evaluator against the T3 read builder", () => {
 
   // Порядок `full` (компаратор) і порядок `window` (`ORDER BY` бази й
   // keyset) мають збігатися для не-рядкових типів, з NULL з обох боків.
-  // Рядки тут не звіряються: `full` сортує їх мовою користувача (Рд29).
+  // Рядки тут не звіряються: `full` сортує їх мовою користувача.
   it("orders like ORDER BY and pages by keyset without loss or duplicates", async () => {
     await withRollback(async (client) => {
       const rows = await seeded(client)
