@@ -1,8 +1,10 @@
-import type {
-  CommandError,
-  WireCommandError,
-  WireWriteError,
-  WriteFate,
+import {
+  CommandFailure,
+  WRITE_FATES,
+  type CommandError,
+  type WireCommandError,
+  type WireWriteError,
+  type WriteFate,
 } from "simetra/model"
 import type { TransactionState } from "./call-scope"
 
@@ -70,6 +72,24 @@ export function keptFate(
   computed: WriteFate
 ): WriteFate {
   return existing === undefined || existing === computed ? computed : "unknown"
+}
+
+/**
+ * Fate of a value a write method rejected with, after the request was handed
+ * to it: the `fate` of a `CommandFailure` when it is a member of
+ * `WRITE_FATES`, otherwise `unknown` — the write may stand. Never throws: a
+ * revoked `Proxy` or a getter that throws reads as `unknown`.
+ */
+export function thrownFate(error: unknown): WriteFate {
+  try {
+    const fate: unknown =
+      error instanceof CommandFailure ? error.error.fate : undefined
+    return (WRITE_FATES as readonly unknown[]).includes(fate)
+      ? (fate as WriteFate)
+      : "unknown"
+  } catch {
+    return "unknown"
+  }
 }
 
 /** Помилка без поля `fate`: методи поза моделлю його не несуть. */

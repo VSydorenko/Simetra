@@ -1,3 +1,4 @@
+import { CommandFailure } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import type { TransactionState } from "../call-scope"
 import {
@@ -5,6 +6,7 @@ import {
   isWriteEnvelope,
   keptFate,
   refusedBeforeCall,
+  thrownFate,
 } from "../write-fate"
 
 // Модуль долі (спека журналу «Сервер» §5.3, І-880-2): таблиця «сирий стан ×
@@ -109,5 +111,38 @@ describe("a refusal before the method was called", () => {
         },
       })
     ).toBe(false)
+  })
+})
+
+describe("thrownFate", () => {
+  const revokedProxy = () => {
+    const { proxy, revoke } = Proxy.revocable({}, {})
+    revoke()
+    return proxy
+  }
+  const failing = (fate: unknown) =>
+    new CommandFailure({ code: "command.busy", fate } as never)
+  it.each<[string, string, () => unknown]>([
+    ["fate applied", "applied", () => failing("applied")],
+    ["fate not_applied", "not_applied", () => failing("not_applied")],
+    ["fate unknown", "unknown", () => failing("unknown")],
+    ["no fate", "unknown", () => new CommandFailure({ code: "command.busy" })],
+    ["a fate outside WRITE_FATES", "unknown", () => failing("maybe")],
+    ["an Error", "unknown", () => new Error("x")],
+    ["a revoked Proxy", "unknown", revokedProxy],
+    [
+      "a fate getter that throws",
+      "unknown",
+      () =>
+        new CommandFailure(
+          Object.defineProperty({ code: "command.busy" }, "fate", {
+            get() {
+              throw new Error("getter")
+            },
+          }) as never
+        ),
+    ],
+  ])("%s gives %s", (_, expected, make) => {
+    expect(thrownFate(make())).toBe(expected)
   })
 })

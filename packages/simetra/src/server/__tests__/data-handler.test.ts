@@ -1268,6 +1268,42 @@ describe("createDataHandler: steps 4–6", () => {
     expect(log.causes()).toHaveLength(1)
   })
 
+  // Р-880-11: запит уже передано методу — відмову, долі якої не прочитати,
+  // обробник не робить `not_applied`.
+  it.each<[string, () => unknown, string]>([
+    ["a revoked Proxy", revoked, "command.internal"],
+    [
+      "a CommandFailure whose fate is not a write fate",
+      () =>
+        new CommandFailure({
+          code: "command.unavailable",
+          fate: "maybe" as never,
+        }),
+      "command.unavailable",
+    ],
+    [
+      "a CommandFailure whose fate getter throws",
+      () =>
+        new CommandFailure(
+          Object.defineProperty({ code: "command.unavailable" }, "fate", {
+            get() {
+              throw new Error("getter")
+            },
+            enumerable: true,
+          }) as never
+        ),
+      "command.internal",
+    ],
+  ])("a run rejected with %s is fate unknown", async (_, make, code) => {
+    const { runtime } = await harness()
+    const handle = createDataHandler(
+      viewKeeping(runtime, { run: () => Promise.reject(make()) })
+    )
+    expect(
+      errorOf(await handle(session, runOf(createClient), HTTP))
+    ).toStrictEqual({ code, fate: "unknown" })
+  })
+
   it.each(["applied", "not_applied", "unknown"] as const)(
     "the fate %s of a refusal of the runtime crosses the wire as is",
     async (fate) => {

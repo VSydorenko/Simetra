@@ -59,7 +59,7 @@ import {
   type WireReadItem,
 } from "./response-budget"
 import { callContextOf, parsedRequest, type CommandRuntime } from "./runtime"
-import { isWriteEnvelope } from "./write-fate"
+import { isWriteEnvelope, thrownFate } from "./write-fate"
 
 /**
  * Обробник конверта передачі (`docs/architecture/data-read.md`
@@ -502,6 +502,9 @@ export function createDataHandler(
     // Одна операція йде як є, а не пакетом з однієї: так межі й шляхи
     // відмови T3 — ті самі, що в запиті клієнта.
     let result: Awaited<ReturnType<CommandRuntime["run"]>>
+    // Запит передано методу: відтепер без доказу — `unknown`, навіть якщо
+    // розбір його відмови сам кине.
+    stage.fate = "unknown"
     try {
       result = await runtime.run(
         claims,
@@ -511,9 +514,7 @@ export function createDataHandler(
     } catch (error) {
       // Відмова методу — з долею, яку поставила межа рантайму; без поля
       // (чужий рантайм) доказу немає.
-      stage.fate =
-        (error instanceof CommandFailure ? error.error.fate : undefined) ??
-        "unknown"
+      stage.fate = thrownFate(error)
       throw error
     }
     // Метод повернув значення: запис стоїть, тож будь-який виняток далі
