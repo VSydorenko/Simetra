@@ -191,15 +191,22 @@ describe("dataFn", () => {
 
   // Запит уже в обробнику: доказу, що запису немає, нема — конверт з
   // долею тут не будується, клієнт бачить «відповіді немає» (`unknown`).
-  it("lets a handler exception propagate: no envelope once the request reached the handler", async () => {
-    const thrown = new Error("handler defect")
-    handler.mockRejectedValue(thrown)
-    await expect(
-      handleDataRequest(post({ origin: APP }), {
-        subject: "u1",
-        request: { type: "run", batch: [] },
-      })
-    ).rejects.toBe(thrown)
+  it("lets a handler exception propagate without its text: no envelope once the request reached the handler", async () => {
+    handler.mockRejectedValue(
+      new Error("connect ECONNREFUSED db.internal:5432")
+    )
+    const outcome = await handleDataRequest(post({ origin: APP }), {
+      subject: "u1",
+      request: { type: "run", batch: [] },
+    }).then(
+      (response) => ({ response }),
+      (error: unknown) => ({ error })
+    )
+    expect(outcome).not.toHaveProperty("response")
+    const { error } = outcome as { error: Error }
+    expect(error).toBeInstanceOf(Error)
+    expect(error.message).not.toContain("db.internal")
+    expect(console.error).toHaveBeenCalled()
     expect(onDataResponse).not.toHaveBeenCalled()
   })
 

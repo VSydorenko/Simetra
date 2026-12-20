@@ -57,8 +57,14 @@ async function respond(
   }
   // Обробник ще раз застосує правило походження першим кроком. Його виняток
   // конвертом не стає: запит уже передано, тож клієнт бачить «відповіді
-  // немає» й читає запис як `unknown`.
-  return handle(guard.claims, envelope, guard.origin, context)
+  // немає» й читає запис як `unknown`. Текст винятку клієнту не йде — далі
+  // кидається новий виняток без нього, оригінал — у журнал.
+  try {
+    return await handle(guard.claims, envelope, guard.origin, context)
+  } catch (error) {
+    console.error("[simetra] data function", error)
+    throw new Error("data function failed")
+  }
 }
 
 /** Відповідь Server Function даних; виділено для тесту без рантайму Start. */
