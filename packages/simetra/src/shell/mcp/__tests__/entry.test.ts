@@ -583,6 +583,73 @@ describe("every write-tool error carries fate through callCatalog", () => {
   })
 })
 
+// Збій хешу входу — збій діагностики (правило журналу, як `ctx.diagnose`):
+// готовий результат запису з його долею доходить до агента, подія — без хешу.
+describe("a failing input hash never changes the call result", () => {
+  it.each(["sign", "importKey"] as const)(
+    "%s rejects after a committed write: the agent gets applied and verify, the event goes without inputHash",
+    async (step) => {
+      const spy = vi
+        .spyOn(crypto.subtle, step)
+        .mockRejectedValue(new Error("key store down"))
+      try {
+        const run = vi.fn(async () => {
+          throw new CommandFailure({
+            code: "command.internal",
+            fate: "applied",
+          })
+        })
+        const runtime = {
+          catalog: unscoped,
+          read: async () => ({ rows: [] }),
+          run,
+          withRequest: () => runtime,
+        } as unknown as CommandRuntime
+        const h = harness({ runtime })
+        const { result } = await body(
+          await h.entry.fetch(
+            call("modern", "write", {
+              operations: [
+                {
+                  action: "create",
+                  object: { kind: "Catalog", name: "Project" },
+                  values: {},
+                },
+              ],
+            })
+          )
+        )
+        expect(run).toHaveBeenCalledTimes(1)
+        expect(result!.isError).toBe(true)
+        const text = (result!.content as { text: string }[])[0]!.text
+        // Виняток обробника SDK віддає агентові сирим текстом, без долі:
+        // розбір не падає, щоб відмову показала саме перевірка долі.
+        let error: AgentToolError
+        try {
+          error = JSON.parse(text) as AgentToolError
+        } catch {
+          error = { text } as unknown as AgentToolError
+        }
+        expectWriteFate(error, {
+          code: "command.internal",
+          fate: "applied",
+          outcome: "verify",
+        })
+        await vi.waitFor(() => expect(h.events).toHaveLength(1))
+        const [event] = h.events
+        expect(diagnosticEventSchema.safeParse(event).success).toBe(true)
+        expect(event!.agent).toEqual({ tool: "write" })
+        expect(event).toMatchObject({
+          name: "agent.call",
+          code: "command.internal",
+        })
+      } finally {
+        spy.mockRestore()
+      }
+    }
+  )
+})
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const META = "simetra/requestId"
 
