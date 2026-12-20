@@ -112,9 +112,7 @@ function shareFields(
     names.every((name) => prev[name] === next[name])
   )
     return prev
-  return Object.isFrozen(next) && Object.getPrototypeOf(next) === null
-    ? next
-    : fieldRecord(next)
+  return Object.isFrozen(next) ? next : fieldRecord(next)
 }
 
 // Варіант `hidden` не несе `stale` (І-870-1), а `writable` рядка з позначкою
