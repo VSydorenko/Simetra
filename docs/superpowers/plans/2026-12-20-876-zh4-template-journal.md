@@ -111,15 +111,61 @@
 
 ## Задачі
 
-| # | Задача | Файли | Готово, коли | Після | Перевірка |
-| --- | --- | --- | --- | --- | --- |
-| 0 | Якорі й поправки спек | цей план; «Хост» §5.5 — речення Р-Ж4-14, речення про лінт-зону `packages/simetra/src` (Р-Ж4-11) і `journal.full-mode` поза фільтром рівня; П4-F §4 рядок інтерфейсу й §5.4 абзац «Подія виклику агента» → `agent.call` журналу (`diagnostics`, без `AgentCallEvent`, `OnAgentCall`, `onAgentCall`, `agent-call-log.ts`); «Хост» §5.5 — рядки Р-Ж4-1, Р-Ж4-4, Р-Ж4-8; «Сервер» §5.2 — Р-Ж4-9 одним реченням і рядком таблиці | `orient --plan` і `doc anchors` чисті; кожен рядок «Вплив на спеку» має правку; П4-F §5.1 не змінено | — | `doc anchors && doc lint` |
-| 1 | #896 вкладений виклик (Opus) | `server/call-scope.ts`, тест області виклику; `docs/architecture/server-transaction.md`, якщо він описує доставку вкладеного виклику | І7 зелений і червоний на мутації; випадки: межа зовнішньої, вкладений після доставки зовнішньої, виклик з дії `afterCommit` — власна доставка (Р-Ж4-9); наявні тести доставки зелені | 0 | `run-tests unit --filter call-scope` і цільовий DB-файл доставки `run-tests db --filter <файл>` |
-| 2 | Приймач `createJournal` | `template/src/server/journal.ts`, тест журналу (переносить `agent-call-log.test.ts`) | Р-Ж4-1…Р-Ж4-5: формат stdout і OTLP, рівень, повний режим, черга, `journal.dropped` раз на хвилину на пару (N утрат — одна подія; `queue` і `intake` у ту саму хвилину — дві; після просування годинника на хвилину нова утрата дає другу подію з лічильником лише за проміжок), `journal.export-failed` (те саме вікно: другий збій у хвилині — без події, після хвилини — подія); І1, І2, І8, І9; кожна подія `journal.*` проходить схему | 0 | `run-tests unit --filter journal` |
-| 3 | MCP-вхід і `agent.call` | `shell/mcp/entry.ts`, `model/runtime/agent-port.ts`, експорти `simetra/model` і `simetra/server` (`defaultSink` стає публічним тут), `template/src/server/agent-entry.ts`; видалити `template/src/agent-call-log.ts`; тести `entry.test.ts`, `agent-entry.test.ts`, `agent-entry.db.test.ts`, `template-tree.test.ts`, `agent-entry-wiring.test.ts` | Р-Ж4-8; І5, І6; `grep -rnw "AgentCallEvent\|OnAgentCall\|onAgentCall\|agent-call-log" packages docs/architecture` порожній; коментар T0 про «пізніший блок» `AGENT_TOOL_NAME_PATTERN` прибрано | 2 | `run-tests unit --filter entry`, `run-tests db --filter agent-entry` |
-| 4 | `console.*` шаблону → `host.*`, проводка журналу | усі місця таблиці «Події шаблону»; `runtime.ts` (`diagnostics` рантайму й обробника даних), `server.ts`, `startup-plugin.ts`, `invitation-request.ts`, `mail-dev.ts` не змінюється; `e2e/build-content.build.test.ts` (Р-Ж4-12) | `grep -rn "console\." template/src/server template/src/server.ts` дає лише `mail-dev.ts`; `router.tsx` — лише рядок гідратації; тест на кожну подію (ім'я, рівень, схема, `requestId` межі там, де є запит); І3, І4; недійсний рівень — відмова старту в обох місцях; гейт складу збірки зелений з рівністю «кожен маркер» у негативному контролі; мутація І10 показана червоною | 2, 3 | `run-tests unit --changed`; гейт складу збірки — один локальний прогін `build-content` наприкінці |
-| 5 | Лінт `no-console` | `template/eslint.config.js`, `template/test/lint-rules.test.ts`; `packages/simetra/eslint.tier-zones.js`, `eslint.config.js`, `server/default-sink.ts`, `test/tier-boundary.test.ts` | Р-Ж4-10, Р-Ж4-11: кожен дозволений шлях має відмову-сусіда в тій самій теці. Шаблон: `console` у `src/server/<файл>.ts` — відмова, у `src/server/mail-dev.ts` — дозволено; `src/server.ts` і `src/router.tsx` (проба без коментаря) — відмова; реальний `router.tsx` лінтується чистим, а без рядка-коментаря — ні. `packages/simetra` (фікстури лише з `allowDefaultProject`): `src/server/__fixture.ts` — відмова, `server/default-sink.ts` — дозволено; `src/data/runtime/__fixture.ts` — відмова, `data/runtime/runtime.ts` — дозволено; щонайменше одна відмова поза `server`/`data` (`ui` чи `shell`); `__tests__` — дозволено. Лінт пакетів чистий | 4 | `run-tests unit --filter lint-rules`, `run-tests unit --filter tier-boundary` |
-| 6 | Документ механізму | `docs/architecture/host-template.md` — розділ «Журнал»: приймач, змінні, черга, події шаблону, винятки лінту; рядок у «Лінт споживача»; скіл `tech-journal`, якщо він називає `onAgentCall` | `doc anchors && doc lint` чисті; розділ не копіює спеку, а вказує на неї | 5 | `doc anchors && doc lint` |
+### Задача 0: Якорі й поправки спек
+
+- **Вага:** стандартна.
+- **Файли:** цей план; «Хост» §5.5 — речення Р-Ж4-14, речення про лінт-зону `packages/simetra/src` (Р-Ж4-11) і `journal.full-mode` поза фільтром рівня; П4-F §4 рядок інтерфейсу й §5.4 абзац «Подія виклику агента» → `agent.call` журналу (`diagnostics`, без `AgentCallEvent`, `OnAgentCall`, `onAgentCall`, `agent-call-log.ts`); «Хост» §5.5 — рядки Р-Ж4-1, Р-Ж4-4, Р-Ж4-8; «Сервер» §5.2 — Р-Ж4-9 одним реченням і рядком таблиці
+- **Готово, коли:** `orient --plan` і `doc anchors` чисті; кожен рядок «Вплив на спеку» має правку; П4-F §5.1 не змінено
+- **Після:** —
+- **Перевірка:** `doc anchors && doc lint`
+
+### Задача 1: #896 вкладений виклик (Opus)
+
+- **Вага:** ризикова.
+- **Файли:** `server/call-scope.ts`, тест області виклику; `docs/architecture/server-transaction.md`, якщо він описує доставку вкладеного виклику
+- **Готово, коли:** І7 зелений і червоний на мутації; випадки: межа зовнішньої, вкладений після доставки зовнішньої, виклик з дії `afterCommit` — власна доставка (Р-Ж4-9); наявні тести доставки зелені
+- **Після:** 0
+- **Перевірка:** `run-tests unit --filter call-scope` і цільовий DB-файл доставки `run-tests db --filter <файл>`
+
+### Задача 2: Приймач `createJournal`
+
+- **Вага:** ризикова.
+- **Файли:** `template/src/server/journal.ts`, тест журналу (переносить `agent-call-log.test.ts`)
+- **Готово, коли:** Р-Ж4-1…Р-Ж4-5: формат stdout і OTLP, рівень, повний режим, черга, `journal.dropped` раз на хвилину на пару (N утрат — одна подія; `queue` і `intake` у ту саму хвилину — дві; після просування годинника на хвилину нова утрата дає другу подію з лічильником лише за проміжок), `journal.export-failed` (те саме вікно: другий збій у хвилині — без події, після хвилини — подія); І1, І2, І8, І9; кожна подія `journal.*` проходить схему
+- **Після:** 0
+- **Перевірка:** `run-tests unit --filter journal`
+
+### Задача 3: MCP-вхід і `agent.call`
+
+- **Вага:** ризикова.
+- **Файли:** `shell/mcp/entry.ts`, `model/runtime/agent-port.ts`, експорти `simetra/model` і `simetra/server` (`defaultSink` стає публічним тут), `template/src/server/agent-entry.ts`; видалити `template/src/agent-call-log.ts`; тести `entry.test.ts`, `agent-entry.test.ts`, `agent-entry.db.test.ts`, `template-tree.test.ts`, `agent-entry-wiring.test.ts`
+- **Готово, коли:** Р-Ж4-8; І5, І6; `grep -rnw "AgentCallEvent\|OnAgentCall\|onAgentCall\|agent-call-log" packages docs/architecture` порожній; коментар T0 про «пізніший блок» `AGENT_TOOL_NAME_PATTERN` прибрано
+- **Після:** 2
+- **Перевірка:** `run-tests unit --filter entry`, `run-tests db --filter agent-entry`
+
+### Задача 4: `console.*` шаблону → `host.*`, проводка журналу
+
+- **Вага:** ризикова.
+- **Файли:** усі місця таблиці «Події шаблону»; `runtime.ts` (`diagnostics` рантайму й обробника даних), `server.ts`, `startup-plugin.ts`, `invitation-request.ts`, `mail-dev.ts` не змінюється; `e2e/build-content.build.test.ts` (Р-Ж4-12)
+- **Готово, коли:** `grep -rn "console\." template/src/server template/src/server.ts` дає лише `mail-dev.ts`; `router.tsx` — лише рядок гідратації; тест на кожну подію (ім'я, рівень, схема, `requestId` межі там, де є запит); І3, І4; недійсний рівень — відмова старту в обох місцях; гейт складу збірки зелений з рівністю «кожен маркер» у негативному контролі; мутація І10 показана червоною
+- **Після:** 2, 3
+- **Перевірка:** `run-tests unit --changed`; гейт складу збірки — один локальний прогін `build-content` наприкінці
+
+### Задача 5: Лінт `no-console`
+
+- **Вага:** стандартна.
+- **Файли:** `template/eslint.config.js`, `template/test/lint-rules.test.ts`; `packages/simetra/eslint.tier-zones.js`, `eslint.config.js`, `server/default-sink.ts`, `test/tier-boundary.test.ts`
+- **Готово, коли:** Р-Ж4-10, Р-Ж4-11: кожен дозволений шлях має відмову-сусіда в тій самій теці. Шаблон: `console` у `src/server/<файл>.ts` — відмова, у `src/server/mail-dev.ts` — дозволено; `src/server.ts` і `src/router.tsx` (проба без коментаря) — відмова; реальний `router.tsx` лінтується чистим, а без рядка-коментаря — ні. `packages/simetra` (фікстури лише з `allowDefaultProject`): `src/server/__fixture.ts` — відмова, `server/default-sink.ts` — дозволено; `src/data/runtime/__fixture.ts` — відмова, `data/runtime/runtime.ts` — дозволено; щонайменше одна відмова поза `server`/`data` (`ui` чи `shell`); `__tests__` — дозволено. Лінт пакетів чистий
+- **Після:** 4
+- **Перевірка:** `run-tests unit --filter lint-rules`, `run-tests unit --filter tier-boundary`
+
+### Задача 6: Документ механізму
+
+- **Вага:** стандартна.
+- **Файли:** `docs/architecture/host-template.md` — розділ «Журнал»: приймач, змінні, черга, події шаблону, винятки лінту; рядок у «Лінт споживача»; скіл `tech-journal`, якщо він називає `onAgentCall`
+- **Готово, коли:** `doc anchors && doc lint` чисті; розділ не копіює спеку, а вказує на неї
+- **Після:** 5
+- **Перевірка:** `doc anchors && doc lint`
 
 Вага: 0 — стандартна; 1, 2, 3, 4 — ризикові; 5, 6 — стандартні. Моделі — за брифом: реалізація й рев'ю задач — Sonnet, задачі 1 — Opus; фінальне рев'ю безпеки й ownerless-concept — Opus.
 
