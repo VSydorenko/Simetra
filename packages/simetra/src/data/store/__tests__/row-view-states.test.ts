@@ -47,7 +47,7 @@ afterEach(() => {
 })
 
 /*
- * Проєкція рядка для хоста (спека станів хоста §5.1, §5.2): дії мутації рядка
+ * Проєкція рядка для хоста: дії мутації рядка
  * за станом і варіантом, мутації полів `RowView.fields`, позначка вигляду без
  * ревізії шапки. Справжнє ядро над фейковим сервером.
  */
@@ -94,7 +94,7 @@ const remove = async (h: Harness, card: { refresh(): void }) => {
   await settle()
 }
 
-describe("RowMutation: the actions of each state in each row variant (§5.2)", () => {
+describe("RowMutation: the actions of each state in each row variant", () => {
   it.each([
     ["failed", BUSY, ["cancel", "retry"]],
     ["conflict", CONFLICT, ["cancel", "overwrite"]],
@@ -131,7 +131,7 @@ describe("RowMutation: the actions of each state in each row variant (§5.2)", (
     ["conflict", CONFLICT, ["cancel"]],
     ["unknown", UNAVAILABLE, ["dismiss"]],
   ] as const)(
-    "hidden %s: %j, never retry or overwrite (І-870-3)",
+    "hidden %s: %j, never retry or overwrite",
     async (state, error, expected) => {
       const { h, card } = await refused(error)
       holdReads(h.fake)
@@ -147,7 +147,7 @@ describe("RowMutation: the actions of each state in each row variant (§5.2)", (
     ["conflict", CONFLICT, ["cancel"]],
     ["unknown", UNAVAILABLE, ["dismiss"]],
   ] as const)(
-    "removed %s: %j, never retry or overwrite (І-870-3)",
+    "removed %s: %j, never retry or overwrite",
     async (state, error, expected) => {
       const { h, card } = await refused(error)
       await remove(h, card)
@@ -210,7 +210,7 @@ describe("RowMutation: the actions of each state in each row variant (§5.2)", (
   })
 })
 
-describe("RowMutation<S>: the type carries only the actions of its variant (§5.2)", () => {
+describe("RowMutation<S>: the type carries only the actions of its variant", () => {
   type In<S extends "live" | "hidden" | "removed", M> = Extract<
     RowMutation<S>,
     { state: M }
@@ -232,7 +232,7 @@ describe("RowMutation<S>: the type carries only the actions of its variant (§5.
   })
 })
 
-describe("RowView.fields: the field mutations of the key queue (§5.1, §5.2)", () => {
+describe("RowView.fields: the field mutations of the key queue", () => {
   const fieldsOf = (row: RowView) =>
     "fields" in row ? row.fields : ({} as Record<string, FieldMutation>)
 
@@ -307,7 +307,7 @@ describe("RowView.fields: the field mutations of the key queue (§5.1, §5.2)", 
       expect(
         actions(field).filter((name) => name !== "value" && name !== "resolve")
       ).toEqual(expected)
-      // Ті самі замикання, що й у мутації рядка (§5.2).
+      // Ті самі замикання, що й у мутації рядка.
       const shown = mutationOf(row)!
       for (const name of ["retry", "cancel", "dismiss"] as const)
         if (name in field) expect(Reflect.get(field, name)).toBe(shown[name])
@@ -359,7 +359,7 @@ describe("RowView.fields: the field mutations of the key queue (§5.1, §5.2)", 
     expect(fieldsOf(row)).toEqual({})
   })
 
-  it("hidden and removed rows carry no fields (І-870-1)", async () => {
+  it("hidden and removed rows carry no fields", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.refuse = BUSY
@@ -375,7 +375,7 @@ describe("RowView.fields: the field mutations of the key queue (§5.1, §5.2)", 
   })
 })
 
-describe("a non-head entry of the key queue: new fields, the same header revision (Р-870-5)", () => {
+describe("a non-head entry of the key queue: new fields, the same header revision", () => {
   const revision = () => created.at(-1)!.revision(TASK, K)
 
   it("card: the view changes, the revision stays", async () => {
@@ -434,7 +434,7 @@ describe("a non-head entry of the key queue: new fields, the same header revisio
   })
 })
 
-describe("an include target in refs carries no values when hidden (І-870-1)", () => {
+describe("an include target in refs carries no values when hidden", () => {
   it.each(["full", "window"] as const)(
     "%s: the hidden target with its own refused mutation is key, state and mutation",
     async (kind) => {
@@ -470,7 +470,7 @@ describe("an include target in refs carries no values when hidden (І-870-1)", (
   )
 })
 
-describe("CoreSession.writable reads the facts of the store entry (Р-870-3)", () => {
+describe("CoreSession.writable reads the facts of the store entry", () => {
   it("removed > stale-row > hidden, whatever the variant shows", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
@@ -488,10 +488,10 @@ describe("CoreSession.writable reads the facts of the store entry (Р-870-3)", (
   })
 })
 
-describe("the type keeps the values of a hidden row out of reach (І-870-1)", () => {
+describe("the type keeps the values of a hidden row out of reach", () => {
   // Параметр, а не константа: інакше TypeScript звузив би тип за присвоєнням.
   const check = (view: RowView) => {
-    // @ts-expect-error `values` є лише у варіантах зі значеннями (§5.1).
+    // @ts-expect-error `values` є лише у варіантах зі значеннями.
     expect(view.values).toBeUndefined()
     if (view.state !== "hidden" && view.state !== "removed") {
       expectTypeOf(view.values).toEqualTypeOf<

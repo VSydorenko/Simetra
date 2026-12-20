@@ -363,8 +363,7 @@ export interface CoreSession {
   /**
    * Internal: the coarse rights answer for `action` on `object`
    * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Обчислювач»)
-   * from the held snapshot, with the class of an `unknown` (host states spec
-   * §5.5): `snapshot` without one and for a scope whose root create is still
+   * from the held snapshot, with the class of an `unknown`: `snapshot` without one and for a scope whose root create is still
    * waiting for its snapshot — then with the facts the answer layer
    * (`answerOf`) needs: the catalog has `rightsSnapshot`, a `rights` read is
    * in flight or planned (a flight, a snapshot requirement whose retry
@@ -742,7 +741,7 @@ export function limitsOf(
   for (const [name, value] of Object.entries(limits)) {
     if (!Number.isSafeInteger(value) || value < 1) {
       // Ім'я межі — ключ викликача: повторюємо лише ім'я з типових меж,
-      // невідоме ім'я не йде в `what` (правило (b), §5.6 «Текст»).
+      // невідоме ім'я не йде в `what` (правило (b), `docs/architecture/client-data.md` «Помилки T4»).
       throw new DataError(
         "data.limit-invalid",
         Object.hasOwn(DEFAULT_CORE_LIMITS, name)
@@ -1133,7 +1132,7 @@ export function createCore(options: {
         cause: causeOfFlight(flying),
       })
       // Політ `rights` став — відповідь класу «вирішить знімок» тепер чекає
-      // (спека станів хоста §5.5). Область запису транспорту не кличе, тож
+      //. Область запису транспорту не кличе, тож
       // тут ми поза `commit`.
       notifyRights()
       try {
@@ -1220,7 +1219,7 @@ export function createCore(options: {
     }
   }
   // Перехід сесії в `unavailable` стається в кінці проходу, перед flush:
-  // відповідь класу «вирішить знімок» перестає чекати (спека станів хоста §5.5).
+  // відповідь класу «вирішить знімок» перестає чекати.
   let sawUnavailable = false
   const notifyRightsOnUnavailable = () => {
     if (!sawUnavailable && gate.discardBound()) {
@@ -2580,7 +2579,7 @@ export function createCore(options: {
     return periodic === undefined ? required : Math.min(required, periodic)
   }
 
-  // Читання `rights` у польоті чи заплановане (спека станів хоста §5.5 «Факт
+  // Читання `rights` у польоті чи заплановане («Факт
   // бюджету»): політ частини стоїть, або стоїть вимога знімка, бюджет повтору
   // якої не вичерпано (`withRetry`: `attempt ≥ MIN_VERSION_RETRIES` без
   // строку). Без підписника й без польоту вимоги немає — читання теж.
@@ -3228,8 +3227,8 @@ export function createCore(options: {
           what`hydrate: the rights snapshot names another user than the core holds`
         )
       hydration = "hydrated"
-      // Гідратоване ядро вважає читання прав запланованим (спека станів хоста
-      // §5.5 «SSR»): сповіщення — на flush `commit` гідратації.
+      // Гідратоване ядро вважає читання прав запланованим («SSR»):
+      // сповіщення — на flush `commit` гідратації.
       rightsChanged = true
       // Знімок рендера — перший знімок сесії клієнта (П4-B §6.6), якщо свого ще
       // немає: свій того самого користувача новіший і лишається.
@@ -3265,8 +3264,8 @@ export function createCore(options: {
         [...registry.subsets()].filter((s) => s.hydrated)
       )
       registry.endHydration()
-      // Читання прав, заплановане гідратацією, — з новим бюджетом (спека
-      // станів хоста §5.5 «SSR»): вимога, що стоїть, поновлюється до звірки,
+      // Читання прав, заплановане гідратацією, — з новим бюджетом («SSR»):
+      // вимога, що стоїть, поновлюється до звірки,
       // тож збій її частини `rights` лишає вимогу з паузою повтору, а не
       // вичерпаний бюджет і суд бази.
       if (
@@ -3432,7 +3431,7 @@ export function createCore(options: {
         answer: "unknown",
         cause: "snapshot",
         catalogRights: rightsEnabled,
-        // Читання заплановане гідратацією (спека станів хоста §5.5 «SSR»):
+        // Читання заплановане гідратацією («SSR»):
         // клієнт після `endHydration` гарантовано просить `rights` (`reconcile`).
         // Підписка хука ставить вимогу лише коли її ще немає: вимога з
         // вичерпаним бюджетом лишається й дає суд бази вже в першому кадрі.

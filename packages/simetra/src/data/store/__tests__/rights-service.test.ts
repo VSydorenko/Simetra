@@ -395,7 +395,7 @@ describe("the service parts of endHydration", () => {
     let calls = 0
     h.core.onRightsChange(() => calls++)
     // Перший утримувач без знімка ставить вимогу — це теж сповіщення
-    // (спека станів хоста §5.5, Р-870-7).
+    //.
     expect(calls).toBe(1)
     h.core.hydrate(snapshot)
     expect(h.core.rights()).toMatchObject({

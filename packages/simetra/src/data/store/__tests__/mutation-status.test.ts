@@ -18,7 +18,7 @@ import { TASK, key, settle, type AnyMutationStatus } from "./core-support"
 import { K, harness, holdReads, mounted, type Harness } from "./overlay-harness"
 
 /*
- * Стан мутації для хоста (спека станів хоста §5.2, §5.3): члени union
+ * Стан мутації для хоста: члени union
  * `MutationStatus` рівно з діями свого стану і шляхи виходу поза журнал —
  * `refused` (мутація не ставала в журнал) і `dropped` (вийшла без дії
  * користувача). Справжнє ядро над фейковим сервером.
@@ -65,7 +65,7 @@ const remove = async (h: Harness, card: { refresh(): void }) => {
   await settle()
 }
 
-describe("MutationStatus in the journal: exactly the actions of its state (§5.2)", () => {
+describe("MutationStatus in the journal: exactly the actions of its state", () => {
   it("queued: no field besides id and state, on a live row and on a removed one", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
@@ -170,7 +170,7 @@ describe("MutationStatus in the journal: exactly the actions of its state (§5.2
   })
 })
 
-describe("refused: the mutation never entered the journal (§5.2)", () => {
+describe("refused: the mutation never entered the journal", () => {
   it("data.journal-full: refused right after the call, dismiss — settled with the same result", async () => {
     const h = harness({ journalMax: 1 })
     const { version } = await mounted(h)
@@ -229,7 +229,7 @@ describe("refused: the mutation never entered the journal (§5.2)", () => {
   })
 })
 
-describe("dropped: the mutation left the journal without a user action (§5.2)", () => {
+describe("dropped: the mutation left the journal without a user action", () => {
   it("queued, erased by a purge of its key: dropped with data.mutation-erased", async () => {
     const h = harness()
     const { version } = await mounted(h)
@@ -356,7 +356,7 @@ describe("dropped: the mutation left the journal without a user action (§5.2)",
   })
 })
 
-describe("mutationStatus and onMutationStatus without React (§5.3)", () => {
+describe("mutationStatus and onMutationStatus without React", () => {
   it("the same object while unchanged; the listener hears each change once, not each commit", async () => {
     const h = harness()
     const { version } = await mounted(h)
@@ -392,7 +392,7 @@ describe("mutationStatus and onMutationStatus without React (§5.3)", () => {
     expect(queued.state).toBe("queued")
     const heard = vi.fn<(s: MutationStatus) => void>()
     const stops = [first, second].map((m) => onMutationStatus(m, heard))
-    // `hidden` не змінює дій ні `queued`, ні `pending` (§5.2).
+    // `hidden` не змінює дій ні `queued`, ні `pending`.
     hide(h)
     expect(mutationStatus(first)).toBe(pending)
     expect(mutationStatus(second)).toBe(queued)
@@ -449,7 +449,7 @@ describe("mutationStatus and onMutationStatus without React (§5.3)", () => {
   )
 })
 
-describe("the error of refused and dropped: the closed set of §5.2 in the type", () => {
+describe("the error of refused and dropped: the closed set", () => {
   type Refused = Extract<MutationStatus, { state: "refused" }>["error"]
   type Dropped = Extract<MutationStatus, { state: "dropped" }>["error"]
   const erased = new DataError("data.mutation-erased", what`A test erasure`)

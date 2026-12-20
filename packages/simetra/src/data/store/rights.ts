@@ -89,7 +89,7 @@ export function readAllowed(
 const GLOBAL_LEVELS: ReadonlySet<string> = new Set(["global", "everyUser"])
 
 /**
- * The rights answer for an action (host states spec §5.5): `"allowed"` — show
+ * The rights answer for an action: `"allowed"` — show
  * the command active; `"denied"` — hide it; `"awaiting-snapshot"` — show it
  * disabled ("checking rights"): a rights read in flight or planned will decide
  * it; `"server-decides"` — show it active, the database is the barrier and a
@@ -99,14 +99,14 @@ export type CanAnswer =
   "allowed" | "denied" | "awaiting-snapshot" | "server-decides"
 
 /**
- * Відповідь грубого обчислювача (спека станів хоста §5.5 «Межа шару»):
+ * Відповідь грубого обчислювача («Межа шару»):
  * `unknown` — знімок цього не вирішив; назовні не виходить.
  */
 export type CoarseAnswer = boolean | "unknown"
 
 /**
- * Внутрішня ознака «читання прав заплановане» від хука `useCan` (спека станів
- * хоста §5.5): `hydration` — знімок сервера React (сервер і кадр гідратації),
+ * Внутрішня ознака «читання прав заплановане» від хука `useCan`:
+ * `hydration` — знімок сервера React (сервер і кадр гідратації),
  * клієнт прочитає `rights` після `endHydration`; `subscription` — знімок
  * клієнта змонтованого хука: він підписник, тож його підписка поставить
  * вимогу знімка, коли її ще немає. Не публічна опція `CanOptions`.
@@ -114,8 +114,8 @@ export type CoarseAnswer = boolean | "unknown"
 export type PlannedRead = "hydration" | "subscription"
 
 /**
- * Внутрішня відповідь `core.can` для шару відповіді права (спека станів
- * хоста §5.5): `unknown` з класом причини. Клас `snapshot` («вирішить
+ * Внутрішня відповідь `core.can` для шару відповіді права:
+ * `unknown` з класом причини. Клас `snapshot` («вирішить
  * знімок»: знімка немає чи скоуп у вікні винятку кореня) несе факти, від яких
  * залежить очікування; клас `server` («знімок не вирішить») — ні.
  */
@@ -209,7 +209,7 @@ export function can(
 }
 
 /**
- * Клас причини `unknown` (спека станів хоста §5.5, таблиця класів) разом із
+ * Клас причини `unknown` (таблиця класів) разом із
  * відповіддю обчислювача. `true` і `false` грубого `can` проходять як є
  * (`allowed` — «нинішнє `true`»): так `publicRead` скоупленого об'єкта без
  * скоупу лишається `true`. Класифікується лише `unknown`: запис без
@@ -237,7 +237,7 @@ export function judgeCan(
 }
 
 /**
- * Шар відповіді права (спека станів хоста §5.5): чотири відповіді з
+ * Шар відповіді права: чотири відповіді з
  * внутрішньої. `undefined` — рантайму немає чи він закритий: читання не
  * буде. Клас «вирішить знімок» чекає лише поки каталог має знімок прав,
  * читання `rights` у польоті чи заплановане й сесія не `unavailable`; інакше

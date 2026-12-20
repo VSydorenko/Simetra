@@ -2,7 +2,7 @@
 
 Status: accepted 2026-12-18
 Decided by: architect (client-data-architect, 2026-12-18)
-Spec: [закриті стани для хоста](../superpowers/specs/2026-12-18-host-states-design.md) §5.5; [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §9.2; [модель інтерфейсу](../superpowers/specs/2026-11-26-ui-model-design.md) §5.3
+Spec: закриті стани для хоста `bed23deb1:docs/superpowers/specs/2026-12-18-host-states-design.md` §5.5; стан — [ядро даних клієнта](../architecture/client-data.md) «Кеш прав клієнта»; [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §9.2; [модель інтерфейсу](../superpowers/specs/2026-11-26-ui-model-design.md) §5.3
 
 ## Context
 
