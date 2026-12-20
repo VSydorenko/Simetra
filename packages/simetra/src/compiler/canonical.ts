@@ -1,4 +1,5 @@
 import {
+  FORM_VALUE_RECORD_KEYS,
   METADATA_KINDS,
   parseExpression,
   type Expr,
@@ -145,6 +146,20 @@ function serializeObject(value: Record<string, unknown>): string {
 }
 
 const METADATA_KIND_SET: ReadonlySet<string> = new Set(METADATA_KINDS)
+
+const FORM_VALUE_RECORD_KEY_SET: ReadonlySet<unknown> = new Set(
+  Object.values(FORM_VALUE_RECORD_KEYS)
+)
+
+/**
+ * Позиція вільного запису скалярів у поданні (`field.editor`,
+ * `component.params`): ключі `kind`/`name` там — дані, не посилання.
+ */
+function isValueRecordPosition(path: readonly (string | number)[]): boolean {
+  return (
+    path[0] === "presentation" && FORM_VALUE_RECORD_KEY_SET.has(path.at(-1))
+  )
+}
 
 /** Індекс посилань одного файлу: pointer → посилання з нього. */
 type FileReferences = ReadonlyMap<string, readonly ResolvedReference[]>
@@ -320,6 +335,9 @@ function canonicalData(data: unknown, refs: FileReferences): unknown {
     if (reference !== undefined) {
       return { kind: reference.to.kind as MetadataKind, id: reference.to.id }
     }
+    // Запис скалярів не містить посилань: форму `{ kind, name }` він має
+    // випадково, тож пропуск у `references()` тут нічого не означає.
+    if (isValueRecordPosition(path)) return value
     const entries = Object.entries(value)
     // Пропущене посилання тихо лишило б ім'я в хеші: пропуск у `references()`
     // реєстру видів має падати тут, а не зсувати хеш при перейменуванні.

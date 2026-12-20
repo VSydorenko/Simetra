@@ -108,6 +108,7 @@ export {
   FORM_NESTING,
   FORM_ROOT_CHILDREN,
   FORM_THRESHOLD_DEFAULT,
+  FORM_VALUE_RECORD_KEYS,
   formSchema,
   type Form,
   type FormElement,

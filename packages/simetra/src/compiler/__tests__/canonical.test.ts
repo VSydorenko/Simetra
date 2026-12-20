@@ -573,6 +573,53 @@ describe("references in the snapshot", () => {
   })
 })
 
+describe("reference recognition in the snapshot is positional", () => {
+  const X = { kind: "Catalog", name: "X" }
+
+  it("a scalar record shaped like a reference compiles and stays verbatim", async () => {
+    const model = await compileModel(
+      metaFiles({
+        "project.meta.json": project(),
+        "catalogs/Org/Org.meta.json": catalog("Org", {
+          presentation: {
+            form: {
+              elements: [
+                { type: "field", attribute: "code", editor: X },
+                { type: "component", component: "Widget", params: X },
+              ],
+            },
+          },
+        }),
+      })
+    )
+    const data = fragment(model, "Org").data as unknown as {
+      presentation: {
+        form: { elements: { editor?: unknown; params?: unknown }[] }
+      }
+    }
+    expect(data.presentation.form.elements[0]!.editor).toEqual(X)
+    expect(data.presentation.form.elements[1]!.params).toEqual(X)
+  })
+
+  it("an unreported reference outside a value record still throws", async () => {
+    const model = await compileModel(metaFiles(fixture()))
+    const broken = clone(model)
+    ;(broken.objects[0]!.data as Record<string, unknown>).note = X
+    expect(() => canonicalSnapshot(broken)).toThrow(
+      "canonicalSnapshot: unresolved reference at /note"
+    )
+  })
+
+  it("a value record outside presentation still throws", async () => {
+    const model = await compileModel(metaFiles(fixture()))
+    const broken = clone(model)
+    ;(broken.objects[0]!.data as Record<string, unknown>).editor = X
+    expect(() => canonicalSnapshot(broken)).toThrow(
+      "canonicalSnapshot: unresolved reference at /editor"
+    )
+  })
+})
+
 describe("scope kinds in the snapshot", () => {
   /** Проєкт з двома видами скоупу і двома довідниками, що можуть бути коренем `org`. */
   function scoped(): Record<string, unknown> {
