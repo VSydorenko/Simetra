@@ -284,8 +284,10 @@ export const unpostAction: KindAction = {
 
 /**
  * Words of the actions that go both ways: a transition without `from`/`to`.
- * A command that runs such an action says the direction (`mark`); the set is
- * read from the action definitions, never from a list of names.
+ * A command that runs such an action says the direction (`mark`). The set is
+ * filtered by the transition of the listed action definitions, not by names;
+ * the list itself is hand-kept, and a test walks every kind of the registry
+ * so that a two-way action missing from it fails.
  */
 export const TWO_WAY_ACTIONS: ReadonlySet<string> = new Set<string>(
   [

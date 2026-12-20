@@ -9,6 +9,7 @@ import {
 } from "./identity"
 import { localizedStringSchema } from "./localized-string"
 import type { SchemaRule } from "./rules"
+import { visibleWhenSchema } from "./visible-when"
 
 /** Місця команди інтерфейсу (спека UI-1 §5.1). */
 export const COMMAND_PLACEMENTS = ["bar", "menu", "row", "bulk"] as const
@@ -43,6 +44,10 @@ const listVariantSchema = z.strictObject({
   id: metadataIdSchema.optional(),
   title: localizedStringSchema,
   ...listShape,
+  filter: visibleWhenSchema.optional().meta({
+    description:
+      "Filter of the variant: the same data-only condition tree as visibleWhen.",
+  }),
   view: codeNameSchema.optional().meta({
     description:
       "List view of the variant (a name of project.interface.listViews).",

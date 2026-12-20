@@ -96,6 +96,41 @@ describe("presentation", () => {
   })
 })
 
+describe("list variant filter", () => {
+  const variant = (filter: unknown) =>
+    issues({ list: { variants: [{ title, filter }] } })
+
+  it("takes the visibleWhen contract", () => {
+    expect(
+      variant({
+        and: [
+          { attribute: "status", op: "eq", value: "open" },
+          { attribute: "kind", op: "in", value: ["a", "b"] },
+        ],
+      })
+    ).toEqual([])
+  })
+
+  it("reports an unknown key of a leaf", () => {
+    expect(
+      variant({ attribute: "a", op: "eq", value: 1, bogus: 1 })
+    ).toMatchObject([
+      {
+        code: "unrecognized_keys",
+        keys: ["bogus"],
+        path: ["list", "variants", 0, "filter"],
+      },
+    ])
+  })
+
+  it("rejects a value that is not a scalar", () => {
+    expect(variant({ attribute: "a", op: "eq", value: { x: 1 } })).not.toEqual(
+      []
+    )
+    expect(variant({ attribute: "a", op: "in", value: [[1]] })).not.toEqual([])
+  })
+})
+
 describe("interface command target", () => {
   it("needs exactly one of action, handler and standard", () => {
     expect(rulesOf(commandIssues(command({})))).toEqual(["command.target"])

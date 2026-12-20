@@ -243,15 +243,39 @@ describe("provisionPrincipal", () => {
   })
 })
 
+const CONDITIONAL_PUBLIC_READS: unknown[] = [{ role: "anon", published: true }]
+
 describe("TWO_WAY_ACTIONS", () => {
-  // Факт читається з визначень дій; тест звіряє його з діями кожного виду.
-  const samples = (
-    [
-      ["Catalog", minimalCatalog],
-      ["Document", minimalDocument],
-      ["Constant", minimalConstant],
-    ] as const
-  ).flatMap(([kind, obj]) => KIND_REGISTRY[kind].actions(obj))
+  // Факт збирається зі списку констант дій, тож тест обходить кожен вид
+  // реєстру: двобічна дія, якої немає в наборі, провалить його.
+  const extras: Record<string, unknown>[] = [
+    {},
+    { type: "Integer" },
+    { periodicity: "NonPeriodic" },
+    { values: ["a"] },
+    { assignedOn: "global" },
+    {
+      sources: [{ providerTable: "auth.users" }],
+      event: "onWrite",
+      handler: { name: "h" },
+    },
+    { columns: [{ name: "title", type: "Text" }] },
+  ]
+  const publicReads = [undefined, ...CONDITIONAL_PUBLIC_READS]
+  const samples = Object.values(KIND_REGISTRY).flatMap((def) => {
+    const objects = extras.flatMap((extra) =>
+      publicReads.map((publicRead) =>
+        def.schema.safeParse({
+          ...base(def.kind),
+          ...extra,
+          ...(publicRead === undefined ? {} : { publicRead }),
+        })
+      )
+    )
+    const parsed = objects.filter((r) => r.success).map((r) => r.data)
+    expect(parsed.length, def.kind).toBeGreaterThan(0)
+    return parsed.flatMap((obj) => def.actions(obj))
+  })
 
   it("holds exactly the actions with a transition and no direction", () => {
     const twoWay = new Set(
