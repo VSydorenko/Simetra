@@ -4,6 +4,7 @@ import {
   isPlainObject,
   CommandFailure,
   dataRequestSchema,
+  thrownFate,
   encodeRow,
   errorToWire,
   issueRowSchemaOf,
@@ -59,7 +60,7 @@ import {
   type WireReadItem,
 } from "./response-budget"
 import { callContextOf, parsedRequest, type CommandRuntime } from "./runtime"
-import { isWriteEnvelope, thrownFate } from "./write-fate"
+import { isWriteEnvelope } from "./write-fate"
 
 /**
  * Обробник конверта передачі (`docs/architecture/data-read.md`

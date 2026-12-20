@@ -1,12 +1,8 @@
 // Окремо від `invitation-fn.ts` з тієї самої причини, що й `data-request.ts`:
 // файл Server Function потрапляє в клієнтський граф, а ця логіка тягне `auth`
 // і рантайм.
-import { CommandFailure, type WriteFate } from "simetra/model"
-import {
-  thrownFate,
-  type AcceptedInvitation,
-  type Workspace,
-} from "simetra/server"
+import { CommandFailure, thrownFate, type WriteFate } from "simetra/model"
+import { type AcceptedInvitation, type Workspace } from "simetra/server"
 import { journal, journalErrorName } from "./journal"
 import { guardRequest } from "./request-guard"
 import { requestContextOf } from "./request-context"

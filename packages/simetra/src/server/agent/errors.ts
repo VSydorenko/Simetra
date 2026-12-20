@@ -220,14 +220,6 @@ export function agentError(
 }
 
 /**
- * The fate a runtime failure of a write carries; without the field there is no
- * proof that nothing was written, so it is `unknown`.
- */
-export function carriedFate(failure: CommandFailure): WriteFate {
-  return failure.error.fate ?? "unknown"
-}
-
-/**
  * The error result of a runtime failure; its `CommandError` arrives in its
  * JSON form (`toJson`: bigint as a decimal string). `fate` — the fate of a
  * write or remove; a `describe` or `read` failure has none.

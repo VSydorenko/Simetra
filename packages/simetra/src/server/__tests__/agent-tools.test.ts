@@ -709,6 +709,29 @@ describe("write fate (І-880-8)", () => {
     expect(r.outcome).toBe("verify")
   })
 
+  // Чуже значення поля з повторюваним кодом дало б `retry` — дубль запису.
+  it("помилка запису з fate поза WRITE_FATES — unknown і verify", async () => {
+    const r = await writeFailing({
+      code: "command.unavailable",
+      fate: "maybe" as never,
+    })
+    expect(r.fate).toBe("unknown")
+    expect(r.outcome).toBe("verify")
+  })
+
+  // Шов з рантаймом: долю ставить межа T3, а не фікстура тесту.
+  it("відмова справжнього рантайму на записі — not_applied і результат за кодом", async () => {
+    const { runtime } = await setup()
+    const r = failed(
+      await createAgentToolCatalog({ runtime }).call(claims, "write", {
+        operations: [{ ...create, values: { ...create.values, ghost: 1 } }],
+      })
+    )
+    expect(r.fate).toBe("not_applied")
+    expect(r.outcome).toBe(AGENT_OUTCOMES[r.code])
+    expect(r.outcome).not.toBe("verify")
+  })
+
   it("помилка читання з повторюваним кодом — retry без fate", async () => {
     const f = fake({
       read: () => {

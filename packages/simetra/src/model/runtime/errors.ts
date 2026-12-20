@@ -248,3 +248,26 @@ export class CommandFailure extends Error {
     this.error = error
   }
 }
+
+// Єдине місце, що звужує поле `fate` помилки до `WriteFate` (спека журналу
+// «Сервер» §5.3): хибне `not_applied` дає дубль запису, тож будь-яке значення
+// поза `WRITE_FATES` — `unknown`. Сервер, агент і маршрути шаблону беруть цю
+// функцію; власну копію звуження в `src/server` забороняє лінт
+// (`eslint.write-fate.js`).
+/**
+ * Fate of a value a write method rejected with, after the request was handed
+ * to it: the `fate` of a `CommandFailure` when it is a member of
+ * `WRITE_FATES`, otherwise `unknown` — the write may stand. Never throws: a
+ * revoked `Proxy` or a getter that throws reads as `unknown`.
+ */
+export function thrownFate(error: unknown): WriteFate {
+  try {
+    const fate: unknown =
+      error instanceof CommandFailure ? error.error.fate : undefined
+    return (WRITE_FATES as readonly unknown[]).includes(fate)
+      ? (fate as WriteFate)
+      : "unknown"
+  } catch {
+    return "unknown"
+  }
+}

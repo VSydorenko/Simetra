@@ -128,6 +128,19 @@ describe("handleAcceptInvitation", () => {
     }
   )
 
+  // Чуже значення поля не стає ні `not_applied`, ні собою: звуження — T0.
+  it("a command failure with a fate outside the write fates is unknown", async () => {
+    acceptInvitation.mockRejectedValue(
+      new CommandFailure({
+        code: "invitation.rate-limited",
+        fate: "maybe" as never,
+      })
+    )
+    expect(
+      await handleAcceptInvitation(post({ origin: APP }), { secret: SECRET })
+    ).toEqual({ ok: false, code: "invitation.rate-limited", fate: "unknown" })
+  })
+
   it("a command failure without a fate is unknown", async () => {
     acceptInvitation.mockRejectedValue(
       new CommandFailure({ code: "invitation.rate-limited" })

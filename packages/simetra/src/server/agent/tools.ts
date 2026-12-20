@@ -3,6 +3,7 @@ import {
   CommandFailure,
   metadataRefSchema,
   readQuerySchema,
+  thrownFate,
   type Batch,
   type MetadataRef,
   type ReadQuery,
@@ -11,12 +12,7 @@ import {
 } from "simetra/model"
 import { z } from "zod"
 import { AgentUnknownObject, type AgentCore } from "./core"
-import {
-  agentError,
-  carriedFate,
-  failureError,
-  type AgentToolError,
-} from "./errors"
+import { agentError, failureError, type AgentToolError } from "./errors"
 import {
   renderResult,
   type AgentToolResult,
@@ -258,7 +254,8 @@ interface CommandResultJson {
 
 // Після успішного `run` запис закомічено: помилка тут змусила б агента
 // повторити пакет (новий корінь, дублікати). Тому результат лише
-// урізається, ніколи не стає помилкою.
+// урізається; непередбачений виняток виклику стає помилкою з `applied`
+// (`verify`), не повтором.
 function cutCommandResult(
   catalog: RuntimeCatalog,
   object: MetadataRef,
@@ -408,10 +405,11 @@ export function createToolCaller(
     try {
       return await run(session, tool, parsed.data)
     } catch (error) {
-      // Помилка рантайму на записі — з долею, яку поставила межа; без поля
-      // доказу немає (спека журналу «Сервер» §5.3).
+      // Помилка рантайму на записі — з долею, яку поставила межа; без поля чи
+      // з чужим значенням доказу немає — `unknown` (спека журналу «Сервер»
+      // §5.3), звуження — лише функцією T0.
       if (error instanceof CommandFailure)
-        return failureError(error, write ? carriedFate(error) : undefined)
+        return failureError(error, write ? thrownFate(error) : undefined)
       if (error instanceof AgentUnknownObject)
         return agentError(
           "catalog.unknown-object",

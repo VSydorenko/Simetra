@@ -19,7 +19,7 @@ export {
   type Workspace,
 } from "./runtime"
 export { createDataHandler } from "./data-handler"
-export { isWriteEnvelope, refusedBeforeCall, thrownFate } from "./write-fate"
+export { isWriteEnvelope, refusedBeforeCall } from "./write-fate"
 export { defaultSink } from "./default-sink"
 export {
   diagnosticActorOf,
