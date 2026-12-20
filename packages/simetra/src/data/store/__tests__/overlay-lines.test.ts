@@ -934,6 +934,11 @@ describe("the queue actions act on a delta like on any entry", () => {
       error: { code: "data.mutation-erased" },
     })
     expect(h.port.runs).toHaveLength(0)
+    // Вийшла з журналу без дії користувача (спека станів хоста §5.2).
+    expect(source.status()).toMatchObject({
+      state: "dropped",
+      error: { code: "data.mutation-erased" },
+    })
     h.fake.hold = undefined
     h.fake.deliverAll()
     await pump()
