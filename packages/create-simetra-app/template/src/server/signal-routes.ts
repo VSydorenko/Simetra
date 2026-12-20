@@ -8,6 +8,7 @@ import {
   type ChannelGrant,
   type SignalTokens,
 } from "simetra/server/signals"
+import { journal, requestFieldsOf } from "./journal"
 import { guardRequest } from "./request-guard"
 import { requestContextOf } from "./request-context"
 import { getRuntime } from "./runtime"
@@ -29,7 +30,7 @@ function off(): Response {
  * Статус відмови порту й рантайму. Текст винятку клієнту не йде: лише
  * код причини, а подробиці — у журнал.
  */
-function refusalOf(error: unknown): Response {
+function refusalOf(error: unknown, request?: Request): Response {
   if (error instanceof SignalTokenError) {
     switch (error.code) {
       case "signals.no-user":
@@ -37,7 +38,9 @@ function refusalOf(error: unknown): Response {
       case "signals.no-signing-key":
       case "signals.no-mature-key":
         // Штатна фаза ротації чи відсутній ключ: тривога, не помилка клієнта
-        console.error("[simetra] signal tokens unavailable", error.code)
+        journal().host("host.signal-tokens-unavailable", "warn", {
+          code: error.code,
+        })
         return failure(503, "unavailable")
     }
   } else if (error instanceof CommandFailure) {
@@ -48,7 +51,12 @@ function refusalOf(error: unknown): Response {
         return failure(401, "unauthenticated")
     }
   }
-  console.error("[simetra] signal route", error)
+  journal().host(
+    "host.signal-route",
+    "error",
+    request === undefined ? undefined : requestFieldsOf(request),
+    error
+  )
   return failure(500, "internal")
 }
 
@@ -113,7 +121,7 @@ async function handleTokens(
     )
     return Response.json(await sign(tokens, grant))
   } catch (error) {
-    return refusalOf(error)
+    return refusalOf(error, request)
   }
 }
 
@@ -150,12 +158,12 @@ export function handleChannelTokens(request: Request): Promise<Response> {
  * `GET SIGNALS_JWKS_PATH`: публічні ключі для Centrifugo (сервер-сервер), без
  * походження й сесії; приватних членів порт не віддає.
  */
-export async function handleJwks(): Promise<Response> {
+export async function handleJwks(request?: Request): Promise<Response> {
   try {
     const tokens = await getSignalTokens()
     if (tokens === undefined) return off()
     return Response.json(tokens.jwks())
   } catch (error) {
-    return refusalOf(error)
+    return refusalOf(error, request)
   }
 }

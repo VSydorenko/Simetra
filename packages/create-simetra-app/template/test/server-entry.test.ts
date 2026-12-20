@@ -13,7 +13,12 @@ vi.mock("@tanstack/react-start/server", () => ({
 vi.mock("../src/server/runtime", () => ({ serverHash: "hash" }))
 
 import { PAYLOAD_MAX_BYTES } from "simetra/model"
+import { LIMIT_REASONS } from "simetra/model"
+import { BodyTooLarge } from "../src/server/body-limit"
 import { createEntryFetch } from "../src/server"
+import { useJournalCapture } from "./journal-capture"
+
+const journal = useJournalCapture({}, { reset: false })
 
 afterEach(() => vi.unstubAllEnvs())
 
@@ -163,6 +168,76 @@ describe("requestId of the boundary", () => {
   it("an asset response gets no Request-Id", async () => {
     const response = await entry().fetch(get({}, "/assets/app.js"))
     expect(response.headers.get("request-id")).toBeNull()
+  })
+})
+
+// Р-Ж4-7: кожна відмова межі тіла — подія `info` з тим самим `requestId`, що у відповіді
+describe("host.data-refusal of the body limit", () => {
+  const refused = (requestId: string) => ({
+    SeverityText: "INFO",
+    Attributes: {
+      requestId,
+      code: "command.invalid",
+      "http.status": 413,
+      "attributes.reason": LIMIT_REASONS.payloadTooLarge,
+    },
+  })
+  const oversized = () =>
+    new Request("https://app.test/api/auth/sign-in/email", {
+      method: "POST",
+      body: "x",
+      headers: { "content-length": String(PAYLOAD_MAX_BYTES + 1) },
+    })
+
+  it("is emitted for an oversized Content-Length", async () => {
+    const response = await entry().fetch(oversized())
+    const { requestId } = (await response.json()) as { requestId: string }
+    expect(journal.named("host.data-refusal")).toMatchObject([
+      refused(requestId),
+    ])
+  })
+
+  it("is emitted when Start throws BodyTooLarge", async () => {
+    const { fetch } = entry(() => {
+      throw new BodyTooLarge()
+    })
+    const response = await fetch(get())
+    const { requestId } = (await response.json()) as { requestId: string }
+    expect(response.status).toBe(413)
+    expect(journal.named("host.data-refusal")).toMatchObject([
+      refused(requestId),
+    ])
+  })
+
+  it("is emitted for a chunked overflow that Start swallows", async () => {
+    const { fetch } = entry(async (request) => {
+      await request.text().catch(() => undefined)
+      return html()
+    })
+    const chunk = new Uint8Array(PAYLOAD_MAX_BYTES / 2 + 1)
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(chunk)
+        c.enqueue(chunk)
+        c.close()
+      },
+    })
+    const response = await fetch(
+      new Request("https://app.test/api/auth/sign-in/email", {
+        method: "POST",
+        body,
+        duplex: "half",
+      } as RequestInit & { duplex: "half" })
+    )
+    const { requestId } = (await response.json()) as { requestId: string }
+    expect(journal.named("host.data-refusal")).toMatchObject([
+      refused(requestId),
+    ])
+  })
+
+  it("is not emitted for a request within the limit", async () => {
+    await entry().fetch(get())
+    expect(journal.named("host.data-refusal")).toEqual([])
   })
 })
 

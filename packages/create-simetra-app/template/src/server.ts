@@ -11,6 +11,7 @@ import {
   signalsConfig,
 } from "./server/config"
 import { withAgentEntry } from "./server/agent-entry"
+import { journal } from "./server/journal"
 import { withAgentOauth } from "./server/agent-oauth/mount"
 import { assertAuthStartable } from "./server/start-checks"
 import { BodyTooLarge, bodyExceeded, limitBody } from "./server/body-limit"
@@ -24,6 +25,9 @@ import "./server/data-fn"
 
 // Відмова старту (`docs/architecture/host-template.md` «Будова»): хибне
 // оточення має зупинити сервер при імпорті entry, а не першим запитом
+// Рівень журналу перевіряється тут, як решта конфігу; `journal.full-mode`
+// видається на старті процесу
+journal()
 appOrigin()
 authSecret()
 agentOauthKeys()
@@ -46,6 +50,12 @@ type Fetch<Rest extends unknown[]> = (
  * заголовок завжди несуть той самий `requestId`.
  */
 function refusal(requestId: string): Response {
+  journal().host("host.data-refusal", "info", {
+    requestId,
+    code: "command.invalid",
+    http: { status: 413 },
+    attributes: { reason: LIMIT_REASONS.payloadTooLarge },
+  })
   return Response.json(
     {
       ok: false,

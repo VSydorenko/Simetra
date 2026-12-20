@@ -1,4 +1,6 @@
+import { LIMIT_REASONS } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useJournalCapture } from "./journal-capture"
 
 const verifySession = vi.hoisted(() => vi.fn())
 const handler = vi.hoisted(() => vi.fn())
@@ -16,7 +18,8 @@ vi.mock("../src/server/runtime", () => ({
 }))
 vi.mock("#instrument", () => ({ onDataResponse }))
 
-import { handleDataRequest } from "../src/server/data-request"
+const journal = useJournalCapture()
+let handleDataRequest: typeof import("../src/server/data-request").handleDataRequest
 
 const APP = "https://app.test"
 const USER = { sub: "u1", is_anonymous: false }
@@ -32,12 +35,12 @@ function post(headers: Record<string, string>) {
   })
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  ;({ handleDataRequest } = await import("../src/server/data-request"))
   vi.stubEnv("SIMETRA_APP_ORIGIN", APP)
   verifySession.mockReset().mockResolvedValue(USER)
   handler.mockReset().mockResolvedValue(OK)
   onDataResponse.mockReset()
-  vi.spyOn(console, "error").mockImplementation(() => undefined)
 })
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -60,6 +63,21 @@ describe("dataFn", () => {
     expect(response).toEqual(FORBIDDEN)
     expect(verifySession).not.toHaveBeenCalled()
     expect(handler).not.toHaveBeenCalled()
+  })
+
+  // Р-Ж4-7: відмова вартового — `info`, з тим самим `requestId`, що у відповіді
+  it("journals host.data-refusal for the origin refusal", async () => {
+    await handleDataRequest(post({ origin: "https://evil.test" }), {})
+    expect(journal.named("host.data-refusal")).toMatchObject([
+      {
+        SeverityText: "INFO",
+        Attributes: {
+          requestId: RID,
+          code: "command.forbidden",
+          "attributes.reason": LIMIT_REASONS.origin,
+        },
+      },
+    ])
   })
 
   it("refuses Sec-Fetch-Site: cross-site before any session step", async () => {
@@ -86,6 +104,16 @@ describe("dataFn", () => {
       requestId: RID,
     })
     expect(handler).not.toHaveBeenCalled()
+    expect(journal.named("host.data-refusal")).toMatchObject([
+      {
+        SeverityText: "INFO",
+        Attributes: { requestId: RID, code: "command.unauthenticated" },
+      },
+    ])
+    // Без причини відмови: ключа `attributes.reason` немає
+    expect(
+      journal.named("host.data-refusal")[0]!.Attributes
+    ).not.toHaveProperty("attributes.reason")
   })
 
   it("answers unauthenticated for an anonymous session", async () => {
@@ -185,7 +213,22 @@ describe("dataFn", () => {
       requestId: RID,
     })
     expect(JSON.stringify(response)).not.toContain("db.internal")
-    expect(console.error).toHaveBeenCalled()
+    expect(journal.named("host.data-function")).toMatchObject([
+      { SeverityText: "ERROR", Attributes: { requestId: RID } },
+    ])
+    expect(JSON.stringify(journal.lines)).not.toContain("db.internal")
+  })
+
+  it("carries the exception text of the handler in the cause in the full mode", async () => {
+    vi.stubEnv("SIMETRA_JOURNAL_FULL", "1")
+    vi.resetModules()
+    const { handleDataRequest: fresh } =
+      await import("../src/server/data-request")
+    handler.mockRejectedValue(new Error("connect ECONNREFUSED db.internal"))
+    await fresh(post({ origin: APP }), {})
+    expect(journal.named("host.data-function")).toMatchObject([
+      { Attributes: { "cause.message": "connect ECONNREFUSED db.internal" } },
+    ])
   })
 
   it("answers command.internal without text when the session step throws", async () => {

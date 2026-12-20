@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useJournalCapture } from "./journal-capture"
 
 const verifySession = vi.hoisted(() => vi.fn())
 const request = vi.hoisted(() => ({
@@ -24,7 +25,8 @@ vi.mock("@tanstack/react-start/server", () => ({
 }))
 vi.mock("../src/server/auth", () => ({ verifySession }))
 
-import { sessionClaims } from "../src/server/session"
+const journal = useJournalCapture()
+let sessionClaims: typeof import("../src/server/session").sessionClaims
 
 const APP = "https://app.test"
 const USER = { sub: "u1", is_anonymous: false }
@@ -33,9 +35,11 @@ const page = (headers: Record<string, string> = {}) => {
   request.current = new Request(`${APP}/clients`, { headers })
 }
 
-beforeEach(() => {
+const RID = "11111111-1111-4111-8111-111111111111"
+
+beforeEach(async () => {
   verifySession.mockReset().mockResolvedValue(USER)
-  vi.spyOn(console, "error").mockImplementation(() => undefined)
+  ;({ sessionClaims } = await import("../src/server/session"))
 })
 afterEach(() => {
   vi.restoreAllMocks()
@@ -58,6 +62,27 @@ describe("session claims (SSR)", () => {
     expect(await sessionClaims()).toBeNull()
     verifySession.mockRejectedValue(new Error("db.internal"))
     expect(await sessionClaims()).toBeNull()
-    expect(console.error).toHaveBeenCalled()
+  })
+
+  it("journals host.session with the requestId of the boundary, the text only in the cause", async () => {
+    page({ "x-simetra-request-id": RID })
+    verifySession.mockRejectedValue(new Error("db.internal"))
+    expect(await sessionClaims()).toBeNull()
+    expect(journal.named("host.session")).toMatchObject([
+      { SeverityText: "ERROR", Attributes: { requestId: RID } },
+    ])
+    expect(JSON.stringify(journal.lines)).not.toContain("db.internal")
+  })
+
+  it("carries the exception text in the cause in the full mode", async () => {
+    vi.stubEnv("SIMETRA_JOURNAL_FULL", "1")
+    vi.resetModules()
+    const { sessionClaims: fresh } = await import("../src/server/session")
+    page({ "x-simetra-request-id": RID })
+    verifySession.mockRejectedValue(new Error("db.internal"))
+    expect(await fresh()).toBeNull()
+    expect(journal.named("host.session")).toMatchObject([
+      { Attributes: { requestId: RID, "cause.message": "db.internal" } },
+    ])
   })
 })

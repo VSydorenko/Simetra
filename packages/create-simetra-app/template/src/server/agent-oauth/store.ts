@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto"
 import type { Pool } from "pg"
 import { errors, type ProviderAdapter } from "oidc-provider"
+import { journal } from "../journal"
 
 export type AdapterPayload = Record<string, unknown>
 
@@ -242,7 +243,7 @@ export function startSweepTimer(
     running = true
     sweep()
       .catch((error: unknown) => {
-        console.error("[simetra] agent oauth: sweep failed", error)
+        journal().host("host.agent-oauth-sweep", "error", undefined, error)
       })
       .finally(() => {
         running = false
