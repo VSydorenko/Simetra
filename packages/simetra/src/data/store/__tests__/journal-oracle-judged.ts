@@ -1,4 +1,5 @@
 import { DataError } from "../../errors"
+import { mutationOf } from "./core-support"
 import type { Values } from "../types"
 import {
   HELD,
@@ -612,10 +613,9 @@ export function journalJudges(): JournalJudges {
         const c = snap.call
         eventsOf.set(c, [...(eventsOf.get(c) ?? []), event])
         countAct(facts, snap, what, event, tag)
+        const shown = mutationOf(snap.row)
         const surface =
-          source === "row" && snap.row?.mutation?.id === snap.status.id
-            ? snap.row.mutation
-            : snap.status
+          source === "row" && shown?.id === snap.status.id ? shown : snap.status
         const now = facts.statusOf(c)
         const held =
           what === "overwrite"

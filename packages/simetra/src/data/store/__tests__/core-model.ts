@@ -37,6 +37,7 @@ import {
   type Key,
   type Mutation,
   type ObjectName,
+  type RowMutation,
   type RowView,
   type ServerRow,
   type Values,
@@ -48,8 +49,10 @@ import {
   ORG,
   S,
   TASK,
+  isValued,
   key,
   modelRun,
+  mutationOf,
   keysOf,
   seededRandom,
   setup,
@@ -1254,6 +1257,17 @@ export async function runModelOn(
   ) => {
     const at = `${where} ${object}/${row.key}`
     if (row.state === "removed") return
+    // Варіант без значень (§5.1): ні значень, ні фактів рядка — лише ключ,
+    // стан і мутація (тип їх не дає, перевірка — над самим об'єктом).
+    if (row.state === "hidden") {
+      if (
+        Object.keys(row).some(
+          (name) => name !== "key" && name !== "state" && name !== "mutation"
+        )
+      )
+        fail(label, `${at}: hidden with values`)
+      return
+    }
     if (staled.has(object)) {
       if (Object.keys(row.values).length > 0)
         fail(label, `${at}: values of a stale-client object`)
@@ -1267,7 +1281,7 @@ export async function runModelOn(
     // мутації затуляє показ `stale`, §6.5, але не факт); (2) схований рядок
     // значень не показує зовсім — горизонт ховає й рядок, нижчу версію якого
     // витіснена пам'ять уже не знає.
-    if (row.version < max && fields.length > 0 && row.stale !== true)
+    if (row.version < max && fields.length > 0 && !row.stale)
       fail(label, `${at}: version ${max} → ${row.version} as ${row.state}`)
     maxVersion.set(versionKey(object, row.key), Math.max(max, row.version))
     // Факт `stale` покриває кожну позначку застарілості збереженого рядка —
@@ -1279,11 +1293,9 @@ export async function runModelOn(
       (marks.minVersion !== undefined ||
         marks.epoch !== undefined ||
         marks.disconnect !== undefined) &&
-      row.stale !== true
+      !row.stale
     )
       fail(label, `${at}: a stale mark not shown as stale (${row.state})`)
-    if (row.hidden === true && fields.length > 0)
-      fail(label, `${at}: hidden with values`)
     if (fields.length === 0) return
     const narrowed = narrowBarrier.get(object)
     if (
@@ -1349,7 +1361,7 @@ export async function runModelOn(
     }
     for (const row of snap.rows) {
       checkRow(label, spec.object, row, where)
-      if (row.state === "removed" || row.refs === undefined) continue
+      if (!isValued(row) || row.refs === undefined) continue
       for (const ref of Object.values(row.refs)) {
         if (ref !== null) checkRow(label, ORG, ref, `${where} ref`)
       }
@@ -1792,7 +1804,7 @@ export async function runModelOn(
         }
       }
       for (const row of snap.rows) {
-        if (row.state === "removed" || row.refs === undefined) continue
+        if (!isValued(row) || row.refs === undefined) continue
         for (const ref of Object.values(row.refs)) {
           if (ref !== null && purged.object === ORG && gone.has(ref.key))
             fail(label, `${where}: ref to purged ${ref.key}`)
@@ -1929,8 +1941,8 @@ export async function runModelOn(
   const checkFrame = (v: number) => {
     if (closed !== undefined || SPECS[v]!.object !== TASK) return
     for (const row of handles[v]!.getSnapshot().rows) {
-      if (row.state === "removed" || row.mutation?.state !== "pending") continue
-      const attempt = attemptById.get(row.mutation.id)
+      if (!isValued(row) || mutationOf(row)?.state !== "pending") continue
+      const attempt = attemptById.get(mutationOf(row)!.id)
       if (
         // Версія саме цієї спроби: рядок, підтверджений попередньою, з
         // новою мутацією `pending` — звичайний стан.
@@ -1994,7 +2006,15 @@ export async function runModelOn(
       if (entry.erased && !m!.erased)
         fail(label, `${k}: the journal keeps values after purge or removed`)
       for (const row of rowsOf(k)) {
-        const shown = row.mutation
+        // Дії — поля члена свого стану (§5.2): звірка читає їх з об'єкта,
+        // відсутнє поле — те саме `undefined`, що й поле без дії.
+        const shown = mutationOf(row) as
+          | (RowMutation & {
+              readonly retry?: unknown
+              readonly cancel?: unknown
+              readonly dismiss?: unknown
+            })
+          | undefined
         if (shown?.id !== m!.id || shown.state !== m!.state)
           fail(
             label,
@@ -2005,7 +2025,7 @@ export async function runModelOn(
         // значеннями (`checkRow`).
         if (
           row.state !== "removed" &&
-          row.hidden !== true &&
+          row.state !== "hidden" &&
           row.state !== m!.state
         )
           fail(label, `${k}: row ${row.state}, mutation ${m!.state}`)
@@ -2765,7 +2785,7 @@ export async function runModelOn(
       if (was.subset !== seen.subset) continue
       for (const row of snap.rows) {
         const shown = shownValues(row)
-        if (shown === undefined || row.state === "removed") continue
+        if (shown === undefined || !isValued(row)) continue
         for (const out of judgeKey(
           spec,
           copy.keys.get(row.key),
@@ -3308,7 +3328,7 @@ export async function runModelOn(
           if (snap.status === "error" || snap.status === "purged") continue
           for (const row of snap.rows) {
             const shown = shownValues(row)
-            if (shown === undefined || row.state === "removed") continue
+            if (shown === undefined || !isValued(row)) continue
             if (!copy.keys.has(row.key)) continue
             for (const out of judgeKey(
               spec,
@@ -3518,7 +3538,10 @@ export async function runModelOn(
         for (const row of snap.rows) {
           if (row.state === "removed") continue
           const at = `after hydrate: view ${v} ${row.key}`
-          if (row.hidden === true) fail(label, `${at} still hidden`)
+          if (row.state === "hidden") {
+            fail(label, `${at} still hidden`)
+            continue
+          }
           const server = fake.row(sub.form.object.name, row.key)
           if (server === undefined || server.version !== row.version)
             fail(label, `${at}: version ${row.version}, server differs`)
@@ -3536,9 +3559,13 @@ export async function runModelOn(
       ) {
         const snap = next.view(donorCard).getSnapshot()
         const row = snap.rows[0]
-        if (row !== undefined && row.state !== "removed") {
+        if (row?.state === "hidden")
+          fail(
+            label,
+            `after hydrate: card over a hydration-only row ${row.key} still hidden`
+          )
+        if (isValued(row)) {
           const at = `after hydrate: card over a hydration-only row ${row.key}`
-          if (row.hidden === true) fail(label, `${at} still hidden`)
           const server = fake.row(donorCard.object, row.key)
           if (server === undefined || server.version !== row.version)
             fail(label, `${at}: version ${row.version}, server differs`)
@@ -3564,19 +3591,17 @@ export async function runModelOn(
   ) {
     const where = `after hydrate: view ${v}`
     const to = nextCore.view(SPECS[v]!).getSnapshot()
-    // Слот `hidden` лишає місце, а не факти рядка: його `version` і `stale`
-    // знімок не несе (гідрований рядок має умовну версію 0), решта
-    // порівнюється повністю.
+    // Слот `hidden` лишає місце, а не факти рядка: варіант `hidden` несе лише
+    // ключ і стан (§5.1), решта порівнюється повністю.
     const shape = (row: RowView): unknown =>
-      row.state === "removed"
-        ? { key: row.key, state: "removed" }
+      !isValued(row)
+        ? { key: row.key, state: row.state }
         : {
             key: row.key,
-            version: row.hidden === true ? undefined : row.version,
+            version: row.version,
             values: row.values,
             staleFields: row.staleFields,
-            hidden: row.hidden,
-            stale: row.hidden === true ? undefined : row.stale,
+            stale: row.stale,
             state: row.state,
             refs:
               row.refs === undefined
@@ -4644,17 +4669,12 @@ export async function runModelOn(
         const field = Object.keys(prior.values)[0]!
         // Нова база — підтверджений рядок знімка, без нього — сервер.
         const shown = rowsOf(k).find(
-          (r) =>
-            r.state !== "removed" &&
-            r.hidden !== true &&
-            r.stale !== true &&
-            Object.hasOwn(r.values, field)
+          (r) => isValued(r) && !r.stale && Object.hasOwn(r.values, field)
         )
         const server = fake.row(TASK, k)
-        const row =
-          shown !== undefined && shown.state !== "removed"
-            ? { values: shown.values, version: shown.version }
-            : server
+        const row = isValued(shown)
+          ? { values: shown.values, version: shown.version }
+          : server
         writeCall(
           k,
           { [field]: `o${n}` },
@@ -4791,6 +4811,7 @@ export async function runModelOn(
           entry !== undefined &&
           shown?.state === "removed" &&
           shown.mutation?.id === entry.attempt.id &&
+          "cancel" in shown.mutation &&
           shown.mutation.cancel !== undefined
         ) {
           shown.mutation.cancel()
@@ -4808,7 +4829,15 @@ export async function runModelOn(
           break
         }
         const entry = journal.get(k)
-        const shown = rowsOf(k)[0]?.mutation
+        // Дія — поле члена свого стану (§5.2); відсутнє поле — дії немає.
+        const shown = mutationOf(rowsOf(k)[0]) as
+          | {
+              readonly id: string
+              readonly retry?: () => Mutation | undefined
+              readonly cancel?: () => void
+              readonly dismiss?: () => void
+            }
+          | undefined
         if (entry === undefined || shown?.id !== entry.attempt.id) break
         if (s.act === "retry") {
           // Повтор на ключі, який ще тримає перечитування підтвердження,
@@ -6051,6 +6080,8 @@ export async function runModelOn(
     }
     if (server === undefined)
       return fail(where, `${at}: ${row.state}, the server has no such row`)
+    if (row.state === "hidden")
+      return fail(where, `${at}: values hidden after refresh`)
     if (row.version !== server.version)
       fail(where, `${at}: version ${row.version} ≠ server ${server.version}`)
     const fields = Object.keys(row.values)

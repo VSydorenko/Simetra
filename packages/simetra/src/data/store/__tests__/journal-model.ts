@@ -18,6 +18,7 @@ import type {
   Values,
 } from "../types"
 import { REREAD_TIMEOUT_MS } from "../writer"
+import { isValued } from "./core-support"
 
 /*
  * Модель запису ядра: власний журнал викликів моделі й спроб, які вони дали.
@@ -854,8 +855,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     const fields = [...cells.keys()].filter((f) => cells.get(f) !== NO_CELL)
     const row = rows.find(
       (r): r is Extract<RowView, { values: Values }> =>
-        r.state !== "removed" &&
-        r.hidden !== true &&
+        isValued(r) &&
         r.stale !== true &&
         fields.every(
           (f) => Object.hasOwn(r.values, f) && !r.staleFields.includes(f)
@@ -1513,7 +1513,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       const retry =
         want === "failed" &&
         !c.erased &&
-        rows.every((r) => r.state !== "removed" && r.hidden !== true)
+        rows.every((r) => r.state !== "removed" && r.state !== "hidden")
       if (
         (rows.length > 0 || want !== "failed" || c.erased) &&
         (status.retry !== undefined) !== retry

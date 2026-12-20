@@ -32,7 +32,7 @@ import {
 } from "./object-store"
 import { sectionConfirmed, type SectionEntry } from "./section-store"
 import type { Scope, Session } from "./session"
-import { equalValue, type RowViews } from "./snapshot"
+import { NO_FIELD_MUTATIONS, equalValue, type RowViews } from "./snapshot"
 import type { CoreRunResult, StoreSource, WriteLease } from "./source"
 import {
   NO_WRITE_FACTS,
@@ -42,6 +42,7 @@ import {
 import type {
   CloseReason,
   CoreLogEntry,
+  FieldMutation,
   GenerationToken,
   Key,
   Mutation,
@@ -342,10 +343,14 @@ type Settle =
   | { readonly ok: true; readonly rows: readonly (ServerRow | undefined)[] }
   | Extract<MutationResult, { ok: false }>
 
-/** The own mutation of a row view: its write mode and its actions. */
+/**
+ * The own mutation of a row view: its write mode, its actions and the field
+ * mutations of the key queue (host states spec §5.1, §5.2).
+ */
 export interface OwnMutation {
   readonly policy: WritePolicy
   readonly view: RowMutation
+  readonly fields: Readonly<Record<string, FieldMutation>>
 }
 
 /** The line of a tabular section a delta addresses. */
@@ -443,6 +448,8 @@ interface JournalEntry {
   attempt: Attempt
   /** Row mutation views by the flags of the entry they were built for. */
   readonly views: Map<string, RowMutation>
+  /** Field mutation views by field, of a row with values (`RowView.fields`). */
+  readonly carried: Map<string, FieldMutation>
   /** Host statuses (`useMutation`) by the flags of the store row. */
   readonly statuses: Map<string, MutationStatus>
 }
@@ -789,6 +796,10 @@ export function createOverlay(deps: {
       rowViews.touch(object, key)
   }
   const touch = (entry: JournalEntry) => touchKey(entry.object, entry.key)
+  const invalidateKey = (object: ObjectName, key: Key) => {
+    if (objectOf(object).rows.get(key) !== undefined)
+      rowViews.invalidate(object, key)
+  }
 
   /**
    * The one writer of `queue.judge` (Р-797-2): a change of `ownPending`
@@ -812,6 +823,7 @@ export function createOverlay(deps: {
 
   const changed = (entry: JournalEntry) => {
     entry.views.clear()
+    entry.carried.clear()
     entry.statuses.clear()
     touch(entry)
   }
@@ -1004,6 +1016,9 @@ export function createOverlay(deps: {
       queue.entries.push(entry)
       count++
       if (queue.entries[0] === entry) changed(entry)
+      // Не-головний запис рядка не змінює, лише проєкцію (`fields`): вигляд
+      // застарів, а ревізія шапки — та сама (Р-870-5).
+      else invalidateKey(entry.object, entry.key)
     }, session.token())
     return mutationOfAttempt(attempt)
   }
@@ -2419,42 +2434,145 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The actions of a journal entry (§6.5): `failed` — `retry`, `cancel`;
-   * `conflict` — `cancel`; `unknown` — `dismiss`; a `removed` row —
-   * `cancel` of `pending` too. One table for the row view and the host
-   * status; an action of an attempt that is no longer the entry's does
-   * nothing.
+   * The actions of a journal entry by its state and the row variant (host
+   * states spec §5.2): every action of the state is a field, one that
+   * depends on facts is `undefined` without them. A row with values —
+   * `failed`: `retry` (`undefined` after a purge or `removed` erased the
+   * fields), `cancel`; `conflict`: `cancel`, `overwrite` (`undefined` until
+   * #813). A `hidden` or `removed` row gives no `retry` or `overwrite`: its
+   * values are not the user's to repeat; `removed` cancels `pending` too.
+   * `unknown` — `dismiss`. One table for the row view, the field views and
+   * the host status; an action of an attempt that is no longer the entry's
+   * does nothing.
    */
   function actionsOf(entry: JournalEntry, removed: boolean, hidden: boolean) {
     const { state, attempt } = entry
-    const canCancel =
-      state === "failed" ||
-      state === "conflict" ||
-      (removed && state === "pending")
-    const canRetry =
-      state === "failed" && entry.values !== undefined && !hidden && !removed
-    return {
-      ...(canRetry ? { retry: () => retry(entry, attempt) } : {}),
-      ...(canCancel ? { cancel: () => cancel(entry, attempt) } : {}),
-      ...(state === "unknown"
-        ? { dismiss: () => dismiss(entry, attempt) }
-        : {}),
+    const withValues = !removed && !hidden
+    const cancelIt = () => cancel(entry, attempt)
+    switch (state) {
+      case "queued":
+      case "pending":
+        return removed
+          ? { cancel: state === "pending" ? cancelIt : undefined }
+          : {}
+      case "failed":
+        return withValues
+          ? {
+              retry:
+                entry.values === undefined
+                  ? undefined
+                  : () => retry(entry, attempt),
+              cancel: cancelIt,
+            }
+          : { cancel: cancelIt }
+      case "conflict":
+        return withValues
+          ? { cancel: cancelIt, overwrite: undefined }
+          : { cancel: cancelIt }
+      case "unknown":
+        return { dismiss: () => dismiss(entry, attempt) }
     }
   }
 
-  function buildView(entry: JournalEntry, e: RowEntry): RowMutation {
+  function buildView(
+    entry: JournalEntry,
+    removed: boolean,
+    hidden: boolean
+  ): RowMutation {
     const { state, attempt } = entry
-    return Object.freeze({
+    const flags = `${removed}/${hidden}`
+    let view = entry.views.get(flags)
+    if (view !== undefined) return view
+    view = Object.freeze({
       id: attempt.id,
       // За `await` запис у черзі рядок показує як `pending` (§7.2, крок 1).
       state: state === "queued" ? "pending" : state,
-      ...(entry.error === undefined ? {} : { error: entry.error }),
-      ...actionsOf(
-        entry,
-        e.removed !== undefined,
-        e.stale.hidden !== undefined
-      ),
-    })
+      // Стан відмови журнал ставить лише разом з її помилкою.
+      ...(state === "queued" || state === "pending"
+        ? {}
+        : { error: entry.error! }),
+      ...actionsOf(entry, removed, hidden),
+    }) as RowMutation
+    entry.views.set(flags, view)
+    return view
+  }
+
+  /**
+   * The field mutation of one header field the entry carries (host states
+   * spec §5.2, `FieldMutation`): `resolve: "field"` — an `update` with
+   * `baseValues` of this one field, with the actions of the row view of the
+   * entry (the same closures); `"row"` — several fields, no actions.
+   */
+  function carriedOf(entry: JournalEntry, field: string): FieldMutation {
+    let view = entry.carried.get(field)
+    if (view !== undefined) return view
+    const { state, attempt } = entry
+    const base = { id: attempt.id, value: entry.values?.[field] }
+    if (state === "queued" || state === "pending")
+      view = Object.freeze({ ...base, state })
+    else {
+      const error = entry.error!
+      const field1 =
+        entry.action === "update" &&
+        entry.baseValues !== undefined &&
+        entry.values !== undefined &&
+        Object.keys(entry.values).length === 1
+      const row = buildView(entry, false, false) as RowMutation<"live">
+      if (!field1) {
+        view = Object.freeze(
+          state === "conflict"
+            ? { ...base, state, error, resolve: "row", server: undefined }
+            : { ...base, state, error, resolve: "row" }
+        ) as FieldMutation
+      } else if (row.state === "failed")
+        view = Object.freeze({
+          ...base,
+          state: row.state,
+          error,
+          resolve: "field" as const,
+          retry: row.retry,
+          cancel: row.cancel,
+        })
+      else if (row.state === "conflict")
+        view = Object.freeze({
+          ...base,
+          state: row.state,
+          error,
+          resolve: "field" as const,
+          server: undefined,
+          cancel: row.cancel,
+          overwrite: row.overwrite,
+        })
+      else if (row.state === "unknown")
+        view = Object.freeze({
+          ...base,
+          state: row.state,
+          error,
+          resolve: "field" as const,
+          dismiss: row.dismiss,
+        })
+    }
+    entry.carried.set(field, view!)
+    return view!
+  }
+
+  /**
+   * `RowView.fields` of a key (host states spec §5.1): every header field in
+   * the values of a live entry of the key queue, carried by the newest such
+   * entry. Erased entries and line deltas carry no header field.
+   */
+  function fieldsOf(
+    queue: WriteQueue
+  ): Readonly<Record<string, FieldMutation>> {
+    const owners = new Map<string, JournalEntry>()
+    for (const entry of queue.entries) {
+      if (entry.values === undefined || entry.delta !== undefined) continue
+      for (const field of Object.keys(entry.values)) owners.set(field, entry)
+    }
+    if (owners.size === 0) return NO_FIELD_MUTATIONS
+    const fields: Record<string, FieldMutation> = {}
+    for (const [field, entry] of owners) fields[field] = carriedOf(entry, field)
+    return Object.freeze(fields)
   }
 
   /**
@@ -2663,6 +2781,7 @@ export function createOverlay(deps: {
         error: undefined,
         attempt,
         views: new Map(),
+        carried: new Map(),
         statuses: new Map(),
       })
     )
@@ -2749,6 +2868,7 @@ export function createOverlay(deps: {
           error: undefined,
           attempt,
           views: new Map(),
+          carried: new Map(),
           statuses: new Map(),
         })
       )
@@ -2824,6 +2944,7 @@ export function createOverlay(deps: {
         error: undefined,
         attempt,
         views: new Map(),
+        carried: new Map(),
         statuses: new Map(),
       }
       attempt.entry = entry
@@ -2890,6 +3011,7 @@ export function createOverlay(deps: {
           error: undefined,
           attempt,
           views: new Map(),
+          carried: new Map(),
           statuses: new Map(),
         })
       )
@@ -2913,13 +3035,17 @@ export function createOverlay(deps: {
     mutationOf(object, key, e) {
       const entry = shownEntry(object, key)
       if (entry === undefined) return undefined
-      const flags = `${e.removed !== undefined}/${e.stale.hidden !== undefined}`
-      let view = entry.views.get(flags)
-      if (view === undefined) {
-        view = buildView(entry, e)
-        entry.views.set(flags, view)
+      const removed = e.removed !== undefined
+      const hidden = e.stale.hidden !== undefined
+      return {
+        policy: entry.policy,
+        view: buildView(entry, removed, hidden),
+        // Варіант без значень полів не несе (§5.1).
+        fields:
+          removed || hidden
+            ? NO_FIELD_MUTATIONS
+            : fieldsOf(queueOf(object, key)!),
       }
-      return { policy: entry.policy, view }
     },
 
     erase(object, key) {

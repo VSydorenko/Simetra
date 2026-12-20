@@ -3327,11 +3327,21 @@ export function createCore(options: {
       if (held.some((s) => registry.snapshotOf(s).isStale === true))
         return "stale-client"
       const o = objectOf(object)
-      const row = rowViews.get(object, key, o.rows.get(key), o.lazyFields)
-      if (row === undefined) return "stale-row"
+      const e = o.rows.get(key)
+      const row = rowViews.get(object, key, e, o.lazyFields)
+      if (e === undefined || row === undefined) return "stale-row"
+      // Причини — з фактів запису сховища, а не з варіанта показу: рядок
+      // `hidden` не несе `stale`, а застарілий схований рядок — `stale-row`.
+      if (e.removed !== undefined) return "removed"
+      const { minVersion, disconnect, epoch, hidden } = e.stale
+      if (
+        minVersion !== undefined ||
+        disconnect !== undefined ||
+        epoch !== undefined
+      )
+        return "stale-row"
+      if (hidden !== undefined || row.state === "hidden") return "hidden"
       if (row.state === "removed") return "removed"
-      if (row.stale === true) return "stale-row"
-      if (row.hidden === true) return "hidden"
       if (
         field === undefined
           ? row.staleFields.length > 0

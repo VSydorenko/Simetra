@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { keyId } from "../epoch"
 import { coreInternals, type CoreSession } from "../core"
 import { visibleRow } from "../object-store"
-import type { ViewSpec, Writer } from "../types"
+import type { RowView, ViewSpec, Writer } from "../types"
 import {
   harness,
   K1,
@@ -17,6 +17,7 @@ import {
   ORG,
   TASK,
   isPage,
+  isValued,
   readsOf,
   key,
   seed,
@@ -204,6 +205,8 @@ const first = (core: CoreSession, spec: ViewSpec) => {
   if (row === undefined || row.state === "removed") throw new Error("no row")
   return row
 }
+/** The `org` target in `refs` of a row with values. */
+const refOf = (row: RowView) => (isValued(row) ? row.refs?.org : undefined)
 
 describe("Writer.hide", () => {
   it("hides the values at once and re-reads every holder: the values return with the read", async () => {
@@ -213,17 +216,13 @@ describe("Writer.hide", () => {
     await settle()
     fake.hold = () => true
     write(core, (w) => w.hide(TASK, [key(1)]))
-    expect(first(core, keys(1))).toMatchObject({
-      hidden: true,
-      state: "stale",
-      values: {},
-    })
+    // Варіант `hidden` (§5.1): лише ключ і стан — значення не доходять.
+    expect(first(core, keys(1))).toEqual({ key: key(1), state: "hidden" })
     await settle()
     expect(fake.pending.length).toBeGreaterThan(0)
     fake.hold = undefined
     fake.deliverAll()
     await settle()
-    expect(first(core, keys(1)).hidden).toBeUndefined()
     expect(first(core, keys(1))).toMatchObject({ state: "synced" })
     expect(log.filter((x) => x.kind === "horizon-hidden")).toEqual([])
     expect(inspect.violations()).toEqual([])
@@ -246,11 +245,11 @@ describe("Writer.hide", () => {
     // Читання, що почалось до `hide`, доходить першим.
     fake.take(0).answer()
     await settle()
-    expect(first(core, keys(1)).hidden).toBe(true)
+    expect(first(core, keys(1)).state).toBe("hidden")
     fake.hold = undefined
     fake.deliverAll()
     await settle()
-    expect(first(core, keys(1)).hidden).toBeUndefined()
+    expect(first(core, keys(1)).state).not.toBe("hidden")
   })
 
   it("a failed re-read leaves the values hidden", async () => {
@@ -265,7 +264,7 @@ describe("Writer.hide", () => {
       fake.take((r) => r === read).fail("command.unavailable")
     fake.hold = undefined
     await settle()
-    expect(first(core, keys(1))).toMatchObject({ hidden: true, values: {} })
+    expect(first(core, keys(1))).toEqual({ key: key(1), state: "hidden" })
   })
 
   it("re-reads an invisible view as that view, not only by the tail of the key", async () => {
@@ -280,7 +279,7 @@ describe("Writer.hide", () => {
     await settle()
     // Хвіст читає за ключем; сторінку читає лише перечитування самого вигляду.
     expect(fake.log.slice(before).some((read) => isPage(read))).toBe(true)
-    expect(first(core, spec).hidden).toBeUndefined()
+    expect(first(core, spec).state).not.toBe("hidden")
   })
 
   it("purge after hide drops the key; the re-read in flight does not bring it back", async () => {
@@ -317,12 +316,8 @@ describe("Writer.hide", () => {
     fake.hold = () => true
     const before = fake.log.length
     write(core, (w) => w.hide(ORG, [org(1)]))
-    expect(first(core, spec).refs?.org).toMatchObject({
-      key: org(1),
-      hidden: true,
-      state: "stale",
-      values: {},
-    })
+    // Ціль `include` у `refs` — той самий варіант `hidden` без значень.
+    expect(refOf(first(core, spec))).toEqual({ key: org(1), state: "hidden" })
     await settle()
     // Вигляд задач, що тримає ціль, перечитується сам: хвіст читає лише ключ.
     expect(
@@ -333,8 +328,7 @@ describe("Writer.hide", () => {
     fake.hold = undefined
     fake.deliverAll()
     await settle()
-    expect(first(core, spec).refs?.org).toMatchObject({ state: "synced" })
-    expect(first(core, spec).refs?.org).not.toHaveProperty("hidden")
+    expect(refOf(first(core, spec))).toMatchObject({ state: "synced" })
   })
 
   it("the tabular section of a hidden header shows no lines and the stored lines are dropped", async () => {

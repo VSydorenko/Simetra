@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
 import { coreInternals } from "../core"
 import { JOURNAL_MAX, type Mutation, type RowView } from "../types"
-import { TASK, key, S, seed, settle, watch } from "./core-support"
+import { TASK, key, S, seed, settle, watch, mutationOf } from "./core-support"
 import {
   K,
   harness,
@@ -94,7 +94,7 @@ describe("the write lease of a run (§8.4, rule 2)", () => {
     h.fake.setVisibleScopes([])
     card.refresh()
     await settle()
-    rowOf(card).mutation!.cancel!()
+    mutationOf(rowOf(card))!.cancel!()
     expect(leases(h)).toBe(1)
     h.port.release()
     await settle()
@@ -152,8 +152,8 @@ describe("DataWriter.update — the await policy", () => {
       values: { title: "t1" },
       mutation: { id: m.id, state: "pending" },
     })
-    expect(view.mutation).not.toHaveProperty("retry")
-    expect(view.mutation).not.toHaveProperty("cancel")
+    expect(mutationOf(view)).not.toHaveProperty("retry")
+    expect(mutationOf(view)).not.toHaveProperty("cancel")
     expect(h.port.runs).toBe(1)
   })
 
@@ -185,9 +185,9 @@ describe("DataWriter.update — the await policy", () => {
     })
     expect(after[0]).not.toHaveProperty("mutation")
     for (const frame of after)
-      expect(frame.values.title === "new" && frame.mutation === undefined).toBe(
-        true
-      )
+      expect(
+        frame.values.title === "new" && mutationOf(frame) === undefined
+      ).toBe(true)
     expect(shown(rowOf(card)).values.title).toBe("new")
     expect(h.inspect.serviceSizes().journal).toBe(0)
   })
@@ -286,7 +286,7 @@ describe("DataWriter.update — developer errors before the journal (§6.1)", ()
       ok: false,
       error: { code: "command.busy" },
     })
-    expect(shown(rowOf(card)).mutation).toMatchObject({ state: "failed" })
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({ state: "failed" })
     h.port.refuse = undefined
     const second = h.core.update(
       TASK,
@@ -301,7 +301,7 @@ describe("DataWriter.update — developer errors before the journal (§6.1)", ()
       rows: [{ values: { title: "b" } }],
     })
     expect(h.port.runs).toBe(2)
-    expect(shown(rowOf(card)).mutation).toBeUndefined()
+    expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
   })
 })
 
@@ -429,7 +429,7 @@ describe("the key queue (§7.1)", () => {
       [first.id, "pending"],
       [second.id, "queued"],
     ])
-    expect(shown(rowOf(card)).mutation).toMatchObject({
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({
       id: first.id,
       state: "pending",
     })
@@ -448,7 +448,7 @@ describe("the key queue (§7.1)", () => {
       values: { title: "a" },
       mutation: { id: second.id, state: "pending" },
     })
-    for (const frame of frames) expect(frame.mutation).toBeDefined()
+    for (const frame of frames) expect(mutationOf(frame)).toBeDefined()
     h.port.release()
     await settle()
     expect(await second.settled).toMatchObject({
@@ -494,7 +494,7 @@ describe("the key queue (§7.1)", () => {
     expect(h.fake.pending.length).toBeGreaterThan(0)
     expect(h.port.runs).toBe(1)
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-    expect(shown(rowOf(card)).mutation).toMatchObject({ state: "failed" })
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({ state: "failed" })
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
@@ -516,7 +516,7 @@ describe("the key queue (§7.1)", () => {
     await first.settled
     await settle()
     h.port.refuse = undefined
-    const failed = shown(rowOf(card)).mutation!
+    const failed = mutationOf(shown(rowOf(card)))!
     expect(failed.state).toBe("failed")
     const again = failed.retry!()!
     expect(again.id).not.toBe(first.id)
@@ -524,7 +524,7 @@ describe("the key queue (§7.1)", () => {
     expect(h.inspect.mutations()).toMatchObject([
       { id: again.id, state: "queued" },
     ])
-    expect(shown(rowOf(card)).mutation).toMatchObject({
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({
       id: again.id,
       state: "pending",
     })
@@ -619,7 +619,7 @@ describe("the key queue (§7.1)", () => {
     h.fake.setVisibleScopes([])
     card.refresh()
     await settle()
-    rowOf(card).mutation!.cancel!()
+    mutationOf(rowOf(card))!.cancel!()
     expect(h.inspect.mutations()).toEqual([])
     const second = h.core.update(
       TASK,
@@ -756,14 +756,14 @@ describe("the key queue (§7.1)", () => {
       values: { title: "t1", notes: "b" },
       mutation: { id: first.id, state: "failed" },
     })
-    expect(Object.keys(view.mutation!).sort()).toEqual([
+    expect(Object.keys(mutationOf(view)!).sort()).toEqual([
       "cancel",
       "error",
       "id",
       "retry",
       "state",
     ])
-    view.mutation!.cancel!()
+    mutationOf(view)!.cancel!()
     expect(h.inspect.mutations()).toEqual([])
   })
 
@@ -887,7 +887,7 @@ describe("the key queue (§7.1)", () => {
     expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
       [first.id, "failed"],
     ])
-    expect(shown(rowOf(card)).mutation).toMatchObject({
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({
       id: first.id,
       state: "failed",
     })
@@ -940,7 +940,7 @@ describe("the key queue (§7.1)", () => {
     // відправлення її `run`.
     let purged = false
     card.subscribe(() => {
-      if (purged || rowOf(card).mutation?.id !== second.id) return
+      if (purged || mutationOf(rowOf(card))?.id !== second.id) return
       purged = true
       h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
     })
@@ -965,7 +965,7 @@ describe("the key queue (§7.1)", () => {
     // `commit`, що стартує спробу, до відправлення її `run`.
     let cancelled = false
     const unsubscribe = card.subscribe(() => {
-      const mutation = rowOf(card).mutation
+      const mutation = mutationOf(rowOf(card))
       if (cancelled || mutation?.state !== "pending") return
       cancelled = true
       mutation.cancel!()

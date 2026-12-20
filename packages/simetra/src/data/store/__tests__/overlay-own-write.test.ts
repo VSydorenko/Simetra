@@ -26,6 +26,8 @@ import {
   settle,
   setup,
   watch,
+  mutationOf as rowMutationOf,
+  isValued,
 } from "./core-support"
 
 /*
@@ -69,7 +71,7 @@ interface Port {
 const keysIn = (rows: readonly RowView[]) => rows.map((r) => r.key)
 const versionOf = (rows: readonly RowView[], k: string) => {
   const row = rows.find((r) => r.key === k)
-  if (row === undefined || row.state === "removed") throw new Error("no row")
+  if (row === undefined || !isValued(row)) throw new Error("no row")
   return row.version
 }
 
@@ -391,7 +393,7 @@ describe("one judgement point: the key queue empties (§6.5)", () => {
   }) => {
     const row = rowsOf(view)[0]
     if (row === undefined || row.state === "removed") throw new Error("no row")
-    return row.mutation
+    return rowMutationOf(row)
   }
 
   it.each([
@@ -452,7 +454,7 @@ describe("one judgement point: the key queue empties (§6.5)", () => {
       // а не чужий рядок, який приніс перечитування після відмови.
       const row = rowsOf(view!)[0]
       if (row === undefined || row.state === "removed") throw new Error("row")
-      row.mutation!.cancel!()
+      rowMutationOf(row)!.cancel!()
       await settle()
       expect(keysIn(rowsOf(view!))).toEqual([key(2)])
       expect(view!.handle.getSnapshot().needsRefresh).toBe(false)

@@ -150,7 +150,7 @@ const versionTransport =
     })
 
 const rowsOf = (result: UseRowsResult) =>
-  result.rows.map((r) => (r.state === "removed" ? undefined : r.values.title))
+  result.rows.map((r) => ("values" in r ? r.values.title : undefined))
 
 describe("runtime holder", () => {
   it("replaces the runtime, disposes the previous and notifies", () => {
@@ -376,9 +376,7 @@ describe("useRows", () => {
     expect(view.frames.length).toBe(before + 1)
     expect(view.last().rows).toBe(handle.getSnapshot().rows)
     const hidden = view.last().rows.find((r) => r.key === key(1))
-    expect(
-      hidden !== undefined && hidden.state !== "removed" && hidden.hidden
-    ).toBe(true)
+    expect(hidden?.state).toBe("hidden")
 
     act(() => {
       core.commit(
@@ -542,7 +540,8 @@ describe("isStale", () => {
     expect(card.last().isStale).toBe(false)
     // Стан рядка `stale` (markStale) об'єкта застарілим не робить.
     const shown = card.last().row
-    const version = shown?.state === "removed" ? 0 : shown!.version
+    const version =
+      shown !== undefined && "version" in shown ? shown.version : 0
     act(() => {
       core.commit((w) => w.markStale(TASK, [key(1)], version + 1), core.token())
     })
@@ -696,7 +695,9 @@ describe("useRow", () => {
     })
     const shown = card.last().row
     expect(shown?.state).toBe("synced")
-    expect(shown?.state === "removed" ? [] : shown?.staleFields).toEqual([])
+    expect(
+      shown !== undefined && "staleFields" in shown ? shown.staleFields : []
+    ).toEqual([])
     expect(card.last().needsRefresh).toBe(false)
     expect(card.last().version).toBe(row.version)
     expect(card.last().editable).toBe(false)
@@ -745,7 +746,7 @@ describe("useRow", () => {
   }
 
   const versionOf = (row: RowView | undefined) =>
-    row === undefined || row.state === "removed" ? 0 : row.version
+    row === undefined || !("version" in row) ? 0 : row.version
 
   it("is not editable while the row carries a stale mark, and nothing else", async () => {
     const { core, card } = await editableCard()
@@ -755,7 +756,7 @@ describe("useRow", () => {
     })
     const shown = card.last()
     expect(shown.row).toMatchObject({ stale: true, staleFields: [] })
-    expect(shown.row).not.toHaveProperty("hidden")
+    expect(shown.row).not.toMatchObject({ state: "hidden" })
     expect(shown.needsRefresh).toBe(false)
     expect(shown.isStale).toBe(false)
     expect(shown.editable).toBe(false)
@@ -776,7 +777,7 @@ describe("useRow", () => {
     expect(shown.isStale).toBe(true)
     // Несумісний клієнт ховає рядок (ядро даних «Звірка сумісності й контракт
     // сесії»): UI не читає його значень.
-    expect(shown.row).toMatchObject({ hidden: true })
+    expect(shown.row).toMatchObject({ state: "hidden" })
     expect(shown.needsRefresh).toBe(false)
     expect(shown.editable).toBe(false)
     expect(core.writable(TASK, key(1))).toBe("stale-client")
@@ -802,8 +803,8 @@ describe("useRow", () => {
     })
     const shown = card.last()
     expect(shown.row).toMatchObject({ staleFields: ["notes"] })
-    expect(shown.row).not.toHaveProperty("stale")
-    expect(shown.row).not.toHaveProperty("hidden")
+    expect(shown.row).toMatchObject({ stale: false })
+    expect(shown.row).not.toMatchObject({ state: "hidden" })
     expect(shown.needsRefresh).toBe(false)
     expect(shown.isStale).toBe(false)
     expect(shown.editable).toBe(false)
@@ -824,7 +825,7 @@ describe("useRow", () => {
     const shown = card.last()
     expect(shown.needsRefresh).toBe(true)
     expect(shown.row).toMatchObject({ state: "synced", staleFields: [] })
-    expect(shown.row).not.toHaveProperty("stale")
+    expect(shown.row).toMatchObject({ stale: false })
     expect(shown.isStale).toBe(false)
     expect(shown.editable).toBe(false)
     expect(core.writable(TASK, key(1))).toBe("needs-refresh")

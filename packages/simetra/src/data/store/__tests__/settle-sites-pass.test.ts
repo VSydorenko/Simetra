@@ -358,7 +358,7 @@ describe("the tail point settles through the pass", () => {
     hide(h)
     await settle()
     expect(view.getSnapshot().rows).toHaveLength(before)
-    expect(view.getSnapshot().rows[0]).toMatchObject({ hidden: true })
+    expect(view.getSnapshot().rows[0]).toMatchObject({ state: "hidden" })
     unsubscribe()
   })
 })

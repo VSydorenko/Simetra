@@ -124,7 +124,8 @@ export const rowOf = (handle: ViewHandle): RowView =>
   handle.getSnapshot().rows[0]!
 
 export const shown = (view: RowView) => {
-  if (view.state === "removed") throw new Error("removed")
+  if (view.state === "removed" || view.state === "hidden")
+    throw new Error(view.state)
   return view
 }
 

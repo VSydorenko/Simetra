@@ -75,7 +75,9 @@ function makeRows(n: number, bump = 0): RowView[] {
     version: 1 + (i === 2 ? bump : 0),
     values: { name: `n${i}` },
     state: "synced" as const,
+    stale: false as const,
     staleFields: [],
+    fields: {},
   }))
 }
 
@@ -172,7 +174,7 @@ describe("VirtualList", () => {
           // на початку рендеру, ще бачить стару розкладку, а layout-ефект —
           // нову, як у браузері.
           renderRow: (row) => {
-            if (row.state !== "removed" && row.version > 1)
+            if ("version" in row && row.version > 1)
               heights.set(String(row.key), EST + 30)
             return createElement("span", null, "x")
           },

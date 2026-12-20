@@ -141,7 +141,9 @@ const row = (values: Values): RowView => ({
   version: 2,
   values,
   state: "synced",
+  stale: false,
   staleFields: [],
+  fields: {},
 })
 const noop = () => {}
 

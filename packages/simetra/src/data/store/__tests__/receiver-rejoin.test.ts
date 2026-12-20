@@ -31,6 +31,7 @@ import {
   setup,
   task,
   taskValues,
+  isValued,
 } from "./core-support"
 
 /*
@@ -1084,7 +1085,7 @@ describe("the disconnect mark and the composition on session epochs", () => {
     await settle()
     const target = () => {
       const row = tasks.getSnapshot().rows[0]
-      return row?.state === "removed" ? undefined : row?.refs?.org?.state
+      return !isValued(row) ? undefined : row?.refs?.org?.state
     }
     expect(target()).toBe("stale")
     off()
@@ -1183,7 +1184,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     await advance(REJOIN_JITTER_MS)
     const target = () => {
       const row = tasks.getSnapshot().rows[0]
-      return row?.state === "removed" ? undefined : row?.refs?.org?.state
+      return !isValued(row) ? undefined : row?.refs?.org?.state
     }
     h.transport.fail({ kind: "transport" })
     await settle()
@@ -1213,7 +1214,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     await settle()
     const rows = tasks.getSnapshot().rows
     expect(
-      rows.map((r) => (r.state === "removed" ? null : r.refs?.org?.state))
+      rows.map((r) => (!isValued(r) ? null : r.refs?.org?.state))
     ).not.toContain("stale")
   })
 
@@ -1450,7 +1451,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     }
     const target = () => {
       const row = tasks.getSnapshot().rows[0]
-      return row?.state === "removed" ? undefined : row?.refs?.org
+      return !isValued(row) ? undefined : row?.refs?.org
     }
     expect(target()).toMatchObject({ state: "synced", version: 1 })
     // Правка без нагляду: повторна підписка з записом позначає ціль.

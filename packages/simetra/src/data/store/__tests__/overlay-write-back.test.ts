@@ -13,6 +13,7 @@ import {
   settle,
   taskValues,
   watch,
+  mutationOf,
 } from "./core-support"
 import {
   EPOCH,
@@ -58,7 +59,7 @@ describe("write-back without a full row", () => {
     await settle()
     const first = shown(seen.seen[before]!.rows[0]!)
     expect(first).toMatchObject({ state: "synced", values: { title: "new" } })
-    expect(first.mutation).toBeUndefined()
+    expect(mutationOf(first)).toBeUndefined()
     expect(await m.settled).toMatchObject({
       ok: true,
       rows: [{ key: K, values: { title: "new" } }],
@@ -108,7 +109,7 @@ describe("write-back without a full row", () => {
       values: { notes: "n2" },
       staleFields: [],
     })
-    expect(first.mutation).toBeUndefined()
+    expect(mutationOf(first)).toBeUndefined()
   })
 
   it("an answer without rows under a full list and a card is one read by key", async () => {
@@ -247,7 +248,7 @@ describe("write-back without a full row", () => {
       version,
       values: { title: "t1" },
     })
-    expect(shown(rowOf(card)).mutation).toBeUndefined()
+    expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
     expect(h.inspect.serviceSizes().journal).toBe(0)
   })
 
@@ -270,7 +271,7 @@ describe("write-back without a full row", () => {
       state: "stale",
       values: { title: "t1" },
     })
-    expect(shown(rowOf(card)).mutation).toBeUndefined()
+    expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
   })
 
   it("an unconfirmed-write mark takes the flight start epoch: the late answer after the limit clears it (row 12 of §5.14)", async () => {
@@ -584,17 +585,21 @@ describe("write-back without a full row", () => {
     h.core.commit((w) => w.hide(TASK, [K]), h.core.token())
     h.port.release()
     await settle()
-    expect(shown(rowOf(card))).toMatchObject({
-      hidden: true,
-      state: "stale",
-      values: {},
+    // `hidden` старший за стан мутації (§5.1); варіант несе лише ключ, стан і
+    // мутацію.
+    expect(rowOf(card)).toMatchObject({
+      state: "hidden",
       mutation: { state: "pending" },
     })
+    expect(Object.keys(rowOf(card)).sort()).toEqual([
+      "key",
+      "mutation",
+      "state",
+    ])
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
     const view = shown(rowOf(card))
-    expect(view.hidden).toBeUndefined()
     expect(view).toMatchObject({ state: "synced", values: { title: "new" } })
     expect((await m.settled).ok).toBe(true)
   })
@@ -706,7 +711,7 @@ describe("mutation actions", () => {
       values: { title: "t1" },
       mutation: { state: "failed", error: { code: "command.busy" } },
     })
-    expect(Object.keys(failed.mutation!).sort()).toEqual([
+    expect(Object.keys(mutationOf(failed)!).sort()).toEqual([
       "cancel",
       "error",
       "id",
@@ -715,16 +720,16 @@ describe("mutation actions", () => {
     ])
     h.port.refuse = undefined
     h.port.hold = true
-    const again = failed.mutation!.retry!()!
+    const again = mutationOf(failed)!.retry!()!
     expect(again.id).not.toBe(first.id)
-    expect(shown(rowOf(card)).mutation).toMatchObject({
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({
       id: again.id,
       state: "pending",
     })
     // Дія старого вигляду після повтору нічого не робить.
-    expect(failed.mutation!.retry!()).toBeUndefined()
-    failed.mutation!.cancel!()
-    expect(shown(rowOf(card)).mutation).toMatchObject({ id: again.id })
+    expect(mutationOf(failed)!.retry!()).toBeUndefined()
+    mutationOf(failed)!.cancel!()
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({ id: again.id })
     h.port.release()
     expect(await again.settled).toMatchObject({ ok: true })
     expect(await first.settled).toMatchObject({ ok: false })
@@ -747,20 +752,23 @@ describe("mutation actions", () => {
     await settle()
     const view = shown(rowOf(card))
     expect(view.state).toBe("conflict")
-    expect(Object.keys(view.mutation!).sort()).toEqual([
+    // `overwrite` — обов'язкове поле, до #813 без дії (§5.2).
+    expect(Object.keys(mutationOf(view)!).sort()).toEqual([
       "cancel",
       "error",
       "id",
+      "overwrite",
       "state",
     ])
+    expect(mutationOf(view)!.overwrite).toBeUndefined()
     const before = seen.seen.length
-    view.mutation!.cancel!()
+    mutationOf(view)!.cancel!()
     expect(seen.seen.length).toBe(before + 1)
     expect(shown(rowOf(card))).toMatchObject({
       state: "synced",
       values: { title: "t1" },
     })
-    expect(shown(rowOf(card)).mutation).toBeUndefined()
+    expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
   })
 
   it("a conflict row older than the known version carries stale: true until a read proves the current one", async () => {
@@ -792,7 +800,7 @@ describe("mutation actions", () => {
     await settle()
     const after = shown(rowOf(card))
     expect(after).toMatchObject({ state: "conflict", version: current })
-    expect(after.stale).toBeUndefined()
+    expect(after.stale).toBe(false)
   })
 
   it("unavailable on run is unknown with dismiss only, and the key is re-read", async () => {
@@ -810,15 +818,15 @@ describe("mutation actions", () => {
     await settle()
     const view = shown(rowOf(card))
     expect(view.state).toBe("unknown")
-    expect(Object.keys(view.mutation!).sort()).toEqual([
+    expect(Object.keys(mutationOf(view)!).sort()).toEqual([
       "dismiss",
       "error",
       "id",
       "state",
     ])
     expect(keyReads(h.fake).length).toBe(reads + 1)
-    view.mutation!.dismiss!()
-    expect(shown(rowOf(card)).mutation).toBeUndefined()
+    mutationOf(view)!.dismiss!()
+    expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
     expect(h.inspect.serviceSizes().journal).toBe(0)
   })
 
@@ -858,8 +866,8 @@ describe("mutation actions", () => {
       state: "removed",
       mutation: { state: "pending" },
     })
-    expect(removed.mutation).not.toHaveProperty("retry")
-    removed.mutation!.cancel!()
+    expect(mutationOf(removed)).not.toHaveProperty("retry")
+    mutationOf(removed)!.cancel!()
     expect(rowOf(card)).toEqual({ key: K, state: "removed" })
     const reads = keyReads(h.fake).length
     h.port.release()
@@ -884,10 +892,18 @@ describe("mutation actions", () => {
     await m.settled
     h.core.commit((w) => w.hide(TASK, [K]), h.core.token())
     await settle()
-    const view = shown(rowOf(card))
-    expect(view).toMatchObject({ hidden: true, mutation: { state: "failed" } })
-    expect(view.mutation).not.toHaveProperty("retry")
-    expect(view.mutation).toHaveProperty("cancel")
+    const view = rowOf(card)
+    expect(view).toMatchObject({
+      state: "hidden",
+      mutation: { state: "failed" },
+    })
+    // `RowMutation<"hidden">` у `failed` — лише `cancel` (§5.2).
+    expect(Object.keys(mutationOf(view)!).sort()).toEqual([
+      "cancel",
+      "error",
+      "id",
+      "state",
+    ])
   })
 
   it("removed erases the fields of the mutation: no retry after the row returns", async () => {
@@ -908,14 +924,15 @@ describe("mutation actions", () => {
       state: "removed",
       mutation: { state: "failed" },
     })
-    expect(rowOf(card).mutation).not.toHaveProperty("retry")
+    expect(mutationOf(rowOf(card))).not.toHaveProperty("retry")
     h.fake.setVisibleScopes(undefined)
     card.refresh()
     await settle()
     const back = shown(rowOf(card))
     expect(back).toMatchObject({ state: "failed", values: { title: "t1" } })
-    expect(back.mutation).not.toHaveProperty("retry")
-    expect(back.mutation).toHaveProperty("cancel")
+    // Стерті поля: `retry` — обов'язкове поле без дії (§5.2).
+    expect(mutationOf(back)).toHaveProperty("retry", undefined)
+    expect(mutationOf(back)).toHaveProperty("cancel")
   })
 
   it("a purge erases the fields of the mutation: no retry, only cancel", async () => {
@@ -935,7 +952,7 @@ describe("mutation actions", () => {
     h.core.commit((w) => w.purge(TASK, { scope: null }), h.core.token())
     // Скоуп ключа — `S`: purge іншої пари полів не стирає.
     await settle()
-    const kept = shown(rowOf(list)).mutation!
+    const kept = mutationOf(shown(rowOf(list)))!
     expect(kept).toHaveProperty("retry")
     h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
     // Ключа в сховищі вже немає: мутація лишається в журналі без полів.
@@ -960,7 +977,7 @@ describe("mutation actions", () => {
     )
     await m.settled
     await settle()
-    const kept = shown(rowOf(card)).mutation!
+    const kept = mutationOf(shown(rowOf(card)))!
     // Рядок переїжджає в скоуп `S` уже після старту спроби.
     h.fake.edit(TASK, K, { org: S })
     card.refresh()
@@ -991,7 +1008,7 @@ describe("mutation actions", () => {
     )
     await loose.settled
     await settle()
-    const kept = shown(rowOf(card)).mutation!
+    const kept = mutationOf(shown(rowOf(card)))!
     expect(kept).toHaveProperty("retry")
     h.core.commit((w) => w.purge(TASK, { scope: S }), h.core.token())
     expect(kept.retry!()).toBeUndefined()
@@ -1000,8 +1017,8 @@ describe("mutation actions", () => {
     const nine = cardOf(h.core, key(9))
     watch(nine)
     await settle()
-    expect(rowOf(nine).mutation).toMatchObject({ state: "failed" })
-    expect(rowOf(nine).mutation).not.toHaveProperty("retry")
+    expect(mutationOf(rowOf(nine))).toMatchObject({ state: "failed" })
+    expect(mutationOf(rowOf(nine))).toHaveProperty("retry", undefined)
     expect(h.port.runs).toBe(2)
   })
 })
@@ -1062,7 +1079,7 @@ describe("the table of refusals of a write (§7.3)", () => {
      * and hides its rows, and `hidden` outranks the mutation state in the row
      * view.
      */
-    readonly shown?: "stale"
+    readonly shown?: "hidden"
     /** The key is re-read by key after the refusal. */
     readonly reread: boolean
     readonly actions: readonly string[]
@@ -1074,7 +1091,8 @@ describe("the table of refusals of a write (§7.3)", () => {
       error: { code: "command.conflict", reason: "version" },
       state: "conflict",
       reread: true,
-      actions: ["cancel"],
+      // `overwrite` — поле члена `conflict`, до #813 без дії (§5.2).
+      actions: ["cancel", "overwrite"],
     },
     {
       name: "forbidden",
@@ -1094,7 +1112,7 @@ describe("the table of refusals of a write (§7.3)", () => {
       name: "stale-client",
       error: { code: "command.stale-client" },
       state: "failed",
-      shown: "stale",
+      shown: "hidden",
       reread: false,
       // Схований рядок не показує значень мутації, тож повтор не пропонується.
       actions: ["cancel"],
@@ -1151,12 +1169,12 @@ describe("the table of refusals of a write (§7.3)", () => {
       )
       expect(await m.settled).toEqual({ ok: false, error })
       await settle()
-      const view = shown(rowOf(card))
+      const view = rowOf(card)
       expect(view.state).toBe(shownState ?? state)
-      expect(view.mutation!.state).toBe(state)
-      expect(view.mutation!.error).toEqual(error)
+      expect(mutationOf(view)!.state).toBe(state)
+      expect(mutationOf(view)).toMatchObject({ error })
       expect(
-        Object.keys(view.mutation!)
+        Object.keys(mutationOf(view)!)
           .filter((k) => k !== "id" && k !== "state" && k !== "error")
           .sort()
       ).toEqual([...actions].sort())
@@ -1239,8 +1257,8 @@ describe("the table of refusals of a write (§7.3)", () => {
     await settle()
     const view = rowOf(card)
     expect(view.state).toBe("removed")
-    expect(view.mutation).toMatchObject({ state: "failed" })
-    expect(view.mutation!.cancel).toBeTypeOf("function")
+    expect(mutationOf(view)).toMatchObject({ state: "failed" })
+    expect(mutationOf(view)!.cancel).toBeTypeOf("function")
   })
 
   it("invalid: a value that does not encode is failed with the logical path, never sent", async () => {
@@ -1277,9 +1295,8 @@ describe("the table of refusals of a write (§7.3)", () => {
     expect(h.onStaleClient.mock.calls).toEqual([[TASK]])
     expect(h.port.runs).toBe(1)
     // Відмова ставить липку позначку: рядок схований, стан мутації — `failed`.
-    expect(shown(rowOf(card)).state).toBe("stale")
-    expect(shown(rowOf(card)).mutation!.state).toBe("failed")
-    expect(shown(rowOf(card)).hidden).toBe(true)
+    expect(rowOf(card).state).toBe("hidden")
+    expect(mutationOf(rowOf(card))!.state).toBe("failed")
   })
 
   it("unavailable disposed: nothing — no state, no re-read, no version request", async () => {
@@ -1317,7 +1334,7 @@ describe("the table of refusals of a write (§7.3)", () => {
     expect(await m.settled).toEqual({ ok: false, error: SESSION_CHANGED })
     await settle()
     expect(keyReads(h.fake).length).toBe(reads)
-    expect(shown(rowOf(card)).mutation).toBeUndefined()
+    expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
     expect(h.inspect.serviceSizes().journal).toBe(0)
   })
 
@@ -1345,7 +1362,7 @@ describe("the table of refusals of a write (§7.3)", () => {
     await settle()
     expect(h.port.runs).toBe(0)
     expect(h.onStaleClient).toHaveBeenCalledTimes(1)
-    expect(shown(rowOf(card)).state).toBe("stale")
-    expect(shown(rowOf(card)).mutation!.state).toBe("failed")
+    expect(rowOf(card).state).toBe("hidden")
+    expect(mutationOf(rowOf(card))!.state).toBe("failed")
   })
 })

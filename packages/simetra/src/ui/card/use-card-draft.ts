@@ -184,12 +184,18 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   // і відмова до журналу теж — власного стану спроби чернетка не тримає.
   const [mutation, setMutation] = useState<Mutation | undefined>(undefined)
   const row = card.row
-  const live = row !== undefined && row.state !== "removed" ? row : undefined
-  // Без власного посилання (картку перемонтовано) — відмова голови черги з
+  const live =
+    row !== undefined && row.state !== "removed" && row.state !== "hidden"
+      ? row
+      : undefined
+  // Без власного посилання (картку перемонтовано) — відмова мутації рядка з
   // того самого журналу (`row.mutation`, Е3): інакше вона лишилась би на
-  // рядку без дій і тримала б місце в журналі.
+  // рядку без дій і тримала б місце в журналі. Схований рядок її теж несе.
   const status: MutationStatus | undefined =
-    useMutation(mutation) ?? live?.mutation
+    useMutation(mutation) ??
+    (row !== undefined && row.state !== "removed" && "mutation" in row
+      ? row.mutation
+      : undefined)
   const latest = useRef(card)
   latest.current = card
   const own = useRef<MutationStatus | undefined>(status)
@@ -201,7 +207,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   })
 
   const purged = card.status === "purged" || row?.state === "removed"
-  const hidden = live?.hidden === true
+  const hidden = row?.state === "hidden"
 
   const reset = useCallback(() => {
     meta.current = freshMeta(meta.current.generation + 1)
@@ -284,7 +290,12 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const overwrite = useCallback(() => {
     const shownRow = latest.current.row
     if (!allowed.current.overwrite) return
-    if (shownRow === undefined || shownRow.state === "removed") return
+    if (
+      shownRow === undefined ||
+      shownRow.state === "removed" ||
+      shownRow.state === "hidden"
+    )
+      return
     // «Перезаписати» — свідома згода з поточним серверним рядком: він і є
     // новою базою.
     meta.current.base = shownRow.version

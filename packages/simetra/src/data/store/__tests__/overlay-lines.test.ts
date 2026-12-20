@@ -33,6 +33,8 @@ import {
   taskValues,
   watch,
   type CoreHarness,
+  mutationOf,
+  isValued,
 } from "./core-support"
 
 /*
@@ -676,9 +678,9 @@ describe("the header of a delta's run lands in the commit that settles it (§7.2
     frames.filter((f) =>
       f.rows.some(
         (r) =>
-          r.state !== "removed" &&
+          isValued(r) &&
           r.version === runVersion &&
-          r.mutation?.state === "pending"
+          mutationOf(r)?.state === "pending"
       )
     )
 
@@ -723,7 +725,7 @@ describe("the header of a delta's run lands in the commit that settles it (§7.2
     })
     const shown = card.seen.at(-1)!.rows[0]
     expect(shown).toMatchObject({ version: after })
-    expect(shown?.mutation).toBeUndefined()
+    expect(mutationOf(shown)).toBeUndefined()
   })
 
   it("the re-read past its budget: the confirmed header is written with the settle, not lost", async () => {
@@ -746,7 +748,7 @@ describe("the header of a delta's run lands in the commit that settles it (§7.2
     expect(result).toMatchObject({ ok: true, rows: [{ version: after }] })
     expect(runFramesPending(card.seen, after)).toEqual([])
     expect(card.seen.at(-1)!.rows[0]).toMatchObject({ version: after })
-    expect(card.seen.at(-1)!.rows[0]?.mutation).toBeUndefined()
+    expect(mutationOf(card.seen.at(-1)!.rows[0])).toBeUndefined()
     h.fake.hold = undefined
     h.fake.deliverAll()
     await pump()
@@ -775,13 +777,12 @@ describe("the header of a delta's run lands in the commit that settles it (§7.2
     await pump()
     expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
     // Значень об'єкта після позначки не показано: рядок шапки `run` ліг у
-    // схований слот тим самим правилом `hide`.
+    // схований слот тим самим правилом `hide` — варіант `hidden` без версії.
     for (const frame of card.seen)
       for (const r of frame.rows)
-        if (r.state !== "removed" && r.version === after)
-          expect(r.hidden).toBe(true)
+        expect(isValued(r) && r.version === after).toBe(false)
     const last = card.seen.at(-1)!.rows[0]
-    expect(last?.state === "removed" || last?.hidden === true).toBe(true)
+    expect(last?.state === "removed" || last?.state === "hidden").toBe(true)
     h.fake.hold = undefined
     h.fake.deliverAll()
     await pump()

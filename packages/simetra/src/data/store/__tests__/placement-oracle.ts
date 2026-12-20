@@ -98,7 +98,7 @@ export const acceptsFilter = (spec: ViewSpec, values: Values): boolean => {
 /** The values the snapshot shows for the row: none for `removed` and `hidden`. */
 export const shownValues = (row: RowView): Values | undefined =>
   row.state === "removed" ||
-  row.hidden === true ||
+  row.state === "hidden" ||
   Object.keys(row.values).length === 0
     ? undefined
     : row.values

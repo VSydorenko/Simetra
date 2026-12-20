@@ -23,7 +23,14 @@ import {
   type ViewHandle,
 } from "../types"
 import { REREAD_TIMEOUT_MS } from "../writer"
-import { OBJECTS, TASK, settle, taskValues } from "./core-support"
+import {
+  OBJECTS,
+  TASK,
+  settle,
+  taskValues,
+  mutationOf,
+  isValued,
+} from "./core-support"
 import {
   JOURNAL_MAX,
   K1,
@@ -356,16 +363,14 @@ export async function createJournalRun(options: JournalRunOptions) {
   /** The shown value of a field; `undefined` — the view shows none. */
   const shownValue = (k: Key, field: string): unknown => {
     const row = rowOf(k)
-    if (row === undefined || row.state === "removed" || row.hidden === true)
-      return undefined
+    if (row === undefined || !isValued(row)) return undefined
     return Object.hasOwn(row.values, field) ? row.values[field] : undefined
   }
   /** The version the caller saw last: the shown row, else its last own sighting. */
   const lastVersion = new Map<Key, number>()
   const shownVersion = (k: Key) => {
     const row = rowOf(k)
-    if (row !== undefined && row.state !== "removed" && row.hidden !== true)
-      lastVersion.set(k, row.version)
+    if (row !== undefined && isValued(row)) lastVersion.set(k, row.version)
     return lastVersion.get(k) ?? 1
   }
 
@@ -627,8 +632,7 @@ export async function createJournalRun(options: JournalRunOptions) {
     if (
       name === undefined ||
       row === undefined ||
-      row.state === "removed" ||
-      row.hidden === true ||
+      !isValued(row) ||
       !Object.hasOwn(row.values, name)
     )
       return undefined
@@ -646,12 +650,9 @@ export async function createJournalRun(options: JournalRunOptions) {
     notify("act", snap, what, source)
     if (what === "overwrite") return overwrite(snap)
     // Дія рядка — замикання `RowView.mutation` того самого знімка.
+    const shown = mutationOf(snap.row)
     const actions =
-      source === "row" &&
-      snap.row !== undefined &&
-      snap.row.mutation?.id === snap.status.id
-        ? snap.row.mutation
-        : snap.status
+      source === "row" && shown?.id === snap.status.id ? shown : snap.status
     const fn = actions[what]
     if (fn === undefined) return undefined
     if (what === "retry") {
@@ -902,7 +903,7 @@ export async function createJournalRun(options: JournalRunOptions) {
       case "look": {
         const k = KEYS[s.k % KEYS.length]!
         const row = rowOf(k)
-        if (row !== undefined && row.state !== "removed")
+        if (row !== undefined && isValued(row))
           seen.set(k, { ...fake.row(TASK, k)?.values, ...row.values })
         break
       }

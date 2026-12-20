@@ -12,7 +12,15 @@ import {
   type ViewHandle,
   type ViewSnapshot,
 } from "../types"
-import { OBJECTS, TASK, key, seed, settle } from "./core-support"
+import {
+  OBJECTS,
+  TASK,
+  key,
+  seed,
+  settle,
+  mutationOf,
+  isValued,
+} from "./core-support"
 
 /*
  * Контракт чернетки форми шапки (спека П4-B §7.1 «Чернетка форми», §13 рядок
@@ -99,7 +107,7 @@ class FakeForm {
 
   private confirmed(): Values {
     const row = this.row
-    return row === undefined || row.state === "removed" ? {} : row.values
+    return row === undefined || !isValued(row) ? {} : row.values
   }
 
   /** The store holds a newer confirmed version than the draft base (#227). */
@@ -108,7 +116,7 @@ class FakeForm {
     return (
       this.base !== undefined &&
       row !== undefined &&
-      row.state !== "removed" &&
+      isValued(row) &&
       row.version > this.base
     )
   }
@@ -150,7 +158,7 @@ class FakeForm {
 
   edit(field: string, value: unknown) {
     const row = this.row
-    if (this.base === undefined && row !== undefined && row.state !== "removed")
+    if (this.base === undefined && row !== undefined && isValued(row))
       this.base = row.version
     this.draft.set(field, { value, revision: ++this.revision })
     this.emit()
@@ -164,7 +172,7 @@ class FakeForm {
   /** «Перезаписати»: a new `update` with the current server row as the base. */
   async overwrite(): Promise<MutationResult> {
     const row = this.row
-    if (row === undefined || row.state === "removed") throw new Error("no row")
+    if (row === undefined || !isValued(row)) throw new Error("no row")
     this.base = row.version
     return this.send(row.version)
   }
@@ -199,7 +207,7 @@ class FakeForm {
 
   /** «Скасувати»: the draft returns to the confirmed row in one frame. */
   cancel() {
-    const mutation = this.row?.mutation
+    const mutation = mutationOf(this.row)
     this.reset()
     // Скасування мутації дає один кадр картки, а з ним — і форми; без
     // мутації кадр дає сама форма.
@@ -231,7 +239,7 @@ async function opened(h: ReturnType<typeof harness>) {
 
 const versionOf = (form: FakeForm) => {
   const row = form.row!
-  if (row.state === "removed") throw new Error("removed")
+  if (!isValued(row)) throw new Error("removed")
   return row.version
 }
 
@@ -312,7 +320,7 @@ describe("the draft contract of a header form (§7.1, §13 B3-4)", () => {
     h.fake.edit(TASK, K, { title: "theirs" })
     await form.save()
     await settle()
-    expect(form.row!.mutation?.state).toBe("conflict")
+    expect(mutationOf(form.row!)?.state).toBe("conflict")
     const before = form.frames.length
     form.cancel()
     // Один кадр: чернетки немає, мутації немає, поля — підтверджений рядок.
@@ -323,7 +331,7 @@ describe("the draft contract of a header form (§7.1, §13 B3-4)", () => {
     })
     expect(form.shown()).toMatchObject({ title: "theirs" })
     expect(form.row).toMatchObject({ state: "synced" })
-    expect(form.row!.mutation).toBeUndefined()
+    expect(mutationOf(form.row!)).toBeUndefined()
   })
 
   it("the purged state resets the draft and shows the reason", async () => {

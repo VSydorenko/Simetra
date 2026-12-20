@@ -77,9 +77,9 @@ describe("serverEvents", () => {
   it("rightsNarrowed: hidden while the re-read is held, shown again after it", async () => {
     const h = await open(full, rights)
     await h.events.rightsNarrowed({ hold: true })
-    expect(rowState(h, 1)).toMatchObject({ hidden: true })
+    expect(rowState(h, 1)).toMatchObject({ state: "hidden" })
     await h.events.release()
-    expect(rowState(h, 1)).not.toHaveProperty("hidden")
+    expect(rowState(h, 1)).not.toMatchObject({ state: "hidden" })
   })
 
   it("refreshNeeded: a failed keys read after a signal leaves needsRefresh", async () => {
@@ -111,8 +111,8 @@ describe("serverEvents", () => {
     const h = await open(full, rights)
     await h.events.rightsNarrowed({ hold: "except-keys" })
     await h.events.foreignChange(TASK, key(2), { title: "t2b" })
-    expect(rowState(h, 1)).toMatchObject({ hidden: true })
-    expect(rowState(h, 2)).not.toHaveProperty("hidden")
+    expect(rowState(h, 1)).toMatchObject({ state: "hidden" })
+    expect(rowState(h, 2)).not.toMatchObject({ state: "hidden" })
   })
 
   it("kernelChanged throws when resume() sends no version check", async () => {

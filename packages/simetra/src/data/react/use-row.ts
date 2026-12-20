@@ -105,7 +105,10 @@ export function useRow(input: UseRowInput): UseRowResult {
         }
       }
     })
-    const live = row !== undefined && row.state !== "removed" ? row : undefined
+    const live =
+      row !== undefined && row.state !== "removed" && row.state !== "hidden"
+        ? row
+        : undefined
     const needsRefresh = snapshots.some((s) => s.needsRefresh)
     const isStale = snapshots.some((s) => s.isStale === true)
     const staleComposition = snapshots.some((s) => s.staleComposition === true)

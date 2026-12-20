@@ -37,6 +37,7 @@ import {
   task,
   taskValues,
   watch,
+  isValued,
 } from "./core-support"
 
 /*
@@ -238,7 +239,7 @@ describe("the pass on a snapshot replacement", () => {
       ORG,
       S,
       {},
-      { expectedVersion: row.state === "removed" ? 0 : row.version }
+      { expectedVersion: !isValued(row) ? 0 : row.version }
     )
     expect(inspect.mutations()).toMatchObject([{ key: S, erased: false }])
     expect(list.getSnapshot().rows[0]).toMatchObject({
@@ -1212,8 +1213,7 @@ describe("narrowing", () => {
     handle
       .getSnapshot()
       .rows.some(
-        (r) =>
-          r.key === key(n) && r.state !== "removed" && r.hidden === undefined
+        (r) => r.key === key(n) && r.state !== "removed" && r.state !== "hidden"
       )
 
   const DIM = "00000000-0000-4000-8000-0000000000d1"
@@ -1461,7 +1461,7 @@ describe("narrowing", () => {
     await settle()
     const ref = () => {
       const row = list.getSnapshot().rows[0]
-      const target = row?.state === "removed" ? undefined : row?.refs?.org
+      const target = !isValued(row) ? undefined : row?.refs?.org
       return target === null || target === undefined ? undefined : target
     }
     const shown = () => {
@@ -1469,7 +1469,7 @@ describe("narrowing", () => {
       return (
         target !== undefined &&
         target.state !== "removed" &&
-        target.hidden === undefined
+        target.state !== "hidden"
       )
     }
     expect(shown()).toBe(true)
@@ -1503,7 +1503,7 @@ describe("narrowing", () => {
       status: "ready",
       rows: [{ key: S, state: "synced" }],
     })
-    expect(hidden.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+    expect(hidden.getSnapshot().rows[0]).not.toMatchObject({ state: "hidden" })
   })
 
   it("re-reads a view once when one snapshot narrows its object and its include target", async () => {
@@ -1593,7 +1593,7 @@ describe("narrowing", () => {
     expect(fake.requests.slice(requests)).toHaveLength(1)
     expect(seen).toHaveLength(frames)
     expect(inspect.serviceSizes().hidden).toBe(sizes.hidden)
-    expect(view.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+    expect(view.getSnapshot().rows[0]).not.toMatchObject({ state: "hidden" })
   })
 
   it("hides N keys of one object with one request", async () => {
@@ -1625,7 +1625,7 @@ describe("narrowing", () => {
       h.fake.take((r) => r === read).fail("command.unavailable")
     h.fake.hold = undefined
     await settle()
-    expect(view.getSnapshot().rows[0]).toMatchObject({ hidden: true })
+    expect(view.getSnapshot().rows[0]).toMatchObject({ state: "hidden" })
     expect(
       h.inspect
         .sync()
@@ -1637,7 +1637,7 @@ describe("narrowing", () => {
     await settle()
     expect(readsOf(h.fake, TASK).length).toBeGreaterThan(reads)
     expect(view.getSnapshot().rows[0]).toMatchObject({ state: "synced" })
-    expect(view.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+    expect(view.getSnapshot().rows[0]).not.toMatchObject({ state: "hidden" })
   })
 })
 
@@ -1649,8 +1649,7 @@ describe("reads in flight during a narrowing", () => {
     handle
       .getSnapshot()
       .rows.some(
-        (r) =>
-          r.key === key(n) && r.state !== "removed" && r.hidden === undefined
+        (r) => r.key === key(n) && r.state !== "removed" && r.state !== "hidden"
       )
 
   /** A loaded full list of tasks whose refresh is held from now on. */
@@ -1831,7 +1830,7 @@ describe("reads in flight during a narrowing", () => {
     const { unsubscribe } = watch(handle)
     await settle()
     const row = handle.getSnapshot().rows[0]!
-    const version = row.state === "removed" ? 0 : row.version
+    const version = !isValued(row) ? 0 : row.version
     unsubscribe()
     await vi.advanceTimersByTimeAsync(5_000)
     await settle()
@@ -1866,8 +1865,7 @@ describe("narrowing tombstones past tombstonesMax", () => {
     handle
       .getSnapshot()
       .rows.some(
-        (r) =>
-          r.key === key(n) && r.state !== "removed" && r.hidden === undefined
+        (r) => r.key === key(n) && r.state !== "removed" && r.state !== "hidden"
       )
 
   it.each([
@@ -1913,7 +1911,7 @@ describe("narrowing tombstones past tombstonesMax", () => {
       frames.seen.some((snapshot) =>
         snapshot.rows.some(
           (r) =>
-            r.key === key(2) && r.state !== "removed" && r.hidden === undefined
+            r.key === key(2) && r.state !== "removed" && r.state !== "hidden"
         )
       )
     ).toBe(false)
@@ -1966,16 +1964,14 @@ describe("the first snapshot", () => {
     expect(core.rights()).toBeDefined()
     const target = () => {
       const row = list.getSnapshot().rows[0]
-      return row === undefined || row.state === "removed"
-        ? undefined
-        : row.refs?.org
+      return row === undefined || !isValued(row) ? undefined : row.refs?.org
     }
-    expect(target()).toMatchObject({ key: S, hidden: true })
+    expect(target()).toMatchObject({ key: S, state: "hidden" })
     fake.hold = undefined
     fake.deliverAll()
     await settle()
     expect(target()).toMatchObject({ key: S, state: "synced" })
-    expect(target()).not.toHaveProperty("hidden")
+    expect(target()).not.toMatchObject({ state: "hidden" })
   })
 
   it("re-reads nothing when the first packet is one request", async () => {
@@ -2032,7 +2028,7 @@ describe("a change of the user", () => {
     expect(
       seen.some((snapshot) =>
         snapshot.rows.some(
-          (row) => row.state !== "removed" && row.values.title === "other user"
+          (row) => isValued(row) && row.values.title === "other user"
         )
       )
     ).toBe(false)
@@ -2502,7 +2498,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
   it("a narrowing snapshot in the window neither hides the rows of R nor buries its pairs", async () => {
     const h = await opened()
     const { r, child } = await staleBeforeSettle(h, scopes(S))
-    expect(child.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+    expect(child.getSnapshot().rows[0]).not.toMatchObject({ state: "hidden" })
     expect(orgsOf(h.core).get(r)).toBeDefined()
     // Рядок R не ховано: його не перечитано ні хвостом, ні тримачем.
     expect(readsOfKey(h.fake, 3)).toHaveLength(1)
@@ -2522,7 +2518,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     h.fake.hold = (read) => read.object === TASK
     h.fake.releaseRights()
     await settle()
-    expect(child.getSnapshot().rows[0]).toMatchObject({ hidden: true })
+    expect(child.getSnapshot().rows[0]).toMatchObject({ state: "hidden" })
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
@@ -2530,7 +2526,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
       status: "ready",
       rows: [{ key: key(3), state: "synced" }],
     })
-    expect(child.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+    expect(child.getSnapshot().rows[0]).not.toMatchObject({ state: "hidden" })
   })
 
   // Знімок без R, що змінює лише факти організацій: зріз задачі той самий,
@@ -2556,7 +2552,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     h.fake.releaseRights()
     await settle()
     expect(h.core.rights()?.snapshot).toEqual(orgOnly())
-    expect(child.getSnapshot().rows[0]).toMatchObject({ hidden: true })
+    expect(child.getSnapshot().rows[0]).toMatchObject({ state: "hidden" })
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
@@ -2564,7 +2560,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
       status: "ready",
       rows: [{ key: key(3), state: "synced" }],
     })
-    expect(child.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+    expect(child.getSnapshot().rows[0]).not.toMatchObject({ state: "hidden" })
   })
 
   // Те саме на заміні, що знімає R: механізм — `invalidateLoads`

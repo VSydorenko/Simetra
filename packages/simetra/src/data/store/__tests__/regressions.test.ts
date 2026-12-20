@@ -42,10 +42,15 @@ const write = (core: CoreSession, fn: (w: Writer) => void) =>
 const rowOf = (handle: ViewHandle, n: number) =>
   handle.getSnapshot().rows.find((r) => r.key === key(n))
 
-// toMatchObject пропустив би будь-який об'єкт: значення мають бути порожні.
+// Варіант `hidden` (§5.1): лише ключ, стан і мутація — жодного значення.
 const expectHidden = (row: ReturnType<typeof rowOf>) => {
   expect(row).toBeDefined()
-  expect(row!.state !== "removed" && row!.values).toEqual({})
+  expect(row!.state).toBe("hidden")
+  expect(
+    Object.keys(row!)
+      .filter((name) => name !== "mutation")
+      .sort()
+  ).toEqual(["key", "state"])
 }
 
 describe("eviction from seen and tombstones", () => {
@@ -57,7 +62,7 @@ describe("eviction from seen and tombstones", () => {
   })
 
   it.each([
-    [undefined, "stale"],
+    [undefined, "hidden"],
     ["no-horizon-tombstones", "synced"],
   ] as const)(
     "a late answer read before the deletion does not resurrect the row after its tombstone is evicted (defect %s)",
@@ -104,7 +109,7 @@ describe("eviction from seen and tombstones", () => {
   )
 
   it.each([
-    [undefined, "stale"],
+    [undefined, "hidden"],
     ["no-horizon-seen", "synced"],
   ] as const)(
     "a late answer does not return an older version as synced after its seen entry is evicted (defect %s)",

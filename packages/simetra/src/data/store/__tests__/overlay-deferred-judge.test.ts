@@ -1,8 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { coreInternals } from "../core"
 import type { RowViews } from "../snapshot"
-import type { RowMutation, ViewHandle, ViewSpec } from "../types"
-import { S, TASK, settle, watch } from "./core-support"
+import type { ViewHandle, ViewSpec } from "../types"
+import {
+  S,
+  TASK,
+  settle,
+  watch,
+  mutationOf as rowMutationOf,
+  type AnyRowMutation,
+} from "./core-support"
 import {
   K,
   harness,
@@ -60,11 +67,12 @@ const needsRefresh = (handle: ViewHandle) => handle.getSnapshot().needsRefresh
 const revisionOf = () => created.at(-1)!.revision(TASK, K)
 const slotOf = (h: Harness) =>
   coreInternals(h.core).objects.get(TASK)!.rows.get(K)
-const mutationOf = (handle: ViewHandle): RowMutation => {
+const mutationOf = (handle: ViewHandle): AnyRowMutation => {
   const row = rowOf(handle)
-  if (row.state === "removed" || row.mutation === undefined)
+  const mutation = rowMutationOf(row)
+  if (row.state === "removed" || mutation === undefined)
     throw new Error("no own mutation")
-  return row.mutation
+  return mutation
 }
 const release = async (h: Harness) => {
   h.fake.hold = undefined
@@ -100,7 +108,7 @@ async function behindRefusal(h: Harness, held: boolean) {
   expect((await b.settled).ok).toBe(false)
   h.port.refuse = undefined
   await settle()
-  expect(shown(rowOf(card)).mutation?.state).toBe("failed")
+  expect(rowMutationOf(shown(rowOf(card)))?.state).toBe("failed")
   // Суд A стоїть: відмова B ще чекає користувача, поле сортування не судилось.
   expect(needsRefresh(sorted)).toBe(false)
   return { card, sorted }

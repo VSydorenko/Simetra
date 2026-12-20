@@ -23,7 +23,7 @@ import {
 import { useMessage, type MessageKey } from "../messages"
 import { useNavigation } from "../navigation"
 import { viewMarkers } from "../view-markers"
-import { displayState, stateMessageKey } from "../list/state-cell"
+import { stateMessageKey } from "../list/state-cell"
 import { useCardDraft, type CardDraft } from "./use-card-draft"
 
 export interface CardHostProps {
@@ -77,7 +77,7 @@ function statusKey(
   if (row === undefined)
     return card.status === "loading" ? "state.loading" : undefined
   // `hidden` і `removed` старші за стан чернетки: значень немає.
-  const shown = displayState(row)
+  const shown = row.state
   if (shown === "hidden" || shown === "removed") return stateMessageKey(shown)
   // Серверний рядок конфлікту ще читається: показуємо читання, не стару базу.
   if (draft.state === "conflict" && !draft.serverRead) return "state.refreshing"
@@ -92,7 +92,10 @@ function Field(props: {
   const { column, card, draft } = props
   const { attribute, name } = column
   const row = card.row
-  const live = row !== undefined && row.state !== "removed" ? row : undefined
+  const live =
+    row !== undefined && row.state !== "removed" && row.state !== "hidden"
+      ? row
+      : undefined
   const showValues = draft.state !== "hidden" && draft.state !== "purged"
   // Поле редаговане лише за правом атрибута, цілою шапкою й сумісним
   // клієнтом (§5.2); тип, якого зріз не редагує, — показ.
@@ -336,23 +339,23 @@ function CardBody(props: CardHostProps): ReactElement {
   useNavigation().useBlockWhile(draft.dirty)
   const key = statusKey(card, draft)
   const row = card.row
-  const live = row !== undefined && row.state !== "removed" ? row : undefined
+  const live =
+    row !== undefined && row.state !== "removed" && row.state !== "hidden"
+      ? row
+      : undefined
   const showValues =
     live !== undefined && draft.state !== "hidden" && draft.state !== "purged"
   // Стан мутації старший за `stale` у назві, але факт застарілості рядка
   // показується підказкою поруч (П4-B §6.5).
   const staleHint =
-    showValues &&
-    live.stale === true &&
-    key !== undefined &&
-    key !== "state.stale"
+    showValues && live.stale && key !== undefined && key !== "state.stale"
   return createElement(
     "div",
     {
       "data-region": "card",
       "data-object": object,
       "data-key": id,
-      "data-state": row === undefined ? undefined : displayState(row),
+      "data-state": row?.state,
       "data-draft": draft.state,
       ...viewMarkers(card.status, row === undefined ? [] : [row]),
     },

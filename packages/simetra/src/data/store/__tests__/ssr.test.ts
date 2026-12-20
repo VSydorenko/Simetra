@@ -12,7 +12,6 @@ import {
   DEFAULT_CORE_LIMITS,
   type CoreLimits,
   type CoreSnapshot,
-  type ViewSnapshot,
   type ViewSpec,
   type Writer,
 } from "../types"
@@ -34,6 +33,7 @@ import {
   org,
   taskValues,
   watch,
+  isValued,
 } from "./core-support"
 import { collectCore } from "./oracles"
 
@@ -136,26 +136,16 @@ function coreOver(
 
 /**
  * Every view of the old core must show in the new one what it showed. A hidden
- * row is the exception by rule only for its `version` and `stale`: its slot
- * keeps the place and carries no facts of the row.
+ * row carries no facts of the row on either side (host states spec §5.1), so
+ * the whole snapshot compares.
  */
 const expectSameViews = (
   from: CoreSession,
   to: CoreSession,
   specs: readonly ViewSpec[]
 ) => {
-  const plain = (snapshot: ViewSnapshot) => ({
-    ...snapshot,
-    rows: snapshot.rows.map((row) =>
-      row.state !== "removed" && row.hidden === true
-        ? { ...row, version: undefined, stale: undefined }
-        : row
-    ),
-  })
   for (const spec of specs)
-    expect(plain(to.view(spec).getSnapshot())).toEqual(
-      plain(from.view(spec).getSnapshot())
-    )
+    expect(to.view(spec).getSnapshot()).toEqual(from.view(spec).getSnapshot())
 }
 
 const heldSpecs = (core: CoreSession) =>
@@ -281,16 +271,16 @@ describe("what the snapshot carries", () => {
     const next = coreOver(fake)
     next.core.hydrate(snapshot)
     expectSameViews(core, next.core, [spec])
-    expect(next.core.view(spec).getSnapshot().rows[1]).not.toHaveProperty(
-      "stale"
-    )
+    expect(next.core.view(spec).getSnapshot().rows[1]).toMatchObject({
+      stale: false,
+    })
     // Позначка «не доведено з гідратації» знімається звіркою після неї.
     const handle = next.core.view(spec)
     watch(handle)
     next.core.endHydration()
     await settle()
     expect(handle.getSnapshot().rows[0]).toMatchObject({ state: "synced" })
-    expect(handle.getSnapshot().rows[0]).not.toHaveProperty("stale")
+    expect(handle.getSnapshot().rows[0]).toMatchObject({ stale: false })
   })
 
   it("an include target is held with the view and shows in refs", async () => {
@@ -371,9 +361,10 @@ describe("what the snapshot never carries", () => {
     const next = coreOver(fake)
     next.core.hydrate(through(snapshot))
     expectSameViews(core, next.core, specs)
-    expect(next.core.view(keysView(1, 2)).getSnapshot().rows[0]).toMatchObject({
-      hidden: true,
-      values: {},
+    // Слот `hidden` дає варіант `hidden` (§5.1): лише ключ і стан.
+    expect(next.core.view(keysView(1, 2)).getSnapshot().rows[0]).toEqual({
+      key: key(1),
+      state: "hidden",
     })
   })
 
@@ -939,7 +930,7 @@ describe("size", () => {
     }
     const rows = handle.getSnapshot().rows
     expect(rows).toHaveLength(100)
-    const own = rows.map((row) => (row.state === "removed" ? {} : row.values))
+    const own = rows.map((row) => (!isValued(row) ? {} : row.values))
     const snapshot = core.dehydrate()
     expect(jsonBytes(snapshot)).toBeLessThanOrEqual(1.1 * jsonBytes(own) + 2048)
   })

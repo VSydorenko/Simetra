@@ -10,6 +10,7 @@ import {
   settle,
   taskValues,
   watch,
+  mutationOf,
 } from "./core-support"
 import {
   EPOCH,
@@ -145,7 +146,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
       { notes: "mine" },
       { expectedVersion: current, baseValues: { notes: "body 1" } }
     )
-    expect(shown(rowOf(list)).mutation).toMatchObject({
+    expect(mutationOf(shown(rowOf(list)))).toMatchObject({
       id: m.id,
       state: "pending",
     })
@@ -192,7 +193,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
         state: "removed",
         mutation: { id: m.id, state: "pending" },
       })
-      if (cancel) rowOf(list).mutation!.cancel!()
+      if (cancel) mutationOf(rowOf(list))!.cancel!()
       h.fake.hold = undefined
       h.fake.deliverAll()
       expect(await m.settled).toMatchObject({
@@ -218,8 +219,8 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     expect(h.fake.row(TASK, K)!.values.notes).toBe("theirs")
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
     const view = shown(rowOf(list))
-    expect(view.mutation).toMatchObject({ id: m.id, state: "failed" })
-    expect(view.mutation).toHaveProperty("retry")
+    expect(mutationOf(view)).toMatchObject({ id: m.id, state: "failed" })
+    expect(mutationOf(view)).toHaveProperty("retry")
   }
 
   it("beforeWrite: the start re-read failed — failed with retry and no run, never the caller's current version", async () => {
@@ -438,7 +439,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     // до її перечитування: відповідь читання відмовляє пізня відмова.
     let marked = false
     list.subscribe(() => {
-      if (marked || rowOf(list).mutation === undefined) return
+      if (marked || mutationOf(rowOf(list)) === undefined) return
       marked = true
       h.core.staleClient(TASK)
     })
@@ -465,7 +466,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
       holdReads(h.fake)
       h.core.commit((w) => w.hide(TASK, [K]), h.core.token())
       await settle()
-      expect(shown(rowOf(card))).toMatchObject({ hidden: true, values: {} })
+      expect(rowOf(card)).toEqual({ key: K, state: "hidden" })
       const current = foreign
         ? h.fake.edit(TASK, K, { title: "theirs" })
         : version
@@ -686,7 +687,7 @@ describe("the status of a mutation for a host (Е3, §6.5 «Стан мутац�
     h.port.refuse = undefined
     h.port.hold = false
     // Рядок показує голову черги; стан наступниці — лише з журналу.
-    expect(shown(rowOf(card)).mutation).toMatchObject({ id: first.id })
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({ id: first.id })
     const refused = statusOf(second)
     expect(refused).toMatchObject({
       id: second.id,
@@ -827,7 +828,7 @@ describe("a cancelled predecessor gives no cells (K1, §7.1 «Черга клю�
     h.port.hold = false
     await settle()
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-    const refused = shown(rowOf(card)).mutation!
+    const refused = mutationOf(shown(rowOf(card)))!
     expect(refused).toMatchObject({ id: head.id, state: "failed" })
     let settled = false
     void next.settled.then(() => (settled = true))
@@ -922,7 +923,7 @@ describe("a cancelled predecessor gives no cells (K1, §7.1 «Черга клю�
     expect(h.inspect.mutations()).toMatchObject([
       { id: next.id, state: "conflict" },
     ])
-    expect(shown(rowOf(card)).mutation).toMatchObject({
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({
       id: next.id,
       state: "conflict",
     })
@@ -995,7 +996,7 @@ describe("a cancelled predecessor gives no cells (K1, §7.1 «Черга клю�
     h.port.refuse = undefined
     h.port.hold = false
     await settle()
-    shown(rowOf(card)).mutation!.cancel!()
+    mutationOf(shown(rowOf(card)))!.cancel!()
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()

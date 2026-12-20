@@ -88,7 +88,9 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
       version: 1,
       values: { description: "Acme" },
       state: "synced",
+      stale: false,
       staleFields: [],
+      fields: {},
     }
     const entry = catalogEntry({ presentation: { attribute: "description" } })
     const { container } = render(

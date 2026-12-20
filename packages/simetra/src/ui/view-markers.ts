@@ -1,4 +1,4 @@
-import type { RowState } from "simetra/data/react"
+import type { RowView } from "simetra/data/react"
 
 /**
  * Маркери стану подання (спека «Споживач поза монорепо» §5.5): документований
@@ -25,7 +25,7 @@ export function viewStateOf(
 
 /** `pending`, коли хоч один рядок області чекає запису: стан `pending` чи `unknown`. */
 export function writesOf(
-  rows: Iterable<{ readonly state: RowState }>
+  rows: Iterable<{ readonly state: RowView["state"] }>
 ): WritesState {
   for (const row of rows)
     if (row.state === "pending" || row.state === "unknown") return "pending"
@@ -35,7 +35,7 @@ export function writesOf(
 /** Атрибути області `[data-region="list"]` і `[data-region="card"]`. */
 export function viewMarkers(
   status: Parameters<typeof viewStateOf>[0],
-  rows: Iterable<{ readonly state: RowState }>
+  rows: Iterable<{ readonly state: RowView["state"] }>
 ): { "data-view-state": ViewState; "data-writes": WritesState } {
   return {
     "data-view-state": viewStateOf(status),

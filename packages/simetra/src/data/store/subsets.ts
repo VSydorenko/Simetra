@@ -1467,8 +1467,13 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         ownerVersion: hidden ? undefined : entry?.ownerVersion,
         complete: hidden ? false : (entry?.complete ?? false),
         lines: hidden ? NO_LINES : (entry?.lines ?? NO_LINES),
-        // Без шапки в сховищі стан власника невідомий.
-        ownerState: header?.state ?? s.headerState ?? "unknown",
+        // Без шапки в сховищі стан власника невідомий. `RowState` не має
+        // `hidden`: схована шапка — застарілий власник, як і до варіанта
+        // показу `hidden` (позначка сховування — факт запису сховища).
+        ownerState:
+          header?.state === "hidden"
+            ? "stale"
+            : (header?.state ?? s.headerState ?? "unknown"),
       }
     } else {
       const refViews = new Map<Key, RowView>()
@@ -1481,13 +1486,18 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           if (
             base !== undefined &&
             base.state !== "removed" &&
-            base.hidden !== true
+            base.state !== "hidden"
           )
             kept.set(key, base)
           else if (kept.has(key)) base = kept.get(key)
         }
         if (base === undefined) continue
-        if (form.include.length === 0 || base.state === "removed") {
+        // Рядок без значень (`removed`, `hidden`) ключів цілей не має.
+        if (
+          form.include.length === 0 ||
+          base.state === "removed" ||
+          base.state === "hidden"
+        ) {
           rows.push(base)
           continue
         }

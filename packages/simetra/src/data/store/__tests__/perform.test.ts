@@ -13,6 +13,8 @@ import {
   setup,
   task,
   taskValues,
+  mutationOf,
+  isValued,
 } from "./core-support"
 
 /*
@@ -76,7 +78,7 @@ async function opened() {
   const rows = () => handle.getSnapshot().rows
   const row = (n: number) => {
     const r = rows().find((x: RowView) => x.key === key(n))
-    if (r === undefined || r.state === "removed") throw new Error("no row")
+    if (r === undefined || !isValued(r)) throw new Error("no row")
     return r
   }
   const target = (n: number) => ({
@@ -412,11 +414,11 @@ describe("perform: the inputs of the local noop", () => {
     await settle()
     t.port.refuse = undefined
     const shown = t.row(1)
-    expect(shown.mutation?.state).toBe("failed")
-    shown.mutation!.cancel!()
+    expect(mutationOf(shown)?.state).toBe("failed")
+    mutationOf(shown)!.cancel!()
     await settle()
     // Запису журналу вже немає, перечитування ще тримає ключ.
-    expect(t.row(1).mutation).toBeUndefined()
+    expect(mutationOf(t.row(1))).toBeUndefined()
     expect(t.h.inspect.mutations()).toEqual([])
     expect(t.h.inspect.keyBusy(TASK, key(1))).toBe(true)
     expect(t.row(1).values.deletionMark).toBe(false)

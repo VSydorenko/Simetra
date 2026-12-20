@@ -1,6 +1,6 @@
 import { coreInternals, inspectCore } from "../core"
 import { DEFAULT_CORE_LIMITS, type Key, type Mutation } from "../types"
-import { TASK } from "./core-support"
+import { TASK, mutationOf } from "./core-support"
 import { noRowKey } from "./journal-facts"
 import {
   createWriteModel,
@@ -136,10 +136,9 @@ export function journalWriteModel(
       what: Exclude<Act, "overwrite">,
       source: "status" | "row"
     ) => {
+      const shown = mutationOf(snap.row)
       const surface =
-        source === "row" && snap.row?.mutation?.id === snap.status.id
-          ? snap.row.mutation
-          : snap.status
+        source === "row" && shown?.id === snap.status.id ? shown : snap.status
       if (surface[what] === undefined) return false
       const now = facts.statusOf(snap.call)
       return now?.id === snap.status.id && now[what] !== undefined

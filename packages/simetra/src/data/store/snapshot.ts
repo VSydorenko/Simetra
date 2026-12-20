@@ -3,6 +3,7 @@ import { lazyFieldStale, visibleRow, type RowEntry } from "./object-store"
 import type { OwnMutation } from "./overlay"
 import type {
   CloseReason,
+  FieldMutation,
   Key,
   ObjectName,
   RowMutation,
@@ -80,14 +81,35 @@ const SHOWN: Readonly<
   Record<WritePolicy, (e: RowEntry) => Values | undefined>
 > = { await: visibleRow }
 
+/** The `fields` of a row without a live mutation carrying a field. */
+export const NO_FIELD_MUTATIONS: Readonly<Record<string, FieldMutation>> =
+  Object.freeze({})
+
+/** `next` when it holds other mutations than `prev`, else `prev` itself. */
+function shareFields(
+  prev: Readonly<Record<string, FieldMutation>> | undefined,
+  next: Readonly<Record<string, FieldMutation>>
+): Readonly<Record<string, FieldMutation>> {
+  const names = Object.keys(next)
+  if (names.length === 0) return NO_FIELD_MUTATIONS
+  if (
+    prev !== undefined &&
+    Object.keys(prev).length === names.length &&
+    names.every((name) => prev[name] === next[name])
+  )
+    return prev
+  return Object.isFrozen(next) ? next : Object.freeze({ ...next })
+}
+
 /**
- * The view of a store entry, sharing `prev` (and its parts) while nothing
- * shown changed. A slot hidden by the eviction horizon shows no values;
- * `staleFields` are the lazy fields read with an older row version (§6.2
- * rule 2). The state of an own mutation takes precedence over `stale`
- * and `synced` (§6.5); `hidden` takes precedence over the mutation, which
- * the view still carries with its actions. The shown values
- * come through the write mode `policy` of the mutation.
+ * The view of a store entry (host states spec §5.1), sharing `prev` (and its
+ * parts) while nothing shown changed. The variant follows the priority
+ * `removed` > `hidden` > the state of the own mutation > `stale` > `synced`;
+ * `removed` and `hidden` carry only the key and the mutation, never a value
+ * of the row. `staleFields` are the lazy fields read with an older row
+ * version (§6.2 rule 2). The shown values come through the write mode
+ * `policy` of the mutation; `fields` are the field mutations of the key
+ * queue (`Overlay.mutationOf`).
  */
 export function computeRowView(
   key: Key,
@@ -95,39 +117,53 @@ export function computeRowView(
   lazyFields: readonly string[],
   prev: RowView | undefined,
   mutation?: RowMutation,
-  policy: WritePolicy = "await"
+  policy: WritePolicy = "await",
+  fields: Readonly<Record<string, FieldMutation>> = NO_FIELD_MUTATIONS
 ): RowView {
+  // Мутацію будує журнал за тими самими фактами запису (`removed`,
+  // `hidden`), тож її варіант збігається з варіантом рядка.
   if (e.removed !== undefined) {
     return prev?.state === "removed" && prev.mutation === mutation
       ? prev
       : Object.freeze({
           key,
           state: "removed",
-          ...(mutation === undefined ? {} : { mutation }),
+          ...(mutation === undefined
+            ? {}
+            : { mutation: mutation as RowMutation<"removed"> }),
+        })
+  }
+  const { minVersion, disconnect, hidden, epoch } = e.stale
+  if (hidden !== undefined) {
+    return prev?.state === "hidden" && prev.mutation === mutation
+      ? prev
+      : Object.freeze({
+          key,
+          state: "hidden",
+          ...(mutation === undefined
+            ? {}
+            : { mutation: mutation as RowMutation<"hidden"> }),
         })
   }
   const shown = SHOWN[policy](e)
   const values = shown ?? EMPTY_VALUES
-  const { minVersion, disconnect, hidden: mark, epoch } = e.stale
-  const hidden = mark !== undefined
-  // Факт, а не показ: стан мутації може затуляти `stale` (§6.5), а кожна
-  // позначка застарілості — нижча версія, зміна епохи, розрив сигналів —
-  // мусить лишатись видимою. `hide` — окремий факт `hidden`, не `stale`.
+  // Факт, а не показ: стан мутації затуляє `stale` (§5.1), а кожна позначка
+  // застарілості — нижча версія, зміна епохи, розрив сигналів — мусить
+  // лишатись видимою.
   const outdated =
     minVersion !== undefined || disconnect !== undefined || epoch !== undefined
-  const state =
-    mutation !== undefined && !hidden
-      ? mutation.state
-      : outdated || hidden
-        ? "stale"
-        : "synced"
+  const live = mutation as RowMutation<"live"> | undefined
+  const state = live?.state ?? (outdated ? "stale" : "synced")
   const stale =
     shown === undefined
       ? NO_FIELDS
       : lazyFields.filter(
           (f) => Object.hasOwn(shown, f) && lazyFieldStale(e, f)
         )
-  const base = prev?.state === "removed" ? undefined : prev
+  const base =
+    prev === undefined || prev.state === "removed" || prev.state === "hidden"
+      ? undefined
+      : prev
   const nextValues =
     base !== undefined && equalValue(base.values, values) ? base.values : values
   const staleFields =
@@ -136,15 +172,18 @@ export function computeRowView(
       : stale.length === 0
         ? NO_FIELDS
         : Object.freeze(stale)
+  const nextFields = shareFields(base?.fields, fields)
   if (
     base !== undefined &&
     base.version === e.version &&
     base.state === state &&
-    (base.hidden === true) === hidden &&
-    (base.stale === true) === outdated &&
+    base.stale === outdated &&
     base.values === nextValues &&
     base.staleFields === staleFields &&
-    base.mutation === mutation &&
+    base.fields === nextFields &&
+    (base.state === "stale" || base.state === "synced"
+      ? live === undefined
+      : base.mutation === live) &&
     base.refs === undefined
   )
     return base
@@ -153,37 +192,47 @@ export function computeRowView(
     version: e.version,
     values: nextValues === values ? Object.freeze({ ...values }) : nextValues,
     state,
+    stale: outdated,
     staleFields,
-    ...(hidden ? { hidden: true as const } : {}),
-    ...(outdated ? { stale: true as const } : {}),
-    ...(mutation === undefined ? {} : { mutation }),
-  })
+    fields: nextFields,
+    ...(live === undefined ? {} : { mutation: live }),
+  }) as RowView
 }
 
-/** The row view with the `refs` of a view's `include`, sharing `prev`. */
+/**
+ * The row view with the `refs` of a view's `include`, sharing `prev`. A row
+ * without values (`removed`, `hidden`) gets no `refs`: a target key is a
+ * value of the row.
+ */
 export function withRefs(
   base: RowView,
   refs: Readonly<Record<string, RowView | null>> | undefined,
   prev: RowView | undefined
 ): RowView {
-  if (base.state === "removed" || refs === undefined) return base
+  if (base.state === "removed" || base.state === "hidden" || refs === undefined)
+    return base
   if (
     prev !== undefined &&
     prev.state !== "removed" &&
+    prev.state !== "hidden" &&
     prev.key === base.key &&
     prev.version === base.version &&
     prev.state === base.state &&
-    prev.hidden === base.hidden &&
     prev.stale === base.stale &&
     prev.values === base.values &&
     prev.staleFields === base.staleFields &&
-    prev.mutation === base.mutation &&
+    prev.fields === base.fields &&
+    mutationOfView(prev) === mutationOfView(base) &&
     prev.refs !== undefined &&
     Object.keys(refs).every((name) => prev.refs?.[name] === refs[name])
   )
     return prev
   return Object.freeze({ ...base, refs: Object.freeze({ ...refs }) })
 }
+
+/** The own mutation of a view, `undefined` for a variant without one. */
+const mutationOfView = (view: RowView): RowMutation | undefined =>
+  "mutation" in view ? view.mutation : undefined
 
 /**
  * The shared `RowView` cache of the core. A revision and a cached view live
@@ -285,7 +334,8 @@ export function createRowViews(
         lazyFields,
         cached?.view,
         own?.view,
-        own?.policy
+        own?.policy,
+        own?.fields
       )
       cache.set(id, { rev, view })
       parts.set(id, { object, key })

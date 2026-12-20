@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { computeRowView, createRowViews } from "../snapshot"
-import type { RowMutation } from "../types"
-import { harness, K1, row } from "./store-support"
+import {
+  NO_FIELD_MUTATIONS,
+  computeRowView,
+  createRowViews,
+  withRefs,
+} from "../snapshot"
+import type { FieldMutation, RowMutation, RowView } from "../types"
+import { harness, K1, K2, row } from "./store-support"
 
 const EA = "a".repeat(64)
 const EB = "b".repeat(64)
@@ -100,8 +105,7 @@ describe("computeRowView with an own mutation", () => {
     )
     for (const mutation of [failed, conflict]) {
       const view = computeRowView(K1, h.store.get(K1)!, [], undefined, mutation)
-      expect(view).toMatchObject({ state: mutation.state })
-      expect("stale" in view).toBe(false)
+      expect(view).toMatchObject({ state: mutation.state, stale: false })
     }
   })
 
@@ -115,8 +119,7 @@ describe("computeRowView with an own mutation", () => {
     h.session.epochs.join("c1")
     h.write((s) => h.store.put(s, h.store.get(K1)!.row!, h.now(), false))
     const view = computeRowView(K1, h.store.get(K1)!, [], undefined, failed)
-    expect(view).toMatchObject({ state: "failed" })
-    expect("stale" in view).toBe(false)
+    expect(view).toMatchObject({ state: "failed", stale: false })
   })
 
   it("a minimal version mark under failed shows stale; a read started after it lifts it", () => {
@@ -129,28 +132,22 @@ describe("computeRowView with an own mutation", () => {
       h.store.put(s, { ...row(K1, 5), versionEpoch: EA }, h.now(), false)
     )
     const view = computeRowView(K1, h.store.get(K1)!, [], undefined, failed)
-    expect(view).toMatchObject({ state: "failed", version: 5 })
-    expect("stale" in view).toBe(false)
+    expect(view).toMatchObject({ state: "failed", version: 5, stale: false })
   })
 
-  it("a hide-only mark is the fact hidden, not stale", () => {
+  it("a hide-only mark is the variant hidden: no values, no facts of the row", () => {
     const h = stored()
     h.write((s) => h.store.hideKeys(s, [K1]))
-    const view = computeRowView(K1, h.store.get(K1)!, [], undefined, failed)
-    expect(view).toMatchObject({ state: "stale", hidden: true })
-    expect("stale" in view).toBe(false)
+    const view = computeRowView(K1, h.store.get(K1)!, [], undefined)
+    expect(view).toEqual({ key: K1, state: "hidden" })
+    expect(Object.isFrozen(view)).toBe(true)
   })
 
   it("hidden outranks the mutation state, and the view keeps the mutation", () => {
     const h = stored()
     h.write((s) => h.store.hideKeys(s, [K1]))
     const view = computeRowView(K1, h.store.get(K1)!, [], undefined, failed)
-    expect(view).toMatchObject({
-      state: "stale",
-      hidden: true,
-      values: {},
-      mutation: failed,
-    })
+    expect(view).toEqual({ key: K1, state: "hidden", mutation: failed })
   })
 
   it("a removed row carries the mutation", () => {
@@ -204,7 +201,7 @@ describe("createRowViews invalidate", () => {
     const views = createRowViews(() =>
       own.mutation === undefined
         ? undefined
-        : { policy: "await", view: own.mutation }
+        : { policy: "await", view: own.mutation, fields: NO_FIELD_MUTATIONS }
     )
     views.touch(OBJECT, K1)
     const revision = views.revision(OBJECT, K1)
@@ -234,6 +231,216 @@ describe("createRowViews invalidate", () => {
     expect([...views.ids()]).toEqual([])
     expect(views.get(OBJECT, K1, h.store.get(K1), [])).toMatchObject({
       state: "synced",
+    })
+  })
+})
+
+/*
+ * Таблиця §5.1: варіант `RowView` за пріоритетом `removed` > `hidden` >
+ * `conflict` > `failed` > `unknown` > `pending` > `stale` > `synced`; поля
+ * кожного варіанта — рівно ті, що в таблиці (І-870-1, І-870-2).
+ */
+describe("computeRowView: the variant by the priority of §5.1", () => {
+  const error = { code: "command.busy" } as const
+  const mutations = {
+    conflict: Object.freeze({
+      id: "m1",
+      state: "conflict" as const,
+      error,
+      cancel: () => {},
+      overwrite: undefined,
+    }),
+    failed: Object.freeze({
+      id: "m1",
+      state: "failed" as const,
+      error,
+      retry: undefined,
+      cancel: () => {},
+    }),
+    unknown: Object.freeze({
+      id: "m1",
+      state: "unknown" as const,
+      error,
+      dismiss: () => {},
+    }),
+    pending: Object.freeze({ id: "m1", state: "pending" as const }),
+  }
+  const LIVE = [
+    "fields",
+    "key",
+    "staleFields",
+    "state",
+    "stale",
+    "values",
+    "version",
+  ]
+
+  const stored = () => {
+    const h = harness()
+    put(h, EA)
+    return h
+  }
+  const viewOf = (h: ReturnType<typeof harness>, mutation?: RowMutation) =>
+    computeRowView(K1, h.store.get(K1)!, [], undefined, mutation)
+
+  it("removed outranks hidden", () => {
+    const h = stored()
+    h.write((s) => h.store.hideKeys(s, [K1]))
+    h.write((s) => h.store.remove(s, K1, h.now()))
+    expect(h.store.get(K1)!.stale.hidden).toBeDefined()
+    expect(viewOf(h, mutations.conflict)).toEqual({
+      key: K1,
+      state: "removed",
+      mutation: mutations.conflict,
+    })
+  })
+
+  it.each(Object.keys(mutations) as (keyof typeof mutations)[])(
+    "hidden outranks %s and an outdated mark: key, state and mutation only",
+    (state) => {
+      const h = stored()
+      h.write((s) => h.store.markStale(s, [K1], 5))
+      h.write((s) => h.store.hideKeys(s, [K1]))
+      const view = viewOf(h, mutations[state])
+      expect(view).toEqual({
+        key: K1,
+        state: "hidden",
+        mutation: mutations[state],
+      })
+    }
+  )
+
+  it.each(Object.keys(mutations) as (keyof typeof mutations)[])(
+    "%s outranks stale: the row shows the mutation, values and the stale fact",
+    (state) => {
+      const h = stored()
+      h.write((s) => h.store.markStale(s, [K1], 5))
+      const view = viewOf(h, mutations[state])
+      expect(view).toMatchObject({
+        key: K1,
+        state,
+        version: 1,
+        values: { title: "t1" },
+        stale: true,
+        staleFields: [],
+        fields: NO_FIELD_MUTATIONS,
+        mutation: mutations[state],
+      })
+      expect(Object.keys(view).sort()).toEqual([...LIVE, "mutation"].sort())
+    }
+  )
+
+  it("stale outranks synced: an outdated row without a mutation", () => {
+    const h = stored()
+    h.write((s) => h.store.markStale(s, [K1], 5))
+    const view = viewOf(h)
+    expect(view).toMatchObject({ state: "stale", stale: true, fields: {} })
+    expect(Object.keys(view).sort()).toEqual([...LIVE].sort())
+  })
+
+  it("synced: no mark, no mutation, stale false", () => {
+    const view = viewOf(stored())
+    expect(view).toMatchObject({ state: "synced", stale: false })
+    expect(Object.keys(view).sort()).toEqual([...LIVE].sort())
+  })
+})
+
+describe("computeRowView: fields (§5.1, Р-870-5)", () => {
+  const carried = (id: string): FieldMutation =>
+    Object.freeze({ id, state: "pending" as const, value: id })
+  const stored = () => {
+    const h = harness()
+    put(h, EA)
+    return h
+  }
+  const mutation: RowMutation = Object.freeze({ id: "m1", state: "pending" })
+
+  it("the same field mutations keep the record and the view shared", () => {
+    const h = stored()
+    const e = h.store.get(K1)!
+    const a = carried("m1")
+    const first = computeRowView(K1, e, [], undefined, mutation, "await", {
+      title: a,
+    })
+    expect(first).toMatchObject({ fields: { title: a } })
+    const again = computeRowView(K1, e, [], first, mutation, "await", {
+      title: a,
+    })
+    expect(again).toBe(first)
+  })
+
+  it("another field mutation, the row otherwise unchanged, gives a new view", () => {
+    const h = stored()
+    const e = h.store.get(K1)!
+    const first = computeRowView(K1, e, [], undefined, mutation, "await", {
+      title: carried("m1"),
+    })
+    const b = carried("m2")
+    const next = computeRowView(K1, e, [], first, mutation, "await", {
+      title: carried("m1"),
+      notes: b,
+    })
+    expect(next).not.toBe(first)
+    expect(next).toMatchObject({ fields: { notes: b } })
+    expect((next as { values: unknown }).values).toBe(
+      (first as { values: unknown }).values
+    )
+  })
+
+  it("no field mutation is the shared empty record", () => {
+    const h = stored()
+    const view = computeRowView(K1, h.store.get(K1)!, [], undefined, mutation)
+    expect((view as { fields: unknown }).fields).toBe(NO_FIELD_MUTATIONS)
+    expect(
+      (
+        computeRowView(
+          K1,
+          h.store.get(K1)!,
+          [],
+          undefined,
+          mutation,
+          "await",
+          {}
+        ) as {
+          fields: unknown
+        }
+      ).fields
+    ).toBe(NO_FIELD_MUTATIONS)
+  })
+})
+
+describe("withRefs", () => {
+  const target: RowView = Object.freeze({ key: K2, state: "hidden" as const })
+
+  it("adds no refs to a hidden or removed row", () => {
+    for (const base of [
+      Object.freeze({ key: K1, state: "hidden" as const }),
+      Object.freeze({ key: K1, state: "removed" as const }),
+    ] satisfies RowView[])
+      expect(withRefs(base, { org: target }, undefined)).toBe(base)
+  })
+
+  it("shares prev only while fields are the same object", () => {
+    const h = harness()
+    put(h, EA)
+    const e = h.store.get(K1)!
+    const mutation: RowMutation = Object.freeze({ id: "m1", state: "pending" })
+    const base = computeRowView(K1, e, [], undefined, mutation)
+    const prev = withRefs(base, { org: target }, undefined)
+    expect(withRefs(base, { org: target }, prev)).toBe(prev)
+    const carried: FieldMutation = Object.freeze({
+      id: "m2",
+      state: "queued" as const,
+      value: "b",
+    })
+    const next = computeRowView(K1, e, [], base, mutation, "await", {
+      notes: carried,
+    })
+    const shown = withRefs(next, { org: target }, prev)
+    expect(shown).not.toBe(prev)
+    expect(shown).toMatchObject({
+      fields: { notes: carried },
+      refs: { org: target },
     })
   })
 })

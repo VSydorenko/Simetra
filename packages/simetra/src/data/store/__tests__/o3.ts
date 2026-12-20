@@ -1,4 +1,10 @@
-import type { MutationState, ObjectName, RowState, ViewSpec } from "../types"
+import type {
+  MutationState,
+  ObjectName,
+  RowState,
+  RowView,
+  ViewSpec,
+} from "../types"
 import { REJOIN_JITTER_MS } from "../receiver"
 import type { SyncState } from "../core"
 
@@ -132,13 +138,13 @@ export function checkpoints(input: O3Input): number[] {
  * виходить із цих станів (підтверджена чи скасована), рядок судиться знову — від
  * тієї миті, з межею від неї (модель записує це зміною).
  */
-export const OWN_MUTATION_STATES: ReadonlySet<RowState> =
+export const OWN_MUTATION_STATES: ReadonlySet<RowView["state"]> =
   new Set<MutationState>(["pending", "failed", "conflict", "unknown"])
 
 /** Перший рядок показу, що розійшовся з сервером; рядки з власною мутацією пропущено. */
 export function judgeRows(
   rows: readonly {
-    readonly state: RowState
+    readonly state: RowView["state"]
     mismatch(): string | undefined
   }[]
 ): string | undefined {

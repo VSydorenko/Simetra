@@ -35,7 +35,6 @@ import { MESSAGES, type MessageKey } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import { ListHost, ListRow, edgeLoader } from "../list-host"
-import { displayState } from "../state-cell"
 import { VirtualList } from "../virtual-list"
 import { serverEvents } from "../../../data/store/testing/server-events"
 import {
@@ -521,7 +520,9 @@ describe("ListRow — стани мутації", () => {
       version: 1,
       values: { description: "secret-ref" },
       state: "synced",
+      stale: false,
       staleFields: [],
+      fields: {},
     },
   }
   const mutation = {
@@ -529,6 +530,8 @@ describe("ListRow — стани мутації", () => {
     state: "failed",
     error: { code: "secret.code" },
   }
+  // Об'єкт навмисно несе значення, ціль і мутацію за будь-якого `state`:
+  // кейс `hidden` доводить, що показ їх не читає.
   const synced = (over: Record<string, unknown>): RowView =>
     ({
       key: key(1),
@@ -536,10 +539,12 @@ describe("ListRow — стани мутації", () => {
       values,
       refs,
       state: "synced",
+      stale: false,
       staleFields: [],
+      fields: {},
       mutation,
       ...over,
-    }) as RowView
+    }) as Record<string, unknown> as RowView
   // Рядок малюється в слоті `VirtualList`, як у хості: `data-state` дає слот.
   const draw = (row: RowView, onOpen = vi.fn(), onRemove = vi.fn()) =>
     render(
@@ -548,7 +553,7 @@ describe("ListRow — стани мутації", () => {
         rowHeight: ROW_HEIGHT,
         height: LIST_HEIGHT,
         setVisibleRange: () => {},
-        rowState: displayState,
+        rowState: (r: RowView) => r.state,
         renderRow: (r: RowView) =>
           createElement(ListRow, {
             row: r,
@@ -619,7 +624,10 @@ describe("ListRow — стани мутації", () => {
     "hidden над %s — без значень",
     (state) => {
       const onOpen = vi.fn()
-      const row = draw(synced({ state, hidden: true }), onOpen)
+      const row = draw(
+        synced({ state: "hidden", mutation: { ...mutation, state } }),
+        onOpen
+      )
       const slot = row.closest<HTMLElement>("[data-row-key]")!
       expect(stateOf(row)).toBe("hidden")
       expect(row.textContent).toBe(text("state.hidden"))
@@ -640,7 +648,12 @@ describe("ListRow — стани мутації", () => {
       {
         key: key(1),
         state: "removed",
-        mutation: { id: "m1", state: "conflict", cancel },
+        mutation: {
+          id: "m1",
+          state: "conflict",
+          error: { code: "command.conflict" },
+          cancel,
+        },
       } as RowView,
       vi.fn(),
       onRemove
@@ -660,7 +673,9 @@ describe("edgeLoader", () => {
       version: 1,
       values: {},
       state: "synced" as const,
+      stale: false as const,
       staleFields: [],
+      fields: {},
     }))
     const view = {
       rows,
