@@ -130,7 +130,7 @@ const optionalId = { id: metadataIdSchema.optional() }
 
 // Тіло кожного типу; `children` — геттер, бо тип посилається на себе й на
 // батьків через таблицю.
-const elementSchemas: Record<FormElementType, z.core.$ZodTypeDiscriminable> = {
+const elementSchemas = {
   group: z.strictObject({
     type: z.literal("group"),
     ...optionalId,
@@ -204,47 +204,85 @@ const elementSchemas: Record<FormElementType, z.core.$ZodTypeDiscriminable> = {
   }),
 }
 
+// Вихід кожної схеми й її член `FormElement` взаємно присвоювані: розбіжність
+// поля (тип, необов'язковість) ламає tsc, а не лишається за приведенням.
+type SchemaMatchesType = {
+  [T in FormElementType]: [z.output<(typeof elementSchemas)[T]>] extends [
+    Extract<FormElement, { type: T }>,
+  ]
+    ? [Extract<FormElement, { type: T }>] extends [
+        z.output<(typeof elementSchemas)[T]>,
+      ]
+      ? true
+      : never
+    : never
+}
+const schemaMatchesType: SchemaMatchesType = {
+  group: true,
+  tabs: true,
+  tab: true,
+  field: true,
+  table: true,
+  column: true,
+  relatedList: true,
+  slot: true,
+  component: true,
+  text: true,
+}
+void schemaMatchesType
+
 /**
  * Діти одного батька: дискримінований союз за `type` лише з дозволених типів.
  * Дискримінатор лишає невідомий ключ строгій гілці (`file.unknown-key` з
  * вказівником на ключ). Недозволений тип ловить передперевірка — з назвою
  * батька й переліком дозволених, бо текст Zod їх не називає.
  */
-const childrenCache = new Map<string, z.ZodType>()
-function childrenSchema(parent: FormElementType | "root"): z.ZodType {
+const childrenCache = new Map<string, z.ZodType<FormElement[]>>()
+function childrenSchema(
+  parent: FormElementType | "root"
+): z.ZodType<FormElement[]> {
   const cached = childrenCache.get(parent)
   if (cached !== undefined) return cached
   const allowed: readonly FormElementType[] =
     parent === "root" ? FORM_ROOT_CHILDREN : FORM_NESTING[parent]
+  const options: z.core.$ZodTypeDiscriminable[] = allowed.map(
+    (type) => elementSchemas[type]
+  )
   const union = z.discriminatedUnion(
     "type",
-    allowed.map((type) => elementSchemas[type]) as [
-      z.core.$ZodTypeDiscriminable,
-      ...z.core.$ZodTypeDiscriminable[],
-    ]
+    options as [z.core.$ZodTypeDiscriminable, ...z.core.$ZodTypeDiscriminable[]]
   )
-  const schema = z.preprocess((value, ctx) => {
-    if (!Array.isArray(value)) return value
-    value.forEach((child: unknown, index) => {
-      const type =
-        typeof child === "object" && child !== null
-          ? (child as { type?: unknown }).type
-          : undefined
-      if (!(allowed as readonly unknown[]).includes(type)) {
-        ctx.addIssue({
-          code: "custom",
-          path: [index, "type"],
-          message: `${String(type)} is not allowed inside ${parent}`,
-          params: {
-            rule: ruleNesting,
-            parent,
-            expected: allowed.join(", ") || "nothing",
-          },
-        })
-      }
-    })
-    return value
-  }, z.array(union))
+  const schema = z.preprocess(
+    (value, ctx) => {
+      if (!Array.isArray(value)) return value
+      value.forEach((child: unknown, index) => {
+        const type =
+          typeof child === "object" && child !== null
+            ? (child as { type?: unknown }).type
+            : undefined
+        // Без рядкового `type` перевірка мовчить: відсутній дискримінатор
+        // називає сам союз.
+        if (
+          typeof type === "string" &&
+          !(allowed as readonly string[]).includes(type)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: [index, "type"],
+            message: `${type} is not allowed inside ${parent}`,
+            params: {
+              rule: ruleNesting,
+              parent,
+              child: type,
+              expected: allowed.join(", ") || "nothing",
+            },
+          })
+        }
+      })
+      return value
+    },
+    z.array(union as z.ZodType<FormElement>)
+  )
   childrenCache.set(parent, schema)
   return schema
 }
@@ -282,18 +320,21 @@ const formBodySchema = z.strictObject({
  * Форма об'єкта: властивості (`arrangement`, `threshold`, `customizable`) і
  * дерево елементів за таблицею вкладеності.
  */
-export const formSchema = z.preprocess((value, ctx) => {
-  const elements =
-    typeof value === "object" && value !== null
-      ? (value as { elements?: unknown }).elements
-      : undefined
-  if (!formWithinLimits(elements)) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["elements"],
-      message: `form exceeds ${FORM_DEPTH_MAX} levels or ${FORM_ELEMENTS_MAX} elements`,
-      params: { rule: ruleLimits },
-    })
-  }
-  return value
-}, formBodySchema) as unknown as z.ZodType<Form, unknown>
+export const formSchema: z.ZodType<Form, unknown> = z.preprocess(
+  (value, ctx) => {
+    const elements =
+      typeof value === "object" && value !== null
+        ? (value as { elements?: unknown }).elements
+        : undefined
+    if (!formWithinLimits(elements)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["elements"],
+        message: `form exceeds ${FORM_DEPTH_MAX} levels or ${FORM_ELEMENTS_MAX} elements`,
+        params: { rule: ruleLimits },
+      })
+    }
+    return value
+  },
+  formBodySchema
+)

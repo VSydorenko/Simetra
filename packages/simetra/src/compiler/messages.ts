@@ -1227,9 +1227,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "form.nesting": {
     en: (p) =>
-      `A form element of this type is not allowed inside ${p.parent ?? "its parent"}`,
+      `A form element of type "${p.child ?? "?"}" is not allowed inside ${p.parent ?? "its parent"}`,
     uk: (p) =>
-      `Елемент форми цього типу не дозволений усередині ${p.parent ?? "свого батька"}`,
+      `Елемент форми типу "${p.child ?? "?"}" не дозволений усередині ${p.parent ?? "свого батька"}`,
     hint: {
       en: (p) =>
         `Allowed children of ${p.parent ?? "this parent"}: ${p.expected ?? "see the nesting table"}. A tab goes only into tabs, a column only into table.`,

@@ -155,6 +155,24 @@ describe("form nesting table", () => {
   })
 })
 
+describe("form nesting pre-check", () => {
+  it("names the child type and skips a missing or non-string type", () => {
+    const [bad] = issues([make("group", [make("column")])])
+    expect((bad as { params?: { child?: string } }).params?.child).toBe(
+      "column"
+    )
+    for (const child of [{ attribute: "a" }, { type: 5 }, "field"]) {
+      const found = issues([make("group", [child])])
+      expect(found).not.toEqual([])
+      expect(
+        found.some(
+          (i) => i.code === "custom" && i.params?.rule === "form.nesting"
+        )
+      ).toBe(false)
+    }
+  })
+})
+
 describe("form elements", () => {
   it("accepts a form with every element type", () => {
     const form = [

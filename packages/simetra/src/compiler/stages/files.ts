@@ -602,6 +602,9 @@ function zodDiagnostics(
           typeof issue.params?.parent === "string"
             ? { parent: issue.params.parent }
             : {}),
+          ...(issue.code === "custom" && typeof issue.params?.child === "string"
+            ? { child: issue.params.child }
+            : {}),
           // Помилка розбору виразу: текст парсера й зміщення в рядку виразу.
           ...(typeof offset === "number"
             ? { offset, detail: issue.message }
