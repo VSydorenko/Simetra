@@ -87,9 +87,20 @@ export type MutationResult =
   | {
       readonly ok: true
       /**
+       * The key of the mutation's row (host states spec §5.8): the target of
+       * `update`, `markDeletion` and `perform` over a row (a local `noop`
+       * too); the id the writer generated for `create`, even when the row is
+       * rejected or absent; for a `create` of a scope kind root, the id of
+       * the one `create` change of the root object in the answer —
+       * `undefined` when there is not exactly one.
+       */
+      readonly key: Key | undefined
+      /**
        * One row per operation: the confirmed row, or `undefined` when the
        * answer carried none that could be shown — no `rows`, a key with a
-       * tombstone or a mark newer than the attempt, a re-read that failed.
+       * tombstone or a mark newer than the attempt, a re-read that failed,
+       * or a store slot of the row that is `hidden` or `removed` at the
+       * moment of the settle (the same rule as `RowView`).
        */
       readonly rows: readonly (ServerRow | undefined)[]
     }
@@ -114,90 +125,292 @@ export interface Mutation {
 export type WritePolicy = "await"
 
 /**
- * The own mutation of a row with the actions its state allows (P4-B spec
- * §6.5): `failed` — `retry`, `cancel`; `conflict` — `cancel`; `unknown` —
- * `dismiss`; a `removed` row — `cancel` (`dismiss` for `unknown`). `retry`
- * is absent while the values are hidden and after a purge or `removed`
- * erased the fields of the mutation.
+ * The row variant a {@link RowMutation} stands in (host states spec §5.2):
+ * `live` — a row with values; `hidden`, `removed` — the variants without them.
  */
-export interface RowMutation {
-  readonly id: string
-  readonly state: MutationState
-  readonly error?: CommandError
-  /**
-   * A new attempt with the same fields and base; `undefined` when the
-   * mutation is no longer the one this view showed.
-   */
-  readonly retry?: () => Mutation | undefined
-  /** Drops the mutation: the row shows the confirmed values again. */
-  readonly cancel?: () => void
-  /** Drops an `unknown` mutation from the row. */
-  readonly dismiss?: () => void
+export type RowMutationIn = "live" | "hidden" | "removed"
+
+/** Actions of a refusal state per row variant (host states spec §5.2). */
+interface RowMutationActions {
+  readonly live: {
+    readonly pending: object
+    readonly failed: {
+      /**
+       * A new attempt with the same fields and base; `undefined` — the fields
+       * were erased by a purge or `removed`. Calling it returns `undefined`
+       * when the mutation is no longer the one this view showed.
+       */
+      readonly retry: (() => Mutation | undefined) | undefined
+      /** Drops the mutation: the row shows the confirmed values again. */
+      readonly cancel: () => void
+    }
+    readonly conflict: {
+      readonly cancel: () => void
+      /** «Перезаписати» of a field mutation; `undefined` until #813. */
+      readonly overwrite: (() => Mutation | undefined) | undefined
+    }
+    /** Drops an `unknown` mutation from the row. */
+    readonly unknown: { readonly dismiss: () => void }
+  }
+  readonly hidden: {
+    readonly pending: object
+    readonly failed: { readonly cancel: () => void }
+    readonly conflict: { readonly cancel: () => void }
+    readonly unknown: { readonly dismiss: () => void }
+  }
+  readonly removed: {
+    readonly pending: {
+      /** `undefined` while the mutation waits for the key queue. */
+      readonly cancel: (() => void) | undefined
+    }
+    readonly failed: { readonly cancel: () => void }
+    readonly conflict: { readonly cancel: () => void }
+    readonly unknown: { readonly dismiss: () => void }
+  }
 }
 
 /**
- * The state of one mutation for a host (P4-B spec §6.5 «Стан мутації для
- * хоста»), read only from the journal of its core:
+ * The own mutation a row shows, with exactly the actions of its state in its
+ * row variant `S` (host states spec §5.2): every action is a required field,
+ * an action that depends on facts is `Action | undefined`. A mutation waiting
+ * for the key queue shows as `pending`.
+ */
+export type RowMutation<S extends RowMutationIn = RowMutationIn> = {
+  [I in S]:
+    | ({
+        readonly id: string
+        readonly state: "pending"
+      } & RowMutationActions[I]["pending"])
+    | ({
+        readonly id: string
+        readonly state: "failed"
+        readonly error: CommandError
+      } & RowMutationActions[I]["failed"])
+    | ({
+        readonly id: string
+        readonly state: "conflict"
+        readonly error: CommandError
+      } & RowMutationActions[I]["conflict"])
+    | ({
+        readonly id: string
+        readonly state: "unknown"
+        readonly error: CommandError
+      } & RowMutationActions[I]["unknown"])
+}[S]
+
+/** The fields every {@link FieldMutation} carries. */
+interface FieldMutationBase {
+  /** The {@link Mutation.id} of the mutation that carries the field. */
+  readonly id: string
+  /** The value the user gave, from the journal. */
+  readonly value: unknown
+}
+
+/**
+ * The mutation that carries a header field of a row (host states spec §5.2,
+ * `RowView.fields`): the newest live mutation of the key queue whose values
+ * hold the field. In a refusal state `resolve` says who acts: `"field"` — an
+ * autosave mutation (`update` with `baseValues` of this one field) with the
+ * actions of the field; `"row"` — a mutation of several fields, resolved by
+ * the actions of `RowView.mutation`. `server` (`conflict` only) and
+ * `overwrite` are `undefined` until #813.
+ */
+export type FieldMutation =
+  | (FieldMutationBase & { readonly state: "queued" | "pending" })
+  | (FieldMutationBase & {
+      readonly state: "failed"
+      readonly error: CommandError
+      readonly resolve: "field"
+      readonly retry: (() => Mutation | undefined) | undefined
+      readonly cancel: () => void
+    })
+  | (FieldMutationBase & {
+      readonly state: "failed"
+      readonly error: CommandError
+      readonly resolve: "row"
+    })
+  | (FieldMutationBase & {
+      readonly state: "conflict"
+      readonly error: CommandError
+      readonly resolve: "field"
+      readonly server: { readonly value: unknown } | undefined
+      readonly cancel: () => void
+      readonly overwrite: (() => Mutation | undefined) | undefined
+    })
+  | (FieldMutationBase & {
+      readonly state: "conflict"
+      readonly error: CommandError
+      readonly resolve: "row"
+      readonly server: { readonly value: unknown } | undefined
+    })
+  | (FieldMutationBase & {
+      readonly state: "unknown"
+      readonly error: CommandError
+      readonly resolve: "field"
+      readonly dismiss: () => void
+    })
+  | (FieldMutationBase & {
+      readonly state: "unknown"
+      readonly error: CommandError
+      readonly resolve: "row"
+    })
+
+/**
+ * The state of one mutation for a host (host states spec §5.2), read only
+ * from the journal of its core; every member carries `id`, every action of
+ * its state is a required field:
  *
  * - `queued` — waits for the key queue; `pending` — its attempt is under
  *   way, or it waits for the results of the queued mutations it repeats;
  * - `failed`, `conflict`, `unknown` — a refusal held in the journal, with the
  *   actions of its state (as {@link RowMutation}), whether or not the row
  *   shows it;
- * - `failed` with `dismiss` only — a refusal outside the journal: refused
- *   before it (a closed runtime, `data.journal-full`), or erased before its
- *   start or its `run` (`data.mutation-erased`);
- * - `settled` with `result` — terminal: a success, or a refusal the user
- *   acted on (`cancel`, `dismiss`, `retry`, «Перезаписати»).
+ * - `refused` — refused before the journal: `DataError`
+ *   `data.journal-full`, or the close error of a closed runtime;
+ * - `dropped` — left the journal without a user action: `DataError`
+ *   `data.mutation-erased`, or the close error of the runtime (after
+ *   `close()` the close error, even over an older refusal of the server);
+ * - `settled` with `result` — terminal: a success, a local `noop`, or a
+ *   refusal the user acted on (`cancel`, `dismiss`, `retry`, «Перезаписати»).
  */
-export interface MutationStatus {
-  /** The {@link Mutation.id} the status is of. */
-  readonly id: string
-  readonly state: MutationState | "queued" | "settled"
-  /** The refusal of `failed`, `conflict` and `unknown`. */
-  readonly error?: CommandError | DataError
-  /** What the mutation settled with; only in `settled`. */
-  readonly result?: MutationResult
-  /** A new attempt with the same fields and base (a new mutation). */
-  readonly retry?: () => Mutation | undefined
-  /** Drops the mutation from the journal: the row shows the confirmed values. */
-  readonly cancel?: () => void
-  /** Drops the shown refusal: `unknown` in the journal, any refusal outside it. */
-  readonly dismiss?: () => void
+/**
+ * The close error of a runtime (`closedError`): `command.unavailable`
+ * (`disposed` and the rest) or `command.unauthenticated` (`session-changed`).
+ */
+export type ClosedError = CommandError & {
+  readonly code: "command.unavailable" | "command.unauthenticated"
 }
 
-/** A row as a view shows it; `removed` keeps the place without values. */
+/** The error of a `refused` mutation (host states spec §5.2): a closed set. */
+export type RefusedError = DataError<"data.journal-full"> | ClosedError
+
+/** The error of a `dropped` mutation (host states spec §5.2): a closed set. */
+export type DroppedError = DataError<"data.mutation-erased"> | ClosedError
+
+export type MutationStatus =
+  | { readonly id: string; readonly state: "queued" }
+  | {
+      readonly id: string
+      readonly state: "pending"
+      /** Drops the mutation; only over a `removed` row, else `undefined`. */
+      readonly cancel: (() => void) | undefined
+    }
+  | {
+      readonly id: string
+      readonly state: "failed"
+      readonly error: CommandError
+      /**
+       * A new attempt with the same fields and base (a new mutation);
+       * `undefined` — the fields were erased, or the row is `hidden` or
+       * `removed`.
+       */
+      readonly retry: (() => Mutation | undefined) | undefined
+      /** Drops the mutation from the journal: the row shows the confirmed values. */
+      readonly cancel: () => void
+    }
+  | {
+      readonly id: string
+      readonly state: "conflict"
+      readonly error: CommandError
+      readonly cancel: () => void
+      /** «Перезаписати» of a field mutation; `undefined` until #813. */
+      readonly overwrite: (() => Mutation | undefined) | undefined
+    }
+  | {
+      readonly id: string
+      readonly state: "unknown"
+      readonly error: CommandError
+      /** Drops the shown refusal; its cells stay with its successors. */
+      readonly dismiss: () => void
+    }
+  | {
+      readonly id: string
+      readonly state: "refused"
+      readonly error: RefusedError
+      /** Drops the shown refusal: the status becomes `settled` with the same result. */
+      readonly dismiss: () => void
+    }
+  | {
+      readonly id: string
+      readonly state: "dropped"
+      readonly error: DroppedError
+      /** Drops the shown refusal: the status becomes `settled` with the same result. */
+      readonly dismiss: () => void
+    }
+  | {
+      readonly id: string
+      readonly state: "settled"
+      readonly result: MutationResult
+    }
+
+/**
+ * The state a row shows (host states spec §5.1): the row state vocabulary of
+ * the store plus `hidden`. Priority: `removed` > `hidden` > `conflict` >
+ * `failed` > `unknown` > `pending` > `stale` > `synced`.
+ */
+export type RowDisplayState = RowState | "hidden"
+
+/** The fields of a {@link RowView} variant with values. */
+interface RowWithValues {
+  readonly key: Key
+  readonly version: number
+  readonly values: Values
+  /** The lazy fields read with an older row version (§6.2 rule 2). */
+  readonly staleFields: readonly string[]
+  /**
+   * Header field → the mutation that carries it; the shared empty record
+   * without one. The same object while the key queue is unchanged.
+   */
+  readonly fields: Readonly<Record<string, FieldMutation>>
+  /** The target rows of a view's `include`, by `Ref` attribute. */
+  readonly refs?: Readonly<Record<string, RowView | null>>
+}
+
+/** A row variant that shows the state of its own mutation. */
+type RowInMutation<M extends RowMutation<"live">> = RowWithValues & {
+  readonly state: M["state"]
+  /**
+   * The stored row carries a stale mark — a version below the known one, a
+   * version epoch switch not proved since, or a signal gap: the mutation
+   * state takes the label, the fact stays here.
+   */
+  readonly stale: boolean
+  /** The oldest live mutation of the key in this state. */
+  readonly mutation: M
+}
+
+/**
+ * A row as a view shows it (host states spec §5.1), one variant per
+ * `state`. `removed` and `hidden` keep the place without values: they carry
+ * no `values`, `version`, `fields`, `staleFields` or `refs`, so the values of
+ * a hidden row never reach the host.
+ */
 export type RowView =
   | {
       readonly key: Key
       readonly state: "removed"
-      readonly mutation?: RowMutation
+      readonly mutation?: RowMutation<"removed">
     }
   | {
+      /**
+       * The values are hidden by a mark (the eviction horizon, `Writer.hide`,
+       * a narrowing of rights, an incompatible build) or by a `hidden` slot of
+       * an SSR snapshot, until a read that started after it.
+       */
       readonly key: Key
-      readonly version: number
-      readonly values: Values
-      readonly state: Exclude<RowState, "removed">
-      readonly staleFields: readonly string[]
-      /**
-       * The values are hidden by a mark (the eviction horizon or `Writer.hide`)
-       * until a read that started after it; a form shows no draft meanwhile.
-       * A row hydrated from an SSR snapshot has no facts of the row: its
-       * `version` is the sentinel 0 and it carries no `stale`; the UI must not
-       * read either while `hidden` is set.
-       */
-      readonly hidden?: true
-      /**
-       * The stored row carries a stale mark — a version below the known one,
-       * a version epoch switch not proved since, or a signal gap — whatever
-       * `state` shows: a mutation state takes precedence over `stale` (§6.5),
-       * the fact stays here. A `hide` is the separate fact `hidden`.
-       */
-      readonly stale?: true
-      /** The own mutation of the row; its state is `state` unless hidden. */
-      readonly mutation?: RowMutation
-      readonly refs?: Readonly<Record<string, RowView | null>>
+      readonly state: "hidden"
+      readonly mutation?: RowMutation<"hidden">
     }
+  | RowInMutation<Extract<RowMutation<"live">, { state: "conflict" }>>
+  | RowInMutation<Extract<RowMutation<"live">, { state: "failed" }>>
+  | RowInMutation<Extract<RowMutation<"live">, { state: "unknown" }>>
+  | RowInMutation<Extract<RowMutation<"live">, { state: "pending" }>>
+  | (RowWithValues & {
+      /** The stored row carries a stale mark and no live mutation. */
+      readonly state: "stale"
+      readonly stale: true
+    })
+  | (RowWithValues & { readonly state: "synced"; readonly stale: false })
 
 /** Why a session or view was closed. */
 export type CloseReason =
@@ -662,7 +875,7 @@ export type WritableReason =
   | "stale-client"
   | "section-incomplete"
 
-/** The answer of `CoreSession.writable`: `"ok"` or the first reason. */
+/** Whether a row or a field may be edited now: `"ok"` or the first reason. */
 export type WritableAnswer = "ok" | WritableReason
 
 /** The target of `DataWriter.perform`: one row, a new row, or a selection. */

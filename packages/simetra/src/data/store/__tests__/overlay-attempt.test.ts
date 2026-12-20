@@ -23,6 +23,8 @@ import {
   settle,
   taskValues,
   watch,
+  mutationOf,
+  type AnyMutationStatus,
 } from "./core-support"
 import {
   EPOCH,
@@ -178,7 +180,7 @@ describe("ok only from the attempt's own run, which carries every given field (�
     const { h, m2, settledBeforeRead } = await revertBehind(
       unknown,
       (h, m1) => {
-        shown(m1).mutation!.dismiss!()
+        mutationOf(shown(m1))!.dismiss!()
         expect(h.inspect.mutations()).toEqual([])
         expect(h.inspect.keyBusy(TASK, K)).toBe(true)
       }
@@ -241,7 +243,7 @@ describe("ok only from the attempt's own run, which carries every given field (�
   it("PA: M1 failed internal, cancelled, re-read timed out — M2 back to the base runs and the server refuses it", async () => {
     const { h, result } = await afterTimedOutReread(
       { code: "command.internal" },
-      (m1) => shown(m1).mutation!.cancel!(),
+      (m1) => mutationOf(shown(m1))!.cancel!(),
       { title: "t1" }
     )
     expect(result).toMatchObject({ ok: false, error: conflict })
@@ -256,7 +258,7 @@ describe("ok only from the attempt's own run, which carries every given field (�
   it("PA2: M1 unknown, dismissed, re-read timed out — M2 back to the base runs and the server refuses it", async () => {
     const { h, result } = await afterTimedOutReread(
       unknown,
-      (m1) => shown(m1).mutation!.dismiss!(),
+      (m1) => mutationOf(shown(m1))!.dismiss!(),
       { title: "t1" }
     )
     expect(result).toMatchObject({ ok: false, error: conflict })
@@ -267,7 +269,7 @@ describe("ok only from the attempt's own run, which carries every given field (�
   it("PA3: as PA, M2 with another changed field — the run carries title too; nothing is written", async () => {
     const { h, result } = await afterTimedOutReread(
       { code: "command.internal" },
-      (m1) => shown(m1).mutation!.cancel!(),
+      (m1) => mutationOf(shown(m1))!.cancel!(),
       { title: "t1", notes: "n" }
     )
     expect(result).toMatchObject({ ok: false, error: conflict })
@@ -303,7 +305,8 @@ describe("ok only from the attempt's own run, which carries every given field (�
     h.port.hold = false
     await settle()
     expect(h.inspect.keyBusy(TASK, loose)).toBe(false)
-    statusSourceOf(m1)!.status().cancel!()
+    const refused: AnyMutationStatus = statusSourceOf(m1)!.status()
+    refused.cancel!()
     const m2 = h.core.update(
       TASK,
       loose,
@@ -383,7 +386,7 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
     )
     await settle()
     expect(h.port.runs).toBe(1)
-    expect(shown(rowOf(card)).mutation).toMatchObject({
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({
       id: m.id,
       state: "pending",
     })
@@ -393,7 +396,7 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
     await settle()
     expect(h.port.runs).toBe(2)
     for (const frame of seen.seen.slice(before))
-      expect(shown(frame.rows[0]!).mutation?.state ?? "none").not.toBe(
+      expect(mutationOf(shown(frame.rows[0]!))?.state ?? "none").not.toBe(
         "conflict"
       )
   })
@@ -563,7 +566,7 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
 
   it("a cancel during the retry re-read settles the refusal and frees the key; no second run", async () => {
     const { h, card, m, deliver } = await removedDuringRetry()
-    rowOf(card).mutation!.cancel!()
+    mutationOf(rowOf(card))!.cancel!()
     expect(h.inspect.mutations()).toEqual([])
     await deliver()
     expect(await m.settled).toMatchObject({
@@ -694,7 +697,7 @@ describe("past the discard bound a write still settles and frees the key", () =>
     let result: unknown
     void m.settled.then((r) => (result = r))
     await settle()
-    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(result).toEqual({ ok: true, key: K, rows: [undefined] })
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 

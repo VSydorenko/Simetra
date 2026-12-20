@@ -1,9 +1,9 @@
-import { LIMIT_REASONS } from "simetra/model"
+import { LIMIT_REASONS, type CommandError } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
 import { coreInternals } from "../core"
-import { JOURNAL_MAX, type Mutation } from "../types"
-import { TASK, key, S, seed, settle, watch } from "./core-support"
+import { JOURNAL_MAX, type Mutation, type RowView } from "../types"
+import { TASK, key, S, seed, settle, watch, mutationOf } from "./core-support"
 import {
   K,
   harness,
@@ -94,7 +94,7 @@ describe("the write lease of a run (§8.4, rule 2)", () => {
     h.fake.setVisibleScopes([])
     card.refresh()
     await settle()
-    rowOf(card).mutation!.cancel!()
+    mutationOf(rowOf(card))!.cancel!()
     expect(leases(h)).toBe(1)
     h.port.release()
     await settle()
@@ -152,8 +152,8 @@ describe("DataWriter.update — the await policy", () => {
       values: { title: "t1" },
       mutation: { id: m.id, state: "pending" },
     })
-    expect(view.mutation).not.toHaveProperty("retry")
-    expect(view.mutation).not.toHaveProperty("cancel")
+    expect(mutationOf(view)).not.toHaveProperty("retry")
+    expect(mutationOf(view)).not.toHaveProperty("cancel")
     expect(h.port.runs).toBe(1)
   })
 
@@ -185,9 +185,9 @@ describe("DataWriter.update — the await policy", () => {
     })
     expect(after[0]).not.toHaveProperty("mutation")
     for (const frame of after)
-      expect(frame.values.title === "new" && frame.mutation === undefined).toBe(
-        true
-      )
+      expect(
+        frame.values.title === "new" && mutationOf(frame) === undefined
+      ).toBe(true)
     expect(shown(rowOf(card)).values.title).toBe("new")
     expect(h.inspect.serviceSizes().journal).toBe(0)
   })
@@ -286,7 +286,7 @@ describe("DataWriter.update — developer errors before the journal (§6.1)", ()
       ok: false,
       error: { code: "command.busy" },
     })
-    expect(shown(rowOf(card)).mutation).toMatchObject({ state: "failed" })
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({ state: "failed" })
     h.port.refuse = undefined
     const second = h.core.update(
       TASK,
@@ -301,7 +301,7 @@ describe("DataWriter.update — developer errors before the journal (§6.1)", ()
       rows: [{ values: { title: "b" } }],
     })
     expect(h.port.runs).toBe(2)
-    expect(shown(rowOf(card)).mutation).toBeUndefined()
+    expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
   })
 })
 
@@ -429,7 +429,7 @@ describe("the key queue (§7.1)", () => {
       [first.id, "pending"],
       [second.id, "queued"],
     ])
-    expect(shown(rowOf(card)).mutation).toMatchObject({
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({
       id: first.id,
       state: "pending",
     })
@@ -448,7 +448,7 @@ describe("the key queue (§7.1)", () => {
       values: { title: "a" },
       mutation: { id: second.id, state: "pending" },
     })
-    for (const frame of frames) expect(frame.mutation).toBeDefined()
+    for (const frame of frames) expect(mutationOf(frame)).toBeDefined()
     h.port.release()
     await settle()
     expect(await second.settled).toMatchObject({
@@ -494,7 +494,7 @@ describe("the key queue (§7.1)", () => {
     expect(h.fake.pending.length).toBeGreaterThan(0)
     expect(h.port.runs).toBe(1)
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-    expect(shown(rowOf(card)).mutation).toMatchObject({ state: "failed" })
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({ state: "failed" })
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
@@ -516,7 +516,7 @@ describe("the key queue (§7.1)", () => {
     await first.settled
     await settle()
     h.port.refuse = undefined
-    const failed = shown(rowOf(card)).mutation!
+    const failed = mutationOf(shown(rowOf(card)))!
     expect(failed.state).toBe("failed")
     const again = failed.retry!()!
     expect(again.id).not.toBe(first.id)
@@ -524,7 +524,7 @@ describe("the key queue (§7.1)", () => {
     expect(h.inspect.mutations()).toMatchObject([
       { id: again.id, state: "queued" },
     ])
-    expect(shown(rowOf(card)).mutation).toMatchObject({
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({
       id: again.id,
       state: "pending",
     })
@@ -619,7 +619,7 @@ describe("the key queue (§7.1)", () => {
     h.fake.setVisibleScopes([])
     card.refresh()
     await settle()
-    rowOf(card).mutation!.cancel!()
+    mutationOf(rowOf(card))!.cancel!()
     expect(h.inspect.mutations()).toEqual([])
     const second = h.core.update(
       TASK,
@@ -633,7 +633,7 @@ describe("the key queue (§7.1)", () => {
     ])
     h.port.release()
     await settle()
-    expect(await first.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await first.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     expect(h.port.runs).toBe(2)
   })
 
@@ -702,13 +702,13 @@ describe("the key queue (§7.1)", () => {
     })
     await settle()
     expect(h.port.runs).toBe(1)
-    // Обидві осіли тим самим `commit`; рядок показує відмову попередника з її
-    // діями, стан наступника — журнал (§6.5).
+    // Обидві осіли тим самим `commit`; рядок показує мутацію за пріоритетом
+    // §5.1 (Р-870-14): `conflict` наступника старший за `failed` попередника.
     expect(seen.seen.length).toBe(before + 1)
     expect(shown(rowOf(card))).toMatchObject({
-      state: "failed",
+      state: "conflict",
       values: { title: "t1" },
-      mutation: { id: first.id, state: "failed" },
+      mutation: { id: second.id, state: "conflict" },
     })
     expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
       [first.id, "failed"],
@@ -756,14 +756,14 @@ describe("the key queue (§7.1)", () => {
       values: { title: "t1", notes: "b" },
       mutation: { id: first.id, state: "failed" },
     })
-    expect(Object.keys(view.mutation!).sort()).toEqual([
+    expect(Object.keys(mutationOf(view)!).sort()).toEqual([
       "cancel",
       "error",
       "id",
       "retry",
       "state",
     ])
-    view.mutation!.cancel!()
+    mutationOf(view)!.cancel!()
     expect(h.inspect.mutations()).toEqual([])
   })
 
@@ -887,7 +887,7 @@ describe("the key queue (§7.1)", () => {
     expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
       [first.id, "failed"],
     ])
-    expect(shown(rowOf(card)).mutation).toMatchObject({
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({
       id: first.id,
       state: "failed",
     })
@@ -940,7 +940,7 @@ describe("the key queue (§7.1)", () => {
     // відправлення її `run`.
     let purged = false
     card.subscribe(() => {
-      if (purged || rowOf(card).mutation?.id !== second.id) return
+      if (purged || mutationOf(rowOf(card))?.id !== second.id) return
       purged = true
       h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
     })
@@ -965,7 +965,7 @@ describe("the key queue (§7.1)", () => {
     // `commit`, що стартує спробу, до відправлення її `run`.
     let cancelled = false
     const unsubscribe = card.subscribe(() => {
-      const mutation = rowOf(card).mutation
+      const mutation = mutationOf(rowOf(card))
       if (cancelled || mutation?.state !== "pending") return
       cancelled = true
       mutation.cancel!()
@@ -1158,5 +1158,97 @@ describe("the key queue (§7.1)", () => {
     await settle()
     expect(h.port.runs).toBe(1)
     expect(h.inspect.serviceSizes().journal).toBe(0)
+  })
+})
+
+/*
+ * Мутація рядка за пріоритетом §5.1 (Р-870-14): серед записів черги ключа
+ * рядок показує запис зі станом найвищого пріоритету, за рівності — старший;
+ * голова черги — лише окремий випадок.
+ */
+describe("the row shows the mutation by priority (§5.1, Р-870-14)", () => {
+  const BUSY = { code: "command.busy" } as const
+  const UNAVAILABLE = { code: "command.unavailable" } as const
+  const CONFLICT = { code: "command.conflict", reason: "version" } as const
+
+  /** Two refused mutations of other fields: the older one, then the newer. */
+  async function refusedPair(
+    older: CommandError,
+    newer: CommandError
+  ): Promise<{ row: RowView; first: Mutation; second: Mutation }> {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    h.port.refuse = older
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    const second = h.core.update(
+      TASK,
+      K,
+      { notes: "b" },
+      { expectedVersion: version }
+    )
+    h.port.release()
+    expect(await first.settled).toMatchObject({ ok: false })
+    await settle()
+    h.port.refuse = newer
+    h.port.release()
+    expect(await second.settled).toMatchObject({ ok: false })
+    await settle()
+    expect(h.port.runs).toBe(2)
+    return { row: rowOf(card), first, second }
+  }
+
+  it.each([
+    ["failed", "conflict", BUSY, CONFLICT, "newer"],
+    ["conflict", "failed", CONFLICT, BUSY, "older"],
+    ["unknown", "failed", UNAVAILABLE, BUSY, "newer"],
+    ["failed", "unknown", BUSY, UNAVAILABLE, "older"],
+    ["failed", "failed", BUSY, BUSY, "older"],
+  ] as const)(
+    "older %s, newer %s: the row shows the one of the higher priority, the older of equals",
+    async (olderState, newerState, older, newer, which) => {
+      const { row, first, second } = await refusedPair(older, newer)
+      const m = which === "newer" ? second : first
+      const state = which === "newer" ? newerState : olderState
+      expect(row).toMatchObject({ state, mutation: { id: m.id, state } })
+    }
+  )
+
+  it("unknown outranks pending: the refusal stays shown while the successor's run is held", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    h.port.refuse = UNAVAILABLE
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    const second = h.core.update(
+      TASK,
+      K,
+      { notes: "b" },
+      { expectedVersion: version }
+    )
+    h.port.release()
+    expect(await first.settled).toMatchObject({ ok: false })
+    await settle()
+    expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
+      [first.id, "unknown"],
+      [second.id, "pending"],
+    ])
+    expect(rowOf(card)).toMatchObject({
+      state: "unknown",
+      mutation: { id: first.id, state: "unknown" },
+    })
+    h.port.refuse = undefined
+    h.port.release()
+    await second.settled
   })
 })

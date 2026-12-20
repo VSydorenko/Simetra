@@ -13,6 +13,7 @@ import {
   type Mutation,
   type MutationResult,
   type MutationStatus,
+  type RowMutation,
   type UseRowResult,
 } from "simetra/data/react"
 import type { CommandError } from "simetra/model"
@@ -136,19 +137,26 @@ interface Allowed {
   retry: boolean
 }
 
+/** The own mutation the draft shows: its status, or the row's mutation. */
+type Shown = MutationStatus | RowMutation
+
 /**
  * The draft state by the status of its own mutation: a success is `saving`
  * until the draft has dropped the saved fields (the reference then goes);
- * a refusal the user acted on elsewhere is `idle`.
+ * a refusal the user acted on elsewhere is `idle`; a refusal outside the
+ * journal (`refused`, `dropped`) is `failed`.
  */
-function draftState(status: MutationStatus | undefined): CardDraftState {
+function draftState(status: Shown | undefined): CardDraftState {
   if (status === undefined) return "idle"
   switch (status.state) {
     case "queued":
     case "pending":
       return "saving"
     case "settled":
-      return status.result?.ok === true ? "saving" : "idle"
+      return status.result.ok ? "saving" : "idle"
+    case "refused":
+    case "dropped":
+      return "failed"
     default:
       return status.state
   }
@@ -184,15 +192,21 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   // і відмова до журналу теж — власного стану спроби чернетка не тримає.
   const [mutation, setMutation] = useState<Mutation | undefined>(undefined)
   const row = card.row
-  const live = row !== undefined && row.state !== "removed" ? row : undefined
-  // Без власного посилання (картку перемонтовано) — відмова голови черги з
+  const live =
+    row !== undefined && row.state !== "removed" && row.state !== "hidden"
+      ? row
+      : undefined
+  // Без власного посилання (картку перемонтовано) — відмова мутації рядка з
   // того самого журналу (`row.mutation`, Е3): інакше вона лишилась би на
-  // рядку без дій і тримала б місце в журналі.
-  const status: MutationStatus | undefined =
-    useMutation(mutation) ?? live?.mutation
+  // рядку без дій і тримала б місце в журналі. Схований рядок її теж несе.
+  const status: Shown | undefined =
+    useMutation(mutation) ??
+    (row !== undefined && row.state !== "removed" && "mutation" in row
+      ? row.mutation
+      : undefined)
   const latest = useRef(card)
   latest.current = card
-  const own = useRef<MutationStatus | undefined>(status)
+  const own = useRef<Shown | undefined>(status)
   own.current = status
   const allowed = useRef<Allowed>({
     save: false,
@@ -201,7 +215,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   })
 
   const purged = card.status === "purged" || row?.state === "removed"
-  const hidden = live?.hidden === true
+  const hidden = row?.state === "hidden"
 
   const reset = useCallback(() => {
     meta.current = freshMeta(meta.current.generation + 1)
@@ -284,7 +298,12 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const overwrite = useCallback(() => {
     const shownRow = latest.current.row
     if (!allowed.current.overwrite) return
-    if (shownRow === undefined || shownRow.state === "removed") return
+    if (
+      shownRow === undefined ||
+      shownRow.state === "removed" ||
+      shownRow.state === "hidden"
+    )
+      return
     // «Перезаписати» — свідома згода з поточним серверним рядком: він і є
     // новою базою.
     meta.current.base = shownRow.version
@@ -294,7 +313,9 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
 
   const retry = useCallback(() => {
     if (!allowed.current.retry) return
-    const retried = own.current?.retry
+    const shown = own.current
+    const retried =
+      shown !== undefined && "retry" in shown ? shown.retry : undefined
     if (retried !== undefined) {
       const next = retried()
       if (next !== undefined) track(next, meta.current.sent)
@@ -307,17 +328,21 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   }, [track, send])
 
   const cancel = useCallback(() => {
-    const cancelled = own.current?.cancel
+    const shown = own.current
+    const cancelled =
+      shown !== undefined && "cancel" in shown ? shown.cancel : undefined
     reset()
     cancelled?.()
   }, [reset])
 
   const dismiss = useCallback(() => {
-    own.current?.dismiss?.()
+    const shown = own.current
+    if (shown !== undefined && "dismiss" in shown) shown.dismiss()
   }, [])
 
   const edited = useMemo(() => new Set(Object.keys(draft)), [draft])
-  const failure: CardWriteError | undefined = status?.error
+  const failure: CardWriteError | undefined =
+    status !== undefined && "error" in status ? status.error : undefined
   const fieldErrors = useMemo(() => {
     // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
     const server =

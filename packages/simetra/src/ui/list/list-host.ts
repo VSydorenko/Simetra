@@ -15,7 +15,7 @@ import { useNavigation } from "../navigation"
 import { LIST_HEIGHT, ROW_HEIGHT, STATE_CELL_WIDTH } from "./geometry"
 import { viewMarkers } from "../view-markers"
 import { SelectionPanel } from "./selection-panel"
-import { StateCell, displayState } from "./state-cell"
+import { StateCell } from "./state-cell"
 import { VirtualList } from "./virtual-list"
 
 export interface ListHostProps {
@@ -91,8 +91,7 @@ export function ListRow(props: ListRowProps): ReactElement {
   const { row } = props
   const remove = useMessage("action.remove")
   const cancel = useMessage("action.cancel")
-  const state = displayState(row)
-  const mutation = row.mutation
+  const state = row.state
   const rowStyle = {
     display: "flex",
     alignItems: "center",
@@ -100,7 +99,13 @@ export function ListRow(props: ListRowProps): ReactElement {
   }
   // `removed` і `hidden` — той самий слот без жодного значення: `hidden` —
   // сховування правами, тож значення рядка не потрапляють навіть у DOM.
-  if (row.state === "removed" || state === "hidden") {
+  if (row.state === "removed" || row.state === "hidden") {
+    const cancelRemoved =
+      row.state === "removed" &&
+      row.mutation !== undefined &&
+      "cancel" in row.mutation
+        ? row.mutation.cancel
+        : undefined
     return createElement(
       "div",
       { role: "row", style: rowStyle },
@@ -114,10 +119,10 @@ export function ListRow(props: ListRowProps): ReactElement {
         : null,
       // «Скасувати» на `removed` — дія мутації рядка (П4-B §6.5): без неї
       // невідправлена правка зникла б разом зі слотом.
-      row.state === "removed" && mutation?.cancel !== undefined
+      cancelRemoved !== undefined
         ? createElement(
             "button",
-            { type: "button", onClick: mutation.cancel },
+            { type: "button", onClick: cancelRemoved },
             cancel
           )
         : null
@@ -138,8 +143,8 @@ export function ListRow(props: ListRowProps): ReactElement {
     createElement(StateCell, {
       state,
       // Код відмови — у підказці комірки (П4-B §6.5).
-      title: state === "failed" ? mutation?.error?.code : undefined,
-      stale: row.stale === true,
+      title: row.state === "failed" ? row.mutation.error.code : undefined,
+      stale: row.stale,
     }),
     ...props.columns.map((column) => {
       const ref = column.attribute.ref
@@ -207,7 +212,7 @@ export function ListHost(props: ListHostProps): ReactElement {
           chain: view.chain,
           target: view.target,
           setVisibleRange: onRange,
-          rowState: displayState,
+          rowState: (row: RowView) => row.state,
           rowHeight: ROW_HEIGHT,
           height: LIST_HEIGHT,
           renderRow: (row: RowView) =>

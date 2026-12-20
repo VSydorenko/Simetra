@@ -13,6 +13,8 @@ import {
   setup,
   task,
   taskValues,
+  mutationOf,
+  isValued,
 } from "./core-support"
 
 /*
@@ -76,7 +78,7 @@ async function opened() {
   const rows = () => handle.getSnapshot().rows
   const row = (n: number) => {
     const r = rows().find((x: RowView) => x.key === key(n))
-    if (r === undefined || r.state === "removed") throw new Error("no row")
+    if (r === undefined || !isValued(r)) throw new Error("no row")
     return r
   }
   const target = (n: number) => ({
@@ -326,7 +328,7 @@ describe("perform: dispatch", () => {
     const m = t.h.core.perform(TASK, "markDeletion", t.target(1), {
       mark: true,
     })
-    expect((await m.settled).ok).toBe(true)
+    expect(await m.settled).toMatchObject({ ok: true, key: key(1) })
     await settle()
     expect(t.runs).toHaveLength(1)
     expect(t.row(1).values.deletionMark).toBe(true)
@@ -338,7 +340,11 @@ describe("perform: dispatch", () => {
     const m = t.h.core.perform(TASK, "markDeletion", t.target(1), {
       mark: false,
     })
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(await m.settled).toEqual({
+      ok: true,
+      key: key(1),
+      rows: [undefined],
+    })
     expect(t.runs).toHaveLength(0)
     t.unsubscribe()
   })
@@ -408,11 +414,11 @@ describe("perform: the inputs of the local noop", () => {
     await settle()
     t.port.refuse = undefined
     const shown = t.row(1)
-    expect(shown.mutation?.state).toBe("failed")
-    shown.mutation!.cancel!()
+    expect(mutationOf(shown)?.state).toBe("failed")
+    mutationOf(shown)!.cancel!()
     await settle()
     // Запису журналу вже немає, перечитування ще тримає ключ.
-    expect(t.row(1).mutation).toBeUndefined()
+    expect(mutationOf(t.row(1))).toBeUndefined()
     expect(t.h.inspect.mutations()).toEqual([])
     expect(t.h.inspect.keyBusy(TASK, key(1))).toBe(true)
     expect(t.row(1).values.deletionMark).toBe(false)
@@ -458,6 +464,8 @@ describe("perform: selection", () => {
     expect(new Set(ms.map((m: Mutation) => m.id)).size).toBe(2)
     const results = await Promise.all(ms.map((m: Mutation) => m.settled))
     expect(results.every((r) => r.ok)).toBe(true)
+    // Ключ результату — ключ своєї цілі (специфікація станів хоста §5.8).
+    expect(results.map((r) => r.ok && r.key)).toEqual([key(2), key(1)])
     await settle()
     expect(t.runs).toHaveLength(2)
     expect(t.row(1).values.title).toBe("same")
@@ -475,7 +483,8 @@ describe("perform: selection", () => {
       { mark: true }
     )
     const results = await Promise.all(ms.map((m: Mutation) => m.settled))
-    expect(results[1]).toEqual({ ok: true, rows: [undefined] })
+    expect(results[0]).toMatchObject({ ok: true, key: key(1) })
+    expect(results[1]).toEqual({ ok: true, key: key(3), rows: [undefined] })
     expect(t.runs).toHaveLength(1)
     t.unsubscribe()
   })

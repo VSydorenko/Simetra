@@ -159,13 +159,16 @@ describe("simetra", () => {
     // `simetra/data/react` — `WeakMap` хендлів рантайму, лічильник id
     // мутацій і `WeakMap` джерел стану мутацій у `mutation-status`: його
     // пише журнал (`overlay`, `simetra/data`), а читає `useMutation`
-    // (`simetra/data/react`), тож копія мусить бути одна) і `channel-grant` (`simetra/server` і `simetra/server/signals`
+    // (`simetra/data/react`), тож копія мусить бути одна; `errors.ts` —
+    // тотожність класу `DataError` між `simetra/data` і `simetra/data/react`)
+    // і `channel-grant` (`simetra/server` і `simetra/server/signals`
     // — `WeakSet` клейма гранту каналів). Тому кожен чанк несе рівно свої
     // модулі: журнал (`overlay`) чи інший модуль без спільного стану там —
     // код входу, що втік у спільний чанк.
     const CHUNKS: Record<string, string[]> = {
       handle: [
         "src/data/runtime/handle.ts",
+        "src/data/errors.ts",
         "src/data/store/mutation-status.ts",
         "src/data/store/closed-mutation.ts",
       ],

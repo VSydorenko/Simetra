@@ -22,6 +22,7 @@ import {
   task,
   taskValues,
   watch,
+  isValued,
 } from "./core-support"
 import { collectCore } from "./oracles"
 
@@ -271,13 +272,11 @@ describe("window", () => {
     await settle()
     const rows = handle.getSnapshot().rows
     expect(rows).toHaveLength(250)
-    const titles = rows.map((r) =>
-      r.state === "removed" ? "" : r.values.title
-    )
+    const titles = rows.map((r) => (!isValued(r) ? "" : r.values.title))
     expect(titles).toEqual([...titles].sort().reverse())
     // Нічия за ключем: порядок у групі рівних заголовків — за зростанням ключа.
     const group = rows
-      .filter((r) => r.state !== "removed" && r.values.title === "t6")
+      .filter((r) => isValued(r) && r.values.title === "t6")
       .map((r) => r.key)
     expect(group).toEqual([...group].sort())
     expect(new Set(rows.map((r) => r.key)).size).toBe(250)
@@ -955,7 +954,7 @@ describe("purge and hide of window keys", () => {
     fake.hold = () => true
     core.commit((w) => w.hide(TASK, [key(2)]), core.token())
     await settle()
-    expect(handle.getSnapshot().rows[1]).toMatchObject({ hidden: true })
+    expect(handle.getSnapshot().rows[1]).toMatchObject({ state: "hidden" })
     expect(keysIn(handle.getSnapshot())).toHaveLength(WINDOW_PAGE)
     fake.hold = undefined
     fake.deliverAll()
@@ -963,7 +962,7 @@ describe("purge and hide of window keys", () => {
     expect(handle.getSnapshot().rows[1]).toMatchObject({
       values: { title: "t2" },
     })
-    expect(handle.getSnapshot().rows[1]).not.toHaveProperty("hidden")
+    expect(handle.getSnapshot().rows[1]).not.toMatchObject({ state: "hidden" })
   })
 })
 

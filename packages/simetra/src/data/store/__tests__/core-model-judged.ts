@@ -392,7 +392,9 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
             k,
             [
               deps.fake.row(TASK, k)?.values.org as string | undefined,
-              row === undefined || row.state === "removed"
+              row === undefined ||
+              row.state === "removed" ||
+              row.state === "hidden"
                 ? undefined
                 : (row.values.org as string | undefined),
             ],

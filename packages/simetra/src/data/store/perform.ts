@@ -60,13 +60,16 @@ export function createPerform(context: PerformContext) {
     }
   }
 
+  // Ціль — у замиканні: порожній пакет локального `noop` не несе ключа, а
+  // `key` результату — ключ цілі (специфікація станів хоста §5.8).
   const executorOf =
-    (name: ObjectName): PackageExecutor<Mutation> =>
+    (name: ObjectName, target: CommandTarget): PackageExecutor<Mutation> =>
     (pkg) => {
       const op = pkg[0]
       if (op === undefined)
         return settledMutation(nextMutationId(), {
           ok: true,
+          key: "key" in target ? target.key : undefined,
           rows: [undefined],
         })
       switch (op.action) {
@@ -131,13 +134,14 @@ export function createPerform(context: PerformContext) {
           ? { facts: factsOf(o, t.key) }
           : {}),
       })
-    const run = executorOf(object)
     if (Array.isArray(target)) {
       // Усі цілі перевіряються до першої мутації (Р-811-9).
-      const packages = (target as readonly Row[]).map(build)
-      return packages.map(run)
+      const targets = target as readonly Row[]
+      const packages = targets.map(build)
+      return packages.map((pkg, i) => executorOf(object, targets[i]!)(pkg))
     }
-    return run(build(target as CommandTarget))
+    const one = target as CommandTarget
+    return executorOf(object, one)(build(one))
   }
 
   return perform

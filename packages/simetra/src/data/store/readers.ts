@@ -686,7 +686,11 @@ async function readFull(
   const fetched = await fetchFull(ctx, form, token, s, form.include)
   if (fetched === undefined) return NOTHING
   const { rows, over } = fetched
-  if (over && ctx.strict) throw new DataError("data.full-too-large")
+  if (over && ctx.strict)
+    throw new DataError(
+      "data.full-too-large",
+      `The full form of ${o.name} exceeds ${limits.fullLimit} rows`
+    )
   // Понад межу — перша сторінка вікна в серверному порядку (П5).
   const kept = over
     ? rows.filter((r) => form.test(r.values)).slice(0, limits.windowPage)

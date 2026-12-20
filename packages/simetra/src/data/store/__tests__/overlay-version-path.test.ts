@@ -2,7 +2,7 @@ import { type CommandError } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
 import { JOURNAL_MAX } from "../types"
-import { TASK, key, S, settle, watch } from "./core-support"
+import { TASK, key, S, settle, watch, mutationOf } from "./core-support"
 import {
   K,
   harness,
@@ -49,7 +49,7 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
     expect(result.ok).toBe(true)
     await settle()
     expect(shown(rowOf(card)).version).toBeGreaterThan(version)
-    expect(shown(rowOf(card)).mutation).toBeUndefined()
+    expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
   })
 
   it("a second markDeletion of a busy key waits queued, starts when the first settles and sends the version the server answered for the first, with a proved base", async () => {
@@ -177,7 +177,7 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
       .settled
     await settle()
     h.port.refuse = undefined
-    const retried = shown(rowOf(card)).mutation!.retry!()!
+    const retried = mutationOf(shown(rowOf(card)))!.retry!()!
     expect((await retried.settled).ok).toBe(true)
     expect(wire(h)).toMatchObject({ action: "markDeletion", mark: true })
     expect(h.port.runs).toBe(2)
@@ -713,7 +713,7 @@ describe("the version of a key queue successor on the version path (§7.1)", () 
     await settle()
     h.port.refuse = undefined
     expect(h.port.runs).toBe(2)
-    rowOf(card).mutation!.cancel!()
+    mutationOf(rowOf(card))!.cancel!()
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()

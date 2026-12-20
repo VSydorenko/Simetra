@@ -7,6 +7,7 @@ import type {
   RowView,
   SectionLine,
   ViewSnapshot,
+  WritableAnswer,
 } from "../store/types"
 import { useCoreSource } from "./provider"
 import { useViews } from "./views"
@@ -35,10 +36,15 @@ export interface UseRowResult {
   /** The confirmed version of the header. */
   readonly version: number | undefined
   /**
-   * The only editability fact for T5 (P4-B spec §6.4): the projection
-   * `core.writable(object, id) === "ok"` — the reasons and their order are
-   * documented there. `false` without a live core.
+   * Why the row may not be edited now (`"ok"` or the first reason of the
+   * closed list, P4-B spec §6.4): `core.writable(object, id)`;
+   * `"stale-client"` without a live core (none held, or the held one is
+   * disposed).
    */
+  readonly writable: WritableAnswer
+  /** The same answer for one field; the function is stable for one snapshot. */
+  fieldWritable(field: string): WritableAnswer
+  /** `writable === "ok"`. */
   readonly editable: boolean
   readonly status: ViewSnapshot["status"]
   readonly error?: CommandError | DataError
@@ -49,11 +55,6 @@ export interface UseRowResult {
    * staleness of the header is `row.state` and `row.staleFields`.
    */
   readonly isStale: boolean
-  /**
-   * The composition of a view of the card (the header or a requested
-   * section) is not confirmed (see `UseRowsResult.staleComposition`).
-   */
-  readonly staleComposition: boolean
   /** Re-reads the views of the card, as `UseRowsResult.refresh` does. */
   refresh(): void
 }
@@ -105,23 +106,35 @@ export function useRow(input: UseRowInput): UseRowResult {
         }
       }
     })
-    const live = row !== undefined && row.state !== "removed" ? row : undefined
+    const live =
+      row !== undefined && row.state !== "removed" && row.state !== "hidden"
+        ? row
+        : undefined
     const needsRefresh = snapshots.some((s) => s.needsRefresh)
     const isStale = snapshots.some((s) => s.isStale === true)
-    const staleComposition = snapshots.some((s) => s.staleComposition === true)
+    // Тримач повертає і закритий напряму рантайм (`dispose()` без
+    // `replace`): живе лише ядро, чия сесія не закрита.
+    const core =
+      source.core === undefined || source.core.signal.aborted
+        ? undefined
+        : source.core
+    const writable: WritableAnswer =
+      core === undefined ? "stale-client" : core.writable(object, id)
     const failed = snapshots.find((s) => s.error !== undefined)
     const closed = snapshots.find((s) => s.reason !== undefined)
     return {
       row,
       tabularSections,
       version: live?.version,
-      editable: source.core?.writable(object, id) === "ok",
+      writable,
+      fieldWritable: (field) =>
+        core === undefined ? "stale-client" : core.writable(object, id, field),
+      editable: writable === "ok",
       status: combineStatus(snapshots, row !== undefined),
       ...(failed?.error === undefined ? {} : { error: failed.error }),
       ...(closed?.reason === undefined ? {} : { reason: closed.reason }),
       needsRefresh,
       isStale,
-      staleComposition,
       refresh: () => {
         for (const handle of handles) handle.refresh()
       },

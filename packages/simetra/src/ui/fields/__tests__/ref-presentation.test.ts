@@ -12,7 +12,9 @@ const row = (values: Record<string, unknown>): RowView => ({
   version: 1,
   values,
   state: "synced",
+  stale: false,
   staleFields: [],
+  fields: {},
 })
 // Власні реквізити `description` і `code` є завжди: рішення за `presentation`.
 const target = (attribute?: string) =>

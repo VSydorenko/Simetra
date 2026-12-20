@@ -507,7 +507,13 @@ export function describeSignalReceiver(
 
     const rowOf = (snapshot: ViewSnapshot, key: string) => {
       const row = snapshot.rows.find((r) => r.key === key)
-      return row === undefined || row.state === "removed" ? undefined : row
+      // Лише варіант зі значеннями: `removed` і `hidden` не несуть ні версії,
+      // ні значень, ні позначки свіжості (§5.1 спеки станів хоста)
+      return row === undefined ||
+        row.state === "removed" ||
+        row.state === "hidden"
+        ? undefined
+        : row
     }
     const versionIn = (c: Card, key: string) => rowOf(c.current(), key)?.version
 
@@ -807,7 +813,7 @@ export function describeSignalReceiver(
             changed.every(
               (ch, i) =>
                 versionIn(views[i]!, ch.id) === ch.version &&
-                rowOf(views[i]!.current(), ch.id)?.stale === undefined
+                rowOf(views[i]!.current(), ch.id)?.stale === false
             ),
           CONVERGE_MS + WAVE_MS,
           "a card never showed the change of the gap fresh"
@@ -931,7 +937,7 @@ export function describeSignalReceiver(
       await until(
         () =>
           versionIn(view, ticket.id) === changed!.version &&
-          rowOf(view.current(), ticket.id)?.stale === undefined,
+          rowOf(view.current(), ticket.id)?.stale === false,
         CONVERGE_MS,
         `the re-read never showed the change: ${JSON.stringify(view.current())}`
       )
@@ -1002,7 +1008,7 @@ export function describeSignalReceiver(
           version: changed.version,
           values: { description: "lost" },
         })
-        expect(rowOf(view.current(), ticket.id)?.stale).toBeUndefined()
+        expect(rowOf(view.current(), ticket.id)?.stale).toBe(false)
         expect(signalsAbout(c, ticket.id)).toEqual([])
       } finally {
         for (const r of open) r.dispose()

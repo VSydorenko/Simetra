@@ -23,7 +23,15 @@ import {
   type ViewHandle,
 } from "../types"
 import { REREAD_TIMEOUT_MS } from "../writer"
-import { OBJECTS, TASK, settle, taskValues } from "./core-support"
+import {
+  OBJECTS,
+  TASK,
+  settle,
+  taskValues,
+  mutationOf,
+  isValued,
+  type AnyMutationStatus,
+} from "./core-support"
 import {
   JOURNAL_MAX,
   K1,
@@ -65,7 +73,7 @@ type HeaderMethod = "field" | "fields" | "command" | "overwrite" | "repeat"
  */
 export interface ActionSnapshot {
   readonly call: CallRecord
-  readonly status: MutationStatus
+  readonly status: AnyMutationStatus
   /** The row of the key in the view the model reads the key from; `undefined` — none. */
   readonly row: RowView | undefined
   /** The line of a line call in the section view at that moment. */
@@ -218,7 +226,7 @@ export interface JournalFacts {
   /** The `run`s not answered yet. */
   readonly held: () => readonly HeldRun[]
   /** The host status of the call's current attempt. */
-  readonly statusOf: (call: CallRecord) => MutationStatus | undefined
+  readonly statusOf: (call: CallRecord) => AnyMutationStatus | undefined
   /** The row of the key in the view the model reads it from. */
   readonly rowOf: (key: Key) => RowView | undefined
   /** The line in the section view of K1. */
@@ -341,7 +349,7 @@ export async function createJournalRun(options: JournalRunOptions) {
 
   // ── Публічні факти ──
 
-  const statusOf = (c: CallRecord): MutationStatus | undefined =>
+  const statusOf = (c: CallRecord): AnyMutationStatus | undefined =>
     c.mutation === undefined ? undefined : statusSourceOf(c.mutation)?.status()
   const stateOf = (c: CallRecord) => statusOf(c)?.state
 
@@ -356,16 +364,14 @@ export async function createJournalRun(options: JournalRunOptions) {
   /** The shown value of a field; `undefined` — the view shows none. */
   const shownValue = (k: Key, field: string): unknown => {
     const row = rowOf(k)
-    if (row === undefined || row.state === "removed" || row.hidden === true)
-      return undefined
+    if (row === undefined || !isValued(row)) return undefined
     return Object.hasOwn(row.values, field) ? row.values[field] : undefined
   }
   /** The version the caller saw last: the shown row, else its last own sighting. */
   const lastVersion = new Map<Key, number>()
   const shownVersion = (k: Key) => {
     const row = rowOf(k)
-    if (row !== undefined && row.state !== "removed" && row.hidden !== true)
-      lastVersion.set(k, row.version)
+    if (row !== undefined && isValued(row)) lastVersion.set(k, row.version)
     return lastVersion.get(k) ?? 1
   }
 
@@ -393,7 +399,10 @@ export async function createJournalRun(options: JournalRunOptions) {
   }
 
   /** Records the status and row of each call after a step, by identity. */
-  const snapOf = (c: CallRecord, status: MutationStatus): ActionSnapshot => ({
+  const snapOf = (
+    c: CallRecord,
+    status: AnyMutationStatus
+  ): ActionSnapshot => ({
     call: c,
     status,
     row: rowOf(c.key),
@@ -627,8 +636,7 @@ export async function createJournalRun(options: JournalRunOptions) {
     if (
       name === undefined ||
       row === undefined ||
-      row.state === "removed" ||
-      row.hidden === true ||
+      !isValued(row) ||
       !Object.hasOwn(row.values, name)
     )
       return undefined
@@ -646,12 +654,9 @@ export async function createJournalRun(options: JournalRunOptions) {
     notify("act", snap, what, source)
     if (what === "overwrite") return overwrite(snap)
     // Дія рядка — замикання `RowView.mutation` того самого знімка.
+    const shown = mutationOf(snap.row)
     const actions =
-      source === "row" &&
-      snap.row !== undefined &&
-      snap.row.mutation?.id === snap.status.id
-        ? snap.row.mutation
-        : snap.status
+      source === "row" && shown?.id === snap.status.id ? shown : snap.status
     const fn = actions[what]
     if (fn === undefined) return undefined
     if (what === "retry") {
@@ -902,7 +907,7 @@ export async function createJournalRun(options: JournalRunOptions) {
       case "look": {
         const k = KEYS[s.k % KEYS.length]!
         const row = rowOf(k)
-        if (row !== undefined && row.state !== "removed")
+        if (row !== undefined && isValued(row))
           seen.set(k, { ...fake.row(TASK, k)?.values, ...row.values })
         break
       }

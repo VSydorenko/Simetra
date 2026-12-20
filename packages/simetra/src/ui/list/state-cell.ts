@@ -1,22 +1,10 @@
 import { createElement, type ReactElement } from "react"
-import type { RowState, RowView } from "simetra/data/react"
+import type { RowView } from "simetra/data/react"
 import { useMessage, type MessageKey } from "../messages"
 import { STATE_CELL_WIDTH } from "./geometry"
 
-/** The state a host shows for a row: the row state, or `hidden` over it. */
-export type DisplayState = RowState | "hidden"
-
-/**
- * Which state a row shows (P4-D spec §5.4): `hidden` wins over every other
- * state, a mutation state and `stale` included.
- */
-export function displayState(row: RowView): DisplayState {
-  if (row.state === "removed") return "removed"
-  // Сховування правами — не застарілість: значення такого рядка не показуються
-  // взагалі, тож `hidden` перевіряється раніше за стан рядка.
-  if (row.hidden === true) return "hidden"
-  return row.state
-}
+/** The state a host shows for a row: `RowView.state`, priority applied by the core. */
+export type DisplayState = RowView["state"]
 
 const STATE_KEYS: Record<DisplayState, MessageKey | undefined> = {
   synced: undefined,

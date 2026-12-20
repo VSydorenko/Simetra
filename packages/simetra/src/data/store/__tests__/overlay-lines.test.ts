@@ -33,6 +33,9 @@ import {
   taskValues,
   watch,
   type CoreHarness,
+  mutationOf,
+  isValued,
+  type AnyMutationStatus,
 } from "./core-support"
 
 /*
@@ -676,9 +679,9 @@ describe("the header of a delta's run lands in the commit that settles it (§7.2
     frames.filter((f) =>
       f.rows.some(
         (r) =>
-          r.state !== "removed" &&
+          isValued(r) &&
           r.version === runVersion &&
-          r.mutation?.state === "pending"
+          mutationOf(r)?.state === "pending"
       )
     )
 
@@ -723,7 +726,7 @@ describe("the header of a delta's run lands in the commit that settles it (§7.2
     })
     const shown = card.seen.at(-1)!.rows[0]
     expect(shown).toMatchObject({ version: after })
-    expect(shown?.mutation).toBeUndefined()
+    expect(mutationOf(shown)).toBeUndefined()
   })
 
   it("the re-read past its budget: the confirmed header is written with the settle, not lost", async () => {
@@ -746,7 +749,7 @@ describe("the header of a delta's run lands in the commit that settles it (§7.2
     expect(result).toMatchObject({ ok: true, rows: [{ version: after }] })
     expect(runFramesPending(card.seen, after)).toEqual([])
     expect(card.seen.at(-1)!.rows[0]).toMatchObject({ version: after })
-    expect(card.seen.at(-1)!.rows[0]?.mutation).toBeUndefined()
+    expect(mutationOf(card.seen.at(-1)!.rows[0])).toBeUndefined()
     h.fake.hold = undefined
     h.fake.deliverAll()
     await pump()
@@ -775,13 +778,12 @@ describe("the header of a delta's run lands in the commit that settles it (§7.2
     await pump()
     expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
     // Значень об'єкта після позначки не показано: рядок шапки `run` ліг у
-    // схований слот тим самим правилом `hide`.
+    // схований слот тим самим правилом `hide` — варіант `hidden` без версії.
     for (const frame of card.seen)
       for (const r of frame.rows)
-        if (r.state !== "removed" && r.version === after)
-          expect(r.hidden).toBe(true)
+        expect(isValued(r) && r.version === after).toBe(false)
     const last = card.seen.at(-1)!.rows[0]
-    expect(last?.state === "removed" || last?.hidden === true).toBe(true)
+    expect(last?.state === "removed" || last?.state === "hidden").toBe(true)
     h.fake.hold = undefined
     h.fake.deliverAll()
     await pump()
@@ -880,7 +882,8 @@ describe("the queue actions act on a delta like on any entry", () => {
     let busyAfterCancel: boolean | undefined
     const source = statusSourceOf(m)!
     source.subscribe(() => {
-      const cancel = source.status().cancel
+      const status: AnyMutationStatus = source.status()
+      const cancel = status.cancel
       if (cancel === undefined || busyAfterCancel !== undefined) return
       cancel()
       busyAfterCancel = h.inspect.keyBusy(TASK, K)
@@ -909,7 +912,10 @@ describe("the queue actions act on a delta like on any entry", () => {
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
     const source = statusSourceOf(m)!
     const offered: boolean[] = []
-    source.subscribe(() => offered.push(source.status().cancel !== undefined))
+    source.subscribe(() => {
+      const status: AnyMutationStatus = source.status()
+      offered.push(status.cancel !== undefined)
+    })
     h.core.commit(
       (w) =>
         w.apply(
@@ -928,6 +934,11 @@ describe("the queue actions act on a delta like on any entry", () => {
       error: { code: "data.mutation-erased" },
     })
     expect(h.port.runs).toHaveLength(0)
+    // Вийшла з журналу без дії користувача (спека станів хоста §5.2).
+    expect(source.status()).toMatchObject({
+      state: "dropped",
+      error: { code: "data.mutation-erased" },
+    })
     h.fake.hold = undefined
     h.fake.deliverAll()
     await pump()
@@ -1063,5 +1074,27 @@ describe("the queue actions act on a delta like on any entry", () => {
     })
     await pump()
     expect(h.port.runs).toHaveLength(0)
+  })
+})
+
+describe("RowView.fields of the owner (host states spec §5.1)", () => {
+  it("a line delta carries no header field: the owner shows its mutation with empty fields", async () => {
+    const h = await owner({ card: true })
+    h.port.refuse = { code: "command.busy" }
+    const m = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { qty: 5 },
+      { baseValues: { qty: 1 } }
+    )
+    await pump()
+    expect((await m.settled).ok).toBe(false)
+    const row = h.core
+      .view({ kind: "card", object: TASK, key: K })
+      .getSnapshot().rows[0]!
+    expect(mutationOf(row)).toMatchObject({ id: m.id, state: "failed" })
+    expect(isValued(row) && row.fields).toEqual({})
   })
 })

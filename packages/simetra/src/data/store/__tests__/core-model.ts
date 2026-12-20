@@ -37,6 +37,7 @@ import {
   type Key,
   type Mutation,
   type ObjectName,
+  type RowMutation,
   type RowView,
   type ServerRow,
   type Values,
@@ -48,8 +49,10 @@ import {
   ORG,
   S,
   TASK,
+  isValued,
   key,
   modelRun,
+  mutationOf,
   keysOf,
   seededRandom,
   setup,
@@ -100,6 +103,13 @@ import {
   type WriteCall,
 } from "./journal-model"
 import { coreJournalJudges } from "./core-model-judged"
+import {
+  createdRowOf,
+  ownCreateSlots,
+  placedExcused,
+  placedFirst,
+  placedRowOf,
+} from "./own-create-placement"
 import {
   T,
   SCOPES,
@@ -1254,6 +1264,17 @@ export async function runModelOn(
   ) => {
     const at = `${where} ${object}/${row.key}`
     if (row.state === "removed") return
+    // Варіант без значень (§5.1): ні значень, ні фактів рядка — лише ключ,
+    // стан і мутація (тип їх не дає, перевірка — над самим об'єктом).
+    if (row.state === "hidden") {
+      if (
+        Object.keys(row).some(
+          (name) => name !== "key" && name !== "state" && name !== "mutation"
+        )
+      )
+        fail(label, `${at}: hidden with values`)
+      return
+    }
     if (staled.has(object)) {
       if (Object.keys(row.values).length > 0)
         fail(label, `${at}: values of a stale-client object`)
@@ -1267,7 +1288,7 @@ export async function runModelOn(
     // мутації затуляє показ `stale`, §6.5, але не факт); (2) схований рядок
     // значень не показує зовсім — горизонт ховає й рядок, нижчу версію якого
     // витіснена пам'ять уже не знає.
-    if (row.version < max && fields.length > 0 && row.stale !== true)
+    if (row.version < max && fields.length > 0 && !row.stale)
       fail(label, `${at}: version ${max} → ${row.version} as ${row.state}`)
     maxVersion.set(versionKey(object, row.key), Math.max(max, row.version))
     // Факт `stale` покриває кожну позначку застарілості збереженого рядка —
@@ -1279,11 +1300,9 @@ export async function runModelOn(
       (marks.minVersion !== undefined ||
         marks.epoch !== undefined ||
         marks.disconnect !== undefined) &&
-      row.stale !== true
+      !row.stale
     )
       fail(label, `${at}: a stale mark not shown as stale (${row.state})`)
-    if (row.hidden === true && fields.length > 0)
-      fail(label, `${at}: hidden with values`)
     if (fields.length === 0) return
     const narrowed = narrowBarrier.get(object)
     if (
@@ -1349,7 +1368,7 @@ export async function runModelOn(
     }
     for (const row of snap.rows) {
       checkRow(label, spec.object, row, where)
-      if (row.state === "removed" || row.refs === undefined) continue
+      if (!isValued(row) || row.refs === undefined) continue
       for (const ref of Object.values(row.refs)) {
         if (ref !== null) checkRow(label, ORG, ref, `${where} ref`)
       }
@@ -1792,7 +1811,7 @@ export async function runModelOn(
         }
       }
       for (const row of snap.rows) {
-        if (row.state === "removed" || row.refs === undefined) continue
+        if (!isValued(row) || row.refs === undefined) continue
         for (const ref of Object.values(row.refs)) {
           if (ref !== null && purged.object === ORG && gone.has(ref.key))
             fail(label, `${where}: ref to purged ${ref.key}`)
@@ -1895,8 +1914,10 @@ export async function runModelOn(
   }
   const { journal, attempts, attemptById, begin, track } = writes
   // Власні `create`, що осіли `ok` за крок: склад їх судить
-  // перевірка стабільності цього кроку. `row` — рядок `settled`, якщо є.
-  const ownPlaced: { key: Key; row: ServerRow | undefined }[] = []
+  // перевірка стабільності цього кроку.
+  const ownPlaced: { key: Key }[] = []
+  // Рядок відповіді `run` фейка власному `create` (`createdRowOf`).
+  const createdRows = new Map<WriteCall, ServerRow | undefined>()
   // `run`, що дійшли до порту запису: помилка викликача їх не шле.
   let runsArrived = 0
   // Версії, які принесла відповідь `run` живої спроби: джерело показаного
@@ -1924,8 +1945,8 @@ export async function runModelOn(
   const checkFrame = (v: number) => {
     if (closed !== undefined || SPECS[v]!.object !== TASK) return
     for (const row of handles[v]!.getSnapshot().rows) {
-      if (row.state === "removed" || row.mutation?.state !== "pending") continue
-      const attempt = attemptById.get(row.mutation.id)
+      if (!isValued(row) || mutationOf(row)?.state !== "pending") continue
+      const attempt = attemptById.get(mutationOf(row)!.id)
       if (
         // Версія саме цієї спроби: рядок, підтверджений попередньою, з
         // новою мутацією `pending` — звичайний стан.
@@ -1989,7 +2010,15 @@ export async function runModelOn(
       if (entry.erased && !m!.erased)
         fail(label, `${k}: the journal keeps values after purge or removed`)
       for (const row of rowsOf(k)) {
-        const shown = row.mutation
+        // Дії — поля члена свого стану (§5.2): звірка читає їх з об'єкта,
+        // відсутнє поле — те саме `undefined`, що й поле без дії.
+        const shown = mutationOf(row) as
+          | (RowMutation & {
+              readonly retry?: unknown
+              readonly cancel?: unknown
+              readonly dismiss?: unknown
+            })
+          | undefined
         if (shown?.id !== m!.id || shown.state !== m!.state)
           fail(
             label,
@@ -2000,7 +2029,7 @@ export async function runModelOn(
         // значеннями (`checkRow`).
         if (
           row.state !== "removed" &&
-          row.hidden !== true &&
+          row.state !== "hidden" &&
           row.state !== m!.state
         )
           fail(label, `${k}: row ${row.state}, mutation ${m!.state}`)
@@ -2106,6 +2135,11 @@ export async function runModelOn(
         // моделі — репліка читання чи база до першого перемикання.
         const raw = value as Record<string, unknown>
         if (raw.epoch === null) value = { ...raw, epoch: primaryEpoch }
+        if (creating)
+          createdRows.set(
+            made,
+            createdRowOf(raw, (at) => fake.row(TASK, k, at))
+          )
         // Відповідь скасованої спроби чи після `close` показати не можна.
         if (!attempt!.cancelled && closed === undefined) {
           attempt!.runVersion = fake.row(TASK, k)!.version
@@ -2172,9 +2206,7 @@ export async function runModelOn(
     // осідання, до будь-якої наступної події, тож «першим» судиться саме
     // там, а не на перевірці кроку.
     let atSettle: Map<number, readonly Key[]> | undefined
-    // Вигляди, де рядок створення в мить осідання видимий (§5.3: значення
-    // розміщення — лише з видимого слота).
-    const shownAt = new Set<number>()
+    const slots = ownCreateSlots()
     const source = statusSourceOf(mutation)
     const stop = source?.subscribe(() => {
       if (source!.status().state !== "settled" || atSettle !== undefined) return
@@ -2189,21 +2221,25 @@ export async function runModelOn(
       if (closed === undefined)
         for (const [v, spec] of SPECS.entries())
           if (isPlaced(spec))
-            for (const row of handles[v]!.getSnapshot().rows)
-              if (row.key === made.key && shownValues(row) !== undefined)
-                shownAt.add(v)
+            slots.see(made.key, v, handles[v]!.getSnapshot().rows)
     })
     void mutation.settled.then((result) => {
       stop?.()
       if (!result.ok) return
-      const row = result.rows[0]
-      ownPlaced.push({ key: made.key, row })
-      if (closed === undefined) placeCreated(made.key, row, shownAt)
-      if (atSettle === undefined)
+      const answered = result.rows[0]
+      ownPlaced.push({ key: made.key })
+      slots.judgeSettledRows(made.key, answered, (m) => asyncViolations.push(m))
+      if (atSettle === undefined) {
         asyncViolations.push(
           `${made.key}: own create settled ok with no settle notification`
         )
-      else placedFirst(made.key, row, atSettle)
+        return
+      }
+      const row = placedRowOf(made.key, atSettle, answered, () =>
+        createdRows.get(made)
+      )
+      if (closed === undefined) placeCreated(made.key, slots.shownAt)
+      placedFirst(made.key, row, atSettle, (m) => asyncViolations.push(m))
     })
   }
 
@@ -2488,22 +2524,16 @@ export async function runModelOn(
   /**
    * Власне створення (§5.3: підтверджений рядок створення), лише коли слот
    * у мить осідання видимий. `shown` — вигляди, у складі яких ключ стояв
-   * видимим у мить осідання.
+   * видимим у мить осідання, з показаними значеннями.
    */
-  const placeCreated = (
-    key: Key,
-    row: ServerRow | undefined,
-    shown: ReadonlySet<number>
-  ) => {
+  const placeCreated = (key: Key, shown: ReadonlyMap<number, Values>) => {
     for (const [v, spec] of SPECS.entries()) {
       if (!isPlaced(spec) || spec.object !== TASK) continue
       const copy = copyOf(v)
       if (!handles[v]!.getSnapshot().rows.some((r) => r.key === key)) continue
       if (copy.keys.has(key)) continue
-      const tuple =
-        row !== undefined && shown.has(v)
-          ? tupleOf(spec, row.values)
-          : undefined
+      const values = shown.get(v)
+      const tuple = values === undefined ? undefined : tupleOf(spec, values)
       copy.keys.set(key, tuple)
       copy.created.add(key)
       copy.placedAt.set(key, {
@@ -2730,7 +2760,7 @@ export async function runModelOn(
       if (was.subset !== seen.subset) continue
       for (const row of snap.rows) {
         const shown = shownValues(row)
-        if (shown === undefined || row.state === "removed") continue
+        if (shown === undefined || !isValued(row)) continue
         for (const out of judgeKey(
           spec,
           copy.keys.get(row.key),
@@ -2868,66 +2898,6 @@ export async function runModelOn(
     }
   }
   if (preloaded) noteGens(true)
-
-  /**
-   * Власний `create` (§7.1, інваріант 19): підтверджений рядок
-   * `settled` у `commit` осідання стає один раз першим у складі кожного
-   * живого `full` чи `window` задач, чий фільтр його приймає, і в жоден
-   * інший; `settled` без рядка (епоха чи пара, поховані від старту) — ні в
-   * який. Судить склад у мить осідання; лічильник — лише вигляди, де поряд є
-   * інші рядки (лише там «першим» щось розрізняє).
-   */
-  const placedFirst = (
-    key: Key,
-    row: ServerRow | undefined,
-    atSettle: ReadonlyMap<number, readonly Key[]>
-  ) => {
-    for (const [v, keys] of atSettle) {
-      const spec = SPECS[v]!
-      const accepts =
-        (spec.kind === "full" || spec.kind === "window") &&
-        spec.object === TASK &&
-        row !== undefined &&
-        acceptsFilter(spec, row.values)
-      const count = keys.filter((k) => k === key).length
-      if (!accepts) {
-        if (count > 0)
-          asyncViolations.push(
-            `view ${v}: own create ${key} entered, not accepted`
-          )
-        continue
-      }
-      if (count !== 1 || keys[0] !== key)
-        asyncViolations.push(
-          `view ${v}: own create ${key} not once first in ${keys.join()}`
-        )
-      else if (keys.length > 1) writeCounters.placed++
-    }
-  }
-
-  /**
-   * Перевірка кроку: власне створення — дія користувача (§6.5), тож його
-   * рядок спереду складу виправданий; ключ двічі в складі — червоний.
-   * Повертає склад без таких рядків.
-   */
-  const placedExcused = (
-    label: string,
-    v: number,
-    was: readonly Key[],
-    now: readonly Key[],
-    placed: readonly { key: Key }[]
-  ) => {
-    if (new Set(now).size !== now.length)
-      fail(label, `view ${v}: a key twice in ${now.join()}`)
-    let rest = now
-    while (
-      rest.length > 0 &&
-      !was.includes(rest[0]!) &&
-      placed.some((p) => p.key === rest[0])
-    )
-      rest = rest.slice(1)
-    return rest
-  }
 
   /**
    * Суд власного запису (§6.5 «Суд власного запису», інваріант 19): ключ із
@@ -3272,7 +3242,7 @@ export async function runModelOn(
           if (snap.status === "error" || snap.status === "purged") continue
           for (const row of snap.rows) {
             const shown = shownValues(row)
-            if (shown === undefined || row.state === "removed") continue
+            if (shown === undefined || !isValued(row)) continue
             if (!copy.keys.has(row.key)) continue
             for (const out of judgeKey(
               spec,
@@ -3482,7 +3452,10 @@ export async function runModelOn(
         for (const row of snap.rows) {
           if (row.state === "removed") continue
           const at = `after hydrate: view ${v} ${row.key}`
-          if (row.hidden === true) fail(label, `${at} still hidden`)
+          if (row.state === "hidden") {
+            fail(label, `${at} still hidden`)
+            continue
+          }
           const server = fake.row(sub.form.object.name, row.key)
           if (server === undefined || server.version !== row.version)
             fail(label, `${at}: version ${row.version}, server differs`)
@@ -3500,9 +3473,13 @@ export async function runModelOn(
       ) {
         const snap = next.view(donorCard).getSnapshot()
         const row = snap.rows[0]
-        if (row !== undefined && row.state !== "removed") {
+        if (row?.state === "hidden")
+          fail(
+            label,
+            `after hydrate: card over a hydration-only row ${row.key} still hidden`
+          )
+        if (isValued(row)) {
           const at = `after hydrate: card over a hydration-only row ${row.key}`
-          if (row.hidden === true) fail(label, `${at} still hidden`)
           const server = fake.row(donorCard.object, row.key)
           if (server === undefined || server.version !== row.version)
             fail(label, `${at}: version ${row.version}, server differs`)
@@ -3528,19 +3505,17 @@ export async function runModelOn(
   ) {
     const where = `after hydrate: view ${v}`
     const to = nextCore.view(SPECS[v]!).getSnapshot()
-    // Слот `hidden` лишає місце, а не факти рядка: його `version` і `stale`
-    // знімок не несе (гідрований рядок має умовну версію 0), решта
-    // порівнюється повністю.
+    // Слот `hidden` лишає місце, а не факти рядка: варіант `hidden` несе лише
+    // ключ і стан (§5.1), решта порівнюється повністю.
     const shape = (row: RowView): unknown =>
-      row.state === "removed"
-        ? { key: row.key, state: "removed" }
+      !isValued(row)
+        ? { key: row.key, state: row.state }
         : {
             key: row.key,
-            version: row.hidden === true ? undefined : row.version,
+            version: row.version,
             values: row.values,
             staleFields: row.staleFields,
-            hidden: row.hidden,
-            stale: row.hidden === true ? undefined : row.stale,
+            stale: row.stale,
             state: row.state,
             refs:
               row.refs === undefined
@@ -4608,17 +4583,12 @@ export async function runModelOn(
         const field = Object.keys(prior.values)[0]!
         // Нова база — підтверджений рядок знімка, без нього — сервер.
         const shown = rowsOf(k).find(
-          (r) =>
-            r.state !== "removed" &&
-            r.hidden !== true &&
-            r.stale !== true &&
-            Object.hasOwn(r.values, field)
+          (r) => isValued(r) && !r.stale && Object.hasOwn(r.values, field)
         )
         const server = fake.row(TASK, k)
-        const row =
-          shown !== undefined && shown.state !== "removed"
-            ? { values: shown.values, version: shown.version }
-            : server
+        const row = isValued(shown)
+          ? { values: shown.values, version: shown.version }
+          : server
         writeCall(
           k,
           { [field]: `o${n}` },
@@ -4755,6 +4725,7 @@ export async function runModelOn(
           entry !== undefined &&
           shown?.state === "removed" &&
           shown.mutation?.id === entry.attempt.id &&
+          "cancel" in shown.mutation &&
           shown.mutation.cancel !== undefined
         ) {
           shown.mutation.cancel()
@@ -4772,7 +4743,15 @@ export async function runModelOn(
           break
         }
         const entry = journal.get(k)
-        const shown = rowsOf(k)[0]?.mutation
+        // Дія — поле члена свого стану (§5.2); відсутнє поле — дії немає.
+        const shown = mutationOf(rowsOf(k)[0]) as
+          | {
+              readonly id: string
+              readonly retry?: () => Mutation | undefined
+              readonly cancel?: () => void
+              readonly dismiss?: () => void
+            }
+          | undefined
         if (entry === undefined || shown?.id !== entry.attempt.id) break
         if (s.act === "retry") {
           // Повтор на ключі, який ще тримає перечитування підтвердження,
@@ -6015,6 +5994,8 @@ export async function runModelOn(
     }
     if (server === undefined)
       return fail(where, `${at}: ${row.state}, the server has no such row`)
+    if (row.state === "hidden")
+      return fail(where, `${at}: values hidden after refresh`)
     if (row.version !== server.version)
       fail(where, `${at}: version ${row.version} ≠ server ${server.version}`)
     const fields = Object.keys(row.values)

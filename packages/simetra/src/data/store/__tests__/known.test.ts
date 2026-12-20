@@ -16,6 +16,7 @@ import {
   task,
   taskValues,
   watch,
+  isValued,
 } from "./core-support"
 import { K1, K2, S, harness, type Harness } from "./store-support"
 
@@ -528,7 +529,7 @@ describe("a marker on a row that changed between the start and the answer", () =
     await settle()
 
     const row = handle.getSnapshot().rows.find((r) => r.key === key(2))!
-    expect(row.state === "removed" ? undefined : row.values.title).toBe("newer")
+    expect(!isValued(row) ? undefined : row.values.title).toBe("newer")
     // Ключ перечитано за ключем без `known`.
     const byKey = fake.log
       .slice(readsBefore)
@@ -579,7 +580,7 @@ describe("copies of a carrier carried by a partial marker", () => {
 
   const titleOf = (handle: { getSnapshot(): ViewSnapshot }, k: Key) => {
     const row = handle.getSnapshot().rows.find((r) => r.key === k)!
-    return row.state === "removed" ? undefined : row.values.title
+    return !isValued(row) ? undefined : row.values.title
   }
 
   it("writes the copy of the marker into the held row", async () => {

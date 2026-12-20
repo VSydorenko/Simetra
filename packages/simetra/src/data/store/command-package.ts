@@ -241,7 +241,10 @@ export function commandPackage(input: {
     ])
   const { key, expectedVersion } = target
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)
-    throw new DataError("data.version-required")
+    throw new DataError(
+      "data.version-required",
+      `${action} on ${object.kind}.${object.name} has no valid expectedVersion`
+    )
   if (action === "update")
     return seal([
       {

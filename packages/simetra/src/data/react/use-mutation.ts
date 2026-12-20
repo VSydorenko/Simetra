@@ -1,30 +1,24 @@
 import { useCallback, useSyncExternalStore } from "react"
-import { statusSourceOf } from "../store/mutation-status"
+import { mutationStatus, onMutationStatus } from "../store/mutation-status"
 import type { Mutation, MutationStatus } from "../store/types"
 
 const noop = () => {}
-const unsubscribed = () => noop
 
 /**
- * The status of a mutation of a data writer, read only from the journal of
- * its core (P4-B spec §6.5 «Стан мутації для хоста»): `queued`, `pending`,
- * `failed`, `conflict`, `unknown` with the actions of the state, or
- * `settled` with the result. A refusal before the journal (a closed runtime,
- * `data.journal-full`) has the same form, so a host keeps a reference to the
- * mutation and no state of its own. `undefined` for no mutation; throws
- * `TypeError` for an object no data writer made.
+ * The status of a mutation of a data writer (host states spec §5.2, §5.3):
+ * the React wrapper of `mutationStatus` and `onMutationStatus`. `undefined`
+ * for no mutation; throws `DataError` `data.not-a-mutation` for an object no
+ * data writer returned.
  */
 export function useMutation(
   mutation: Mutation | undefined
 ): MutationStatus | undefined {
-  const source = mutation === undefined ? undefined : statusSourceOf(mutation)
-  if (mutation !== undefined && source === undefined)
-    throw new TypeError("useMutation: not a mutation of a data writer")
   const subscribe = useCallback(
     (listener: () => void) =>
-      source === undefined ? unsubscribed() : source.subscribe(listener),
-    [source]
+      mutation === undefined ? noop : onMutationStatus(mutation, listener),
+    [mutation]
   )
-  const status = () => source?.status()
+  const status = () =>
+    mutation === undefined ? undefined : mutationStatus(mutation)
   return useSyncExternalStore(subscribe, status, status)
 }

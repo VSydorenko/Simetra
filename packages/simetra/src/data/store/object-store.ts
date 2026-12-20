@@ -130,6 +130,17 @@ export interface RowEntry {
 }
 
 /**
+ * The row carries a stale mark of its values (spec §6.1): a lower version, a
+ * switch of the version epoch, or a gap of signals. `hidden` is not one — it
+ * hides the values instead. The one predicate for the row view, `writable`
+ * and the SSR snapshot.
+ */
+export const rowOutdated = (e: RowEntry): boolean =>
+  e.stale.minVersion !== undefined ||
+  e.stale.disconnect !== undefined ||
+  e.stale.epoch !== undefined
+
+/**
  * The epoch condition of a base proof (P4-B spec §7.1): the current version
  * epoch is known (`current` — `session.versions.current()`, not `null`) and
  * the row's version belongs to it. The one rule for both sources of a base —

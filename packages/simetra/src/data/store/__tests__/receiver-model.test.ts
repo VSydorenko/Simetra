@@ -29,6 +29,7 @@ import {
   setup,
   task,
   taskValues,
+  isValued,
 } from "./core-support"
 
 /*
@@ -355,7 +356,7 @@ async function runOn(
           .getSnapshot()
           .rows.some(
             (r) =>
-              r.state !== "removed" &&
+              isValued(r) &&
               (channelOfKey(r.key) === ch ||
                 Object.values(r.refs ?? {}).some(
                   (ref) =>
@@ -496,7 +497,7 @@ async function runOn(
   // Рядок вигляду й ціль його `include` судяться однаково.
   const shownOf = (snap: ViewSnapshot) =>
     snap.rows.flatMap((row) =>
-      row.state === "removed"
+      !isValued(row)
         ? [row]
         : [
             row,
@@ -513,7 +514,7 @@ async function runOn(
       if (offs[v] === undefined) continue
       const snap = handle.getSnapshot()
       for (const row of shownOf(snap)) {
-        if (row.state === "removed" || row.hidden === true) continue
+        if (row.state === "removed" || row.state === "hidden") continue
         if (snap.staleComposition !== true) confirmedBy.set(row.key, true)
       }
     }
@@ -522,7 +523,7 @@ async function runOn(
       if (offs[v] === undefined) continue
       const snap = handle.getSnapshot()
       for (const row of shownOf(snap)) {
-        if (row.state === "removed" || row.hidden === true) continue
+        if (!isValued(row)) continue
         if (row.stale === true || row.state !== "synced") continue
         const act = actLost.get(row.key)
         if (!excused(row.key) && act !== undefined && row.version < act)
@@ -860,7 +861,7 @@ async function runOn(
   await settle()
   check("end")
   const staleRow = (row: RowView): boolean =>
-    row.state !== "removed" &&
+    isValued(row) &&
     (row.stale === true ||
       Object.values(row.refs ?? {}).some((r) => r !== null && staleRow(r)))
   // Після тиші жодне читання не лишається в обліку (§8.4, правило 2):

@@ -16,6 +16,7 @@ import {
 } from "../../../model/runtime/__tests__/entries"
 import { SUBJECT, clientCatalog, ok } from "../../__tests__/support"
 import { writerOf } from "../../data-writer"
+import { DataError } from "../../errors"
 import { runtimeHandleOf } from "../../runtime/handle"
 import { coreInternals } from "../../store/core"
 import { createRuntimeHolder, type RuntimeHolder } from "../../runtime/holder"
@@ -150,7 +151,7 @@ const versionTransport =
     })
 
 const rowsOf = (result: UseRowsResult) =>
-  result.rows.map((r) => (r.state === "removed" ? undefined : r.values.title))
+  result.rows.map((r) => ("values" in r ? r.values.title : undefined))
 
 describe("runtime holder", () => {
   it("replaces the runtime, disposes the previous and notifies", () => {
@@ -240,45 +241,54 @@ describe("useMutation", () => {
     const view = mount(holder, () => useMutation(mutation))
     expect(view.last()).toEqual({ id: mutation.id, state: "pending" })
     await flush()
-    expect(view.last()).toMatchObject({
+    const unknown = view.last()
+    expect(unknown).toMatchObject({
       id: mutation.id,
       state: "unknown",
       error: { code: "command.unavailable" },
     })
-    act(() => view.last()!.dismiss!())
+    if (unknown?.state !== "unknown") throw new Error("not unknown")
+    act(() => unknown.dismiss())
     expect(view.last()).toMatchObject({
       state: "settled",
       result: { ok: false, error: { code: "command.unavailable" } },
     })
   })
 
-  it("a mutation of a holder without a runtime: failed with dismiss only, no state of the host", () => {
+  it("a mutation of a holder without a runtime: refused with dismiss only, no state of the host", () => {
     const holder = createRuntimeHolder(undefined)
     const writer = mount(holder, () => useWriter()).last()
     const mutation = writer.update(TASK, key(1), {}, { expectedVersion: 1 })
     const view = mount(holder, () => useMutation(mutation))
-    expect(view.last()).toMatchObject({
-      state: "failed",
+    const refused = view.last()
+    expect(refused).toMatchObject({
+      state: "refused",
       error: { code: "command.unavailable", reason: "disposed" },
     })
-    act(() => view.last()!.dismiss!())
+    if (refused?.state !== "refused") throw new Error("not refused")
+    act(() => refused.dismiss())
     expect(view.last()).toMatchObject({ state: "settled" })
   })
 
-  it("no mutation — undefined; an object no data writer made — TypeError", () => {
+  it("no mutation — undefined; an object no data writer made — DataError data.not-a-mutation", () => {
     const holder = createRuntimeHolder(undefined)
     expect(mount(holder, () => useMutation(undefined)).last()).toBeUndefined()
     const foreign: Mutation = {
       id: "m0",
-      settled: Promise.resolve({ ok: true, rows: [] }),
+      settled: Promise.resolve({ ok: true, key: undefined, rows: [] }),
     }
     const quiet = console.error
     console.error = () => {}
+    let thrown: unknown
     try {
-      expect(() => mount(holder, () => useMutation(foreign))).toThrow(TypeError)
+      mount(holder, () => useMutation(foreign))
+    } catch (error) {
+      thrown = error
     } finally {
       console.error = quiet
     }
+    expect(thrown).toBeInstanceOf(DataError)
+    expect((thrown as DataError).code).toBe("data.not-a-mutation")
   })
 })
 
@@ -376,9 +386,7 @@ describe("useRows", () => {
     expect(view.frames.length).toBe(before + 1)
     expect(view.last().rows).toBe(handle.getSnapshot().rows)
     const hidden = view.last().rows.find((r) => r.key === key(1))
-    expect(
-      hidden !== undefined && hidden.state !== "removed" && hidden.hidden
-    ).toBe(true)
+    expect(hidden?.state).toBe("hidden")
 
     act(() => {
       core.commit(
@@ -542,7 +550,8 @@ describe("isStale", () => {
     expect(card.last().isStale).toBe(false)
     // Стан рядка `stale` (markStale) об'єкта застарілим не робить.
     const shown = card.last().row
-    const version = shown?.state === "removed" ? 0 : shown!.version
+    const version =
+      shown !== undefined && "version" in shown ? shown.version : 0
     act(() => {
       core.commit((w) => w.markStale(TASK, [key(1)], version + 1), core.token())
     })
@@ -654,6 +663,7 @@ describe("useRow", () => {
     expect(result.tabularSections.lines?.lines.length).toBe(2)
     expect(result.tabularSections.lines?.complete).toBe(true)
     expect(result.editable).toBe(true)
+    expect(result.writable).toBe("ok")
     expect(result.isStale).toBe(false)
     const stable = card.last()
     card.rerender()
@@ -696,11 +706,14 @@ describe("useRow", () => {
     })
     const shown = card.last().row
     expect(shown?.state).toBe("synced")
-    expect(shown?.state === "removed" ? [] : shown?.staleFields).toEqual([])
+    expect(
+      shown !== undefined && "staleFields" in shown ? shown.staleFields : []
+    ).toEqual([])
     expect(card.last().needsRefresh).toBe(false)
     expect(card.last().version).toBe(row.version)
     expect(card.last().editable).toBe(false)
     expect(core.writable(TASK, key(1))).toBe("section-incomplete")
+    expect(card.last().writable).toBe("section-incomplete")
   })
 
   it("is not editable while the values are hidden", async () => {
@@ -718,6 +731,7 @@ describe("useRow", () => {
     })
     expect(card.last().editable).toBe(false)
     expect(core.writable(TASK, key(1))).toBe("hidden")
+    expect(card.last().writable).toBe("hidden")
   })
 
   /** A mounted card of task 1, editable before the case changes one fact. */
@@ -745,7 +759,7 @@ describe("useRow", () => {
   }
 
   const versionOf = (row: RowView | undefined) =>
-    row === undefined || row.state === "removed" ? 0 : row.version
+    row === undefined || !("version" in row) ? 0 : row.version
 
   it("is not editable while the row carries a stale mark, and nothing else", async () => {
     const { core, card } = await editableCard()
@@ -755,11 +769,44 @@ describe("useRow", () => {
     })
     const shown = card.last()
     expect(shown.row).toMatchObject({ stale: true, staleFields: [] })
-    expect(shown.row).not.toHaveProperty("hidden")
+    expect(shown.row).not.toMatchObject({ state: "hidden" })
     expect(shown.needsRefresh).toBe(false)
     expect(shown.isStale).toBe(false)
     expect(shown.editable).toBe(false)
     expect(core.writable(TASK, key(1))).toBe("stale-row")
+    expect(card.last().writable).toBe("stale-row")
+  })
+
+  it("answers stale-client after a direct dispose of the held runtime (§5.4)", async () => {
+    const { runtime, card } = await editableCard()
+    // Тримач і далі повертає закритий рантайм: живість читається з ядра.
+    act(() => {
+      runtime.dispose()
+    })
+    const shown = card.last()
+    expect(shown.writable).toBe("stale-client")
+    expect(shown.fieldWritable("title")).toBe("stale-client")
+    expect(shown.editable).toBe(false)
+  })
+
+  it("writable and fieldWritable give one answer after hide, then a stale mark (§5.4)", async () => {
+    const { core, card } = await editableCard()
+    const version = versionOf(card.last().row)
+    act(() => {
+      core.commit((w) => w.hide(TASK, [key(1)]), core.token())
+    })
+    const hidden = card.last()
+    expect(hidden.writable).toBe("hidden")
+    expect(hidden.fieldWritable("title")).toBe("hidden")
+    act(() => {
+      core.commit((w) => w.markStale(TASK, [key(1)], version + 1), core.token())
+    })
+    // Позначка застарілості — новий результат хука тієї самої форми `hidden`.
+    const stale = card.last()
+    expect(stale).not.toBe(hidden)
+    expect(stale.row).toMatchObject({ state: "hidden" })
+    expect(stale.writable).toBe("stale-row")
+    expect(stale.fieldWritable("title")).toBe(stale.writable)
   })
 
   it("is not editable while the object is marked stale-client, and nothing else", async () => {
@@ -776,10 +823,11 @@ describe("useRow", () => {
     expect(shown.isStale).toBe(true)
     // Несумісний клієнт ховає рядок (ядро даних «Звірка сумісності й контракт
     // сесії»): UI не читає його значень.
-    expect(shown.row).toMatchObject({ hidden: true })
+    expect(shown.row).toMatchObject({ state: "hidden" })
     expect(shown.needsRefresh).toBe(false)
     expect(shown.editable).toBe(false)
     expect(core.writable(TASK, key(1))).toBe("stale-client")
+    expect(card.last().writable).toBe("stale-client")
   })
 
   it("is not editable while a field is stale, and nothing else", async () => {
@@ -802,8 +850,8 @@ describe("useRow", () => {
     })
     const shown = card.last()
     expect(shown.row).toMatchObject({ staleFields: ["notes"] })
-    expect(shown.row).not.toHaveProperty("stale")
-    expect(shown.row).not.toHaveProperty("hidden")
+    expect(shown.row).toMatchObject({ stale: false })
+    expect(shown.row).not.toMatchObject({ state: "hidden" })
     expect(shown.needsRefresh).toBe(false)
     expect(shown.isStale).toBe(false)
     expect(shown.editable).toBe(false)
@@ -811,6 +859,13 @@ describe("useRow", () => {
     expect(core.writable(TASK, key(1), "title")).toBe("ok")
     expect(core.writable(TASK, key(1), "notes")).toBe("stale-field")
     expect(core.writable(TASK, key(1))).toBe("stale-field")
+    expect(shown.writable).toBe("stale-field")
+    expect(shown.fieldWritable("title")).toBe("ok")
+    expect(shown.fieldWritable("notes")).toBe("stale-field")
+    // Той самий знімок — та сама функція.
+    const stable = card.last().fieldWritable
+    card.rerender()
+    expect(card.last().fieldWritable).toBe(stable)
   })
 
   it("is not editable while a view needsRefresh, and nothing else", async () => {
@@ -824,10 +879,11 @@ describe("useRow", () => {
     const shown = card.last()
     expect(shown.needsRefresh).toBe(true)
     expect(shown.row).toMatchObject({ state: "synced", staleFields: [] })
-    expect(shown.row).not.toHaveProperty("stale")
+    expect(shown.row).toMatchObject({ stale: false })
     expect(shown.isStale).toBe(false)
     expect(shown.editable).toBe(false)
     expect(core.writable(TASK, key(1))).toBe("needs-refresh")
+    expect(card.last().writable).toBe("needs-refresh")
   })
 
   it("is not editable once the row is removed, and writable has the answer", async () => {
@@ -845,6 +901,7 @@ describe("useRow", () => {
     expect(card.last().row).toMatchObject({ state: "removed" })
     expect(card.last().editable).toBe(false)
     expect(core.writable(TASK, key(1))).toBe("removed")
+    expect(card.last().writable).toBe("removed")
   })
 
   it("refresh re-reads the header and the sections, needsRefresh clears after the answer", async () => {
@@ -885,6 +942,19 @@ describe("useRow", () => {
     act(() => runtime.dispose())
     expect(card.last().status).toBe("purged")
     expect(card.last().reason).toBe("disposed")
+    expect(card.last().editable).toBe(false)
+  })
+
+  it("answers stale-client, for a field too, while the holder has no runtime", async () => {
+    const { fake, runtime } = makeRuntime()
+    seed(fake, 1, 1)
+    const holder = createRuntimeHolder(runtime)
+    const card = mount(holder, () => useRow({ object: TASK, id: key(1) }))
+    await flush()
+    expect(card.last().writable).toBe("ok")
+    act(() => holder.replace(undefined))
+    expect(card.last().writable).toBe("stale-client")
+    expect(card.last().fieldWritable("title")).toBe("stale-client")
     expect(card.last().editable).toBe(false)
   })
 })
@@ -958,19 +1028,26 @@ describe("useCan", () => {
     const probe = mount(createRuntimeHolder(runtime), () =>
       useCan("read", TASK, { scope: S })
     )
-    expect(probe.frames).toEqual(["unknown"])
+    // Перший кадр — уже як після підписки: хук сам поставить вимогу знімка
+    // (§5.5, рішення архітекторки до Р-870-6).
+    expect(probe.frames).toEqual(["awaiting-snapshot"])
+    expect(runtime.can("read", TASK, { scope: S })).toBe("awaiting-snapshot")
     // Перший утримувач без знімка читає його сам.
     await flush()
-    expect(probe.frames).toEqual(["unknown", true])
+    expect(probe.frames).toEqual(["awaiting-snapshot", "allowed"])
     grant(fake, snapshotOf([right(), right({ action: "update" })]))
     await reread(core)
     expect(core.rights()?.rightsVersion).toBe(fake.rightsVersion)
     // Заміна знімка без зміни відповіді — 0 рендерів.
-    expect(probe.frames).toEqual(["unknown", true])
+    expect(probe.frames).toEqual(["awaiting-snapshot", "allowed"])
     grant(fake, snapshotOf([right({ extent: "own" })]))
     await reread(core)
-    expect(probe.frames).toEqual(["unknown", true, "unknown"])
-    expect(runtime.can("read", TASK, { scope: S })).toBe("unknown")
+    expect(probe.frames).toEqual([
+      "awaiting-snapshot",
+      "allowed",
+      "server-decides",
+    ])
+    expect(runtime.can("read", TASK, { scope: S })).toBe("server-decides")
     expect(fake.rightsReads).toHaveLength(3)
   })
 
@@ -982,7 +1059,7 @@ describe("useCan", () => {
       { strict: true }
     )
     await flush()
-    expect(probe.last()).toBe(true)
+    expect(probe.last()).toBe("allowed")
     expect(fake.rightsReads).toEqual([undefined])
     expect(fake.requests).toEqual([1])
   })
@@ -997,7 +1074,7 @@ describe("useCan", () => {
     )
     probe.rerender()
     probe.rerender()
-    expect(probe.frames).toEqual([true, true, true])
+    expect(probe.frames).toEqual(["allowed", "allowed", "allowed"])
     expect(subscribe).toHaveBeenCalledTimes(1)
   })
 
@@ -1009,7 +1086,7 @@ describe("useCan", () => {
     const list = mount(holder, () => useRows({ object: TASK }))
     await flush()
     expect(list.last().rows).toHaveLength(2)
-    expect(can.last()).toBe(true)
+    expect(can.last()).toBe("allowed")
     expect(fake.rightsReads).toEqual([undefined])
   })
 
@@ -1024,7 +1101,7 @@ describe("useCan", () => {
         children: createElement(Answer),
       })
     )
-    expect(html).toBe("true")
+    expect(html).toBe("allowed")
   })
 
   it("dehydrate → hydrate: the client answers as the HTML, with no commit after the hydration (§6.6)", async () => {
@@ -1038,7 +1115,7 @@ describe("useCan", () => {
         children: createElement(Answer),
       })
     )
-    expect(html).toBe("true")
+    expect(html).toBe("allowed")
     const snapshot = JSON.parse(JSON.stringify(server.runtime.dehydrate()))
 
     const client = rightsRuntime()
@@ -1071,11 +1148,93 @@ describe("useCan", () => {
       await settle()
     })
     expect(errors).toEqual([])
-    expect(frames).toEqual(["true"])
-    expect(container.textContent).toBe("true")
+    expect(frames).toEqual(["allowed"])
+    expect(container.textContent).toBe("allowed")
     // Звірка підтвердила той самий знімок `known`, без заміни.
     expect(client.fake.rightsReads).toEqual([server.fake.rightsVersion])
     act(() => root!.unmount())
+  })
+
+  // Спека станів хоста §5.5 «SSR і кадр гідратації», І-870-5: читання прав
+  // заплановане гідратацією, тож «вирішить знімок» чекає на обох боках.
+  it("without a rights snapshot the server and the hydration frame both await it, also when the server read failed; endHydration goes straight to the snapshot", async () => {
+    const server = rightsRuntime()
+    server.fake.rightsError = { code: "command.unavailable" }
+    server.core.requestRights()
+    await settle()
+    expect(server.core.rights()).toBeUndefined()
+    const Answer = () => String(useCan("read", TASK, { scope: S }))
+    const html = renderToString(
+      createElement(DataRuntimeProvider, {
+        holder: createRuntimeHolder(server.runtime),
+        children: createElement(Answer),
+      })
+    )
+    expect(html).toBe("awaiting-snapshot")
+    // Поза гідратацією без підписника читання немає — суд бази.
+    expect(server.runtime.can("read", TASK, { scope: S })).toBe(
+      "server-decides"
+    )
+    const snapshot = JSON.parse(JSON.stringify(server.runtime.dehydrate()))
+
+    const client = rightsRuntime()
+    client.runtime.hydrate(snapshot)
+    // Між `hydrate` і `endHydration` читання заплановане й без підписника.
+    expect(client.runtime.can("read", TASK, { scope: S })).toBe(
+      "awaiting-snapshot"
+    )
+    const frames: string[] = []
+    const Probe = () => {
+      const answer = String(useCan("read", TASK, { scope: S }))
+      frames.push(answer)
+      return answer
+    }
+    const container = document.createElement("div")
+    container.innerHTML = html
+    const errors: unknown[] = []
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    client.fake.holdRights = true
+    await act(async () => {
+      root = hydrateRoot(
+        container,
+        createElement(DataRuntimeProvider, {
+          holder: createRuntimeHolder(client.runtime),
+          children: createElement(Probe),
+        }),
+        { onRecoverableError: (error) => errors.push(error) }
+      )
+      await settle()
+    })
+    expect(errors).toEqual([])
+    expect(frames).toEqual(["awaiting-snapshot"])
+    await act(async () => {
+      client.runtime.endHydration()
+      await settle()
+    })
+    expect(frames).toEqual(["awaiting-snapshot"])
+    client.fake.releaseRights()
+    await flush()
+    // «Вимкнена → за знімком», без проміжного `server-decides`.
+    expect(frames).toEqual(["awaiting-snapshot", "allowed"])
+    expect(container.textContent).toBe("allowed")
+    act(() => root!.unmount())
+  })
+
+  it("a catalog without rightsSnapshot: the server render does not await a snapshot", () => {
+    const { runtime } = makeRuntime({
+      objects: [
+        { ...OBJECTS[0]!, rights: catalogRights() },
+        ...OBJECTS.slice(1),
+      ],
+    })
+    const Answer = () => String(useCan("read", TASK, { scope: S }))
+    const html = renderToString(
+      createElement(DataRuntimeProvider, {
+        holder: createRuntimeHolder(runtime),
+        children: createElement(Answer),
+      })
+    )
+    expect(html).toBe("server-decides")
   })
 
   it("a snapshot of another subject brings no rights into the runtime", async () => {
@@ -1090,27 +1249,91 @@ describe("useCan", () => {
         meta: { subject: "another-user" },
       })
     ).toThrow(TypeError)
-    expect(client.runtime.can("read", TASK, { scope: S })).toBe("unknown")
+    expect(client.runtime.can("read", TASK, { scope: S })).toBe(
+      "server-decides"
+    )
     expect(client.core.rights()).toBeUndefined()
   })
 
-  it("unknown once the runtime is disposed, and without a runtime in the holder", async () => {
+  it("server-decides once the runtime is disposed, and without a runtime in the holder", async () => {
     const { runtime, core } = rightsRuntime()
     core.requestRights()
     await settle()
     const holder = createRuntimeHolder(runtime)
     const probe = mount(holder, () => useCan("read", TASK, { scope: S }))
-    expect(probe.last()).toBe(true)
+    expect(probe.last()).toBe("allowed")
     // Тримач ще тримає рантайм: відповідь міняє сповіщення закриття.
     act(() => runtime.dispose())
-    expect(probe.last()).toBe("unknown")
+    expect(probe.last()).toBe("server-decides")
     act(() => holder.replace(undefined))
-    expect(probe.last()).toBe("unknown")
+    expect(probe.last()).toBe("server-decides")
   })
 
   describe("with fake timers", () => {
     afterEach(() => {
       vi.useRealTimers()
+    })
+
+    // Спека станів хоста §5.5 «Сповіщення», І-870-4: змонтований хук сам
+    // проходить очікування, суд бази після вичерпаного бюджету й нове
+    // очікування на наступному читанні.
+    it("a mounted useCan goes awaiting-snapshot → server-decides → awaiting-snapshot with no foreign render", async () => {
+      vi.useFakeTimers()
+      const { fake, runtime, core } = rightsRuntime()
+      fake.rightsError = { code: "command.unavailable" }
+      const probe = mount(createRuntimeHolder(runtime), () =>
+        useCan("read", TASK, { scope: S })
+      )
+      // Повтори вимоги (0,5 + 1 + 2 с) до вичерпання бюджету.
+      for (let i = 0; i < 50; i++)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(200)
+          await settle()
+        })
+      expect(fake.rightsReads).toHaveLength(4)
+      expect(probe.frames).toEqual(["awaiting-snapshot", "server-decides"])
+      fake.rightsError = undefined
+      fake.holdRights = true
+      act(() => core.requestRights())
+      expect(probe.frames.at(-1)).toBe("awaiting-snapshot")
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10)
+        await settle()
+      })
+      expect(fake.rightsReads).toHaveLength(5)
+      fake.releaseRights()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10)
+        await settle()
+      })
+      expect(probe.frames).toEqual([
+        "awaiting-snapshot",
+        "server-decides",
+        "awaiting-snapshot",
+        "allowed",
+      ])
+    })
+
+    it("a hook mounted over a spent retry budget answers server-decides from its first frame", async () => {
+      vi.useFakeTimers()
+      const { fake, runtime } = rightsRuntime()
+      fake.rightsError = { code: "command.unavailable" }
+      runtime.onRightsChange(() => {})
+      for (let i = 0; i < 50; i++)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(200)
+          await settle()
+        })
+      expect(fake.rightsReads).toHaveLength(4)
+      expect(runtime.can("read", TASK, { scope: S })).toBe("server-decides")
+      const probe = mount(createRuntimeHolder(runtime), () =>
+        useCan("read", TASK, { scope: S })
+      )
+      await flush()
+      // Перший кадр дорівнює значенню після підписки: вимога вже стоїть
+      // вичерпаною, підписка нового читання не ставить.
+      expect(probe.frames).toEqual(["server-decides"])
+      expect(fake.rightsReads).toHaveLength(4)
     })
 
     it("holds the snapshot interval with no rows in the store; unmount drops it", async () => {

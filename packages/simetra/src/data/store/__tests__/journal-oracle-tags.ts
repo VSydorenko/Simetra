@@ -13,6 +13,7 @@ import {
   type JournalFacts,
 } from "./journal-oracle-runner"
 import type { Act } from "./journal-oracle-steps"
+import { isValued } from "./core-support"
 
 /*
  * Кроки моделі журналу (спека #810 §5.8, §5.14) на їхніх суб'єктах: кожен
@@ -306,8 +307,7 @@ export function countAct(
   const rowNow = facts.rowOf(c.key)
   const serverOf = (row: ActionSnapshot["row"]) =>
     row === undefined ||
-    row.state === "removed" ||
-    row.hidden === true ||
+    !isValued(row) ||
     field === undefined ||
     !Object.hasOwn(row.values, field)
       ? undefined

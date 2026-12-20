@@ -33,6 +33,7 @@ import {
   setup,
   taskValues,
   watch,
+  isValued,
 } from "./core-support"
 
 /*
@@ -85,9 +86,7 @@ const stateOf = (snapshot: ViewSnapshot, n: number) =>
 
 const valueOf = (snapshot: ViewSnapshot, n: number, field: string) => {
   const row = snapshot.rows.find((r) => r.key === key(n))
-  return row === undefined || row.state === "removed"
-    ? undefined
-    : row.values[field]
+  return row === undefined || !isValued(row) ? undefined : row.values[field]
 }
 
 beforeEach(() => {
@@ -265,11 +264,8 @@ describe("Writer", () => {
     const version = fake.edit(TASK, key(1), { title: "fresh" })
     const from = fake.requests.length
     write(core, (w) => w.hideByHorizon(TASK, [key(1), key(2)]))
-    expect(view.getSnapshot().rows[0]).toMatchObject({
-      state: "stale",
-      hidden: true,
-      values: {},
-    })
+    // Горизонт дає варіант `hidden` (§5.1): лише ключ і стан.
+    expect(view.getSnapshot().rows[0]).toEqual({ key: key(1), state: "hidden" })
     await settle()
     // Прочитано лише ключ з рядком у сховищі, без мінімальної версії.
     expect(fake.requests.length - from).toBe(1)
@@ -809,9 +805,9 @@ describe("purge", () => {
       )
     )
     const hidden = view.getSnapshot().rows[0]!
-    expect(hidden).toMatchObject({ state: "stale" })
-    // toMatchObject пропустив би будь-який об'єкт: значення мають бути порожні.
-    expect(hidden.state !== "removed" && hidden.values).toEqual({})
+    // Варіант `hidden` (§5.1): лише ключ і стан, жодного значення чи факту рядка.
+    expect(hidden).toMatchObject({ state: "hidden" })
+    expect(Object.keys(hidden).sort()).toEqual(["key", "state"])
     expect(log).toContainEqual({
       kind: "horizon-hidden",
       object: TASK,
@@ -971,7 +967,7 @@ describe("purge", () => {
     vi.advanceTimersByTime(RELEASE)
     first.answer()
     await settle()
-    expect(handle.getSnapshot().rows[0]).toMatchObject({ state: "stale" })
+    expect(handle.getSnapshot().rows[0]).toMatchObject({ state: "hidden" })
     const tail = fake.take()
     write(core, (w) => w.purge(TASK, { keys: [key(77)] }))
     holding = false
@@ -1499,10 +1495,7 @@ describe("revalidate", () => {
     const orgsOf = () =>
       full
         .getSnapshot()
-        .rows.map((r) => [
-          r.key,
-          r.state === "removed" ? undefined : r.refs?.org?.key,
-        ])
+        .rows.map((r) => [r.key, !isValued(r) ? undefined : r.refs?.org?.key])
     const before = orgsOf()
     expect(before).toContainEqual([key(2), o2])
     fake.take().answer()

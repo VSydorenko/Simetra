@@ -18,6 +18,7 @@ import {
   setup,
   taskValues,
   watch,
+  isValued,
 } from "./core-support"
 
 const EA = "a".repeat(64)
@@ -68,7 +69,7 @@ const markersOnly = (read: FakeReadLog) =>
 
 /** The key of the `org` target a row shows, `null` for an empty `refs`. */
 const orgOf = (row: RowView) =>
-  row.state === "removed" ? undefined : (row.refs?.org?.key ?? null)
+  !isValued(row) ? undefined : (row.refs?.org?.key ?? null)
 
 const orgRow = (core: ReturnType<typeof setup>["core"], k: Key) =>
   coreInternals(core).objects.get(ORG)!.rows.get(k)

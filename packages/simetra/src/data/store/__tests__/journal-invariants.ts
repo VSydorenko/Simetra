@@ -11,6 +11,7 @@ import {
   type Tri,
   type Unknown,
 } from "./journal-facts"
+import { mutationOf, isValued, type AnyMutationStatus } from "./core-support"
 import type { Key, MutationStatus, RowView, Values } from "../types"
 
 /*
@@ -134,7 +135,7 @@ export interface JudgedCall {
   readonly accepted: () => boolean
   /** Refused `data.journal-full` before the journal. */
   readonly full: () => boolean
-  readonly status: () => MutationStatus | undefined
+  readonly status: () => AnyMutationStatus | undefined
   /** In the journal now: in flight, or a refusal with the journal's actions. */
   readonly inJournal: () => boolean
   /** Whether its fields were erased while it was in the journal: the classifier's fact. */
@@ -527,10 +528,7 @@ const cellOf = (
 
 /** `server` (§5.3): the field of the row the view shows; none — not shown. */
 export const serverOf = (row: RowView | undefined, field: string) =>
-  row === undefined ||
-  row.state === "removed" ||
-  row.hidden === true ||
-  !Object.hasOwn(row.values, field)
+  row === undefined || !isValued(row) || !Object.hasOwn(row.values, field)
     ? undefined
     : { value: row.values[field] }
 
@@ -579,7 +577,7 @@ export function judgeActions(
     // «Повторити» — лише над рядком не прихованим і не `removed` (§5.3); без
     // рядка у вигляді його не видно, тож тоді `retry` не судиться.
     const hiddenRow =
-      row !== undefined && (row.state === "removed" || row.hidden === true)
+      row !== undefined && (row.state === "removed" || row.state === "hidden")
     if (hiddenRow) want.delete("retry")
     const unjudgedRetry =
       row === undefined && status.state === "failed" && !erased
@@ -656,7 +654,7 @@ export function judgeSurface(
   verdict: Verdict
 ) {
   for (const k of keys) {
-    const shown = rowOf(k)?.mutation
+    const shown = mutationOf(rowOf(k))
     if (shown === undefined) continue
     const owner = calls.find((c) => c.key === k && c.status()?.id === shown.id)
     const state = owner?.status()?.state

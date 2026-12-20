@@ -14,7 +14,11 @@ export function refPresentation(
 ): string {
   if (row === null || row.state === "removed") return ""
   const attribute = target.presentation?.attribute
-  const value = attribute === undefined ? undefined : row.values[attribute]
+  // Схований рядок значень не несе: показ — ключ, як і без значення.
+  const value =
+    attribute === undefined || row.state === "hidden"
+      ? undefined
+      : row.values[attribute]
   // Колонка може бути порожньою (`''` чи `NULL`): тоді посилання не мало б
   // жодного тексту, тож показується ключ.
   return typeof value === "string" && value !== "" ? value : row.key

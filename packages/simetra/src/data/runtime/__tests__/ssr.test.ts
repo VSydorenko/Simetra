@@ -743,8 +743,13 @@ describe("a stale-client object is closed until reload (client-data «Звірк
         expect(snap.isStale).toBe(true)
         expect(snap.rows.length).toBeGreaterThan(0)
         for (const row of snap.rows) {
-          expect(row).toMatchObject({ state: "stale", hidden: true })
-          expect(Object.keys((row as { values: object }).values)).toEqual([])
+          // Варіант `hidden` (§5.1): лише ключ, стан і мутація — без значень.
+          expect(row.state).toBe("hidden")
+          expect(
+            Object.keys(row)
+              .filter((name) => name !== "mutation")
+              .sort()
+          ).toEqual(["key", "state"])
         }
       }
       const section = views.lines.getSnapshot()
@@ -778,7 +783,7 @@ describe("a stale-client object is closed until reload (client-data «Звірк
       for (const handle of [views.card, views.list, views.lines]) {
         expect(handle.getSnapshot().isStale).toBe(true)
         for (const row of handle.getSnapshot().rows)
-          expect(row).toMatchObject({ hidden: true })
+          expect(row).toMatchObject({ state: "hidden" })
       }
       expect(onStaleClient).toHaveBeenCalledTimes(1)
       // Другий запис не доходить до транспорту.

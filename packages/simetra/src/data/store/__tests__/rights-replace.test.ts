@@ -1,12 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { CatalogEntry, RightsRow, RightsSnapshot } from "simetra/model"
+import {
+  channelTopic,
+  type CatalogEntry,
+  type RightsRow,
+  type RightsSnapshot,
+} from "simetra/model"
 import type { ServerPort } from "../source"
 import {
   SCOPE_KIND_ID,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { coreInternals, type CoreSession } from "../core"
+import { answerOf, type CanAnswer, type CanOptions } from "../rights"
+import { DISCARDS_MAX } from "../session"
+import { MIN_VERSION_RETRIES } from "../sync/retry-budget"
 import type { FakeSource } from "../testing/fake-source"
+import {
+  createFakeSignalTransport,
+  type FakeSignalTransport,
+} from "../testing/fake-signal-transport"
 import type { CoreLimits, ServerRow, ViewSpec } from "../types"
 import {
   ORG,
@@ -25,6 +37,7 @@ import {
   task,
   taskValues,
   watch,
+  isValued,
 } from "./core-support"
 
 /*
@@ -74,6 +87,11 @@ function grant(fake: FakeSource, snapshot: RightsSnapshot) {
   fake.rightsVersion = (++versions).toString(16).padStart(64, "0")
 }
 
+// Епохи версій фейкового сервера: перемикання A → B, далі відповіді A
+// відкидаються.
+const EA = "a".repeat(64)
+const EB = "b".repeat(64)
+
 const BOTH = () => snapshotOf([readRow(S), readRow(T)])
 const ONLY_T = () => snapshotOf([readRow(T)])
 /** Ширше лише для організацій: зріз фактів задачі той самий. */
@@ -120,6 +138,14 @@ const readsOfKey = (fake: FakeSource, n: number) =>
       (r.query !== undefined && "id" in r.query && r.query.id === key(n)) ||
       (r.query !== undefined && "owner" in r.query && r.query.owner === key(n))
   )
+
+/** The answer layer over the internal answer of the core (host states spec §5.5). */
+const canOf = (
+  core: CoreSession,
+  action: string,
+  object: string,
+  options?: CanOptions
+): CanAnswer => answerOf(core.can(action, object, options))
 
 /** Applies the first snapshot (a packet of its own) and lets it settle. */
 async function firstSnapshot(core: CoreSession) {
@@ -213,7 +239,7 @@ describe("the pass on a snapshot replacement", () => {
       ORG,
       S,
       {},
-      { expectedVersion: row.state === "removed" ? 0 : row.version }
+      { expectedVersion: !isValued(row) ? 0 : row.version }
     )
     expect(inspect.mutations()).toMatchObject([{ key: S, erased: false }])
     expect(list.getSnapshot().rows[0]).toMatchObject({
@@ -1187,8 +1213,7 @@ describe("narrowing", () => {
     handle
       .getSnapshot()
       .rows.some(
-        (r) =>
-          r.key === key(n) && r.state !== "removed" && r.hidden === undefined
+        (r) => r.key === key(n) && r.state !== "removed" && r.state !== "hidden"
       )
 
   const DIM = "00000000-0000-4000-8000-0000000000d1"
@@ -1436,7 +1461,7 @@ describe("narrowing", () => {
     await settle()
     const ref = () => {
       const row = list.getSnapshot().rows[0]
-      const target = row?.state === "removed" ? undefined : row?.refs?.org
+      const target = !isValued(row) ? undefined : row?.refs?.org
       return target === null || target === undefined ? undefined : target
     }
     const shown = () => {
@@ -1444,7 +1469,7 @@ describe("narrowing", () => {
       return (
         target !== undefined &&
         target.state !== "removed" &&
-        target.hidden === undefined
+        target.state !== "hidden"
       )
     }
     expect(shown()).toBe(true)
@@ -1478,7 +1503,7 @@ describe("narrowing", () => {
       status: "ready",
       rows: [{ key: S, state: "synced" }],
     })
-    expect(hidden.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+    expect(hidden.getSnapshot().rows[0]).not.toMatchObject({ state: "hidden" })
   })
 
   it("re-reads a view once when one snapshot narrows its object and its include target", async () => {
@@ -1568,7 +1593,7 @@ describe("narrowing", () => {
     expect(fake.requests.slice(requests)).toHaveLength(1)
     expect(seen).toHaveLength(frames)
     expect(inspect.serviceSizes().hidden).toBe(sizes.hidden)
-    expect(view.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+    expect(view.getSnapshot().rows[0]).not.toMatchObject({ state: "hidden" })
   })
 
   it("hides N keys of one object with one request", async () => {
@@ -1600,7 +1625,7 @@ describe("narrowing", () => {
       h.fake.take((r) => r === read).fail("command.unavailable")
     h.fake.hold = undefined
     await settle()
-    expect(view.getSnapshot().rows[0]).toMatchObject({ hidden: true })
+    expect(view.getSnapshot().rows[0]).toMatchObject({ state: "hidden" })
     expect(
       h.inspect
         .sync()
@@ -1612,7 +1637,7 @@ describe("narrowing", () => {
     await settle()
     expect(readsOf(h.fake, TASK).length).toBeGreaterThan(reads)
     expect(view.getSnapshot().rows[0]).toMatchObject({ state: "synced" })
-    expect(view.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+    expect(view.getSnapshot().rows[0]).not.toMatchObject({ state: "hidden" })
   })
 })
 
@@ -1624,8 +1649,7 @@ describe("reads in flight during a narrowing", () => {
     handle
       .getSnapshot()
       .rows.some(
-        (r) =>
-          r.key === key(n) && r.state !== "removed" && r.hidden === undefined
+        (r) => r.key === key(n) && r.state !== "removed" && r.state !== "hidden"
       )
 
   /** A loaded full list of tasks whose refresh is held from now on. */
@@ -1806,7 +1830,7 @@ describe("reads in flight during a narrowing", () => {
     const { unsubscribe } = watch(handle)
     await settle()
     const row = handle.getSnapshot().rows[0]!
-    const version = row.state === "removed" ? 0 : row.version
+    const version = !isValued(row) ? 0 : row.version
     unsubscribe()
     await vi.advanceTimersByTimeAsync(5_000)
     await settle()
@@ -1825,7 +1849,7 @@ describe("reads in flight during a narrowing", () => {
     port.release()
     const result = await settled
     await settle()
-    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(result).toEqual({ ok: true, key: key(1), rows: [undefined] })
     expect(rowsOf(h.core).get(key(1))).toBeUndefined()
   })
 })
@@ -1841,8 +1865,7 @@ describe("narrowing tombstones past tombstonesMax", () => {
     handle
       .getSnapshot()
       .rows.some(
-        (r) =>
-          r.key === key(n) && r.state !== "removed" && r.hidden === undefined
+        (r) => r.key === key(n) && r.state !== "removed" && r.state !== "hidden"
       )
 
   it.each([
@@ -1888,7 +1911,7 @@ describe("narrowing tombstones past tombstonesMax", () => {
       frames.seen.some((snapshot) =>
         snapshot.rows.some(
           (r) =>
-            r.key === key(2) && r.state !== "removed" && r.hidden === undefined
+            r.key === key(2) && r.state !== "removed" && r.state !== "hidden"
         )
       )
     ).toBe(false)
@@ -1941,16 +1964,14 @@ describe("the first snapshot", () => {
     expect(core.rights()).toBeDefined()
     const target = () => {
       const row = list.getSnapshot().rows[0]
-      return row === undefined || row.state === "removed"
-        ? undefined
-        : row.refs?.org
+      return row === undefined || !isValued(row) ? undefined : row.refs?.org
     }
-    expect(target()).toMatchObject({ key: S, hidden: true })
+    expect(target()).toMatchObject({ key: S, state: "hidden" })
     fake.hold = undefined
     fake.deliverAll()
     await settle()
     expect(target()).toMatchObject({ key: S, state: "synced" })
-    expect(target()).not.toHaveProperty("hidden")
+    expect(target()).not.toMatchObject({ state: "hidden" })
   })
 
   it("re-reads nothing when the first packet is one request", async () => {
@@ -2007,7 +2028,7 @@ describe("a change of the user", () => {
     expect(
       seen.some((snapshot) =>
         snapshot.rows.some(
-          (row) => row.state !== "removed" && row.values.title === "other user"
+          (row) => isValued(row) && row.values.title === "other user"
         )
       )
     ).toBe(false)
@@ -2093,9 +2114,15 @@ describe("the root create exception (§6.2 rule 4)", () => {
   async function opened(
     taskEntry: CatalogEntry = taskR,
     extra: readonly CatalogEntry[] = [],
-    limits?: Partial<CoreLimits>
+    limits?: Partial<CoreLimits>,
+    signals?: FakeSignalTransport
   ) {
-    const port: { hold: boolean; release: () => void } = {
+    const port: {
+      hold: boolean
+      release: () => void
+      /** Rewrites the `run` answer of the fake (`rows`, `changes`). */
+      transform?: (value: Record<string, unknown>) => unknown
+    } = {
       hold: false,
       release: () => {},
     }
@@ -2103,6 +2130,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
       rightsSnapshot: true,
       objects: [taskEntry, orgRoot, ...extra],
       ...(limits === undefined ? {} : { limits }),
+      ...(signals === undefined ? {} : { signals, now: () => Date.now() }),
       // Власний запис фейк відповідає лише з епохою версій.
       epoch: "e".repeat(64),
       server: (fake): ServerPort => ({
@@ -2110,7 +2138,10 @@ describe("the root create exception (§6.2 rule 4)", () => {
         run: async (request) => {
           if (port.hold)
             await new Promise<void>((resolve) => (port.release = resolve))
-          return fake.server.run(request)
+          const value = await fake.server.run(request)
+          return port.transform === undefined
+            ? value
+            : port.transform(value as Record<string, unknown>)
         },
       }),
     })
@@ -2231,7 +2262,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     expect(rowsOf(h.core).get(key(2))).toBeDefined()
   })
 
-  it("can answers unknown for R in the window and notifies on its set and on the known lift", async () => {
+  it("can awaits the snapshot for R in the window and notifies on its set and on the known lift", async () => {
     const h = await opened()
     let calls = 0
     // Слухач host-а пише в ядро: сповіщення всередині `commit` осідання
@@ -2243,14 +2274,53 @@ describe("the root create exception (§6.2 rule 4)", () => {
     h.fake.holdRights = true
     const r = await createRoot(h)
     // R ще не в `scopeSets`: без винятку відповідь була б `false`.
-    expect(h.core.can("read", ORG, { scope: r })).toBe("unknown")
-    expect(calls).toBe(1)
+    // Вимога знімка після осідання кореня стоїть: R чекає знімка.
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
+    // Виняток і вимога знімка — одне сповіщення на flush осідання; старт
+    // польоту `rights` після `commit` — друге (Р-870-7).
+    expect(calls).toBe(2)
     expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
     h.fake.releaseRights()
     await settle()
     // Підтвердження `known` без заміни знімає виняток: R поза `scopeSets`.
-    expect(h.core.can("read", ORG, { scope: r })).toBe(false)
-    expect(calls).toBe(2)
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("denied")
+    // Зняття винятку й звільнення місця польоту.
+    expect(calls).toBe(4)
+    expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
+  })
+
+  // Спека станів хоста §5.5 «Кінець очікування», Р-870-7: вимога сигналу
+  // прав поновлює вичерпаний бюджет — R знову чекає знімка одразу, ще до
+  // польоту після джитера.
+  it("a rights signal after a spent budget awaits the snapshot for R at once", async () => {
+    const transport = createFakeSignalTransport()
+    const h = await opened(taskR, [], undefined, transport)
+    const seen: CanAnswer[] = []
+    h.fake.rightsError = { code: "command.unavailable" }
+    const r = await createRoot(h)
+    h.core.onRightsChange(() =>
+      seen.push(canOf(h.core, "read", ORG, { scope: r }))
+    )
+    for (let i = 0; i < 50; i++) {
+      await vi.advanceTimersByTimeAsync(200)
+      await settle()
+    }
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("server-decides")
+    h.fake.rightsError = undefined
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    const reads = h.fake.rightsReads.length
+    const rights = channelTopic({
+      kind: "rights",
+      scopeKindId: SCOPE_KIND_ID,
+      scope: S,
+    })
+    expect(transport.subscribed().get(rights)).toBe(1)
+    transport.emit(rights, {})
+    await settle()
+    // Читання ще не пішло (джитер), а відповідь уже чекає й сповіщена.
+    expect(h.fake.rightsReads).toHaveLength(reads)
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
+    expect(seen.at(-1)).toBe("awaiting-snapshot")
   })
 
   it("can of an unscoped object ignores the scope R of the window", async () => {
@@ -2268,8 +2338,8 @@ describe("the root create exception (§6.2 rule 4)", () => {
     const h = await opened(taskR, [note])
     h.fake.holdRights = true
     const r = await createRoot(h)
-    expect(h.core.can("read", ORG, { scope: r })).toBe("unknown")
-    expect(h.core.can("read", "Catalog.Note", { scope: r })).toBe(false)
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
+    expect(canOf(h.core, "read", "Catalog.Note", { scope: r })).toBe("denied")
   })
 
   it("a snapshot after the settle that carries R keeps its rows", async () => {
@@ -2284,6 +2354,120 @@ describe("the root create exception (§6.2 rule 4)", () => {
       status: "ready",
       rows: [{ key: key(3) }],
     })
+  })
+
+  /**
+   * A root create whose `run` answer carries no `rows` (over the answer
+   * budget) and the `changes` `shape` makes of the one create change of the
+   * root; R is the id of that change, `slot` — the local key of the journal
+   * slot. The rights read after the settle is held. `rows: false` keeps the
+   * answer row.
+   */
+  async function rootAnswered(
+    h: Opened,
+    shape: (change: Record<string, unknown>) => unknown[] = (c) => [c],
+    options: { rows?: boolean } = {}
+  ) {
+    let r: string | undefined
+    h.port.transform = (value) => {
+      const [change] = value.changes as Record<string, unknown>[]
+      r = change!.id as string
+      const rest: Record<string, unknown> = { ...value }
+      if (options.rows !== true) delete rest.rows
+      return { ...rest, changes: shape(change!) }
+    }
+    h.fake.holdRights = true
+    h.port.hold = true
+    const m = h.core.create(ORG, {})
+    await settle()
+    const slot = h.inspect.mutations().find((e) => e.object === ORG)!.key
+    h.port.hold = false
+    h.port.release()
+    const result = await m.settled
+    await settle()
+    expect(result.ok).toBe(true)
+    expect(typeof r).toBe("string")
+    expect(slot).not.toBe(r)
+    return { r: r!, slot, result }
+  }
+  const rootWithoutRow: typeof rootAnswered = async (h, shape, options) => {
+    const answered = await rootAnswered(h, shape, options)
+    expect(answered.result).toMatchObject({ rows: [undefined] })
+    return answered
+  }
+
+  // Спека станів хоста §5.8, рішення архітекторки 19.12: ключ винятку R — id
+  // єдиної зміни `create` кореня з `changes`, і без рядка відповіді.
+  it("a root create answered without rows: R awaits the snapshot, then a snapshot without R denies it", async () => {
+    const h = await opened()
+    const { r, result } = await rootWithoutRow(h)
+    expect(result).toMatchObject({ key: r })
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
+    h.fake.releaseRights()
+    await settle()
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("denied")
+  })
+
+  it("a root create answered without rows: a snapshot after the settle that carries R allows it", async () => {
+    const h = await opened()
+    const { r } = await rootWithoutRow(h)
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
+    grant(h.fake, scopes(S, T, r))
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.snapshot).toEqual(scopes(S, T, r))
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("allowed")
+  })
+
+  const SECOND = "00000000-0000-4000-8000-0000000000f9"
+  const NO_CREATE = (c: Record<string, unknown>): unknown[] => [
+    // Зміна R є, але не `create`: виняток не бере id будь-якої зміни кореня.
+    { ...c, operation: "update" },
+  ]
+  const TWO_CREATES = (c: Record<string, unknown>): unknown[] => [
+    c,
+    { ...c, id: SECOND },
+  ]
+
+  it.each([
+    ["no create change", NO_CREATE],
+    ["two create changes", TWO_CREATES],
+  ])(
+    "a root create answered without rows and with %s of the root: no exception, R, the other id and the slot key stay denied",
+    async (_, shape) => {
+      const h = await opened()
+      const { r, slot, result } = await rootWithoutRow(h, shape)
+      expect(result).toMatchObject({ key: undefined })
+      // Ні id зміни, ні локальний ключ слота журналу винятку не дають.
+      for (const scope of [r, SECOND, slot])
+        expect(canOf(h.core, "read", ORG, { scope })).toBe("denied")
+      h.fake.releaseRights()
+      await settle()
+      for (const scope of [r, SECOND, slot])
+        expect(canOf(h.core, "read", ORG, { scope })).toBe("denied")
+    }
+  )
+
+  // Рядок відповіді є: ключ винятку — ключ рядка, хоч `changes` і не дають
+  // рівно однієї зміни `create` кореня (рішення архітекторки 19.12).
+  it("a root create with its answer row and two create changes of the root: the exception by the row key", async () => {
+    const h = await opened()
+    const { r, slot, result } = await rootAnswered(h, TWO_CREATES, {
+      rows: true,
+    })
+    // Проєкція `key` результату — лише з `changes` (§5.8).
+    expect(result).toMatchObject({
+      key: undefined,
+      rows: [expect.objectContaining({ key: r })],
+    })
+    expect(canOf(h.core, "read", ORG, { scope: r })).toBe("awaiting-snapshot")
+    for (const scope of [SECOND, slot])
+      expect(canOf(h.core, "read", ORG, { scope })).toBe("denied")
+    h.fake.releaseRights()
+    await settle()
+    // Підтвердження `known` без R знімає виняток.
+    for (const scope of [r, SECOND, slot])
+      expect(canOf(h.core, "read", ORG, { scope })).toBe("denied")
   })
 
   it("the own row lands though a snapshot without R was applied while run was in flight (registration before write-back)", async () => {
@@ -2436,7 +2620,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
   it("a narrowing snapshot in the window neither hides the rows of R nor buries its pairs", async () => {
     const h = await opened()
     const { r, child } = await staleBeforeSettle(h, scopes(S))
-    expect(child.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+    expect(child.getSnapshot().rows[0]).not.toMatchObject({ state: "hidden" })
     expect(orgsOf(h.core).get(r)).toBeDefined()
     // Рядок R не ховано: його не перечитано ні хвостом, ні тримачем.
     expect(readsOfKey(h.fake, 3)).toHaveLength(1)
@@ -2456,7 +2640,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     h.fake.hold = (read) => read.object === TASK
     h.fake.releaseRights()
     await settle()
-    expect(child.getSnapshot().rows[0]).toMatchObject({ hidden: true })
+    expect(child.getSnapshot().rows[0]).toMatchObject({ state: "hidden" })
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
@@ -2464,7 +2648,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
       status: "ready",
       rows: [{ key: key(3), state: "synced" }],
     })
-    expect(child.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+    expect(child.getSnapshot().rows[0]).not.toMatchObject({ state: "hidden" })
   })
 
   // Знімок без R, що змінює лише факти організацій: зріз задачі той самий,
@@ -2490,7 +2674,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     h.fake.releaseRights()
     await settle()
     expect(h.core.rights()?.snapshot).toEqual(orgOnly())
-    expect(child.getSnapshot().rows[0]).toMatchObject({ hidden: true })
+    expect(child.getSnapshot().rows[0]).toMatchObject({ state: "hidden" })
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
@@ -2498,7 +2682,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
       status: "ready",
       rows: [{ key: key(3), state: "synced" }],
     })
-    expect(child.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+    expect(child.getSnapshot().rows[0]).not.toMatchObject({ state: "hidden" })
   })
 
   // Те саме на заміні, що знімає R: механізм — `invalidateLoads`
@@ -2663,27 +2847,44 @@ const inspectRows = (core: CoreSession) =>
 // `docs/architecture/client-data.md` «Кеш прав клієнта» «Обчислювач»: грубий
 // `can` ядра читає лише знімок `core.rights()`.
 describe("the coarse can of the core (client-data «Кеш прав клієнта» «Обчислювач»)", () => {
-  it("unknown before the first snapshot; a replacement changes the answer and notifies outside commit", async () => {
+  it("server-decides before the first snapshot without a holder; a replacement changes the answer and notifies outside commit", async () => {
     const h = harness()
-    expect(h.core.can("read", TASK, { scope: S })).toBe("unknown")
-    const seen: (boolean | "unknown")[] = []
+    // Без підписника читання немає: не вічне очікування (§5.5).
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
+    const seen: CanAnswer[] = []
     h.core.onRightsChange(() => {
       // Поза `commit`: слухач може писати ядро.
       h.core.commit(() => {}, h.core.token())
-      seen.push(h.core.can("read", TASK, { scope: S }))
+      seen.push(canOf(h.core, "read", TASK, { scope: S }))
     })
+    // Вимога першого утримувача без знімка — сповіщення одразу.
+    expect(seen).toEqual(["awaiting-snapshot"])
     await firstSnapshot(h.core)
-    expect(seen).toEqual([true])
+    // Старт польоту, заміна знімка, звільнення місця польоту (Р-870-7).
+    expect(seen).toEqual([
+      "awaiting-snapshot",
+      "awaiting-snapshot",
+      "allowed",
+      "allowed",
+    ])
     grant(h.fake, ONLY_T())
     h.core.requestRights()
     await settle()
-    expect(h.core.can("read", TASK, { scope: S })).toBe(false)
-    expect(h.core.can("read", TASK, { scope: T })).toBe(true)
-    expect(seen).toEqual([true, false])
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("denied")
+    expect(canOf(h.core, "read", TASK, { scope: T })).toBe("allowed")
+    expect(seen).toEqual([
+      "awaiting-snapshot",
+      "awaiting-snapshot",
+      "allowed",
+      "allowed",
+      "allowed",
+      "denied",
+      "denied",
+    ])
     expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
   })
 
-  it("an `own` replacement answers unknown; unsubscribe stops the notifications", async () => {
+  it("an `own` replacement answers server-decides; unsubscribe stops the notifications", async () => {
     const h = harness()
     await firstSnapshot(h.core)
     let calls = 0
@@ -2691,13 +2892,14 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     grant(h.fake, ONLY_T_PLUS_OWN())
     h.core.requestRights()
     await settle()
-    expect(calls).toBe(1)
-    expect(h.core.can("read", TASK, { scope: S })).toBe("unknown")
+    // Старт польоту, заміна знімка, звільнення місця польоту (Р-870-7).
+    expect(calls).toBe(3)
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
     off()
     grant(h.fake, BOTH())
     h.core.requestRights()
     await settle()
-    expect(calls).toBe(1)
+    expect(calls).toBe(3)
   })
 
   it("notifies on the close; an object outside the catalog throws", async () => {
@@ -2705,9 +2907,141 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     await firstSnapshot(h.core)
     let calls = 0
     h.core.onRightsChange(() => calls++)
-    expect(h.core.can("read", TASK, { scope: S })).toBe(true)
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("allowed")
     expect(() => h.core.can("read", "Catalog.Nope")).toThrow(TypeError)
     h.core.close("disposed")
     expect(calls).toBe(1)
+  })
+  // Спека станів хоста §5.5 «Кінець очікування», І-870-4: `awaiting-snapshot`
+  // лише поки читання `rights` у польоті чи заплановане.
+  it("a spent retry budget answers server-decides; the next read awaits again, with no foreign notification between", async () => {
+    const h = harness({ now: () => Date.now() })
+    h.fake.rightsError = { code: "command.unavailable" }
+    const seen: CanAnswer[] = []
+    h.core.onRightsChange(() =>
+      seen.push(canOf(h.core, "read", TASK, { scope: S }))
+    )
+    await settle()
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
+    // Повтори вимоги з паузою (0,5 + 1 + 2 с): поки бюджет не вичерпано,
+    // відповідь чекає. Строк знімка (60 с) ще не настав.
+    for (let i = 0; i < 50; i++) {
+      await vi.advanceTimersByTimeAsync(200)
+      await settle()
+    }
+    expect(h.fake.rightsReads).toHaveLength(1 + MIN_VERSION_RETRIES)
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
+    // Кінець очікування сповіщено (звільнення місця польоту), і проміжного
+    // `server-decides` до вичерпання не було.
+    expect(seen.at(-1)).toBe("server-decides")
+    expect(seen.filter((a) => a !== "awaiting-snapshot")).toEqual([
+      "server-decides",
+    ])
+    // Наступне читання (`requestRights`) знову чекає, доки не осяде.
+    h.fake.rightsError = undefined
+    h.fake.holdRights = true
+    const before = seen.length
+    h.core.requestRights()
+    await settle()
+    expect(seen.slice(before)).toEqual(["awaiting-snapshot"])
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
+    h.fake.releaseRights()
+    await settle()
+    expect(seen.at(-1)).toBe("allowed")
+  })
+
+  // Спека станів хоста §5.5 «SSR»: гідратоване ядро вважає читання прав
+  // запланованим — і сповіщає про це утримувача, чий бюджет уже вичерпано.
+  it("hydrate without a rights part awaits the snapshot again and notifies a holder with a spent budget", async () => {
+    const server = harness()
+    // Читання прав сервера не вдалося: знімок рендера без частини `rights`.
+    server.fake.rightsError = { code: "command.unavailable" }
+    seed(server.fake, 1, 1)
+    watch(server.core.view(keys(1)))
+    await settle()
+    const snapshot = JSON.parse(JSON.stringify(server.core.dehydrate()))
+    expect(snapshot.rights).toBeUndefined()
+
+    const h = harness({ now: () => Date.now() })
+    h.fake.rightsError = { code: "command.unavailable" }
+    const seen: CanAnswer[] = []
+    h.core.onRightsChange(() =>
+      seen.push(canOf(h.core, "read", TASK, { scope: S }))
+    )
+    for (let i = 0; i < 50; i++) {
+      await vi.advanceTimersByTimeAsync(200)
+      await settle()
+    }
+    expect(seen.at(-1)).toBe("server-decides")
+    h.core.hydrate(snapshot)
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
+    expect(seen.at(-1)).toBe("awaiting-snapshot")
+  })
+
+  // Спека станів хоста §5.5 «SSR»: гідратація ставить читання прав «з новим
+  // бюджетом» — збій звірки після `endHydration` ще чекає з повтором.
+  it("hydrate renews a spent budget: a failed reconcile still awaits and retries", async () => {
+    const server = harness()
+    server.fake.rightsError = { code: "command.unavailable" }
+    seed(server.fake, 1, 1)
+    watch(server.core.view(keys(1)))
+    await settle()
+    const snapshot = JSON.parse(JSON.stringify(server.core.dehydrate()))
+    expect(snapshot.rights).toBeUndefined()
+
+    const h = harness({ now: () => Date.now() })
+    h.fake.rightsError = { code: "command.unavailable" }
+    h.core.onRightsChange(() => {})
+    for (let i = 0; i < 50; i++) {
+      await vi.advanceTimersByTimeAsync(200)
+      await settle()
+    }
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
+    h.core.hydrate(snapshot)
+    watch(h.core.view(keys(1)))
+    h.core.endHydration()
+    await settle()
+    const reads = h.fake.rightsReads.length
+    // Читання звірки не вдалося: вимога з новим бюджетом чекає повтору.
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
+    await vi.advanceTimersByTimeAsync(1_000)
+    await settle()
+    expect(h.fake.rightsReads.length).toBeGreaterThan(reads)
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
+  })
+
+  it("an unavailable session stops awaiting the snapshot and notifies", async () => {
+    const h = harness({ now: () => Date.now() })
+    seed(h.fake, 1, 2)
+    // Перший пакет несе частину `rights`: її збій лишає ядро без знімка.
+    h.fake.rightsError = { code: "command.unavailable" }
+    h.fake.epoch = EA
+    watch(h.core.view(keys(1)))
+    await settle()
+    h.fake.epoch = EB
+    watch(h.core.view(keys(2)))
+    await settle()
+    expect(h.core.rights()).toBeUndefined()
+    // Утримувач ставить вимогу, її читання висить: читання в польоті.
+    h.fake.rightsError = undefined
+    h.fake.holdRights = true
+    const seen: CanAnswer[] = []
+    h.core.onRightsChange(() =>
+      seen.push(canOf(h.core, "read", TASK, { scope: S }))
+    )
+    await settle()
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
+    // Кожна відповідь покинутої епохи A відкидається до межі сесії.
+    h.fake.epoch = EA
+    for (let i = 0; i < 4 * DISCARDS_MAX; i++) {
+      if (h.inspect.versionEpochs().unavailable) break
+      void h.core.revalidate(TASK, { visibleOnly: false })
+      await vi.advanceTimersByTimeAsync(1_000)
+      await settle()
+    }
+    expect(h.inspect.versionEpochs().unavailable).toBe(true)
+    // Політ прав досі стоїть, але відповідей сесія вже не пише.
+    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
+    expect(seen.at(-1)).toBe("server-decides")
   })
 })

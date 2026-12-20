@@ -46,6 +46,7 @@ import {
   task,
   taskValues,
   watch,
+  type AnyMutationStatus,
 } from "./core-support"
 
 /*
@@ -103,6 +104,8 @@ interface Port {
   readonly requests: Parameters<ServerPort["run"]>[0][]
   /** Refuses each `run` with this error instead of serving it. */
   refuse: CommandError | undefined
+  /** Rewrites the raw answer of each served `run`. */
+  transform: ((value: Record<string, unknown>) => unknown) | undefined
   release(): void
 }
 
@@ -116,6 +119,7 @@ function harness(
     holdAnswer: false,
     requests: [],
     refuse: undefined,
+    transform: undefined,
     release() {
       for (const go of queue.splice(0)) go()
     },
@@ -132,7 +136,13 @@ function harness(
         port.requests.push(request)
         const serve = () =>
           port.refuse === undefined
-            ? fake.server.run(request)
+            ? fake.server
+                .run(request)
+                .then((value) =>
+                  port.transform === undefined
+                    ? value
+                    : port.transform(value as Record<string, unknown>)
+                )
             : Promise.reject(new CommandFailure(port.refuse))
         if (port.holdAnswer) {
           const answer = serve()
@@ -387,7 +397,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     h.port.release()
     const result = await value(m)
     await settle()
-    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     const snapshot = all!.handle.getSnapshot()
     expect(keysIn(snapshot.rows)).not.toContain(id)
@@ -409,7 +419,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     h.port.release()
     const result = await value(m)
     await settle()
-    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
@@ -435,7 +445,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     h.port.release()
     const result = await value(m)
     await settle()
-    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
@@ -453,7 +463,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     h.port.release()
     const result = await value(m)
     await settle()
-    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
@@ -471,7 +481,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     h.fake.epoch = "f".repeat(64)
     h.port.release()
     const result = await value(m)
-    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
@@ -498,8 +508,39 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     h.port.release()
     const result = await value(m)
     await settle()
-    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
+  })
+
+  // Ключ результату `create` — id, який згенерував записувач (специфікація
+  // станів хоста §5.8); випадки з відкинутим рядком — вище.
+  it("the key of a create is the id the writer generated", async () => {
+    const h = harness()
+    await opened(h, [full()])
+    const result = await value(h.core.create(TASK, { org: S, title: "new" }))
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    expect(result).toEqual({
+      ok: true,
+      key: id,
+      rows: [expect.objectContaining({ key: id })],
+    })
+  })
+
+  // Рядок власного створення об'єкта з позначкою stale-client вставлено й
+  // одразу сховано (слот є, значень немає): `rows` підкоряються правилу
+  // `RowView` (специфікація станів хоста §5.8), ключ лишається.
+  it("a create hidden by the stale-client mark right after its insert settles with its key and no row", async () => {
+    const h = harness()
+    await opened(h, [full()])
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    h.core.staleClient(TASK)
+    h.port.release()
+    const result = await value(m)
+    expect(rowsOf(h.core).get(id)?.stale.hidden).toBeDefined()
+    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
   })
 
   // Вимога знімка й виняток бар'єра — лише для кореня виду скоупу (§6.2
@@ -657,7 +698,78 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
     expect(h.inspect.mutations()).toMatchObject([
       { state: "failed", erased: false },
     ])
-    expect(statusSourceOf(m)!.status().retry).toBeTypeOf("function")
+    const status: AnyMutationStatus = statusSourceOf(m)!.status()
+    expect(status.retry).toBeTypeOf("function")
+  })
+
+  // Ключ результату кореня (специфікація станів хоста §5.8) — id єдиної
+  // зміни `create` об'єкта кореня у відповіді: `create` іншого об'єкта й
+  // `update` кореня не рахуються, а двох таких змін ключ не має.
+  const rootAnswer =
+    (h: Harness, extra: (change: Record<string, unknown>) => unknown[]) =>
+    async () => {
+      let created: unknown
+      h.port.transform = (value) => {
+        const [change] = value.changes as Record<string, unknown>[]
+        created = change!.id
+        return {
+          ...value,
+          changes: [
+            {
+              object: orgMember.id,
+              id: OTHER,
+              version: 1,
+              operation: "create",
+            },
+            { ...change, id: T, operation: "update" },
+            change,
+            ...extra(change!),
+          ],
+        }
+      }
+      const result = await value(h.core.create(ORG, {}))
+      return { result, created }
+    }
+
+  it("the key of a root create is the id of the one create change of the root object", async () => {
+    const h = harness()
+    await opened(h, [rootFull])
+    const { result, created } = await rootAnswer(h, () => [])()
+    expect(typeof created).toBe("string")
+    expect(result).toEqual({
+      ok: true,
+      key: created,
+      rows: [expect.objectContaining({ key: created })],
+    })
+  })
+
+  it("a root create whose answer has two create changes of the root object has no key", async () => {
+    const h = harness()
+    await opened(h, [rootFull])
+    const { result, created } = await rootAnswer(h, (change) => [
+      { ...change, id: OTHER },
+    ])()
+    expect(result).toEqual({
+      ok: true,
+      key: undefined,
+      rows: [expect.objectContaining({ key: created })],
+    })
+  })
+
+  // Слот рядка кореня — за ключем рядка відповіді, а не за локальним ключем
+  // слота журналу (специфікація станів хоста §5.8).
+  it("a root create hidden by the stale-client mark right after its insert settles with its key and no row", async () => {
+    const h = harness()
+    await opened(h, [rootFull])
+    h.port.hold = true
+    const m = h.core.create(ORG, {})
+    await settle()
+    h.core.staleClient(ORG)
+    h.port.release()
+    const result = await value(m)
+    const [id] = [...rowsOf(h.core, ORG).keys()]
+    expect(rowsOf(h.core, ORG).get(id!)?.stale.hidden).toBeDefined()
+    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
   })
 
   it("takes creatorMember only from a root with a creator", () => {

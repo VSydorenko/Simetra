@@ -1,5 +1,6 @@
 import type {
   CatalogEntry,
+  CommandError,
   ReadQuery,
   SignalTransport,
   SourceAdapter,
@@ -10,6 +11,7 @@ import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
+import type { DataError } from "../../errors"
 import { createCore, inspectCore, type CoreSession } from "../core"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { collectReads, type ReadCollector } from "./oracles"
@@ -24,6 +26,11 @@ import {
   type CoreLimits,
   type CoreLogEntry,
   type Key,
+  type Mutation,
+  type MutationResult,
+  type MutationStatus,
+  type RowMutation,
+  type RowView,
   type Values,
   type ViewHandle,
   type ViewSnapshot,
@@ -264,8 +271,47 @@ export function watch(handle: ViewHandle) {
   return { seen, unsubscribe }
 }
 
+/** A row view variant with values (host states spec §5.1). */
+export type ValuedRow = Exclude<RowView, { state: "removed" | "hidden" }>
+
+/** The row has values: neither `removed` nor `hidden`. */
+export const isValued = (row: RowView | undefined): row is ValuedRow =>
+  row !== undefined && row.state !== "removed" && row.state !== "hidden"
+
+/**
+ * A row mutation with every action as an optional field: a test reads the
+ * action its state gives (host states spec §5.2), an absent one is
+ * `undefined`.
+ */
+export type AnyRowMutation = RowMutation & {
+  readonly retry?: () => Mutation | undefined
+  readonly cancel?: () => void
+  readonly dismiss?: () => void
+  readonly overwrite?: () => Mutation | undefined
+}
+
+/**
+ * A mutation status with every field of any member as an optional field: a
+ * test reads what its state gives (host states spec §5.2), an absent one is
+ * `undefined`.
+ */
+export type AnyMutationStatus = MutationStatus & {
+  readonly error?: CommandError | DataError
+  readonly result?: MutationResult
+  readonly retry?: () => Mutation | undefined
+  readonly cancel?: () => void
+  readonly dismiss?: () => void
+  readonly overwrite?: () => Mutation | undefined
+}
+
+/** The own mutation of any row variant, `undefined` without one. */
+export const mutationOf = (
+  row: RowView | undefined
+): AnyRowMutation | undefined =>
+  row !== undefined && "mutation" in row ? row.mutation : undefined
+
 export const valuesOf = (snapshot: ViewSnapshot) =>
-  snapshot.rows.map((r) => (r.state === "removed" ? undefined : r.values))
+  snapshot.rows.map((r) => (isValued(r) ? r.values : undefined))
 
 export const keysIn = (snapshot: ViewSnapshot) =>
   snapshot.rows.map((r) => r.key)
@@ -307,3 +353,7 @@ export const seededRandom = () => {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
 }
+
+/** Значення порівнюються як їх звіряє сервер: `null` і відсутнє — одне. */
+export const same = (a: unknown, b: unknown) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null)

@@ -1,6 +1,7 @@
 import type { DataRequest } from "simetra/model"
 import type { DataWriter } from "../data-writer"
 import type { CoreSession } from "../store/core"
+import type { CanAnswer, CanOptions, PlannedRead } from "../store/rights"
 import type { DataRuntime } from "./runtime"
 
 /** One request of the runtime: the envelope without `subject`. */
@@ -26,6 +27,20 @@ export interface RuntimeHandle {
   readonly core: CoreSession
   /** The writer of the core: one object per runtime (`writerOf`, `useWriter`). */
   readonly writer: DataWriter
+  /**
+   * {@link DataRuntime.can} with the internal mark of a planned rights read
+   * from `useCan` (host states spec §5.5): `"hydration"` for its server
+   * snapshot (the server render and the hydration frame — the client reads
+   * the rights after `endHydration`), `"subscription"` for its client
+   * snapshot (the hook subscribes, which sets a snapshot requirement when
+   * none stands). Not a public `CanOptions` field.
+   */
+  can(
+    action: string,
+    object: string,
+    options: CanOptions | undefined,
+    planned: PlannedRead | undefined
+  ): CanAnswer
 }
 
 // Хендл живе в окремому модулі, а не в `runtime.ts`: `runtime.ts` входить у

@@ -18,6 +18,7 @@ import type {
   Values,
 } from "../types"
 import { REREAD_TIMEOUT_MS } from "../writer"
+import { isValued, same, type AnyMutationStatus } from "./core-support"
 
 /*
  * Модель запису ядра: власний журнал викликів моделі й спроб, які вони дали.
@@ -306,10 +307,6 @@ export function resetWriteCounters() {
 export const unseenJournalStates = () =>
   JOURNAL_STATES.filter((state) => writeCounters.states[state] === 0)
 
-/** Значення порівнюються як їх звіряє сервер: `null` і відсутнє — одне. */
-const same = (a: unknown, b: unknown) =>
-  JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
-
 /** What the write model reads from the run it judges. */
 export interface WriteModelDeps {
   /** The stored scope of the task key now; `undefined` — no row. */
@@ -481,7 +478,7 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /** The host status of the attempt's mutation (§6.5), once it has one. */
-  const statusOf = (attempt: ModelAttempt) =>
+  const statusOf = (attempt: ModelAttempt): AnyMutationStatus | undefined =>
     attempt.mutation === undefined
       ? undefined
       : statusSourceOf(attempt.mutation)?.status()
@@ -724,7 +721,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     if (before === undefined || status === undefined || deps.closed()) return
     const at = `${made.key} ${attempt.id}`
     const full =
-      status.state === "failed" &&
+      status.state === "refused" &&
       status.error instanceof DataError &&
       status.error.code === "data.journal-full"
     if (before.full === true && !full)
@@ -854,8 +851,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     const fields = [...cells.keys()].filter((f) => cells.get(f) !== NO_CELL)
     const row = rows.find(
       (r): r is Extract<RowView, { values: Values }> =>
-        r.state !== "removed" &&
-        r.hidden !== true &&
+        isValued(r) &&
         r.stale !== true &&
         fields.every(
           (f) => Object.hasOwn(r.values, f) && !r.staleFields.includes(f)
@@ -1469,17 +1465,18 @@ export function createWriteModel(deps: WriteModelDeps) {
       }
       const error = result.error
       if (error instanceof DataError) {
-        // Відмова поза журналом — `failed` лише з «Скасувати показ»; після
-        // дії користувача — термінальна (§6.5).
-        const shown = c.cancelled || c.dismissed ? "settled" : "failed"
+        // Відмова поза журналом — `refused` (до журналу) чи `dropped`
+        // (вийшла з нього) лише з «Скасувати показ»; після дії користувача —
+        // термінальна (спека станів хоста §5.2).
+        const acted = c.cancelled || c.dismissed
         if (error.code === "data.journal-full") {
           if (!c.full)
             flag(`${at}: Ж3: data.journal-full the model did not see`)
-          state(c, a, "before", [shown])
+          state(c, a, "before", [acted ? "settled" : "refused"])
         } else if (error.code === "data.mutation-erased") {
           if (!c.erased && !c.cancelled)
             flag(`${at}: Ж3: erased without a purge, removed or cancel`)
-          state(c, a, "erased", [shown])
+          state(c, a, "erased", [acted ? "settled" : "dropped"])
         } else flag(`${at}: Ж3: settled ${error.code}`)
         continue
       }
@@ -1513,7 +1510,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       const retry =
         want === "failed" &&
         !c.erased &&
-        rows.every((r) => r.state !== "removed" && r.hidden !== true)
+        rows.every((r) => r.state !== "removed" && r.state !== "hidden")
       if (
         (rows.length > 0 || want !== "failed" || c.erased) &&
         (status.retry !== undefined) !== retry
