@@ -5,22 +5,22 @@ import { retryAfter } from "./write-fate-judge"
 // судді: `run` надіслано, а факту про нього немає (`undefined`) — доля
 // `unknown`, не `not_applied`, тож суддя ніколи не вимагає `retry` наосліп.
 describe("retryAfter: the judge of retry over the runs of an attempt", () => {
-  it.each<[string, Parameters<typeof retryAfter>[0], boolean]>([
-    ["no run: a local refusal, nothing sent", [], true],
-    ["a sent run without a recorded fact", [undefined], false],
+  it.each<[string, boolean, Parameters<typeof retryAfter>[0]]>([
+    ["no run: a local refusal, nothing sent", true, []],
+    ["a sent run without a recorded fact", false, [undefined]],
     [
       "a delivered refusal from a rolled-back transaction",
-      [{ applied: false, delivered: true }],
       true,
+      [{ applied: false, delivered: true }],
     ],
-    ["a lost answer", [{ applied: false, delivered: false }], false],
-    ["an applied write", [{ applied: true, delivered: true }], false],
+    ["a lost answer", false, [{ applied: false, delivered: false }]],
+    ["an applied write", false, [{ applied: true, delivered: true }]],
     [
       "a later run without a fact after a rolled-back one",
-      [{ applied: false, delivered: true }, undefined],
       false,
+      [{ applied: false, delivered: true }, undefined],
     ],
-  ])("%s with command.busy → %s", (_, runs, expected) => {
+  ])("%s with command.busy → %s", (_, expected, runs) => {
     expect(retryAfter(runs, "command.busy")).toBe(expected)
   })
 
