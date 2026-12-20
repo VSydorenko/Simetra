@@ -1394,24 +1394,29 @@ describe("the table of refusals of a write (§7.3)", () => {
     expect(h.onStaleClient).not.toHaveBeenCalled()
   })
 
-  it("session-changed: settles with the refusal, leaves no mutation, re-reads nothing", async () => {
-    const h = harness()
-    const { card, version } = await mounted(h)
-    const refusal: CommandError = { ...SESSION_CHANGED, fate: "not_applied" }
-    h.port.refuse = refusal
-    const reads = keyReads(h.fake).length
-    const m = h.core.update(
-      TASK,
-      K,
-      { title: "a" },
-      { expectedVersion: version }
-    )
-    expect(await m.settled).toEqual({ ok: false, error: refusal })
-    await settle()
-    expect(keyReads(h.fake).length).toBe(reads)
-    expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
-    expect(h.inspect.serviceSizes().journal).toBe(0)
-  })
+  // `session-changed` закриває сесію за будь-якої долі: перевірка йде до
+  // долі, інакше `unknown` лишився б у журналі закритої сесії (рішення 5).
+  it.each(["not_applied", "unknown"] as const)(
+    "session-changed (%s): settles with the refusal, leaves no mutation, re-reads nothing",
+    async (fate) => {
+      const h = harness()
+      const { card, version } = await mounted(h)
+      const refusal: CommandError = { ...SESSION_CHANGED, fate }
+      h.port.refuse = refusal
+      const reads = keyReads(h.fake).length
+      const m = h.core.update(
+        TASK,
+        K,
+        { title: "a" },
+        { expectedVersion: version }
+      )
+      expect(await m.settled).toEqual({ ok: false, error: refusal })
+      await settle()
+      expect(keyReads(h.fake).length).toBe(reads)
+      expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
+      expect(h.inspect.serviceSizes().journal).toBe(0)
+    }
+  )
 
   it("a write to a marked object is stale-client without the transport and without onStaleClient", async () => {
     const h = harness()

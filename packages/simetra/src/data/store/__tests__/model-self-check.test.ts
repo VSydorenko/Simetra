@@ -127,7 +127,7 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   "answer-after-cancel": /a cancelled attempt settled with a row/,
   // Доля запису (#880): повтор над записом, що стоїть, — суддя долі, а не
   // ширша звірка стану відмови.
-  "fate-ignored": /(retry offered|a second run) after an applied effect/,
+  "fate-ignored": /retry offered after an applied effect/,
   // Перегідратація: знімок і звірка.
   "hidden-values-in-snapshot": /snapshot: a hidden slot carries values/,
   "hydrate-without-revalidate": /after hydrate: view \d+ .*(server|hidden)/,

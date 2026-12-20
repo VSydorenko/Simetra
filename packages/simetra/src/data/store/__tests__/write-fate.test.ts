@@ -1,6 +1,7 @@
 import type { CommandError } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { mutationStatus } from "../mutation-status"
+import { retryable } from "../write-fate"
 import { TASK, settle } from "./core-support"
 import { K, harness, holdReads, mounted, type Harness } from "./overlay-harness"
 
@@ -105,5 +106,21 @@ describe("a rejected source.run (П4-B §7.3, row ґ)", () => {
       error: { code: "command.internal", fate: "unknown" },
     })
     expect(h.port.runs).toBe(1)
+  })
+})
+
+// `retry` (Р-880-6): нічого не записано й код з таблиці повторюваних кодів
+// T0. Кожна ознака — окремий рядок: друга не затуляє першої.
+describe("retryable: not_applied and a retryable code", () => {
+  it.each([
+    [{ code: "command.unavailable", fate: "not_applied" }, true],
+    [{ code: "command.busy", fate: "not_applied" }, true],
+    [{ code: "command.unavailable", fate: "unknown" }, false],
+    [{ code: "command.busy", fate: "applied" }, false],
+    [{ code: "command.busy" }, false],
+    [{ code: "command.invalid", fate: "not_applied" }, false],
+    [{ code: "command.internal", fate: "not_applied" }, false],
+  ] as const)("%o → %s", (error, expected) => {
+    expect(retryable(error)).toBe(expected)
   })
 })
