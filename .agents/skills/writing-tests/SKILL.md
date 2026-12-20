@@ -65,7 +65,8 @@ touch it (§ 6).
   mutation runs on a pinned seed (`SELF_CHECK_SEEDS`, `SELF_CHECK_EXAMPLES`)
   found once by a search, not on random runs; its `CAUGHT_BY` names only the
   failure of its own oracle, never a broader message another check also
-  produces.
+  produces. The model grows with its mechanism: a block that adds a mechanism
+  to the core adds its steps and invariants to the model in the same block.
 - A code defect the model finds is never answered by weakening the oracle.
   Keep a minimal explicit replay of the failing steps (`it.fails` or a skipped
   seed that links the issue) and report the fork to the architect.
@@ -117,6 +118,10 @@ zone.
 | that Postgres accepts, executes or plans the SQL (RLS outcome, DDL apply, engine plans, EXPLAIN shape, locks) | DB (`*.db.test.ts`) |
 | the same, bound to Supabase (criterion: postgres-profile spec `docs/superpowers/specs/2026-11-08-postgres-profile-design.md` §10.5); the profile is frozen (ADR-0117) — no new tests here | DB (`*.supabase.db.test.ts`, project `db-supabase`) |
 | provider base state | pgTAP |
+
+A React test (`ui`, `shell`, `data/react`) runs in jsdom per file: it opens
+with `// @vitest-environment jsdom` and stays a `.test.ts` that builds
+elements with `createElement`, without JSX.
 
 **A DB test needs a reason the unit level cannot give** — state it in the test
 name or a one-line comment. A full DB run is a shared, serialized
