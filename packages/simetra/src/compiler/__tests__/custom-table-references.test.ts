@@ -428,6 +428,31 @@ describe("custom table in the presentation", () => {
   })
 })
 
+describe("a large presentation list of a custom table", () => {
+  it("compiles without exceeding the call stack", async () => {
+    // Розмір списку схема не обмежує: перелік посилань не можна розгортати в
+    // аргументи виклику (`push(...)`), інакше плаский JSON переповнює стек.
+    const size = 200_000
+    const result = await compile(
+      files({
+        [LOG]: customTable("Log", {
+          id: LOG_ID,
+          columns,
+          presentation: {
+            list: { columns: Array.from({ length: size }, () => "code") },
+          },
+        }),
+      })
+    )
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect(
+      result.model!.references.filter((r) =>
+        r.from.pointer.startsWith("/presentation/list/columns/")
+      )
+    ).toHaveLength(size)
+  }, 120_000)
+})
+
 describe("stage 2: custom table column names", () => {
   const columns = [
     {

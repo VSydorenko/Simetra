@@ -49,8 +49,8 @@ function references(obj: unknown): FoundReference[] {
       })
     }
   })
-  found.push(...presentationReferences(table))
-  return found
+  // Перелік подання не обмежений схемою: без розгортання в аргументи виклику.
+  return found.concat(presentationReferences(table))
 }
 
 /**
@@ -111,8 +111,8 @@ function elementReferences(obj: unknown): FoundElementReference[] {
     })
     own(index.include, `/indexes/${i}/include`)
   })
-  found.push(...presentationElementReferences(table))
-  return found
+  // Перелік подання не обмежений схемою: без розгортання в аргументи виклику.
+  return found.concat(presentationElementReferences(table))
 }
 
 /** Скалярна колонка типу uuid: логічного `UUID` або `Raw` з `pgType` uuid. */
