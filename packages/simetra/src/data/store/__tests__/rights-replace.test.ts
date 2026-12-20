@@ -2359,26 +2359,41 @@ describe("the root create exception (§6.2 rule 4)", () => {
   /**
    * A root create whose `run` answer carries no `rows` (over the answer
    * budget) and the `changes` `shape` makes of the one create change of the
-   * root; R is the id of that change. The rights read after the settle is held.
+   * root; R is the id of that change, `slot` — the local key of the journal
+   * slot. The rights read after the settle is held. `rows: false` keeps the
+   * answer row.
    */
-  async function rootWithoutRow(
+  async function rootAnswered(
     h: Opened,
-    shape: (change: Record<string, unknown>) => unknown[] = (c) => [c]
+    shape: (change: Record<string, unknown>) => unknown[] = (c) => [c],
+    options: { rows?: boolean } = {}
   ) {
     let r: string | undefined
     h.port.transform = (value) => {
       const [change] = value.changes as Record<string, unknown>[]
       r = change!.id as string
       const rest: Record<string, unknown> = { ...value }
-      delete rest.rows
+      if (options.rows !== true) delete rest.rows
       return { ...rest, changes: shape(change!) }
     }
     h.fake.holdRights = true
-    const result = await h.core.create(ORG, {}).settled
+    h.port.hold = true
+    const m = h.core.create(ORG, {})
     await settle()
-    expect(result).toMatchObject({ ok: true, rows: [undefined] })
+    const slot = h.inspect.mutations().find((e) => e.object === ORG)!.key
+    h.port.hold = false
+    h.port.release()
+    const result = await m.settled
+    await settle()
+    expect(result.ok).toBe(true)
     expect(typeof r).toBe("string")
-    return { r: r!, result }
+    expect(slot).not.toBe(r)
+    return { r: r!, slot, result }
+  }
+  const rootWithoutRow: typeof rootAnswered = async (h, shape, options) => {
+    const answered = await rootAnswered(h, shape, options)
+    expect(answered.result).toMatchObject({ rows: [undefined] })
+    return answered
   }
 
   // Спека станів хоста §5.8, рішення архітекторки 19.12: ключ винятку R — id
@@ -2404,33 +2419,51 @@ describe("the root create exception (§6.2 rule 4)", () => {
     expect(canOf(h.core, "read", ORG, { scope: r })).toBe("allowed")
   })
 
-  it.each([
+  const SECOND = "00000000-0000-4000-8000-0000000000f9"
+  const NO_CREATE = (c: Record<string, unknown>): unknown[] => [
     // Зміна R є, але не `create`: виняток не бере id будь-якої зміни кореня.
-    [
-      "no create change",
-      (c: Record<string, unknown>): unknown[] => [
-        { ...c, operation: "update" },
-      ],
-    ],
-    [
-      "two create changes",
-      (c: Record<string, unknown>): unknown[] => [
-        c,
-        { ...c, id: "00000000-0000-4000-8000-0000000000f9" },
-      ],
-    ],
+    { ...c, operation: "update" },
+  ]
+  const TWO_CREATES = (c: Record<string, unknown>): unknown[] => [
+    c,
+    { ...c, id: SECOND },
+  ]
+
+  it.each([
+    ["no create change", NO_CREATE],
+    ["two create changes", TWO_CREATES],
   ])(
-    "a root create answered without rows and with %s of the root: no exception, R stays denied",
+    "a root create answered without rows and with %s of the root: no exception, R, the other id and the slot key stay denied",
     async (_, shape) => {
       const h = await opened()
-      const { r, result } = await rootWithoutRow(h, shape)
+      const { r, slot, result } = await rootWithoutRow(h, shape)
       expect(result).toMatchObject({ key: undefined })
-      expect(canOf(h.core, "read", ORG, { scope: r })).toBe("denied")
+      // Ні id зміни, ні локальний ключ слота журналу винятку не дають.
+      for (const scope of [r, SECOND, slot])
+        expect(canOf(h.core, "read", ORG, { scope })).toBe("denied")
       h.fake.releaseRights()
       await settle()
-      expect(canOf(h.core, "read", ORG, { scope: r })).toBe("denied")
+      for (const scope of [r, SECOND, slot])
+        expect(canOf(h.core, "read", ORG, { scope })).toBe("denied")
     }
   )
+
+  // Рядок відповіді є, а `changes` не дають рівно однієї зміни `create`
+  // кореня: винятку немає й за ключем рядка (рішення архітекторки 19.12).
+  it("a root create with its answer row and two create changes of the root: no exception by the row key either", async () => {
+    const h = await opened()
+    const { r, slot, result } = await rootAnswered(h, TWO_CREATES, {
+      rows: true,
+    })
+    // Рядок відповіді не дає ключа: `key` лише з `changes` (§5.8).
+    expect(result).toMatchObject({ key: undefined })
+    for (const scope of [r, SECOND, slot])
+      expect(canOf(h.core, "read", ORG, { scope })).toBe("denied")
+    h.fake.releaseRights()
+    await settle()
+    for (const scope of [r, SECOND, slot])
+      expect(canOf(h.core, "read", ORG, { scope })).toBe("denied")
+  })
 
   it("the own row lands though a snapshot without R was applied while run was in flight (registration before write-back)", async () => {
     const h = await opened()
