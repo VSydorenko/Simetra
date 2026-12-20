@@ -21,11 +21,11 @@ export const DATA_ERROR_TEXT: Readonly<
 > = {
   "data.unsupported-predicate": {
     rule: "A filter, order or selection holds only the nodes, operators and attributes the data runtime evaluates.",
-    fix: "Build it from the Filter type of simetra/data: and, or, not, or { attribute, op } with a declared attribute and a listed operator.",
+    fix: "Build it from the Filter type of simetra/model: and, or, not, or { attribute, op } with a declared attribute and a listed operator.",
   },
   "data.version-required": {
     rule: "A write to an existing row names the version of the row it is based on.",
-    fix: "Pass { expectedVersion } with the version of the row (a positive integer) in the options.",
+    fix: "Pass expectedVersion with the version of the row (a positive integer): in the options of update and markDeletion, and in the perform target ({ key, expectedVersion }, or in each element of a selection).",
   },
   "data.tabular-incomplete": {
     rule: "A line delta needs the full set of lines of its section, or it would delete the lines that are not loaded.",
@@ -41,7 +41,7 @@ export const DATA_ERROR_TEXT: Readonly<
   },
   "data.journal-full": {
     rule: "The journal of unsettled mutations is bounded.",
-    fix: "Await the settled result of the pending mutations before you write more.",
+    fix: "Free it before you write more: await the settled result of the pending mutations, and resolve the refused ones the user holds (cancel, dismiss, or retry until it settles).",
   },
   "data.mutation-erased": {
     rule: "A mutation erased before it started keeps no values to send, so it is neither retried nor overwritten.",
