@@ -1,0 +1,467 @@
+import type { CommandError } from "simetra/model"
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
+import type { RowViews } from "../snapshot"
+import type { FieldMutation, Mutation, RowView, ViewSpec } from "../types"
+import {
+  ORG,
+  TASK,
+  key,
+  mutationOf,
+  settle,
+  taskValues,
+  watch,
+} from "./core-support"
+import {
+  K,
+  harness,
+  holdReads,
+  mounted,
+  rowOf,
+  type Harness,
+} from "./overlay-harness"
+
+// Ревізію ключа читаємо з тих самих `RowViews`, що й ядро: позначка вигляду
+// без ревізії інакше не відрізняється від торкання.
+const created = vi.hoisted(() => [] as RowViews[])
+
+vi.mock("../snapshot", async (importActual) => {
+  const actual = await importActual<typeof import("../snapshot")>()
+  return {
+    ...actual,
+    createRowViews: (...args: Parameters<typeof actual.createRowViews>) => {
+      const views = actual.createRowViews(...args)
+      created.push(views)
+      return views
+    },
+  }
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+/*
+ * Проєкція рядка для хоста (спека станів хоста §5.1, §5.2): дії мутації рядка
+ * за станом і варіантом, мутації полів `RowView.fields`, позначка вигляду без
+ * ревізії шапки. Справжнє ядро над фейковим сервером.
+ */
+
+const BUSY = { code: "command.busy" } as const
+const CONFLICT = { code: "command.conflict", reason: "version" } as const
+const UNAVAILABLE = { code: "command.unavailable" } as const
+
+/** The keys of an object besides `id`, `state` and `error`, sorted. */
+const actions = (m: object | undefined) =>
+  Object.keys(m ?? {})
+    .filter((name) => name !== "id" && name !== "state" && name !== "error")
+    .sort()
+
+const update = (
+  h: Harness,
+  values: Record<string, unknown>,
+  version: number,
+  baseValues?: Record<string, unknown>
+): Mutation =>
+  h.core.update(TASK, K, values, {
+    expectedVersion: version,
+    ...(baseValues === undefined ? {} : { baseValues }),
+  })
+
+/** A mounted card whose one update settled with `error`. */
+async function refused(error: CommandError) {
+  const h = harness()
+  const { card, version } = await mounted(h)
+  h.port.refuse = error
+  const m = update(h, { title: "a" }, version)
+  expect((await m.settled).ok).toBe(false)
+  await settle()
+  h.port.refuse = undefined
+  return { h, card, m }
+}
+
+const hide = (h: Harness) =>
+  h.core.commit((w) => w.hide(TASK, [K]), h.core.token())
+
+const remove = async (h: Harness, card: { refresh(): void }) => {
+  h.fake.setVisibleScopes([])
+  card.refresh()
+  await settle()
+}
+
+describe("RowMutation: the actions of each state in each row variant (§5.2)", () => {
+  it.each([
+    ["failed", BUSY, ["cancel", "retry"]],
+    ["conflict", CONFLICT, ["cancel", "overwrite"]],
+    ["unknown", UNAVAILABLE, ["dismiss"]],
+  ] as const)("live %s: %j", async (state, error, expected) => {
+    const { card, m } = await refused(error)
+    const row = rowOf(card)
+    expect(row.state).toBe(state)
+    const mutation = mutationOf(row)!
+    expect(mutation).toMatchObject({ id: m.id, state, error })
+    expect(actions(mutation)).toEqual(expected)
+    if (state === "failed") expect(mutation.retry).toBeTypeOf("function")
+    // До #813 «Перезаписати» поля немає.
+    if (state === "conflict") expect(mutation.overwrite).toBeUndefined()
+  })
+
+  it("live pending: no action", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    const m = update(h, { title: "a" }, version)
+    await settle()
+    expect(rowOf(card)).toMatchObject({
+      state: "pending",
+      mutation: { id: m.id, state: "pending" },
+    })
+    expect(actions(mutationOf(rowOf(card)))).toEqual([])
+    h.port.release()
+    await m.settled
+  })
+
+  it.each([
+    ["failed", BUSY, ["cancel"]],
+    ["conflict", CONFLICT, ["cancel"]],
+    ["unknown", UNAVAILABLE, ["dismiss"]],
+  ] as const)(
+    "hidden %s: %j, never retry or overwrite (І-870-3)",
+    async (state, error, expected) => {
+      const { h, card } = await refused(error)
+      holdReads(h.fake)
+      hide(h)
+      const row = rowOf(card)
+      expect(row).toMatchObject({ state: "hidden", mutation: { state } })
+      expect(actions(mutationOf(row))).toEqual(expected)
+    }
+  )
+
+  it.each([
+    ["failed", BUSY, ["cancel"]],
+    ["conflict", CONFLICT, ["cancel"]],
+    ["unknown", UNAVAILABLE, ["dismiss"]],
+  ] as const)(
+    "removed %s: %j, never retry or overwrite (І-870-3)",
+    async (state, error, expected) => {
+      const { h, card } = await refused(error)
+      await remove(h, card)
+      const row = rowOf(card)
+      expect(row).toMatchObject({ state: "removed", mutation: { state } })
+      expect(actions(mutationOf(row))).toEqual(expected)
+    }
+  )
+
+  it("hidden pending: no action", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    holdReads(h.fake)
+    const m = update(h, { title: "a" }, version)
+    await settle()
+    hide(h)
+    expect(rowOf(card)).toEqual({
+      key: K,
+      state: "hidden",
+      mutation: { id: m.id, state: "pending" },
+    })
+    h.port.release()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await m.settled
+  })
+
+  it("removed pending: cancel; a mutation waiting for the key queue — cancel undefined", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    const first = update(h, { title: "a" }, version)
+    await settle()
+    await remove(h, card)
+    const row = rowOf(card)
+    expect(row).toMatchObject({
+      state: "removed",
+      mutation: { id: first.id, state: "pending" },
+    })
+    const pending = mutationOf(row)!
+    expect(actions(pending)).toEqual(["cancel"])
+    expect(pending.cancel).toBeTypeOf("function")
+    // Ключ тримає спроба в польоті: новий запис чекає черги ключа.
+    const second = update(h, { notes: "b" }, version)
+    pending.cancel!()
+    await settle()
+    expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
+      [second.id, "queued"],
+    ])
+    const queued = rowOf(card)
+    expect(queued).toMatchObject({
+      state: "removed",
+      mutation: { id: second.id, state: "pending" },
+    })
+    expect(actions(mutationOf(queued))).toEqual(["cancel"])
+    expect(mutationOf(queued)!.cancel).toBeUndefined()
+    h.port.release()
+    await settle()
+  })
+})
+
+describe("RowView.fields: the field mutations of the key queue (§5.1, §5.2)", () => {
+  const fieldsOf = (row: RowView) =>
+    "fields" in row ? row.fields : ({} as Record<string, FieldMutation>)
+
+  it("a row without a mutation has the shared empty record", async () => {
+    const h = harness()
+    const { card } = await mounted(h)
+    const row = rowOf(card)
+    expect(fieldsOf(row)).toEqual({})
+    expect(Object.isFrozen(fieldsOf(row))).toBe(true)
+  })
+
+  it("queued and pending carry id, state and value; the newest entry owns the field", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    const first = update(h, { title: "a", notes: "n" }, version)
+    const second = update(h, { title: "b" }, version)
+    await settle()
+    expect(fieldsOf(rowOf(card))).toEqual({
+      title: { id: second.id, state: "queued", value: "b" },
+      notes: { id: first.id, state: "pending", value: "n" },
+    })
+    h.port.release()
+    await settle()
+    h.port.release()
+    await second.settled
+  })
+
+  it.each([
+    ["failed", BUSY, ["cancel", "retry"]],
+    ["conflict", CONFLICT, ["cancel", "overwrite", "server"]],
+    ["unknown", UNAVAILABLE, ["dismiss"]],
+  ] as const)(
+    "resolve field (%s): an update with baseValues of one field gives the actions of the row mutation",
+    async (state, error, expected) => {
+      const h = harness()
+      const { card, version } = await mounted(h)
+      h.port.refuse = error
+      const m = update(h, { title: "a" }, version, { title: "t1" })
+      await m.settled
+      await settle()
+      const row = rowOf(card)
+      const field = fieldsOf(row).title!
+      expect(field).toMatchObject({
+        id: m.id,
+        state,
+        value: "a",
+        error,
+        resolve: "field",
+      })
+      expect(
+        actions(field).filter((name) => name !== "value" && name !== "resolve")
+      ).toEqual(expected)
+      // Ті самі замикання, що й у мутації рядка (§5.2).
+      const shown = mutationOf(row)!
+      for (const name of ["retry", "cancel", "dismiss"] as const)
+        if (name in field) expect(Reflect.get(field, name)).toBe(shown[name])
+      if (state === "conflict")
+        expect(field).toMatchObject({ server: undefined, overwrite: undefined })
+    }
+  )
+
+  it.each([
+    ["failed", BUSY, []],
+    ["conflict", CONFLICT, ["server"]],
+    ["unknown", UNAVAILABLE, []],
+  ] as const)(
+    "resolve row (%s): several fields, no field actions",
+    async (state, error, expected) => {
+      const h = harness()
+      const { card, version } = await mounted(h)
+      h.port.refuse = error
+      const m = update(h, { title: "a", notes: "n" }, version, {
+        title: "t1",
+        notes: "body 1",
+      })
+      await m.settled
+      await settle()
+      const field = fieldsOf(rowOf(card)).notes!
+      expect(field).toMatchObject({ id: m.id, state, error, resolve: "row" })
+      expect(
+        actions(field).filter((name) => name !== "value" && name !== "resolve")
+      ).toEqual(expected)
+    }
+  )
+
+  it("an update without baseValues resolves by the row", async () => {
+    const { card } = await refused(BUSY)
+    expect(fieldsOf(rowOf(card)).title).toMatchObject({ resolve: "row" })
+  })
+
+  it("an erased entry carries no field", async () => {
+    const { h, card, m } = await refused(BUSY)
+    // `removed` стирає поля черги ключа; рядок повертається з тією самою
+    // відмовою без полів.
+    await remove(h, card)
+    h.fake.setVisibleScopes(undefined)
+    card.refresh()
+    await settle()
+    const row = rowOf(card)
+    expect(mutationOf(row)).toMatchObject({ id: m.id, state: "failed" })
+    expect(mutationOf(row)!.retry).toBeUndefined()
+    expect(fieldsOf(row)).toEqual({})
+  })
+
+  it("hidden and removed rows carry no fields (І-870-1)", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.refuse = BUSY
+    await update(h, { title: "a" }, version).settled
+    await settle()
+    holdReads(h.fake)
+    hide(h)
+    expect(Object.keys(rowOf(card)).sort()).toEqual([
+      "key",
+      "mutation",
+      "state",
+    ])
+  })
+})
+
+describe("a non-head entry of the key queue: new fields, the same header revision (Р-870-5)", () => {
+  const revision = () => created.at(-1)!.revision(TASK, K)
+
+  it("card: the view changes, the revision stays", async () => {
+    const h = harness()
+    const { card, seen, version } = await mounted(h)
+    h.port.hold = true
+    const first = update(h, { title: "a" }, version)
+    await settle()
+    const before = rowOf(card)
+    const at = revision()
+    const frames = seen.seen.length
+    const second = update(h, { notes: "b" }, version)
+    const after = rowOf(card)
+    expect(after).not.toBe(before)
+    expect(after).toMatchObject({
+      state: "pending",
+      mutation: { id: first.id },
+      fields: { notes: { id: second.id, state: "queued", value: "b" } },
+    })
+    expect(seen.seen.length).toBe(frames + 1)
+    expect(revision()).toBe(at)
+    h.port.release()
+    await settle()
+    h.port.release()
+    await second.settled
+  })
+
+  it("a row with include: the view with refs changes, the revision stays", async () => {
+    const h = harness()
+    h.fake.insert(ORG, { ref: key(10_001) })
+    h.fake.insert(TASK, taskValues(1, { org: key(10_001) }))
+    const spec: ViewSpec = { kind: "full", object: TASK, include: ["org"] }
+    const list = h.core.view(spec)
+    watch(list)
+    await settle()
+    const version = (rowOf(list) as { version: number }).version
+    h.port.hold = true
+    const first = update(h, { title: "a" }, version)
+    await settle()
+    const before = rowOf(list)
+    expect(before).toMatchObject({ refs: { org: { key: key(10_001) } } })
+    const at = revision()
+    const second = update(h, { notes: "b" }, version)
+    const after = rowOf(list)
+    expect(after).not.toBe(before)
+    expect(after).toMatchObject({
+      mutation: { id: first.id },
+      fields: { notes: { id: second.id } },
+      refs: { org: { key: key(10_001) } },
+    })
+    expect(revision()).toBe(at)
+    h.port.release()
+    await settle()
+    h.port.release()
+    await second.settled
+  })
+})
+
+describe("an include target in refs carries no values when hidden (І-870-1)", () => {
+  it.each(["full", "window"] as const)(
+    "%s: the hidden target with its own refused mutation is key, state and mutation",
+    async (kind) => {
+      const h = harness()
+      const target = key(10_001)
+      h.fake.insert(ORG, { ref: target })
+      h.fake.insert(TASK, taskValues(1, { org: target }))
+      const spec: ViewSpec = { kind, object: TASK, include: ["org"] }
+      const list = h.core.view(spec)
+      watch(list)
+      await settle()
+      const ref = () => {
+        const row = rowOf(list)
+        return "refs" in row ? row.refs?.org : undefined
+      }
+      const version = (ref() as { version: number }).version
+      h.port.refuse = BUSY
+      const m = h.core.markDeletion(ORG, target, true, {
+        expectedVersion: version,
+      })
+      expect((await m.settled).ok).toBe(false)
+      await settle()
+      expect(ref()).toMatchObject({ state: "failed", mutation: { id: m.id } })
+      holdReads(h.fake)
+      h.core.commit((w) => w.hide(ORG, [target]), h.core.token())
+      expect(ref()).toEqual({
+        key: target,
+        state: "hidden",
+        mutation: mutationOf(ref()!),
+      })
+      expect(Object.keys(ref()!).sort()).toEqual(["key", "mutation", "state"])
+    }
+  )
+})
+
+describe("CoreSession.writable reads the facts of the store entry (Р-870-3)", () => {
+  it("removed > stale-row > hidden, whatever the variant shows", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    holdReads(h.fake)
+    expect(h.core.writable(TASK, K)).toBe("ok")
+    hide(h)
+    expect(h.core.writable(TASK, K)).toBe("hidden")
+    // Схований і застарілий рядок — `stale-row`, хоча варіант `hidden` без `stale`.
+    h.core.commit((w) => w.markStale(TASK, [K], version + 1), h.core.token())
+    expect(rowOf(card).state).toBe("hidden")
+    expect(h.core.writable(TASK, K)).toBe("stale-row")
+    h.fake.hold = undefined
+    await remove(h, card)
+    expect(h.core.writable(TASK, K)).toBe("removed")
+  })
+})
+
+describe("the type keeps the values of a hidden row out of reach (І-870-1)", () => {
+  // Параметр, а не константа: інакше TypeScript звузив би тип за присвоєнням.
+  const check = (view: RowView) => {
+    // @ts-expect-error `values` є лише у варіантах зі значеннями (§5.1).
+    expect(view.values).toBeUndefined()
+    if (view.state === "hidden" || view.state === "removed") {
+      // @ts-expect-error варіант без значень не має `values`.
+      void view.values
+      // @ts-expect-error … ні `version`,
+      void view.version
+      // @ts-expect-error … ні `fields`,
+      void view.fields
+      // @ts-expect-error … ні `refs`.
+      void view.refs
+    } else {
+      expectTypeOf(view.values).toEqualTypeOf<
+        Readonly<Record<string, unknown>>
+      >()
+      expectTypeOf(view.stale).toEqualTypeOf<boolean>()
+    }
+  }
+
+  it("values, version, fields and refs need narrowing; hidden and removed have none", () => {
+    check(Object.freeze({ key: K, state: "hidden" as const }))
+  })
+})
