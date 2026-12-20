@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { stubAgentOauthKeys } from "./agent-oauth-keys"
+import { useJournalCapture } from "./journal-capture"
 import { generateKey, mismatchedKey } from "./signal-keys"
 
 vi.mock("@tanstack/react-start/server", () => ({
@@ -8,6 +9,8 @@ vi.mock("@tanstack/react-start/server", () => ({
   defaultStreamHandler: () => undefined,
 }))
 vi.mock("../src/server/runtime", () => ({ serverHash: "hash" }))
+
+const journal = useJournalCapture()
 
 beforeEach(async () => {
   vi.resetModules()
@@ -21,6 +24,21 @@ afterEach(() => vi.unstubAllEnvs())
 describe("server entry startup (spec 4.1)", () => {
   it("imports with a valid environment", async () => {
     await expect(import("../src/server")).resolves.toBeDefined()
+  })
+
+  it("refuses to start on an invalid SIMETRA_JOURNAL_LEVEL", async () => {
+    vi.stubEnv("SIMETRA_JOURNAL_LEVEL", "verbose")
+    await expect(import("../src/server")).rejects.toThrow(
+      /journal\.level-invalid/
+    )
+  })
+
+  it("creates the journal at import: journal.full-mode is emitted before any event", async () => {
+    vi.stubEnv("SIMETRA_JOURNAL_FULL", "1")
+    await import("../src/server")
+    expect(journal.lines.map((line) => line.EventName)).toEqual([
+      "journal.full-mode",
+    ])
   })
 
   it("refuses to start on a non-canonical SIMETRA_APP_ORIGIN", async () => {

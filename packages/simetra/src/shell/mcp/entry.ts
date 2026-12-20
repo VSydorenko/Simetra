@@ -5,11 +5,15 @@ import {
   type StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server"
 import {
+  AGENT_TOOL_INVALID,
+  AGENT_TOOL_NAME_PATTERN,
   agentTokenInfoSchema,
-  type AgentCallEvent,
+  COMMAND_ERROR_OUTCOME,
   type CallContext,
   type AgentTokenInfo,
-  type OnAgentCall,
+  type DiagnosticEvent,
+  type DiagnosticRecord,
+  type DiagnosticSink,
   type RuntimeCatalog,
   type SessionClaims,
   type VerifyAgentToken,
@@ -17,10 +21,15 @@ import {
 import {
   agentError,
   agentResultToMcp,
+  type AgentErrorCode,
   type AgentTool,
   type AgentToolCatalog,
   type AgentToolResult,
   callContextOf,
+  defaultSink,
+  diagnosticActorOf,
+  diagnosticEventBase,
+  emitDiagnostic,
 } from "simetra/server"
 
 /** Options of {@link createMcpEntry}. */
@@ -35,8 +44,11 @@ export interface McpEntryOptions {
   authorizationServer: string
   /** The host's agent-token port. */
   verifyAgentToken: VerifyAgentToken
-  /** The host's sink for agent call events. */
-  onAgentCall: OnAgentCall
+  /**
+   * The sink of the `agent.call` event, one record per tool call. Without it
+   * the entry uses the default sink of the server tier.
+   */
+  diagnostics?: DiagnosticSink
   /** The origin of the application; a request with another `Origin` is refused. */
   appOrigin: string
   /** The HMAC-SHA-256 key of the input hash in call events, at least 32 bytes. */
@@ -70,9 +82,30 @@ const CONTEXT = "simetra.callContext"
 
 type MessageId = string | number
 
-// Граматика імені інструмента MCP: ім'я поза нею — текст абонента, і в журнал
-// воно не йде (§5.4: без тексту входу).
-const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/
+// `outcome` події за кодом відповіді агента: код команди — за таблицею T0, код
+// каталогу — відмова за правилом. Рядок обов'язковий для кожного коду
+// `AGENT_ERROR_CODES`: без нього таблиця не компілюється.
+const AGENT_CODE_OUTCOME = {
+  ...COMMAND_ERROR_OUTCOME,
+  "catalog.invalid-input": "refused",
+  "catalog.unknown-tool": "refused",
+  "catalog.unknown-object": "refused",
+  "catalog.rights-write-refused": "refused",
+  "catalog.result-too-large": "refused",
+} as const satisfies Record<AgentErrorCode, "refused" | "failed">
+
+type CallOutcome = "ok" | "refused" | "failed"
+
+interface CallFacts {
+  context: CallContext
+  identity: AgentIdentity
+  tool: string
+  inputHash: string
+  outcome: CallOutcome
+  durationMs: number
+  code?: string
+  rows?: number
+}
 
 interface AgentIdentity {
   claims: SessionClaims
@@ -137,6 +170,9 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
       },
     })
 
+  const sink = options.diagnostics ?? defaultSink
+  const toolNames = new Set(options.catalog.tools.map((t) => t.name))
+
   const handler = createMcpHandler(
     (ctx) => {
       const identity = ctx.authInfo?.extra?.[IDENTITY] as
@@ -147,7 +183,7 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
       // токена — дефект, а не анонімний виклик.
       if (identity === undefined || ran === undefined || context === undefined)
         throw new Error("MCP request without a verified agent identity")
-      return buildServer(options, identity, ran, hashKey, context)
+      return buildServer(options, sink, identity, ran, hashKey, context)
     },
     { legacy: "stateless", responseMode: "json" }
   )
@@ -201,6 +237,7 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
       const identity = await verify(request)
       if (identity === null) return unauthorized()
       const ran: MessageId[] = []
+      const context = contextOf(request, options.requestIdOf)
       const authInfo: AuthInfo = {
         token: "",
         clientId: identity.token.clientId,
@@ -209,7 +246,7 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
         extra: {
           [IDENTITY]: identity,
           [RAN]: ran,
-          [CONTEXT]: contextOf(request, options.requestIdOf),
+          [CONTEXT]: context,
         },
       }
       const toolCalls = await toolCallsOf(request)
@@ -220,7 +257,7 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
         // колбеки цього запиту вже спрацювали.
         const copy = response.clone()
         void (async () => {
-          const codes = await errorCodesOf(copy)
+          const refused = await errorIdsOf(copy)
           const durationMs = Date.now() - started
           for (const message of toolCalls) {
             const at = message.id === undefined ? -1 : ran.indexOf(message.id)
@@ -229,17 +266,27 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
               ran.splice(at, 1)
               continue
             }
-            const code =
-              message.id === undefined ? undefined : codes.get(message.id)
-            await emit(options.onAgentCall, {
-              time: new Date(started).toISOString(),
-              durationMs,
-              tool: message.name,
-              inputHash: await inputHash(hashKey, message.input),
-              status: "error",
-              ...(code === undefined ? {} : { errorCode: code }),
-              ...identityFields(identity),
-            })
+            // Шлях входу: код — за причиною, що колбек не спрацював. Числовий
+            // код JSON-RPC в подію не йде.
+            const known =
+              message.name !== undefined && toolNames.has(message.name)
+            const code: AgentErrorCode = !known
+              ? "catalog.unknown-tool"
+              : message.id !== undefined && refused.has(message.id)
+                ? "catalog.invalid-input"
+                : "command.internal"
+            emitDiagnostic(
+              sink,
+              callRecord({
+                context,
+                identity,
+                tool: known ? message.name! : AGENT_TOOL_INVALID,
+                inputHash: await inputHash(hashKey, message.input),
+                outcome: AGENT_CODE_OUTCOME[code],
+                durationMs,
+                code,
+              })
+            )
           }
         })().catch(() => {})
       }
@@ -250,6 +297,7 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
 
 function buildServer(
   options: McpEntryOptions,
+  sink: DiagnosticSink,
   identity: AgentIdentity,
   ran: MessageId[],
   hashKey: Promise<CryptoKey>,
@@ -278,14 +326,17 @@ function buildServer(
           input,
           context
         )
-        void emit(options.onAgentCall, {
-          time: new Date(started).toISOString(),
-          durationMs: Date.now() - started,
-          tool: tool.name,
-          inputHash: await inputHash(hashKey, input),
-          ...outcome(result),
-          ...identityFields(identity),
-        })
+        emitDiagnostic(
+          sink,
+          callRecord({
+            context,
+            identity,
+            tool: tool.name,
+            inputHash: await inputHash(hashKey, input),
+            durationMs: Date.now() - started,
+            ...outcome(result),
+          })
+        )
         // Тип `AgentMcpResult` уже має форму `CallToolResult`; копія потрібна
         // лише для індексної сигнатури типу SDK.
         return { ...agentResultToMcp(result, context.requestId) }
@@ -313,14 +364,22 @@ function contextOf(
   })
 }
 
-function identityFields(
-  identity: AgentIdentity
-): Pick<AgentCallEvent, "sub" | "actor" | "pin"> {
-  return {
-    sub: identity.claims.sub,
-    actor: identity.token.clientId,
-    ...(identity.token.pin === undefined ? {} : { pin: identity.token.pin }),
+// Подія без значень: лише ім'я інструмента, ключований хеш входу, результат і
+// лічильник рядків. `traceId`/`spanId` рядок таблиці не дозволяє.
+function callRecord(facts: CallFacts): DiagnosticRecord {
+  const event: DiagnosticEvent = {
+    // Основа й `actor` — функції T3 (Р-Ж4-17): копії виробника поза T3 немає
+    ...diagnosticEventBase({ requestId: facts.context.requestId }),
+    name: "agent.call",
+    severity: facts.outcome === "failed" ? "warn" : "info",
+    agent: { tool: facts.tool, inputHash: facts.inputHash },
+    outcome: facts.outcome,
+    durationMs: facts.durationMs,
+    actor: diagnosticActorOf(facts.identity.claims),
+    ...(facts.code === undefined ? {} : { code: facts.code }),
+    ...(facts.rows === undefined ? {} : { counts: { rows: facts.rows } }),
   }
+  return { event }
 }
 
 // Кожне повідомлення `tools/call` запиту — одне чи елемент пакета. Подію
@@ -328,7 +387,7 @@ function identityFields(
 // кожен виклик): ім'я поза каталогом, відмова SDK формою запиту, пакет.
 async function toolCallsOf(
   request: Request
-): Promise<{ id?: MessageId; name: string; input: unknown }[]> {
+): Promise<{ id?: MessageId; name?: string; input: unknown }[]> {
   if (request.method !== "POST") return []
   let body: unknown
   try {
@@ -347,8 +406,10 @@ async function toolCallsOf(
     return [
       {
         ...(typeof id === "string" || typeof id === "number" ? { id } : {}),
-        name:
-          typeof name === "string" && TOOL_NAME.test(name) ? name : "<invalid>",
+        // Ім'я поза граматикою — текст абонента: далі воно не йде
+        ...(typeof name === "string" && AGENT_TOOL_NAME_PATTERN.test(name)
+          ? { name }
+          : {}),
         // Вхід хешується так само, як у колбеку: SDK дає `{}` без входу.
         input: input ?? {},
       },
@@ -356,17 +417,15 @@ async function toolCallsOf(
   })
 }
 
-// Коди JSON-RPC помилок відповіді SDK за id повідомлення: модерна нога
+// Id повідомлень, на які відповідь SDK — JSON-RPC помилка (сам код у подію не йде): модерна нога
 // відповідає JSON (об'єкт чи пакет), легасі — SSE з подією на повідомлення.
-async function errorCodesOf(
-  response: Response
-): Promise<Map<MessageId, string>> {
-  const codes = new Map<MessageId, string>()
+async function errorIdsOf(response: Response): Promise<Set<MessageId>> {
+  const ids = new Set<MessageId>()
   let text: string
   try {
     text = await response.text()
   } catch {
-    return codes
+    return ids
   }
   const chunks = (response.headers.get("content-type") ?? "").includes(
     "event-stream"
@@ -392,10 +451,10 @@ async function errorCodesOf(
         (typeof id === "string" || typeof id === "number") &&
         typeof error?.code === "number"
       )
-        codes.set(id, String(error.code))
+        ids.add(id)
     }
   }
-  return codes
+  return ids
 }
 
 // JSON Schema входу — з zod-схеми каталогу, а перевірку робить сам каталог:
@@ -434,22 +493,13 @@ async function callCatalog(
 
 function outcome(
   result: AgentToolResult
-): Pick<AgentCallEvent, "status" | "errorCode" | "rows"> {
-  if ("code" in result) return { status: "error", errorCode: result.code }
+): Pick<CallFacts, "outcome" | "code" | "rows"> {
+  if ("code" in result)
+    return { outcome: AGENT_CODE_OUTCOME[result.code], code: result.code }
   const rows = (result.data as { rows?: unknown } | undefined)?.rows
   return Array.isArray(rows)
-    ? { status: "ok", rows: rows.length }
-    : { status: "ok" }
-}
-
-// Збій приймача події не ламає виклику: ні синхронний виняток, ні відмова
-// проміса не доходять до відповіді й не лишаються необробленими.
-async function emit(sink: OnAgentCall, event: AgentCallEvent): Promise<void> {
-  try {
-    await sink(event)
-  } catch {
-    // подія — спостереження, а не частина виклику
-  }
+    ? { outcome: "ok", rows: rows.length }
+    : { outcome: "ok" }
 }
 
 // Ключований хеш, а не простий SHA-256: вхід із малою множиною значень

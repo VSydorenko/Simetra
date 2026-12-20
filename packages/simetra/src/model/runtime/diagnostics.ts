@@ -8,8 +8,7 @@ import { PLATFORM_SQLSTATE_CLASS } from "./storage"
 
 /**
  * Grammar of an agent tool name: 1 to 128 characters of A-Z a-z 0-9 _ . -.
- * The T0 event schema uses it now; the MCP entry (`shell/mcp/entry.ts`,
- * `TOOL_NAME`) adopts it in a later block, until then the two are separate.
+ * The T0 event schema and the MCP entry share it.
  */
 export const AGENT_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/
 

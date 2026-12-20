@@ -3,6 +3,7 @@
 // і рантайм.
 import { CommandFailure } from "simetra/model"
 import type { AcceptedInvitation, Workspace } from "simetra/server"
+import { journal, journalErrorName } from "./journal"
 import { guardRequest } from "./request-guard"
 import { requestContextOf } from "./request-context"
 import { getRuntime } from "./runtime"
@@ -16,12 +17,19 @@ function refusal(code: string): { ok: false; code: string } {
 }
 
 // Секрет не має потрапити у відповідь, журнал чи текст помилки: у журнал іде
-// лише тип винятку, а клієнту — код.
-function failure(error: unknown): { ok: false; code: string } {
+// лише ім'я класу з закритого переліку й без `cause` навіть у повному режимі
+// (І3), а клієнту — код. `Error.name` — текст винятку, тож ім'я береться з переліку.
+function failure(
+  error: unknown,
+  request: Request
+): { ok: false; code: string } {
   if (error instanceof CommandFailure) return refusal(error.error.code)
-  console.error(
-    "[simetra] invitation function",
-    error instanceof Error ? error.name : typeof error
+  journal().host(
+    "host.invitation",
+    "error",
+    { attributes: { error: journalErrorName(error) } },
+    undefined,
+    request
   )
   return refusal("command.internal")
 }
@@ -58,7 +66,7 @@ export async function handleAcceptInvitation(
       value: await runtime.acceptInvitation(guard.claims, secret, guard.origin),
     }
   } catch (error) {
-    return failure(error)
+    return failure(error, request)
   }
 }
 
@@ -81,6 +89,6 @@ export async function handleWorkspaces(
       value: await runtime.workspaces(guard.claims, guard.origin),
     }
   } catch (error) {
-    return failure(error)
+    return failure(error, request)
   }
 }

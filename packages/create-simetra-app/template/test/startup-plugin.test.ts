@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { signingKeyProblem } from "simetra/server/signals"
 import { stubAgentOauthKeys } from "./agent-oauth-keys"
+import { useJournalCapture } from "./journal-capture"
 import { generateKey, mismatchedKey } from "./signal-keys"
+
+const journal = useJournalCapture()
 
 // Порт токенів кешується на модуль: кожен тест бере свіжий екземпляр
 let startupPlugin: typeof import("../src/server/startup-plugin").default
@@ -114,7 +118,6 @@ describe("nitro startup plugin", () => {
     })
 
     it("warns, but starts, while a retired key has no mature successor", async () => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
       const old = {
         ...(await generateKey("old")),
         retiredAt: new Date(Date.now() - 60_000).toISOString(),
@@ -123,10 +126,30 @@ describe("nitro startup plugin", () => {
       vi.stubEnv("SIMETRA_SIGNALS_URL", url)
       vi.stubEnv("SIMETRA_SIGNALS_KEYS", JSON.stringify([old, fresh]))
       expect(startupPlugin()).toBeUndefined()
-      expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining("signals.no-mature-key")
-      )
-      warn.mockRestore()
+      // Перелічення — з самого джерела, не літерал: подія з чужим значенням
+      // не пройшла б схему й зникла мовчки
+      const { signalsConfig } = await import("../src/server/config")
+      const problem = signingKeyProblem(signalsConfig()!.keys)
+      expect(problem).toBeDefined()
+      expect(journal.named("host.signals-key")).toMatchObject([
+        { SeverityText: "WARN", Attributes: { "attributes.problem": problem } },
+      ])
+    })
+  })
+
+  describe("process journal (Р-Ж4-1, Р-Ж4-3)", () => {
+    it("refuses to start on an invalid SIMETRA_JOURNAL_LEVEL", () => {
+      vi.stubEnv("SIMETRA_JOURNAL_LEVEL", "verbose")
+      expect(() => startupPlugin()).toThrow(/journal\.level-invalid/)
+      expect(() => startupPlugin()).toThrow(/SIMETRA_JOURNAL_LEVEL/)
+    })
+
+    it("creates the journal at start: journal.full-mode is emitted before any event", () => {
+      vi.stubEnv("SIMETRA_JOURNAL_FULL", "1")
+      startupPlugin()
+      expect(journal.lines.map((line) => line.EventName)).toEqual([
+        "journal.full-mode",
+      ])
     })
   })
 

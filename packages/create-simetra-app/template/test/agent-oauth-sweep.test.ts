@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { startSweepTimer } from "../src/server/agent-oauth/store"
+import { useJournalCapture } from "./journal-capture"
+
+// Повний режим: текст збою прибирання — лише в причині події
+const journal = useJournalCapture(
+  { SIMETRA_JOURNAL_FULL: "1" },
+  { reset: false }
+)
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
@@ -30,16 +37,15 @@ describe("the sweep timer", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it("logs a failed sweep and keeps ticking", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+  it("journals host.agent-oauth-sweep for a failed sweep and keeps ticking", async () => {
     const sweep = vi.fn(() => Promise.reject(new Error("db down")))
     const stop = startSweepTimer(sweep, 1000)
     await vi.advanceTimersByTimeAsync(2000)
     expect(sweep).toHaveBeenCalledTimes(2)
-    expect(error).toHaveBeenCalledWith(
-      "[simetra] agent oauth: sweep failed",
-      expect.objectContaining({ message: "db down" })
-    )
+    expect(journal.named("host.agent-oauth-sweep")).toMatchObject([
+      { SeverityText: "ERROR", Attributes: { "cause.message": "db down" } },
+      { SeverityText: "ERROR", Attributes: { "cause.message": "db down" } },
+    ])
     stop()
   })
 })
