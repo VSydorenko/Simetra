@@ -5,7 +5,7 @@ import {
   type Operation,
   type StandardAction,
 } from "simetra/model"
-import { DataError, ident, what, type Ident } from "../errors"
+import { DataError, ident, what } from "../errors"
 import type { Values } from "./types"
 
 // Приватний для модуля символ бренду: пакет команди може зробити лише
@@ -99,20 +99,19 @@ export const MARK_COLUMN: string = (() => {
   return column
 })()
 
-const VOCABULARY = new Set<string>(STANDARD_ACTIONS)
-
 /**
  * Looks an action name up in {@link WRITER_ACTIONS}; throws a `DataError`
  * (`data.perform-*`) for a name the writer does not perform.
  */
-export function performableAction(name: Ident): PerformableAction {
-  if (!VOCABULARY.has(name))
+export function performableAction(name: string): PerformableAction {
+  const standard = STANDARD_ACTIONS.find((a) => a === name)
+  if (standard === undefined)
     throw new DataError(
       "data.perform-unknown-action",
-      what`perform got the action ${name}, which is not a standard action`
+      what`perform got an action name that is not a standard action`
     )
-  const row: ActionRow = WRITER_ACTIONS[name as StandardAction]
-  if ("performs" in row) return name as PerformableAction
+  const row: ActionRow = WRITER_ACTIONS[standard]
+  if ("performs" in row) return standard as PerformableAction
   if (row.refuses === "delete-pending")
     throw new DataError(
       "data.perform-delete-pending",
@@ -120,7 +119,7 @@ export function performableAction(name: Ident): PerformableAction {
     )
   throw new DataError(
     "data.perform-not-performable",
-    what`perform got the action ${name}, which the writer does not perform`
+    what`perform got the action ${ident(standard)}, which the writer does not perform`
   )
 }
 

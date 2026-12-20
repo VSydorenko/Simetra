@@ -13,6 +13,7 @@ import {
   DataError,
   count as countOf,
   ident,
+  namesOf,
   what,
   type Ident,
   type What,
@@ -2750,26 +2751,31 @@ export function createOverlay(deps: {
       .reverse()
 
   /**
-   * The caller error of a name outside the catalog in `values`: the key of
-   * `values` is a field name, so it is an identifier for `what`.
+   * The caller error of a name outside the catalog in `values`. The unknown
+   * name is the caller's and is never repeated: `what` lists the attributes
+   * the object (or the section) declares.
    */
   function unknownAttribute(
     action: "create" | "update" | "addLine" | "updateLine" | "removeLine",
     object: Ident,
-    name: Ident
+    attributes: readonly { readonly name: string }[]
   ): DataError<"data.unknown-attribute"> {
     return new DataError(
       "data.unknown-attribute",
-      what`${ident(action)} on ${object}: values name ${name}, which the object does not declare`
+      what`${ident(action)} on ${object}: values name a field that is not an attribute; attributes: ${namesOf(attributes)}`
     )
   }
 
-  // Об'єкт і ТЧ перевірено раніше, тож невідоме ім'я в `values` завжди має
-  // `name`; без нього відмова не від виклику викликача.
-  const unknownName = (unknown: { readonly name?: string }): string => {
-    if (unknown.name === undefined)
-      throw new Error("unreachable: an unknown name without the field name")
-    return unknown.name
+  // Ім'я поля з `values` потрапляє в `what` лише знайдене в каталозі:
+  // ключ чи версія (поза атрибутами) лишаються без імені.
+  const knownField = (
+    fields: readonly { readonly name: string }[],
+    name: string
+  ): What => {
+    const field = fields.find((f) => f.name === name)
+    return field === undefined
+      ? what`a field outside the attributes`
+      : what`${ident(field.name)}`
   }
 
   /**
@@ -2789,12 +2795,13 @@ export function createOverlay(deps: {
     // хибно, бо каталоги збігаються. Гранти — статичні колонки ролі команд
     // (однакові для всіх користувачів; право судить сервер), тож це помилка
     // викликача, а не відмова права.
-    const writes = new Set(headerWriteFields(entry, action).map((f) => f.name))
+    const writable = headerWriteFields(entry, action)
+    const writes = new Set(writable.map((f) => f.name))
     const refused = Object.keys(values).find((name) => !writes.has(name))
     if (refused !== undefined)
       throw new DataError(
         "data.field-not-writable",
-        what`${ident(action)} on ${objectName}: values name ${ident(refused)}, which the ${ident(action)} does not write`
+        what`${ident(action)} on ${objectName}: values name ${knownField(entry.attributes, refused)}, which the ${ident(action)} does not write; it writes: ${namesOf(writable)}`
       )
   }
 
@@ -2805,20 +2812,24 @@ export function createOverlay(deps: {
    */
   function lineDelta(
     action: "addLine" | "updateLine" | "removeLine",
-    object: Ident,
+    objectName: ObjectName,
     owner: Key,
-    section: Ident,
+    sectionName: string,
     line: Key,
     values: Values,
     baseValues?: Values
   ): Mutation {
-    const o = objectOf(object)
-    const s = o.entry.tabularSections.find((t) => t.name === section)
+    const o = objectOf(objectName)
+    const object = o.name
+    const on = ident(object)
+    const s = o.entry.tabularSections.find((t) => t.name === sectionName)
     if (s === undefined)
       throw new DataError(
         "data.unknown-section",
-        what`${ident(action)} on ${object}: no section ${section}`
+        what`${ident(action)} on ${on}: the section name is not a section of the object; sections: ${namesOf(o.entry.tabularSections)}`
       )
+    const section = s.name
+    const sn = ident(section)
     // Ключ рядка адресує `line`, а власник і номер рядка — серверні.
     const reserved = [s.keyName, s.parentName, s.lineNumberName].find((f) =>
       Object.hasOwn(values, f)
@@ -2826,7 +2837,7 @@ export function createOverlay(deps: {
     if (reserved !== undefined)
       throw new DataError(
         "data.field-not-writable",
-        what`${ident(action)} on ${object}.${section}: values name ${ident(reserved)}, the key, the owner or the number of a line`
+        what`${ident(action)} on ${on}.${sn}: values name ${ident(reserved)}, the key, the owner or the number of a line`
       )
     // Поле, якого T3 не приймає на рядку (не вставки) чи не змінює в наявному
     // рядку (не зміни), загубилось би мовчки або зробило б об'єкт
@@ -2843,7 +2854,7 @@ export function createOverlay(deps: {
     if (untaken !== undefined)
       throw new DataError(
         "data.field-not-writable",
-        what`${ident(action)} on ${object}.${section}: values name ${ident(untaken)}, which the line does not take`
+        what`${ident(action)} on ${on}.${sn}: values name ${knownField(s.attributes, untaken)}, which the line does not take`
       )
     const mapped = operationToWire(index, {
       action: "update",
@@ -2853,7 +2864,7 @@ export function createOverlay(deps: {
       tabularSections: { [section]: [{ ...values, [s.keyName]: line }] },
     })
     if (!mapped.ok && "unknown" in mapped)
-      throw unknownAttribute(action, object, ident(unknownName(mapped.unknown)))
+      throw unknownAttribute(action, on, s.attributes)
     if (
       action === "updateLine" &&
       (baseValues === undefined ||
@@ -2861,7 +2872,7 @@ export function createOverlay(deps: {
     )
       throw new DataError(
         "data.base-values-incomplete",
-        what`updateLine on ${object}.${section}: baseValues do not cover every field of values`
+        what`updateLine on ${on}.${sn}: baseValues do not cover every field of values`
       )
     // Неповний масив тихо видалив би незавантажені рядки: без повної
     // підмножини й без вигляду, що її прочитає, — помилка розробника. Власник
@@ -2873,7 +2884,7 @@ export function createOverlay(deps: {
     )
       throw new DataError(
         "data.tabular-incomplete",
-        what`${ident(action)} on ${object}.${section} needs the full section, which is neither held nor complete`
+        what`${ident(action)} on ${on}.${sn} needs the full section, which is neither held nor complete`
       )
     const sent = Object.freeze({ ...values })
     const delta: LineDelta = Object.freeze({ section, line })
@@ -2918,6 +2929,7 @@ export function createOverlay(deps: {
   return {
     update(object, key, values, options) {
       const o = objectOf(object)
+      const on = ident(o.name)
       const expectedVersion = (options as Partial<UpdateOptions> | undefined)
         ?.expectedVersion
       if (
@@ -2927,7 +2939,7 @@ export function createOverlay(deps: {
       )
         throw new DataError(
           "data.version-required",
-          what`update on ${ident(object)} has no valid expectedVersion`
+          what`update on ${on} has no valid expectedVersion`
         )
       // Ім'я поза каталогом — дефект викликача: синхронно, до журналу й
       // транспорту, а не відмовою `settled`. Значення, що не кодується, —
@@ -2940,12 +2952,8 @@ export function createOverlay(deps: {
         values,
       })
       if (!mapped.ok && "unknown" in mapped)
-        throw unknownAttribute(
-          "update",
-          ident(object),
-          ident(unknownName(mapped.unknown))
-        )
-      refuseUnwritable("update", ident(object), o.entry, values)
+        throw unknownAttribute("update", on, o.entry.attributes)
+      refuseUnwritable("update", on, o.entry, values)
       const baseValues = (options as Partial<UpdateOptions>).baseValues
       const based = baseValues !== undefined
       // Поле без клітинки не звірити й не покласти в `expectedValues`: така
@@ -2956,7 +2964,7 @@ export function createOverlay(deps: {
       )
         throw new DataError(
           "data.base-values-incomplete",
-          what`update on ${ident(object)}: baseValues do not cover every field of values`
+          what`update on ${on}: baseValues do not cover every field of values`
         )
       // Живі попередники черги ключа (§7.1): їхні значення — клітинки
       // полів, які вони несуть.
@@ -3009,6 +3017,7 @@ export function createOverlay(deps: {
 
     create(object, values, options) {
       const o = objectOf(object)
+      const on = ident(o.name)
       // Ознака кореня з власним ядром створення — з каталогу (§7.1).
       const root = o.entry.rootCreate === true
       const creatorMember = (options as Partial<CreateOptions> | undefined)
@@ -3020,7 +3029,7 @@ export function createOverlay(deps: {
       )
         throw new DataError(
           "data.creator-member-not-taken",
-          what`create on ${ident(object)}: the object takes no creatorMember`
+          what`create on ${on}: the object takes no creatorMember`
         )
       // Id генерує writer; у кореня — лише ключ слота журналу, на дріт не йде.
       const key = crypto.randomUUID()
@@ -3032,12 +3041,8 @@ export function createOverlay(deps: {
         ...(creatorMember === undefined ? {} : { creatorMember }),
       })
       if (!mapped.ok && "unknown" in mapped)
-        throw unknownAttribute(
-          "create",
-          ident(object),
-          ident(unknownName(mapped.unknown))
-        )
-      refuseUnwritable("create", ident(object), o.entry, values)
+        throw unknownAttribute("create", on, o.entry.attributes)
+      refuseUnwritable("create", on, o.entry, values)
       // Запис членства творця T3 звіряє з грантом вставки довідника членства
       // так само, як `values` (`operationFits`): те саме правило.
       const membership =
@@ -3045,10 +3050,10 @@ export function createOverlay(deps: {
           ? undefined
           : index.byId.get(o.entry.creatorMembership)
       if (creatorMember !== undefined && membership !== undefined)
-        refuseUnwritable("create", ident(object), membership, creatorMember)
+        refuseUnwritable("create", on, membership, creatorMember)
       const sent = Object.freeze({ ...values })
       const admitted = judge(object, key, { fresh: sent })
-      const refusal = refusedNew(admitted, ident("create"), ident(object))
+      const refusal = refusedNew(admitted, ident("create"), on)
       if (refusal !== undefined) return refusal
       const shape = {
         object,
@@ -3095,6 +3100,7 @@ export function createOverlay(deps: {
 
     markDeletion(object, key, mark, options) {
       const o = objectOf(object)
+      const on = ident(o.name)
       const expectedVersion = (
         options as Partial<MarkDeletionOptions> | undefined
       )?.expectedVersion
@@ -3105,7 +3111,7 @@ export function createOverlay(deps: {
       )
         throw new DataError(
           "data.version-required",
-          what`markDeletion on ${ident(object)} has no valid expectedVersion`
+          what`markDeletion on ${on} has no valid expectedVersion`
         )
       const mapped = operationToWire(index, {
         action: "markDeletion",
@@ -3157,19 +3163,19 @@ export function createOverlay(deps: {
     },
 
     addLine: (object, owner, section, line, values) =>
-      lineDelta("addLine", ident(object), owner, ident(section), line, values),
+      lineDelta("addLine", object, owner, section, line, values),
     updateLine: (object, owner, section, line, values, options) =>
       lineDelta(
         "updateLine",
-        ident(object),
+        object,
         owner,
-        ident(section),
+        section,
         line,
         values,
         (options as Partial<UpdateLineOptions> | undefined)?.baseValues
       ),
     removeLine: (object, owner, section, line) =>
-      lineDelta("removeLine", ident(object), owner, ident(section), line, {}),
+      lineDelta("removeLine", object, owner, section, line, {}),
 
     mutationOf(object, key, e) {
       const entry = shownEntry(object, key)

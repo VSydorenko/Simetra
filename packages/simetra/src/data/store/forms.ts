@@ -4,7 +4,7 @@ import {
   type CatalogIndex,
   type MetadataRef,
 } from "simetra/model"
-import { DataError, ident, what } from "../errors"
+import { DataError, ident, namesOf, what } from "../errors"
 import {
   checkFilterBudget,
   compareRows,
@@ -117,7 +117,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
       if (!entry.tabularSections.some((s) => s.name === spec.section)) {
         throw new DataError(
           "data.unknown-section",
-          what`view of ${ident(spec.object)}: no section ${ident(spec.section)}`
+          what`view of ${ident(`${entry.kind}.${entry.name}`)}: the section name is not a section of the object; sections: ${namesOf(entry.tabularSections)}`
         )
       }
       return {

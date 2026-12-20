@@ -1,6 +1,6 @@
 import { useMemo } from "react"
 import type { Filter, OrderBy } from "simetra/model"
-import { DataError, ident, what, type DataStateCode } from "../errors"
+import { DataError, what, type DataStateCode } from "../errors"
 import type { CommandError } from "simetra/model"
 import type {
   CloseReason,
@@ -78,7 +78,7 @@ function viewKey(object: string, parts: readonly unknown[]): string {
     if (typeof v === "bigint")
       throw new DataError(
         "data.unsupported-predicate",
-        what`The filter of the view of ${ident(object)} holds an operand the evaluator does not know`
+        what`The filter of a view holds an operand the evaluator does not know`
       )
     return v
   })

@@ -1739,7 +1739,7 @@ export function createCore(options: {
     if (o === undefined)
       throw new DataError(
         "data.unknown-object",
-        what`${ident(name)} is not an object of the catalog`
+        what`The object name of the call is not in the client catalog`
       )
     return o
   }

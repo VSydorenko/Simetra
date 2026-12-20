@@ -16,7 +16,7 @@ import {
   type PackageExecutor,
   type TargetFacts,
 } from "./command-package"
-import { DataError, ident, what } from "../errors"
+import { DataError, what } from "../errors"
 import { nextMutationId } from "./closed-mutation"
 import type { ObjectState } from "./forms"
 import { settledMutation } from "./mutation-status"
@@ -117,9 +117,9 @@ export function createPerform(context: PerformContext) {
     if (o === undefined)
       throw new DataError(
         "data.unknown-object",
-        what`perform got the object ${ident(object)}, which is not in the catalog`
+        what`perform got an object name that is not in the client catalog`
       )
-    const performable = performableAction(ident(action))
+    const performable = performableAction(action)
     // Перевірка виклику — раз, до мапи цілей: порожній вибір теж її проходить.
     checkCall(performable, target, payload as CommandPayload | undefined)
     const build = (t: CommandTarget): CommandPackage =>

@@ -42,6 +42,27 @@ export function what(
   return text as What
 }
 
+/** How many names of a list {@link namesOf} shows before it cuts with "…". */
+const NAMES_SHOWN = 20
+
+/**
+ * The admissible names of a catalog list (the attributes or the sections of an
+ * object) for the `what` of a caller error: the unknown name of the caller is
+ * never repeated, the names the catalog holds are listed instead. Cut with
+ * "…" after {@link NAMES_SHOWN} names.
+ */
+export function namesOf(items: readonly { readonly name: string }[]): What {
+  const shown = items
+    .slice(0, NAMES_SHOWN)
+    .map((item) => ident(item.name))
+    .join(", ")
+  return (
+    items.length > NAMES_SHOWN
+      ? what`${shown as What}, … (${count(items.length)} in all)`
+      : shown
+  ) as What
+}
+
 type Channel = "state" | "caller"
 
 interface ErrorText {

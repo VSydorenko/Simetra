@@ -38,12 +38,13 @@ export function includeSteps(
   include: readonly string[] | undefined
 ): readonly IncludeStep[] {
   if (include === undefined) return []
+  const on = ident(`${entry.kind}.${entry.name}`)
   return [...new Set(include)].map((attribute) => {
     const ref = entry.attributes.find((a) => a.name === attribute)?.ref
     if (ref === undefined) {
       throw new DataError(
         "data.include-not-ref",
-        what`view of ${ident(object)}: include names ${ident(attribute)}, which is not a single-target Ref`
+        what`view of ${on}: include names a field that is not a single-target Ref`
       )
     }
     // Ціль `Ref` поза клієнтським каталогом — законний вихід компілятора
@@ -52,7 +53,7 @@ export function includeSteps(
     if (target === undefined) {
       throw new DataError(
         "data.include-not-ref",
-        what`view of ${ident(object)}: include names ${ident(attribute)}, whose Ref target is not in the client catalog`
+        what`view of ${on}: include names a Ref whose target is not in the client catalog`
       )
     }
     return {
