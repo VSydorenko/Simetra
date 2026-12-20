@@ -56,12 +56,15 @@ describe("presentation flags of an attribute", () => {
   })
 
   it("are rejected on an attribute of a tabular section", () => {
-    expect(
-      tabularSectionSchema.safeParse({
-        name: "lines",
-        attributes: [attr(flags)],
-      }).success
-    ).toBe(false)
+    for (const flag of Object.keys(flags)) {
+      expect(
+        tabularSectionSchema.safeParse({
+          name: "lines",
+          attributes: [attr({ [flag]: flags[flag as keyof typeof flags] })],
+        }).success,
+        flag
+      ).toBe(false)
+    }
     expect(
       tabularSectionSchema.safeParse({
         name: "lines",
@@ -79,6 +82,11 @@ describe("presentation flags of an attribute", () => {
         attributes,
       })
     expect(register([attr()]).success).toBe(true)
-    expect(register([attr(flags)]).success).toBe(false)
+    for (const flag of Object.keys(flags)) {
+      expect(
+        register([attr({ [flag]: flags[flag as keyof typeof flags] })]).success,
+        flag
+      ).toBe(false)
+    }
   })
 })
