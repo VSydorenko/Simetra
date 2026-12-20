@@ -1210,7 +1210,7 @@ describe("the row shows the mutation by priority (§5.1, Р-870-14)", () => {
     ["failed", "unknown", BUSY, UNAVAILABLE, "older"],
     ["failed", "failed", BUSY, BUSY, "older"],
   ] as const)(
-    "older %s, newer %s: the row shows the %5$s one",
+    "older %s, newer %s: the row shows the one of the higher priority, the older of equals",
     async (olderState, newerState, older, newer, which) => {
       const { row, first, second } = await refusedPair(older, newer)
       const m = which === "newer" ? second : first
