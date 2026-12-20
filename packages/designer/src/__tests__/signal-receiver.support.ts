@@ -508,7 +508,7 @@ export function describeSignalReceiver(
     const rowOf = (snapshot: ViewSnapshot, key: string) => {
       const row = snapshot.rows.find((r) => r.key === key)
       // Лише варіант зі значеннями: `removed` і `hidden` не несуть ні версії,
-      // ні значень, ні позначки свіжості (§5.1 спеки станів хоста)
+      // ні значень, ні позначки свіжості
       return row === undefined ||
         row.state === "removed" ||
         row.state === "hidden"

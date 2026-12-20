@@ -74,14 +74,14 @@ import {
 import { SUBJECT, answeringTransport, clientCatalog, ok } from "./support"
 
 /*
- * Властивості повідомлень T4 (спека станів хоста §5.6):
- *  - форма (І-871-2) — над ключами `DATA_ERROR_TEXT`, без переліку випадків;
- *  - сторож (І-871-3) — над таблицею `Record<DataErrorCode, Scenario[]>`:
+ * Властивості повідомлень T4:
+ *  - форма — над ключами `DATA_ERROR_TEXT`, без переліку випадків;
+ *  - сторож — над таблицею `Record<DataErrorCode, Scenario[]>`:
  *    сценарій на кожне місце побудови коду викликає справжній API з тим самим
  *    значенням-сторожем у кожному каналі, який бере виклик, і сторожа немає в
  *    повідомленні;
- *  - прив'язка «місце → сценарій» (І-871-4) рахує місця в коді;
- *  - код викликача ніколи не осідає в стані (І-871-8).
+ *  - прив'язка «місце → сценарій» рахує місця в коді;
+ *  - код викликача ніколи не осідає в стані.
  * Повноту кодів тримає тип таблиці сценаріїв: прибраний код ламає typecheck.
  *
  * Відоме обмеження (рішення архітекторки 20.12, клас — #899): гейт ловить
@@ -104,9 +104,9 @@ afterEach(() => {
 
 const CODES = Object.keys(DATA_ERROR_TEXT) as DataErrorCode[]
 
-// ---------------------------------------------------------------- форма (І-871-2)
+// ---------------------------------------------------------------- форма
 
-describe("the shape of the text of every code (І-871-2)", () => {
+describe("the shape of the text of every code", () => {
   it.each(CODES)(
     "%s: the row is one English sentence each, no milestones",
     (code) => {
@@ -144,7 +144,7 @@ describe("the shape of the text of every code (І-871-2)", () => {
   })
 })
 
-// ------------------------------------------------------------ сценарії (І-871-3)
+// ------------------------------------------------------------ сценарії
 
 /** Значення-сторож: його не повинно бути в жодному повідомленні. */
 const GUARD = {
@@ -1389,7 +1389,7 @@ const ALL = CODES.flatMap((code) =>
   SCENARIOS[code].map((scenario, at) => ({ code, at, scenario }))
 )
 
-describe("the sentinel property: no value of any channel is in the text of any code (І-871-3)", () => {
+describe("the sentinel property: no value of any channel is in the text of any code", () => {
   it.each(
     ALL.map((x) => [`${x.code} #${x.at + 1} (${x.scenario.site})`, x] as const)
   )("%s", async (_, { code, scenario }) => {
@@ -1422,7 +1422,7 @@ function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-// ------------------------------------------------- місце → сценарій (І-871-4)
+// ------------------------------------------------- місце → сценарій
 
 const DATA = join(import.meta.dirname, "..")
 
@@ -1516,7 +1516,7 @@ function constructed(): Scan {
   return { sites, calls, opaque }
 }
 
-describe("every site that builds a code has a scenario (І-871-4)", () => {
+describe("every site that builds a code has a scenario", () => {
   const { sites, calls, opaque } = constructed()
 
   it("the scan sees the sites it must see", () => {
@@ -1573,7 +1573,7 @@ describe("every site that builds a code has a scenario (І-871-4)", () => {
   })
 })
 
-// ------------------------------------------- код викликача не осідає (І-871-8)
+// ------------------------------------------- код викликача не осідає
 
 const CALLER_CODES = CODES.filter(isDataCallerCode) as DataCallerCode[]
 const callerError = (code: DataErrorCode) =>
@@ -1586,7 +1586,7 @@ const rejecting = (reason: unknown): CoreSource => ({
   close: () => {},
 })
 
-describe("a code of the caller never settles into a state (І-871-8)", () => {
+describe("a code of the caller never settles into a state", () => {
   it.each(CALLER_CODES)(
     "%s: a rejected read is command.internal, a rejected run too",
     async (code) => {

@@ -92,7 +92,7 @@ export interface DataRuntime {
    */
   resume(): void
   /**
-   * The rights answer (host states spec §5.5; `docs/architecture/client-data.md`
+   * The rights answer (`docs/architecture/client-data.md`
    * «Кеш прав клієнта» «Обчислювач») for `action` (a vocabulary word or the id
    * of a custom action) on `object` (`"<Kind>.<Name>"`):
    *
@@ -275,7 +275,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   const parsed = clientCatalogSchema.safeParse(options.catalog)
   if (!parsed.success) {
     // Лише шляхи (імена полів схеми й індекси): значення каталогу в `what`
-    // не йдуть (Р-871-5).
+    // не йдуть.
     let paths = what``
     parsed.error.issues.slice(0, 5).forEach((issue, at) => {
       let path = what``
@@ -588,7 +588,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     throw thrown
   }
 
-  // Шар відповіді права (спека станів хоста §5.5). Відкладене закриття ядра
+  // Шар відповіді права. Відкладене закриття ядра
   // (усередині `commit`) не віддає знімка попереднього користувача: рантайм
   // уже закрито. Перевірка — до ядра, тож закритий рантайм і об'єкт поза
   // каталогом не кидає. Читання закритого рантайму не буде — суд бази.

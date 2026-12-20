@@ -87,7 +87,7 @@ export type MutationResult =
   | {
       readonly ok: true
       /**
-       * The key of the mutation's row (host states spec §5.8): the target of
+       * The key of the mutation's row: the target of
        * `update`, `markDeletion` and `perform` over a row (a local `noop`
        * too); the id the writer generated for `create`, even when the row is
        * rejected or absent; for a `create` of a scope kind root, the id of
@@ -128,12 +128,12 @@ export interface Mutation {
 export type WritePolicy = "await"
 
 /**
- * The row variant a {@link RowMutation} stands in (host states spec §5.2):
+ * The row variant a {@link RowMutation} stands in:
  * `live` — a row with values; `hidden`, `removed` — the variants without them.
  */
 export type RowMutationIn = "live" | "hidden" | "removed"
 
-/** Actions of a refusal state per row variant (host states spec §5.2). */
+/** Actions of a refusal state per row variant. */
 interface RowMutationActions {
   readonly live: {
     readonly pending: object
@@ -174,7 +174,7 @@ interface RowMutationActions {
 
 /**
  * The own mutation a row shows, with exactly the actions of its state in its
- * row variant `S` (host states spec §5.2): every action is a required field,
+ * row variant `S`: every action is a required field,
  * an action that depends on facts is `Action | undefined`. A mutation waiting
  * for the key queue shows as `pending`.
  */
@@ -210,8 +210,7 @@ interface FieldMutationBase {
 }
 
 /**
- * The mutation that carries a header field of a row (host states spec §5.2,
- * `RowView.fields`): the newest live mutation of the key queue whose values
+ * The mutation that carries a header field of a row (`RowView.fields`): the newest live mutation of the key queue whose values
  * hold the field. In a refusal state `resolve` says who acts: `"field"` — an
  * autosave mutation (`update` with `baseValues` of this one field) with the
  * actions of the field; `"row"` — a mutation of several fields, resolved by
@@ -259,7 +258,7 @@ export type FieldMutation =
     })
 
 /**
- * The state of one mutation for a host (host states spec §5.2), read only
+ * The state of one mutation for a host, read only
  * from the journal of its core; every member carries `id`, every action of
  * its state is a required field:
  *
@@ -284,10 +283,10 @@ export type ClosedError = CommandError & {
   readonly code: "command.unavailable" | "command.unauthenticated"
 }
 
-/** The error of a `refused` mutation (host states spec §5.2): a closed set. */
+/** The error of a `refused` mutation: a closed set. */
 export type RefusedError = DataError<"data.journal-full"> | ClosedError
 
-/** The error of a `dropped` mutation (host states spec §5.2): a closed set. */
+/** The error of a `dropped` mutation: a closed set. */
 export type DroppedError = DataError<"data.mutation-erased"> | ClosedError
 
 export type MutationStatus =
@@ -347,7 +346,7 @@ export type MutationStatus =
     }
 
 /**
- * The state a row shows (host states spec §5.1): the row state vocabulary of
+ * The state a row shows: the row state vocabulary of
  * the store plus `hidden`. Priority: `removed` > `hidden` > `conflict` >
  * `failed` > `unknown` > `pending` > `stale` > `synced`.
  */
@@ -383,7 +382,7 @@ type RowInMutation<M extends RowMutation<"live">> = RowWithValues & {
 }
 
 /**
- * A row as a view shows it (host states spec §5.1), one variant per
+ * A row as a view shows it, one variant per
  * `state`. `removed` and `hidden` keep the place without values: they carry
  * no `values`, `version`, `fields`, `staleFields` or `refs`, so the values of
  * a hidden row never reach the host.

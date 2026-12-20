@@ -118,13 +118,13 @@ function shareFields(
   return Object.isFrozen(next) ? next : fieldRecord(next)
 }
 
-// Варіант `hidden` не несе `stale` (І-870-1), а `writable` рядка з позначкою
-// застарілості — `stale-row` (§5.4): позначка мусить дати новий знімок тієї
+// Варіант `hidden` не несе `stale`, а `writable` рядка з позначкою
+// застарілості — `stale-row`: позначка мусить дати новий знімок тієї
 // самої форми, інакше хук лишить відповідь попереднього знімка.
 const OUTDATED_HIDDEN = new WeakSet<RowView>()
 
 /**
- * The view of a store entry (host states spec §5.1), sharing `prev` (and its
+ * The view of a store entry, sharing `prev` (and its
  * parts) while nothing shown changed. The variant follows the priority
  * `removed` > `hidden` > the state of the own mutation > `stale` > `synced`;
  * `removed` and `hidden` carry only the key and the mutation, never a value
@@ -175,7 +175,7 @@ export function computeRowView(
   }
   const shown = SHOWN[policy](e)
   const values = shown ?? EMPTY_VALUES
-  // Факт, а не показ: стан мутації затуляє `stale` (§5.1), а кожна позначка
+  // Факт, а не показ: стан мутації затуляє `stale`, а кожна позначка
   // застарілості — нижча версія, зміна епохи, розрив сигналів — мусить
   // лишатись видимою.
   const outdated = rowOutdated(e)

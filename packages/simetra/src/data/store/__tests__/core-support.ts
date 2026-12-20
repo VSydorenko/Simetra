@@ -271,7 +271,7 @@ export function watch(handle: ViewHandle) {
   return { seen, unsubscribe }
 }
 
-/** A row view variant with values (host states spec §5.1). */
+/** A row view variant with values. */
 export type ValuedRow = Exclude<RowView, { state: "removed" | "hidden" }>
 
 /** The row has values: neither `removed` nor `hidden`. */
@@ -280,7 +280,7 @@ export const isValued = (row: RowView | undefined): row is ValuedRow =>
 
 /**
  * A row mutation with every action as an optional field: a test reads the
- * action its state gives (host states spec §5.2), an absent one is
+ * action its state gives, an absent one is
  * `undefined`.
  */
 export type AnyRowMutation = RowMutation & {
@@ -292,7 +292,7 @@ export type AnyRowMutation = RowMutation & {
 
 /**
  * A mutation status with every field of any member as an optional field: a
- * test reads what its state gives (host states spec §5.2), an absent one is
+ * test reads what its state gives, an absent one is
  * `undefined`.
  */
 export type AnyMutationStatus = MutationStatus & {

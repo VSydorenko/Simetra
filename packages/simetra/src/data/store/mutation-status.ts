@@ -40,7 +40,7 @@ export const statusSourceOf = (
 /** The status source of a mutation, or the caller error of a foreign object. */
 function sourceOf(mutation: Mutation, call: Ident): MutationStatusSource {
   const source = sources.get(mutation)
-  // Текст не описує аргумент: чужий об'єкт може нести що завгодно (§5.6).
+  // Текст не описує аргумент: чужий об'єкт може нести що завгодно.
   if (source === undefined)
     throw new DataError(
       "data.not-a-mutation",
@@ -50,7 +50,7 @@ function sourceOf(mutation: Mutation, call: Ident): MutationStatusSource {
 }
 
 /**
- * The current status of a mutation (host states spec §5.3): the same object
+ * The current status of a mutation: the same object
  * while it is unchanged. Throws `DataError` `data.not-a-mutation` for an
  * object no data writer returned.
  */
@@ -58,8 +58,8 @@ export const mutationStatus = (mutation: Mutation): MutationStatus =>
   sourceOf(mutation, ident("mutationStatus")).status()
 
 /**
- * Calls `listener` with the new status of a mutation each time it changes
- * (host states spec §5.3); returns the unsubscribe. Throws `DataError`
+ * Calls `listener` with the new status of a mutation each time it changes;
+ * returns the unsubscribe. Throws `DataError`
  * `data.not-a-mutation` for an object no data writer returned.
  */
 export function onMutationStatus(
@@ -78,8 +78,7 @@ export function onMutationStatus(
 }
 
 /**
- * How a mutation is outside the journal without a user action (host states
- * spec §5.2): `refused` — it never entered it; `dropped` — it left it. The
+ * How a mutation is outside the journal without a user action: `refused` — it never entered it; `dropped` — it left it. The
  * error is kept apart from the result: after `close()` it is the close
  * error, even over an older refusal of the server.
  */
@@ -110,7 +109,7 @@ export function leave(o: Outside, exit: OutsideExit): void {
 }
 
 /**
- * The status of a mutation outside the journal (host states spec §5.2):
+ * The status of a mutation outside the journal:
  * `pending` until its result; `settled` for a success or after a user
  * action; otherwise `refused` or `dropped` by its exit, with `dismiss` only.
  */
@@ -154,7 +153,7 @@ function build(
 }
 
 /**
- * A mutation settled before any journal (host states spec §5.2): a local
+ * A mutation settled before any journal: a local
  * `noop` (`settled`), or a refusal by the write state or of a closed runtime
  * (`refused`); it is never sent.
  */

@@ -62,7 +62,7 @@ export function createPerform(context: PerformContext) {
   }
 
   // Ціль — у замиканні: порожній пакет локального `noop` не несе ключа, а
-  // `key` результату — ключ цілі (специфікація станів хоста §5.8).
+  // `key` результату — ключ цілі.
   const executorOf =
     (name: ObjectName, target: CommandTarget): PackageExecutor<Mutation> =>
     (pkg) => {

@@ -975,7 +975,7 @@ describe("the queue actions act on a delta like on any entry", () => {
       error: { code: "data.mutation-erased" },
     })
     expect(h.port.runs).toHaveLength(0)
-    // Вийшла з журналу без дії користувача (спека станів хоста §5.2).
+    // Вийшла з журналу без дії користувача.
     expect(source.status()).toMatchObject({
       state: "dropped",
       error: { code: "data.mutation-erased" },
@@ -1118,7 +1118,7 @@ describe("the queue actions act on a delta like on any entry", () => {
   })
 })
 
-describe("RowView.fields of the owner (host states spec §5.1)", () => {
+describe("RowView.fields of the owner", () => {
   it("a line delta carries no header field: the owner shows its mutation with empty fields", async () => {
     const h = await owner({ card: true })
     h.port.refuse = { code: "command.busy" }

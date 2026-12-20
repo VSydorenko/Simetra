@@ -11,7 +11,7 @@ const NO_RUNTIME: CanAnswer = "server-decides"
 
 /**
  * The rights answer for `action` on `object` (`"<Kind>.<Name>"`), as
- * `DataRuntime.can` gives it (host states spec §5.5): `"allowed"` — active;
+ * `DataRuntime.can` gives it: `"allowed"` — active;
  * `"denied"` — hidden; `"awaiting-snapshot"` — disabled while a rights read
  * decides it; `"server-decides"` — active, the database is the barrier.
  * Re-renders only when the answer changes. While mounted, the runtime keeps
@@ -48,7 +48,7 @@ export function useCan(
   // рендер без зміни; кешу поза знімком ядра немає. Сервер читає той самий
   // знімок рантайму, що й клієнт.
   // Хук — підписник, що підключається: перший кадр до підписки відповідає
-  // так, як після неї (спека станів хоста §5.5), без кадру `server-decides`.
+  // так, як після неї, без кадру `server-decides`.
   const answer = (): CanAnswer =>
     runtime === undefined
       ? NO_RUNTIME
@@ -56,8 +56,7 @@ export function useCan(
   // Знімок сервера React бере саме на сервері й у кадрі гідратації: читання
   // прав там заплановане гідратацією (клієнт просить `rights` після
   // `endHydration`), тож «вирішить знімок» чекає на обох боках однаково,
-  // навіть коли власне читання прав сервера не вдалося (спека станів хоста
-  // §5.5 «SSR»).
+  // навіть коли власне читання прав сервера не вдалося.
   const serverAnswer = (): CanAnswer =>
     runtime === undefined
       ? NO_RUNTIME

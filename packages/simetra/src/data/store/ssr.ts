@@ -306,7 +306,7 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
 // ------------------------------------------------------------ гідратація
 
 // Знімок — зовнішній вхід: `part` називає частину форми, а не рядки знімка
-// (імена, ключі) — вони не потрапляють у `what` (Р-871-7).
+// (імена, ключі) — вони не потрапляють у `what`.
 const bad = (part: What): never => {
   throw new DataError(
     "data.snapshot-invalid",

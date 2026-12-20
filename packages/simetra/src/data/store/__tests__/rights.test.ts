@@ -1035,7 +1035,7 @@ describe("can", () => {
   })
 })
 
-// Спека станів хоста §5.5, таблиця класів: клас причини `unknown` грубого
+// Клас причини `unknown` грубого
 // обчислювача — «вирішить знімок» чи «знімок не вирішить».
 describe("judgeCan: the class of an unknown", () => {
   const verbatim = () =>
@@ -1194,7 +1194,7 @@ describe("judgeCan: the class of an unknown", () => {
   })
 })
 
-// Спека станів хоста §5.5, таблиця відповідей: шар відповіді права.
+// Шар відповіді права.
 describe("answerOf: the four answers", () => {
   const awaiting = (
     over: Partial<{

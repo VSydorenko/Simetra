@@ -231,7 +231,7 @@ describe("view registry and holds", () => {
     await settle()
     const hidden = handle.getSnapshot()
     expect(keysIn(hidden)).toEqual([key(1)])
-    // Варіант `hidden` (§5.1): лише ключ і стан, жодного значення чи факту рядка.
+    // Варіант `hidden`: лише ключ і стан, жодного значення чи факту рядка.
     expect(Object.keys(hidden.rows[0]!).sort()).toEqual(["key", "state"])
     expect(hidden.rows[0]).toMatchObject({ state: "hidden" })
     expect(log).toContainEqual({
@@ -592,7 +592,7 @@ describe("section", () => {
     headerRead.answer()
     await settle()
     const hiddenHeader = header.getSnapshot().rows[0]!
-    // Варіант `hidden` (§5.1): лише ключ і стан, жодного значення чи факту рядка.
+    // Варіант `hidden`: лише ключ і стан, жодного значення чи факту рядка.
     expect(hiddenHeader).toMatchObject({ state: "hidden" })
     expect(Object.keys(hiddenHeader).sort()).toEqual(["key", "state"])
     // Рядки ТЧ з читання до позначки шапки відкинуто: шапку сховано.
