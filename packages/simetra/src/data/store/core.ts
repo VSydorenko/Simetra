@@ -1205,13 +1205,14 @@ export function createCore(options: {
   // Перехід сесії в `unavailable` стається в кінці проходу, перед flush:
   // відповідь класу «вирішить знімок» перестає чекати (спека станів хоста §5.5).
   let sawUnavailable = false
-  session.onFlush(() => {
-    if (!sawUnavailable && session.versions.unavailable()) {
+  const notifyRightsOnUnavailable = () => {
+    if (!sawUnavailable && gate.discardBound()) {
       sawUnavailable = true
       rightsChanged = true
     }
     if (rightsChanged) notifyRights()
-  })
+  }
+  session.onFlush(notifyRightsOnUnavailable)
 
   const sameFacts = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((fact, i) => fact === b[i])
@@ -3405,7 +3406,7 @@ export function createCore(options: {
           (planned === "subscription" &&
             requirementOf(services.rights.targetState, "rights-unconfirmed") ===
               undefined),
-        unavailable: session.versions.unavailable(),
+        unavailable: gate.discardBound(),
       }
     },
     onRightsChange(listener) {
