@@ -335,7 +335,8 @@ CommandRuntime` повертає вид того самого рантайму, 
   (кодування рядків, `fitRunResult`, перевірка форми), — `applied`; агент —
   виняток після `await runtime.run` (`server/agent/core.ts`, зокрема
   `toJson`, і крок `server/agent/tools.ts`) — `applied`, відмова каталогу до
-  виклику (`runtime.withRequest`, розбір входу, запобіжник `write`/`remove`)
+  виклику (`runtime.withRequest`, розбір входу, невідомий об'єкт, запобіжник
+  `write`/`remove`)
   — `not_applied`, останній `catch` `shell/mcp/entry.ts::callCatalog` —
   явне `unknown`; маршрути шаблону — [шаблон host-а](../../architecture/host-template.md)
   «Server Function даних».
