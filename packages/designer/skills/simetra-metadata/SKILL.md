@@ -315,7 +315,8 @@ forbid a `beforeWrite` handler: `references/people-and-rights.md` (also the
 system rights catalogs and tenant creation: a scope root whose creator gets a
 `rootCreator` role, with `creatorMember`).
 
-Whether a screen offers an action — `useCan` and its `"unknown"` answer:
+Whether a screen offers an action — `useCan` and its four answers (`allowed`, `denied`,
+`awaiting-snapshot`, `server-decides`):
 `references/people-and-rights.md` § "Rights in the client: `useCan`".
 
 ```json simetra:add

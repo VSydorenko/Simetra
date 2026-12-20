@@ -670,17 +670,24 @@ or the id of a custom action; `object` is `"<Kind>.<Name>"`. The answer comes
 from the client rights snapshot: no request per question, and a mounted hook
 keeps that one snapshot fresh.
 
-- `true` — a grant of the action with the extent `any` acts in the scope
-  (for an unscoped object, a global or every-user grant), or `publicRead`
-  covers `read`;
-- `false` — the scope is not one of the user's scopes; for `read`, no read
-  grant acts in the scope; for another action, the user has no grant of that
-  action at all;
-- `"unknown"` — the answer depends on the row (`own`, a dimension, a
-  container), on a boundary the snapshot does not describe (any action on
-  the users catalog, a scope kind whose set function is verbatim), a scoped
-  object is asked without `scope`, or there is no snapshot yet. Show the
-  action as available: the database decides when the command runs.
+`useCan` returns one of four strings (`CanAnswer`). Branch with
+`matchState(answer, { … })` from `simetra/data`: the compiler names a missing
+or extra handler.
+
+| Answer | Meaning | Host action |
+| --- | --- | --- |
+| `"allowed"` | a grant of the action with the extent `any` acts in the scope (for an unscoped object, a global or every-user grant), or `publicRead` covers `read` | show the action, active |
+| `"denied"` | the scope is not one of the user's scopes; for `read`, no read grant acts in the scope; for another action, the user has no grant of that action at all | hide the action |
+| `"awaiting-snapshot"` | the rights snapshot will decide and a `rights` read is in flight or scheduled: no snapshot yet, or the scope is inside a root exception window | show the action disabled with the reason "checking rights"; it settles on its own |
+| `"server-decides"` | the snapshot cannot decide: the answer depends on the row (`own`, a dimension, a container), on a boundary the snapshot does not describe (any action on the users catalog, a scope kind whose set function is verbatim), a scoped object is asked without `scope`, the entry has no rights contract, there is no runtime, the runtime is closed, the catalog has no rights snapshot, or the retry budget of the snapshot read is spent | show the action, active: the database is the barrier, a refusal arrives as `command.forbidden` |
+
+`awaiting-snapshot` lasts only while a `rights` read can still answer: a read
+that succeeds gives `allowed` or `denied` from the snapshot, a spent retry
+budget gives `server-decides`. With no subscriber and no read in flight there
+is no read to wait for, so the answer is `server-decides`, never an endless
+wait. A server render and the first hydration frame answer like a fresh client
+(`awaiting-snapshot` where the snapshot decides), because the client asks for
+`rights` right after hydration.
 
 The answer is a hint for buttons, not protection: row-level security and the
 commands are the barrier. A mounted `useCan` re-renders only when its answer

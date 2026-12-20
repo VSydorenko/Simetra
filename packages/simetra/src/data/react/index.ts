@@ -13,6 +13,7 @@ export type { CanAnswer, CanOptions } from "../store/rights"
 export type { DataWriter } from "../data-writer"
 export type {
   CloseReason,
+  FieldMutation,
   Mutation,
   MutationResult,
   MutationState,
@@ -22,4 +23,5 @@ export type {
   RowView,
   SectionLine,
   ServerRow,
+  WritableAnswer,
 } from "../store/types"
