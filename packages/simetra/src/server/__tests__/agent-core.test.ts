@@ -354,7 +354,7 @@ describe("agent core JSON values", () => {
     })
   })
 
-  // І-880-8: `run` повернув значення — запис стоїть; виняток перетворення —
+  // `run` повернув значення — запис стоїть; виняток перетворення —
   // `applied`, без тексту винятку.
   it("виняток після run — command.internal з fate applied", async () => {
     const c = createAgentCore({

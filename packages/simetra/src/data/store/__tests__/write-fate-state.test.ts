@@ -11,8 +11,8 @@ import { OBJECTS, TASK, key, seed, settle } from "./core-support"
 import { harness, mounted, K } from "./overlay-harness"
 
 /*
- * Стан мутації з долі кожного джерела помилки запису (П4-B §7.3, І-880-4
- * клієнтська половина, І-880-5): відповідь проходить справжній рантайм —
+ * Стан мутації з долі кожного джерела помилки запису (П4-B §7.3; клієнтська половина
+ * сценарію «запис зафіксовано, кодування відповіді впало» — серверна в `data-handler.test.ts`): відповідь проходить справжній рантайм —
  * розбір схеми конверта й `errorFromWire` — над фейковим сервером. Без
  * розкодованого конверта запису стан `unknown`, не `failed`; доля, що не
  * `not_applied`, не дає `retry`.
@@ -53,7 +53,7 @@ async function refusedStatus(m: Mutation) {
   return { status, offered, result }
 }
 
-describe("the state from the fate of each error source (І-880-4, І-880-5)", () => {
+describe("the state from the fate of each error source", () => {
   it("the write committed, then encoding the answer failed (command.internal applied): unknown, dismiss only, the row written", async () => {
     const t = await opened()
     t.fake.afterWrite = "applied"
@@ -76,7 +76,7 @@ describe("the state from the fate of each error source (І-880-4, І-880-5)", ()
     expect(offered).toEqual(["dismiss"])
   })
 
-  it("row б, a transport exception: unknown, dismiss only", async () => {
+  it("a transport exception: unknown, dismiss only", async () => {
     const t = await opened()
     t.fake.afterWrite = "lost"
     const { status, offered } = await refusedStatus(t.update())
@@ -89,7 +89,7 @@ describe("the state from the fate of each error source (І-880-4, І-880-5)", ()
 
   // Правдоподібні `not_applied` і повторюваний код у недійсному конверті:
   // прочитаний без схеми, він відкрив би `retry` над записом, що стоїть.
-  it("row б, an envelope without serverHash with not_applied and a retryable code: unknown, no retry", async () => {
+  it("an envelope without serverHash with not_applied and a retryable code: unknown, no retry", async () => {
     const t = await opened()
     t.wire.replies.push({
       ok: false,
@@ -106,7 +106,7 @@ describe("the state from the fate of each error source (І-880-4, І-880-5)", ()
     expect(offered).toEqual(["dismiss"])
   })
 
-  it("row в, an ok answer the client cannot decode (epoch null): applied, unknown, dismiss only", async () => {
+  it("an ok answer the client cannot decode (epoch null): applied, unknown, dismiss only", async () => {
     const t = await opened(null)
     const { status, offered } = await refusedStatus(t.update())
     expect(status).toMatchObject({
@@ -129,7 +129,7 @@ describe("the state from the fate of each error source (І-880-4, І-880-5)", ()
     expect(offered.sort()).toEqual(["cancel", "retry"])
   })
 
-  it("row ґ, the source rejected run (no answer from the port): unknown, dismiss only", async () => {
+  it("the source rejected run (no answer from the port): unknown, dismiss only", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.fake.afterWrite = "lost"

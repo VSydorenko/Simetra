@@ -519,7 +519,7 @@ describe("the key queue (§7.1)", () => {
   it("a retry while the confirmation re-read of the refusal is open waits queued", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    // Повторюваний код з `not_applied` перечитує ключ і дає `retry` (Р-880-6).
+    // Повторюваний код з `not_applied` перечитує ключ і дає `retry`.
     h.port.refuse = { code: "command.unavailable", fate: "not_applied" }
     holdReads(h.fake)
     const first = h.core.update(

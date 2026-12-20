@@ -730,12 +730,12 @@ describe("the version of a key queue successor on the version path (§7.1)", () 
 })
 
 /*
- * І-880-7: відмова `conflict` `version` запускає повтор версійного шляху
- * лише з `not_applied` (П4-B §7.3, Р-880-5). Сценарій, де повтор справді
+ * Відмова `conflict` `version` запускає повтор версійного шляху
+ * лише з `not_applied` (П4-B §7.3). Сценарій, де повтор справді
  * йде: база, чужа зміна іншого поля (клітинка бази та сама), нова версія,
  * перечитування завершено.
  */
-describe("the version path retries only a refusal that wrote nothing (І-880-7)", () => {
+describe("the version path retries only a refusal that wrote nothing", () => {
   async function versionRefused(fate: "not_applied" | "applied" | "unknown") {
     const h = harness(undefined, { beforeWrite: [TASK] })
     const { card, version } = await mounted(h)

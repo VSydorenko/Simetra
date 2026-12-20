@@ -52,7 +52,7 @@ describe("wire schemas", () => {
     expectTypeOf<keyof WireWriteError>().toEqualTypeOf<
       Exclude<keyof CommandError, "section" | "id">
     >()
-    // Читання долі запису не знає (Р-880-1).
+    // Читання долі запису не знає.
     expectTypeOf<keyof WireCommandError>().toEqualTypeOf<
       Exclude<keyof CommandError, "section" | "id" | "fate">
     >()
@@ -324,7 +324,7 @@ describe("wire schemas", () => {
     expect(wireCommandErrorSchema.safeParse(value).success).toBe(ok)
   })
 
-  // І-880-1: помилка запису без `fate` не проходить; читання поля не знає.
+  // Помилка запису без `fate` не проходить; читання поля не знає (журнал «Сервер» §5.3).
   it.each([
     ["a write error without fate", false, { code: "command.unavailable" }],
     [

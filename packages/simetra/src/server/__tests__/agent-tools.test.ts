@@ -559,7 +559,7 @@ describe("errors (Р-F3-9)", () => {
     expect(AGENT_OUTCOMES["catalog.result-too-large"]).toBe("fix_input")
   })
 
-  // Р-880-7, Р-880-8: `retry` — рівно таблиця T0, `stale-client` — `refresh`.
+  // Журнал «Сервер» §5.3 «Результат агента»: `retry` — рівно таблиця T0, `stale-client` — `refresh`.
   it("retry — рівно коди таблиці T0, stale-client — refresh", () => {
     const retry = Object.entries(AGENT_OUTCOMES)
       .filter(([, outcome]) => outcome === "retry")
@@ -638,8 +638,8 @@ describe("errors (Р-F3-9)", () => {
   })
 })
 
-// І-880-8: агент — одне правило від долі й коду.
-describe("write fate (І-880-8)", () => {
+// Агент — одне правило від долі й коду (журнал «Сервер» §5.3 «Результат агента»).
+describe("write fate", () => {
   const writeFailing = async (
     error: ConstructorParameters<typeof CommandFailure>[0]
   ) =>

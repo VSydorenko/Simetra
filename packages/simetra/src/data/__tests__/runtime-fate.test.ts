@@ -20,7 +20,7 @@ import {
 } from "./support"
 
 /*
- * Доля запиту в обгортці транспорту рантайму (П4-B §7.3, рядки (б), (г), (д)):
+ * Доля запиту в обгортці транспорту рантайму (П4-B §7.3):
  * кожна відмова `run` несе `fate`, відмова читання — ні; не-конверт —
  * `unknown`; причина закриття долі не несе.
  */
@@ -88,7 +88,7 @@ describe("a decoded response", () => {
   })
 })
 
-describe("a response outside the envelope (row б)", () => {
+describe("a response outside the envelope", () => {
   // Правдоподібні `fate: "not_applied"` і повторюваний код, але конверт
   // недійсний: прочитаний без схеми, він відкрив би повтор.
   it.each([
@@ -178,7 +178,7 @@ const throwingAnswer = () =>
     },
   })
 
-describe("an answer whose parse throws (row б)", () => {
+describe("an answer whose parse throws", () => {
   it("run: command.unavailable with fate unknown, no retry, logged", async () => {
     const t = setup()
     const pending = failureOf(t.send(RUN))
@@ -203,7 +203,7 @@ describe("an answer whose parse throws (row б)", () => {
   })
 })
 
-describe("a transport exception (row б)", () => {
+describe("a transport exception", () => {
   it("run: command.unavailable with fate unknown; read: without fate", async () => {
     const t = setup()
     const run = failureOf(t.send(RUN))
@@ -215,7 +215,7 @@ describe("a transport exception (row б)", () => {
   })
 })
 
-describe("refused before the transport (row д)", () => {
+describe("refused before the transport", () => {
   it("a body over the limit: a run carries not_applied, a read nothing", async () => {
     const t = setup()
     const big = "ж".repeat(PAYLOAD_MAX_BYTES)
@@ -249,7 +249,7 @@ describe("refused before the transport (row д)", () => {
   })
 })
 
-describe("a run handed to the transport before the close (row г)", () => {
+describe("a run handed to the transport before the close", () => {
   it.each([
     ["ok", "applied", () => ok(null)],
     [

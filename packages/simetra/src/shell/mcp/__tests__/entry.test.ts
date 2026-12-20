@@ -442,7 +442,7 @@ describe("a verified call", () => {
       expect(result!.isError).toBe(true)
       const text = (result!.content as { text: string }[])[0]!.text
       // Поля самого агента зняті; решта — помилка читання T0, строга схема
-      // якої відкидає `fate` (Р-880-1: читання долі не несе).
+      // якої відкидає `fate` (читання долі не несе).
       const { message, hint, outcome, requestId, ...error } = JSON.parse(
         text
       ) as Record<string, unknown>

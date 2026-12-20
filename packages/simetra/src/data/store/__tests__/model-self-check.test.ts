@@ -125,7 +125,7 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   "settle-separate-commit": /the run row shown with its mutation pending/,
   "write-back-lifts-hidden": /after hide without a later read/,
   "answer-after-cancel": /a cancelled attempt settled with a row/,
-  // Доля запису (#880): повтор над записом, що стоїть, — суддя долі, а не
+  // Доля запису: повтор над записом, що стоїть, — суддя долі, а не
   // ширша звірка стану відмови.
   "fate-ignored": /retry offered after an applied effect/,
   // Перегідратація: знімок і звірка.

@@ -592,7 +592,7 @@ describe("principal keys through the runtime", () => {
         [assignment]
       )
     })
-    // І-880-3: відмова після коміту за контрактом методу — `not_applied`:
+    // Відмова після коміту за контрактом методу — `not_applied` (журнал «Сервер» §5.3):
     // запитаного ефекту (постійного ключа) коміт не фіксує; побічна зміна —
     // спожитий ключ входу (нижче: після відновлення видавця він не входить).
     expect(await refusal(commands.principalEnroll(entry.key))).toEqual(

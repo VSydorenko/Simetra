@@ -500,7 +500,7 @@ describe("the time budget of a property", () => {
 })
 
 // Відмова сервера з відкатом і повторюваним кодом (`busy`, `not_applied`) —
-// єдина відповідь моделі, після якої `retry` доступний (Р-880-6): спрямований
+// єдина відповідь моделі, після якої `retry` доступний (client-data.md «Помилки»): спрямований
 // прогін, щоб дія повтору ядра судилась і поза випадковим пошуком.
 describe("core model: retry after a rolled-back busy refusal", () => {
   it("retries the refused update and the retry writes", async () => {

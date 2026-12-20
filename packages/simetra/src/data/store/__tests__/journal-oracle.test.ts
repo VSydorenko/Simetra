@@ -765,7 +765,7 @@ describe("journal model (Б0 #864): a step credits only its own judgements", () 
     expect([...creditsOf(made(5, second), () => marks)]).toEqual([])
   })
 
-  // Відповідь після `COMMIT`, що не зібралась, доходить з `applied` (Р-880-2):
+  // Відповідь після `COMMIT`, що не зібралась, доходить з `applied` (журнал «Сервер» §5.3):
   // стан `unknown` (В5) судиться вимогливо, як і обрив. Поза SCENARIOS:
   // новий сценарій зсунув би закріплений прогін генератора.
   it("В5: a delivered command.internal applied is judged unknown", async () => {
