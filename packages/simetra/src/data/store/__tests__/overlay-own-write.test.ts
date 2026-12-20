@@ -418,7 +418,8 @@ describe("one judgement point: the key queue empties (§6.5)", () => {
   )
 
   it("a retry of the refused B that settles ok judges B's confirmed row", async () => {
-    const { h, view } = await refused("command.forbidden")
+    // `retry` — лише за повторюваним кодом T0 (Р-880-6).
+    const { h, view } = await refused("command.busy")
     expect(keysIn(rowsOf(view))).toEqual([key(2)])
     const again = mutationOf(view)!.retry!()
     expect((await again!.settled).ok).toBe(true)

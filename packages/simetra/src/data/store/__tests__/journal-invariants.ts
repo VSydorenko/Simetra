@@ -144,6 +144,8 @@ export interface JudgedCall {
   readonly refused: () => boolean
   /** What the server answered each `run` of its current attempt (`undefined` — not yet). */
   readonly attemptRuns: () => readonly (string | undefined)[]
+  /** The fate judge: its refusal offers `retry` — nothing written, a retryable code (Р-880-6). */
+  readonly retryable: () => boolean
 }
 
 const IN_FLIGHT: ReadonlySet<string> = new Set(["queued", "pending"])
@@ -569,8 +571,10 @@ export function judgeActions(
       oneFieldBased(c) && field !== undefined ? serverOf(row, field) : undefined
     const want = new Set<ActionName>()
     if (erased) want.add("dismiss")
-    else if (status.state === "failed") want.add("retry").add("cancel")
-    else if (status.state === "conflict") {
+    else if (status.state === "failed") {
+      want.add("cancel")
+      if (c.retryable()) want.add("retry")
+    } else if (status.state === "conflict") {
       want.add("cancel")
       if (server !== undefined) want.add("overwrite")
     } else want.add("dismiss")

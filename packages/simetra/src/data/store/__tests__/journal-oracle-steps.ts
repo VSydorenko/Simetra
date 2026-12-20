@@ -20,13 +20,16 @@ import type { Stimulus, SubStimulus } from "./journal-oracle-tags"
 /** How the model's server answers a held `run`. */
 export type AnswerHow =
   | "ok"
-  /** `command.internal`: the state `failed`. */
+  /**
+   * `command.unavailable` the server answers from a rolled-back transaction
+   * (`not_applied`): the state `failed` with `retry`.
+   */
   | "failed"
   /** A foreign write of the run's fields first: the fake's CAS refuses. */
   | "conflict"
-  /** `command.unavailable` before the commit: `unknown`, nothing written. */
+  /** No answer before the commit (`unknown`): nothing written. */
   | "unavailable"
-  /** The fake commits, then `command.unavailable`: `unknown`, written. */
+  /** The fake commits, then no answer (`unknown`): written. */
   | "committed"
   /** The kernel hash turns foreign, `command.stale-client`. */
   | "stale"

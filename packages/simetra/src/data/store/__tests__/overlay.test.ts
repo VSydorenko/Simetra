@@ -14,6 +14,7 @@ import {
   mounted,
   withoutRows,
   holdReads,
+  keyReads,
 } from "./overlay-harness"
 
 /*
@@ -518,7 +519,8 @@ describe("the key queue (§7.1)", () => {
   it("a retry while the confirmation re-read of the refusal is open waits queued", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    h.port.refuse = { code: "command.internal", fate: "not_applied" }
+    // Повторюваний код з `not_applied` перечитує ключ і дає `retry` (Р-880-6).
+    h.port.refuse = { code: "command.unavailable", fate: "not_applied" }
     holdReads(h.fake)
     const first = h.core.update(
       TASK,
@@ -549,6 +551,27 @@ describe("the key queue (§7.1)", () => {
       ok: true,
       rows: [{ values: { title: "a" } }],
     })
+  })
+
+  it("command.internal not applied re-reads the key and offers no retry: the code is not retryable", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.refuse = { code: "command.internal", fate: "not_applied" }
+    const reads = keyReads(h.fake).length
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    await first.settled
+    await settle()
+    const failed = mutationOf(shown(rowOf(card)))!
+    expect(failed.state).toBe("failed")
+    // Поле дії є, дії немає (спека станів хоста §5.2).
+    expect(failed).toHaveProperty("retry", undefined)
+    expect(keyReads(h.fake).length).toBe(reads + 1)
+    expect(h.port.runs).toBe(1)
   })
 
   it("an answer without rows: the successor waits for the confirmation re-read", async () => {

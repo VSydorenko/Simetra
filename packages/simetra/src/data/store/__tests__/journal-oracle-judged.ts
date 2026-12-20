@@ -62,6 +62,7 @@ import {
   type Stimulus,
   type SubStimulus,
 } from "./journal-oracle-tags"
+import { retryAfter } from "./write-fate-judge"
 
 /*
  * Судді журналу в раннері журналу (Б0 #864): адаптер історії раннера
@@ -474,6 +475,21 @@ export function journalJudges(): JournalJudges {
         },
         attemptRuns: () =>
           c.runs.slice(attemptFrom.get(c) ?? 0).map((r) => r.outcome),
+        retryable: () => {
+          const m = c.attempts[c.attempts.length - 1]
+          const result = m === undefined ? undefined : c.results.get(m)
+          const last = c.runs.slice(attemptFrom.get(c) ?? 0).at(-1)
+          return (
+            result?.ok === false &&
+            retryAfter(
+              last && {
+                applied: last.committed === true,
+                delivered: last.lost !== true,
+              },
+              result.error.code
+            )
+          )
+        },
       }
     }
     /** Calls whose first status was a refusal held in the journal (`failed` with `cancel`). */

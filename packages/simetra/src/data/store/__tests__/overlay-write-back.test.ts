@@ -1088,7 +1088,13 @@ describe("the table of refusals of a write (§7.3)", () => {
     readonly shown?: "hidden"
     /** The key is re-read by key after the refusal. */
     readonly reread: boolean
+    /** The member's action fields (§5.2): a field may hold no action. */
     readonly actions: readonly string[]
+    /**
+     * `retry` holds an action: nothing written (`not_applied`) and a code of
+     * the T0 retryable table (Р-880-6); otherwise the input has to change.
+     */
+    readonly retry: boolean
   }
   const FAILED = ["cancel", "retry"]
   const rows: Row[] = [
@@ -1103,6 +1109,7 @@ describe("the table of refusals of a write (§7.3)", () => {
       reread: true,
       // `overwrite` — поле члена `conflict`, до #813 без дії (§5.2).
       actions: ["cancel", "overwrite"],
+      retry: false,
     },
     {
       name: "forbidden",
@@ -1110,6 +1117,7 @@ describe("the table of refusals of a write (§7.3)", () => {
       state: "failed",
       reread: true,
       actions: FAILED,
+      retry: false,
     },
     {
       name: "invalid",
@@ -1122,6 +1130,7 @@ describe("the table of refusals of a write (§7.3)", () => {
       state: "failed",
       reread: false,
       actions: FAILED,
+      retry: false,
     },
     {
       name: "stale-client",
@@ -1131,6 +1140,7 @@ describe("the table of refusals of a write (§7.3)", () => {
       reread: false,
       // Схований рядок не показує значень мутації, тож повтор не пропонується.
       actions: ["cancel"],
+      retry: false,
     },
     {
       name: "unavailable (transport broke or timed out)",
@@ -1138,6 +1148,7 @@ describe("the table of refusals of a write (§7.3)", () => {
       state: "unknown",
       reread: true,
       actions: ["dismiss"],
+      retry: false,
     },
     {
       name: "busy",
@@ -1145,6 +1156,7 @@ describe("the table of refusals of a write (§7.3)", () => {
       state: "failed",
       reread: false,
       actions: FAILED,
+      retry: true,
     },
     {
       name: "timeout",
@@ -1152,6 +1164,7 @@ describe("the table of refusals of a write (§7.3)", () => {
       state: "failed",
       reread: false,
       actions: FAILED,
+      retry: true,
     },
     {
       name: "internal",
@@ -1159,6 +1172,7 @@ describe("the table of refusals of a write (§7.3)", () => {
       state: "failed",
       reread: true,
       actions: FAILED,
+      retry: false,
     },
     {
       name: "the rest (constraint)",
@@ -1166,12 +1180,45 @@ describe("the table of refusals of a write (§7.3)", () => {
       state: "failed",
       reread: false,
       actions: FAILED,
+      retry: false,
+    },
+    {
+      name: "unavailable not applied (a refusal before the write)",
+      error: { code: "command.unavailable", fate: "not_applied" },
+      state: "failed",
+      reread: true,
+      actions: FAILED,
+      retry: true,
+    },
+    {
+      name: "unavailable applied (the write stands)",
+      error: { code: "command.unavailable", fate: "applied" },
+      state: "unknown",
+      reread: true,
+      actions: ["dismiss"],
+      retry: false,
+    },
+    {
+      name: "retry-exhausted unknown",
+      error: { code: "command.retry-exhausted", fate: "unknown" },
+      state: "unknown",
+      reread: true,
+      actions: ["dismiss"],
+      retry: false,
+    },
+    {
+      name: "internal applied (the answer failed after the commit)",
+      error: { code: "command.internal", fate: "applied" },
+      state: "unknown",
+      reread: true,
+      actions: ["dismiss"],
+      retry: false,
     },
   ]
 
   it.each(rows)(
-    "$name: state $state, re-read $reread, actions $actions",
-    async ({ error, state, shown: shownState, reread, actions }) => {
+    "$name: state $state, re-read $reread, actions $actions, retry $retry",
+    async ({ error, state, shown: shownState, reread, actions, retry }) => {
       const h = harness()
       const { card, version } = await mounted(h)
       h.port.refuse = error
@@ -1196,6 +1243,7 @@ describe("the table of refusals of a write (§7.3)", () => {
           .filter((k) => k !== "id" && k !== "state" && k !== "error")
           .sort()
       ).toEqual([...actions].sort())
+      expect((member as { retry?: unknown }).retry !== undefined).toBe(retry)
       expect(keyReads(h.fake).length).toBe(reads + (reread ? 1 : 0))
       // Без автоповтору на жодному коді.
       expect(h.port.runs).toBe(1)

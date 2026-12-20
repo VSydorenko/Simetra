@@ -141,6 +141,8 @@ export interface HeldRun {
   reason?: string
   /** The fake wrote it (`ok`, or `unavailable` after the commit). */
   committed?: boolean
+  /** Its answer never reached the core: the core holds `unknown`. */
+  lost?: boolean
 }
 
 /** What the views showed after a step: the public rows and lines. */
@@ -734,22 +736,23 @@ export async function createJournalRun(options: JournalRunOptions) {
     const [taken] = held.splice(pick % held.length, 1)
     const { run, resolve, reject } = taken!
     run.how = how
-    // Рядка вже немає (чужий `remove`): сервер відмовляє, як `forbidden` у `core-model.ts`.
-    if (run.key !== undefined && fake.row(TASK, run.key) === undefined) {
-      run.outcome = "command.forbidden"
-      notify("answered", run)
-      reject(new CommandFailure({ code: "command.forbidden" }))
-      return
-    }
-    const refuse = (error: CommandError) => {
+    // Відмова з відкатом доходить із `not_applied`; без відповіді (`lost`)
+    // рантайм дає `unknown` (П4-B §7.3).
+    const refuse = (error: CommandError, lost = false) => {
       run.outcome = error.code
       run.reason = error.reason
+      run.lost = lost
       notify("answered", run)
-      reject(new CommandFailure(error))
+      const fate = lost ? "unknown" : "not_applied"
+      reject(new CommandFailure({ ...error, fate }))
     }
+    // Рядка вже немає (чужий `remove`): сервер відмовляє, як `forbidden` у `core-model.ts`.
+    if (run.key !== undefined && fake.row(TASK, run.key) === undefined)
+      return refuse({ code: "command.forbidden" })
     const k = run.key
-    if (how === "failed") return refuse({ code: "command.internal" })
-    if (how === "unavailable") return refuse({ code: "command.unavailable" })
+    if (how === "failed") return refuse({ code: "command.unavailable" })
+    if (how === "unavailable")
+      return refuse({ code: "command.unavailable" }, true)
     if (how === "stale") {
       staleKernel(fake, taskId)
       return refuse({ code: "command.stale-client" })
@@ -802,7 +805,8 @@ export async function createJournalRun(options: JournalRunOptions) {
       })
     }
     // Обрив після `COMMIT`: запис є, ядро чує `unknown`.
-    if (how === "committed") return refuse({ code: "command.unavailable" })
+    if (how === "committed")
+      return refuse({ code: "command.unavailable" }, true)
     run.outcome = "ok"
     notify("answered", run)
     resolve(value)
@@ -970,7 +974,9 @@ export async function createJournalRun(options: JournalRunOptions) {
     notify("closing")
     core.close("disposed")
     for (const { reject } of held.splice(0))
-      reject(new CommandFailure({ code: "command.unavailable" }))
+      reject(
+        new CommandFailure({ code: "command.unavailable", fate: "unknown" })
+      )
     await pump()
   }
 

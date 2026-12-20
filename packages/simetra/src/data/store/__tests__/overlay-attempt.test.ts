@@ -254,10 +254,10 @@ describe("ok only from the attempt's own run, which carries every given field (Â
     return { h, result }
   }
 
-  it("PA: M1 failed internal, cancelled, re-read timed out â€” M2 back to the base runs and the server refuses it", async () => {
+  it("PA: M1 answered internal after its commit (applied â€” unknown), dismissed, re-read timed out â€” M2 back to the base runs and the server refuses it", async () => {
     const { h, result } = await afterTimedOutReread(
       { code: "command.internal", fate: "applied" },
-      (m1) => mutationOf(shown(m1))!.cancel!(),
+      (m1) => mutationOf(shown(m1))!.dismiss!(),
       { title: "t1" }
     )
     expect(result).toMatchObject({ ok: false, error: refusedByServer })
@@ -283,7 +283,7 @@ describe("ok only from the attempt's own run, which carries every given field (Â
   it("PA3: as PA, M2 with another changed field â€” the run carries title too; nothing is written", async () => {
     const { h, result } = await afterTimedOutReread(
       { code: "command.internal", fate: "applied" },
-      (m1) => mutationOf(shown(m1))!.cancel!(),
+      (m1) => mutationOf(shown(m1))!.dismiss!(),
       { title: "t1", notes: "n" }
     )
     expect(result).toMatchObject({ ok: false, error: refusedByServer })
@@ -297,7 +297,7 @@ describe("ok only from the attempt's own run, which carries every given field (Â
     })
   })
 
-  it("PB: a key without an owner â€” M1 committed B and answered internal, cancelled; M2 back to the base gets conflict, not ok", async () => {
+  it("PB: a key without an owner â€” M1 committed B and answered internal (applied â€” unknown), dismissed; M2 back to the base gets conflict, not ok", async () => {
     const h = harness()
     await mounted(h)
     seed(h.fake, 2, 2)
@@ -320,7 +320,7 @@ describe("ok only from the attempt's own run, which carries every given field (Â
     await settle()
     expect(h.inspect.keyBusy(TASK, loose)).toBe(false)
     const refused: AnyMutationStatus = statusSourceOf(m1)!.status()
-    refused.cancel!()
+    refused.dismiss!()
     const m2 = h.core.update(
       TASK,
       loose,

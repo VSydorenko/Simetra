@@ -104,6 +104,14 @@ import {
 } from "./journal-model"
 import { coreJournalJudges } from "./core-model-judged"
 import {
+  answeredOk,
+  judgedState,
+  judgeRowActions,
+  refusedRun,
+  retryAfterApplied,
+  type JudgedActions,
+} from "./write-fate-judge"
+import {
   createdRowOf,
   ownCreateSlots,
   placedExcused,
@@ -158,7 +166,6 @@ import {
   ModelFailure,
   QUIET_STEPS,
   type HeldRun,
-  refusedState,
   type Profile,
   leanStep,
   fail,
@@ -1997,28 +2004,31 @@ export async function runModelOn(
       const { attempt } = entry
       if (m === undefined || m.id !== attempt.id)
         fail(label, `${k}: mutation ${attempt.id} left the journal silently`)
+      const { result } = attempt
       const state =
-        attempt.result === undefined
+        result === undefined
           ? "pending"
-          : attempt.result.ok
+          : result.ok
             ? undefined
-            : attempt.result.error instanceof DataError
+            : result.error instanceof DataError
               ? fail(label, `${k}: a journal mutation settled with a DataError`)
-              : refusedState(attempt.result.error.code)
+              : judgedState(attempt, result.error.code)
+      // Дії — поля члена свого стану (§5.2): звірка читає їх з об'єкта,
+      // відсутнє поле — те саме `undefined`, що й поле без дії.
+      const shownOf = (row: RowView) =>
+        mutationOf(row) as (RowMutation & JudgedActions) | undefined
+      // `retry` над записом, що стоїть, судиться раніше за стан (суддя долі).
+      const twice = retryAfterApplied(
+        [attempt],
+        rowsOf(k).some((row) => shownOf(row)?.retry !== undefined)
+      )
+      if (twice !== undefined) fail(label, `${k}: ${twice}`)
       if (m!.state !== state)
         fail(label, `${k}: mutation ${m!.state}, model ${String(state)}`)
       if (entry.erased && !m!.erased)
         fail(label, `${k}: the journal keeps values after purge or removed`)
       for (const row of rowsOf(k)) {
-        // Дії — поля члена свого стану (§5.2): звірка читає їх з об'єкта,
-        // відсутнє поле — те саме `undefined`, що й поле без дії.
-        const shown = mutationOf(row) as
-          | (RowMutation & {
-              readonly retry?: unknown
-              readonly cancel?: unknown
-              readonly dismiss?: unknown
-            })
-          | undefined
+        const shown = shownOf(row)
         if (shown?.id !== m!.id || shown.state !== m!.state)
           fail(
             label,
@@ -2033,22 +2043,8 @@ export async function runModelOn(
           row.state !== m!.state
         )
           fail(label, `${k}: row ${row.state}, mutation ${m!.state}`)
-        if (entry.erased && shown!.retry !== undefined)
-          fail(label, `${k}: retry offered after the fields were erased`)
-        // Дії за станом: `retry` — лише `failed`, `dismiss` — лише
-        // `unknown`, `pending` без `removed` дій не має.
-        if (shown!.retry !== undefined && m!.state !== "failed")
-          fail(label, `${k}: retry offered on ${m!.state}`)
-        if ((shown!.dismiss !== undefined) !== (m!.state === "unknown"))
-          fail(label, `${k}: dismiss on ${m!.state}`)
-        if (
-          m!.state === "pending" &&
-          row.state !== "removed" &&
-          shown!.cancel !== undefined
-        )
-          fail(label, `${k}: cancel offered on a pending row`)
-        if (m!.state === "conflict" && shown!.cancel === undefined)
-          fail(label, `${k}: conflict without cancel`)
+        const wrong = judgeRowActions(shown!, row.state, entry.erased, attempt)
+        if (wrong !== undefined) fail(label, `${k}: ${wrong}`)
       }
     }
     checks++
@@ -2069,10 +2065,11 @@ export async function runModelOn(
       if (answer === "command.conflict" && reason === "fields")
         writeCounters.fieldsRefusals++
     }
-    const refuse = (error: CommandError) => {
+    // Сервер моделі сам записує долю `run` (суддя долі, П4-B §7.3).
+    const refuse = (error: CommandError, applied = false) => {
       if (attempt !== undefined) attempt.answer = error.code
       heard(error.code, error.reason)
-      held.reject(new CommandFailure(error))
+      held.reject(new CommandFailure(refusedRun(attempt, error, applied)))
     }
     // Власний `create` пише рядок, якого ще немає; скоуп — з його
     // значень.
@@ -2126,9 +2123,10 @@ export async function runModelOn(
       (value) => {
         judges?.wrote(held.arrived)
         if (how === "unavailable") {
-          refuse({ code: "command.unavailable" })
+          refuse({ code: "command.unavailable" }, true)
           return
         }
+        answeredOk(attempt)
         attempt!.answer = "ok"
         heard("ok")
         // `run` іде на primary, і його епоха не `null` (§7.2 п. 3): `null`
@@ -2153,11 +2151,8 @@ export async function runModelOn(
       },
       (error: unknown) => {
         // Звірка версії сервера: `conflict` з поточною версією.
-        if (error instanceof CommandFailure) {
-          attempt!.answer = error.error.code
-          heard(error.error.code, error.error.reason)
-        }
-        held.reject(error)
+        if (error instanceof CommandFailure) refuse(error.error)
+        else held.reject(error)
       }
     )
   }

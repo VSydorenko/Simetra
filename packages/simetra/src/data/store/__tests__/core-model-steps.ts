@@ -10,7 +10,6 @@ import {
 import {
   channelTopic,
   type CatalogEntry,
-  type CommandError,
   type RightsRow,
   type RightsSnapshot,
 } from "simetra/model"
@@ -18,7 +17,6 @@ import { type ServerPort } from "../source"
 import {
   type CloseReason,
   type Key,
-  type MutationState,
   type ObjectName,
   type ViewSpec,
 } from "../types"
@@ -1019,14 +1017,6 @@ export interface HeldRun {
   attempt: ModelAttempt | undefined
   readonly arrived?: ArrivedRun
 }
-
-/** The state of a mutation the refusal leaves (§7.3). */
-export const refusedState = (code: CommandError["code"]): MutationState =>
-  code === "command.conflict"
-    ? "conflict"
-    : code === "command.unavailable"
-      ? "unknown"
-      : "failed"
 
 /**
  * Профіль прогону. `full` — кроки як згенеровано. Інші не тримають `full`

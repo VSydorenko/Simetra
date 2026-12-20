@@ -54,7 +54,7 @@ import {
   admitWrite,
   type WriteAnswer,
 } from "./sync/write-admission"
-import { fateAtClose, fateOf, notSent } from "./write-fate"
+import { fateAtClose, fateOf, notSent, retryable } from "./write-fate"
 import type {
   ClosedError,
   CloseReason,
@@ -605,12 +605,16 @@ function sameValues(
 }
 
 /*
- * Таблиця «код → стан і дія» для запису (§7.3). `reread` — перечитати ключ за
- * ключем (лише з власником); `stale` — позначка й запит `version`, без повтору;
- * `close` — сесію закрито, мутація нічого не показує. `unavailable` на `run`
- * (зокрема тайм-аут чи обрив транспорту, які раннер зводить до нього) —
- * результат невідомий; `command.timeout` — відмова БД до `COMMIT`, тож `failed`.
- * `internal` може йти й після `COMMIT`, тож ключ теж перечитується.
+ * Стан запису з відмови (§7.3): спершу доля, потім код. Доля не
+ * `not_applied` (`applied` — запис стоїть, а рядків і `changes` немає;
+ * `unknown` — відповідь загубилась) — стан `unknown`, перечитування ключа,
+ * лише `dismiss`: повтор чи повтор версійного шляху дав би дубль запису.
+ * `not_applied` — таблиця за кодом: `reread` — перечитати ключ за ключем
+ * (лише з власником); `stale` — позначка й запит `version`, без повтору;
+ * `close` — сесію закрито, мутація нічого не показує. `unavailable` і
+ * `internal` перечитують ключ: рядок міг змінитися поруч, хоч ця спроба й
+ * не записала. Чи дає `failed` повтор — вирішує таблиця повторюваних кодів
+ * T0 (`retryable`), не цей перелік.
  */
 interface Policy {
   readonly state: MutationState | "closed"
@@ -619,20 +623,24 @@ interface Policy {
 }
 
 function policyOf(error: CommandError): Policy {
+  // `session-changed` закриває сесію за будь-якої долі: мутація виходить
+  // `dropped` (§7.3), стан журналу їй не потрібен.
+  if (
+    error.code === "command.unauthenticated" &&
+    error.reason === LIMIT_REASONS.sessionChanged
+  )
+    return { state: "closed", reread: false, stale: false }
+  if (fateOf(error) !== "not_applied")
+    return { state: "unknown", reread: true, stale: false }
   switch (error.code) {
     case "command.conflict":
       return { state: "conflict", reread: true, stale: false }
     case "command.forbidden":
     case "command.internal":
+    case "command.unavailable":
       return { state: "failed", reread: true, stale: false }
     case "command.stale-client":
       return { state: "failed", reread: false, stale: true }
-    case "command.unavailable":
-      return { state: "unknown", reread: true, stale: false }
-    case "command.unauthenticated":
-      return error.reason === LIMIT_REASONS.sessionChanged
-        ? { state: "closed", reread: false, stale: false }
-        : { state: "failed", reread: false, stale: false }
     default:
       // `invalid` (з логічним `path`), `busy`, `timeout` і решта: лише стан і дії.
       return { state: "failed", reread: false, stale: false }
@@ -1964,6 +1972,7 @@ export function createOverlay(deps: {
     // відмовою `version` спроба з базою має один повтор.
     if (
       !local &&
+      fateOf(error) === "not_applied" &&
       error.code === "command.conflict" &&
       error.reason === "version" &&
       entry.based &&
@@ -2555,9 +2564,10 @@ export function createOverlay(deps: {
    * states spec §5.2): every action of the state is a field, one that
    * depends on facts is `undefined` without them. A row with values —
    * `failed`: `retry` (`undefined` after a purge or `removed` erased the
-   * fields), `cancel`; `conflict`: `cancel`, `overwrite` (`undefined` until
-   * #813). A `hidden` or `removed` row gives no `retry` or `overwrite`: its
-   * values are not the user's to repeat; `removed` cancels `pending` too.
+   * fields, or when the refusal is not {@link retryable}), `cancel`;
+   * `conflict`: `cancel`, `overwrite` (`undefined` until #813). A `hidden`
+   * or `removed` row gives no `retry` or `overwrite`: its values are not the
+   * user's to repeat; `removed` cancels `pending` too.
    * `unknown` — `dismiss`. One table for the row view, the field views and
    * the host status; an action of an attempt that is no longer the entry's
    * does nothing.
@@ -2576,7 +2586,7 @@ export function createOverlay(deps: {
         return withValues
           ? {
               retry:
-                entry.values === undefined
+                entry.values === undefined || !retryable(entry.error!)
                   ? undefined
                   : () => retry(entry, attempt),
               cancel: cancelIt,
@@ -2739,6 +2749,7 @@ export function createOverlay(deps: {
       !held(entry, attempt) ||
       entry.state !== "failed" ||
       entry.values === undefined ||
+      !retryable(entry.error!) ||
       e?.stale.hidden !== undefined ||
       e?.removed !== undefined ||
       admitted.answer === "refuse"
