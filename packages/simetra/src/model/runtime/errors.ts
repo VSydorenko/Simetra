@@ -235,6 +235,16 @@ export type CommandError = CommandErrorFields &
   )
 
 /**
+ * Whether a refused write may be sent again as is: nothing was written
+ * (`fate` `not_applied`) and the code is in `RETRYABLE_CODES`. An error
+ * without `fate`, or with `applied` or `unknown`, is never retryable — a
+ * repeat could write twice. The one retry condition of a write.
+ */
+export function isRetryable(error: CommandError): boolean {
+  return error.fate === "not_applied" && isRetryableCode(error.code)
+}
+
+/**
  * The rejection of `run` and `read`: `message` is the error code, no
  * `cause` — текст Postgres не має виходити назовні навіть через ланцюжок
  * причин.

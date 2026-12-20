@@ -2,6 +2,7 @@ import {
   LIMIT_REASONS,
   operationToWire,
   headerWriteFields,
+  isRetryable,
   sectionLineFields,
   type CatalogEntry,
   type CatalogIndex,
@@ -54,7 +55,7 @@ import {
   admitWrite,
   type WriteAnswer,
 } from "./sync/write-admission"
-import { fateAtClose, fateOf, notSent, retryable } from "./write-fate"
+import { fateAtClose, fateOf, notSent } from "./write-fate"
 import type {
   ClosedError,
   CloseReason,
@@ -613,7 +614,7 @@ function sameValues(
  * `close` — сесію закрито, мутація нічого не показує. `unavailable` і
  * `internal` перечитують ключ: рядок міг змінитися поруч, хоч ця спроба й
  * не записала. Чи дає `failed` повтор — вирішує таблиця повторюваних кодів
- * T0 (`retryable`), не цей перелік.
+ * T0 (`isRetryable`), не цей перелік.
  */
 interface Policy {
   readonly state: MutationState | "closed"
@@ -2564,7 +2565,7 @@ export function createOverlay(deps: {
    * The actions of a journal entry by its state and the row variant: every action of the state is a field, one that
    * depends on facts is `undefined` without them. A row with values —
    * `failed`: `retry` (`undefined` after a purge or `removed` erased the
-   * fields, or when the refusal is not {@link retryable}), `cancel`;
+   * fields, or when the refusal is not {@link isRetryable}), `cancel`;
    * `conflict`: `cancel`, `overwrite` (`undefined` until #813). A `hidden`
    * or `removed` row gives no `retry` or `overwrite`: its values are not the
    * user's to repeat; `removed` cancels `pending` too.
@@ -2586,7 +2587,7 @@ export function createOverlay(deps: {
         return withValues
           ? {
               retry:
-                entry.values === undefined || !retryable(judged(entry.error!))
+                entry.values === undefined || !isRetryable(judged(entry.error!))
                   ? undefined
                   : () => retry(entry, attempt),
               cancel: cancelIt,
@@ -2748,7 +2749,7 @@ export function createOverlay(deps: {
       !held(entry, attempt) ||
       entry.state !== "failed" ||
       entry.values === undefined ||
-      !retryable(judged(entry.error!)) ||
+      !isRetryable(judged(entry.error!)) ||
       e?.stale.hidden !== undefined ||
       e?.removed !== undefined ||
       admitted.answer === "refuse"
