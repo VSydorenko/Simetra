@@ -72,7 +72,7 @@ export interface ModelAttempt {
   answer?: "ok" | CommandError["code"]
   /** The model clock when the model heard `settled` (Ж4 «поступ»). */
   settledAt?: number
-  /** The confirming re-read its refusal sets (§7.1 «Черга ключа»), as the model sees it. */
+  /** The confirming re-read its refusal sets (`client-write.md` «Черга ключа запису й доказ бази»), as the model sees it. */
   reread?: Reread
   /** The version the server wrote for an `ok` answer of a live attempt. */
   runVersion?: number
@@ -90,8 +90,8 @@ export interface ModelAttempt {
 }
 
 /**
- * The confirming re-read after a refusal the server answered (§7.1 «Черга
- * ключа», §7.2 п. 4): the core re-reads the key by key — one key, card or
+ * The confirming re-read after a refusal the server answered (`client-write.md`
+ * «Черга ключа запису й доказ бази», «Спроба й write-back»): the core re-reads the key by key — one key, card or
  * list form, through the read limiter — and holds the key until that read
  * settles or `REREAD_TIMEOUT_MS` passes; a key without an owner it does not
  * re-read. The model answers every read itself, so it sees that read.
@@ -122,12 +122,12 @@ export interface ModelEntry {
 /**
  * One call of the write API in the write profile: what the caller
  * gave, and the predecessors of its key queue at the moment of the call
- * (§7.1 «успадкування»).
+ * (`client-write.md` «Черга ключа запису й доказ бази»).
  */
 export interface WriteCall {
   readonly seq: number
   /**
-   * The key. An own `create` (§7.1) starts with a placeholder key (`NEW_KEY`
+   * The key. An own `create` starts with a placeholder key (`NEW_KEY`
    * and its number): the core generates the id, and the model takes it from
    * the first `run` of the call.
    */
@@ -140,7 +140,7 @@ export interface WriteCall {
   readonly baseValues: Values | undefined
   readonly expectedVersion: number
   /**
-   * The predecessors (§7.1 «успадкування»): earlier calls of the key
+   * The predecessors (`client-write.md` «Черга ключа запису й доказ бази»): earlier calls of the key
    * live at the call — unsettled, not cancelled, fields not erased. A refusal
    * settled before the call or an erased call gives no cell: the server does
    * not have its value.
@@ -148,12 +148,12 @@ export interface WriteCall {
   readonly before: readonly WriteCall[]
   /**
    * Predecessors cancelled while this call had not started: `cancel`
-   * recounts the cells only of successors not yet started (§7.1).
+   * recounts the cells only of successors not yet started.
    */
   readonly recounted: Set<WriteCall>
   /** The attempts of the call: the first and each `retry`. */
   readonly attempts: ModelAttempt[]
-  /** The user cancelled it: it gives no cell to a later start (§7.1). */
+  /** The user cancelled it: it gives no cell to a later start. */
   cancelled: boolean
   /** «Скасувати показ» of `unknown`: it still gives its cells. */
   dismissed: boolean
@@ -167,7 +167,7 @@ export interface WriteCall {
    * vanished at): `endErasable` clears it once the slot is not `removed`.
    */
   erasable: boolean
-  /** A new call of the same fields replaced the refusal (§6.5 «Перезаписати»). */
+  /** A new call of the same fields replaced the refusal (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»). */
   replaced: boolean
   /** The call settled `data.journal-full` before the journal (Ж4, межа). */
   full: boolean
@@ -175,7 +175,7 @@ export interface WriteCall {
   cells?: ReadonlyMap<string, Cell>
   /**
    * The version of its version path inherited from a predecessor with a
-   * proved base (§7.1 «Черга ключа»), and that base — fixed once the call
+   * proved base (`client-write.md` «Черга ключа запису й доказ бази»), and that base — fixed once the call
    * started, like the cells; `undefined` version — the caller's.
    */
   inherited?: { readonly version: number | undefined; readonly base?: number }
@@ -203,7 +203,7 @@ export interface ArrivedRun {
   readonly scope: string | null | undefined
   readonly arrivedAt: number
   /**
-   * The host status of each other call of its key at the arrival (§6.5
+   * The host status of each other call of its key at the arrival (`client-data.md` «Стани рядка й правило стабільності»,
    * «Стан мутації для хоста»): Ж4 судить порядок за ним, а не за `keyBusy`.
    */
   readonly statuses: ReadonlyMap<WriteCall, MutationStatus["state"]>
@@ -271,7 +271,7 @@ export const writeCounters = {
   >,
   /** Live `full`/`window` views judged for the confirmed row of an own `create`. */
   placed: 0,
-  /** Rows of an own write that left a view by its filter at the judge (§6.5). */
+  /** Rows of an own write that left a view by its filter at the judge (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»). */
   ownLeft: 0,
   /** Caller errors thrown synchronously with the journal and transport unchanged. */
   typeErrors: 0,
@@ -398,7 +398,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       void mutation.settled.then((result) => settled(attempt, result))
       return
     }
-    // Ж1: `settled` ніколи не відхиляється (§7.1).
+    // Ж1: `settled` ніколи не відхиляється (`client-write.md`, «Мутація»).
     mutation.settled.then(
       (result) => settled(attempt, result),
       () => deps.violation(`${mutation.id}: Ж1: settled rejected`)
@@ -428,7 +428,7 @@ export function createWriteModel(deps: WriteModelDeps) {
         writeCounters.settledOk[attempt.call.action]++
     }
     // Локальна відмова профілю запису (розбіжна база, перечитування без
-    // доказу) осідає без `run`: сервер нічого не відповідав (§7.1).
+    // доказу) осідає без `run`: сервер нічого не відповідав (`client-write.md`, «Допуск»).
     const local = deps.write && !result.ok && attempt.runs.length === 0
     if (!attempt.mustFail && !attempt.cancelled && !local) {
       // Результат — той, що дав сервер моделі, без автоповтору й підміни.
@@ -446,7 +446,7 @@ export function createWriteModel(deps: WriteModelDeps) {
           deps.violation(`${at}: settled ${field} ≠ server at ${row.version}`)
       }
     }
-    // Успіх прибирає мутацію з журналу; відмова лишає її (§6.5).
+    // Успіх прибирає мутацію з журналу; відмова лишає її (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»).
     const entry = journal.get(attempt.key)
     if (result.ok && entry?.attempt === attempt) journal.delete(attempt.key)
   }
@@ -478,7 +478,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     )
   }
 
-  /** The host status of the attempt's mutation (§6.5), once it has one. */
+  /** The host status of the attempt's mutation (`client-data.md` «Стани рядка й правило стабільності», «Стан мутації для хоста»), once it has one. */
   const statusOf = (attempt: ModelAttempt): AnyMutationStatus | undefined =>
     attempt.mutation === undefined
       ? undefined
@@ -489,8 +489,8 @@ export function createWriteModel(deps: WriteModelDeps) {
     (unsettled(c) && !c.cancelled && !c.dismissed && !current(c).mustFail) ||
     refusedInJournal(c)
 
-  // Коди, після яких ядро ставить перечитування підтвердження (§7.1 «Черга
-  // ключа»): ключ тримає воно, доки не осяде чи не мине його межа.
+  // Коди, після яких ядро ставить перечитування підтвердження (`client-write.md`
+  // «Черга ключа запису й доказ бази»): ключ тримає воно, доки не осяде чи не мине його межа.
   const REREAD_CODES: ReadonlySet<string> = new Set([
     "command.conflict",
     "command.unavailable",
@@ -499,8 +499,8 @@ export function createWriteModel(deps: WriteModelDeps) {
   ])
 
   /**
-   * A refusal its server answered sets the confirming re-read (§7.1 «Черга
-   * ключа»): `conflict`, `unavailable`, `forbidden`, `internal` — but not a
+   * A refusal its server answered sets the confirming re-read (`client-write.md`
+   * «Черга ключа запису й доказ бази»): `conflict`, `unavailable`, `forbidden`, `internal` — but not a
    * refusal settled by the re-read of the version path, nor one of a
    * cancelled attempt (its answer releases the key at once).
    */
@@ -559,7 +559,7 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * Whether the key is free for a new mutation (§7.1 «Черга ключа»): busy
+   * Whether the key is free for a new mutation (`client-write.md` «Черга ключа запису й доказ бази»): busy
    * while an attempt of it is unsettled — cancelled or erased in flight
    * too — or the confirming re-read of a refusal surely holds it; `unsure`
    * while the model cannot tell that re-read from another read by the key.
@@ -598,12 +598,12 @@ export function createWriteModel(deps: WriteModelDeps) {
     JSON.parse(JSON.stringify(deps.rowsOf(key))) as RowView[]
 
   /**
-   * A call of the write API (§7.1 «успадкування»): її попередники
+   * A call of the write API (`client-write.md` «Черга ключа запису й доказ бази»): її попередники
    * фіксуються зараз — ранші виклики ключа, живі в черзі (неосілі, не
    * скасовані, поля не стерто). Відмова, що осіла до
    * виклику, і стертий виклик клітинки не дають: сервер їхнього значення не
    * має. Модель фіксує й те, що судить після виклику (`started`): межу
-   * журналу й заміну відмов (Ж4, §6.5 «Перезаписати»).
+   * журналу й заміну відмов (Ж4, `client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»).
    */
   const call = (
     attempt: ModelAttempt,
@@ -628,8 +628,8 @@ export function createWriteModel(deps: WriteModelDeps) {
     const ofKey = calls.filter((c) => c.key === given.key)
     const live = ofKey.filter((c) => unsettled(c) && !c.cancelled && !c.erased)
     // Новий запис вільного ключа замінює відмови, чиї поля він покриває, і
-    // стерті (§6.5 «Перезаписати»); на зайнятому стає в чергу.
-    // Відмову заміняє лише та сама дія (§6.5): позначка без полів інакше
+    // стерті (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»); на зайнятому стає в чергу.
+    // Відмову заміняє лише та сама дія: позначка без полів інакше
     // порожньо «покривала» б кожне `update`.
     const covered = ofKey.filter(
       (c) =>
@@ -639,7 +639,7 @@ export function createWriteModel(deps: WriteModelDeps) {
             Object.keys(c.values).every((f) => Object.hasOwn(given.values, f))))
     )
     const key = keyState(given.key)
-    // Межа журналу (§6.2, `CoreLimits.journalMax`): рахує мутації журналу; новий запис росте
+    // Межа журналу (`client-data.md` «Сховища, власність рядка й версія», `CoreLimits.journalMax`): рахує мутації журналу; новий запис росте
     // журнал, коли стає в чергу чи не замінює жодної відмови.
     const count = calls.filter(inJournal).length
     const grows =
@@ -736,7 +736,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     if (full) {
       made.full = true
       writeCounters.journalFull++
-      // Без зміни журналу й показу рядка (§7.1).
+      // Без зміни журналу й показу рядка.
       if (ids() !== before.ids)
         deps.violation(`${at}: Ж4: data.journal-full changed the journal`)
       if (JSON.stringify(deps.rowsOf(made.key)) !== JSON.stringify(before.rows))
@@ -797,7 +797,7 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * Ж4 «порядок» (§7.1 «Черга ключа»): спроба стартує, лише коли ключ не
+   * Ж4 «порядок» (`client-write.md` «Черга ключа запису й доказ бази»): спроба стартує, лише коли ключ не
    * тримає інший виклик (`pending`) і жоден ранніший виклик ключа не чекає
    * черги — «Повторити» лишає запис на його місці, тож ранніший стартує
    * першим.
@@ -828,7 +828,7 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * Правило (§7.1 «передперевірка на
+   * Правило (`client-write.md` «`update`: база — клітинки й версія», «Передперевірка на
    * старті спроби»): локальна відмова `conflict` без `run` виправдана, лише
    * коли хоч одна клітинка спроби (модельна) не дорівнює значенню
    * підтвердженого рядка ключа в публічному знімку в мить старту. Рядок не
@@ -879,7 +879,7 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * The cells of the call (§7.1 «успадкування»): of each field — the value
+   * The cells of the call (`client-write.md` «Черга ключа запису й доказ бази»): of each field — the value
    * of the nearest predecessor that carries it, except one cancelled before
    * the call started; else the caller's `baseValues`; else none.
    */
@@ -918,7 +918,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     const operation = decoded.ok ? decoded.value : undefined
     const key =
       operation !== undefined && "id" in operation ? operation.id : undefined
-    // Ж4 (§7.1 «Черга ключа», §7.2 п. 1): дві спроби ключа разом не летять —
+    // Ж4 (`client-write.md` «Черга ключа запису й доказ бази»): дві спроби ключа разом не летять —
     // `run` ключа йде лише після відповіді на попередній.
     if (key !== undefined && held.some((r) => !r.answered && keyOf(r) === key))
       deps.violation(
@@ -1051,7 +1051,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     current(call).runs[current(call).runs.length - 1]?.version
 
   /**
-   * The base a settled call proves for its key queue (§7.1 «Черга ключа»):
+   * The base a settled call proves for its key queue (`client-write.md` «Черга ключа запису й доказ бази»):
    * the version its chain of version-judged writes starts from. The oracle
    * takes it from the run history — `runs`, `runVersion`, the settle result —
    * and `deps.beforeWrite` of the fake, never from the core's journal.
@@ -1112,7 +1112,7 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * Версія шляху версії позаду власного попередника (§7.1 «Черга ключа»):
+   * Версія шляху версії позаду власного попередника (`client-write.md` «Черга ключа запису й доказ бази»):
    * найближчий попередник виклику, не скасований до його старту, що осів
    * `ok` з доведеною базою (`proofOf`), — версія відповіді сервера на його
    * запис. Попередник з `baseValues` доводить базу лише в прогоні з
@@ -1151,8 +1151,8 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * Ж1 (другий `run`) і Ж2 (§7.1 «Хост чує `ok`…», «База — клітинки й
-   * версія», «Конфлікт»): `run` несе дію й ключ виклику, рівно дані поля з
+   * Ж1 (другий `run`) і Ж2 (`client-write.md` «`update`: база — клітинки й версія», «`ok` лише з `run`»; «Конфлікт»):
+   * `run` несе дію й ключ виклику, рівно дані поля з
    * тими самими значеннями, навіть рівні базі; `expectedValues` — клітинки
    * цих полів при `baseValues`; версія з `baseValues` — версія рядка
    * сервера, якому дорівнює кожна клітинка.
@@ -1164,7 +1164,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     const op = run.operation!
     if (index > 1) {
       // Другий `run` — лише повтор версійного шляху `update` з `baseValues`
-      // після відмови `conflict` `version` першого (§7.1 «Конфлікт»).
+      // після відмови `conflict` `version` першого (`client-write.md` «Конфлікт»).
       const first = attempt.runs[0]!
       if (
         index > 2 ||
@@ -1187,7 +1187,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       return
     }
     // Позаду власного осілого попередника версія викликача дала б
-    // `conflict` між своїми правками — він не чесний (§7.1 «Черга ключа»).
+    // `conflict` між своїми правками — він не чесний (`client-write.md` «Черга ключа запису й доказ бази»).
     const inherited =
       made.baseValues === undefined ? inheritedVersion(made) : undefined
     if (
@@ -1207,7 +1207,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       }
     }
     if (op.action === "markDeletion") {
-      // Позначка — за id і версією, без клітинок (§7.1): версія викликача чи
+      // Позначка — за id і версією, без клітинок (`client-write.md`): версія викликача чи
       // успадкована й дана позначка, навіть рівна поточній.
       if (op.mark !== made.mark)
         flag(`Ж2: mark ${String(op.mark)}, the call gave ${String(made.mark)}`)
@@ -1221,7 +1221,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       return
     }
     if (op.action === "create") {
-      // Рівно дані значення, без версії й `creatorMember` (§7.1).
+      // Рівно дані значення, без версії й `creatorMember` (`client-write.md`, «Мутація»).
       const values = op.values ?? {}
       const given = Object.keys(made.values)
       if (
@@ -1298,10 +1298,10 @@ export function createWriteModel(deps: WriteModelDeps) {
     if (expected !== undefined)
       flag("Ж2: a call without baseValues sent expectedValues")
     // Без `baseValues` позаду власного осілого попередника — версія, яку
-    // сервер відповів на його запис, лише з доведеною базою (§7.1 «Черга
-    // ключа»); інакше версія викликача,
+    // сервер відповів на його запис, лише з доведеною базою (`client-write.md`
+    // «Черга ключа запису й доказ бази»); інакше версія викликача,
     // або версія рядка, з яким звірено успадковану клітинку кожного поля
-    // (§7.1, чернетка явного режиму).
+    // (чернетка явного режиму, `page-hosts.md` «Чернетка картки»).
     if (version === inherited) return
     if (version === made.expectedVersion) {
       // Версія викликача позаду доведеного ланцюга власних записів —
@@ -1325,8 +1325,8 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * Ж1 (§7.1 «Хост чує `ok` лише з відповіді сервера на `run` цієї
-   * спроби»): `ok` осідає лише після відповіді `ok` сервера моделі на `run`,
+   * Ж1 (`client-write.md` «`update`: база — клітинки й версія», «`ok` лише з `run`»):
+   * `ok` осідає лише після відповіді `ok` сервера моделі на `run`,
    * прив'язаний до цієї спроби. Осілий виклик фіксує свої клітинки.
    */
   const judgeSettled = (
@@ -1359,9 +1359,9 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * The user cancelled the call (§6.5). Its successors that have not started
+   * The user cancelled the call (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»). Its successors that have not started
    * — the host status of their mutation is `queued` — recount their cells
-   * without it; a started successor's cells are already on the wire (§7.1,
+   * without it; a started successor's cells are already on the wire (`client-write.md` «Черга ключа запису й доказ бази»;
    * рішення контролера 06.12).
    */
   const cancel = (made: WriteCall) => {
@@ -1376,14 +1376,14 @@ export function createWriteModel(deps: WriteModelDeps) {
     }
   }
 
-  /** «Скасувати показ» of `unknown`: its cells stay with its successors (§7.1). */
+  /** «Скасувати показ» of `unknown`: its cells stay with its successors (`client-write.md` «Черга ключа запису й доказ бази»). */
   const dismiss = (made: WriteCall) => {
     made.dismissed = true
     if (current(made).result === undefined) current(made).cancelled = true
   }
 
   /**
-   * Ж3 «жодної загубленої правки» (§6.5, §7.1, §7.2 п. 10) на кожній
+   * Ж3 «жодної загубленої правки» (`client-data.md` «Стани рядка й правило стабільності», `client-write.md` «Спроба й write-back») на кожній
    * перевірці: кожен виклик — рівно в одному стані, і статус хоста та
    * діагностика журналу ядра показують саме його; розмір журналу — модельні
    * мутації журналу плюс неосілі спроби. Ж4 «поступ»: виклик у черзі
@@ -1392,7 +1392,7 @@ export function createWriteModel(deps: WriteModelDeps) {
    */
   const judgeJournal = (flag: (message: string) => void) => {
     if (deps.closed()) {
-      // Закриття осідає кожну мутацію одразу, не успіхом (§7.3).
+      // Закриття осідає кожну мутацію одразу, не успіхом (`client-write.md` «Помилки»).
       for (const c of calls)
         for (const a of c.attempts) {
           if (a.result === undefined)
@@ -1439,7 +1439,7 @@ export function createWriteModel(deps: WriteModelDeps) {
           flag(
             `${at}: Ж3: the journal ${m.state}, the host ${String(status?.state)}`
           )
-        // Дії живої мутації (§6.5): лише «Скасувати» `pending` на `removed`;
+        // Дії живої мутації (`client-data.md` «Стани рядка й правило стабільності», «Дії за станом»): лише «Скасувати» `pending` на `removed`;
         // рядка без вигляду в знімку модель не бачить.
         const rows = deps.rowsOf(c.key)
         if (status?.retry !== undefined || status?.dismiss !== undefined)
@@ -1478,7 +1478,7 @@ export function createWriteModel(deps: WriteModelDeps) {
         continue
       }
       // Відмова лишається в журналі з діями свого стану, доки користувач не
-      // діє (§6.5); стан і `retry` — з долі, яку записав сервер моделі.
+      // діє (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»); стан і `retry` — з долі, яку записав сервер моделі.
       // Локальна (без `run`) — `not_applied`: сервер нічого не отримав.
       const twice = retryAfterApplied(c.attempts, !!statusOf(a)?.retry)
       if (twice !== undefined) flag(`${at}: Ж3: ${twice}`)
@@ -1507,7 +1507,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       )
         flag(`${at}: Ж3: retry ${status.retry !== undefined} on ${want}`)
     }
-    // Стерті поля (`purge`, `removed`, §6.5): журнал ядра показує саме їх.
+    // Стерті поля (`purge`, `removed`, `client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): журнал ядра показує саме їх.
     for (const c of calls) {
       const m = inCore.get(current(c).id)
       if (m !== undefined && m.erased !== c.erased)
@@ -1532,7 +1532,7 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * Ж4 «поступ» (§7.1 «Черга ключа»): мутація в черзі ключа, який не тримає
+   * Ж4 «поступ» (`client-write.md` «Черга ключа запису й доказ бази»): мутація в черзі ключа, який не тримає
    * жодна неосіла спроба, стартує не пізніше осідання перечитування
    * підтвердження попередника чи його межі (`REREAD_TIMEOUT_MS` часу
    * моделі).
@@ -1582,7 +1582,7 @@ export function createWriteModel(deps: WriteModelDeps) {
   /**
    * The call settled `data.mutation-erased` in this very step: the model
    * marks an erasure at the check, after the microtasks of the step, when
-   * the core has already settled the queued calls it erased (§6.5).
+   * the core has already settled the queued calls it erased (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»).
    */
   const erasedNow = (c: WriteCall) => {
     const result = current(c).result
@@ -1598,7 +1598,7 @@ export function createWriteModel(deps: WriteModelDeps) {
 
   /**
    * A repeated answer «no row» for a `removed` slot erases the whole key
-   * queue (§6.5); which answer reached the store — a discarded one too — the
+   * queue (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»); which answer reached the store — a discarded one too — the
    * model does not see. So within a `removed` episode of a key, once the
    * core's journal shows one `erasable` call of it erased (or one settled
    * `data.mutation-erased` in this step), every `erasable` call of the key
@@ -1677,7 +1677,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     )
   }
 
-  // ── Суд власного запису (§6.5, інваріант 19) ──
+  // ── Суд власного запису (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка») ──
   // Факти для перевірки складу виглядів: підтвердження власного запису,
   // стирання, що могли скасувати суд, і стан черги ключа. Сам склад судить
   // перевірка стабільності `core-model.ts`.
@@ -1693,7 +1693,7 @@ export function createWriteModel(deps: WriteModelDeps) {
    * An own `update` or `markDeletion` settled `ok`: its row is the last
    * confirmed row of the key (the `run` answer or the confirmation re-read).
    * `undefined` — the model does not see it: a cancelled attempt, a row the
-   * mark of the key hid, a re-read without a row. Line deltas (§7.1, the
+   * mark of the key hid, a re-read without a row. Line deltas (`client-write.md` «Дельта ТЧ», the
    * header of their answer) are not modelled here: the write profile makes no
    * line call yet; the step that adds one records its confirmation too, or
    * the base of the queue run diverges from the core's `confirmed()`.
@@ -1712,8 +1712,8 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * Where the judge of the key's own write stands now (§6.5 «Суд власного
-   * запису»): `held` — an attempt or its confirming re-read holds the key,
+   * Where the judge of the key's own write stands now (`client-data.md` «Стани рядка й правило стабільності», «Суд власного
+   * запису — одна точка»): `held` — an attempt or its confirming re-read holds the key,
    * or a refusal awaits the user (`failed`, `conflict`, `unknown` with
    * actions); `due` — the queue is empty and no refusal is unresolved;
    * `unsure` — the model cannot tell the confirming re-read from another
@@ -1771,7 +1771,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     },
     /**
      * The slot of the key is `removed`: each answer «no row» may erase its
-     * queue again and cancel the judge of its own write (§6.5).
+     * queue again and cancel the judge of its own write (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»).
      */
     removedSlot: (key: Key) => {
       ownErased.add(key)

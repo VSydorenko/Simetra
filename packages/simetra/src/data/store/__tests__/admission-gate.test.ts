@@ -27,7 +27,7 @@ import {
 
 /*
  * Шлюз допуску клітинка за клітинкою:
- * базові клітинки — цільова таблиця §5.3 і колонка «Прихована й невидима»
+ * базові клітинки — цільова таблиця §5.3 спеки ядра і колонка «Прихована й невидима»
  * §5.2; відповідь шлюзу на кожен код Додатка Б — те, що спека велить на цій
  * умові (характеристику `main` видалено за ADR-0153). Очікування
  * записано літералами зі спеки, а не виведено з даних таблиці.
@@ -159,8 +159,8 @@ const answer = (code: SiteCode, condition: JudgedCondition | undefined) => {
   return gateWith(condition).admit(cause, target, code)
 }
 
-describe("base cells: the target table §5.3", () => {
-  // Колонки чотирьох умов цільової таблиці §5.3, дослівно.
+describe("base cells: the target table of kernel spec §5.3", () => {
+  // Колонки чотирьох умов цільової таблиці §5.3 спеки ядра, дослівно.
   const TARGET: Record<
     ReadReason,
     Record<JudgedCondition, "admit" | "defer" | "refuse" | "by-kind">
@@ -229,7 +229,7 @@ describe("base cells: the target table §5.3", () => {
         expect(BASE[reason][condition], `${reason} × ${condition}`).toBe("path")
   })
 
-  it("the hidden tab by requirement kind: column «Прихована й невидима» §5.2; rights-unconfirmed and version-unconfirmed are admitted by row 23 of §5.14", () => {
+  it("the hidden tab by requirement kind: column «Прихована й невидима» of kernel spec §5.2; rights-unconfirmed and version-unconfirmed are admitted by row 23 of §5.14", () => {
     expect(HIDDEN_TAB).toEqual({
       "composition-unconfirmed": "defer",
       "channel-rejoin": "defer",
@@ -250,8 +250,8 @@ describe("base cells: the target table §5.3", () => {
       ).toBe(HIDDEN_TAB[requirement])
   })
 
-  it("every hidden-tab cell that differs from §5.2 names row 23 of §5.14, and only those", () => {
-    // Колонка §5.2 літералом: `by-setter` — відповідь залежить від
+  it("every hidden-tab cell that differs from kernel spec §5.2 names row 23 of §5.14, and only those", () => {
+    // Колонка §5.2 спеки ядра літералом: `by-setter` — відповідь залежить від
     // постановника вимоги, якого базова таблиця не несе, тож одна клітинка з нею
     // розходиться завжди.
     const spec: Record<
@@ -299,7 +299,7 @@ describe("base cells: the target table §5.3", () => {
  * Відповідь шлюзу на кожен код за кожною умовою: база й перевизначення разом.
  * `permit` там, де шлях на `main` умови не перевіряє (його відмовляє пізня
  * відмова, рядок 8 чи 16, чи читання на прихованій вкладці — рядки 1
- * і 13 §5.14); `refused` / `deferred` — де перевіряє сам.
+ * і 13 §5.14 спеки ядра); `refused` / `deferred` — де перевіряє сам.
  */
 const P = "permit" as const
 const R = "refused" as const
@@ -337,7 +337,7 @@ const EFFECTIVE: Record<SiteCode, Record<JudgedCondition, Verdict>> = {
   R16: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   R17: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   R18: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": D },
-  // Новий шлях запису (§5.2): базові клітинки, вкладку не судить.
+  // Новий шлях запису (спека ядра §5.2): базові клітинки, вкладку не судить.
   R19: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": P },
   K1: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   K2: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
@@ -593,7 +593,7 @@ describe("the permit issues one flight (рішення архітекторки 
 })
 
 describe("diagnostics queries of the gate", () => {
-  it("refusal lists closed, stale-object and discard-bound in the order of §5.3; a service has no object", () => {
+  it("refusal lists closed, stale-object and discard-bound in the order of kernel spec §5.3; a service has no object", () => {
     const stale = new Set<string>()
     let unavailable = false
     let valid = true

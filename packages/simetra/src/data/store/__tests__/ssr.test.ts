@@ -959,7 +959,7 @@ describe("dehydrate after a write", () => {
 })
 
 describe("size", () => {
-  it("is within 10 % of the rows of its own pages plus 2 KiB (spec §12)", async () => {
+  it("is within 10 % of the rows of its own pages plus 2 KiB (client quality spec §5.3)", async () => {
     const { core, fake } = setup({ limits: { windowPage: 25 } })
     seedOrdered(fake, 100)
     const handle = core.view(win)
@@ -1039,7 +1039,7 @@ describe("the rights part of SSR", () => {
       .filter((r) => r.request === from)
       .reduce((sum, r) => sum + jsonBytes(r.response), 0)
 
-  it("the first packet of the server core carries rights without known; the snapshot carries them only under rights (§6.6)", async () => {
+  it("the first packet of the server core carries rights without known; the snapshot carries them only under rights (client-data.md «SSR-гідратація»)", async () => {
     const { fake, snapshot } = await serverSnapshot()
     expect(fake.rightsReads).toEqual([undefined])
     // Частина `rights` і читання одного пакета.
@@ -1062,7 +1062,7 @@ describe("the rights part of SSR", () => {
       expect(text).not.toContain(sentinel)
   })
 
-  it("rights did not change: one request, version and rights with the known of the snapshot and the re-reads with known, within the SSR row of spec §12", async () => {
+  it("rights did not change: one request, version and rights with the known of the snapshot and the re-reads with known, within the SSR row of the client quality spec §5.3", async () => {
     const { fake, snapshot } = await serverSnapshot()
     const rendered = fake.rightsVersion
     const next = coreOver(fake, {}, true)
@@ -1112,7 +1112,7 @@ describe("the rights part of SSR", () => {
     await settle()
     // Втрата пари й причина — у відповіді того самого пакета: version,
     // rights з known знімка рендера й читання; другої частини `rights`
-    // немає. Заміна знімка гідратації звужує задачі (§6.2 правило 4):
+    // немає. Заміна знімка гідратації звужує задачі (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»):
     // читання того самого пакета надгробок відкидає, тримачі пари, що
     // лишилась, перечитуються — названа ціна звуження.
     expect(fake.requests.slice(from)).toEqual([6, 3, 1])

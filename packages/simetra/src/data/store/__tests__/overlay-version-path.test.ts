@@ -19,7 +19,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe("DataWriter.markDeletion — the version path through the key queue (§7.1, §7.3)", () => {
+describe("DataWriter.markDeletion — the version path through the key queue (client-write.md «Черга ключа запису й доказ бази», «Помилки»)", () => {
   const wire = (h: Harness) =>
     h.port.requests.at(-1)!.operation as Record<string, unknown>
 
@@ -73,7 +73,7 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
     await settle()
     h.port.release()
     // Версія наступника — з відповіді сервера на запис попередника, лише з
-    // доведеною базою (§7.1 «Черга ключа»), а не викликача: між своїми
+    // доведеною базою (`client-write.md` «Черга ключа запису й доказ бази»), а не викликача: між своїми
     // правками `conflict` немає.
     expect(await second.settled).toMatchObject({ ok: true })
     expect(wire(h)).toMatchObject({ expectedVersion: version + 1 })
@@ -89,7 +89,7 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
     [{ code: "command.busy", fate: "not_applied" }, "failed"],
     [{ code: "command.unavailable", fate: "unknown" }, "unknown"],
   ])(
-    "the answer %j gives the state %s of the table (§7.3)",
+    "the answer %j gives the state %s of the table (client-write.md «Помилки»)",
     async (error, state) => {
       const h = harness()
       const { version } = await mounted(h)
@@ -119,7 +119,7 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
     })
   })
 
-  it("unknown re-reads its key (§7.3): not a root create, whose slot key is never read", async () => {
+  it("unknown re-reads its key (client-write.md «Помилки»): not a root create, whose slot key is never read", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.refuse = { code: "command.unavailable", fate: "unknown" }
@@ -250,8 +250,8 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
 
 // Наступник шляху версії позаду живого власного попередника черги ключа
 // бере версію, яку сервер відповів на запис попередника, лише з доведеною
-// базою ланцюга власних записів (§7.1 «Черга ключа»).
-describe("the version of a key queue successor on the version path (§7.1)", () => {
+// базою ланцюга власних записів (`client-write.md` «Черга ключа запису й доказ бази»).
+describe("the version of a key queue successor on the version path (client-write.md «Черга ключа запису й доказ бази»)", () => {
   const sent = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
 

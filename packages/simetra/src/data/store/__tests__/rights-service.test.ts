@@ -286,7 +286,7 @@ describe("the interest of a can holder", () => {
     expect(h.fake.rightsReads).toEqual([undefined])
   })
 
-  // Бюджет запитів (Рд39): утримувач поруч із першим читанням даних не додає
+  // Бюджет запитів (`client-data.md` «Швидкодія»): утримувач поруч із першим читанням даних не додає
   // ні запиту, ні частини — порядок підписки й вигляду не важить.
   it.each([
     ["view, then holder", true],
@@ -388,7 +388,7 @@ describe("the service parts of endHydration", () => {
     return JSON.parse(JSON.stringify(server.core.dehydrate()))
   }
 
-  it("the rights snapshot the server rendered with hydrates; the check sends it as known (§6.6)", async () => {
+  it("the rights snapshot the server rendered with hydrates; the check sends it as known (client-data.md «SSR-гідратація»)", async () => {
     const snapshot = await rendered()
     expect(snapshot.rights).toEqual({ rightsVersion: V1, snapshot: SNAPSHOT })
     const h = build()
@@ -539,7 +539,7 @@ describe("the rights requirement after a root create settles (client-data «Ке
     }
   )
 
-  it("a hidden tab: the settle's snapshot read is admitted (§5.2)", async () => {
+  it("a hidden tab: the settle's snapshot read is admitted (kernel spec §5.2)", async () => {
     const h = await opened()
     h.core.suspend()
     const reads = h.fake.rightsReads.length
@@ -586,7 +586,7 @@ describe("the rights requirement after a root create settles (client-data «Ке
     const reads = h.fake.rightsReads.length
     await createRoot(h)
     expect(h.fake.rightsReads).toHaveLength(reads + 1)
-    // Вимогу знімка шлюз допускає на прихованій вкладці (§5.2), тож її строк —
+    // Вимогу знімка шлюз допускає на прихованій вкладці (спека ядра §5.2), тож її строк —
     // таймер планувальника й там.
     for (const [pause, attempt] of [
       [500, 1],

@@ -209,7 +209,7 @@ export interface CoreSession {
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<void>
   /**
    * The list strategy of an object (`docs/architecture/data-read.md`
-   * «Адаптер джерела», Рд19): what the runtime settings say, `window` by
+   * «Адаптер джерела»): what the runtime settings say, `window` by
    * default. A host picks `full` or `window` forms by it.
    */
   residencyOf(object: ObjectName): "full" | "window"
@@ -434,7 +434,7 @@ export interface CoreSession {
    */
   dehydrate(): CoreSnapshot
   /**
-   * Takes a snapshot into an empty core before its first render (§6.6): every
+   * Takes a snapshot into an empty core before its first render (`client-data.md` «SSR-гідратація»): every
    * view of it is held, loaded and ready, and a subscription to one starts no
    * read. Throws a `DataError`, writing nothing: `data.snapshot-invalid` for a
    * snapshot of another `format` or catalog, `data.hydrate-not-fresh` when the
@@ -698,7 +698,7 @@ function causeOfFlight(flight: Flight): ReadCause {
     ? { reason: "requirement", requirement: flight.requirement }
     : { reason: flight.reason }
 }
-// Читання вимоги «ТЧ підтверджено перед записом» (§5.2): системне
+// Читання вимоги «ТЧ підтверджено перед записом» (спека ядра §5.2): системне
 // перечитування ТЧ за її строком (рядок R19).
 const SECTION_UNCONFIRMED: ReadWhy = {
   reason: "requirement",
@@ -782,11 +782,11 @@ export type { SectionOutcome }
 
 export interface CoreInternals {
   readonly objects: ReadonlyMap<ObjectName, ObjectState>
-  /** The session epochs: the channel registers of the signal receiver (§8.4). */
+  /** The session epochs: the channel registers of the signal receiver (`realtime.md` «Свіжість після розриву»). */
   readonly epochs: Epochs
   readonly ops: StoreOps
   readonly registry: SubsetRegistry
-  /** Write leases on rows of the object not yet settled (§8.4, rule 2). */
+  /** Write leases on rows of the object not yet settled (`realtime.md` «Свіжість після розриву»). */
   readonly pendingWrites: (object: ObjectName) => number
   /** The source of the core with its gate: tests call `read` with a flight of their own. */
   readonly source: StoreSource
@@ -895,7 +895,7 @@ export function createCore(options: {
   // Читання несумісного об'єкта (ядро даних «Звірка сумісності й контракт
   // сесії») ядро не шле й не приймає: клієнт не може перевірити його права, тож
   // і відповідь, що вже летить, нічого не пише. Відмова — той самий
-  // `stale-client`, що дав би сервер. Збирач (§6.7) стоїть під цим фільтром:
+  // `stale-client`, що дав би сервер. Збирач (`client-data.md` «Швидкодія», «Пакет читань») стоїть під цим фільтром:
   // через нього йдуть усі читання, а значення `version` відповіді
   // застосовується до видачі її частин даних. Умову `closed` шлюз судить за
   // токеном сесії: він недійсний уже з `closing`, а `closedSnapshot` — лише
@@ -960,7 +960,7 @@ export function createCore(options: {
         settleService("rights", rightsFlight, outcome)
     },
   })
-  // Оренди запису за об'єктами (§8.4, правило 2): запис відпущеного каналу
+  // Оренди запису за об'єктами (`realtime.md` «Свіжість після розриву»): запис відпущеного каналу
   // тримається, поки існує оренда на запис рядків його об'єкта. Видає її
   // читання в мить відправки — за частинами (план читання); знімає лише
   // прохід осідання польоту, що записав відповідь одним `commit` чи відкинув її.
@@ -1198,7 +1198,7 @@ export function createCore(options: {
   // з ним, тож перший знімок їх звужує.
   const beforeFirst = new Set<ObjectName>()
 
-  // Виняток `create` кореня (§6.2 правило 4): скоуп R → епоха реєстрації.
+  // Виняток `create` кореня (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня»): скоуп R → епоха реєстрації.
   // Один реєстр на прохід і бар'єр: `deniedBy` читає його в мить суду, тож
   // бар'єр, поставлений до реєстрації R, теж його бачить. Новий скоуп
   // творця з'являється в `scopeSets` лише зі знімка після осідання, тож до
@@ -1236,7 +1236,7 @@ export function createCore(options: {
   const sameFacts = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((fact, i) => fact === b[i])
 
-  // Пара (скоуп, об'єкт), якої знімок не дозволяє читати (§6.2 правило 4).
+  // Пара (скоуп, об'єкт), якої знімок не дозволяє читати (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»).
   const deniedBy =
     (snapshot: RightsState["snapshot"]) =>
     (object: ObjectName, scope: string | null): boolean => {
@@ -1337,7 +1337,7 @@ export function createCore(options: {
   // бачить знімок до будь-якого `commit` з частин того ж пакета.
   //
   // Наслідок кожного щабля — наслідок осідання службового польоту; сама
-  // драбина не змінюється (§5.8). Токен частини — токен сесії: він один на
+  // драбина не змінюється (спека ядра §5.8). Токен частини — токен сесії: він один на
   // сесію, а епоха відправки — запису цілі.
   function acceptRights(item: CoreReadItem): SettleOutcome {
     const sentEpoch = services.rights.targetState.flightEpoch
@@ -1385,7 +1385,7 @@ export function createCore(options: {
     // — один запит у польоті з хвостом, тож старша відповідь не приходить після
     // новішої; досяжна перевірка лише після гідратації прав (`hydrateRights`
     // бере нову епоху), коли читання `rights` летіло до `hydrate`: його
-    // відповідь відкидається, а свіжий знімок приносить звірка (§6.6).
+    // відповідь відкидається, а свіжий знімок приносить звірка (`client-data.md` «SSR-гідратація»).
     if (current !== undefined && sentEpoch <= current.rightsEpoch)
       return "discarded-by-epoch"
     const next: RightsState = {
@@ -1410,7 +1410,7 @@ export function createCore(options: {
     return "applied"
   }
 
-  // Знімок прав із SSR-знімка (§6.6): той, з яким сервер прочитав рядки
+  // Знімок прав із SSR-знімка (`client-data.md` «SSR-гідратація»): той, з яким сервер прочитав рядки
   // знімка, тож порівнювати їх нема з чим — як перший знімок без звуження.
   // Звірка після гідратації шле частину `rights` з його `known`.
   function hydrateRights(sent: {
@@ -1432,9 +1432,9 @@ export function createCore(options: {
     rightsChanged = true
   }
 
-  // Зняття винятку R (§6.2 правило 4): застосована відповідь частини
+  // Зняття винятку R (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня»): застосована відповідь частини
   // `rights`, допущеної не раніше реєстрації R, — те саме порівняння, що
-  // знімає вимогу знімка (`start >= since`, §5.2). Повертає зняті скоупи.
+  // знімає вимогу знімка (`start >= since`, спека ядра §5.2). Повертає зняті скоупи.
   function liftRoots(): ReadonlySet<string> {
     const lifted = new Set<string>()
     const start = rightsFlight?.epoch
@@ -1447,7 +1447,7 @@ export function createCore(options: {
     return lifted
   }
 
-  // Правило втрати доступу й звуження на заміні знімка (§6.2 правило 4):
+  // Правило втрати доступу й звуження на заміні знімка (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»):
   // прохід пар сховища одним `commit`, потім перечитування звужених об'єктів.
   // Перший знімок порівняти нема з чим: звужені — об'єкти частин інших
   // запитів, що стартували до нього. `only` — прохід, звужений до пар
@@ -1790,7 +1790,7 @@ export function createCore(options: {
       if (held) rowViews.touch(o.name, key)
       // Перехід у `removed` стирає поля мутації ключа тим самим `commit`.
       if (o.rows.get(key)?.removed !== undefined) overlay.erase(o.name, key)
-      // `removed` стирає й рядки ТЧ власника (§6.2, правило 5); власник без
+      // `removed` стирає й рядки ТЧ власника (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»); власник без
       // шапки в сховищі — теж: його рядкам ТЧ нема чим лишатись видимими.
       // Епоху читання рядків ТЧ не порівнюємо навмисно: епоха старту на
       // клієнті не впорядковує серверних знімків (П15), тож відсутній рядок
@@ -1888,7 +1888,7 @@ export function createCore(options: {
     limits,
     strict: options.strict ?? false,
     filterCollator: collator,
-    // Порядок `full` — мовою користувача (Рд29).
+    // Порядок `full` — мовою користувача (`client-data.md` «Сесія й рантайм», «Предикати»).
     userCollator: new Intl.Collator(),
     log,
     ops,
@@ -1929,7 +1929,7 @@ export function createCore(options: {
    * Хвостове перечитування ключів, що повернули `stale-inserted` (зокрема
    * сховані горизонтом), чи розбіжний `remove`: single-flight на об'єкт через
    * `readKeys`. Результат пишеться лише для ключів, що на мить `commit` мають
-   * власника (§8.4): звільнений вигляд рядка не повертає.
+   * власника (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»): звільнений вигляд рядка не повертає.
    */
   function runTail(o: ObjectState) {
     const queue = o.keyQueue
@@ -1939,7 +1939,7 @@ export function createCore(options: {
       requirement: "row-unfinished",
     } as const
     const tailTarget = { kind: "keys", object: o.name } as const
-    // Закриття судить шлюз (§5.3): ключі лишаються в черзі хвоста.
+    // Закриття судить шлюз (спека ядра §5.3): ключі лишаються в черзі хвоста.
     const admitted = source.admit(tailCause, tailTarget, "K3")
     if (!isPermit(admitted)) return
     o.keyQueue = keysTaken(queue)
@@ -1963,8 +1963,8 @@ export function createCore(options: {
           })
         : admitted.flight(extras)
     const read = tracked(source, flight)
-    // Осідання хвоста: без повтору (§6.3) ключі перечитує вигляд. Відповідь
-    // пишеться лише для ключів, що на мить `commit` мають власника (§8.4);
+    // Осідання хвоста: без повтору (`client-data.md` «Життєвий цикл») ключі перечитує вигляд. Відповідь
+    // пишеться лише для ключів, що на мить `commit` мають власника (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»);
     // збій читання області запису не має — прохід лише знімає оренду.
     const settleTail = (rows: readonly ServerRow[] | undefined) =>
       settlePass<SettleEntry>(
@@ -1979,7 +1979,7 @@ export function createCore(options: {
           token: required(flight.token, "its token"),
           what: `tail ${o.name}`,
           refused: () => true,
-          // Відкинута відповідь не пише нічого; без автоповтору (§6.3) ключі
+          // Відкинута відповідь не пише нічого; без автоповтору (`client-data.md` «Життєвий цикл») ключі
           // перечитує вигляд.
           gate: () =>
             session.acceptEpochs(
@@ -2129,7 +2129,7 @@ export function createCore(options: {
     for (const o of objects.values()) o.keyQueue = undefined
     purges.clear()
     scheduled.clear()
-    // Спробу закритої сесії закриває журнал мутацій (§6.5): наслідку вимоги ТЧ
+    // Спробу закритої сесії закриває журнал мутацій (`client-write.md` «Помилки»): наслідку вимоги ТЧ
     // запитувач уже не чекає.
     sectionRequests.clear()
     wave = undefined
@@ -2171,8 +2171,8 @@ export function createCore(options: {
       }).done.catch(catchClosed)
   }
 
-  // Строки об'єктів у планувальнику (§8.4): перемикання епохи і повтор
-  // відкинутої відповіді (§6.2). Таймера на об'єкт немає: строк виконує такт, а
+  // Строки об'єктів у планувальнику (`client-data.md` «Стан цілі»): перемикання епохи і повтор
+  // відкинутої відповіді (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»). Таймера на об'єкт немає: строк виконує такт, а
   // на прихованій вкладці — `resume()`. Два строки одного об'єкта незалежні:
   // перемикання перечитує всі його видимі вигляди, повтор — лише відкинуті.
   // `cause` строку — причина читання, яке він виконає; два строки, що
@@ -2244,7 +2244,7 @@ export function createCore(options: {
   // Спрацювання хвилі — один синхронний хід (збирач зливає читання в один
   // пакет). Позначок хвиля не знімає: їх знімає застосована відповідь.
   // Кожному вигляду об'єкта — видимому й невидимому — вимога «склад не
-  // підтверджено з миті спрацювання» (§8.4, п. 7); видимість вирішує лише,
+  // підтверджено з миті спрацювання» (`realtime.md` «Обробка пачки об'єкта», п. 7); видимість вирішує лише,
   // коли читати: видимий — зараз, невидимий — на переході у видимість.
   // Шлях, що читання не зробив (хвіст вигляду, який тим часом сховали), її
   // просто не знімає.
@@ -2335,7 +2335,7 @@ export function createCore(options: {
         held.whole = undefined
         // Строк об'єкта без видимих виглядів нічого не читає: такту з читанням
         // він не робить.
-        // `lastTickAt` — лише коли такт справді послав читання (§8.4).
+        // `lastTickAt` — лише коли такт справді послав читання (`client-data.md` «Стан цілі», «Такт»).
         if (hasDueViews(writerContext, name)) ran = true
         revalidate(writerContext, name, {
           visibleOnly: true,
@@ -2389,7 +2389,7 @@ export function createCore(options: {
 
   /**
    * Довіра до значень — факт РЯДКА: рядок, який записала лише гідратація
-   * (`writtenEpoch` < епохи гідратації), не читався після неї (§6.6). Вигляд
+   * (`writtenEpoch` < епохи гідратації), не читався після неї (`client-data.md` «SSR-гідратація», «Довіра — факт рядка»). Вигляд
    * над таким рядком — власним чи `include` — стає видимим після `endHydration`
    * (пізня підписка чи `setVisible(true)`) і читається зараз, поодинці, доки
    * читання, що стартувало після гідратації, не перезапише рядок. ТЧ міряється
@@ -2428,7 +2428,7 @@ export function createCore(options: {
   }
 
   // Вигляд став видимим: читається, якщо тримає рядки лише з гідратації чи
-  // його склад не підтверджено (`unconfirmedSince`, §8.4, п. 7) — читання, як
+  // його склад не підтверджено (`unconfirmedSince`, `client-data.md` «Ціль і вимога») — читання, як
   // на монтуванні; вимогу знімає лише його успіх. `needsRefresh` банера нових
   // рядків лишається за `refresh()`.
   function becameVisible(s: Subset) {
@@ -2436,8 +2436,8 @@ export function createCore(options: {
     readRequirement(s)
   }
 
-  // Знімок виводить `needsRefresh` з вимоги й видимості вкладки (§8.4,
-  // п. 7): перехід вкладки його змінює й без запису. Ціль без вимоги складу
+  // Знімок виводить `needsRefresh` з вимоги й видимості вкладки (`client-data.md`
+  // «Ціль і вимога»): перехід вкладки його змінює й без запису. Ціль без вимоги складу
   // перехід «вхід похідних змінився» пропускає: її похідні від вкладки не
   // залежать.
   function touchRequirements() {
@@ -2445,7 +2445,7 @@ export function createCore(options: {
       s.targetState = derivedInputChanged(s.targetState, "tab-hidden")
   }
 
-  // Одна умова з точками осідання (§8.4, п. 7): вимога стоїть, вигляд видимий,
+  // Одна умова з точками осідання (`client-data.md` «Ціль і вимога»): вимога стоїть, вигляд видимий,
   // і її ніхто інший не прочитає — ні читання з епохи вимоги в польоті чи в
   // черзі, ні пауза збоїв.
   function readRequirement(s: Subset) {
@@ -2494,7 +2494,7 @@ export function createCore(options: {
   // відкидається, тож відкладені строки (перемикання епохи, повтор відкинутої
   // відповіді) були б читаннями без шансу й без паузи.
   // Запит скидає `scheduled`: після межі відкинутих жодне відкладене читання
-  // не має виконатися (§6.2). Наслідок осідання за межею, не
+  // не має виконатися (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»). Наслідок осідання за межею, не
   // допуск: гасить строки R1, R3 і хвилю R4 разом.
   function dropDeferredWhenUnavailable() {
     if (!gate.settledPastBound()) return
@@ -2502,7 +2502,7 @@ export function createCore(options: {
     wave = undefined
   }
 
-  // Чи читає шлюз строк такту зараз (§5.3): та сама таблиця допуску, що судить
+  // Чи читає шлюз строк такту зараз (спека ядра §5.3): та сама таблиця допуску, що судить
   // політ, і на прихованій вкладці (колонка «Прихована й невидима» §5.2).
   // Строк, якого шлюз зараз не допускає, таймера не ставить, а такт його не
   // бере; гілки за видом вимоги немає. Ціль строку об'єкта — його ключі:
@@ -2528,7 +2528,7 @@ export function createCore(options: {
       if (at !== undefined && (due === undefined || at < due)) due = at
     }
     dropDeferredWhenUnavailable()
-    // Після межі відкинутих планувальник нічого не читає до нової сесії (§6.2):
+    // Після межі відкинутих планувальник нічого не читає до нової сесії (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»):
     // строку таймера немає (запит шлюзу для таймера).
     if (gate.discardBound() && !defects.has("scheduler-reads-unavailable"))
       return undefined
@@ -2559,7 +2559,7 @@ export function createCore(options: {
     return due
   }
 
-  // Строк знімка прав (§5.7): найраніший зі строку вимоги після `create`
+  // Строк знімка прав (спека ядра §5.7): найраніший зі строку вимоги після `create`
   // кореня й інтервалу знімка; `interval` — лише інтервал (такт судить строк
   // вимоги окремо, з її причиною).
   function rightsDueAt(interval = false): number | undefined {
@@ -2606,7 +2606,7 @@ export function createCore(options: {
     if (!rightsEnabled || inFlight(state)) return undefined
     return requirementOf(state, "rights-unconfirmed")?.due
   }
-  // Вимога «ТЧ підтверджено перед записом» (§5.2):
+  // Вимога «ТЧ підтверджено перед записом» (спека ядра §5.2):
   // запитувач — спроба дельти рядка ТЧ, по одному на вигляд ТЧ. Строк вимоги
   // читає планувальник, як строк вимоги знімка; наслідок запитувач чує один
   // раз, у flush `commit`, що його вирішив.
@@ -2656,7 +2656,7 @@ export function createCore(options: {
     for (const s of [...sectionRequests.keys()]) settleSectionRequest(s)
   }
 
-  // Власник `removed` рядків ТЧ не має (§6.2, правило 5): читання ТЧ його
+  // Власник `removed` рядків ТЧ не має (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»): читання ТЧ його
   // не доведе, доки слот не зніме перечитування шапки.
   const ownerRemoved = (s: Subset) =>
     s.form.spec.kind === "section" &&
@@ -2723,9 +2723,9 @@ export function createCore(options: {
   }
 
   let lastTickAt: number | undefined
-  // Один таймер на ядро (§6.7). Такт — звірка з вікном `0,1 × I`, але без
+  // Один таймер на ядро (`client-data.md` «Стан цілі», «Такт»). Такт — звірка з вікном `0,1 × I`, але без
   // частини `version`: версію каталогу звіряють гідратація, `resume()` і
-  // `serverHash` (§8.4).
+  // `serverHash` (`client-data.md` «Кеш прав клієнта», «Службові частини звірки»).
   const scheduler = createScheduler({
     now,
     // Запит умови шлюзу для таймера: `core.close` ставить знімок
@@ -2988,7 +2988,7 @@ export function createCore(options: {
       })
   }
 
-  // Вимога «знімок не підтверджено» службовій цілі (§5.2): одне місце
+  // Вимога «знімок не підтверджено» службовій цілі (спека ядра §5.2): одне місце
   // постановки для осідання кореня, сигналу прав і відмови каналу прав.
   // Епоха постановки — нова: частина `rights`, відправлена до неї, вимоги не
   // знімає (§5.2 «допущеної не раніше `e`»). Таймера вимога не має: її строк
@@ -3046,7 +3046,7 @@ export function createCore(options: {
       })
   }
 
-  // Звірка (§6.7): версія каталогу й перечитування видимих виглядів живих
+  // Звірка (`client-data.md` «Швидкодія», «Частота»): версія каталогу й перечитування видимих виглядів живих
   // об'єктів. Усе синхронно, без `await` між об'єктами, тож збирач пакета
   // читань зливає їх в один запит. Її кличуть `endHydration` і `resume`.
   function reconcile(
@@ -3194,7 +3194,7 @@ export function createCore(options: {
           "data.dehydrate-after-write",
           what`dehydrate: the journal of mutations is not empty`
         )
-      // Знімок прав, з яким сервер рендерив (§6.6): `useCan` у HTML і в
+      // Знімок прав, з яким сервер рендерив (`client-data.md` «SSR-гідратація»): `useCan` у HTML і в
       // першому кадрі клієнта судить той самий.
       const snapshot = dehydrate(ssr)
       return rights === undefined
@@ -3308,7 +3308,7 @@ export function createCore(options: {
       visible = true
       touchRequirements()
       scheduler.request()
-      // `closed` строків, хвилі, вимог і звірки судить шлюз (§5.3).
+      // `closed` строків, хвилі, вимог і звірки судить шлюз (спека ядра §5.3).
       // Строки, що настали на прихованій вкладці (перемикання епохи, повтор
       // відкинутої відповіді), беруться незалежно від `minAgeMs`: їхні рядки
       // вже `stale`, а свіжість тут не міра.
@@ -3318,7 +3318,7 @@ export function createCore(options: {
       // діє: воно береже від шквалу подій, а `resume()` — одна подія вкладки.
       fireWave()
       // Вимога, що лишилась на прихованій вкладці (`needsRefresh` замість
-      // повтору, §8.4, п. 7), — читання на `resume()`, після строків і хвилі:
+      // повтору, `client-data.md` «Ціль і вимога»), — читання на `resume()`, після строків і хвилі:
       // вигляд, який вони вже читають з епохи вимоги, вдруге не читається.
       for (const s of registry.subsets()) readRequirement(s)
       // Злиття: подвійний сигнал повернення (focus + visibilitychange) — одна
@@ -3421,7 +3421,7 @@ export function createCore(options: {
     },
     can(action, object, canOptions = {}, planned) {
       const { entry } = objectOf(object)
-      // Виняток R (§6.2 правило 4) — той самий реєстр, що й бар'єр; лише
+      // Виняток R (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня») — той самий реєстр, що й бар'єр; лише
       // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).
       const judged = judgeCan(
         rights?.snapshot,
@@ -3550,7 +3550,7 @@ export function createCore(options: {
   // Обіцяно: кожну вимогу виконає політ, що летить (не сторінка: вона
   // підтверджує лише себе) зі стартом не раніше її епохи, чи черга — вона
   // стартує після осідання поточного. Вимогу без епохи обіцяє лише черга:
-  // про політ у польоті не відомо, чи стартував він не раніше за неї (§5.3).
+  // про політ у польоті не відомо, чи стартував він не раніше за неї (спека ядра §5.3).
   const promised = (
     requirements: readonly SyncRequirement[],
     flights: readonly SyncFlight[],
@@ -3577,7 +3577,7 @@ export function createCore(options: {
     ...(fields.dueCause === undefined ? {} : { dueCause: fields.dueCause }),
   })
 
-  // Обіцянку чи умову судить кожна вимога окремо (§5.3, ядро даних «Діагностика
+  // Обіцянку чи умову судить кожна вимога окремо (спека ядра §5.3, ядро даних «Діагностика
   // й оракули»): політ, що обіцяє одну, нічого не каже про пізнішу. Ціль має
   // умову, лише коли її має кожна вимога; `promised` — лише коли всі обіцяні.
   const deferralOf = (
@@ -3671,7 +3671,7 @@ export function createCore(options: {
             ? { kind: "reread" }
             : { kind: "reread", cause: causeOf(tail) }
         )
-      // Вигляд ТЧ без підписника не читається за будь-якого `setVisible` (§5.3).
+      // Вигляд ТЧ без підписника не читається за будь-якого `setVisible` (спека ядра §5.3).
       const readable =
         isVisible(state) &&
         (s.form.spec.kind !== "section" || state.subscribers > 0)

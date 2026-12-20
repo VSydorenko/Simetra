@@ -93,7 +93,7 @@ export const CORE_JUDGES = {
  * The write actions of the core runner as the judges see them: a closed
  * table (a new action does not compile without its row). `fields: false` —
  * the call writes no field cell: `covers` of a call without values is vacuous
- * («та сама дія», §5.4), so it stays out of the field judges (НТП, І-поле,
+ * («та сама дія», спека #810 §5.4), so it stays out of the field judges (НТП, І-поле,
  * the `before` of a field call) and is judged only by the action table,
  * «одна поверхня» and «немає run».
  */
@@ -122,7 +122,7 @@ const emptyCounters = () => ({
     JournalException,
     number
   >,
-  /** The judgements not made, by judge and cause of §5.11: a fact was unknown. */
+  /** The judgements not made, by judge and cause of §5.11 of spec #810: a fact was unknown. */
   unknown: Object.fromEntries(JUDGES.map((j) => [j, {}])) as Record<
     JudgeName,
     Partial<Record<UnknownCause, number>>
@@ -141,7 +141,7 @@ export function resetCoreJournalJudgements() {
 
 /**
  * Each judge on (or partly on) gave a demanding judgement in the pinned write
- * run, no judge has more unknown judgements than demanding ones (§5.11), and
+ * run, no judge has more unknown judgements than demanding ones (spec #810 §5.11), and
  * the self-test compared both known values of the classifier.
  */
 export function assertCoreJournalJudged() {
@@ -162,14 +162,14 @@ export function assertCoreJournalJudged() {
 }
 
 /**
- * The judges the bound «unknown ≤ demanding» (§5.11) does not hold for in the
+ * The judges the bound «unknown ≤ demanding» (spec #810 §5.11) does not hold for in the
  * core runner, each with its named limit (a line for the PR body).
  */
 export const CORE_UNBOUNDED: readonly JudgeName[] = [
   // Таблиця дій тут судить лише відомий факт стирання: purge пари й прохід
   // прав (Н-5), відповіді на ключі без вигляду (Н-3) і списки (Н-2) лишають
   // відмов «лише невідомо» більше, ніж суджених. Головний гейт таблиці —
-  // раннер журналу: кожна клітинка §5.12 там має вимогливе судження.
+  // раннер журналу: кожна клітинка §5.12 спеки #810 там має вимогливе судження.
   "таблиця дій",
 ]
 
@@ -549,7 +549,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
   }
 
   /**
-   * Самотест класифікатора (§5.11): відоме «стерто» чи «не стерто» виклику,
+   * Самотест класифікатора (спека #810 §5.11): відоме «стерто» чи «не стерто» виклику,
    * що є в журналі ядра, дорівнює `erased` діагностики. «Невідомо» не
    * обмежене. Це суд класифікатора, як Ж3, а не вхід очікуваного.
    */

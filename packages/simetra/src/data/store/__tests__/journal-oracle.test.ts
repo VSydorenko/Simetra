@@ -665,7 +665,7 @@ describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
   )
 })
 
-describe("journal model (Б0 #864): markDeletion (§5.12)", () => {
+describe("journal model (Б0 #864): markDeletion (field-refusal spec §5.12)", () => {
   it.each(Object.entries(MARK_SCENARIOS))(
     "the judges hold on the scenario %s",
     async (_name, steps) => {
@@ -708,7 +708,7 @@ describe("journal model (Б0 #864): markDeletion (§5.12)", () => {
   )
 })
 
-describe("journal model (Б0 #864): the sequences А1–А3 (§5.14)", () => {
+describe("journal model (Б0 #864): the sequences А1–А3 (field-refusal spec §5.14)", () => {
   const both = async (steps: readonly Step[]) => {
     resetJournalJudgements()
     for (const beforeWrite of [false, true])

@@ -293,7 +293,7 @@ export function readJournalViolations(
 }
 
 /**
- * Виняток О4 (рядок 1 §5.14, колонка «Було», і рядок 13): запит з цим
+ * Виняток О4 (рядок 1 §5.14 спеки ядра, колонка «Було», і рядок 13): запит з цим
  * кодом у вікні спокою дозволено лише після події-причини тієї ж цілі й не
  * пізніше за затримку шляху від неї; ланцюг винятків — не довший за
  * `DISCARDS_MAX`.
@@ -303,7 +303,7 @@ export function readJournalViolations(
  */
 export interface IdleException {
   readonly site: SiteCode
-  /** Рядок §5.14, що виняток закриває. */
+  /** Рядок §5.14 спеки ядра, що виняток закриває. */
   readonly row: 1 | 13
   readonly after: readonly SiteCode[] | "object"
   /** Межа часу моделі від події-причини. */
@@ -495,7 +495,7 @@ export function collectReads(
         windowSteps++
         for (const event of events.slice(mark)) {
           // Читання з причиною `mount` чи `user` — наслідок дії host-а чи
-          // користувача, а не вкладки у спокої (§5.3: клітинка `mount` ×
+          // користувача, а не вкладки у спокої (спека ядра §5.3: клітинка `mount` ×
           // `tab-hidden` — допуск); черга M6 несе причину свого виклику.
           if (ADMITTED_AT_REST.has(event.reason)) continue
           if (excused(event)) continue

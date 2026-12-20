@@ -587,7 +587,7 @@ describe("retry by the fate and the retryable code", () => {
       expect(field).toMatchObject({ id: m.id, state })
       expect(Reflect.get(shown, "retry") !== undefined).toBe(retry)
       expect(Reflect.get(field, "retry")).toBe(Reflect.get(shown, "retry"))
-      // Поле дії `failed` є й без дії (спека станів хоста §5.2).
+      // Поле дії `failed` є й без дії (`client-data.md` «Стани рядка й правило стабільності», «Дії за станом»).
       if (state === "failed") expect("retry" in shown).toBe(true)
     }
   )

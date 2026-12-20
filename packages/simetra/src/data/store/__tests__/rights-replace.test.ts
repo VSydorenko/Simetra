@@ -410,7 +410,7 @@ describe("the pass on a snapshot replacement", () => {
     expect(linesOf(core, 1)).toBeUndefined()
   })
 
-  it("drops the tabular section lines of a purged owner (§14.1)", async () => {
+  it("drops the tabular section lines of a purged owner (client-data.md «Сховища, власність рядка й версія»)", async () => {
     const { core, fake } = harness()
     seed(fake, 1, 1)
     fake.setLines(TASK, key(1), "lines", lines)
@@ -1051,7 +1051,7 @@ describe("the snapshot barrier", () => {
           }),
       }),
     })
-    // `run` іде на primary: його епоха не `null` (§7.2).
+    // `run` іде на primary: його епоха не `null` (`client-write.md` «Спроба й write-back», «Правило епохи write-back»).
     fake.epoch = "a".repeat(64)
     grant(fake, ONLY_T())
     await firstSnapshot(core)
@@ -1855,7 +1855,7 @@ describe("reads in flight during a narrowing", () => {
 })
 
 // Надгробки пар звуження упираються в `tombstonesMax`: витіснений надгробок
-// заступає горизонт кошика (§6.2 правило 1), тож старше читання значень не
+// заступає горизонт кошика (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»), тож старше читання значень не
 // показує й тоді.
 describe("narrowing tombstones past tombstonesMax", () => {
   const U = CONTAINER
@@ -2069,7 +2069,7 @@ describe("a change of the user", () => {
   })
 })
 
-describe("the root create exception (§6.2 rule 4)", () => {
+describe("the root create exception (client-data.md «Виняток create кореня»)", () => {
   // Корінь виду скоупу: його скоуп — власний id, тож R — id з відповіді.
   const orgRoot: CatalogEntry = {
     ...org,
@@ -2149,7 +2149,7 @@ describe("the root create exception (§6.2 rule 4)", () => {
     await firstSnapshot(h.core)
     h.fake.insert(ORG, { ref: T })
     h.fake.insert(TASK, taskValues(2, { org: T }))
-    // Власний рядок кореня тримає склад вигляду `full` коренів (§7.1 «`create`», інв. 19).
+    // Власний рядок кореня тримає склад вигляду `full` коренів (`client-write.md`, «`create`»).
     watch(h.core.view({ kind: "full", object: ORG }))
     watch(h.core.view(card(2)))
     await settle()

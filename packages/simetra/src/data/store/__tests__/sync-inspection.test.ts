@@ -29,8 +29,8 @@ import {
 /*
  * Діагностика `sync()` (`docs/architecture/client-data.md` «Діагностика й
  * оракули»): проєкція стану свіжості `main` — ціль, вимоги, польоти, черга,
- * доказ, строк, умова. Кожен вид вимоги §5.2, який `main` має, і кожна умова
- * §5.3 — окремий випадок над справжнім ядром і фейковим сервером.
+ * доказ, строк, умова. Кожен вид вимоги §5.2 спеки ядра, який `main` має, і кожна умова
+ * §5.3 спеки ядра — окремий випадок над справжнім ядром і фейковим сервером.
  */
 
 const USER = "00000000-0000-4000-8000-0000000000a1"
@@ -295,7 +295,7 @@ describe("sync(): a requirement of each kind main holds, with its promise or con
     await settle()
     watch(h.core.view(keysView(2)))
     await settle()
-    // До першого знімка вимоги немає: порівняти нема з чим (§6.6).
+    // До першого знімка вимоги немає: порівняти нема з чим (`client-data.md` «SSR-гідратація»).
     expect(stateOf(h, rowTarget(2))).toBeUndefined()
     expect(stateOf(h, RIGHTS)).toMatchObject({
       requirements: [{ kind: "rights-unconfirmed" }],
@@ -383,7 +383,7 @@ describe("sync(): a requirement of each kind main holds, with its promise or con
     })
   })
 
-  // Власного повтору запис не має (§5.14, рядок 4): рядок читає лише такт
+  // Власного повтору запис не має (спека ядра §5.14, рядок 4): рядок читає лише такт
   // вигляду-власника.
   it("min-version of an own write without confirmation: due at the interval of its holder view", async () => {
     const h = await loaded()
@@ -644,7 +644,7 @@ describe("sync(): the pause before the retry of a discarded load", () => {
   })
 })
 
-describe("sync(): each condition of §5.3 main holds", () => {
+describe("sync(): each condition of kernel spec §5.3 main holds", () => {
   const unconfirmed = (h: CoreHarness) =>
     write(h, (w) => w.markViews(TASK, { unconfirmedSince: h.core.readEpoch() }))
 
@@ -849,7 +849,7 @@ describe("sync(): each condition of §5.3 main holds", () => {
     await settle()
     expect(h.inspect.versionEpochs().unavailable).toBe(true)
     expect(stateOf(h, viewTarget(h.spec))!.refusal).toBe("discard-bound")
-    // Після межі відкинутих планувальник нічого не читає (§6.2).
+    // Після межі відкинутих планувальник нічого не читає (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»).
     expect(stateOf(h, viewTarget(h.spec))!.due).toBeUndefined()
   })
 

@@ -159,7 +159,7 @@ const show = (v: unknown) => JSON.stringify(v ?? null)
 const sameCell = (a: JudgedCall, b: JudgedCall) =>
   a.method === b.method && a.line === b.line
 
-/** A refusal held in the journal now (§6.5): `failed` with `cancel`, `conflict`, `unknown`. */
+/** A refusal held in the journal now (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): `failed` with `cancel`, `conflict`, `unknown`. */
 export const refusalInJournal = (c: JudgedCall) =>
   REFUSAL.has(c.status()?.state ?? "") && c.inJournal()
 

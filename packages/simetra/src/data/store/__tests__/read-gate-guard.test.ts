@@ -943,7 +943,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "Дочірній токен цілі (`session.childToken`, M7, M8, P2, P3) — токен витіснення цілі §5.4, що живе в польоті (`token` польоту); `closed` у цих шляхах судить `admit`",
+      "Дочірній токен цілі (`session.childToken`, M7, M8, P2, P3) — токен витіснення цілі §5.4 спеки ядра, що живе в польоті (`token` польоту); `closed` у цих шляхах судить `admit`",
     sites: [
       "subsets.ts::createRegistry.load.attempt child-token ×3",
       "subsets.ts::createRegistry.loadMore.attempt child-token ×3",
@@ -952,7 +952,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "(i) Токен продовження польоту: параметр читання (сторінки, `include`, повтори), токен покоління вигляду §5.4, що живе в польоті (`token` польоту); продовження причину й ціль бере з рядка, що його почав (§5.3)",
+      "(i) Токен продовження польоту: параметр читання (сторінки, `include`, повтори), токен покоління вигляду §5.4 спеки ядра, що живе в польоті (`token` польоту); продовження причину й ціль бере з рядка, що його почав (§5.3)",
     sites: [
       "readers.ts::fetchFull token",
       "readers.ts::fetchFullAgain token",

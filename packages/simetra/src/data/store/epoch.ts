@@ -37,7 +37,7 @@ export interface Epochs {
   /**
    * `buriedSince` or `evictedSince`: the one question "was the id buried
    * since the read started", where an evicted tombstone counts as the burial
-   * it may have been (§6.2 rule 1). The paths that only skip a stale answer
+   * it may have been (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»). The paths that only skip a stale answer
    * ask this; the stores that treat a horizon differently (hide the value, do
    * not drop the row) ask the two predicates separately.
    */
@@ -228,7 +228,7 @@ const PAIR_MARK = "\u0000scope\u0000"
  * A mark of an own write newer than the start of its attempt
  * (`docs/architecture/client-write.md` «Спроба й write-back»): a key or pair tombstone, a `hide` of the key, or an eviction
  * horizon — an evicted tombstone may have been the purge of this key, as on
- * the read path (§6.2 rule 1). `scope` `undefined` — the pair is unknown and
+ * the read path (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»). `scope` `undefined` — the pair is unknown and
  * not asked.
  */
 export function markedSince(
@@ -332,7 +332,7 @@ export function createEpochs(
     const pair = pairOf(id)
     if (pair === undefined) return false
     // Підлога об'єкта — частина того самого бар'єра: пар R вона не судить,
-    // як і `denies` (§6.2 правило 4, виняток `create` кореня).
+    // як і `denies` (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня»).
     if (
       readEpoch < (objectBurials.get(pair.object) ?? 0) &&
       barrier?.exempts(pair.scope) !== true

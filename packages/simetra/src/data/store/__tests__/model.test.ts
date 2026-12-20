@@ -342,7 +342,7 @@ describe("core model", () => {
         "no queue erased by a repeated «no row» judged (pinned)"
       ).toBeGreaterThan(0)
       // Кожна дія запису осіла `ok`; рядок власного `create` судився в
-      // складі вигляду; помилка викликача кинула синхронно (§7.1).
+      // складі вигляду; помилка викликача кинула синхронно (`client-write.md`, «Мутація»).
       for (const [action, count] of Object.entries(writeCounters.settledOk))
         expect(count, `${action} never settled ok (pinned)`).toBeGreaterThan(0)
       expect(

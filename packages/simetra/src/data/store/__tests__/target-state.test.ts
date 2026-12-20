@@ -258,7 +258,7 @@ describe("TargetState: політ осів — вимоги", () => {
     ).toEqual(["target-behind-header"])
   })
 
-  it("шапка власника: знімає завантаження й перечитування ТЧ з частиною шапки (спека §5.2 «шапка власника», §5.14 рядок 22)", () => {
+  it("шапка власника: знімає завантаження й перечитування ТЧ з частиною шапки (спека ядра §5.2 «шапка власника», §5.14 рядок 22)", () => {
     const state = withReqs(ownerHeader(5))
     expect(kinds(settleFlight(state, settle()))).toEqual(["owner-header"])
     // Рядок 22: кожне читання ТЧ несе шапку, тож перечитування — теж доказ.
@@ -1053,7 +1053,7 @@ describe("TargetState: дрібні гарантії переходів", () => 
   })
 })
 
-describe("TargetState: ТЧ підтверджено перед записом (§5.2)", () => {
+describe("TargetState: ТЧ підтверджено перед записом (kernel spec §5.2)", () => {
   const confirm = (
     since: number,
     due: number | undefined = 100,

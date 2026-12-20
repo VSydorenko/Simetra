@@ -138,7 +138,7 @@ function counted(fake: FakeSource, from: number): Counted[] {
   })
 }
 
-/** The body column of §12, held by every request of every scenario. */
+/** The body column of the client quality spec §5.3, held by every request of every scenario. */
 const expectBodyBudget = (requests: readonly Counted[]) => {
   for (const request of requests)
     expect(request.body).toBeLessThanOrEqual(request.bound)
@@ -570,7 +570,7 @@ describe("the rights part of the service points", () => {
     expect(requests[0]!.parts).toBe(2)
     expect(requests[0]!.hasVersion).toBe(true)
     expectConfirmed(h.fake, from)
-    // Версія каталогу (§12) і відповідь `rights` без знімка: 128 Б.
+    // Версія каталогу (спека якості клієнта §5.3) і відповідь `rights` без знімка: 128 Б.
     expect(requests[0]!.response).toBeLessThanOrEqual(
       VERSION_BOUND(2) + RIGHTS_CONFIRMED_BYTES
     )

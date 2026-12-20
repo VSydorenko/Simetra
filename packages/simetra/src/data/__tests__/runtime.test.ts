@@ -802,7 +802,7 @@ describe("runtime core", () => {
     seed(fake, 1, 1)
     fake.insert(ORG, { ref: S })
     const events: string[] = []
-    // Адаптер звіряє `sub` сам (§5.3) і відмовляє без запиту.
+    // Адаптер звіряє `sub` сам і відмовляє без запиту.
     let refuse = false
     const override: SourceAdapter = {
       capabilities: fake.adapter.capabilities,

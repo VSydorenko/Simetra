@@ -470,7 +470,7 @@ describe("scheduler: the discard limit", () => {
       status: "error",
       error: { code: "command.unavailable" },
     })
-    // Після `unavailable` планувальник скидає відкладені строки (спека §6.2),
+    // Після `unavailable` планувальник скидає відкладені строки (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»),
     // зокрема строк перемикання епохи: читань немає й до спливу часу.
     const base = readsAt(h)
     expect(h.inspect.serviceSizes().scheduledObjects).toBe(0)
@@ -695,7 +695,7 @@ describe("scheduler: a synchronous failure of the tick", () => {
 describe("scheduler: the tail of an explicit revalidate", () => {
   // Хвіст R15 бере причину виклику, що його поставив, і вкладки не
   // перевіряє: хвіст звірки гідратації (R5, вимога, яку ціль відкладає) на
-  // прихованій вкладці читає, як на `main` (рядок 1 §5.14; рішення
+  // прихованій вкладці читає, як на `main` (рядок 1 §5.14 спеки ядра; рішення
   // архітекторки 25.11). Оцінка хвоста шлюзом за власною умовою — SK-4.
   it("the tail of the hydration check over a view in flight reads on a hidden tab (R15)", async () => {
     const source = build()

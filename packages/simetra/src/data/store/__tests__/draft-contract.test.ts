@@ -139,7 +139,7 @@ class FakeForm {
   private onCard() {
     const snapshot: ViewSnapshot = this.card.getSnapshot()
     // `purged` (а `removed` за звуженням — так само) скидає чернетку й
-    // показує причину (§9.4).
+    // показує причину (`client-data.md` «Стани рядка й правило стабільності», «Виняток безпеки»).
     if (snapshot.status === "purged" || this.row?.state === "removed") {
       this.reset()
       this.emit(snapshot.reason ?? "removed")
@@ -255,7 +255,7 @@ async function foreignChange(
   expect(form.row).toMatchObject({ values: { title: "theirs" } })
 }
 
-describe("the draft contract of a header form (§7.1, §13 B3-4)", () => {
+describe("the draft contract of a header form (page-hosts.md «Чернетка картки»)", () => {
   it("an answer to revision A does not overwrite the edits of revision B", async () => {
     const h = harness()
     const form = await opened(h)

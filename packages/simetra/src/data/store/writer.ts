@@ -111,7 +111,7 @@ export interface WriterContext extends ReaderHost {
   invalidateTail(o: ObjectState): void
   /**
    * Called by every `Writer.purge` with its target: the signal receiver drops
-   * the pending signals and re-reads of the purged pair or keys (§8.4).
+   * the pending signals and re-reads of the purged pair or keys (`realtime.md` «Відмова й розрив»).
    */
   onPurge(
     object: ObjectName,
@@ -124,7 +124,7 @@ export interface WriterContext extends ReaderHost {
   /** Diagnostics of the attempts to read a view (the `watchAttempts` events). */
   readonly attempts: Attempts
   /**
-   * Write leases on rows of the object (§8.4, rule 2): a read issues one at
+   * Write leases on rows of the object (`realtime.md` «Свіжість після розриву»): a read issues one at
    * dispatch by its parts (own rows, `include` targets, receiver keys,
    * pages); the settle pass releases it after the answer's `commit`.
    */
@@ -137,7 +137,7 @@ export interface WriterContext extends ReaderHost {
   /**
    * Sets the due time of the object in the scheduler (`now + delayMs`): the
    * re-read of `views` (all visible views of the object when unset) waits for
-   * the tick, and on a hidden tab for `resume()` (§8.4).
+   * the tick, and on a hidden tab for `resume()` (`client-data.md` «Стан цілі»).
    */
   schedule(
     object: ObjectName,
@@ -158,7 +158,7 @@ export interface WriterContext extends ReaderHost {
 /** The context a flight's readers get: its source carries the flight. */
 type BoundWriter = WithSource<WriterContext, BoundSource>
 
-/** The longest wait for a re-read the journal settles a mutation by (§7.2 step 4). */
+/** The longest wait for a re-read the journal settles a mutation by (`client-write.md` «Спроба й write-back»). */
 export const REREAD_TIMEOUT_MS = 5_000
 
 const isVisible = (s: Subset) => targetVisible(s.targetState)
@@ -200,7 +200,7 @@ function releaseTargets(ctx: WriterContext, scope: Scope, s: Subset) {
 }
 
 /**
- * Drops purged keys from every subset (§6.5): ownership, composition and
+ * Drops purged keys from every subset (`client-data.md` «Стани рядка й правило стабільності», «Виняток безпеки»): ownership, composition and
  * `include` targets (also those only the purged rows referred to); a card or
  * section of a purged key becomes `purged`. Loads in flight that may carry
  * rows of the object (an attempt not settled yet, or the retry pause of a
@@ -256,7 +256,7 @@ function forget(
       (s.targetState.answerPending || s.targetState.retryAt !== undefined) &&
       !ctx.defects.has("purge-keeps-flights")
     ) {
-      // Наступне завантаження після purge — `mount` (спека §5.3).
+      // Наступне завантаження після purge — `mount` (спека ядра §5.3).
       s.targetState = startFlight(s.targetState, {
         kind: "load",
         cause: { reason: "mount" },
@@ -269,7 +269,7 @@ function forget(
 // Запис відповіді приймача — лише через `Writer.apply`, після шлюзу епохи;
 // поза цим модулем їх не викликає ніхто (`__tests__/writer-gate-guard.test.ts`).
 
-/** Patches keys with an owner (§6.2): a signal brings no new key in. */
+/** Patches keys with an owner (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»): a signal brings no new key in. */
 function patchRows(
   ctx: WriterContext,
   scope: Scope,
@@ -292,7 +292,7 @@ function patchRows(
   }
 }
 
-/** Keys the answer did not return become `removed` (§6.2, rule 5). */
+/** Keys the answer did not return become `removed` (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»). */
 function removeKeys(
   ctx: WriterContext,
   scope: Scope,
@@ -320,7 +320,7 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
   // читання за своїми частинами, а знімає прохід осідання польоту вже після `commit`
   // відповіді, тож між відповіддю й записом проміжку немає. Інакше рядок із
   // читання до відпускання проживе період без нагляду, а повторна підписка
-  // нічого не позначить (§8.4, правило 2).
+  // нічого не позначить (`realtime.md` «Свіжість після розриву»).
   const forgettable = (o: ObjectState, channel: string): boolean =>
     !o.rows.holdsChannel(channelOf(o.entry), channel) &&
     ctx.pendingWrites(o.name) === 0 &&
@@ -559,7 +559,7 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
 
 /**
  * Вставлений рядок власного створення стає першим у складі кожного живого
- * вигляду `full`/`window`, чий локальний фільтр його приймає (§6.5); без
+ * вигляду `full`/`window`, чий локальний фільтр його приймає (`client-write.md`, «`create`»); без
  * такого вигляду рядок у сховищі не лишається.
  */
 function placeCreated(
@@ -627,7 +627,7 @@ function judgeOwnRow(
 }
 
 /**
- * Власне створення в складі вигляду (§6.5 правило стабільності): рядок стає
+ * Власне створення в складі вигляду (`client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»): рядок стає
  * першим один раз — ключ, що вже в складі, місця не змінює. Вікно (і `full`
  * понад межу) тримає склад сторінками: ключ лягає на початок першої, без
  * нового покоління, тож перечитування сторінок у польоті лишається чинним.
@@ -660,7 +660,7 @@ function placeFirst(ctx: WriterContext, scope: Scope, s: Subset, key: Key) {
   s.layoutSet = new Set(s.layout)
 }
 
-/** Active views of the object, visible first (§8.4). */
+/** Active views of the object, visible first. */
 export function activeViews(
   ctx: WriterContext,
   object: ObjectName
@@ -686,7 +686,7 @@ export function setVisible(
 ) {
   const s = ctx.registry.find(spec)
   if (s === undefined) return
-  // Знімок показує непідтверджений склад залежно від видимості (§8.4, п. 7):
+  // Знімок показує непідтверджений склад залежно від видимості (`client-data.md` «Ціль і вимога»):
   // ревізію рухає перехід, лише коли ефективна видимість змінилась.
   s.targetState = changeVisibility(s.targetState, { visible })
 }
@@ -727,7 +727,7 @@ const lostSince = (
 const pageDropped = new WeakSet<Subset>()
 
 /**
- * Перечитування вигляду за правилом стабільності (§6.5): `apply` пише лише
+ * Перечитування вигляду за правилом стабільності (`client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»): `apply` пише лише
  * ключі складу на мить `commit`, зниклі — `removed` з епохою старту, ключі
  * поза складом лише ставлять `hasNewRows`.
  */
@@ -771,7 +771,7 @@ function applyKeys(
   }
 }
 
-/** A composition row out of the filter or the order: the list changed (§6.5). */
+/** A composition row out of the filter or the order: the list changed (`client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»). */
 function outOfPlace(s: Subset): boolean {
   const { form } = s
   let prev: ReturnType<typeof visibleRow>
@@ -780,7 +780,7 @@ function outOfPlace(s: Subset): boolean {
     const values = e === undefined ? undefined : visibleRow(e)
     if (values === undefined) continue
     if (!form.test(values)) return true
-    // Власне створення стоїть першим не за порядком (§6.5): на місці.
+    // Власне створення стоїть першим не за порядком (`client-write.md`, «`create`»): на місці.
     if (s.placed.has(key)) continue
     // Вікно понад межу тримає серверний порядок: локальний компаратор міг
     // би розійтися з ним у колації.
@@ -792,7 +792,7 @@ function outOfPlace(s: Subset): boolean {
   return false
 }
 
-/** The `known` of a re-read by keys of the view's own rows (§6.7). */
+/** The `known` of a re-read by keys of the view's own rows (`client-data.md` «Швидкодія», «`known`»). */
 const listKnown = (s: Subset) => (keys: readonly Key[]) =>
   s.form.object.rows.knownFor(keys, { owned: s.owned, form: "list" })
 
@@ -863,7 +863,7 @@ async function readFullAgain(
   const composition = [...s.owned]
   // Ключ складу, якого немає у сторінках, не обов'язково зник: рядок міг
   // змінити поле сортування між читаннями сторінок і проскочити keyset.
-  // Підтверджуємо за ключем; лише відсутній — `removed` (§6.2, правило 5).
+  // Підтверджуємо за ключем; лише відсутній — `removed` (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»).
   const missing = composition.filter((k) => !got.has(k))
   const moved = new Set<Key>()
   if (missing.length > 0) {
@@ -947,7 +947,7 @@ async function readFullAgain(
 /**
  * The system re-read of a window (`docs/architecture/client-data.md` «Швидкодія»): every
  * own page again by a keyset from its lower bound, all in one call of the
- * source, with the `known` of its own keys (§6.7). The composition stays: a value goes to its place,
+ * source, with the `known` of its own keys (`client-data.md` «Швидкодія», «Системне перечитування вікна й `full`»). The composition stays: a value goes to its place,
  * a key that is not in the pages of the answer is read by key — absent is
  * `removed`, present is `needsRefresh` (it moved) — and a key the window
  * does not hold is only `hasNewRows`. The result is written only while the
@@ -1077,7 +1077,7 @@ async function readWindowAgain(
         continue
       }
       ctx.ops.put(scope, o, row, startEpoch, false)
-      // Власне створення стоїть першим не за порядком (§6.5): на місці.
+      // Власне створення стоїть першим не за порядком (`client-write.md`, «`create`»): на місці.
       if (!inPlace(row) && !s.placed.has(key)) needsRefresh = true
     }
     if (included !== undefined)
@@ -1128,7 +1128,7 @@ async function writeAgain(
     }
     case "card": {
       // Шапка списочною формою; ліниві поля змонтованої картки дочитує
-      // перевірка вигляду, коли версія рядка зросла (§6.2, правило 2).
+      // перевірка вигляду, коли версія рядка зросла (`client-data.md` «Сховища, власність рядка й версія», «Часткове злиття»).
       // Картка не має дії «показати нові»: `hasNewRows` їй не ставимо.
       const [rows, held] = await Promise.all([
         readKeys(ctx.source, o.entry, [spec.key], {
@@ -1177,7 +1177,7 @@ async function writeAgain(
 }
 
 /**
- * The system re-read of the object's views (§8.4), in two phases (§6.3):
+ * The system re-read of the object's views (`realtime.md` «Обробка пачки об'єкта»), in two phases (`client-data.md` «Життєвий цикл», «Двофазне застосування»):
  * every read first — through the shared limiter — then one `commit` applying
  * every result to the composition at commit time. A failed read sets its
  * view to `error` and stops no other view. Disconnect marks stay. Views that
@@ -1192,7 +1192,7 @@ export async function revalidate(
   options: RevalidateOptions
 ): Promise<void> {
   const o = ctx.objectOf(object)
-  // Закриття судить шлюз (§5.3, `closed` — токен сесії недійсний): закрита
+  // Закриття судить шлюз (спека ядра §5.3, `closed` — токен сесії недійсний): закрита
   // сесія відмовляє кожному вигляду, і прохід порожній.
   const reads = admitViews(
     ctx,
@@ -1200,7 +1200,7 @@ export async function revalidate(
     options.why
   )
   if (options.minAgeMs !== undefined) {
-    // Такт і звірка вигляд у польоті не беруть (§6.3, single-flight).
+    // Такт і звірка вигляд у польоті не беруть (`client-data.md` «Життєвий цикл», «Single-flight»).
     await revalidateViews(
       ctx,
       o,
@@ -1229,7 +1229,7 @@ export function revalidateTargets(
 }
 
 /**
- * The explicit-call path over a given view set (§6.3, single-flight): a view
+ * The explicit-call path over a given view set (`client-data.md` «Життєвий цикл», «Single-flight»): a view
  * not in flight is read once now, a view in flight gets the one shared tail.
  * `started` is the number of views read now.
  */
@@ -1310,7 +1310,7 @@ function eligible(ctx: WriterContext, s: Subset, options: Eligibility) {
     (!options.visibleOnly ||
       isVisible(s) ||
       options.alsoViews?.has(s) === true) &&
-    // Відмітка свіжості й пауза після збою: строк вигляду (§8.4); вигляд без
+    // Відмітка свіжості й пауза після збою: строк вигляду (`client-data.md` «Стан цілі», «Строк вигляду»); вигляд без
     // відмітки строку не має — його читає гідратація чи вигляд-носій рядка.
     (minAgeMs === undefined ||
       ctx.defects.has("min-age-ignored") ||
@@ -1479,7 +1479,7 @@ async function tailPass(
   tailOptions.delete(s)
   // Позначка вигляду `EPOCH_UNAVAILABLE` — стан відмови цілі, не межа сесії:
   // вигляд, чий політ упав збоєм, хвіст читає й за межею, тож
-  // шлюз R15 за межею допускає (рядок 16 §5.14).
+  // шлюз R15 за межею допускає (рядок 16 §5.14 спеки ядра).
   if (ctx.defects.has("revalidate-no-tail")) return
   if (unavailable(s) || !eligible(ctx, s, options)) {
     // Хвіст був обіцянкою вимоги (`promisedFrom`) і знятий без читання та
@@ -1500,7 +1500,7 @@ async function tailPass(
 
 /**
  * The system re-read of one view over rows that only the hydration wrote, at
- * the moment it becomes visible (spec §6.6). A section is read
+ * the moment it becomes visible (`client-data.md` «SSR-гідратація»). A section is read
  * only while mounted, like in `revalidate`.
  */
 export async function revalidateHydrated(
@@ -1560,7 +1560,7 @@ export async function revalidateHolders(
 }
 
 /**
- * A view with the permit of the gate it is read under (§5.3): no view of a
+ * A view with the permit of the gate it is read under (sync kernel spec §5.3): no view of a
  * pass without one. The permit issues the flight in {@link revalidateViews},
  * synchronously after the decision; it is never kept.
  */
@@ -1716,7 +1716,7 @@ export async function revalidateViews(
     // purge після старту: відповідь могла нести рядки й рядки ТЧ, яких на мить
     // purge у сховищі не було (рядок у сховищі ще в старому скоупі). Відкидаємо
     // й перечитуємо тим самим системним шляхом: склад і порядок змінює лише
-    // сам purge (§6.5), а не перечитування.
+    // сам purge (`client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»), а не перечитування.
     barrier: (entry) => {
       const { s, flight } = entry
       if (
@@ -1792,7 +1792,7 @@ export async function revalidateViews(
       for (const resolve of waiters) resolve()
     }
   }
-  // Пропущена відповідь — теж точка осідання (§8.4, п. 7): завантаження, що
+  // Пропущена відповідь — теж точка осідання (`client-data.md` «Ціль і вимога»): завантаження, що
   // осіло раніше, не повторилось, бо бачило цей прохід у польоті; вимогу, яку
   // тепер ніхто не прочитає, читає те саме правило, що й після сторінки.
   for (const s of skipped) ctx.readRequirement(s)
@@ -1865,7 +1865,7 @@ export async function revalidateViews(
  * condition — `failed`), so its requester always settles. An answer
  * after the limit is still written. On a failure `unconfirmed` — the version
  * and epoch of an own write the store did not take — marks the key `stale`
- * (§7.2 step 4).
+ * (`client-write.md` «Спроба й write-back»).
  */
 export async function rereadKey(
   ctx: WriterContext,
@@ -1879,7 +1879,7 @@ export async function rereadKey(
 ): Promise<void> {
   const { form, unconfirmed, onCommit } = options
   const { session } = ctx
-  // Закриття судить шлюз (§5.3) до будь-якого стану читання.
+  // Закриття судить шлюз (спека ядра §5.3) до будь-якого стану читання.
   const admitted = ctx.source.admit(
     { reason: "write-confirm" },
     { kind: "keys", object },
@@ -1890,7 +1890,7 @@ export async function rereadKey(
   const start: { epoch?: number } = {}
   const requester = (outcome: RereadOutcome, scope: Scope) => {
     if (outcome.kind !== "read" && unconfirmed !== undefined) {
-      // Епоха позначки — старт польоту `write-confirm` (рядок 12 §5.14).
+      // Епоха позначки — старт польоту `write-confirm` (рядок 12 §5.14 спеки ядра).
       o.rows.markUnconfirmed(
         scope,
         key,
@@ -1942,7 +1942,7 @@ export async function rereadKey(
     limit.abort()
     required(flight.requester, "its requester")(outcome, scope)
   }
-  // Межа часу (§7.2, крок 4): мутація не чекає перечитування без кінця; це
+  // Межа часу (`client-write.md` «Спроба й write-back»): мутація не чекає перечитування без кінця; це
   // окрема область запису. Очікування — сон сесії: закриття будить
   // його одразу й таймера не лишає.
   void session
@@ -2089,7 +2089,7 @@ export function invalidateLoads(views: Iterable<Subset>, before: number) {
     // не принесе — перезапуск був би зайвим читанням. Пауза повтору
     // відкинутого — ще той самий політ.
     if (!(state.answerPending || state.retryAt !== undefined)) continue
-    // Наступне завантаження — `mount`, як після purge (П12, спека §5.3).
+    // Наступне завантаження — `mount`, як після purge (спека ядра §5.3).
     s.targetState = startFlight(state, {
       kind: "load",
       cause: { reason: "mount" },

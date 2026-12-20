@@ -204,7 +204,7 @@ export const LIMITS = {
 }
 
 /**
- * Пауза після збою, незалежно від ядра (спека §8.4): `min(I, 0,1 × I × 2^(n − 1))`
+ * Пауза після збою, незалежно від ядра (`client-data.md` «Стан цілі», «Пауза збоїв»): `min(I, 0,1 × I × 2^(n − 1))`
  * від старту невдалої спроби.
  */
 export const pauseAfter = (failures: number) =>
@@ -440,7 +440,7 @@ export async function runModelOn(
     // Сервер судить версію задач: хибна версія спроби мала б наслідок.
     ...(write?.beforeWrite === true ? { beforeWrite: [TASK] } : {}),
     // База з епохою з першої відповіді: без поточної епохи запис з
-    // `baseValues` осідає без `run` (§7.1, `epochProves`), і Ж2 нічого б не
+    // `baseValues` осідає без `run` (`client-write.md` «Дельта ТЧ», `epochProves`), і Ж2 нічого б не
     // судив. Крок `epoch` і далі перемикає епохи, зокрема на `null`.
     ...(write !== undefined ? { epoch: EA } : {}),
     ...(signals ? { signals: transport } : {}),
@@ -694,7 +694,7 @@ export async function runModelOn(
     awaitingMark.delete(id(object, key))
   }
   // Сигнал пари, яку модель не надсилала чи яку `purge` уже зняв, — читання
-  // без сигналу (0 запитів після `purge`, §8.4).
+  // без сигналу (0 запитів після `purge`, `realtime.md` «Відмова й розрив»).
   const take = (
     counts: Map<string, number> | undefined,
     scopes: readonly (string | null)[]
@@ -710,7 +710,7 @@ export async function runModelOn(
     return any
   }
   inspect.watchSignalReads((object, read) => {
-    // Після межі відкинутих кожна відповідь до нової сесії відкидається (§6.2):
+    // Після межі відкинутих кожна відповідь до нової сесії відкидається (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»):
     // читання за сигналом на видимій вкладці — запит без шансу. Прихована
     // вкладка не читає й без межі.
     if (
@@ -820,7 +820,7 @@ export async function runModelOn(
   // Індекси журналу запитів доставлених читань, що відповіли на ключ маркером.
   const markerReads = new Map<string, number[]>()
   // Причина показу після `hide`: маркер читання, що почалось до нього, — свій
-  // шлях (його не знімає позначки, новішої за старт, спека §6.7).
+  // шлях (його не знімає позначки, новішої за старт, `client-data.md` «Швидкодія», «`known`»).
   const afterHide = (object: ObjectName, k: Key, barrier: number) =>
     (markerReads.get(id(object, k)) ?? []).some((index) => index < barrier)
       ? " (a marker of a read older than the hide)"
@@ -943,7 +943,7 @@ export async function runModelOn(
       list.push({ index, object, rows: new Map([[k, version]]) })
       deliveries.set(id(object, k), list)
     }
-    // Цілі `include` приходять рядками `included` тієї самої відповіді (§6.7):
+    // Цілі `include` приходять рядками `included` тієї самої відповіді (`client-data.md` «Швидкодія», «`include` тим самим запитом»):
     // це доставка читання, що почалось у цю мить журналу, як і читання за
     // ключем цілі. Цілі завжди повні, маркерів вони не мають.
     for (const [name, targets] of Object.entries(result.included ?? {})) {
@@ -1047,7 +1047,7 @@ export async function runModelOn(
         keys: snapshot.rows.map((r) => r.key),
         needsRefresh: snapshot.needsRefresh,
         // Профіль запису: показані значення — база суду власного запису
-        // (§6.5); рядок без значень (`removed`, `hidden`) її не дає.
+        // (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»); рядок без значень (`removed`, `hidden`) її не дає.
         shown:
           write === undefined
             ? undefined
@@ -1298,7 +1298,7 @@ export async function runModelOn(
     // Старі значення ніколи не показано мовчки — два інваріанти (рішення
     // архітекторки, розвилка оракула 2): (1) рядок, що показує значення
     // версії, нижчої за відому, несе факт `stale` за будь-якого стану (стан
-    // мутації затуляє показ `stale`, §6.5, але не факт); (2) схований рядок
+    // мутації затуляє показ `stale`, `client-data.md` «Стани рядка й правило стабільності», «Стан показу», але не факт); (2) схований рядок
     // значень не показує зовсім — горизонт ховає й рядок, нижчу версію якого
     // витіснена пам'ять уже не знає.
     if (row.version < max && fields.length > 0 && !row.stale)
@@ -1306,7 +1306,7 @@ export async function runModelOn(
     maxVersion.set(versionKey(object, row.key), Math.max(max, row.version))
     // Факт `stale` покриває кожну позначку застарілості збереженого рядка —
     // нижчу версію, зміну епохи, розрив сигналів — за будь-якого стану
-    // мутації (§6.5); `hide` — окремий факт `hidden`.
+    // мутації (`client-data.md` «Стани рядка й правило стабільності», «Стан показу»); `hide` — окремий факт `hidden`.
     const marks = objectOf(object).rows.get(row.key)?.stale
     if (
       marks !== undefined &&
@@ -1413,7 +1413,7 @@ export async function runModelOn(
       const owner = spec.owner
       const { ownerVersion, ownerState, lines } = snap.section
       // Без версії власника рядків ТЧ нема; власник `removed` чи схований —
-      // без версії й рядків (§6.2, правило 5).
+      // без версії й рядків (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»).
       if (ownerVersion === undefined && lines.length > 0)
         fail(label, `${where}: lines without an owner version`)
       const stored = objectOf(TASK).rows.get(owner)
@@ -1436,7 +1436,7 @@ export async function runModelOn(
       // Схований власник не показує й рядків ТЧ (інваріант (2)).
       if (header?.stale.hidden !== undefined && snap.section.lines.length > 0)
         fail(label, `${where}: lines of a hidden owner`)
-      // ТЧ власника `removed` показує причину без рядків (§6.2, правило 5).
+      // ТЧ власника `removed` показує причину без рядків (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»).
       if (header?.removed !== undefined)
         fail(label, `${where}: lines of a removed owner`)
       const readSince = (index: number) =>
@@ -1545,7 +1545,7 @@ export async function runModelOn(
     if (asyncViolations.length > 0) fail(label, asyncViolations[0]!)
     const violations = inspect.violations()
     if (violations.length > 0) fail(label, violations.join("; "))
-    // Межі §6.2: читання, пам'ять версій, надгробки й горизонт.
+    // Межі (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»): читання, пам'ять версій, надгробки й горизонт.
     if (fake.inFlight > 4) fail(label, `${fake.inFlight} reads in flight`)
     const sizes = inspect.serviceSizes()
     if (sizes.seen > LIMITS.seenMax)
@@ -1587,7 +1587,7 @@ export async function runModelOn(
         if (purge !== undefined && !deliveredSince(name, k, purge))
           fail(label, `${at}: in the store after purge without a later read`)
         const before = wasRemoved.get(id(name, k))
-        // Власник `removed` не лишає рядків ТЧ у сховищі (§6.2, правило 5).
+        // Власник `removed` не лишає рядків ТЧ у сховищі (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»).
         if (
           name === TASK &&
           e.removed !== undefined &&
@@ -1951,7 +1951,7 @@ export async function runModelOn(
     })
 
   /**
-   * Кадр слухача (§7.2, крок 3): рядок, версію якого приніс лише `run` його
+   * Кадр слухача (`client-write.md` «Спроба й write-back»): рядок, версію якого приніс лише `run` його
    * мутації, показаний без стану `pending` — запис і зняття мутації одним
    * `commit`.
    */
@@ -1978,7 +1978,7 @@ export async function runModelOn(
    * рядку, стерті поля після `purge` чи `removed`.
    */
   const checkMutations = (label: string) => {
-    // Черга ключа (§7.1): спроба в польоті тримає свій ключ — модель черги
+    // Черга ключа (`client-write.md` «Черга ключа запису й доказ бази»): спроба в польоті тримає свій ключ — модель черги
     // не веде, але кроки `update` пропускає за `keyBusy`, тож факт звірено.
     if (closed === undefined)
       for (const a of attempts)
@@ -2019,7 +2019,7 @@ export async function runModelOn(
             : result.error instanceof DataError
               ? fail(label, `${k}: a journal mutation settled with a DataError`)
               : judgedState(attempt, result.error.code)
-      // Дії — поля члена свого стану (§5.2): звірка читає їх з об'єкта,
+      // Дії — поля члена свого стану (`client-data.md` «Стани рядка й правило стабільності», «Дії за станом»): звірка читає їх з об'єкта,
       // відсутнє поле — те саме `undefined`, що й поле без дії.
       const shownOf = (row: RowView) =>
         mutationOf(row) as (RowMutation & JudgedActions) | undefined
@@ -2136,7 +2136,7 @@ export async function runModelOn(
         answeredOk(attempt)
         attempt!.answer = "ok"
         heard("ok")
-        // `run` іде на primary, і його епоха не `null` (§7.2 п. 3): `null`
+        // `run` іде на primary, і його епоха не `null` (`client-write.md` «Спроба й write-back», «Правило епохи write-back»): `null`
         // моделі — репліка читання чи база до першого перемикання.
         const raw = value as Record<string, unknown>
         if (raw.epoch === null) value = { ...raw, epoch: primaryEpoch }
@@ -2246,10 +2246,10 @@ export async function runModelOn(
   }
 
   /**
-   * A mutation action of the write profile (§6.5 «Стан мутації для хоста»)
+   * A mutation action of the write profile (`client-data.md` «Стани рядка й правило стабільності», «Стан мутації для хоста»)
    * on the earliest call of the key whose status offers it — the head of the
    * queue or a refusal behind it: a `retry` is a new attempt of its call and
-   * keeps its place in the key queue (§7.1).
+   * keeps its place in the key queue (`client-write.md` «Черга ключа запису й доказ бази»).
    */
   const writeAct = (
     k: Key,
@@ -2401,7 +2401,7 @@ export async function runModelOn(
   /**
    * Видимі значення складу вигляду проти останніх побачених: зміна кортежу
    * дістає мітку порядку; ключ без видимих значень запам'ятовує, чим його
-   * сховано (`hidden` чи `removed`) — рядки 13–14 §5.6. Кличуть кадр
+   * сховано (`hidden` чи `removed`) — рядки 13–14 §5.6 спеки #792. Кличуть кадр
    * слухача, осідання спроби вигляду й перевірка кроку.
    */
   const observe = (v: number) => {
@@ -2414,7 +2414,7 @@ export async function runModelOn(
   }
   /**
    * Завантаження чи сторінка вигляду осіли застосуванням: значення розміщення
-   * за таблицею §5.3. `full` у межі — видимі значення знімка (склад
+   * за таблицею §5.3 спеки #792. `full` у межі — видимі значення знімка (склад
    * побудовано за ними); сторінка вікна й `full` понад межу — рядок
    * відповіді, якщо слот одразу після запису видимий. Завантаження — дія
    * користувача: ставить кожен ключ складу заново; сторінка, що
@@ -2444,7 +2444,7 @@ export async function runModelOn(
       const answered = answer?.get(row.key)
       if (windowed && shown !== undefined && answered === undefined)
         // Ключ, що став у склад сторінкою без свого рядка відповіді, —
-        // шлях, якого таблиця §5.3 не знає.
+        // шлях, якого таблиця §5.3 спеки #792 не знає.
         placementNotes.push(
           `view ${v}: ${row.key} joined by a ${kind} without its answer row`
         )
@@ -2491,7 +2491,7 @@ export async function runModelOn(
   /**
    * Вигляд кожної спроби на мить її старту: підписку, яку крок `churn`
    * відпустив і звільнив, реєстр уже не знає, а її читання — читання іншого
-   * вигляду (рядок 4 §5.6).
+   * вигляду (рядок 4 §5.6 спеки #792).
    */
   const startedBy = new Map<number, number>()
   inspect.watchAttempts((event) => {
@@ -2524,7 +2524,7 @@ export async function runModelOn(
     placeSettled(v, event.kind, event.attempt)
   })
   /**
-   * Власне створення (§5.3: підтверджений рядок створення), лише коли слот
+   * Власне створення (спека #792 §5.3: підтверджений рядок створення), лише коли слот
    * у мить осідання видимий. `shown` — вигляди, у складі яких ключ стояв
    * видимим у мить осідання, з показаними значеннями.
    */
@@ -2601,7 +2601,7 @@ export async function runModelOn(
   /**
    * Чим прийшла показана версія ключа вигляду `v` (журнал доставок моделі й
    * журнал фейка): `run` — відповідь власного запису; `other` — читання за
-   * ключем, ціль `include` чи список іншого вигляду (рядок 4 §5.6; читання
+   * ключем, ціль `include` чи список іншого вигляду (рядок 4 §5.6 спеки #792; читання
    * іншого вигляду — поправка рядка 4, яку вносить архітекторка). Власна
    * сторінка, завантаження й перечитування вигляду — не рядок 4.
    */
@@ -2649,7 +2649,7 @@ export async function runModelOn(
 
   /**
    * Винятки старого коду (до B2) — закритий перелік `PLACEMENT_EXCEPTIONS`,
-   * кожен — рядок §5.6 (лишились ті, що прогони показали); B2 знімає їх
+   * кожен — рядок §5.6 спеки #792 (лишились ті, що прогони показали); B2 знімає їх
    * усі. Ключ не на своєму місці, а знімок без ознаки:
    * - старий суд власного запису настав після зміни й мав поставити ознаку
    *   (фільтр приймає рядок, кортеж бази черги інший) — винятку немає;
@@ -2710,7 +2710,7 @@ export async function runModelOn(
   }
 
   /**
-   * Оракул розміщення (спека §5.1): після кроку кожен живий підписаний
+   * Оракул розміщення (спека #792 §5.1): після кроку кожен живий підписаний
    * `full`/`window` вигляд, у складі якого є ключ не на своєму місці за
    * §5.3, має `needsRefresh`. Вимогливе судження (Р-796-5) — лише коли
    * знімок перед кроком ознаки не мав і жоден виняток не діє. Діє лише
@@ -2728,7 +2728,7 @@ export async function runModelOn(
     // Спершу кожна зміна кроку дістає мітку, і лише потім — суд черги: зміна,
     // яку побачила лише перевірка кроку, лягла до суду, а не після нього.
     for (const [v, spec] of SPECS.entries()) if (isPlaced(spec)) observe(v)
-    // Старий суд власного запису (`judgeOwnRow`, рядок 9 §5.6), що настав на
+    // Старий суд власного запису (`judgeOwnRow`, рядок 9 §5.6 спеки #792), що настав на
     // кроці: база черги проти підтвердженого рядка.
     for (const [key, judge] of judged)
       if (
@@ -2747,7 +2747,7 @@ export async function runModelOn(
       const copy = copyOf(v)
       const snap = handles[v]!.getSnapshot()
       const composition = new Set(snap.rows.map((r) => r.key))
-      // Ключ, що вийшов зі складу, забирає значення розміщення (§5.3).
+      // Ключ, що вийшов зі складу, забирає значення розміщення (спека #792 §5.3).
       for (const key of [...copy.keys.keys()])
         if (!composition.has(key)) copy.forget(key)
       for (const key of composition)
@@ -2902,7 +2902,7 @@ export async function runModelOn(
   if (preloaded) noteGens(true)
 
   /**
-   * Суд власного запису (§6.5 «Суд власного запису», інваріант 19): ключ із
+   * Суд власного запису (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»): ключ із
    * підтвердженим рядком власного `update` чи `markDeletion` чекає мить, коли
    * черга ключа спорожніла й на ньому немає нерозв'язаної відмови. `values` —
    * останній підтверджений рядок (`undefined` — модель його не бачить);
@@ -2929,7 +2929,7 @@ export async function runModelOn(
   /**
    * Показані значення ключа в мить останньої відповіді `run` виклику
    * (`undefined` — рядок не показано): база суду, якщо його підтвердження
-   * перше в прогоні черги (§6.5, `confirmed()` ядра).
+   * перше в прогоні черги (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»; `confirmed()` ядра).
    */
   const runBases = new Map<WriteCall, { readonly values: Values } | undefined>()
 
@@ -2951,11 +2951,11 @@ export async function runModelOn(
         // Перше підтвердження прогону черги фіксує базу, як `confirmed()`
         // ядра: значення, показані в мить
         // відповіді `run` саме цього виклику. Рядок, схований тоді, бази не
-        // дає — ядро поле сортування не судить (§6.5); підтвердження, рядка
+        // дає — ядро поле сортування не судить (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»); підтвердження, рядка
         // якого модель не бачить, — теж. До #691: між відповіддю `run` і
         // підтвердженням читання за ключем може принести чужу зміну поля
         // сортування без `needsRefresh` (позначка — лише з перечитуванням
-        // вигляду, відхилення від §6.5); модель цей шлях не судить.
+        // вигляду, відхилення від `client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»); модель цей шлях не судить.
         const base =
           sure && values !== undefined && call !== undefined
             ? runBases.get(call)
@@ -2984,7 +2984,7 @@ export async function runModelOn(
   /**
    * Підтверджений рядок власного запису, якого фільтр живого `full` чи
    * `window` задач не приймає, виходить зі складу в мить суду — дія
-   * користувача (§6.5); поки черга ключа не спорожніла чи відмова чекає
+   * користувача (`client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»); поки черга ключа не спорожніла чи відмова чекає
    * користувача, він лишається. Прийнятий рядок стоїть на місці; його поле
    * сортування судить оракул розміщення. Вимагає
    * лише суд, певний за записами моделі; невідомий рядок нічого не виправдовує.
@@ -3023,7 +3023,7 @@ export async function runModelOn(
         continue
       }
       // Прийнятий рядок зі зміненим полем сортування в судженому прогоні
-      // судить оракул розміщення (`placement`, рядок 9 §5.6); прогін без
+      // судить оракул розміщення (`placement`, рядок 9 §5.6 спеки #792); прогін без
       // нього (випадкові сиди) судить тут за старим судом черги.
       if (
         !judge &&
@@ -3067,7 +3067,7 @@ export async function runModelOn(
       if (was === undefined || seen === undefined) return
       if (was.subset !== seen.subset) return
       const b = ownLeft(label, v, was, seen, judged)
-      // Власне створення — дія користувача (§6.5): його рядок спереду
+      // Власне створення — дія користувача (`client-write.md`, «`create`»): його рядок спереду
       // виправданий, решту складу судить правило як завжди.
       const a =
         placed.length === 0
@@ -3155,7 +3155,7 @@ export async function runModelOn(
    * Значення розміщення виглядів гідратованого ядра й суд після звірки:
    * перечитування звірки судить старий суд (`oldRereadFlags`), як у
    * основному ядрі; ключ не на своєму місці без ознаки — лише з винятком
-   * рядків 5, 7 §5.6 чи рядка 4, коли значення до суду принесло інше
+   * рядків 5, 7 §5.6 спеки #792 чи рядка 4, коли значення до суду принесло інше
    * читання ядра. Предикат хибний: журнал гідратованого ядра порожній.
    */
   function placeHydrated(held: readonly Subset[], next: CoreSession) {
@@ -3391,7 +3391,7 @@ export async function runModelOn(
         sameViews(label, v, handles[v]!.getSnapshot(), next)
       }
       // Звірка: видимі вигляди — підписані; кожен другий підписується вже
-      // після `endHydration` (умовне монтування, §6.6) і мусить читатися сам.
+      // після `endHydration` (умовне монтування, `client-data.md` «SSR-гідратація») і мусить читатися сам.
       const subscribeHeld = (late: boolean, skip: readonly Subset[] = []) =>
         held.flatMap((sub, i) => {
           if ((i % 2 === 1) !== late || skip.includes(sub)) return []
@@ -3400,7 +3400,7 @@ export async function runModelOn(
           )
           return [next.view(SPECS[v]!).subscribe(() => {})]
         })
-      // Гідратація — місце розміщення (§5.3): значення розміщення — рядок
+      // Гідратація — місце розміщення (спека #792 §5.3): значення розміщення — рядок
       // гідратованого знімка; слот без рядка (`hidden`, `removed`) їх не має,
       // доки читання не зробить його видимим. Звірку нового ядра судить той
       // самий оракул (лише в судженому прогоні, як О1–О4).
@@ -3409,7 +3409,7 @@ export async function runModelOn(
       const unsubscribe = subscribeHeld(false)
       next.endHydration()
       // Картка над рядком, який тримає лише непідписаний гідрований список
-      // (довіра — факт рядка, §6.6): список лишається без підписки, тож рядок
+      // (`client-data.md` «SSR-гідратація», «Довіра — факт рядка»): список лишається без підписки, тож рядок
       // читає тільки сама картка.
       const donor = held.find(
         (sub, i) =>
@@ -3498,7 +3498,7 @@ export async function runModelOn(
     }
   }
 
-  /** The view of the old core and of the new one show the same (spec §6.6). */
+  /** The view of the old core and of the new one show the same (`client-data.md` «SSR-гідратація»). */
   function sameViews(
     label: string,
     v: number,
@@ -3560,13 +3560,13 @@ export async function runModelOn(
     }
   }
 
-  // ---------------------------------------------------- планувальник (§6.7)
+  // ---------------------------------------------------- планувальник (`client-data.md` «Стан цілі»)
   // Сервер недоступний ще стільки кроків: кожне читання кроку падає.
   let outage = 0
   // Початок безперервної «здорової» видимості вигляду для межі збіжності.
   const healthySince = new Map<Subset, number>()
   // Явний `revalidate` над виглядом у польоті: хвіст мусить перечитати його
-  // після осідання (§6.3); значення — лічильник перечитувань на виклик.
+  // після осідання (`client-data.md` «Життєвий цикл», «Single-flight»); значення — лічильник перечитувань на виклик.
   const tailWatch = new Map<Subset, { rereads: number; visibleOnly: boolean }>()
   let lastResumeClock: number | undefined
 
@@ -3595,10 +3595,10 @@ export async function runModelOn(
   const exhausted = (sub: Subset) =>
     sub.status === "error" && sub.error === EPOCH_UNAVAILABLE
   // Після межі відкинутих планувальник не читає жодного вигляду до нової
-  // сесії (спека §6.2): не лише того, що сам у `unavailable`. Явне читання
+  // сесії (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): не лише того, що сам у `unavailable`. Явне читання
   // (`revalidate`, `resume()`) цього правила не знає.
   const sessionDown = () => inspect.versionEpochs().unavailable
-  /** Ціль планувальника очима моделі (§8.4), не функцією ядра. */
+  /** Ціль планувальника очима моделі (`client-data.md` «Стан цілі»), не функцією ядра. */
   const isTarget = (sub: Subset, tab: boolean = core.visible) =>
     tab &&
     sub.alive &&
@@ -3641,7 +3641,7 @@ export async function runModelOn(
     return due.failures > 0 && due.failedAt !== undefined && at < modelDue(due)
   }
 
-  /** Вигляд, якого читання з межею `minAge` не бере (спека §6.7). */
+  /** Вигляд, якого читання з межею `minAge` не бере (`client-data.md` «Швидкодія», «Частота»). */
   const young = (sub: Subset, at: number, minAge: number) => {
     const due = dueOf(sub)
     return (
@@ -3650,7 +3650,7 @@ export async function runModelOn(
       (due.failures > 0 && due.failedAt !== undefined
         ? at < modelDue(due)
         : // Вигляд, що ще не читався (картка зі сховища, гідратований),
-          // строку не має (§8.4): його рядок свіжіє виглядом-носієм.
+          // строку не має (`client-data.md` «Стан цілі», «Строк вигляду»): його рядок свіжіє виглядом-носієм.
           due.refreshedAt === undefined || at - due.refreshedAt < minAge)
     )
   }
@@ -3915,7 +3915,7 @@ export async function runModelOn(
     const schedulerStep = s.t === "time" || s.t === "due" || s.t === "resume"
     const tickStep = schedulerStep || s.t === "exhaust"
     const readsAtStart = new Map<Subset, number>()
-    // Вигляди в стані межі відкинутих (§8.4): планувальник їх не читає.
+    // Вигляди в стані межі відкинутих (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): планувальник їх не читає.
     const exhaustedAtStart = new Set<Subset>()
     const failedAtStart = new Map<
       Subset,
@@ -4262,7 +4262,7 @@ export async function runModelOn(
       }
       case "revalidate": {
         const object = s.org ? ORG : TASK
-        // Явний `revalidate` над виглядом у польоті ставить хвіст (§6.3).
+        // Явний `revalidate` над виглядом у польоті ставить хвіст (`client-data.md` «Життєвий цикл», «Single-flight»).
         if (closed === undefined && !staled.has(object))
           for (const sub of internals.registry.subsets())
             if (
@@ -4347,11 +4347,11 @@ export async function runModelOn(
           break
         }
         // Ключ, який тримає спроба (у польоті чи з неосілим перечитуванням
-        // підтвердження), бере нову мутацію в чергу ключа (§7.1): чергу ключа
+        // підтвердження), бере нову мутацію в чергу ключа (`client-write.md` «Черга ключа запису й доказ бази»): чергу ключа
         // веде лише профіль запису (вище), старі профілі її не ведуть і
         // зберігають цей пропуск: без нього зсунулись би їхні сиди.
         if (closed === undefined && inspect.keyBusy(TASK, k)) break
-        // «Перезаписати» замінює лише відмову тих самих полів (§6.5): відмова
+        // «Перезаписати» замінює лише відмову тих самих полів (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): відмова
         // іншого поля лишалась би поряд, а модель тримає одну мутацію на ключ.
         const field = s.lazy ? "notes" : "title"
         const existing = journal.get(k)
@@ -4438,7 +4438,7 @@ export async function runModelOn(
       case "own": {
         if (write === undefined || staled.has(TASK)) break
         // Ліниве поле — завжди: фейк пише рядок `create` лише з даних
-        // значень, а сервер заповнив би відсутнє `DEFAULT` колонки (§7.1);
+        // значень, а сервер заповнив би відсутнє `DEFAULT` колонки (`client-write.md`, «`create`»);
         // відсутнє ліниве поле у відповіді картки ядро перечитувало б без
         // кінця.
         const values = {
@@ -4503,7 +4503,7 @@ export async function runModelOn(
         if (write === undefined) break
         // Ключ і версія рядка в `values` `create` і `update`, реквізит поза
         // грантом зміни (`org` — лише вставка), `creatorMember` не кореня й
-        // `baseValues`, що не покривають поля (§7.1): синхронний `DataError`
+        // `baseValues`, що не покривають поля (`client-write.md`, «Мутація»): синхронний `DataError`
         // свого коду до журналу й транспорту.
         const v = { expectedVersion: 1 }
         const code =
@@ -4755,7 +4755,7 @@ export async function runModelOn(
         if (entry === undefined || shown?.id !== entry.attempt.id) break
         if (s.act === "retry") {
           // Повтор на ключі, який ще тримає перечитування підтвердження,
-          // чекає черги ключа (§7.1) — її веде лише профіль запису.
+          // чекає черги ключа (`client-write.md` «Черга ключа запису й доказ бази») — її веде лише профіль запису.
           if (
             shown.retry === undefined ||
             staled.has(TASK) ||
@@ -4802,7 +4802,7 @@ export async function runModelOn(
         )
         // Строк такту, що вже настав (вигляд зі строком у цю мить), виконує
         // перше ж перепланування кроку без таймера: такт читає вигляди своєю
-        // межею `0,9 × I`, а не межею кроку (§6.7), як і на `resume()`.
+        // межею `0,9 × I`, а не межею кроку (`client-data.md` «Стан цілі», «Такт»), як і на `resume()`.
         const overdue =
           [...internals.registry.subsets()].some(
             (sub) => isTarget(sub) && modelDue(dueOf(sub)) <= at
@@ -4955,7 +4955,7 @@ export async function runModelOn(
           at - lastResumeClock < RESUME_COALESCE_MS
         if (!coalesced) lastResumeClock = at
         // Об'єкти з настаним строком перемикання епохи чи повтору відкинутої
-        // відповіді `resume()` бере незалежно від межі (§6.2).
+        // відповіді `resume()` бере незалежно від межі (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»).
         const dueNow = dueObjects(at)
         const shownViews = [...internals.registry.subsets()].filter(
           (sub) => sub.alive && !sub.purged && sub.loaded && shown(sub)
@@ -4965,7 +4965,7 @@ export async function runModelOn(
         const byResume = (sub: Subset) =>
           !coalesced && !young(sub, at, RESUME_MIN_MS)
         // Вкладка стала видимою: планувальник бере прострочене одразу, і такт
-        // читає всі вигляди зі строком у вікні `0,1 × I` (§6.7).
+        // читає всі вигляди зі строком у вікні `0,1 × I` (`client-data.md` «Стан цілі», «Такт»).
         const overdue =
           [...internals.registry.subsets()].some(
             (sub) => isTarget(sub, true) && modelDue(dueOf(sub)) <= at
@@ -4975,7 +4975,7 @@ export async function runModelOn(
           )
         const byTick = (sub: Subset) =>
           overdue && !young(sub, at, 0.9 * runInterval)
-        // Вимога сильніша за вік (§8.4, п. 7): вигляд, чия вимога «склад не
+        // Вимога сильніша за вік (`client-data.md` «Ціль і вимога»): вигляд, чия вимога «склад не
         // підтверджено» стояла на старті кроку поза паузою збою, `resume()`
         // читає й молодшим за межу. Лише такий: молодий вигляд без вимоги
         // межа й далі тримає.
@@ -5427,8 +5427,8 @@ export async function runModelOn(
       for (const [sub, rereads] of readsAtStart) {
         if (tracker.rereads(sub.targetId) === rereads) continue
         // Пачка сигналів і хвиля читають за подією каналу, а не за строком:
-        // межа відкинутих і пауза після збою стосуються планувальника (§6.2,
-        // §8.4). Вигляд пропускається, лише коли кожне його перечитування
+        // межа відкинутих і пауза після збою стосуються планувальника (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»;
+        // `client-data.md` «Стан цілі», «Пауза збоїв»). Вигляд пропускається, лише коли кожне його перечитування
         // кроку зараховано названому сигналом (бюджет приймача).
         if (bySignal(sub, false)) continue
         // Читання, яке запустив планувальник (чи `resume()`).
@@ -5438,7 +5438,7 @@ export async function runModelOn(
           fail(label, "a read started by the scheduler after the discard limit")
         const was = failedAtStart.get(sub)!
         // Пауза діє на такт і на `resume()`; строк перемикання епохи її
-        // не знає (§6.2).
+        // не знає (`client-data.md` «Стан цілі», «Пауза збоїв»).
         if (
           was.failures > 0 &&
           was.failedAt !== undefined &&

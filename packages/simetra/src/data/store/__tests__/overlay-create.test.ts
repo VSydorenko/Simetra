@@ -201,7 +201,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe("create with a client id (§7.1, invariant 19)", () => {
+describe("create with a client id (client-write.md «create»)", () => {
   it("sends the client id and the given values only; the row shows nowhere before the answer", async () => {
     const h = harness()
     const [list] = await opened(h, [full()])
@@ -249,7 +249,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(rowsOf(h.core).get(id)?.owners).toBe(2)
   })
 
-  describe("a sorted view takes the own row first as in place (§6.5)", () => {
+  describe("a sorted view takes the own row first as in place (client-write.md «create»)", () => {
     const byTitle = [{ attribute: "title", direction: "asc" as const }]
     const sorted: readonly [string, ViewSpec][] = [
       ["full", { kind: "full", object: TASK, orderBy: byTitle }],
@@ -504,7 +504,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     })
   })
 
-  // Версії різних епох не порівнянні (Рд24): відповідь іншої епохи версій,
+  // Версії різних епох не порівнянні (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): відповідь іншої епохи версій,
   // ніж поточна епоха сесії, не пишеться й не стає ні в який вигляд
   // (відоме обмеження `docs/architecture/client-write.md` «Відомі обмеження», «Відповідь `create` іншої епохи
   // версій», — рядок покаже наступне читання).
@@ -579,8 +579,8 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
   })
 
-  // Вимога знімка й виняток бар'єра — лише для кореня виду скоупу (§6.2
-  // правило 4, `docs/architecture/client-data.md` «Кеш прав клієнта»
+  // Вимога знімка й виняток бар'єра — лише для кореня виду скоупу (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня»;
+  // `docs/architecture/client-data.md` «Кеш прав клієнта»
   // «Свіжість»): звичайне створення прав не перечитує, а його id не стає
   // скоупом, пари якого знімок не судить.
   it("a non-root create settles with no rights requirement or read and no root exception", async () => {
@@ -623,7 +623,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(rowsOf(h.core).get(entry!.key)).toBeUndefined()
   })
 
-  it("unknown re-reads the client id by key (§7.3), writing nothing", async () => {
+  it("unknown re-reads the client id by key (client-write.md «Помилки»), writing nothing", async () => {
     const h = harness()
     await opened(h, [full()])
     h.port.refuse = { code: "command.unavailable", fate: "unknown" }
@@ -674,7 +674,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
   })
 })
 
-describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
+describe("create of a scope kind root (client-write.md «create», ruling 05.12)", () => {
   const rootFull: ViewSpec = { kind: "full", object: ORG }
 
   it("sends no id; the host learns the server's id from the answer, and the row joins the root's views", async () => {
@@ -698,7 +698,7 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
     expect(h.fake.row(ORG, id)).toBeDefined()
     expect(keysIn(roots!.handle.getSnapshot().rows)).toEqual([id])
     expect(h.inspect.mutations()).toEqual([])
-    // Членство творця дає R у знімку після осідання (§6.2 правило 4): рядок
+    // Членство творця дає R у знімку після осідання (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня»): рядок
     // лишається й після зняття винятку.
     const before = snapshotOf([S, T])
     grant(h.fake, {
@@ -842,7 +842,7 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
   })
 })
 
-describe("defaults (§7.1)", () => {
+describe("defaults (client-write.md «create»)", () => {
   const titled = catalogEntryAttribute({
     name: "title",
     defaultValue: "untitled",

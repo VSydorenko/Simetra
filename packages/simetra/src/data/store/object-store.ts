@@ -104,9 +104,9 @@ export interface RowEntry {
    */
   hiddenAt?: number
   /**
-   * Four `stale` marks, each cleared by its own rule (spec §6.1). While
-   * `hidden` is set, the values are hidden: by the eviction horizon (§6.2
-   * rule 1) or by `hideKeys` (rights). Only a read that
+   * Four `stale` marks, each cleared by its own rule (`client-data.md` «Сховища, власність рядка й версія», «Сховища»). While
+   * `hidden` is set, the values are hidden: by the eviction horizon (`client-data.md` «Сховища, власність рядка й версія»,
+   * «Правило версії») or by `hideKeys` (rights). Only a read that
    * started after the mark clears it; a write-back does not.
    */
   stale: {
@@ -132,7 +132,7 @@ export interface RowEntry {
 }
 
 /**
- * The row carries a stale mark of its values (spec §6.1): a lower version, a
+ * The row carries a stale mark of its values (`client-data.md` «Сховища, власність рядка й версія», «Сховища»): a lower version, a
  * switch of the version epoch, or a gap of signals. `hidden` is not one — it
  * hides the values instead. The one predicate for the row view, `writable`
  * and the SSR snapshot.
@@ -297,15 +297,15 @@ export interface ObjectStore {
    * Writes a row of an own command result (`docs/architecture/client-write.md` «Спроба й write-back») by the version rule, without the read path's lifting of marks:
    * `hidden`, `removed`, `stale` marks and tombstones stay. `"unowned"` — no
    * entry or no owner: nothing to write, the row of the answer stands
-   * (§7.2 step 5), unless a key or pair tombstone (the pair of the answer
+   * (`client-write.md` «Спроба й write-back»), unless a key or pair tombstone (the pair of the answer
    * row's scope), its horizon or a `hide` of the key is newer than
-   * `readEpoch` — then `"skipped"` (§6.2 rule 4). `"skipped"` — not written, the caller re-reads the key:
+   * `readEpoch` — then `"skipped"` (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»). `"skipped"` — not written, the caller re-reads the key:
    * `removed` or `hidden`, a key or pair tombstone newer than `readEpoch`, a
    * scope move, or a row epoch other than the session's (for an unowned key
    * too, once the session has one) and the stored row's. `"older"` — the
    * store holds a newer version.
    *
-   * `created` — the row of an own `create` (§7.1): a key without an entry is
+   * `created` — the row of an own `create` (`client-write.md`, «`create`»): a key without an entry is
    * inserted (`"inserted"`, no owner yet: the caller owns it or disowns it in
    * the same `commit`) by the same judgement with `readEpoch` the start of the
    * attempt — a key or pair tombstone newer than it, an evicted one (the
@@ -353,7 +353,7 @@ export interface ObjectStore {
   purgeScope(scope: Scope, scopeId: string | null): Key[]
   markStale(scope: Scope, keys: readonly Key[], minVersion: number): void
   /**
-   * The horizon reaction of the store (§6.2 rule 1) for keys that have an
+   * The horizon reaction of the store (`client-data.md` «Сховища, власність рядка й версія», «Правило версії») for keys that have an
    * entry: hides the values and queues the tail re-read, counted as
    * `horizon-hidden`. Returns the keys that have an entry.
    */
@@ -538,7 +538,7 @@ export function createObjectStore(options: {
     markChannels(e, readEpoch)
   }
 
-  // «Розрив» за відповіддю (§8.4): запис утримуваного каналу знімає лише
+  // «Розрив» за відповіддю (`realtime.md` «Свіжість після розриву»): запис утримуваного каналу знімає лише
   // читання, що почалось не раніше приєднання після позначки, запис
   // відпущеного — читання після відпускання (сигналів він не чекає). Рядок,
   // записаний читанням, якого власний канал не доводить (утримуваний у
@@ -761,7 +761,7 @@ export function createObjectStore(options: {
         if (e === undefined || e.removed !== undefined) return "rejected"
         // Рядок у сховищі переїхав у скоуп, прибраний після старту читання:
         // його збережені значення вже не підтверджені, а цей рядок писати не
-        // можна. Ховаємо значення, як горизонт (§6.2, правило 1), і
+        // можна. Ховаємо значення, як горизонт (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»), і
         // перечитуємо: доступ втрачено — `removed`, інакше — нові значення.
         if (e.stale.hidden === undefined) hideByHorizon(e, row.key)
         else tail.add(row.key)
@@ -798,7 +798,7 @@ export function createObjectStore(options: {
         incomingScope !== e.scope &&
         epochs.evictedSince(pairId(object, incomingScope), readEpoch)
       // Слот `removed` воскрешає читання, старше за горизонт ключа чи пари:
-      // витіснений надгробок міг належати звуженню прав (§6.2 правило 4), тож
+      // витіснений надгробок міг належати звуженню прав (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»), тож
       // значення ховаємо до перечитування, як при першому записі.
       const revivedPastHorizon =
         e.removed !== undefined &&
@@ -864,14 +864,14 @@ export function createObjectStore(options: {
       const e = rows.get(row.key)
       const epoch = row.versionEpoch
       // Витіснений надгробок ключа чи пари, новіший за старт спроби, міг
-      // належати purge чи надгробку знову відкритої пари (§6.2, правило 1 і 4):
+      // належати purge чи надгробку знову відкритої пари (`client-data.md` «Сховища, власність рядка й версія», «Правило версії», «Втрата доступу»):
       // горизонт його кошика заступає надгробок, тож рядок результату не
       // пишеться, а ключ перечитується — як і `marked` журналу.
       const lost = (scopeId: string | null) =>
         buried(row.key, scopeId, readEpoch) ||
         epochs.evictedSince(keyId(object, row.key), readEpoch) ||
         epochs.evictedSince(pairId(object, scopeId), readEpoch)
-      // Версії порівнянні лише в одній епосі (Рд24): епоха результату мусить
+      // Версії порівнянні лише в одній епосі (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): епоха результату мусить
       // бути поточною епохою сесії.
       const comparable = epoch != null && epoch === versions.current()
       if (e === undefined && created) {
@@ -908,7 +908,7 @@ export function createObjectStore(options: {
         if (epoch == null || (current !== null && epoch !== current))
           return "skipped"
         // Рядок результату, почату до звуження чи purge, не віддаємо й без
-        // збереженого рядка (§6.2 правило 4): суд надгробка ключа й пари
+        // збереженого рядка (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»): суд надгробка ключа й пари
         // скоупу рядка результату, як `marked` журналу.
         const incoming =
           scopeField === undefined

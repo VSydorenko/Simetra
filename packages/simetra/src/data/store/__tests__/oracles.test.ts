@@ -358,7 +358,7 @@ describe("O4: the idle window of a hidden tab", () => {
     expect(collector.idleStep({ quiet: true, idle: true })).toBeUndefined()
   })
 
-  describe("the exceptions of row 1 §5.14 have a model-time bound", () => {
+  describe("the exceptions of row 1 of kernel spec §5.14 have a model-time bound", () => {
     // Причини стоять до вікна: подія-причина сама в вікні була б читанням
     // вікна, а не причиною.
     const open = async (...causes: StampedEvent[]) => {

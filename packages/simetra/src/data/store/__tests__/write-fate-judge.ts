@@ -102,7 +102,7 @@ const appliedIn = (attempts: readonly ModelAttempt[]) =>
   attempts.some((a) => facts.get(a)?.some((f) => f.applied) === true)
 
 /**
- * The state of a refusal (§7.3): a fate other than `not_applied` — `unknown`
+ * The state of a refusal (`client-write.md` «Помилки»): a fate other than `not_applied` — `unknown`
  * (the write may stand, the client has no rows); otherwise by the code.
  */
 export const judgedState = (
@@ -143,7 +143,7 @@ export const retryAfterApplied = (
     ? "retry offered after an applied effect"
     : undefined
 
-/** The action fields of a mutation member (host states spec §5.2). */
+/** The action fields of a mutation member (`client-data.md` «Стани рядка й правило стабільності», «Дії за станом»). */
 export interface JudgedActions {
   readonly retry?: unknown
   readonly cancel?: unknown
@@ -151,7 +151,7 @@ export interface JudgedActions {
 }
 
 /**
- * The actions a row shows for the mutation of `attempt` (§5.2): `retry` —
+ * The actions a row shows for the mutation of `attempt` (`client-data.md` «Стани рядка й правило стабільності», «Дії за станом»): `retry` —
  * only `failed` with its fields, nothing written and a retryable code;
  * `dismiss` — only `unknown`; `pending` without `removed` has none;
  * `conflict` — `cancel`. Returns the first wrong action.

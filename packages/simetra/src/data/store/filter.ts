@@ -582,7 +582,7 @@ export function compareRows(
     const nullsFirst =
       (entry.nulls ?? (entry.direction === "asc" ? "last" : "first")) ===
       "first"
-    // Рядки — мовою користувача (Рд29); нічия — далі за кортежем, ключ останнім.
+    // Рядки — мовою користувача (`client-data.md` «Сесія й рантайм», «Предикати»); нічия — далі за кортежем, ключ останнім.
     const compare =
       kind === "text" || kind === "label"
         ? (x: unknown, y: unknown) =>

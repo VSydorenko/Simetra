@@ -149,7 +149,7 @@ async function ok(h: Harness, m: { settled: Promise<MutationResult> }) {
   expect(h.inspect.violations()).toEqual([])
 }
 
-describe("an own confirmed write is judged by the filter of the live views (§6.5, §7.1)", () => {
+describe("an own confirmed write is judged by the filter of the live views (client-data.md «Стани рядка й правило стабільності»)", () => {
   it.each(["full", "window"] as const)(
     "markDeletion leaves a %s view that keeps unmarked rows only, without a re-read",
     async (kind) => {
@@ -297,7 +297,7 @@ describe("an own confirmed write is judged by the filter of the live views (§6.
   })
 })
 
-describe("foreign and system changes keep the stability rule (§6.5)", () => {
+describe("foreign and system changes keep the stability rule (client-data.md «Стани рядка й правило стабільності»)", () => {
   it.each(["full", "window"] as const)(
     "a foreign mark of a row and the system re-read keep the row in a %s view; the view only needs a refresh",
     async (kind) => {
@@ -325,7 +325,7 @@ describe("foreign and system changes keep the stability rule (§6.5)", () => {
   })
 })
 
-describe("one judgement point: the key queue empties (§6.5)", () => {
+describe("one judgement point: the key queue empties (client-data.md «Стани рядка й правило стабільності»)", () => {
   const filtered = full("title", "t2")
   const update = (
     h: Harness,
@@ -500,7 +500,7 @@ describe("one judgement point: the key queue empties (§6.5)", () => {
   // підтверджений запис черги отримав відповідь `run` над схованими
   // значеннями — бази суду поля сортування немає, і значення перед
   // наступником її не підміняють: власна зміна поля сортування B без бази
-  // не судиться (невідома база не судиться, §6.5).
+  // не судиться (невідома база не судиться, `client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»).
   it("a queue run whose first own write settled over hidden values has no sort baseline: a later write's sort change sets no needsRefresh", async () => {
     const { h, views, port } = await opened([byTitle("full")])
     const [view] = views

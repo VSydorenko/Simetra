@@ -273,7 +273,7 @@ describe("write-back without a full row", () => {
     expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
   })
 
-  it("an unconfirmed-write mark takes the flight start epoch: the late answer after the limit clears it (row 12 of §5.14)", async () => {
+  it("an unconfirmed-write mark takes the flight start epoch: the late answer after the limit clears it (row 12 of kernel spec §5.14)", async () => {
     vi.useFakeTimers()
     const h = harness()
     const { version } = await mounted(h)
@@ -618,7 +618,7 @@ describe("write-back without a full row", () => {
     h.port.release()
     await settle()
     // Перечитування після `hide` повертає рядок у сховище, але `settled`
-    // рядка новішої за спробу позначки не віддає (§7.1).
+    // рядка новішої за спробу позначки не віддає (`client-write.md` «Спроба й write-back»).
     expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     expect(shown(rowOf(card))).toMatchObject({
       state: "synced",
@@ -789,7 +789,7 @@ describe("mutation actions", () => {
       error: { code: "command.conflict" },
     })
     await settle()
-    // Стан мутації затуляє показ `stale` (§6.5), але факт лишається в рядку.
+    // Стан мутації затуляє показ `stale` (`client-data.md` «Стани рядка й правило стабільності», «Стан показу»), але факт лишається в рядку.
     expect(shown(rowOf(card))).toMatchObject({
       state: "conflict",
       version,
@@ -1022,7 +1022,7 @@ describe("mutation actions", () => {
   })
 })
 
-describe("close (§6.1)", () => {
+describe("close (client-write.md «Помилки»)", () => {
   it("settles every live mutation with disposed; the late answer writes nothing", async () => {
     const h = harness()
     const { version } = await mounted(h)
@@ -1068,7 +1068,7 @@ describe("close (§6.1)", () => {
   })
 })
 
-describe("the table of refusals of a write (§7.3)", () => {
+describe("the table of refusals of a write (client-write.md «Помилки»)", () => {
   const SESSION_CHANGED: CommandError = {
     code: "command.unauthenticated",
     reason: LIMIT_REASONS.sessionChanged,
@@ -1087,7 +1087,7 @@ describe("the table of refusals of a write (§7.3)", () => {
     readonly shown?: "hidden"
     /** The key is re-read by key after the refusal. */
     readonly reread: boolean
-    /** The member's action fields (§5.2): a field may hold no action. */
+    /** The member's action fields (`client-data.md` «Стани рядка й правило стабільності», «Дії за станом»): a field may hold no action. */
     readonly actions: readonly string[]
     /**
      * `retry` holds an action: nothing written (`not_applied`) and a code of

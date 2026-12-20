@@ -83,7 +83,7 @@ const ALLOWED: Record<string, string> = {
   "writer.ts readFullAgain row-value got.set": "a local map of answer rows",
   // Рядок шапки з відповіді `run` дельти чекає `commit` її осідання на
   // спробі, не в сховищі: туди його пише `finishDelta` через `writeBack` за
-  // правилом епох (§7.2 п. 3, 7).
+  // правилом епох (`client-write.md` «Спроба й write-back», «Правило епохи write-back»).
   "overlay.ts ranDelta row-value":
     "the run's answer row held on the attempt until its settle writeBack",
 }

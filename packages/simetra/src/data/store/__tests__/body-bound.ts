@@ -28,7 +28,7 @@ function partWithoutKeys(fake: FakeSource, query: ReadQuery): number {
 //  - ключ `known`: 39 Б ключа + версія найдовшою формою `knownVersionSchema`
 //    (`^[1-9]\d{0,15}$`: 16 цифр, дві лапки, кома) — 19 Б;
 //  - частина `version`: `{"type":"version"}`;
-//  - 2 КіБ — запас §12.
+//  - 2 КіБ — запас спеки якості клієнта §5.3.
 const KEY_BYTES = 39
 const KNOWN_KEY_BYTES = KEY_BYTES + jsonBytes("9".repeat(16)) + 1
 const KNOWN_ENVELOPE_BYTES = jsonBytes({
@@ -44,7 +44,7 @@ export const RIGHTS_KNOWN_PART_BYTES = jsonBytes({
 /** The reply of a `rights` part confirmed by `known` carries no snapshot. */
 export const RIGHTS_CONFIRMED_BYTES = 128
 const SLACK = 2048
-/** §12: the `version` part of a reply, 2 KiB + 128 B per catalog object. */
+/** Client quality spec §5.3: the `version` part of a reply, 2 KiB + 128 B per catalog object. */
 export const VERSION_BOUND = (objects: number) => 2048 + 128 * objects
 
 export function bodyBound(

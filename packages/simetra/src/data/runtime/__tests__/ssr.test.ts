@@ -270,7 +270,7 @@ describe("the rights part with the rightsSnapshot flag", () => {
       known?: string
     }[]
 
-  it("the first packet of the server runtime carries rights without known; the snapshot names the subject and carries rights only under core.rights (§6.6)", async () => {
+  it("the first packet of the server runtime carries rights without known; the snapshot names the subject and carries rights only under core.rights (client-data.md «SSR-гідратація»)", async () => {
     const fake = serverWorld()
     const server = runtimeOver(fake, { catalog: rightsCatalog() })
     server.core.view(card(1)).subscribe(() => {})

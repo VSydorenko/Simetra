@@ -90,7 +90,7 @@ describe("the system re-read of a full view over one page", () => {
     const after = h.fake.log.slice(from + 2)
     expect(after.map((r) => keysOf(r.query).length)).toEqual([0])
     const keys = keysOfView(h)
-    // Склад стабільний (§6.5): нові рядки не входять без `showNew`.
+    // Склад стабільний (`client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»): нові рядки не входять без `showNew`.
     expect(keys).toEqual(Array.from({ length: ROWS }, (_, i) => at(i + 1)))
     expect(new Set(keys).size).toBe(keys.length)
     expect(h.handle.getSnapshot().hasNewRows).toBe(true)

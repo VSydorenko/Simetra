@@ -586,7 +586,7 @@ describe("the runtime with a rights snapshot over a fake server", () => {
     expect(transport.subscribesAfterClose()).toBe(0)
   })
 
-  it("subscribes the channels of a hydrated view from the rights snapshot of the render (§6.6)", async () => {
+  it("subscribes the channels of a hydrated view from the rights snapshot of the render (client-data.md «SSR-гідратація»)", async () => {
     const { fake, make } = world()
     const server = make()
     runtimeHandleOf(server.runtime)

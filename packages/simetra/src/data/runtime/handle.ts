@@ -52,7 +52,7 @@ export interface RuntimeHandle {
 
 // Хендл живе в окремому модулі, а не в `runtime.ts`: `runtime.ts` входить у
 // публічний `.d.ts` `simetra/data`, а внутрішній хендл у ньому з'являтися не
-// повинен (спека §3).
+// повинен (`client-data.md` «Шари»).
 const handles = new WeakMap<DataRuntime, RuntimeHandle>()
 
 /** Binds the handle to a runtime; called once by `createDataRuntime`. */

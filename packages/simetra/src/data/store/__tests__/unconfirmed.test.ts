@@ -136,7 +136,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     expect(keysIn(handle.getSnapshot())).toEqual([key(1), key(3)])
     expect(handle.getSnapshot().needsRefresh).toBe(true)
     expect(h.fake.log.filter(isPage)).toHaveLength(1)
-    // Склад не підтверджено (§8.4): видимість читає вигляд рівно раз.
+    // Склад не підтверджено (`client-data.md` «Ціль і вимога»): видимість читає вигляд рівно раз.
     h.core.setVisible(spec, true)
     await drain(h)
     expect(h.fake.log.filter(isPage)).toHaveLength(2)
@@ -176,7 +176,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
   })
 
   // Повтор сторінки вимоги не знімає (сторінка підтверджує лише себе): після
-  // нього та сама умова, що й після завантаження (§8.4, п. 7), — системне
+  // нього та сама умова, що й після завантаження (`client-data.md` «Ціль і вимога»), — системне
   // перечитування вигляду одразу, а не такт інтервалу.
   it("window page of loadAfter: after its repeat the system re-read lifts the requirement at once", async () => {
     const h = setup({ limits: { windowPage: 2 } })
@@ -209,7 +209,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
   })
 
   // Системне перечитування, чию відповідь пропущено, бо завантаження вигляду
-  // осіло раніше, — теж точка осідання (§8.4, п. 7): завантаження не
+  // осіло раніше, — теж точка осідання (`client-data.md` «Ціль і вимога»): завантаження не
   // повторилось, бо бачило його в польоті, тож вимогу читає те саме правило
   // одразу, а не такт інтервалу.
   it("full, visible: a system re-read skipped because the load settled first reads the requirement at once", async () => {
@@ -375,8 +375,8 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
       key(3),
       key(4),
     ])
-    // Після повтору — одне системне перечитування обох сторінок вікна (§8.4,
-    // п. 7: сторінка вимоги не знімає), і жодної сторінки понад нього.
+    // Після повтору — одне системне перечитування обох сторінок вікна (`client-data.md` «Ціль і вимога»:
+    // сторінка вимоги не знімає), і жодної сторінки понад нього.
     expect(h.fake.log.filter(isPage)).toHaveLength(5)
   })
 })

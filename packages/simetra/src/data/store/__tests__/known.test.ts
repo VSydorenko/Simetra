@@ -97,7 +97,7 @@ describe("knownFor", () => {
     expect(snapshot?.held).toEqual([listRow(K1, 3)])
   })
 
-  // П'ять умов правила (§6.7); кожен випадок ламає рівно одну.
+  // П'ять умов правила (`client-data.md` «Швидкодія», «`known`»); кожен випадок ламає рівно одну.
   const BROKEN: readonly {
     name: string
     form?: "list" | "card"
@@ -486,7 +486,7 @@ describe.each(OBJECT_SETS)("system re-read of own rows, $name", (set) => {
       expect(jsonBytes(page.response)).toBeLessThanOrEqual(
         8 * ROWS + 2048 + copies
       )
-      // Тіло: межа §12 за кодеком (`bodyBound`), не оцінка «64 Б на ключ».
+      // Тіло: межа спеки якості клієнта §5.3 за кодеком (`bodyBound`), не оцінка «64 Б на ключ».
       expect(
         jsonBytes({ ...page.wire, known: page.known })
       ).toBeLessThanOrEqual(bodyBound(fake, [page], false))

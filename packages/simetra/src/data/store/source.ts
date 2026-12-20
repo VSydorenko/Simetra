@@ -409,7 +409,7 @@ const retryReason = (item: CoreReadItem): string | undefined =>
     ? item.error.reason
     : undefined
 
-// Маркер у логічній формі відрізняє від рядка відсутність ключа (Рд40).
+// Маркер у логічній формі відрізняє від рядка відсутність ключа (`data-read.md` «Умовне читання й епоха версій»).
 const isMarker = (entry: CatalogEntry, row: object) =>
   !Object.hasOwn(row, entry.keyName) && "known" in row
 
@@ -497,7 +497,7 @@ export function createCoreSource(
         }
         // Маркер несе кожну колонку `copy` і кожну колонку посилання `include`
         // частини: без них клієнт лишив би в тримуваному рядку стару копію чи
-        // не знайшов би цілей (Рд40).
+        // не знайшов би цілей (`data-read.md` «Умовне читання й епоха версій»).
         const carried = carriedNames(entry, query)
         if (markers.some((row) => !carries(row, carried))) return internal()
       }
@@ -776,7 +776,7 @@ export function createCoreSource(
         throw new Error("unreachable: run: name outside the catalog")
       }
       // Хеш ядра лише об'єкта операції: за ним сервер звіряє контракт, з
-      // яким клієнт зібрав команду (Рд12). Запис не займає слота читання.
+      // яким клієнт зібрав команду (`client-data.md` «Звірка сумісності й контракт сесії»). Запис не займає слота читання.
       const answer = await answerOf(() =>
         server.run({
           operation: mapped.value,
@@ -787,7 +787,7 @@ export function createCoreSource(
     },
     async read(requested, options) {
       // Адаптер без `capabilities.include` не віддає `included`: частина йде
-      // без `include`, а цілі ядро дочитує само (§6.7).
+      // без `include`, а цілі ядро дочитує само (`client-data.md` «Швидкодія», «`include` тим самим запитом»).
       const parts = requested.map((part): CorePart => {
         if (part.type !== "query" || !("include" in part.query)) return part
         if (sourceFor(part.query.object).capabilities.include) return part
@@ -837,7 +837,7 @@ export function createCoreSource(
         [...groups].map(([adapter, slots]) =>
           group(
             adapter,
-            // Частини без об'єкта першими (§6.7): помилка бази в частині
+            // Частини без об'єкта першими (`client-data.md` «Швидкодія», «Пакет читань»): помилка бази в частині
             // даних їх не скасовує.
             [...slots].sort(
               (a, b) =>

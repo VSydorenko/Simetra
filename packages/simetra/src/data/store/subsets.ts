@@ -138,8 +138,8 @@ export interface RegistryContext {
   readonly attempts: Attempts
   /**
    * A view just became visible (a subscription or `setVisible(true)`): it is
-   * read if it holds hydration-only rows (§6.6) or its composition is not
-   * confirmed (`unconfirmedSince`, §8.4).
+   * read if it holds hydration-only rows (`client-data.md` «SSR-гідратація») or its composition is not
+   * confirmed (`unconfirmedSince`, `client-data.md` «Ціль і вимога»).
    */
   becameVisible(s: Subset): void
   /**
@@ -172,7 +172,7 @@ export interface Subset extends ReaderTarget {
   alive: boolean
   /** At least one load finished (or a card showed its stored row). */
   settled: boolean
-  /** A load succeeded: a later read is `refreshing`, not `loading` (§6.5). */
+  /** A load succeeded: a later read is `refreshing`, not `loading` (`client-data.md` «Стани рядка й правило стабільності», «Словник станів»). */
   loaded: boolean
   /** The system re-reads started for this view; the model test counts them. */
   rereads: number
@@ -180,8 +180,8 @@ export interface Subset extends ReaderTarget {
   error: CommandError | DataError<DataStateCode> | undefined
   /**
    * The user's refresh is due (the new-rows banner of a system re-read,
-   * §6.5; a failed key read of the receiver). The snapshot's `needsRefresh`
-   * also shows an unconfirmed composition (the requirement of the record, §8.4) of an
+   * `client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»; a failed key read of the receiver). The snapshot's `needsRefresh`
+   * also shows an unconfirmed composition (the requirement of the record, `client-data.md` «Ціль і вимога») of an
    * invisible view or of any view on a hidden tab: that part is derived, not
    * stored here.
    */
@@ -196,13 +196,13 @@ export interface Subset extends ReaderTarget {
   /** The queued check comes from a hold without a listener (`preload`). */
   checkHeld: boolean
   /**
-   * The key (card) or owner (section) was purged (§6.5): the view shows
+   * The key (card) or owner (section) was purged (`client-data.md` «Стани рядка й правило стабільності», «Виняток безпеки»): the view shows
    * `purged` and reads nothing until released.
    */
   purged: boolean
   /**
    * Taken from a core snapshot and not yet subscribed: the snapshot holds the
-   * subset until the first subscription or `endHydration` (spec §6.6).
+   * subset until the first subscription or `endHydration` (`client-data.md` «SSR-гідратація»).
    */
   hydrated: boolean
 }
@@ -319,7 +319,7 @@ export const viewDueAt = (
  * requirement's epoch or later is in flight or queued after the current one
  * (a `revalidate` tail, a trailing load), it is not in the failure pause. The
  * hidden tab and the discard limit of the session are judged by the gate at
- * the read (§5.3).
+ * the read (sync kernel spec §5.3).
  */
 export function requirementPending(s: Subset): boolean {
   return requirementHold(s) === undefined
@@ -328,7 +328,7 @@ export function requirementPending(s: Subset): boolean {
 /**
  * Why the view requirement «composition not confirmed» is not read now — the
  * one decision of `requirementPending` and of the settle point, named by the
- * condition of the gate (§5.3); `undefined` — it is pending: read it now.
+ * condition of the gate (sync kernel spec §5.3); `undefined` — it is pending: read it now.
  * `"absent"` — no requirement. Test diagnostics (`sync()`) combine it with the
  * gate's `tab-hidden`.
  */
@@ -442,7 +442,7 @@ export function settleTarget(
     // Читання ТЧ несло шапку власника: доказ рядка 22.
     ...(context.report?.carriedHeader === true ? { carriedHeader: true } : {}),
     // Що записало саме це читання ТЧ: доказ вимоги «ТЧ підтверджено перед
-    // записом» (§5.2).
+    // записом» (спека ядра §5.2).
     ...(context.report?.sectionConfirmed === true
       ? { sectionConfirmed: true }
       : {}),
@@ -587,7 +587,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   // Кеш знімка картки без утримання — на хендл мемо; закриття його чистить.
   const idleCaches = new Map<string, { snapshot?: ViewSnapshot }>()
   const isClosed = () => ctx.closedSnapshot() !== undefined
-  // Рішення читати вигляд чи сторінку — шлюзу (§5.3), не шляху.
+  // Рішення читати вигляд чи сторінку — шлюзу (спека ядра §5.3), не шляху.
   const admitView = (why: ReadWhy, target: ReadTarget) => {
     const { site, ...cause } = why
     return ctx.source.admit(cause, target, site)
@@ -711,7 +711,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       object: s.form.object.name,
       id: s.targetId,
     } as const
-    // Рішення читати — шлюзу (§5.3): закрита сесія відмовляє тут, до черги
+    // Рішення читати — шлюзу (спека ядра §5.3): закрита сесія відмовляє тут, до черги
     // `trailing` і до будь-якого запису стану.
     const admitted = admitView(why, target)
     if (!isPermit(admitted)) return
@@ -727,7 +727,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       s.targetState = startFlight(s.targetState, { kind: "load", cause })
     }
     const gen = s.targetState.gen
-    // Токен покоління: недійсний після звільнення й нового запиту (§6.1).
+    // Токен покоління: недійсний після звільнення й нового запиту (`client-data.md` «Сесія й рантайм», «Токени й надгробки»).
     const token = session.childToken(() => s.alive && s.targetState.gen === gen)
     const what = `view ${s.form.specKey}`
     const header = headerKey(s)
@@ -1029,7 +1029,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
             return
           }
           // Сторінка вимоги не знімає (вона підтверджує лише себе), тож та сама
-          // умова, що й після завантаження (§8.4, п. 7): вимога стоїть, і її
+          // умова, що й після завантаження (`client-data.md` «Ціль і вимога»): вимога стоїть, і її
           // ніхто інший не прочитає — сторінка кличе системне перечитування
           // вигляду; склад змінює лише воно, як для завантаження. Токен
           // сторінки тут уже недійсний (позначку знято в `commit`): живість
@@ -1093,8 +1093,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     if (spec.kind !== "section") return false
     const o = s.form.object
     const e = o.rows.get(spec.owner)
-    // Власник `removed` рядків не показує, і читання ТЧ їх не поверне (§6.2,
-    // правило 5): перечитувати нічого.
+    // Власник `removed` рядків не показує, і читання ТЧ їх не поверне (`client-data.md` «Сховища, власність рядка й версія»,
+    // «Відсутній рядок»): перечитувати нічого.
     if (e?.removed !== undefined) return false
     // `hide` прибрав рядки ТЧ (`clearOwner`), а вентиль сховища відкидає
     // рядки з читання, старшого за позначку: значення повертає лише нове
@@ -1133,7 +1133,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   /**
-   * Дочитування змонтованого вигляду (§6.2, правило 2): лише коли шапка
+   * Дочитування змонтованого вигляду (`client-data.md` «Сховища, власність рядка й версія», «Часткове злиття»): лише коли шапка
    * змінилась після останнього читання — відкинута відповідь не крутить
    * повторів. ТЧ-підмножину перечитує й `hide` власника, новіший за
    * останнє читання: шапки без запису ревізія не бачить. `held` — перевірка
@@ -1344,7 +1344,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.owned = new Set()
         s.included = new Map()
         const spec = s.form.spec
-        // Останній вигляд ТЧ власника забирає його рядки ТЧ (§6.2 «картка»).
+        // Останній вигляд ТЧ власника забирає його рядки ТЧ (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»).
         if (spec.kind === "section" && !otherSection(s, spec.owner))
           ops.clearOwner(scope, o, spec.owner)
       },
@@ -1439,7 +1439,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
 
   // Об'єкт каналу — з топіка, один розбір на канал.
   const channelObjects = new Map<string, string | undefined>()
-  // Склад вигляду після розриву (§8.4): кожен утримуваний канал його об'єкта
+  // Склад вигляду після розриву (`realtime.md` «Свіжість після розриву»): кожен утримуваний канал його об'єкта
   // доведено читанням, що успішно осіло й почалось не раніше приєднання після
   // останнього розриву; відпущений з записом — точково (`channelProven`).
   // Запит епох сесії для похідної запису `staleComposition`: вимогу складу
@@ -1496,7 +1496,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       for (const key of s.layout) {
         let base = viewOf(o, key)
         // Дефект самотесту: вікно тримає копію показаних значень і показує
-        // її, коли сховище значень уже не дає (копія значень у вікні заборонена, Рд20).
+        // її, коли сховище значень уже не дає (копія значень у вікні заборонена, `client-data.md` «Публічний API читання», «Вікно `useRows`»).
         if (ctx.defects.has("window-copies-values") && s.window !== undefined) {
           const kept = copiesOf(s)
           if (
@@ -1526,7 +1526,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       }
       s.refViews = refViews
     }
-    // `loading` — лише без даних (§6.5): картка зі сховища — одразу рядок.
+    // `loading` — лише без даних (`client-data.md` «Стани рядка й правило стабільності», «Словник станів»): картка зі сховища — одразу рядок.
     const data = rows.length > 0 || section?.ownerVersion !== undefined
     return shareSnapshot(s.snapshot, {
       status: s.status === "loading" && data ? "refreshing" : s.status,
@@ -1534,8 +1534,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       rows,
       hasNewRows: s.hasNewRows,
       // Невидимий вигляд читає непідтверджений склад лише на переході у
-      // видимість, а будь-який на прихованій вкладці — на `resume()` (§8.4,
-      // п. 7): до того знімок це показує. Це вивід із вимоги, не збережена
+      // видимість, а будь-який на прихованій вкладці — на `resume()` (`client-data.md`
+      // «Ціль і вимога»): до того знімок це показує. Це вивід із вимоги, не збережена
       // ознака: її знімає те саме читання, що знімає вимогу.
       needsRefresh:
         s.needsRefresh || derivedNeedsRefresh(s.targetState, ctx.tabHidden()),
@@ -1619,7 +1619,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   ): ViewSnapshot {
     const spec = form.spec
     if (spec.kind !== "card") return LOADING
-    // Картка без утримання показує рядок зі сховища, якщо він є (§6.5).
+    // Картка без утримання показує рядок зі сховища, якщо він є (`client-data.md` «Публічний API читання», «Картка `useRow`»).
     const row = viewOf(form.object, spec.key)
     if (row === undefined) return LOADING
     prev.snapshot = shareSnapshot(prev.snapshot, {

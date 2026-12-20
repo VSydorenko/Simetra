@@ -98,7 +98,7 @@ export interface Session {
    * session closes or `signal` aborts — the timer is cleared then, so a closed
    * session leaves none. The code after it checks its token (or the closed
    * read limiter refuses to send); a sleep never rejects. The session keeps
-   * one set of timers instead of a listener per request (§6.3).
+   * one set of timers instead of a listener per request (`client-data.md` «Життєвий цикл», «Сигнал сесії»).
    */
   sleep(ms: number, signal?: AbortSignal): Promise<void>
   /** Valid while the session is alive and `isValid()` is true. */
@@ -244,8 +244,8 @@ export function createSession(options: {
   // раніше за решту зовнішньої.
   // Слухач може закрити сесію або кинути: перед кожним викликом дивимось
   // на `closed`, а збій одного не зупиняє решту. Закриття зсередини слухача
-  // запускає вкладений flush з purge-пачкою (кожен слухач її отримує, спека
-  // §6.1); поточна пачка зупиняється, бо після close `closed` вже виставлено.
+  // запускає вкладений flush з purge-пачкою (кожен слухач її отримує, `client-data.md` «Сесія й рантайм»,
+  // «Закриття з причиною»); поточна пачка зупиняється, бо після close `closed` вже виставлено.
   function flush() {
     for (const listener of [...listeners]) {
       if (closed !== undefined) return

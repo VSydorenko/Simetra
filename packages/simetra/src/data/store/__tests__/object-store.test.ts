@@ -815,7 +815,7 @@ describe("ObjectStore stale marks", () => {
     expect(h.store.get(K1)?.stale.minVersion).toBeUndefined()
   })
 
-  // Рядок 12 §5.14: позначка запису без підтвердження бере епоху старту
+  // Рядок 12 §5.14 спеки ядра: позначка запису без підтвердження бере епоху старту
   // польоту перечитування, а не `next()` у мить позначки.
   it("an unconfirmed-write mark takes the flight start epoch: a late answer of that flight with version ≥ v clears it", () => {
     const h = harness()
@@ -899,7 +899,7 @@ describe("ObjectStore stale marks", () => {
   })
 
   // Запис старого каналу рядок, що переїхав, перевіряє лише правилом 2
-  // (§8.4): власний канал рядка тут доведено, тож його перевірка не затуляє.
+  // (`realtime.md` «Свіжість після розриву»): власний канал рядка тут доведено, тож його перевірка не затуляє.
   it("an old-channel mark of a moved row is not lifted by a read started before that channel's join", () => {
     const h = held()
     put(h, row(K1, 1, { org: S }))

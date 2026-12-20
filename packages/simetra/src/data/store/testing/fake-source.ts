@@ -54,7 +54,7 @@ import type { Key, ObjectName, ServerRow, Values } from "../types"
 /**
  * Фейковий сервер і керований транспорт для тестів ядра T4. Сервер — джерело
  * правди з історією: кожна зміна бере наступне значення годинника, і воно ж
- * стає версією рядка (версія з послідовності, Рд24). Тому відповідь можна
+ * стає версією рядка (версія з послідовності, `client-write.md` «Версія рядка»). Тому відповідь можна
  * виконати на будь-яку мить історії — так моделюються асинхронна репліка й
  * запит, що обігнав пізнішу зміну («показаний рядок = стан сервера на мить
  * його читання»). Відповідь доходить і тоді, коли викликача вже немає:
@@ -573,7 +573,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         if (at < 0 || known.versions[at] !== String(row[entry.versionName])) {
           return row
         }
-        // З `include` маркер несе й колонки посилань (Рд40).
+        // З `include` маркер несе й колонки посилань (`data-read.md` «Умовне читання й епоха версій»).
         const carried = [
           ...copies.map((a) => a.name),
           ...("include" in query ? (query.include ?? []) : []),
@@ -727,7 +727,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       return answerOf(op.object, op.id, marked, "markDeletion")
     }
     const version = write(op.object, op.id, { ...current, ...op.values })
-    // Масив ТЧ — повна заміна: рядок поза масивом зникає (Рд27). Наявний
+    // Масив ТЧ — повна заміна: рядок поза масивом зникає (`server-command.md` «Повні масиви ТЧ»). Наявний
     // рядок зберігає колонку, якої елемент не несе, як `UPDATE` ядра бази.
     for (const [section, rows] of Object.entries(op.tabularSections ?? {})) {
       const id = linesId(nameOf(entry), op.id, section)
@@ -903,7 +903,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
             answer(at = clock) {
               deliver(() => {
                 if (!decoded.ok) {
-                  // Чужий для каталогу сервера запит — відмова звірки (Рд12).
+                  // Чужий для каталогу сервера запит — відмова звірки (`client-data.md` «Звірка сумісності й контракт сесії»).
                   throw new CommandFailure(
                     "invalid" in decoded
                       ? decoded.invalid
@@ -1040,7 +1040,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       if (!entryOf(object).tabularSections.some((s) => s.name === section)) {
         throw new Error(`fake: unknown section ${section}`)
       }
-      // Зміна рядків ТЧ підвищує версію власника (Рд27): той самий такт.
+      // Зміна рядків ТЧ підвищує версію власника (`data-read.md` «Умовне читання й епоха версій»): той самий такт.
       const version = write(object, owner, current)
       const id = linesId(nameOf(entryOf(object)), owner, section)
       const history = lines.get(id) ?? []

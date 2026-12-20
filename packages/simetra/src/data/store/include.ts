@@ -92,7 +92,7 @@ export type Included = Map<
 >
 
 /**
- * The targets a read with `include` answered (§6.7): the keys the rows of the
+ * The targets a read with `include` answered (`client-data.md` «Швидкодія», «`include` тим самим запитом»): the keys the rows of the
  * page refer to, for every target the answer carries. A target the answer
  * lacks (no `included` at all — an adapter without the capability — or a
  * target the core stripped as incompatible) is not answered: no keys.
@@ -172,7 +172,7 @@ export async function completeIncluded(
 /**
  * Reads the target keys of every step through `readKeys` — every object in
  * parallel, the source limiter bounds the reads in flight. `known` — the
- * `known` of a read of the keys of a target (§6.7, held targets of a system
+ * `known` of a read of the keys of a target (`client-data.md` «Швидкодія», held targets of a system
  * re-read).
  */
 export async function readIncluded(
@@ -218,7 +218,7 @@ export async function readIncluded(
 
 /**
  * The `refs` of a row: the target view, or `null` for an empty reference, a
- * target outside the store and a removed target (§6.2 rule 5).
+ * target outside the store and a removed target (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»).
  */
 export function refsOf(
   steps: readonly IncludeStep[],

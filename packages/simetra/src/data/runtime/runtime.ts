@@ -196,7 +196,7 @@ export interface DataRuntimeOptions {
   }
   /**
    * The list strategy per object (`docs/architecture/data-read.md`
-   * «Адаптер джерела», Рд19): a map of logical names `"<kind>.<name>"` to
+   * «Адаптер джерела»): a map of logical names `"<kind>.<name>"` to
    * `full` or `window`; an object not named is `window`. A name outside the
    * catalog is `DataError` `data.unknown-object`; a strategy that is not
    * `full` or `window` is `data.residency-invalid`.
@@ -231,7 +231,7 @@ export type DataLogEntry =
 // боку host-а): сесії рантайму вже немає, а проміс викликача мусить
 // завершитися, а не висіти. Окрема причина, бо write-back і перечитування
 // B3-3 мусять відрізнити «рантайм закрито — нічого не робити» від «сервер
-// недоступний — перечитати»: без неї таблиця §7.3 перечитувала б після
+// недоступний — перечитати»: без неї таблиця `client-write.md` «Помилки» перечитувала б після
 // `dispose()`.
 const DISPOSED: CommandError = {
   code: "command.unavailable",
@@ -368,7 +368,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   let closedWith: CommandError | undefined
 
   // Закриття рантайму — це закриття його ядра: одна purge-пачка (кожен
-  // вигляд — `purged` з причиною), потім жодного запиту й запису (§6.1).
+  // вигляд — `purged` з причиною), потім жодного запиту й запису (`client-data.md` «Сесія й рантайм», «Закриття з причиною»).
   // `closedWith` ставиться до `core.close`, щоб слухач purge-пачки вже не
   // відправив запиту.
   const close = (error: CommandError, reason: CloseReason) => {
@@ -477,13 +477,13 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       // Закритий рантайм важить більше за збій: `AbortError` після
       // `dispose()` чи пізня відмова — це «закрито», а не «недоступно».
       if (closedWith !== undefined) throw sent(closedWith, "unknown")
-      // Сирий виняток обійшов би таблицю §7.3: для `run` «недоступно» —
+      // Сирий виняток обійшов би таблицю `client-write.md` «Помилки»: для `run` «недоступно» —
       // результат невідомий, і ядро перечитує ключі без повтору. Оригінал
       // іде в журнал, викликач бачить лише код.
       log({ kind: "transport-failed", error })
       throw sent({ code: "command.unavailable" }, "unknown")
     }
-    // Відповідь, що прийшла після закриття, нікуди не йде (спека §11, інв. 12);
+    // Відповідь, що прийшла після закриття, нікуди не йде (`client-data.md` «Сесія й рантайм», «Токени й надгробки»);
     // `run` уже пішов, тож без `ok` його доля невідома.
     if (closedWith !== undefined)
       throw sent(

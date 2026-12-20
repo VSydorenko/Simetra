@@ -46,9 +46,9 @@ afterEach(() => {
 
 /*
  * Хост чує `ok` лише з відповіді сервера на `run` цієї спроби; `run` несе
- * кожне дане поле; локальна перевірка може лише відмовити (§7.1).
+ * кожне дане поле; локальна перевірка може лише відмовити (`client-write.md` «`update`: база — клітинки й версія», «`ok` лише з `run`»).
  */
-describe("ok only from the attempt's own run, which carries every given field (§7.1)", () => {
+describe("ok only from the attempt's own run, which carries every given field (client-write.md «update: база — клітинки й версія»)", () => {
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
   // Розбіжна база — відмова клієнта до порту: `run` не пішов (`docs/architecture/client-write.md` «Помилки»).
@@ -345,7 +345,7 @@ describe("ok only from the attempt's own run, which carries every given field (�
   })
 })
 
-describe("the one retry of the version path (§7.1 «Конфлікт»)", () => {
+describe("the one retry of the version path (client-write.md «Конфлікт»)", () => {
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
   const beforeWrite = () => harness(undefined, { beforeWrite: [TASK] })
@@ -363,7 +363,7 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
     )
     expect(await m.settled).toMatchObject({
       ok: true,
-      // Рядок `run` — без лінивих колонок (§4.5).
+      // Рядок `run` — без лінивих колонок (`data-read.md` «Конверт і обробник»).
       rows: [{ values: { title: "a" } }],
     })
     expect(ops(h)).toHaveLength(2)
@@ -770,14 +770,14 @@ describe("past the discard bound a write still settles and frees the key", () =>
 })
 
 /*
- * «Рядок підтверджено» (§7.1) — заборона за замовчуванням: базою запису з
+ * «Рядок підтверджено» (`client-write.md` «Дельта ТЧ») — заборона за замовчуванням: базою запису з
  * `baseValues` є лише рядок без позначок `epoch` і `minVersion`, з версією
  * відомої поточної епохи. Інакше — перечитування ключа на старті й звірка з
  * його відповіддю. Сценарії межі гідратації: серверне ядро перемкнуло епоху
  * посеред рендера, знімок змішаний; база відновлена з тим самим номером
  * версії й іншими значеннями.
  */
-describe("a confirmed row is the only stored base (§7.1 «рядок підтверджено»)", () => {
+describe("a confirmed row is the only stored base (client-write.md «Дельта ТЧ»)", () => {
   const conflict: CommandError = {
     code: "command.conflict",
     reason: "fields",

@@ -46,7 +46,7 @@ import {
  * Приймач сигналів (`docs/architecture/realtime.md` «Приймач»): модуль ядра, не рантайму. Життєвий
  * цикл і підписки — які канали змін тримати за знімком прав і активними
  * виглядами; розбір повідомлень, пачка й кроки 1–7 обробки пачки об'єкта.
- * Приєднання (хвиля — стан ядра; `recovered` для свіжості не береться, Рд37),
+ * Приєднання (хвиля — стан ядра; `recovered` для свіжості не береться, `realtime.md` «Потік»),
  * розрив і відмови каналів.
  */
 
@@ -402,7 +402,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   const { session, limits } = writer
 
   // Ключ чи пара, поховані з початку читання: надгробок (purge) або горизонт
-  // витіснення його кошика (§6.2, правило 1). Окремо, бо реакція різна:
+  // витіснення його кошика (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»). Окремо, бо реакція різна:
   // надгробок — не писати й не читати; горизонт — як у сховищах.
   const buriedSinceRead = (
     object: ObjectName,
@@ -427,7 +427,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // закриття (`closing`) він уже недійсний.
   const token = session.token()
   const collator = ctx.filterCollator
-  // Після межі відкинутих (§6.2) кожна відповідь до нової сесії відкидається,
+  // Після межі відкинутих (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій») кожна відповідь до нової сесії відкидається,
   // тож читання за сигналом — запит без шансу, як і такт планувальника. Одна
   // перевірка для всіх шляхів читання приймача: сигнали не збираються, а
   // пачка, що чекає (зокрема дочитування мінімальної версії), відкидається.
@@ -451,7 +451,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     return [...scopes]
   }
 
-  // Канали за знімком прав (§8.4): скоупи `scopeSets` виду об'єкта, нескоуплений
+  // Канали за знімком прав (`realtime.md` «Підписки»): скоупи `scopeSets` виду об'єкта, нескоуплений
   // — `ZERO_UUID`; скоуплений `publicRead` — ще скоупи рядків активних
   // виглядів. Кожен канал — через `canSubscribe`, дзеркало SQL.
   const wanted = (): Set<string> => {
@@ -532,7 +532,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       : undefined
   }
 
-  // Відмова `auth` каналу прав (§8.4): скоупу — скоуп поза межею тенанта, тож
+  // Відмова `auth` каналу прав (`realtime.md` «Відмова й розрив»): скоупу — скоуп поза межею тенанта, тож
   // пари скоупу кожного об'єкта його виду йдуть з пам'яті, а знімок
   // читається без джитера; глобального чи користувача — як відмова токена
   // з'єднання: версія й знімок. Відписка — після `purge`, як у каналу змін.
@@ -558,7 +558,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
 
   const onError = (error: SignalError) => {
     if (stopped) return
-    // Розрив: рядки каналу (чи всі) не знають, що пропустили (§8.4).
+    // Розрив: рядки каналу (чи всі) не знають, що пропустили (`realtime.md` «Відмова й розрив»).
     if (error.kind === "transport") {
       if (error.channel !== undefined && !held.has(error.channel)) return
       ctx.commit((w) => w.markDisconnected(error.channel), token)
@@ -593,7 +593,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   }
 
   // Канал (пере)підписано — з `recovered` чи без, зокрема тихе повторне
-  // приєднання: `joinAt` каналу — нова епоха (Рд37: `recovered` для свіжості не
+  // приєднання: `joinAt` каналу — нова епоха (`realtime.md` «Потік»: `recovered` для свіжості не
   // береться), а його об'єкт іде в хвилю приєднання ядра. Знімає позначки
   // лише читання, що почалось після цієї епохи.
   const offSubscribed = guarded(() =>
@@ -811,7 +811,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const retried =
       planned.length > 0 &&
       planned.every((key) => (signals.keys.get(key)?.attempt ?? 0) > 0)
-    // Рішення читати ключі — шлюзу (§5.3).
+    // Рішення читати ключі — шлюзу (спека ядра §5.3).
     const admitted = writer.source.admit(
       retried
         ? { reason: "requirement", requirement: "min-version" }
@@ -852,7 +852,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     required(job.flight.epoch, "its start epoch")
 
   // Крок 5: новий рядок у сховище не пишеться; `hasNewRows` лише тим виглядам
-  // `full` і вікна, чий фільтр він проходить (§6.4).
+  // `full` і вікна, чий фільтр він проходить (`realtime.md` «Обробка пачки об'єкта», п. 5).
   const markNewRow = (w: Writer, job: Job, row: ServerRow) => {
     const { object, o } = job
     // Ключ чи пара, поховані з початку читання, не «нові»: `hasNewRows`
@@ -986,7 +986,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       const scope = o.rows.get(key)?.scope ?? null
       if (buriedSinceRead(object, key, scope, readEpoch)) continue
       // Лише горизонт витіснення: надгробок міг бути purge, а міг — хибним
-      // збігом кошика. Реакція та сама, що в сховищах (§6.2, правило 1):
+      // збігом кошика. Реакція та сама, що в сховищах (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»):
       // сховати значення й перечитати ключ без `minVersion` — позначка, яку
       // purge зробив нездійсненною, лишилась би без строку (#374).
       if (evictedSinceRead(object, key, scope, readEpoch)) {
@@ -1017,7 +1017,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     // ТЧ власників читання ключів: шапка пишеться після їхнього осідання, щоб
     // нова версія шапки не застала ТЧ у польоті (зайве перечитування).
     const sectionsOf = new Map<Job, Promise<void>>()
-    // Вимога «склад не підтверджено» (§8.4, п. 7) — усім виглядам об'єкта,
+    // Вимога «склад не підтверджено» (`realtime.md` «Обробка пачки об'єкта», п. 7) — усім виглядам об'єкта,
     // видимим і невидимим; на прихованій вкладці `needsRefresh` знімок
     // виводить із неї сам. Наступна епоха: читання пачки стартують з неї й
     // знімають вимогу, а ті, що вже в польоті, — ні.
@@ -1082,7 +1082,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       if (job === undefined) continue
       jobs.push(job)
       // Нова версія шапки власника з видимою ТЧ веде до перечитування ТЧ
-      // (§6.2, правило 2): її читання йде в тому самому пакеті, що й шапка, а
+      // (`realtime.md` «Обробка пачки об'єкта», п. 3): її читання йде в тому самому пакеті, що й шапка, а
       // не окремим запитом після неї. Відповідь ТЧ несе `ownerVersion`, тож
       // після запису шапки вигляд ТЧ уже не застарілий.
       const owners = new Set(plan.stored)

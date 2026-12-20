@@ -228,7 +228,7 @@ describe("the system re-read settles through the pass", () => {
 
 describe("the write-confirm point settles through the pass", () => {
   const rig = async () => {
-    // Відповідь запису без рядків (понад бюджет, Рд26): ключ перечитується.
+    // Відповідь запису без рядків (понад бюджет, `data-read.md` «Конверт і обробник»): ключ перечитується.
     const { h, view, unsubscribe } = await loaded(FULL, 3, {
       epoch: "e".repeat(64),
       server: (fake) => ({
@@ -471,7 +471,7 @@ describe("the signal receiver point settles through the pass", () => {
     seen.skip.add("keys K1 gate")
     await emit()
     // Брама проходу пропустила (гачок підмінено), але друга брама
-    // `Writer.apply` — та, що лишає §3, — відкинула: рядок не записано.
+    // `Writer.apply` — та, що лишає §3 спеки ядра, — відкинула: рядок не записано.
     expect(seen.calls).toContain("keys K1 apply")
     expect(JSON.stringify(view.getSnapshot().rows)).not.toContain(
       "from the signal"

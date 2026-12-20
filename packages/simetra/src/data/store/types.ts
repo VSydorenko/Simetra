@@ -359,7 +359,7 @@ interface RowWithValues {
   readonly key: Key
   readonly version: number
   readonly values: Values
-  /** The lazy fields read with an older row version (§6.2 rule 2). */
+  /** The lazy fields read with an older row version (`client-data.md` «Сховища, власність рядка й версія», «Часткове злиття»). */
   readonly staleFields: readonly string[]
   /**
    * Header field → the mutation that carries it; the shared empty record
@@ -774,7 +774,7 @@ export interface Writer {
   markStale(object: ObjectName, keys: readonly Key[], minVersion: number): void
   /**
    * The reaction of the store to an eviction horizon newer than a read
-   * (§6.2 rule 1): hides the values of the keys and re-reads them; the
+   * (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»): hides the values of the keys and re-reads them; the
    * receiver asks it where the horizon alone says an answer may have crossed
    * a purge, instead of a mark that a purge could make unreachable.
    */
@@ -799,8 +799,8 @@ export interface Writer {
    * keeps the row out of the store and every view, and so does another
    * epoch; such a key is returned and nothing re-reads it. An inserted row
    * becomes, once and first, part of every live `full` and `window` view of
-   * the object whose local filter accepts it, and those views own it (§6.5
-   * stability rule, invariant 19); with no accepting view it is not kept.
+   * the object whose local filter accepts it, and those views own it (`client-write.md`,
+   * «`create`»); with no accepting view it is not kept.
    */
   writeBack(
     object: ObjectName,
@@ -812,7 +812,7 @@ export interface Writer {
   /**
    * Judges the row the last own settle of the key confirmed (`values`; not
    * whatever the store holds by then) by the filter of every live
-   * `full`/`window` view that holds the key (§6.5), once, when the key
+   * `full`/`window` view that holds the key (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»), once, when the key
    * queue of the journal empties and no refusal is left unresolved, in the
    * `commit` where that happens: a view
    * whose filter refuses the row drops it without a re-read; one that still
@@ -863,7 +863,7 @@ export interface Writer {
   /**
    * Sets the flags of the object's views (`spec` — of that view only).
    * `unconfirmedSince` (a `readEpoch()` value) raises the requirement «the
-   * composition is not confirmed since this epoch» (§8.4): only a successful
+   * composition is not confirmed since this epoch» (`client-data.md` «Ціль і вимога»): only a successful
    * read of the view that started at it or later lifts it; a visible view is read
    * by the mechanism that raised it, an invisible one on becoming visible,
    * and until then its snapshot shows `needsRefresh`.

@@ -74,7 +74,7 @@ export function sectionConfirmed(
 /** Tabular section lines by (owner, section) (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Повнота ТЧ»). */
 export interface SectionStore {
   /**
-   * `source: "other"` writes `complete = false` (Рд27). `"stale"` — after a
+   * `source: "other"` writes `complete = false` (`client-data.md` «Сховища, власність рядка й версія», «Повнота ТЧ»). `"stale"` — after a
    * switch a `null` answer met lines of the current epoch: they stay, marked
    * `staleEpoch`, and the caller re-reads the section.
    */
@@ -177,7 +177,7 @@ export function createSectionStore(options: {
     // горизонт ключа, показали б те, що права сховали.
     if (epochs.evictedSince(id, readEpoch)) return true
     // Витіснений надгробок пари скоупу власника міг належати purge чи
-    // знову відкритій парі (§6.2, правила 1 і 4): шапка в сховищі цього не
+    // знову відкритій парі (`client-data.md` «Сховища, власність рядка й версія», «Правило версії», «Втрата доступу»): шапка в сховищі цього не
     // спростовує — її могло записати новіше читання, а рядки ТЧ прийшли з
     // читання, старшого за горизонт.
     if (
@@ -202,7 +202,7 @@ export function createSectionStore(options: {
     )
       return true
     if (e !== undefined && pairBuried(e.scope, readEpoch)) return true
-    // Власник `removed` показує причину без рядків (§6.2, правило 5): рядки
+    // Власник `removed` показує причину без рядків (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»): рядки
     // ТЧ не пишуться за будь-якої епохи читання, доки слот не зніме
     // перечитування шапки (П15) — читання ТЧ шапки не відновлює.
     if (e?.removed !== undefined) return true
