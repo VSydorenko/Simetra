@@ -2,7 +2,7 @@ import type { CommandError } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { mutationStatus } from "../mutation-status"
 import { TASK, settle } from "./core-support"
-import { K, harness, mounted, type Harness } from "./overlay-harness"
+import { K, harness, holdReads, mounted, type Harness } from "./overlay-harness"
 
 /*
  * Доля запису на джерелах ядра (П4-B §7.3, #880): кожна помилка запису несе
@@ -48,6 +48,45 @@ describe("close over an attempt the server answered: the fate of that answer", (
       error: {
         code: "command.unauthenticated",
         reason: "session-changed",
+        fate: "unknown",
+      },
+    })
+  })
+})
+
+describe("close over a re-send of the version path", () => {
+  it("the first run refused not_applied, its re-send in flight: dropped with fate unknown, not the first answer's", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    // Чужа зміна іншого поля: повтор версійного шляху піде з новою версією.
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    h.port.refuse = {
+      code: "command.conflict",
+      reason: "version",
+      fate: "not_applied",
+    }
+    holdReads(h.fake)
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await settle()
+    expect(h.port.runs).toBe(1)
+    // Перечитування дало нову версію; другий `run` летить без відповіді.
+    h.port.refuse = undefined
+    h.port.hold = true
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(h.port.runs).toBe(2)
+    h.core.close("disposed")
+    expect(await m.settled).toEqual({
+      ok: false,
+      error: {
+        code: "command.unavailable",
+        reason: "disposed",
         fate: "unknown",
       },
     })
