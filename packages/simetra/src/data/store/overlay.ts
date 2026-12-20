@@ -2756,12 +2756,20 @@ export function createOverlay(deps: {
   function unknownAttribute(
     action: "create" | "update" | "addLine" | "updateLine" | "removeLine",
     object: Ident,
-    unknown: { readonly name?: string }
+    name: Ident
   ): DataError<"data.unknown-attribute"> {
     return new DataError(
       "data.unknown-attribute",
-      what`${ident(action)} on ${object}: values name ${ident(unknown.name ?? "")}, which the object does not declare`
+      what`${ident(action)} on ${object}: values name ${name}, which the object does not declare`
     )
+  }
+
+  // Об'єкт і ТЧ перевірено раніше, тож невідоме ім'я в `values` завжди має
+  // `name`; без нього відмова не від виклику викликача.
+  const unknownName = (unknown: { readonly name?: string }): string => {
+    if (unknown.name === undefined)
+      throw new Error("unreachable: an unknown name without the field name")
+    return unknown.name
   }
 
   /**
@@ -2845,7 +2853,7 @@ export function createOverlay(deps: {
       tabularSections: { [section]: [{ ...values, [s.keyName]: line }] },
     })
     if (!mapped.ok && "unknown" in mapped)
-      throw unknownAttribute(action, object, mapped.unknown)
+      throw unknownAttribute(action, object, ident(unknownName(mapped.unknown)))
     if (
       action === "updateLine" &&
       (baseValues === undefined ||
@@ -2932,7 +2940,11 @@ export function createOverlay(deps: {
         values,
       })
       if (!mapped.ok && "unknown" in mapped)
-        throw unknownAttribute("update", ident(object), mapped.unknown)
+        throw unknownAttribute(
+          "update",
+          ident(object),
+          ident(unknownName(mapped.unknown))
+        )
       refuseUnwritable("update", ident(object), o.entry, values)
       const baseValues = (options as Partial<UpdateOptions>).baseValues
       const based = baseValues !== undefined
@@ -3020,7 +3032,11 @@ export function createOverlay(deps: {
         ...(creatorMember === undefined ? {} : { creatorMember }),
       })
       if (!mapped.ok && "unknown" in mapped)
-        throw unknownAttribute("create", ident(object), mapped.unknown)
+        throw unknownAttribute(
+          "create",
+          ident(object),
+          ident(unknownName(mapped.unknown))
+        )
       refuseUnwritable("create", ident(object), o.entry, values)
       // Запис членства творця T3 звіряє з грантом вставки довідника членства
       // так само, як `values` (`operationFits`): те саме правило.
