@@ -513,6 +513,10 @@ describe("core model: retry after a rolled-back busy refusal", () => {
       { t: "act", k: 0, act: "retry" },
       { t: "run", pick: 0, how: "ok", at: 0 },
     ]
+    const before = runState.retried
     await modelRun(runModel(steps, false, "full", [], true))
+    // `retry` запропоновано й він надіслав другий `run`: без цього крок `act`
+    // мовчки пропускає повтор, і прогін зелений без дії, яку судить.
+    expect(runState.retried - before).toBe(1)
   })
 })

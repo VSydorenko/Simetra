@@ -259,6 +259,8 @@ export const runState = {
    * епохи, хвиля приєднання) іде з генератора, що стартує однаково в кожному прогоні.
    */
   pinnedRandom: false as boolean | number,
+  /** Повторів ядра (`retry`), що надіслали `run`: спрямований прогін не порожній. */
+  retried: 0,
 }
 
 /**
@@ -4764,6 +4766,7 @@ export async function runModelOn(
             fail(label, `${k}: retry offered, no attempt`)
           }
           if (!attempt.sent) fail(label, `${k}: retry sent no run`)
+          runState.retried++
           track(attempt, next!)
           entry.attempt = attempt
           break
