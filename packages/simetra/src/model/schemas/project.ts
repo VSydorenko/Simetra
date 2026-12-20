@@ -617,7 +617,6 @@ export function loginRoleParentNames(
   })
 }
 
-/** Файл проєкту: ідентичність, правила іменування й часовий пояс застосунку. */
 /** Вид списку, який є завжди й не оголошується (спека UI-1 §5.1). */
 export const BUILT_IN_LIST_VIEW = "table"
 
@@ -666,6 +665,7 @@ function refineInterfaceNames(
   }
 }
 
+/** Файл проєкту: ідентичність, правила іменування й часовий пояс застосунку. */
 export const projectSchema = z
   .strictObject({
     $schema: z.string().optional().meta({
