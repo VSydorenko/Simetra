@@ -899,6 +899,25 @@ describe("the call boundary (Р-Ж2-6)", () => {
       }
     })
 
+    it("the unknown of the shell stays unknown when a later read transaction of the call ended", async () => {
+      // Межа бачить стан останньої транзакції (`committed` читання), а не
+      // обірваного `COMMIT` запису: доказ лише в полі помилки.
+      const failure = new CommandFailure({
+        code: "command.unavailable",
+        fate: "unknown",
+      })
+      const { result } = await methodCall(
+        () => {
+          throw failure
+        },
+        transactions(["unknown", true], ["committed", false])
+      )
+      expect(errorOf(result)).toEqual({
+        code: "command.unavailable",
+        fate: "unknown",
+      })
+    })
+
     it("a raw unknown state makes a refusal without a fate unknown, also for a method with a refusal after commit", async () => {
       const { result } = await methodCall(
         () => {
