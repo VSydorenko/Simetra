@@ -3,7 +3,7 @@ import {
   keysetFilter,
   type CatalogEntrySection,
 } from "simetra/model"
-import { DataError } from "../errors"
+import { DataError, count, ident, what } from "../errors"
 import type { Form, ObjectState } from "./forms"
 import { nullableOf } from "./filter"
 import {
@@ -702,7 +702,7 @@ async function readFull(
   if (over && ctx.strict)
     throw new DataError(
       "data.full-too-large",
-      `The full form of ${o.name} exceeds ${limits.fullLimit} rows`
+      what`The full form of ${ident(o.name)} exceeds ${count(limits.fullLimit)} rows`
     )
   // Понад межу — перша сторінка вікна в серверному порядку (П5).
   const kept = over

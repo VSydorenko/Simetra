@@ -39,6 +39,20 @@ export const clientCatalogSchema = z
     registerIssues(catalog.registers ?? [], catalog.objects, ctx, ["registers"])
     const ids = new Set(catalog.objects.map((o) => o.id))
     catalog.objects.forEach((object, index) => {
+      // Колонка скоупу без поля: клієнт не мав би, з якого поля читати скоуп
+      // рядка. Ключ — теж допустима колонка скоупу (скоуп-корінь).
+      if (
+        object.scopeColumn !== undefined &&
+        object.scopeColumn !== object.key &&
+        !object.attributes.some((a) => a.column === object.scopeColumn)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["objects", index, "scopeColumn"],
+          message:
+            "scopeColumn is neither the key nor a column of an attribute",
+        })
+      }
       if (
         object.creatorMembership !== undefined &&
         !ids.has(object.creatorMembership)

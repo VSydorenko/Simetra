@@ -1,3 +1,4 @@
+import { DataError, what } from "../errors"
 import type { CloseReason } from "../store/types"
 import type { DataRuntime, DataSnapshot } from "./runtime"
 
@@ -26,7 +27,7 @@ export interface RuntimeHolder {
    * Builds the runtime of the snapshot's subject with `create`, hydrates it
    * and swaps it in (P4-B spec §6.6). The runtime `create` returns must have
    * that `subject` and must be a new live runtime (not the held one, not a
-   * disposed one): otherwise `TypeError` and the held runtime is untouched.
+   * disposed one): otherwise `DataError` and the held runtime is untouched.
    * On any refusal after `create` the new runtime is disposed before the
    * error leaves. The host then calls `endHydration()` of the new runtime.
    */
@@ -59,18 +60,28 @@ export function createRuntimeHolder(initial?: DataRuntime): RuntimeHolder {
       const subject = (snapshot as { meta?: { subject?: unknown } } | null)
         ?.meta?.subject
       if (typeof subject !== "string")
-        throw new TypeError("snapshot: meta is malformed")
+        throw new DataError(
+          "data.snapshot-invalid",
+          what`hydrateFrom: the snapshot has no meta.subject`
+        )
       const next = create(subject)
       // Уже тримаємий або закритий рантайм не гідрується: інакше catch нижче
       // закрив би живий рантайм холдера, а replace не змінив би нічого.
       if (next === current)
-        throw new TypeError("snapshot: create returned the held runtime")
+        throw new DataError(
+          "data.hydrate-factory-invalid",
+          what`hydrateFrom: create returned the held runtime`
+        )
       if (next.disposed)
-        throw new TypeError("snapshot: create returned a disposed runtime")
+        throw new DataError(
+          "data.hydrate-factory-invalid",
+          what`hydrateFrom: create returned a disposed runtime`
+        )
       try {
         if (next.subject !== subject)
-          throw new TypeError(
-            "snapshot: the created runtime has another subject"
+          throw new DataError(
+            "data.hydrate-factory-invalid",
+            what`hydrateFrom: the created runtime has another subject than the snapshot`
           )
         next.hydrate(snapshot)
       } catch (error) {

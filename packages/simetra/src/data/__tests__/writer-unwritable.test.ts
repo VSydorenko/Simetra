@@ -19,7 +19,7 @@ import { createTestRuntime, testCatalog } from "../store/testing/test-runtime"
 /*
  * Помилка викликача шапки `create` і `update` (спека П4-B §7.1): ключ і
  * версія рядка в `values` та реквізит поза грантом вставки чи зміни — це
- * синхронний `TypeError` до журналу й транспорту. Інакше T3 відмовив би
+ * синхронний `DataError` до журналу й транспорту. Інакше T3 відмовив би
  * `stale-client`, і екран хибно вимагав би оновити застосунок (#625).
  */
 
@@ -63,9 +63,11 @@ describe("create and update refuse the values they cannot write", () => {
     ["create: the key of the row", { [task.keyName]: key(9) }],
     ["create: the version of the row", { [task.versionName]: 1 }],
     ["create: an attribute outside the insert grant", { notes: "n" }],
-  ])("%s is a synchronous TypeError and sends nothing", async (_, values) => {
+  ])("%s is a synchronous DataError and sends nothing", async (_, values) => {
     const h = await opened()
-    expect(() => h.writer.create(TASK, values)).toThrow(TypeError)
+    expect(() => h.writer.create(TASK, values)).toThrow(
+      expect.objectContaining({ code: "data.field-not-writable" })
+    )
     await settle()
     expect(h.runs()).toHaveLength(0)
   })
@@ -74,11 +76,11 @@ describe("create and update refuse the values they cannot write", () => {
     ["update: the key of the row", { [task.keyName]: key(9) }],
     ["update: the version of the row", { [task.versionName]: 2 }],
     ["update: an attribute outside the update grant", { title: "t" }],
-  ])("%s is a synchronous TypeError and sends nothing", async (_, values) => {
+  ])("%s is a synchronous DataError and sends nothing", async (_, values) => {
     const h = await opened()
     expect(() =>
       h.writer.update(TASK, key(1), values, { expectedVersion: 1 })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.field-not-writable" }))
     await settle()
     expect(h.runs()).toHaveLength(0)
   })
@@ -115,21 +117,37 @@ describe("create and update refuse the values they cannot write", () => {
     ["the version of the member row", { [orgMember.versionName]: 1 }],
     ["a member attribute outside the insert grant", { user: key(8) }],
   ])(
-    "creatorMember: %s is a synchronous TypeError and sends nothing",
+    "creatorMember: %s is a synchronous DataError and sends nothing",
     async (_, creatorMember) => {
       const h = await opened(members)
       expect(() => h.writer.create(ORG, {}, { creatorMember })).toThrow(
-        TypeError
+        expect.objectContaining({ code: "data.field-not-writable" })
       )
       await settle()
       expect(h.runs()).toHaveLength(0)
     }
   )
+
+  // Поле судить об'єкт членства, а не корінь: текст називає саме його, щоб
+  // агент шукав грант там.
+  it("creatorMember: the text names the membership object and what it writes", async () => {
+    const h = await opened(members)
+    let thrown: unknown
+    try {
+      h.writer.create(ORG, {}, { creatorMember: { user: key(8) } })
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toMatchObject({ code: "data.field-not-writable" })
+    expect((thrown as Error).message).toContain(
+      "create on Catalog.Organization: creatorMember names user, which the membership object Catalog.OrgMember does not write; it writes: org."
+    )
+  })
 })
 
 /*
  * Регістр у каталозі T4 лише читається (П4-B §3): запис його імені — той
- * самий `TypeError` до журналу й транспорту, що й ім'я поза каталогом, без
+ * самий `DataError` до журналу й транспорту, що й ім'я поза каталогом, без
  * окремої гілки в записувачі.
  */
 describe("a register of the catalog is not writable", () => {
@@ -173,9 +191,11 @@ describe("a register of the catalog is not writable", () => {
     ],
     ["addLine", (w) => w.addLine(STOCK, key(1), "lines", key(2), {})],
     ["removeLine", (w) => w.removeLine(STOCK, key(1), "lines", key(2))],
-  ])("%s is a synchronous TypeError and sends nothing", async (_, act) => {
+  ])("%s is a synchronous DataError and sends nothing", async (_, act) => {
     const h = await openedWithRegister()
-    expect(() => act(h.writer)).toThrow(TypeError)
+    expect(() => act(h.writer)).toThrow(
+      expect.objectContaining({ code: "data.unknown-object" })
+    )
     await settle()
     expect(h.runs()).toHaveLength(0)
   })

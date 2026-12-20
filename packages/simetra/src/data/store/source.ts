@@ -33,7 +33,7 @@ import {
   type WireReadPart,
   type WireReadParts,
 } from "simetra/model"
-import { DataError } from "../errors"
+import { DataError, ident, what } from "../errors"
 import { effectiveEpoch } from "./epoch"
 import {
   recordOf,
@@ -86,7 +86,7 @@ export interface ReadLimiter {
 /** Creates a {@link ReadLimiter} of `parallel` slots shared by every read. */
 export function createReadLimiter(parallel: number): ReadLimiter {
   if (!Number.isSafeInteger(parallel) || parallel < 1) {
-    throw new RangeError("readParallel must be a positive integer")
+    throw new Error("unreachable: readParallel is validated by limitsOf")
   }
   let active = 0
   let closed = false
@@ -352,7 +352,7 @@ export interface CoreSource {
    * Runs one operation through the server port with the kernel hash of its
    * object, outside the read limiter. A value the mapping cannot encode is
    * `command.invalid` with its logical `path` and never reaches the port; a
-   * name outside the catalog throws `TypeError` (a defect of the caller). An
+   * name outside the catalog throws a plain `Error`, not a `DataError` (unreachable: the writer has checked the name). An
    * answer of the wrong form — the epoch missing or `null` included — is
    * `command.internal`; a refused request is its error.
    */
@@ -755,12 +755,12 @@ export function createCoreSource(
         `${operation.object.kind}.${operation.object.name}`
       )
       if (entry === undefined) {
-        throw new TypeError("run: object outside the catalog")
+        throw new Error("unreachable: run: object outside the catalog")
       }
       const mapped = operationToWire(index, operation)
       if (!mapped.ok) {
         if ("invalid" in mapped) return { ok: false, error: mapped.invalid }
-        throw new TypeError("run: name outside the catalog")
+        throw new Error("unreachable: run: name outside the catalog")
       }
       // Хеш ядра лише об'єкта операції: за ним сервер звіряє контракт, з
       // яким клієнт зібрав команду (Рд12). Запис не займає слота читання.
@@ -794,7 +794,7 @@ export function createCoreSource(
           if ("invalid" in mapped) throw new CommandFailure(mapped.invalid)
           throw new DataError(
             "data.unsupported-predicate",
-            `A read of ${part.query.object} holds a node the wire does not carry`
+            what`A read of ${ident(part.query.object.kind)}.${ident(part.query.object.name)} holds a node the wire does not carry`
           )
         }
         return mapped.value
@@ -1149,9 +1149,7 @@ export async function readKeys(
     keysPerRequest < 1 ||
     keysPerRequest > KEYS_PER_REQUEST_MAX
   ) {
-    throw new RangeError(
-      `keysPerRequest must be an integer from 1 to ${KEYS_PER_REQUEST_MAX}`
-    )
+    throw new Error("unreachable: keysPerRequest is validated by limitsOf")
   }
   const queryOf = (chunk: readonly Key[]): RowsQuery => ({
     object,

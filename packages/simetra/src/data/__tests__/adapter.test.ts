@@ -12,6 +12,7 @@ import {
   selectSource,
   type DataErrorCode,
 } from "../index"
+import { what } from "../errors"
 import {
   OBJECT_ID,
   SUBJECT,
@@ -161,7 +162,7 @@ describe("selectSource", () => {
 describe("DataError", () => {
   it("carries its code and is an Error", () => {
     const code: DataErrorCode = "data.views-limit"
-    const error = new DataError(code, "A test error")
+    const error = new DataError(code, what`A test error`)
     expect(error).toBeInstanceOf(Error)
     expect(error.code).toBe(code)
     expect(error.name).toBe("DataError")

@@ -103,7 +103,7 @@ describe("perform: caller errors", () => {
       "an object outside the catalog",
       "Catalog.Nope",
       "update",
-      "data.perform-unknown-object",
+      "data.unknown-object",
     ],
     [
       "a name outside the vocabulary",
@@ -119,18 +119,18 @@ describe("perform: caller errors", () => {
     ],
     ["read", TASK, "read", "data.perform-not-performable"],
     ["delete", TASK, "delete", "data.perform-delete-pending"],
-  ])("%s is a TypeError with its code", async (_name, object, action, code) => {
+  ])("%s is a DataError with its code", async (_name, object, action, code) => {
     const t = await opened()
     const error = failure(() =>
       t.h.core.perform(object, action, t.target(1), { values: {} })
     )
-    expect(error).toBeInstanceOf(TypeError)
-    expect((error as Error).message).toContain(code)
+    expect(error).toBeInstanceOf(DataError)
+    expect(error).toMatchObject({ code: code })
     expect(t.runs).toHaveLength(0)
     t.unsubscribe()
   })
 
-  it("an action with a target of the wrong form is a TypeError", async () => {
+  it("an action with a target of the wrong form is a DataError", async () => {
     const t = await opened()
     for (const [action, target] of [
       ["create", t.target(1)],
@@ -140,13 +140,13 @@ describe("perform: caller errors", () => {
       const error = failure(() =>
         t.h.core.perform(TASK, action, target, { mark: true })
       )
-      expect(error).toBeInstanceOf(TypeError)
-      expect((error as Error).message).toContain("data.perform-target-mismatch")
+      expect(error).toBeInstanceOf(DataError)
+      expect(error).toMatchObject({ code: "data.perform-target-mismatch" })
     }
     t.unsubscribe()
   })
 
-  it("markDeletion without a boolean mark is a TypeError", async () => {
+  it("markDeletion without a boolean mark is a DataError", async () => {
     const t = await opened()
     for (const payload of [
       undefined,
@@ -156,14 +156,14 @@ describe("perform: caller errors", () => {
       const error = failure(() =>
         t.h.core.perform(TASK, "markDeletion", t.target(1), payload)
       )
-      expect(error).toBeInstanceOf(TypeError)
-      expect((error as Error).message).toContain("data.perform-mark-required")
+      expect(error).toBeInstanceOf(DataError)
+      expect(error).toMatchObject({ code: "data.perform-mark-required" })
     }
     expect(t.runs).toHaveLength(0)
     t.unsubscribe()
   })
 
-  it("tabularSections in update and create is a TypeError, not in markDeletion", async () => {
+  it("tabularSections in update and create is a DataError, not in markDeletion", async () => {
     const t = await opened()
     const payload = { values: {}, tabularSections: {}, mark: true }
     for (const [action, target] of [
@@ -173,10 +173,10 @@ describe("perform: caller errors", () => {
       const error = failure(() =>
         t.h.core.perform(TASK, action, target, payload)
       )
-      expect(error).toBeInstanceOf(TypeError)
-      expect((error as Error).message).toContain(
-        "data.perform-tabular-sections-pending"
-      )
+      expect(error).toBeInstanceOf(DataError)
+      expect(error).toMatchObject({
+        code: "data.perform-tabular-sections-pending",
+      })
     }
     expect(t.runs).toHaveLength(0)
     const m = t.h.core.perform(TASK, "markDeletion", t.target(1), payload)
@@ -201,7 +201,7 @@ describe("perform: caller errors", () => {
     ],
     ["update over a selection of non-rows", "update", [{ new: true }, 5], {}],
   ])(
-    "%s is a TypeError before any target is read",
+    "%s is a DataError before any target is read",
     async (_n, action, target, payload) => {
       const t = await opened()
       const error = failure(() =>
@@ -215,8 +215,8 @@ describe("perform: caller errors", () => {
           payload as never
         )
       )
-      expect(error).toBeInstanceOf(TypeError)
-      expect((error as Error).message).toMatch(/data\.perform-/)
+      expect(error).toBeInstanceOf(DataError)
+      expect((error as DataError).code).toMatch(/^data\.perform-/)
       expect(t.runs).toHaveLength(0)
       t.unsubscribe()
     }
@@ -227,7 +227,7 @@ describe("perform: caller errors", () => {
     ["a string", "values"],
     ["a number", 5],
     ["an array", []],
-  ])("a payload that is %s is a coded TypeError", async (_n, payload) => {
+  ])("a payload that is %s is a coded DataError", async (_n, payload) => {
     const t = await opened()
     for (const [action, target] of [
       ["update", t.target(1)],
@@ -237,8 +237,8 @@ describe("perform: caller errors", () => {
       const error = failure(() =>
         t.h.core.perform(TASK, action, target, payload as never)
       )
-      expect(error).toBeInstanceOf(TypeError)
-      expect((error as Error).message).toContain("data.perform-payload-invalid")
+      expect(error).toBeInstanceOf(DataError)
+      expect(error).toMatchObject({ code: "data.perform-payload-invalid" })
     }
     expect(t.runs).toHaveLength(0)
     t.unsubscribe()
@@ -261,8 +261,8 @@ describe("perform: caller errors", () => {
           { values: { title: "x" } }
         )
       )
-      expect(error).toBeInstanceOf(TypeError)
-      expect((error as Error).message).toContain("data.perform-target-mismatch")
+      expect(error).toBeInstanceOf(DataError)
+      expect(error).toMatchObject({ code: "data.perform-target-mismatch" })
       expect(t.runs).toHaveLength(0)
       t.unsubscribe()
     }
@@ -276,11 +276,13 @@ describe("perform: caller errors", () => {
           t.h.core.perform(TASK, action, t.target(1), { values: {} })
         ) as Error
       ).message
-    expect(message("post")).toContain("posting writer that does not exist yet")
+    expect(message("post")).toContain(
+      "post and unpost have no writer entry yet"
+    )
     expect(message("post")).not.toContain("К6a")
     const unknown = message("frobnicate")
     for (const name of ["update", "create", "markDeletion"])
-      expect(unknown).toMatch(new RegExp(`Pass one of [^(]*\\b${name}\\b`))
+      expect(unknown).toMatch(new RegExp(`performs only [^.]*\\b${name}\\b`))
     t.unsubscribe()
   })
 

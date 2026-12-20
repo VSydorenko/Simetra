@@ -364,9 +364,15 @@ describe("view registry and holds", () => {
   })
 
   it("rejects limits that are not positive integers", () => {
-    expect(() => setup({ limits: { horizonBuckets: 0 } })).toThrow(TypeError)
-    expect(() => setup({ limits: { viewsMax: 1.5 } })).toThrow(TypeError)
-    expect(() => setup({ limits: { releaseDelayMs: -1 } })).toThrow(TypeError)
+    expect(() => setup({ limits: { horizonBuckets: 0 } })).toThrow(
+      expect.objectContaining({ code: "data.limit-invalid" })
+    )
+    expect(() => setup({ limits: { viewsMax: 1.5 } })).toThrow(
+      expect.objectContaining({ code: "data.limit-invalid" })
+    )
+    expect(() => setup({ limits: { releaseDelayMs: -1 } })).toThrow(
+      expect.objectContaining({ code: "data.limit-invalid" })
+    )
   })
 })
 
@@ -460,8 +466,36 @@ describe("card", () => {
   })
 })
 
+describe("a view spec of an unknown kind", () => {
+  it("is refused by view and preload with data.view-spec-invalid, naming no kind", async () => {
+    const { core } = setup()
+    const spec = {
+      kind: "KIND-FROM-CALLER",
+      object: TASK,
+    } as unknown as ViewSpec
+    let error: unknown
+    try {
+      core.view(spec)
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toMatchObject({ code: "data.view-spec-invalid" })
+    expect((error as Error).message).not.toContain("KIND-FROM-CALLER")
+    expect(() => void core.preload(spec)).toThrow(
+      expect.objectContaining({ code: "data.view-spec-invalid" })
+    )
+  })
+})
+
 describe("section", () => {
   const lines = [{ ref: key(901), qty: 1, lineNumber: 1 }]
+
+  it("refuses a section the object does not declare with data.unknown-section", () => {
+    const { core } = setup()
+    expect(() =>
+      core.view({ ...section(1), section: "nope" } as ViewSpec)
+    ).toThrow(expect.objectContaining({ code: "data.unknown-section" }))
+  })
 
   it("discards a result with a lower ownerVersion", async () => {
     const { core, fake } = setup()

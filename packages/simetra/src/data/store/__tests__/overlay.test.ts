@@ -265,11 +265,24 @@ describe("DataWriter.update — developer errors before the journal (§6.1)", ()
     const { version } = await mounted(h)
     expect(() =>
       h.core.update("Catalog.Nope", K, {}, { expectedVersion: version })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.unknown-object" }))
     expect(() =>
       h.core.update(TASK, K, { nope: 1 }, { expectedVersion: version })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.unknown-attribute" }))
     expect(h.port.runs).toBe(0)
+  })
+
+  it("names the attributes of the object in unknown-attribute, never the unknown name", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    let message = ""
+    try {
+      h.core.update(TASK, K, { zzUnknown: 1 }, { expectedVersion: version })
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toContain("title")
+    expect(message).not.toContain("zzUnknown")
   })
 
   it("an update of a failed key replaces its mutation", async () => {

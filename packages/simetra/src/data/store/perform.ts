@@ -16,6 +16,7 @@ import {
   type PackageExecutor,
   type TargetFacts,
 } from "./command-package"
+import { DataError, what } from "../errors"
 import { nextMutationId } from "./closed-mutation"
 import type { ObjectState } from "./forms"
 import { settledMutation } from "./mutation-status"
@@ -90,7 +91,7 @@ export function createPerform(context: PerformContext) {
             expectedVersion: need(op.expectedVersion),
           })
         default:
-          throw new Error(`perform: unexpected operation ${op.action}`)
+          throw new Error(`unreachable: perform got operation ${op.action}`)
       }
     }
 
@@ -114,10 +115,9 @@ export function createPerform(context: PerformContext) {
   ): Mutation | readonly Mutation[] {
     const o = context.object(object)
     if (o === undefined)
-      throw new TypeError(
-        `perform: unknown object "${object}". perform works on an object of ` +
-          `the catalog; pass an object name from the catalog, "<kind>.<name>" ` +
-          `(data.perform-unknown-object)`
+      throw new DataError(
+        "data.unknown-object",
+        what`perform got an object name that is not in the client catalog`
       )
     const performable = performableAction(action)
     // Перевірка виклику — раз, до мапи цілей: порожній вибір теж її проходить.

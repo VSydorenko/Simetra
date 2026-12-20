@@ -419,7 +419,9 @@ describe("the service parts of endHydration", () => {
     h.core.requestRights()
     await settle()
     const held = h.core.rights()
-    expect(() => h.core.hydrate(snapshot)).toThrow(TypeError)
+    expect(() => h.core.hydrate(snapshot)).toThrow(
+      expect.objectContaining({ code: "data.snapshot-subject-mismatch" })
+    )
     expect(h.core.rights()).toBe(held)
     expect(h.inspect.rowCount()).toBe(0)
   })
@@ -437,7 +439,7 @@ describe("the service parts of endHydration", () => {
     const h = build()
     expect(() =>
       h.core.hydrate({ ...snapshot, rights: { rightsVersion: V1 } })
-    ).toThrow(TypeError)
+    ).toThrow(expect.objectContaining({ code: "data.snapshot-invalid" }))
     expect(h.core.rights()).toBeUndefined()
     expect(h.inspect.rowCount()).toBe(0)
   })

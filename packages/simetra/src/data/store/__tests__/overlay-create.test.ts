@@ -642,7 +642,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(rowsOf(h.core).get(id)).toBeUndefined()
   })
 
-  it("throws a TypeError for creatorMember on an object that is not a root with a creator", () => {
+  it("throws data.creator-member-not-taken for creatorMember on an object that is not a root with a creator", () => {
     const h = harness()
     expect(() =>
       h.core.create(
@@ -650,10 +650,27 @@ describe("create with a client id (§7.1, invariant 19)", () => {
         { org: S, title: "x" },
         { creatorMember: { user: USER } }
       )
-    ).toThrow(TypeError)
+    ).toThrow(
+      expect.objectContaining({ code: "data.creator-member-not-taken" })
+    )
     expect(h.port.requests).toHaveLength(0)
     // Те саме створення без `creatorMember` викликач уже не помиляється.
     expect(() => h.core.create(TASK, { org: S, title: "x" })).not.toThrow()
+  })
+
+  it("names creatorMember and the attributes of the membership object for an unknown name inside it", () => {
+    const h = harness()
+    let message = ""
+    try {
+      h.core.create(ORG, {}, { creatorMember: { zzUnknown: 1 } })
+    } catch (error) {
+      expect(error).toMatchObject({ code: "data.unknown-attribute" })
+      message = (error as Error).message
+    }
+    expect(message).toContain("creatorMember")
+    expect(message).toContain(`${orgMember.kind}.${orgMember.name}`)
+    expect(message).not.toContain("zzUnknown")
+    for (const a of orgMember.attributes) expect(message).toContain(a.name)
   })
 })
 
@@ -887,9 +904,11 @@ describe("defaults (§7.1)", () => {
     expect(createWriter(h.core).defaults(TASK)).not.toHaveProperty("author")
   })
 
-  it("throws a TypeError for a name outside the catalog", () => {
+  it("throws data.unknown-object for a name outside the catalog", () => {
     const h = withCatalog()
     expect(h.core.defaults(TASK)).toBeDefined()
-    expect(() => h.core.defaults("Catalog.Nope")).toThrow(TypeError)
+    expect(() => h.core.defaults("Catalog.Nope")).toThrow(
+      expect.objectContaining({ code: "data.unknown-object" })
+    )
   })
 })
