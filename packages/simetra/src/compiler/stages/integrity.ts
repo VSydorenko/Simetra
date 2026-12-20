@@ -139,12 +139,14 @@ const REGISTER_TARGET_ROLES: ReadonlySet<ReferenceRole> =
 const DEFAULT_VALUE_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
   "attribute.ref",
   "constant.ref",
+  "component.parameterRef",
 ])
 
 /** Ролі резолвленого типового значення-перерахування (стадія 2). */
 const ENUM_DEFAULT_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
   "attribute.enumDefault",
   "constant.enumDefault",
+  "component.parameterEnumDefault",
 ])
 
 /**

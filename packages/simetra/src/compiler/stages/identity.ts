@@ -942,6 +942,7 @@ function resolveSources(
 const ENUM_DEFAULT_ROLES: Partial<Record<ReferenceRole, ReferenceRole>> = {
   "attribute.ref": "attribute.enumDefault",
   "constant.ref": "constant.enumDefault",
+  "component.parameterRef": "component.parameterEnumDefault",
 }
 
 /**

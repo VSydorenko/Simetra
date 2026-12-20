@@ -29,6 +29,19 @@ const COUNTERPARTY = "catalogs/Counterparty/Counterparty.meta.json"
 const RECORD_SUMMARY =
   "interface-components/RecordSummary/RecordSummary.meta.json"
 const SERVICE = "subsystems/Service/Service.meta.json"
+const COLOR = "enumerations/Color/Color.meta.json"
+
+/** Перерахування `Color` зі значеннями `Red`, `Blue`. */
+const color = () => ({
+  id: uuid(760),
+  kind: "Enumeration",
+  name: "Color",
+  physicalName: "color",
+  values: [
+    { id: uuid(761), name: "Red", physicalName: "red" },
+    { id: uuid(762), name: "Blue", physicalName: "blue" },
+  ],
+})
 
 const json = (files: ReadonlyMap<string, string>, path: string) =>
   JSON.parse(files.get(path)!) as Json
@@ -528,6 +541,37 @@ describe("references of the interface kinds to objects", () => {
     ).toEqual([`reference.unresolved ${PANEL} /readQueries/0/keyAttribute`])
   })
 
+  it("checks a Ref parameter default like an attribute default", async () => {
+    const parameter = (target: Json, defaultValue: string) =>
+      component({
+        parameters: { tint: { type: "Ref", ref: target, defaultValue } },
+      })
+    const enumeration = { kind: "Enumeration", name: "Color" }
+    expect(
+      await errorsOf({
+        [COLOR]: color(),
+        [PANEL]: parameter(enumeration, "Red"),
+      })
+    ).toEqual([])
+    expect(
+      await errorsOf({
+        [COLOR]: color(),
+        [PANEL]: parameter(enumeration, "Green"),
+      })
+    ).toEqual([
+      `reference.default-unknown-value ${PANEL} /parameters/tint/defaultValue`,
+    ])
+    // Посилання на таблицю не має літерала значення — як у реквізиту.
+    expect(
+      await errorsOf({
+        [PARTY]: party(undefined),
+        [PANEL]: parameter({ kind: "Catalog", name: "Party" }, "someone"),
+      })
+    ).toEqual([
+      `reference.default-to-table ${PANEL} /parameters/tint/defaultValue`,
+    ])
+  })
+
   it("checks the target of a Ref parameter like any value-type Ref", async () => {
     const parameter = (name: string) =>
       component({
@@ -800,6 +844,34 @@ describe("rename cascades into the presentation and the interface kinds", () => 
       object: { name: string }
     }[]
     expect(items[0]!.object.name).toBe("Customer")
+  })
+
+  it("renames an enumeration value named by a Ref parameter default", async () => {
+    const files = metaFiles({
+      "project.meta.json": project(),
+      [COLOR]: color(),
+      [PANEL]: {
+        id: uuid(730),
+        kind: "InterfaceComponent",
+        name: "Panel",
+        parameters: {
+          tint: {
+            type: "Ref",
+            ref: { kind: "Enumeration", name: "Color" },
+            defaultValue: "Red",
+          },
+        },
+      },
+    })
+    const after = await rename(
+      files,
+      { kind: "Enumeration", name: "Color", element: ["Red"] },
+      "Crimson"
+    )
+    const parameters = json(after, PANEL).parameters as {
+      tint: { defaultValue: string }
+    }
+    expect(parameters.tint.defaultValue).toBe("Crimson")
   })
 
   it("renames a nested subsystem", async () => {

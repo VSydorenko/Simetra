@@ -229,6 +229,8 @@ export type ReferenceRole =
   | "component.keyAttribute"
   /** `Ref` параметра компонента інтерфейсу. */
   | "component.parameterRef"
+  /** `defaultValue` `Ref`-параметра на перерахування — ім'я значення. */
+  | "component.parameterEnumDefault"
 
 export interface FoundReference {
   /** JSON Pointer (RFC 6901) на місце посилання у файлі. */
