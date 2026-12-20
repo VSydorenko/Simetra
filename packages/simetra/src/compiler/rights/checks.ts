@@ -32,11 +32,8 @@ import {
 } from "../diagnostics"
 import { PROJECT_FILE, objectKey, type ParsedObject } from "../stages/files"
 import { type ResolvedReference } from "../stages/identity"
-import {
-  hasScopeKeyUnique,
-  usersCatalogOf,
-  type ModelStageResult,
-} from "../stages/model"
+import { hasScopeKeyUnique, type ModelStageResult } from "../stages/model"
+import { usersCatalogOf } from "../stages/standard-targets"
 import { hasRootForeignKey } from "../stages/scope-root"
 import {
   bindingContract,

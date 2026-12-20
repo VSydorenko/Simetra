@@ -12,7 +12,7 @@ import type { Contracts } from "../contracts"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
 import { type ResolvedReference } from "../stages/identity"
-import { usersCatalogOf } from "../stages/model"
+import { usersCatalogOf } from "../stages/standard-targets"
 import { membershipOfScopeKind, type RightsCheckContext } from "./checks"
 import {
   customActionsOf,

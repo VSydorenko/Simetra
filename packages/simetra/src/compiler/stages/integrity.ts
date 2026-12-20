@@ -94,9 +94,9 @@ import {
   kindKeyColumns,
   mainTableIn,
   membershipUserOf,
-  usersCatalogOf,
   type ModelStageResult,
 } from "./model"
+import { usersCatalogOf } from "./standard-targets"
 
 /** NAMEDATALEN Postgres мінус завершальний нуль: довше ім'я БД мовчки обріже. */
 const MAX_IDENT_BYTES = 63

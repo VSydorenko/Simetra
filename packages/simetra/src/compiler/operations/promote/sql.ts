@@ -12,7 +12,10 @@ import {
   type StandardColumnDef,
 } from "simetra/model"
 import type { CompiledModel } from "../../compile"
-import { standardRefTargets, standardTargetRefs } from "../../stages/model"
+import {
+  standardRefTargets,
+  standardTargetRefs,
+} from "../../stages/standard-targets"
 import {
   compareStrings,
   diagnostic,
