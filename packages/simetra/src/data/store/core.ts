@@ -1,4 +1,4 @@
-import { DataError, count, ident, what } from "../errors"
+import { DataError, count, ident, namesOf, what } from "../errors"
 import { createAttempts, type AttemptEvent } from "./attempts"
 import {
   FILTER_IN_MAX,
@@ -740,9 +740,13 @@ export function limitsOf(
   }
   for (const [name, value] of Object.entries(limits)) {
     if (!Number.isSafeInteger(value) || value < 1) {
+      // Ім'я межі — ключ викликача: повторюємо лише ім'я з типових меж,
+      // невідоме ім'я не йде в `what` (правило (b), §5.6 «Текст»).
       throw new DataError(
         "data.limit-invalid",
-        what`limits.${ident(name)} is not a positive integer`
+        Object.hasOwn(DEFAULT_CORE_LIMITS, name)
+          ? what`limits.${ident(name)} is not a positive integer`
+          : what`limits names a limit that does not exist; limits: ${namesOf(Object.keys(DEFAULT_CORE_LIMITS).map((n) => ({ name: n })))}`
       )
     }
   }

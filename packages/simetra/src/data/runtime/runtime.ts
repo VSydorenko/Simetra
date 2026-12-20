@@ -19,7 +19,7 @@ import {
   serverFunctionPort,
 } from "../adapter"
 import { createWriter } from "../data-writer"
-import { DataError, count, ident, what } from "../errors"
+import { DataError, count, ident, namesOf, what } from "../errors"
 import { createCore, limitsOf } from "../store/core"
 import { createCoreSource, createReadLimiter } from "../store/source"
 import {
@@ -294,12 +294,14 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   const { transport, subject, onSessionChanged } = options
   // Усі перевірки — до першої фабрики адаптера: відмова створення не лишає
   // по собі адаптерів із побічними діями.
+  // Невідоме ім'я викликача в `what` не повторюється: лише перелік каталогу.
+  const known = namesOf([...index.byRef.keys()].map((n) => ({ name: n })))
   const overrides = Object.entries(options.sources?.override ?? {})
   for (const [name] of overrides) {
     if (!index.byRef.has(name)) {
       throw new DataError(
         "data.unknown-object",
-        what`sources.override: unknown object ${ident(name)}`
+        what`sources.override: a name that is not an object of the catalog; objects: ${known}`
       )
     }
   }
@@ -309,7 +311,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     if (entry === undefined) {
       throw new DataError(
         "data.unknown-object",
-        what`residency: unknown object ${ident(name)}`
+        what`residency: a name that is not an object of the catalog; objects: ${known}`
       )
     }
     if (strategy !== "full" && strategy !== "window") {
