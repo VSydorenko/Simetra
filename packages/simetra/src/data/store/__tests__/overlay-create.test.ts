@@ -621,6 +621,21 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     // Те саме створення без `creatorMember` викликач уже не помиляється.
     expect(() => h.core.create(TASK, { org: S, title: "x" })).not.toThrow()
   })
+
+  it("names creatorMember and the attributes of the membership object for an unknown name inside it", () => {
+    const h = harness()
+    let message = ""
+    try {
+      h.core.create(ORG, {}, { creatorMember: { zzUnknown: 1 } })
+    } catch (error) {
+      expect(error).toMatchObject({ code: "data.unknown-attribute" })
+      message = (error as Error).message
+    }
+    expect(message).toContain("creatorMember")
+    expect(message).toContain(`${orgMember.kind}.${orgMember.name}`)
+    expect(message).not.toContain("zzUnknown")
+    for (const a of orgMember.attributes) expect(message).toContain(a.name)
+  })
 })
 
 describe("create of a scope kind root (§7.1, ruling 05.12)", () => {

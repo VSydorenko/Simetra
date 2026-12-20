@@ -2756,16 +2756,21 @@ export function createOverlay(deps: {
   /**
    * The caller error of a name outside the catalog in `values`. The unknown
    * name is the caller's and is never repeated: `what` lists the attributes
-   * the object (or the section) declares.
+   * the object (or the section) declares. A name inside `creatorMember` is
+   * judged against the membership object: `membership` names it and lists
+   * its attributes instead.
    */
   function unknownAttribute(
     action: "create" | "update" | "addLine" | "updateLine" | "removeLine",
     object: Ident,
-    attributes: readonly { readonly name: string }[]
+    attributes: readonly { readonly name: string }[],
+    membership?: CatalogEntry
   ): DataError<"data.unknown-attribute"> {
     return new DataError(
       "data.unknown-attribute",
-      what`${ident(action)} on ${object}: values name a field that is not an attribute; attributes: ${namesOf(attributes)}`
+      membership === undefined
+        ? what`${ident(action)} on ${object}: values name a field that is not an attribute; attributes: ${namesOf(attributes)}`
+        : what`${ident(action)} on ${object}: creatorMember names a field that is not an attribute of the membership object ${ident(`${membership.kind}.${membership.name}`)}; attributes: ${namesOf(membership.attributes)}`
     )
   }
 
@@ -3050,15 +3055,24 @@ export function createOverlay(deps: {
         values,
         ...(creatorMember === undefined ? {} : { creatorMember }),
       })
-      if (!mapped.ok && "unknown" in mapped)
-        throw unknownAttribute("create", on, o.entry.attributes)
-      refuseUnwritable("create", on, o.entry, values)
       // Запис членства творця T3 звіряє з грантом вставки довідника членства
       // так само, як `values` (`operationFits`): те саме правило.
       const membership =
         o.entry.creatorMembership === undefined
           ? undefined
           : index.byId.get(o.entry.creatorMembership)
+      if (!mapped.ok && "unknown" in mapped)
+        // Невідоме ім'я всередині `creatorMember` — з довідника членства,
+        // тож текст називає його, а не `values` кореня.
+        throw unknownAttribute(
+          "create",
+          on,
+          o.entry.attributes,
+          mapped.unknown.object === o.entry.creatorMembership
+            ? membership
+            : undefined
+        )
+      refuseUnwritable("create", on, o.entry, values)
       if (creatorMember !== undefined && membership !== undefined)
         refuseUnwritable(
           "create",
