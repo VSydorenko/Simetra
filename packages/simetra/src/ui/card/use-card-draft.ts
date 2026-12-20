@@ -83,7 +83,13 @@ export interface CardDraft {
   readonly serverRead: boolean
   /** «Overwrite» is allowed now. */
   readonly canOverwrite: boolean
-  /** «Retry» is allowed now. */
+  /**
+   * `failed`: the shown mutation offers «Retry» — the core gave it `retry`,
+   * or the refusal left it outside the journal (`refused`, `dropped`).
+   * Without it a host shows no «Retry».
+   */
+  readonly offersRetry: boolean
+  /** «Retry» is allowed now: {@link offersRetry} and the write guard. */
   readonly canRetry: boolean
   /** Records an edit; `error` is the codec refusal of the input, if any. */
   setValue(field: string, value: unknown, error?: CommandError): void
@@ -92,8 +98,9 @@ export interface CardDraft {
   /** `conflict`: a new save based on the current server row; only while {@link canOverwrite}. */
   overwrite(): void
   /**
-   * `failed`: the mutation's `retry`, or a new save when the refusal left no
-   * mutation in the journal; only while {@link canRetry}.
+   * `failed`: the mutation's `retry`, or a new save with the same base when
+   * the refusal left the mutation outside the journal (`refused`,
+   * `dropped`); only while {@link canRetry}.
    */
   retry(): void
   /** Drops the draft and cancels the own mutation; one frame back to the confirmed row. */
@@ -160,6 +167,17 @@ function draftState(status: Shown | undefined): CardDraftState {
     default:
       return status.state
   }
+}
+
+/**
+ * Whether the shown mutation offers «Retry»: by its T4 shape only, no error
+ * code (ADR-0138, ЗП-1). Its own `retry` is the core's answer; a refusal
+ * outside the journal has no mutation to repeat, so the draft sends anew.
+ */
+function offersRetry(status: Shown | undefined): boolean {
+  if (status === undefined) return false
+  if ("retry" in status) return status.retry !== undefined
+  return status.state === "refused" || status.state === "dropped"
 }
 
 const freshMeta = (generation: number): DraftMeta => ({
@@ -321,8 +339,8 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
       if (next !== undefined) track(next, meta.current.sent)
       return
     }
-    // Відмова до журналу (`data.journal-full`) чи стерта мутація повтору не
-    // мають: повтор — нова спроба з тією самою базою.
+    // Сюди веде лише мутація поза журналом (`refused`, `dropped`): `canRetry`
+    // уже відсіяв `failed` без `retry`. Повтор — нова спроба з тією самою базою.
     const base = meta.current.base
     if (base !== undefined) send(base)
   }, [track, send])
@@ -386,7 +404,8 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     (fromRow || (base !== undefined && live.version > base))
   // «Перезаписати» шле правки чернетки: без них перезаписувати нічого.
   const canOverwrite = serverRead && canWrite && dirty
-  const canRetry = state === "failed" && canWrite
+  const retryOffered = state === "failed" && offersRetry(status)
+  const canRetry = retryOffered && canWrite
   allowed.current = { save: canSave, overwrite: canOverwrite, retry: canRetry }
 
   return {
@@ -400,6 +419,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     canSave,
     serverRead,
     canOverwrite,
+    offersRetry: retryOffered,
     canRetry,
     setValue,
     save,
