@@ -250,7 +250,7 @@ export const runState = {
    * Закріплений прогін О2/О3 детермінований: джитер ядра (`Math.random`: перемикання
    * епохи, хвиля приєднання) іде з генератора, що стартує однаково в кожному прогоні.
    */
-  pinnedRandom: false,
+  pinnedRandom: false as boolean | number,
 }
 
 /**
@@ -291,7 +291,7 @@ export async function runModel(
   const held: { core?: CoreSession; reads?: ReadCollector } = {}
   runInterval = intervalMs
   const realRandom = Math.random
-  if (runState.pinnedRandom) Math.random = seededRandom()
+  if (runState.pinnedRandom) Math.random = seededRandom(runState.pinnedRandom)
   try {
     await runModelOn(
       steps,

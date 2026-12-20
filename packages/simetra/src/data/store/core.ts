@@ -1759,8 +1759,11 @@ export function createCore(options: {
     },
     remove(scope, o, key, readEpoch) {
       if (defects.has("absent-row-ignored")) return
+      const held = o.rows.get(key) !== undefined
       o.rows.remove(scope, key, readEpoch)
-      rowViews.touch(o.name, key)
+      // Ключ без запису лишає лише надгробок: показаного рядка вигляди не
+      // мають, а рух ревізії без зміни перечитував би їх без кінця.
+      if (held) rowViews.touch(o.name, key)
       // Перехід у `removed` стирає поля мутації ключа тим самим `commit`.
       if (o.rows.get(key)?.removed !== undefined) overlay.erase(o.name, key)
       // `removed` стирає й рядки ТЧ власника (§6.2, правило 5); власник без

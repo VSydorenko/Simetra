@@ -468,6 +468,42 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
 
+  // #897, ціна надгробка (б): доказ відсутності ключа без запису (стара
+  // репліка), застосований після старту створення, лишає надгробок — власний
+  // запис осідає без рядка, а рядок сервера показує наступне читання ключа.
+  it("an absence proof of the created key after the start keeps the row out until the next read", async () => {
+    const h = harness()
+    const [all] = await opened(h, [full()])
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    const { epochs } = coreInternals(h.core)
+    h.core.commit(
+      (w) => w.apply(TASK, { rows: [], absent: [id] }, epochs.next(), null),
+      h.core.token()
+    )
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+    expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
+    // Читання після доказу: системне перечитування списку підказує новий
+    // рядок, вигляд ключа показує рядок сервера.
+    await h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    expect(all!.handle.getSnapshot().hasNewRows).toBe(true)
+    const byKey = h.core.view({ kind: "keys", object: TASK, keys: [id] })
+    watch(byKey)
+    await settle()
+    expect(byKey.getSnapshot().rows[0]).toMatchObject({
+      key: id,
+      state: "synced",
+      values: { title: "new" },
+    })
+  })
+
   // Версії різних епох не порівнянні (Рд24): відповідь іншої епохи версій,
   // ніж поточна епоха сесії, не пишеться й не стає ні в який вигляд
   // (відоме обмеження П4-B §8.6 — рядок покаже наступне читання).
