@@ -1171,8 +1171,11 @@ describe("the table of refusals of a write (§7.3)", () => {
       await settle()
       const view = rowOf(card)
       expect(view.state).toBe(shownState ?? state)
-      expect(mutationOf(view)!.state).toBe(state)
-      expect(mutationOf(view)).toMatchObject({ error })
+      const member = mutationOf(view)!
+      expect(member.state).toBe(state)
+      // Кожен стан таблиці несе помилку; `pending` тут — дефект.
+      if (member.state === "pending") throw new Error("a refused pending")
+      expect(member.error).toEqual(error)
       expect(
         Object.keys(mutationOf(view)!)
           .filter((k) => k !== "id" && k !== "state" && k !== "error")
