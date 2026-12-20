@@ -8,7 +8,7 @@ export type AcceptResult =
   { ok: true } | { ok: false; code: string; fate: WriteFate }
 
 /** Доля з відповіді; відсутня чи чужа (проксі, обірване тіло) — `unknown`. */
-function fateOf(value: unknown): WriteFate {
+function answerFate(value: unknown): WriteFate {
   return (WRITE_FATES as readonly unknown[]).includes(value)
     ? (value as WriteFate)
     : "unknown"
@@ -62,6 +62,6 @@ export async function acceptFromFragment(
   return {
     ok: false,
     code: typeof body?.code === "string" ? body.code : "command.internal",
-    fate: fateOf(body?.fate),
+    fate: answerFate(body?.fate),
   }
 }

@@ -2,7 +2,11 @@
 // файл Server Function потрапляє в клієнтський граф, а ця логіка тягне `auth`
 // і рантайм.
 import { CommandFailure, type WriteFate } from "simetra/model"
-import type { AcceptedInvitation, Workspace } from "simetra/server"
+import {
+  thrownFate,
+  type AcceptedInvitation,
+  type Workspace,
+} from "simetra/server"
 import { guardRequest } from "./request-guard"
 import { requestContextOf } from "./request-context"
 import { getRuntime } from "./runtime"
@@ -78,9 +82,7 @@ export async function handleAcceptInvitation(
     // Долю ставить межа рантайму; виняток без неї доказу не має — `unknown`.
     return {
       ...failure(error),
-      fate:
-        (error instanceof CommandFailure ? error.error.fate : undefined) ??
-        "unknown",
+      fate: thrownFate(error),
     }
   }
 }
