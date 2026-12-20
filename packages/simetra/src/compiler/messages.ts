@@ -1255,6 +1255,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Залиште лише операції, що відрізняються від базової форми; зведіть повторні settings в одну операцію і скоротіть довгі рядки.",
     },
   },
+  "formLayer.add-source": {
+    en: () =>
+      "A form layer operation add must name exactly one source, and it names none or several",
+    uk: () =>
+      "Операція add шару налаштувань форми має називати рівно одне джерело, а називає жодного чи кілька",
+    hint: {
+      en: "Keep exactly one of attribute (the id of a model element), relatedList ({ object, attribute }: the object UUID and the id of its reference attribute) or component (the UUID of an InterfaceComponent object).",
+      uk: "Залиште рівно один з ключів: attribute (id елемента моделі), relatedList ({ object, attribute }: UUID об'єкта й id його реквізиту-посилання) або component (UUID об'єкта InterfaceComponent).",
+    },
+  },
   "command.target": {
     en: () =>
       "An interface command has a wrong set of keys: it names exactly one of action, handler and standard",

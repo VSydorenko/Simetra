@@ -14,6 +14,7 @@ export const FORM_LAYER_VALUES_MAX = 50
 export const FORM_LAYER_STRING_MAX = 1000
 
 const ruleLimits = "formLayer.limits" satisfies SchemaRule
+const ruleAddSource = "formLayer.add-source" satisfies SchemaRule
 
 const valuesSchema = z.record(z.string(), jsonScalarSchema)
 
@@ -36,58 +37,71 @@ export type FormLayerOperation =
   | { op: "move"; element: string; into?: string; after?: string }
   | { op: "collapse"; element: string; value: boolean }
   | { op: "settings"; element: string; values: Record<string, JsonScalar> }
-  | ({
+  | {
       op: "add"
       id: string
       into?: string
       after?: string
       values?: Record<string, JsonScalar>
-    } & (
-      | { attribute: string }
-      | { relatedList: { object: string; attribute: string } }
-      | { component: string }
-    ))
+      // Рівно один з трьох ключів джерела (правило `formLayer.add-source`).
+      attribute?: string
+      relatedList?: { object: string; attribute: string }
+      component?: string
+    }
 
 export type FormLayer = {
   version: typeof FORM_LAYER_VERSION
   operations: FormLayerOperation[]
 }
 
-// Джерело `add` — взаємовиключні ключі, як `ref`/`allowedTypes`.
-const addSchemas = [
-  z.strictObject({ ...addBase, attribute: elementIdSchema }),
-  z.strictObject({
+// Джерело `add` — взаємовиключні ключі, як `ref`/`allowedTypes`. Один варіант
+// дискримінатора з необов'язковими ключами й правилом «рівно один»: так помилка
+// в будь-якій операції лишається точною (шлях і код), а не `invalid_union`.
+const addSchema = z
+  .strictObject({
     ...addBase,
-    relatedList: z.strictObject({
-      object: metadataIdSchema,
-      attribute: elementIdSchema,
-    }),
-  }),
-  z.strictObject({ ...addBase, component: metadataIdSchema }),
-] as const
+    attribute: elementIdSchema.optional(),
+    relatedList: z
+      .strictObject({
+        object: metadataIdSchema,
+        attribute: elementIdSchema,
+      })
+      .optional(),
+    component: metadataIdSchema.optional(),
+  })
+  .superRefine((operation, ctx) => {
+    const given = [
+      operation.attribute,
+      operation.relatedList,
+      operation.component,
+    ].filter((source) => source !== undefined).length
+    if (given !== 1) {
+      ctx.addIssue({
+        code: "custom",
+        message: `add names ${given} sources instead of exactly one of attribute, relatedList, component`,
+        params: { rule: ruleAddSource },
+      })
+    }
+  })
 
-// Дискримінатор `op` у `discriminatedUnion` має бути в кожного варіанта, а
-// `add` має три варіанти джерела — тож вони йдуть окремими гілками об'єднання.
-const operationSchema = z.union([
-  z.discriminatedUnion("op", [
-    z.strictObject({ op: z.literal("hide"), element: elementIdSchema }),
-    z.strictObject({
-      op: z.literal("move"),
-      element: elementIdSchema,
-      ...placement,
-    }),
-    z.strictObject({
-      op: z.literal("collapse"),
-      element: elementIdSchema,
-      value: z.boolean(),
-    }),
-    z.strictObject({
-      op: z.literal("settings"),
-      element: elementIdSchema,
-      values: valuesSchema,
-    }),
-  ]),
-  ...addSchemas,
+const operationSchema = z.discriminatedUnion("op", [
+  z.strictObject({ op: z.literal("hide"), element: elementIdSchema }),
+  z.strictObject({
+    op: z.literal("move"),
+    element: elementIdSchema,
+    ...placement,
+  }),
+  z.strictObject({
+    op: z.literal("collapse"),
+    element: elementIdSchema,
+    value: z.boolean(),
+  }),
+  z.strictObject({
+    op: z.literal("settings"),
+    element: elementIdSchema,
+    values: valuesSchema,
+  }),
+  addSchema,
 ])
 
 /**

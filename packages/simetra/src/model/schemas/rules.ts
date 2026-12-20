@@ -53,6 +53,7 @@ export const SCHEMA_RULES = [
   "form.nesting",
   "form.limits",
   "formLayer.limits",
+  "formLayer.add-source",
   "command.target",
   "command.mark",
 ] as const

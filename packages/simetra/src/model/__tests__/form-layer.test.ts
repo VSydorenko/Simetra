@@ -55,29 +55,117 @@ describe("form layer operations", () => {
     expect(issuesOf(layer())).toEqual([])
   })
 
-  it.each<[string, unknown]>([
-    ["unknown operation", { op: "rename", element: A }],
-    ["unknown key of a known operation", { op: "hide", element: A, x: 1 }],
-    ["hide without element", { op: "hide" }],
-    ["element not an id", { op: "hide", element: "name" }],
-    ["collapse without value", { op: "collapse", element: A }],
+  // Точна помилка: шлях і код issue, а не лише факт відмови.
+  const pathAndCode = (operation: unknown) =>
+    issuesOf(layer(operation)).map((i) => ({
+      path: i.path.join("."),
+      code: i.code,
+    }))
+
+  it.each<[string, unknown, string, string]>([
     [
-      "settings with an object value",
-      { op: "settings", element: A, values: { k: {} } },
+      "a name instead of an id in hide",
+      { op: "hide", element: "name" },
+      "operations.0.element",
+      "invalid_union",
     ],
-    ["add with no source", { op: "add", id: B }],
-    ["add with two sources", { op: "add", id: B, attribute: A, component: C }],
+    [
+      "a bad into in move",
+      { op: "move", element: A, into: "x" },
+      "operations.0.into",
+      "invalid_union",
+    ],
+    [
+      "a bad after in move",
+      { op: "move", element: A, after: "x" },
+      "operations.0.after",
+      "invalid_union",
+    ],
+    [
+      "an unknown operation",
+      { op: "rename", element: A },
+      "operations.0.op",
+      "invalid_union",
+    ],
+    [
+      "an unknown key",
+      { op: "hide", element: A, x: 1 },
+      "operations.0",
+      "unrecognized_keys",
+    ],
+    [
+      "collapse without value",
+      { op: "collapse", element: A },
+      "operations.0.value",
+      "invalid_type",
+    ],
+    [
+      "an object value",
+      { op: "settings", element: A, values: { k: {} } },
+      "operations.0.values.k",
+      "invalid_union",
+    ],
+    [
+      "add without id",
+      { op: "add", component: C },
+      "operations.0.id",
+      "invalid_type",
+    ],
     [
       "add with an uppercase id",
       { op: "add", id: B.toUpperCase(), component: C },
+      "operations.0.id",
+      "custom",
     ],
-    ["add without id", { op: "add", component: C }],
     [
-      "add related list with an extra key",
-      { op: "add", id: B, relatedList: { object: C, attribute: A, x: 1 } },
+      "a bad attribute source",
+      { op: "add", id: B, attribute: "name" },
+      "operations.0.attribute",
+      "invalid_union",
     ],
-  ])("rejects %s", (_, operation) => {
-    expect(issuesOf(layer(operation)).length).toBeGreaterThan(0)
+    [
+      "a bad component source",
+      { op: "add", id: B, component: "x" },
+      "operations.0.component",
+      "invalid_format",
+    ],
+    [
+      "a bad related list object",
+      { op: "add", id: B, relatedList: { object: "x", attribute: A } },
+      "operations.0.relatedList.object",
+      "invalid_format",
+    ],
+    [
+      "a related list extra key",
+      { op: "add", id: B, relatedList: { object: C, attribute: A, x: 1 } },
+      "operations.0.relatedList",
+      "unrecognized_keys",
+    ],
+  ])("rejects %s", (_, operation, path, code) => {
+    expect(pathAndCode(operation)).toEqual([{ path, code }])
+  })
+
+  it.each<[string, unknown]>([
+    ["no source", { op: "add", id: B }],
+    ["two sources", { op: "add", id: B, attribute: A, component: C }],
+    [
+      "three sources",
+      {
+        op: "add",
+        id: B,
+        attribute: A,
+        component: C,
+        relatedList: { object: C, attribute: A },
+      },
+    ],
+  ])("rejects add with %s by formLayer.add-source", (_, operation) => {
+    const issues = issuesOf(layer(operation))
+    expect(issues).toHaveLength(1)
+    expect(issues[0]).toMatchObject({
+      code: "custom",
+      path: ["operations", 0],
+      params: { rule: "formLayer.add-source" },
+    })
   })
 
   it("reports an unknown key as unrecognized_keys", () => {
@@ -128,6 +216,17 @@ describe("form layer limits", () => {
     ).toEqual(["formLayer.limits"])
     expect(
       rulesOf(layer({ op: "settings", element: A, values: { [long]: 1 } }))
+    ).toEqual(["formLayer.limits"])
+  })
+
+  it("reports only the limit when over-limit operations are also invalid", () => {
+    const bad = { op: "hide", element: "name" }
+    expect(
+      rulesOf(layer(...Array(FORM_LAYER_OPERATIONS_MAX + 1).fill(bad)))
+    ).toEqual(["formLayer.limits"])
+    const long = "x".repeat(FORM_LAYER_STRING_MAX + 1)
+    expect(
+      rulesOf(layer({ op: "add", id: "bad", values: { k: long } }))
     ).toEqual(["formLayer.limits"])
   })
 
