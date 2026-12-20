@@ -1,4 +1,4 @@
-import { DataError } from "../errors"
+import { DataError, ident, what, type Ident } from "../errors"
 import type {
   DroppedError,
   Mutation,
@@ -38,13 +38,13 @@ export const statusSourceOf = (
 ): MutationStatusSource | undefined => sources.get(mutation)
 
 /** The status source of a mutation, or the caller error of a foreign object. */
-function sourceOf(mutation: Mutation, call: string): MutationStatusSource {
+function sourceOf(mutation: Mutation, call: Ident): MutationStatusSource {
   const source = sources.get(mutation)
   // Текст не описує аргумент: чужий об'єкт може нести що завгодно (§5.6).
   if (source === undefined)
     throw new DataError(
       "data.not-a-mutation",
-      `${call} got an object that no data writer returned`
+      what`${call} got an object that no data writer returned`
     )
   return source
 }
@@ -55,7 +55,7 @@ function sourceOf(mutation: Mutation, call: string): MutationStatusSource {
  * object no data writer returned.
  */
 export const mutationStatus = (mutation: Mutation): MutationStatus =>
-  sourceOf(mutation, "mutationStatus").status()
+  sourceOf(mutation, ident("mutationStatus")).status()
 
 /**
  * Calls `listener` with the new status of a mutation each time it changes
@@ -66,7 +66,7 @@ export function onMutationStatus(
   mutation: Mutation,
   listener: (status: MutationStatus) => void
 ): () => void {
-  const source = sourceOf(mutation, "onMutationStatus")
+  const source = sourceOf(mutation, ident("onMutationStatus"))
   // Джерело кличе на кожен `commit`; змінений стан — інший об'єкт.
   let last = source.status()
   return source.subscribe(() => {

@@ -5,7 +5,7 @@ import {
   type Operation,
   type StandardAction,
 } from "simetra/model"
-import { DataError } from "../errors"
+import { DataError, ident, what } from "../errors"
 import type { Values } from "./types"
 
 // Приватний для модуля символ бренду: пакет команди може зробити лише
@@ -101,49 +101,27 @@ export const MARK_COLUMN: string = (() => {
 
 const VOCABULARY = new Set<string>(STANDARD_ACTIONS)
 
-const refuse = (code: string, text: string): never => {
-  throw new TypeError(`${text} (${code})`)
-}
-
 /**
- * Looks an action name up in {@link WRITER_ACTIONS}; throws a `TypeError` for
- * a name the writer does not perform.
+ * Looks an action name up in {@link WRITER_ACTIONS}; throws a `DataError`
+ * (`data.perform-*`) for a name the writer does not perform.
  */
 export function performableAction(name: string): PerformableAction {
   if (!VOCABULARY.has(name))
-    return refuse(
+    throw new DataError(
       "data.perform-unknown-action",
-      `perform: "${name}" is not a standard action. A writer performs only ` +
-        `${performable().join(", ")}; custom actions arrive with #816. ` +
-        `Pass one of ${performable().join(", ")}`
+      what`perform got the action ${ident(name)}, which is not a standard action`
     )
   const row: ActionRow = WRITER_ACTIONS[name as StandardAction]
   if ("performs" in row) return name as PerformableAction
   if (row.refuses === "delete-pending")
-    return refuse(
+    throw new DataError(
       "data.perform-delete-pending",
-      `perform: "delete" is not available yet. The writer performs delete ` +
-        `after #208; use a mark with perform("markDeletion") until then`
+      what`perform got the action delete, which the writer does not perform yet`
     )
-  return refuse(
+  throw new DataError(
     "data.perform-not-performable",
-    `perform: the writer does not perform "${name}". It performs only ` +
-      `${performable().join(", ")}; ${notPerformableFix(name)}`
+    what`perform got the action ${ident(name)}, which the writer does not perform`
   )
-}
-
-// Виправлення називає, що робити споживачу, а не внутрішню віху: для `post`
-// і `unpost` записувача проведення ще немає, решта — не команди записувача.
-function notPerformableFix(name: string): string {
-  if (name === "post" || name === "unpost")
-    return `"${name}" is run by a posting writer that does not exist yet; post the document on the server or through another entry if you have one, otherwise wait for it`
-  if (name === "read")
-    return `"read" is not a command: read rows through a view (core.view), not perform`
-  return `"${name}" is not a command of the writer and has no writer entry; the writer never performs it`
-}
-
-function performable(): string[] {
-  return STANDARD_ACTIONS.filter((a) => "performs" in WRITER_ACTIONS[a])
 }
 
 const isNew = (
@@ -159,10 +137,9 @@ const isRow = (value: unknown): boolean =>
 const markOf = (payload: CommandPayload): boolean => {
   const mark = payload.mark
   if (typeof mark !== "boolean")
-    return refuse(
+    throw new DataError(
       "data.perform-mark-required",
-      `perform: "markDeletion" needs the direction of the mark. Pass ` +
-        `payload { mark: true } to mark or { mark: false } to unmark`
+      what`perform of markDeletion has no boolean mark in the payload`
     )
   return mark
 }
@@ -171,7 +148,7 @@ const markOf = (payload: CommandPayload): boolean => {
  * The checks of one call, made once for the whole call (also for an empty
  * selection): the form of the target (a selection only for a row action, each
  * element a row), the payload (an object or `undefined`), the direction of
- * the mark and the unsupported `tabularSections`. Throws a `TypeError` (`data.perform-<case>`).
+ * the mark and the unsupported `tabularSections`. Throws a `DataError` (`data.perform-<case>`).
  */
 export function checkCall(
   action: PerformableAction,
@@ -186,10 +163,9 @@ export function checkCall(
       rawPayload === null ||
       Array.isArray(rawPayload))
   )
-    refuse(
+    throw new DataError(
       "data.perform-payload-invalid",
-      `perform: "${action}" got a payload that is not an object. The payload ` +
-        `is an object or undefined; pass { values } or { mark } (or omit it)`
+      what`perform of ${ident(action)} got a payload that is not an object`
     )
   const payload = (rawPayload ?? {}) as CommandPayload
   const wanted = WRITER_ACTIONS[action].performs
@@ -199,13 +175,9 @@ export function checkCall(
       ? typeof target === "object" && target !== null && "new" in target
       : isRow(target)
   if (!fits)
-    refuse(
+    throw new DataError(
       "data.perform-target-mismatch",
-      `perform: "${action}" does not take this target. ${
-        wanted === "new"
-          ? `"create" takes only { new: true }`
-          : `"${action}" takes only a row { key, expectedVersion } or a selection of rows`
-      }; pass the target of that form`
+      what`perform of ${ident(action)} does not take this target`
     )
   if (action === "markDeletion") markOf(payload)
   else refuseTabular(action, payload)
@@ -213,8 +185,8 @@ export function checkCall(
 
 /**
  * Builds the package of a command, validating the action against its target
- * and payload ({@link checkCall}). Throws a `TypeError` (`data.perform-<case>`)
- * for a caller error and `DataError` `data.version-required` for a bad
+ * and payload ({@link checkCall}). Throws a `DataError` (`data.perform-<case>`)
+ * for a caller error and `data.version-required` for a bad
  * `expectedVersion`, before the `noop` decision, so the answer does not depend
  * on the row.
  */
@@ -243,7 +215,7 @@ export function commandPackage(input: {
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)
     throw new DataError(
       "data.version-required",
-      `${action} on ${object.kind}.${object.name} has no valid expectedVersion`
+      what`${ident(action)} on ${ident(object.kind)}.${ident(object.name)} has no valid expectedVersion`
     )
   if (action === "update")
     return seal([
@@ -267,13 +239,14 @@ export function commandPackage(input: {
   ])
 }
 
-function refuseTabular(action: string, payload: CommandPayload): void {
+function refuseTabular(
+  action: PerformableAction,
+  payload: CommandPayload
+): void {
   if (payload.tabularSections !== undefined)
-    refuse(
+    throw new DataError(
       "data.perform-tabular-sections-pending",
-      `perform: "${action}" does not take tabularSections yet. Tabular ` +
-        `sections are written as a full array after #806; until then send ` +
-        `line deltas with addLine, updateLine and removeLine`
+      what`perform of ${ident(action)} got tabularSections in the payload`
     )
 }
 

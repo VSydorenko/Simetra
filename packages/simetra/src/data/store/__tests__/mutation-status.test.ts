@@ -1,6 +1,6 @@
 import type { CommandError } from "simetra/model"
 import { describe, expect, expectTypeOf, it, vi } from "vitest"
-import { DataError } from "../../errors"
+import { DataError, what } from "../../errors"
 import {
   leave,
   mutationStatus,
@@ -452,8 +452,8 @@ describe("mutationStatus and onMutationStatus without React (§5.3)", () => {
 describe("the error of refused and dropped: the closed set of §5.2 in the type", () => {
   type Refused = Extract<MutationStatus, { state: "refused" }>["error"]
   type Dropped = Extract<MutationStatus, { state: "dropped" }>["error"]
-  const erased = new DataError("data.mutation-erased", "A test erasure")
-  const full = new DataError("data.journal-full", "A test refusal")
+  const erased = new DataError("data.mutation-erased", what`A test erasure`)
+  const full = new DataError("data.journal-full", what`A test refusal`)
   const busy: CommandError = { code: "command.busy" }
 
   it("refused: data.journal-full or the close error, nothing else", () => {

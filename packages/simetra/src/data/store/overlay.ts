@@ -9,7 +9,7 @@ import {
   type Operation,
   type Reconciliation,
 } from "simetra/model"
-import { DataError } from "../errors"
+import { DataError, count as countOf, ident, what, type What } from "../errors"
 import {
   closedError,
   closedMutation,
@@ -983,10 +983,10 @@ export function createOverlay(deps: {
   }
 
   /** A mutation refused by the full journal: `refused`, never sent. */
-  const journalFull = (what: string): Mutation =>
+  const journalFull = (text: What): Mutation =>
     settledMutation(nextMutationId(), {
       ok: false,
-      error: new DataError("data.journal-full", what),
+      error: new DataError("data.journal-full", text),
     })
 
   /** The erasure error: names the action and object of the entry, never its key. */
@@ -996,8 +996,8 @@ export function createOverlay(deps: {
     new DataError(
       "data.mutation-erased",
       entry === undefined
-        ? "A mutation was erased before it started"
-        : `${entry.action} on ${entry.object} was erased before it started`
+        ? what`A mutation was erased before it started`
+        : what`${ident(entry.action)} on ${ident(entry.object)} was erased before it started`
     )
 
   /**
@@ -1014,7 +1014,7 @@ export function createOverlay(deps: {
     return admitted.condition === "closed"
       ? closedMutation(session.closed ?? "disposed")
       : journalFull(
-          `${action} on ${object} was refused: the journal holds ${deps.journalMax} mutations`
+          what`${ident(action)} on ${ident(object)} was refused: the journal holds ${countOf(deps.journalMax)} mutations`
         )
   }
 
@@ -2829,7 +2829,7 @@ export function createOverlay(deps: {
     )
       throw new DataError(
         "data.tabular-incomplete",
-        `${action} on ${object}.${section} needs the full section, which is neither held nor complete`
+        what`${ident(action)} on ${ident(object)}.${ident(section)} needs the full section, which is neither held nor complete`
       )
     const sent = Object.freeze({ ...values })
     const delta: LineDelta = Object.freeze({ section, line })
@@ -2883,7 +2883,7 @@ export function createOverlay(deps: {
       )
         throw new DataError(
           "data.version-required",
-          `update on ${object} has no valid expectedVersion`
+          what`update on ${ident(object)} has no valid expectedVersion`
         )
       // Ім'я поза каталогом — дефект викликача: синхронно, до журналу й
       // транспорту, а не відмовою `settled`. Значення, що не кодується, —
@@ -3051,7 +3051,7 @@ export function createOverlay(deps: {
       )
         throw new DataError(
           "data.version-required",
-          `markDeletion on ${object} has no valid expectedVersion`
+          what`markDeletion on ${ident(object)} has no valid expectedVersion`
         )
       const mapped = operationToWire(index, {
         action: "markDeletion",

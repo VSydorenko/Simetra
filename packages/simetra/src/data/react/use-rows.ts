@@ -1,6 +1,6 @@
 import { useMemo } from "react"
 import type { Filter, OrderBy } from "simetra/model"
-import type { DataError } from "../errors"
+import type { DataError, DataStateCode } from "../errors"
 import type { CommandError } from "simetra/model"
 import type {
   CloseReason,
@@ -24,7 +24,7 @@ export interface UseRowsInput {
 export interface UseRowsResult {
   readonly rows: readonly RowView[]
   readonly status: ViewSnapshot["status"]
-  readonly error?: CommandError | DataError
+  readonly error?: CommandError | DataError<DataStateCode>
   readonly reason?: CloseReason | "access-changed"
   readonly strategy?: "full" | "window"
   readonly truncated?: boolean

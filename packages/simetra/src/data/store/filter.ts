@@ -16,7 +16,7 @@ import {
   type FilterOperator,
   type OrderBy,
 } from "simetra/model"
-import { DataError } from "../errors"
+import { DataError, what } from "../errors"
 import type { Values } from "./types"
 
 /*
@@ -265,7 +265,7 @@ const refuse = (path: string, reason?: string): never => {
 const unsupported = (): never => {
   throw new DataError(
     "data.unsupported-predicate",
-    "The filter holds a node, an operator or an attribute the evaluator does not know"
+    what`The filter holds a node, an operator or an attribute the evaluator does not know`
   )
 }
 

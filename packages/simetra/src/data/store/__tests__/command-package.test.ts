@@ -120,13 +120,13 @@ describe("command package: local noop (Р-811-7)", () => {
   })
 })
 
-describe("command package: TypeErrors", () => {
+describe("command package: DataErrors", () => {
   const code = (fn: () => unknown): string => {
     try {
       fn()
     } catch (e) {
-      expect(e).toBeInstanceOf(TypeError)
-      return /data\.perform-[a-z-]+/.exec((e as Error).message)![0]
+      expect(e).toBeInstanceOf(DataError)
+      return (e as DataError).code
     }
     throw new Error("did not throw")
   }
@@ -196,7 +196,9 @@ describe("command package: TypeErrors", () => {
   })
 
   it("the messages carry the code and the fix", () => {
-    expect(() => performableAction("post")).toThrow(/does not perform "post"/)
+    expect(() => performableAction("post")).toThrow(
+      /does not perform.*\(data\.perform-not-performable\)$/
+    )
   })
 })
 

@@ -16,6 +16,7 @@ import {
   type PackageExecutor,
   type TargetFacts,
 } from "./command-package"
+import { DataError, ident, what } from "../errors"
 import { nextMutationId } from "./closed-mutation"
 import type { ObjectState } from "./forms"
 import { settledMutation } from "./mutation-status"
@@ -114,10 +115,9 @@ export function createPerform(context: PerformContext) {
   ): Mutation | readonly Mutation[] {
     const o = context.object(object)
     if (o === undefined)
-      throw new TypeError(
-        `perform: unknown object "${object}". perform works on an object of ` +
-          `the catalog; pass an object name from the catalog, "<kind>.<name>" ` +
-          `(data.perform-unknown-object)`
+      throw new DataError(
+        "data.unknown-object",
+        what`perform got the object ${ident(object)}, which is not in the catalog`
       )
     const performable = performableAction(action)
     // Перевірка виклику — раз, до мапи цілей: порожній вибір теж її проходить.

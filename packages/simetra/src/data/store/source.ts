@@ -33,7 +33,7 @@ import {
   type WireReadPart,
   type WireReadParts,
 } from "simetra/model"
-import { DataError } from "../errors"
+import { DataError, ident, what } from "../errors"
 import { effectiveEpoch } from "./epoch"
 import {
   recordOf,
@@ -794,7 +794,7 @@ export function createCoreSource(
           if ("invalid" in mapped) throw new CommandFailure(mapped.invalid)
           throw new DataError(
             "data.unsupported-predicate",
-            `A read of ${part.query.object} holds a node the wire does not carry`
+            what`A read of ${ident(part.query.object.kind)}.${ident(part.query.object.name)} holds a node the wire does not carry`
           )
         }
         return mapped.value
