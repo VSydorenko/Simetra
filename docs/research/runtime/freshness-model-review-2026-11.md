@@ -224,7 +224,7 @@
 
 - **Журнал виконання блоку B5b-3** — локальний, поза git: брифи задач, звіти раундів і рішення архітекторки дослівно. Рішення зведено в тілі PR #326, розділ «Rulings».
 - **Код** — ebcc4f9b, файли `subsets.ts`, `writer.ts`, `core.ts`, `receiver.ts`, `readers.ts`, `object-store.ts`, `epoch.ts`, `snapshot.ts`, `source.ts`.
-- **Спека** `docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md`: §6.1, §6.2, §6.4, §6.5, §8.4, §11, §12.
+- **Спека** `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md`: §6.1, §6.2, §6.4, §6.5, §8.4, §11, §12.
 - **GitHub:**
   - #328 (коментар 2026-11-22T18:30:50Z ✔);
   - #206, #189, #263, #281;

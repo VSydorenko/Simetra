@@ -8,7 +8,7 @@
 
 **Архітектура.** Усе в `packages/simetra/src/data/store/overlay.ts`: `tidy`, `confirmed`, `judgeIfDone`, `eraseQueue`, `eraseScope`, інтерфейс `Overlay`. `writer.ts` і рішення розміщення (`outOfPlace`, `moved`, `inPlace`, `judgeOwnRow`, `before`) не змінюються — це B2. Оракул розміщення B0 і `PLACEMENT_EXCEPTIONS` не змінюються: рядків 1–3 §5.6 у переліку немає.
 
-**Спека.** `docs/superpowers/specs/2026-12-14-row-placement-design.md` §3 (рядок B1), §4 (інтерфейс предиката), §5.2, §5.6 рядки 1–3, §6. П4-B §6.5 (`docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md`) — «Перезаписати», відмови, суд черги.
+**Спека.** `docs/superpowers/specs/2026-12-14-row-placement-design.md` §3 (рядок B1), §4 (інтерфейс предиката), §5.2, §5.6 рядки 1–3, §6. П4-B §6.5 (`23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md`) — «Перезаписати», відмови, суд черги.
 
 ## Глобальні обмеження
 
