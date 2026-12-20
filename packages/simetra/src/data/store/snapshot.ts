@@ -93,8 +93,11 @@ const SHOWN: Readonly<
  */
 const fieldRecord = (
   fields: Readonly<Record<string, FieldMutation>> = {}
-): Readonly<Record<string, FieldMutation>> =>
-  Object.freeze(Object.assign(Object.create(null) as object, fields))
+): Readonly<Record<string, FieldMutation>> => {
+  const record = Object.create(null) as Record<string, FieldMutation>
+  for (const [name, mutation] of Object.entries(fields)) record[name] = mutation
+  return Object.freeze(record)
+}
 
 /** The `fields` of a row without a live mutation carrying a field. */
 export const NO_FIELD_MUTATIONS = fieldRecord()
