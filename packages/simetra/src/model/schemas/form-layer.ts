@@ -112,10 +112,12 @@ function layerWithinLimits(operations: unknown): boolean {
   const walk = (value: unknown, depth: number): boolean => {
     if (typeof value === "string") return value.length <= FORM_LAYER_STRING_MAX
     if (typeof value !== "object" || value === null || depth > 4) return true
-    const entries = Object.entries(value)
-    // Ключі `values` — єдине місце, де їх кількість не задана схемою.
-    if (depth >= 2 && entries.length > FORM_LAYER_VALUES_MAX) return false
-    return entries.every(
+    // Ключі `values` — єдине місце, де їх кількість не задана схемою; її
+    // звіряємо до читання значень, щоб зайвий ключ не коштував обходу.
+    if (depth >= 2 && Object.keys(value).length > FORM_LAYER_VALUES_MAX) {
+      return false
+    }
+    return Object.entries(value).every(
       ([key, item]) =>
         key.length <= FORM_LAYER_STRING_MAX && walk(item, depth + 1)
     )

@@ -209,6 +209,24 @@ describe("form layer limits", () => {
     ])
   })
 
+  it("counts the keys of values before it reads any value", () => {
+    // Тіло шару пише користувач: зайві ключі відкидаються за кількістю, без
+    // читання значень — сторожовий геттер на останньому ключі не викликається.
+    let read = false
+    const big: Record<string, unknown> = values(5000)
+    Object.defineProperty(big, "last", {
+      enumerable: true,
+      get: () => {
+        read = true
+        return 1
+      },
+    })
+    expect(rulesOf(layer({ op: "settings", element: A, values: big }))).toEqual(
+      ["formLayer.limits"]
+    )
+    expect(read).toBe(false)
+  })
+
   it("rejects a long string in values and a long key", () => {
     const long = "x".repeat(FORM_LAYER_STRING_MAX + 1)
     expect(
