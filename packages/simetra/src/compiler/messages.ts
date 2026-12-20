@@ -1285,7 +1285,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Залиште рівно один з ключів: attribute (id елемента моделі), relatedList ({ object, attribute }: UUID об'єкта й id його реквізиту-посилання) або component (UUID об'єкта InterfaceComponent).",
     },
   },
-  "command.target": {
+  "interfaceCommand.target": {
     en: () =>
       "An interface command has a wrong set of keys: it names exactly one of action, handler and standard",
     uk: () =>
@@ -1295,7 +1295,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Для стандартної чи кастомної дії — action, для клієнтського обробника — handler (з необов'язковими requires і writes), щоб перенести чи прибрати стандартну команду — standard (з mark або removed); placement і title обов'язкові, якщо команду не прибрано. Власних прав команда не має.",
     },
   },
-  "command.mark": {
+  "interfaceCommand.mark": {
     en: (p) =>
       p.expected === "required"
         ? `A standard command "${p.action ?? "?"}" goes both ways and needs mark`

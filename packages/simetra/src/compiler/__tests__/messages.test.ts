@@ -217,7 +217,7 @@ describe("messages catalog", () => {
         },
       },
       {
-        code: "command.target",
+        code: "interfaceCommand.target",
         params: {},
         en: {
           message: ["exactly one of action, handler and standard"],
@@ -235,7 +235,7 @@ describe("messages catalog", () => {
         },
       },
       {
-        code: "command.mark",
+        code: "interfaceCommand.mark",
         params: { action: "mark", expected: "required" },
         en: {
           message: ['"mark" goes both ways and needs mark'],
@@ -247,7 +247,7 @@ describe("messages catalog", () => {
         },
       },
       {
-        code: "command.mark",
+        code: "interfaceCommand.mark",
         params: { action: "create", expected: "forbidden" },
         en: {
           message: ['"create" has one direction and takes no mark'],

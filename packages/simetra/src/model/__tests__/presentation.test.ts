@@ -133,39 +133,41 @@ describe("list variant filter", () => {
 
 describe("interface command target", () => {
   it("needs exactly one of action, handler and standard", () => {
-    expect(rulesOf(commandIssues(command({})))).toEqual(["command.target"])
+    expect(rulesOf(commandIssues(command({})))).toEqual([
+      "interfaceCommand.target",
+    ])
     expect(
       rulesOf(commandIssues(command({ action: "a", handler: "b" })))
-    ).toEqual(["command.target"])
+    ).toEqual(["interfaceCommand.target"])
     expect(
       rulesOf(commandIssues(command({ action: "a", standard: oneWay.name })))
-    ).toEqual(["command.target"])
+    ).toEqual(["interfaceCommand.target"])
   })
 
   it("takes requires and writes only with handler", () => {
     expect(
       rulesOf(commandIssues(command({ action: "a", requires: "update" })))
-    ).toEqual(["command.target"])
+    ).toEqual(["interfaceCommand.target"])
     expect(
       rulesOf(commandIssues(command({ action: "a", writes: true })))
-    ).toEqual(["command.target"])
+    ).toEqual(["interfaceCommand.target"])
   })
 
   it("takes mark and removed only with standard", () => {
     expect(
       rulesOf(commandIssues(command({ action: "a", mark: true })))
-    ).toEqual(["command.target"])
+    ).toEqual(["interfaceCommand.target"])
     expect(
       rulesOf(
         commandIssues(command({ handler: "a", removed: { reason: title } }))
       )
-    ).toEqual(["command.target"])
+    ).toEqual(["interfaceCommand.target"])
   })
 
   it("needs placement and title unless the command is standard", () => {
     expect(rulesOf(commandIssues({ action: "a" }))).toEqual([
-      "command.target",
-      "command.target",
+      "interfaceCommand.target",
+      "interfaceCommand.target",
     ])
     expect(commandIssues({ standard: oneWay.name })).toEqual([])
   })
@@ -208,7 +210,7 @@ describe("standard command mark", () => {
 
   it("needs mark on a two-way action", () => {
     const found = commandIssues({ standard: twoWay.name })
-    expect(rulesOf(found)).toEqual(["command.mark"])
+    expect(rulesOf(found)).toEqual(["interfaceCommand.mark"])
     expect(found[0]).toMatchObject({
       params: { action: twoWay.name, expected: "required" },
       path: ["commands", 0, "mark"],
@@ -217,7 +219,7 @@ describe("standard command mark", () => {
 
   it("rejects mark on an action with one direction", () => {
     const found = commandIssues({ standard: oneWay.name, mark: true })
-    expect(rulesOf(found)).toEqual(["command.mark"])
+    expect(rulesOf(found)).toEqual(["interfaceCommand.mark"])
     expect(found[0]).toMatchObject({
       params: { action: oneWay.name, expected: "not-allowed" },
     })
@@ -239,7 +241,7 @@ describe("standard command mark", () => {
           placement: "bar",
         })
       )
-    ).toEqual(["command.target"])
+    ).toEqual(["interfaceCommand.target"])
     expect(commandIssues({ standard: oneWay.name, removed: {} })).not.toEqual(
       []
     )

@@ -50,15 +50,15 @@ describe("presentation in stage 1", () => {
     ).toEqual(["file.unknown-key /presentation/list/variants/0/bogus"])
   })
 
-  it("a command with two targets is command.target on the command", async () => {
+  it("a command with two targets is interfaceCommand.target on the command", async () => {
     expect(
       await codesOf({ commands: [command({ handler: "sendMail" })] })
-    ).toEqual(["command.target /presentation/commands/0"])
+    ).toEqual(["interfaceCommand.target /presentation/commands/0"])
   })
 
-  it("a two-way standard command without mark is command.mark", async () => {
+  it("a two-way standard command without mark is interfaceCommand.mark", async () => {
     expect(
       await codesOf({ commands: [{ standard: [...TWO_WAY_ACTIONS][0] }] })
-    ).toEqual(["command.mark /presentation/commands/0/mark"])
+    ).toEqual(["interfaceCommand.mark /presentation/commands/0/mark"])
   })
 })

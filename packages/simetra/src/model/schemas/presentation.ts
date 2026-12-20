@@ -18,8 +18,8 @@ export const COMMAND_PLACEMENTS = ["bar", "menu", "row", "bulk"] as const
 export const OPEN_MODES = ["panel", "window", "page"] as const
 export type OpenMode = (typeof OPEN_MODES)[number]
 
-const ruleTarget = "command.target" satisfies SchemaRule
-const ruleMark = "command.mark" satisfies SchemaRule
+const ruleTarget = "interfaceCommand.target" satisfies SchemaRule
+const ruleMark = "interfaceCommand.mark" satisfies SchemaRule
 
 const sortSchema = z.strictObject({
   attribute: elementNameSchema,

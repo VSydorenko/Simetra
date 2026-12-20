@@ -54,8 +54,8 @@ export const SCHEMA_RULES = [
   "form.limits",
   "formLayer.limits",
   "formLayer.add-source",
-  "command.target",
-  "command.mark",
+  "interfaceCommand.target",
+  "interfaceCommand.mark",
   "interface.name-duplicate",
 ] as const
 
