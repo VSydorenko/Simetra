@@ -135,42 +135,57 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
 const UI2_REASON = "consumer: UI-2 #474 (§5.2)"
 
 /**
- * Шляхи, які вже читає стадія 2 UI-1 (id вкладених елементів, посилання за
- * іменем і на об'єкти, повтор `field`), у kitchen sink: з винятку вони виходять,
- * тож перестане читач — ратчет почервоніє. `*` — ключ запису. Подання в
- * фікстурі має лише `Document`; для довідника й `CustomTable` схема спільна, а
- * читача на їхніх даних фікстура не вправляє, тож їхній префікс виняток цілком.
+ * Шляхи подання (від `presentation`), які вже читає стадія 2 UI-1 (id вкладених
+ * елементів, посилання за іменем і на об'єкти, повтор `field`): з винятку вони
+ * виходять на кожному виді з фактом `presentation`, тож перестане читач на
+ * будь-якому — ратчет почервоніє. Подання, якого фікстура виду не має,
+ * прищеплює `graftPresentation`. `*` — ключ запису.
  */
+const PRESENTATION_READ: readonly string[] = [
+  "",
+  ".commands",
+  ".commands.action",
+  ".commands.id",
+  ".form",
+  ".form.elements",
+  ".form.elements.attribute",
+  ".form.elements.component",
+  ".form.elements.id",
+  ".form.elements.type",
+  ".form.elements.visibleWhen",
+  ".form.elements.visibleWhen.attribute",
+  ".list",
+  ".list.columns",
+  ".list.filterFields",
+  ".list.groupBy",
+  ".list.sort",
+  ".list.sort.attribute",
+  ".list.variants",
+  ".list.variants.columns",
+  ".list.variants.filter",
+  ".list.variants.filter.attribute",
+  ".list.variants.id",
+]
+/** Те саме для елементів, що живуть лише в об'єкта з табличними частинами. */
+const PRESENTATION_READ_TABULAR: readonly string[] = [
+  ".form.elements.children",
+  ".form.elements.children.attribute",
+  ".form.elements.children.type",
+  ".form.elements.section",
+]
+const TABULAR_PRESENTATION_KINDS: readonly string[] = ["Catalog", "Document"]
+
 const STAGE2_READ: readonly string[] = [
-  ...[
-    "",
-    ".commands",
-    ".commands.action",
-    ".commands.id",
-    ".form",
-    ".form.elements",
-    ".form.elements.attribute",
-    ".form.elements.children",
-    ".form.elements.children.attribute",
-    ".form.elements.children.type",
-    ".form.elements.component",
-    ".form.elements.id",
-    ".form.elements.section",
-    ".form.elements.type",
-    ".form.elements.visibleWhen",
-    ".form.elements.visibleWhen.attribute",
-    ".list",
-    ".list.columns",
-    ".list.filterFields",
-    ".list.groupBy",
-    ".list.sort",
-    ".list.sort.attribute",
-    ".list.variants",
-    ".list.variants.columns",
-    ".list.variants.filter",
-    ".list.variants.filter.attribute",
-    ".list.variants.id",
-  ].map((suffix) => `Document.presentation${suffix}`),
+  ...Object.values(KIND_REGISTRY)
+    .filter(({ presentation }) => presentation === true)
+    .flatMap(({ kind }) =>
+      [
+        ...PRESENTATION_READ,
+        ...(TABULAR_PRESENTATION_KINDS.includes(kind)
+          ? PRESENTATION_READ_TABULAR
+          : []),
+      ].map((suffix) => `${kind}.presentation${suffix}`)
+    ),
   "InterfaceComponent.parameters",
   "InterfaceComponent.parameters.*",
   "InterfaceComponent.parameters.*.ref",
@@ -385,6 +400,73 @@ function covers(schemaPath: string, readPath: string): boolean {
 }
 
 /**
+ * Фікстура має подання лише в `Document`; щоб читачі стадії 2 вправлялися на
+ * кожному виді з фактом `presentation`, копія подання документа прищеплюється
+ * довіднику `Item` і таблиці `Crew` (імена реквізитів і ТЧ — з їхніх даних).
+ */
+const hasPresentation = (data: unknown) =>
+  typeof data === "object" && data !== null && "presentation" in data
+
+function graftPresentation(stage1: FilesStageResult): void {
+  const sale = stage1.objects.find(
+    (o) => o.kind === "Document" && hasPresentation(o.data)
+  )!
+  const source = JSON.stringify(
+    (sale.data as { presentation: unknown }).presentation
+  )
+  const graft = (
+    kind: string,
+    name: string,
+    group: string,
+    replacements: Record<string, string>,
+    adjust: (presentation: Record<string, unknown>) => void = () => {}
+  ) => {
+    let text = source
+    for (const [from, to] of Object.entries(replacements)) {
+      text = text.replaceAll(`"${from}"`, `"${to}"`)
+    }
+    // Id вкладених елементів — один глобальний простір: копія бере свій.
+    text = text.replace(/"([0-9a-f]{8})(-[0-9a-f-]{27})"/g, `"${group}$2"`)
+    const target = stage1.objects.find(
+      (o) => o.kind === kind && o.name === name
+    )!
+    const presentation = JSON.parse(text) as Record<string, unknown>
+    adjust(presentation)
+    ;(target.data as Record<string, unknown>).presentation = presentation
+  }
+  graft("Catalog", "Item", "c0000001", {
+    saleItem: "itemItem",
+    saleNote: "itemNote",
+    saleAmount: "itemAmount",
+    goods: "barcodes",
+    item: "barcodeSku",
+    qty: "barcodeNote",
+    number: "code",
+    date: "description",
+  })
+  graft(
+    "CustomTable",
+    "Crew",
+    "c0000002",
+    {
+      saleItem: "account",
+      saleNote: "isActive",
+      saleAmount: "userRoot",
+      number: "id",
+      date: "account",
+    },
+    (presentation) => {
+      // Таблиця без ТЧ: елемента `table` і власних дій тут немає.
+      const form = presentation.form as { elements: { type: string }[] }
+      form.elements = form.elements.filter((e) => e.type !== "table")
+      presentation.commands = [
+        { ...(presentation.commands as object[])[0], action: "read" },
+      ]
+    }
+  )
+}
+
+/**
  * Прогін компілятора й кодогену під записом. `tamper` змінює розібрані дані
  * до запису — для контрольних полів, які ніхто не читає, — і повертає їхні
  * шляхи схеми, щоб ті теж увійшли до перевірки.
@@ -393,6 +475,7 @@ async function unreadPaths(
   tamper: (stage1: FilesStageResult) => readonly string[] = () => []
 ): Promise<string[]> {
   const stage1 = readFiles(kitchenSink())
+  graftPresentation(stage1)
   const extraPaths = tamper(stage1)
   const reads = new Set<string>()
   const wrap = recorder(reads)
@@ -489,6 +572,10 @@ describe("field ratchet", () => {
     expect(ui2Exception("project.interface.zzLater")).toBe(UI2_REASON)
     expect(ui2Exception("Document.attributes.offerToUser")).toBe(UI2_REASON)
     expect(ui2Exception("Document.presentation.form.elements.id")).toBe(
+      undefined
+    )
+    expect(ui2Exception("Catalog.presentation.list.columns")).toBe(undefined)
+    expect(ui2Exception("CustomTable.presentation.commands.action")).toBe(
       undefined
     )
     expect(ui2Exception("Subsystem.items.type")).toBe(undefined)
