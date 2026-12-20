@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "Editor hint: path to the JSON Schema of this file.",
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+      "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Za-z0-9]*$",
+      "description": "Logical object name in PascalCase."
+    },
+    "title": {
+      "description": "Human-readable title of the object.",
+      "type": "object",
+      "properties": {
+        "uk": {
+          "description": "Ukrainian text.",
+          "type": "string"
+        },
+        "en": {
+          "description": "English text.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "description": {
+      "description": "Description of the object.",
+      "type": "object",
+      "properties": {
+        "uk": {
+          "description": "Ukrainian text.",
+          "type": "string"
+        },
+        "en": {
+          "description": "English text.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "kind": {
+      "type": "string",
+      "const": "Subsystem",
+      "description": "Metadata kind; always Subsystem."
+    },
+    "icon": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "description": "Icon identifier in kebab-case (for example `file-text`); never a URL or markup."
+    },
+    "items": {
+      "description": "Items of the subsystem, in display order.",
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "object"
+              },
+              "object": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "Catalog",
+                      "Document",
+                      "Enumeration",
+                      "InformationRegister",
+                      "AccumulationRegister",
+                      "Constant",
+                      "CustomTable",
+                      "PgEnum",
+                      "EventSubscription",
+                      "RightsSet",
+                      "Role",
+                      "Numerator",
+                      "InterfaceComponent",
+                      "Subsystem"
+                    ],
+                    "description": "Kind of the referenced metadata object."
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Za-z0-9]*$",
+                    "description": "Logical name of the referenced object."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ],
+                "additionalProperties": false,
+                "description": "Object shown."
+              }
+            },
+            "required": [
+              "type",
+              "object"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "command"
+              },
+              "object": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "Catalog",
+                      "Document",
+                      "Enumeration",
+                      "InformationRegister",
+                      "AccumulationRegister",
+                      "Constant",
+                      "CustomTable",
+                      "PgEnum",
+                      "EventSubscription",
+                      "RightsSet",
+                      "Role",
+                      "Numerator",
+                      "InterfaceComponent",
+                      "Subsystem"
+                    ],
+                    "description": "Kind of the referenced metadata object."
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Za-z0-9]*$",
+                    "description": "Logical name of the referenced object."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ],
+                "additionalProperties": false,
+                "description": "Object that declares the command."
+              },
+              "command": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "description": "Id of the interface command of the object."
+              }
+            },
+            "required": [
+              "type",
+              "object",
+              "command"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "page"
+              },
+              "page": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][A-Za-z0-9]*$",
+                "description": "Page (a name of project.interface.pages)."
+              }
+            },
+            "required": [
+              "type",
+              "page"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "subsystem"
+              },
+              "subsystem": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "Catalog",
+                      "Document",
+                      "Enumeration",
+                      "InformationRegister",
+                      "AccumulationRegister",
+                      "Constant",
+                      "CustomTable",
+                      "PgEnum",
+                      "EventSubscription",
+                      "RightsSet",
+                      "Role",
+                      "Numerator",
+                      "InterfaceComponent",
+                      "Subsystem"
+                    ],
+                    "description": "Kind of the referenced metadata object."
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Za-z0-9]*$",
+                    "description": "Logical name of the referenced object."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ],
+                "additionalProperties": false,
+                "description": "Nested subsystem (an object of kind Subsystem)."
+              }
+            },
+            "required": [
+              "type",
+              "subsystem"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "name",
+    "kind"
+  ],
+  "additionalProperties": false,
+  "$id": "subsystems.schema.json"
+}

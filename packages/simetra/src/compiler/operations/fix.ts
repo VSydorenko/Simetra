@@ -36,6 +36,7 @@ import {
   elementsAt,
   isRecord,
   labelGroupsOf,
+  identifiedElementsOf,
   namedElementsOf,
   parseJson,
   readObjectFiles,
@@ -465,6 +466,7 @@ export function completeFiles(
           elementsAt(project, field)
         )),
     ...objects.flatMap(namedElementsOf),
+    ...objects.flatMap(identifiedElementsOf),
   ]
   for (const { element } of identified) {
     if (element.id === undefined) element.id = o.newId()

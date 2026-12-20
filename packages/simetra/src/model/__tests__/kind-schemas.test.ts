@@ -31,7 +31,7 @@ import { unwrap } from "../format"
 const ID = "3f2b8a52-6d1e-4c0a-9b7e-5a1c2d3e4f50"
 
 describe("METADATA_KINDS", () => {
-  it("lists the 1C kinds plus CustomTable, PgEnum, EventSubscription, the rights declarations and the numerator", () => {
+  it("lists the 1C kinds plus CustomTable, PgEnum, EventSubscription, the rights declarations, the numerator and the interface kinds", () => {
     expect(METADATA_KINDS).toEqual([
       "Catalog",
       "Document",
@@ -45,6 +45,8 @@ describe("METADATA_KINDS", () => {
       "RightsSet",
       "Role",
       "Numerator",
+      "InterfaceComponent",
+      "Subsystem",
     ])
     expect(metadataKindSchema.options).toEqual([...METADATA_KINDS])
   })

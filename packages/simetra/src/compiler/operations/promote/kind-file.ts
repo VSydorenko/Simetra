@@ -9,7 +9,10 @@ import {
 import type { CompiledModel } from "../../compile"
 import { diagnostic, type Diagnostic } from "../../diagnostics"
 import { isRecord, type Json } from "../../object-files"
-import { standardRefTargets, standardTargetRefs } from "../../stages/model"
+import {
+  standardRefTargets,
+  standardTargetRefs,
+} from "../../stages/standard-targets"
 import type { PromoteInput } from "../inputs"
 import { referencesProviderUsers } from "./gates"
 import type { PlacedColumn, PromotedTable, PromotionTarget } from "./mapping"

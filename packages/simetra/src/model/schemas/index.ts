@@ -23,9 +23,11 @@ export { metadataRefSchema, type MetadataRef } from "./metadata-ref"
 export {
   attributeSchema,
   catalogAttributeSchema,
+  documentAttributeSchema,
   effectiveMaxBytes,
   type Attribute,
   type CatalogAttribute,
+  type DocumentAttribute,
 } from "./attribute"
 export {
   PLATFORM_SCHEMA,
@@ -65,6 +67,9 @@ export {
   toSnakeCase,
   logicalObjectName,
   logicalElementName,
+  CODE_NAME_MAX,
+  codeNameSchema,
+  iconNameSchema,
   type MetadataId,
   type AttributeCase,
 } from "./identity"
@@ -86,11 +91,52 @@ export {
   isDateTime,
   normalDateTime,
   isWithinType,
+  jsonScalarSchema,
+  jsonScalarRecordSchema,
+  jsonScalarOrListSchema,
   type DefaultValue,
+  type JsonScalar,
+  type JsonScalarOrList,
   type LogicalType,
   type ValueType,
 } from "./value-type"
 export { SCHEMA_RULES, type SchemaRule } from "./rules"
+export {
+  FORM_ARRANGEMENTS,
+  FORM_DEPTH_MAX,
+  FORM_ELEMENT_TYPES,
+  FORM_ELEMENTS_MAX,
+  FORM_NESTING,
+  FORM_ROOT_CHILDREN,
+  FORM_THRESHOLD_DEFAULT,
+  formSchema,
+  type Form,
+  type FormElement,
+  type FormElementType,
+} from "./form"
+export {
+  FORM_LAYER_OPERATIONS_MAX,
+  FORM_LAYER_STRING_MAX,
+  FORM_LAYER_VALUES_MAX,
+  FORM_LAYER_VERSION,
+  formLayerSchema,
+  type FormLayer,
+  type FormLayerOperation,
+} from "./form-layer"
+export { visibleWhenSchema, type VisibleWhen } from "./visible-when"
+export {
+  COMMAND_PLACEMENTS,
+  OPEN_MODES,
+  interfaceCommandSchema,
+  listDeclarationSchema,
+  presentationSchema,
+  slotContributionSchema,
+  type InterfaceCommand,
+  type ListDeclaration,
+  type OpenMode,
+  type Presentation,
+  type SlotContribution,
+} from "./presentation"
 export { STORAGE_MAX_BYTES, storageSchema, type Storage } from "./storage"
 
 // Metadata types
@@ -186,6 +232,19 @@ export {
   type EventSubscription,
   type SubscriptionEvent,
 } from "./event-subscription"
+export {
+  interfaceComponentParameterSchema,
+  interfaceComponentReadQuerySchema,
+  interfaceComponentSchema,
+  type InterfaceComponent,
+  type InterfaceComponentParameter,
+} from "./interface-component"
+export {
+  subsystemItemSchema,
+  subsystemSchema,
+  type Subsystem,
+  type SubsystemItem,
+} from "./subsystem"
 
 // Debt ratchet of verbatim SQL
 export { SQL_DEBT_FILE, sqlDebtSchema, type SqlDebt } from "./sql-debt"

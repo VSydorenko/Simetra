@@ -6,8 +6,9 @@ import {
   ownershipSchema,
   containerBindingSchema,
 } from "./rights"
-import { attributeSchema } from "./attribute"
+import { documentAttributeSchema } from "./attribute"
 import { compositeIndexesSchema } from "./composite-index"
+import { presentationSchema } from "./presentation"
 import { saveModeSchema } from "./save-mode"
 import { searchSchema } from "./search"
 import { tabularSectionSchema } from "./tabular-section"
@@ -143,7 +144,7 @@ export const documentSchema = z
     standardAttributeOverrides: standardAttributeOverridesSchema,
 
     attributes: z
-      .array(attributeSchema)
+      .array(documentAttributeSchema)
       .default([])
       .meta({ description: "Custom attributes of the document." }),
     tabularSections: z
@@ -155,6 +156,7 @@ export const documentSchema = z
     }),
     search: searchSchema.optional(),
     saveMode: saveModeSchema.optional(),
+    presentation: presentationSchema.optional(),
   })
   .superRefine((document, ctx) => {
     if (document.numerator === undefined || document.numbering === undefined)

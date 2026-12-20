@@ -57,9 +57,9 @@ import { isUsers, writesByCommand } from "./rights/facts"
 import {
   mainTableIn,
   RECORDER_POSTED,
-  usersCatalogOf,
   type ModelStageResult,
 } from "./stages/model"
+import { usersCatalogOf } from "./stages/standard-targets"
 import { isMovementQuery, type SqlUnit } from "./sql/units"
 import { findStyleFreeColumn } from "./standard-column"
 import { objectKey, type ParsedObject } from "./stages/files"

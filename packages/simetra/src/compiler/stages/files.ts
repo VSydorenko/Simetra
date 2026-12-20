@@ -597,6 +597,18 @@ function zodDiagnostics(
           ...(field === undefined ? {} : { field: String(field) }),
           // Форма, яку слід ужити замість хибної (підказка правил типового значення).
           ...(typeof expected === "string" ? { expected } : {}),
+          // Батько, чиї діти порушили таблицю вкладеності (`form.nesting`).
+          ...(issue.code === "custom" &&
+          typeof issue.params?.parent === "string"
+            ? { parent: issue.params.parent }
+            : {}),
+          // Ім'я, що порушило правило (`interface.name-duplicate`).
+          ...(issue.code === "custom" && typeof issue.params?.name === "string"
+            ? { name: issue.params.name }
+            : {}),
+          ...(issue.code === "custom" && typeof issue.params?.child === "string"
+            ? { child: issue.params.child }
+            : {}),
           // Помилка розбору виразу: текст парсера й зміщення в рядку виразу.
           ...(typeof offset === "number"
             ? { offset, detail: issue.message }

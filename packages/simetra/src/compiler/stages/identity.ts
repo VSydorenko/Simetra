@@ -7,6 +7,7 @@ import {
   walkExpr,
   standardLogicalName,
   namedCollections,
+  presentationDuplicateElements,
   projectSchema,
   standardElementId,
   type AccessDimension,
@@ -42,6 +43,12 @@ import {
   type ParsedFunctionsFile,
   type ParsedObject,
 } from "./files"
+import {
+  materializedStandardColumns,
+  standardRefTargets,
+  usersCatalogOf,
+  type StandardRefTargets,
+} from "./standard-targets"
 
 /**
  * Власник посилання з файлу проєкту, що не має власного id (запис прийняття
@@ -107,6 +114,8 @@ interface Namespace {
    * фізичних імен перевіряє стадія 4 у межах таблиці.
    */
   uniqueLabels?: true
+  /** Простір колонок рядка ТЧ з файлу: сама ТЧ. */
+  section?: Element
 }
 
 interface NamedElement {
@@ -137,6 +146,12 @@ export function checkIdentity(
   const diagnostics: Diagnostic[] = []
   // Без валідного проєкту стиль невідомий; про сам проєкт уже звітує стадія 1.
   const style = project?.naming.attributeCase
+  // Цілі стандартних посилань — для таблиці імен елементів моделі: колонка
+  // «лише коли є ціль» без цілі елементом не стає.
+  const targets = standardRefTargets(
+    objects,
+    project ?? { membershipSources: [] }
+  )
   const idOwners = new Map<string, string>()
   const objectsByName = new Map<string, ParsedObject>()
   // Мітка виду — літерал даних у колонці виду поліморфних пар і в контракті
@@ -471,6 +486,14 @@ export function checkIdentity(
         }
       }
     }
+    // Вкладені елементи з власним `id` (форма, команди, варіанти списку) — за
+    // фактом реєстру, після елементів моделі: повтор звітується на пізнішому
+    // в файлі, а `id` ділять той самий простір.
+    for (const { pointer, element } of KIND_REGISTRY[
+      object.kind
+    ].identifiedElements?.(data) ?? []) {
+      checkIdentified(object.file, pointer, element as Element, false)
+    }
   }
 
   // Декларація не має `physicalName`: ім'я функції — ім'я з її `CREATE`.
@@ -700,9 +723,22 @@ export function checkIdentity(
       object,
       objectsByName,
       style,
+      targets,
       references,
       diagnostics
     )
+    if (KIND_REGISTRY[object.kind].presentation === true) {
+      for (const duplicate of presentationDuplicateElements(object.data)) {
+        diagnostics.push(
+          diagnostic("form.element-duplicate", object.file, duplicate.pointer, {
+            element: duplicate.element,
+            attribute: duplicate.attribute,
+            first: duplicate.first,
+            at: duplicate.pointer,
+          })
+        )
+      }
+    }
     checkDimensionTypes(object, diagnostics)
     checkResources(object, diagnostics)
     resolveMembershipUser(object, references)
@@ -906,6 +942,7 @@ function resolveSources(
 const ENUM_DEFAULT_ROLES: Partial<Record<ReferenceRole, ReferenceRole>> = {
   "attribute.ref": "attribute.enumDefault",
   "constant.ref": "constant.enumDefault",
+  "component.parameterRef": "component.parameterEnumDefault",
 }
 
 /**
@@ -962,9 +999,9 @@ function namespacesOf(
   const namespaces: Namespace[] = []
 
   const columns = def.columnFields.flatMap((field) => elementsAt(data, field))
-  // Таблична частина — окрема таблиця, а не колонка основної. Лише ТЧ з
-  // файлу: стандартна ТЧ не є елементом файлу, тож id й імені для резолву
-  // тут у неї немає.
+  // Таблична частина — окрема таблиця, а не колонка основної. ТЧ з файлу
+  // тут; стандартна ТЧ не є елементом файлу — її резолвить таблиця імен подання
+  // з `reservedSections` (синтетичний id).
   const sections = (
     def.tabularSectionColumns === undefined
       ? []
@@ -997,6 +1034,7 @@ function namespacesOf(
       styled: true,
       reserved: sectionColumns,
       elements: elementsAt(section.element, "attributes", section.pointer),
+      section: section.element,
     })
   }
 
@@ -1038,12 +1076,15 @@ function namespacesOf(
  * 3–4 читають індекс, а не ім'я вдруге, а перейменування колонки чи реквізиту
  * цілі бачить каскад. Колонку чужого об'єкта шукаємо лише в таблиці: ціль без
  * таблиці звітує стадія 4 (`reference.not-referenceable`), а невідома ціль —
- * `reference.unresolved`.
+ * `reference.unresolved`. Посилання на елемент моделі (`model`: подання,
+ * ключ запиту читання) читають таблицю імен моделі (`modelNames`), фізичні
+ * ролі — таблицю колонок (`columnTable`) до #906.
  */
 function resolveElementReferences(
   object: ParsedObject,
   objectsByName: ReadonlyMap<string, ParsedObject>,
   style: AttributeCase | undefined,
+  targets: StandardRefTargets,
   references: ResolvedReference[],
   diagnostics: Diagnostic[]
 ) {
@@ -1057,12 +1098,38 @@ function resolveElementReferences(
     if (!tables.has(target)) tables.set(target, columnTable(target, style))
     return tables.get(target)
   }
-  for (const { pointer, name, owner, role } of found) {
+  // Дії цілі — раз на ціль, як і таблиці: команд і дій схема не обмежує.
+  const actions = new Map<ParsedObject, Map<string, string | undefined>>()
+  const actionsOf = (target: ParsedObject) => {
+    let cached = actions.get(target)
+    if (cached === undefined) {
+      cached = actionNames(target)
+      actions.set(target, cached)
+    }
+    return cached
+  }
+  const models = new Map<ParsedObject, ModelNames | undefined>()
+  const modelOf = (target: ParsedObject) => {
+    if (!models.has(target)) {
+      models.set(target, modelNames(target, style, targets))
+    }
+    return models.get(target)
+  }
+  for (const {
+    pointer,
+    name,
+    owner,
+    role,
+    section,
+    of,
+    required,
+    model,
+  } of found) {
     const target =
       owner === undefined
         ? object
         : owner === "users"
-          ? usersCatalog(objectsByName)
+          ? usersCatalogOf([...objectsByName.values()])
           : objectsByName.get(objectKey(owner.kind, owner.name))
     if (
       target === undefined ||
@@ -1079,9 +1146,47 @@ function resolveElementReferences(
     ) {
       continue
     }
-    const table = tableOf(target)
+    const names = model === true ? modelOf(target) : undefined
+    // Колонки стандартної ТЧ не адресуються (спека UI-1 §5.1): її id
+    // синтетичний, а id колонки від нього мав би два роздільники.
+    if (section !== undefined && names?.standardSections.has(section)) {
+      diagnostics.push(
+        diagnostic("form.standard-section-column", object.file, pointer, {
+          section,
+          name,
+        })
+      )
+      continue
+    }
+    const table =
+      model === true
+        ? of === "tabularSection"
+          ? names?.sections
+          : section === undefined
+            ? names?.fields
+            : names?.rows.get(section)
+        : of === "customAction"
+          ? actionsOf(target)
+          : tableOf(target)
     if (table === undefined) continue
     if (!table.has(name)) {
+      if (required === true) {
+        diagnostics.push(
+          diagnostic("reference.unresolved", object.file, pointer, {
+            kind:
+              of === "tabularSection"
+                ? `Tabular section of ${target.kind} ${target.name}`
+                : section === undefined
+                  ? `Attribute of ${target.kind} ${target.name}`
+                  : `Column of tabular section ${section} of ${target.kind} ${target.name}`,
+            name,
+          })
+        )
+        continue
+      }
+      // Ім'я дії — слово словника виду чи помилка імені: звітує UI-2, а не
+      // колонка прийнятої таблиці.
+      if (of === "customAction") continue
       // Прийнята таблиця описує фізику сама, тож невідома колонка — її
       // помилка тут; в інших видів ім'я звітує правило поля (`rights.*`).
       if (!KIND_REGISTRY[object.kind].declared) continue
@@ -1106,6 +1211,112 @@ function resolveElementReferences(
       role,
     })
   }
+}
+
+/** Імена елементів моделі об'єкта за роллю в поданні → id елемента. */
+interface ModelNames {
+  /** Поля шапки: реквізити й стандартні колонки, поліморфні теж. */
+  fields: Map<string, string | undefined>
+  /** ТЧ з файлу й стандартні ТЧ. */
+  sections: Map<string, string | undefined>
+  standardSections: Set<string>
+  /** Колонки рядка ТЧ з файлу за іменем ТЧ. */
+  rows: Map<string, Map<string, string | undefined>>
+}
+
+/**
+ * Таблиця імен елементів моделі — над тими самими просторами імен, що й
+ * перевірка імен (`namespacesOf`), а не над власним переліком: що є ім'ям
+ * елемента, вирішує один власник (Р4.1). Id — як у моделі: оголошений
+ * елемент — свій UUID; стандартний, поліморфна пара й стандартна ТЧ —
+ * синтетичний id від об'єкта (`elementColumns`, `objectEntity`); стандартна
+ * колонка рядка ТЧ з файлу — від id ТЧ. Дії імені поля чи ТЧ не дають, а
+ * стандартна колонка без поля сутності (без цілі, ключ-одинак) — теж.
+ * Без стилю проєкту логічні імена стандартних елементів невідомі — таблиці
+ * немає, а про проєкт звітує стадія 1.
+ */
+function modelNames(
+  object: ParsedObject,
+  style: AttributeCase | undefined,
+  targets: StandardRefTargets
+): ModelNames | undefined {
+  const def = KIND_REGISTRY[object.kind]
+  const data = object.data as Element
+  if (
+    style === undefined &&
+    (def.standardColumns(data, undefined).length > 0 ||
+      (def.standardTabularSections?.(data) ?? []).length > 0 ||
+      (def.tabularSectionColumns?.(data) ?? []).length > 0)
+  ) {
+    return undefined
+  }
+  const idOf = (element: Element) =>
+    typeof element.id === "string" ? element.id : undefined
+  const synthetic = (
+    ownerId: string | undefined,
+    element: { logicalName: string }
+  ) => (ownerId === undefined ? undefined : standardElementId(ownerId, element))
+  // Стандартна колонка — елемент моделі, лише коли стає полем сутності: як у
+  // стадії 3 (`materializedStandardColumns`) і без службового ключа-одинака,
+  // якого сутність не показує (`entityFields`).
+  const elementsOf = (columns: readonly StandardColumnDef[]) =>
+    materializedStandardColumns(columns, data, targets).filter(
+      (column) => column.singleton !== true
+    )
+  const names: ModelNames = {
+    fields: new Map(),
+    sections: new Map(),
+    standardSections: new Set(),
+    rows: new Map(),
+  }
+  const [main, ...rest] = namespacesOf(object, style)
+  if (main === undefined) return names
+  if (style !== undefined) {
+    for (const column of elementsOf(main.reserved)) {
+      names.fields.set(
+        standardLogicalName(column, style),
+        synthetic(object.id, column)
+      )
+    }
+    for (const section of main.reservedSections ?? []) {
+      const name = standardLogicalName(section, style)
+      names.sections.set(name, synthetic(object.id, section))
+      names.standardSections.add(name)
+    }
+  }
+  for (const named of main.elements) {
+    if (named.unlabelled) continue
+    const target = named.column ? names.fields : names.sections
+    target.set(String(named.element.name), idOf(named.element))
+  }
+  for (const namespace of rest) {
+    if (namespace.section === undefined) continue
+    const sectionId = idOf(namespace.section)
+    const row = new Map<string, string | undefined>()
+    if (style !== undefined) {
+      for (const column of elementsOf(namespace.reserved)) {
+        row.set(
+          standardLogicalName(column, style),
+          synthetic(sectionId, column)
+        )
+      }
+    }
+    for (const named of namespace.elements) {
+      row.set(String(named.element.name), idOf(named.element))
+    }
+    names.rows.set(String(namespace.section.name), row)
+  }
+  return names
+}
+
+/** Кастомні дії об'єкта за іменем — тим самим читачем, що й права. */
+function actionNames(object: ParsedObject): Map<string, string | undefined> {
+  return new Map(
+    customActionsOf(object).map((action) => [
+      action.name,
+      typeof action.id === "string" ? action.id : undefined,
+    ])
+  )
 }
 
 /**
@@ -1139,19 +1350,6 @@ function derivedIndexKey(
     column: name,
     field: derived.field,
   })
-}
-
-/**
- * «Користувачі» — за роллю, перший за шляхом файлу, як `usersCatalogOf`
- * стадії 3 (дубль звітує стадія 4); стадія 3 імпортує цей модуль, тож
- * функцію не беремо звідти.
- */
-function usersCatalog(
-  objectsByName: ReadonlyMap<string, ParsedObject>
-): ParsedObject | undefined {
-  return [...objectsByName.values()]
-    .filter((o) => (o.data as { role?: string }).role === "users")
-    .sort((a, b) => compareStrings(a.file, b.file))[0]
 }
 
 /**
@@ -1574,8 +1772,9 @@ function resolveCustomActionRequires(
 /**
  * Ім'я кастомної дії в `actions` гранту чи `deny` (спека прав §4.1) — посилання на
  * дію єдиного явного об'єкта запису: одне ім'я в різних об'єктах — різні
- * UUID, тож без одного об'єкта ціль неоднозначна. Окремий резолвер, бо
- * `elementReferences` резолвить колонки, а дія колонкою не є. Слова
+ * UUID, тож без одного об'єкта ціль неоднозначна. Окремий резолвер чекає
+ * переходу на `elementReferences()` з таблицею імен над `namespacesOf`
+ * (#906, ADR-0174). Слова
  * словника — не посилання; невідоме ім'я й запис кількох об'єктів
  * тут мовчать: звітує стадія 4.
  */

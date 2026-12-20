@@ -2,6 +2,11 @@ import { postAction, recordActions, unpostAction } from "./actions"
 import { documentSchema, type Document } from "../schemas/document"
 import { NUMBERING_DEFAULTS } from "../schemas/numerator"
 import {
+  presentationElementReferences,
+  presentationIdentifiedElements,
+  presentationReferences,
+} from "./presentation"
+import {
   authorColumns,
   deletionMarkColumn,
   keyColumn,
@@ -104,6 +109,8 @@ export const documentKind: KindDefinition = {
   referenceable: true,
   compositeIndexes: true,
   saveMode: "explicit",
+  presentation: true,
+  identifiedElements: presentationIdentifiedElements,
   search: { defaultFields: () => ["number"] },
   writePattern: "server",
   conditionalPublicRead: false,
@@ -132,6 +139,7 @@ export const documentKind: KindDefinition = {
   numberingDateColumn: "date",
   tabularSectionColumns: () => tabularRowColumns(false),
   elementReferences: (obj) => [
+    ...presentationElementReferences(obj),
     ...customActionReferences(obj as Document),
     ...ownershipReferences(obj as Document, standardColumns(obj, undefined)),
     ...bindingReferences(obj as Document, standardColumns(obj, undefined)),
@@ -142,6 +150,7 @@ export const documentKind: KindDefinition = {
     const document = obj as Document
     return [
       ...objectFieldReferences(document),
+      ...presentationReferences(obj),
       ...numeratorReferences(document),
       ...refListReferences(
         document.registerMovements,

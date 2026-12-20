@@ -117,6 +117,274 @@ describe("messages catalog", () => {
     )
   })
 
+  it("the codes of the presentation block name the rule and the exact fix", () => {
+    // Кожен рядок: код, параметри, і за локаллю — фрагменти повідомлення та
+    // підказки, що називають саме правило й виправлення цього коду. Підказка
+    // «для годиться» без цих слів червоніє.
+    type Row = {
+      code: RuleCode
+      params: Record<string, string>
+      en: { message: string[]; hint: string[] }
+      uk: { message: string[]; hint: string[] }
+    }
+    const rows: Row[] = [
+      {
+        code: "condition.value-invalid",
+        params: {},
+        en: {
+          message: ["isNull takes none", "1 to 200"],
+          hint: ['"op": "isNull"', "a list for in"],
+        },
+        uk: {
+          message: ["isNull не бере", "1–200"],
+          hint: ['"op": "isNull"', "для in — список"],
+        },
+      },
+      {
+        code: "condition.limits",
+        params: {},
+        en: {
+          message: ["8 levels", "64 nodes"],
+          hint: ["Flatten nested and/or/not"],
+        },
+        uk: {
+          message: ["8 рівнів", "64 вузли"],
+          hint: ["Сплющіть вкладені and/or/not"],
+        },
+      },
+      {
+        code: "form.nesting",
+        params: { parent: "group", child: "tab", expected: "group, field" },
+        en: {
+          message: ['type "tab"', "inside group"],
+          hint: [
+            "Allowed children of group: group, field",
+            "A tab goes only into tabs",
+          ],
+        },
+        uk: {
+          message: ['типу "tab"', "усередині group"],
+          hint: [
+            "Дозволені діти group: group, field",
+            "Вкладка (tab) лише в tabs",
+          ],
+        },
+      },
+      {
+        code: "form.limits",
+        params: {},
+        en: {
+          message: ["8 levels", "200 elements"],
+          hint: ["Flatten nested groups", "component"],
+        },
+        uk: {
+          message: ["8 рівнів", "200 елементів"],
+          hint: ["Сплющіть вкладені групи", "компонент"],
+        },
+      },
+      {
+        code: "formLayer.limits",
+        params: {},
+        en: {
+          message: ["200 operations", "50 keys", "1000 characters"],
+          hint: ["differ from the base form"],
+        },
+        uk: {
+          message: ["200 операцій", "50 ключів", "1000 символів"],
+          hint: ["відрізняються від базової форми"],
+        },
+      },
+      {
+        code: "formLayer.add-source",
+        params: {},
+        en: {
+          message: ["exactly one source"],
+          hint: [
+            "attribute",
+            "relatedList",
+            "component",
+            "UUID of an InterfaceComponent",
+          ],
+        },
+        uk: {
+          message: ["рівно одне джерело"],
+          hint: [
+            "attribute",
+            "relatedList",
+            "component",
+            "UUID об'єкта InterfaceComponent",
+          ],
+        },
+      },
+      {
+        code: "interfaceCommand.target",
+        params: {},
+        en: {
+          message: ["exactly one of action, handler and standard"],
+          hint: [
+            "handler (with optional requires and writes)",
+            "placement and title are required",
+          ],
+        },
+        uk: {
+          message: ["рівно один з action, handler і standard"],
+          hint: [
+            "handler (з необов'язковими requires і writes)",
+            "placement і title обов'язкові",
+          ],
+        },
+      },
+      {
+        code: "interfaceCommand.mark",
+        params: { action: "mark", expected: "required" },
+        en: {
+          message: ['"mark" goes both ways and needs mark'],
+          hint: ['"mark": true', '"mark": false'],
+        },
+        uk: {
+          message: ['"mark" діє в обидва боки й потребує mark'],
+          hint: ['"mark": true', '"mark": false'],
+        },
+      },
+      {
+        code: "interfaceCommand.mark",
+        params: { action: "create", expected: "forbidden" },
+        en: {
+          message: ['"create" has one direction and takes no mark'],
+          hint: ['Remove the "mark" key'],
+        },
+        uk: {
+          message: ['"create" діє в один бік і не бере mark'],
+          hint: ['Приберіть ключ "mark"'],
+        },
+      },
+      {
+        code: "interface.name-duplicate",
+        params: { name: "save", expected: "duplicate" },
+        en: {
+          message: ['"save" is declared twice'],
+          hint: ["unique within their array", "remove the repeated entry"],
+        },
+        uk: {
+          message: ['"save" оголошено двічі'],
+          hint: ["унікальні в межах свого масиву", "приберіть повторний запис"],
+        },
+      },
+      {
+        code: "interface.name-duplicate",
+        params: { name: "table", expected: "built-in" },
+        en: {
+          message: ['"table" is built in'],
+          hint: ['Remove "table" from interface.listViews'],
+        },
+        uk: {
+          message: ['"table" вбудований'],
+          hint: ['Приберіть "table" з interface.listViews'],
+        },
+      },
+      {
+        code: "form.element-duplicate",
+        params: {
+          element: "field",
+          attribute: "total",
+          first: "/a/0",
+          at: "/a/1",
+        },
+        en: {
+          message: ['Attribute "total" already has a field', "/a/0", "/a/1"],
+          hint: [
+            "by the id of the model element",
+            "remove the repeated element",
+          ],
+        },
+        uk: {
+          message: ['Реквізит "total" уже має поле', "/a/0", "/a/1"],
+          hint: ["за id елемента моделі", "приберіть повторний елемент"],
+        },
+      },
+      {
+        code: "form.element-duplicate",
+        params: {
+          element: "table",
+          attribute: "goods",
+          first: "/a/0",
+          at: "/a/1",
+        },
+        en: {
+          message: ['Tabular section "goods" already has a table'],
+          hint: ["one tabular section has one table"],
+        },
+        uk: {
+          message: ['Табличну частину "goods" уже показує table'],
+          hint: ["однієї ТЧ"],
+        },
+      },
+      {
+        code: "form.standard-section-column",
+        params: { section: "delta", name: "archetype" },
+        en: {
+          message: [
+            'Column "archetype"',
+            'table "delta"',
+            "standard tabular section",
+          ],
+          hint: [
+            "Columns of a standard tabular section are not addressed",
+            'Remove the column element from table "delta"',
+          ],
+        },
+        uk: {
+          message: ['Колонку "archetype"', 'table "delta"', "стандартною"],
+          hint: [
+            "Колонки стандартної табличної частини не адресуються",
+            'Приберіть елемент column з table "delta"',
+          ],
+        },
+      },
+      {
+        code: "interface.target-kind",
+        params: {
+          role: "subsystem.nested",
+          kind: "Catalog",
+          name: "Item",
+        },
+        en: {
+          message: ['Catalog "Item"', "an object of kind Subsystem"],
+          hint: ["Name an object of kind Subsystem"],
+        },
+        uk: {
+          message: ['Catalog "Item"', "об'єкт виду Subsystem"],
+          hint: ["Назвіть: об'єкт виду Subsystem"],
+        },
+      },
+      {
+        code: "file.unknown-key",
+        params: { key: "bogus" },
+        en: {
+          message: ['Unknown key "bogus"'],
+          hint: ["strict at every depth", "move the key", "remove it"],
+        },
+        uk: {
+          message: ['Невідомий ключ "bogus"'],
+          hint: ["строгі на будь-якій глибині", "перенесіть ключ", "приберіть"],
+        },
+      },
+    ]
+    for (const row of rows) {
+      const d = diagnostic(row.code, "a.meta.json", "/x", row.params)
+      for (const locale of ["en", "uk"] as const) {
+        const { message, hint } = localize(d, locale)
+        for (const part of row[locale].message) {
+          expect(message, `${row.code} ${locale} message`).toContain(part)
+        }
+        expect(hint, `${row.code} ${locale} hint`).toBeDefined()
+        for (const part of row[locale].hint) {
+          expect(hint, `${row.code} ${locale} hint`).toContain(part)
+        }
+      }
+    }
+  })
+
   it("saveMode.reopen-autosave states the rule and the fix in both locales", () => {
     const entry = MESSAGES["saveMode.reopen-autosave"]
     const params = { kind: "Document", object: "Invoice" }

@@ -191,5 +191,87 @@
         }
       ]
     }
-  ]
+  ],
+  "presentation": {
+    "form": {
+      "elements": [
+        {
+          "type": "field",
+          "attribute": "counterparty"
+        },
+        {
+          "type": "field",
+          "attribute": "accrualKind",
+          "visibleWhen": {
+            "attribute": "contract",
+            "op": "isNull"
+          }
+        },
+        {
+          "type": "table",
+          "section": "services",
+          "children": [
+            {
+              "type": "column",
+              "attribute": "serviceName"
+            },
+            {
+              "type": "column",
+              "attribute": "quantity"
+            }
+          ]
+        },
+        {
+          "type": "component",
+          "id": "7d3b8ffd-df64-4c1b-a65e-4b2a691e8c35",
+          "component": "RecordSummary",
+          "params": {
+            "limit": 3
+          }
+        }
+      ]
+    },
+    "list": {
+      "columns": [
+        "counterparty",
+        "contract"
+      ],
+      "sort": [
+        {
+          "attribute": "counterparty",
+          "direction": "asc"
+        }
+      ],
+      "groupBy": "accrualKind",
+      "filterFields": [
+        "counterparty",
+        "accrualKind"
+      ],
+      "variants": [
+        {
+          "id": "ae7e0b8f-d98b-4bed-901c-e6477b554861",
+          "title": {
+            "uk": "Звичайні"
+          },
+          "columns": [
+            "counterparty"
+          ],
+          "filter": {
+            "attribute": "accrualKind",
+            "op": "isNull"
+          }
+        }
+      ]
+    },
+    "commands": [
+      {
+        "id": "6d74269f-c936-4e8b-8daa-580b9e73f0a5",
+        "action": "post",
+        "placement": "bar",
+        "title": {
+          "uk": "Провести"
+        }
+      }
+    ]
+  }
 }

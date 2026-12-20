@@ -75,7 +75,9 @@
                       "EventSubscription",
                       "RightsSet",
                       "Role",
-                      "Numerator"
+                      "Numerator",
+                      "InterfaceComponent",
+                      "Subsystem"
                     ],
                     "description": "Kind of the referenced metadata object."
                   },

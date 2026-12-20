@@ -10,6 +10,7 @@ import {
   STANDARD_ACTIONS,
   actionRequires,
   closeRequires,
+  TWO_WAY_ACTIONS,
 } from "../kinds/actions"
 import {
   PLATFORM_ACTIONS,
@@ -239,5 +240,67 @@ describe("provisionPrincipal", () => {
   it("is in no kind's own vocabulary", () => {
     const actions = KIND_REGISTRY.Catalog.actions(minimalCatalog)
     expect(actions.map((a) => a.name)).not.toContain("provisionPrincipal")
+  })
+})
+
+const CONDITIONAL_PUBLIC_READS: unknown[] = [{ role: "anon", published: true }]
+
+describe("TWO_WAY_ACTIONS", () => {
+  // Факт збирається зі списку констант дій, тож тест обходить кожен вид
+  // реєстру: двобічна дія, якої немає в наборі, провалить його.
+  const extras: Record<string, unknown>[] = [
+    {},
+    { type: "Integer" },
+    { periodicity: "NonPeriodic" },
+    { values: ["a"] },
+    { assignedOn: "global" },
+    {
+      sources: [{ providerTable: "auth.users" }],
+      event: "onWrite",
+      handler: { name: "h" },
+    },
+    { columns: [{ name: "title", type: "Text" }] },
+  ]
+  const publicReads = [undefined, ...CONDITIONAL_PUBLIC_READS]
+  const samples = Object.values(KIND_REGISTRY).flatMap((def) => {
+    const objects = extras.flatMap((extra) =>
+      publicReads.map((publicRead) =>
+        def.schema.safeParse({
+          ...base(def.kind),
+          ...extra,
+          ...(publicRead === undefined ? {} : { publicRead }),
+        })
+      )
+    )
+    const parsed = objects.filter((r) => r.success).map((r) => r.data)
+    expect(parsed.length, def.kind).toBeGreaterThan(0)
+    return parsed.flatMap((obj) => def.actions(obj))
+  })
+
+  it("holds exactly the actions with a transition and no direction", () => {
+    const twoWay = new Set(
+      samples
+        .filter(
+          (a) =>
+            a.transition !== undefined &&
+            a.transition.from === undefined &&
+            a.transition.to === undefined
+        )
+        .map((a) => a.name)
+    )
+    expect([...TWO_WAY_ACTIONS].sort()).toEqual([...twoWay].sort())
+    expect(TWO_WAY_ACTIONS.size).toBeGreaterThan(0)
+  })
+
+  it("names no action that has a direction or no transition", () => {
+    for (const action of samples) {
+      if (
+        action.transition?.from !== undefined ||
+        action.transition?.to !== undefined ||
+        action.transition === undefined
+      ) {
+        expect(TWO_WAY_ACTIONS.has(action.name), action.name).toBe(false)
+      }
+    }
   })
 })

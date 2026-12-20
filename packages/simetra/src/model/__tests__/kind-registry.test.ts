@@ -1319,3 +1319,16 @@ describe("catalog role languages", () => {
     expect(column(cols, "code")!.check).toBeUndefined()
   })
 })
+
+describe("presentation fact", () => {
+  it("the presentation field exists exactly in kinds with the presentation fact", () => {
+    for (const kind of METADATA_KINDS) {
+      const def = KIND_REGISTRY[kind]
+      const shape = (def.schema as z.ZodObject).shape
+      expect("presentation" in shape, kind).toBe(def.presentation === true)
+    }
+    expect(
+      METADATA_KINDS.some((kind) => KIND_REGISTRY[kind].presentation === true)
+    ).toBe(true)
+  })
+})

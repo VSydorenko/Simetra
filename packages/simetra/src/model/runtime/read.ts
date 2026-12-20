@@ -41,6 +41,28 @@ export interface FilterCondition {
 export type Filter =
   { and: Filter[] } | { or: Filter[] } | { not: Filter } | FilterCondition
 
+/**
+ * Правила листа умови: оператор, арність, `in`. Спільні для листа фільтра
+ * читання й листа `visibleWhen`, щоб два контракти не розійшлися. Повертає
+ * текст відмови або `undefined`.
+ */
+export function conditionValueProblem(
+  op: FilterOperator,
+  value: unknown
+): string | undefined {
+  if (op === "isNull") {
+    return value === undefined ? undefined : "isNull takes no value"
+  }
+  if (op === "in") {
+    return Array.isArray(value) &&
+      value.length > 0 &&
+      value.length <= FILTER_IN_MAX
+      ? undefined
+      : `in takes an array of 1 to ${FILTER_IN_MAX} values`
+  }
+  return value === undefined ? `${op} takes a value` : undefined
+}
+
 const conditionSchema = z
   .strictObject({
     attribute: z.string(),
@@ -48,32 +70,38 @@ const conditionSchema = z
     value: z.unknown().optional(),
   })
   .superRefine((condition, ctx) => {
-    const { op, value } = condition
-    const fail = (message: string) =>
+    const message = conditionValueProblem(condition.op, condition.value)
+    if (message !== undefined) {
       ctx.addIssue({ code: "custom", path: ["value"], message })
-    if (op === "isNull") {
-      if (value !== undefined) fail("isNull takes no value")
-    } else if (op === "in") {
-      if (
-        !Array.isArray(value) ||
-        value.length === 0 ||
-        value.length > FILTER_IN_MAX
-      ) {
-        fail(`in takes an array of 1 to ${FILTER_IN_MAX} values`)
-      }
-    } else if (value === undefined) {
-      fail(`${op} takes a value`)
     }
   })
 
-const nodeSchema: z.ZodType<Filter> = z.lazy(() =>
-  z.union([
-    z.strictObject({ and: z.array(nodeSchema).min(1) }),
-    z.strictObject({ or: z.array(nodeSchema).min(1) }),
-    z.strictObject({ not: nodeSchema }),
-    conditionSchema,
-  ])
-)
+/**
+ * Дерево `and`/`or`/`not` над листом: одна побудова для фільтра читання й
+ * `visibleWhen`. Вузол без ключа дерева — лист.
+ */
+export function conditionTreeSchema<L extends z.ZodType>(
+  leaf: L
+): z.ZodType<ConditionTree<z.infer<L>>> {
+  const node: z.ZodType<ConditionTree<z.infer<L>>> = z.lazy(() =>
+    z.union([
+      z.strictObject({ and: z.array(node).min(1) }),
+      z.strictObject({ or: z.array(node).min(1) }),
+      z.strictObject({ not: node }),
+      leaf,
+    ])
+  )
+  return node
+}
+
+/** The tree of `and`, `or`, `not` over leaves of type `L`. */
+export type ConditionTree<L> =
+  | { and: ConditionTree<L>[] }
+  | { or: ConditionTree<L>[] }
+  | { not: ConditionTree<L> }
+  | L
+
+const nodeSchema: z.ZodType<Filter> = conditionTreeSchema(conditionSchema)
 
 // Порядок гілок `nodeSchema`: гілку вузла обирає наявний ключ.
 const NODE_KEYS = ["and", "or", "not", "attribute"] as const

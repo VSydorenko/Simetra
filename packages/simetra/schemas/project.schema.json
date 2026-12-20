@@ -158,7 +158,9 @@
                       "EventSubscription",
                       "RightsSet",
                       "Role",
-                      "Numerator"
+                      "Numerator",
+                      "InterfaceComponent",
+                      "Subsystem"
                     ],
                     "description": "Kind of the referenced metadata object."
                   },
@@ -211,7 +213,9 @@
                       "EventSubscription",
                       "RightsSet",
                       "Role",
-                      "Numerator"
+                      "Numerator",
+                      "InterfaceComponent",
+                      "Subsystem"
                     ],
                     "description": "Kind of the referenced metadata object."
                   },
@@ -245,7 +249,9 @@
                       "EventSubscription",
                       "RightsSet",
                       "Role",
-                      "Numerator"
+                      "Numerator",
+                      "InterfaceComponent",
+                      "Subsystem"
                     ],
                     "description": "Kind of the referenced metadata object."
                   },
@@ -312,6 +318,46 @@
       },
       "additionalProperties": false
     },
+    "interface": {
+      "description": "Names of the client code the application declares: handlers, list views and pages.",
+      "type": "object",
+      "properties": {
+        "handlers": {
+          "default": [],
+          "description": "Client handlers that interface commands may name.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z][A-Za-z0-9]*$",
+            "description": "Code name in camelCase: letters and digits, starting with a lowercase letter."
+          }
+        },
+        "listViews": {
+          "default": [],
+          "description": "List views of the application; the built-in \"table\" view is always allowed and is not declared.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z][A-Za-z0-9]*$",
+            "description": "Code name in camelCase: letters and digits, starting with a lowercase letter."
+          }
+        },
+        "pages": {
+          "default": [],
+          "description": "Pages that subsystems may name.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z][A-Za-z0-9]*$",
+            "description": "Code name in camelCase: letters and digits, starting with a lowercase letter."
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "scopeKinds": {
       "default": [],
       "description": "Scope kinds of the application; leave empty for a single-tenant application.",
@@ -372,7 +418,9 @@
                           "EventSubscription",
                           "RightsSet",
                           "Role",
-                          "Numerator"
+                          "Numerator",
+                          "InterfaceComponent",
+                          "Subsystem"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -518,7 +566,9 @@
                   "EventSubscription",
                   "RightsSet",
                   "Role",
-                  "Numerator"
+                  "Numerator",
+                  "InterfaceComponent",
+                  "Subsystem"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -560,7 +610,9 @@
                               "EventSubscription",
                               "RightsSet",
                               "Role",
-                              "Numerator"
+                              "Numerator",
+                              "InterfaceComponent",
+                              "Subsystem"
                             ],
                             "description": "Kind of the referenced metadata object."
                           },
@@ -683,7 +735,9 @@
                   "EventSubscription",
                   "RightsSet",
                   "Role",
-                  "Numerator"
+                  "Numerator",
+                  "InterfaceComponent",
+                  "Subsystem"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -854,7 +908,9 @@
                           "EventSubscription",
                           "RightsSet",
                           "Role",
-                          "Numerator"
+                          "Numerator",
+                          "InterfaceComponent",
+                          "Subsystem"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -897,7 +953,9 @@
                   "EventSubscription",
                   "RightsSet",
                   "Role",
-                  "Numerator"
+                  "Numerator",
+                  "InterfaceComponent",
+                  "Subsystem"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -954,7 +1012,9 @@
                               "EventSubscription",
                               "RightsSet",
                               "Role",
-                              "Numerator"
+                              "Numerator",
+                              "InterfaceComponent",
+                              "Subsystem"
                             ],
                             "description": "Kind of the referenced metadata object."
                           },

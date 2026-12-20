@@ -17,7 +17,10 @@ import {
   type EntityContext,
   type ValueSource,
 } from "./entity-fields"
-import { standardRefTargets, standardTargetRefs } from "./stages/model"
+import {
+  standardRefTargets,
+  standardTargetRefs,
+} from "./stages/standard-targets"
 
 /** Джерело поля колонки: логічний опис або `{ raw }` стандартного реквізиту. */
 type Source = ValueSource | { raw: string }

@@ -28,6 +28,21 @@ describe("elementIdSchema", () => {
   })
 })
 
+describe("elementIdSchema error", () => {
+  it("names the rule, the two accepted forms and the fix, not a generic Invalid input", () => {
+    for (const bad of ["lines#delta", "total", 5]) {
+      const result = elementIdSchema.safeParse(bad)
+      expect(result.success).toBe(false)
+      const message = result.error?.issues[0]?.message ?? ""
+      expect(message).not.toBe("Invalid input")
+      expect(message).toContain("elementId.invalid")
+      expect(message).toContain("<ownerUUID>#<name>")
+      expect(message).toContain("UUID of a declared element")
+      expect(message).toContain("not the logical name")
+    }
+  })
+})
+
 describe("parseStandardElementId", () => {
   // Розбір і будова — одна пара: те, що будує `standardElementId`, розбирається
   // назад; UUID оголошеного елемента й зіпсований id — не стандартний елемент.

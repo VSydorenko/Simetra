@@ -48,6 +48,15 @@ export const SCHEMA_RULES = [
   "posting.parse",
   "debt.not-canonical",
   "declarations.not-canonical",
+  "condition.value-invalid",
+  "condition.limits",
+  "form.nesting",
+  "form.limits",
+  "formLayer.limits",
+  "formLayer.add-source",
+  "interfaceCommand.target",
+  "interfaceCommand.mark",
+  "interface.name-duplicate",
 ] as const
 
 export type SchemaRule = (typeof SCHEMA_RULES)[number]
