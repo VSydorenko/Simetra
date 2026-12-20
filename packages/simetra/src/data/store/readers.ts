@@ -14,7 +14,12 @@ import {
   type Included,
 } from "./include"
 import { differentEpochs, keyId } from "./epoch"
-import { visibleRow, type PutResult, type RestoredRow } from "./object-store"
+import {
+  seated,
+  visibleRow,
+  type PutResult,
+  type RestoredRow,
+} from "./object-store"
 import {
   sectionConfirmed,
   type OwnerScope,
@@ -1091,9 +1096,7 @@ async function readCard(
     if (form.include.length === 0) return
     // Рядок, чий `put` відхилено, лишається `removed` або не посаджений зовсім
     // (надгробок ключа без запису): його цілей не беремо.
-    const seated = o.rows.get(key)
-    const alive =
-      seated !== undefined && seated.removed === undefined && row !== undefined
+    const alive = seated(o.rows.get(key)) && row !== undefined
     applyIncluded(
       ctx,
       scope,

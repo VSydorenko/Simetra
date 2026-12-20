@@ -224,6 +224,16 @@ export function visibleRow(e: RowEntry): Values | undefined {
   return e.row?.values
 }
 
+/**
+ * The row of a by-key answer is seated: the store has an entry for it and the
+ * entry is not `removed`. A `put` the store rejected leaves the key either
+ * `removed` or without an entry (a key tombstone of an absence proof); a card
+ * takes the `include` targets only of a seated row.
+ */
+export function seated(e: RowEntry | undefined): e is RowEntry {
+  return e !== undefined && e.removed === undefined
+}
+
 export type PutResult = "written" | "rejected" | "stale-inserted"
 
 /** A row of a core snapshot, parsed and ready to be put into the store. */

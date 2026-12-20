@@ -347,3 +347,43 @@ describe("a card whose row the proof rejected", () => {
     expect(h.inspect.owners(ORG, orgKey(1))).toBe(0)
   })
 })
+
+/*
+ * Системне перечитування картки (`revalidate`), чий рядок відкинув свіжий
+ * доказ відсутності іншого читання: цілей `include` не бере (той самий
+ * предикат «рядок посаджено», що й завантаження) і вимоги не ставить —
+ * вигляд самозцілюється на такті `revalidateIntervalMs` (відоме обмеження).
+ */
+describe("a system re-read of a card whose row another read's proof rejected", () => {
+  it("writes and holds none of its include targets, and the card shows the row after the revalidate tick", async () => {
+    const h = setup({ mode: "manual" })
+    const card = await mount(h, CARD_WITH_ORG, isCard)
+    await answer(card.read)
+    expect(shows(card.handle)).toBe(false)
+    const before = h.fake.clock
+    h.fake.insert(ORG, { ref: orgKey(1) })
+    h.fake.insert(TASK, taskValues(1, { org: orgKey(1) }))
+    void h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    const reread = h.fake.take((r) => r.object === TASK && isKeys(r))
+    const list = await mount(h, KEYS, isKeys)
+    // Стара репліка: рядка ще немає — свіжий надгробок ключа.
+    await answer(list.read, before)
+    await answer(reread)
+    expect(shows(card.handle)).toBe(false)
+    expect(entryOf(h, TASK, key(1))).toBeUndefined()
+    expect(entryOf(h, ORG, orgKey(1))).toBeUndefined()
+    expect(h.inspect.owners(ORG, orgKey(1))).toBe(0)
+    await vi.advanceTimersByTimeAsync(DEFAULT_CORE_LIMITS.revalidateIntervalMs)
+    for (let i = 0; i < 5 && h.fake.pending.length > 0; i++) {
+      h.fake.deliverAll()
+      await settle()
+    }
+    const row = card.handle.getSnapshot().rows[0]
+    expect(isValued(row)).toBe(true)
+    expect(isValued(row) ? row.refs?.org : undefined).toMatchObject({
+      key: orgKey(1),
+      state: "synced",
+    })
+  })
+})
