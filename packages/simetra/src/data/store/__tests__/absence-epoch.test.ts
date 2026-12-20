@@ -370,6 +370,9 @@ describe("a system re-read of a card whose row another read's proof rejected", (
     // Стара репліка: рядка ще немає — свіжий надгробок ключа.
     await answer(list.read, before)
     await answer(reread)
+    // Цілі `include` перечитування дочитує окремим запитом до запису.
+    expect(pendingOf(h, (r) => r.object === ORG)).toBe(1)
+    await answer(h.fake.take((r) => r.object === ORG))
     expect(shows(card.handle)).toBe(false)
     expect(entryOf(h, TASK, key(1))).toBeUndefined()
     expect(entryOf(h, ORG, orgKey(1))).toBeUndefined()
