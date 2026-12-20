@@ -365,7 +365,7 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
     ).toEqual(expected.sort())
   })
 
-  it("names that are not model elements stay unresolved (Р4.3)", async () => {
+  it("names that are not model elements stay unresolved (Р4.1, Р4.3)", async () => {
     const base = domain()
     const model = await modelOf(base)
     const note = namesOf(model, "Catalog", "Note")
@@ -402,9 +402,21 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
           ...(base[NOTE] as Json),
           presentation: { form: { elements: carrier.map(field) } },
         },
+        // Кастомна дія ділить простір імен, але не є ні полем, ні ТЧ (Р4.1).
         [PLAIN]: {
           ...(base[PLAIN] as Json),
-          presentation: { list: { columns: search } },
+          customActions: [
+            { id: uuid(9850), name: "approve", requires: ["update"] },
+          ],
+          presentation: {
+            form: {
+              elements: [
+                field("approve"),
+                { type: "table", section: "approve", children: [] },
+              ],
+            },
+            list: { columns: search },
+          },
         },
         [HOST]: {
           ...(base[HOST] as Json),
@@ -433,6 +445,8 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
     expect(errors(result).sort()).toEqual(
       [
         `reference.unresolved ${NOTE} /presentation/form/elements/0/attribute`,
+        `reference.unresolved ${PLAIN} /presentation/form/elements/0/attribute`,
+        `reference.unresolved ${PLAIN} /presentation/form/elements/1/section`,
         `reference.unresolved ${PLAIN} /presentation/list/columns/0`,
         ...targets.flatMap((_, i) => [
           `reference.unresolved ${HOST} /presentation/form/elements/${i}/attribute`,
