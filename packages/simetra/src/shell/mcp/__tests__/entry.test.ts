@@ -9,6 +9,7 @@ import {
   type DiagnosticSink,
   type RuntimeCatalog,
   type SessionClaims,
+  wireCommandErrorSchema,
 } from "simetra/model"
 import {
   createAgentToolCatalog,
@@ -408,21 +409,43 @@ describe("a verified call", () => {
     }
   )
 
-  it.each(ERAS)(
-    "%s: a throwing catalog gives a coded error without its text",
-    async (era) => {
+  const READ_TOOLS: [string, unknown][] = [
+    ["describe", {}],
+    [
+      "read",
+      { query: { object: { kind: "Catalog", name: "Project" }, limit: 2 } },
+    ],
+  ]
+  it.each(
+    ERAS.flatMap((era) =>
+      READ_TOOLS.map(([tool, input]) => [era, tool, input] as const)
+    )
+  )(
+    "%s: a throwing catalog on %s gives a coded read error without its text",
+    async (era, tool, input) => {
       const h = harness({
         call: async () => {
           throw new Error(`boom ${SENTINEL}`)
         },
       })
-      const response = await h.entry.fetch(call(era, "describe", {}))
+      const response = await h.entry.fetch(call(era, tool, input))
       expect(response.status).toBe(200)
       const { result } = await body(response)
       expect(result!.isError).toBe(true)
       const text = (result!.content as { text: string }[])[0]!.text
-      expect(JSON.parse(text)).toMatchObject({ code: "command.internal" })
-      expect(JSON.parse(text).fate).toBeUndefined()
+      // Поля самого агента зняті; решта — помилка читання T0, строга схема
+      // якої відкидає `fate` (Р-880-1: читання долі не несе).
+      const { message, hint, outcome, requestId, ...error } = JSON.parse(
+        text
+      ) as Record<string, unknown>
+      expect([typeof message, typeof hint, outcome, typeof requestId]).toEqual([
+        "string",
+        "string",
+        "ask_user",
+        "string",
+      ])
+      expect(error).toEqual({ code: "command.internal" })
+      expect(wireCommandErrorSchema.safeParse(error).success).toBe(true)
       expect(text).not.toContain(SENTINEL)
       expect(h.events).toMatchObject([
         { outcome: "failed", severity: "warn", code: "command.internal" },
