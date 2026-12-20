@@ -40,7 +40,7 @@ unit-тести ядра й e2e шаблону в одному браузері.
 | B2 Оракул заборонених кадрів | `e2e/oracle/`: записувач, правила, `expectClean`, мутаційний самотест; доповнення DOM-контракту в `src/ui/**` (маркер `purged`, `data-skeleton`, `data-stream-slot`, `[data-server]`) | самотест червоніє на кожному виді порушення в обох браузерах; маркери DOM є в production-збірці | B1 (`#instrument` e2e-збірки). Змінює `src/ui/**`: у порядку ліній — після П3 |
 | B3 Мережеві бюджети | лічильник транспорту `simetra/data/testing`; обгортка порту бази T3; таблиця бюджетів §5.3 | кожен рядок таблиці зі збудованим механізмом — свій кейс; лічильник звірено з мережевим журналом Playwright | B1, B2 (`expectClean`) |
 | B4 Сценарії й стиснення | сценарії з керуванням фейком і сценарії П4-D §8.1 з `expectClean`; бюджети П4-D §8.2; стиснення на `node-server`; tarball-збірка на пресеті `vercel` | сценарії зелені з `expectClean` і бюджетами; тест `content-encoding` зелений; збірка `vercel` з tarball-ів зелена | B2 (`e2e/oracle`), B3 (`simetra/data/testing`) |
-| B5 CI оракула | job `oracle` з ногами й агрегатором; рядки `MATRIX` job `host-template`; маніфести id тестів; ворота звіту; рядок у `stacks-and-ci.md` | `oracle` і `host-template` зелені на матриці chromium/webkit × production/dev | B2, B3, B4 |
+| B5 CI оракула | job `oracle` з ногами й агрегатором; рядки `MATRIX` job `host-template`; маніфести id тестів; ворота звіту; рядок у `.agents/skills/writing-tests/references/stacks-and-ci.md` | `oracle` і `host-template` зелені на матриці chromium/webkit × production/dev | B2, B3, B4 |
 
 ## 4. Інтерфейси
 
@@ -109,7 +109,7 @@ B1 прибирає: пакета немає ([ADR-0177](../../adr/0177-oracle-o
 
 ### 5.2 B2 Оракул заборонених кадрів
 
-Оракул — модулі `packages/create-simetra-app/e2e/oracle/`. Задум записувача
+Оракул — нова тека `e2e/oracle` пакета `create-simetra-app`. Задум записувача
 й правил — [UX-звіт спайку](../../research/runtime/t4-ux-spike-2026-11.md)
 §8. Коду спайку `spike/t4-ux` у репозиторії немає: записувач і правила
 пишуться наново за цією спекою.
