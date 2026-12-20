@@ -43,8 +43,8 @@ Mechanisms touched: сховища клієнта й позначки свіжо
 
 | Блок | Обсяг | Готово, коли | Залежить від |
 | --- | --- | --- | --- |
-| Б0 Оракули на старому коді | Нові тестові модулі: оракул вердиктів (`__tests__/verdict-oracle.ts`, `verdict-equivalence.test.ts`), оракул застосування (`__tests__/apply-oracle.ts`, `apply-equivalence.test.ts`), характеризаційні тести Р5, випадок самотесту для `receiver-ignores-horizon` (§5.1). Виробничий код не змінюється. Звіряє Додаток А з кодом | Обидва оракули зелені на `main`; кожна клітинка А.2 і А.3 має кейс; для кожної клітинки з реакцією `reject` чи `hide` мутація робить оракул червоним, підвипадки PT — окремо (§5.1); розбіжність Додатка з кодом виправлено в Додатку й повідомлено архітекторці до Б1; ратчет §6 | — |
-| Б1 Вердикт запису | `data/store/verdict.ts`: `judge`, `lifts`, `newRowHint`, `sectionHidden`; `PutResult` з причиною й `since`; шляхи А.1 відображають вердикт; `rejectedSince` і `markedSince` зникають; лінт-зона «позначки» (§5.5). Без зміни поведінки | Б0 зелений без правок очікувань; модельні тести з закріпленими засівами — ті самі лічильники; кожен прапорець колонки «прапорець» А.2 червоний у своєму тесті (А.2); лінт-тест зони червоний на кожній формі §5.5; ратчет §6 | Б0; #880 (правка `overlay.ts::marked`) |
+| Б0 Оракули на старому коді | Нові тестові модулі: оракул вердиктів (`__tests__/verdict-oracle.ts`, `verdict-equivalence.test.ts`), оракул застосування (`__tests__/apply-oracle.ts`, `apply-equivalence.test.ts`), характеризаційні тести Р5, випадок самотесту для `receiver-ignores-horizon` (§5.1). Виробничий код не змінюється. Звіряє Додаток А з кодом | Обидва оракули зелені на `main` за колонкою «дія» (колонка «причина» записана, але ще не перевіряється); кожна клітинка А.2 і А.3 має кейс; для кожної клітинки з реакцією `reject` чи `hide` мутація робить оракул червоним, підвипадки PT — окремо (§5.1); розбіжність Додатка з кодом виправлено в Додатку й повідомлено архітекторці до Б1; ратчет §6 | — |
+| Б1 Вердикт запису | `data/store/verdict.ts`: `judge`, `lifts`, `newRowHint`, `sectionHidden`; `PutResult` з причиною й `since`; шляхи А.1 відображають вердикт; `rejectedSince` і `markedSince` зникають; лінт-зона «позначки» (§5.5). Без зміни поведінки | Б0 зелений без правок даних очікувань; єдиний приріст — увімкнена перевірка колонки «причина» оракулів Б0; модельні тести з закріпленими засівами — ті самі лічильники; кожен прапорець колонки «прапорець» А.2 червоний у своєму тесті (А.2); лінт-тест зони червоний на кожній формі §5.5; ратчет §6 | Б0; #880 (правка `overlay.ts::marked`) |
 | Б2 Застосування рядків вигляду | `data/store/apply-rows.ts`: `applyViewRows` і тип `Accepted` (§5.3); десять місць застосування йдуть через неї; етап `include` приймає лише `Accepted`; експорт `seated` зникає; операції-винятки `putPatch`, `putTail`; лінт-зона «put» (§5.5). Без зміни поведінки: відмінності місць — колонки «клас місця» А.5 і правило прийняття Б2 (§5.3) | Б0 оракул застосування зелений без правок очікувань; модельні тести — ті самі лічильники; тип-тест: етап `include` не приймає масиву рядків без `Accepted` (`@ts-expect-error`); `git grep "seated("` поза `apply-rows.ts` порожній; лінт-тест зони червоний на кожній формі; ратчет §6 | Б0, Б1 (`PutResult`, `judge`) |
 | Б3 Зміни поведінки | Рядки ЗП-1…ЗП-6 (§5.4), кожен окремим комітом; А.5 втрачає колонку «клас місця»; [ядро даних клієнта](../../architecture/client-data.md) — розділи з рядка «Mechanisms touched» | Кожен рядок: тест «стає» зелений, мутація «було» червона; оракули Б0 змінено рівно в клітинках рядків ЗП; ратчет §6 | Б0, Б1, Б2 |
 
@@ -78,10 +78,17 @@ Mechanisms touched: сховища клієнта й позначки свіжо
 - стан запису: немає, живий, `removed`, без власника; скоуп: той самий,
   переїзд, невідомий; колонка скоупу у відповіді є чи немає.
 
-Для кожного виду запису (А.1) тест кличе старий шлях і записує дію:
-результат, причину (з Б1), зміну запису (значення, `stale.hidden`,
-`hiddenAt`, `removed`, `divergent`), хвіст. Очікування — таблиця А.2,
-записана в модулі як дані. Б1 змінює виклик шляху, а не очікування:
+Для кожного виду запису (А.1) тест кличе старий шлях і перевіряє дію:
+результат, зміну запису (значення, `stale.hidden`, `hiddenAt`, `removed`,
+`divergent`), хвіст. Очікування — таблиця А.2, записана в модулі як дані
+з двома колонками: «дія» і «причина». Причину оракул виводить зі входу
+(яка позначка чи правило спрацювали), бо на `main` `PutResult` причини не
+несе; Б0 перевіряє лише «дію», Б1 вмикає перевірку «причини» проти
+`PutResult.reason` без правки даних. Для виду `section` вхід має також
+відмови сховища ТЧ (`owner-version`, `section-null-epoch`) і результат
+`stale` за невідомого скоупу — до знімка прав, після нього й після
+зняття винятків підтвердженням `known`: `barred` ставиться на будь-яку
+відмову, як нині. Б1 змінює виклик шляху, а не очікування:
 однаковий зелений результат до й після переносу і є оракулом
 еквівалентності. Для кожної клітинки з реакцією `reject` чи `hide` є
 мутація, що червонить оракул; колонку PT мутують окремо в кожному
@@ -89,9 +96,10 @@ Mechanisms touched: сховища клієнта й позначки свіжо
 `lastPairBurial` з `guards` так і ні.
 
 **Оракул застосування.** Модуль `__tests__/apply-oracle.ts` для кожного місця
-А.3, у кожному режимі, перебирає результат `put` (кожна причина відмови А.4 і
-кожна причина `stale-inserted` А.6) разом зі станом запису після `put`
-(немає, живий, `removed`). Записує: вимогу (`since` чи немає), допуск цілей
+А.3, у кожному режимі, перебирає входи, що дають кожну причину відмови А.4
+і кожну причину `stale-inserted` А.6 (причину знову виводить оракул зі
+входу), разом зі станом запису після `put` (немає, живий, `removed`,
+живий зі `stale.hidden`, новішою за читання). Записує: вимогу (`since` чи немає), допуск цілей
 `include` (так / ні / без фільтра), власність ключа. Клітинки, які змінює
 рядок ЗП, позначено номером рядка; Б3 міняє лише їх.
 
@@ -126,11 +134,11 @@ Mechanisms touched: сховища клієнта й позначки свіжо
   запис `RowEntry` ключа; для виду `section` — запис шапки власника разом з
   версією власника. Обидва скоупи судяться окремо з різними реакціями (А.2).
 - `Verdict = { act: "write" } | { act: "hide"; reason: HideReason } |
-  { act: "reject"; reason: RejectReason; beforeSnapshot?: true }`. Закриті
-  переліки причин — А.6. `beforeSnapshot` — для виду `section` з невідомим
-  скоупом, коли читання стартувало до застосування знімка прав: `core.ts`
-  відображає таку відмову на `barred` (порівняння з `appliedEpoch` переходить
-  у вердикт).
+  { act: "reject"; reason: RejectReason }`. Закриті переліки причин — А.6.
+  Відображення відмови ТЧ на `barred` лишається в `core.ts::putSection`:
+  будь-яка відмова сховища ТЧ (вердикту чи сховища) за невідомого скоупу й
+  читання до `rights.appliedEpoch`. Це порівняння — названий виняток зони
+  «позначки» (§5.5).
 - `lifts(entry, readEpoch)` — правило зняття позначок записом відповіді
   читання: `minVersion` і `stale.hidden` (нині `object-store.ts::clearMarks`)
   і повторна позначка `removed` у `remove` (нова епоха слота лише для читання,
@@ -138,11 +146,16 @@ Mechanisms touched: сховища клієнта й позначки свіжо
 - `newRowHint(site, object, key, scope, readEpoch)` — чи гасить позначка
   підказку `hasNewRows`. `site` — `receiver` (H1: надгробок ключа чи пари) чи
   `reread` (H3: лише пари). ЗП-4 прибирає параметр.
-- `sectionHidden(owner, readEpoch)` — чи ховає позначка шапки рядки ТЧ
-  вигляду (V1, `subsets.ts::hiddenAfter`, `hiddenSinceRead`).
+- `sectionHidden(site, owner, readEpoch)` — чи ховає позначка шапки рядки
+  ТЧ вигляду. `site` — `stale` (V1a `subsets.ts::hiddenAfter` для
+  `sectionStale`: `hiddenAt` і позначка `hide`, горизонт — ні) чи
+  `since-read` (V1b `hiddenSinceRead`: те саме й горизонт ключа). Різниця
+  лишається: параметр — назва нинішніх двох правил, а не зміна.
 
-**Вид `absence`.** `judge("absence", …)` дає `reject buried`, коли надгробок
-ключа чи пари збереженого скоупу новіший за читання; інакше — `write`. Дію
+**Вид `absence`.** `judge("absence", …)` без запису — завжди `write`
+(свіжий надгробок ключа, незалежно від наявного); із записом — `reject
+buried`, коли надгробок ключа чи пари збереженого скоупу новіший за
+читання, інакше `write`. Дію
 `write` (надгробок ключа без запису, слот `removed`, `divergent`, хвіст)
 виконує `remove`; повторну позначку слота судить `lifts`.
 
@@ -159,6 +172,11 @@ StaleReason } | { result: "rejected"; reason: RejectReason; since?: number }`,
 новіший за читання, — `removed.epoch`; запису немає, а надгробок ключа новіший
 за читання, — `epochs.now()`; інакше `since` немає. Так `readFull`, що ставить
 вимогу на будь-яку відмову з `since`, лишається без змін у Б1.
+
+Кожен результат несе ще `hidden: boolean`: після цього виклику запис ключа
+має `stale.hidden` з епохою, новішою за старт читання (права, горизонт,
+переїзд у поховану пару, позначка, яку старше читання не зняло). Сховище
+обчислює його в тому самому виклику; Б1 лише повідомляє, ЗП-6 читає.
 
 **Шляхи.** Кожен шлях А.1 кличе `judge` і відображає вердикт на свою дію за
 А.2; власних порівнянь з епохою читання не має. `readers.ts::rejectedSince`
@@ -184,7 +202,7 @@ object, rows, readEpoch, mode, role) → Accepted`. `mode` — `load`
 | Блок | Режим `load` | Режим `reread` |
 | --- | --- | --- |
 | Б2 | рядок, чий запис після `put` є й не `removed` (нинішній `seated`, перевірка всередині `applyViewRows`) | кожен рядок відповіді (нинішні `readFullAgain`, `readWindowAgain`); картка — як `load` |
-| Б3 (ЗП-2, ЗП-6) | за `PutResult` виклику: `written`; `stale-inserted`, крім причини `null-epoch-removed`; `rejected` з причиною `older-version` | те саме, що `load` |
+| Б3 (ЗП-2, ЗП-6) | за `PutResult` виклику, лише з `hidden: false`: `written`; `stale-inserted` з причиною `lower-version` чи `null-epoch-mark`; `rejected` з причиною `older-version` | те саме, що `load` |
 
 `older-version` лишається прийнятим: живий запис новішої версії, рядок у
 складі, цілі — зі значень відповіді (відоме обмеження §7). Склад вигляду
@@ -223,7 +241,7 @@ object, rows, readEpoch, mode, role) → Accepted`. `mode` — `load`
 | ЗП-3 | `writeBack` з власником не читає позначку `hide` в `epochs`, лише наявність `stale.hidden`; `marked` журналу її читає | Вид `write-back` судить і `hiddenSince` ключа, як `write-back-new` | `writeBack` не пише рядок, схований після старту спроби, коли читання вже зняло `stale.hidden`; `settled` і запис сховища згідні. Повна строгість (зона прав) | Прибрати `hiddenSince` з виду `write-back` |
 | ЗП-4 | Підказку `hasNewRows` системного перечитування (`writer.ts::lostSince`) гасить лише надгробок пари; приймач (`markNewRow`) — ключа й пари | `newRowHint` для обох: надгробок ключа чи пари, без горизонту; параметр `site` зникає | Системне перечитування з рядком, чий ключ поховано після старту, не ставить `hasNewRows` | Судити лише пару |
 | ЗП-5 | Вид `write-back-new` для ключа без власника зі слотом `removed` слота не читає | Вид `write-back-new` відкидає за слотом `removed` будь-якої епохи, як `write-back` | `writeBack` без власника на ключі зі слотом `removed` дає `skipped`; `settled` порожній | Прибрати суд `removed` з виду `write-back-new` |
-| ЗП-6 | Режим `load` бере цілі `include` з рядків, чий запис після `put` живий (`seated`): також з рядків, відкинутих надгробком пари збереженого скоупу (звуження прав за живого схованого запису), `null-epoch-repeat`, `marker-*`, `stale-object`; не бере з `stale-inserted` над слотом `removed` | Прийняття — за `PutResult` (таблиця прийняття §5.3, рядок Б3) | `full`, вікно, картка: рядок, відкинутий надгробком пари звуження за живого запису, не дає цілей; `null`-відповідь над слотом `removed` не дає цілей. Повна строгість (зона прав) | Повернути перевірку `seated` замість `PutResult` |
+| ЗП-6 | Режим `load` бере цілі `include` з рядків, чий запис після `put` живий (`seated`): також з рядків, відкинутих надгробком пари збереженого скоупу (звуження прав за живого схованого запису), `null-epoch-repeat`, `marker-mismatch` і `marker-hidden` за живого запису, `stale-object`, і з рядків, чий живий запис лишився схованим (`hide` після старту, переїзд у поховану пару, горизонт); не бере з `stale-inserted` над слотом `removed` | Прийняття — за `PutResult` (таблиця прийняття §5.3, рядок Б3) | `full`, вікно, картка: звуження прав за живого схованого запису → цілі рядка не потрапляють у склад; так само для `hide`, новішого за читання, переїзду в поховану пару й горизонту; окремо — `null`-відповідь над слотом `removed` (причина `null-epoch-removed`): слот лишається, цілі не беруться. Повна строгість (зона прав) | Прийняття за станом запису (`seated`), а не за `PutResult` |
 
 ### 5.5 Правило форми
 
@@ -238,22 +256,33 @@ object, rows, readEpoch, mode, role) → Accepted`. `mode` — `load`
 - **Зона «позначки» (Б1).** Поза `verdict.ts` і `epoch.ts` заборонено:
   - виклик методів `buriedSince`, `evictedSince`, `buriedOrEvictedSince`,
     `hiddenSince`, `lastPairBurial` і їх деструктуризацію;
-  - оператор порівняння, операнд якого — властивість `epoch` чи `hiddenAt`
-    (охоплює `removed.epoch`, `stale.hidden.epoch`, `minVersion.epoch` і
-    псевдоніми на кшталт `const mark = e.stale.hidden; mark.epoch > readEpoch`);
-  - порівняння з `appliedEpoch` у шляхах запису.
+  - оператор порівняння, операнд якого містить властивість `epoch`,
+    `hiddenAt` чи `appliedEpoch` — прямо, через `?.` (`ChainExpression`),
+    через `??` чи `||` (`LogicalExpression`) чи в арифметиці
+    (`readEpoch - mark.epoch < 0`). Це охоплює `removed.epoch`,
+    `stale.hidden.epoch`, `minVersion.epoch` і псевдоніми на кшталт
+    `const mark = e.stale.hidden; mark.epoch > readEpoch`;
+  - деструктуризацію `epoch` чи `hiddenAt` з будь-якого об'єкта.
   Б1 проганяє правило на `main`; кожне інше спрацювання переходить у
-  вердикт або стає названим винятком зони з причиною, перелік погоджує
-  архітекторка. Відомі кандидати у винятки: V2 `subsets.ts` (епоха позначки
-  проти `since` вимоги, а не епохи читання) і `core.ts` суд відповіді `rights`
-  за `firstRights.appliedEpoch`. `writtenEpoch` — детектор розбіжності, не
-  позначка; до зони не входить. Лінт-тест має кейс для кожної форми, зокрема
-  для обох псевдонімів, що є на `main`.
+  вердикт або стає названим винятком зони з причиною (селектор з предком
+  `:not(FunctionDeclaration[id.name=…] *)`, а не файл). Кандидати у винятки
+  — «очікує погодження в Б1»: V2 `subsets.ts::placeOwnerHeader` (епоха
+  позначки проти `since` вимоги, а не епохи читання); `core.ts` суд
+  відповіді `rights` за `firstRights.appliedEpoch`; `core.ts::putSection`
+  відображення на `barred` за `rights.appliedEpoch`; епоха польоту в
+  `core.ts` (`f.epoch >= epoch`); `sync/target-state.ts` (`input.epoch`
+  проти `since` вимоги). `writtenEpoch` — детектор розбіжності, не
+  позначка; до зони не входить. Лінт-тест має кейс для кожної форми: обидва
+  псевдоніми з `main`, `?.hiddenAt ?? -1` (форма `subsets.ts::hiddenAfter`),
+  деструктуризація, арифметика.
 - **Зона «put» (Б2).** Поза `apply-rows.ts` заборонено: виклик `put` на
   будь-якому `ops` (`ops.put`, `ctx.ops.put`) і на сховищі рядків
   (`rows.put`), виклик `applyMarker`, деструктуризацію цих методів.
-  Дозволено лише визначення операцій ядра в `core.ts`. `putPatch` дозволено
-  лише в `writer.ts::patchRows`, `putTail` — лише в хвості `core.ts`.
+  Дозволи — селекторами з предком, не файлом: `rows.put` — лише у
+  визначенні операцій ядра в `core.ts`; `putPatch` — лише в
+  `writer.ts::patchRows`; `putTail` — лише в `core.ts::settleTail` і
+  `settleBypassingPass`. Негативні кейси: `putPatch` в іншій функції
+  `writer.ts`, `rows.put` чи `putTail` в іншій функції `core.ts`.
 
 Повідомлення зони — за правилом «Messages for agents»: що не так, правило,
 яку функцію кликати (`judge`, `applyViewRows`), стабільний код.
@@ -282,7 +311,7 @@ object, rows, readEpoch, mode, role) → Accepted`. `mode` — `load`
   відкинутого рядка; ЗП-1 додає читання. Жоден рядок не послаблює відмову.
 - Кожна ціль `include` проходить власний `put` з тією самою епохою читання,
   тож допуск цілей не відкриває цілі, яку її позначки відкидають; ЗП-6
-  прибирає цілі рядка, відкинутого звуженням прав.
+  прибирає цілі рядка, відкинутого чи схованого звуженням прав.
 - `restore` = `write` тримається тим, що епоха гідратації новіша за кожну
   позначку; суду знімка прав над рядками SSR гідратація не має і з цією
   спекою.
@@ -320,7 +349,7 @@ object, rows, readEpoch, mode, role) → Accepted`. `mode` — `load`
 | `restore` | `object-store.ts::restore`, `section-store` `restore` з `ssr.ts::applySnapshot` | епоха гідратації |
 
 Підказки й рішення вигляду: H1 `receiver.ts::markNewRow`, H3
-`writer.ts::lostSince` (`newRowHint`); V1 `subsets.ts::hiddenAfter`,
+`writer.ts::lostSince` (`newRowHint`); V1a `subsets.ts::hiddenAfter`, V1b
 `hiddenSinceRead` (`sectionHidden`). Поза зоною вердикту: V2
 `subsets.ts::placeOwnerHeader` (порядок доказів шапки), V3
 `subsets.ts::channelUnproven`, V4 `core.ts::overHydratedRows`
@@ -341,12 +370,13 @@ KT/PT — надгробок ключа/пари (PT містить бар'єр 
 | `marker` | як `read` | як `read` | як `read` | як `read` | новіша → `reject marker-hidden` | будь-який → `reject marker-mismatch` (хвіст) | `marker-lifts-newer-mark` (самотест) |
 | `write-back` | новіша → `reject` | збережений новіша → `reject`; переїзд → `reject` | HK чи HP збереженого новіший → `reject` | не читає (ЗП-3) | будь-яка → `reject` | будь-який → `reject` | `write-back-lifts-hidden` (самотест) |
 | `write-back-new` | новіша → `reject` | власне створення: відповіді новіша → `reject`, скоуп невідомий → `reject`; без власника й S1: скоуп відповіді чи збережений, невідомий → пару не судить | HK чи HP того самого скоупу новіший → `reject` | новіша → `reject` | — | не читає (ЗП-5) | — |
-| `absence` | без запису → `write` (надгробок ключа зі свіжою епохою); новіша → `reject buried` | збережений новіша → `reject buried` | — | — | — | старша й не розбіжна → `lifts`: нова епоха слота; інакше — лише `divergent` і хвіст | `absence-unrecorded` (`absence-epoch*.test.ts`) |
-| `section` | новіша → `reject` | відомий скоуп → пара відповіді; `unknown` → `lastPairBurial`; і пара збереженого скоупу шапки, якщо запис є → `reject`; `unknown` і читання до знімка → `beforeSnapshot` (`barred`) | HK; HP лише за відомого скоупу → `reject` | новіша → `reject` | новіша → `reject` | будь-який → `reject` | — |
+| `absence` | без запису → `write` за будь-якої епохи KT (свіжий надгробок ключа); із записом новіша → `reject buried` | збережений новіша → `reject buried` | — | — | — | старша й не розбіжна → `lifts`: нова епоха слота; інакше — лише `divergent` і хвіст | `absence-unrecorded` (`absence-epoch*.test.ts`) |
+| `section` | новіша → `reject` | відомий скоуп → пара відповіді; `unknown` → `lastPairBurial`; і пара збереженого скоупу шапки, якщо запис є → `reject`; будь-яка відмова ТЧ за `unknown` і читання до знімка → `barred` у `core.ts` | HK; HP лише за відомого скоупу → `reject` | новіша → `reject` | новіша → `reject` | будь-який → `reject` | — |
 | `restore` | — | — | — | — | — | — | — |
 | H2 приймач | новіша → пропуск | новіша (скоуп запису) → пропуск | новіший → `hideByHorizon` | — | — | — | `receiver-ignores-horizon` (Б0) |
 | H1 / H3 підказка | H1 гасить, H3 ні (ЗП-4) | гасить | не гасить | — | — | — | — |
-| V1 `sectionHidden` | — | — | HK → ховає | ховає | `hiddenAt` новіший → ховає | — | `section-ignores-hide` (самотест) |
+| V1a `sectionHidden("stale")` | — | — | не читає | ховає | `hiddenAt` новіший → ховає | — | `section-ignores-hide` (самотест) |
+| V1b `sectionHidden("since-read")` | — | — | HK → ховає | ховає | `hiddenAt` новіший → ховає | — | — |
 
 Прапорці постановки позначок лишаються, де є: `no-horizon-tombstones`,
 `no-horizon-seen`, `unbounded-seen` (`epoch.ts`), `repeated-remove-keeps-epoch`
@@ -356,11 +386,11 @@ KT/PT — надгробок ключа/пари (PT містить бар'єр 
 
 | Місце | Режим | Читає `PutResult` | Вимога на відмову | Цілі `include` |
 | --- | --- | --- | --- | --- |
-| `readers.ts::readFull` | `load` | так | будь-яка відмова з `since` рядка, що проходить фільтр | `seated`, значення відповіді |
-| `readers.ts::writePage` (вікно; `full` понад ліміт) | `load` | так | `requireDropped`: лише без запису | `seated` |
-| `readers.ts::readKeysForm` | `load` | так | `requireDropped` | — |
-| `readers.ts::readCard` | `load` | так | `requireDropped` | `seated` і рядок у відповіді |
-| `readers.ts::readSection`, шапка | `load`; `reread` через `writeAgain` ТЧ (`readFormWrite`) | так | лише без запису, в обох режимах; власний доказ — без вимоги | — |
+| `readers.ts::readFull` | `load` | так | будь-яка відмова з `since` рядка, що проходить фільтр | `seated`, значення відповіді (ЗП-6) |
+| `readers.ts::writePage` (вікно; `full` понад ліміт) | `load` | так | `requireDropped`: лише без запису (ЗП-1) | `seated` (ЗП-6) |
+| `readers.ts::readKeysForm` | `load` | так | `requireDropped` (ЗП-1) | — |
+| `readers.ts::readCard` | `load` | так | `requireDropped` (ЗП-1) | `seated` і рядок у відповіді (ЗП-6) |
+| `readers.ts::readSection`, шапка | `load`; `reread` через `writeAgain` ТЧ (`readFormWrite`) | так | лише без запису, в обох режимах (`load` — ЗП-1); власний доказ — без вимоги | — |
 | `readers.ts::applyIncluded` (цілі) | обидва | так | лише без запису | — |
 | `writer.ts::applyKeys` | `reread` | ні | немає | — |
 | `writer.ts::writeAgain`, картка | `reread` | ні | немає; цілі — через `applyIncluded` | `seated` |
@@ -376,7 +406,7 @@ KT/PT — надгробок ключа/пари (PT містить бар'єр 
 | Причина | Де нині | `since` за правилом §5.2 |
 | --- | --- | --- |
 | `stale-object` | `core.ts`, `ops.put` (`staleObjects`) | за станом запису |
-| `no-scope-column` | `object-store.ts::put`, перший запис без колонки скоупу | — (запису немає, надгробку ключа немає) |
+| `no-scope-column` | `object-store.ts::put`, перший запис без колонки скоупу | за станом: надгробок ключа новіший → `epochs.now()`, інакше — |
 | `buried` | `object-store.ts::put`, `buried` (ключ, пара, бар'єр, поховання об'єкта) | за станом: слот `removed` новіший → `removed.epoch`; без запису й надгробок ключа → `epochs.now()` |
 | `null-epoch-repeat` | `object-store.ts::put`, `stale.epoch` | за станом запису |
 | `absent-newer` | `object-store.ts::put`, слот `removed` новіший | `removed.epoch` |
@@ -401,6 +431,7 @@ KT/PT — надгробок ключа/пари (PT містить бар'єр 
 | Перелік | Причини |
 | --- | --- |
 | `RejectReason` вердикту | `buried` (надгробок ключа чи пари, бар'єр, поховання об'єкта, `lastPairBurial`), `horizon` (видам `write-back*`, `section`), `hidden` (HM чи EH для `write-back*`, `section`), `absent-newer`, `removed` (слот будь-якої епохи для `write-back*`, `section`), `moved` (переїзд для `write-back`), `scope-unknown` (власне створення), `marker-hidden`, `marker-mismatch` |
-| `RejectReason` сховища | `stale-object`, `no-scope-column`, `null-epoch-repeat`, `older-version`, `marker-absent`, `owner-version` (ТЧ: версія власника нижча) |
+| `RejectReason` сховища | `stale-object`, `no-scope-column`, `null-epoch-repeat`, `older-version`, `marker-absent`; ТЧ: `owner-version` (версія власника нижча), `section-null-epoch` (`null`-відповідь після перемикання без ТЧ у сховищі чи з ТЧ, уже позначеною) |
+| Результат сховища ТЧ | `written`, `stale` (наявні рядки ТЧ позначено; `core.ts` дає `undefined`), `rejected` з причиною |
 | `HideReason` | `horizon` (перший запис), `horizon-moved`, `horizon-revived`, `rights` (HM на першому записі), `moved-into-buried` |
-| `StaleReason` (`stale-inserted`) | причини `HideReason`; `lower-version` (`minVersion`), `null-epoch-mark` (живий запис), `null-epoch-removed` (слот `removed` лишається) |
+| `StaleReason` (`stale-inserted`) | причини `HideReason`; `lower-version` (`minVersion`), `null-epoch-mark` (живий запис), `null-epoch-removed` (слот `removed` лишається; ЗП-6 не приймає) |
