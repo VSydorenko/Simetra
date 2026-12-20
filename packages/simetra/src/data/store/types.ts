@@ -667,7 +667,7 @@ export interface CoreLimits {
   /**
    * The least age of a view's freshness mark for `resume()` to re-read it
    * (P4-B spec §6.3 «Частота»). The default is 15 s, but not above
-   * `revalidateIntervalMs`; an explicit value above it is a `TypeError`.
+   * `revalidateIntervalMs`; an explicit value above it is `DataError` `data.limit-order`.
    */
   readonly resumeMinIntervalMs: number
 }

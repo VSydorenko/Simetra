@@ -26,11 +26,12 @@ export interface DataWriter {
    * confirmed version the edit is based on. The shown row keeps its values
    * until the answer and has the state `pending`; `settled` resolves when
    * the attempt settles and never rejects. Throws synchronously, before the
-   * transport, only for a caller error: `TypeError` for a name outside the
-   * catalog, for the key or the version of the row in `values`, for an
-   * attribute the catalog does not let `update` write, or for `baseValues`
-   * that do not cover every field of `values`, `DataError`
-   * `data.version-required`. A refusal by the write
+   * transport, only for a caller error, as a `DataError`: `data.unknown-object`
+   * for a name outside the catalog, `data.field-not-writable` for the key or
+   * the version of the row in `values` or for an attribute the catalog does
+   * not let `update` write, `data.unknown-attribute` for a field the object
+   * does not declare, `data.base-values-incomplete` for `baseValues` that do
+   * not cover every field of `values`, `data.version-required`. A refusal by the write
    * state settles failed with its `DataError`, without the transport and
    * with the journal unchanged: `data.journal-full`. An update of a key
    * whose attempt is in flight waits in the key queue and starts once that
@@ -88,11 +89,13 @@ export interface DataWriter {
    * view with `include` shows the row's references as `null` until its next
    * re-read. A refusal
    * leaves the mutation in the journal with its state and actions. Throws
-   * synchronously only for a caller error: `TypeError` for a name outside the
-   * catalog, for the key or the version of the row in `values` or in
-   * `creatorMember`, for an attribute the catalog does not let `create`
-   * write in either, or for `creatorMember` on an object that is not a
-   * scope root with a creator;
+   * synchronously only for a caller error, as a `DataError`:
+   * `data.unknown-object` for a name outside the catalog,
+   * `data.field-not-writable` for the key or the version of the row in
+   * `values` or in `creatorMember`, or for an attribute the catalog does not
+   * let `create` write in either, `data.unknown-attribute` for a field the
+   * object does not declare, `data.creator-member-not-taken` for
+   * `creatorMember` on an object that is not a scope root with a creator;
    * `data.journal-full` settles failed without the transport.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
@@ -106,9 +109,9 @@ export interface DataWriter {
    * and states are those of `update`: a refusal leaves the mutation in the
    * journal with its state and actions, and a failed `markDeletion` is
    * replaced only by another one. Throws synchronously, before the
-   * transport, only for a caller error: `TypeError` for a name outside the
-   * catalog, `DataError` `data.version-required`; `data.journal-full`
-   * settles failed without the transport.
+   * transport, only for a caller error, as a `DataError`: `data.unknown-object`
+   * for a name outside the catalog, `data.version-required`;
+   * `data.journal-full` settles failed without the transport.
    * The confirmed row of the own write is judged once the key queue empties and no
    * refusal is left unresolved, as for `update`: a view whose filter refuses it drops the row without a
    * re-read.
@@ -134,8 +137,8 @@ export interface DataWriter {
    * the target) locally, without the transport, only when the row is
    * confirmed, already has the requested mark and the key has no own
    * mutation; otherwise it sends a `run` as the method does. Throws synchronously, before the transport, only for a
-   * caller error. A `TypeError` states a stable code in its text: an object
-   * outside the catalog (`data.perform-unknown-object`), a name that is not a
+   * caller error, as a `DataError` with a stable code: an object
+   * outside the catalog (`data.unknown-object`), a name that is not a
    * standard action (`data.perform-unknown-action`; custom actions arrive
    * with #816), a standard action the writer does not perform
    * (`data.perform-not-performable`), `delete` until #208
@@ -174,11 +177,14 @@ export interface DataWriter {
    * `section-unconfirmed`), the owner is removed or purged
    * (`owner-removed`), or the line already exists (`line-present`); a
    * version refusal is a `conflict` without a retry. Throws synchronously,
-   * before the transport, only for a caller error: `TypeError` for a name
-   * outside the catalog, for `values` that name the line id, owner or
+   * before the transport, only for a caller error, as a `DataError`:
+   * `data.unknown-object` for a name outside the catalog,
+   * `data.unknown-section` for a section the object does not declare,
+   * `data.field-not-writable` for `values` that name the line id, owner or
    * number, or for a field the line does not take (an attribute without
-   * `insert`: on the wire a line is its key and its insert attributes);
-   * `DataError` `data.tabular-incomplete` for an owner with neither the full
+   * `insert`: on the wire a line is its key and its insert attributes),
+   * `data.unknown-attribute` for a field the section does not declare;
+   * `data.tabular-incomplete` for an owner with neither the full
    * lines of the section in the store nor a held `section` view. An owner
    * that is `removed` settles `conflict` (`owner-removed`) instead.
    */
@@ -196,8 +202,8 @@ export interface DataWriter {
    * carries. The bases are checked against the line in the confirmed
    * section: a difference settles `conflict` (reason `fields`), a line that
    * is gone `conflict` (`line-missing`), both without the transport.
-   * `TypeError` also for `baseValues` that do not cover every field, and
-   * for a field without `update`: stricter than the server on purpose, which
+   * `data.base-values-incomplete` also for `baseValues` that do not cover
+   * every field, and `data.field-not-writable` for a field without `update`: stricter than the server on purpose, which
    * checks a line against the insert attributes only.
    */
   updateLine(
@@ -223,8 +229,8 @@ export interface DataWriter {
    * of its attributes' `defaultValue`, and the attributes that carry the
    * owning user, filled with the current user's id (none before the rights
    * snapshot arrives). Values the database computes (`now`, `today`,
-   * `newUuid`) stay out. A fresh object every call; `TypeError` for a name
-   * outside the catalog.
+   * `newUuid`) stay out. A fresh object every call; `data.unknown-object` for a
+   * name outside the catalog.
    */
   defaults(object: ObjectName): Values
 }

@@ -109,8 +109,8 @@ export interface UpdateOptions {
   readonly expectedVersion: number
   /**
    * The value of each field of `values` when the edit began (its base
-   * cell, in the main language); a field without one is a `TypeError`.
-   * Every given field is sent, even one equal to its base: only the
+   * cell, in the main language); a field without one is `DataError`
+   * `data.base-values-incomplete`. Every given field is sent, even one equal to its base: only the
    * server's answer to the attempt's own `run` settles it `ok` (§7.1). The
    * cells are checked
    * against the confirmed row — or the answer of a re-read by key — before
@@ -143,7 +143,7 @@ export interface MarkDeletionOptions {
 export interface UpdateLineOptions {
   /**
    * The value of each field of `values` in the line when the edit began (its
-   * base cell); a field without one is a `TypeError`. The cells are checked
+   * base cell); a field without one is `DataError` `data.base-values-incomplete`. The cells are checked
    * against the line in the confirmed section before the attempt: a
    * difference settles `conflict` without a `run`.
    */
@@ -155,7 +155,7 @@ export interface CreateOptions {
   /**
    * The creator's membership row of a new scope kind root, by the logical
    * names of the membership catalog; only for an entry with
-   * `creatorMembership`, otherwise a `TypeError`.
+   * `creatorMembership`, otherwise `DataError` `data.creator-member-not-taken`.
    */
   readonly creatorMember?: Values
 }
@@ -164,9 +164,10 @@ export interface CreateOptions {
 export interface Overlay {
   /**
    * Starts an `update` (P4-B spec §7.1). Throws synchronously, before the
-   * journal and the transport, only for a caller error: `TypeError` for a
-   * name outside the catalog or for `baseValues` that do not cover every
-   * field of `values`, `DataError` `data.version-required`. A refusal
+   * journal and the transport, only for a caller error, as a `DataError`:
+   * `data.unknown-object` for a name outside the catalog,
+   * `data.base-values-incomplete` for `baseValues` that do not cover every
+   * field of `values`, `data.version-required`. A refusal
    * by the write state — `data.journal-full` — is a mutation that settles
    * with that `DataError` and stays `refused` (host states spec §5.2), the
    * journal and the row unchanged. A key
@@ -194,10 +195,12 @@ export interface Overlay {
    * row of the answer becomes, once and first, part of every live `full` and
    * `window` view of the object whose filter accepts it — unless its pair was
    * purged or denied since the start of the attempt. Throws synchronously
-   * only for a caller error: `TypeError` for a name outside the catalog, for
-   * the key or the version of the row in `values` or in `creatorMember`, for
-   * an attribute without the insert grant in either, or for `creatorMember`
-   * on an entry without `creatorMembership`.
+   * only for a caller error, as a `DataError`: `data.unknown-object` for a
+   * name outside the catalog, `data.field-not-writable` for the key or the
+   * version of the row in `values` or in `creatorMember`, or for an
+   * attribute without the insert grant in either,
+   * `data.creator-member-not-taken` for `creatorMember` on an entry without
+   * `creatorMembership`.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
@@ -211,8 +214,8 @@ export interface Overlay {
    * `markDeletion`. The confirmed row of the own write is judged once the key
    * queue empties and no refusal is left unresolved, as for `update`: a view whose filter refuses it drops the
    * row without a re-read. Throws synchronously, before the journal and the
-   * transport, only for a caller error: `TypeError` for a name outside the
-   * catalog, `DataError` `data.version-required`.
+   * transport, only for a caller error, as a `DataError`: `data.unknown-object` for a
+   * name outside the catalog, `data.version-required`.
    */
   markDeletion(
     object: ObjectName,

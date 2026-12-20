@@ -496,7 +496,7 @@ function parseWindow(raw: unknown, layout: readonly Key[]): WindowState {
 
 /**
  * Checks a snapshot and resolves it against the catalog of the core; a
- * snapshot that is not one this core can take is a `TypeError`, thrown
+ * snapshot that is not one this core can take is `DataError` `data.snapshot-invalid`, thrown
  * before anything is written.
  */
 export function parseSnapshot(

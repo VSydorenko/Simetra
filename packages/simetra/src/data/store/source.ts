@@ -352,7 +352,7 @@ export interface CoreSource {
    * Runs one operation through the server port with the kernel hash of its
    * object, outside the read limiter. A value the mapping cannot encode is
    * `command.invalid` with its logical `path` and never reaches the port; a
-   * name outside the catalog throws `TypeError` (a defect of the caller). An
+   * name outside the catalog throws a plain `Error`, not a `DataError` (unreachable: the writer has checked the name). An
    * answer of the wrong form — the epoch missing or `null` included — is
    * `command.internal`; a refused request is its error.
    */

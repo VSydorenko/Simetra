@@ -46,7 +46,7 @@ export interface DataRuntime {
   /**
    * Holds the view `spec` until its first subscription or `ttlMs` (default
    * 5 s) and resolves after its first load: for a router loader (P4-B spec
-   * §6.1, §6.6). Throws synchronously on a refused spec (`TypeError`, `DataError`).
+   * §6.1, §6.6). Throws synchronously on a refused spec (a `DataError`: `data.view-spec-invalid`, `data.unknown-object`, …).
    */
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<void>
   /** The list strategy of `object` (`"<kind>.<name>"`): `window` unless the settings name it. */
@@ -55,15 +55,16 @@ export interface DataRuntime {
   /**
    * The snapshot of the ready held views for the client (P4-B spec §6.6):
    * `meta` names the subject the rows were read for. Throws
-   * `TypeError` once the runtime is disposed, and while a write is in the
-   * journal. The server calls it, then `dispose()`.
+   * `DataError` `data.dehydrate-closed` once the runtime is disposed, and
+   * `data.dehydrate-after-write` while a write is in the journal. The server calls it, then `dispose()`.
    */
   dehydrate(): DataSnapshot
   /**
    * Takes a snapshot before the first render: every view of it is held,
-   * loaded and ready. Throws `TypeError`, writing nothing, when the `format`
-   * is unknown, `meta.subject` is not this runtime's, the runtime was already
-   * hydrated or holds views. Does nothing after `dispose()`. A snapshot of
+   * loaded and ready. Throws a `DataError`, writing nothing: `data.snapshot-invalid` when
+   * the `format` is unknown, `data.snapshot-subject-mismatch` when
+   * `meta.subject` is not this runtime's, `data.hydrate-not-fresh` when the
+   * runtime was already hydrated or holds views. Does nothing after `dispose()`. A snapshot of
    * another subject never enters this runtime.
    */
   hydrate(snapshot: DataSnapshot): void
@@ -118,7 +119,7 @@ export interface DataRuntime {
    * reconciliation after the hydration reads the rights, so a snapshot
    * decision awaits. `options.row` is accepted and not read yet. After
    * `dispose()` every call answers `"server-decides"`, for any `object`;
-   * before it, throws `TypeError` on an object outside the catalog.
+   * before it, throws `DataError` `data.unknown-object` on an object outside the catalog.
    */
   can(action: string, object: string, options?: CanOptions): CanAnswer
   /**
@@ -171,7 +172,7 @@ export interface DataRuntimeOptions {
   /**
    * Source adapters (`docs/architecture/data-read.md` «Адаптер джерела»).
    * `override` maps a logical object name `"<kind>.<name>"` to a factory of its
-   * adapter; a name outside the catalog is a `TypeError`. Each factory is
+   * adapter; a name outside the catalog is `DataError` `data.unknown-object`. Each factory is
    * called once on creation with this runtime's `subject` and transport wrapper
    * `send`: the adapter either reads through `send` (it sets `subject`) or
    * checks the `sub` of its own credentials against `subject` itself. A `CommandFailure` `command.unauthenticated`
@@ -193,7 +194,8 @@ export interface DataRuntimeOptions {
    * The list strategy per object (`docs/architecture/data-read.md`
    * «Адаптер джерела», Рд19): a map of logical names `"<kind>.<name>"` to
    * `full` or `window`; an object not named is `window`. A name outside the
-   * catalog is a `TypeError`.
+   * catalog is `DataError` `data.unknown-object`; a strategy that is not
+   * `full` or `window` is `data.residency-invalid`.
    */
   residency?: Readonly<Record<string, "full" | "window">>
   /** The row limit of a `full` view (default 5 000); overrides `limits.fullLimit`. */
