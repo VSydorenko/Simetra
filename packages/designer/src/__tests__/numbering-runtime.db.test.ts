@@ -168,6 +168,7 @@ describe("numbering refusals through the command runtime", () => {
   it("a duplicate code in another catalog of the numerator is command.constraint unique on the code", async () => {
     await create(ALPHA, { code: "A1" })
     expect(await commandRefusal(create(BETA, { code: "A1" }))).toEqual({
+      fate: "not_applied",
       code: "command.constraint",
       kind: "unique",
       attributes: ["code"],
@@ -175,6 +176,7 @@ describe("numbering refusals through the command runtime", () => {
     })
     // Той самий довідник — та сама відмова: реєстр один на нумератор
     expect(await commandRefusal(create(ALPHA, { code: "A1" }))).toEqual({
+      fate: "not_applied",
       code: "command.constraint",
       kind: "unique",
       attributes: ["code"],
@@ -185,6 +187,7 @@ describe("numbering refusals through the command runtime", () => {
   it("a number that does not fit the length is command.invalid number-overflow on the code", async () => {
     await create(ALPHA, { code: "999" })
     expect(await commandRefusal(create(BETA))).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       reason: "number-overflow",
       path: "code",

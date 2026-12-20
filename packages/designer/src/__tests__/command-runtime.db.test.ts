@@ -309,6 +309,7 @@ describe("command runtime over the engine target", () => {
       expectedValues: { amount: "1" },
     }
     expect(await refusal(hooked.run(env.me.session, change))).toEqual({
+      fate: "not_applied",
       code: "command.conflict",
       reason: "version",
       currentVersion: other.version,
@@ -394,7 +395,12 @@ describe("command runtime over the engine target", () => {
       code: "command.forbidden",
       reason: "no-right",
     })
-    expect((caught as CommandFailure).error).toEqual(error)
+    // Відмова `ctx.run` у хуку — без долі (межа виклику її ще не судила);
+    // та сама відмова на межі — `not_applied`.
+    expect(error).toEqual({
+      ...(caught as CommandFailure).error,
+      fate: "not_applied",
+    })
     expect(afterCommit).toBe(false)
     expect(await exists(GAUGE_TABLE, id)).toBe(false)
   })
@@ -444,6 +450,7 @@ describe("command runtime over the engine target", () => {
       rt.run(env.me.session, createGauge(id, { reading: -1 }))
     )
     expect(error).toEqual({
+      fate: "not_applied",
       code: "command.constraint",
       kind: "check",
       object: GAUGE,
@@ -468,7 +475,7 @@ describe("command runtime over the engine target", () => {
     const id = randomUUID()
     expect(
       await refusal(rt.run(sessionOf(randomUUID()), createGauge(id)))
-    ).toEqual({ code: "command.unauthenticated" })
+    ).toEqual({ fate: "not_applied", code: "command.unauthenticated" })
     expect(hooks).toBe(0)
     expect(await exists(GAUGE_TABLE, id)).toBe(false)
   })

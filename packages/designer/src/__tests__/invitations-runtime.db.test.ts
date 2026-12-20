@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { inspect } from "node:util"
 import pg from "pg"
 import { describe, expect, it } from "vitest"
@@ -53,6 +53,8 @@ const MEMBER: MetadataRef = { kind: "Catalog", name: "OrgMember" }
 const ASSIGNMENTS: MetadataRef = { kind: "Catalog", name: "OrgRoleAssignments" }
 const PROJECT: MetadataRef = { kind: "Catalog", name: "Project" }
 const REQUEST_ROLE = readRoleOf(testProvider())!
+/** Невдалих спроб актора за годину до відмови `rate-limited` (спека запрошень §5). */
+const FAILED_LIMIT = 10
 const HTTP: RequestOrigin = {
   secFetchSite: "same-origin",
   origin: "https://app.example",
@@ -222,7 +224,10 @@ describe("invitations through the runtime", () => {
               const again = await refusal(
                 runtime.acceptInvitation(as(invitee), owned.secret, HTTP)
               )
-              expect(again.error).toEqual({ code: "invitation.invalid" })
+              expect(again.error).toEqual({
+                fate: "not_applied",
+                code: "invitation.invalid",
+              })
               exposed.push(again.thrown)
               const journal = await owner.query(
                 "SELECT event, reason FROM simetra.invitation_journal WHERE actor = $1 ORDER BY seq",
@@ -232,6 +237,83 @@ describe("invitations through the runtime", () => {
                 { event: "accepted", reason: null },
                 { event: "failed", reason: "unknown" },
               ])
+
+              // І-880-3: кожна відмова прийняття після коміту — `not_applied`:
+              // членства коміт не фіксує, а побічна зміна — рівно названа
+              // (рядок обліку спроб; запис запрошення лишається).
+              const failedOf = async (actor: string) =>
+                (
+                  await owner.query(
+                    "SELECT reason FROM simetra.invitation_journal WHERE actor = $1 AND event = 'failed' ORDER BY seq",
+                    [actor]
+                  )
+                ).rows.map((row: { reason: string }) => row.reason)
+              const pending = async (member: string) =>
+                (
+                  await owner.query(
+                    "SELECT count(*)::int AS n FROM simetra.invitations WHERE member = $1",
+                    [member]
+                  )
+                ).rows[0].n as number
+              // Запитаний ефект — заповнений учасник; читання власника, а не
+              // прав, тож видно й заповнення без входів знімка.
+              const memberUser = async (member: string) =>
+                (
+                  await owner.query(
+                    "SELECT user_id FROM public.org_member WHERE id = $1",
+                    [member]
+                  )
+                ).rows.map((row: { user_id: string | null }) => row.user_id)
+              const scopesOf = async (user: string) =>
+                (await runtime.workspaces(as(user), { inProcess: true })).map(
+                  (w) => w.member
+                )
+
+              // Уже учасник скоупу: запис лишається, учасника не заповнено.
+              const twice = await invite(ORG_ADMIN_ID)
+              const already = await refusal(
+                runtime.acceptInvitation(as(invitee), twice.secret, HTTP)
+              )
+              expect(already.error).toEqual({
+                code: "invitation.already-member",
+                fate: "not_applied",
+              })
+              exposed.push(already.thrown)
+              expect(await scopesOf(invitee)).toEqual([owned.member])
+              expect(await memberUser(twice.member)).toEqual([null])
+              expect(await pending(twice.member)).toBe(1)
+              expect(await failedOf(invitee)).toEqual([
+                "unknown",
+                "already-member",
+              ])
+
+              // Ліміт спроб: спроби понад нього не пишуть рядка, а дійсний
+              // секрет не дає членства.
+              for (let i = 0; i < FAILED_LIMIT; i++) {
+                const miss = await refusal(
+                  runtime.acceptInvitation(
+                    as(stranger),
+                    randomBytes(32).toString("base64url"),
+                    HTTP
+                  )
+                )
+                expect(miss.error).toEqual({
+                  code: "invitation.invalid",
+                  fate: "not_applied",
+                })
+              }
+              const limited = await refusal(
+                runtime.acceptInvitation(as(stranger), twice.secret, HTTP)
+              )
+              expect(limited.error).toEqual({
+                code: "invitation.rate-limited",
+                fate: "not_applied",
+              })
+              exposed.push(limited.thrown)
+              expect(await scopesOf(stranger)).toEqual([])
+              expect(await memberUser(twice.member)).toEqual([null])
+              expect(await pending(twice.member)).toBe(1)
+              expect(await failedOf(stranger)).toHaveLength(FAILED_LIMIT)
 
               // Учасник уже заповнений — видача відмовляє своїм кодом.
               const filled = await run(as(admin.user), [
@@ -243,6 +325,7 @@ describe("invitations through the runtime", () => {
                   code: "invitation.not-pending",
                   object: index.byRef.get("Catalog.OrgMember")!.id,
                   operation: "issueInvitation",
+                  fate: "not_applied",
                 },
                 serverHash: catalog.snapshotHash,
                 requestId: expect.any(String),

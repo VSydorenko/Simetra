@@ -201,8 +201,8 @@ describe("file storage over the runtime and the byte store", () => {
     expect((error as CommandFailure).error).toEqual({
       code: "command.rejected",
       reason: "storage.attach-invalid",
+      fate: "not_applied",
     })
-    expect((error as CommandFailure).error.commitUnknown).toBeUndefined()
     expect(await rowsOf(id)).toEqual([])
     expect(await usage(env.writer.org)).toEqual(before)
     expect(await pendingLeft()).toBe(0)
@@ -233,6 +233,7 @@ describe("file storage over the runtime and the byte store", () => {
         )
       expect(error).toBeInstanceOf(CommandFailure)
       expect((error as CommandFailure).error).toEqual({
+        fate: "not_applied",
         code: "command.rejected",
         reason: "storage.attach-missing",
       })
@@ -267,6 +268,7 @@ describe("file storage over the runtime and the byte store", () => {
         (e: unknown) => e
       )
       expect((error as CommandFailure).error).toEqual({
+        fate: "not_applied",
         code: "command.rejected",
         reason: "storage.attach-missing",
       })

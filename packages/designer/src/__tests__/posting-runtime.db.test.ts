@@ -380,7 +380,7 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
         op("post", receipt),
       ])
     )
-    expect(refusal).toEqual(shortage(x))
+    expect(refusal).toEqual({ ...shortage(x), fate: "not_applied" })
     expect(await stateOf(receipt.id)).toMatchObject({
       header: { posted: true },
       movements: [{ region_id: x, hours: "10.00" }],
@@ -397,7 +397,7 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
       await commandRefusal(
         commands.run(as("c"), op("unpost", receipt, receipt.version))
       )
-    ).toEqual(shortage(x))
+    ).toEqual({ ...shortage(x), fate: "not_applied" })
     expect(calls.undoPosting).toBe(1)
     expect((await stateOf(receipt.id)).header).toMatchObject({ posted: true })
     expect(await sumOf("task_hours", x)).toBe("2.00")
@@ -593,6 +593,7 @@ describe("the reopen without post (К3-24)", () => {
       )
     )
     expect(refusal).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       reason: "reopen-without-post",
       object: REPORT,
@@ -615,6 +616,7 @@ describe("the reopen without post (К3-24)", () => {
       ])
     )
     expect(refusal).toEqual({
+      fate: "not_applied",
       code: "command.invalid",
       reason: "reopen-without-post",
       object: REPORT,
@@ -653,7 +655,7 @@ describe("ctx.balances decodes with the card projection (Also of 3.3)", () => {
         })
       ).run(as("w"), op("post", d, d.version))
     )
-    expect(refusal).toEqual({ code: "command.invalid" })
+    expect(refusal).toEqual({ fate: "not_applied", code: "command.invalid" })
   })
 
   it("every column type comes back without loss: boolean, UTC DateTime, pair, big integer, numeric with scale, integer measure", async () => {
