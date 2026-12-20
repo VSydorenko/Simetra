@@ -36,7 +36,7 @@ unit-тести ядра й e2e шаблону в одному браузері.
 
 | Block | Scope | Done when | Depends on |
 | --- | --- | --- | --- |
-| B1 Збірки e2e з фейковим рантаймом | `simetra/server/testing` (фейковий `CommandRuntime`); `e2e/vite.e2e.ts` і збірки §5.1; нові точки `#instrument`; керування фейком; режим подачі `dev` у фікстурі; фікстурні об'єкти в копії шаблону; поправки документів і тестів про пакет `test-host` (§5.1) | DB-тест еквівалентності фейку й справжнього рантайму зелений; тест складу production-збірки не бачить фейку, керування й глобалів обв'язки; тест пакування доводить, що `server/testing` не публікується; керування відмовляє без токена й з чужим токеном; чужий `testId` не бачить стану прогону; фікстура подає збірки `plain`, `instrumented` і `fake` у режимах `built` і `dev` | — |
+| B1 Збірки e2e з фейковим рантаймом | `simetra/server/testing` (фейковий `CommandRuntime`); `e2e/vite.e2e.ts` і збірки §5.1; нові точки `#instrument`; керування фейком; режим подачі `dev` у фікстурі; фікстурні об'єкти в копії шаблону; поправки документів і тестів про пакет `test-host` (§5.1) | DB-тест еквівалентності фейку й справжнього рантайму зелений; тест складу production-збірки й збірки `plain` не бачить фейку, керування, глобалів обв'язки, лічильника й журналу; сервер збірки `fake` без токена чи з порожнім токеном не стартує (за зразком `e2e/refuse-start.ts`); тест пакування доводить, що `server/testing` не публікується; керування відмовляє без токена й з чужим токеном; чужий `testId` не бачить стану прогону; фікстура подає кожну збірку за таблицею «спека → збірка» §5.1: `instrumented` і `fake` — у режимах `built` і `dev`, `plain` — лише `built` | — |
 | B2 Оракул заборонених кадрів | `e2e/oracle/`: записувач, правила, `expectClean`, мутаційний самотест; доповнення DOM-контракту в `src/ui/**`; поправка `ViewState` і таблиці маркерів спеки споживача | самотест червоніє на кожному виді порушення, доступному браузеру (`layout-shift` — лише Chromium), в обох браузерах; маркери DOM §5.2 є в production-збірці | B1 (`#instrument`, `e2e/vite.e2e.ts`). Змінює `src/ui/**`: у порядку ліній — після П3 |
 | B3 Мережеві бюджети | лічильник транспорту `simetra/data/testing`; лічильник операторів через `wrapDatabase`; таблиця бюджетів §5.3 | кожен рядок таблиці зі збудованим механізмом — свій кейс; лічильник звірено з мережевим журналом Playwright | B1 (`#instrument`), B2 (`expectClean`) |
 | B4 Сценарії, стиснення, збірка `vercel` | сценарії з керуванням фейком і сценарії П4-D §8.1 з `expectClean`; бюджети П4-D §8.2; прогін на 100 000 `Client`; стиснення на `node-server`; tarball-збірка на пресеті `vercel`; поправка `host-template.md` «Відомі обмеження» | сценарії зелені з `expectClean` і бюджетами; кейс 100 000 `Client` §5.4 зелений; тест `content-encoding` зелений; збірка `vercel` з tarball-ів зелена | B1, B2 (`e2e/oracle`), B3 (`simetra/data/testing`) |
@@ -55,11 +55,12 @@ unit-тести ядра й e2e шаблону в одному браузері.
 | глобали обв'язки `window.__oracle*` (e2e-реалізація `#instrument` у `e2e/`) | API (глобали) | B1 | B2 | §5.1 |
 | `e2e/oracle` (записувач, правила, `expectClean`, обв'язка Playwright) | API | B2 | B3, B4, B5 | §5.2 |
 | доповнення DOM-контракту оракула | DOM-атрибут | B2 | B4, #854 | §5.2 |
-| `ViewState` (`ui/view-markers.ts`) і таблиця маркерів [спеки споживача](2026-11-30-consumer-outside-monorepo-design.md) §5.5 | тип, DOM-атрибут | B2 | тести застосунку, #854 | §5.2 |
+| `ViewState` (`ui/view-markers.ts`) і таблиця маркерів [спеки споживача](2026-11-30-consumer-outside-monorepo-design.md) §5.5 | тип, DOM-атрибут | B2 | тести застосунку, `VIEW_SELECTORS` (`@simetrajs/designer/testing`), #854 | §5.2 |
 | `simetra/data/testing` (лічильник транспорту) | API, dev-only вхід `exports` | B3 | B4 | §5.3 |
 | лічильник операторів T3 (точка `wrapDatabase`, e2e-реалізація в `e2e/`) | API (модуль) | B3 | B4 | §5.3 |
 | таблиця мережевих бюджетів | файл (спека) | B3 | B4, П4-D §8.2 | §5.3 |
-| `e2e/playwright.oracle.config.ts`, `e2e/manifest.<job>.<project>.json` | файл | B5 | B5 | §5.5 |
+| `e2e/playwright.oracle.config.ts`, `testIgnore: "oracle/**"` основного конфігу, скрипт `e2e:oracle` | файл | B2 | B5 | §5.2 |
+| `e2e/manifest.<job>.<project>.json` | файл | B5 | B5 | §5.5 |
 | jobs `oracle`, `oracle-leg`, рядки `MATRIX`, `memo-gate` | CI | B5 | — | §5.5 |
 
 ## 5. Блоки детально
@@ -80,9 +81,31 @@ unit-тести ядра й e2e шаблону в одному браузері.
 | Збірка | Конфіг і команда | `#instrument` | Хто бере |
 | --- | --- | --- | --- |
 | production | `vite build` (скрипт `build`) | порожні точки `src/instrument.ts` | споживач; тест складу збірки |
-| `plain` | режим Vite `e2e` (`build:e2e`) | порожні точки; `#mail` — файловий транспорт | безпекові кейси П4-D §8.3 |
+| `plain` | режим Vite `e2e` (`build:e2e`) | порожні точки | безпекові кейси П4-D §8.3 |
 | `instrumented` | `e2e/vite.e2e.ts`, рантайм `real` | справжній рантайм; лічильник транспорту, лічильник операторів через `wrapDatabase`, журнал Server Function, глобали обв'язки | сценарії П4-D §8.1 і бюджети, job `host-template` |
 | `fake` | `e2e/vite.e2e.ts`, рантайм `fake` | те саме, що `instrumented`, плюс фейковий `CommandRuntime` і керування | сценарії з керуванням фейком і самотест, job `oracle` |
+
+Усі три e2e-збірки — режим Vite `e2e` з умовою `simetra-e2e`: `#mail` —
+файловий транспорт, і вхід кодом працює в кожній. `e2e/vite.e2e.ts` до цього
+додає лише аліас `#instrument`.
+
+**Вибір збірки.** Збірку обирає файл спеки, режим подачі — нога. Фікстура
+`app` бере worker-опцію `build` (`"plain" | "instrumented" | "fake"`, як
+наявна опція `signals`), яку файл ставить через `test.use`. Сьогодні
+фікстура читає `workerInfo.project.metadata.build` (`e2e/fixtures.ts`);
+блок переносить вибір збірки в опцію. `MATRIX` у `e2e/playwright.config.ts`
+стає `{ browser, serve }`, проєкт — `<browser>-<serve>`; рядок матриці job
+`host-template` у `ci.yml` (`build: production`) стає `serve: built`.
+
+| Файл спеки | Збірка | Подача |
+| --- | --- | --- |
+| `security.spec.ts`, `sign-in-code.spec.ts`, `database-isolation.spec.ts` (П4-D §8.3) | `plain` | `built` |
+| `acceptance.spec.ts`, `signals.spec.ts` | `plain` | `built` |
+| сценарії П4-D §8.1 (`ssr.spec.ts`, `write.spec.ts` і нові) | `instrumented` | `built`, `dev` |
+| `e2e/oracle/**` | `fake` | `built`, `dev` |
+
+Безпекові кейси в `dev` сенсу не мають: `start(env)`, межа тіла
+`node-server` і маніфест збірки для `functionId` є лише в зібраному сервері.
 
 - **Вибір фейку — під час збірки, не під час роботи.** `e2e/vite.e2e.ts`
   бере параметр рантайму й ставить аліас `#instrument` на один із двох
@@ -129,9 +152,13 @@ unit-тести ядра й e2e шаблону в одному браузері.
   заборона `simetra/*/testing` лишається;
 - `template/test/lint-rules.test.ts` — негативний тест `test-host`;
 - `template/test/template-tree.test.ts` — слово `test-host` у `FORBIDDEN`;
+  негативний кейс із `devDependencies` переписується на інше заборонене
+  слово;
 - `host-template.md` «Будова» і «Лінт споживача» — пакет оракула;
-- П4-D: Дх9, рядок `packages/create-simetra-app/e2e` у §3, §8.2 (e2e-збірка),
-  §8.4 (фільтр шляхів і агрегатор job `oracle` — за §5.5). Ці поправки П4-D
+- П4-D: Дх2, Дх9, рядок `packages/create-simetra-app/e2e` у §3, §8.2
+  (e2e-збірка), рядок D2 таблиці §8.3, §8.4 (фільтр шляхів і
+  агрегатор job `oracle` — за §5.5), рядок Додатка А про оракул як гейт
+  шаблону. Ці поправки П4-D
   ідуть з блоком у лінії VISUAL.
 
 Сьогодні входу `simetra/server/testing`, конфігу `e2e/vite.e2e.ts`, модулів
@@ -192,6 +219,12 @@ Chromium) і мутації застосунку після розбору HTML.
 підсвічування на 30 мс → `value-aba`. Пропущений тест у теках оракула —
 червоний.
 
+**Набір оракула** — `e2e/oracle/**` з власним конфігом
+`e2e/playwright.oracle.config.ts`, власним JSON-звітом і скриптом
+`e2e:oracle` пакета `create-simetra-app`. Основний
+`e2e/playwright.config.ts` виключає `oracle/**` (`testIgnore`): сьогодні
+`testDir: "."` з `**/*.spec.ts` захопив би набір оракула.
+
 **DOM-контракт.** Атрибути записувача ставить T5 (П4-D §5.5). Блок
 доповнює `src/ui/**`:
 
@@ -200,7 +233,9 @@ Chromium) і мутації застосунку після розбору HTML.
   сумісності #854). Блок розширює тип `ViewState` і в тому самому PR
   править таблицю маркерів [спеки споживача](2026-11-30-consumer-outside-monorepo-design.md)
   §5.5 («`ready` — решта»): тести застосунку, що чекають `ready`, отримують
-  `purged` окремо;
+  `purged` окремо. `VIEW_SELECTORS` (`@simetrajs/designer/testing`):
+  `listReady` і `cardReady` лишаються на `ready`, додається селектор
+  `purged`;
 - `data-skeleton` і `data-stream-slot` на слотах — сьогодні хости T5 їх не
   ставлять;
 - виключення `[data-server]` у контракті П4-D §5.5.
@@ -322,15 +357,15 @@ DB-тести.
 (`built`, `dev`, §5.1); проєкт Playwright — `<browser>-<serve>`. SSR — у
 кожній нозі.
 
-- **`oracle`** — збірка `fake`: сценарії з керуванням фейком і самотест
-  (самотест — лише в ногах `built`). Набір — `e2e/oracle/**` з власним
-  конфігом `e2e/playwright.oracle.config.ts` і власним JSON-звітом.
+- **`oracle`** — набір оракула B2 (§5.2) на збірці `fake`: сценарії з
+  керуванням фейком і самотест (самотест — лише в ногах `built`).
   Агрегатор `oracle` дає одне стабільне ім'я перевірки.
-- **`host-template`** — збірки `instrumented` і `plain`: сценарії П4-D §8.1
-  з бюджетами і безпекові кейси. Нові ноги — рядки `MATRIX` у
-  `e2e/playwright.config.ts` і матриці job, а не новий job. Цей конфіг
-  виключає `oracle/**` (`testIgnore`), бо сьогодні `testDir: "."` з
-  `**/*.spec.ts` захопив би набір оракула.
+- **`host-template`** — основний конфіг: збірки `instrumented` і `plain`
+  за таблицею «спека → збірка» §5.1. Нові ноги — рядки `MATRIX` у
+  `e2e/playwright.config.ts` і матриці job, а не новий job.
+- **Що біжить у `dev`:** сценарії П4-D §8.1 і набір оракула. Безпекові
+  кейси П4-D §8.3, `acceptance.spec.ts` і `signals.spec.ts` — лише в ногах
+  `built`.
 
 Правила обох:
 
@@ -373,6 +408,8 @@ DB-тести.
 - `pnpm --filter create-simetra-app test:build`,
   `pnpm --filter create-simetra-app e2e --project=<browser>-<serve>`,
   `pnpm --filter create-simetra-app e2e:gate` (B1, B4);
+- `pnpm --filter create-simetra-app e2e:oracle --project=<browser>-<serve>`
+  (B2, B4);
 - блок, що змінює ядро T4, — модельний тест з `CORE_MODEL_RUNS`.
 
 ## 6. Безпека й цілісність даних
@@ -381,7 +418,9 @@ DB-тести.
 
 - Production-збірка й збірка `plain` беруть порожній `#instrument`:
   фейку, керування, глобалів обв'язки, лічильника й журналу в них немає. Це
-  тест складу збірки (`build-content.build.test.ts`, П4-D §8.3).
+  тест складу збірки (`build-content.build.test.ts`, П4-D §8.3). Для `plain`
+  перелік маркерів той самий, крім змінної файлової пошти: умова
+  `simetra-e2e` її туди ставить навмисно.
 - E2e-реалізація `#instrument` лежить поза `template/`; копія споживача її
   не отримує. Лінт шаблону й далі забороняє `simetra/*/testing` усім
   файлам шаблону.
@@ -389,7 +428,8 @@ DB-тести.
   не `VITE_`. Токена немає в `.output/public`; це тест. Змінна не задана чи
   порожня — сервер збірки `fake` не стартує. Запит без токена чи з чужим
   токеном — відмова.
-- Сервер e2e-збірки слухає лише `127.0.0.1`.
+- Сервер e2e-збірки слухає лише `127.0.0.1` — і зібраний, і dev-сервер
+  збірки `fake`.
 - `simetra/server/testing` — dev-only вхід без `publishConfig`; тест
   пакування доводить, що tarball його не несе.
 - Сесія — справжня Better Auth; e2e-збірка не має другого адаптера сесії,
