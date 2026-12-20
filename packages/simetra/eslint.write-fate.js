@@ -6,6 +6,7 @@ import { STANDARD_COLUMN_SELECTORS } from "./eslint.standard-columns.js"
  * помилку — через `thrownFate`; `src/model/runtime/errors.ts`, спека журналу
  * «Сервер» §5.3): власна копія звуження в `src/server` уже раз пропустила
  * чуже значення, а хибне `not_applied` чи `retry` за ним дає дубль запису.
+ * Зона — `src/server` і `src/shell` (MCP-вхід ставить долю помилок запису).
  * Правило судить форму коду, не ім'я функції: поле `fate` (будь-якої
  * форми) з `?? "unknown"` чи `|| "unknown"`, `.includes(….fate)`,
  * `case "not_applied":`, власний перелік доль у масиві чи будь-яке звертання
@@ -53,8 +54,13 @@ export const WRITE_FATE_SELECTORS = [
 
 export const writeFateConfigs = [
   {
-    files: ["src/server/**/*.ts"],
-    ignores: ["src/server/**/__tests__/**", "src/server/**/*.support.ts"],
+    files: ["src/server/**/*.ts", "src/shell/**/*.ts"],
+    ignores: [
+      "src/server/**/__tests__/**",
+      "src/server/**/*.support.ts",
+      "src/shell/**/__tests__/**",
+      "src/shell/**/*.support.ts",
+    ],
     rules: {
       "no-restricted-syntax": [
         "error",

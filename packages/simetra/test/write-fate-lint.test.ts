@@ -119,3 +119,24 @@ describe("own fate narrowing in src/server", () => {
     ).toHaveLength(1)
   })
 })
+
+// Зона охоплює й оболонку (MCP-вхід ставить долю агентських помилок запису):
+// той самий блок, селектори ідентичності не губляться.
+describe("own fate narrowing in src/shell", () => {
+  const SHELL = "src/shell/__fixture.ts"
+
+  it("rejects a copy of thrownFate", async () => {
+    const messages = await narrowing(COPY_OF_THROWN_FATE, SHELL)
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages[0]).toMatch(/^write-fate\/own-narrowing: /)
+  })
+
+  it("keeps the standard column and identity selectors", async () => {
+    expect(
+      await narrowing(
+        "export const id = (t: string) => `trigger:${t}`\n",
+        SHELL
+      )
+    ).toHaveLength(1)
+  })
+})
