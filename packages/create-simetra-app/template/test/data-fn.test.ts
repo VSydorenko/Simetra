@@ -140,16 +140,32 @@ describe("dataFn", () => {
     expect(context.requestId).toMatch(/^[0-9a-f-]{36}$/)
   })
 
-  it("gives the catch refusal and the handler context the same requestId", async () => {
-    handler.mockRejectedValue(new Error("x"))
-    const bare = new Request(`${APP}/_serverFn/x`, {
-      method: "POST",
-      headers: { origin: APP },
+  it("a refusal over a write envelope before the handler is not_applied, a read has no fate", async () => {
+    const write = { subject: "u1", request: { type: "run", batch: [] } }
+    const read = { subject: "u1", request: { type: "read", items: [] } }
+    const origin = post({ origin: "https://evil.test" })
+    expect(await handleDataRequest(origin, write)).toEqual({
+      ...FORBIDDEN,
+      error: { ...FORBIDDEN.error, fate: "not_applied" },
     })
-    const refused = (await handleDataRequest(bare, {})) as { requestId: string }
-    const context = handler.mock.calls[0]?.[3] as { requestId: string }
-    expect(refused.requestId).toMatch(/^[0-9a-f-]{36}$/)
-    expect(refused.requestId).toBe(context.requestId)
+    expect(
+      await handleDataRequest(post({ origin: "https://evil.test" }), read)
+    ).toEqual(FORBIDDEN)
+    verifySession.mockResolvedValue(null)
+    expect(await handleDataRequest(post({ origin: APP }), write)).toEqual({
+      ok: false,
+      error: { code: "command.unauthenticated", fate: "not_applied" },
+      serverHash: "hash",
+      requestId: RID,
+    })
+    verifySession.mockRejectedValue(new Error("auth down"))
+    expect(await handleDataRequest(post({ origin: APP }), write)).toEqual({
+      ok: false,
+      error: { code: "command.internal", fate: "not_applied" },
+      serverHash: "hash",
+      requestId: RID,
+    })
+    expect(handler).not.toHaveBeenCalled()
   })
 
   it("takes expectedOrigin from SIMETRA_APP_ORIGIN, not from Host or X-Forwarded-Host", async () => {
@@ -173,19 +189,18 @@ describe("dataFn", () => {
     expect(handler.mock.calls[0]?.[2]).toMatchObject({ expectedOrigin: APP })
   })
 
-  it("answers command.internal without text when the handler throws", async () => {
-    handler.mockRejectedValue(
-      new Error("connect ECONNREFUSED db.internal:5432")
-    )
-    const response = await handleDataRequest(post({ origin: APP }), {})
-    expect(response).toEqual({
-      ok: false,
-      error: { code: "command.internal" },
-      serverHash: "hash",
-      requestId: RID,
-    })
-    expect(JSON.stringify(response)).not.toContain("db.internal")
-    expect(console.error).toHaveBeenCalled()
+  // Запит уже в обробнику: доказу, що запису немає, нема — конверт з
+  // долею тут не будується, клієнт бачить «відповіді немає» (`unknown`).
+  it("lets a handler exception propagate: no envelope once the request reached the handler", async () => {
+    const thrown = new Error("handler defect")
+    handler.mockRejectedValue(thrown)
+    await expect(
+      handleDataRequest(post({ origin: APP }), {
+        subject: "u1",
+        request: { type: "run", batch: [] },
+      })
+    ).rejects.toBe(thrown)
+    expect(onDataResponse).not.toHaveBeenCalled()
   })
 
   it("answers command.internal without text when the session step throws", async () => {
@@ -215,8 +230,7 @@ describe("dataFn", () => {
     )
     verifySession.mockResolvedValue(null)
     const unauth = await handleDataRequest(post({ origin: APP }), {})
-    handler.mockRejectedValue(new Error("x"))
-    verifySession.mockResolvedValue(USER)
+    verifySession.mockRejectedValue(new Error("x"))
     const internal = await handleDataRequest(post({ origin: APP }), {})
     expect(onDataResponse.mock.calls.map((call) => call[0])).toEqual([
       ok,

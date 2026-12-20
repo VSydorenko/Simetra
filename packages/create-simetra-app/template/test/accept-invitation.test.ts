@@ -58,6 +58,7 @@ describe("acceptFromFragment", () => {
     expect(await acceptFromFragment(all)).toEqual({
       ok: false,
       code: "invitation.invalid",
+      fate: "not_applied",
     })
     expect(call).not.toHaveBeenCalled()
   })
@@ -70,22 +71,43 @@ describe("acceptFromFragment", () => {
     expect(await acceptFromFragment(bad.all)).toEqual({
       ok: false,
       code: "command.internal",
+      fate: "unknown",
     })
     expect(bad.clearFragment).toHaveBeenCalledTimes(1)
   })
 
-  it("surfaces only the refusal code", async () => {
+  it("surfaces only the refusal code and the fate of the route", async () => {
     const { all } = deps({
       call: vi.fn().mockResolvedValue({
         ok: false,
-        code: "invitation.invalid",
+        code: "invitation.rate-limited",
+        fate: "not_applied",
       }),
     })
     expect(await acceptFromFragment(all)).toEqual({
       ok: false,
-      code: "invitation.invalid",
+      code: "invitation.rate-limited",
+      fate: "not_applied",
     })
   })
+
+  it.each([undefined, "maybe", null])(
+    "reads a refusal with the fate %j as unknown",
+    async (fate) => {
+      const { all } = deps({
+        call: vi.fn().mockResolvedValue({
+          ok: false,
+          code: "invitation.rate-limited",
+          fate,
+        }),
+      })
+      expect(await acceptFromFragment(all)).toEqual({
+        ok: false,
+        code: "invitation.rate-limited",
+        fate: "unknown",
+      })
+    }
+  )
 })
 
 describe("AcceptInvitationView", () => {

@@ -3,6 +3,8 @@ import {
   LIMIT_REASONS,
   type DataResponse,
   type DataTransport,
+  type WireCommandError,
+  type WireWriteError,
 } from "simetra/model"
 import { wrapTransport } from "#instrument"
 import { clientHash } from "./app"
@@ -25,11 +27,17 @@ export function withStartRefusal(
       return await call(request)
     } catch (error) {
       if (isStartRefusal(error)) {
-        return {
-          ok: false,
-          error: { code: "command.forbidden", reason: LIMIT_REASONS.origin },
-          serverHash,
-        }
+        // Етапу, на якому відмовив Start, відповідь не називає: для запису
+        // доказу, що ефекту немає, нема — `unknown`; читання поля не несе.
+        const refusal: WireCommandError | WireWriteError =
+          request.request.type === "run"
+            ? {
+                code: "command.forbidden",
+                reason: LIMIT_REASONS.origin,
+                fate: "unknown",
+              }
+            : { code: "command.forbidden", reason: LIMIT_REASONS.origin }
+        return { ok: false, error: refusal, serverHash }
       }
       throw error
     }

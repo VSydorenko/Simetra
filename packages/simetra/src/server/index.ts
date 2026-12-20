@@ -18,6 +18,7 @@ export {
   type Workspace,
 } from "./runtime"
 export { createDataHandler } from "./data-handler"
+export { isWriteEnvelope, refusedBeforeCall } from "./write-fate"
 export {
   type AttachFileInput,
   type CheckUploadInput,

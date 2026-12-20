@@ -1,5 +1,18 @@
-/** Результат прийняття для інтерфейсу: лише код відмови, без тексту сервера. */
-export type AcceptResult = { ok: true } | { ok: false; code: string }
+import { WRITE_FATES, type WriteFate } from "simetra/model"
+
+/**
+ * Результат прийняття для інтерфейсу: код відмови без тексту сервера й доля
+ * запиту (спека журналу «Сервер» §5.3) — повтор доречний лише за `not_applied`.
+ */
+export type AcceptResult =
+  { ok: true } | { ok: false; code: string; fate: WriteFate }
+
+/** Доля з відповіді; відсутня чи чужа (проксі, обірване тіло) — `unknown`. */
+function fateOf(value: unknown): WriteFate {
+  return (WRITE_FATES as readonly unknown[]).includes(value)
+    ? (value as WriteFate)
+    : "unknown"
+}
 
 /**
  * Секрет запрошення з фрагмента адреси (`#<секрет>`). Фрагмент не йде на
@@ -27,20 +40,28 @@ export async function acceptFromFragment(
   deps: AcceptDeps
 ): Promise<AcceptResult> {
   const secret = secretFromFragment(deps.hash())
-  if (secret === undefined) return { ok: false, code: "invitation.invalid" }
+  if (secret === undefined) {
+    return { ok: false, code: "invitation.invalid", fate: "not_applied" }
+  }
   let response: unknown
   try {
     response = await deps.call({ data: { secret } })
   } catch {
-    return { ok: false, code: "command.internal" }
+    // Відповіді немає: запит міг дійти до сервера.
+    return { ok: false, code: "command.internal", fate: "unknown" }
   } finally {
     // Секрет відпрацював або марний: у адресній стрічці йому робити нічого
     deps.clearFragment()
   }
-  const body = response as { ok?: unknown; code?: unknown } | null
+  const body = response as {
+    ok?: unknown
+    code?: unknown
+    fate?: unknown
+  } | null
   if (body?.ok === true) return { ok: true }
   return {
     ok: false,
     code: typeof body?.code === "string" ? body.code : "command.internal",
+    fate: fateOf(body?.fate),
   }
 }
