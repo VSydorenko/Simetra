@@ -109,13 +109,6 @@ export type FormElement =
     })
   | (ElementProps & { type: "text"; id?: string; text: LocalizedString })
 
-export type Form = {
-  arrangement: (typeof FORM_ARRANGEMENTS)[number]
-  threshold: number
-  customizable: boolean
-  elements: FormElement[]
-}
-
 const ruleNesting = "form.nesting" satisfies SchemaRule
 const ruleLimits = "form.limits" satisfies SchemaRule
 
@@ -332,6 +325,9 @@ const formBodySchema = z.strictObject({
   customizable: z.boolean().default(true),
   elements: childrenSchema("root"),
 })
+
+/** Форма об'єкта; тип виводить схема (`z.infer`), а не ручний опис. */
+export type Form = z.infer<typeof formBodySchema>
 
 /**
  * Форма об'єкта: властивості (`arrangement`, `threshold`, `customizable`) і

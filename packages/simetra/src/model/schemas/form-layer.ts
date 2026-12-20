@@ -2,7 +2,7 @@ import { z } from "zod"
 import { elementIdSchema } from "./element-id"
 import { metadataIdSchema } from "./identity"
 import type { SchemaRule } from "./rules"
-import { jsonScalarRecordSchema, type JsonScalar } from "./value-type"
+import { jsonScalarRecordSchema } from "./value-type"
 
 /** Номер версії формату шару налаштувань форми (спека UI-1 §5.1). */
 export const FORM_LAYER_VERSION = 1
@@ -27,29 +27,6 @@ const addBase = {
   id: metadataIdSchema,
   ...placement,
   values: jsonScalarRecordSchema.optional(),
-}
-
-/** Операція шару; тип незнайомої операції строга схема відхиляє. */
-export type FormLayerOperation =
-  | { op: "hide"; element: string }
-  | { op: "move"; element: string; into?: string; after?: string }
-  | { op: "collapse"; element: string; value: boolean }
-  | { op: "settings"; element: string; values: Record<string, JsonScalar> }
-  | {
-      op: "add"
-      id: string
-      into?: string
-      after?: string
-      values?: Record<string, JsonScalar>
-      // Рівно один з трьох ключів джерела (правило `formLayer.add-source`).
-      attribute?: string
-      relatedList?: { object: string; attribute: string }
-      component?: string
-    }
-
-export type FormLayer = {
-  version: typeof FORM_LAYER_VERSION
-  operations: FormLayerOperation[]
 }
 
 // Джерело `add` — взаємовиключні ключі, як `ref`/`allowedTypes`. Один варіант
@@ -129,6 +106,12 @@ const bodySchema = z.strictObject({
   version: z.literal(FORM_LAYER_VERSION),
   operations: z.array(operationSchema),
 })
+
+/** Шар налаштувань форми; тип виводить схема (`z.infer`), а не ручний опис. */
+export type FormLayer = z.infer<typeof bodySchema>
+
+/** Операція шару; тип незнайомої операції строга схема відхиляє. */
+export type FormLayerOperation = FormLayer["operations"][number]
 
 /**
  * Шар налаштувань форми: версія формату й перелік операцій `hide`, `move`,

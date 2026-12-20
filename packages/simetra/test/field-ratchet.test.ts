@@ -219,8 +219,8 @@ const UI2_PREFIXES: readonly string[] = [
 const UI2_ATTRIBUTE_FLAGS: readonly string[] = [
   ...Object.values(KIND_REGISTRY)
     .filter(({ presentation }) => presentation === true)
-    .flatMap(({ kind }) =>
-      kind === "CustomTable" ? [`${kind}.columns`] : [`${kind}.attributes`]
+    .flatMap(({ kind, columnFields }) =>
+      columnFields.map((field) => `${kind}.${field}`)
     ),
 ].flatMap((base) => [`${base}.offerToUser`, `${base}.filledByCode`])
 
