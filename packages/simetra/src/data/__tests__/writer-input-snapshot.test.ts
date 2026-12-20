@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { writerOf } from "../data-writer"
+import { createWriter, writerOf } from "../data-writer"
+import type { CoreSession } from "../store/core"
 import type { DataRuntime } from "../runtime/runtime"
 import {
   OBJECTS,
@@ -101,88 +102,70 @@ describe("the input of the writer is judged and journaled as one snapshot", () =
     expect(h.sent()).toBe("[]")
   })
 
-  // Читання власного поля вхідного об'єкта лічимо: знімок читає його рівно
-  // раз, а ядро далі працює з копією. Без знімка ядро читає оригінал сам, і
-  // не один раз, а виклик може кинути пізніше, тож помилку ковтаємо.
-  const counted = (
-    target: Record<string, unknown>,
-    name: string,
-    v: unknown
-  ) => {
-    let reads = 0
-    Object.defineProperty(target, name, {
-      enumerable: true,
-      get: () => (reads++, v),
-    })
-    return { target, reads: () => reads }
-  }
-  const attempt = (act: () => unknown) => {
-    try {
-      act()
-    } catch {
-      // відмова після знімка — не предмет цього тесту
+  // Решта гілок знімка: ядро-заглушка пише, що саме отримало. Знімок — це
+  // інші об'єкти (не посилання викликача) з тими ж полями, прочитаними раз:
+  // у живому ядрі частина шляхів читає вхід лише раз до відмови, тож
+  // розрізнити копію й оригінал там не можна.
+  const stub = () => {
+    const got: unknown[][] = []
+    const record = (...args: unknown[]) => {
+      got.push(args)
+      return {}
     }
+    const core = {
+      update: record,
+      create: record,
+      markDeletion: record,
+      perform: record,
+      addLine: record,
+      updateLine: record,
+      removeLine: record,
+      defaults: record,
+    } as unknown as CoreSession
+    return { writer: createWriter(core), got }
+  }
+  const copied = (received: unknown, original: object) => {
+    expect(received).not.toBe(original)
+    expect(received).toEqual(original)
   }
 
-  it("baseValues of update are read once", async () => {
-    const h = await opened()
-    const base = counted({}, "title", "t")
-    attempt(() =>
-      h.writer.update(
-        TASK,
-        key(1),
-        { title: "x" },
-        { expectedVersion: 1, baseValues: base.target }
-      )
-    )
-    expect(base.reads()).toBe(1)
+  it("baseValues and the options of update are copies", () => {
+    const { writer, got } = stub()
+    const baseValues = { title: "t" }
+    const options = { expectedVersion: 1, baseValues }
+    writer.update(TASK, key(1), { title: "x" }, options)
+    const [, , , sent] = got[0]! as [unknown, unknown, unknown, typeof options]
+    copied(sent, options)
+    copied(sent.baseValues, baseValues)
   })
 
-  it("the options of update and markDeletion are read once", async () => {
-    const h = await opened()
-    const update = counted({}, "expectedVersion", 1)
-    attempt(() =>
-      h.writer.update(TASK, key(1), { title: "x" }, update.target as never)
-    )
-    expect(update.reads()).toBe(1)
-    const mark = counted({}, "expectedVersion", 1)
-    attempt(() =>
-      h.writer.markDeletion(TASK, key(2), true, mark.target as never)
-    )
-    expect(mark.reads()).toBe(1)
+  it("the options of markDeletion are a copy", () => {
+    const { writer, got } = stub()
+    const options = { expectedVersion: 1 }
+    writer.markDeletion(TASK, key(1), true, options)
+    copied(got[0]![3], options)
   })
 
-  it.each(["addLine", "updateLine"] as const)(
-    "values of %s are read once",
-    async (action) => {
-      const h = await opened()
-      const values = counted({}, "qty", 1)
-      attempt(() =>
-        action === "addLine"
-          ? h.writer.addLine(TASK, key(1), "lines", key(7), values.target)
-          : h.writer.updateLine(TASK, key(1), "lines", key(7), values.target, {
-              baseValues: { qty: 0 },
-            })
-      )
-      expect(values.reads()).toBe(1)
-    }
-  )
+  it("values and baseValues of addLine and updateLine are copies", () => {
+    const { writer, got } = stub()
+    const values = { qty: 1 }
+    const options = { baseValues: { qty: 0 } }
+    writer.addLine(TASK, key(1), "lines", key(7), values)
+    writer.updateLine(TASK, key(1), "lines", key(7), values, options)
+    copied(got[0]![4], values)
+    copied(got[1]![4], values)
+    copied(got[1]![5], options)
+    copied((got[1]![5] as typeof options).baseValues, options.baseValues)
+  })
 
-  it("the targets of perform are read once, in a selection and alone", async () => {
-    const h = await opened()
-    const one = counted({ key: key(1) }, "expectedVersion", 1)
-    attempt(() =>
-      h.writer.perform(TASK, "markDeletion", one.target as never, {
-        mark: true,
-      })
-    )
-    expect(one.reads()).toBe(1)
-    const many = counted({ key: key(2) }, "expectedVersion", 1)
-    attempt(() =>
-      h.writer.perform(TASK, "markDeletion", [many.target] as never, {
-        mark: true,
-      })
-    )
-    expect(many.reads()).toBe(1)
+  it("the targets of perform are copies, alone and in a selection", () => {
+    const { writer, got } = stub()
+    const one = { key: key(1), expectedVersion: 1 }
+    const two = { key: key(2), expectedVersion: 1 }
+    writer.perform(TASK, "markDeletion", one, { mark: true })
+    writer.perform(TASK, "markDeletion", [two], { mark: true })
+    copied(got[0]![2], one)
+    const [sentTwo] = got[1]![2] as object[]
+    copied(sentTwo, two)
   })
 })
