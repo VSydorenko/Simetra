@@ -193,6 +193,12 @@ export function withRefs(
 export interface RowViews {
   /** Marks a key changed in this `commit`. */
   touch(object: ObjectName, key: Key): void
+  /**
+   * Marks the view of a key out of date in this `commit` without a new
+   * revision: the projection changed (the key queue), the row did not, so a
+   * reader of the revision (the header of a card or a section) sees no change.
+   */
+  invalidate(object: ObjectName, key: Key): void
   /** The revision of a key: a fresh value of one core-wide counter on every touch; 0 — untouched. */
   revision(object: ObjectName, key: Key): number
   get(
@@ -230,11 +236,21 @@ export function createRowViews(
   const cache = new Map<string, { rev: number; view: RowView }>()
   const parts = new Map<string, { object: ObjectName; key: Key }>()
   const touched = new Map<ObjectName, Set<Key>>()
+  // Вигляди, застарілі без нової ревізії: ревізію читає `subsets.ts` як
+  // зміну шапки, а зміна проєкції (черга ключа) шапки не змінює.
+  const outdated = new Set<string>()
 
   const drop = (id: string) => {
     revisions.delete(id)
     cache.delete(id)
     parts.delete(id)
+    outdated.delete(id)
+  }
+  const mark = (object: ObjectName, key: Key, id: string) => {
+    parts.set(id, { object, key })
+    const keys = touched.get(object) ?? new Set<Key>()
+    keys.add(key)
+    touched.set(object, keys)
   }
 
   return {
@@ -243,10 +259,12 @@ export function createRowViews(
       // Один лічильник на всі ключі: після `settle` ревізія ключа не
       // повторює записаної раніше, тож перевірка дочитування не хибить.
       revisions.set(id, ++clock)
-      parts.set(id, { object, key })
-      const keys = touched.get(object) ?? new Set<Key>()
-      keys.add(key)
-      touched.set(object, keys)
+      mark(object, key, id)
+    },
+    invalidate(object, key) {
+      const id = keyId(object, key)
+      outdated.add(id)
+      mark(object, key, id)
     },
     revision: (object, key) => revisions.get(keyId(object, key)) ?? 0,
     get(object, key, e, lazyFields) {
@@ -257,7 +275,9 @@ export function createRowViews(
       }
       const rev = revisions.get(id) ?? 0
       const cached = cache.get(id)
-      if (cached !== undefined && cached.rev === rev) return cached.view
+      if (cached !== undefined && cached.rev === rev && !outdated.has(id))
+        return cached.view
+      outdated.delete(id)
       const own = mutationOf(object, key, e)
       const view = computeRowView(
         key,
@@ -287,6 +307,7 @@ export function createRowViews(
       cache.clear()
       parts.clear()
       touched.clear()
+      outdated.clear()
     },
   }
 }

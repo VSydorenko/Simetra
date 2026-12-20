@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { computeRowView } from "../snapshot"
+import { computeRowView, createRowViews } from "../snapshot"
 import type { RowMutation } from "../types"
 import { harness, K1, row } from "./store-support"
 
@@ -182,5 +182,58 @@ describe("computeRowView with an own mutation", () => {
     expect((settled as { values: unknown }).values).toBe(
       (next as { values: unknown }).values
     )
+  })
+})
+
+/*
+ * Позначка «вигляд застарів» без ревізії (Р-870-5): зміна проєкції (черга
+ * ключа) дає новий вигляд у тому ж `commit`, а ревізія, яку `subsets.ts`
+ * читає як зміну шапки, лишається.
+ */
+describe("createRowViews invalidate", () => {
+  const OBJECT = "catalog.task"
+  const stored = () => {
+    const h = harness()
+    put(h, EA)
+    return h
+  }
+
+  it("recomputes the cached view and marks the key dirty, the revision stays", () => {
+    const h = stored()
+    const own: { mutation?: RowMutation } = {}
+    const views = createRowViews(() =>
+      own.mutation === undefined
+        ? undefined
+        : { policy: "await", view: own.mutation }
+    )
+    views.touch(OBJECT, K1)
+    const revision = views.revision(OBJECT, K1)
+    views.settle(() => true)
+    const first = views.get(OBJECT, K1, h.store.get(K1), [])!
+    const mutation: RowMutation = Object.freeze({ id: "m1", state: "pending" })
+    own.mutation = mutation
+    // Без позначки — той самий кешований вигляд.
+    expect(views.get(OBJECT, K1, h.store.get(K1), [])).toBe(first)
+    views.invalidate(OBJECT, K1)
+    expect(views.dirty().get(OBJECT)?.has(K1)).toBe(true)
+    const next = views.get(OBJECT, K1, h.store.get(K1), [])!
+    expect(next).not.toBe(first)
+    expect(next).toMatchObject({ state: "pending", mutation })
+    expect(views.revision(OBJECT, K1)).toBe(revision)
+    // Позначка — одна: наступне читання знову з кешу.
+    expect(views.get(OBJECT, K1, h.store.get(K1), [])).toBe(next)
+    views.settle(() => true)
+    expect(views.dirty().size).toBe(0)
+  })
+
+  it("a key without an entry drops the mark with its view", () => {
+    const h = stored()
+    const views = createRowViews()
+    views.invalidate(OBJECT, K1)
+    views.settle(() => false)
+    expect([...views.ids()]).toEqual([])
+    expect(views.get(OBJECT, K1, h.store.get(K1), [])).toMatchObject({
+      state: "synced",
+    })
   })
 })
