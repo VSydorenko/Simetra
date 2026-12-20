@@ -60,7 +60,7 @@ import {
   type WireReadItem,
 } from "./response-budget"
 import { callContextOf, parsedRequest, type CommandRuntime } from "./runtime"
-import { isWriteEnvelope } from "./write-fate"
+import { isWriteEnvelope, refusedBeforeCall } from "./write-fate"
 
 /**
  * Обробник конверта передачі (`docs/architecture/data-read.md`
@@ -689,9 +689,8 @@ export function createDataHandler(
     const started = performance.now()
     const call = callContextOf(context)
     const seen: { claims?: SessionClaims } = {}
-    // Доля етапу ставить `handle`; виняток до нього (`withRequest` з
-    // перевіреним `callContextOf` не кидає) лишає запис без поля — клієнт
-    // читає таку відповідь як `unknown`.
+    // Доля етапу ставить `handle`; виняток до нього (`withRequest`) — до
+    // виклику методу, тож конверт запису отримує `not_applied` у `catch`.
     const stage: Stage = {}
     let cause: OperatorCause | undefined
     let response: DataResponse
@@ -711,10 +710,13 @@ export function createDataHandler(
         cause = { kind: "exception", name: "Error", message: "" }
       }
       // Доля — етапу, на якому стався виняток: після значення методу —
-      // `applied`, після його відмови — її доля.
+      // `applied`, після його відмови — її доля. Етапу немає — виняток до
+      // `handle` чи на читанні: метод запису не викликано, тож конверт запису —
+      // `not_applied`. Сирий вхід читається лише тут, щоб не випередити
+      // читання кроку 0.
       const internal: WireWriteError | WireCommandError =
         stage.fate === undefined
-          ? { code: "command.internal" }
+          ? refusedBeforeCall(request, { code: "command.internal" })
           : { code: "command.internal", fate: stage.fate }
       response = { ok: false, error: internal, serverHash }
     }

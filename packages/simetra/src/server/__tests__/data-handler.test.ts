@@ -1259,6 +1259,36 @@ describe("createDataHandler: steps 4–6", () => {
     }
   )
 
+  // Виняток `withRequest` — до `handle`, метод не викликано: конверт запису
+  // несе `not_applied` (позиція доводить, що виклику не було), читання — без
+  // поля. Обидва рядки разом тримають і долю, і умову «це запис».
+  it.each<[string, unknown, object]>([
+    ["a write", runOf(createClient), { fate: "not_applied" }],
+    ["a read", readOf({}), {}],
+  ])(
+    "withRequest that throws on %s is command.internal before the call",
+    async (_, request, fate) => {
+      const { runtime, calls } = await harness()
+      const log = handlerRecorder()
+      const handle = createDataHandler(
+        {
+          ...runtime,
+          withRequest: () => {
+            throw new Error(SECRET)
+          },
+        },
+        { diagnostics: log.diagnostics }
+      )
+      const response = await handle(session, request, HTTP)
+      expect(errorOf(response)).toStrictEqual({
+        code: "command.internal",
+        ...fate,
+      })
+      expect(calls).toStrictEqual({ run: 0, read: 0, readParts: 0 })
+      expect(log.causes()).toHaveLength(1)
+    }
+  )
+
   // І-880-4 (серверна половина): `create` зафіксовано, кодування рядка
   // відповіді падає — помилка несе `applied`, тож клієнт не повторить запис.
   it("a committed create whose row fails to encode is command.internal with fate applied", async () => {
