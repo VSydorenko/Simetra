@@ -1089,8 +1089,11 @@ async function readCard(
       requireDropped(ctx, s, row, readEpoch)
     ownDeclaredKeys(ops, scope, s, [key])
     if (form.include.length === 0) return
-    // Рядок, чий `put` відхилено, лишається `removed`: його цілей не беремо.
-    const alive = o.rows.get(key)?.removed === undefined && row !== undefined
+    // Рядок, чий `put` відхилено, лишається `removed` або не посаджений зовсім
+    // (надгробок ключа без запису): його цілей не беремо.
+    const seated = o.rows.get(key)
+    const alive =
+      seated !== undefined && seated.removed === undefined && row !== undefined
     applyIncluded(
       ctx,
       scope,
@@ -1139,8 +1142,17 @@ async function readSection(
     // Шапка — першою, як у картці: рядки ТЧ судяться за свіжою шапкою й її
     // скоупом, а позначку відсутності ставить правило сховища рядків
     // (надгробки, горизонт, `hide`, епоха `removed`).
-    if (header !== undefined) ops.put(scope, o, header, readEpoch, true)
-    else missed(ops, scope, o, spec.owner, readEpoch)
+    if (header === undefined) missed(ops, scope, o, spec.owner, readEpoch)
+    // Шапку відкинув доказ відсутності іншого читання, новіший за це: рядки ТЧ
+    // того самого читання відкине той самий надгробок, а повтор, що стартує
+    // після нього, їх посадить (П15). Власний доказ (`missed`) вимоги не
+    // ставить: кожен повтор, що знову не бачить шапки, ставив би новий
+    // надгробок, новіший за свій старт, і відкидав би свої рядки по колу.
+    else if (
+      ops.put(scope, o, header, readEpoch, true) === "rejected" &&
+      o.rows.get(spec.owner) === undefined
+    )
+      requireSince(s, rejectedSince(ctx, o, spec.owner, readEpoch))
     s.owned = diffOwn(ops, scope, o, s.owned, [spec.owner])
     // Невидимий власник — рядків ТЧ не показуємо.
     if (result.ownerVersion === undefined) {

@@ -294,3 +294,56 @@ describe("a section whose own read proved its owner absent", () => {
     expect(h.fake.pending).toHaveLength(0)
   })
 })
+
+/*
+ * Доказ іншого читання (стара репліка `keys`) новіший за старт читання ТЧ:
+ * шапку й рядки того читання відкинуто, і вигляд ТЧ, як інші читачі, дістає
+ * вимогу — один повтор після доказу показує рядки сервера.
+ */
+describe("a section whose header another read's proof rejected", () => {
+  it("is repeated once and shows the lines and the owner state of the server", async () => {
+    const h = setup({ mode: "manual" })
+    const before = h.fake.clock
+    seed(h.fake, 1, 1)
+    h.fake.setLines(TASK, key(1), "lines", [
+      { ref: key(901), qty: 1, lineNumber: 1 },
+    ])
+    const section = h.core.view(SECTION)
+    watch(section)
+    await settle()
+    const older = takeSection(h.fake, isSection)
+    const list = await mount(h, KEYS, isKeys)
+    await answer(list.read, before)
+    older.answer()
+    await settle()
+    expect(section.getSnapshot().section?.lines ?? []).toEqual([])
+    expect(requirementsOf(h, "section")).toEqual(["composition-unconfirmed"])
+    expect(pendingOf(h, isSection)).toBe(1)
+    const requests = h.fake.requests.length
+    h.fake.deliverAll()
+    await settle()
+    expect(section.getSnapshot().section).toMatchObject({
+      ownerState: "synced",
+      lines: [{ key: key(901) }],
+    })
+    expect(requirementsOf(h, "section")).toEqual([])
+    expect(h.fake.pending).toHaveLength(0)
+    expect(h.fake.requests.length).toBe(requests)
+  })
+})
+
+describe("a card whose row the proof rejected", () => {
+  it("writes and holds none of its include targets", async () => {
+    const h = setup({ mode: "manual" })
+    const before = h.fake.clock
+    h.fake.insert(ORG, { ref: orgKey(1) })
+    h.fake.insert(TASK, taskValues(1, { org: orgKey(1) }))
+    const card = await mount(h, CARD_WITH_ORG, isCard)
+    const list = await mount(h, KEYS, isKeys)
+    await answer(list.read, before)
+    await answer(card.read)
+    expect(entryOf(h, TASK, key(1))).toBeUndefined()
+    expect(entryOf(h, ORG, orgKey(1))).toBeUndefined()
+    expect(h.inspect.owners(ORG, orgKey(1))).toBe(0)
+  })
+})
