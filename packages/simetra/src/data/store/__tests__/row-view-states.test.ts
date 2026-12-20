@@ -533,3 +533,62 @@ describe("the type keeps the values of a hidden row out of reach (І-870-1)", ()
     expectTypeOf<Removed>().not.toHaveProperty("stale")
   })
 })
+
+/*
+ * І-880-6: `retry` лише за `not_applied` і кодом таблиці повторюваних кодів
+ * T0 (Р-880-6) — у мутації рядка й у мутації поля (та сама функція й умова).
+ * Повторюваний код з долею `applied` чи `unknown` — стан `unknown` без
+ * `retry`; неповторюваний з `not_applied` — `failed` з `retry: undefined`.
+ */
+describe("retry by the fate and the retryable code (І-880-6)", () => {
+  it.each([
+    [
+      "applied, unavailable",
+      { code: "command.unavailable", fate: "applied" },
+      "unknown",
+      false,
+    ],
+    [
+      "unknown, retry-exhausted",
+      { code: "command.retry-exhausted", fate: "unknown" },
+      "unknown",
+      false,
+    ],
+    [
+      "not_applied, invalid",
+      {
+        code: "command.invalid",
+        path: "title",
+        pathKind: "attribute",
+        fate: "not_applied",
+      },
+      "failed",
+      false,
+    ],
+    [
+      "not_applied, unavailable",
+      { code: "command.unavailable", fate: "not_applied" },
+      "failed",
+      true,
+    ],
+  ] as const)(
+    "%s: the row and the field mutation are %s, retry %s",
+    async (_, error, state, retry) => {
+      const h = harness()
+      const { card, version } = await mounted(h)
+      h.port.refuse = error
+      const m = update(h, { title: "a" }, version, { title: "t1" })
+      await m.settled
+      await settle()
+      const row = rowOf(card)
+      const shown = mutationOf(row)!
+      const field = ("fields" in row ? row.fields : {}).title!
+      expect(shown).toMatchObject({ id: m.id, state })
+      expect(field).toMatchObject({ id: m.id, state })
+      expect(Reflect.get(shown, "retry") !== undefined).toBe(retry)
+      expect(Reflect.get(field, "retry")).toBe(Reflect.get(shown, "retry"))
+      // Поле дії `failed` є й без дії (спека станів хоста §5.2).
+      if (state === "failed") expect("retry" in shown).toBe(true)
+    }
+  )
+})
