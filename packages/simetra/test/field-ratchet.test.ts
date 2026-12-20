@@ -5,7 +5,7 @@
  * компілятора імпортувати T2.
  */
 import { describe, expect, it, vi } from "vitest"
-import type { z } from "zod"
+import { z } from "zod"
 import {
   KIND_REGISTRY,
   METADATA_KINDS,
@@ -131,6 +131,99 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
   ["project.principals.entryKeyExpiresInHours", "read by principal keys"],
 ])
 
+/** Причина винятку подання й підсистем: споживач — UI-2 (спека UI-1 Р-UI1-1). */
+const UI2_REASON = "consumer: UI-2 #474 (§5.2)"
+
+/**
+ * Шляхи, які вже читає стадія 2 UI-1 (id вкладених елементів, посилання за
+ * іменем і на об'єкти, повтор `field`), у kitchen sink: з винятку вони виходять,
+ * тож перестане читач — ратчет почервоніє. `*` — ключ запису. Подання в
+ * фікстурі має лише `Document`; для довідника й `CustomTable` схема спільна, а
+ * читача на їхніх даних фікстура не вправляє, тож їхній префікс виняток цілком.
+ */
+const STAGE2_READ: readonly string[] = [
+  ...[
+    "",
+    ".commands",
+    ".commands.action",
+    ".commands.id",
+    ".form",
+    ".form.elements",
+    ".form.elements.attribute",
+    ".form.elements.children",
+    ".form.elements.children.attribute",
+    ".form.elements.children.type",
+    ".form.elements.component",
+    ".form.elements.id",
+    ".form.elements.section",
+    ".form.elements.type",
+    ".form.elements.visibleWhen",
+    ".form.elements.visibleWhen.attribute",
+    ".list",
+    ".list.columns",
+    ".list.filterFields",
+    ".list.groupBy",
+    ".list.sort",
+    ".list.sort.attribute",
+    ".list.variants",
+    ".list.variants.columns",
+    ".list.variants.filter",
+    ".list.variants.filter.attribute",
+    ".list.variants.id",
+  ].map((suffix) => `Document.presentation${suffix}`),
+  "InterfaceComponent.parameters",
+  "InterfaceComponent.parameters.*",
+  "InterfaceComponent.parameters.*.ref",
+  "InterfaceComponent.parameters.*.ref.kind",
+  "InterfaceComponent.parameters.*.ref.name",
+  "InterfaceComponent.readQueries",
+  "InterfaceComponent.readQueries.keyAttribute",
+  "InterfaceComponent.readQueries.object",
+  "InterfaceComponent.readQueries.object.kind",
+  "InterfaceComponent.readQueries.object.name",
+  "Subsystem.items",
+  "Subsystem.items.object",
+  "Subsystem.items.object.kind",
+  "Subsystem.items.object.name",
+  "Subsystem.items.subsystem",
+  "Subsystem.items.subsystem.kind",
+  "Subsystem.items.subsystem.name",
+  "Subsystem.items.type",
+]
+
+/** Префікси шляхів, чий споживач — UI-2: з реєстру видів, не вручну. */
+const UI2_PREFIXES: readonly string[] = [
+  ...Object.values(KIND_REGISTRY)
+    .filter(({ presentation }) => presentation === true)
+    .map(({ kind }) => `${kind}.presentation`),
+  "project.interface",
+  "InterfaceComponent",
+  "Subsystem",
+]
+
+/** Ознаки реквізиту, які UI-2 читає каталогом елементів (Р-UI1-3). */
+const UI2_ATTRIBUTE_FLAGS: readonly string[] = [
+  ...Object.values(KIND_REGISTRY)
+    .filter(({ presentation }) => presentation === true)
+    .flatMap(({ kind }) =>
+      kind === "CustomTable" ? [`${kind}.columns`] : [`${kind}.attributes`]
+    ),
+].flatMap((base) => [`${base}.offerToUser`, `${base}.filledByCode`])
+
+/**
+ * Виняток Р-UI1-1, виведений зі схем за префіксом: поле, додане пізніше під
+ * префіксом, потрапляє під виняток саме, а не лишається непоміченим. Шлях,
+ * який читає стадія 2, виняток не покриває.
+ */
+function ui2Exception(path: string): string | undefined {
+  if (UI2_ATTRIBUTE_FLAGS.includes(path)) return UI2_REASON
+  const underPrefix = UI2_PREFIXES.some(
+    (prefix) => path === prefix || path.startsWith(`${prefix}.`)
+  )
+  if (!underPrefix) return undefined
+  return STAGE2_READ.some((read) => covers(read, path)) ? undefined : UI2_REASON
+}
+
 /**
  * Усі шляхи полів схеми з її Zod-форми: ключі об'єктів на кожній глибині,
  * масиви прозорі (шлях елемента — шлях масиву), ключ запису — `*`, гілки
@@ -138,8 +231,17 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
  * мови з запасною, тож прочитане поле й є споживанням; розпізнається за
  * тотожністю схеми, а не за іменем ключа.
  */
-function schemaPaths(schema: z.core.$ZodType, prefix: string): string[] {
+function schemaPaths(
+  schema: z.core.$ZodType,
+  prefix: string,
+  ancestors: ReadonlySet<z.core.$ZodType> = new Set()
+): string[] {
   if (schema === localizedStringSchema) return []
+  // Рекурсивна схема (геттер у формі, `z.lazy`) повертається до себе: охорона
+  // за предками обходить кожну гілку скінченно, глибші шляхи читає той самий
+  // шлях без повторного входу.
+  if (ancestors.has(schema)) return []
+  const seen = new Set(ancestors).add(schema)
   const def = schema._zod.def as unknown as {
     type: string
     shape?: Record<string, z.core.$ZodType>
@@ -148,29 +250,37 @@ function schemaPaths(schema: z.core.$ZodType, prefix: string): string[] {
     valueType?: z.core.$ZodType
     options?: z.core.$ZodType[]
     in?: z.core.$ZodType
+    out?: z.core.$ZodType
+    getter?: () => z.core.$ZodType
   }
   switch (def.type) {
     case "object":
       return Object.entries(def.shape ?? {}).flatMap(([key, child]) => {
         const path = `${prefix}.${key}`
-        return [path, ...schemaPaths(child, path)]
+        return [path, ...schemaPaths(child, path, seen)]
       })
     case "optional":
     case "default":
     case "nullable":
     case "readonly":
     case "prefault":
-      return schemaPaths(def.innerType!, prefix)
+      return schemaPaths(def.innerType!, prefix, seen)
     case "array":
-      return schemaPaths(def.element!, prefix)
+      return schemaPaths(def.element!, prefix, seen)
     case "record": {
       const path = `${prefix}.${ANY_KEY}`
-      return [path, ...schemaPaths(def.valueType!, path)]
+      return [path, ...schemaPaths(def.valueType!, path, seen)]
     }
     case "union":
-      return def.options!.flatMap((option) => schemaPaths(option, prefix))
+      return def.options!.flatMap((option) => schemaPaths(option, prefix, seen))
+    // `z.preprocess` — труба з перетворенням на вході: поля несе вихід.
     case "pipe":
-      return schemaPaths(def.in!, prefix)
+      return [
+        ...schemaPaths(def.in!, prefix, seen),
+        ...schemaPaths(def.out!, prefix, seen),
+      ]
+    case "lazy":
+      return schemaPaths(def.getter!(), prefix, seen)
     default:
       return []
   }
@@ -189,7 +299,7 @@ function allSchemaPaths(): string[] {
 
 function requiredPaths(): string[] {
   return allSchemaPaths()
-    .filter((path) => !(path in EXCEPTIONS))
+    .filter((path) => !(path in EXCEPTIONS) && ui2Exception(path) === undefined)
     .sort()
 }
 
@@ -341,6 +451,50 @@ describe("field ratchet", () => {
     )
   })
 
+  it("walks the recursive form: nested element paths are listed, once per ancestor", () => {
+    const paths = allSchemaPaths()
+    expect(paths).toContain("Document.presentation.form.elements.type")
+    expect(paths).toContain("Document.presentation.form.elements.children")
+    expect(paths).toContain(
+      "Document.presentation.form.elements.children.attribute"
+    )
+    expect(paths).toContain(
+      "Document.presentation.form.elements.children.children"
+    )
+  })
+
+  it("walks a lazy schema once per ancestor: a field inside it is a schema path", () => {
+    type Node = { name: string; added?: string; next?: Node }
+    const build = (extra: boolean) => {
+      const node: z.ZodType<Node> = z.strictObject({
+        name: z.string(),
+        ...(extra ? { added: z.string().optional() } : {}),
+        next: z.lazy(() => node).optional(),
+      }) as unknown as z.ZodType<Node>
+      return z.strictObject({ root: z.lazy(() => node) })
+    }
+    expect(schemaPaths(build(false), "T")).toEqual([
+      "T.root",
+      "T.root.name",
+      "T.root.next",
+    ])
+    // Нове поле всередині lazy-схеми ратчет бачить — інакше воно лишилося б
+    // поза переліком і ніколи не почервонило тест.
+    expect(schemaPaths(build(true), "T")).toContain("T.root.added")
+  })
+
+  it("the UI-2 exception covers a later field under its prefix, but not a path stage 2 reads", () => {
+    expect(ui2Exception("Catalog.presentation.zzLater")).toBe(UI2_REASON)
+    expect(ui2Exception("Subsystem.zzLater")).toBe(UI2_REASON)
+    expect(ui2Exception("project.interface.zzLater")).toBe(UI2_REASON)
+    expect(ui2Exception("Document.attributes.offerToUser")).toBe(UI2_REASON)
+    expect(ui2Exception("Document.presentation.form.elements.id")).toBe(
+      undefined
+    )
+    expect(ui2Exception("Subsystem.items.type")).toBe(undefined)
+    expect(ui2Exception("Document.attributes.name")).toBe(undefined)
+  })
+
   it("every metamodel field is read by the compiler stages or codegen", async () => {
     expect(await baselinePaths()).toEqual([])
   })
@@ -370,6 +524,9 @@ describe("field ratchet", () => {
         `CustomTable.columns.${BAIT}`,
         `CustomTable.foreignKeys.references.external.${BAIT}`,
         `CustomTable.indexes.keys.${BAIT}`,
+        `Document.presentation.${BAIT}`,
+        `Document.presentation.form.elements.${BAIT}`,
+        `Subsystem.items.${BAIT}`,
       ])
     )
   })
