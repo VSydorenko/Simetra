@@ -453,12 +453,35 @@ interface JournalEntry {
   state: JournalState
   error: CommandError | undefined
   attempt: Attempt
-  /** Row mutation views by the flags of the entry they were built for. */
+  /** Row mutation views by the {@link actionsKey} they were built for. */
   readonly views: Map<string, RowMutation>
   /** Field mutation views by field, of a row with values (`RowView.fields`). */
   readonly carried: Map<string, FieldMutation>
-  /** Host statuses (`useMutation`) by the flags of the store row. */
+  /** Host statuses (`useMutation`) by the {@link actionsKey} of the store row. */
   readonly statuses: Map<string, MutationStatus>
+}
+
+/**
+ * The facts of the store row that change the actions of a journal state
+ * (host states spec §5.2): `removed` for `queued` and `pending` (`cancel`),
+ * values shown for `failed` and `conflict` (`retry`, `overwrite`), none for
+ * `unknown` (`dismiss` in every variant).
+ */
+function actionsKey(
+  state: JournalEntry["state"],
+  removed: boolean,
+  hidden: boolean
+): string {
+  switch (state) {
+    case "queued":
+    case "pending":
+      return removed ? "removed" : "kept"
+    case "failed":
+    case "conflict":
+      return removed || hidden ? "no-values" : "values"
+    case "unknown":
+      return "any"
+  }
 }
 
 /** The key queue of the journal (§7.1 «Черга ключа»). */
@@ -1050,7 +1073,10 @@ export function createOverlay(deps: {
     const e = objectOf(entry.object).rows.get(entry.key)
     const removed = e?.removed !== undefined
     const hidden = e?.stale.hidden !== undefined
-    const flags = `${removed}/${hidden}`
+    // Той самий об'єкт, поки публічний статус не змінився (§5.3): ключ — лише
+    // факти, що змінюють дії стану; `queued` дій не має.
+    const flags =
+      entry.state === "queued" ? "" : actionsKey(entry.state, removed, hidden)
     let status = entry.statuses.get(flags)
     if (status === undefined) {
       status = Object.freeze(journalStatus(entry, removed, hidden))
@@ -2529,7 +2555,8 @@ export function createOverlay(deps: {
     hidden: boolean
   ): RowMutation {
     const { state, attempt } = entry
-    const flags = `${removed}/${hidden}`
+    // Той самий ключ, що й у статусу: статус і вигляд рядка ділять замикання.
+    const flags = actionsKey(state, removed, hidden)
     let view = entry.views.get(flags)
     if (view !== undefined) return view
     view = Object.freeze({

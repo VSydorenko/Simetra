@@ -380,6 +380,40 @@ describe("mutationStatus and onMutationStatus without React (§5.3)", () => {
     stop()
   })
 
+  it("hide of the row keeps the status of a queued and a pending mutation: the same object, no notification", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    const first = update(h, { title: "a" }, version)
+    const second = update(h, { notes: "b" }, version)
+    const pending = mutationStatus(first)
+    const queued = mutationStatus(second)
+    expect(pending.state).toBe("pending")
+    expect(queued.state).toBe("queued")
+    const heard = vi.fn<(s: MutationStatus) => void>()
+    const stops = [first, second].map((m) => onMutationStatus(m, heard))
+    // `hidden` не змінює дій ні `queued`, ні `pending` (§5.2).
+    hide(h)
+    expect(mutationStatus(first)).toBe(pending)
+    expect(mutationStatus(second)).toBe(queued)
+    expect(heard).not.toHaveBeenCalled()
+    for (const stop of stops) stop()
+    h.port.release()
+    await first.settled
+  })
+
+  it("dismiss of an unknown is the same action in every row variant: hide keeps the status object", async () => {
+    const { h, m } = await refusedIn(UNAVAILABLE)
+    const unknown = mutationStatus(m)
+    expect(unknown.state).toBe("unknown")
+    const heard = vi.fn<(s: MutationStatus) => void>()
+    const stop = onMutationStatus(m, heard)
+    hide(h)
+    expect(mutationStatus(m)).toBe(unknown)
+    expect(heard).not.toHaveBeenCalled()
+    stop()
+  })
+
   it("unsubscribed: the listener hears nothing more", async () => {
     const h = harness()
     const { version } = await mounted(h)
