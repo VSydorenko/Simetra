@@ -410,10 +410,12 @@ export function createToolCaller(
       // §5.3), звуження — лише функцією T0.
       if (error instanceof CommandFailure)
         return failureError(error, write ? thrownFate(error) : undefined)
+      // Невідомий об'єкт на записі — відмова до `run`: нічого не надіслано.
       if (error instanceof AgentUnknownObject)
         return agentError(
           "catalog.unknown-object",
-          `Unknown object ${error.object.kind}.${error.object.name}`
+          `Unknown object ${error.object.kind}.${error.object.name}`,
+          write ? { fate: "not_applied" } : {}
         )
       if (error instanceof AgentWriteRefused)
         return agentError(

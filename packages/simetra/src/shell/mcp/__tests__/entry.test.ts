@@ -2,6 +2,7 @@ import { createHash, createHmac } from "node:crypto"
 import { isLegacyRequest } from "@modelcontextprotocol/server"
 import { buildRuntimeCatalog } from "simetra/compiler"
 import {
+  CommandFailure,
   diagnosticEventSchema,
   type AgentTokenInfo,
   type DiagnosticEvent,
@@ -9,12 +10,15 @@ import {
   type DiagnosticSink,
   type RuntimeCatalog,
   type SessionClaims,
+  type WriteFate,
   wireCommandErrorSchema,
 } from "simetra/model"
 import {
   createAgentToolCatalog,
   diagnosticEventBase,
+  type AgentOutcome,
   type AgentToolCatalog,
+  type AgentToolError,
   type AgentToolResult,
   type CommandRuntime,
 } from "simetra/server"
@@ -32,6 +36,10 @@ import {
   fullSink,
   recordsOf,
 } from "../../../server/__tests__/diagnostics-support"
+import {
+  expectWriteFate,
+  WRITE_TOOLS,
+} from "../../../server/__tests__/agent-write-fate-support"
 import { create, setup } from "../../../server/__tests__/harness"
 import { inCall } from "../../../server/call-scope"
 import { createMcpEntry, type McpEntryOptions } from ".."
@@ -486,6 +494,93 @@ describe("a verified call", () => {
       expect(text).not.toContain(SENTINEL)
     }
   )
+})
+
+// Інваріант долі (спека журналу «Сервер» §5.3), шляхи понад шар інструментів:
+// чужий виняток рантайму доходить до останнього `catch` `callCatalog`, відмова
+// контексту — з `withRequest` каталогу. Решта рядків — у
+// `server/__tests__/agent-tools.test.ts`.
+describe("every write-tool error carries fate through callCatalog", () => {
+  const inputs: Record<string, unknown> = {
+    write: {
+      operations: [
+        {
+          action: "create",
+          object: { kind: "Catalog", name: "Project" },
+          values: {},
+        },
+      ],
+    },
+    remove: {
+      operations: [
+        {
+          action: "markDeletion",
+          object: { kind: "Catalog", name: "Project" },
+          id: PIN,
+          expectedVersion: 1,
+          mark: true,
+        },
+      ],
+    },
+  }
+  const runtimeWith = (over: Record<string, unknown>): CommandRuntime => {
+    const runtime = {
+      catalog: unscoped,
+      read: async () => ({ rows: [] }),
+      run: async () => ({ rows: [], changes: [], epoch: "e" }),
+      withRequest: () => runtime,
+      ...over,
+    } as unknown as CommandRuntime
+    return runtime
+  }
+  type Row = [
+    string,
+    () => CommandRuntime,
+    { code: string; fate: WriteFate; outcome: AgentOutcome },
+  ]
+  const rows: Row[] = [
+    [
+      "a foreign exception of the runtime",
+      () =>
+        runtimeWith({
+          run: async () => {
+            throw new Error(`boom ${SENTINEL}`)
+          },
+        }),
+      { code: "command.internal", fate: "unknown", outcome: "verify" },
+    ],
+    [
+      "a refused call context",
+      () =>
+        runtimeWith({
+          withRequest: () => {
+            throw new CommandFailure({
+              code: "command.invalid",
+              reason: "request-id",
+            })
+          },
+        }),
+      { code: "command.invalid", fate: "not_applied", outcome: "fix_input" },
+    ],
+  ]
+
+  it.each(
+    WRITE_TOOLS.flatMap((tool) =>
+      rows.map(
+        ([label, runtime, expected]) =>
+          [tool, label, runtime, expected] as const
+      )
+    )
+  )("%s: %s", async (tool, _, runtime, expected) => {
+    const h = harness({ runtime: runtime() })
+    const { result } = await body(
+      await h.entry.fetch(call("modern", tool, inputs[tool]))
+    )
+    expect(result!.isError).toBe(true)
+    const text = (result!.content as { text: string }[])[0]!.text
+    expect(text).not.toContain(SENTINEL)
+    expectWriteFate(JSON.parse(text) as AgentToolError, expected)
+  })
 })
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/

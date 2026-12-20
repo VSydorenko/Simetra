@@ -6,22 +6,27 @@ import {
   type CommandResult,
   type ReadQuery,
   type SessionClaims,
+  type WriteFate,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import {
   AGENT_ERROR_CODES,
   AGENT_OUTCOMES,
+  AgentUnknownObject,
+  AgentWriteRefused,
   agentError,
   agentResultToMcp,
   createToolCaller,
   type AgentCore,
+  type AgentOutcome,
   type AgentToolError,
   type AgentToolResult,
   type AgentToolSuccess,
 } from "../agent"
 import { createAgentToolCatalog } from "../agent-catalog"
 import type { CommandRuntime } from "../runtime"
+import { expectWriteFate, WRITE_TOOLS } from "./agent-write-fate-support"
 import { fullSink, recordsOf } from "./diagnostics-support"
 import {
   CLIENT,
@@ -811,6 +816,148 @@ describe("write fate (І-880-8)", () => {
     expect(r.code).toBe("command.internal")
     expect(r.fate).toBe("applied")
     expect(r.outcome).toBe("verify")
+  })
+})
+
+// Інваріант долі (спека журналу «Сервер» §5.3): кожна помилка інструмента
+// запису несе `fate`, а `outcome` — від долі й `isRetryable` T0. Тут — шляхи
+// шару інструментів; виняток поза шаром і відмова контексту йдуть через
+// `callCatalog` у `shell/mcp/__tests__/entry.test.ts`.
+describe("every write-tool error carries fate", () => {
+  it("the write tools are write and remove", () => {
+    expect(WRITE_TOOLS).toEqual(["write", "remove"])
+  })
+
+  const inputs: Record<string, unknown> = {
+    write: { operations: [update(CLIENT)] },
+    remove: { operations: [mark(CLIENT)] },
+  }
+  const callerOver = (core: Partial<AgentCore>) =>
+    createToolCaller({
+      core: core as AgentCore,
+      catalog: () => catalog,
+      maxResultChars: 44_000,
+    })
+  const throwing = (error: unknown) =>
+    callerOver({
+      execute: async () => {
+        throw error
+      },
+    })
+
+  type Row = [
+    string,
+    () => ReturnType<typeof createToolCaller>,
+    "invalid" | "valid",
+    { code: string; fate: WriteFate; outcome: AgentOutcome },
+  ]
+  const rows: Row[] = [
+    [
+      "invalid input",
+      () => throwing(new Error("execute must not be reached")),
+      "invalid",
+      {
+        code: "catalog.invalid-input",
+        fate: "not_applied",
+        outcome: "fix_input",
+      },
+    ],
+    [
+      "CommandFailure not_applied, retryable code",
+      () =>
+        throwing(
+          new CommandFailure({ code: "command.busy", fate: "not_applied" })
+        ),
+      "valid",
+      { code: "command.busy", fate: "not_applied", outcome: "retry" },
+    ],
+    [
+      "CommandFailure not_applied, code without retry",
+      () =>
+        throwing(
+          new CommandFailure({ code: "command.conflict", fate: "not_applied" })
+        ),
+      "valid",
+      { code: "command.conflict", fate: "not_applied", outcome: "fix_input" },
+    ],
+    [
+      "CommandFailure applied, retryable code",
+      () =>
+        throwing(new CommandFailure({ code: "command.busy", fate: "applied" })),
+      "valid",
+      { code: "command.busy", fate: "applied", outcome: "verify" },
+    ],
+    [
+      "CommandFailure without fate, retryable code",
+      () => throwing(new CommandFailure({ code: "command.unavailable" })),
+      "valid",
+      { code: "command.unavailable", fate: "unknown", outcome: "verify" },
+    ],
+    [
+      "AgentWriteRefused",
+      () => throwing(new AgentWriteRefused(RIGHTS)),
+      "valid",
+      {
+        code: "catalog.rights-write-refused",
+        fate: "not_applied",
+        outcome: "ask_user",
+      },
+    ],
+    [
+      "AgentUnknownObject from execute",
+      () => throwing(new AgentUnknownObject(CLIENT)),
+      "valid",
+      {
+        code: "catalog.unknown-object",
+        fate: "not_applied",
+        outcome: "fix_input",
+      },
+    ],
+    [
+      "a result that cannot be built after execute",
+      () =>
+        callerOver({
+          execute: async () => ({
+            rows: [{ ref: 1n }],
+            changes: [],
+            epoch: "e",
+          }),
+        }),
+      "valid",
+      { code: "command.internal", fate: "applied", outcome: "verify" },
+    ],
+  ]
+
+  it.each(
+    WRITE_TOOLS.flatMap((tool) =>
+      rows.map(
+        ([label, caller, input, expected]) =>
+          [tool, label, caller, input, expected] as const
+      )
+    )
+  )("%s: %s", async (tool, _, caller, input, expected) => {
+    const r = failed(
+      await caller()(
+        claims,
+        tool,
+        input === "invalid" ? { bogus: 1 } : inputs[tool]
+      )
+    )
+    expectWriteFate(r, expected)
+  })
+
+  // Читання долі не несе: доля невідомого об'єкта — лише на записі.
+  it("describe of an unknown object carries no fate", async () => {
+    const r = failed(
+      await callerOver({
+        describe: () => {
+          throw new AgentUnknownObject(CLIENT)
+        },
+      })(claims, "describe", { object: CLIENT })
+    )
+    expect(r.code).toBe("catalog.unknown-object")
+    expect(r.fate).toBeUndefined()
+    expect(r.outcome).toBe("fix_input")
   })
 })
 
