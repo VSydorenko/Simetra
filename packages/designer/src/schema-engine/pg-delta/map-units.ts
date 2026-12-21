@@ -509,6 +509,24 @@ export function unitStatements(
     }
     case "table":
       return [replicaIdentityStatement(fact, issues)]
+    case "extension": {
+      // Двигун друкує `CREATE EXTENSION` без `SCHEMA`, а розширення, створене
+      // `WITH SCHEMA extensions`, без неї поверталося б голим і ставало б
+      // `sql.debt-extension-schema`: схема береться з факту (`extnamespace`)
+      const schema = fact.payload.schema
+      if (typeof schema !== "string") {
+        issues.push({
+          object: fact.id,
+          property: "schema",
+          detail: "the extension fact carries no schema",
+        })
+        return [""]
+      }
+      const id = fact.id as { name: string }
+      return [
+        `CREATE EXTENSION ${quoteIdent(id.name)} SCHEMA ${quoteIdent(schema)}`,
+      ]
+    }
     default:
       return [actionStatement(view, fact, produced, issues)]
   }

@@ -21,7 +21,12 @@ const RPC_FILE = "sql/public/rpc.sql"
 const PROJECT_MODULE = PROJECT_CATALOG_FILE.replace(".meta.json", ".sql")
 const RPC = "public.rpc"
 const TASK = "public.task"
-const API = PROVIDER_API_ROLES.supabase
+// Правила привілеїв ролей API читаються на `postgres` (Р-980-3): профіль
+// `supabase` поза стеком, тож тестів на ньому немає.
+const API = PROVIDER_API_ROLES.postgres
+const POSTGRES: Layer = {
+  [PROJECT_FILE]: { database: { provider: "postgres" } },
+}
 /** Отримувачі, що мають привілей без жодного явного гранту чи відкликання. */
 const EVERYONE = `PUBLIC, ${API.user}, ${API.anonymous}`
 const COMMAND = PLATFORM_ROLES.command
@@ -111,7 +116,7 @@ const brief = (diagnostics: readonly Diagnostic[], codes: readonly string[]) =>
 
 /** Компіляція домену політик із прийнятим боргом: предмет — не ратчет. */
 async function compiled(sql: Record<string, string>, layers: Layer[] = []) {
-  const files = policyDomain(...layers)
+  const files = policyDomain(POSTGRES, ...layers)
   for (const [path, text] of Object.entries(sql)) files.set(path, text)
   return compile(await acceptDebt(files))
 }
@@ -143,10 +148,22 @@ describe("checkDefinerReads: SECURITY DEFINER functions", () => {
       expected: [refused(RPC)],
     },
     {
-      // Типові привілеї провайдера лишаються.
-      name: "EXECUTE revoked from PUBLIC only",
+      // Р-980-3: типових привілеїв провайдера немає, роль API без гранту
+      // `EXECUTE` не тримає. Так виглядає definer-функція, яку пише прийом.
+      name: "EXECUTE revoked from PUBLIC only (the owner-only function an adoption writes)",
       sql: { [RPC_FILE]: countTask() + revokeExecute("PUBLIC") },
-      expected: [refused(RPC, `${API.user}, ${API.anonymous}`)],
+      expected: [],
+    },
+    {
+      // І-1: явний грант ролі API після `REVOKE … FROM PUBLIC` — помилка.
+      name: "EXECUTE revoked from PUBLIC and granted to an API role",
+      sql: {
+        [RPC_FILE]:
+          countTask() +
+          revokeExecute("PUBLIC") +
+          grants(`GRANT EXECUTE ON FUNCTION ${RPC}() TO`, [API.user]),
+      },
+      expected: [refused(RPC, API.user)],
     },
     {
       name: "EXECUTE revoked from PUBLIC and each API role",
@@ -316,6 +333,47 @@ describe("checkDefinerReads: SECURITY DEFINER functions", () => {
     ])
   })
 
+  // Тип розширення без схеми в цілі гранту: ключ гранту `public.rpc(citext)`
+  // розходиться з ідентичністю `public.rpc(public.citext)`, а Postgres за
+  // типовим шляхом дає грант тій самій функції — без відмови ролі API мовчки
+  // виконували б definer-функцію (Р-980-9).
+  it("refuses a grant whose argument type has no schema", async () => {
+    const result = await compiled({
+      [RPC_FILE]:
+        `CREATE FUNCTION ${RPC}(x public.citext) RETURNS bigint LANGUAGE sql STABLE ${CLOSED} AS $$ SELECT count(*) FROM ${TASK} $$;\n` +
+        `REVOKE EXECUTE ON FUNCTION ${RPC}(public.citext) FROM PUBLIC;\n` +
+        `GRANT EXECUTE ON FUNCTION ${RPC}(citext) TO ${API.user};\n`,
+    })
+    expect(brief(result.diagnostics, ["sql.grant-target-unqualified"])).toEqual(
+      [
+        {
+          code: "sql.grant-target-unqualified",
+          file: RPC_FILE,
+          params: {
+            line: 3,
+            statement: "GRANT",
+            reason: "argumentType",
+            target: `${RPC}(citext)`,
+          },
+        },
+      ]
+    )
+  })
+
+  // Псевдотип — вбудований тип каталогу: грант без схеми приймається, а його
+  // ключ збігається з ідентичністю функції, тож роль API з грантом видно.
+  it("refuses a definer function granted to an API role over a pseudo-type argument", async () => {
+    const result = await compiled({
+      [RPC_FILE]:
+        `CREATE FUNCTION ${RPC}(x anyelement) RETURNS bigint LANGUAGE sql STABLE ${CLOSED} AS $$ SELECT count(*) FROM ${TASK} $$;\n` +
+        `REVOKE EXECUTE ON FUNCTION ${RPC}(anyelement) FROM PUBLIC;\n` +
+        `GRANT EXECUTE ON FUNCTION ${RPC}(anyelement) TO ${API.user};\n`,
+    })
+    expect(
+      brief(result.diagnostics, [...CODES, "sql.grant-target-unqualified"])
+    ).toEqual([refused(RPC, API.user)])
+  })
+
   // Виняток функції множини — за ідентичністю (схема, ім'я, аргументи), а не
   // за ім'ям: перевантаження з аргументами й однойменна функція іншої схеми
   // — звичайні definer-функції.
@@ -456,6 +514,31 @@ describe("checkDefinerReads: views", () => {
       expected: [viewWarned({ roles: API.user })],
     },
     {
+      // І-8: ADP застосунку дає отримувачу `SELECT` на відношеннях схеми.
+      name: "a view in a schema whose default privileges give the user role SELECT",
+      sql:
+        view(V) +
+        `REVOKE ALL ON TABLE ${V} FROM PUBLIC;\n` +
+        `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ${API.user};\n`,
+      expected: [viewWarned({ roles: API.user })],
+    },
+    {
+      // Пізніший `REVOKE` поіменно знімає привілей, який дало ADP.
+      name: "a view with SELECT given by default privileges and revoked by name",
+      sql:
+        view(V) +
+        `REVOKE ALL ON TABLE ${V} FROM PUBLIC;\n` +
+        `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ${API.user};\n` +
+        `REVOKE SELECT ON ${V} FROM ${API.user};\n`,
+      expected: [],
+    },
+    {
+      // Ні `PUBLIC`, ні ADP, ні явного гранту: ролі API читання не мають.
+      name: "a view with SELECT revoked from PUBLIC and no other grant",
+      sql: view(V) + `REVOKE ALL ON TABLE ${V} FROM PUBLIC;\n`,
+      expected: [],
+    },
+    {
       // Відкликання на колонку не прибирає SELECT на подання цілком.
       name: "a view with SELECT revoked on a column only",
       sql: view(V) + grants(`REVOKE SELECT (id) ON ${V} FROM`, ALL),
@@ -536,7 +619,7 @@ describe("checkDefinerReads: declared functions", () => {
   it.each<{ callers: SqlFunctionCaller[]; roles: string }>([
     { callers: ["user"], roles: API.user },
     { callers: ["command"], roles: COMMAND },
-    { callers: ["user", "service"], roles: `${API.user}, ${API.service}` },
+    { callers: ["user", "command"], roles: `${API.user}, ${COMMAND}` },
   ])(
     "warns a definer function with callers $callers with the roles of its callers",
     async ({ callers, roles }) => {

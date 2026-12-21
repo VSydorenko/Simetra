@@ -48,6 +48,8 @@ export interface OracleShape {
   functions: { name: string; definition: string }[]
   /** В'юхи й матеріалізовані в'юхи: `relkind` і текст `pg_get_viewdef`. */
   views: { name: string; kind: string; definition: string }[]
+  /** Розширення й схема, у якій вони стоять (`pg_extension.extnamespace`). */
+  extensions: { name: string; schema: string }[]
 }
 
 const byCodePoint = (a: string, b: string): number =>
@@ -192,6 +194,10 @@ export async function readOracle(
 `,
     [schemas]
   )
+  const extensions = await client.query<OracleShape["extensions"][number]>(
+    `SELECT e.extname AS name, n.nspname AS schema
+       FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace`
+  )
   return {
     catalog,
     triggers: ordered(triggers.rows, (t) => `${t.table} ${t.name}`),
@@ -211,6 +217,7 @@ export async function readOracle(
     ),
     functions: ordered(functions.rows, (f) => f.name),
     views: ordered(views.rows, (v) => v.name),
+    extensions: ordered(extensions.rows, (e) => e.name),
   }
 }
 
@@ -238,7 +245,7 @@ export interface ClassFixture {
    * `{ code, schema, name }`): тоді тіні немає, і властивість звіряється лише
    * в цілі.
    */
-  refused?: { code: string; schema: string; name: string }[]
+  refused?: { code: string; schema: string; name?: string }[]
 }
 
 /**
@@ -607,6 +614,34 @@ export function classFixtures(
     `,
       property: (shape) => shape.replicaIdentity,
       expected: [{ table: "app.feed", identity: "f" }],
+    },
+    {
+      // Розширення contrib (не з бази пресета) у схемі провайдера: без
+      // `SCHEMA` зворотна генерація повернула б його голим, а це
+      // `sql.debt-extension-schema` (#980, Р-980-2)
+      name: "extension in the provider schema",
+      schemas: ["app"],
+      sql: `
+      CREATE SCHEMA app;
+      CREATE TABLE app.item (id uuid PRIMARY KEY);
+      CREATE SCHEMA IF NOT EXISTS extensions;
+      CREATE EXTENSION pg_trgm WITH SCHEMA extensions;
+    `,
+      property: (shape) => shape.extensions.filter((e) => e.name === "pg_trgm"),
+      expected: [{ name: "pg_trgm", schema: "extensions" }],
+    },
+    {
+      // Розширення в схемі застосунку друкується з `SCHEMA app` і лишається
+      // гучним боргом: функція розширення перевантажила б функції моделі
+      name: "extension in an application schema stays a loud debt",
+      schemas: ["app"],
+      sql: `
+      CREATE SCHEMA app;
+      CREATE EXTENSION pg_trgm WITH SCHEMA app;
+    `,
+      property: (shape) => shape.extensions.filter((e) => e.name === "pg_trgm"),
+      expected: [{ name: "pg_trgm", schema: "app" }],
+      refused: [{ code: "sql.debt-extension-schema", schema: "app" }],
     },
     {
       name: "default privileges",

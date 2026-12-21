@@ -22,6 +22,7 @@ export const COMPILER_RULES = [
   "sql.unit-duplicate",
   "sql.namespace-conflict",
   "sql.generated-grant",
+  "sql.grant-target-unqualified",
   "sql.kind-table-verbatim",
   "sql.function-body-statement",
   "sql.function-body-session-setting",

@@ -342,14 +342,14 @@ export function describeDefinerAdoption(): void {
       })
     })
 
-    it("only the owner and no guard: no declaration, the REVOKE stays verbatim, the compile asks for the guard", async () => {
+    it("only the owner and no guard: no declaration, the REVOKE stays verbatim, the compile has nothing to guard (Р-980-3)", async () => {
       await inAdoptedTarget(`${rpc("NULL;")}\n${ONLY_OWNER}`, async (ctx) => {
         const adopted = await adopt(ctx, ctx.existing)
-        // Клас ремонту: функція без запобіжника й без викликачів лишається
-        // недекларованою, а компіляція просить закрити виклик
-        expect(errors(adopted.diagnostics).map((d) => d.code)).toEqual([
-          "sql.definer-caller-unchecked",
-        ])
+        // Р-980-3: роль API тримає EXECUTE лише через PUBLIC, явний грант або
+        // ADP застосунку; функцію без жодного з них не викличе ніхто, крім
+        // власника, тож закривати виклик запобіжником нема від чого. Вона
+        // лишається недекларованою, а помилок компіляції немає
+        expect(errors(adopted.diagnostics).map((d) => d.code)).toEqual([])
         expect(
           [...adopted.files.keys()].filter(
             (p) => /\/rpc/.test(p) && p.endsWith(".functions.json")

@@ -847,9 +847,13 @@ describe("sql.generated-grant and a foreign function with the same unquoted text
     },
     {
       part: "the boundary of a comma in a type",
-      sql: closedFn("public.f", 'a "x,y"'),
+      // Обидва боки кваліфіковані (правило типу аргументу гранту): ключі
+      // `public.f(public."x,public.y")` і `public.f(public.x,public.y)`
+      // різняться лише межею лапок.
+      sql: closedFn("public.f", 'a public."x,public.y"'),
       fn: { name: "f" },
-      grant: "GRANT EXECUTE ON FUNCTION public.f(x, y) TO simetra_anon;",
+      grant:
+        "GRANT EXECUTE ON FUNCTION public.f(public.x, public.y) TO simetra_anon;",
     },
   ])(
     "a verbatim grant differing only by $part is not generated-grant and fix keeps it",

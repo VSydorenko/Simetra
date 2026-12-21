@@ -936,7 +936,7 @@ describe("creation order", () => {
     // Схема гранту порожня, тож без ребра він ішов би перед доменом.
     const list = await order({
       "sql/a/x.sql":
-        "GRANT USAGE ON DOMAIN d TO anon;\n" +
+        "GRANT USAGE ON DOMAIN a.d TO anon;\n" +
         "GRANT USAGE ON TYPE a.t TO anon;\n" +
         "CREATE DOMAIN d AS text;\n" +
         "CREATE DOMAIN t AS text;",

@@ -206,6 +206,25 @@ describe("policyFunctions: the form", () => {
     expect(judged(fn() + POLICY + GRANT)).toEqual(accepted())
   })
 
+  // Р-980-1: каталог друкує `( SELECT f() AS f)`; псевдонім цілі — та сама
+  // форма С9, будь-яка інша зміна цілі чи підзапиту — ні.
+  it.each([
+    "id IN ( SELECT public.f() AS f)",
+    "id = ANY (ARRAY( SELECT public.f() AS f))",
+  ])("accepts the set atom with an aliased target: %s", (using) => {
+    expect(judged(fn() + policy(using) + GRANT)).toEqual(accepted())
+  })
+
+  it.each([
+    "id IN (SELECT (public.f())[1])",
+    "id IN (SELECT public.f()::uuid)",
+    "id IN (SELECT public.f() HAVING true)",
+    "id IN (SELECT public.f() OFFSET 1)",
+    "id IN (SELECT DISTINCT public.f())",
+  ])("refuses the set atom outside the С9 form: %s", (using) => {
+    expect(judged(fn() + policy(using) + GRANT).functions).toEqual([])
+  })
+
   // Кожна причина §5.8 — свій рядок; мутація перевірки причини лишає
   // функцію формою, і рядок червоніє.
   it.each<{ name: string; sql: string; reason: string; detail?: string }>([

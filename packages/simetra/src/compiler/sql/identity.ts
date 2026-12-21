@@ -1,6 +1,7 @@
 import type { Node, TypeName } from "libpg-query"
 import { compareStrings } from "../diagnostics"
 import { quoteIdent, type SqlUnitClass } from "simetra/model"
+import { PG_CATALOG_TYPES } from "./pg-catalog-types"
 
 /**
  * Ідентичність SQL-одиниці (спека П2 §3, §8.3): `<клас>:<ключ>`, де кожна
@@ -149,92 +150,14 @@ export function functionIdentity(
 }
 
 /**
- * Вбудовані типи Postgres 17 (`pg_catalog`), які пишуть без схеми. Лише за
- * ними `_x` читається як масив `x[]`: ім'я `_item` користувача — просто ім'я
- * (масив його типу Postgres перейменовує на `__item`, коли `_item` зайняте);
- * і лише вони не резолвляться в однойменний тип моделі — `pg_catalog`
- * неявно першим у `search_path`.
+ * Вбудовані типи Postgres 17 (`pg_catalog`, перелік згенеровано над
+ * сервером), які пишуть без схеми. Масиви в переліку — під своїми іменами
+ * `_x`, тож лише за ним `_x` читається як масив `x[]`: ім'я `_item`
+ * користувача — просто ім'я (масив його типу Postgres перейменовує на
+ * `__item`, коли `_item` зайняте); і лише ці типи не резолвляться в
+ * однойменний тип моделі — `pg_catalog` неявно першим у `search_path`.
  */
-const CATALOG_TYPES: ReadonlySet<string> = new Set([
-  "aclitem",
-  "bit",
-  "bool",
-  "box",
-  "bpchar",
-  "bytea",
-  "char",
-  "cid",
-  "cidr",
-  "circle",
-  "cstring",
-  "date",
-  "datemultirange",
-  "daterange",
-  "float4",
-  "float8",
-  "gtsvector",
-  "inet",
-  "int2",
-  "int2vector",
-  "int4",
-  "int4multirange",
-  "int4range",
-  "int8",
-  "int8multirange",
-  "int8range",
-  "interval",
-  "json",
-  "jsonb",
-  "jsonpath",
-  "line",
-  "lseg",
-  "macaddr",
-  "macaddr8",
-  "money",
-  "name",
-  "numeric",
-  "nummultirange",
-  "numrange",
-  "oid",
-  "oidvector",
-  "path",
-  "pg_lsn",
-  "pg_snapshot",
-  "point",
-  "polygon",
-  "record",
-  "refcursor",
-  "regclass",
-  "regcollation",
-  "regconfig",
-  "regdictionary",
-  "regnamespace",
-  "regoper",
-  "regoperator",
-  "regproc",
-  "regprocedure",
-  "regrole",
-  "regtype",
-  "text",
-  "tid",
-  "time",
-  "timestamp",
-  "timestamptz",
-  "timetz",
-  "tsmultirange",
-  "tsquery",
-  "tsrange",
-  "tstzmultirange",
-  "tstzrange",
-  "tsvector",
-  "txid_snapshot",
-  "uuid",
-  "varbit",
-  "varchar",
-  "xid",
-  "xid8",
-  "xml",
-])
+const CATALOG_TYPES: ReadonlySet<string> = new Set(PG_CATALOG_TYPES)
 
 /**
  * Тип у канонічній формі Postgres (спека П2 §8.3): одне написання на один тип
@@ -259,16 +182,19 @@ export function typeKey(type: TypeName | undefined, scope: TypeScope): string {
   }
   if (names.length !== 1) return qualifiedName(...names) + array
   const name = first!
-  if (
-    CATALOG_TYPES.has(name) ||
-    (name.startsWith("_") && CATALOG_TYPES.has(name.slice(1)))
-  ) {
-    return catalogType(name, array)
-  }
+  if (isCatalogType(name)) return catalogType(name, array)
   const schemas = scope.types.get(name) ?? []
   if (schemas.length === 0) return quoteIdent(name) + array
   const schema = schemas.length === 1 ? schemas[0]! : scope.schema
   return qualifiedName(schema, name) + array
+}
+
+/**
+ * Вбудований тип каталогу, записаний без схеми (`_x` — масив `x[]`): лише
+ * такий тип незалежний від шляху сесії.
+ */
+export function isCatalogType(name: string): boolean {
+  return CATALOG_TYPES.has(name)
 }
 
 /** Тип каталогу без схеми; `_x` — масив `x[]`. */

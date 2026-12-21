@@ -23,6 +23,8 @@ import {
   checkDefaultPrivilegesExecute,
   type DeclaredFunction,
 } from "../sql/declarations"
+import { qualifiedName } from "../sql/identity"
+import { selectOfCall } from "../sql/select-of-call"
 import { checkDefinerReads } from "../sql/definer-reads"
 import { checkGeneratedCalls } from "../sql/function-body"
 import { checkDimensionFunctions } from "../rights/dimension-functions"
@@ -374,37 +376,24 @@ function isCurrentUserCall(node: unknown): boolean {
 }
 
 /**
- * Виклик у дозволеній обгортці: `EXPR_SUBLINK`, чий `SelectStmt` має лише
- * одну ціль без псевдоніма — сам виклик. Будь-яка інша частина (`FROM`,
- * `WHERE`, `LIMIT`, `UNION`…) робить підзапит іншим, ніж форма С9.
+ * Виклик у дозволеній обгортці: `EXPR_SUBLINK` форми С9 (спільний предикат
+ * `selectOfCall`) над викликом поточного користувача. Повертає вузол виклику,
+ * щоб обхід не вважав його голим.
  */
 function wrappedCall(node: Record<string, unknown>): unknown {
   const sublink = node.SubLink as
     { subLinkType?: string; subselect?: { SelectStmt?: object } } | undefined
   if (sublink?.subLinkType !== "EXPR_SUBLINK") return undefined
-  const select = sublink.subselect?.SelectStmt as
-    Record<string, unknown> | undefined
-  if (select === undefined) return undefined
-  const { targetList, limitOption, op, ...rest } = select
+  const select = sublink.subselect?.SelectStmt
   if (
-    Object.keys(rest).length > 0 ||
-    limitOption !== "LIMIT_OPTION_DEFAULT" ||
-    op !== "SETOP_NONE" ||
-    !Array.isArray(targetList) ||
-    targetList.length !== 1
+    selectOfCall(select) !==
+    qualifiedName(CURRENT_USER_FUNCTION.schema, CURRENT_USER_FUNCTION.name)
   ) {
     return undefined
   }
-  const target = (targetList[0] as { ResTarget?: Record<string, unknown> })
-    .ResTarget
-  // Позиція — не частина форми; псевдонім (`name`) чи індексація — вже інша.
-  if (
-    target === undefined ||
-    Object.keys(target).some((k) => k !== "val" && k !== "location")
-  ) {
-    return undefined
-  }
-  return isCurrentUserCall(target.val) ? target.val : undefined
+  const [target] = (select as { targetList: { ResTarget: { val: unknown } }[] })
+    .targetList
+  return target?.ResTarget.val
 }
 
 /**

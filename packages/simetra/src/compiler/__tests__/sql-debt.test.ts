@@ -114,18 +114,20 @@ describe("debt ratchet: sql-debt.json", () => {
     // Подання без `security_invoker` над таблицею виду — шлях запису
     // (спека прав §6.1, форма `view`): помилка в будь-якому файлі, тож запис у
     // переліку застарілий, а неперелічене не дає `sql.debt-grows`.
-    const view = "CREATE VIEW public.v AS SELECT id FROM public.sale;"
+    // Роль API пише крізь нього за явним грантом (Р-980-3).
+    const view =
+      "CREATE VIEW public.v AS SELECT id FROM public.sale;\nGRANT UPDATE ON public.v TO authenticated;"
+    const grant = "grant:grant:table:public.v:authenticated:update"
     expect(
-      (await diagnostics({ [SHARED_SQL]: view })).map((d) => [
-        d.code,
-        d.params?.form,
-      ])
+      (await diagnostics({ [SHARED_SQL]: view, [DEBT]: debt([grant]) })).map(
+        (d) => [d.code, d.params?.form]
+      )
     ).toEqual([["sql.kind-table-verbatim", "view"]])
     expect(
       (
         await diagnostics({
           [SHARED_SQL]: view,
-          [DEBT]: debt(["view:public.v"]),
+          [DEBT]: debt([grant, "view:public.v"]),
         })
       )
         .map((d) => d.code)

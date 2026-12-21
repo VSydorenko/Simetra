@@ -28,6 +28,7 @@ import {
 } from "simetra/schema"
 import {
   catalog,
+  customTable,
   FIXTURES,
   metaFiles,
   superuserClient,
@@ -670,6 +671,82 @@ export function describeAdoptionFromScratch(): void {
       )
   })
 
+  // Форма С9 (Р-980-1): каталог друкує політику як `( SELECT f() AS f)`, і
+  // зворотна генерація пише саме цей текст; компіляція теки його приймає.
+  if (testProvider() === "postgres") {
+    describe("adoption from scratch: the catalog form of a wrapped current user", () => {
+      it("a verbatim policy over (SELECT simetra.current_user_id()) comes back aliased and compiles", async () => {
+        const column = (n: number, physicalName: string) => ({
+          id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+          name: physicalName.replace(/_(.)/g, (_, c: string) =>
+            c.toUpperCase()
+          ),
+          physicalName,
+          type: "UUID",
+          notNull: true,
+        })
+        const debt = [
+          "policy:public.docs.docs_own",
+          `grant:grant:table:public.docs:${USER}:select`,
+        ].sort()
+        const files = metaFiles({
+          "project.meta.json": {
+            name: "PlatformContent",
+            database: { provider: "postgres" },
+          },
+          "catalogs/Users/Users.meta.json": catalog("Users", {
+            id: "00000000-0000-4000-8000-000000000070",
+            role: "users",
+            scope: "none",
+          }),
+          "custom-tables/Docs/Docs.meta.json": customTable("Docs", {
+            physicalName: "docs",
+            rowLevelSecurity: "enabled",
+            columns: [column(7001, "id"), column(7002, "owner_id")],
+            primaryKey: { name: "docs_pkey", columns: ["id"] },
+          }),
+          "sql/public/policies.sql": `CREATE POLICY docs_own ON public.docs FOR SELECT TO ${USER} USING (owner_id = (SELECT simetra.current_user_id()));\nGRANT SELECT ON TABLE public.docs TO ${USER};\n`,
+          "sql-debt.json": { units: debt },
+        })
+        // Шар «Користувачів» — вид: зворотна генерація відмовляє його об'єкти
+        // як платформні (помилки тут не предмет), тож повної теки не буде.
+        // Предмет — текст політики, який дає каталог цілі, і його компіляція.
+        const compiled = await compile(files)
+        expect(errors(compiled.diagnostics)).toEqual([])
+        const model = compiled.model!
+        const { scope } = await engineScope(model)
+        const printed = await inTarget(
+          renderDesiredState(model).sql,
+          scope,
+          async (target) => {
+            const extracted = await engine.extract(target, scope)
+            expect(errors(extracted.diagnostics)).toEqual([])
+            const reversed = await reverseGenerate(extracted.model, {
+              project: projectOf(model),
+              existing: new Map(),
+              newId: () => randomUUID(),
+              schemaPath,
+              parse: parser(),
+            })
+            return [...reversed.files]
+              .filter(([path]) => path.endsWith(".sql"))
+              .map(([, text]) => text)
+              .find((text) => text.includes("docs_own"))
+          }
+        )
+        expect(printed, "the reversed policy file").toBeDefined()
+        expect(printed).toMatch(
+          /SELECT simetra\.current_user_id\(\) AS current_user_id\)/
+        )
+        // Текст каталогу — та сама форма С9: компіляція без `sql.bare-current-user`
+        const again = await compile(
+          new Map(files).set("sql/public/policies.sql", printed!)
+        )
+        expect(errors(again.diagnostics)).toEqual([])
+      })
+    })
+  }
+
   // Порожній `describe` vitest вважає помилкою файлу
   if (POLICY_FUNCTION_FIXTURES.length === 0) return
   describe("adoption from scratch: a policy function survives the round trip", () => {
@@ -778,20 +855,15 @@ export function describeAdoptionFate(): void {
           observed.grants.add(identity)
     }, 300_000)
 
-    it("a definer function nobody may call keeps the caller refusal (#665)", async () => {
-      // Після застосування функція має `EXECUTE` для ролей API, хоч джерело
-      // їх відкликало (#665), тож прийом бачить викликачів, яких декларація
-      // не дозволяє: відмова класу ремонту, як до блоку
+    it("a definer function nobody may call is adopted without the caller refusal (Р-980-3)", async () => {
+      // Після застосування ролі API не мають `EXECUTE`: на `postgres` типових
+      // привілеїв провайдера немає, тож `REVOKE … FROM PUBLIC` залишає функцію
+      // лише власнику, і прийом не бачить викликачів, яких декларація
+      // не дозволяє
       const source = await compiledSource(await kindlessDefinerFolder())
       await withAppliedTarget(source, async (url) => {
         const { reversed } = await adoptedKindless(source, url)
-        expectRefusals(reversed.diagnostics, [
-          {
-            code: "sql.definer-caller-unchecked",
-            schema: "app",
-            name: "definer_fn",
-          },
-        ])
+        expectRefusals(reversed.diagnostics, [])
       })
     }, 300_000)
   })

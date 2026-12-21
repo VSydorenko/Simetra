@@ -29,6 +29,7 @@ import { functionIdentity, qualifiedName } from "./identity"
 import type { SqlParser } from "./parse"
 import type { PlpgsqlParser } from "./plpgsql"
 import { sqlBodyText } from "./query-shape"
+import { nullaryCall, selectOfCall } from "./select-of-call"
 import { statementTargets } from "./unit-target"
 import type { VerbatimUnit } from "./units"
 
@@ -177,17 +178,6 @@ interface ColumnRefNode {
   fields?: Fields
 }
 
-interface FuncCallNode {
-  funcname?: Fields
-  args?: unknown[]
-  agg_star?: boolean
-  agg_distinct?: boolean
-  func_variadic?: boolean
-  agg_filter?: unknown
-  over?: unknown
-  agg_order?: unknown[]
-}
-
 interface SelectNode {
   targetList?: { ResTarget?: { val?: unknown; name?: string } }[]
   fromClause?: unknown[]
@@ -287,50 +277,6 @@ function disjuncts(expr: unknown): unknown[] {
   return bool?.boolop === "OR_EXPR"
     ? (bool.args ?? []).flatMap(disjuncts)
     : [expr]
-}
-
-// Поля вузлів, що не змінюють значення: решта (`WHERE`, `FROM`, аргументи,
-// `DISTINCT`, агрегатні модифікатори…) робить атом іншою формою.
-const SELECT_OF_CALL_KEYS: ReadonlySet<string> = new Set([
-  "targetList",
-  "limitOption",
-  "op",
-])
-const NULLARY_CALL_KEYS: ReadonlySet<string> = new Set([
-  "funcname",
-  "funcformat",
-  "location",
-])
-
-/**
- * `SELECT <схема>.<ім'я>()` і нічого більше: некорельований `InitPlan` над
- * функцією без аргументів. Повертає `qualifiedName` функції чи `undefined`.
- */
-function selectOfCall(select: SelectNode | undefined): string | undefined {
-  if (select === undefined) return undefined
-  const extra = Object.keys(select).filter((k) => !SELECT_OF_CALL_KEYS.has(k))
-  if (extra.length > 0 || (select.op ?? "SETOP_NONE") !== "SETOP_NONE") {
-    return undefined
-  }
-  const [only, ...rest] = select.targetList ?? []
-  if (only === undefined || rest.length > 0) return undefined
-  return nullaryCall(only.ResTarget?.val)
-}
-
-/**
- * Кваліфікований виклик без аргументів і модифікаторів: `qualifiedName`
- * схеми й імені. Склеєні без лапок частини злили б `public."x.f"` з
- * `"public.x".f`, і атом однієї функції зарахувався б іншій.
- */
-function nullaryCall(value: unknown): string | undefined {
-  const call = (value as { FuncCall?: FuncCallNode })?.FuncCall
-  if (call === undefined) return undefined
-  const extra = Object.keys(call).filter((k) => !NULLARY_CALL_KEYS.has(k))
-  const parts = names(call.funcname)
-  if (extra.length > 0 || parts.length !== 2 || parts.includes(undefined)) {
-    return undefined
-  }
-  return qualifiedName(...(parts as string[]))
 }
 
 /** Атом `<колонка> IN (SELECT f())` чи `<колонка> = ANY(ARRAY(SELECT f()))`. */

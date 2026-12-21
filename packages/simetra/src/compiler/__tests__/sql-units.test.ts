@@ -432,6 +432,24 @@ describe("sql units", () => {
     ])
   })
 
+  // Псевдотип — тип каталогу: грант без схеми й зі схемою `pg_catalog`
+  // ключується тією самою сигнатурою, що й функція (Р-980-9).
+  it("a pseudo-type of the catalog keys the grant like the function", async () => {
+    expect(
+      await identities(
+        [
+          "CREATE FUNCTION f(a anyelement) RETURNS int LANGUAGE sql AS $$ select 1 $$;",
+          "GRANT EXECUTE ON FUNCTION public.f(anyelement) TO anon;",
+          "GRANT EXECUTE ON FUNCTION public.f(pg_catalog.anyelement) TO authenticated;",
+        ].join("\n")
+      )
+    ).toEqual([
+      "function:public.f(anyelement)",
+      "grant:grant:function:public.f(anyelement):anon:execute",
+      "grant:grant:function:public.f(anyelement):authenticated:execute",
+    ])
+  })
+
   it("%type argument keeps its column reference", async () => {
     expect(
       await identities(
@@ -647,7 +665,7 @@ describe("sql units", () => {
     const result = await compileSql("", {
       "sql/a/f.sql":
         "CREATE FUNCTION f(a item) RETURNS int LANGUAGE sql AS $$ select 1 $$;\n" +
-        "GRANT EXECUTE ON FUNCTION f(item) TO anon;",
+        "GRANT EXECUTE ON FUNCTION a.f(b.item) TO anon;",
       "sql/b/item.sql": "CREATE DOMAIN item AS text;",
     })
     expect(result.diagnostics).toEqual([])
@@ -717,9 +735,9 @@ describe("sql units", () => {
     ]) {
       expect(await identities(sql), sql).toEqual(["comment:type:int4"])
     }
-    expect(await identities("GRANT USAGE ON TYPE int4 TO anon;")).toEqual([
-      "grant:grant:type:int4:anon:usage",
-    ])
+    expect(
+      await identities("GRANT USAGE ON TYPE pg_catalog.int4 TO anon;")
+    ).toEqual(["grant:grant:type:int4:anon:usage"])
   })
 
   it("user type targets follow the signature rule: model-known are qualified", async () => {
@@ -811,7 +829,7 @@ describe("sql units", () => {
           // `ALTER FUNCTION` судиться лише над функцією моделі.
           "CREATE FUNCTION f(integer, varchar(5)) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;",
           "ALTER FUNCTION public.f(integer, varchar(5)) SET search_path = '';",
-          "GRANT EXECUTE ON FUNCTION f(int, character varying) TO anon;",
+          "GRANT EXECUTE ON FUNCTION public.f(int, character varying) TO anon;",
           "COMMENT ON FUNCTION f(pg_catalog.int4, pg_catalog.varchar) IS 'x';",
         ].join("\n")
       )
@@ -961,10 +979,11 @@ describe("sql units", () => {
   })
 
   it("same-named grants on domains in two schemas are two units", async () => {
-    const sql = "CREATE DOMAIN d AS text;\nGRANT USAGE ON DOMAIN d TO anon;"
+    const sql = (schema: string) =>
+      `CREATE DOMAIN d AS text;\nGRANT USAGE ON DOMAIN ${schema}.d TO anon;`
     const result = await compileSql("", {
-      "sql/a/x.sql": sql,
-      "sql/b/x.sql": sql,
+      "sql/a/x.sql": sql("a"),
+      "sql/b/x.sql": sql("b"),
     })
     expect(result.diagnostics).toEqual([])
     expect(

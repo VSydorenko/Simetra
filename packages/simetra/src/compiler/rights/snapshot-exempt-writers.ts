@@ -6,14 +6,13 @@ import {
   isTriggerFunction,
 } from "../sql/definer-reads"
 import { modelViews } from "../sql/function-body"
-import { PUBLIC } from "../sql/grant-facts"
+import { PUBLIC, defaultPrivilegeFacts } from "../sql/grant-facts"
 import type { SqlParser } from "../sql/parse"
 import type { PlpgsqlParser } from "../sql/plpgsql"
 import { reachableUnits } from "../sql/reads"
 import type { VerbatimUnit } from "../sql/units"
 import {
   bodyKindTable,
-  defaultPrivilegeFacts,
   defaultPrivilegeTables,
   grantDetail,
   grantedTables,

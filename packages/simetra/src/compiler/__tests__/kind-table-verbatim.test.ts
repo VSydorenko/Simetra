@@ -41,8 +41,15 @@ const trigger = (table: string) =>
   `CREATE TRIGGER t BEFORE UPDATE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${HANDLER}`
 
 /** Домен політик з прийнятою `TaskNote` і SQL-файлами; `debt` — перелік боргу. */
-function files(sql: Record<string, string>, debt?: string[]) {
-  const result = policyDomain(promotableTaskNote())
+function files(
+  sql: Record<string, string>,
+  debt?: string[],
+  provider: "supabase" | "postgres" = "supabase"
+) {
+  const result = policyDomain(
+    { "project.meta.json": { database: { provider } } },
+    promotableTaskNote()
+  )
   for (const [path, text] of Object.entries(sql)) result.set(path, text)
   if (debt !== undefined)
     result.set(SQL_DEBT_FILE, JSON.stringify({ units: debt }))
@@ -623,7 +630,7 @@ describe("other verbatim forms on a kind table keep their own codes", () => {
     "GRANT INSERT ON public.task TO authenticated",
     // Привілей TRIGGER дав би ролі самій вішати тригер на таблицю виду.
     "GRANT TRIGGER ON public.task TO authenticated",
-    "GRANT SELECT ON task TO anon",
+    "GRANT SELECT ON public.task TO anon",
   ])("%s → sql.generated-grant", async (sql) => {
     const result = await compile(await acceptDebt(files({ [EXTRA]: sql })))
     expect(result.diagnostics.map((d) => d.code)).toEqual([
@@ -664,21 +671,25 @@ describe("promotion and verbatim policies", () => {
 // політика на джерелі ідентичностей, зміна послідовності платформи. Кожен
 // рядок — один шлях перелічувача `writePaths`.
 const API = PROVIDER_API_ROLES.supabase
-const API_ROLES = [API.user, API.anonymous, API.service].join(", ")
 const COMMAND = PLATFORM_ROLES.command
 const FROM_API = `${API.user}, ${API.anonymous}, ${API.service}`
 const IDENTITY = "auth.users"
 
 /** Помилки Правила 1 з одиниць файлу `EXTRA`, у стислому вигляді. */
-async function rule1(
+async function rule1At(
   sql: string,
-  file = EXTRA
+  file = EXTRA,
+  provider: "supabase" | "postgres" = "supabase"
 ): Promise<Record<string, string | number | undefined>[]> {
-  const result = await compile(await acceptDebt(files({ [file]: sql })))
+  const result = await compile(
+    await acceptDebt(files({ [file]: sql }, undefined, provider))
+  )
   return result.diagnostics
     .filter((d) => d.code === "sql.kind-table-verbatim")
     .map((d) => ({ ...d.params, file: d.file }))
 }
+
+const rule1 = (sql: string, file = EXTRA) => rule1At(sql, file)
 
 const viewPath = (
   identity: string,
@@ -695,61 +706,69 @@ const viewPath = (
 })
 
 describe("sql.kind-table-verbatim: a view writes a kind table (І2–І5)", () => {
+  // Р-980-5: на `postgres` роль API пише крізь подання лише за явним грантом
+  // чи типовими привілеями застосунку — типових привілеїв провайдера немає.
+  const API = PROVIDER_API_ROLES.postgres
+  const API_ROLES = `${API.user}, ${API.anonymous}`
+  const FROM_API = API_ROLES
+  const IDENTITY = "better_auth.user"
   const V = "CREATE VIEW public.v"
   const OVER = "AS SELECT t.id FROM public.task t"
   const revokeApi = `REVOKE ALL ON public.v FROM PUBLIC, ${FROM_API};`
+  const grantApi = `GRANT UPDATE ON public.v TO ${API_ROLES};`
+  const rule1 = (sql: string, file = EXTRA) => rule1At(sql, file, "postgres")
 
   it.each([
     {
-      name: "an updatable view without security_invoker (every API role writes by default)",
-      sql: `${V} ${OVER};`,
+      name: "an updatable view without security_invoker, written by an explicit grant",
+      sql: `${V} ${OVER};\n${grantApi}`,
       expected: [viewPath("view:public.v", API_ROLES)],
     },
     {
       name: "security_invoker = false",
-      sql: `${V} WITH (security_invoker = false) ${OVER};`,
+      sql: `${V} WITH (security_invoker = false) ${OVER};\n${grantApi}`,
       expected: [viewPath("view:public.v", API_ROLES)],
     },
     {
       // Невідоме значення опції — подання без неї (fail-closed).
       name: "an unknown value of security_invoker",
-      sql: `${V} WITH (security_invoker = maybe) ${OVER};`,
+      sql: `${V} WITH (security_invoker = maybe) ${OVER};\n${grantApi}`,
       expected: [viewPath("view:public.v", API_ROLES)],
     },
     {
       // Postgres судить автооновлюваність за використанням віконних функцій, а
       // не за наявністю клаузи WINDOW: невикористане вікно подання не закриває.
       name: "a view with an unused WINDOW clause",
-      sql: `${V} AS SELECT t.id FROM public.task t WINDOW w AS (ORDER BY t.id);`,
+      sql: `${V} AS SELECT t.id FROM public.task t WINDOW w AS (ORDER BY t.id);\n${grantApi}`,
       expected: [viewPath("view:public.v", API_ROLES)],
     },
     {
       name: "a view with WHERE and a column list",
-      sql: `${V} AS SELECT t.id FROM public.task t WHERE t.id IS NOT NULL;`,
+      sql: `${V} AS SELECT t.id FROM public.task t WHERE t.id IS NOT NULL;\n${grantApi}`,
       expected: [viewPath("view:public.v", API_ROLES)],
     },
     {
       // Невпізнана функція у списку вибору неоновлюваність не доводить.
       name: "a view with a scalar function in the select list",
-      sql: `${V} AS SELECT lower(t.id::text) AS id FROM public.task t;`,
+      sql: `${V} AS SELECT lower(t.id::text) AS id FROM public.task t;\n${grantApi}`,
       expected: [viewPath("view:public.v", API_ROLES)],
     },
     {
       name: "a view over the identity source of the provider",
-      sql: `${V} AS SELECT u.id FROM ${IDENTITY} u;`,
+      sql: `${V} AS SELECT u.id FROM ${IDENTITY} u;\n${grantApi}`,
       expected: [viewPath("view:public.v", API_ROLES, IDENTITY)],
     },
     {
       // Шлях пошуку сесії може вести в `simetra`: некваліфіковане ім'я судиться
       // за відомими таблицями схеми.
       name: "a view over an unqualified table of the platform schema",
-      sql: `${V} AS SELECT l.id FROM ledger l;`,
+      sql: `${V} AS SELECT l.id FROM ledger l;\n${grantApi}`,
       expected: [viewPath("view:public.v", API_ROLES, "simetra.ledger")],
     },
     {
       // Вкладене подання без `security_invoker` судиться окремим входом.
       name: "a view over a view without security_invoker: both are paths",
-      sql: `CREATE VIEW public.v2 AS SELECT * FROM public.task;\n${V} AS SELECT * FROM public.v2;`,
+      sql: `CREATE VIEW public.v2 AS SELECT * FROM public.task;\n${V} AS SELECT * FROM public.v2;\n${grantApi}\n${grantApi.replace("public.v", "public.v2")}`,
       expected: [
         viewPath("view:public.v2", API_ROLES, "public.task", 1),
         viewPath("view:public.v", API_ROLES, "public.task", 2),
@@ -779,9 +798,9 @@ describe("sql.kind-table-verbatim: a view writes a kind table (І2–І5)", () =
       expected: [viewPath("view:public.v", COMMAND)],
     },
     {
-      // Відкликано лише `INSERT`: `UPDATE` і `DELETE` крізь подання лишились.
-      name: "a view with only INSERT revoked",
-      sql: `${V} ${OVER};\nREVOKE INSERT ON public.v FROM PUBLIC, ${FROM_API};`,
+      // Грант перемагає відкликання: роль із грантом `UPDATE` лишається в шляху.
+      name: "a view with UPDATE granted and INSERT revoked",
+      sql: `${V} ${OVER};\n${grantApi}\nREVOKE INSERT ON public.v FROM PUBLIC, ${FROM_API};`,
       expected: [viewPath("view:public.v", API_ROLES)],
     },
     {
@@ -801,87 +820,91 @@ describe("sql.kind-table-verbatim: a view writes a kind table (І2–І5)", () =
   it.each([
     {
       name: "security_invoker",
-      sql: `${V} WITH (security_invoker = true) ${OVER};`,
+      sql: `${V} WITH (security_invoker = true) ${OVER};\n${grantApi}`,
     },
     {
       name: "security_invoker = on",
-      sql: `${V} WITH (security_invoker = on) ${OVER};`,
+      sql: `${V} WITH (security_invoker = on) ${OVER};\n${grantApi}`,
     },
     {
       // Подання з `security_invoker` — не шлях, а вкладене без нього судиться саме.
       name: "an invoker view over a view without security_invoker",
-      sql: `CREATE VIEW public.v2 WITH (security_invoker = true) AS SELECT * FROM public.task;\n${V} WITH (security_invoker = true) AS SELECT * FROM public.v2;`,
+      sql: `CREATE VIEW public.v2 WITH (security_invoker = true) AS SELECT * FROM public.task;\n${V} WITH (security_invoker = true) AS SELECT * FROM public.v2;\n${grantApi}`,
     },
     {
       name: "DISTINCT",
-      sql: `${V} AS SELECT DISTINCT t.id FROM public.task t;`,
+      sql: `${V} AS SELECT DISTINCT t.id FROM public.task t;\n${grantApi}`,
     },
     {
       name: "GROUP BY",
-      sql: `${V} AS SELECT t.id FROM public.task t GROUP BY t.id;`,
+      sql: `${V} AS SELECT t.id FROM public.task t GROUP BY t.id;\n${grantApi}`,
     },
     {
       name: "HAVING",
-      sql: `${V} AS SELECT t.id FROM public.task t GROUP BY t.id HAVING count(*) > 0;`,
+      // Без `GROUP BY` і агрегату: подання закриває лише `HAVING`.
+      sql: `${V} AS SELECT 1 AS id FROM public.task t HAVING true;\n${grantApi}`,
     },
-    { name: "LIMIT", sql: `${V} AS SELECT t.id FROM public.task t LIMIT 1;` },
-    { name: "OFFSET", sql: `${V} AS SELECT t.id FROM public.task t OFFSET 1;` },
+    {
+      name: "LIMIT",
+      sql: `${V} AS SELECT t.id FROM public.task t LIMIT 1;\n${grantApi}`,
+    },
+    {
+      name: "OFFSET",
+      sql: `${V} AS SELECT t.id FROM public.task t OFFSET 1;\n${grantApi}`,
+    },
     {
       name: "WITH",
-      sql: `${V} AS WITH x AS (SELECT 1) SELECT t.id FROM public.task t;`,
+      sql: `${V} AS WITH x AS (SELECT 1) SELECT t.id FROM public.task t;\n${grantApi}`,
     },
     {
       name: "UNION",
-      sql: `${V} AS SELECT t.id FROM public.task t UNION SELECT t.id FROM public.task t;`,
+      sql: `${V} AS SELECT t.id FROM public.task t UNION SELECT t.id FROM public.task t;\n${grantApi}`,
     },
     {
       name: "a join",
-      sql: `${V} AS SELECT t.id FROM public.task t JOIN public.task u ON u.id = t.id;`,
+      sql: `${V} AS SELECT t.id FROM public.task t JOIN public.task u ON u.id = t.id;\n${grantApi}`,
     },
     {
       name: "two relations in FROM",
-      sql: `${V} AS SELECT t.id FROM public.task t, public.task u;`,
+      sql: `${V} AS SELECT t.id FROM public.task t, public.task u;\n${grantApi}`,
     },
     {
       name: "a subquery in FROM",
-      sql: `${V} AS SELECT s.id FROM (SELECT id FROM public.task) s;`,
+      sql: `${V} AS SELECT s.id FROM (SELECT id FROM public.task) s;\n${grantApi}`,
     },
     {
       name: "an aggregate",
-      sql: `${V} AS SELECT count(*) AS id FROM public.task t;`,
+      sql: `${V} AS SELECT count(*) AS id FROM public.task t;\n${grantApi}`,
     },
     {
       name: "a window function",
-      sql: `${V} AS SELECT row_number() OVER () AS id FROM public.task t;`,
+      sql: `${V} AS SELECT row_number() OVER () AS id FROM public.task t;\n${grantApi}`,
     },
     {
       name: "a window function over a named window",
-      sql: `${V} AS SELECT row_number() OVER w AS id FROM public.task t WINDOW w AS (ORDER BY t.id);`,
-    },
-    {
-      name: "the write revoked from PUBLIC and every API role",
-      sql: `${V} ${OVER};\nREVOKE ALL ON public.v FROM PUBLIC, ${FROM_API};`,
-    },
-    {
-      name: "INSERT, UPDATE and DELETE revoked one by one",
-      sql: `${V} ${OVER};\nREVOKE INSERT, UPDATE, DELETE ON public.v FROM PUBLIC, ${FROM_API};`,
+      sql: `${V} AS SELECT row_number() OVER w AS id FROM public.task t WINDOW w AS (ORDER BY t.id);\n${grantApi}`,
     },
     {
       name: "a view over a table that is not a kind table",
-      sql: `${V} AS SELECT n.id FROM public.${TASK_NOTE_ADOPTED_TABLE} n;`,
+      sql: `${V} AS SELECT n.id FROM public.${TASK_NOTE_ADOPTED_TABLE} n;\n${grantApi}`,
+    },
+    {
+      // Р-980-5: без гранту й типових привілеїв застосунку шляху немає.
+      name: "an updatable view without any grant (no provider default on postgres)",
+      sql: `${V} ${OVER};`,
     },
     {
       name: "a materialized view",
-      sql: `CREATE MATERIALIZED VIEW public.v AS SELECT t.id FROM public.task t;`,
+      sql: `CREATE MATERIALIZED VIEW public.v AS SELECT t.id FROM public.task t;\n${grantApi}`,
     },
   ])("$name → no path", async ({ sql }) => {
     expect(await rule1(sql)).toEqual([])
   })
 
   it("a view without security_invoker in the debt module of an adopted table is an error", async () => {
-    expect(await rule1(`${V} ${OVER};`, TASK_NOTE_MODULE)).toEqual([
-      { ...viewPath("view:public.v", API_ROLES), file: TASK_NOTE_MODULE },
-    ])
+    expect(await rule1(`${V} ${OVER};\n${grantApi}`, TASK_NOTE_MODULE)).toEqual(
+      [{ ...viewPath("view:public.v", API_ROLES), file: TASK_NOTE_MODULE }]
+    )
   })
 })
 

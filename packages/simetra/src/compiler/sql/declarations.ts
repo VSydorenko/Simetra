@@ -360,11 +360,13 @@ export function checkDefaultPrivilegesExecute(
     )
     const managed = PROVIDER_DEFAULT_PRIVILEGE_SCHEMAS[provider]
     const owner = PROVIDER_OWNER_ROLES[provider]
-    // Отримувачі пресету — власник і ролі API: їх `EXECUTE` на
-    // недекларованій definer-функції судить `checkDefinerReads` (типові
-    // привілеї ролей API він рахує сам). Роль команд такого запасу не має —
-    // її типові привілеї правило не рахує, — тож ADP їй чи іншій ролі
-    // винятком не є.
+    // Отримувачі пресету — власник і ролі API: ACL кожної функції керованої
+    // схеми тримає похідний `REVOKE` від ролей API поза викликачами, тож ADP
+    // пресету майбутній функції нічого не відкриває. `checkDefinerReads`
+    // типових привілеїв не рахує (Р-980-3): роль API, як і роль команд, має
+    // `EXECUTE` лише через `PUBLIC` чи явний грант. Тому ADP ролі команд чи
+    // іншій ролі винятком не є, а на `postgres` керованих схем немає й
+    // винятку теж.
     const presetRoles = new Set<string>([
       owner,
       ...Object.values(PROVIDER_API_ROLES[provider]).filter(
