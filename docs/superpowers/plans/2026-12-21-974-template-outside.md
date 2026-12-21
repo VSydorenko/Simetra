@@ -80,18 +80,75 @@
 
 ## Задачі
 
-| # | Задача | Файли | Готово, коли | Після | Перевірка |
-| --- | --- | --- | --- | --- | --- |
-| 0 | Якорі й поправка спеки | план; `docs/superpowers/specs/2026-11-30-consumer-testing-design.md` §2 | `orient --plan` і `doc anchors` чисті; §2 `prepareRunTemplate` каже «схеми ролі auth — `POSTGRES_AUTH_SCHEMAS`, як `roles`» | — | `doc anchors && doc lint` |
-| 1 | Правило `template/no-outside-import` (Р-974-1) | `template/eslint.config.js`, `template/test/lint-rules.test.ts`, `docs/architecture/host-template.md` «Лінт споживача» | інваріант 4 зелений; мутація з нього червона; `pnpm --filter create-simetra-app-template lint` показує наявні порушення лише в шести файлах `test/` (`agent-oauth-helpers.ts`, `auth-options.test.ts`, `dev-user.db.test.ts`, `seed.db.test.ts`, `self-sign-up.db.test.ts`, `sign-in-code.db.test.ts`; очікувано до задачі 4). Тому правило вмикається з тимчасовим `ignores` рівно на ці файли, кожен з причиною, і задача 4 його знімає | 0 | `run-tests unit --filter lint-rules` |
-| 2 | `prepareRunTemplate` — усі схеми auth (Р-974-4) | `packages/designer/src/testing/run-database.ts`, його DB-тест | DB-тест входу: база прогону має кожну схему з `POSTGRES_AUTH_SCHEMAS` з власником — роллю auth; роль auth створює таблицю в `agent_oauth`. Мутація «лише `better_auth`» — червоний | 0 | `run-tests db --filter run-database` |
-| 3 | Зв'язка й батьківський проєкт (Р-974-2, Р-974-3) | `template/test/global-setup.ts`, `template/vitest.config.ts`, `packages/create-simetra-app/vitest.config.ts`, міст, `package.json` пакета (`test:db`), `.agents/kit.profile.json` (рівень `db`), `.github/workflows/ci.yml` (крок «Template database tests») | `run-tests db --package e2e --filter self-sign-up` іде через батьківський проєкт під сторожем пулу, у звіті — число зібраних файлів = числу `*.db.test.ts` шаблону; `pnpm --filter create-simetra-app test` без стека зелений; unit-тест зв'язки: без `SIMETRA_SUPERUSER_DATABASE_URL` — відмова `template.test-env-missing` з назвою змінної; контроль — з адресою не-loopback відмова `testing.not-local`. | 2 | `run-tests unit --filter global-setup`; `run-tests db --package e2e --filter self-sign-up` |
-| 4 | Перенесення тестів на вхід (Р-974-5, таблиця) | файли таблиці; `packages/designer/src/__tests__/development.db.test.ts`; unit `create-simetra-app` у `scripts/**` (звірка `testAuthOptions`; `include` проєкту `unit` — лише `scripts/**/*.test.ts`) | у `template/` немає жодного імпорту за межі шаблону; тимчасовий `ignores` задачі 1 знято; набори імен тестів до/після однакові (звіт); тегована роль — з даних T0 (`PROVIDER_LOGIN_ROLES`), не літерал | 1, 3 | `run-tests db --package e2e --filter <файл>` для кожного файлу шаблону; `run-tests db --filter development` (designer); `run-tests unit --filter auth-options` |
-| 5 | Скрипти `.env.dev` (Р-974-7) | `template/package.json`, README шаблону | unit-тест: команда `dev-user` з `package.json` у тимчасовій теці з `.env.dev` (`SIMETRA_AUTH_DATABASE_URL` на не-loopback) дає `testing.not-local`, без файлу — «not set»; той самий тест для `dev`: команда несе `--env-file-if-exists=.env.dev` і веде на `vite.js` пакета, що існує | — | `run-tests unit --filter <файл тесту>` |
-| 6 | `runSimetra` потоком (Р-974-8, коментар 5) | `template/scripts/db-setup-steps.mjs`, `db-setup.mjs`, `dev-user.mjs`, `seed.mjs`, `create-simetra-app/scripts/lib/seed.mts` (виклики; кожен — з `await`: `dev-check` у `dev-user.mjs` стоїть до відкриття пулу) | unit-тест: дочірній процес, що друкує ≥ 2 MiB stdout (типовий `maxBuffer` — 1 MiB) і виходить з 0, повертає весь вивід; процес з кодом ≠ 0 дає помилку з командою, кодом і хвостом stderr. Мутація «повернути `spawnSync` без `maxBuffer`» — перший кейс червоний (`run-tests --mutate`) | — | `run-tests unit --filter db-setup-steps` |
-| 7 | `scopeKinds` явно (Р-974-9, коментар 6) | `template/test/agent-entry-wiring.test.ts`, `agent-entry.test.ts`, `agent-entry.db.test.ts` | кейси `scopeKinds: false` і `true` обидва; очікування кожного — окремі сталі, не вираз від `scopeKinds`; мутація «зв'язка ігнорує `scopeKinds` (жорстко `false`)» робить кейс `true` червоним; доказ незалежності — тимчасово додати вид скоупу в метадані, тести зелені (у звіті, не в коді) | 4 | `run-tests unit --filter agent-entry`; `run-tests db --package e2e --filter agent-entry` |
-| 8 | Гейт копії (Р-974-6) | `packages/designer/test/packaging/` (новий файл, помічник у `support.ts`), `create-simetra-app/e2e/tarball-build.build.test.ts` (бере помічник), `.github/workflows/ci.yml` і `publish-packages.yml` (межа часу, якщо треба), `docs/architecture/release.md`, `.agents/skills/writing-tests/references/stacks-and-ci.md` | інваріант 5: обидві мутації червоні (перевірка — один прогін `test:packaging` з мутацією, задача 9); у тілі PR рядок про job publish: що додано, звідки Postgres (`.github/actions/postgres-stack`), скільки часу | 3, 5 | CI job `packaging` |
-| 9 | Фінал | — | `test:packaging` один раз локально — зелений; мутації інваріанту 5 — червоні; фінальне рев'ю (Opus: test-honesty, architecture, «гейт без хибного зеленого»); `doc anchors && doc lint` | усі | `pnpm build:packages && pnpm test:packaging` |
+### Задача 0 — Якорі й поправка спеки
+
+- **Файли:** план; `docs/superpowers/specs/2026-11-30-consumer-testing-design.md` §2
+- **Готово, коли:** `orient --plan` і `doc anchors` чисті; §2 `prepareRunTemplate` каже «схеми ролі auth — `POSTGRES_AUTH_SCHEMAS`, як `roles`»
+- **Після:** —
+- **Перевірка:** `doc anchors && doc lint`
+
+### Задача 1 — Правило `template/no-outside-import` (Р-974-1)
+
+- **Файли:** `template/eslint.config.js`, `template/test/lint-rules.test.ts`, `docs/architecture/host-template.md` «Лінт споживача»
+- **Готово, коли:** інваріант 4 зелений; мутація з нього червона; `pnpm --filter create-simetra-app-template lint` показує наявні порушення лише в шести файлах `test/` (`agent-oauth-helpers.ts`, `auth-options.test.ts`, `dev-user.db.test.ts`, `seed.db.test.ts`, `self-sign-up.db.test.ts`, `sign-in-code.db.test.ts`; очікувано до задачі 4). Тому правило вмикається з тимчасовим `ignores` рівно на ці файли, кожен з причиною, і задача 4 його знімає
+- **Після:** 0
+- **Перевірка:** `run-tests unit --filter lint-rules`
+
+### Задача 2 — `prepareRunTemplate` — усі схеми auth (Р-974-4)
+
+- **Файли:** `packages/designer/src/testing/run-database.ts`, його DB-тест
+- **Готово, коли:** DB-тест входу: база прогону має кожну схему з `POSTGRES_AUTH_SCHEMAS` з власником — роллю auth; роль auth створює таблицю в `agent_oauth`. Мутація «лише `better_auth`» — червоний
+- **Після:** 0
+- **Перевірка:** `run-tests db --filter run-database`
+
+### Задача 3 — Зв'язка й батьківський проєкт (Р-974-2, Р-974-3)
+
+- **Файли:** `template/test/global-setup.ts`, `template/vitest.config.ts`, `packages/create-simetra-app/vitest.config.ts`, міст, `package.json` пакета (`test:db`), `.agents/kit.profile.json` (рівень `db`), `.github/workflows/ci.yml` (крок «Template database tests»)
+- **Готово, коли:** `run-tests db --package e2e --filter self-sign-up` іде через батьківський проєкт під сторожем пулу, у звіті — число зібраних файлів = числу `*.db.test.ts` шаблону; `pnpm --filter create-simetra-app test` без стека зелений; unit-тест зв'язки: без `SIMETRA_SUPERUSER_DATABASE_URL` — відмова `template.test-env-missing` з назвою змінної; контроль — з адресою не-loopback відмова `testing.not-local`.
+- **Після:** 2
+- **Перевірка:** `run-tests unit --filter global-setup`; `run-tests db --package e2e --filter self-sign-up`
+
+### Задача 4 — Перенесення тестів на вхід (Р-974-5, таблиця)
+
+- **Файли:** файли таблиці; `packages/designer/src/__tests__/development.db.test.ts`; unit `create-simetra-app` у `scripts/**` (звірка `testAuthOptions`; `include` проєкту `unit` — лише `scripts/**/*.test.ts`)
+- **Готово, коли:** у `template/` немає жодного імпорту за межі шаблону; тимчасовий `ignores` задачі 1 знято; набори імен тестів до/після однакові (звіт); тегована роль — з даних T0 (`PROVIDER_LOGIN_ROLES`), не літерал
+- **Після:** 1, 3
+- **Перевірка:** `run-tests db --package e2e --filter <файл>` для кожного файлу шаблону; `run-tests db --filter development` (designer); `run-tests unit --filter auth-options`
+
+### Задача 5 — Скрипти `.env.dev` (Р-974-7)
+
+- **Файли:** `template/package.json`, README шаблону
+- **Готово, коли:** unit-тест: команда `dev-user` з `package.json` у тимчасовій теці з `.env.dev` (`SIMETRA_AUTH_DATABASE_URL` на не-loopback) дає `testing.not-local`, без файлу — «not set»; той самий тест для `dev`: команда несе `--env-file-if-exists=.env.dev` і веде на `vite.js` пакета, що існує
+- **Після:** —
+- **Перевірка:** `run-tests unit --filter <файл тесту>`
+
+### Задача 6 — `runSimetra` потоком (Р-974-8, коментар 5)
+
+- **Файли:** `template/scripts/db-setup-steps.mjs`, `db-setup.mjs`, `dev-user.mjs`, `seed.mjs`, `create-simetra-app/scripts/lib/seed.mts` (виклики; кожен — з `await`: `dev-check` у `dev-user.mjs` стоїть до відкриття пулу)
+- **Готово, коли:** unit-тест: дочірній процес, що друкує ≥ 2 MiB stdout (типовий `maxBuffer` — 1 MiB) і виходить з 0, повертає весь вивід; процес з кодом ≠ 0 дає помилку з командою, кодом і хвостом stderr. Мутація «повернути `spawnSync` без `maxBuffer`» — перший кейс червоний (`run-tests --mutate`)
+- **Після:** —
+- **Перевірка:** `run-tests unit --filter db-setup-steps`
+
+### Задача 7 — `scopeKinds` явно (Р-974-9, коментар 6)
+
+- **Файли:** `template/test/agent-entry-wiring.test.ts`, `agent-entry.test.ts`, `agent-entry.db.test.ts`
+- **Готово, коли:** кейси `scopeKinds: false` і `true` обидва; очікування кожного — окремі сталі, не вираз від `scopeKinds`; мутація «зв'язка ігнорує `scopeKinds` (жорстко `false`)» робить кейс `true` червоним; доказ незалежності — тимчасово додати вид скоупу в метадані, тести зелені (у звіті, не в коді)
+- **Після:** 4
+- **Перевірка:** `run-tests unit --filter agent-entry`; `run-tests db --package e2e --filter agent-entry`
+
+### Задача 8 — Гейт копії (Р-974-6)
+
+- **Файли:** `packages/designer/test/packaging/` (новий файл, помічник у `support.ts`), `create-simetra-app/e2e/tarball-build.build.test.ts` (бере помічник), `.github/workflows/ci.yml` і `publish-packages.yml` (межа часу, якщо треба), `docs/architecture/release.md`, `.agents/skills/writing-tests/references/stacks-and-ci.md`
+- **Готово, коли:** інваріант 5: обидві мутації червоні (перевірка — один прогін `test:packaging` з мутацією, задача 9); у тілі PR рядок про job publish: що додано, звідки Postgres (`.github/actions/postgres-stack`), скільки часу
+- **Після:** 3, 5
+- **Перевірка:** CI job `packaging`
+
+### Задача 9 — Фінал
+
+- **Файли:** —
+- **Готово, коли:** `test:packaging` один раз локально — зелений; мутації інваріанту 5 — червоні; фінальне рев'ю (Opus: test-honesty, architecture, «гейт без хибного зеленого»); `doc anchors && doc lint`
+- **Після:** усі
+- **Перевірка:** `pnpm build:packages && pnpm test:packaging`
 
 Порядок виконання: 0 → 1 (push draft) → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9. Задачі 5 і 6 незалежні від 2–4. Гейт (8) пишеться після 3: без зв'язки `test:db` копії не має чого запускати.
 
