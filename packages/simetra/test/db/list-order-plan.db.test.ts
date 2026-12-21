@@ -55,6 +55,8 @@ const REGIONS_PER_SCOPE = 500
 const PAGE = 100
 /** Рядків скоупу з однаковим `a`: `a = g % 1000`. */
 const A_GROUP = SCOPE_ROWS / 1000
+/** Рядків скоупу з однаковим `r`: `r.k = g % REGIONS_PER_SCOPE`. */
+const R_GROUP = SCOPE_ROWS / REGIONS_PER_SCOPE
 const TABLE = "listing"
 /** Рівність скоупу з літералом у `Index Cond`: те, що дає порядок індексу. */
 const SCOPE_EQUALITY = /\borg_id = '[0-9a-f-]{36}'/
@@ -134,6 +136,11 @@ interface Case {
   sort: "none" | "incremental" | "any"
   /** Ім'я очікуваного індексу, коли воно частина контракту плану. */
   indexName?: string
+  /**
+   * Реквізит, рівність за яким запит несе поверх скоупу: сторінка йде лише
+   * по групі одного значення.
+   */
+  equals?: "r"
   /** Розмір групи рівних значень порядку в скоупі (за замовчуванням 1). */
   group?: number
   /** Колонка провідної межі в `Index Cond`; без неї межі не вимагають. */
@@ -177,13 +184,15 @@ const CASES: Case[] = [
     bound: "a",
     group: A_GROUP,
   },
+  // `Ref` порядку не має (таблиця операторів): його індекс служить рівності,
+  // а сторінка йде за ключем.
   {
-    name: "r",
-    orderBy: [{ attribute: "r", direction: "asc" }],
+    name: "r equals",
+    equals: "r",
+    orderBy: [],
     index: "org_id, r_id, id",
     sort: "none",
-    bound: "r_id",
-    group: SCOPE_ROWS / REGIONS_PER_SCOPE,
+    readBudget: PAGE + 1,
   },
   {
     name: "description",
@@ -244,10 +253,13 @@ const COLUMN: Record<string, string> = {
 }
 
 type Page = "first" | "middle" | "end"
-/** Зсув рядка-курсора в порядку скоупу; перша сторінка курсора не має. */
-const OFFSET: Record<Exclude<Page, "first">, number> = {
-  middle: SCOPE_ROWS / 2 - 1,
-  end: SCOPE_ROWS - PAGE - 1,
+/**
+ * Зсув рядка-курсора в порядку вибірки випадку (скоуп чи група рівності);
+ * перша сторінка курсора не має.
+ */
+const offsetOf = (c: Case, page: Exclude<Page, "first">) => {
+  const rows = c.equals === undefined ? SCOPE_ROWS : R_GROUP
+  return page === "middle" ? rows / 2 - 1 : rows - PAGE - 1
 }
 
 /** Короткий опис вузлів таблиці для повідомлень і журналу вимірів. */
@@ -272,6 +284,8 @@ describe("list order plans under RLS", () => {
   let nullable: (attribute: string) => boolean
   let foreignScope: string
   let scope: string
+  /** Регіон скоупу читача для випадків з `equals`. */
+  let region: string
   let reader: string
   /** Індекси таблиці: ім'я → колонки, вид. */
   const indexes = new Map<string, { keys: string; unique: boolean }>()
@@ -334,6 +348,12 @@ describe("list order plans under RLS", () => {
     // Без статистики планувальник оцінює таблицю за замовчуванням; лише
     // таблиці фікстури — не вся спільна база.
     await client.query(`ANALYZE public.${TABLE}, public.region`)
+    region = (
+      await client.query<{ id: string }>(
+        "SELECT id FROM public.region WHERE org_id = $1 ORDER BY id LIMIT 1",
+        [scope]
+      )
+    ).rows[0]!.id
 
     const { rows } = await client.query<{
       name: string
@@ -357,11 +377,19 @@ describe("list order plans under RLS", () => {
 
   afterAll(() => tx.close())
 
+  /** Вибірка випадку для оракулів: скоуп читача й рівність `equals`. */
+  const selection = (c: Case) =>
+    c.equals === undefined
+      ? { condition: "org_id = $1", params: [scope] }
+      : {
+          condition: `org_id = $1 AND ${COLUMN[c.equals]} = $2`,
+          params: [scope, region],
+        }
+
   /** Рядок-курсор порядку: значення колонок порядку й ключ рядка зі зсувом `offset`. */
-  const cursorAt = async (
-    order: OrderBy,
-    offset: number
-  ): Promise<KeysetCursor> => {
+  const cursorAt = async (c: Case, offset: number): Promise<KeysetCursor> => {
+    const order = c.orderBy
+    const { condition, params } = selection(c)
     const terms = [
       ...order.map(
         (o) => `${COLUMN[o.attribute]}${o.direction === "desc" ? " DESC" : ""}`
@@ -371,8 +399,8 @@ describe("list order plans under RLS", () => {
     const { rows } = await tx
       .client()
       .query<Record<string, unknown>>(
-        `SELECT * FROM public.${TABLE} WHERE org_id = $1 ORDER BY ${terms.join(", ")} OFFSET $2 LIMIT 1`,
-        [scope, offset]
+        `SELECT * FROM public.${TABLE} WHERE ${condition} ORDER BY ${terms.join(", ")} OFFSET $${params.length + 1} LIMIT 1`,
+        [...params, offset]
       )
     const row = rows[0]!
     return {
@@ -409,21 +437,19 @@ describe("list order plans under RLS", () => {
    * `known` клієнта, що тримає рядки сторінки `page` порядку `order` і
    * перечитує їх умовно (Р42 платформної спеки): ключі й версії цих рядків в епосі {@link EPOCH}.
    */
-  const knownOf = async (
-    order: OrderBy,
-    page: Page
-  ): Promise<KnownVersions> => {
+  const knownOf = async (c: Case, page: Page): Promise<KnownVersions> => {
+    const { condition, params } = selection(c)
     const terms = [
-      ...order.map(
+      ...c.orderBy.map(
         (o) => `${COLUMN[o.attribute]}${o.direction === "desc" ? " DESC" : ""}`
       ),
       keyColumn,
     ]
     const { rows } = await tx.client().query<{ key: string; version: string }>(
       `SELECT ${keyColumn} AS key, ${versionColumn}::text AS version
-         FROM public.${TABLE} WHERE org_id = $1
-         ORDER BY ${terms.join(", ")} OFFSET $2 LIMIT $3`,
-      [scope, page === "first" ? 0 : OFFSET[page] + 1, PAGE]
+         FROM public.${TABLE} WHERE ${condition}
+         ORDER BY ${terms.join(", ")} OFFSET $${params.length + 1} LIMIT $${params.length + 2}`,
+      [...params, page === "first" ? 0 : offsetOf(c, page) + 1, PAGE]
     )
     expect(rows).toHaveLength(PAGE)
     return {
@@ -472,16 +498,20 @@ describe("list order plans under RLS", () => {
       op: "eq",
       value: options.scopeId ?? scope,
     }
-    let where: Filter = scopeEquals
+    const equalities: Filter[] =
+      c.equals === undefined
+        ? [scopeEquals]
+        : [scopeEquals, { attribute: c.equals, op: "eq", value: region }]
+    let where: Filter =
+      equalities.length === 1 ? scopeEquals : { and: equalities }
     if (page !== "first") {
-      const cursor = await cursorAt(c.orderBy, OFFSET[page])
+      const cursor = await cursorAt(c, offsetOf(c, page))
       const keyset = keysetFilter(c.orderBy, cursor, keyName, nullable)
       where = {
-        and: [scopeEquals, options.mutate?.(keyset, cursor) ?? keyset],
+        and: [...equalities, options.mutate?.(keyset, cursor) ?? keyset],
       }
     }
-    const known =
-      options.known === true ? await knownOf(c.orderBy, page) : undefined
+    const known = options.known === true ? await knownOf(c, page) : undefined
     const statement = statementOf(c.orderBy, where, known)
     if (known !== undefined)
       expect(statement.text, "the conditional form").toContain(

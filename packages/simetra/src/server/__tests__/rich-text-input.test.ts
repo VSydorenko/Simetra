@@ -206,6 +206,7 @@ describe("RichText in reads", () => {
         code: "command.invalid",
         path: "orderBy.0.attribute",
         pathKind: "structural",
+        reason: "only-isNull",
         object: NOTE,
       },
     })

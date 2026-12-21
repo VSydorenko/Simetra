@@ -554,7 +554,7 @@ describe("register read: sources", () => {
           inclusive,
         },
         where: inRegions(r.shown),
-        orderBy: [{ attribute: "region", direction: "asc" }],
+        // `UUID` не сортується; ключ джерела веде рядки за регіоном і так.
         limit: 200,
       })
       const movements = await movementsOf(r.shown)
