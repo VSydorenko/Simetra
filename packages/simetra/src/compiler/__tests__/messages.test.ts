@@ -820,6 +820,7 @@ describe("messages catalog", () => {
       outputKey: 0,
       restrictiveBound: 0,
       actorUnbound: 0,
+      checkOwnKey: 0,
       policyShape: 0,
       policyRoles: 0,
     } satisfies Record<PolicyFunctionReason, 0>)
@@ -856,6 +857,25 @@ describe("messages catalog", () => {
     expect(isRepairError(d)).toBe(true)
     expect(d.message).not.toContain("undefined")
     expect(MESSAGES["sql.policy-helper-correlated"].hint).toBeDefined()
+  })
+
+  it("sql.policy-helper-correlated checkOwnKey names both fixes of a new-row check and refuses a constant", () => {
+    // Виправлення checkOwnKey — атом над носієм чи прив'язка до актора, не константа (ADR-0178).
+    const d = diagnostic("sql.policy-helper-correlated", "a.sql", "", {
+      schema: "public",
+      name: "f",
+      function: "public.f",
+      reason: "checkOwnKey",
+      line: 3,
+    })
+    const en = localize(d, "en").message
+    expect(en).toContain("<reference column> IN (SELECT <schema>.g())")
+    expect(en).toContain("<owner column> = <actor function>")
+    expect(en).toContain("never a constant")
+    const uk = localize(d, "uk").message
+    expect(uk).toContain("<носій посилання> IN (SELECT <схема>.g())")
+    expect(uk).toContain("<колонка власника> = <функція актора>")
+    expect(uk).toContain("ніколи не константою")
   })
 
   it("renders every fill problem of promote.expression-invalid as a sentence", () => {

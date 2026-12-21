@@ -153,9 +153,10 @@ export function describePolicyFunctionCalls(): void {
     // Мутація: прибрати перевірку `restrictiveBound` — варіант компілюється,
     // розгортається, і прямий виклик віддає архівний документ, якого актор у T
     // не бачить: рядок «without the bound» червоніє на підмножині.
-    // Єдиний викликач `FOR UPDATE` — відмова `policyRoles`. Мутація: брати
+    // Єдиний викликач `FOR DELETE` — відмова `policyRoles` (`FOR UPDATE` без
+    // `WITH CHECK` тепер першою дає `checkOwnKey`). Мутація: брати
     // призначення з ролей усіх політик-викликачів, а не лише читачів, — роль
-    // отримує `EXECUTE`, а в T під RLS не бачить нічого: рядок «only an UPDATE
+    // отримує `EXECUTE`, а в T під RLS не бачить нічого: рядок «only a DELETE
     // caller» червоніє на підмножині.
     it.each<{
       name: string
@@ -166,10 +167,10 @@ export function describePolicyFunctionCalls(): void {
       { name: "the bound in WHERE", where: [`d.${BOUND}`] },
       { name: "without the bound", where: [], reason: "restrictiveBound" },
       {
-        name: "only an UPDATE caller",
+        name: "only a DELETE caller",
         where: [`d.${BOUND}`],
         reason: "policyRoles",
-        callers: `CREATE POLICY docs_edit ON public.docs FOR UPDATE TO ${USER_ROLE} USING (id IN (SELECT public.f()));\n`,
+        callers: `CREATE POLICY docs_edit ON public.docs FOR DELETE TO ${USER_ROLE} USING (id IN (SELECT public.f()));\n`,
       },
     ])(
       "$name: accepted only if the call returns a subset of what T shows",

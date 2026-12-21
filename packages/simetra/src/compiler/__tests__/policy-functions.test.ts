@@ -28,12 +28,16 @@ beforeAll(async () => {
   plpgsql = await loadPlpgsqlParser()
 })
 
+/** FK знімка: колонки таблиці → колонки таблиці `public.<table>`. */
+type Fk = [columns: string[], table: string, references: string[]]
+
 /** Прийнята таблиця знімка: колонки `uuid`, якщо тип не названо. */
 function table(
   name: string,
   columns: readonly (string | [string, string])[],
   rowLevelSecurity: PhysicalTable["rowLevelSecurity"] = "off",
-  schema = "public"
+  schema = "public",
+  foreignKeys: readonly Fk[] = []
 ): PhysicalTable {
   const cols = columns.map((c): [string, string] =>
     typeof c === "string" ? [c, "uuid"] : c
@@ -52,7 +56,14 @@ function table(
     primaryKey: { name: `${name}_pkey`, columns: [cols[0]![0]] },
     uniques: [],
     checks: [],
-    foreignKeys: [],
+    foreignKeys: foreignKeys.map(([fkColumns, target, references], i) => ({
+      name: `${name}_fk${i}`,
+      columns: fkColumns,
+      references: { schema: "public", table: target, columns: references },
+      onDelete: "noAction",
+      onUpdate: "noAction",
+      deferrable: "no",
+    })),
     indexes: [],
   }
 }
@@ -65,6 +76,34 @@ const TABLES = [
   table("secrets", ["id"], "enabled"),
   table("codes", [["code", "text"]]),
   table("notes", ["id", "owner_id"], "enabled", "app"),
+  // P з носіями посилання (ADR-0178): `doc_id` — носій на `docs`,
+  // `parent_id` — FK на себе; решта — по одній умові носія, якої немає.
+  table(
+    "items",
+    [
+      "id",
+      "doc_id",
+      "parent_id",
+      "owner_id",
+      "loose_id",
+      "pair_id",
+      "pair_team",
+      "owner_ref",
+      "dual_id",
+    ],
+    "enabled",
+    "public",
+    [
+      [["doc_id"], "docs", ["id"]],
+      [["parent_id"], "items", ["id"]],
+      [["pair_id", "pair_team"], "docs", ["id", "team_id"]],
+      [["owner_ref"], "docs", ["owner_id"]],
+      [["dual_id"], "docs", ["id"]],
+      [["dual_id"], "flags", ["id"]],
+    ]
+  ),
+  // Ключ, що водночас FK на `docs`.
+  table("doc_meta", ["id"], "enabled", "public", [[["id"], "docs", ["id"]]]),
 ]
 
 /** Налаштування сесії, які корінь голови фіксує в оболонці (`sql.head-settings`). */
@@ -178,7 +217,9 @@ describe("policyFunctions: the form", () => {
         policy("id IN (SELECT public.f(team_id))") +
         GRANT,
       reason: "parameters",
-      detail: "policyShape",
+      // Виклик з аргументом — не атом, тож атома над ключем T з функцією
+      // немає й `readsDirectly` не виконано (ADR-0178 §4).
+      detail: "policyShape, policyRoles",
     },
     {
       name: "plpgsql",
@@ -224,7 +265,9 @@ describe("policyFunctions: the form", () => {
         policy(undefined, { name: "flags_read", on: "flags" }) +
         GRANT,
       reason: "outputKey",
-      detail: "policyShape, policyRoles",
+      // Обидва атоми — над ключем своєї таблиці, тобто форма атома; відмова —
+      // різні таблиці атомів (`outputKey`), без таблиці T ролі не читають T.
+      detail: "policyRoles",
     },
     {
       name: "an output column of another input than T",
@@ -250,7 +293,8 @@ describe("policyFunctions: the form", () => {
         policy("code IN (SELECT public.f())", { on: "codes" }) +
         "GRANT SELECT ON TABLE public.codes TO authenticated;\n",
       reason: "outputKey",
-      detail: "policyShape",
+      // Ключ не `uuid` — атом не над ключем, тож і `readsDirectly` немає.
+      detail: "policyShape, policyRoles",
     },
     // restrictiveBound
     {
@@ -448,11 +492,16 @@ describe("policyFunctions: the form", () => {
         policy("id IN (SELECT public.f()) AND id IN (SELECT public.f())") +
         GRANT,
       reason: "policyShape",
+      // Єдиний `USING` не має атома над ключем T з функцією верхнього рівня,
+      // тож роль T сама не читає (`readsDirectly`, ADR-0178 §4).
+      detail: "policyRoles",
     },
     {
       name: "NOT",
       sql: fn() + policy("NOT (id IN (SELECT public.f()))") + GRANT,
       reason: "policyShape",
+      // Як і `AND`: атома над ключем T верхнього рівня немає.
+      detail: "policyRoles",
     },
     {
       name: "a foreign condition",
@@ -464,6 +513,8 @@ describe("policyFunctions: the form", () => {
       name: "an atom over a column that is not the key",
       sql: fn() + policy("team_id IN (SELECT public.f())") + GRANT,
       reason: "policyShape",
+      // Колонка не ключ і не носій: атома над ключем T немає.
+      detail: "policyRoles",
     },
     // policyRoles
     {
@@ -479,11 +530,24 @@ describe("policyFunctions: the form", () => {
         "GRANT SELECT ON TABLE public.docs TO anon;\n",
       reason: "policyRoles",
     },
+    // Був `FOR UPDATE`: тепер його `USING` — ще й ефективна перевірка, і
+    // перша причина — `checkOwnKey`; `FOR DELETE` лишає кейсу його намір.
     {
-      name: "the only caller FOR UPDATE beside a narrower SELECT",
+      name: "the only caller FOR DELETE beside a narrower SELECT",
       sql:
         fn() +
-        policy(undefined, { name: "docs_write", cmd: "UPDATE" }) +
+        policy(undefined, { name: "docs_write", cmd: "DELETE" }) +
+        policy("status = 'open'") +
+        GRANT,
+      reason: "policyRoles",
+    },
+    // `USING` політики `FOR UPDATE` відбирає рядки під зміну, а не дає їх
+    // читати: роль, що лише оновлює, T сама не читає.
+    {
+      name: "the only caller FOR UPDATE with a check without the function beside a narrower SELECT",
+      sql:
+        fn() +
+        "CREATE POLICY docs_write ON public.docs FOR UPDATE TO authenticated USING (id IN (SELECT public.f())) WITH CHECK (owner_id = (SELECT auth.uid()));\n" +
         policy("status = 'open'") +
         GRANT,
       reason: "policyRoles",
@@ -494,7 +558,10 @@ describe("policyFunctions: the form", () => {
         fn() +
         "CREATE POLICY docs_all ON public.docs FOR ALL TO authenticated USING (true) WITH CHECK (id IN (SELECT public.f()));\n" +
         GRANT,
-      reason: "policyRoles",
+      // Атом над ключем у `WITH CHECK` тепер ще й `checkOwnKey` (перша
+      // причина); намір кейсу — роль без виклику в `USING` — тримає `detail`.
+      reason: "checkOwnKey",
+      detail: "policyRoles",
     },
     {
       name: "a role without SELECT on T",
@@ -725,6 +792,374 @@ describe("policyFunctions: the form", () => {
           "GRANT SELECT ON TABLE public.docs TO authenticated, service_role;\n"
       )
     ).toEqual(accepted(["user", "service"]))
+  })
+})
+
+// Атом множини над ключем P чи носієм посилання на C, ефективна перевірка й
+// `readsDirectly` лише з атомом над ключем C (спека декларацій функцій §5.8,
+// ADR-0178). Кожен негативний кейс відрізняється від прийнятої бази `f` над
+// `docs` однією умовою.
+describe("policyFunctions: the set atom", () => {
+  /** Функція політики `public.<name>` над ключем `items`. */
+  const itemsFn = (name: string) =>
+    fn(
+      "SELECT i.id FROM public.items i WHERE i.owner_id = (SELECT auth.uid())"
+    ).replace("public.f(", `public.${name}(`)
+  const onItems = (
+    name: string,
+    cmd: string,
+    clauses: string,
+    to = "authenticated"
+  ) => `CREATE POLICY ${name} ON public.items FOR ${cmd} TO ${to} ${clauses};\n`
+  const onDocs = (name: string, cmd: string, clauses: string) =>
+    `CREATE POLICY ${name} ON public.docs FOR ${cmd} TO authenticated ${clauses};\n`
+  const ITEMS_GRANT = "GRANT SELECT ON TABLE public.items TO authenticated;\n"
+  const ITEMS_READ = onItems(
+    "items_read",
+    "SELECT",
+    "USING (id IN (SELECT public.g()))"
+  )
+  /** `f` над ключем `docs` з політикою читання `docs`: прийнята база. */
+  const BASE = fn() + POLICY + GRANT
+  const SERVICE_GRANT = "GRANT SELECT ON TABLE public.docs TO service_role;\n"
+  const verdict = (name: string, on: string, callers: string[]) => ({
+    function: `public.${name}`,
+    table: `public.${on}`,
+    callers: callers.map((c) => `policy:public.${c}`),
+    purposes: ["user"],
+  })
+  const refusal = (name: string, reason: string) => [
+    "sql.policy-helper-correlated",
+    `public.${name}`,
+    reason,
+    undefined,
+  ]
+
+  it("accepts carrier atoms in INSERT, UPDATE and SELECT, with EXECUTE only by the roles that read C", () => {
+    expect(
+      judged(
+        BASE +
+          onItems(
+            "items_ins",
+            "INSERT",
+            "WITH CHECK (doc_id IN (SELECT public.f()))"
+          ) +
+          onItems(
+            "items_upd",
+            "UPDATE",
+            "USING (doc_id IN (SELECT public.f())) WITH CHECK (items.doc_id = ANY (ARRAY(SELECT public.f())))"
+          ) +
+          onItems(
+            "items_sel",
+            "SELECT",
+            "USING (public.items.doc_id IN (SELECT public.f()))"
+          )
+      )
+    ).toEqual({
+      diagnostics: [],
+      functions: [
+        verdict("f", "docs", [
+          "docs.docs_read",
+          "items.items_ins",
+          "items.items_upd",
+          "items.items_sel",
+        ]),
+      ],
+    })
+  })
+
+  // Носій — лише колонка з рівно одним FK зі знімка, одноколонковим, на
+  // первинний ключ C; X — колонка, не вираз.
+  it.each<{ name: string; using: string }>([
+    { name: "a uuid column without a foreign key", using: "loose_id" },
+    { name: "a column of a multi-column foreign key", using: "pair_id" },
+    { name: "a foreign key to a unique non-key column", using: "owner_ref" },
+    { name: "a column with foreign keys to two tables", using: "dual_id" },
+    { name: "a cast of the carrier", using: "doc_id::uuid" },
+  ])("refuses an atom over $name", ({ using }) => {
+    expect(
+      judged(
+        BASE +
+          onItems(
+            "items_sel",
+            "SELECT",
+            `USING (${using} IN (SELECT public.f()))`
+          )
+      )
+    ).toEqual(refused("policyShape"))
+  })
+
+  it("takes a key that is also a foreign key as the key", () => {
+    expect(
+      judged(
+        BASE +
+          "CREATE POLICY meta_ins ON public.doc_meta FOR INSERT TO authenticated WITH CHECK (id IN (SELECT public.f()));\n"
+      )
+    ).toEqual(refused("outputKey", "checkOwnKey, policyRoles"))
+  })
+
+  // Без розпізнаного атома T — запасна таблиця викликачів, і тіло над іншою
+  // таблицею не має її входу; причина — форма атома, а не вивід функції,
+  // тож підказка «розділіть функцію» була б хибним ремонтом.
+  it("refuses an atom over a non-carrier column of another table as policyShape first", () => {
+    expect(
+      judged(
+        fn() +
+          GRANT +
+          ITEMS_GRANT +
+          onItems(
+            "items_sel",
+            "SELECT",
+            "USING (loose_id IN (SELECT public.f()))"
+          )
+      )
+    ).toEqual(refused("policyShape", "policyRoles"))
+  })
+
+  it("refuses atoms of one function that name two tables", () => {
+    expect(
+      judged(
+        BASE +
+          onItems(
+            "items_sel",
+            "SELECT",
+            "USING (parent_id IN (SELECT public.f()))"
+          )
+      )
+    ).toEqual(refused("outputKey", "policyRoles"))
+  })
+
+  // Ефективна перевірка: `WITH CHECK`, а для `ALL`/`UPDATE` без нього —
+  // `USING`; атом над ключем P у ній — `checkOwnKey`.
+  it.each<{ name: string; sql: string }>([
+    {
+      name: "FOR ALL USING (<key atom>) without WITH CHECK",
+      sql:
+        fn() +
+        onDocs("docs_all", "ALL", "USING (id IN (SELECT public.f()))") +
+        GRANT,
+    },
+    {
+      name: "FOR UPDATE USING (<key atom>) without WITH CHECK",
+      sql:
+        BASE +
+        onDocs("docs_upd", "UPDATE", "USING (id IN (SELECT public.f()))"),
+    },
+    {
+      name: "FOR INSERT WITH CHECK (<key atom>)",
+      sql:
+        BASE +
+        onDocs("docs_ins", "INSERT", "WITH CHECK (id IN (SELECT public.f()))"),
+    },
+  ])("refuses $name as checkOwnKey", ({ sql }) => {
+    expect(judged(sql)).toEqual(refused("checkOwnKey"))
+  })
+
+  it.each<{ name: string; sql: string; callers: string[] }>([
+    {
+      name: "FOR DELETE USING (<key atom>): USING is no check",
+      sql:
+        BASE +
+        onDocs("docs_del", "DELETE", "USING (id IN (SELECT public.f()))"),
+      callers: ["docs.docs_read", "docs.docs_del"],
+    },
+    // Межа судді, не рекомендована форма: вираз без функції політики не
+    // судиться, тож ефективна перевірка тут — лише `WITH CHECK`.
+    {
+      name: "FOR UPDATE USING (<key atom>) WITH CHECK (<no policy function>)",
+      sql:
+        BASE +
+        onDocs(
+          "docs_upd",
+          "UPDATE",
+          "USING (id IN (SELECT public.f())) WITH CHECK (owner_id = (SELECT auth.uid()))"
+        ),
+      callers: ["docs.docs_read", "docs.docs_upd"],
+    },
+    {
+      name: "FOR ALL USING (<key atom>) WITH CHECK (<owner bound to the actor>)",
+      sql:
+        fn() +
+        onDocs(
+          "docs_all",
+          "ALL",
+          "USING (id IN (SELECT public.f())) WITH CHECK (owner_id = (SELECT auth.uid()))"
+        ) +
+        GRANT,
+      callers: ["docs.docs_all"],
+    },
+  ])("accepts $name", ({ sql, callers }) => {
+    expect(judged(sql)).toEqual({
+      diagnostics: [],
+      functions: [verdict("f", "docs", callers)],
+    })
+  })
+
+  it("refuses only the function of a key atom in a check beside a carrier atom", () => {
+    expect(
+      judged(
+        BASE +
+          itemsFn("g") +
+          ITEMS_READ +
+          ITEMS_GRANT +
+          onItems(
+            "items_ins",
+            "INSERT",
+            "WITH CHECK (id IN (SELECT public.g()) OR doc_id IN (SELECT public.f()))"
+          )
+      )
+    ).toEqual({
+      diagnostics: [refusal("g", "checkOwnKey")],
+      functions: [verdict("f", "docs", ["docs.docs_read", "items.items_ins"])],
+    })
+  })
+
+  it("refuses a key atom in a check beside a self-carrier atom of the same function", () => {
+    expect(
+      judged(
+        itemsFn("g") +
+          ITEMS_READ +
+          ITEMS_GRANT +
+          onItems(
+            "items_upd",
+            "UPDATE",
+            "USING (id IN (SELECT public.g())) WITH CHECK (id IN (SELECT public.g()) OR parent_id IN (SELECT public.g()))"
+          )
+      )
+    ).toEqual({ diagnostics: [refusal("g", "checkOwnKey")], functions: [] })
+  })
+
+  it("accepts a self-carrier atom in a check", () => {
+    expect(
+      judged(
+        itemsFn("g") +
+          ITEMS_READ +
+          ITEMS_GRANT +
+          onItems(
+            "items_upd",
+            "UPDATE",
+            "USING (id IN (SELECT public.g())) WITH CHECK (parent_id IN (SELECT public.g()))"
+          )
+      )
+    ).toEqual({
+      diagnostics: [],
+      functions: [
+        verdict("g", "items", ["items.items_read", "items.items_upd"]),
+      ],
+    })
+  })
+
+  // `readsDirectly`: політика читання C з атомом над ключем C саме з цією
+  // функцією; атом над носієм на себе показує дітей, а не рядки функції.
+  it("refuses a sole reading policy with a self-carrier atom as policyRoles", () => {
+    expect(
+      judged(
+        itemsFn("g") +
+          ITEMS_GRANT +
+          onItems(
+            "items_read",
+            "SELECT",
+            "USING (parent_id IN (SELECT public.g()))"
+          )
+      )
+    ).toEqual({ diagnostics: [refusal("g", "policyRoles")], functions: [] })
+  })
+
+  it("does not count a key atom of another function in the same USING", () => {
+    expect(
+      judged(
+        itemsFn("k") +
+          itemsFn("g") +
+          ITEMS_GRANT +
+          onItems(
+            "items_read",
+            "SELECT",
+            "USING (id IN (SELECT public.k()) OR parent_id IN (SELECT public.g()))"
+          )
+      )
+    ).toEqual({
+      diagnostics: [refusal("g", "policyRoles")],
+      functions: [verdict("k", "items", ["items.items_read"])],
+    })
+  })
+
+  // `public."x.g"` і `"public.x".g` — різні функції Postgres; склеєне через
+  // `.` ім'я без лапок дало б обом `public.x.g`, і атом над ключем однієї
+  // зарахувався б другій.
+  it("does not count a key atom of a function whose dotted name collides", () => {
+    const result = policyFunctions(
+      input(
+        itemsFn('"x.g"') +
+          itemsFn("g").replace("public.g(", '"public.x".g(') +
+          ITEMS_GRANT +
+          onItems(
+            "items_read",
+            "SELECT",
+            'USING (id IN (SELECT public."x.g"()) OR parent_id IN (SELECT "public.x".g()))'
+          )
+      )
+    )
+    expect(
+      result.diagnostics.map((d) => [
+        d.params?.schema,
+        d.params?.name,
+        d.params?.reason,
+      ])
+    ).toEqual([["public.x", "g", "policyRoles"]])
+    expect(
+      result.functions.map((f) => [f.function.schema, f.function.name])
+    ).toEqual([["public", "x.g"]])
+  })
+
+  it("refuses a role that only writes P with a carrier atom and does not read C", () => {
+    expect(
+      judged(
+        BASE +
+          SERVICE_GRANT +
+          onItems(
+            "items_ins",
+            "INSERT",
+            "WITH CHECK (doc_id IN (SELECT public.f()))",
+            "service_role"
+          )
+      )
+    ).toEqual(refused("policyRoles"))
+  })
+
+  // Атом над носієм у читанні P показує рядки P, що посилаються на рядки
+  // функції, а не самі рядки C: роль без читання C прямий виклик не отримує.
+  it("refuses a role that reads P with a carrier atom and does not read C", () => {
+    expect(
+      judged(
+        BASE +
+          SERVICE_GRANT +
+          "GRANT SELECT ON TABLE public.items TO service_role;\n" +
+          onItems(
+            "items_sel",
+            "SELECT",
+            "USING (doc_id IN (SELECT public.f()))",
+            "service_role"
+          )
+      )
+    ).toEqual(refused("policyRoles"))
+  })
+
+  // Діагностика, не доказ безпеки: межа C `TO` ролі лише політики на P
+  // застосовна до функції, як і межа ролі будь-якого викликача.
+  it("applies a RESTRICTIVE bound of C to a role of a caller on P", () => {
+    expect(
+      judged(
+        BASE +
+          SERVICE_GRANT +
+          onItems(
+            "items_ins",
+            "INSERT",
+            "WITH CHECK (doc_id IN (SELECT public.f()))",
+            "service_role"
+          ) +
+          restrictive("status = 'open'", "service_role")
+      )
+    ).toEqual(refused("restrictiveBound", "policyRoles"))
   })
 })
 
