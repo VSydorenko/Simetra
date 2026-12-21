@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import pg from "pg"
+import { PROVISION_TRIGGER } from "simetra/compiler"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { inMaintenance } from "../../../simetra/test/db/rights-seed"
 import { runTag } from "../../../simetra/test/support"
@@ -229,7 +230,7 @@ describe("db importAccounts", () => {
 
     it("accounts.provisioning-missing on a base without the trigger", async () => {
       await inRun(
-        'ALTER TABLE better_auth."user" DISABLE TRIGGER simetra_provision_user'
+        `ALTER TABLE better_auth."user" DISABLE TRIGGER ${PROVISION_TRIGGER}`
       )
       try {
         const a = row()
@@ -239,7 +240,7 @@ describe("db importAccounts", () => {
         expect(await wrote([a.id])).toEqual([])
       } finally {
         await inRun(
-          'ALTER TABLE better_auth."user" ENABLE TRIGGER simetra_provision_user'
+          `ALTER TABLE better_auth."user" ENABLE TRIGGER ${PROVISION_TRIGGER}`
         )
       }
     })

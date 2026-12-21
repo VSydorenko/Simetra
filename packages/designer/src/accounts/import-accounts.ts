@@ -1,6 +1,7 @@
 // Імпорт облікових записів (спека маршруту на postgres §5.3): розбір файлу
 // окремо від запису, передперевірка «усе або нічого» до першого запису, далі
 // по рядку через спільне ядро `writeAccount` — одна транзакція на рядок.
+import { PROVISION_TRIGGER } from "simetra/compiler"
 import { COMMAND_CORE_ERRORS, sqlstateOf } from "simetra/model"
 import { z } from "zod"
 import { isAcceptedAccountId } from "./account-id"
@@ -109,9 +110,6 @@ export function parseAccountsFile(text: string): ImportedAccount[] {
     return parseRow(value, index + 1)
   })
 }
-
-// Ім'я тригера провізії — перший у `IDENTITY_TRIGGERS` шару платформи
-const PROVISION_TRIGGER = "simetra_provision_user"
 
 function poolOf(auth: AccountImportAuth): QueryPool {
   const db = auth.options.database as Partial<QueryPool> | undefined

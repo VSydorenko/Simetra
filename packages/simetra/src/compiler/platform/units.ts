@@ -86,6 +86,9 @@ const TRIGGERS = {
  */
 export const IDENTITY_TRIGGERS: readonly string[] = Object.values(TRIGGERS)
 
+/** Name of the provision trigger (`provision_user`) on the identity table. */
+export const PROVISION_TRIGGER: string = TRIGGERS.provision
+
 const KIND_LABELS = fn("kind_labels")
 const KIND_LABEL_COLUMNS = [
   "label",

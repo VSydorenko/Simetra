@@ -204,6 +204,7 @@ Auth застосунку на пулі `simetra_auth` (як фабрика те
 | `accounts.id-not-accepted` | `id` не UUID версій 1–5 — перевірка ядра §5.2 |
 | `accounts.duplicate` | два рядки з одним `id` чи одним email (без регістру) |
 | `accounts.provisioning-missing` | на `better_auth."user"` немає ввімкненого тригера провізії платформи (`simetra_provision_user`): спершу крок 4 порядку §5.1 |
+| `accounts.auth-pool` | `database` екземпляра Better Auth — не пул `pg`: передперевірка не має з'єднання `simetra_auth` |
 | `accounts.email-taken` | email рядка вже має інший `id` у `better_auth."user"` |
 | `accounts.id-taken` | `id` рядка вже є з іншим email |
 

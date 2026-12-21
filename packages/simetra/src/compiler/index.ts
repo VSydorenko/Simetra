@@ -57,7 +57,11 @@ export {
   unquoteIdent,
 } from "./sql/identity"
 export { loadSqlParser, relationNameText, type SqlParser } from "./sql/parse"
-export { IDENTITY_TRIGGERS, platformSchemaGrants } from "./platform/units"
+export {
+  IDENTITY_TRIGGERS,
+  platformSchemaGrants,
+  PROVISION_TRIGGER,
+} from "./platform/units"
 export {
   platformInstall,
   grantAtoms,
