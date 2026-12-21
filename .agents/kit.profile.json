@@ -27,23 +27,6 @@
         "timeout": 5100,
         "ci": true
       },
-      "db-supabase": {
-        "command": [
-          "pnpm",
-          "exec",
-          "vitest",
-          "run",
-          "--project",
-          "db-supabase",
-          "--passWithNoTests"
-        ],
-        "reporter": "vitest-json",
-        "packages": ["simetra", "designer"],
-        "lock": "/tmp/simetra-db-stack.lock",
-        "lockWait": 2700,
-        "timeout": 1800,
-        "ci": true
-      },
       "e2e": {
         "command": ["pnpm", "run", "e2e"],
         "reporter": "exit-code",
@@ -79,7 +62,6 @@
         ".agents",
         ".claude",
         ".github",
-        "supabase",
         "docker",
         "examples",
         "legacy"

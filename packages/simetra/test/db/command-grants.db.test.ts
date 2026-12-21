@@ -328,8 +328,7 @@ describe("generated grants of the command role", () => {
 /**
  * Справжня роль входу рантайму (спека П4 §7.2): режим обслуговування судить
  * `session_user`, тож тегована роль нічого не доводить — сесія тут іде від
- * кластерної ролі входу платформи, яку дають ролі стека (`db:start`,
- * `db:pg:start`). Інший вхід у межах транзакції тесту — `asSessionLogin`;
+ * кластерної ролі входу платформи, яку дають ролі стека (`db:pg:start`). Інший вхід у межах транзакції тесту — `asSessionLogin`;
  * модель розгортає власник профілю, роль адреси тестів.
  */
 describe("runtime login role", () => {
@@ -350,7 +349,7 @@ describe("runtime login role", () => {
       )
       if (present.length === 0)
         throw new Error(
-          `role ${RUNTIME} is missing: it comes from the roles of the stack; restart the stack with its db:start command`
+          `role ${RUNTIME} is missing: it comes from the roles of the stack; restart the stack with `pnpm db:pg:start``
         )
       await client.query(renderDesiredState(model).sql)
       const subject = await signUp(client)
