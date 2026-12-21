@@ -39,6 +39,8 @@ describe("template without the demo objects", () => {
     for (const gone of [
       "metadata/catalogs/Client",
       "metadata/catalogs/Country",
+      "metadata/catalogs/ClientFile",
+      "metadata/roles/ClientFileUploader",
       "metadata/roles/ClientOwner",
       "metadata/roles/ClientReader",
       "metadata/roles/Administrator",
@@ -55,6 +57,7 @@ describe("template without the demo objects", () => {
       const text = await readFile(join(dir, "generated", file), "utf8")
       expect(text).not.toContain('"Client"')
       expect(text).not.toContain('"Country"')
+      expect(text).not.toContain("ClientFile")
       expect(text).not.toContain("ClientReader")
       expect(text).not.toContain("Administrator")
     }

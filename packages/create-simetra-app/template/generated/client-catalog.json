@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "bff373e186956b5c26ac27e3391273369431ac653d56d287c434540bfbd8ed78",
+  "snapshotHash": "b4f687916c41f8f90671d105524df6465fb6c7b190c78ac88d29ad966d2fcc74",
   "provider": "postgres",
   "rightsSnapshot": true,
   "roles": [
@@ -10,6 +10,13 @@
       "level": "global",
       "assignable": true,
       "fullAccess": true
+    },
+    {
+      "id": "437bef0c-78be-4b5c-aabf-1c38ffb69bee",
+      "name": "ClientFileUploader",
+      "level": "global",
+      "assignable": true,
+      "fullAccess": false
     },
     {
       "id": "5002ab4a-3df5-41a9-a293-f577a29e9843",
@@ -244,6 +251,166 @@
           ]
         }
       ]
+    },
+    {
+      "id": "0513fe36-2f37-4391-b46b-501e21bb5730",
+      "name": "ClientFile",
+      "kind": "Catalog",
+      "kindLabel": "client file",
+      "table": {
+        "schema": "app",
+        "name": "client_file"
+      },
+      "key": "id",
+      "keyName": "ref",
+      "versionColumn": "version",
+      "versionName": "version",
+      "kernelHash": "4ee428f24e4d7c3469427845b3d8f9303e1a8c2ef87eca7db9f8df2a31b46a68",
+      "signal": true,
+      "storage": {
+        "maxBytes": 5242880,
+        "mediaTypes": [
+          "text/plain",
+          "image/png",
+          "application/pdf"
+        ]
+      },
+      "rights": {
+        "actions": [
+          {
+            "action": "read",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "create",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "update",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "markDeletion",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          },
+          {
+            "action": "delete",
+            "extents": [
+              {
+                "form": "any"
+              }
+            ]
+          }
+        ],
+        "ownership": [],
+        "access": [],
+        "readBoundary": []
+      },
+      "presentation": {
+        "attribute": "description"
+      },
+      "saveMode": "autosave",
+      "attributes": [
+        {
+          "name": "code",
+          "column": "code",
+          "type": "String",
+          "required": false,
+          "maxLength": 9,
+          "insert": true,
+          "update": true
+        },
+        {
+          "name": "description",
+          "column": "description",
+          "type": "String",
+          "required": false,
+          "notNull": true,
+          "maxLength": 150,
+          "insert": true,
+          "update": true
+        },
+        {
+          "name": "deletionMark",
+          "column": "deletion_mark",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "name": "fileName",
+          "column": "file_name",
+          "type": "Text",
+          "required": true,
+          "notNull": true,
+          "insert": true,
+          "update": true,
+          "maxBytes": 65536
+        },
+        {
+          "name": "fileSize",
+          "column": "file_size",
+          "type": "BigInt",
+          "required": false,
+          "insert": false,
+          "update": false
+        },
+        {
+          "name": "fileContentType",
+          "column": "file_content_type",
+          "type": "Text",
+          "required": false,
+          "insert": false,
+          "update": false,
+          "maxBytes": 65536
+        },
+        {
+          "name": "predefinedName",
+          "column": "predefined_name",
+          "type": "Text",
+          "required": false,
+          "insert": false,
+          "update": false,
+          "maxBytes": 65536
+        },
+        {
+          "name": "createdAt",
+          "column": "created_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "name": "updatedAt",
+          "column": "updated_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        }
+      ],
+      "tabularSections": []
     },
     {
       "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5",

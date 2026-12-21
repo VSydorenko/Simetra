@@ -1,0 +1,16 @@
+{
+  "$schema": "../../../../node_modules/simetra/schemas/catalogs.schema.json",
+  "id": "0513fe36-2f37-4391-b46b-501e21bb5730",
+  "kind": "Catalog",
+  "name": "ClientFile",
+  "physicalName": "client_file",
+  "kindLabel": "client file",
+  "scope": "none",
+  "title": {
+    "en": "Client files"
+  },
+  "storage": {
+    "maxBytes": 5242880,
+    "mediaTypes": ["text/plain", "image/png", "application/pdf"]
+  }
+}
