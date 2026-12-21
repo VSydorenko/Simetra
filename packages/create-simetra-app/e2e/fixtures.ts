@@ -18,7 +18,10 @@ import {
   type CommandRuntime,
 } from "simetra/server"
 import { authOptions } from "../template/src/server/auth"
-import type { AuthSettings } from "../template/src/server/config"
+import type {
+  AuthSettings,
+  FileStorageConfig,
+} from "../template/src/server/config"
 import runtimeCatalog from "../template/generated/runtime-catalog.json" with { type: "json" }
 import {
   TEMPLATE,
@@ -43,7 +46,15 @@ import {
   signalsDsn,
   startSignals,
 } from "../scripts/lib/signals-stand.mts"
-import { runContainerLabels } from "../../simetra/test/db/external"
+import {
+  createRunBucket,
+  deleteRunBucket,
+  runBucketName,
+  runContainerLabels,
+} from "../../simetra/test/db/external"
+import { s3ConfigOf, s3Of, type S3ClientLike } from "../../simetra/test/db/s3"
+import { INSTANCE_MARKER_KEY } from "simetra/server"
+import { runBind } from "../template/scripts/files-bind.mjs"
 import {
   runObjectPatterns,
   runTag,
@@ -54,6 +65,7 @@ import {
   LOGIN_SECRETS_FILE,
   devSecret,
   testProvider,
+  testStack,
 } from "../../simetra/test/db/profile"
 import { cookieHeader, send } from "./http"
 
@@ -94,6 +106,12 @@ export interface App {
    * приєднання (`docs/architecture/realtime.md` «Потік»).
    */
   signals?: { url: string; kid: string }
+  /**
+   * Сховище файлів прогону: бакет `run-<тег>` на Garage стека, прив'язаний до
+   * бази (`files:bind`), клієнт S3 тестів і вхід адміністратора (`markDeletion`
+   * через `dataFn`). Є лише у воркері з опцією `files` (`files.spec`).
+   */
+  files?: { bucket: string; s3: S3ClientLike; admin: TestUser }
   /** Оточення основного сервера: запуск ще одного з однією зміненою змінною. */
   serverEnv: Record<string, string>
   users: { a: TestUser; b: TestUser; r: TestUser }
@@ -168,9 +186,29 @@ function functionIds(): Record<string, string> {
   return ids
 }
 
+/**
+ * Прибирання бакета прогону: маркер прив'язки — об'єкт фікстури, тож його
+ * видаляє вона; ключі файлів видаляє сама специфікація (`afterAll`). Бакет не
+ * спорожнюється гуртом: залишок специфікації — збій прогону, а не тиха чистка.
+ */
+async function removeRunBucket(
+  s3: S3ClientLike,
+  bucket: string
+): Promise<void> {
+  await s3.deleteObject({ Bucket: bucket, Key: INSTANCE_MARKER_KEY })
+  const left = await s3.listObjectsV2({ Bucket: bucket })
+  const keys = (left.Contents ?? []).map((o) => o.Key)
+  if (keys.length > 0)
+    throw new Error(
+      `the run bucket ${bucket} still holds ${keys.length} object(s) the e2e did not remove: ${keys.join(", ")}`
+    )
+  await deleteRunBucket(runTag(), testStack(), { fetch })
+}
+
 async function bringUp(
   buildKind: string,
   withSignals: boolean,
+  withFiles: boolean,
   cleanups: Array<() => Promise<void>>
 ): Promise<App> {
   const database = testDatabaseName("e2e")
@@ -333,6 +371,20 @@ async function bringUp(
     signals = { wsUrl: stand.wsUrl, kid: keys.kid, keysJson: keys.json }
   }
 
+  // Бакет прогону (спека профілю `postgres` §10.3): прибирання стоїть у черзі
+  // до сервера, тож іде після його зупинки й на збої підйому
+  let files: { bucket: string; s3: S3ClientLike } | undefined
+  let fileStorage: FileStorageConfig | undefined
+  if (withFiles) {
+    const stack = testStack()
+    const bucket = runBucketName(runTag())
+    await createRunBucket(runTag(), stack, fetch)
+    const s3 = s3Of(stack)
+    cleanups.push(() => removeRunBucket(s3, bucket))
+    files = { bucket, s3 }
+    fileStorage = { ...s3ConfigOf(stack), bucket }
+  }
+
   await build(buildKind)
   const ids = functionIds()
   const serverEnv = appServerEnv({
@@ -344,7 +396,15 @@ async function bringUp(
     ...(signals === undefined
       ? {}
       : { signals: { url: signals.wsUrl, keys: signals.keysJson } }),
+    ...(fileStorage === undefined ? {} : { files: fileStorage }),
   })
+  if (fileStorage !== undefined) {
+    // Перша прив'язка — скриптом оператора шаблону, як після `db:setup`:
+    // без неї завантаження дають `no-binding`. Причину відмови скрипт
+    // друкує сам, як оператору
+    const code = await runBind(serverEnv)
+    if (code !== 0) throw new Error(`files:bind exited with ${code}`)
+  }
   const server = startServer(serverEnv)
   cleanups.push(() => stopServer(server))
   await waitReady(`${origin}/`, server)
@@ -367,6 +427,35 @@ async function bringUp(
       )
     user.cookie = cookieHeader(reply.setCookie)
   }
+  let admin: TestUser | undefined
+  if (files !== undefined) {
+    const seededAdmin = seeded.admin
+    const address = "127.0.0.5"
+    const reply = await send(
+      { port },
+      {
+        method: "POST",
+        path: "/api/auth/sign-in/email",
+        localAddress: address,
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({
+          email: spec.admin.email,
+          password: seededAdmin.password,
+        }),
+      }
+    )
+    if (reply.status !== 200)
+      throw new Error(
+        `sign-in of admin answered ${reply.status}: ${reply.text}`
+      )
+    admin = {
+      id: seededAdmin.id,
+      email: spec.admin.email,
+      password: seededAdmin.password,
+      cookie: cookieHeader(reply.setCookie),
+      address,
+    }
+  }
 
   return {
     origin,
@@ -382,6 +471,9 @@ async function bringUp(
     ...(signals === undefined
       ? {}
       : { signals: { url: signals.wsUrl, kid: signals.kid } }),
+    ...(files === undefined || admin === undefined
+      ? {}
+      : { files: { ...files, admin } }),
     serverEnv,
     users,
     runtimeB,
@@ -464,12 +556,18 @@ function recordFailure(error: unknown): void {
   writeFileSync(failureFile(), setupFailure)
 }
 
-export const test = base.extend<object, { app: App; signals: boolean }>({
+export const test = base.extend<
+  object,
+  { app: App; signals: boolean; files: boolean }
+>({
   // Опція воркера: `test.use({ signals: true })` у файлі дає окремий воркер
   // (і окрему базу, сервер, Centrifugo) лише для цієї специфікації
   signals: [false, { scope: "worker", option: true }],
+  // Так само `test.use({ files: true })`: бакет прогону один на тег, тож
+  // сховище має рівно один воркер — `files.spec`
+  files: [false, { scope: "worker", option: true }],
   app: [
-    async ({ signals }, use, workerInfo) => {
+    async ({ signals, files }, use, workerInfo) => {
       const earlier = knownFailure()
       if (earlier !== undefined)
         throw new Error(`the e2e setup failed earlier in this run:\n${earlier}`)
@@ -479,7 +577,7 @@ export const test = base.extend<object, { app: App; signals: boolean }>({
         const kind = String(workerInfo.project.metadata.build)
         let app: App
         try {
-          app = await bringUp(kind, signals, cleanups)
+          app = await bringUp(kind, signals, files, cleanups)
         } catch (error) {
           recordFailure(error)
           throw error

@@ -12,11 +12,19 @@ import { fileURLToPath } from "node:url"
 export const ACCEPTANCE_MIN_TESTS = 3
 
 /**
+ * Скільки тестів має мати специфікація файлових маршрутів: повний цикл,
+ * читання без рядка, завантаження без права, 413 до тіла (спека профілю
+ * `postgres` §8.2). Змінюється разом із `files.spec.ts`.
+ */
+export const FILES_MIN_TESTS = 4
+
+/**
  * Обов'язкові специфікації прогону: файл відносно `testDir` і мінімум тестів,
  * що пройшли. Перейменований, порожній чи пропущений файл — відмова гейту.
  */
 export const REQUIRED_SPECS = [
   { file: "acceptance.spec.ts", minTests: ACCEPTANCE_MIN_TESTS },
+  { file: "files.spec.ts", minTests: FILES_MIN_TESTS },
 ]
 
 /** Усі тести звіту: файл, статус, очікуваний статус і статуси спроб. */
