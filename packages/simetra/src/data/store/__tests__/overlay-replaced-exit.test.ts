@@ -5,6 +5,7 @@ import {
   TASK,
   key,
   mutationOf,
+  seed,
   settle,
   watch,
   type AnyRowMutation,
@@ -12,6 +13,7 @@ import {
 import {
   K,
   harness,
+  holdReads,
   mounted,
   rowOf,
   shown,
@@ -46,9 +48,22 @@ const pump = async () => {
 
 interface Case {
   readonly name: string
+  /** The view that holds the row; a `full` one reads no lazy field. */
+  readonly view: "card" | "full"
   readonly refused: (h: Harness, version: number) => Mutation
   readonly replacing: (h: Harness, version: number) => Mutation
   readonly state: AnyRowMutation["state"]
+  /** The `run`s the start sends while the reads are held. */
+  readonly runs: number
+}
+
+/** A `full` view of the seeded task: its row has no lazy `notes`. */
+async function listed(h: Harness) {
+  seed(h.fake, 1, 1)
+  const card = h.core.view({ kind: "full", object: TASK })
+  const seen = watch(card)
+  await pump()
+  return { card, seen, version: shown(rowOf(card)).version }
 }
 
 const update =
@@ -63,6 +78,18 @@ const update =
         ...(base === undefined ? {} : { baseValues: { title: base } }),
       }
     )
+const notes =
+  (value: string, base?: string): Case["refused"] =>
+  (h, version) =>
+    h.core.update(
+      TASK,
+      K,
+      { notes: value },
+      {
+        expectedVersion: version,
+        ...(base === undefined ? {} : { baseValues: { notes: base } }),
+      }
+    )
 const mark: Case["refused"] = (h, version) =>
   h.core.markDeletion(TASK, K, true, { expectedVersion: version })
 const addLine =
@@ -73,32 +100,63 @@ const addLine =
 const cases: readonly Case[] = [
   {
     name: "an update that starts",
+    view: "card",
     refused: update("a"),
     replacing: update("b"),
     state: "pending",
+    runs: 1,
   },
   {
     name: "an update refused by its diverged base",
+    view: "card",
     refused: update("a"),
     replacing: update("b", "not shown"),
     state: "conflict",
+    runs: 0,
   },
-  { name: "a markDeletion", refused: mark, replacing: mark, state: "pending" },
+  {
+    // Лінивого `notes` список не читав: клітинку спершу звіряє перечитування.
+    name: "an update that re-reads its unchecked cell",
+    view: "full",
+    refused: notes("a"),
+    replacing: notes("b", "body 1"),
+    state: "pending",
+    runs: 0,
+  },
+  {
+    name: "a markDeletion",
+    view: "card",
+    refused: mark,
+    replacing: mark,
+    state: "pending",
+    runs: 1,
+  },
   {
     name: "a line delta that waits for its section",
+    view: "card",
     refused: addLine(1),
     replacing: addLine(2),
     state: "pending",
+    runs: 0,
   },
 ]
 
 describe("a mutation that replaces a refusal is one frame of the row", () => {
-  it.each(cases)("$name", async ({ refused, replacing, state }) => {
+  it.each(cases)("$name", async ({ view, refused, replacing, state, runs }) => {
     const h = harness()
-    const { card, seen, version } = await mounted(h)
-    watch(
-      h.core.view({ kind: "section", object: TASK, owner: K, section: "lines" })
-    )
+    const { card, seen, version } = await (view === "card"
+      ? mounted(h)
+      : listed(h))
+    // ТЧ читає й шапку з лінивими полями: для вигляду списку її не тримаємо.
+    if (view === "card")
+      watch(
+        h.core.view({
+          kind: "section",
+          object: TASK,
+          owner: K,
+          section: "lines",
+        })
+      )
     await pump()
     h.port.refuse = BUSY
     const first = refused(h, version)
@@ -110,6 +168,8 @@ describe("a mutation that replaces a refusal is one frame of the row", () => {
 
     // Утриманий `run`: кадр нижче — рівно кадр виклику, без його відповіді.
     h.port.hold = true
+    holdReads(h.fake)
+    const sent = h.port.runs
     seen.seen.length = 0
     const second = replacing(h, version)
     expect(seen.seen).toHaveLength(1)
@@ -130,7 +190,13 @@ describe("a mutation that replaces a refusal is one frame of the row", () => {
     })
     expect(h.inspect.violations()).toEqual([])
 
+    // Закінчення старту: чи пішов `run`, поки читання утримано.
+    await pump()
+    expect(h.port.runs - sent).toBe(runs)
+
     h.port.refuse = undefined
+    h.fake.hold = undefined
+    while (h.fake.pending.length > 0) h.fake.take(0).answer()
     await pump()
     h.port.release()
     await pump()
