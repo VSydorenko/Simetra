@@ -3,7 +3,7 @@
 // Крок `simetra roles` сюди не входить: його робить лише `db-setup.mjs`, а
 // фікстура на спільному стеку замінює його власним (там логіни Simetra мають
 // `CONNECT` до інших баз, і `roles` відмовляє, `roles.shared-cluster`).
-import { spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { getMigrations } from "better-auth/db/migration"
@@ -14,22 +14,55 @@ import { simetraBin } from "./simetra-bin.mjs"
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 
+// Хвіст stderr у повідомленні: достатньо для причини, не заливає термінал
+const STDERR_TAIL = 2000
+
 /**
- * Запускає `simetra <args>` з DSN у змінній `SIMETRA_DATABASE_URL` (argv видно
- * в `ps`); вивід — у винятку, коли команда не вдалась.
+ * Запускає виконуваний файл Node і читає stdout потоком без межі буфера
+ * (`spawnSync` з типовим `maxBuffer` обривав довгий вивід `plan`). Збій —
+ * виняток із командою, кодом чи сигналом і хвостом stderr. DSN іде в змінній
+ * `SIMETRA_DATABASE_URL` (argv видно в `ps`).
+ */
+export function runNodeEntry(entry, args, databaseUrl) {
+  const command = `simetra ${args[0]}`
+  const failure = (cause) =>
+    new Error(
+      `${command} failed: ${cause}. ` +
+        "Rule: every simetra step of the template scripts must exit 0. " +
+        "Fix: read the stderr tail below, correct the cause and rerun the script. " +
+        "[template.simetra-failed]"
+    )
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [entry, ...args], {
+      cwd: ROOT,
+      env: { ...process.env, SIMETRA_DATABASE_URL: databaseUrl },
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    const out = []
+    const err = []
+    child.stdout.on("data", (chunk) => out.push(chunk))
+    child.stderr.on("data", (chunk) => err.push(chunk))
+    child.on("error", (error) => {
+      reject(failure(`cannot start the process (${error.message})`))
+    })
+    child.on("close", (code, signal) => {
+      if (code === 0) {
+        resolvePromise(Buffer.concat(out).toString("utf8"))
+        return
+      }
+      const tail = Buffer.concat(err).toString("utf8").slice(-STDERR_TAIL)
+      const how = signal === null ? `exit code ${code}` : `signal ${signal}`
+      reject(failure(`${how}\nstderr tail:\n${tail}`))
+    })
+  })
+}
+
+/**
+ * Запускає `simetra <args>` з DSN у змінній `SIMETRA_DATABASE_URL`; повертає
+ * весь stdout.
  */
 export function runSimetra(args, databaseUrl) {
-  const result = spawnSync(process.execPath, [simetraBin(), ...args], {
-    cwd: ROOT,
-    encoding: "utf8",
-    env: { ...process.env, SIMETRA_DATABASE_URL: databaseUrl },
-  })
-  if (result.status !== 0) {
-    throw new Error(
-      `simetra ${args[0]} failed\n${result.stdout}${result.stderr}`
-    )
-  }
-  return result.stdout
+  return runNodeEntry(simetraBin(), args, databaseUrl)
 }
 
 async function migrateBetterAuth(authUrl, { origin, secret }) {
@@ -113,11 +146,11 @@ export async function runDbSetup({
   await migrateAgentOauth(authUrl)
   await afterMigration()
   const planned = JSON.parse(
-    runSimetra(["plan", config.metadataDir, "--format=json"], ownerUrl)
+    await runSimetra(["plan", config.metadataDir, "--format=json"], ownerUrl)
   )
   if (planned.planHash === undefined || planned.file === undefined)
     return undefined
-  runSimetra(
+  await runSimetra(
     [
       "apply",
       planned.file,
