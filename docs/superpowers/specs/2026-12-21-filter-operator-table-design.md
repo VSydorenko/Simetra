@@ -57,7 +57,7 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 
 `FILTER_OPERATORS` лишається в `read.ts` без зміни форми.
 
-**Підказка у відмові.** Відмова «оператор не для типу» і «поле не сортується» несе `path` і `reason`. Власник — сталі `OPERATOR_REASONS` поряд з `VALUE_REASONS` у `model/runtime/errors.ts`; що робити, каже опис сталої й скіл `agents-over-mcp.md`. T3 і обчислювач беруть `reason` з `filterOperatorRefusal`.
+**Підказка у відмові.** Відмова «оператор не для типу» і «поле не сортується» несе `path` і `reason`. Власник — сталі `OPERATOR_REASONS` поряд з `VALUE_REASONS` у `model/runtime/errors.ts`; що робити, каже опис сталої й скіл споживача (§5.6). T3 і обчислювач беруть `reason` з `filterOperatorRefusal`.
 
 | `reason` | Коли | Що робити |
 | --- | --- | --- |
