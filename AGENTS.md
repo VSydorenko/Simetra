@@ -160,6 +160,11 @@ For T0 and every tier that reads metadata:
    forbidden import, call, name or SQL shape) gets a static rule — a lint
    zone or a compiler diagnostic — not one more test per case; tests prove
    behaviour. How: skill `writing-tests`.
+9. **Standardize, don't accommodate.** A mechanism does not grow a variant
+   for every case the code already has. Bring the copies under one rule and
+   migrate the rest of the code to it; when unsure, run a narrow
+   `agent-kit:mechanism-review` first. A fork that proposes one more variant
+   first asks which copy can be folded instead.
 
 ## Commands and gates
 
