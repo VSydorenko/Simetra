@@ -333,6 +333,33 @@ describe("checkDefinerReads: SECURITY DEFINER functions", () => {
     ])
   })
 
+  // Тип розширення без схеми в цілі гранту: ключ гранту `public.rpc(citext)`
+  // розходиться з ідентичністю `public.rpc(public.citext)`, а Postgres за
+  // типовим шляхом дає грант тій самій функції — без відмови ролі API мовчки
+  // виконували б definer-функцію (Р-980-9).
+  it("refuses a grant whose argument type has no schema", async () => {
+    const result = await compiled({
+      [RPC_FILE]:
+        `CREATE FUNCTION ${RPC}(x public.citext) RETURNS bigint LANGUAGE sql STABLE ${CLOSED} AS $$ SELECT count(*) FROM ${TASK} $$;\n` +
+        `REVOKE EXECUTE ON FUNCTION ${RPC}(public.citext) FROM PUBLIC;\n` +
+        `GRANT EXECUTE ON FUNCTION ${RPC}(citext) TO ${API.user};\n`,
+    })
+    expect(brief(result.diagnostics, ["sql.grant-target-unqualified"])).toEqual(
+      [
+        {
+          code: "sql.grant-target-unqualified",
+          file: RPC_FILE,
+          params: {
+            line: 3,
+            statement: "GRANT",
+            reason: "argumentType",
+            target: `${RPC}(citext)`,
+          },
+        },
+      ]
+    )
+  })
+
   // Виняток функції множини — за ідентичністю (схема, ім'я, аргументи), а не
   // за ім'ям: перевантаження з аргументами й однойменна функція іншої схеми
   // — звичайні definer-функції.

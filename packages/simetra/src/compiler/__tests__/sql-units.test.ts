@@ -647,7 +647,7 @@ describe("sql units", () => {
     const result = await compileSql("", {
       "sql/a/f.sql":
         "CREATE FUNCTION f(a item) RETURNS int LANGUAGE sql AS $$ select 1 $$;\n" +
-        "GRANT EXECUTE ON FUNCTION a.f(item) TO anon;",
+        "GRANT EXECUTE ON FUNCTION a.f(b.item) TO anon;",
       "sql/b/item.sql": "CREATE DOMAIN item AS text;",
     })
     expect(result.diagnostics).toEqual([])

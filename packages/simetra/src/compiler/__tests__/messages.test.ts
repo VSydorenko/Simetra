@@ -492,6 +492,37 @@ describe("messages catalog", () => {
     )
   })
 
+  it("sql.grant-target-unqualified names the target for every reason in both locales", () => {
+    const text = (reason: string, target: string, locale: "en" | "uk") =>
+      localize(
+        diagnostic("sql.grant-target-unqualified", "a.sql", "", {
+          line: 3,
+          statement: "GRANT",
+          reason,
+          target,
+        }),
+        locale
+      ).message
+    expect(text("unqualified", "v", "en")).toBe(
+      "GRANT at line 3 has a target without a schema: v"
+    )
+    expect(text("unqualified", "v", "uk")).toBe(
+      "GRANT у рядку 3 має ціль без схеми: v"
+    )
+    expect(text("typeReference", "s.f(s.t.c%type)", "en")).toBe(
+      "GRANT at line 3 has a %TYPE reference in the signature of s.f(s.t.c%type)"
+    )
+    expect(text("typeReference", "s.f(s.t.c%type)", "uk")).toBe(
+      "GRANT у рядку 3 має посилання %TYPE у сигнатурі s.f(s.t.c%type)"
+    )
+    expect(text("argumentType", "s.f(citext)", "en")).toBe(
+      "GRANT at line 3 has an argument type without a schema in s.f(citext)"
+    )
+    expect(text("argumentType", "s.f(citext)", "uk")).toBe(
+      "GRANT у рядку 3 має тип аргументу без схеми в s.f(citext)"
+    )
+  })
+
   it("sql.command-context-write names the function and the form in both locales", () => {
     // Повнота за типом: нова форма без запису тут — помилка `tsc`.
     const forms = Object.keys({

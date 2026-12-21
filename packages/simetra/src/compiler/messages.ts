@@ -1620,15 +1620,19 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   "sql.grant-target-unqualified": {
     en: (p) =>
       p.reason === "typeReference"
-        ? `${p.statement} at line ${p.line} has a %TYPE reference in a function signature`
-        : `${p.statement} at line ${p.line} has a target without a schema`,
+        ? `${p.statement} at line ${p.line} has a %TYPE reference in the signature of ${p.target}`
+        : p.reason === "argumentType"
+          ? `${p.statement} at line ${p.line} has an argument type without a schema in ${p.target}`
+          : `${p.statement} at line ${p.line} has a target without a schema: ${p.target}`,
     uk: (p) =>
       p.reason === "typeReference"
-        ? `${p.statement} у рядку ${p.line} має посилання %TYPE у сигнатурі функції`
-        : `${p.statement} у рядку ${p.line} має ціль без схеми`,
+        ? `${p.statement} у рядку ${p.line} має посилання %TYPE у сигнатурі ${p.target}`
+        : p.reason === "argumentType"
+          ? `${p.statement} у рядку ${p.line} має тип аргументу без схеми в ${p.target}`
+          : `${p.statement} у рядку ${p.line} має ціль без схеми: ${p.target}`,
     hint: {
-      en: "The target of a verbatim GRANT/REVOKE must be schema-qualified and free of %TYPE: the compiler keys the grant by the file schema, while Postgres resolves an unqualified name or %TYPE by the session, so the key could name another object. Write schema.name (for a function schema.name(argument types)) and spell each argument type out.",
-      uk: "Ціль дослівного GRANT/REVOKE має бути кваліфікована схемою й без %TYPE: компілятор ключує грант за схемою файлу, а Postgres розв'язує некваліфіковане ім'я чи %TYPE за сесією, тож ключ міг би називати інший об'єкт. Запишіть схема.ім'я (для функції схема.ім'я(типи аргументів)) і явно впишіть кожен тип аргументу.",
+      en: "The target of a verbatim GRANT/REVOKE must be schema-qualified and free of %TYPE, and each argument type must be schema-qualified or a built-in catalog type: the compiler keys the grant by the file schema, while Postgres resolves an unqualified name, type or %TYPE by the session, so the key could name another object. Write schema.name (for a function schema.name(argument types)), spell each argument type out and qualify a non-built-in one, e.g. public.citext.",
+      uk: "Ціль дослівного GRANT/REVOKE має бути кваліфікована схемою й без %TYPE, а кожен тип аргументу — кваліфікований або вбудований тип каталогу: компілятор ключує грант за схемою файлу, а Postgres розв'язує некваліфіковане ім'я, тип чи %TYPE за сесією, тож ключ міг би називати інший об'єкт. Запишіть схема.ім'я (для функції схема.ім'я(типи аргументів)), явно впишіть кожен тип аргументу й кваліфікуйте невбудований, напр. public.citext.",
     },
   },
   "sql.generated-grant": {

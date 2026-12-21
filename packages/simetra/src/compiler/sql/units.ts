@@ -21,6 +21,7 @@ import type { CreationNode } from "./dependencies"
 import {
   functionKey,
   identityKey,
+  isCatalogType,
   keyIdentity,
   modelTypes,
   qualifiedName,
@@ -330,6 +331,7 @@ export function readSqlUnits(
             line,
             statement: unqualified.statement,
             reason: unqualified.reason,
+            target: unqualified.target,
           })
         )
       }
@@ -390,17 +392,22 @@ const QUALIFIED_GRANT_OBJTYPES: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Правило форми цілі гранту (спека П2 §8.3): ціль дослівного `GRANT`/`REVOKE`
- * кваліфікована схемою, а в сигнатурі функції немає `%TYPE`. Ключ цілі
- * (`grantTargetKeys`) бере схему файлу й не розгортає `%TYPE`, а Postgres
- * розв'язує ім'я за шляхом сесії, якого рендер не задає: ключ розходився б з
- * об'єктом, який справді дістає грант. Перевіряється кожна ціль списку.
- * Некваліфікований тип аргументу — вужчий випадок, правилом не охоплений
- * (відоме обмеження, #990).
+ * Правило форми цілі гранту (спека П2 §8.3, Р-980-8, Р-980-9): ціль
+ * дослівного `GRANT`/`REVOKE` кваліфікована схемою, у сигнатурі функції немає
+ * `%TYPE`, а кожен тип аргументу кваліфікований або вбудований тип каталогу.
+ * Ключ цілі (`grantTargetKeys`) бере схему файлу, не розгортає `%TYPE` і
+ * лишає невідомий моделі тип без схеми, а Postgres розв'язує ім'я за шляхом
+ * сесії, якого рендер не задає: ключ розходився б з об'єктом, який справді
+ * дістає грант. Перевіряється кожна ціль списку; `target` — ціль, як її
+ * записано.
  */
-function unqualifiedGrantTarget(
-  stmt: Node
-): { statement: string; reason: "unqualified" | "typeReference" } | undefined {
+function unqualifiedGrantTarget(stmt: Node):
+  | {
+      statement: string
+      reason: "unqualified" | "typeReference" | "argumentType"
+      target: string
+    }
+  | undefined {
   if (!("GrantStmt" in stmt)) return undefined
   const node = stmt.GrantStmt
   if (
@@ -414,15 +421,25 @@ function unqualifiedGrantTarget(
   for (const object of node.objects ?? []) {
     if ("ObjectWithArgs" in object) {
       const fn = object.ObjectWithArgs
-      if (
-        (fn.objargs ?? []).some(
-          (a) => "TypeName" in a && a.TypeName.pct_type === true
-        )
-      ) {
-        return { statement, reason: "typeReference" }
+      const args = (fn.objargs ?? []).flatMap((a) =>
+        "TypeName" in a ? [a.TypeName] : []
+      )
+      const target = writtenFunction(fn, args)
+      if (args.some((a) => a.pct_type === true)) {
+        return { statement, reason: "typeReference", target }
       }
       if (strings(fn.objname).length < 2) {
-        return { statement, reason: "unqualified" }
+        return { statement, reason: "unqualified", target }
+      }
+      // Тип без схеми поза каталогом (тип розширення, тип моделі) Postgres
+      // шукає за шляхом сесії, а ключ лишає його як є чи бере схему моделі.
+      if (
+        args.some((a) => {
+          const names = strings(a.names)
+          return names.length < 2 && !isCatalogType(names[0] ?? "")
+        })
+      ) {
+        return { statement, reason: "argumentType", target }
       }
       continue
     }
@@ -431,10 +448,32 @@ function unqualifiedGrantTarget(
         ? [object.RangeVar.schemaname, object.RangeVar.relname]
         : targetParts(object)
     if (parts.length < 2 || parts[0] === undefined || parts[0] === "") {
-      return { statement, reason: "unqualified" }
+      return {
+        statement,
+        reason: "unqualified",
+        target: qualifiedName(
+          ...parts.filter((p): p is string => p !== undefined && p !== "")
+        ),
+      }
     }
   }
   return undefined
+}
+
+/**
+ * Ціль-функція для повідомлення — як записана, без схеми файлу: типи — у
+ * канонічній формі без типів моделі.
+ */
+function writtenFunction(
+  fn: ObjectWithArgs,
+  args: readonly TypeName[]
+): string {
+  const name = qualifiedName(...strings(fn.objname))
+  if (fn.args_unspecified === true) return name
+  const scope: TypeScope = { schema: "", types: new Map() }
+  return signatureText(
+    `${name}(${args.map((a) => typeKey(a, scope)).join(",")})`
+  )
 }
 
 /**

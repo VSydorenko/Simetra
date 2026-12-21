@@ -259,16 +259,22 @@ export function typeKey(type: TypeName | undefined, scope: TypeScope): string {
   }
   if (names.length !== 1) return qualifiedName(...names) + array
   const name = first!
-  if (
-    CATALOG_TYPES.has(name) ||
-    (name.startsWith("_") && CATALOG_TYPES.has(name.slice(1)))
-  ) {
-    return catalogType(name, array)
-  }
+  if (isCatalogType(name)) return catalogType(name, array)
   const schemas = scope.types.get(name) ?? []
   if (schemas.length === 0) return quoteIdent(name) + array
   const schema = schemas.length === 1 ? schemas[0]! : scope.schema
   return qualifiedName(schema, name) + array
+}
+
+/**
+ * Вбудований тип каталогу, записаний без схеми (`_x` — масив `x[]`): лише
+ * такий тип незалежний від шляху сесії.
+ */
+export function isCatalogType(name: string): boolean {
+  return (
+    CATALOG_TYPES.has(name) ||
+    (name.startsWith("_") && CATALOG_TYPES.has(name.slice(1)))
+  )
 }
 
 /** Тип каталогу без схеми; `_x` — масив `x[]`. */
