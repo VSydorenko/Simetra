@@ -47,8 +47,11 @@ tarball-ів і проганяє її `typecheck`, `lint`, `test` і `test:db` �
 
 1. Підняти версію **в усіх** не-`private` маніфестах `packages/*` до одного
    числа (`X.Y.Z` або пререліз `X.Y.Z-rc.N`) і `PLATFORM_VERSION` у
-   `packages/simetra/src/model/runtime/platform-version.ts` (рівність тримає тест)
-   окремим комітом `chore(release): vX.Y.Z`. Версія платформи входить у стан
+   `packages/simetra/src/model/runtime/platform-version.ts` (рівність тримає тест),
+   перегенерувати каталоги шаблону
+   (`node packages/create-simetra-app/template/scripts/generate-catalogs.mjs`:
+   каталог несе версію платформи, застарілий ловить тест свіжості шаблону) —
+   усе окремим комітом `chore(release): vX.Y.Z`. Версія платформи входить у стан
    застосування й артефакт плану: `apply` відмовляє файлу плану, зробленому
    іншою версією, тож незастосовані плани після релізу будуються заново.
 2. Перед комітом — гейти з `AGENTS.md` § "Commands and gates", `pnpm test:db:pg` і `pnpm test:db`
@@ -102,8 +105,8 @@ workflow на `main`, `prerelease` увімкнено) лишається для
 
 1. `scripts/release/prepare-prerelease.mts` бере найбільший `<база>-next.<N>`
    серед опублікованих версій обох пакетів, ставить `N+1` у маніфести,
-   `PLATFORM_VERSION` і `gitHead` (коміт збірки) лише в робочому дереві раннера
-   (коміту немає);
+   `PLATFORM_VERSION` і `gitHead` (коміт збірки) та перегенеровує каталоги
+   шаблону — лише в робочому дереві раннера (коміту немає);
 2. збирає пакети, проганяє гейт пакування, публікує з dist-tag `next`;
 3. тег `vX.Y.Z` не ставить: тег означає стабільний реліз.
 
