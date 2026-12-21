@@ -28,7 +28,7 @@ host». Рішення й причини:
 | вартовий запиту й транспорт даних (`dataFn`, `ssrTransport`) | `server/request-guard.ts`, `data-fn.ts`, `data-request.ts`, `ssr-transport.ts` |
 | сесія: конфіг Better Auth, `verifySession`, читання сесії для SSR | `server/auth.ts`, `auth-db.ts`, `session.ts` |
 | сигнали: маршрути токенів і JWKS, клієнт токенів | `server/signal-routes.ts`, `routes/simetra/signals/`, `signal-tokens-client.ts` |
-| файли: обробники двох маршрутів і `fileResponse`; ліміти host-а на завантаження; `FileStore` процесу; клієнт S3 (листовий модуль, єдине місце з `@aws-sdk/*`, його ж беруть скрипти); скрипти оператора `files:bind`, `files:reconcile` (`scripts/files-*.mjs`); Garage у compose | `server/file-routes.ts`, `routes/api/files/`, `server/file-limits.ts`, `server/files.ts`, `server/s3-store.ts`; compose стенда розробки (профіль `files`, `pnpm db:dev up --files`) |
+| файли: обробники двох маршрутів і `fileResponse`; ліміти host-а на завантаження; `FileStore` процесу; клієнт S3 (єдине місце шаблону з `@aws-sdk/*`); скрипти оператора `files:bind`, `files:reconcile` (`scripts/files-*.mjs`, обгортки над командами CLI `simetra files-bind` / `files-reconcile`); Garage у compose | `server/file-routes.ts`, `routes/api/files/`, `server/file-limits.ts`, `server/files.ts`, `server/s3-store.ts`; compose стенда розробки (профіль `files`, `pnpm db:dev up --files`) |
 | SSR і клієнт: роутер, область host-а, `RuntimeHolder`, видимість, шина вкладок | `router.tsx`, `host-scope.ts`, `host-session.ts`, `visibility.ts`, `tab-bus.ts` |
 
 Ціль збірки — Nitro `node-server`; демо host знає лише через `demo-config.ts`;
@@ -39,7 +39,8 @@ host». Рішення й причини:
 синхронно перевіряють канонічне `SIMETRA_APP_ORIGIN`, `BETTER_AUTH_SECRET` у
 production, ключі входу агента, налаштування входу (`assertAuthStartable`) і
 пару `SIMETRA_SIGNALS_URL` / `SIMETRA_SIGNALS_KEYS` (обидві або жодної),
-п'ять змінних `SIMETRA_S3_*` сховища файлів (усі або жодної; код
+п'ять змінних `SIMETRA_S3_*` сховища файлів (`fileStorageConfig` з
+`simetra/server`; усі або жодної; код
 `files-config-incomplete`, хибна адреса — `files-config-invalid`) і ліміти
 завантаження `SIMETRA_FILES_*` (`files-limit-invalid`). Без змінних S3 шаблон
 стартує: файлові маршрути відповідають 404 `files-not-configured`.
@@ -262,9 +263,13 @@ no-store`. Публічний маршрут файлу (D6 #444) бере її 
 немає. `pnpm files:bind` — перша прив'язка бакета до бази (`bindFileStore`),
 повтор безпечний; її кличе й `pnpm db:setup`, коли змінні S3 задано.
 `pnpm files:reconcile` друкує `ReconcileReport` (JSON), ненульовий код — на
-`refused`. Скрипти беруть розбір `fileStorageConfig` сервера (`config.ts`) і
-клієнт S3 `s3-store.ts` (Node 24 вантажить `.ts` зі зняттям типів) і будують
-власний рантайм: ті самі змінні `SIMETRA_S3_*` й ті самі коди відмов. Запуск за розкладом — cron оператора, наприклад щодоби:
+`refused`, записи журналу звірки — у stderr. Скрипти — обгортки над командами
+CLI `simetra files-bind` і `simetra files-reconcile` (designer; `db:setup` кличе
+`files-bind --if-configured`): команда бере DSN ролі рантайму
+(`SIMETRA_RUNTIME_DATABASE_URL`) і `generated/runtime-catalog.json`, а розбір
+змінних `SIMETRA_S3_*` і опції клієнта S3 — з `simetra/server`
+(`fileStorageConfig`, `s3ClientOptions`), ті самі, що в сервера: ті самі коди
+відмов. Запуск за розкладом — cron оператора, наприклад щодоби:
 
 ```cron
 17 3 * * * cd /srv/app && pnpm files:reconcile >> /var/log/app-files-reconcile.log 2>&1
