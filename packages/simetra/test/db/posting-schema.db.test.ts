@@ -1,7 +1,11 @@
 import pg from "pg"
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { COMMAND_SETTING, type CommandContext } from "simetra/model"
+import {
+  COMMAND_CORE_ERRORS as E,
+  COMMAND_SETTING,
+  type CommandContext,
+} from "simetra/model"
 import {
   CREW_LINES_TABLE,
   CREW_TABLE,
@@ -543,22 +547,54 @@ describe("the command role cannot move a document through posted (К3-30…К3-3
     }
   )
 
-  // Тригер ефектів на `INSERT` до цього не доходить: колонки переходів
-  // командній ролі на вставку не видано, відмовляє грант
-  it("create inserting a header with posted_by_id is refused by the grant", async () => {
-    await scenario(async () => {
-      const id = randomUUID()
-      const result = await as(
-        { action: "create", object: "task_report", root: id },
-        "INSERT INTO public.task_report (id, org_id, date, posted_by_id) VALUES ($1, $2, now(), $3)",
-        [id, key("A"), key("w")]
-      )
-      expect(result).toEqual({
-        code: "42501",
-        message: "permission denied for table task_report",
+  // Роль команд пише шапку двома шляхами: власним `INSERT` і ядром `save`.
+  // Перший закриває колонковий грант (тригер ефектів на `INSERT` звіряє лише
+  // колонку переходу `posted`), другий — перелік ключів `p_item`.
+  // Мутації: `commandColumns` видає вставку колонок переходів; ядро не
+  // відмовляє невідомому ключу `create`.
+  it.each(["posted_by_id", "posted_at"] as const)(
+    "create writing %s is refused by the grant and by the keys of save",
+    async (column) => {
+      await scenario(async () => {
+        const id = randomUUID()
+        const value = column === "posted_at" ? NOW : key("w")
+        const context: CommandContext = {
+          action: "create",
+          object: "task_report",
+          root: id,
+        }
+        const item = { id, org_id: key("A"), date: NOW }
+        const save = (extra: object) =>
+          as(context, "SELECT public.task_report_save($1::jsonb, NULL, NULL)", [
+            JSON.stringify({ ...item, ...extra }),
+          ])
+        expect(
+          await as(
+            context,
+            `INSERT INTO public.task_report (id, org_id, date, ${column}) VALUES ($1, $2, $3, $4)`,
+            [id, item.org_id, item.date, value]
+          )
+        ).toEqual({
+          code: "42501",
+          message: "permission denied for table task_report",
+        })
+        expect(await save({ [column]: value })).toEqual({
+          code: E.invalid.errcode,
+          message: E.invalid.message,
+          detail: column,
+        })
+        // Контроль: без колонки обидва шляхи відкриті
+        expect(
+          await as(
+            context,
+            "INSERT INTO public.task_report (id, org_id, date) VALUES ($1, $2, $3)",
+            [id, item.org_id, item.date]
+          )
+        ).toHaveProperty("rows")
+        expect(await save({})).toHaveProperty("rows")
       })
-    })
-  })
+    }
+  )
 })
 
 describe("saving a draft does not lock what is written beside it (К3-29)", () => {
