@@ -388,6 +388,33 @@ interface LineDelta {
   readonly line: Key
 }
 
+/** How an entry left its key queue; `retry` is no exit: the entry stays. */
+type ExitKind =
+  "committed" | "cancelled" | "dismissed" | "replaced" | "erased" | "closed"
+
+/** What an exit of its kind means for the host and for the key queue. */
+interface ExitRule {
+  /** The user acted on the mutation: its host status is terminal. */
+  readonly byUser: boolean
+  /** The mutations made after the entry still take its cells and version. */
+  readonly feeds: boolean
+}
+
+/*
+ * Клітинок не дають лише скасований і замінений: їхнього значення не
+ * підтверджено, і користувач від нього відмовився. `dismissed` дає: `run`
+ * мутації `unknown` міг закомітитись (`client-write.md` «Черга ключа запису й
+ * доказ бази»).
+ */
+const EXITS: Readonly<Record<ExitKind, ExitRule>> = {
+  committed: { byUser: false, feeds: true },
+  cancelled: { byUser: true, feeds: false },
+  dismissed: { byUser: true, feeds: true },
+  replaced: { byUser: true, feeds: false },
+  erased: { byUser: false, feeds: true },
+  closed: { byUser: false, feeds: true },
+}
+
 /** A mutation in the journal. */
 interface JournalEntry {
   readonly object: ObjectName
@@ -468,8 +495,12 @@ interface JournalEntry {
    * version it finally sent.
    */
   link: { readonly writtenVersion: number; readonly base: number } | undefined
-  /** Cancelled by the user: a successor's cell no longer comes from it (K1). */
-  cancelled: boolean
+  /**
+   * How the entry left its key queue; `undefined` — it has not. It is a fact
+   * of the entry for its successors, while `Outside` holds the end of one
+   * attempt for its host: a `retry` ends the attempt and leaves the entry.
+   */
+  left: ExitKind | undefined
   /** The caller gave `baseValues`: `expectedValues` on the wire, one retry. */
   readonly based: boolean
   state: JournalState
@@ -828,23 +859,12 @@ export function createOverlay(deps: {
       entry.values!,
       entry.delta
     )
-    for (const settled of replaced) {
-      // «Перезаписати» — дія користувача над відмовою: її стан термінальний.
-      settled.attempt.outside.acted = true
-      remove(settled)
-    }
+    // «Перезаписати» — дія користувача над відмовою. Відкладений суд тут не
+    // йде: він чекає нової мутації — її `release`, `cancel` чи `dismiss`.
+    for (const settled of replaced) leave(settled, "replaced")
     // Після заміни черга могла піти з індексу (`tidy`): беремо її знову.
     queueFor(entry.object, entry.key).entries.push(entry)
     count++
-  }
-  /** Takes the entry out of its key queue without a notification. */
-  const remove = (entry: JournalEntry) => {
-    const queue = queueOf(entry.object, entry.key)
-    const at = queue?.entries.indexOf(entry) ?? -1
-    if (at < 0) return
-    queue!.entries.splice(at, 1)
-    count--
-    tidy(entry.object, entry.key)
   }
   // Спроби, чий `settled` ще не розв'язано, — і ті, що вже поза журналом
   // (скасовані в польоті), і ті, що чекають черги: закриття розв'язує всі.
@@ -874,10 +894,10 @@ export function createOverlay(deps: {
   ) => {
     const was = pending(queue)
     queue.judge = judge
-    // Предикат читають вигляди рядка (B2): зміна без `drop`/`changed` мусить
+    // Предикат читають вигляди рядка (B2): зміна без `leave`/`changed` мусить
     // дати нову ревізію, інакше вигляд лишився б на старій відповіді.
     if (pending(queue) !== was) touchKey(object, key)
-    // `tidy` у `remove`/`free`/`advance` міг іти, поки суд ще стояв: без
+    // `tidy` у `leave`/`free`/`advance` міг іти, поки суд ще стояв: без
     // цього порожня черга лишилась би в журналі назавжди.
     if (judge === undefined) tidy(object, key)
   }
@@ -1160,11 +1180,28 @@ export function createOverlay(deps: {
     }
   }
 
-  /** Removes the entry in the current `commit` (one notification with the row). */
-  function drop(entry: JournalEntry) {
-    remove(entry)
+  /**
+   * Inside a `commit`: the one exit of an entry from its key queue (one
+   * notification with the row). The judge of the own write, the release of
+   * the key and the cells of the successors are the caller's: they differ by
+   * the place of the exit, not by its kind.
+   */
+  function leave(entry: JournalEntry, kind: ExitKind) {
+    const queue = queueOf(entry.object, entry.key)
+    const at = queue?.entries.indexOf(entry) ?? -1
+    // Запис виходить один раз: повторний вихід не міняє ні виду, ні лічильника.
+    if (at >= 0) {
+      queue!.entries.splice(at, 1)
+      count--
+      entry.left = kind
+      if (EXITS[kind].byUser) entry.attempt.outside.acted = true
+      tidy(entry.object, entry.key)
+    }
     touch(entry)
   }
+
+  /** The entry still gives its cells and version to its successors. */
+  const feeds = (p: JournalEntry) => p.left === undefined || EXITS[p.left].feeds
 
   /**
    * Inside a `commit`: the attempt no longer holds its key — its lease is
@@ -1302,7 +1339,7 @@ export function createOverlay(deps: {
       // «Дельта ТЧ»).
       const carrier = before.find(
         (p) =>
-          !p.cancelled &&
+          feeds(p) &&
           sameLine(p.delta, entry.delta) &&
           p.values !== undefined &&
           Object.hasOwn(p.values, field)
@@ -1352,7 +1389,7 @@ export function createOverlay(deps: {
       else if (entry.attempt.ran === undefined && unwait(entry.attempt)) {
         // Без полів `run` уже не піде: вимога ТЧ лише перечитувала б ТЧ до
         // бюджету (спека ядра §5.2, «стерта» поряд зі «скасована»).
-        drop(entry)
+        leave(entry, "erased")
         waiting = entry
       } else changed(entry)
     }
@@ -1400,7 +1437,7 @@ export function createOverlay(deps: {
   function erased(entry: JournalEntry) {
     const error = erasedError(ident(entry.action), ident(entry.object))
     recordExit(entry.attempt.outside, { state: "dropped", error })
-    drop(entry)
+    leave(entry, "erased")
     entry.attempt.resolve({ ok: false, error })
   }
 
@@ -1650,7 +1687,7 @@ export function createOverlay(deps: {
     // операцій не будує, тож гілка лише тримає правило, а не шлях.
     if (result.rows[0] === null) {
       const ran = commit(() => {
-        drop(entry)
+        leave(entry, "committed")
         attempt.resolve({ ok: true, rows: [undefined] })
         release(entry, attempt)
       }, tokenOf(attempt))
@@ -1668,7 +1705,7 @@ export function createOverlay(deps: {
       const ran = commit((writer) => {
         const shown = settleCreate(writer, entry, attempt, result)
         // Запис рядка й зняття мутації — одне сповіщення (`client-write.md` «Спроба й write-back»).
-        drop(entry)
+        leave(entry, "committed")
         attempt.resolve({ ok: true, rows: [shown] })
         release(entry, attempt)
       }, tokenOf(attempt))
@@ -1706,7 +1743,7 @@ export function createOverlay(deps: {
     // без значень з відповіді (немає `rows` чи інша епоха) він осідає з
     // `rows: [undefined]` без читання.
     const unread = () => {
-      drop(entry)
+      leave(entry, "committed")
       attempt.resolve({ ok: true, rows: [undefined] })
       release(entry, attempt)
     }
@@ -1743,7 +1780,7 @@ export function createOverlay(deps: {
         }
         // Запис рядка й зняття мутації — одне сповіщення (`client-write.md` «Спроба й write-back»); у
         // ньому ж стартує наступна мутація ключа — з уже записаною базою.
-        drop(entry)
+        leave(entry, "committed")
         attempt.resolve({
           ok: true,
           rows: [marked(entry, attempt) ? undefined : row],
@@ -1757,7 +1794,7 @@ export function createOverlay(deps: {
       }
       if (separate) {
         commit(() => {
-          drop(entry)
+          leave(entry, "committed")
           attempt.resolve({
             ok: true,
             rows: [marked(entry, attempt) ? undefined : row],
@@ -1798,7 +1835,7 @@ export function createOverlay(deps: {
           outcome.kind === "read" && !marked(entry, attempt)
             ? outcome.row
             : undefined
-        drop(entry)
+        leave(entry, "committed")
         attempt.resolve({ ok: true, rows: [row] })
         // Рядок перечитування підтверджує власний запис так само, як рядок
         // `run` (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»): суд — по спорожнінні черги.
@@ -1962,7 +1999,7 @@ export function createOverlay(deps: {
         throw new Error(`unreachable: the closed policy for ${error.code}`)
       recordExit(attempt.outside, { state: "dropped", error })
       commit(() => {
-        drop(entry)
+        leave(entry, "closed")
         attempt.resolve({ ok: false, error })
         release(entry, attempt)
       }, tokenOf(attempt))
@@ -2096,7 +2133,7 @@ export function createOverlay(deps: {
 
   /** The nearest live predecessor of the key queue. */
   function nearestOf(entry: JournalEntry): JournalEntry | undefined {
-    return entry.before.find((p) => !p.cancelled && p.values !== undefined)
+    return entry.before.find((p) => feeds(p) && p.values !== undefined)
   }
 
   /**
@@ -2465,7 +2502,7 @@ export function createOverlay(deps: {
       current.writeBack(entry.object, [ran.row], ran.epoch, attempt.readEpoch)
         .length === 0
     if (written) confirmed(entry, ran.prior, ran.row!.values)
-    drop(entry)
+    leave(entry, "committed")
     const e = objectOf(entry.object).rows.get(entry.key)
     const shown =
       written &&
@@ -2718,9 +2755,7 @@ export function createOverlay(deps: {
     commit(() => {
       const queue = queueOf(entry.object, entry.key)
       attempt.live = false
-      attempt.outside.acted = true
-      entry.cancelled = true
-      drop(entry)
+      leave(entry, "cancelled")
       rebaseQueued(entry.object, entry.key)
       // Дельта, що чекає вимоги ТЧ, відповіді не дочекається: ключ звільняє
       // скасування, а наступник стартує з перерахованими клітинками.
@@ -2739,8 +2774,7 @@ export function createOverlay(deps: {
     commit(() => {
       const queue = queueOf(entry.object, entry.key)
       attempt.live = false
-      attempt.outside.acted = true
-      drop(entry)
+      leave(entry, "dismissed")
       if (queue !== undefined) judgeIfDone(entry.object, entry.key, queue)
     }, session.token())
   }
@@ -2964,7 +2998,7 @@ export function createOverlay(deps: {
         provedBase: undefined,
         reconciliation: undefined,
         link: undefined,
-        cancelled: false,
+        left: undefined,
         state,
         error: undefined,
         attempt,
@@ -3053,7 +3087,7 @@ export function createOverlay(deps: {
           provedBase: undefined,
           reconciliation: undefined,
           link: undefined,
-          cancelled: false,
+          left: undefined,
           state,
           error: undefined,
           attempt,
@@ -3146,7 +3180,7 @@ export function createOverlay(deps: {
         provedBase: undefined,
         reconciliation: undefined,
         link: undefined,
-        cancelled: false,
+        left: undefined,
         state: "pending",
         error: undefined,
         attempt,
@@ -3215,7 +3249,7 @@ export function createOverlay(deps: {
           provedBase: undefined,
           reconciliation: undefined,
           link: undefined,
-          cancelled: false,
+          left: undefined,
           state,
           error: undefined,
           attempt,
