@@ -19,7 +19,7 @@ const MESSAGES = {
   invalid:
     "The request is invalid: the body must be a JSON object with a string subject and, for channel tokens, an array of channel names the runtime accepts. Fix the body and repeat the request. (invalid)",
   "session-changed":
-    "The subject of the request is not the user of the current session: a token is issued only to the user of the session. Recreate the runtime for the current session and request the token again. (session-changed)",
+    "The subject of the request is not the user of the current session: signal credentials are issued only to the user of the session. Recreate the runtime for the current session and repeat the request. (session-changed)",
   unavailable:
     "Signal tokens are unavailable: there is no signing key, or no mature key during a key rotation. Retry later; if it persists, the operator checks the signal keys. (unavailable)",
   internal:
