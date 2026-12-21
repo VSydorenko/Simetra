@@ -97,7 +97,11 @@ const read = (app: App, cookie: string | undefined, id: string) =>
 
 /** Відмова маршруту: точна причина й `requestId` у тілі та заголовку. */
 function expectRefusal(reply: Reply, status: number, reason: string): void {
-  expect(reply.status, reply.text).toBe(status)
+  // Байти файлу в повідомленні збою лише засмітили б вивід: тип і розмір
+  expect(
+    reply.status,
+    `${reply.headers["content-type"]}, ${reply.body.length} bytes`
+  ).toBe(status)
   const body = JSON.parse(reply.text) as Json
   expect(body.reason).toBe(reason)
   expect(typeof body.requestId).toBe("string")
