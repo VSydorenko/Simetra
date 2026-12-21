@@ -1,30 +1,19 @@
 // Спільне для `files-bind.mjs` і `files-reconcile.mjs`: сховище й рантайм
-// команд. Скрипти запускає голий `node`, який не вантажить `src/server/*.ts`,
-// тому клієнт S3 збирається тут так само, як у `src/server/files.ts`
-// (`@aws-sdk/*` у `scripts/` лінт шаблону не обмежує).
+// команд. Клієнт S3 — той самий листовий модуль, що в сервера
+// (`src/server/s3-store.ts`): Node 24 вантажить `.ts` зі зняттям типів.
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { S3 } from "@aws-sdk/client-s3"
 import pg from "pg"
-import { createCommandRuntime, fromPgPool, fromS3Client } from "simetra/server"
+import { createCommandRuntime, fromPgPool } from "simetra/server"
+import { s3FileStore } from "../src/server/s3-store.ts"
 import { FilesScriptError, requireFileStorage } from "./files-config.mjs"
 
 export { FilesScriptError, requireFileStorage }
 
-/** `FileStore` над бакетом конфігурації; клієнт — як у `src/server/files.ts`. */
+/** `FileStore` над бакетом конфігурації — той самий, що в сервера. */
 export function storeOf(config) {
-  const client = new S3({
-    endpoint: config.endpoint,
-    region: config.region,
-    // Garage і MinIO не розв'язують піддомени бакета
-    forcePathStyle: true,
-    credentials: {
-      accessKeyId: config.accessKeyId,
-      secretAccessKey: config.secretAccessKey,
-    },
-  })
-  return fromS3Client(client, config.bucket)
+  return s3FileStore(config)
 }
 
 const GENERATED = join(

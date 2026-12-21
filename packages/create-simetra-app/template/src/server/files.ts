@@ -1,10 +1,9 @@
-// Клієнт S3 шаблону: єдине місце, де імпортується `@aws-sdk/*` (грант лінту
-// `ALLOW.s3`), щоб SDK не розповзався по маршрутах і не обходив порт
-// `FileStore`. Збирається ліниво й лише коли сховище налаштоване (Р-ПГ5Б-13):
-// без змінних S3 застосунок працює без файлів, а імпорт модуля нічого не читає.
-import { S3 } from "@aws-sdk/client-s3"
-import { fromS3Client, type FileStore } from "simetra/server"
+// Сховище файлів процесу: збирається ліниво й лише коли сховище налаштоване
+// (Р-ПГ5Б-13): без змінних S3 застосунок працює без файлів, а імпорт модуля
+// нічого не читає. Клієнт S3 будує `s3-store.ts`.
+import type { FileStore } from "simetra/server"
 import { fileStorageConfig } from "./config"
+import { s3FileStore } from "./s3-store"
 
 let cached: { key: string; store: FileStore } | undefined
 
@@ -19,17 +18,7 @@ export function fileStore(): FileStore | undefined {
   // Ключ кешу — уся конфігурація: зміна оточення в тесті не віддає старий клієнт
   const key = JSON.stringify(config)
   if (cached?.key === key) return cached.store
-  const client = new S3({
-    endpoint: config.endpoint,
-    region: config.region,
-    // Garage і MinIO не розв'язують піддомени бакета
-    forcePathStyle: true,
-    credentials: {
-      accessKeyId: config.accessKeyId,
-      secretAccessKey: config.secretAccessKey,
-    },
-  })
-  const store = fromS3Client(client, config.bucket)
+  const store = s3FileStore(config)
   cached = { key, store }
   return store
 }
