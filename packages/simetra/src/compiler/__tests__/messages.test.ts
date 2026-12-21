@@ -869,11 +869,11 @@ describe("messages catalog", () => {
       line: 3,
     })
     const en = localize(d, "en").message
-    expect(en).toContain("<reference column> IN (SELECT g())")
+    expect(en).toContain("<reference column> IN (SELECT <schema>.g())")
     expect(en).toContain("<owner column> = <actor function>")
     expect(en).toContain("never a constant")
     const uk = localize(d, "uk").message
-    expect(uk).toContain("<носій посилання> IN (SELECT g())")
+    expect(uk).toContain("<носій посилання> IN (SELECT <схема>.g())")
     expect(uk).toContain("<колонка власника> = <функція актора>")
     expect(uk).toContain("ніколи не константою")
   })
