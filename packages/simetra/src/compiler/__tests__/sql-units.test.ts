@@ -432,6 +432,24 @@ describe("sql units", () => {
     ])
   })
 
+  // Псевдотип — тип каталогу: грант без схеми й зі схемою `pg_catalog`
+  // ключується тією самою сигнатурою, що й функція (Р-980-9).
+  it("a pseudo-type of the catalog keys the grant like the function", async () => {
+    expect(
+      await identities(
+        [
+          "CREATE FUNCTION f(a anyelement) RETURNS int LANGUAGE sql AS $$ select 1 $$;",
+          "GRANT EXECUTE ON FUNCTION public.f(anyelement) TO anon;",
+          "GRANT EXECUTE ON FUNCTION public.f(pg_catalog.anyelement) TO authenticated;",
+        ].join("\n")
+      )
+    ).toEqual([
+      "function:public.f(anyelement)",
+      "grant:grant:function:public.f(anyelement):anon:execute",
+      "grant:grant:function:public.f(anyelement):authenticated:execute",
+    ])
+  })
+
   it("%type argument keeps its column reference", async () => {
     expect(
       await identities(

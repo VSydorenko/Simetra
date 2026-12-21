@@ -115,6 +115,13 @@ const REFUSED: [string, string, Reason, string][] = [
     "s.f(citext)",
   ],
   [
+    // `_x` — масив лише для типів каталогу: ім'я користувача — просто ім'я.
+    "user type named like a catalog array",
+    "GRANT EXECUTE ON FUNCTION s.f(_item) TO r;",
+    "argumentType",
+    "s.f(_item)",
+  ],
+  [
     "argument type without a schema in the second target of a list",
     "GRANT EXECUTE ON FUNCTION s.f(public.citext), s.g(citext) TO r;",
     "argumentType",
@@ -156,8 +163,9 @@ describe("sql.grant-target-unqualified", () => {
     expect(units).toHaveLength(9)
   })
 
-  // Вбудований тип каталогу не залежить від шляху сесії: синоніми,
-  // модифікатор, масив і назва з ключовими словами — та сама форма.
+  // Вбудований тип каталогу (перелік `pg_catalog`, псевдотипи теж) не
+  // залежить від шляху сесії: синоніми, модифікатор, масив і назва з
+  // ключовими словами — та сама форма.
   it.each([
     "public.citext",
     "int",
@@ -169,6 +177,9 @@ describe("sql.grant-target-unqualified", () => {
     "text",
     '"char"',
     "pg_catalog.text",
+    "anyelement",
+    "anyarray",
+    "pg_catalog.anyelement",
   ])("accepts the argument type %s", (type) => {
     const sql = `GRANT EXECUTE ON FUNCTION s.f(${type}) TO r;\nREVOKE EXECUTE ON FUNCTION s.f(${type}) FROM r;`
     const { units, refusals } = read(sql)

@@ -360,6 +360,20 @@ describe("checkDefinerReads: SECURITY DEFINER functions", () => {
     )
   })
 
+  // Псевдотип — вбудований тип каталогу: грант без схеми приймається, а його
+  // ключ збігається з ідентичністю функції, тож роль API з грантом видно.
+  it("refuses a definer function granted to an API role over a pseudo-type argument", async () => {
+    const result = await compiled({
+      [RPC_FILE]:
+        `CREATE FUNCTION ${RPC}(x anyelement) RETURNS bigint LANGUAGE sql STABLE ${CLOSED} AS $$ SELECT count(*) FROM ${TASK} $$;\n` +
+        `REVOKE EXECUTE ON FUNCTION ${RPC}(anyelement) FROM PUBLIC;\n` +
+        `GRANT EXECUTE ON FUNCTION ${RPC}(anyelement) TO ${API.user};\n`,
+    })
+    expect(
+      brief(result.diagnostics, [...CODES, "sql.grant-target-unqualified"])
+    ).toEqual([refused(RPC, API.user)])
+  })
+
   // Виняток функції множини — за ідентичністю (схема, ім'я, аргументи), а не
   // за ім'ям: перевантаження з аргументами й однойменна функція іншої схеми
   // — звичайні definer-функції.

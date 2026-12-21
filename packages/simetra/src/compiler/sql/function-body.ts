@@ -37,7 +37,7 @@ import {
   type ReferencedName,
 } from "./dependencies"
 import type { SqlParser } from "./parse"
-import { PG_CATALOG_TYPES } from "./pg-catalog-types"
+import { isCatalogType } from "./identity"
 import type { PlpgsqlParser } from "./plpgsql"
 import type { PolicyFunctions } from "./policy-functions"
 import { splitAssignment } from "./rewrite/plpgsql-body"
@@ -596,8 +596,6 @@ export type PoolSessionProblem =
   | { code: "sql.function-body-temp-type"; table: string; line: number }
   | { code: "sql.function-body-session-builtin"; call: string; line: number }
 
-const CATALOG_TYPES: ReadonlySet<string> = new Set(PG_CATALOG_TYPES)
-
 interface SessionCallNode {
   funcname?: { String?: { sval?: string } }[]
   args?: unknown[]
@@ -711,7 +709,7 @@ export function poolSessionProblem(
       if (set !== undefined) return set
     }
     const created = temporaryTable(key, node)
-    if (created !== undefined && CATALOG_TYPES.has(created))
+    if (created !== undefined && isCatalogType(created))
       return { code: "sql.function-body-temp-type", table: created, line }
     const call = sessionCall(stmt, line)
     if (call !== undefined) return call
