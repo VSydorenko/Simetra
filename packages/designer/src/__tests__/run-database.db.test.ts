@@ -1,6 +1,7 @@
 import { withDatabaseName } from "@supabase/pg-delta"
 import pg from "pg"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { POSTGRES_AUTH_SCHEMAS } from "simetra/schema"
 import { runTag, testSuperuserUrl } from "../../../simetra/test/support"
 import type { TestingAuthFactory } from "../testing/auth-pool"
 import { createRunDatabase, prepareRunTemplate } from "../testing/run-database"
@@ -126,6 +127,47 @@ describe("run database", () => {
       await template.drop()
     }
     expect(await databases()).not.toContain(template.name)
+  })
+
+  it("gives the auth role every schema of POSTGRES_AUTH_SCHEMAS", async () => {
+    // Сталий якір: порожній перелік не зробив би тест зеленим
+    expect(POSTGRES_AUTH_SCHEMAS).toContain("agent_oauth")
+    const template = await prepareRunTemplate({
+      adminUrl: ADMIN,
+      project: PROJECT,
+      auth: appFactory,
+      tag: runTag(),
+      logins: logins(),
+    })
+    try {
+      const run = await createRunDatabase({
+        adminUrl: ADMIN,
+        template: template.name,
+        tag: runTag(),
+        logins: logins(),
+      })
+      try {
+        const owners = await query<{ schema: string; owner: string }>(
+          run.urls.owner,
+          "SELECT n.nspname AS schema, pg_catalog.pg_get_userbyid(n.nspowner) AS owner FROM pg_catalog.pg_namespace n WHERE n.nspname = ANY($1::text[]) ORDER BY 1",
+          [[...POSTGRES_AUTH_SCHEMAS]]
+        )
+        expect(owners).toEqual(
+          [...POSTGRES_AUTH_SCHEMAS]
+            .sort()
+            .map((schema) => ({ schema, owner: "simetra_auth" }))
+        )
+        // Роль auth створює таблицю в `agent_oauth`: міграція її таблиць — код застосунку
+        await query(
+          run.urls.auth,
+          "CREATE TABLE agent_oauth.auth_probe (id int)"
+        )
+      } finally {
+        await run.drop()
+      }
+    } finally {
+      await template.drop()
+    }
   })
 
   it("refuses a copy of a template without an applied model and drops the copy", async () => {
