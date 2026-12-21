@@ -13,6 +13,7 @@ import {
   attribute,
   catalog,
   customTable,
+  document,
   metaFiles,
   project,
   uuid,
@@ -353,7 +354,18 @@ describe("references by name from the presentation", () => {
         },
       ],
     }
-    expect(await errorsOf({ [PARTY]: party(presentation) })).toEqual([])
+    const result = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+        [PARTY]: party(presentation),
+      })
+    )
+    expect(brief(result)).toEqual([])
+    expect(
+      result.model!.references.filter((r) =>
+        r.from.pointer.startsWith("/presentation/commands")
+      )
+    ).toEqual([])
   })
 
   it("refuses an id on a standard command and asks for none", async () => {
@@ -572,24 +584,57 @@ describe("references of the interface kinds to objects", () => {
     ])
   })
 
-  it("rejects a related list over an accepted table, which the client catalog does not hold", async () => {
-    const presentation = {
-      form: {
-        elements: [
-          {
-            type: "relatedList",
-            id: uuid(723),
-            object: { kind: "CustomTable", name: "Log" },
-            attribute: "party",
-          },
-        ],
+  it("takes a related list over a catalog or a document only", async () => {
+    const targets = [
+      {
+        kind: "Catalog",
+        name: "Order",
+        file: ORDER,
+        data: catalog("Order", { attributes: [attribute("party")] }),
+        attribute: "party",
       },
-    }
-    const result = await compile(
-      metaFiles({
-        "project.meta.json": project(),
-        [PARTY]: party(presentation),
-        "custom-tables/Log/Log.meta.json": customTable("Log", {
+      {
+        kind: "Document",
+        name: "Bill",
+        file: "documents/Bill/Bill.meta.json",
+        data: document("Bill", { attributes: [attribute("party")] }),
+        attribute: "party",
+      },
+      {
+        kind: "InformationRegister",
+        name: "Rates",
+        file: "information-registers/Rates/Rates.meta.json",
+        data: {
+          id: uuid(770),
+          kind: "InformationRegister",
+          name: "Rates",
+          physicalName: "rates",
+          kindLabel: "rates",
+          periodicity: "NonPeriodic",
+          dimensions: [attribute("party")],
+          resources: [attribute("rate")],
+        },
+        attribute: "party",
+      },
+      {
+        kind: "Constant",
+        name: "Rate",
+        file: "constants/Rate/Rate.meta.json",
+        data: {
+          id: uuid(772),
+          kind: "Constant",
+          name: "Rate",
+          physicalName: "rate",
+          kindLabel: "rate",
+          type: "Integer",
+        },
+        attribute: "value",
+      },
+      {
+        kind: "CustomTable",
+        name: "Log",
+        file: "custom-tables/Log/Log.meta.json",
+        data: customTable("Log", {
           scope: "none",
           columns: [
             {
@@ -601,11 +646,30 @@ describe("references of the interface kinds to objects", () => {
             },
           ],
         }),
-      })
+        attribute: "party",
+      },
+    ]
+    const presentation = {
+      form: {
+        elements: targets.map((t, i) => ({
+          type: "relatedList",
+          id: uuid(780 + i),
+          object: { kind: t.kind, name: t.name },
+          attribute: t.attribute,
+        })),
+      },
+    }
+    const errors = await errorsOf({
+      [PARTY]: party(presentation),
+      ...Object.fromEntries(targets.map((t) => [t.file, t.data])),
+    })
+    // Елементи 0 і 1 — довідник і документ: їх приймають.
+    expect(errors).toEqual(
+      [2, 3, 4].map(
+        (i) =>
+          `interface.target-kind ${PARTY} /presentation/form/elements/${i}/object`
+      )
     )
-    expect(brief(result)).toEqual([
-      `interface.target-kind ${PARTY} /presentation/form/elements/0/object`,
-    ])
   })
 
   it("reports an unknown object of a subsystem item", async () => {

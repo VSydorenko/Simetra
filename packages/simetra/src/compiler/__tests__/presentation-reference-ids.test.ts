@@ -61,8 +61,9 @@ const VARIANTS: { file: string; kind: MetadataKind; name: string }[] = [
  * Цілі без подання, які називають лише чужі позиції (`relatedList.attribute`,
  * `keyAttribute`): константа без скоупу й скоуплена — ключ-одинак у
  * стандартних колонках виду, але не поле сутності. Документ `Sale` тут без
- * «Користувачів», тож `postedBy` теж не стає полем. Прийнята таблиця `Log` —
- * ціль лише `keyAttribute`: пов'язаним списком її не називають (Р-UI2-10).
+ * «Користувачів», тож `postedBy` теж не стає полем. Пов'язаним списком називають
+ * лише види з поданням, тож константи й прийнята таблиця `Log` — ціль лише
+ * `keyAttribute`.
  */
 const TARGETS: { file: string; kind: MetadataKind; name: string }[] = [
   ...VARIANTS,
@@ -397,7 +398,7 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
       // Реквізит пов'язаного списку й ключ запиту читання — у чужому об'єкті.
       for (const [name, id] of names.header) {
         const object = { kind: variant.kind, name: variant.name }
-        if (!KIND_REGISTRY[variant.kind].declared) {
+        if (KIND_REGISTRY[variant.kind].presentation === true) {
           expected.push(
             `${HOST} /presentation/form/elements/${related.length}/attribute → ${id}`
           )

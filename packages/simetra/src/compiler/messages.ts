@@ -48,7 +48,7 @@ function interfaceTargetOf(role: string | number | undefined): string {
     case "subsystem.nested":
       return "an object of kind Subsystem"
     case "presentation.relatedObject":
-      return "an object with storage that the client catalog holds (not a CustomTable)"
+      return "a catalog or a document (a related list shows only a kind with presentation)"
     default:
       return "an object with storage (a table)"
   }
@@ -60,7 +60,7 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
     case "subsystem.nested":
       return "об'єкт виду Subsystem"
     case "presentation.relatedObject":
-      return "об'єкт зі сховищем, який є в клієнтському каталозі (не CustomTable)"
+      return "довідник або документ (пов'язаний список показує лише вид із поданням)"
     default:
       return "об'єкт зі сховищем (таблицею)"
   }

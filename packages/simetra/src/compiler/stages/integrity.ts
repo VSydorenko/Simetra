@@ -120,16 +120,16 @@ const REF_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
 /**
  * Ролі посилань інтерфейсу з обмеженою ціллю (доповнення до задачі 7 блоку
  * UI-1): вкладена підсистема — `Subsystem`, запит читання й пов'язаний
- * список — об'єкт зі сховищем, якого клієнтський каталог не оминає.
+ * список — об'єкт виду з фактом реєстру `presentation`.
  * Елемент `component` називає компонент лише іменем, тож ціль завжди
  * `InterfaceComponent` і сюди не входить.
  */
 const INTERFACE_TARGET_ROLES: Partial<
-  Record<ReferenceRole, MetadataKind | "storage" | "catalog">
+  Record<ReferenceRole, MetadataKind | "storage" | "presentation">
 > = {
   "subsystem.nested": "Subsystem",
   "component.readQuery": "storage",
-  "presentation.relatedObject": "catalog",
+  "presentation.relatedObject": "presentation",
 }
 
 /** Ролі, чия ціль — регістр, у який документ пише рухи (спека §8.2). */
@@ -689,15 +689,11 @@ function referenceTargetError(
   }
   const interfaceTarget = INTERFACE_TARGET_ROLES[role]
   if (interfaceTarget !== undefined) {
-    // Прийнятої таблиці (`declared`) клієнтський каталог не має, тож
-    // пов'язаному списку нема чого читати (Р-UI2-10); факт `presentation`
-    // знову відкрив би її як ціль.
     const fits =
       interfaceTarget === "storage"
         ? def.materializes === "table"
-        : interfaceTarget === "catalog"
-          ? def.materializes === "table" &&
-            (!def.declared || def.presentation === true)
+        : interfaceTarget === "presentation"
+          ? def.presentation === true
           : target.kind === interfaceTarget
     return fits ? undefined : "interface.target-kind"
   }
