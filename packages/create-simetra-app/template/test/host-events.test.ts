@@ -88,3 +88,43 @@ describe("host.agent-oauth-revoke", () => {
     ])
   })
 })
+
+describe("host.oauth-link-refused", () => {
+  it("journals the provider id only when the link guard refuses", async () => {
+    const { authOptions } = await import("../src/server/auth")
+    const options = authOptions(
+      {} as never,
+      "http://localhost:3000",
+      "secret",
+      { signUp: "closed", password: false, emailCode: false, providers: [] },
+      undefined
+    )
+    const result = await options.user.validateUserInfo(
+      {
+        user: { id: "user-1", email: "someone@example.test" },
+        source: {
+          action: "link-account",
+          method: "oauth",
+          oauth: { providerId: "google" },
+        },
+      },
+      {
+        context: {
+          internalAdapter: {
+            findAccounts: () => Promise.resolve([{ providerId: "google" }]),
+          },
+        },
+      } as never
+    )
+    expect(result?.error).toBe("oauth_provider_already_linked")
+    expect(journal.named("host.oauth-link-refused")).toMatchObject([
+      {
+        SeverityText: "WARN",
+        Attributes: {
+          "attributes.provider_id": "google",
+        },
+      },
+    ])
+    expect(JSON.stringify(journal.lines)).not.toContain("example.test")
+  })
+})

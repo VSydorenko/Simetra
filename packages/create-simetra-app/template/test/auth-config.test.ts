@@ -235,20 +235,55 @@ describe("Better Auth config (host-template.md «Сесія й claims»)", () =>
     }
   )
 
-  it("validateUserInfo leaves sign-in and account linking to the library", async () => {
-    for (const action of ["sign-in", "link-account"] as const) {
-      expect(
-        await options.user.validateUserInfo({
-          user: { emailVerified: false },
+  // Охоронець читає облікові записи користувача з контексту маршруту
+  const linkContext = (providers: string[]) =>
+    ({
+      context: {
+        internalAdapter: {
+          findAccounts: () =>
+            Promise.resolve(providers.map((providerId) => ({ providerId }))),
+        },
+      },
+    }) as never
+
+  it("validateUserInfo leaves sign-in to the library", async () => {
+    expect(
+      await options.user.validateUserInfo(
+        {
+          user: { id: "u", emailVerified: false },
           source: {
-            action,
+            action: "sign-in",
             method: "oauth",
             oauth: { providerId: "google" },
           },
-        })
-      ).toBeUndefined()
-    }
+        },
+        linkContext(["google"])
+      )
+    ).toBeUndefined()
   })
+
+  it.each([
+    ["google", [], undefined],
+    ["google", ["credential"], undefined],
+    ["google", ["google"], "oauth_provider_already_linked"],
+    ["github", ["google"], undefined],
+  ])(
+    "validateUserInfo on link-account to %s with accounts %j gives %s",
+    async (providerId, accounts, code) => {
+      const result = await options.user.validateUserInfo(
+        {
+          user: { id: "u", emailVerified: true },
+          source: {
+            action: "link-account",
+            method: "oauth",
+            oauth: { providerId },
+          },
+        },
+        linkContext(accounts)
+      )
+      expect(result?.error).toBe(code)
+    }
+  )
 
   it("runs background tasks through the template defer", () => {
     expect(options.advanced.backgroundTasks.handler).toBe(defer)

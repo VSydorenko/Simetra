@@ -210,6 +210,7 @@ dev-check` над тим самим DSN ([глосарій](../GLOSSARY.md) «Б
 | `host.deferred` | `error` | збій відкладеного завдання `defer` |
 | `host.signals-key` | `warn` | ключі сигналів у перехідній фазі чи з вадою (`attributes.problem`) |
 | `host.route-error` | `error` | помилка збігу маршруту під SSR |
+| `host.oauth-link-refused` | `warn` | охоронець прив'язки відмовив: користувач уже має обліковий запис цього провайдера (`attributes.provider_id`) |
 
 Виклик інструмента агента — подія `agent.call` (опція `diagnostics` MCP-входу;
 типово `defaultSink`).

@@ -12,6 +12,7 @@ import {
   type OAuthProviderSettings,
 } from "./config"
 import { defer } from "./defer"
+import { journal } from "./journal"
 import type { MailTransport } from "./mail"
 import { mailTransport } from "./mail-dev"
 import { sendCodeSlot } from "./sign-in-code-slot"
@@ -165,12 +166,42 @@ export function authOptions(
     socialProviders: socialProviders(settings),
     user: {
       // Запис з неперевіреною адресою не створює жоден спосіб (І-8): виклик —
-      // у `createUser` (`db/internal-adapter.mjs`). Лише створення: `sign-in` і
-      // `link-account` несуть дані провайдера, а не новий запис
-      validateUserInfo: ({ user, source }) =>
-        source.action === "create-user" && user.emailVerified !== true
-          ? { error: "email_not_verified" }
-          : undefined,
+      // у `createUser` (`db/internal-adapter.mjs`). Охоронець прив'язки (спека
+      // маршруту на postgres §5.4): неявна прив'язка не додає другий обліковий
+      // запис того самого провайдера користувачу, що вже його має, — інакше
+      // перевикористана адреса домену впускала б нового власника під старий
+      // `id`. Виклик на `link-account` — до `linkAccount`
+      // (`oauth2/link-account.mjs`); `sign-in` несе вже прив'язаний запис
+      validateUserInfo: async (data, ctx) => {
+        const { user, source } = data
+        if (source.action === "create-user")
+          return user.emailVerified !== true
+            ? { error: "email_not_verified" }
+            : undefined
+        const providerId = source.oauth?.providerId
+        if (source.action !== "link-account" || providerId === undefined)
+          return undefined
+        // `link-account` завжди несе id наявного користувача; без нього
+        // перевірити нічого — відмова (виняток бібліотека робить `403`)
+        if (user.id === undefined)
+          throw new Error("link-account without a user id")
+        const accounts = await ctx.context.internalAdapter.findAccounts(user.id)
+        if (!accounts.some((account) => account.providerId === providerId))
+          return undefined
+        // Подія без значень: лише ідентифікатор провайдера; не з транзакції
+        journal().host(
+          "host.oauth-link-refused",
+          "warn",
+          { attributes: { provider_id: providerId } },
+          undefined,
+          ctx.request
+        )
+        return {
+          error: "oauth_provider_already_linked",
+          errorDescription:
+            "The user already has an account of this provider. Implicit linking never adds a second one; sign in with the account that is already linked. (oauth_provider_already_linked)",
+        }
+      },
     },
     // Слот надсилання коду на адресу (Р-D5-6): маршрут без способу `email-code`
     // не існує, тож хук на ньому просто не спрацьовує
