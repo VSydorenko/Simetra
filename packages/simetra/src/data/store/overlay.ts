@@ -299,12 +299,6 @@ export interface JournalInspection {
   readonly erased: boolean
 }
 
-/** The row of an `ok` answer to an own `run` (`undefined` — none), and its epoch. */
-interface OwnAnswer {
-  readonly row: ServerRow | undefined
-  readonly epoch: Extract<CoreRunResult, { ok: true }>["epoch"]
-}
-
 /**
  * One attempt of a mutation: one `run` (`client-write.md` «Спроба й write-back»), plus at most one more after
  * a version refusal (the retry of the version path) under the same
@@ -347,7 +341,13 @@ interface Attempt {
    * attempt waits for the re-read of the section before it settles (`client-write.md`
    * «Спроба й write-back»); the row is written in the `commit` of that settle.
    */
-  ran: (OwnAnswer & { readonly prior: Values | undefined }) | undefined
+  ran:
+    | {
+        readonly row: ServerRow | undefined
+        readonly epoch: Extract<CoreRunResult, { ok: true }>["epoch"]
+        readonly prior: Values | undefined
+      }
+    | undefined
   /** The status of the mutation once it is outside the journal. */
   readonly outside: Outside
   /** The attempt was handed to `source.run` at least once; never reset. */
@@ -1688,15 +1688,12 @@ export function createOverlay(deps: {
       return
     }
     if (entry.delta !== undefined) {
-      ranDelta(entry, attempt, { row, epoch: result.epoch })
+      ranDelta(entry, attempt, result, row)
       return
     }
     if (entry.action === "create") {
       const ran = commit((writer) => {
-        const shown = settleCreate(writer, entry, attempt, {
-          row,
-          epoch: result.epoch,
-        })
+        const shown = settleCreate(writer, entry, attempt, result, row)
         // Запис рядка й зняття мутації — одне сповіщення (`client-write.md` «Спроба й write-back»).
         leave(entry, "committed")
         attempt.resolve({ ok: true, rows: [shown] })
@@ -1847,9 +1844,9 @@ export function createOverlay(deps: {
     writer: Writer,
     entry: JournalEntry,
     attempt: Attempt,
-    answer: OwnAnswer | undefined
+    answer?: Extract<CoreRunResult, { ok: true }>,
+    row?: ServerRow
   ): ServerRow | undefined {
-    const row = answer?.row
     // Корінь з відомим id: виняток бар'єра скоупу R — до write-back, щоб
     // рядок R не судив знімок, у якого R ще немає (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня»). Ключ
     // винятку — ключ рядка відповіді; без рядка — id єдиної зміни `create`
@@ -2019,8 +2016,7 @@ export function createOverlay(deps: {
     // старті (відмова без транспорту), тож ключ звільняється після неї.
     const marks = policy.stale && !local
     commit((writer) => {
-      if (entry.action === "create")
-        settleCreate(writer, entry, attempt, undefined)
+      if (entry.action === "create") settleCreate(writer, entry, attempt)
       unlease(attempt)
       entry.state = policy.state as MutationState
       entry.error = error
@@ -2446,14 +2442,15 @@ export function createOverlay(deps: {
   function ranDelta(
     entry: JournalEntry,
     attempt: Attempt,
-    { row, epoch }: OwnAnswer
+    result: Extract<CoreRunResult, { ok: true }>,
+    row: ServerRow | undefined
   ) {
     // Версія шапки, яку записала дельта (`client-write.md` «Черга ключа запису й доказ бази»).
     entry.writtenVersion = row?.version
     // Рядок шапки чекає осідання: запис підтвердженого рядка й зняття
     // мутації — одне сповіщення (`client-write.md` «Спроба й write-back»), тож до нього кадр показує
     // старий рядок з `pending`, а не рядок `run` з мутацією в журналі.
-    const answer = { row, epoch, prior: storedValues(entry) }
+    const answer = { row, epoch: result.epoch, prior: storedValues(entry) }
     const ran = commit(() => {
       attempt.ran = answer
       waitSection(entry, attempt)
