@@ -8,10 +8,10 @@
 
 | Копія | Де | Закрито |
 | --- | --- | --- |
-| доставка з поглинанням збою приймача | MCP-вхід (приватний `emit`), план `host()` шаблону | `emitDiagnostic` (Р-Ж4-15) |
-| розбір `traceparent` у поля події | шаблон не мав доступу до T3 `parsedRequest` | `contextFieldsOf` (Р-Ж4-16) |
-| основа події (`schema`, `eventId`, `time`, `source`) | T3 `eventBase`, MCP `callRecord`, шаблон `ownEvent` | `diagnosticEventBase` (Р-Ж4-17) |
-| `actor` агента | приватна `actorOf` MCP-входу | `diagnosticActorOf` (Р-Ж4-17) |
+| доставка з поглинанням збою приймача | MCP-вхід (приватний `emit`), план `host()` шаблону | `emitDiagnostic` |
+| розбір `traceparent` у поля події | шаблон не мав доступу до T3 `parsedRequest` | `contextFieldsOf` |
+| основа події (`schema`, `eventId`, `time`, `source`) | T3 `eventBase`, MCP `callRecord`, шаблон `ownEvent` | `diagnosticEventBase` |
+| `actor` агента | приватна `actorOf` MCP-входу | `diagnosticActorOf` |
 
 Раніше правило доставки правили в кожному блоці журналу: #368, #874, #875, #896.
 
@@ -69,4 +69,4 @@
 
 ## Джерела
 
-Код гілки `issue-876-zh4` (HEAD b5301b463): `packages/simetra/src/server/call-scope.ts`, `server/default-sink.ts`, `server/runtime.ts`, `shell/mcp/entry.ts`, `data/runtime/runtime.ts`, `data/store/overlay.ts`, `eslint.tier-zones.js`; шаблон `src/server/journal.ts`. Спека «Хост» §5.5–§5.6, «Сервер» §5.1–§5.2. Журнал виконання блоку Ж4 (sdd, поза git).
+Код гілки `issue-876-zh4` (HEAD b5301b463): `packages/simetra/src/server/call-scope.ts`, `server/default-sink.ts`, `server/runtime.ts`, `shell/mcp/entry.ts`, `data/runtime/runtime.ts`, `data/store/overlay.ts`, `eslint.tier-zones.js`; шаблон `src/server/journal.ts`. Спека «Хост» §5.5–§5.6, «Сервер» §5.1–§5.2.
