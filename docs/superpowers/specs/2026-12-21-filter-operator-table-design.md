@@ -62,11 +62,12 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 | `allows`, `sortable` | прибрано | таблиця §5.1 |
 | `WeakMap` `infos` | прибрано | ядро вже тримає `ObjectState.info`; `receiver.ts` бере його |
 | `checkKnown` і `data.unsupported-predicate` | T4 | код каналу T4 |
-| `evaluateFilter` і `WeakMap` `compiled` | T4 | сигнали судять той самий фільтр на кожен рядок |
+| `compileViewFilter` і `WeakMap` `compiled` | T4 | єдиний вхід T4 до обчислювача: його беруть `forms.ts` і `evaluateFilter`; мемоїзація — бо сигнали судять той самий фільтр на кожен рядок |
+| `evaluateFilter` | T4 | суд одного рядка для сигналів, через `compileViewFilter` |
 | `checkFilterBudget` | T4 | keyset-умова вікна; межа перед `checkKnown` |
 | `nullableOf` | T4 | потрібна лише keyset-умові вікна |
 
-T0 відмовляє на невідоме поле, оператор чи вузол так само, як будівник T3: `command.invalid` зі шляхом. Порядок у T4: мемоїзована умова → `checkFilterBudget` → `checkKnown` (`data.unsupported-predicate`) → `compileFilter` T0. Межа йде першою, бо `checkKnown` рекурсивний і власної межі не має. Реекспорту T0 з `data/store/filter.ts` немає.
+T0 відмовляє на невідоме поле, оператор чи вузол так само, як будівник T3: `command.invalid` зі шляхом. Порядок у `compileViewFilter`: мемоїзована умова → `checkFilterBudget` → `checkKnown` (`data.unsupported-predicate`) → `compileFilter` T0. Межа йде першою, бо `checkKnown` рекурсивний і власної межі не має. Реекспорту T0 з `data/store/filter.ts` немає.
 
 T0 лишається без залежностей: `Intl` і `TextEncoder` — глобалі стандарту, а не Node API чи пакети.
 
