@@ -345,8 +345,8 @@ export function takeSection(
 
 /**
  * Deterministic generator for the pinned runs of the model: mulberry32 by
- * default, an LCG started from `seed` (`seed * 2654435761`, as the replay of #897
- * counts it) when a number is given.
+ * default, an LCG started from `seed` (`seed * 2654435761`, as
+ * `absence-epoch-replay.test.ts` counts it) when a number is given.
  */
 export const seededRandom = (seed: boolean | number = true) => {
   if (typeof seed === "number") {
