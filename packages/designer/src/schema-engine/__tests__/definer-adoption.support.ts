@@ -26,11 +26,19 @@ import {
 } from "simetra/schema"
 import { createApplyDatabase } from ".."
 import { extractWithExecuteFacts } from "../pg-delta/adapter"
-import { withRoles } from "../../../../simetra/src/compiler/__tests__/fixtures/rights"
+import { uuid } from "../../../../simetra/src/compiler/__tests__/helpers"
+import {
+  catalog,
+  USERS_FILE,
+  withRoles,
+} from "../../../../simetra/src/compiler/__tests__/fixtures/rights"
 import {
   DOCS_GRANT,
   POLICY_FUNCTION,
+  POLICY_SHELL,
+  POLICY_SQL,
   READ_POLICY,
+  policyFiles,
 } from "../../../../simetra/src/compiler/__tests__/fixtures/policy-function"
 import {
   superuserClient,
@@ -722,6 +730,94 @@ export function describeDefinerAdoption(): void {
             ])
           },
           onlyProject()
+        )
+      }
+    )
+
+    // Те саме на `postgres`: актор — `simetra.current_user_id()`, яку дає шар
+    // «Користувачів», а друга роль політик — роль команд. `executeGrants`
+    // відкликає лише ролі API, тож її `EXECUTE` прибирає сама ACL-різниця
+    // двигуна. DB-рівень, бо предмет — живий ACL після застосування
+    it.skipIf(testProvider() !== "postgres")(
+      "postgres: adoption compiles with an empty plan; removing the last caller policy of the command role revokes its EXECUTE",
+      async () => {
+        const command = PLATFORM_ROLES.command
+        const policyFunction = `CREATE FUNCTION public.f() RETURNS SETOF uuid LANGUAGE sql ${POLICY_SHELL} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE m.user_id = (SELECT simetra.current_user_id()) $$;`
+        const sql = [
+          DOCS_GRANT(API.user),
+          DOCS_GRANT(command),
+          policyFunction,
+          READ_POLICY(API.user),
+          READ_POLICY(command, { name: "docs_command_read" }),
+          "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
+          `GRANT EXECUTE ON FUNCTION public.f() TO "${API.user}", "${command}";`,
+        ].join("\n")
+        // Таблиці вже оголошено в теці: «Користувачі» — вид, тож база має
+        // подання міток `simetra.kind_labels`, і нова таблиця дописала б його —
+        // план після прийому не був би порожній. Приймаються функція, політики
+        // й гранти
+        const existing = new Map([
+          ...policyFiles(""),
+          ...onlyProject(),
+          [
+            USERS_FILE,
+            JSON.stringify(
+              catalog(uuid(6003), "Users", "users", {
+                role: "users",
+                scope: "none",
+              })
+            ),
+          ],
+        ])
+        existing.delete(POLICY_SQL)
+        await inAdoptedTarget(
+          sql,
+          async (ctx) => {
+            const adopted = await adopt(ctx, ctx.existing)
+            expect(errors(adopted.diagnostics)).toEqual([])
+            const kept = await compiledFolder(adopted.files)
+            expect(kept.errors).toEqual([])
+            expect(await comparison(ctx.target, kept.model!)).toMatchObject({
+              empty: true,
+              actions: [],
+            })
+            expect(await executeAcl(ctx.target.url, "public.f()")).toEqual(
+              [API.user, command].sort()
+            )
+            // З теки зникає політика ролі команд: її оператор і запис боргу
+            const policy = "policy:public.docs.docs_command_read"
+            const statement = /CREATE POLICY "?docs_command_read"?[^;]*;\n?/
+            const files = new Map(adopted.files)
+            const [file, text] = [...files].find(([, t]) => statement.test(t))!
+            files.set(file, text.replace(statement, ""))
+            const debt = JSON.parse(files.get("sql-debt.json")!) as {
+              units: string[]
+            }
+            expect(debt.units).toContain(policy)
+            files.set(
+              "sql-debt.json",
+              JSON.stringify({
+                ...debt,
+                units: debt.units.filter((u) => u !== policy),
+              })
+            )
+            const removed = await compiledFolder(files)
+            expect(removed.errors).toEqual([])
+            const { actions } = await comparison(ctx.target, removed.model!)
+            // Дозвіл просить лише видалення політики
+            await apply(ctx.target, removed.model!, [
+              'DROP POLICY "docs_command_read" ON "public"."docs"',
+            ])
+            expect(await executeAcl(ctx.target.url, "public.f()")).toEqual([
+              API.user,
+            ])
+            // Після живого ACL: інакше звірка тексту плану впала б першою
+            expect([...actions].sort()).toEqual([
+              'DROP POLICY "docs_command_read" ON "public"."docs"',
+              `REVOKE ALL ON FUNCTION "public"."f"() FROM "${command}"`,
+            ])
+          },
+          existing
         )
       }
     )
