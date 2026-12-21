@@ -164,7 +164,7 @@ beforeEach(() => {
   fileStore.mockReset().mockImplementation(() => store)
   verifySession.mockReset().mockResolvedValue(USER)
   checkUpload.mockReset().mockResolvedValue(LIMITS)
-  attachFile.mockReset().mockResolvedValue({ ok: true })
+  attachFile.mockReset().mockResolvedValue({ rows: [null], changes: [] })
   getRuntime.mockReset().mockResolvedValue({ withRequest: () => runtimeView })
 })
 afterEach(() => {
@@ -509,6 +509,29 @@ describe("upload: attach window (І11)", () => {
   })
 })
 
+describe("upload: attach window through the session re-check (І11)", () => {
+  it("deletes the bytes when the window runs out during the re-check", async () => {
+    vi.stubEnv("SIMETRA_FILES_ATTACH_WINDOW_SECONDS", "1")
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const gate: (() => void)[] = []
+    // Друга перевірка сесії відповідає вже після вікна
+    verifySession
+      .mockResolvedValueOnce(USER)
+      .mockImplementationOnce(
+        () => new Promise((resolve) => gate.push(() => resolve(USER)))
+      )
+    const pending = fetch(upload())
+    await until(() => gate.length === 1)
+    await vi.advanceTimersByTimeAsync(1000)
+    gate[0]!()
+    const response = await pending
+    expect(response.status).toBe(408)
+    expect(store.calls.del).toEqual([store.calls.put[0]!.key])
+    expect(store.objects.size).toBe(0)
+    expect(attachFile).not.toHaveBeenCalled()
+  })
+})
+
 describe("upload: host limits (І13)", () => {
   it("answers 503 to the N+1-th upload of a user before its body", async () => {
     vi.stubEnv("SIMETRA_FILES_CONCURRENT_UPLOADS", "1")
@@ -601,7 +624,7 @@ describe("upload: host limits (І13)", () => {
       arrange()
       expect((await fetch(upload())).status).toBe(status)
       store.put = memoryStore().put
-      attachFile.mockReset().mockResolvedValue({ ok: true })
+      attachFile.mockReset().mockResolvedValue({ rows: [null], changes: [] })
       verifySession.mockReset().mockResolvedValue(USER)
       expect((await fetch(upload())).status).toBe(201)
     }

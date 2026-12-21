@@ -251,61 +251,67 @@ export async function handleFileUpload(request: Request): Promise<Response> {
         expired = true
         abort(new WindowExpired())
       }, fileLimits().attachWindowMs)
-      let size: number
+      // Вікно — від початку `put` до `attachFile` (Р-ПГ5Б-12): таймер живе й
+      // під час повторної перевірки сесії, а знімається перед `attachFile`, щоб
+      // обрив не влучив у вже прочитаний потік посеред запису рядка
       try {
-        ;({ size } = await store.put(key, guarded.readable, {
-          contentType,
-          maxBytes: limits.maxBytes,
-          instance: limits.instance,
-        }))
-      } catch (error) {
+        let size: number
+        try {
+          ;({ size } = await store.put(key, guarded.readable, {
+            contentType,
+            maxBytes: limits.maxBytes,
+            instance: limits.instance,
+          }))
+        } catch (error) {
+          if (expired) {
+            await removeBytes(store, key, request)
+            return routeRefusal(request, 408, "file-window-expired")
+          }
+          if (error instanceof FileStoreError && error.reason === "too-large") {
+            return routeRefusal(request, 413, "file-too-large")
+          }
+          throw error
+        }
+        // Сесію відкликали за час `put`: рядка під нею не створюємо. Збій
+        // перевірки теж лишає байти без рядка, тож вони видаляються
+        let again: Awaited<ReturnType<typeof guardRequest>>
+        try {
+          again = await guardRequest(request)
+        } catch (error) {
+          await removeBytes(store, key, request)
+          throw error
+        }
+        if (!again.ok || again.claims.sub !== guard.claims.sub) {
+          await removeBytes(store, key, request)
+          return again.ok
+            ? routeRefusal(request, 401, "unauthenticated")
+            : again.response
+        }
+        clearTimeout(timer)
         if (expired) {
           await removeBytes(store, key, request)
           return routeRefusal(request, 408, "file-window-expired")
         }
-        if (error instanceof FileStoreError && error.reason === "too-large") {
-          return routeRefusal(request, 413, "file-too-large")
+        try {
+          await runtime.attachFile(again.claims, {
+            object: ref,
+            scope: header.scope,
+            id,
+            name: header.name,
+            ...(header.fields === undefined ? {} : { fields: header.fields }),
+            size,
+            contentType,
+          })
+        } catch (error) {
+          // Лише `not_applied` доводить, що рядка немає (§8.2 крок 5); за
+          // `applied` і `unknown` байти лишаються звірці
+          if (thrownFate(error) === "not_applied") {
+            await removeBytes(store, key, request)
+          }
+          return attachFailure(runtime.catalog, error, requestId)
         }
-        throw error
       } finally {
         clearTimeout(timer)
-      }
-      if (expired) {
-        await removeBytes(store, key, request)
-        return routeRefusal(request, 408, "file-window-expired")
-      }
-      // Сесію відкликали за час `put`: рядка під нею не створюємо. Збій
-      // перевірки теж лишає байти без рядка, тож вони видаляються
-      let again: Awaited<ReturnType<typeof guardRequest>>
-      try {
-        again = await guardRequest(request)
-      } catch (error) {
-        await removeBytes(store, key, request)
-        throw error
-      }
-      if (!again.ok || again.claims.sub !== guard.claims.sub) {
-        await removeBytes(store, key, request)
-        return again.ok
-          ? routeRefusal(request, 401, "unauthenticated")
-          : again.response
-      }
-      try {
-        await runtime.attachFile(again.claims, {
-          object: ref,
-          scope: header.scope,
-          id,
-          name: header.name,
-          ...(header.fields === undefined ? {} : { fields: header.fields }),
-          size,
-          contentType,
-        })
-      } catch (error) {
-        // Лише `not_applied` доводить, що рядка немає (§8.2 крок 5); за
-        // `applied` і `unknown` байти лишаються звірці
-        if (thrownFate(error) === "not_applied") {
-          await removeBytes(store, key, request)
-        }
-        return attachFailure(runtime.catalog, error, requestId)
       }
       return Response.json(
         { ok: true, id, requestId },
