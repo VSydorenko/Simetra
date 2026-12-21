@@ -734,6 +734,7 @@ export function describeAdoptionFromScratch(): void {
               .find((text) => text.includes("docs_own"))
           }
         )
+        expect(printed, "the reversed policy file").toBeDefined()
         expect(printed).toMatch(
           /SELECT simetra\.current_user_id\(\) AS current_user_id\)/
         )
