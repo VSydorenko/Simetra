@@ -390,14 +390,18 @@ describe("consumer lint", () => {
         await expectAllowed("outside", file, code)
   })
 
-  it("keeps the temporary outside-import ignores to the files they name", async () => {
+  // Винятків немає (задача 4 плану #974 зняла тимчасовий перелік): файли, які
+  // він називав, підлягають правилу так само, як будь-який інший
+  it("has no outside-import exception, the formerly exempt files included", async () => {
     const code = use("../../../simetra/test/support")
-    await expectAllowed("outside", "test/seed.db.test.ts", code)
-    await expectRefused(
-      "outside",
-      "test/seed2.db.test.ts",
-      code,
-      "template.outside-import"
-    )
+    for (const file of [
+      "test/agent-oauth-helpers.ts",
+      "test/auth-options.test.ts",
+      "test/dev-user.db.test.ts",
+      "test/seed.db.test.ts",
+      "test/self-sign-up.db.test.ts",
+      "test/sign-in-code.db.test.ts",
+    ])
+      await expectRefused("outside", file, code, "template.outside-import")
   })
 })

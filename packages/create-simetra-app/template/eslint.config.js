@@ -154,22 +154,6 @@ const noOutsideImport = {
   },
 }
 
-// Тимчасовий виняток (до задачі 4 плану #974): ці тести ще імпортують
-// монорепо відносними шляхами; задача 4 переносить їх і знімає список
-const OUTSIDE_IMPORT_PENDING = {
-  "test/agent-oauth-helpers.ts":
-    "стенд імпортує designer/src і simetra/test/support монорепо",
-  "test/auth-options.test.ts":
-    "звіряє authSchemaOptions із simetra/test/db/better-auth",
-  "test/dev-user.db.test.ts":
-    "імпортує designer/src і simetra/test/support монорепо",
-  "test/seed.db.test.ts": "імпортує simetra/test/support монорепо",
-  "test/self-sign-up.db.test.ts":
-    "імпортує scripts/lib монорепо і simetra/test/support",
-  "test/sign-in-code.db.test.ts":
-    "імпортує designer/src і simetra/test/support монорепо",
-}
-
 const IN_PROCESS = {
   // Ключ-ідентифікатор, рядок (зокрема обчислюваний доступ) і шаблонний літерал
   selector:
@@ -305,7 +289,6 @@ export default defineConfig([
   },
   {
     files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
-    ignores: Object.keys(OUTSIDE_IMPORT_PENDING),
     plugins: { template: { rules: { "no-outside-import": noOutsideImport } } },
     rules: { "template/no-outside-import": "error" },
   },
