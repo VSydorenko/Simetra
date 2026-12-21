@@ -21,9 +21,10 @@ vi.mock("../src/server/runtime", () => ({
   serverHash: "hash",
   getRuntime: async () => {
     const catalog = runtimeCatalogSchema.parse(generatedCatalog)
-    // Прапорець каталогу, яким компілятор позначає проєкт з видами скоупу
+    // Прапорець каталогу, яким компілятор позначає проєкт з видами скоупу: його
+    // задає кейс, а не метадані шаблону
     const runtime: Record<string, unknown> = {
-      catalog: state.scopeKinds ? { ...catalog, scopeKinds: true } : catalog,
+      catalog: { ...catalog, scopeKinds: state.scopeKinds },
       ...runtimeStub,
       // Вид на виклик (`withRequest`) зберігає ті самі підміни
       withRequest: () => runtime,
@@ -125,20 +126,22 @@ describe("the MCP entry of the server entry", () => {
     )
   })
 
-  it.each([
-    ["the scope kinds flag", true],
-    ["no scope kinds", false],
-  ])(
-    "the token port requires a pin by the catalog of the runtime (%s)",
-    async (_name, scopeKinds) => {
-      state.scopeKinds = scopeKinds
-      const response = await (
-        await entry()
-      ).fetch(new Request(`${ORIGIN}/.well-known/oauth-protected-resource/mcp`))
-      expect(response.status).toBe(200)
-      expect(state.requiresTenant).toEqual([scopeKinds])
-    }
-  )
+  const prm = () =>
+    entry().then((e) =>
+      e.fetch(new Request(`${ORIGIN}/.well-known/oauth-protected-resource/mcp`))
+    )
+
+  it("the token port requires no pin when the catalog has scopeKinds false", async () => {
+    state.scopeKinds = false
+    expect((await prm()).status).toBe(200)
+    expect(state.requiresTenant).toEqual([false])
+  })
+
+  it("the token port requires a pin when the catalog has scopeKinds true", async () => {
+    state.scopeKinds = true
+    expect((await prm()).status).toBe(200)
+    expect(state.requiresTenant).toEqual([true])
+  })
 
   it("gives the MCP result the requestId of the boundary, not a client value", async () => {
     state.accept = true

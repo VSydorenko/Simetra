@@ -73,7 +73,12 @@ const INPUT_SENTINEL = "input-sentinel-9e07"
 type Era = "legacy" | "modern"
 const ERAS: Era[] = ["legacy", "modern"]
 
-const runtimeCatalog = runtimeCatalogSchema.parse(generatedCatalog)
+// `scopeKinds: false` явно, а не з метаданих шаблону: порт стенду має
+// `requiresTenant: false`, тож каталог не вимагає закріплення, а відмову дає лише порт
+const runtimeCatalog = {
+  ...runtimeCatalogSchema.parse(generatedCatalog),
+  scopeKinds: false,
+}
 
 beforeAll(async () => {
   stand = await startStand()
@@ -126,7 +131,7 @@ beforeAll(async () => {
     return withAgentEntry(app, async () => (request) => entry.fetch(request))
   }
   mcp = over(port)
-  // Каталог шаблону без видів скоупу, тож адаптер закріплення не вимагає:
+  // Каталог тесту з `scopeKinds: false`, тож адаптер закріплення не вимагає:
   // відмову дає лише порт
   pinnedMcp = over(
     createVerifyAgentToken({ provider, pool: stand.pool, requiresTenant: true })
