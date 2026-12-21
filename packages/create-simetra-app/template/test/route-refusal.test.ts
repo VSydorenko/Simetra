@@ -21,6 +21,13 @@ describe("routeRefusal", () => {
     ["session-changed", 401],
     ["unavailable", 503],
     ["files-not-configured", 404],
+    ["file-forbidden", 403],
+    ["file-header-invalid", 400],
+    ["file-encoding-not-allowed", 415],
+    ["file-type-not-allowed", 415],
+    ["file-too-large", 413],
+    ["files-busy", 503],
+    ["file-window-expired", 408],
     ["internal", 500],
   ] as const)(
     "%s: body with reason, message and requestId, Request-Id header",

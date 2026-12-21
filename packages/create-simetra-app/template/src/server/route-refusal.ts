@@ -24,6 +24,20 @@ const MESSAGES = {
     "Signal tokens are unavailable: there is no signing key, or no mature key during a key rotation. Retry later; if it persists, the operator checks the signal keys. (unavailable)",
   "files-not-configured":
     "File storage is not configured: this route needs the S3 variables, and none of them is set. Set SIMETRA_S3_ENDPOINT, SIMETRA_S3_BUCKET, SIMETRA_S3_ACCESS_KEY_ID, SIMETRA_S3_SECRET_ACCESS_KEY and SIMETRA_S3_REGION together, or run `pnpm db:dev up --files` in development. (files-not-configured)",
+  "file-forbidden":
+    "The upload is not allowed: the object in the path must be the UUID of a catalog with file storage, and the user needs the create right in the scope with room left in its storage quota. Check the object id, the scope and the user's rights. (file-forbidden)",
+  "file-header-invalid":
+    "The X-Simetra-File header is invalid: it must be base64url (at most 8192 characters) of a JSON object with a string name and optional scope and fields, and nothing else; the server generates the row id. Encode the metadata in this form and repeat the upload. (file-header-invalid)",
+  "file-encoding-not-allowed":
+    "The upload body is encoded: the route counts the raw bytes against the object's size limit, so only the identity Content-Encoding is accepted. Send the file bytes uncompressed. (file-encoding-not-allowed)",
+  "file-type-not-allowed":
+    "The Content-Type of the upload is not accepted by the object: the type must be one of the object's storage media types, written as type/subtype. Send the file with an accepted Content-Type. (file-type-not-allowed)",
+  "file-too-large":
+    "The file is larger than the object accepts: the body may not exceed the maxBytes of the object's storage. Send a smaller file. (file-too-large)",
+  "files-busy":
+    "The server is busy with other uploads: the number of concurrent uploads per user and the upload buffer of the process are limited. Wait for your other uploads to finish and retry. (files-busy)",
+  "file-window-expired":
+    "The upload took too long: the file row must be created within the attach window after the bytes start to arrive, and the stored bytes were removed. Retry the upload over a faster connection or with a smaller file. (file-window-expired)",
   internal:
     "The server failed to handle the request: the failure is in the journal under this requestId. Retry later, or give the requestId to the operator. (internal)",
 } as const
