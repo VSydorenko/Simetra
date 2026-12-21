@@ -324,6 +324,28 @@ describe("upload: rights to write bytes (І3)", () => {
   )
 })
 
+describe("upload: a runtime refusal of checkUpload", () => {
+  it.each([
+    ["command.unavailable", 503],
+    ["command.invalid", 400],
+  ] as const)(
+    "answers %s by the shared code table, before the body",
+    async (code, status) => {
+      checkUpload.mockRejectedValue(new CommandFailure({ code }))
+      const { body, state } = countedBody()
+      const response = await fetch(upload({ body }))
+      expect(response.status).toBe(status)
+      expect(await response.json()).toEqual({
+        ok: false,
+        error: { code },
+        requestId: response.headers.get("request-id"),
+      })
+      expect(state.pulls).toBe(0)
+      expect(store.calls.put).toEqual([])
+    }
+  )
+})
+
 describe("upload: body bound (І4)", () => {
   it("answers 413 for a Content-Length over maxBytes before the body", async () => {
     const { body, state } = countedBody(MAX + 1)
@@ -1121,6 +1143,20 @@ describe("read", () => {
       expect(await response.json()).toEqual({
         ok: false,
         error: { code: "command.rejected" },
+        requestId: response.headers.get("request-id"),
+      })
+      expect(store.calls.get).toEqual([])
+    })
+
+    it("answers 503 to command.unavailable of the read", async () => {
+      read.mockRejectedValue(
+        new CommandFailure({ code: "command.unavailable" })
+      )
+      const response = await fetch(download())
+      expect(response.status).toBe(503)
+      expect(await response.json()).toEqual({
+        ok: false,
+        error: { code: "command.unavailable" },
         requestId: response.headers.get("request-id"),
       })
       expect(store.calls.get).toEqual([])

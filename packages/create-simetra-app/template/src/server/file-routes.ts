@@ -174,10 +174,24 @@ export async function handleFileUpload(request: Request): Promise<Response> {
     if (object === undefined)
       return routeRefusal(request, 403, "file-forbidden")
     const ref = { kind: object.kind, name: object.name }
-    const limits = await runtime.checkUpload(guard.claims, {
-      object: ref,
-      scope: header.scope,
-    })
+    let limits: Awaited<ReturnType<typeof runtime.checkUpload>>
+    try {
+      limits = await runtime.checkUpload(guard.claims, {
+        object: ref,
+        scope: header.scope,
+      })
+    } catch (error) {
+      // Відмова рантайму до запису — за таблицею статусів (`unavailable` —
+      // 503, а не 500); без долі: `checkUpload` нічого не пише. Відсутню
+      // сесію відповідає зовнішній `catch`, як і на решті кроків
+      if (
+        error instanceof CommandFailure &&
+        error.error.code !== "command.unauthenticated"
+      ) {
+        return commandFailureResponse(runtime.catalog, error, requestId)
+      }
+      throw error
+    }
     if (limits === null) return routeRefusal(request, 403, "file-forbidden")
 
     const contentType = contentTypeOf(request)
