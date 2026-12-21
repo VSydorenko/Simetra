@@ -19,7 +19,11 @@ vi.mock("../src/server/auth", () => ({ verifySession }))
 vi.mock("../src/server/runtime", () => ({ getRuntime, serverHash: "hash" }))
 vi.mock("../src/server/files", () => ({ fileStore }))
 
-import { CommandFailure, type RuntimeCatalog } from "simetra/model"
+import {
+  CommandFailure,
+  STORAGE_MAX_BYTES,
+  type RuntimeCatalog,
+} from "simetra/model"
 import {
   createDataHandler,
   FileStoreError,
@@ -97,6 +101,15 @@ function memoryStore() {
       options: { contentType: string; maxBytes: number; instance: string }
     ) {
       calls.put.push({ key, maxBytes: options.maxBytes })
+      // Контракт справжнього `put`: межа поза 1..STORAGE_MAX_BYTES — відмова
+      // до читання
+      if (
+        !Number.isInteger(options.maxBytes) ||
+        options.maxBytes < 1 ||
+        options.maxBytes > STORAGE_MAX_BYTES
+      ) {
+        throw new FileStoreError("bad-limit", "maxBytes out of range")
+      }
       const chunks: Uint8Array[] = []
       let size = 0
       for await (const chunk of body) {
@@ -715,6 +728,28 @@ describe("upload: host limits (І13)", () => {
     expect(response.status).toBe(413)
     expect(await response.json()).toMatchObject({ reason: "file-too-large" })
     expect(store.calls.put).toMatchObject([{ maxBytes: 4 }])
+    expect(store.objects.size).toBe(0)
+    expect(attachFile).not.toHaveBeenCalled()
+  })
+
+  it("stores an empty body declared as Content-Length 0 (Ф2)", async () => {
+    const response = await fetch(
+      upload({ body: new Uint8Array(0), headers: { "content-length": "0" } })
+    )
+    expect(response.status).toBe(201)
+    expect(attachFile).toHaveBeenCalledWith(
+      USER,
+      expect.objectContaining({ size: 0 })
+    )
+    expect([...store.objects.values()].map((b) => b.byteLength)).toEqual([0])
+  })
+
+  it("answers 413 for a body longer than a declared Content-Length 0, no bytes (Ф2)", async () => {
+    const response = await fetch(
+      upload({ body: new Uint8Array(1), headers: { "content-length": "0" } })
+    )
+    expect(response.status).toBe(413)
+    expect(await response.json()).toMatchObject({ reason: "file-too-large" })
     expect(store.objects.size).toBe(0)
     expect(attachFile).not.toHaveBeenCalled()
   })
