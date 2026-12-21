@@ -96,13 +96,31 @@ export async function startStand(): Promise<Stand> {
   // Монтування читає канонічне походження з оточення, як у робочому процесі
   vi.stubEnv("SIMETRA_APP_ORIGIN", ORIGIN)
   const db = await openRunDatabase()
+  // Збій кроку після створення бази закриває вже відкрите й видаляє базу:
+  // стенда ще немає, тож `afterAll` її не прибере
+  const opened: (() => Promise<void>)[] = []
+  try {
+    return await standOn(db, opened)
+  } catch (error) {
+    for (const close of opened.reverse()) await close().catch(() => {})
+    await db.drop()
+    throw error
+  }
+}
+
+async function standOn(
+  db: RunDatabase,
+  opened: (() => Promise<void>)[]
+): Promise<Stand> {
   const options = (pool: pg.Pool) =>
     authSchemaOptions(pool, { origin: ORIGIN, secret: SECRET, signUp: true })
   // Крок db-setup від ролі auth; другий запуск доводить ідемпотентність
   await migrateAgentOauth(db.urls.auth)
   await migrateAgentOauth(db.urls.auth)
   const pool = new pg.Pool({ connectionString: withAuthOptions(db.urls.auth) })
+  opened.push(() => pool.end())
   const admin = new pg.Pool({ connectionString: adminDsn(db.name) })
+  opened.push(() => admin.end())
   const auth = betterAuth(options(pool))
 
   const docs = new Map<string, string>()
@@ -116,6 +134,7 @@ export async function startStand(): Promise<Stand> {
     res.end(body ?? "{}")
   })
   await new Promise<void>((r) => docServer.listen(0, "127.0.0.1", r))
+  opened.push(async () => void docServer.close())
   const docPort = (docServer.address() as AddressInfo).port
   const substituteFetch = (async (input: string | URL | Request) => {
     const u = new URL(
