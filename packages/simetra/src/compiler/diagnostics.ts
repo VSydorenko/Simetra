@@ -29,6 +29,7 @@ export const COMPILER_RULES = [
   "sql.function-body-session-builtin",
   "sql.platform-function-call",
   "sql.expression-call-not-allowed",
+  "sql.provider-function-foreign",
   "sql.scope-set-direct-call",
   "sql.debt-scope-set-call",
   "sql.dependency-cycle",

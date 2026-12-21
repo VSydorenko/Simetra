@@ -21,6 +21,7 @@ import { outlivesTransaction } from "./builtin-exclusions"
 import {
   callsSqlText,
   builtinCallName,
+  foreignProviderCall,
   type DefElemNode,
   doBlockFunction,
   isBuiltinSetConfig,
@@ -68,6 +69,11 @@ export function modelViews(
 export interface BodyProblem {
   statement: string
   line: number
+  /**
+   * Виклик функції сесії іншого профілю (`sql.provider-function-foreign`):
+   * лише в `dynamicText`, де цей виклик лише й відмовлено.
+   */
+  foreign?: { function: string; profile: string }
 }
 
 /** Оператор, який тіло виконує, і його рядок від початку тексту одиниці. */
@@ -365,29 +371,39 @@ export function bodyStatementProblem(
   // текст (спека прав §5.3). Дерево самої одиниці несе значення параметрів за
   // замовчуванням, які обчислює виклик.
   const open = !hasEffectiveEmptySearchPath(unit, calls.units)
-  for (const { stmt, line } of body.statements)
-    if (callsSqlText(stmt, calls, open))
-      return { statement: "dynamicText", line }
+  const dynamic = (
+    value: unknown,
+    line: number,
+    searchPathOpen: boolean
+  ): BodyProblem | undefined => {
+    if (!callsSqlText(value, calls, searchPathOpen)) return undefined
+    const foreign = foreignProviderCall(value, calls)
+    return {
+      statement: "dynamicText",
+      line,
+      ...(foreign === undefined ? {} : { foreign }),
+    }
+  }
+  for (const { stmt, line } of body.statements) {
+    const found = dynamic(stmt, line, open)
+    if (found !== undefined) return found
+  }
   for (const { text, line } of body.values) {
     const parsed = parse(text)
-    if (
-      parsed.ok &&
-      callsSqlText(
-        parsed.statements.map((s) => s.stmt),
-        calls,
-        open
-      )
+    if (!parsed.ok) continue
+    const found = dynamic(
+      parsed.statements.map((s) => s.stmt),
+      line,
+      open
     )
-      return { statement: "dynamicText", line }
+    if (found !== undefined) return found
   }
-  if (callsSqlText(unit.tree, calls, open))
-    return { statement: "dynamicText", line: 1 }
+  const own = dynamic(unit.tree, 1, open)
+  if (own !== undefined) return own
   // `DEFAULT` параметра розв'язується під час створення за шляхом сесії DDL, а
   // не за `SET search_path` функції: його судить суддя виразів, що вважає
   // шлях відкритим, і закритий `search_path` функції його не рятує.
-  if (callsSqlText(parameterDefaults(unit.tree), calls, true))
-    return { statement: "dynamicText", line: 1 }
-  return undefined
+  return dynamic(parameterDefaults(unit.tree), 1, true)
 }
 
 /** Вирази `DEFAULT` параметрів `CREATE FUNCTION`/`PROCEDURE`. */
@@ -532,11 +548,18 @@ export function checkFunctionBodies(
       (shelled && SHELL_PROBLEMS.has(problem.statement))
         ? []
         : [
-            diagnostic("sql.function-body-statement", unit.file, "", {
-              function: fn,
-              statement: problem.statement,
-              line: unit.line + problem.line - 1,
-            }),
+            problem.foreign === undefined
+              ? diagnostic("sql.function-body-statement", unit.file, "", {
+                  function: fn,
+                  statement: problem.statement,
+                  line: unit.line + problem.line - 1,
+                })
+              : diagnostic("sql.provider-function-foreign", unit.file, "", {
+                  unit: fn,
+                  function: problem.foreign.function,
+                  profile: problem.foreign.profile,
+                  line: unit.line + problem.line - 1,
+                }),
           ]
     const session = poolSessionProblem(unit, parse, plpgsql)
     if (session === undefined) return statement
