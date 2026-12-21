@@ -820,6 +820,7 @@ describe("messages catalog", () => {
       outputKey: 0,
       restrictiveBound: 0,
       actorUnbound: 0,
+      checkOwnKey: 0,
       policyShape: 0,
       policyRoles: 0,
     } satisfies Record<PolicyFunctionReason, 0>)

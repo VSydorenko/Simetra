@@ -767,6 +767,10 @@ const POLICY_FUNCTION_REASON: Readonly<
     en: "its result is not bound to the actor: one SELECT over base tables joined by equalities, with a top-level WHERE conjunct <column> = auth.uid() or simetra.current_user_id(), or <column> IN (SELECT g()) over another policy or set function",
     uk: "її результат не прив'язаний до актора: один SELECT над базовими таблицями, з'єднаними рівностями, з кон'юнктом верхнього рівня WHERE <колонка> = auth.uid() чи simetra.current_user_id() або <колонка> IN (SELECT g()) над іншою функцією політики чи функцією множини",
   },
+  checkOwnKey: {
+    en: "the check of a new row (WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) is an atom over the key of the policy table, which sees only the key of the old row; check a reference column instead, <reference column> IN (SELECT f()), or write an explicit WITH CHECK without a policy function that binds the row to the actor",
+    uk: "перевірка нового рядка (WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) — атом над ключем таблиці політики, що бачить лише ключ старого рядка; перевіряйте колонку посилання, <колонка посилання> IN (SELECT f()), або напишіть явний WITH CHECK без функції політики, що прив'язує рядок до актора",
+  },
   policyShape: {
     en: "a calling policy is not <key of T> IN (SELECT f()) or an OR of such atoms over policy functions",
     uk: "політика-викликач — не <ключ T> IN (SELECT f()) чи OR таких атомів над функціями політик",
