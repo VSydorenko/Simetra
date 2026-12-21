@@ -18,11 +18,12 @@ beforeAll(async () => {
   await eslint.lintText("", { filePath: join(ROOT, "src/router.tsx") })
 }, 60_000)
 
-type Group = "imports" | "syntax" | "console"
+type Group = "imports" | "syntax" | "console" | "outside"
 const RULES: Record<Group, string> = {
   imports: "@typescript-eslint/no-restricted-imports",
   syntax: "no-restricted-syntax",
   console: "no-console",
+  outside: "template/no-outside-import",
 }
 
 /** Повідомлення правила; фатальна помилка розбору — виняток, а не порожній масив. */
@@ -356,5 +357,47 @@ describe("consumer lint", () => {
       .join("\n")
     expect(stripped).not.toBe(real)
     await expectRefused("console", "src/router.tsx", stripped, "console")
+  })
+
+  it("forbids a relative import that leaves the template folder, in every import form (Р-974-1)", async () => {
+    const forms = (specifier: string) => [
+      use(specifier),
+      `export { probe } from "${specifier}"`,
+      `export * from "${specifier}"`,
+      `export const m = () => import("${specifier}")`,
+      `import probe = require("${specifier}")\nexport const used = probe`,
+      `import type { Probe } from "${specifier}"\nexport type P = Probe`,
+    ]
+    for (const [file, specifier] of [
+      ["test/x.test.ts", "../../../simetra/test/support"],
+      ["src/routes/x.tsx", "../../../app"],
+      ["scripts/x.mjs", "../../x"],
+      ["test/x.test.ts", "../.."],
+    ] as const)
+      for (const code of forms(specifier))
+        await expectRefused("outside", file, code, "template.outside-import")
+    // Правило не регекс: `../../app` законний, поки не виходить за теку шаблону
+    for (const [file, specifier] of [
+      ["src/routes/clients/x.tsx", "../../app"],
+      ["src/routes/x.tsx", "../server/auth"],
+      ["test/x.test.ts", "../scripts/dev-user.mjs"],
+      ["test/x.test.ts", "./helpers"],
+      ["test/x.test.ts", ".."],
+      ["src/routes/x.tsx", "simetra/model"],
+      ["src/routes/x.tsx", "@simetrajs/designer/testing"],
+    ] as const)
+      for (const code of forms(specifier))
+        await expectAllowed("outside", file, code)
+  })
+
+  it("keeps the temporary outside-import ignores to the files they name", async () => {
+    const code = use("../../../simetra/test/support")
+    await expectAllowed("outside", "test/seed.db.test.ts", code)
+    await expectRefused(
+      "outside",
+      "test/seed2.db.test.ts",
+      code,
+      "template.outside-import"
+    )
   })
 })
