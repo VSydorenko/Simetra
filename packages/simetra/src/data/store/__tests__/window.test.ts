@@ -19,7 +19,8 @@ import {
   seed,
   settle,
   setup,
-  task,
+  rankedTask,
+  org,
   taskValues,
   watch,
   isValued,
@@ -283,14 +284,14 @@ describe("window", () => {
   })
 
   it("passes a keyset over NULL in the sort column inside the filter budget", async () => {
-    const { core, fake } = setup()
+    const { core, fake } = setup({ objects: [rankedTask, org] })
     for (let n = 1; n <= 150; n++)
-      fake.insert(TASK, taskValues(n, { status: n <= 99 ? "Open" : null }))
+      fake.insert(TASK, taskValues(n, { rank: n <= 99 ? 2 : null }))
     const spec: ViewSpec = {
       kind: "window",
       object: TASK,
       where: { attribute: "title", op: "ne", value: "x" },
-      orderBy: [{ attribute: "status", direction: "asc" }],
+      orderBy: [{ attribute: "rank", direction: "asc" }],
     }
     const handle = core.view(spec)
     watch(handle)
@@ -304,13 +305,13 @@ describe("window", () => {
       typeof checkFilterBudget
     >[0]
     expect(() => checkFilterBudget(where)).not.toThrow()
-    const info = fieldInfoOf(task)
+    const info = fieldInfoOf(rankedTask)
     expect(JSON.stringify(where)).toContain(
       JSON.stringify(
         keysetFilter(
-          [{ attribute: "status", direction: "asc" }],
+          [{ attribute: "rank", direction: "asc" }],
           {
-            values: { status: null },
+            values: { rank: null },
             key: key(100),
             direction: "after",
           },
@@ -322,7 +323,7 @@ describe("window", () => {
   })
 
   it("refuses a filter over the budget before any request", () => {
-    const { core, fake } = setup()
+    const { core, fake } = setup({ objects: [rankedTask, org] })
     const where = {
       and: Array.from({ length: 62 }, () => ({
         attribute: "title",
@@ -335,7 +336,7 @@ describe("window", () => {
         kind: "window",
         object: TASK,
         where,
-        orderBy: [{ attribute: "status", direction: "asc" }],
+        orderBy: [{ attribute: "rank", direction: "asc" }],
       })
     ).toThrow(
       expect.objectContaining({
@@ -540,13 +541,13 @@ describe("window", () => {
   })
 
   it("reads backwards with the mirrored order of a sorted window", async () => {
-    const { core, fake } = setup()
+    const { core, fake } = setup({ objects: [rankedTask, org] })
     for (let n = 1; n <= 30; n++)
-      fake.insert(TASK, taskValues(n, { status: n % 3 === 0 ? null : "Open" }))
+      fake.insert(TASK, taskValues(n, { rank: n % 3 === 0 ? null : 2 }))
     const handle = core.view({
       kind: "window",
       object: TASK,
-      orderBy: [{ attribute: "status", direction: "asc" }],
+      orderBy: [{ attribute: "rank", direction: "asc" }],
     })
     watch(handle)
     await settle()

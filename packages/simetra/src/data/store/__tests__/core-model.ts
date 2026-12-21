@@ -125,7 +125,7 @@ import {
   KEYS,
   ORG_KEYS,
   TITLES,
-  STATUSES,
+  RANKS,
   REVALIDATE_MS,
   RESUME_MIN_MS,
   RESUME_COALESCE_MS,
@@ -774,9 +774,9 @@ export async function runModelOn(
       title: `t${i + 1}`,
       notes: `n${i + 1}`,
       // Рядок повний для списочної форми: без цього ключ не йшов би в `known`.
-      // Профіль ширини: різні `status`, щоб його зміна переставляла рядок у
+      // Профіль ширини: різні `rank`, щоб його зміна переставляла рядок у
       // вигляді, впорядкованому за ним (старі профілі — `null`, як були).
-      status: wide ? STATUSES[(i + 1) % STATUSES.length]! : null,
+      rank: wide ? RANKS[(i + 1) % RANKS.length]! : null,
       subject: null,
     })
   )
@@ -4105,7 +4105,7 @@ export async function runModelOn(
           target,
           s.org
             ? { name: `${TITLES[s.value % TITLES.length]}${n}` }
-            : { status: STATUSES[s.value % STATUSES.length] }
+            : { rank: RANKS[s.value % RANKS.length] }
         )
         break
       }
@@ -4143,7 +4143,7 @@ export async function runModelOn(
             org: SCOPES[s.scope],
             title: "c",
             notes: "n5",
-            status: null,
+            rank: null,
             subject: null,
           })
         }
@@ -5181,7 +5181,7 @@ export async function runModelOn(
                 org: SCOPES[s.k % 2],
                 title: "s",
                 notes: "n5",
-                status: null,
+                rank: null,
                 subject: null,
               })
               base = fake.row(TASK, K5)!.version

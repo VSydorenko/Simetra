@@ -1,16 +1,7 @@
 import { setFlagsFromString } from "node:v8"
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
-import {
-  jsonBytes,
-  type CatalogEntry,
-  type Filter,
-  type OrderBy,
-} from "simetra/model"
-import {
-  catalogEntry,
-  catalogEntryAttribute,
-} from "../../../model/runtime/__tests__/entries"
+import { jsonBytes, type Filter, type OrderBy } from "simetra/model"
 import { coreInternals, inspectCore, type CoreSession } from "../core"
 import {
   compareRows,
@@ -19,7 +10,7 @@ import {
   filterCollator,
 } from "../filter"
 import type { ServerRow, Values } from "../types"
-import { OBJECTS, S, TASK, key, setup, watch } from "./core-support"
+import { OBJECTS, S, TASK, key, rankedTask, setup, watch } from "./core-support"
 
 /*
  * Заміри ядра й межа пам'яті (`docs/architecture/client-data.md` «Швидкодія»). Запуск: `CORE_PERF=1 pnpm --filter simetra test
@@ -65,18 +56,6 @@ const drain = async () => {
 const WORDS = ["alpha", "Beta", "gamma", "Delta", "épsilon", "zeta", "Ēta"]
 
 // Задача з числовим реквізитом: сортування `Number` поряд зі `String`.
-const rankedTask: CatalogEntry = catalogEntry({
-  attributes: [
-    ...catalogEntry().attributes,
-    catalogEntryAttribute({
-      name: "rank",
-      column: "rank",
-      type: "Integer",
-      maxLength: undefined,
-    }),
-  ],
-})
-
 const values = (i: number): Values => ({
   ref: key(i + 1),
   org: S,

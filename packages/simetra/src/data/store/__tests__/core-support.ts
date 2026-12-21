@@ -1,5 +1,6 @@
 import type {
   CatalogEntry,
+  CatalogEntryAttribute,
   CommandError,
   ReadQuery,
   SignalTransport,
@@ -57,6 +58,22 @@ export const org: CatalogEntry = catalogEntry({
   tabularSections: [],
 })
 export const OBJECTS = [task, org]
+
+/**
+ * A nullable `Integer` sort field: of the task fields only the required `title`
+ * sorts otherwise, so a view that needs `NULL` in its order takes this one.
+ */
+export const rankAttribute: CatalogEntryAttribute = {
+  name: "rank",
+  column: "rank",
+  type: "Integer",
+  required: false,
+  insert: true,
+  update: true,
+}
+export const rankedTask: CatalogEntry = catalogEntry({
+  attributes: [...task.attributes, rankAttribute],
+})
 
 export const MEMBER = "Catalog.OrgMember"
 /** The membership catalog of the organization root with a creator. */
