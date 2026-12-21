@@ -101,7 +101,11 @@ describe("host.oauth-link-refused", () => {
     )
     const result = await options.user.validateUserInfo(
       {
-        user: { id: "user-1", email: "someone@example.test" },
+        user: {
+          id: "user-1",
+          email: "someone@example.test",
+          emailVerified: true,
+        },
         source: {
           action: "link-account",
           method: "oauth",

@@ -174,10 +174,18 @@ export function authOptions(
       // (`oauth2/link-account.mjs`); `sign-in` несе вже прив'язаний запис
       validateUserInfo: async (data, ctx) => {
         const { user, source } = data
+        // Строго `true`: бібліотека на прив'язці перевіряє адресу провайдера
+        // лише на істинність, а мапер Google передає `email_verified` як є —
+        // рядок "false" пройшов би (спека маршруту на postgres §6)
+        const unverified = user.emailVerified !== true
         if (source.action === "create-user")
-          return user.emailVerified !== true
-            ? { error: "email_not_verified" }
-            : undefined
+          return unverified ? { error: "email_not_verified" } : undefined
+        if (source.action === "link-account" && unverified)
+          return {
+            error: "email_not_verified",
+            errorDescription:
+              "The provider did not report the email as verified. Implicit linking needs a verified email (emailVerified === true) on both sides; verify the email with the provider, or sign in with the account that is already linked. (email_not_verified)",
+          }
         const providerId = source.oauth?.providerId
         if (source.action !== "link-account" || providerId === undefined)
           return undefined

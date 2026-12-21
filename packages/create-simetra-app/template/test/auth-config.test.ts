@@ -217,8 +217,9 @@ describe("Better Auth config (host-template.md «Сесія й claims»)", () =>
     [true, undefined],
     [false, { error: "email_not_verified" }],
     [undefined, { error: "email_not_verified" }],
+    ["false" as unknown as boolean, { error: "email_not_verified" }],
   ])(
-    "validateUserInfo on create with emailVerified %s gives %j",
+    "validateUserInfo on create with emailVerified %j gives %j",
     async (emailVerified, expected) => {
       for (const method of ["oauth", "email-otp", "anonymous"]) {
         expect(
@@ -285,6 +286,30 @@ describe("Better Auth config (host-template.md «Сесія й claims»)", () =>
         linkContext(accounts)
       )
       expect(result?.error).toBe(code)
+    }
+  )
+
+  // Бібліотека перевіряє адресу провайдера лише на істинність, а мапер Google
+  // передає `email_verified` як є: рядок "false" пройшов би (спека §6)
+  it.each([
+    [false, { providerId: "google" }],
+    ["false" as unknown as boolean, { providerId: "google" }],
+    [undefined, { providerId: "google" }],
+    ["false" as unknown as boolean, undefined],
+  ])(
+    "validateUserInfo refuses link-account with emailVerified %j (oauth %j)",
+    async (emailVerified, oauth) => {
+      const result = await options.user.validateUserInfo(
+        {
+          user: { id: "u", emailVerified },
+          source: { action: "link-account", method: "oauth", oauth },
+        },
+        linkContext([])
+      )
+      expect(result).toEqual({
+        error: "email_not_verified",
+        errorDescription: expect.stringContaining("(email_not_verified)"),
+      })
     }
   )
 
