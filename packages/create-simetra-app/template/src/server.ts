@@ -140,22 +140,6 @@ function isAsset(request: Request): boolean {
 }
 
 /**
- * CSP маршруту з `frame-ancestors 'none'` entry. Власна `frame-ancestors`
- * маршруту прибирається: з двох однакових директив діє перша, тож вона
- * послабила б заборону вбудовування.
- */
-function withFrameAncestors(policy: string | null): string {
-  const own = (policy ?? "")
-    .split(";")
-    .map((directive) => directive.trim())
-    .filter(
-      (directive) =>
-        directive !== "" && !/^frame-ancestors(\s|$)/i.test(directive)
-    )
-  return [...own, "frame-ancestors 'none'"].join("; ")
-}
-
-/**
  * Кеш і безпекові заголовки неасетних відповідей (шаблон host-а «Серверний
  * entry»); `sign-out` чистить кеш клієнта. CSP і `cache-control` маршруту
  * зливаються, а не затираються (Р-ПГ5Б-9): відповідь файлу несе власні.
@@ -175,10 +159,10 @@ function decorate(
   headers.set("request-id", requestId)
   headers.set("x-content-type-options", "nosniff")
   headers.set("referrer-policy", "same-origin")
-  headers.set(
-    "content-security-policy",
-    withFrameAncestors(headers.get("content-security-policy"))
-  )
+  // Окрема політика, а не директива в політиці маршруту: кожна політика діє
+  // незалежно, тож `frame-ancestors` маршруту (у будь-якому місці, зокрема в
+  // його другій політиці через кому) заборону вбудовування не послабить
+  headers.append("content-security-policy", "frame-ancestors 'none'")
   const { pathname } = new URL(request.url)
   if (
     pathname === "/api/auth/sign-out" &&

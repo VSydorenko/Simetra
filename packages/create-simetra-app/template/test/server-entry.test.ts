@@ -422,27 +422,26 @@ describe("response headers", () => {
       "same-origin"
     )
     expect(response.headers.get("content-security-policy")).toBe(
-      "sandbox; default-src 'none'; frame-ancestors 'none'"
+      "sandbox; default-src 'none', frame-ancestors 'none'"
     )
     expect(response.headers.get("cache-control")).toBe("private, no-store")
   })
 
-  // Директива, що повторюється, діє першою: власна `frame-ancestors`
-  // маршруту послабила б `'none'` entry
-  it("replaces a frame-ancestors directive of the route", async () => {
-    const { fetch } = entry(
-      () =>
-        new Response("x", {
-          headers: {
-            "content-security-policy": "frame-ancestors *; default-src 'none'",
-          },
-        })
-    )
-    const response = await fetch(get({}, "/x"))
-    expect(response.headers.get("content-security-policy")).toBe(
-      "default-src 'none'; frame-ancestors 'none'"
-    )
-  })
+  // Політики CSP діють незалежно: `frame-ancestors` маршруту — у тій самій
+  // політиці чи в другій через кому — не послаблює окремої політики entry
+  it.each(["frame-ancestors *", "default-src 'none', frame-ancestors *"])(
+    "keeps the entry's frame-ancestors a separate policy next to %s",
+    async (policy) => {
+      const { fetch } = entry(
+        () =>
+          new Response("x", { headers: { "content-security-policy": policy } })
+      )
+      const response = await fetch(get({}, "/x"))
+      expect(response.headers.get("content-security-policy")).toBe(
+        `${policy}, frame-ancestors 'none'`
+      )
+    }
+  )
 
   it("sign-out response clears the client cache", async () => {
     const { fetch } = entry(() => Response.json({ success: true }))
