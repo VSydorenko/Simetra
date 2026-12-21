@@ -143,6 +143,7 @@ import {
   modelViews,
 } from "./sql/function-body"
 import { headFunctionIdentities } from "./sql/heads"
+import { qualifiedName } from "./sql/identity"
 import { verbatimScopeSetFunctions } from "./sql/scope-set-calls"
 import { checkFunctionSettingsShell } from "./sql/function-settings-shell"
 import {
@@ -1683,7 +1684,7 @@ export function sqlStage(
           membershipFunctions: new Set(
             (derived ?? [])
               .filter((f) => f.membership === true)
-              .map((f) => `${f.schema}.${f.name}`)
+              .map((f) => qualifiedName(f.schema, f.name))
           ),
           parse,
           plpgsql,

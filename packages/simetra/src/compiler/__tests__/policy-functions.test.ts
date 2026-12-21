@@ -541,6 +541,17 @@ describe("policyFunctions: the form", () => {
         GRANT,
       reason: "policyRoles",
     },
+    // `USING` політики `FOR UPDATE` відбирає рядки під зміну, а не дає їх
+    // читати: роль, що лише оновлює, T сама не читає.
+    {
+      name: "the only caller FOR UPDATE with a check without the function beside a narrower SELECT",
+      sql:
+        fn() +
+        "CREATE POLICY docs_write ON public.docs FOR UPDATE TO authenticated USING (id IN (SELECT public.f())) WITH CHECK (owner_id = (SELECT auth.uid()));\n" +
+        policy("status = 'open'") +
+        GRANT,
+      reason: "policyRoles",
+    },
     {
       name: "a role only in FOR ALL … WITH CHECK",
       sql:
@@ -887,6 +898,24 @@ describe("policyFunctions: the set atom", () => {
     ).toEqual(refused("outputKey", "checkOwnKey, policyRoles"))
   })
 
+  // Без розпізнаного атома T — запасна таблиця викликачів, і тіло над іншою
+  // таблицею не має її входу; причина — форма атома, а не вивід функції,
+  // тож підказка «розділіть функцію» була б хибним ремонтом.
+  it("refuses an atom over a non-carrier column of another table as policyShape first", () => {
+    expect(
+      judged(
+        fn() +
+          GRANT +
+          ITEMS_GRANT +
+          onItems(
+            "items_sel",
+            "SELECT",
+            "USING (loose_id IN (SELECT public.f()))"
+          )
+      )
+    ).toEqual(refused("policyShape", "policyRoles"))
+  })
+
   it("refuses atoms of one function that name two tables", () => {
     expect(
       judged(
@@ -1054,6 +1083,34 @@ describe("policyFunctions: the set atom", () => {
     })
   })
 
+  // `public."x.g"` і `"public.x".g` — різні функції Postgres; склеєне через
+  // `.` ім'я без лапок дало б обом `public.x.g`, і атом над ключем однієї
+  // зарахувався б другій.
+  it("does not count a key atom of a function whose dotted name collides", () => {
+    const result = policyFunctions(
+      input(
+        itemsFn('"x.g"') +
+          itemsFn("g").replace("public.g(", '"public.x".g(') +
+          ITEMS_GRANT +
+          onItems(
+            "items_read",
+            "SELECT",
+            'USING (id IN (SELECT public."x.g"()) OR parent_id IN (SELECT "public.x".g()))'
+          )
+      )
+    )
+    expect(
+      result.diagnostics.map((d) => [
+        d.params?.schema,
+        d.params?.name,
+        d.params?.reason,
+      ])
+    ).toEqual([["public.x", "g", "policyRoles"]])
+    expect(
+      result.functions.map((f) => [f.function.schema, f.function.name])
+    ).toEqual([["public", "x.g"]])
+  })
+
   it("refuses a role that only writes P with a carrier atom and does not read C", () => {
     expect(
       judged(
@@ -1063,6 +1120,24 @@ describe("policyFunctions: the set atom", () => {
             "items_ins",
             "INSERT",
             "WITH CHECK (doc_id IN (SELECT public.f()))",
+            "service_role"
+          )
+      )
+    ).toEqual(refused("policyRoles"))
+  })
+
+  // Атом над носієм у читанні P показує рядки P, що посилаються на рядки
+  // функції, а не самі рядки C: роль без читання C прямий виклик не отримує.
+  it("refuses a role that reads P with a carrier atom and does not read C", () => {
+    expect(
+      judged(
+        BASE +
+          SERVICE_GRANT +
+          "GRANT SELECT ON TABLE public.items TO service_role;\n" +
+          onItems(
+            "items_sel",
+            "SELECT",
+            "USING (doc_id IN (SELECT public.f()))",
             "service_role"
           )
       )

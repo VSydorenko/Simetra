@@ -106,7 +106,7 @@ export interface PolicyFunctionsInput {
    * виміру): функцією політики вони не бувають.
    */
   forms: readonly PlatformFormSource[]
-  /** `схема.ім'я` згенерованих функцій множини (`membership`). */
+  /** `qualifiedName` згенерованих функцій множини (`membership`). */
   membershipFunctions: ReadonlySet<string>
   parse: SqlParser
   plpgsql: PlpgsqlParser
@@ -120,7 +120,7 @@ export interface PolicyFunctionsInput {
 const PROVIDER_ACTOR_FUNCTIONS: Readonly<
   Record<DatabaseProvider, readonly string[]>
 > = {
-  supabase: ["auth.uid"],
+  supabase: [qualifiedName("auth", "uid")],
   postgres: [],
 }
 
@@ -303,7 +303,7 @@ const NULLARY_CALL_KEYS: ReadonlySet<string> = new Set([
 
 /**
  * `SELECT <схема>.<ім'я>()` і нічого більше: некорельований `InitPlan` над
- * функцією без аргументів. Повертає `схема.ім'я` чи `undefined`.
+ * функцією без аргументів. Повертає `qualifiedName` функції чи `undefined`.
  */
 function selectOfCall(select: SelectNode | undefined): string | undefined {
   if (select === undefined) return undefined
@@ -316,7 +316,11 @@ function selectOfCall(select: SelectNode | undefined): string | undefined {
   return nullaryCall(only.ResTarget?.val)
 }
 
-/** Кваліфікований виклик без аргументів і модифікаторів: `схема.ім'я`. */
+/**
+ * Кваліфікований виклик без аргументів і модифікаторів: `qualifiedName`
+ * схеми й імені. Склеєні без лапок частини злили б `public."x.f"` з
+ * `"public.x".f`, і атом однієї функції зарахувався б іншій.
+ */
 function nullaryCall(value: unknown): string | undefined {
   const call = (value as { FuncCall?: FuncCallNode })?.FuncCall
   if (call === undefined) return undefined
@@ -325,7 +329,7 @@ function nullaryCall(value: unknown): string | undefined {
   if (extra.length > 0 || parts.length !== 2 || parts.includes(undefined)) {
     return undefined
   }
-  return parts.join(".")
+  return qualifiedName(...(parts as string[]))
 }
 
 /** Атом `<колонка> IN (SELECT f())` чи `<колонка> = ANY(ARRAY(SELECT f()))`. */
@@ -764,7 +768,7 @@ function readsDirectly(
     tables: readonly PhysicalTable[]
   }
 ): boolean {
-  const own = `${context.unit.schema}.${context.unit.name}`
+  const own = qualifiedName(context.unit.schema, context.unit.name)
   const permissive = context.callers.some(
     (p) =>
       p.tree.permissive === true &&
@@ -1080,17 +1084,17 @@ export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
   const candidates = new Set(
     [...callers.keys()]
       .filter((u) => !dimensions.has(u.identity))
-      .map((u) => `${u.schema}.${u.name}`)
+      .map((u) => qualifiedName(u.schema, u.name))
   )
   const sets = new Set([
     ...forms
       .filter((f) => f.form === "setFunction")
-      .map((f) => `${f.function.schema}.${f.function.name}`),
+      .map((f) => qualifiedName(f.function.schema, f.function.name)),
     ...input.membershipFunctions,
   ])
   const actors = new Set([
     ...PROVIDER_ACTOR_FUNCTIONS[provider],
-    `${CURRENT_USER_FUNCTION.schema}.${CURRENT_USER_FUNCTION.name}`,
+    qualifiedName(CURRENT_USER_FUNCTION.schema, CURRENT_USER_FUNCTION.name),
   ])
   const grants = grantFacts(units, parse)
   const bounds = new BoundCheck(input)
@@ -1112,7 +1116,7 @@ export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
           sets: new Set([
             ...sets,
             ...[...candidates].filter(
-              (c) => c !== `${unit.schema}.${unit.name}`
+              (c) => c !== qualifiedName(unit.schema, unit.name)
             ),
           ]),
           actors,
@@ -1197,7 +1201,7 @@ function judge(context: {
   // T — таблиця атома кожного атома над функцією в кожній політиці-
   // викликачі; без розпізнаного атома — спільна таблиця політик-викликачів,
   // а форму виразу судить `policyShape`.
-  const own = `${unit.schema}.${unit.name}`
+  const own = qualifiedName(unit.schema, unit.name)
   const atomTables = new Map<string, PhysicalTable>()
   for (const policy of callers) {
     for (const expr of expressions(policy)) {
@@ -1229,20 +1233,28 @@ function judge(context: {
   if (language === "sql") {
     if (body === undefined || !body.shape) reasons.add("actorUnbound")
   }
+  // Без розпізнаного атома T — лише запасна таблиця викликачів: вивід тіла
+  // судити нема з чим, а функцію вже відхиляє `policyRoles` (без атома над
+  // ключем T жодна роль не читає T сама) і, для атома не форми, `policyShape`.
+  // Інакше перша причина `outputKey` радила б розділити функцію — хибний
+  // ремонт.
+  const outputKey = () => {
+    if (atomTables.size > 0) reasons.add("outputKey")
+  }
   if (body !== undefined && body.shape) {
     const { select, inputs } = body
     // Перейменована колонка входу робить ім'я виводу не ключем T.
-    if (inputs.some((i) => i.renamed)) reasons.add("outputKey")
+    if (inputs.some((i) => i.renamed)) outputKey()
     const [target, ...more] = select.targetList ?? []
     const output = columnFields(target?.ResTarget?.val)
     if (output === undefined || more.length > 0) reasons.add("actorUnbound")
     const ofT =
       table === undefined ? [] : inputs.filter((i) => i.table === table)
     const tInput = ofT.length === 1 ? ofT[0] : undefined
-    if (tInput === undefined) reasons.add("outputKey")
+    if (tInput === undefined) outputKey()
     if (output !== undefined && key !== undefined && tInput !== undefined) {
       if (resolveColumn(output, [inputs]) !== `${tInput.key}.${key}`) {
-        reasons.add("outputKey")
+        outputKey()
       }
     }
     const where =
