@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import type pg from "pg"
+import pg from "pg"
 import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
 import { PROVIDER_API_ROLES } from "simetra/model"
@@ -13,7 +13,7 @@ import {
 } from "../../src/compiler/__tests__/helpers"
 import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { signUp } from "./auth"
-import { claimsFor, queryAs, withRollback } from "./connection"
+import { asRole, claimsFor, queryAs, withRollback } from "./connection"
 import { deploy, insert } from "./rights-seed"
 
 /**
@@ -137,6 +137,7 @@ async function seedCarrier(client: pg.Client) {
     docA2: randomUUID(),
     docB: randomUUID(),
     item: randomUUID(),
+    returned: randomUUID(),
   }
   await insert(client, "members", {
     id: randomUUID(),
@@ -235,8 +236,34 @@ async function keysAs(
 }
 
 /**
- * Ключі прямого виклику `fn`, яких актор не бачить у `table` під RLS; `null`,
- * якщо котрийсь запит відмовлено (тоді оракул підмножини не застосовний).
+ * Число рядків запису від ролі користувача з `sub` актора, або код відмови.
+ * Без `RETURNING` і без колонок у `WHERE` запис не потребує права читання,
+ * тож Postgres не додає політику `SELECT` до перевірки нового рядка:
+ * відмову дає лише перевірка політики запису.
+ */
+async function writeAs(
+  client: pg.Client,
+  actor: string,
+  sql: string,
+  params: unknown[]
+): Promise<number | string> {
+  await client.query("SAVEPOINT write_as")
+  try {
+    await asRole(client, "user", claimsFor("user", actor))
+    return (await client.query(sql, params)).rowCount ?? 0
+  } catch (error) {
+    if (error instanceof pg.DatabaseError && typeof error.code === "string")
+      return error.code
+    throw error
+  } finally {
+    await client.query("ROLLBACK TO SAVEPOINT write_as")
+  }
+}
+
+/**
+ * Ключі прямого виклику `fn`, яких актор не бачить у `table` під RLS; якщо
+ * котрийсь запит відмовлено — обидві відповіді (оракул підмножини тоді не
+ * застосовний, і рядок червоніє з видимою причиною).
  */
 async function unseen(
   client: pg.Client,
@@ -300,24 +327,28 @@ describe("set atoms over a reference carrier in Postgres", () => {
       await deploy(client, result.model!)
       const ids = await seedCarrier(client)
       const add = (doc: string | null) =>
-        keysAs(
+        writeAs(
           client,
           ids.member,
-          "INSERT INTO public.items (id, doc_id) VALUES ($1, $2) RETURNING id",
+          "INSERT INTO public.items (id, doc_id) VALUES ($1, $2)",
           [randomUUID(), doc]
-        ).then((r) => (Array.isArray(r) ? r.length : r))
+        )
+      // Без `WHERE`: оновлення бачить лише рядок `item` (USING над носієм).
       const move = (doc: string) =>
-        keysAs(
-          client,
-          ids.member,
-          "UPDATE public.items SET doc_id = $1 WHERE id = $2 RETURNING id",
-          [doc, ids.item]
-        ).then((r) => (Array.isArray(r) ? r.length : r))
+        writeAs(client, ids.member, "UPDATE public.items SET doc_id = $1", [
+          doc,
+        ])
       expect({
-        // `RETURNING` проходить окрему політику читання P над носієм.
         insertVisible: await add(ids.docA),
         insertInvisible: await add(ids.docB),
         insertNull: await add(null),
+        // `RETURNING` проходить окрему політику читання P над носієм.
+        returning: await keysAs(
+          client,
+          ids.member,
+          "INSERT INTO public.items (id, doc_id) VALUES ($1, $2) RETURNING id",
+          [ids.returned, ids.docA]
+        ),
         moveVisible: await move(ids.docA2),
         moveInvisible: await move(ids.docB),
         member: await keysAs(
@@ -331,6 +362,7 @@ describe("set atoms over a reference carrier in Postgres", () => {
         insertVisible: 1,
         insertInvisible: "42501",
         insertNull: "42501",
+        returning: [ids.returned],
         moveVisible: 1,
         moveInvisible: "42501",
         member: [ids.docA, ids.docA2].sort(),
@@ -341,7 +373,9 @@ describe("set atoms over a reference carrier in Postgres", () => {
   })
 
   // Прийнята фікстура FK на себе: читання атомом над ключем, перевірка
-  // оновлення — атомом над носієм на себе.
+  // оновлення — атомом над носієм на себе. `WHERE id` вимагає права читання,
+  // тож Postgres перевіряє новий рядок і політикою читання, але вона — над
+  // ключем, який перенесення не змінює: відмову дає лише перевірка запису.
   it("accepts a self-carrier atom in a check; the call returns only visible keys", async () => {
     const result = await compile(
       await selfFiles(
