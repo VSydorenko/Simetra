@@ -6,6 +6,7 @@ import {
   attribute,
   catalog,
   customTable,
+  document,
   metaFiles,
   project,
   uuid,
@@ -632,6 +633,112 @@ describe("EventSubscription", () => {
       ["BEGIN NEW.updated_by_id := NULL; RETURN NEW; END", "new.updated_by_id"],
     ])("an authored source: %s", async (body, problem) => {
       expect(await found(body, {}, AUTHORED)).toEqual(assigns(problem))
+    })
+
+    // Колонку переходу пише лише її дія: грант `INSERT` присвоєння в тригері не
+    // судить. Мутація: `beforeWriteMechanics` без `transitionWrittenOf`.
+    it.each(["posted", "posted_at", "posted_by_id", "deletion_mark"])(
+      "a document source: %s belongs to the transition",
+      async (column) => {
+        const act = {
+          "catalogs/Users/Users.meta.json":
+            AUTHORED["catalogs/Users/Users.meta.json"],
+          "documents/Act/Act.meta.json": document("Act", {
+            attributes: [attribute("note", { type: "String", length: 20 })],
+          }),
+        }
+        const on = {
+          sources: [{ kind: "Document", name: "Act" }],
+          whenChanged: ["note"],
+        }
+        expect(
+          await found(`BEGIN NEW.${column} := NULL; RETURN NEW; END`, on, act)
+        ).toEqual(assigns(`new.${column}`))
+        // Контроль: власний реквізит обробник змінює
+        expect(
+          await found("BEGIN NEW.note := NULL; RETURN NEW; END", on, act)
+        ).toEqual([])
+      }
+    )
+
+    it.each([
+      [
+        "BEGIN IF TG_OP = 'INSERT' THEN NEW.posted_at := now(); END IF; RETURN NEW; END",
+        "new.posted_at",
+      ],
+      [
+        "BEGIN IF TG_OP = 'UPDATE' THEN NEW.posted_at := now(); END IF; RETURN NEW; END",
+        "new.posted_at",
+      ],
+      ["BEGIN NEW := OLD; RETURN NEW; END", "new"],
+    ])("a document source: %s", async (body, problem) => {
+      expect(
+        await found(
+          body,
+          {
+            sources: [{ kind: "Document", name: "Act" }],
+            whenChanged: undefined,
+          },
+          { "documents/Act/Act.meta.json": document("Act") }
+        )
+      ).toEqual(assigns(problem))
+    })
+
+    // Заборона — за фактом виду, а не за назвою колонки.
+    it("attributes named posted and published of a kind without those transitions are free", async () => {
+      expect(
+        await found(
+          "BEGIN NEW.posted := true; NEW.published := true; RETURN NEW; END",
+          {},
+          {
+            "catalogs/Contract/Contract.meta.json": catalog("Contract", {
+              attributes: ["number", "posted", "published"].map((name) =>
+                attribute(name, { type: "Boolean" })
+              ),
+            }),
+          }
+        )
+      ).toEqual([])
+    })
+
+    // Без «Користувачів» колонки `postedBy` немає, тож її фізичне ім'я вільне.
+    it("an attribute that took the free physical name posted_by_id is the application's", async () => {
+      expect(
+        await found(
+          "BEGIN NEW.posted_by_id := NULL; RETURN NEW; END",
+          {
+            sources: [{ kind: "Document", name: "Act" }],
+            whenChanged: undefined,
+          },
+          {
+            "documents/Act/Act.meta.json": document("Act", {
+              attributes: [
+                attribute("poster", {
+                  type: "UUID",
+                  physicalName: "posted_by_id",
+                }),
+              ],
+            }),
+          }
+        )
+      ).toEqual([])
+    })
+
+    // Без прав проєкту компілятор відхиляє й сам `publicRead`; предмет тут —
+    // лише обробник.
+    it("a source with conditional publicRead: published belongs to the transition", async () => {
+      expect(
+        await found(
+          "BEGIN NEW.published := true; RETURN NEW; END",
+          {},
+          {
+            "catalogs/Contract/Contract.meta.json": catalog("Contract", {
+              publicRead: { role: "authenticated", published: true },
+              attributes: [attribute("number", { type: "String", length: 20 })],
+            }),
+          }
+        )
+      ).toContainEqual(assigns("new.published")[0])
     })
 
     it("dynamic SQL INTO NEW is stopped by the closed shell first", async () => {

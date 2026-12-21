@@ -270,7 +270,7 @@ describe("a new mutation on a queue that holds only a judge", () => {
   })
 })
 
-describe("an erased write that settles later sets no judge (Р-797-5)", () => {
+describe("an erased write that settles later sets no judge", () => {
   it("the run answer of an update erased by `removed` leaves no judge: a refusal of the successor, cancelled, leaves the predicate false", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
@@ -319,7 +319,7 @@ describe("an erased write that settles later sets no judge (Р-797-5)", () => {
   })
 })
 
-describe("a queue with no mutation, no attempt and no judge is forgotten (Р-797-2)", () => {
+describe("a queue with no mutation, no attempt and no judge is forgotten", () => {
   it.each(["cancel", "release"] as const)(
     "after the judge (%s) nothing of the key is left in the journal",
     async (how) => {

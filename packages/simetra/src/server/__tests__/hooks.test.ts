@@ -548,6 +548,12 @@ describe("draft of beforeWrite", () => {
       "attribute",
     ],
     [
+      "a section among the values",
+      { values: { lines: [] } },
+      "lines",
+      "attribute",
+    ],
+    [
       "a section row without id",
       { tabularSections: { lines: [{}] } },
       "lines.0.ref",

@@ -19,11 +19,11 @@ import { isValued } from "./core-support"
  * Кроки моделі журналу (спека #810 §5.8, §5.14) на їхніх суб'єктах: кожен
  * предикат — над записами моделі й публічними фактами в мить стимулу, а не
  * над випуском кроку. Він мітить суб'єкт кроку (виклик чи подію дії), а
- * лічильник кроку рахує судження оракула над міченими суб'єктами (Р-864-4),
+ * лічильник кроку рахує судження оракула над міченими суб'єктами,
  * а не сам стимул.
  */
 
-// ── Лічильники стимулів (тимчасові, Р-864-4) ──
+// ── Лічильники стимулів ──
 
 export const STIMULI = [
   "В1",
@@ -79,7 +79,7 @@ export type SubStimulus = (typeof SUB_STIMULI)[number]
 export type StepTag = Stimulus | SubStimulus
 /**
  * Marks the subject of a step — a call, or an action event — with the step:
- * every judgement on that subject counts for the step (Р-864-4).
+ * every judgement on that subject counts for the step.
  */
 export type Tag = (subject: object, step: StepTag) => void
 
