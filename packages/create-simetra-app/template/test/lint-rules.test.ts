@@ -390,8 +390,8 @@ describe("consumer lint", () => {
         await expectAllowed("outside", file, code)
   })
 
-  // Винятків немає (задача 4 плану #974 зняла тимчасовий перелік): файли, які
-  // він називав, підлягають правилу так само, як будь-який інший
+  // Правило не має винятків: тести на DB-рівні, що найдовше імпортували
+  // монорепо, підлягають йому так само, як будь-який інший файл
   it("has no outside-import exception, the formerly exempt files included", async () => {
     const code = use("../../../simetra/test/support")
     for (const file of [
