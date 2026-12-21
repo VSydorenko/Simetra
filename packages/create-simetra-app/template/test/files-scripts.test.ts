@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { runBind } from "../scripts/files-bind.mjs"
 import { runReconcile } from "../scripts/files-reconcile.mjs"
-import { fileStorageFromEnv } from "../scripts/files-config.mjs"
+import {
+  fileStorageFromEnv,
+  FilesScriptError,
+} from "../scripts/files-config.mjs"
+import { fileStorageConfig } from "../src/server/config"
 
 const ENV = {
   SIMETRA_S3_ENDPOINT: "http://127.0.0.1:3900",
@@ -139,6 +143,26 @@ describe("file operator scripts (Р-ПГ5Б-15)", () => {
     expect(message).toContain("SIMETRA_S3_REGION")
     expect(message).toContain("(files-config-incomplete)")
     expect(message).not.toContain(ENV.SIMETRA_S3_SECRET_ACCESS_KEY)
+  })
+
+  // Розбір один — сервера; скрипт лише перекладає відмову. Тест тримає код:
+  // скрипт відмовляє тим самим кодом, що й сервер на старті
+  it.each([
+    ["a half-set environment", { ...ENV, SIMETRA_S3_REGION: "" }],
+    ["an endpoint without a scheme", { ...ENV, SIMETRA_S3_ENDPOINT: "x:1" }],
+  ])("%s: the script refuses with the server's code", (_case, env) => {
+    const codeOf = (run: () => unknown): unknown => {
+      try {
+        run()
+      } catch (error) {
+        return (error as { code?: unknown }).code
+      }
+      return undefined
+    }
+    const server = codeOf(() => fileStorageConfig(env))
+    expect(server).toMatch(/^files-config-(incomplete|invalid)$/)
+    expect(codeOf(() => fileStorageFromEnv(env))).toBe(server)
+    expect(() => fileStorageFromEnv(env)).toThrow(FilesScriptError)
   })
 
   it("accepts only an http(s) endpoint", () => {
