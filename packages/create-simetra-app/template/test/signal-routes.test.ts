@@ -109,11 +109,14 @@ describe.each(ROUTES)("%s route", (_name, handle, make) => {
   })
 
   it("answers 401 session-changed for another subject, before the runtime", async () => {
-    const response = await handle(
-      make({ subject: "someone-else", channels: [] })
-    )
+    const request = make({ subject: "someone-else", channels: [] })
+    request.headers.set("x-simetra-request-id", RID)
+    const response = await handle(request)
     expect(response.status).toBe(401)
-    expect(await response.json()).toEqual({ reason: "session-changed" })
+    expect(await response.json()).toEqual({
+      reason: "session-changed",
+      requestId: RID,
+    })
     expect(getRuntime).not.toHaveBeenCalled()
     expect(authorizeChannels).not.toHaveBeenCalled()
   })
@@ -291,7 +294,9 @@ describe("jwks route", () => {
   })
 
   it("serves the public keys without origin or session", async () => {
-    const response = await handleJwks()
+    const response = await handleJwks(
+      new Request(`${APP}/simetra/signals/jwks`)
+    )
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ keys: [{ kid: "k" }] })
     expect(verifySession).not.toHaveBeenCalled()
@@ -299,6 +304,8 @@ describe("jwks route", () => {
 
   it("answers 404 when signals are off", async () => {
     getSignalTokens.mockResolvedValue(undefined)
-    expect((await handleJwks()).status).toBe(404)
+    expect(
+      (await handleJwks(new Request(`${APP}/simetra/signals/jwks`))).status
+    ).toBe(404)
   })
 })
