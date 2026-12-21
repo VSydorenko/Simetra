@@ -1,5 +1,6 @@
 import {
   KIND_REGISTRY,
+  SECTIONS_KEY,
   versionColumn,
   isObjectOrigin,
   type LocalizedString,
@@ -424,7 +425,8 @@ export function emitEntityTypes(model: CompiledModel): string {
         }
       })
 
-      // ТЧ — поле-масив і вкладений інтерфейс рядка, і з файлу, і стандартна.
+      // ТЧ — поле-масив під `tabularSections` і вкладений інтерфейс рядка, і з
+      // файлу, і стандартна.
       const body = emitFields(
         main,
         { standard: entity.standard, elements },
@@ -432,13 +434,19 @@ export function emitEntityTypes(model: CompiledModel): string {
         overrides,
         STEP.repeat(2)
       )
-      // У схемі ТЧ немає `description`, тож поле-масив несе лише заголовок.
-      for (const { section, alias, target } of sectionNames) {
-        aliases.set(alias, target)
-        body.push(
-          ...doc(STEP.repeat(2), section.title, undefined),
-          `${STEP.repeat(2)}${fieldName(section.name)}: ${alias}[]`
-        )
+      // Форма рядка рантайму: ТЧ — під спільним ключем, а не поруч з
+      // реквізитами. У схемі ТЧ немає `description`, тож поле-масив несе лише
+      // заголовок.
+      if (sectionNames.length > 0) {
+        body.push(`${STEP.repeat(2)}${SECTIONS_KEY}: {`)
+        for (const { section, alias, target } of sectionNames) {
+          aliases.set(alias, target)
+          body.push(
+            ...doc(STEP.repeat(3), section.title, undefined),
+            `${STEP.repeat(3)}${fieldName(section.name)}: ${alias}[]`
+          )
+        }
+        body.push(`${STEP.repeat(2)}}`)
       }
       const predefinedLink = emitPredefined(object)
       const parts = [

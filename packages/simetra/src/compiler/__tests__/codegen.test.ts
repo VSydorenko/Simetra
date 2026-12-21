@@ -586,7 +586,9 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
         createdAt: string
         /** Updated at */
         updatedAt: string
-        goods: Documents_Sale_Goods[]
+        tabularSections: {
+          goods: Documents_Sale_Goods[]
+        }
       }"
     `)
     expect(block(code, "Documents.Sale.Goods")).toMatchInlineSnapshot(`
@@ -722,8 +724,10 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
         createdAt: string
         /** Updated at */
         updatedAt: string
-        /** Delta */
-        delta: Catalogs_GlobalRoles_Delta[]
+        tabularSections: {
+          /** Delta */
+          delta: Catalogs_GlobalRoles_Delta[]
+        }
       }"
     `)
     expect(block(code, "Catalogs.GlobalRoles.Delta")).toMatchInlineSnapshot(`
@@ -1222,7 +1226,7 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
         code,
         [
           'import type { Catalogs } from "./entities"',
-          "type Row = Catalogs.Catalogs['rows'][number]",
+          "type Row = Catalogs.Catalogs['tabularSections']['rows'][number]",
           "export const ok: Row = { ref: 'a', parent: 'b', lineNumber: 1, qty: 1 }",
           "// @ts-expect-error a row has no code field",
           "export const bad: Row = { code: 'x' }",
@@ -1280,7 +1284,7 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
           'import type { Catalogs } from "./entities"',
           "export const ok: Catalogs.Item.PriceList[] = []",
           "// @ts-expect-error not a number",
-          "export const bad: Catalogs.Item['price_list'] = 1",
+          "export const bad: Catalogs.Item['tabularSections']['price_list'] = 1",
         ].join("\n")
       )
     ).toEqual([])
@@ -1302,14 +1306,14 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
           "// @ts-expect-error an empty object is not an item",
           "export const bad: Catalogs.Item = {}",
           "// @ts-expect-error goods is an array of rows",
-          "export const worse: Documents.Sale['goods'] = 1",
+          "export const worse: Documents.Sale['tabularSections']['goods'] = 1",
         ].join("\n")
       )
     ).toEqual([])
   })
 
-  // Справжній `module.ts` T0 проти згенерованого виходу: які ключі сутності є
-  // ТЧ, T0 вирішує за її типом, і реквізит-масив об'єктів ТЧ не є.
+  // Справжній `module.ts` T0 проти згенерованого виходу: ключ ТЧ T0 і
+  // кодоген називають окремо, тож розбіжність видно лише разом.
   it.each(["camelCase", "snake_case"])(
     "the row of module events has tabular sections only where the runtime gives them: %s",
     async (attributeCase) => {
@@ -1354,6 +1358,8 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
             "  onWrite({ row }) {",
             "    void [row.number, row.tags, row.extra, row.links?.[0]?.id]",
             "    void row.tabularSections?.goods?.[0]?.qty",
+            "    // @ts-expect-error the phase may not have written the section",
+            "    void row.tabularSections?.goods.length",
             "    // @ts-expect-error sections are under tabularSections",
             "    void row.goods",
             "  },",

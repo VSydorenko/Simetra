@@ -29,8 +29,8 @@ export const client = defineObjectModule<Catalogs.Client>({
   `id` or `mark`; the runtime checks the returned draft again.
 - `onWrite` (1C `ПриЗаписи`) sees the written row in the same transaction.
   The row has the shape of a card read: the tabular sections that the phase
-  wrote are under `row.tabularSections.<name>`, never at the top level; a
-  section the operation did not carry is absent. In the phase that creates a
+  wrote are under `row.tabularSections.<name>`, never at the top level;
+  they are those of the draft `beforeWrite` returned, any other is absent. In the phase that creates a
   scope root, a row its author may not read has only the key and the version.
 - Both run on the operations `create`, `update` and `markDeletion`;
   `delete` raises no module event. On `markDeletion` the draft is empty and

@@ -2381,8 +2381,17 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "identity.name-reserved": {
     en: (p) =>
-      `Name "${p.name}" is taken by a standard element of the kind ${p.kind}`,
-    uk: (p) => `Ім'я "${p.name}" зайняте стандартним елементом виду ${p.kind}`,
+      p.sectionsKey !== undefined
+        ? `Name "${p.name}" is taken: rows of the kind ${p.kind} hold their tabular sections under this key`
+        : `Name "${p.name}" is taken by a standard element of the kind ${p.kind}`,
+    uk: (p) =>
+      p.sectionsKey !== undefined
+        ? `Ім'я "${p.name}" зайняте: рядки виду ${p.kind} тримають під цим ключем табличні частини`
+        : `Ім'я "${p.name}" зайняте стандартним елементом виду ${p.kind}`,
+    hint: {
+      en: "A name of the platform cannot name an element of the object: rename the element.",
+      uk: "Ім'я платформи не може бути іменем елемента об'єкта: перейменуйте елемент.",
+    },
   },
   "reference.unresolved": {
     en: (p) => `${p.kind} "${p.name}" does not exist`,

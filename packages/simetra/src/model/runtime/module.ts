@@ -2,34 +2,21 @@ import type { MetadataRef } from "../schemas/metadata-ref"
 import type { ObjectOperation, Operation } from "./operation"
 import type { ReadResultOf, ServerReadQuery } from "./read"
 
-/**
- * A line of a tabular section: the standard line number under its name in
- * either attribute case.
- */
-// Згенерований тип сутності несе ТЧ масивом рядків поруч з реквізитами, а
-// реквізит теж може бути масивом об'єктів (пари `{ type, id }`, `Json`).
-// Стандартний номер рядка має кожна ТЧ і жоден елемент реквізиту.
-type SectionLine = { lineNumber: unknown } | { line_number: unknown }
-
-/** Whether `V` is the value of a tabular section. */
-type IsSection<V> = [V] extends [readonly SectionLine[]] ? true : false
-
 /** The attributes of a generated entity type, without its tabular sections. */
-export type EntityHeader<E> = {
-  [K in keyof E as IsSection<E[K]> extends true ? never : K]: E[K]
-}
+export type EntityHeader<E> = Omit<E, "tabularSections">
 
 /**
  * The row `onWrite` gets: the attributes, and under `tabularSections` only the
- * sections the input of the operation carried; read the others with
+ * sections the phase wrote — those of the draft `beforeWrite` returned; read
+ * the others with
  * `ctx.read({ object, id, tabularSections: ["<section>"] })`. In the phase
  * that creates a scope root, a row its author may not read has only the key
  * and the version.
  */
 export type WrittenRow<E> = EntityHeader<E> & {
-  tabularSections?: {
-    [K in keyof E as IsSection<E[K]> extends true ? K : never]?: E[K]
-  }
+  tabularSections?: E extends { tabularSections: infer S }
+    ? Partial<S>
+    : Record<string, Record<string, unknown>[]>
 }
 
 /**

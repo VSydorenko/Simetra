@@ -24,8 +24,12 @@ export type WireRow = Record<string, unknown>
 /** A row keyed by logical names, as in `CommandResult.rows`. */
 export type LogicalRow = Record<string, unknown>
 
-/** Ключ ТЧ рядка картки — і в логічній формі, і у формі передачі. */
-const SECTIONS = "tabularSections"
+/**
+ * Key of a logical row, a wire row and a generated entity type that holds the
+ * tabular sections; no attribute may take this name.
+ */
+export const SECTIONS_KEY = "tabularSections"
+const SECTIONS = SECTIONS_KEY
 
 /**
  * A runtime row value the codec cannot put on the wire: a server defect or a
