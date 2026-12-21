@@ -3,12 +3,43 @@ import type { ObjectOperation, Operation } from "./operation"
 import type { ReadResultOf, ServerReadQuery } from "./read"
 
 /**
+ * A line of a tabular section: the standard line number under its name in
+ * either attribute case.
+ */
+// Згенерований тип сутності несе ТЧ масивом рядків поруч з реквізитами, а
+// реквізит теж може бути масивом об'єктів (пари `{ type, id }`, `Json`).
+// Стандартний номер рядка має кожна ТЧ і жоден елемент реквізиту.
+type SectionLine = { lineNumber: unknown } | { line_number: unknown }
+
+/** Whether `V` is the value of a tabular section. */
+type IsSection<V> = [V] extends [readonly SectionLine[]] ? true : false
+
+/** The attributes of a generated entity type, without its tabular sections. */
+export type EntityHeader<E> = {
+  [K in keyof E as IsSection<E[K]> extends true ? never : K]: E[K]
+}
+
+/**
+ * The row `onWrite` gets: the attributes, and under `tabularSections` only the
+ * sections the input of the operation carried; read the others with
+ * `ctx.read({ object, id, tabularSections: ["<section>"] })`. In the phase
+ * that creates a scope root, a row its author may not read has only the key
+ * and the version.
+ */
+export type WrittenRow<E> = EntityHeader<E> & {
+  tabularSections?: {
+    [K in keyof E as IsSection<E[K]> extends true ? K : never]?: E[K]
+  }
+}
+
+/**
  * The input of a phase a `beforeWrite` hook may change. Без `id` і `mark`:
  * хук не перенаправляє операцію на інший рядок, а позначку бачить у
  * `ctx.mark`.
  */
 export interface Draft<E> {
-  values?: Partial<E>
+  /** Attributes only: a tabular section goes to `tabularSections`. */
+  values?: Partial<EntityHeader<E>>
   /** Whole section arrays of the operation; `deleteIds` is not part of the draft. */
   tabularSections?: Record<string, Record<string, unknown>[]>
   /**
@@ -137,11 +168,20 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
     ctx: HookContext
     draft: Draft<E>
   }): Draft<E> | Promise<Draft<E>>
-  onWrite?(args: { ctx: HookContext; row: E }): void | Promise<void>
-  /** Проведення документа (проведення «Події й читання для контролю»). */
-  posting?(args: { ctx: PostingContext; row: E }): void | Promise<void>
-  /** Скасування проведення (проведення «Події й читання для контролю»). */
-  undoPosting?(args: { ctx: PostingContext; row: E }): void | Promise<void>
+  onWrite?(args: { ctx: HookContext; row: WrittenRow<E> }): void | Promise<void>
+  /**
+   * After the core `post` wrote the movements. `row` has no tabular sections:
+   * read them with `ctx.read({ object, id, tabularSections: ["<section>"] })`.
+   */
+  posting?(args: {
+    ctx: PostingContext
+    row: EntityHeader<E>
+  }): void | Promise<void>
+  /** After the core `unpost` deleted the movements; `row` as in `posting`. */
+  undoPosting?(args: {
+    ctx: PostingContext
+    row: EntityHeader<E>
+  }): void | Promise<void>
 }
 
 /** Keys an object module may define. */

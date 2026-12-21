@@ -104,7 +104,7 @@ function diagnosticsOf(
     ["/virtual/entities.d.ts", code],
     ["/virtual/consumer.ts", consumer],
     ...Object.entries(extra).map(
-      ([name, text]) => [`/virtual/${name}`, text] as [string, string]
+      ([name, text]) => [join("/virtual", name), text] as [string, string]
     ),
   ])
   const options: ts.CompilerOptions = {
@@ -1307,6 +1307,87 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
       )
     ).toEqual([])
   })
+
+  // Справжній `module.ts` T0 проти згенерованого виходу: які ключі сутності є
+  // ТЧ, T0 вирішує за її типом, і реквізит-масив об'єктів ТЧ не є.
+  it.each(["camelCase", "snake_case"])(
+    "the row of module events has tabular sections only where the runtime gives them: %s",
+    async (attributeCase) => {
+      const code = await emit({
+        "project.meta.json": project({ naming: { attributeCase } }),
+        ...salesDocument(
+          {},
+          {
+            attributes: [
+              attribute("tags", { type: "String", length: 9, array: true }),
+              attribute("extra", { type: "Json" }),
+              attribute("links", {
+                type: "Ref",
+                array: true,
+                required: true,
+                allowedTypes: [
+                  { kind: "Catalog", name: "Item" },
+                  { kind: "Document", name: "Sale" },
+                ],
+              }),
+            ],
+          }
+        ),
+      })
+      const model = readFileSync(
+        join(PACKAGE_ROOT, "src/model/runtime/module.ts"),
+        "utf8"
+      )
+      expect(
+        diagnosticsOf(
+          code,
+          [
+            'import type { Documents } from "./entities"',
+            'import type { ObjectModule } from "./module"',
+            "export const sale: ObjectModule<Documents.Sale> = {",
+            "  beforeWrite({ draft }) {",
+            "    void draft.values?.links",
+            "    // @ts-expect-error a section is not a value",
+            "    void draft.values?.goods",
+            "    return draft",
+            "  },",
+            "  onWrite({ row }) {",
+            "    void [row.number, row.tags, row.extra, row.links?.[0]?.id]",
+            "    void row.tabularSections?.goods?.[0]?.qty",
+            "    // @ts-expect-error sections are under tabularSections",
+            "    void row.goods",
+            "  },",
+            "  posting({ row }) {",
+            "    void [row.number, row.tags, row.extra, row.links?.[0]?.id]",
+            "    // @ts-expect-error the row has no sections",
+            "    void row.goods",
+            "    // @ts-expect-error the row has no sections",
+            "    void row.tabularSections",
+            "  },",
+            "  undoPosting({ row }) {",
+            "    void row.number",
+            "    // @ts-expect-error the row has no sections",
+            "    void row.goods",
+            "    // @ts-expect-error the row has no sections",
+            "    void row.tabularSections",
+            "  },",
+            "}",
+          ].join("\n"),
+          {
+            "module.ts": model,
+            // Сусіди `module.ts` тестові не потрібні: його рядки від них не
+            // залежать
+            "operation.d.ts":
+              "export type ObjectOperation = string\nexport type Operation = { action: string }",
+            "read.d.ts":
+              "export type ServerReadQuery = object\nexport type ReadResultOf<Q> = Q",
+            "../schemas/metadata-ref.d.ts":
+              "export type MetadataRef = { kind: string; name: string }",
+          }
+        )
+      ).toEqual([])
+    }
+  )
 
   it("deterministic", async () => {
     const entries = {
