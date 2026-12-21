@@ -72,7 +72,7 @@ describe("script Better Auth options", () => {
     )
   })
 
-  // Импорт облікових записів пише їх ядром, не маршрутами: реєстрація в
+  // Імпорт облікових записів пише їх ядром, не маршрутами: реєстрація в
   // опціях скрипта вимкнена, а скрипт імпорту не вмикає її аргументом `signUp`
   it("keep sign-up disabled by default and the import script never enables it", () => {
     const options = authSchemaOptions(pool, {
