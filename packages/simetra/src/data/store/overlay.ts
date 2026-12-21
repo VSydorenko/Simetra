@@ -29,9 +29,9 @@ import {
 import { NO_DEFECTS, type Defects } from "./defects"
 import { heldEpoch, markedSince } from "./epoch"
 import {
-  leave,
   outside,
   outsideStatus,
+  recordExit,
   settledMutation,
   trackedMutation,
   type MutationStatusSource,
@@ -1389,7 +1389,7 @@ export function createOverlay(deps: {
       attempt.entry && ident(attempt.entry.action),
       attempt.entry && ident(attempt.entry.object)
     )
-    leave(attempt.outside, { state: "dropped", error })
+    recordExit(attempt.outside, { state: "dropped", error })
     return { ok: false, error }
   }
 
@@ -1399,7 +1399,7 @@ export function createOverlay(deps: {
    */
   function erased(entry: JournalEntry) {
     const error = erasedError(ident(entry.action), ident(entry.object))
-    leave(entry.attempt.outside, { state: "dropped", error })
+    recordExit(entry.attempt.outside, { state: "dropped", error })
     drop(entry)
     entry.attempt.resolve({ ok: false, error })
   }
@@ -1960,7 +1960,7 @@ export function createOverlay(deps: {
       // просто не лишається висіти в журналі — вихід без дії користувача.
       if (!isClosedError(error))
         throw new Error(`unreachable: the closed policy for ${error.code}`)
-      leave(attempt.outside, { state: "dropped", error })
+      recordExit(attempt.outside, { state: "dropped", error })
       commit(() => {
         drop(entry)
         attempt.resolve({ ok: false, error })
@@ -3297,13 +3297,13 @@ export function createOverlay(deps: {
       // Вихід — помилка закриття і для відмови, що чекала в журналі: її
       // `result` лишається давньою відмовою сервера (`dropped`).
       for (const entry of entriesOf())
-        leave(entry.attempt.outside, {
+        recordExit(entry.attempt.outside, {
           state: "dropped",
           error: errorOf(entry.attempt),
         })
       for (const attempt of [...unsettled]) {
         const error = errorOf(attempt)
-        leave(attempt.outside, { state: "dropped", error })
+        recordExit(attempt.outside, { state: "dropped", error })
         attempt.resolve({ ok: false, error })
       }
       journal.clear()

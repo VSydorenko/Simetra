@@ -104,7 +104,7 @@ export const outside = (id: string): Outside => ({
 })
 
 /** Records the exit of a mutation from the journal; an earlier one stays. */
-export function leave(o: Outside, exit: OutsideExit): void {
+export function recordExit(o: Outside, exit: OutsideExit): void {
   o.exit ??= exit
 }
 
@@ -166,7 +166,7 @@ export function settledMutation(
   const frozen = Object.freeze(result)
   const o = outside(id)
   // Відмова до журналу: мутація в нього не ставала (`refused`, `client-data.md` «Стани рядка й правило стабільності», «Стан мутації для хоста»).
-  if (!frozen.ok) leave(o, { state: "refused", error: frozen.error })
+  if (!frozen.ok) recordExit(o, { state: "refused", error: frozen.error })
   const listeners = new Set<() => void>()
   return trackedMutation(id, Promise.resolve(frozen), {
     status: () =>

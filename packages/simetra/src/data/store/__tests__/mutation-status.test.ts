@@ -2,10 +2,10 @@ import type { CommandError } from "simetra/model"
 import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import { DataError, what } from "../../errors"
 import {
-  leave,
   mutationStatus,
   onMutationStatus,
   outside,
+  recordExit,
   settledMutation,
 } from "../mutation-status"
 import type {
@@ -469,7 +469,7 @@ describe("the error of refused and dropped: the closed set", () => {
     expectTypeOf(busy).not.toExtend<Refused>()
     expectTypeOf<DataError>().not.toExtend<Refused>()
     // @ts-expect-error — стерта мутація не є відмовою до журналу
-    leave(outside("m-type"), { state: "refused", error: erased })
+    recordExit(outside("m-type"), { state: "refused", error: erased })
     // @ts-expect-error — відмова сервера не є помилкою закриття
     settledMutation("m-type", { ok: false, error: busy })
   })
@@ -480,8 +480,8 @@ describe("the error of refused and dropped: the closed set", () => {
     expectTypeOf(full).not.toExtend<Dropped>()
     expectTypeOf(busy).not.toExtend<Dropped>()
     // @ts-expect-error — межа журналу не є виходом з нього
-    leave(outside("m-type"), { state: "dropped", error: full })
+    recordExit(outside("m-type"), { state: "dropped", error: full })
     // @ts-expect-error — відмова сервера не є помилкою закриття
-    leave(outside("m-type"), { state: "dropped", error: busy })
+    recordExit(outside("m-type"), { state: "dropped", error: busy })
   })
 })
