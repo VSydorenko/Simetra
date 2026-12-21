@@ -393,7 +393,8 @@ production задайте обидві змінні.
 
 - `simetra/no-direct-network` вимкнено лише для `src/session-actions.ts` і
   `src/signal-tokens-client.ts`: вхід, вихід і токени сигналів — не дані ядра;
-- `simetra/no-server-entry`: `simetra/server` — лише в серверних файлах;
+- `simetra/no-server-entry`: клієнтський код `src/` не імпортує
+  `simetra/server`; `test/` і `scripts/` поза правилом;
 - `simetra/no-db-driver`: драйвер Postgres — лише `server/runtime.ts` і
   `server/auth-db.ts` (`import type` дозволено); `test/` і `scripts/` поза
   правилом;
