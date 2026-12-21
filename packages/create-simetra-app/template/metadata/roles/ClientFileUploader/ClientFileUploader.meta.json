@@ -1,0 +1,16 @@
+{
+  "$schema": "../../../../node_modules/simetra/schemas/roles.schema.json",
+  "id": "437bef0c-78be-4b5c-aabf-1c38ffb69bee",
+  "kind": "Role",
+  "name": "ClientFileUploader",
+  "assignedOn": "global",
+  "grants": [
+    {
+      "grant": {
+        "objects": [{ "kind": "Catalog", "name": "ClientFile" }],
+        "actions": ["read", "create"],
+        "extent": "any"
+      }
+    }
+  ]
+}

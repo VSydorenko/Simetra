@@ -4,10 +4,12 @@ import {
   defaultStreamHandler,
 } from "@tanstack/react-start/server"
 import { LIMIT_REASONS, PAYLOAD_MAX_BYTES } from "simetra/model"
+import { fileStorageConfig } from "simetra/server"
 import {
   agentOauthKeys,
   appOrigin,
   authSecret,
+  fileLimits,
   signalsConfig,
 } from "./server/config"
 import { withAgentEntry } from "./server/agent-entry"
@@ -36,6 +38,9 @@ agentOauthKeys()
 assertAuthStartable()
 // Форма й пара ключів (`x` до `d`) перевіряються синхронно, як решта конфігу
 signalsConfig()
+// Файли опційні; часткова множина змінних S3 чи хибний ліміт — відмова старту
+fileStorageConfig(process.env)
+fileLimits()
 
 // Заголовок, який читає Better Auth (`ipAddressHeaders` у `auth.ts`)
 const CLIENT_IP_HEADER = "x-simetra-client-ip"
@@ -121,13 +126,29 @@ function withBoundaryHeaders(request: Request, requestId: string): Request {
   } as RequestInit & { duplex: "half" })
 }
 
+// Точний шлях завантаження: один непорожній сегмент об'єкта, без хвоста
+const UPLOAD_PATH = /^\/api\/files\/[^/]+$/
+
+/**
+ * Whether the entry leaves the request body without `PAYLOAD_MAX_BYTES`: only
+ * `POST /api/files/<object>` with exactly one path segment. The upload route
+ * bounds its body by `maxBytes` of the object itself.
+ */
+export function bypassesBodyLimit(request: Request): boolean {
+  return (
+    request.method === "POST" && UPLOAD_PATH.test(new URL(request.url).pathname)
+  )
+}
+
 function isAsset(request: Request): boolean {
   return new URL(request.url).pathname.startsWith("/assets/")
 }
 
 /**
  * Кеш і безпекові заголовки неасетних відповідей (шаблон host-а «Серверний
- * entry»); `sign-out` чистить кеш клієнта.
+ * entry»); `sign-out` чистить кеш клієнта. CSP маршруту лишається, а
+ * `cache-control` маршруту — лише з `no-store` (Р-ПГ5Б-9): відповідь файлу
+ * несе власні.
  */
 function decorate(
   request: Request,
@@ -137,12 +158,19 @@ function decorate(
   if (isAsset(request)) return response
   const headers = new Headers(response.headers)
   const html = (headers.get("content-type") ?? "").includes("text/html")
-  headers.set("cache-control", html ? "private, no-store" : "no-store")
+  // Свій `cache-control` маршруту лишається лише із `no-store`: `no-cache`
+  // (SSE відповіді MCP SDK) дозволяє кешу зберегти приватну відповідь
+  if (!/\bno-store\b/i.test(headers.get("cache-control") ?? "")) {
+    headers.set("cache-control", html ? "private, no-store" : "no-store")
+  }
   if (html) headers.append("vary", "Cookie")
   headers.set("request-id", requestId)
   headers.set("x-content-type-options", "nosniff")
   headers.set("referrer-policy", "same-origin")
-  headers.set("content-security-policy", "frame-ancestors 'none'")
+  // Окрема політика, а не директива в політиці маршруту: кожна політика діє
+  // незалежно, тож `frame-ancestors` маршруту (у будь-якому місці, зокрема в
+  // його другій політиці через кому) заборону вбудовування не послабить
+  headers.append("content-security-policy", "frame-ancestors 'none'")
   const { pathname } = new URL(request.url)
   if (
     pathname === "/api/auth/sign-out" &&
@@ -167,7 +195,9 @@ export function createEntryFetch<Rest extends unknown[]>(inner: Fetch<Rest>) {
     const bounded = withBoundaryHeaders(request, requestId)
     let limited: Request
     try {
-      limited = limitBody(bounded, PAYLOAD_MAX_BYTES)
+      limited = bypassesBodyLimit(bounded)
+        ? bounded
+        : limitBody(bounded, PAYLOAD_MAX_BYTES)
     } catch (error) {
       if (error instanceof BodyTooLarge) {
         return decorate(request, refusal(requestId, bounded), requestId)

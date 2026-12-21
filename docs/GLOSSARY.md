@@ -1233,7 +1233,7 @@
 *Avoid:* «Storage» (це Supabase Storage)
 *See:* ADR-0060
 
-**Прибирання файлів** — фонове `reconcileFiles`: видаляє байти без рядка.
+**Прибирання файлів** — `reconcileFiles` за командою оператора `files:reconcile`, запущеною за розкладом: видаляє байти без рядка.
 *Avoid:* «звірка файлів»
 
 **Роль-власник** — `simetra_owner` з `BYPASSRLS`, роль застосування плану в профілі postgres.

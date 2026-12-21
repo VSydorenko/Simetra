@@ -113,8 +113,6 @@ export const COMPILER_RULES = [
   "scope.set-function-missing",
   "scope.set-function-signature",
   "scope.membership-missing",
-  "storage.bucket-duplicate",
-  "storage.scope-kind-unknown",
   "subscription.source-not-table",
   "subscription.provider-table-unknown",
   "subscription.when-changed-unknown",

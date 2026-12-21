@@ -72,6 +72,28 @@ export function runSimetra(args, databaseUrl) {
   return runNodeEntry(simetraBin(), args, databaseUrl)
 }
 
+/** Каталог рантайму, над яким команди файлів відкривають рантайм (шлях від `ROOT`). */
+export const RUNTIME_CATALOG = "generated/runtime-catalog.json"
+
+/**
+ * Запускає `simetra <args>` з виводом прямо в цей процес і повертає код виходу.
+ * Для команд оператора (`files:bind`, `files:reconcile`): звіт у stdout і журнал
+ * звірки в stderr мають дійти до cron і при успіху, і при відмові, а не лише
+ * хвостами в повідомленні збою, як у `runSimetra`. `env` — оточення дочірнього
+ * процесу без DSN (фікстура e2e передає оточення сервера).
+ */
+export function runSimetraStreamed(args, databaseUrl, env = process.env) {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [simetraBin(), ...args], {
+      cwd: ROOT,
+      env: { ...env, SIMETRA_DATABASE_URL: databaseUrl },
+      stdio: ["ignore", "inherit", "inherit"],
+    })
+    child.on("error", reject)
+    child.on("close", (code) => resolvePromise(code ?? 1))
+  })
+}
+
 async function migrateBetterAuth(authUrl, { origin, secret }) {
   const pool = new pg.Pool({
     connectionString: withAuthOptions(authUrl),

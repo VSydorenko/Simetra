@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { fileStorageConfig } from "simetra/server"
 import { agentOauthKeys } from "../../template/src/server/config"
 import {
   appServerEnv,
@@ -67,5 +68,31 @@ describe("appServerEnv", () => {
     expect(a.SIMETRA_AGENT_OAUTH_COOKIE_KEYS).not.toBe(
       b.SIMETRA_AGENT_OAUTH_COOKIE_KEYS
     )
+  })
+
+  const S3 = {
+    endpoint: "http://127.0.0.1:3900",
+    bucket: "run-x",
+    accessKeyId: "GK0123",
+    secretAccessKey: "secret",
+    region: "garage",
+  }
+
+  it("carries the five SIMETRA_S3_* variables of the files option, read back by the server config (Р-ПГ5Б-13)", () => {
+    const e = appServerEnv({
+      dsns,
+      origin: "http://127.0.0.1:4000",
+      port: 4000,
+      host: "127.0.0.1",
+      secret: "s",
+      files: S3,
+    })
+    expect(fileStorageConfig(e)).toEqual(S3)
+  })
+
+  it("sets no SIMETRA_S3_* variable without the files option", () => {
+    expect(
+      Object.keys(env()).filter((k) => k.startsWith("SIMETRA_S3_"))
+    ).toEqual([])
   })
 })

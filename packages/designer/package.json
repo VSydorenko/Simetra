@@ -48,6 +48,7 @@
     "bench:signals": "vitest run --project bench signals"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1175.0",
     "@modelcontextprotocol/server": "2.4.0",
     "@supabase/pg-delta": "1.0.0-alpha.60",
     "citty": "0.2.2",

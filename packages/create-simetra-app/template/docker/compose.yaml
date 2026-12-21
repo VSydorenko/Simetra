@@ -1,6 +1,6 @@
-# Development stack of the application: Postgres with `plpgsql_check` and,
-# after `pnpm db:setup`, Centrifugo for signals. Start and stop it with
-# `pnpm db:dev up|down`: the script writes `.env.dev` (passwords, connection
+# Development stack of the application: Postgres with `plpgsql_check`, after
+# `pnpm db:setup` Centrifugo for signals and, with `--files`, Garage (S3) for
+# files. Start and stop it with `pnpm db:dev up|down`: the script writes `.env.dev` (passwords, connection
 # strings, signal keys) before the first start. Ports are published on
 # 127.0.0.1 only: the superuser password is a development password.
 # The compose project name comes from `pnpm db:dev` (-p simetra-<project name>),
@@ -44,5 +44,53 @@ services:
     volumes:
       - ./centrifugo:/centrifugo:ro
 
+  # Garage: S3-compatible storage of files. Start it with `pnpm db:dev up
+  # --files`: the script writes the node secrets and the SIMETRA_S3_* variables
+  # into `.env.dev`, then creates the key and the bucket. One node, no
+  # replication; the S3 port is published on 127.0.0.1 only.
+  garage:
+    profiles: ["files"]
+    image: dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:-}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:-}
+    ports:
+      - "127.0.0.1:${SIMETRA_GARAGE_S3_PORT:-3900}:3900"
+    # The config is inline, not a bind mount; the secrets come from the
+    # environment, so the config holds none
+    configs:
+      - source: garage-config
+        target: /etc/garage.toml
+    volumes:
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    # `/health` of the admin API fails until the layout is applied, and the
+    # script applies it after `--wait`; `status` does not depend on the layout
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+configs:
+  garage-config:
+    content: |
+      metadata_dir = "/var/lib/garage/meta"
+      data_dir = "/var/lib/garage/data"
+      db_engine = "sqlite"
+      replication_factor = 1
+
+      rpc_bind_addr = "[::]:3901"
+      rpc_public_addr = "127.0.0.1:3901"
+
+      [s3_api]
+      s3_region = "garage"
+      api_bind_addr = "0.0.0.0:3900"
+
+      [admin]
+      api_bind_addr = "0.0.0.0:3903"
+
 volumes:
   pg-data:
+  garage-meta:
+  garage-data:

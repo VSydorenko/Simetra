@@ -261,7 +261,6 @@ export function kitchenSink(): Map<string, string> {
         onRootDelete: "restrict",
       },
     ],
-    storageBuckets: [{ bucket: "attachments", scopeKind: "org" }],
     // Обидві гілки `values`: зв'язок через сам товар (автор ↔ товар) і
     // дослівна функція. Id — поза лічильником, щоб не зсувати id решти.
     accessDimensions: [
