@@ -2,6 +2,7 @@ import {
   KIND_REGISTRY,
   MEMBERSHIP_SET_FUNCTION,
   standardLogicalName,
+  transitionWrittenColumns,
   isObjectOrigin,
   type MetadataRef,
   type MovementDecl,
@@ -822,8 +823,8 @@ function checkSubscriptionHandlers(
 }
 
 /**
- * Фізичні імена колонок механіки джерел підписки `beforeWrite` (спека промоції
- * §9.3); порожньо для іншої події. Результат `AFTER`-обробника Postgres
+ * Фізичні імена колонок механіки й переходів джерел підписки `beforeWrite`
+ * (спека промоції §9.3, спека П4 §6.8); порожньо для іншої події. Результат `AFTER`-обробника Postgres
  * ігнорує, а `beforeDelete` не має `NEW`, тож зламати механіку може лише
  * `beforeWrite`. Колонки — з реєстру виду, як і в самої механіки: таблиця
  * провайдера й `CustomTable` їх не мають, хоч би як звалися їхні колонки.
@@ -858,9 +859,16 @@ function beforeWriteMechanics(
           kind.languageState?.(target.data)?.stateColumn,
         ])
       : undefined
+    // Колонки переходів пише лише дія-перехід. Грант роль команд тримає, а
+    // присвоєння в тригері — ні, і тригер ефектів на `INSERT` звіряє лише самі
+    // колонки переходів, без решти їхніх шапок (`posted_at`).
+    const transitions = new Set(
+      transitionWrittenColumns(kind.actions(target.data))
+    )
     for (const def of kind.standardColumns(target.data, undefined)) {
       if (
         standard.has(standardLogicalName(def, style)) ||
+        transitions.has(def.logicalName) ||
         fixed?.has(def.logicalName)
       ) {
         names.add(def.physicalName.toLowerCase())
