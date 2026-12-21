@@ -1,12 +1,12 @@
 # План #978: образ Postgres профілю `postgres`
 
-- **Статус:** чернетка на прийняття `chief-architect`. Рішення архітекторки 21.12: два PR (Р-978-1); стадії `profile`/`stack` в одному Dockerfile, файл піна, відмова перезаписати тег, гейт трьох рівностей (Р-978-2…4); зведення кроків стека CI — `Refs #566`.
+- **Статус:** чернетка на прийняття `chief-architect`. Рішення архітекторки 21.12: два PR (Р-978-1); стадії `profile`/`stack` в одному Dockerfile, файл піна, тег `<pg>-<n>` з Dockerfile, простий workflow публікації (Р-978-2…4); зведення кроків стека CI — `Refs #566`.
 - **Issue:** #978 (віха М2), #566 частково. Гілка `issue-978-postgres-image`, worktree `.worktrees/978-postgres-image` від `main` 7030ea789.
-- **Частини:** А (PR-A, `Refs #978`, `Refs #566`) — задачі 0–4; Б (PR-B, `Closes #978`) — задачі 5–7, лише після першої публікації образу власником.
+- **Частини:** А (PR-A, `Refs #978`, `Refs #566`) — задачі 0–4; Б (PR-B, `Closes #978`) — задачі 5–6, лише після першої публікації образу власником.
 - **Якорі після:** частина Б — після злиття PR-A і запуску `workflow_dispatch` власником (дайджест образу).
 - **Лише CI:** повні рівні `unit`, `db`, job-и `packaging`, `host-template`. Локально — цільові `run-tests unit --filter <файл>`; DB-рівень — лише на власному стеку (див. «Спільні ресурси»).
 - **Спільні ресурси:** стеки пулу postgres. Задача 1 змінює хеш файлів стека: запущені стеки інших сесій мають стару мітку, і сторож на гілці їх відкине. Перевірка на гілці — лише на власному додатковому стеку (`SIMETRA_STACK=N pnpm db:pg:start`, після — `SIMETRA_STACK=N pnpm db:pg:stop --volumes`); чужі стеки не зупиняти. Після злиття PR-A стеки машини потребують перезбирання — рядок архітекторці в звіті.
-- **Зовнішні дії — власник:** кожна публікація (лише `workflow_dispatch`, Р-978-4), видимість пакета GHCR (public), перевірка атестації перед записом піна. Зміна workflow публікації — рядок власнику до злиття (правило релізу). CI не публікує з гілки PR.
+- **Зовнішні дії — власник:** кожна публікація (лише `workflow_dispatch`, Р-978-4), видимість пакета GHCR (public). Зміна workflow публікації — рядок власнику до злиття (правило релізу). CI не публікує з гілки PR.
 - **Push:** `pr-gate open --draft` з `Refs #978` після задачі 1, далі після кожної задачі. Land — архітекторка.
 
 ## Мета / Архітектура / Спека
@@ -19,7 +19,7 @@
 
 ## Глобальні обмеження
 
-- **Повна строгість** для ланцюга постачання (workflow публікації): дії за SHA, мінімальні права на job, без тригера з PR, атестація походження. Кожен інваріант безпеки — тест, який названа мутація робить червоним.
+- **Звичайна строгість** для workflow публікації (`AGENTS.md`, принцип 8): образ Postgres з одним розширенням без секретів. Дії за SHA, лише `workflow_dispatch`; без тестів інваріантів і мутацій для workflow.
 - **Стандарт, а не варіант**: один Dockerfile, один механізм піна образів (`docker/*-image.txt`), одна дія збірки стека в CI. Нова копія механізму — розвилка архітекторці.
 - Піни версій пакетів і дайджест базового образу не змінюються (той самий сервер `17.12`, ті самі пакети).
 - `legacy/` не чіпати. Без `console.*`. Повідомлення для споживача — форма «Messages for agents».
@@ -28,14 +28,13 @@
 
 | # | Рішення | Вплив на спеку |
 | --- | --- | --- |
-| Р-978-1 | **Два PR** (рішення архітекторки). PR-A — Dockerfile, стек, CI, workflow, політика. Злиття → власник: `workflow_dispatch`, пакет public. PR-B — пін, шаблон, гейт, документи шаблону | немає |
+| Р-978-1 | **Два PR** (рішення архітекторки). PR-A — Dockerfile, стек, CI, workflow, політика. Злиття → власник: `workflow_dispatch`, пакет public. PR-B — пін, шаблон за дайджестом, документи шаблону | немає |
 | Р-978-2 | **Стадії `profile`/`stack`** у `docker/postgres/Dockerfile`; `docker/postgres-stack/Dockerfile` видалено. Compose стека: `context: ../postgres`, `target: stack`. `ARG`/`LABEL` хешу файлів стека — у стадії `stack` після її останнього `RUN` (мітка стека не потрапляє в опублікований образ, кеш шару pgTAP не скидається). Хеш файлів стека (`scripts/db-stack.mjs` `stackFilesHash`, тип у `scripts/db-stack.d.mts`) покриває рівно `docker/postgres/**` і `docker/postgres-stack/**`, шляхи з префіксом каталогу; тестовий параметр — корінь з обома копіями. Ширше (весь `docker/`) не можна: файли пінів міняли б мітку всіх стеків. Відмову за міткою дає `db:pg:start` (`assertSameStack`) | спека профілю `docs/superpowers/specs/2026-11-08-postgres-profile-design.md` §10.1, §10.2 — рядки; `.agents/skills/writing-tests/references/stacks-and-ci.md`, `docs/architecture/repository.md` — рядок |
-| Р-978-3 | **Тег образу `<pg>-<n>`** — один рядок у стадії `profile` (наприклад `LABEL org.opencontainers.image.version`); `n` росте з кожною зміною стадії `profile` при тому самому `<pg>`. Workflow читає тег звідти й відмовляє, якщо тег уже є в реєстрі (теги незмінні): перевірка після логіну через registry API (`GET /v2/<name>/manifests/<tag>`): вільно лише при HTTP 404 з кодом `MANIFEST_UNKNOWN` (`imagetools inspect` і `docker manifest inspect` цього коду не передають), будь-яка інша відповідь — стоп. Після тегування дайджест кожного тегу звіряється з атестованим дайджестом index. Також ставить плаваючий тег `<pg>` | `docs/architecture/release.md` — політика тегів |
-| Р-978-4 | **Workflow `publish-postgres-image.yml`** — окремий файл (`release-workflow.test.ts` тримає `publish-packages.yml` вузьким). Тригер — лише `workflow_dispatch` власника, job-и з умовою `github.ref == 'refs/heads/main'`; без `push` і `pull_request` (злиття PR-A не публікує; рішення архітекторки 21.12, відхилення від issue п. 2 — рядок у тілі PR-A і поправка тексту issue в задачі 4). `concurrency` з фіксованою групою, `cancel-in-progress: false`. Збірка `target: profile` без кешу GHA (`no-cache`, без `cache-from`/`cache-to`): кеш пишуть job-и CI після `pnpm install`. Платформи: `linux/amd64` на `ubuntu-latest`, `linux/arm64` на нативному `ubuntu-24.04-arm` — без QEMU; BuildKit buildx за дайджестом (`driver-opts: image=moby/buildkit:<v>@sha256:…`). Кожна платформа пушиться за дайджестом без тегу; job злиття збирає index за W7, атестує дайджест index (`actions/attest-build-provenance` за SHA, `push-to-registry: true`, `create-storage-record: false`) і лише потім ставить теги `<pg>-<n>` і `<pg>`. Права лише на job-и, що пишуть: `contents: read`, `packages: write`, `id-token: write`, `attestations: write`; верхній рівень — `contents: read`. Мітка `org.opencontainers.image.source` прив'язує пакет до репо. Дайджест і команда перевірки атестації — у підсумку job | `docs/architecture/release.md` |
+| Р-978-3 | **Тег образу `<pg>-<n>`** — один рядок `LABEL org.opencontainers.image.version` у стадії `profile`; `n` росте з кожною зміною стадії `profile` при тому самому `<pg>`. Workflow читає тег звідти й ставить також плаваючий `<pg>`. Опублікований `<pg>-<n>` вручну не перезаписується: новий вміст стадії `profile` → новий `n` | `docs/architecture/release.md` — політика тегів |
+| Р-978-4 | **Workflow `.github/workflows/postgres-image.yml`**: тригер лише `workflow_dispatch` (злиття PR-A не публікує); права `contents: read`, `packages: write`; `actions/checkout`, `docker/setup-qemu-action`, `docker/setup-buildx-action`, `docker/login-action` (GHCR, `GITHUB_TOKEN`), `docker/build-push-action` — за 40-символьним SHA з коментарем версії; `context: docker/postgres`, `target: profile`, `platforms: linux/amd64,linux/arm64` (arm64 — QEMU у buildx), `provenance: true`, `push: true`, без кешу GHA; теги `ghcr.io/vsydorenko/simetra-postgres:<pg>-<n>` і `:<pg>` з рядка тегу стадії `profile` | `docs/architecture/release.md` |
 | Р-978-5 | **Одна дія збірки стека** `.github/actions/postgres-stack`: її беруть job-и `db` і `host-template` у `ci.yml` замість власних копій кроків (`Refs #566`; частина #566 про `redact` стенда сигналів лишається) | `.agents/skills/writing-tests/references/stacks-and-ci.md` — рядок |
-| Р-978-6 | **Гейт піна образів шаблону** — один тест на всі сервіси `compose.yaml` шаблону: `image:` = вміст свого `docker/<name>-image.txt` (Centrifugo теж: зараз його рядок не звіряє жоден тест). Тег Dockerfile і тег піна Postgres — у двох станах: «опубліковано» (рівні) або «очікує публікації» (тег Dockerfile новіший: той самий `<pg>` і більший `n`, або новіший `<pg>` з `n = 1`); пін новіший за Dockerfile — червоний. Версія `<pg>` тегу Dockerfile = версія `FROM` стадії `profile` (рішення архітекторки 21.12; шаблон завжди на опублікованому піні) | немає |
+| Р-978-6 | **Шаблон бере образ за дайджестом:** `image:` у `compose.yaml` шаблону = вміст `docker/postgres-image.txt` (`<image>:<pg>-<n>@sha256:…`), як Centrifugo | немає |
 | Р-978-7 | **Шаблон без збірки образу:** `docker/postgres/` шаблону видалено, `db-dev.mjs` без `--build` (і його тест), документи шаблону називають образ рекомендованим шляхом; вимога «мажор = мажор продакшну» переходить у `packages/create-simetra-app/template/docs/cluster-requirements.md` | немає |
-| Р-978-8 | **ADR** «Simetra публікує образ Postgres профілю» (рішення власника 21.12, причини з issue) — на затвердження архітекторці | новий ADR |
 
 ## Інтерфейси
 
@@ -46,19 +45,14 @@
 
 | Концепт | Наявний механізм | Запит orient | Новий → задача |
 | --- | --- | --- | --- |
-| пін образу третьої сторони | `docker/centrifugo-image.txt` + тести «pins every third-party image» у `stack-files.test.ts` | `orient centrifugoImage` | — (поширення на Postgres і на `compose.yaml` шаблону — задачі 1, 6) |
+| пін образу третьої сторони | `docker/centrifugo-image.txt` + тести «pins every third-party image» у `stack-files.test.ts` | `orient centrifugoImage` | — (поширення на Postgres і на `compose.yaml` шаблону — задачі 1, 5) |
 | мітка свіжості образу стека | `stackFilesHash` / `simetra.stack-files-hash` | `orient stackFilesHash` | — (розширення каталогів — задача 1) |
 | збірка образу стека в CI | дія `.github/actions/postgres-stack` | `orient postgres-stack` | — (зведення копій — задача 2) |
-| публікація артефакту з атестацією | npm Trusted Publishing у `publish-packages.yml` | `orient publish-packages` | новий workflow образу → задача 3 |
+| публікація образу | — (npm-пакети публікує `publish-packages.yml`, інший реєстр і артефакт) | `orient publish-packages` | новий workflow образу → задача 3 |
 
-## Інваріанти безпеки
+## Перегляд обсягу 21.12 (chief-architect)
 
-1. **Публікація лише з `main` і лише власником.** Статичний тест workflow: тригер — лише `workflow_dispatch`, кожен job має умову `github.ref == 'refs/heads/main'`. Мутація «додати `push`/`pull_request`» чи «прибрати умову ref» → червоний.
-2. **Мінімальні права.** Верхній рівень — `contents: read`; права на запис лише в job публікації. Мутація «`packages: write` на верхньому рівні» → червоний.
-3. **Дії й образи за незмінним посиланням.** Кожен `uses:` стороннього репо — 40-символьний SHA; образ BuildKit — за дайджестом; QEMU немає. Мутація «тег замість SHA», «BuildKit без дайджесту», «додано `setup-qemu-action`» → червоний.
-4. **Теги незмінні.** Крок перевірки наявного тегу стоїть після логіну й до пушу index і тегів, вільний лише на явне «manifest unknown»; `concurrency` з фіксованою групою. Мутації «крок прибрано», «будь-який ненульовий код = тегу немає», «concurrency прибрано» → червоні.
-6. **Без кешу в публікації.** Збірка публікації не читає й не пише кеш GHA. Мутація «додано `type=gha`» → червоний.
-5. **Тег лише в атестованого образу.** Порядок: пуш за дайджестом → атестація дайджесту index → теги. Мутація «теги до атестації» чи «крок атестації прибрано» → червоний.
+Блок — звичайна строгість, не повна строгість ланцюга постачання: образ Postgres з одним розширенням без секретів (`AGENTS.md`, принципи 2 і 8). Workflow публікації — простий (Р-978-4): без власних запитів до API реєстру, без перевірок вільного тегу, монотонності й HEAD, без окремої атестації й `gh attestation verify`, без нативного ARM-раннера; без статичного тесту workflow і без ADR. Тест рядка тегу в `stack-files.test.ts` лишається: workflow читає тег з нього.
 
 ## Задачі
 
@@ -83,59 +77,40 @@
 - **Після:** 1
 - **Перевірка:** CI PR-A
 
-### Задача 3 — Workflow публікації образу (Р-978-4, інваріанти 1–5)
+### Задача 3 — Workflow публікації образу (Р-978-4)
 
-- **Файли:** `.github/workflows/publish-postgres-image.yml` (новий), статичний тест workflow поруч із `packages/designer/test/release-workflow.test.ts`
-- **Готово, коли:** інваріанти 1–6 і вимоги W1–W8 мають тести, кожна названа мутація червона (`run-tests unit --mutate`); `actionlint` (якщо є на машині) чистий; рядок власнику в тілі PR-A: що публікується, хто й коли запускає, які права, де дайджест і команда перевірки атестації
+- **Файли:** `.github/workflows/postgres-image.yml` (новий)
+- **Готово, коли:** workflow за Р-978-4; `actionlint` чистий; рядок власнику в тілі PR-A: що публікується, хто й як запускає (`gh workflow run postgres-image.yml --ref main`), права, пакет public після першої публікації
 - **Після:** 1
-- **Перевірка:** `run-tests unit --filter <тест workflow>`
+- **Перевірка:** `actionlint .github/workflows/postgres-image.yml`
 
-**Вимоги до workflow (задача 3; після аудиту Codex).** Кожна — зі статичним тестом і названою мутацією (`run-tests unit --mutate`).
+**Відоме обмеження:** `ca-certificates` ставиться без піна (пін живе лише в trixie-security і зникає; пакет підписаний Debian).
 
-- W1. Ініціатор: job-и запускаються лише за умови `github.ref == 'refs/heads/main'` і `github.triggering_actor == github.repository_owner` (повтори теж). Мутація «умову ініціатора прибрано» → червоний.
-- W2. Права окремо на job: платформні збірки — `contents: read`, `packages: write`; job злиття — ще `id-token: write`, `attestations: write`. Тест звіряє точний набір прав кожного job. Мутація «OIDC у платформному job» → червоний.
-- W3. Джерело збірки: checkout `github.sha`; `context: docker/postgres`, `file: docker/postgres/Dockerfile`, `target: profile` — сталі; тег читається з того самого коміту. Мутації «`target: stack`», «інший `file`», «checkout іншого ref» → червоні.
-- W4. Клієнт buildx — закріплена версія (`version:` дії setup-buildx), образ BuildKit — за дайджестом. Межа довіри — hosted runner GitHub (рядок у `docs/architecture/release.md`).
-- W5. Свіжість і монотонність: перед публікацією `github.sha` = поточний HEAD `main` (як gate у `publish-packages.yml`), і в реєстрі немає тегу з тим самим `<pg>` і більшим `n`; інакше — стоп. Мутація «перевірку HEAD прибрано» → червоний.
-- W6. Платформні збірки — `provenance: false`, `sbom: false` (походження дає `attest-build-provenance` на index; інакше push повертає index з маніфестом атестації замість маніфесту платформи). Мутація «provenance увімкнено» → червоний. Дайджести маніфестів платформ — лише виходи job-ів цього запуску; job злиття вимагає рівно два (amd64, arm64) і після створення index звіряє його дескриптори саме з ними, без зайвих маніфестів.
-- W7. Index створюється один раз і пушиться лише за дайджестом (`imagetools create --dry-run` дає маніфест, `oras manifest push <repo>@sha256:…` чи `crane` пушить його; тимчасовий тег заборонено — GHCR не знімає тег без видалення маніфесту); його дайджест із відповіді реєстру — `subject-digest` атестації; `<pg>-<n>` і `<pg>` ставляться посиланням на цей дайджест; після тегування дайджест кожного тегу = атестований. Мутація «теги з іншого посилання / повторне створення index» → червоний.
-- W8. Атестація обов'язкова: на кроках атестації й тегування немає `continue-on-error`, `if: always()`, `if: failure()`; тегування залежить від успіху атестації. Мутації «`continue-on-error: true` на атестації», «`if: always()` на тегуванні» → червоні.
-- W9. Перевірка перед піном (власник, задача 5): `gh attestation verify` з `--signer-workflow`, `--source-ref refs/heads/main` і `--source-digest <коміт релізу>`, плюс дайджест версійного тегу в GHCR = дайджест піна.
+### Задача 4 — Політика образу (Р-978-3)
 
-**Відомі обмеження (рядки в `docs/architecture/release.md`):** `ca-certificates` ставиться без піна (свідомо: пін живе лише в trixie-security і зникає; пакет підписаний Debian, тег незмінний); GHCR не має атомарної заборони перезапису — захист тримають єдиний видавець (W1), concurrency і перевірка тегу; якщо `<pg>-<n>` записано, а `<pg>` — ні, власник довиправляє `<pg>` за атестованим дайджестом вручну (команда в `docs/architecture/release.md`).
-
-### Задача 4 — Політика й ADR (Р-978-3, Р-978-8)
-
-- **Файли:** `docs/architecture/release.md` (розділ образу: теги, коли росте `n`, кроки оновлення: піни й тег → злиття (гейт у стані «очікує публікації») → `workflow_dispatch` власника → `gh attestation verify` → PR піна; та сама команда перевірки — для споживача), новий ADR у `docs/adr/`
-- **Готово, коли:** `doc anchors && doc lint` чисті; ADR — статус «proposed» до затвердження архітекторкою
+- **Файли:** `docs/architecture/release.md` (кілька рядків: що публікується — стадія `profile`, `ghcr.io/vsydorenko/simetra-postgres`, теги `<pg>-<n>` і `<pg>`; запуск `gh workflow run postgres-image.yml --ref main`; `<pg>-<n>` не перезаписується вручну — новий вміст стадії `profile` → новий `n`; пакет public після першої публікації)
+- **Готово, коли:** `doc anchors && doc lint` чисті
 - **Після:** 3
 - **Перевірка:** `doc anchors && doc lint`
 
 ### Задача 5 — Шаблон на опублікованому образі (Р-978-7; частина Б)
 
-- **Файли:** `docker/postgres-image.txt` (новий, дайджест з підсумку workflow), `packages/create-simetra-app/template/docker/compose.yaml`, `template/docker/postgres/` (видалити), `template/scripts/db-dev.mjs` і `template/test/db-dev.test.ts` (без `--build`), `packages/create-simetra-app/template/docs/dev-stack.md`, `packages/create-simetra-app/template/docs/cluster-requirements.md`
-- **Готово, коли:** `gh attestation verify oci://ghcr.io/vsydorenko/simetra-postgres@<digest> --repo VSydorenko/Simetra --signer-workflow VSydorenko/Simetra/.github/workflows/publish-postgres-image.yml --source-ref refs/heads/main` зелений (вивід у звіт) до запису піна; `compose.yaml` шаблону має `image:` з піна; копія шаблону в тимчасовій теці: `pnpm db:dev up`, `pnpm db:setup` (зокрема `simetra roles`) проходять на опублікованому образі — вивід у звіт (стек шаблону — окремий проєкт compose, не пул; після — `pnpm db:dev down --volumes`)
+- **Файли:** `docker/postgres-image.txt` (новий, дайджест опублікованого тегу `<pg>-<n>`), `packages/create-simetra-app/template/docker/compose.yaml`, `template/docker/postgres/` (видалити), `template/scripts/db-dev.mjs` і `template/test/db-dev.test.ts` (без `--build`), `packages/create-simetra-app/template/docs/dev-stack.md`, `packages/create-simetra-app/template/docs/cluster-requirements.md`
+- **Готово, коли:** `compose.yaml` шаблону має `image:` з піна (за дайджестом); власний Dockerfile шаблону видалено; копія шаблону в тимчасовій теці: `pnpm db:dev up`, `pnpm db:setup` (зокрема `simetra roles`) проходять на опублікованому образі — вивід у звіт (стек шаблону — окремий проєкт compose, не пул; після — `pnpm db:dev down --volumes`)
 - **Після:** злиття PR-A, дайджест від власника
 - **Перевірка:** `run-tests unit --filter db-dev`; ручний прогін копії (звіт)
 
-### Задача 6 — Гейт піна образів шаблону (Р-978-6; частина Б)
-
-- **Файли:** тест у `packages/simetra/test/db/stack-files.test.ts` (або поруч із ним, де вже тести піна)
-- **Готово, коли:** тест читає всі `image:` `compose.yaml` шаблону й звіряє кожен із файлом піна в `docker/`; тег піна Postgres = тег Dockerfile; `<pg>` = версія `FROM`. Мутації «дайджест у шаблоні змінено», «пін новіший за Dockerfile», «рядок Centrifugo змінено» → червоні; контроль: тег Dockerfile на `n+1` при старому піні — зелений («очікує публікації»). Окремий тест: у стані «очікує публікації» `image:` шаблону дорівнює піну, а не тегу Dockerfile; мутація «шаблон посилається на тег Dockerfile» → червоний. Позитивний контроль: сервісів з `image:` > 0
-- **Після:** 5
-- **Перевірка:** `run-tests unit --filter stack-files`
-
-### Задача 7 — Фінал
+### Задача 6 — Фінал
 
 - **Файли:** —
-- **Готово, коли:** фінальне рев'ю (Opus: безпека ланцюга постачання для PR-A; test-honesty, architecture); CI зелений; звіт архітекторці для кожного PR
-- **Після:** 4 (для PR-A), 6 (для PR-B)
+- **Готово, коли:** фінальне рев'ю (test-honesty, architecture); CI зелений; звіт архітекторці для кожного PR
+- **Після:** 4 (для PR-A), 5 (для PR-B)
 - **Перевірка:** CI
 
 ## Задачі власника
 
-- Після злиття PR-A: запустити `workflow_dispatch` воркфлоу `publish-postgres-image.yml` з `main`; зробити пакет `simetra-postgres` у GHCR публічним; передати дайджест (він у підсумку job разом із командою перевірки атестації). Без цього частина Б не стартує. Кожна наступна зміна стадії `profile` — та сама дія власника.
+- Після злиття PR-A: `gh workflow run postgres-image.yml --ref main`; зробити пакет `simetra-postgres` у GHCR публічним; передати дайджест тегу `<pg>-<n>`. Без цього частина Б не стартує. Кожна наступна зміна стадії `profile` — та сама дія власника.
 
 ## Підсумок аудиту
 
-Раунд 1 (Opus): «план проти коду» — 2 major на виконуваність (тригер `push` публікував би на злитті PR-A; гейт рівності блокував оновлення) → рішення архітекторки Р3/Р4: лише `workflow_dispatch`, гейт у двох станах; 4 minor виправлено. «Безпека ланцюга постачання» — 4 security major (гонка перевірки тегу, отруєння кешу GHA, плаваючі QEMU/BuildKit, тег до атестації) → виправлено. Раунд 2 (Opus, diff) — 0 security major, 1 minor (перевірка тегу через registry API) → виправлено. Codex (тригер: security major) — 12 знахідок (1 blocker, 11 major), перевірено кожну: 9 → вимоги W1–W9, 3 → відомі обмеження з причинами (`ca-certificates` без піна, немає атомарної незмінності тегів GHCR, ручне відновлення плаваючого тегу). Вузький раунд (Opus, diff W1–W9) — 2 major на виконуваність (атестації BuildKit у платформних маніфестах; тимчасовий тег GHCR не знімається) → виправлено в W6, W7. Стан: 0 blocker, 0 security major відкритих. Не перевірено читанням документації: поведінку `github.triggering_actor` на повторах і прапорець `--source-digest` поточного `gh` — виконавець звіряє їх у задачі 3 (`gh attestation verify --help`, документація GitHub) і звітує розбіжність архітекторці.
+Вимоги аудитів ланцюга постачання зняті переглядом обсягу (розділ вище); відкритих blocker і major немає.
