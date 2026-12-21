@@ -337,7 +337,8 @@ describe("upload: metadata header (І7)", () => {
     ["a non-object", encode(["a"])],
     ["not JSON", Buffer.from("{name").toString("base64url")],
     ["not base64url", "e30=+/"],
-    ["a value over the length bound", "A".repeat(8193)],
+    // Валідний JSON, лише довший за межу: інакше відмову дав би розбір
+    ["a value over the length bound", encode({ name: "a".repeat(6134) })],
     ["no header", null],
   ])("answers 400 for %s, nothing stored", async (_case, meta) => {
     const { body, state } = countedBody()
@@ -349,6 +350,14 @@ describe("upload: metadata header (І7)", () => {
     expect(checkUpload).not.toHaveBeenCalled()
     expect(store.calls.put).toEqual([])
     expect(state.pulls).toBe(0)
+  })
+})
+
+describe("upload: metadata header bound", () => {
+  it("accepts a header of exactly 8192 characters", async () => {
+    const meta = encode({ name: "a".repeat(6133) })
+    expect(meta).toHaveLength(8192)
+    expect((await fetch(upload({ meta }))).status).toBe(201)
   })
 })
 
@@ -421,7 +430,11 @@ describe("upload: compensating delete (І11)", () => {
   })
 })
 
-/** Сховище, чий `put` чекає зовнішнього сигналу й не читає потік. */
+/**
+ * Сховище, чий перший `put` чекає зовнішнього сигналу й до нього не читає
+ * потік; наступні проходять одразу, тож мутація ліміту дає чітку відповідь,
+ * а не зависання тесту.
+ */
 function heldStore() {
   const held = memoryStore()
   const gates: (() => void)[] = []
@@ -432,7 +445,8 @@ function heldStore() {
     put: async (key: string, body: ReadableStream<Uint8Array>) => {
       held.calls.put.push({ key, maxBytes: MAX })
       started.push(key)
-      await new Promise<void>((resolve) => gates.push(resolve))
+      if (started.length === 1)
+        await new Promise<void>((resolve) => gates.push(resolve))
       // Обрив потоку маршрутом видно тут: читання кидає
       for await (const chunk of body) void chunk
       held.objects.set(key, new Uint8Array(4))
@@ -510,11 +524,9 @@ describe("upload: host limits (І13)", () => {
     expect(state.pulls).toBe(0)
     expect(journal.named("host.files-busy")).toHaveLength(1)
     // Інший користувач має свій слот
-    const other = fetch(upload({ headers: asUser2 }))
-    await until(() => held.gates.length === 2)
-    held.gates.forEach((open) => open())
+    expect((await fetch(upload({ headers: asUser2 }))).status).toBe(201)
+    held.gates[0]!()
     expect((await first).status).toBe(201)
-    expect((await other).status).toBe(201)
   })
 
   it("reserves twice maxBytes of the buffer budget per upload", async () => {
@@ -543,11 +555,7 @@ describe("upload: host limits (І13)", () => {
     expect((await fetch(upload())).status).toBe(503)
     held.gates[0]!()
     expect((await first).status).toBe(408)
-    held.gates.length = 0
-    const again = fetch(upload())
-    await until(() => held.gates.length === 1)
-    held.gates[0]!()
-    expect((await again).status).toBe(201)
+    expect((await fetch(upload())).status).toBe(201)
   })
 
   it.each([
