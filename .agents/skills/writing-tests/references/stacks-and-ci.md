@@ -24,7 +24,11 @@ ADR-0124. This file holds the operating details.
   stack differs afterwards. Start an extra stack with
   `SIMETRA_STACK=N pnpm db:pg:start` and stop it with
   `SIMETRA_STACK=N pnpm db:pg:stop --volumes` when you no longer need it; never
-  stop a stack you did not start. A DB test leaves nothing behind, failure
+  stop a stack you did not start. `db:pg:start` refuses a running stack built
+  from other stack files: the label `simetra.stack-files-hash` covers
+  `docker/postgres/**` (the Postgres image, stage `stack` on top of the
+  published stage `profile`) and `docker/postgres-stack/**`, not the rest of
+  `docker/`; the refusal names the rebuild command. A DB test leaves nothing behind, failure
   paths included. Never drop stack objects your run did not create; report an
   orphan instead. The guard is per stack: runs on different stacks do not
   wait for each other. One vitest process runs one DB project.
@@ -83,4 +87,4 @@ pnpm db:stop
 
 Before adopting a Supabase database again, a manual `db-supabase` run and its
 repair come first, as a block of their own. Versions live in `.node-version`, `package.json` and the stack files
-(`docker/*/compose.yaml`, `Dockerfile`).
+(`docker/*/compose.yaml`, `docker/postgres/Dockerfile`).

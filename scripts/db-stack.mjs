@@ -58,6 +58,10 @@ export const SUPABASE_DB_CONTAINER = "supabase_db_simetra"
 export const STACK_LOCK_ENV = "SIMETRA_DB_STACK_LOCK"
 
 const POSTGRES_DIR = join(ROOT, "docker/postgres-stack")
+const DOCKER_DIR = join(ROOT, "docker")
+// Каталоги `docker/`, з яких зібрано стек: Dockerfile образу й compose-проєкт.
+// Не весь `docker/`: файли пінів образів міняли б мітку всіх стеків
+const STACK_FILES_DIRS = ["postgres", "postgres-stack"]
 // Профіль скрипта як дані для стека команди. `lock` — замок, той самий, що
 // бере DB-прогін
 const postgresProfile = () => {
@@ -417,25 +421,27 @@ async function compose(ctx, profile, args, options = {}) {
 }
 
 /**
- * sha256 of the files of `docker/postgres-stack/**` (relative paths and
- * contents), so the same files give the same hash in every checkout. Every
- * container of the stack carries it as the label `simetra.stack-files-hash`.
+ * sha256 of the files of `docker/postgres/**` and `docker/postgres-stack/**`
+ * (paths relative to `docker/`, with the directory prefix, and contents), so
+ * the same files give the same hash in every checkout. Every container of the
+ * stack carries it as the label `simetra.stack-files-hash`.
  *
- * @param {string} [dir] the stack directory; a test passes a copy
+ * @param {string} [root] the `docker/` directory; a test passes a copy
  * @returns {string}
  */
-export function stackFilesHash(dir = POSTGRES_DIR) {
+export function stackFilesHash(root = DOCKER_DIR) {
   /** @param {string} at @returns {string[]} */
   const walk = (at) =>
     readdirSync(at, { withFileTypes: true }).flatMap((entry) =>
       entry.isDirectory()
         ? walk(join(at, entry.name))
-        : [relative(dir, join(at, entry.name))]
+        : [relative(root, join(at, entry.name))]
     )
   const hash = createHash("sha256")
-  for (const file of walk(dir).sort()) {
+  const files = STACK_FILES_DIRS.flatMap((dir) => walk(join(root, dir)))
+  for (const file of files.sort()) {
     hash.update(`${file}\0`)
-    hash.update(readFileSync(join(dir, file)))
+    hash.update(readFileSync(join(root, file)))
     hash.update("\0")
   }
   return hash.digest("hex")

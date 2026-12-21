@@ -116,6 +116,19 @@ workflow на `main`, `prerelease` увімкнено) лишається для
 `npm i simetra@next @simetrajs/designer@next` ставить пару однієї версії без
 `overrides`.
 
+## Образ Postgres профілю `postgres`
+
+Simetra публікує стадію `profile` з `docker/postgres/Dockerfile` як
+`ghcr.io/vsydorenko/simetra-postgres` (`linux/amd64`, `linux/arm64`) з тегами
+`<pg>-<n>` і `<pg>`; стадія `stack` (pgTAP для стеку монорепо) не публікується.
+Тег — рядок `LABEL org.opencontainers.image.version=<pg>-<n>` стадії `profile`.
+
+- Запуск — вручну з `main`: `gh workflow run postgres-image.yml --ref main`
+  (`.github/workflows/postgres-image.yml`; злиття PR нічого не публікує).
+- `<pg>-<n>` не перезаписується вручну: новий вміст стадії `profile` → новий
+  `n` у рядку тегу, потім запуск воркфлоу.
+- Після першої публікації пакет у GHCR треба зробити public.
+
 ## Авторизація: Trusted Publishing
 
 CI публікує без токена: npm CLI (≥ 11.5.1) обмінює OIDC-токен GitHub Actions
