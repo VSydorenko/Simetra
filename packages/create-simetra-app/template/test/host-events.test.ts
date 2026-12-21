@@ -114,6 +114,9 @@ describe("host.oauth-link-refused", () => {
             findAccounts: () => Promise.resolve([{ providerId: "google" }]),
           },
         },
+        request: new Request("http://localhost:3000/api/auth/callback/google", {
+          headers: { "x-simetra-request-id": "req-link-1" },
+        }),
       } as never
     )
     expect(result?.error).toBe("oauth_provider_already_linked")
@@ -122,6 +125,7 @@ describe("host.oauth-link-refused", () => {
         SeverityText: "WARN",
         Attributes: {
           "attributes.provider_id": "google",
+          requestId: "req-link-1",
         },
       },
     ])

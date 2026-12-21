@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { getAuthTables } from "better-auth/db"
 import type { Pool } from "pg"
 import { describe, expect, it } from "vitest"
@@ -69,5 +70,20 @@ describe("script Better Auth options", () => {
     expect(Object.keys(runtime).some((k) => k.startsWith("rateLimit"))).toBe(
       true
     )
+  })
+
+  // Импорт облікових записів пише їх ядром, не маршрутами: реєстрація в
+  // опціях скрипта вимкнена, а скрипт імпорту не вмикає її аргументом `signUp`
+  it("keep sign-up disabled by default and the import script never enables it", () => {
+    const options = authSchemaOptions(pool, {
+      origin: ORIGIN,
+      secret: "secret",
+    })
+    expect(options.emailAndPassword.disableSignUp).toBe(true)
+    const script = readFileSync(
+      new URL("../scripts/import-accounts.mjs", import.meta.url),
+      "utf8"
+    )
+    expect(script).not.toMatch(/signUp/)
   })
 })

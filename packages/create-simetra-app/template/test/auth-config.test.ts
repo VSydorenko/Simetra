@@ -222,14 +222,17 @@ describe("Better Auth config (host-template.md «Сесія й claims»)", () =>
     async (emailVerified, expected) => {
       for (const method of ["oauth", "email-otp", "anonymous"]) {
         expect(
-          await options.user.validateUserInfo({
-            user: { emailVerified },
-            source: {
-              action: "create-user",
-              method,
-              oauth: { providerId: "google" },
+          await options.user.validateUserInfo(
+            {
+              user: { emailVerified },
+              source: {
+                action: "create-user",
+                method,
+                oauth: { providerId: "google" },
+              },
             },
-          })
+            linkContext([])
+          )
         ).toEqual(expected)
       }
     }
@@ -284,6 +287,22 @@ describe("Better Auth config (host-template.md «Сесія й claims»)", () =>
       expect(result?.error).toBe(code)
     }
   )
+
+  it("validateUserInfo fails closed when link-account carries no user id", async () => {
+    await expect(
+      options.user.validateUserInfo(
+        {
+          user: { emailVerified: true },
+          source: {
+            action: "link-account",
+            method: "oauth",
+            oauth: { providerId: "google" },
+          },
+        },
+        linkContext(["google"])
+      )
+    ).rejects.toThrow("link-account without a user id")
+  })
 
   it("runs background tasks through the template defer", () => {
     expect(options.advanced.backgroundTasks.handler).toBe(defer)
