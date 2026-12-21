@@ -28,6 +28,7 @@ import {
 } from "simetra/schema"
 import {
   catalog,
+  customTable,
   FIXTURES,
   metaFiles,
   superuserClient,
@@ -669,6 +670,81 @@ export function describeAdoptionFromScratch(): void {
         300_000
       )
   })
+
+  // Форма С9 (Р-980-1): каталог друкує політику як `( SELECT f() AS f)`, і
+  // зворотна генерація пише саме цей текст; компіляція теки його приймає.
+  if (testProvider() === "postgres") {
+    describe("adoption from scratch: the catalog form of a wrapped current user", () => {
+      it("a verbatim policy over (SELECT simetra.current_user_id()) comes back aliased and compiles", async () => {
+        const column = (n: number, physicalName: string) => ({
+          id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+          name: physicalName.replace(/_(.)/g, (_, c: string) =>
+            c.toUpperCase()
+          ),
+          physicalName,
+          type: "UUID",
+          notNull: true,
+        })
+        const debt = [
+          "policy:public.docs.docs_own",
+          `grant:grant:table:public.docs:${USER}:select`,
+        ].sort()
+        const files = metaFiles({
+          "project.meta.json": {
+            name: "PlatformContent",
+            database: { provider: "postgres" },
+          },
+          "catalogs/Users/Users.meta.json": catalog("Users", {
+            id: "00000000-0000-4000-8000-000000000070",
+            role: "users",
+            scope: "none",
+          }),
+          "custom-tables/Docs/Docs.meta.json": customTable("Docs", {
+            physicalName: "docs",
+            rowLevelSecurity: "enabled",
+            columns: [column(7001, "id"), column(7002, "owner_id")],
+            primaryKey: { name: "docs_pkey", columns: ["id"] },
+          }),
+          "sql/public/policies.sql": `CREATE POLICY docs_own ON public.docs FOR SELECT TO ${USER} USING (owner_id = (SELECT simetra.current_user_id()));\nGRANT SELECT ON TABLE public.docs TO ${USER};\n`,
+          "sql-debt.json": { units: debt },
+        })
+        // Шар «Користувачів» — вид: зворотна генерація відмовляє його об'єкти
+        // як платформні (помилки тут не предмет), тож повної теки не буде.
+        // Предмет — текст політики, який дає каталог цілі, і його компіляція.
+        const compiled = await compile(files)
+        expect(errors(compiled.diagnostics)).toEqual([])
+        const model = compiled.model!
+        const { scope } = await engineScope(model)
+        const printed = await inTarget(
+          renderDesiredState(model).sql,
+          scope,
+          async (target) => {
+            const extracted = await engine.extract(target, scope)
+            expect(errors(extracted.diagnostics)).toEqual([])
+            const reversed = await reverseGenerate(extracted.model, {
+              project: projectOf(model),
+              existing: new Map(),
+              newId: () => randomUUID(),
+              schemaPath,
+              parse: parser(),
+            })
+            return [...reversed.files]
+              .filter(([path]) => path.endsWith(".sql"))
+              .map(([, text]) => text)
+              .find((text) => text.includes("docs_own"))
+          }
+        )
+        expect(printed).toMatch(
+          /SELECT simetra\.current_user_id\(\) AS current_user_id\)/
+        )
+        // Текст каталогу — та сама форма С9: компіляція без `sql.bare-current-user`
+        const again = await compile(
+          new Map(files).set("sql/public/policies.sql", printed!)
+        )
+        expect(errors(again.diagnostics)).toEqual([])
+      })
+    })
+  }
 
   // Порожній `describe` vitest вважає помилкою файлу
   if (POLICY_FUNCTION_FIXTURES.length === 0) return

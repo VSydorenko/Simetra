@@ -761,12 +761,28 @@ describe("stage 5: bare current user in a policy", () => {
     ["limited", "(select simetra.current_user_id() limit 1)"],
     ["union", "(select simetra.current_user_id() union select owner_id)"],
     ["any sublink", "ANY (select simetra.current_user_id())"],
-    ["aliased", "(select simetra.current_user_id() AS uid)"],
+    ["indexed", "(select (simetra.current_user_id())[1])"],
+    ["having", "(select simetra.current_user_id() having true)"],
+    ["offset", "(select simetra.current_user_id() offset 1)"],
+    ["with an argument", "(select simetra.current_user_id(1))"],
   ])("a %s subquery is an error", async (_name, call) => {
     const result = await policy(
       `CREATE POLICY p ON public.t USING (owner_id = ${call});`
     )
     expect(codes(result)).toEqual([["sql.bare-current-user", TABLE_SQL, ""]])
+  })
+
+  it("an aliased target is the same form (Р-980-1)", async () => {
+    // Каталог друкує політику як `( SELECT f() AS f)`.
+    for (const call of [
+      "(select simetra.current_user_id() AS uid)",
+      "( SELECT simetra.current_user_id() AS current_user_id)",
+    ]) {
+      const result = await policy(
+        `CREATE POLICY p ON public.t USING (owner_id = ${call});`
+      )
+      expect(result.diagnostics, call).toEqual([])
+    }
   })
 
   it("an EXISTS subquery is an error", async () => {
