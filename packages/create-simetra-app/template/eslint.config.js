@@ -89,7 +89,7 @@ function importRestrictions(allowed, o = {}) {
 }
 
 /**
- * Той самий перелік для `import("…")`: типових імпортів у виразі немає.
+ * Той самий перелік для `import("…")`.
  * Кличеться лише з `srcBlock`, тож `SRC_ONLY_IMPORTS` — завжди.
  */
 function dynamicImportSelectors(allowed) {
