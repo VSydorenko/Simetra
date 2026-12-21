@@ -681,7 +681,7 @@ export async function createJournalRun(options: JournalRunOptions) {
         // `retry` — нова спроба того самого виклику: статус читається з неї.
         snap.call.mutation = next
         watchSettled(snap.call, next)
-        // Модель запису (задача 2) бачить нову спробу одразу після `retry`.
+        // Модель запису (`journal-oracle-deps.ts`) бачить нову спробу одразу після `retry`.
         notify("retried", snap.call, next)
       }
       return undefined

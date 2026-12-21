@@ -141,7 +141,7 @@ export type PlacementSource =
   | "hydration"
   | "made-visible"
 
-/** Counters of the demanding judgements (each `> 0` in the pinned run of its profile). */
+/** Counters of the placement oracle; which must be `> 0` in a pinned run — `assertPlacementJudged`. */
 export const placementCounters = {
   sources: {
     "full-load": 0,
@@ -243,9 +243,9 @@ export type OutOfPlace =
 /**
  * The judgement of one key with visible values (§5.3 «Ознака»): condition 1
  * in a sorted view against the placement values, condition 2 against the
- * filter when that predicate (spec #792 §5.2) is not true. `predicate` — `true`, `false` or
- * `unsure` (`unsure` counts as true — the caller counts it and
- * demands nothing).
+ * filter when `predicate` — «own mutation or deferred judge» (spec #792
+ * §5.2) — is not true: `true`, `false` or `unsure` (`unsure` counts as true —
+ * the caller counts it and demands nothing).
  */
 export function judgeKey(
   spec: ViewSpec,

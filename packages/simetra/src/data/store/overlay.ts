@@ -765,7 +765,7 @@ export function createOverlay(deps: {
     }
     return shown
   }
-  // Власна мутація чи відкладений суд: одне місце, з якого B2
+  // Власна мутація чи відкладений суд: одне місце, з якого B2 (#798)
   // читає, чи ключ ще належить журналу.
   const pending = (queue: WriteQueue | undefined) =>
     queue !== undefined &&
