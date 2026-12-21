@@ -71,16 +71,19 @@ describe("target reads carry no session state", () => {
   // розробника (`io/data.ts`); пул ідентичності входу `testing` — роль входу
   // ідентичності бази прогону, перевіреної до міграції (спека тестового входу §1); пул рантайму
   // входу `testing` — роль входу рантайму бази прогону, перевіреної до
-  // створення рантайму. Рахується
+  // створення рантайму; пул команд файлів (`commands/files.ts`) — роль входу
+  // рантайму з `SIMETRA_DATABASE_URL` під `createCommandRuntime`, як сервер
+  // шаблону, не мігратор. Рахується
   // кількість, а не файли: другий пул у дозволеному файлі теж мусить провалити
   // перевірку
-  it("pools are created only by the guard, the shadows, the apply runner, the data resource and the testing identity and runtime pools", () => {
+  it("pools are created only by the guard, the shadows, the apply runner, the data resource, the file commands and the testing identity and runtime pools", () => {
     const counts: Record<string, number> = {}
     for (const path of sources(SRC)) {
       const n = readFileSync(path, "utf8").match(/new pg\.Pool\(/g)?.length
       if (n) counts[relative(SRC, path)] = n
     }
     expect(counts).toEqual({
+      [join("commands", "files.ts")]: 1,
       [join("io", "data.ts")]: 1,
       [join("schema-engine", "apply-database.ts")]: 1,
       [join("schema-engine", "pg-delta", "adapter.ts")]: 1,
