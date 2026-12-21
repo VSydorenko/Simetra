@@ -42,7 +42,12 @@ export type DefectFlag =
   | "repeated-remove-keeps-epoch"
   /** A by-key read that finds no row changes nothing. */
   | "absent-row-ignored"
-  /** A "row absent" proof for a key without an entry writes no key tombstone. */
+  /**
+   * A "row absent" proof for a key without an entry writes no key tombstone.
+   * Not in the self-check list: it has neither the write profile nor a pinned
+   * jitter, so the find would depend on luck; `absence-epoch-replay.test.ts`
+   * proves it over a range of seeds.
+   */
   | "absence-unrecorded"
   /** The version memory is never trimmed. */
   | "unbounded-seen"

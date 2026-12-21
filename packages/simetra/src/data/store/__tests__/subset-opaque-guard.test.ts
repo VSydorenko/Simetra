@@ -16,11 +16,11 @@ import { describe, expect, it } from "vitest"
 
 const STORE = join(import.meta.dirname, "..")
 
-/** Модулі моделі: кожен тест, що їх імпортує, — вхід сторожа (Р-817-3). */
+/** Модулі моделі: кожен тест, що їх імпортує, — вхід сторожа. */
 const MODEL_MODULES = new Set([
   "./core-model",
   "./core-model-steps",
-  // Раннер журналу (Б0 #864) і його судді: тест журналу — теж вхід.
+  // Раннер журналу і його судді: тест журналу — теж вхід.
   "./journal-model",
   "./journal-invariants",
   "./journal-facts",

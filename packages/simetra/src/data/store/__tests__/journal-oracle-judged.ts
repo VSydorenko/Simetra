@@ -66,9 +66,9 @@ import {
 import { retryAfter } from "./write-fate-judge"
 
 /*
- * Судді журналу в раннері журналу (Б0 #864, спека #810): адаптер історії раннера
+ * Судді журналу в раннері журналу (спека #810 §5.8): адаптер історії раннера
  * (`CallRecord`) до `JudgedCall`, виклик суддів `journal-invariants.ts` у
- * мить кожного факту й лічильники суджень за кроками (Р-864-4). Лічильник
+ * мить кожного факту й лічильники суджень за кроками. Лічильник
  * кроку — судження оракула над суб'єктами, яких предикат кроку
  * (`journal-oracle-tags.ts`) мітить, а не стимул.
  */
@@ -285,7 +285,7 @@ const emptyCounters = () => ({
   >,
 })
 
-/** The judgement counters of the journal model (Р-864-4); reset before a property. */
+/** The judgement counters of the journal model; reset before a property. */
 export let journalJudgements = emptyCounters()
 export function resetJournalJudgements() {
   journalJudgements = emptyCounters()

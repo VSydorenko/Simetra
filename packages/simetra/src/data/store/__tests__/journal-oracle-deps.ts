@@ -21,8 +21,8 @@ import type { Act } from "./journal-oracle-steps"
 import { heardRun } from "./write-fate-judge"
 
 /*
- * Ж1–Ж4 (`createWriteModel`) у раннері журналу (Б0 #864, рішення архітекторки
- * «варіант Б»): адаптер його `deps` і моментів моделі запису до хуків раннера,
+ * Ж1–Ж4 (`createWriteModel`) у раннері журналу
+ * (спека #810 §5.8): адаптер його `deps` і моментів моделі запису до хуків раннера,
  * так само, як `core-model.ts` (`invoke`, `actOn`, `answerRun`, перевірка
  * кроку). `deps`, що читають сховище чи діагностику ядра (`storedScope`,
  * `removed`, `mutations`, `keyReads`), — вхід Ж1–Ж4, як у `core-model.ts`.

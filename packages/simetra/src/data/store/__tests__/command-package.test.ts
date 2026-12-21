@@ -87,7 +87,7 @@ describe("command package: operations", () => {
   })
 })
 
-describe("command package: local noop (Р-811-7)", () => {
+describe("command package: local noop", () => {
   it("is empty for a confirmed row already in the target state", () => {
     expect(mark(true, idle)).toHaveLength(0)
   })
