@@ -69,7 +69,11 @@ describe("guardRequest", () => {
       if (result.ok) throw new Error("unreachable")
       expect(result.response.status).toBe(status)
       expect(result.response.headers.get("request-id")).toBe(RID)
-      expect(await result.response.json()).toEqual({ reason, requestId: RID })
+      expect(await result.response.json()).toEqual({
+        reason,
+        message: expect.stringContaining(`(${reason})`),
+        requestId: RID,
+      })
       expect(journal.named("host.route-refusal")).toMatchObject([
         {
           SeverityText: "INFO",

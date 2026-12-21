@@ -26,6 +26,11 @@ const journal = useJournalCapture(
 )
 
 const APP = "https://app.test"
+/** Імена подій `host.*` тесту в порядку видачі. */
+const hostEvents = () =>
+  journal.lines
+    .map((line) => line.EventName)
+    .filter((name) => name.startsWith("host."))
 const USER = { sub: "raw-sub", is_anonymous: false }
 const GRANT = { subject: "db-user", channels: ["a", "b"] }
 const EXPIRES = new Date("2030-01-01T00:00:00.000Z")
@@ -115,6 +120,7 @@ describe.each(ROUTES)("%s route", (_name, handle, make) => {
     expect(response.status).toBe(401)
     expect(await response.json()).toEqual({
       reason: "session-changed",
+      message: expect.stringContaining("(session-changed)"),
       requestId: RID,
     })
     expect(getRuntime).not.toHaveBeenCalled()
@@ -155,6 +161,8 @@ describe.each(ROUTES)("%s route", (_name, handle, make) => {
           { SeverityText: "WARN", Attributes: { code, requestId: RID } },
         ])
         expect(JSON.stringify(journal.lines)).not.toContain(secret)
+        // Збій — одна подія: без `host.route-refusal` поруч (addendum п. 3)
+        expect(hostEvents()).toEqual(["host.signal-tokens-unavailable"])
       } else {
         expect(journal.named("host.signal-tokens-unavailable")).toEqual([])
       }
@@ -176,6 +184,7 @@ describe.each(ROUTES)("%s route", (_name, handle, make) => {
     const response = await handle(make())
     expect(response.status).toBe(500)
     expect(await response.text()).not.toContain("hunter2")
+    expect(hostEvents()).toEqual(["host.signal-route"])
     // Текст винятку — лише в причині події (повний режим), не у відповіді
     expect(journal.named("host.signal-route")).toMatchObject([
       {
