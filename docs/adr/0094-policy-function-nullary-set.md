@@ -1,6 +1,6 @@
 # ADR-0094: Функція політики — множина без параметрів; решта definer-хелперів політик — клас ремонту
 
-Status: accepted 2026-11-18
+Status: accepted 2026-11-18; форму політики-викликача («лише атоми над ключем T», «T — одна таблиця під усіма викликачами») замінює [ADR-0178](0178-policy-set-atom-one-rule.md)
 Decided by: architect (напрям погодив власник)
 Spec: [декларації функцій](../superpowers/specs/2026-11-18-sql-function-declarations-design.md) §5.8; [промоція](../superpowers/specs/2026-10-06-promotion-design.md) §9, §9.4
 
