@@ -65,8 +65,9 @@ amendments the block needs), researches before deciding, and reports to the
 owner afterwards. Executors send forks to the architect and never approve
 their own deviations. Always the owner's: commits and pushes outside the
 process, external actions (anything published), dropping stack objects other
-sessions created, edits to `AGENTS.md` and `CLAUDE.md`, milestone boundaries,
-the tier table, and product choices.
+sessions created (except a test-run orphan, § "Commands and gates"), edits to
+`AGENTS.md` and `CLAUDE.md`, milestone boundaries, the tier table, and product
+choices.
 
 ## Platform / consumer boundary
 
@@ -200,7 +201,9 @@ Stacks, the DB-run guard, run tags and what CI runs:
 - **Stacks are shared** by every session on the machine. Start a stack only
   through its `pnpm db:*` command, never a global `supabase` or `docker
   compose`; never stop a stack you did not start; never
-  drop stack objects your run did not create — report an orphan. A DB test
+  drop stack objects your run did not create — report an orphan to the architect.
+  Only an architect drops it, and only objects with that run's tag, after
+  checking that no live connection or process carries the tag. A DB test
   leaves nothing behind and names its objects through the run-tag helpers.
 - **Generated SQL** is verified by the generator's tests and fixtures, never by
   applying it to a live database from an agent.
@@ -218,7 +221,9 @@ Stacks, the DB-run guard, run tags and what CI runs:
   `Signed-off-by` via `git commit -s`; an agent never adds it on its own.
 - Commit only for a plan task, a block close, or when the owner asks. Push a
   block branch only through `pr-gate open --draft` when the architect's brief
-  says so; never force, never `main`. The architect merges with `pr-gate land`.
+  says so; never force, never `main`. Only the chief architect merges
+  into `main`: writes `land-ok <sha>` on the PR, then runs `pr-gate land`. A line
+  architect accepts its block and reports it ready.
 - A fix branch mid-session starts from the **current** working branch, not
   `main`.
 - No history rewrite on a shared branch without a backup ref; a commit you

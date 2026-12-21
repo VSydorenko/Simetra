@@ -8,6 +8,8 @@ import { registersK4 } from "../../src/compiler/__tests__/fixtures/registers-k4"
 import {
   HOURS_TABLES,
   ORG_MEMBER_ROLE_ID,
+  TASK_HOURS_FILE,
+  type Layer,
   compileRights,
   policyDomain,
 } from "../../src/compiler/__tests__/fixtures/rights"
@@ -21,7 +23,12 @@ import {
 } from "./connection"
 import { type PlanNode, planNodes } from "./explain-plan"
 import { testProvider } from "./profile"
-import { type Row, deploy, organization } from "./register-totals.support"
+import {
+  type Row,
+  deploy,
+  insert,
+  organization,
+} from "./register-totals.support"
 import {
   type Call,
   type Movement,
@@ -63,8 +70,8 @@ const HOURS: Shape = {
 }
 
 /** Домен політик (`TaskHours` з виміром доступу `region`) під профілем прогону. */
-async function rightsModel(): Promise<CompiledModel> {
-  const result = await compileRights(policyDomain(profileLayer()))
+async function rightsModel(layer: Layer = {}): Promise<CompiledModel> {
+  const result = await compileRights(policyDomain(profileLayer(), layer))
   expect(result.diagnostics).toEqual([])
   return result.model!
 }
@@ -241,6 +248,87 @@ describe("register virtual tables: SECURITY INVOKER under the caller's RLS", () 
           await readAs(client, readers.full, call),
           `full ${label}`
         ).toEqual(sorted(oracle(fullRows)))
+      }
+    })
+  })
+
+  // Реквізит `zone` — на той самий довідник, що й вимір доступу `region`, але
+  // поза ключем підсумків: якби рядки одного ключа ховалися за ним, рухи
+  // розійшлися б з підсумками. Компілятор носія-реквізиту не приймає
+  // (`rights.register-access-dimension`).
+  // Мутація: носій політики рухів — `zone_id` замість виміру.
+  it("an attribute outside the key does not split a key: a reader sees all movements of its key, and they add up to its totals", async () => {
+    await withRollback(async (client) => {
+      await deployRights(
+        client,
+        await rightsModel({
+          [TASK_HOURS_FILE]: {
+            attributes: [
+              attribute("zone", {
+                physicalName: "zone_id",
+                type: "Ref",
+                ref: { kind: "Catalog", name: "Region" },
+              }),
+            ],
+          },
+        })
+      )
+      const org = randomUUID()
+      await seedRow(client, "organization", { id: org })
+      const regions: [string, string] = [
+        await region(client, org),
+        await region(client, org),
+      ]
+      const { r1, r2, narrow, full } = await seedReaders(client, org, regions)
+      const rows = [
+        { region_id: r1, zone_id: r1, hours: 1 },
+        { region_id: r1, zone_id: r2, hours: 2 },
+        { region_id: r1, zone_id: null, hours: 4 },
+        { region_id: r2, zone_id: r1, hours: 8 },
+        { region_id: r2, zone_id: r2, hours: 16 },
+      ]
+      await insert(
+        client,
+        HOURS_TABLES.movements,
+        rows.map((row, i) => ({
+          ...row,
+          org_id: org,
+          period: "2026-01-10T10:00:00Z",
+          recorder_type: "task_report",
+          recorder_id: recorderId(1),
+          line_number: i + 1,
+          active: true,
+          movement_type: "Receipt",
+        }))
+      )
+      const hours = async (user: string, from: string) =>
+        (
+          await readAs(client, user, {
+            sql: `SELECT region_id::text AS region, hours::text AS hours FROM ${from}`,
+            params: [],
+          })
+        )
+          .map((r) => [r.region, Number(r.hours)] as const)
+          .sort(([, a], [, b]) => a - b)
+      const { movements, totals, turnoversMonth } = HOURS_TABLES
+      expect(await hours(narrow, `public.${movements}`)).toEqual([
+        [r1, 1],
+        [r1, 2],
+        [r1, 4],
+      ])
+      for (const from of [
+        `public.${totals}`,
+        `public.${turnoversMonth}`,
+        `public.${movements}_balance(NULL::timestamptz, NULL::text, NULL::uuid)`,
+      ]) {
+        const column = from.endsWith(turnoversMonth)
+          ? `(SELECT region_id, hours_receipt AS hours FROM ${from}) t`
+          : from
+        expect(await hours(narrow, column), `narrow ${from}`).toEqual([[r1, 7]])
+        expect(await hours(full, column), `full ${from}`).toEqual([
+          [r1, 7],
+          [r2, 24],
+        ])
       }
     })
   })

@@ -98,6 +98,13 @@ post]`; позначка проведеного — `[unpost, markDeletion]`.
 ставить ядро до події: відмова події відкочує рухи, а вкладений `update`
 свого документа з `ctx.run` — `reopen-without-post`.
 
+`row` подій проведення — лише шапка (`EntityHeader`,
+`packages/simetra/src/model/runtime/module.ts`): читати всі ТЧ на кожне
+проведення — ціна для кожного застосунку, а контролю залишків вони не
+потрібні. ТЧ подія читає карткою `ctx.read({ object, id, tabularSections })`:
+читання йде в транзакції команди після замка документа, тож бачить рядки, які
+зберегла попередня операція того самого пакета.
+
 `ctx.balances(register, { at? })` (`packages/simetra/src/server/hook-context.ts`):
 регістр з посилань документа; `at` — `"document"` (типово, «включно»),
 `"current"` чи `{ date }` з явним поясом. Контекст фази й виклик
@@ -159,6 +166,9 @@ post]`; позначка проведеного — `[unpost, markDeletion]`.
 
 `postedAt`, `postedBy` (`postedColumns`, `packages/simetra/src/model/kinds/standard.ts`)
 пише `post`, очищає `unpost`, обидві — в ефектах переходів; журналу немає.
+На `INSERT` їх закривають колонковий грант ролі команд і ключі `create` ядра, а
+для обробника `beforeWrite` — компілятор
+(`subscription.handler-assigns-mechanics`): грант присвоєння в тригері не судить.
 
 ## Інваріанти
 

@@ -39,7 +39,7 @@ export type AnswerHow =
   /** The kernel hash turns foreign, `command.stale-client`. */
   | "stale"
 
-/** An action of the model as a caller (Р-864-2). */
+/** An action of the model as a caller. */
 export type Act = "retry" | "cancel" | "dismiss" | "overwrite"
 
 export type Step =
@@ -239,7 +239,11 @@ const tick: Step = { t: "tick" }
 /** A clean journal and a known title of K1: `a`. */
 const reset: Step[] = [drain, f("title", "a"), ans("ok"), drain]
 
-/** The directed scenarios that leave the key and the object usable. */
+/**
+ * The directed scenarios that leave the key and the object usable. The
+ * generator draws from this list, so a new entry shifts the pinned seed: a
+ * scenario of one test stays in that test.
+ */
 export const SCENARIOS: Readonly<Record<string, readonly Step[]>> = {
   // В1, В2 (шлях — прапорець `beforeWrite` прогону).
   failed: [drain, f("title", "b"), ans("failed")],

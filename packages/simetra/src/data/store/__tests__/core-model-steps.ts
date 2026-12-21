@@ -80,7 +80,7 @@ export const SPECS: readonly ViewSpec[] = [
     orderBy: [{ attribute: "title", direction: "asc" }],
   },
   { kind: "window", object: TASK, include: ["org"] },
-  // Ширина оракула розміщення (B0 #796, Р-796-3) — лише в профілі ширини
+  // Ширина оракула розміщення (спека #792 §5.1) — лише в профілі ширини
   // (`WideRun`): старі профілі хвоста не бачать, і їхні сиди та шляхи
   // регресій не зсуваються. `full` задач за іншим полем, `full` організацій
   // за їхнім локальним полем сортування, вікно з двома полями порядку й
@@ -143,7 +143,7 @@ export const USER = "00000000-0000-4000-8000-0000000000a1"
 export const OTHER_USER = "00000000-0000-4000-8000-0000000000a2"
 // Обидва об'єкти моделі під договором прав: прохід і бар'єр судять і задачі,
 // і цілі `include`.
-// Організація моделі має поле сортування (Р-796-3) — локально тут, не в
+// Організація моделі має поле сортування — локально тут, не в
 // `core-support.ts`: вигляд `full` організацій судить оракул розміщення.
 export const ORG_ENTRY: CatalogEntry = {
   ...org,
@@ -906,8 +906,8 @@ export const WRITE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
 export const WRITE_STEP: fc.Arbitrary<Step> = fc.oneof(...WRITE_ENTRIES)
 
 /**
- * Профіль ширини оракула розміщення (B0 #796, Р-796-3): кроки запису (з ним
- * предикат B1 і `unsure`) плюс утримання виглядів хвоста `SPECS`, сторінка
+ * Профіль ширини оракула розміщення (спека #792 §5.1): кроки запису (з ним
+ * предикат «власна мутація чи відкладений суд» і `unsure`) плюс утримання виглядів хвоста `SPECS`, сторінка
  * вікна хвоста, системне перечитування й чужа зміна полів сортування нових
  * виглядів. Окремий набір, а не `STEP_ENTRIES`: генератори старих профілів,
  * їхні закріплені сиди й шляхи регресій не зсуваються.
@@ -964,7 +964,7 @@ export const WIDE_STEP: fc.Arbitrary<Step> = fc.oneof(...WIDE_ENTRIES)
  * завантажено, чужа зміна поля його порядку чи фільтра, системне
  * перечитування й відповіді. Випадкові кроки рідко складають їх самі, а
  * вимогливе судження ключа, що випав зі сторінок перечитування вікна зі
- * зміненим кортежем, без них недосяжне (Р-796-5). Сценарій — ті самі кроки,
+ * зміненим кортежем, без них недосяжне. Сценарій — ті самі кроки,
  * жоден крок моделі не знає про нього.
  */
 export const WIDE_SCENARIOS: fc.Arbitrary<Step[]> = fc
@@ -1074,7 +1074,7 @@ export interface WriteRun {
   /** The fake judges the version of tasks, not their fields (ADR-0096). */
   readonly beforeWrite: boolean
   /**
-   * The width profile of the placement oracle (B0 #796, Р-796-3): the tail of
+   * The width profile of the placement oracle (spec #792 §5.1): the tail of
    * `SPECS` and, when given, a small `fullLimit` (`full` over the limit).
    */
   readonly wide?: { readonly fullLimit?: number }

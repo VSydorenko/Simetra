@@ -496,7 +496,7 @@ describe("expected minimum version, new keys, sections and invalidate", () => {
     expect(list.getSnapshot().hasNewRows).toBe(false)
   })
 
-  // #897, ціна надгробка (а): доказ відсутності ключа без запису приймач
+  // Ціна надгробка для приймача: доказ відсутності ключа без запису приймач
   // читає як purge — підказка сигналу, чиє читання старше за доказ, гасне;
   // сигнал, прочитаний після доказу, її ставить.
   it("does not mark hasNewRows for a new key proven absent while its signal read is in flight; the next signal does", async () => {

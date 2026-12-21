@@ -45,7 +45,8 @@ type Row = { readonly key: string; readonly expectedVersion: number }
 /**
  * The dispatcher of `DataWriter.perform`: validates the whole call, builds one
  * command package per target, then runs the packages. Only the executor below
- * calls the journal methods, and it takes only a `CommandPackage` (Р-811-8).
+ * calls the journal methods, and it takes only a `CommandPackage`
+ * (`client-write.md` «Пакет команди», «Правило форми»).
  */
 export function createPerform(context: PerformContext) {
   const factsOf = (o: ObjectState, key: string): TargetFacts => {
@@ -135,7 +136,7 @@ export function createPerform(context: PerformContext) {
           : {}),
       })
     if (Array.isArray(target)) {
-      // Усі цілі перевіряються до першої мутації (Р-811-9).
+      // Усі цілі перевіряються до першої мутації (`client-write.md` «Пакет команди»).
       const targets = target as readonly Row[]
       const packages = targets.map(build)
       return packages.map((pkg, i) => executorOf(object, targets[i]!)(pkg))
