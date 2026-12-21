@@ -824,6 +824,9 @@ async function readRows(
   query: { object: { name: string }; id: string }
 ) {
   order.push("read")
+  // Як схема картки T3 (`z.guid()`): хибний id — `command.invalid`, а не 404
+  if (!/^[0-9a-f-]{36}$/i.test(query.id))
+    throw new CommandFailure({ code: "command.invalid" })
   const row = files.get(query.id)
   return row !== undefined &&
     row.object === query.object.name &&
