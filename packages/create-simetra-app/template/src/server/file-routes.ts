@@ -482,6 +482,14 @@ export async function handleFileRead(request: Request): Promise<Response> {
       ) {
         return routeRefusal(request, 401, "unauthenticated")
       }
+      // Без права на об'єкт — та сама відповідь, що й для невидимого рядка
+      // (§8.2 «той самий для "немає" й "не можна"»): 403 відрізнив би їх
+      if (
+        error instanceof CommandFailure &&
+        error.error.code === "command.forbidden"
+      ) {
+        return routeRefusal(request, 404, "file-not-found")
+      }
       return readFailure(runtime.catalog, error, requestId)
     }
     // «Немає» й «не можна» — одна відповідь: рядок під RLS просто не видно

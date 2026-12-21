@@ -1000,6 +1000,15 @@ describe("read", () => {
         `/api/files/ClientFile/${ROW}`,
         undefined,
       ],
+      [
+        "no right to the object",
+        () =>
+          read.mockRejectedValue(
+            new CommandFailure({ code: "command.forbidden", reason: "rls" })
+          ),
+        undefined,
+        undefined,
+      ],
     ])(
       "answers the same 404 as a missing row for %s, bytes never read",
       async (_case, arrange, path, cookie) => {
@@ -1059,12 +1068,12 @@ describe("read", () => {
 
   describe("read: failures", () => {
     it("answers a read refusal by the shared code table, no bytes", async () => {
-      read.mockRejectedValue(new CommandFailure({ code: "command.forbidden" }))
+      read.mockRejectedValue(new CommandFailure({ code: "command.rejected" }))
       const response = await fetch(download())
-      expect(response.status).toBe(403)
+      expect(response.status).toBe(409)
       expect(await response.json()).toEqual({
         ok: false,
-        error: { code: "command.forbidden" },
+        error: { code: "command.rejected" },
         requestId: response.headers.get("request-id"),
       })
       expect(store.calls.get).toEqual([])
