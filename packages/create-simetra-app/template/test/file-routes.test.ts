@@ -698,8 +698,9 @@ describe("upload: host limits (І13)", () => {
     const second = await fetch(
       upload({ headers: { ...asUser2, "content-length": "4" } })
     )
-    expect(second.status).toBe(201)
+    // Ворота — до перевірок: червоний кейс не тримає слот для наступних
     held.gates[0]!()
+    expect(second.status).toBe(201)
     expect((await first).status).toBe(201)
   })
 
