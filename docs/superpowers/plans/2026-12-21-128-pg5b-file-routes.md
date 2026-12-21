@@ -128,17 +128,68 @@ ADR-0123; спека промоції (рядок `storageBuckets`). Прави�
 
 ## Tasks
 
-| # | Задача | Файли | Готово, коли | Після | Перевірка |
-| --- | --- | --- | --- | --- | --- |
-| 0 | Якорі й поправки спек | цей план; спека профілю §8.1–§8.2, §12; P4-D §4.4; спека промоції; `docs/architecture/host-template.md`; issue #128 (рядок обсягу, борг) | `orient --plan` і `doc anchors` чисті; поправки за стовпцем «Вплив» таблиці рішень; перетин файлів із PR #979 записано в план (Р-ПГ5Б-6) | — | `doc anchors && doc lint` |
-| 1 | Видалити `storageBuckets` (Р-ПГ5Б-1) | `simetra/src/model/schemas/project.ts`, `schemas/project.schema.json`, `compiler/stages/identity.ts`, `compiler/contracts.ts`, `compiler/canonical.ts`, `model/kinds/standard.ts`, діагностики й повідомлення, тести, kitchen-sink, `designer/skills/simetra-metadata/SKILL.md` | `rg storageBuckets` поза історією спек — нуль; проєкт із полем — відмова схеми (тест) | 0 | `run-tests unit --changed`; `pnpm metadata:check` |
-| 2 | Стандарт конвеєра шаблону (Р-ПГ5Б-6…9) | `template/src/server/route-refusal.ts`, `request-guard.ts`, `server.ts`, `signal-routes.ts` | І5, І9 (на заглушці маршруту з власним CSP) зелені; наявні тести вартового й запрошень зелені без зміни очікувань; у тестах сигналів змінюється лише тіло відмови (`requestId`) | 0 | `run-tests unit --filter <тест entry шаблону>` |
-| 3 | Конфіг файлів і клієнт S3 (Р-ПГ5Б-12, 13, 16) | `packages/create-simetra-app/template/src/server/config.ts`, `start-checks.ts`, `files.ts`, `eslint.config.js` (грант), `packages/create-simetra-app/template/docker/compose.yaml`, `packages/create-simetra-app/template/scripts/db-dev.mjs`, `db-setup.mjs`, `package.json` | І15 зелений; негативний тест лінту `@aws-sdk/*` поза `files.ts`; `db:dev up --files` піднімає Garage з ключем і бакетом | 2 | `run-tests unit --filter <тест конфігу й лінту>` |
-| 4 | Маршрут завантаження | `template/src/routes/api/files/$object.ts`, `template/src/server/file-routes.ts` | І1–І7, І11–І14 зелені | 3 | `run-tests unit --filter file-routes` |
-| 5 | Маршрут читання й `fileResponse` | `template/src/routes/api/files/$object.$id.ts`, `file-routes.ts` | І8–І10, І12 зелені | 4 | `run-tests unit --filter file-routes` |
-| 6 | Скрипти оператора й демо (Р-ПГ5Б-15, 16) | `template/scripts/files-*.mjs`, `metadata/catalogs/ClientFile`, роль шаблону, `strip-demo.mjs`, `generated/` (регенерація) | `files:reconcile` на `refused` — ненульовий код; демо після `strip-demo` без `ClientFile`; `metadata:check` і `generated-fresh` зелені | 3 | `run-tests unit --filter strip-demo`; `pnpm metadata:check` |
-| 7 | e2e на стенді з Garage | `create-simetra-app/e2e/files.spec.ts`, фікстура e2e (бакет прогону, змінні S3, `files:bind`), `packages/create-simetra-app/scripts/lib/app-database.mts` (`appServerEnv` з опцією `files`, як `signals`) і його тест, `packages/create-simetra-app/scripts/lib/demo.mts` (S3 і прив'язка для `pnpm demo`, спека §10), `playwright-gate.mjs` (новий файл специфікації) | повний цикл: завантаження → читання з тими самими байтами → `markDeletion`; чужий рядок — 404 без звернення до бакета; анонім і користувач без права — нуль байтів у бакеті; 413; після прогону бакет тегу порожній | 4, 5, 6 | `run-tests e2e --filter files` |
-| 8 | Документ механізму | `docs/architecture/host-template.md` (будова, entry, маршрути файлів, події журналу, інваріанти, обмеження; для звірки — приклад рядка cron і наслідок, якщо її не запускати) | `doc anchors && doc lint` чисті; рядок «Маршруту завантаження файлів немає» прибрано | 7 | `doc anchors && doc lint` |
+### Task 0: Якорі й поправки спек
+
+- **Файли:** цей план; спека профілю §8.1–§8.2, §12; P4-D §4.4; спека промоції; `docs/architecture/host-template.md`; issue #128 (рядок обсягу, борг)
+- **Готово, коли:** `orient --plan` і `doc anchors` чисті; поправки за стовпцем «Вплив» таблиці рішень; перетин файлів із PR #979 записано в план (Р-ПГ5Б-6)
+- **Після:** —
+- **Перевірка:** `doc anchors && doc lint`
+
+### Task 1: Видалити `storageBuckets` (Р-ПГ5Б-1)
+
+- **Файли:** `simetra/src/model/schemas/project.ts`, `schemas/project.schema.json`, `compiler/stages/identity.ts`, `compiler/contracts.ts`, `compiler/canonical.ts`, `model/kinds/standard.ts`, діагностики й повідомлення, тести, kitchen-sink, `designer/skills/simetra-metadata/SKILL.md`
+- **Готово, коли:** `rg storageBuckets` поза історією спек — нуль; проєкт із полем — відмова схеми (тест)
+- **Після:** 0
+- **Перевірка:** `run-tests unit --changed`; `pnpm metadata:check`
+
+### Task 2: Стандарт конвеєра шаблону (Р-ПГ5Б-6…9)
+
+- **Файли:** `template/src/server/route-refusal.ts`, `request-guard.ts`, `server.ts`, `signal-routes.ts`
+- **Готово, коли:** І5, І9 (на заглушці маршруту з власним CSP) зелені; наявні тести вартового й запрошень зелені без зміни очікувань; у тестах сигналів змінюється лише тіло відмови (`requestId`)
+- **Після:** 0
+- **Перевірка:** `run-tests unit --filter <тест entry шаблону>`
+
+### Task 3: Конфіг файлів і клієнт S3 (Р-ПГ5Б-12, 13, 16)
+
+- **Файли:** `packages/create-simetra-app/template/src/server/config.ts`, `start-checks.ts`, `files.ts`, `eslint.config.js` (грант), `packages/create-simetra-app/template/docker/compose.yaml`, `packages/create-simetra-app/template/scripts/db-dev.mjs`, `db-setup.mjs`, `package.json`
+- **Готово, коли:** І15 зелений; негативний тест лінту `@aws-sdk/*` поза `files.ts`; `db:dev up --files` піднімає Garage з ключем і бакетом
+- **Після:** 2
+- **Перевірка:** `run-tests unit --filter <тест конфігу й лінту>`
+
+### Task 4: Маршрут завантаження
+
+- **Файли:** `template/src/routes/api/files/$object.ts`, `template/src/server/file-routes.ts`
+- **Готово, коли:** І1–І7, І11–І14 зелені
+- **Після:** 3
+- **Перевірка:** `run-tests unit --filter file-routes`
+
+### Task 5: Маршрут читання й `fileResponse`
+
+- **Файли:** `template/src/routes/api/files/$object.$id.ts`, `file-routes.ts`
+- **Готово, коли:** І8–І10, І12 зелені
+- **Після:** 4
+- **Перевірка:** `run-tests unit --filter file-routes`
+
+### Task 6: Скрипти оператора й демо (Р-ПГ5Б-15, 16)
+
+- **Файли:** `template/scripts/files-*.mjs`, `metadata/catalogs/ClientFile`, роль шаблону, `strip-demo.mjs`, `generated/` (регенерація)
+- **Готово, коли:** `files:reconcile` на `refused` — ненульовий код; демо після `strip-demo` без `ClientFile`; `metadata:check` і `generated-fresh` зелені
+- **Після:** 3
+- **Перевірка:** `run-tests unit --filter strip-demo`; `pnpm metadata:check`
+
+### Task 7: e2e на стенді з Garage
+
+- **Файли:** `create-simetra-app/e2e/files.spec.ts`, фікстура e2e (бакет прогону, змінні S3, `files:bind`), `packages/create-simetra-app/scripts/lib/app-database.mts` (`appServerEnv` з опцією `files`, як `signals`) і його тест, `packages/create-simetra-app/scripts/lib/demo.mts` (S3 і прив'язка для `pnpm demo`, спека §10), `playwright-gate.mjs` (новий файл специфікації)
+- **Готово, коли:** повний цикл: завантаження → читання з тими самими байтами → `markDeletion`; чужий рядок — 404 без звернення до бакета; анонім і користувач без права — нуль байтів у бакеті; 413; після прогону бакет тегу порожній
+- **Після:** 4, 5, 6
+- **Перевірка:** `run-tests e2e --filter files`
+
+### Task 8: Документ механізму
+
+- **Файли:** `docs/architecture/host-template.md` (будова, entry, маршрути файлів, події журналу, інваріанти, обмеження; для звірки — приклад рядка cron і наслідок, якщо її не запускати)
+- **Готово, коли:** `doc anchors && doc lint` чисті; рядок «Маршруту завантаження файлів немає» прибрано
+- **Після:** 7
+- **Перевірка:** `doc anchors && doc lint`
 
 Ваги: 0, 8 — тривіальні; 1, 3, 6 — стандартні; 2, 4, 5, 7 — ризикові.
 Реалізація й рев'ю задач 2, 4, 5 — Opus; решта — Sonnet. Push —
