@@ -33,7 +33,7 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 | --- | --- | --- | --- | --- |
 | `filterOperatorAllowed(field, op)`, `fieldOrderable(field)`, тип `FilterFieldType` | API | Б1 | T3, T0, UI-2, #589, К6b (групується поле, якому дозволено `eq`) | §5.1 |
 | `compileFilter(filter, info, collator)`, `fieldInfoOf(entry)`, `filterCollator()`, типи `FieldInfo`, `FieldDescriptor` | API | Б1 | T4, UI-3 | §5.3, §5.4 |
-| `compareRows(orderBy, info, keyName, collator)`, `nullableOf(info)` | API | Б1 | T4 | §5.3 |
+| `compareRows(orderBy, info, keyName, collator)`, `nullableOf(info)`, `nullsFirstOf(entry)` — місце `NULL` у члені `orderBy` | API | Б1 | T4 | §5.3 |
 
 ## 5. Блок докладно
 
@@ -61,10 +61,10 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 | --- | --- |
 | Копії `allows` і `sortable` у T3 і T4 | таблиця §5.1 |
 | Код `data.unsupported-predicate` (`checkKnown`, `source.ts`, `use-rows.ts`) | `command.invalid` зі шляхом до вузла, як у T3 (§5.3) |
-| `evaluateFilter` і мемоїзація скомпільованого фільтра | вигляд несе скомпільовану умову своєї форми (`form.test`); сигнали беруть її для `full` і `window` |
+| `evaluateFilter` і мемоїзація скомпільованого фільтра | сигнали беруть утриманий вигляд з його формою: `form.test` судить рядок для `full` і `window`, і та сама форма йде в позначку. Повторного пошуку вигляду за `spec` на шляху сигналу немає: він компілював би фільтр на кожен рядок |
 | Мемоїзація `fieldInfoOf` | `ObjectState.info` |
 | `checkFilterBudget` | межу судить `filterSchema`; складену keyset-умову — `forms.ts` через `filterWithinLimits` |
-| Типове місце `NULL`, записане в `compareRows`, `keyset.ts` і `window.ts` | одна функція T0 |
+| Типове місце `NULL`, записане в `compareRows`, `keyset.ts` і `window.ts` | `nullsFirstOf` T0 |
 | Рівність `Bytes`; порядок `Ref`, `UUID`, `Version`, `Parent` і перерахування | таблиця §5.1 |
 | `userCollator` | порядок бази (ADR-0183) |
 | `FilterColumn.lazy` і його скидання для регістрів | `load` реквізиту; схема не дає `load` у регістрі |
@@ -78,9 +78,9 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 - Рядки порівнює колатор локалі бази, на нічиїй — байти UTF-8, у фільтрі й у `compareRows` однаково.
 - T0 лишається без залежностей: `Intl` і `TextEncoder` — глобалі стандарту.
 
-**Невідоме ім'я в запиті.** Мапер запиту у форму передачі (`readQueryToWire`) дає на невідоме ім'я `invalid` з логічним шляхом: `object`, `tabularSection`, `where…attribute`, `orderBy.<i>.attribute`, `include.<i>`. Зворотний напрям (T3) не змінюється: невідомий id чи колонка — `command.stale-client`.
+**Невідоме ім'я в запиті.** Мапер запиту у форму передачі (`readQueryToWire`) дає на кожне невідоме ім'я `invalid` з логічним шляхом вузла: `object`, `tabularSection`, `tabularSections.<i>`, `where…attribute`, `orderBy.<i>.attribute`, `include.<i>`, `register`, `source.virtualTable`, `source.recorder.object`. Де T3 відмовляє на той самий вузол логічного запиту, шлях той самий. `unknown` лишається лише в `readQueryFromWire` і в операціях. Вигляд відмовляє раніше за мапер своїми кодами `data.unknown-object`, `data.unknown-section`, `data.include-not-ref`; вони не змінюються. Зворотний напрям (T3) не змінюється: невідомий id чи колонка — `command.stale-client`.
 
-**`bigint` в операнді.** Ключ хука й ключ форми кодують `bigint` так, щоб він не збігся з рядком. Далі значення судить обчислювач: для `BigInt` воно чинне, для решти — `command.invalid`.
+**`bigint` в операнді.** Операнд умови — дані JSON. На вході вигляду `bigint` стає своїм цілим текстом, один раз для ключа хука, ключа форми й знімка SSR. Далі це звичайний рядок, і його судить обчислювач.
 
 ### 5.4 Вхід для UI-3
 
@@ -104,7 +104,8 @@ visible(values) // на кожному малюванні
 | `full` і база дають один порядок, рядки теж | тест порядку й keyset у тому самому файлі, з рядковими реквізитами й нічиєю колатора | `compareRows` без порівняння байтів |
 | Таблиця відповідає §5.1 | юніт-тест T0 з буквальними очікуваннями для кожного `FilterFieldType` і масиву | клітинку змінено; тест рівності цього не бачить, бо змінюються обидві сторони |
 | Другої таблиці немає | тест за формою коду: у production-файлах `simetra` і `@simetrajs/designer`, що посилаються на контракт умови T0 (`Filter`, `FilterCondition`, `FilterOperator`, `FILTER_OPERATORS`, `OrderBy`), назви логічних типів (рядкові літерали й ключі об'єктів) — рівно дозволений перелік «файл → типи» з причиною; власник таблиці поза переліком | у `read-filter.ts` повернено перевірку типу |
-| Невідоме ім'я в запиті T4 — `command.invalid` з точним шляхом, без запиту в мережу | юніт-тести мапера, `source.ts` і хука `useRows` | шлях утрачає індекс вузла |
+| Невідоме ім'я в запиті T4 — `command.invalid` з точним шляхом, без запиту в мережу | юніт-тести мапера й `source.ts` на кожне ім'я §5.3; хук `useRows` — на `where` і `orderBy` | шлях утрачає індекс вузла |
+| `bigint` в операнді — те саме, що його цілий текст; знімок SSR вигляду з ним лишається JSON | юніт-тести хука, форми й `dehydrate` | нормалізацію прибрано |
 | Сигнал нового рядка позначає лише вигляд, чий фільтр він проходить, — `full` і `window` | юніт-тест сигналу | для `window` умову не судять |
 
 Тест форми — не лінт: конфіг лінту змінює UI-12 (#853).
@@ -112,9 +113,12 @@ visible(values) // на кожному малюванні
 ### 5.6 Документи
 
 - `docs/architecture/data-read.md` «Запит читання» — таблиця операторів і її власник.
-- `docs/architecture/client-data.md` — «Предикати»: обчислювач у T0, один порядок рядків; «Помилки T4»: без знятого коду. `DATA_ERROR_TEXT` — теж.
+- `docs/architecture/client-data.md` — «Предикати»: обчислювач у T0, один порядок рядків; «Помилки T4»: без знятого коду; «Публічний API читання», «Помилки»: на відхилений фільтр хук кидає в рендері `CommandFailure`. `DATA_ERROR_TEXT` — теж.
+- `packages/designer/skills/simetra-metadata/references/list-order-indexes.md` і `agents-over-mcp.md` — які типи сортуються; індекс `Ref` служить рівності й FK, а не порядку.
+- `examples/reference/metadata/documents/ServiceAccrual/ServiceAccrual.meta.json` — типове сортування не за посиланням.
+- `packages/simetra/test/db/list-order-plan.db.test.ts` — випадок порядку за `Ref` стає рівністю за `Ref` з порядком за ключем.
 - `model/schemas/attribute.ts`: заборони `load` і `maxBytes` у реквізиті регістра лишаються, причина в тексті інша. Рядок регістра завжди читається повністю; рухи пише лише проведення, а не вхід команди.
-- [Модель інтерфейсу](2026-11-26-ui-model-design.md) змінює UI-2 (#474): §5.3 «Умова видимості» — обчислювач дає `simetra/model`; §5.2 — діагностики `visibleWhen` на оператор не для типу й на лінивий реквізит.
+- [Модель інтерфейсу](2026-11-26-ui-model-design.md) змінює UI-2 (#474): §5.3 «Умова видимості» — обчислювач дає `simetra/model`; §5.2 — діагностики `visibleWhen` на оператор не для типу й на лінивий реквізит, діагностика `list.sort` на поле без порядку; §3 — UI-3 залежить від #908, в UI-2 від нього залежить лише задача перевірки `visibleWhen`.
 
 ## 6. Безпека й цілісність даних
 
