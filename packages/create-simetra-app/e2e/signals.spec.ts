@@ -156,7 +156,11 @@ test.describe("signal token routes", () => {
           channels: [],
         })
         expect(reply.status).toBe(401)
-        expect(json(reply)).toEqual({ reason: "unauthenticated" })
+        expect(json(reply)).toEqual({
+          reason: "unauthenticated",
+          message: expect.stringContaining("(unauthenticated)"),
+          requestId: expect.any(String),
+        })
       }
     }
   })
@@ -212,7 +216,11 @@ test.describe("signal token routes", () => {
         channels: [],
       })
       expect(reply.status).toBe(401)
-      expect(json(reply)).toEqual({ reason: "session-changed" })
+      expect(json(reply)).toEqual({
+        reason: "session-changed",
+        message: expect.stringContaining("(session-changed)"),
+        requestId: expect.any(String),
+      })
       expect(reply.text).not.toContain("token")
     }
   })
