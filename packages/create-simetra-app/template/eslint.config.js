@@ -4,6 +4,7 @@
 // цього домену, а не межа безпеки. Він ловить випадкову помилку, а не
 // навмисний обхід.
 import path from "node:path"
+import { simetraInterface, simetraPlugin } from "simetra/eslint"
 import tseslint from "typescript-eslint"
 import { defineConfig } from "eslint/config"
 
@@ -13,8 +14,6 @@ const TEST_HOST = ["test", "host"].join("-")
 
 // Що саме файл імпортувати МОЖЕ; усе інше з цього переліку — помилка
 const ALLOW = {
-  pg: "pg",
-  server: "server",
   instrument: "instrument",
   ssrTransport: "ssrTransport",
   // Тести імпортують скрипти вільно; `src/` — ніколи
@@ -27,21 +26,6 @@ const ALLOW = {
 // Одна таблиця живить і `no-restricted-imports`, і селектори `import()`:
 // перше динамічного імпорту не бачить.
 const GRANTED_IMPORTS = [
-  {
-    grant: ALLOW.pg,
-    regex:
-      "^(?:pg|pg-.+|postgres|@neondatabase/.+|@vercel/postgres|@electric-sql/pglite|slonik)(?:/.*)?$",
-    // Типи драйвера безпечні: пул не з'являється
-    allowTypeImports: true,
-    message:
-      "A Postgres driver is imported only by src/server/runtime.ts and src/server/auth-db.ts (docs/architecture/host-template.md «Лінт споживача»).",
-  },
-  {
-    grant: ALLOW.server,
-    regex: "^simetra/server(?:/.*)?$",
-    message:
-      "simetra/server is imported only by src/server/** (P4 spec Рт15, docs/architecture/host-template.md «Лінт споживача»).",
-  },
   {
     grant: ALLOW.instrument,
     regex: "^#instrument$",
@@ -74,10 +58,6 @@ const ORACLE_IMPORTS = [
     regex: `^${TEST_HOST}(?:/.*)?$`,
     message:
       "The template does not depend on the oracle package (P4-D spec Дх9).",
-  },
-  {
-    regex: "^simetra/[^/]+/testing(?:/.*)?$",
-    message: "The template does not import simetra testing entries (Дх9).",
   },
 ]
 
@@ -123,12 +103,18 @@ function dynamicImportSelectors(allowed) {
   }))
 }
 
+// Серверний код із правами на `simetra/server`; решта `src/**` — клієнтський
+// код інтерфейсу. Лише `.ts`: серверний `.tsx` чи `.jsx` правила пакета судять
+// як клієнтський.
+const SERVER_FILES = ["src/server/**/*.ts", "src/server.ts"]
+
 // Шаблон мусить збиратися поза монорепо (Р-974-1): відносний імпорт, що виходить
 // за теку конфіга, у копії вказував би в нікуди. Регекс специфікатора цього не
 // виразить (`../../app` законний у `src/routes/clients/`), тож правило резолвить
 // шлях від теки файлу. Локальний плагін, а не залежність: сценарій
-// `testing-entry.pack.test.ts` копіює цей файл у споживача лише з eslint і
-// typescript-eslint. Рядкові шляхи (`globalSetup`, `readFileSync`) імпортом не є.
+// `testing-entry.pack.test.ts` копіює цей файл у споживача лише з eslint,
+// typescript-eslint і пакетом `simetra`. Рядкові шляхи (`globalSetup`,
+// `readFileSync`) імпортом не є.
 const TEMPLATE_ROOT = import.meta.dirname
 
 const noOutsideImport = {
@@ -225,15 +211,13 @@ function syntaxRestrictions(o) {
   ]
 }
 
-// Права файлів `src/`; решта `src/**` не має жодного (`src/server/**` — лише
-// `simetra/server`). Файл не з переліку нічого не імпортує зі списку ALLOW.
+// Права файлів `src/`; файл не з переліку нічого не імпортує зі списку ALLOW.
 const GRANTS = {
-  "src/server/runtime.ts": [ALLOW.pg, ALLOW.server, ALLOW.instrument],
-  "src/server/auth-db.ts": [ALLOW.pg, ALLOW.server],
-  "src/server/data-fn.ts": [ALLOW.server, ALLOW.instrument],
-  "src/server/data-request.ts": [ALLOW.server, ALLOW.instrument],
-  "src/server/ssr-transport.ts": [ALLOW.server],
-  "src/server/s3-store.ts": [ALLOW.server, ALLOW.s3],
+  "src/server/runtime.ts": [ALLOW.instrument],
+  "src/server/data-fn.ts": [ALLOW.instrument],
+  "src/server/data-request.ts": [ALLOW.instrument],
+  "src/server/ssr-transport.ts": [],
+  "src/server/s3-store.ts": [ALLOW.s3],
   // `wrapTransport` обгортає клієнтський транспорт там, де його зібрано
   "src/data-transport.ts": [ALLOW.instrument],
   "src/router.tsx": [ALLOW.ssrTransport, ALLOW.instrument],
@@ -302,7 +286,6 @@ export default defineConfig([
     rules: { "template/no-outside-import": "error" },
   },
   srcBlock(["src/**/*"], []),
-  srcBlock(["src/server/**/*.ts", "src/server.ts"], [ALLOW.server]),
   ...Object.entries(GRANTS).map(([file, allowed]) =>
     srcBlock([file], allowed, {
       runtime: file === "src/server/runtime.ts",
@@ -311,4 +294,25 @@ export default defineConfig([
         file === "src/server/ssr-transport.ts" || file === "src/router.tsx",
     })
   ),
+  // Правила форми коду інтерфейсу — з пакета `simetra/eslint` (спека моделі
+  // інтерфейсу §5.12); компонента списку в шаблоні немає, тож `list` не задано
+  ...simetraInterface({ files: ["src/**/*"], ignores: SERVER_FILES }),
+  {
+    // Вхід, вихід і токени сигналів — не дані ядра, тож ходять мережею самі
+    files: ["src/session-actions.ts", "src/signal-tokens-client.ts"],
+    rules: { "simetra/no-direct-network": "off" },
+  },
+  {
+    // Пул — лише в двох модулях, і серед серверного коду теж
+    files: SERVER_FILES,
+    ignores: ["src/server/runtime.ts", "src/server/auth-db.ts"],
+    plugins: { simetra: simetraPlugin },
+    rules: { "simetra/no-db-driver": "error" },
+  },
+  {
+    // Дх9: тестові входи — не залежність шаблону, зокрема тестів і скриптів
+    files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
+    plugins: { simetra: simetraPlugin },
+    rules: { "simetra/no-testing-entry": "error" },
+  },
 ])
