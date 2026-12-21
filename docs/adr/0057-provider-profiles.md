@@ -1,6 +1,6 @@
 # ADR-0057: Два профілі провайдера (supabase, postgres) за database.provider; відмінності — за портами; T3 не гілкується за назвою
 
-Status: accepted 2026-10-23; прийняття наявних баз Supabase профілем `supabase` замінює [ADR-0178](0178-supabase-base-adopted-on-postgres.md): вони приймаються одразу на `postgres`
+Status: accepted 2026-10-23; прийняття наявних баз Supabase профілем `supabase` замінює [ADR-0179](0179-supabase-base-adopted-on-postgres.md): вони приймаються одразу на `postgres`
 Decided by: owner
 Spec: [спека профілів провайдера](../superpowers/specs/2026-10-23-provider-profiles-design.md) §2 (ПП1); [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р29); [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт18)
 

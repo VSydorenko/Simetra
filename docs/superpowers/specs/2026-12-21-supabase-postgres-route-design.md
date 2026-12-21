@@ -1,14 +1,14 @@
 # Маршрут прийнятої бази Supabase на профіль `postgres`: правила поверхонь, імпорт облікових записів, перший вхід
 
 Issue: #494 — статус живе в GitHub (`track`), не в цьому файлі
-Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) · ADR: [ADR-0178](../../adr/0178-supabase-base-adopted-on-postgres.md), [ADR-0179](../../adr/0179-account-import-without-passwords.md), [ADR-0048](../../adr/0048-account-deletion-invalidates-user.md), [ADR-0049](../../adr/0049-session-contract-current-user-id.md), [ADR-0094](../../adr/0094-policy-function-nullary-set.md), [ADR-0160](../../adr/0160-external-writer-outside-project.md)
+Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) · ADR: [ADR-0179](../../adr/0179-supabase-base-adopted-on-postgres.md), [ADR-0180](../../adr/0180-account-import-without-passwords.md), [ADR-0048](../../adr/0048-account-deletion-invalidates-user.md), [ADR-0049](../../adr/0049-session-contract-current-user-id.md), [ADR-0094](../../adr/0094-policy-function-nullary-set.md), [ADR-0160](../../adr/0160-external-writer-outside-project.md)
 Parent: [профіль `postgres`](2026-11-08-postgres-profile-design.md) (§4 «Ідентичність», §9 «Перехідного PostgREST немає»)
 Mechanisms touched: [Шаблон host-а](../../architecture/host-template.md) «Сесія й claims»; провізія користувачів ([системна схема й користувачі](2026-10-07-system-schema-users-design.md) §5); тестовий вхід designer ([тестування споживача](2026-11-30-consumer-testing-design.md)); скіл `simetra-adoption` (`packages/designer/skills/simetra-adoption/SKILL.md`)
 
 ## 1. Мета
 
 Застосунок, що живе на Supabase, переходить на профіль `postgres` одним
-прийомом (ADR-0178): його схема стає `CustomTable` на чистому Postgres, його
+прийомом (ADR-0179): його схема стає `CustomTable` на чистому Postgres, його
 користувачі — облікові записи Better Auth з тими самими UUID, а дані
 лишаються прив'язаними до тих самих рядків «Користувачів». Кожна поверхня
 Supabase має одне закрите правило переходу; платформа не тримає шимів
@@ -40,7 +40,7 @@ Supabase. Після роботи оператор має порядок кро�
 | Блок | Обсяг | Готово, коли | Залежить від |
 | --- | --- | --- | --- |
 | М1 Ядро запису облікового запису | модуль ядра в `@simetrajs/designer` (§5.2); `createTestUser` переходить на нього | `createTestUser` пише лише через ядро; тест-сторож: рядок `better_auth."user"` у `packages/designer/src` створює лише ядро; unit і DB-тести ядра §5.2 зелені | — |
-| М2 Імпорт облікових записів | `importAccounts` (§5.3), вхід `@simetrajs/designer/accounts`, скрипт шаблону `import-accounts.mjs` у `packages/create-simetra-app/template/scripts` | DB-тести §5.3 зелені на стеку `postgres` з таблицею справжньої міграції Better Auth | М1 (`writeAccount`, перевірка id) |
+| М2 Імпорт облікових записів | відмова `provision_user` для недійсного користувача (генератор `packages/simetra/src/compiler/platform/units.ts`); `importAccounts` (§5.3), вхід `@simetrajs/designer/accounts`, скрипт шаблону `import-accounts.mjs` у `packages/create-simetra-app/template/scripts` | DB-тести §5.3 зелені на стеку `postgres` з таблицею справжньої міграції Better Auth | М1 (`writeAccount`, перевірка id) |
 | М3 Охоронець прив'язки | `user.validateUserInfo` шаблону відмовляє прив'язці другого облікового запису провайдера (§5.4) | DB-тести §5.4 зелені, зокрема через `/sign-in/social` для імпортованого користувача | М2 (імпортований рядок у тестах) |
 | М4 Діагностика функції сесії іншого профілю | компілятор: виклик функції провайдера, якої профіль не має, — власний код із заміною (§5.5) | unit-тести §5.5 зелені; мутація перевірки — червоний тест | — |
 | М5 Документи маршруту | скіл `simetra-adoption` (розділ маршруту, запит вибірки облікових записів), документ шаблону про перший вхід, [Шаблон host-а](../../architecture/host-template.md) «Сесія й claims» | `doc anchors` і `doc lint` чисті; запит вибірки скілу називає лише поля `ImportedAccount` | М2, М3, М4 |
@@ -51,11 +51,12 @@ Supabase. Після роботи оператор має порядок кро�
 | --- | --- | --- | --- | --- |
 | `writeAccount` (внутрішній модуль designer) | API | М1 | `createTestUser`, `importAccounts` | §5.2 |
 | перевірка id облікового запису (функція модуля ядра) | API | М1 | `importAccounts` (передперевірка) | §5.2 |
-| `importAccounts`, `ImportedAccount`, `AccountImportReport` | API (`@simetrajs/designer/accounts`) | М2 | скрипт шаблону, тести | §5.3 |
+| `importAccounts`, `parseAccountsFile`, `ImportedAccount`, `AccountImportReport` | API (`@simetrajs/designer/accounts`) | М2 | скрипт шаблону, тести | §5.3 |
 | файл облікових записів (JSON Lines, схема `ImportedAccount`) | формат файлу | М2 | оператор, запит вибірки скілу | §5.3 |
 | `import-accounts.mjs` у `packages/create-simetra-app/template/scripts` | CLI шаблону | М2 | оператор | §5.3 |
 | коди `accounts.id-not-accepted`, `accounts.id-not-kept` | повідомлення | М1 | `importAccounts`, `createTestUser`, оператор | §5.2 |
 | інші коди `accounts.*` | повідомлення | М2 | оператор, агент | §5.3 |
+| відмова провізії для недійсного користувача (SQLSTATE класу платформи) | поведінка БД | М2 | ядро (`accounts.user-invalid`), будь-який провайдер | §5.3; системна схема §5 |
 | охоронець прив'язки в `authOptions` (`user.validateUserInfo`) | поведінка host-а | М3 | вхід користувача | §5.4 |
 | `sql.provider-function-foreign` | діагностика компілятора | М4 | `introspect`, `check`, агент | §5.5 |
 
@@ -206,6 +207,15 @@ Auth застосунку на пулі `simetra_auth` (як фабрика те
 | `accounts.email-taken` | email рядка вже має інший `id` у `better_auth."user"` |
 | `accounts.id-taken` | `id` рядка вже є з іншим email |
 
+Стан «Користувачів» передперевірка не бачить (`simetra_auth` прав на
+`simetra` не має). Рядок без `deleted`, чий `id` у «Користувачах» уже
+`invalid`, відмовляє під час запису: `provision_user` не прив'язує нової
+ідентичності до недійсного користувача ([системна схема й
+користувачі](2026-10-07-system-schema-users-design.md) §5 «Недійсні
+користувачі»), транзакція рядка відкочується, ядро мапить SQLSTATE у
+`accounts.user-invalid` (`id` і номер рядка, без email). Повернення людини
+— спершу збереження «Користувачів» знімає `invalid`.
+
 Повідомлення — за «Messages for agents»: що не так, правило, точна дія,
 код. Email у повідомленнях і звіті немає — лише `id` і номер рядка.
 
@@ -252,13 +262,18 @@ Auth застосунку на пулі `simetra_auth` (як фабрика те
    `invalid`, а рядок даних із зовнішнім ключем на цей UUID вставляється;
    повтор — той самий стан. Рядок, імпортований раніше як `written`, у
    повторі з `deleted: true` — облікового запису немає, рядок
-   «Користувачів» з `invalid`, у звіті `deleted`. Обрив, вставлений після запису рядка
-   `deleted` у транзакції, не лишає рядка `better_auth."user"`.
+   «Користувачів» з `invalid`, у звіті `deleted`. Відмова самого `DELETE` рядка `deleted` на
+   рівні бази (тестовий тригер `BEFORE DELETE`) не лишає ні рядка
+   `better_auth."user"`, ні `identities`.
 7. Файл з полем `encrypted_password` і файл з рядком, що не є JSON, —
    `accounts.file-invalid`; повідомлення не містить байтів рядка (ні
    значення поля, ні email).
 8. `name: null` — обліковий запис записано, найменування користувача —
    email.
+9. Рядок з `deleted: true`, потім той самий `id` з `deleted: false` —
+   `accounts.user-invalid`, немає ні `better_auth."user"`, ні `identities`;
+   після зняття `invalid` збереженням «Користувачів» той самий рядок
+   записується, провізія проходить.
 
 ### 5.4 М3 Перший вхід і охоронець прив'язки
 
@@ -277,7 +292,7 @@ Auth застосунку на пулі `simetra_auth` (як фабрика те
   інший доступ (`revokeUnprovenAccountAccess`).
 
 Неявна прив'язка лишається поведінкою за замовчуванням: опції, що її
-вмикає, немає (ADR-0179). Соціальні провайдери в `trustedProviders` не
+вмикає, немає (ADR-0180). Соціальні провайдери в `trustedProviders` не
 додаються.
 
 **Охоронець.** `user.validateUserInfo` шаблону на дії `link-account`
@@ -358,13 +373,16 @@ Auth застосунку на пулі `simetra_auth` (як фабрика те
 - **Паролі.** Схема файлу закрита: хеш пароля не проходить
   (`accounts.file-invalid`, тест 7 §5.3). Імпорт не створює облікового
   запису `credential` (тест 3).
+- **Повернення заблокованого.** Новий обліковий запис з id недійсного
+  користувача не отримує ідентичності — відмова провізії для будь-якого
+  провайдера й шляху (тест 9 §5.3).
 - **Ідентичність.** Збережений `id` — інваріант ядра з відмовою
   `accounts.id-not-kept` і відкатом; зовнішні ключі даних посилаються на той самий
   UUID. Email чужого `id` — відмова `accounts.email-taken` до запису.
 - **Захоплення облікового запису.** Неявна прив'язка вимагає перевіреного
   email з обох боків; охоронець §5.4 відмовляє прив'язці другого облікового
   запису провайдера; `trustedProviders` для соціальних провайдерів не
-  вмикаються (ADR-0179).
+  вмикаються (ADR-0180).
 - **Недійсні.** Видалений чи заблокований у джерелі обліковий запис стає
   `invalid` штатним тригером недійсності: `current_user_id()` для нього —
   `NULL` (ADR-0049).
@@ -385,4 +403,4 @@ Auth застосунку на пулі `simetra_auth` (як фабрика те
 ## 7. Відкриті питання
 
 Немає: рішення власника 21.12 (переїзд, паролі, перший вхід, PostgREST) —
-ADR-0178 і ADR-0179.
+ADR-0179 і ADR-0180.

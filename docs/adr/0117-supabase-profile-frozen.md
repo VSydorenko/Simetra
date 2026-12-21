@@ -1,6 +1,6 @@
 # ADR-0117: профіль `supabase` заморожено; `postgres` — єдиний профіль нових механізмів
 
-Status: accepted 2026-11-25; відкладене прийняття баз Supabase і ремонт профілю `supabase` перед ним замінює [ADR-0178](0178-supabase-base-adopted-on-postgres.md): прийнята база Supabase приймається одразу на `postgres`
+Status: accepted 2026-11-25; відкладене прийняття баз Supabase і ремонт профілю `supabase` перед ним замінює [ADR-0179](0179-supabase-base-adopted-on-postgres.md): прийнята база Supabase приймається одразу на `postgres`
 Decided by: owner
 Supersedes: ADR-0084
 Spec: [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р40); [профіль `postgres`](../superpowers/specs/2026-11-08-postgres-profile-design.md) ПГ13, §10.5, §10.6

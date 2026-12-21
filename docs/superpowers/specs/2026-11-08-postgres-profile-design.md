@@ -539,7 +539,7 @@ FK з «Користувачів» на `better_auth."user"` немає (як С
 імпортом зі збереженим UUID, без паролів; перший вхід — неявною прив'язкою
 соціального входу чи кодом на пошту, з охоронцем прив'язки —
 [маршрут прийнятої бази Supabase](2026-12-21-supabase-postgres-route-design.md) §5.3–§5.4
-([ADR-0179](../../adr/0179-account-import-without-passwords.md)).
+([ADR-0180](../../adr/0180-account-import-without-passwords.md)).
 
 ### 4.4 Claims із сесії
 
