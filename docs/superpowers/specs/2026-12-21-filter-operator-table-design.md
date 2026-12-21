@@ -114,7 +114,7 @@ visible(values) // на кожному малюванні
 
 - `docs/architecture/data-read.md` «Запит читання» — таблиця операторів і її власник.
 - `docs/architecture/client-data.md` — «Предикати»: обчислювач у T0, один порядок рядків; «Помилки T4»: без знятого коду; «Публічний API читання», «Помилки»: на відхилений фільтр хук кидає в рендері `CommandFailure`. `DATA_ERROR_TEXT` — теж.
-- `packages/designer/skills/simetra-metadata/references/list-order-indexes.md` і `agents-over-mcp.md` — які типи сортуються; індекс `Ref` служить рівності й FK, а не порядку.
+- `packages/designer/skills/simetra-metadata/references/list-order-indexes.md` і `packages/designer/skills/simetra-metadata/references/agents-over-mcp.md` — які типи сортуються; індекс `Ref` служить рівності й FK, а не порядку.
 - `examples/reference/metadata/documents/ServiceAccrual/ServiceAccrual.meta.json` — типове сортування не за посиланням.
 - `packages/simetra/test/db/list-order-plan.db.test.ts` — випадок порядку за `Ref` стає рівністю за `Ref` з порядком за ключем.
 - `model/schemas/attribute.ts`: заборони `load` і `maxBytes` у реквізиті регістра лишаються, причина в тексті інша. Рядок регістра завжди читається повністю; рухи пише лише проведення, а не вхід команди.
