@@ -12,6 +12,8 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 
 ## 2. Поза межами
 
+Семантика читання змінюється навмисно, перелік — §5.2. Для T3 це чотири зміни: таблиця замість `allows` і `sortable`; порядку `Ref`, `UUID`, `Version`, `Parent` і перерахування немає; рівності `Bytes` немає; `FilterColumn.lazy` знято.
+
 - Порядок перерахування за значеннями в метаданих — #1023. До нього перерахування не сортується.
 - Мова сортування бази — #1024.
 - Скаляр JSON у значеннях і одне правило «`null` лише через `isNull`» — #907.
@@ -31,7 +33,7 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 
 | Інтерфейс | Вид | Власник | Споживачі | Визначено |
 | --- | --- | --- | --- | --- |
-| `filterOperatorAllowed(field, op)`, `fieldOrderable(field)`, тип `FilterFieldType` | API | Б1 | T3, T0, UI-2, #589, К6b (групується поле, якому дозволено `eq`) | §5.1 |
+| `filterOperatorAllowed(field, op)`, `fieldOrderable(field)`, тип `FilterFieldType`; `filterOperatorRefusal(field, op)` і сталі `OPERATOR_REASONS` | API | Б1 | T3, T0, UI-2, #589, К6b (групується поле, якому дозволено `eq`) | §5.1 |
 | `compileFilter(filter, info, collator)`, `fieldInfoOf(entry)`, `filterCollator()`, типи `FieldInfo`, `FieldDescriptor` | API | Б1 | T4, UI-3 | §5.3, §5.4 |
 | `compareRows(orderBy, info, keyName, collator)`, `nullableOf(info)`, `nullsFirstOf(entry)` — місце `NULL` у члені `orderBy` | API | Б1 | T4 | §5.3 |
 
@@ -55,6 +57,14 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 
 `FILTER_OPERATORS` лишається в `read.ts` без зміни форми.
 
+**Підказка у відмові.** Відмова «оператор не для типу» і «поле не сортується» несе `path` і `reason`. Власник — сталі `OPERATOR_REASONS` поряд з `VALUE_REASONS` у `model/runtime/errors.ts`; що робити, каже опис сталої й скіл `agents-over-mcp.md`. T3 і обчислювач беруть `reason` з `filterOperatorRefusal`.
+
+| `reason` | Коли | Що робити |
+| --- | --- | --- |
+| `only-isNull` | група «наявність» | лише `isNull` |
+| `equality-only` | група «рівність», порядок чи сортування | посилання: сортувати за реквізитом представлення, якщо він є; перерахування: `in` замість порівняння |
+| `text-only` | `contains`, `startsWith` поза групою «текст» | рівність або порядок |
+
 ### 5.2 Що знято
 
 | Випадок | Стандарт |
@@ -76,6 +86,7 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 - `compileFilter` перевіряє форму й межі (`filterSchema`), поле, лінивість, оператор, значення — у порядку будівника T3. Кожна відмова — `CommandFailure` `command.invalid` з тим самим `path` і `reason`, що й у T3. Мемоїзації немає: скомпільовану умову тримає викликач.
 - Рівність `Ref` порівнює логічні значення рядка: ім'я значення перерахування, ціль і id пари. Мітки бази обчислювач не читає; значення фільтра перевіряє `encodeItemValue`.
 - Рядки порівнює колатор локалі бази, на нічиїй — байти UTF-8, у фільтрі й у `compareRows` однаково.
+- Літерал локалі `en-US` на клієнті є лише в `filterCollator()`: #1024 зробить його налаштуванням проєкту.
 - T0 лишається без залежностей: `Intl` і `TextEncoder` — глобалі стандарту.
 
 **Невідоме ім'я в запиті.** Мапер запиту у форму передачі (`readQueryToWire`) дає на кожне невідоме ім'я `invalid` з логічним шляхом вузла: `object`, `tabularSection`, `tabularSections.<i>`, `where…attribute`, `orderBy.<i>.attribute`, `include.<i>`, `register`, `source.virtualTable`, `source.recorder.object`. Де T3 відмовляє на той самий вузол логічного запиту, шлях той самий. `unknown` лишається лише в `readQueryFromWire` і в операціях. Вигляд відмовляє раніше за мапер своїми кодами `data.unknown-object`, `data.unknown-section`, `data.include-not-ref`; вони не змінюються. Зворотний напрям (T3) не змінюється: невідомий id чи колонка — `command.stale-client`.
@@ -102,7 +113,8 @@ visible(values) // на кожному малюванні
 | --- | --- | --- |
 | База й JS обирають ті самі рядки й однаково відмовляють, зокрема на невідоме ім'я | тест рівності; крім генерованих фільтрів — повний перебір «реквізит фікстури × оператор» | T3 чи обчислювач оминає таблицю для пари |
 | `full` і база дають один порядок, рядки теж | тест порядку й keyset у тому самому файлі, з рядковими реквізитами й нічиєю колатора | `compareRows` без порівняння байтів |
-| Таблиця відповідає §5.1 | юніт-тест T0 з буквальними очікуваннями для кожного `FilterFieldType` і масиву | клітинку змінено; тест рівності цього не бачить, бо змінюються обидві сторони |
+| Типова сторінка й keyset-сторінка, де останній ключ сортування — `Key`, проходять до кінця без втрат і повторів | тест keyset у тому самому файлі | `Key` перенесено до групи «рівність» |
+| Таблиця відповідає §5.1, а відмова несе `reason` своєї групи | юніт-тест T0 з буквальними очікуваннями для кожного `FilterFieldType` і масиву | клітинку змінено; тест рівності цього не бачить, бо змінюються обидві сторони |
 | Другої таблиці немає | тест за формою коду: у production-файлах `simetra` і `@simetrajs/designer`, що посилаються на контракт умови T0 (`Filter`, `FilterCondition`, `FilterOperator`, `FILTER_OPERATORS`, `OrderBy`), назви логічних типів (рядкові літерали й ключі об'єктів) — рівно дозволений перелік «файл → типи» з причиною; власник таблиці поза переліком | у `read-filter.ts` повернено перевірку типу |
 | Невідоме ім'я в запиті T4 — `command.invalid` з точним шляхом, без запиту в мережу | юніт-тести мапера й `source.ts` на кожне ім'я §5.3; хук `useRows` — на `where` і `orderBy` | шлях утрачає індекс вузла |
 | `bigint` в операнді — те саме, що його цілий текст; знімок SSR вигляду з ним лишається JSON | юніт-тести хука, форми й `dehydrate` | нормалізацію прибрано |
@@ -114,7 +126,7 @@ visible(values) // на кожному малюванні
 
 - `docs/architecture/data-read.md` «Запит читання» — таблиця операторів і її власник.
 - `docs/architecture/client-data.md` — «Предикати»: обчислювач у T0, один порядок рядків; «Помилки T4»: без знятого коду; «Публічний API читання», «Помилки»: на відхилений фільтр хук кидає в рендері `CommandFailure`. `DATA_ERROR_TEXT` — теж.
-- `packages/designer/skills/simetra-metadata/references/list-order-indexes.md` і `packages/designer/skills/simetra-metadata/references/agents-over-mcp.md` — які типи сортуються; індекс `Ref` служить рівності й FK, а не порядку.
+- `packages/designer/skills/simetra-metadata/references/list-order-indexes.md` і `packages/designer/skills/simetra-metadata/references/agents-over-mcp.md` — які типи сортуються, три `reason`; індекс `Ref` служить рівності й FK, а не порядку.
 - `examples/reference/metadata/documents/ServiceAccrual/ServiceAccrual.meta.json` — типове сортування не за посиланням.
 - `packages/simetra/test/db/list-order-plan.db.test.ts` — випадок порядку за `Ref` стає рівністю за `Ref` з порядком за ключем.
 - `model/schemas/attribute.ts`: заборони `load` і `maxBytes` у реквізиті регістра лишаються, причина в тексті інша. Рядок регістра завжди читається повністю; рухи пише лише проведення, а не вхід команди.
