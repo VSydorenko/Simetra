@@ -312,6 +312,64 @@ describe("body limit", () => {
   })
 })
 
+// Р-ПГ5Б-8, І5: межу тіла завантаження тримає маршрут файлу (`maxBytes`
+// об'єкта), тож entry не застосовує `PAYLOAD_MAX_BYTES` лише до точного
+// `POST /api/files/<сегмент>`
+describe("body limit bypass of the upload route", () => {
+  const oversized = (path: string, method = "POST") =>
+    new Request(`https://app.test${path}`, {
+      method,
+      body: "x",
+      headers: { "content-length": String(PAYLOAD_MAX_BYTES + 1) },
+    })
+
+  it("passes an oversized Content-Length of POST /api/files/<object> to the route", async () => {
+    const { fetch, seen } = entry(() => Response.json({ ok: true }))
+    const response = await fetch(oversized("/api/files/ClientFile"))
+    expect(response.status).toBe(200)
+    expect(seen).toHaveLength(1)
+  })
+
+  it("passes a chunked body over the payload limit to the route whole", async () => {
+    const chunk = new Uint8Array(PAYLOAD_MAX_BYTES / 2 + 1)
+    const { fetch } = entry(
+      async (request) =>
+        new Response(String((await request.arrayBuffer()).byteLength))
+    )
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(chunk)
+        c.enqueue(chunk)
+        c.close()
+      },
+    })
+    const response = await fetch(
+      new Request("https://app.test/api/files/ClientFile", {
+        method: "POST",
+        body,
+        duplex: "half",
+      } as RequestInit & { duplex: "half" })
+    )
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe(String(2 * chunk.byteLength))
+  })
+
+  it.each([
+    ["POST", "/api/files/ClientFile/extra"],
+    ["POST", "/api/files/ClientFile/"],
+    ["POST", "/api/files/"],
+    ["POST", "/api/filesx"],
+    ["POST", "/api/filesx/ClientFile"],
+    ["PUT", "/api/files/ClientFile"],
+    ["PATCH", "/api/files/ClientFile"],
+  ])("keeps the limit on %s %s", async (method, path) => {
+    const { fetch, seen } = entry()
+    const response = await fetch(oversized(path, method))
+    expect(response.status).toBe(413)
+    expect(seen).toHaveLength(0)
+  })
+})
+
 describe("response headers", () => {
   it("HTML: private no-store, Vary Cookie and the security headers", async () => {
     const response = await entry().fetch(get())

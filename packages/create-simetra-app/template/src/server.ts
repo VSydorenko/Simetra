@@ -121,6 +121,20 @@ function withBoundaryHeaders(request: Request, requestId: string): Request {
   } as RequestInit & { duplex: "half" })
 }
 
+// Точний шлях завантаження: один непорожній сегмент об'єкта, без хвоста
+const UPLOAD_PATH = /^\/api\/files\/[^/]+$/
+
+/**
+ * Whether the entry leaves the request body without `PAYLOAD_MAX_BYTES`: only
+ * `POST /api/files/<object>` with exactly one path segment. The upload route
+ * bounds its body by `maxBytes` of the object itself.
+ */
+export function bypassesBodyLimit(request: Request): boolean {
+  return (
+    request.method === "POST" && UPLOAD_PATH.test(new URL(request.url).pathname)
+  )
+}
+
 function isAsset(request: Request): boolean {
   return new URL(request.url).pathname.startsWith("/assets/")
 }
@@ -167,7 +181,9 @@ export function createEntryFetch<Rest extends unknown[]>(inner: Fetch<Rest>) {
     const bounded = withBoundaryHeaders(request, requestId)
     let limited: Request
     try {
-      limited = limitBody(bounded, PAYLOAD_MAX_BYTES)
+      limited = bypassesBodyLimit(bounded)
+        ? bounded
+        : limitBody(bounded, PAYLOAD_MAX_BYTES)
     } catch (error) {
       if (error instanceof BodyTooLarge) {
         return decorate(request, refusal(requestId, bounded), requestId)
