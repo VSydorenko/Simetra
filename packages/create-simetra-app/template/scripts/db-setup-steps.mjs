@@ -14,13 +14,15 @@ import { simetraBin } from "./simetra-bin.mjs"
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 
-// Хвіст stderr у повідомленні: достатньо для причини, не заливає термінал
-const STDERR_TAIL = 2000
+// Хвости stdout і stderr у повідомленні: достатньо для причини, не заливають
+// термінал. CLI designer пише діагностику `ok:false` у stdout, тож лише stderr
+// губив би причину.
+const OUTPUT_TAIL = 2000
 
 /**
  * Запускає виконуваний файл Node і читає stdout потоком без межі буфера
  * (`spawnSync` з типовим `maxBuffer` обривав довгий вивід `plan`). Збій —
- * виняток із командою, кодом чи сигналом і хвостом stderr. DSN іде в змінній
+ * виняток із командою, кодом чи сигналом і хвостами stdout та stderr. DSN іде в змінній
  * `SIMETRA_DATABASE_URL` (argv видно в `ps`).
  */
 export function runNodeEntry(entry, args, databaseUrl) {
@@ -29,8 +31,8 @@ export function runNodeEntry(entry, args, databaseUrl) {
     new Error(
       `${command} failed: ${cause}. ` +
         "Rule: every simetra step of the template scripts must exit 0. " +
-        "Fix: read the stderr tail below, correct the cause and rerun the script. " +
-        "[template.simetra-failed]"
+        "Fix: read the stdout and stderr tails below, correct the cause and rerun the script. " +
+        "(template.simetra-failed)"
     )
   return new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, [entry, ...args], {
@@ -50,9 +52,14 @@ export function runNodeEntry(entry, args, databaseUrl) {
         resolvePromise(Buffer.concat(out).toString("utf8"))
         return
       }
-      const tail = Buffer.concat(err).toString("utf8").slice(-STDERR_TAIL)
+      const tail = (chunks) =>
+        Buffer.concat(chunks).toString("utf8").slice(-OUTPUT_TAIL)
       const how = signal === null ? `exit code ${code}` : `signal ${signal}`
-      reject(failure(`${how}\nstderr tail:\n${tail}`))
+      reject(
+        failure(
+          `${how}\nstdout tail:\n${tail(out)}\nstderr tail:\n${tail(err)}`
+        )
+      )
     })
   })
 }

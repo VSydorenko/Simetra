@@ -71,6 +71,11 @@ of `simetra apply --allow` (for example `drift,delete:Client.legacy`):
 SIMETRA_DB_SETUP_ALLOW=drift pnpm db:setup
 ```
 
+`pnpm test:db` reads `.env.dev` (`pnpm db:dev up && pnpm db:setup`) and needs
+`SIMETRA_SUPERUSER_DATABASE_URL` and the `SIMETRA_*_DEV_PASSWORD` variables;
+`SIMETRA_TEST_TAG` is optional. Without them it refuses with
+`template.test-env-missing` or `template.test-env-invalid`.
+
 ## Refuse a write from a `beforeWrite` hook
 
 A hook refuses a write with `ctx.reject(code, { path? })`. The client gets

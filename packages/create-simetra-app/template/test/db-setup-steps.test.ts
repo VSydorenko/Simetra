@@ -58,7 +58,21 @@ process.exit(3)`
     expect(error?.message).toContain("THE-CAUSE")
     expect(error?.message).toContain("template.simetra-failed")
     // хвіст, а не весь stderr
-    expect(error?.message.length).toBeLessThan(3500)
+    expect(error?.message.length).toBeLessThan(5500)
+  })
+
+  it("carries the cause the child prints to stdout when stderr is empty", async () => {
+    const file = script(
+      "fail-stdout.mjs",
+      `process.stdout.write('{"ok":false,"code":"file.invalid-json"}')
+process.exit(1)`
+    )
+    const error = await runNodeEntry(file, ["plan"], "postgres://x").then(
+      () => undefined,
+      (e: unknown) => e as Error
+    )
+    expect(error?.message).toContain("exit code 1")
+    expect(error?.message).toContain("file.invalid-json")
   })
 
   it("names the signal when the child is killed", async () => {
