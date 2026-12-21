@@ -22,6 +22,8 @@ const MESSAGES = {
     "The subject of the request is not the user of the current session: signal credentials are issued only to the user of the session. Recreate the runtime for the current session and repeat the request. (session-changed)",
   unavailable:
     "Signal tokens are unavailable: there is no signing key, or no mature key during a key rotation. Retry later; if it persists, the operator checks the signal keys. (unavailable)",
+  "files-not-configured":
+    "File storage is not configured: this route needs the S3 variables, and none of them is set. Set SIMETRA_S3_ENDPOINT, SIMETRA_S3_BUCKET, SIMETRA_S3_ACCESS_KEY_ID, SIMETRA_S3_SECRET_ACCESS_KEY and SIMETRA_S3_REGION together, or run `pnpm db:dev up --files` in development. (files-not-configured)",
   internal:
     "The server failed to handle the request: the failure is in the journal under this requestId. Retry later, or give the requestId to the operator. (internal)",
 } as const

@@ -20,6 +20,7 @@ describe("routeRefusal", () => {
     ["invalid", 400],
     ["session-changed", 401],
     ["unavailable", 503],
+    ["files-not-configured", 404],
     ["internal", 500],
   ] as const)(
     "%s: body with reason, message and requestId, Request-Id header",
@@ -36,6 +37,15 @@ describe("routeRefusal", () => {
       expect(body).toMatchObject({ reason, requestId: RID })
       expect(body.message).toEqual(expect.stringMatching(/\S/))
       expect(body.message).toContain(`(${reason})`)
+      if (reason === "files-not-configured")
+        for (const name of [
+          "SIMETRA_S3_ENDPOINT",
+          "SIMETRA_S3_BUCKET",
+          "SIMETRA_S3_ACCESS_KEY_ID",
+          "SIMETRA_S3_SECRET_ACCESS_KEY",
+          "SIMETRA_S3_REGION",
+        ])
+          expect(body.message).toContain(name)
     }
   )
 

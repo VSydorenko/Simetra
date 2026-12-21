@@ -84,6 +84,9 @@ importers:
 
   packages/create-simetra-app/template:
     dependencies:
+      '@aws-sdk/client-s3':
+        specifier: 3.1175.0
+        version: 3.1175.0
       '@modelcontextprotocol/server':
         specifier: 2.4.0
         version: 2.4.0

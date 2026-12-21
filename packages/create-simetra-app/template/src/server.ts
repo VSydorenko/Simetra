@@ -8,6 +8,8 @@ import {
   agentOauthKeys,
   appOrigin,
   authSecret,
+  fileLimits,
+  fileStorageConfig,
   signalsConfig,
 } from "./server/config"
 import { withAgentEntry } from "./server/agent-entry"
@@ -36,6 +38,9 @@ agentOauthKeys()
 assertAuthStartable()
 // Форма й пара ключів (`x` до `d`) перевіряються синхронно, як решта конфігу
 signalsConfig()
+// Файли опційні; часткова множина змінних S3 чи хибний ліміт — відмова старту
+fileStorageConfig()
+fileLimits()
 
 // Заголовок, який читає Better Auth (`ipAddressHeaders` у `auth.ts`)
 const CLIENT_IP_HEADER = "x-simetra-client-ip"

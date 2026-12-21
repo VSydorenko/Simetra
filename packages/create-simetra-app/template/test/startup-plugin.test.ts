@@ -85,6 +85,33 @@ describe("nitro startup plugin", () => {
     })
   })
 
+  describe("file storage", () => {
+    beforeEach(() => {
+      for (const name of [
+        "SIMETRA_S3_ENDPOINT",
+        "SIMETRA_S3_BUCKET",
+        "SIMETRA_S3_ACCESS_KEY_ID",
+        "SIMETRA_S3_SECRET_ACCESS_KEY",
+        "SIMETRA_S3_REGION",
+      ])
+        vi.stubEnv(name, undefined)
+    })
+
+    it("passes without the S3 variables", () => {
+      expect(startupPlugin()).toBeUndefined()
+    })
+
+    it("refuses a partial set of the S3 variables", () => {
+      vi.stubEnv("SIMETRA_S3_ENDPOINT", "http://127.0.0.1:3900")
+      expect(() => startupPlugin()).toThrow(/files-config-incomplete/)
+    })
+
+    it("refuses an invalid limit", () => {
+      vi.stubEnv("SIMETRA_FILES_ATTACH_WINDOW_SECONDS", "3600")
+      expect(() => startupPlugin()).toThrow(/files-limit-invalid/)
+    })
+  })
+
   describe("signals", () => {
     const url = "wss://signals.test/connection/websocket"
 

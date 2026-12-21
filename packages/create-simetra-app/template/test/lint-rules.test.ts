@@ -172,6 +172,48 @@ describe("consumer lint", () => {
     await expectAllowed("imports", "src/routes/x.tsx", use("simetra/model"))
   })
 
+  it("lets only files.ts import the S3 client", async () => {
+    for (const file of [
+      "src/routes/x.tsx",
+      "src/server/data-fn.ts",
+      "src/server/runtime.ts",
+    ])
+      await expectRefused(
+        "imports",
+        file,
+        use("@aws-sdk/client-s3"),
+        "src/server/files.ts"
+      )
+    await expectRefused(
+      "imports",
+      "src/server/signal-routes.ts",
+      use("@aws-sdk/lib-storage"),
+      "src/server/files.ts"
+    )
+    await expectAllowed(
+      "imports",
+      "src/server/files.ts",
+      use("@aws-sdk/client-s3")
+    )
+    // Скрипти оператора й тести будують свій клієнт самі
+    await expectAllowed("imports", "scripts/x.mjs", use("@aws-sdk/client-s3"))
+    await expectAllowed("imports", "test/x.test.ts", use("@aws-sdk/client-s3"))
+  })
+
+  it("applies the S3 grant to dynamic import() too", async () => {
+    await expectRefused(
+      "syntax",
+      "src/server/data-fn.ts",
+      'export const load = () => import("@aws-sdk/client-s3")\n',
+      "src/server/files.ts"
+    )
+    await expectAllowed(
+      "syntax",
+      "src/server/files.ts",
+      'export const load = () => import("@aws-sdk/client-s3")\n'
+    )
+  })
+
   it("lets the inProcess literal appear only in ssr-transport.ts", async () => {
     const property = "export const o = { inProcess: true }"
     const string = 'export const o = { "inProcess": true }'

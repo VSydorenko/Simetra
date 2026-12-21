@@ -36,7 +36,9 @@ host». Рішення й причини:
 **Відмови старту.** Плагін Nitro `startupPlugin` і верхній рівень `server.ts`
 синхронно перевіряють канонічне `SIMETRA_APP_ORIGIN`, `BETTER_AUTH_SECRET` у
 production, ключі входу агента, налаштування входу (`assertAuthStartable`) і
-пару `SIMETRA_SIGNALS_URL` / `SIMETRA_SIGNALS_KEYS` (обидві або жодної).
+пару `SIMETRA_SIGNALS_URL` / `SIMETRA_SIGNALS_KEYS` (обидві або жодної),
+п'ять змінних `SIMETRA_S3_*` сховища файлів (усі або жодної; код
+`files-config-incomplete`) і ліміти завантаження `SIMETRA_FILES_*`.
 Плагін потрібен, бо production Nitro вантажить entry лише першим запитом;
 ротація без зрілого ключа — попередження ([Реалтайм](realtime.md) «Токени»).
 

@@ -4,7 +4,10 @@ import {
   appOrigin,
   authSecret,
   authSettings,
+  fileLimits,
+  fileStorageConfig,
   signalsConfig,
+  uploadPeakBytes,
 } from "../src/server/config"
 import { agentOauthKeyEnv } from "./agent-oauth-keys"
 import { generateKey, mismatchedKey } from "./signal-keys"
@@ -332,5 +335,113 @@ describe("authSettings", () => {
     clear()
     vi.stubEnv("SIMETRA_SIGN_IN_METHODS", "password")
     expect(() => authSettings()).not.toThrow()
+  })
+})
+
+describe("fileStorageConfig", () => {
+  const S3 = {
+    SIMETRA_S3_ENDPOINT: "http://127.0.0.1:3900",
+    SIMETRA_S3_BUCKET: "files",
+    SIMETRA_S3_ACCESS_KEY_ID: "key-id",
+    SIMETRA_S3_SECRET_ACCESS_KEY: "secret-key-value",
+    SIMETRA_S3_REGION: "garage",
+  }
+  const setAll = (except?: string) => {
+    for (const [name, value] of Object.entries(S3))
+      vi.stubEnv(name, name === except ? undefined : value)
+  }
+
+  it("is undefined when none of the variables is set", () => {
+    for (const name of Object.keys(S3)) vi.stubEnv(name, undefined)
+    expect(fileStorageConfig()).toBeUndefined()
+  })
+
+  it("reads the five variables", () => {
+    setAll()
+    expect(fileStorageConfig()).toEqual({
+      endpoint: S3.SIMETRA_S3_ENDPOINT,
+      bucket: "files",
+      accessKeyId: "key-id",
+      secretAccessKey: "secret-key-value",
+      region: "garage",
+    })
+  })
+
+  it.each(Object.keys(S3))(
+    "refuses a set without %s with a stable code and no values",
+    (missing) => {
+      setAll(missing)
+      let message = ""
+      try {
+        fileStorageConfig()
+      } catch (error) {
+        message = (error as Error).message
+      }
+      expect(message).toContain(missing)
+      expect(message).toContain("(files-config-incomplete)")
+      expect(message).not.toContain("secret-key-value")
+    }
+  )
+
+  it("treats an empty variable as not set", () => {
+    setAll()
+    vi.stubEnv("SIMETRA_S3_REGION", "")
+    expect(() => fileStorageConfig()).toThrow(/files-config-incomplete/)
+  })
+
+  it("refuses an endpoint that is not an http(s) URL", () => {
+    setAll()
+    vi.stubEnv("SIMETRA_S3_ENDPOINT", "garage:3900")
+    expect(() => fileStorageConfig()).toThrow(/\(files-config-invalid\)/)
+  })
+})
+
+describe("fileLimits", () => {
+  const NAMES = [
+    "SIMETRA_FILES_CONCURRENT_UPLOADS",
+    "SIMETRA_FILES_BUFFER_BUDGET_BYTES",
+    "SIMETRA_FILES_ATTACH_WINDOW_SECONDS",
+  ]
+  const clear = () => {
+    for (const name of NAMES) vi.stubEnv(name, undefined)
+  }
+
+  it("has defaults, with a window of at most ten minutes", () => {
+    clear()
+    expect(fileLimits()).toEqual({
+      concurrentUploadsPerUser: 4,
+      bufferBudgetBytes: 256 * 1024 * 1024,
+      attachWindowMs: 600_000,
+    })
+  })
+
+  it("reads the options from the environment", () => {
+    clear()
+    vi.stubEnv("SIMETRA_FILES_CONCURRENT_UPLOADS", "2")
+    vi.stubEnv("SIMETRA_FILES_BUFFER_BUDGET_BYTES", "1048576")
+    vi.stubEnv("SIMETRA_FILES_ATTACH_WINDOW_SECONDS", "30")
+    expect(fileLimits()).toEqual({
+      concurrentUploadsPerUser: 2,
+      bufferBudgetBytes: 1_048_576,
+      attachWindowMs: 30_000,
+    })
+  })
+
+  it.each([
+    ["SIMETRA_FILES_CONCURRENT_UPLOADS", "0"],
+    ["SIMETRA_FILES_CONCURRENT_UPLOADS", "two"],
+    ["SIMETRA_FILES_BUFFER_BUDGET_BYTES", "-1"],
+    ["SIMETRA_FILES_BUFFER_BUDGET_BYTES", "1.5"],
+    ["SIMETRA_FILES_ATTACH_WINDOW_SECONDS", "601"],
+  ])("refuses %s=%s with a stable code", (name, value) => {
+    clear()
+    vi.stubEnv(name, value)
+    expect(() => fileLimits()).toThrow(
+      new RegExp(`${name}.*\\(files-limit-invalid\\)`)
+    )
+  })
+
+  it("counts the peak of one upload as twice maxBytes", () => {
+    expect(uploadPeakBytes(1000)).toBe(2000)
   })
 })
