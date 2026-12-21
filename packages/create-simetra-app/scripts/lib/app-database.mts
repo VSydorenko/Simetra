@@ -21,6 +21,7 @@ import {
   POSTGRES_AUTH_SCHEMAS,
 } from "../../../simetra/src/schema/apply/postgres-cluster"
 import { runDbSetup } from "../../template/scripts/db-setup-steps.mjs"
+import type { FileStorageConfig } from "../../template/src/server/config"
 
 const exec = promisify(execFile)
 
@@ -267,6 +268,8 @@ export function appServerEnv(o: {
   secret: string
   /** Сигнали — опційно, обидві змінні разом (Р4). */
   signals?: { url: string; keys: string }
+  /** Сховище файлів — опційно, усі п'ять `SIMETRA_S3_*` разом (Р-ПГ5Б-13). */
+  files?: FileStorageConfig
 }): Record<string, string> {
   return {
     NODE_ENV: "production",
@@ -283,6 +286,15 @@ export function appServerEnv(o: {
       : {
           SIMETRA_SIGNALS_URL: o.signals.url,
           SIMETRA_SIGNALS_KEYS: o.signals.keys,
+        }),
+    ...(o.files === undefined
+      ? {}
+      : {
+          SIMETRA_S3_ENDPOINT: o.files.endpoint,
+          SIMETRA_S3_BUCKET: o.files.bucket,
+          SIMETRA_S3_ACCESS_KEY_ID: o.files.accessKeyId,
+          SIMETRA_S3_SECRET_ACCESS_KEY: o.files.secretAccessKey,
+          SIMETRA_S3_REGION: o.files.region,
         }),
   }
 }
