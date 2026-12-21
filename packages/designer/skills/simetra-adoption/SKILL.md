@@ -286,7 +286,7 @@ account before step 6. An account without an email stays in the result with
 `email: null`: the import refuses the file (`accounts.file-invalid`) and the
 decision is the operator's.
 
-```sh
+```bash
 psql "$OLD_DATABASE_URL" -At -c "
 SELECT json_build_object(
   'id', id,
@@ -310,8 +310,8 @@ phone or provider metadata is refused, not ignored.
 Import it from the application checkout, with the DSN of `simetra_auth` in the
 environment:
 
-```sh
-SIMETRA_AUTH_DATABASE_URL=… node scripts/import-accounts.mjs --file accounts.jsonl
+```bash
+SIMETRA_AUTH_DATABASE_URL=… pnpm accounts:import --file accounts.jsonl
 ```
 
 or call `importAccounts({ auth, accounts })` and `parseAccountsFile` from

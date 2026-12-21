@@ -96,7 +96,8 @@ own text. An exception thrown from a hook is not a refusal: the client gets
 
 ## First sign-in of an imported user
 
-Accounts imported with `node scripts/import-accounts.mjs --file <path>` (the
+Accounts imported with `pnpm accounts:import --file <path>`, with
+`SIMETRA_AUTH_DATABASE_URL` set (the
 route from Supabase is in the `simetra-adoption` skill) have no password.
 The user signs in in one of two ways:
 
