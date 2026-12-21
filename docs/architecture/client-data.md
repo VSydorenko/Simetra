@@ -546,8 +546,9 @@ keyset-сторінками до `fullLimit`; понад межу з `strict` �
 
 ## Клієнтський каталог
 
-Клієнтський каталог (`client-catalog.json`) — проєкція каталогу рантайму:
-її будує T1 (`buildClientCatalog`, `compiler/client-catalog.ts`), а пише
+Клієнтський каталог (`client-catalog.json`) — проєкція каталогу рантайму й
+розділ `interface` з даних подання метаданих. Проєкцію будує T1
+(`buildClientCatalog`, `compiler/client-catalog.ts`), а пише
 поряд із `runtime-catalog.json` designer (`compileArtifacts`,
 `packages/designer/src/tools/artifacts.ts`). Схема — `clientCatalogSchema`
 (`model/runtime/client-catalog.ts`); каталог поза нею `createDataRuntime`
