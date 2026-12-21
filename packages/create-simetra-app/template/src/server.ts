@@ -4,12 +4,12 @@ import {
   defaultStreamHandler,
 } from "@tanstack/react-start/server"
 import { LIMIT_REASONS, PAYLOAD_MAX_BYTES } from "simetra/model"
+import { fileStorageConfig } from "simetra/server"
 import {
   agentOauthKeys,
   appOrigin,
   authSecret,
   fileLimits,
-  fileStorageConfig,
   signalsConfig,
 } from "./server/config"
 import { withAgentEntry } from "./server/agent-entry"
@@ -39,7 +39,7 @@ assertAuthStartable()
 // Форма й пара ключів (`x` до `d`) перевіряються синхронно, як решта конфігу
 signalsConfig()
 // Файли опційні; часткова множина змінних S3 чи хибний ліміт — відмова старту
-fileStorageConfig()
+fileStorageConfig(process.env)
 fileLimits()
 
 // Заголовок, який читає Better Auth (`ipAddressHeaders` у `auth.ts`)

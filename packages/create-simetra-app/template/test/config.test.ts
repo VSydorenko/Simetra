@@ -5,7 +5,6 @@ import {
   authSecret,
   authSettings,
   fileLimits,
-  fileStorageConfig,
   signalsConfig,
 } from "../src/server/config"
 import { agentOauthKeyEnv } from "./agent-oauth-keys"
@@ -334,64 +333,6 @@ describe("authSettings", () => {
     clear()
     vi.stubEnv("SIMETRA_SIGN_IN_METHODS", "password")
     expect(() => authSettings()).not.toThrow()
-  })
-})
-
-describe("fileStorageConfig", () => {
-  const S3 = {
-    SIMETRA_S3_ENDPOINT: "http://127.0.0.1:3900",
-    SIMETRA_S3_BUCKET: "files",
-    SIMETRA_S3_ACCESS_KEY_ID: "key-id",
-    SIMETRA_S3_SECRET_ACCESS_KEY: "secret-key-value",
-    SIMETRA_S3_REGION: "garage",
-  }
-  const setAll = (except?: string) => {
-    for (const [name, value] of Object.entries(S3))
-      vi.stubEnv(name, name === except ? undefined : value)
-  }
-
-  it("is undefined when none of the variables is set", () => {
-    for (const name of Object.keys(S3)) vi.stubEnv(name, undefined)
-    expect(fileStorageConfig()).toBeUndefined()
-  })
-
-  it("reads the five variables", () => {
-    setAll()
-    expect(fileStorageConfig()).toEqual({
-      endpoint: S3.SIMETRA_S3_ENDPOINT,
-      bucket: "files",
-      accessKeyId: "key-id",
-      secretAccessKey: "secret-key-value",
-      region: "garage",
-    })
-  })
-
-  it.each(Object.keys(S3))(
-    "refuses a set without %s with a stable code and no values",
-    (missing) => {
-      setAll(missing)
-      let message = ""
-      try {
-        fileStorageConfig()
-      } catch (error) {
-        message = (error as Error).message
-      }
-      expect(message).toContain(missing)
-      expect(message).toContain("(files-config-incomplete)")
-      expect(message).not.toContain("secret-key-value")
-    }
-  )
-
-  it("treats an empty variable as not set", () => {
-    setAll()
-    vi.stubEnv("SIMETRA_S3_REGION", "")
-    expect(() => fileStorageConfig()).toThrow(/files-config-incomplete/)
-  })
-
-  it("refuses an endpoint that is not an http(s) URL", () => {
-    setAll()
-    vi.stubEnv("SIMETRA_S3_ENDPOINT", "garage:3900")
-    expect(() => fileStorageConfig()).toThrow(/\(files-config-invalid\)/)
   })
 })
 

@@ -1,8 +1,7 @@
 // Сховище файлів процесу: збирається ліниво й лише коли сховище налаштоване
 // (Р-ПГ5Б-13): без змінних S3 застосунок працює без файлів, а імпорт модуля
 // нічого не читає. Клієнт S3 будує `s3-store.ts`.
-import type { FileStore } from "simetra/server"
-import { fileStorageConfig } from "./config"
+import { fileStorageConfig, type FileStore } from "simetra/server"
 import { s3FileStore } from "./s3-store"
 
 let cached: { key: string; store: FileStore } | undefined
@@ -13,7 +12,7 @@ let cached: { key: string; store: FileStore } | undefined
  * `files-not-configured`). A partial set throws, as at start.
  */
 export function fileStore(): FileStore | undefined {
-  const config = fileStorageConfig()
+  const config = fileStorageConfig(process.env)
   if (config === undefined) return undefined
   // Ключ кешу — уся конфігурація: зміна оточення в тесті не віддає старий клієнт
   const key = JSON.stringify(config)

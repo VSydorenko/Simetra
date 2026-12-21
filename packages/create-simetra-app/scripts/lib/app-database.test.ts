@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import {
-  agentOauthKeys,
-  fileStorageConfig,
-} from "../../template/src/server/config"
+import { fileStorageConfig } from "simetra/server"
+import { agentOauthKeys } from "../../template/src/server/config"
 import {
   appServerEnv,
   authSchemaSql,
@@ -89,8 +87,7 @@ describe("appServerEnv", () => {
       secret: "s",
       files: S3,
     })
-    for (const [k, v] of Object.entries(e)) vi.stubEnv(k, v)
-    expect(fileStorageConfig()).toEqual(S3)
+    expect(fileStorageConfig(e)).toEqual(S3)
   })
 
   it("sets no SIMETRA_S3_* variable without the files option", () => {

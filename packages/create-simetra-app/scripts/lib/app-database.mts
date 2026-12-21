@@ -21,7 +21,7 @@ import {
   POSTGRES_AUTH_SCHEMAS,
 } from "../../../simetra/src/schema/apply/postgres-cluster"
 import { runDbSetup } from "../../template/scripts/db-setup-steps.mjs"
-import type { FileStorageConfig } from "../../template/src/server/config"
+import type { FileStorageConfig } from "simetra/server"
 
 const exec = promisify(execFile)
 

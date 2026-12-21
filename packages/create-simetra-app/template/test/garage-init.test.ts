@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { fileStorageConfig } from "../src/server/config"
+import { fileStorageConfig } from "simetra/server"
 import { startStack } from "../scripts/db-dev.mjs"
 import { filesEnvironment, initGarage } from "../scripts/garage-init.mjs"
 
@@ -11,14 +11,7 @@ describe("dev stack files (Р-ПГ5Б-16)", () => {
     // Ідентифікатор ключа Garage — `GK` і 24 hex; секрет — 64 hex
     expect(env.SIMETRA_S3_ACCESS_KEY_ID).toMatch(/^GK[0-9a-f]{24}$/)
     expect(env.SIMETRA_S3_SECRET_ACCESS_KEY).toMatch(/^[0-9a-f]{64}$/)
-    const before = { ...process.env }
-    try {
-      for (const [name, value] of Object.entries(env))
-        if (name.startsWith("SIMETRA_S3_")) process.env[name] = value
-      expect(fileStorageConfig()?.bucket).toBe(env.SIMETRA_S3_BUCKET)
-    } finally {
-      process.env = before
-    }
+    expect(fileStorageConfig(env)?.bucket).toBe(env.SIMETRA_S3_BUCKET)
   })
 
   it("generates a fresh key and node secrets each time", () => {

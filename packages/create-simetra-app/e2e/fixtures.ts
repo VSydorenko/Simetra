@@ -16,12 +16,10 @@ import {
   createCommandRuntime,
   fromPgPool,
   type CommandRuntime,
+  type FileStorageConfig,
 } from "simetra/server"
 import { authOptions } from "../template/src/server/auth"
-import type {
-  AuthSettings,
-  FileStorageConfig,
-} from "../template/src/server/config"
+import type { AuthSettings } from "../template/src/server/config"
 import runtimeCatalog from "../template/generated/runtime-catalog.json" with { type: "json" }
 import {
   TEMPLATE,
@@ -54,7 +52,10 @@ import {
 } from "../../simetra/test/db/external"
 import { s3ConfigOf, s3Of, type S3ClientLike } from "../../simetra/test/db/s3"
 import { INSTANCE_MARKER_KEY } from "simetra/server"
-import { runBind } from "../template/scripts/files-bind.mjs"
+import {
+  RUNTIME_CATALOG,
+  runSimetraStreamed,
+} from "../template/scripts/db-setup-steps.mjs"
 import {
   runObjectPatterns,
   runTag,
@@ -404,11 +405,15 @@ async function bringUp(
     ...(fileStorage === undefined ? {} : { files: fileStorage }),
   })
   if (fileStorage !== undefined) {
-    // Перша прив'язка — скриптом оператора шаблону, як після `db:setup`:
-    // без неї завантаження дають `no-binding`. Причину відмови скрипт
-    // друкує сам, як оператору
-    const code = await runBind(serverEnv)
-    if (code !== 0) throw new Error(`files:bind exited with ${code}`)
+    // Перша прив'язка — командою оператора `simetra files-bind`, як після
+    // `db:setup`: без неї завантаження дають `no-binding`. Причину відмови
+    // команда друкує сама, як оператору
+    const code = await runSimetraStreamed(
+      ["files-bind", RUNTIME_CATALOG],
+      serverEnv.SIMETRA_RUNTIME_DATABASE_URL ?? "",
+      { ...process.env, ...serverEnv }
+    )
+    if (code !== 0) throw new Error(`simetra files-bind exited with ${code}`)
   }
   const server = startServer(serverEnv)
   cleanups.push(() => stopServer(server))
