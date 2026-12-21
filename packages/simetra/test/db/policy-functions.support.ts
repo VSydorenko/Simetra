@@ -33,10 +33,7 @@ const provider = testProvider()
 const USER_ROLE = PROVIDER_API_ROLES[provider].user
 
 /** Явна функція ідентичності провайдера чи платформи. */
-const ACTOR =
-  provider === "supabase"
-    ? "(SELECT auth.uid())"
-    : "(SELECT simetra.current_user_id())"
+const ACTOR = "(SELECT simetra.current_user_id())"
 
 export const BOUND = "status = 'open'"
 

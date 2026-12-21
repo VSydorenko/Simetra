@@ -25,7 +25,6 @@ import {
 /** Змінні, якими адресу стека задає людина, а не індекс (Р-POOL-7). */
 const URL_OVERRIDES = [
   "SIMETRA_TEST_DATABASE_URL",
-  "SIMETRA_TEST_POOLER_URL",
   "SIMETRA_TEST_SUPERUSER_URL",
 ] as const
 
@@ -49,23 +48,8 @@ export function testDatabaseUrl(): string {
 }
 
 /**
- * Пулер стеку в режимі транзакцій (Supavisor): порт — `[db.pooler] port` у
- * `supabase/config.toml`, користувач — у форматі тенанта, який створює
- * Supabase CLI (`<роль>.pooler-dev`). `supabase status` рядка пулера не
- * друкує, тож значення звірене підключенням до локального стеку. Типове
- * значення, а не пропуск тесту: CI піднімає стек із того самого конфігу, і
- * недоступний пулер має валити перевірку.
- */
-export function testPoolerUrl(): string {
-  const url = process.env.SIMETRA_TEST_POOLER_URL ?? testStack().poolerUrl
-  // Профіль без пулера: мовчки взяти адресу Supabase означало б бити в чужий стек
-  if (url === null) throw new Error(`Profile "${testProvider()}" has no pooler`)
-  return url
-}
-
-/**
  * Суперкористувач стеку — лише для об'єктів, яких роль застосунку не створить
- * (shell-тип). Локальний стек Supabase має його як `supabase_admin`.
+ * (shell-тип).
  */
 export function testSuperuserUrl(): string {
   return process.env.SIMETRA_TEST_SUPERUSER_URL ?? testStack().superuserUrl
@@ -540,15 +524,12 @@ export function withSessionOptions(url: string, extra: string): string {
  * Прямий вхід власника до бази тестів — для коду, що вимагає
  * `session_user = current_user` (`maintenanceSql`, факти гарда даних,
  * членства `session_user` рантайму): на адресі тестів `session_user` —
- * суперкористувач, член усього. На `supabase` власник і є роль входу, тож це
- * сама адреса тестів. Пароль читається лише на виклик.
+ * суперкористувач, член усього. Пароль читається лише на виклик.
  */
 export function testOwnerLoginUrl(): string {
-  const provider = testProvider()
-  if (provider === "supabase") return testDatabaseUrl()
   return loginUrl(
     testDatabaseUrl(),
-    PROVIDER_OWNER_ROLES[provider],
+    PROVIDER_OWNER_ROLES[testProvider()],
     devSecret("SIMETRA_OWNER_DEV_PASSWORD", LOGIN_SECRETS_FILE)
   )
 }
@@ -780,9 +761,8 @@ export function testRoleFor(purpose: ApiRolePurpose): string | null {
 }
 
 /**
- * Claims запиту призначення `purpose`, як їх дає сесія провайдера: на
- * `supabase` — з claim `role` (за ним PostgREST обирає роль), на `postgres` —
- * без `role`, з `is_anonymous` (`docs/architecture/host-template.md`
+ * Claims запиту призначення `purpose`, як їх дає сесія провайдера: без
+ * `role`, з `is_anonymous` (`docs/architecture/host-template.md`
  * «Сесія й claims»: роль ставить сервер, а не claim). `sub` — id облікового
  * запису, коли сесія є (`null` — claim є, але порожній).
  */
@@ -790,12 +770,9 @@ export function claimsFor(
   purpose: ApiRolePurpose,
   sub?: string | null
 ): Record<string, unknown> {
-  const provider = testProvider()
-  const role = requiredRole(purpose)
+  requiredRole(purpose)
   const subject = sub === undefined ? {} : { sub }
-  return provider === "supabase"
-    ? { ...subject, role }
-    : { ...subject, is_anonymous: purpose === "anonymous" }
+  return { ...subject, is_anonymous: purpose === "anonymous" }
 }
 
 function requiredRole(purpose: ApiRolePurpose): string {

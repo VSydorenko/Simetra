@@ -25,8 +25,7 @@ import {
 } from "./rights-seed"
 
 /**
- * Модель і засів опису «command writes», спільні для `rights-write` і
- * `rights-write.supabase` (кейси сервісної ролі провайдера).
+ * Модель і засів опису «command writes» файлу `rights-write`.
  */
 
 /** Домен запису під профіль прогону. */

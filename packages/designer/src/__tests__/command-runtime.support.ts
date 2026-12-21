@@ -35,7 +35,6 @@ import {
   heldResource,
   seedMarker,
   seedRuntimeActor,
-  poolerPoolOf,
   withModelTarget,
   withRuntimeLogin,
   sessionOf,
@@ -43,8 +42,7 @@ import {
 
 /**
  * Спільна підготовка тестів рантайму команд над тінню рушія: ціль із бажаним
- * станом застосування, засів, дві ролі входу та їхні пули — прямий і через
- * пулер Supavisor.
+ * станом застосування, засів, дві ролі входу та пул.
  */
 
 export const GAUGE: MetadataRef = { kind: "Catalog", name: "Gauge" }
@@ -75,8 +73,6 @@ export interface Env {
    */
   commandOnly: string
   direct: pg.Pool
-  /** Пул через пулер — лише в середовищі, зібраному з `viaPooler`. */
-  pooled: pg.Pool | null
   me: Actor
   other: Actor
   region: string
@@ -105,13 +101,9 @@ export async function seedRow(
 
 /**
  * Ціль з моделлю (`withModelTarget`) і `simetra.marker`, засів і дві ролі
- * входу; тримається, доки `close` не відпустить колбек цілі. Пул
- * через пулер — лише з `viaPooler`: стек без пулера його не має.
+ * входу; тримається, доки `close` не відпустить колбек цілі.
  */
-export const heldEnv = (
-  viaPooler = false,
-  values: Layer = runtimeValuesLayer()
-) =>
+export const heldEnv = (values: Layer = runtimeValuesLayer()) =>
   heldResource<Env>(async (use) => {
     const result = await compile(policyDomain(values, profileLayer()))
     expect(result.diagnostics).toEqual([])
@@ -134,11 +126,7 @@ export const heldEnv = (
               [PLATFORM_ROLES.command, testRoleFor("anonymous")!],
               async (commandOnly) => {
                 const direct = new pg.Pool({ connectionString: login })
-                let pooled: pg.Pool | null = null
                 try {
-                  // Пул пулера — у `try`: якщо він кине, прямий пул однаково
-                  // закриється
-                  pooled = poolerPoolOf(login, viaPooler)
                   await use({
                     model,
                     catalog: buildRuntimeCatalog(model),
@@ -146,7 +134,6 @@ export const heldEnv = (
                     login,
                     commandOnly,
                     direct,
-                    pooled,
                     me,
                     other,
                     region,
@@ -154,7 +141,6 @@ export const heldEnv = (
                   })
                 } finally {
                   await direct.end()
-                  await pooled?.end()
                 }
               },
               "runtime_cmd"

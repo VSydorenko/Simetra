@@ -58,7 +58,6 @@ import {
   heldResource,
   recordingDatabase,
   seedUnderMaintenance,
-  poolerPoolOf,
   withIdentityTarget,
   withRuntimeLogin,
   type RecordedStatement,
@@ -68,7 +67,7 @@ import {
 /**
  * Спільна підготовка тестів команд адміністрування прав: ціль, розгорнута
  * справжніми `plan` + `apply`, роль входу рантайму з пулами й кейси команд,
- * спільні для прямого порту й пулера.
+ * спільні для всіх пулів.
  */
 
 export const SIMETRA = resolve(__dirname, "../../../simetra")
@@ -92,11 +91,9 @@ export interface Env {
   owner: pg.Client
 }
 
-/** Пули ролі входу рантайму: прямим портом і через пулер. */
+/** Пули ролі входу рантайму. */
 export interface Pools {
   direct: pg.Pool
-  /** Лише в пулах, зібраних з `viaPooler`. */
-  pooled: pg.Pool | null
 }
 
 export interface Person {
@@ -250,25 +247,19 @@ export const heldEnv = () =>
 /**
  * Роль входу рантайму (форма `simetra_runtime`: членства лише з `SET`) і її
  * пули. Лише на час команд: план відмовляє `plan.platform-role-shape`, доки
- * роль команд має чужого члена, тож тримає її `beforeAll` блоку команд. Пул
- * через пулер — лише з `viaPooler`: стек без пулера його не має.
+ * роль команд має чужого члена, тож тримає її `beforeAll` блоку команд.
  */
-export const heldLogin = (url: () => string, viaPooler = false) =>
+export const heldLogin = (url: () => string) =>
   heldResource<Pools>((use) =>
     withRuntimeLogin(
       url(),
       [PLATFORM_ROLES.command, REQUEST_ROLE],
       async (login) => {
         const direct = new pg.Pool({ connectionString: login })
-        let pooled: pg.Pool | null = null
         try {
-          // Пул пулера — у `try`: якщо він кине, прямий пул однаково
-          // закриється
-          pooled = poolerPoolOf(login, viaPooler)
-          await use({ direct, pooled })
+          await use({ direct })
         } finally {
           await direct.end()
-          await pooled?.end()
         }
       }
     )

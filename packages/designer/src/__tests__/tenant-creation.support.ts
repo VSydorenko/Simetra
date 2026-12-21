@@ -48,8 +48,6 @@ import {
   recordingDatabase,
   seedMarker,
   seedUnderMaintenance,
-  poolerPoolOf,
-  pooledOf,
   withModelTarget,
   withRuntimeLogin,
   sessionOf,
@@ -60,7 +58,7 @@ import type { RuleCode } from "../../../simetra/src/compiler/diagnostics"
 /**
  * Спільна підготовка тестів створення тенанта через `runtime.run`: моделі,
  * цілі з бажаним станом застосування й засівом, роль входу форми
- * `simetra_runtime` напряму й через пулер і кейси, спільні для обох портів.
+ * `simetra_runtime` і кейси над її пулом.
  */
 
 export const ORGANIZATION: MetadataRef = {
@@ -97,17 +95,15 @@ export interface Env {
   catalog: RuntimeCatalog
   owner: pg.Client
   direct: pg.Pool
-  /** Пул через пулер — лише в цілях, зібраних з `viaPooler`. */
-  pooled: pg.Pool | null
   /** Засіяні актори моделі: ім'я → id користувача. */
   users: Record<string, string>
 }
 
 /** Ціль моделі без ролі входу рантайму. */
-type Target = Omit<Env, "login" | "direct" | "pooled">
+type Target = Omit<Env, "login" | "direct">
 
-/** Роль входу рантайму цілі та її пули. */
-type Login = Pick<Env, "login" | "direct" | "pooled">
+/** Роль входу рантайму цілі та її пул. */
+type Login = Pick<Env, "login" | "direct">
 
 /**
  * Ціль з моделлю `files` (`withModelTarget`) і marker та засів `seed`
@@ -156,30 +152,18 @@ export const heldTarget = (
     }
   })
 
-/**
- * Роль входу форми `simetra_runtime` на ціль `url` — напряму, а з
- * `viaPooler` і через пулер: стек без пулера його не має.
- */
-export const heldLogin = (
-  url: () => string,
-  label: string,
-  viaPooler: boolean
-) =>
+/** Роль входу форми `simetra_runtime` на ціль `url`. */
+export const heldLogin = (url: () => string, label: string) =>
   heldResource<Login>((use) =>
     withRuntimeLogin(
       url(),
       [PLATFORM_ROLES.command, REQUEST_ROLE],
       async (login) => {
         const direct = new pg.Pool({ connectionString: login })
-        let pooled: pg.Pool | null = null
         try {
-          // Пул пулера — у `try`: якщо він кине, прямий пул однаково
-          // закриється
-          pooled = poolerPoolOf(login, viaPooler)
-          await use({ login, direct, pooled })
+          await use({ login, direct })
         } finally {
           await direct.end()
-          await pooled?.end()
         }
       },
       label
@@ -210,11 +194,6 @@ export const DIRECT_PORT: [string, Port] = [
   "the direct port",
   (env) => env.direct,
 ]
-export const POOLER_PORT: [string, Port] = [
-  "the pooler",
-  (env) => pooledOf(env.pooled),
-]
-
 /**
  * Порт, що на першому `COMMIT` після `arm()` замість нього виконує в тій
  * самій транзакції оператор із `SQLSTATE 40001`: відмову повтору дає сама
@@ -327,12 +306,9 @@ export interface Targets {
 
 /**
  * Цілі моделей А, Б і В на час блоку, що кличе це: хуки відкривають їх до
- * кейсів і закривають після. З `viaPooler` кожна ціль має й пул через пулер.
+ * кейсів і закривають після.
  */
-export function heldTargets(
-  viaPooler: boolean,
-  withNumberedRoot = false
-): Targets {
+export function heldTargets(withNumberedRoot = false): Targets {
   // Модель А: «кожен користувач» створює `Organization` з `creatorMember`
   // (обов'язковий `title`), `TenantOwner` з `fullAccess` — творець;
   // `TenantOperator` створює `Branch` без творця.
@@ -380,11 +356,11 @@ export function heldTargets(
   let ta: Target
   let tb: Target
   let tc: Target
-  const loginA = heldLogin(() => ta.url, "tenant_a", viaPooler)
-  const loginB = heldLogin(() => tb.url, "tenant_b", viaPooler)
-  const loginC = heldLogin(() => tc.url, "tenant_c", viaPooler)
+  const loginA = heldLogin(() => ta.url, "tenant_a")
+  const loginB = heldLogin(() => tb.url, "tenant_b")
+  const loginC = heldLogin(() => tc.url, "tenant_c")
   let td: Target | undefined
-  const loginD = heldLogin(() => td!.url, "tenant_d", viaPooler)
+  const loginD = heldLogin(() => td!.url, "tenant_d")
   let a: Env
   let b: Env
   let c: Env

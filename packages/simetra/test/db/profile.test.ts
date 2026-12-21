@@ -43,10 +43,8 @@ describe("testProvider", () => {
 
 describe("enterProvider", () => {
   it("refuses a second, different profile in the same process", () => {
-    vi.stubEnv(PROVIDER_ENV, "")
-    delete process.env[PROVIDER_ENV]
-    enterProvider("postgres")
-    expect(() => enterProvider("supabase")).toThrow(PROVIDER_ENV)
+    vi.stubEnv(PROVIDER_ENV, "pg")
+    expect(() => enterProvider("postgres")).toThrow(PROVIDER_ENV)
   })
 
   it("accepts the same profile twice", () => {
@@ -56,20 +54,16 @@ describe("enterProvider", () => {
 })
 
 describe("profileStack", () => {
-  it.each(["postgres", "supabase"] as const)(
-    "%s: every address is on 127.0.0.1",
-    (name) => {
-      const stack = profileStack(name)
-      const urls = [
-        stack.databaseUrl,
-        stack.superuserUrl,
-        stack.poolerUrl,
-        stack.garageAdminUrl,
-        stack.garageS3Url,
-      ].filter((u) => u !== null)
-      for (const url of urls) expect(new URL(url).hostname).toBe("127.0.0.1")
-    }
-  )
+  it("every address is on 127.0.0.1", () => {
+    const stack = profileStack("postgres")
+    for (const url of [
+      stack.databaseUrl,
+      stack.superuserUrl,
+      stack.garageAdminUrl,
+      stack.garageS3Url,
+    ])
+      expect(new URL(url).hostname).toBe("127.0.0.1")
+  })
 
   // База тестів `simetra`, а стартовий параметр — роль власника на
   // кожному новому з'єднанні з адреси тестів
@@ -83,13 +77,6 @@ describe("profileStack", () => {
     expect(superuser.pathname).toBe("/simetra")
     expect(superuser.searchParams.has("options")).toBe(false)
     expect(superuser.username).toBe(profileStack("postgres").superuserName)
-  })
-
-  it("gives each profile its own lock file, keeping the Supabase name", () => {
-    expect(profileStack("supabase").lockFile).toBe("simetra-db-stack.lock")
-    expect(profileStack("postgres").lockFile).not.toBe(
-      profileStack("supabase").lockFile
-    )
   })
 })
 
@@ -138,21 +125,9 @@ describe("profileStack and the stack index", () => {
     expect(() => profileStack("postgres")).toThrow("SIMETRA_STACK")
   })
 
-  it("supabase has no index: refused under SIMETRA_STACK=2 and a pool, unchanged otherwise", () => {
-    vi.stubEnv("SIMETRA_STACK", "2")
-    expect(() => profileStack("supabase")).toThrow("ADR-0117")
-    vi.stubEnv("SIMETRA_STACK", undefined)
-    vi.stubEnv("SIMETRA_STACK_POOL", "1,2")
-    expect(() => profileStack("supabase")).toThrow("ADR-0117")
-    vi.stubEnv("SIMETRA_STACK_POOL", undefined)
-    expect(profileStack("supabase").key).toBe("supabase")
-    expect(profileStack("supabase").garageS3Url).toBeNull()
-  })
-
   it("prefixes printed commands with SIMETRA_STACK only for N other than 1", () => {
     vi.stubEnv("SIMETRA_STACK", undefined)
     expect(stackEnvPrefix(profileStack("postgres"))).toBe("")
-    expect(stackEnvPrefix(profileStack("supabase"))).toBe("")
     vi.stubEnv("SIMETRA_STACK", "3")
     expect(stackEnvPrefix(profileStack("postgres"))).toBe("SIMETRA_STACK=3 ")
   })
@@ -235,7 +210,7 @@ describe("profile.ts import", () => {
     vi.resetModules()
   })
 
-  // Прогін на Supabase не потребує файлів секретів стека `postgres`
+  // Адреси стека обчислюються без файлів секретів
   it("reads neither dev-secrets.env nor login-secrets.env", async () => {
     const reads: string[] = []
     vi.resetModules()

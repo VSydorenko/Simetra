@@ -634,7 +634,7 @@ describe("command writes", () => {
     expect(seen).toEqual({ rows: [{ role: false, definer: true }] })
   })
 
-  // Аналог кейсів сервісної ролі провайдера (`rights-write.supabase`): ролі
+  // Ролі
   // запиту профілю пишуть лише командою, тож прямий запис ролі API —
   // відмова привілею, а не запис повз тригер ефектів.
   it("a request role of the profile cannot write outside a command", async () => {

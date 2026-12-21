@@ -30,7 +30,7 @@ import {
  */
 
 describe("tenant creation through runtime.run", () => {
-  const target = heldTargets(false, true)
+  const target = heldTargets(true)
 
   describe.each([DIRECT_PORT])("through %s", (_, port) => {
     throughCases(target, port)

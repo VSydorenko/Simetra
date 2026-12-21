@@ -1,5 +1,5 @@
 // Зовнішні ресурси DB-прогону поза Postgres: контейнери docker з міткою тегу
-// і бакети `run-<тег>` (Garage на postgres, Supabase Storage на supabase).
+// і бакети `run-<тег>` у Garage стека.
 // Сторож бачить їх так само, як бази й ролі, а прибиральник перерваного
 // прогону видаляє порожні з них у межах свого дедлайну. Docker і
 // мережа приходять параметрами: юніт-тести підставляють їх, а прогін і
@@ -13,7 +13,7 @@ import {
   type TestProvider,
   type TestStack,
 } from "./profile"
-import { garageDevKeyId, s3Of, type S3ClientLike } from "./s3"
+import { garageDevKeyId } from "./s3"
 
 /** Runs `file` with `args` (no shell) and resolves with its stdout. */
 export type Exec = (
@@ -90,14 +90,9 @@ export async function createRunBucket(
 }
 
 // Бакет адресується іменем `run-<тег>`: порожній чи кривий тег дав би
-// `run-` або чужий бакет, тож без перевірки на Supabase нічого б не завадило
+// `run-` або чужий бакет, а S3 нічого б не заперечив
 function checkTag(tag: string): void {
   if (!isRunTag(tag)) throw new Error(`"${tag}" is not a run tag`)
-}
-
-function isNoSuchBucket(error: unknown): boolean {
-  const e = error as { name?: string; $metadata?: { httpStatusCode?: number } }
-  return e?.name === "NoSuchBucket" || e?.$metadata?.httpStatusCode === 404
 }
 
 /**
@@ -110,7 +105,7 @@ function isNoSuchBucket(error: unknown): boolean {
 export async function deleteRunBucket(
   tag: string,
   stack: TestStack,
-  deps: { fetch: Fetch; s3?: S3ClientLike; timeoutMs?: number }
+  deps: { fetch: Fetch; timeoutMs?: number }
 ): Promise<boolean> {
   checkTag(tag)
   const deadline = Date.now() + (deps.timeoutMs ?? 30_000)
@@ -119,46 +114,31 @@ export async function deleteRunBucket(
     if (left <= 0) throw new Error("the cleanup deadline ran out")
     return Math.min(CALL_TIMEOUT_MS, left)
   }
-  if (stack.garageAdminUrl !== null) {
-    const id = (await listRunBuckets(stack, deps.fetch, budget())).find(
-      (b) => b.tag === tag
-    )?.id
-    if (id === undefined) return false
-    await garage(stack, deps.fetch, budget(), "DeleteBucket", {
-      query: { id },
-    })
-    return true
-  }
-  try {
-    await (deps.s3 ?? s3Of(stack)).deleteBucket(
-      { Bucket: runBucketName(tag) },
-      { abortSignal: AbortSignal.timeout(budget()) }
-    )
-    return true
-  } catch (error) {
-    if (isNoSuchBucket(error)) return false
-    throw error
-  }
+  const id = (await listRunBuckets(stack, deps.fetch, budget())).find(
+    (b) => b.tag === tag
+  )?.id
+  if (id === undefined) return false
+  await garage(stack, deps.fetch, budget(), "DeleteBucket", { query: { id } })
+  return true
 }
 
 /**
  * Deletes the bucket `run-<tag>` when it is EMPTY: Garage through the admin
- * API (its alias goes with it), Supabase through S3. A bucket with objects is
- * left as it is and reported (`non-empty`, with the count when the stack
- * tells it): bytes of a test are not the cleaner's to delete (AGENTS.md); the
+ * API (its alias goes with it). A bucket with objects is left as it is and
+ * reported (`non-empty`, with the count): bytes of a test are not the
+ * cleaner's to delete (AGENTS.md); the
  * test removes its own through the API. The name is exactly
  * {@link runBucketName} of `tag`: never chosen by a prefix, never another
- * run's or a dev bucket. `absent` when the bucket is not there (on Garage: not
- * in the admin API). Throws when any call fails or `timeoutMs` runs out; the
+ * run's or a dev bucket. `absent` when the bucket is not there (not in the
+ * admin API). Throws when any call fails or `timeoutMs` runs out; the
  * bucket then stays as it was left.
  */
 export async function removeEmptyRunBucket(
   tag: string,
   stack: TestStack,
-  deps: { fetch: Fetch; s3?: S3ClientLike; timeoutMs?: number }
+  deps: { fetch: Fetch; timeoutMs?: number }
 ): Promise<
-  | { status: "removed" | "absent" }
-  | { status: "non-empty"; objects: number | undefined }
+  { status: "removed" | "absent" } | { status: "non-empty"; objects: number }
 > {
   checkTag(tag)
   const deadline = Date.now() + (deps.timeoutMs ?? 30_000)
@@ -167,37 +147,15 @@ export async function removeEmptyRunBucket(
     if (left <= 0) throw new Error("the cleanup deadline ran out")
     return Math.min(CALL_TIMEOUT_MS, left)
   }
-  const bucket = runBucketName(tag)
-  if (stack.garageAdminUrl !== null) {
-    // Бакета без псевдоніма в адмінці немає — S3 не питаємо
-    const id = (await listRunBuckets(stack, deps.fetch, budget())).find(
-      (b) => b.tag === tag
-    )?.id
-    if (id === undefined) return { status: "absent" }
-    const objects = await bucketObjects(stack, deps.fetch, budget(), id)
-    if (objects > 0) return { status: "non-empty", objects }
-    await garage(stack, deps.fetch, budget(), "DeleteBucket", {
-      query: { id },
-    })
-    return { status: "removed" }
-  }
-  const s3 = deps.s3 ?? s3Of(stack)
-  try {
-    const page = await s3.listObjectsV2(
-      { Bucket: bucket, MaxKeys: 1 },
-      { abortSignal: AbortSignal.timeout(budget()) }
-    )
-    if ((page.Contents ?? []).length > 0)
-      return { status: "non-empty", objects: undefined }
-    await s3.deleteBucket(
-      { Bucket: bucket },
-      { abortSignal: AbortSignal.timeout(budget()) }
-    )
-    return { status: "removed" }
-  } catch (error) {
-    if (isNoSuchBucket(error)) return { status: "absent" }
-    throw error
-  }
+  // Бакета без псевдоніма в адмінці немає
+  const id = (await listRunBuckets(stack, deps.fetch, budget())).find(
+    (b) => b.tag === tag
+  )?.id
+  if (id === undefined) return { status: "absent" }
+  const objects = await bucketObjects(stack, deps.fetch, budget(), id)
+  if (objects > 0) return { status: "non-empty", objects }
+  await garage(stack, deps.fetch, budget(), "DeleteBucket", { query: { id } })
+  return { status: "removed" }
 }
 
 /**
@@ -243,7 +201,7 @@ async function listContainers(
 
 /**
  * Every Garage bucket of the stack whose global alias is `run-<tag>`, with
- * its object count. `[]` on a stack without Garage. Throws when the admin API
+ * its object count. Throws when the admin API
  * fails: an empty list then would hide a leak.
  */
 export async function runBuckets(
@@ -265,7 +223,6 @@ async function listRunBuckets(
   fetch: Fetch,
   timeoutMs: number
 ): Promise<{ id: string; name: string; tag: string }[]> {
-  if (stack.garageAdminUrl === null) return []
   const list = await garage(stack, fetch, timeoutMs, "ListBuckets")
   if (!Array.isArray(list))
     throw new Error("Garage admin API ListBuckets: the answer is not a list")
@@ -312,7 +269,7 @@ async function bucketObjects(
 export async function removeRunResources(
   tag: string,
   p: TestProvider,
-  deps: { exec: Exec; fetch: Fetch; deadlineMs: number; s3?: S3ClientLike }
+  deps: { exec: Exec; fetch: Fetch; deadlineMs: number }
 ): Promise<{ removed: string[]; left: string[]; cleanup: string[] }> {
   checkTag(tag)
   const stack = profileStack(p)
@@ -349,27 +306,21 @@ export async function removeRunResources(
     )
   }
 
-  const where = stack.garageAdminUrl === null ? "Supabase Storage" : "Garage"
   // Ім'я бакета виводиться з тегу, а не з переліку: людина знає, що
-  // перевірити, і коли адмінка чи S3 мовчать
+  // перевірити, і коли адмінка мовчить
   try {
     const result = await removeEmptyRunBucket(tag, stack, {
       fetch: deps.fetch,
-      ...(deps.s3 !== undefined ? { s3: deps.s3 } : {}),
       timeoutMs: Math.max(1, deadline - Date.now()),
     })
     if (result.status === "removed") removed.push(`bucket ${bucketName}`)
     if (result.status === "non-empty") {
-      const count =
-        result.objects === undefined
-          ? "has objects"
-          : `${result.objects} object(s)`
-      left.push(`bucket ${bucketName} (${count})`)
-      cleanup.push(`bucket ${bucketName}: empty and delete in ${where}`)
+      left.push(`bucket ${bucketName} (${result.objects} object(s))`)
+      cleanup.push(`bucket ${bucketName}: empty and delete in Garage`)
     }
   } catch (error) {
     left.push(`bucket ${bucketName} (${reason(error)})`)
-    cleanup.push(`bucket ${bucketName}: empty and delete in ${where}`)
+    cleanup.push(`bucket ${bucketName}: empty and delete in Garage`)
   }
   return { removed, left, cleanup }
 }
@@ -387,8 +338,6 @@ async function garage(
     | "AllowBucketKey",
   o: { query?: Record<string, string>; body?: unknown } = {}
 ): Promise<unknown> {
-  if (stack.garageAdminUrl === null)
-    throw new Error("This stack has no Garage admin API")
   const url = new URL(`/v2/${endpoint}`, stack.garageAdminUrl)
   for (const [key, value] of Object.entries(o.query ?? {}))
     url.searchParams.set(key, value)

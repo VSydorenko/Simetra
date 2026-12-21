@@ -46,7 +46,7 @@ const HOURS = { kind: "AccumulationRegister", name: "TaskHours" } as const
 
 const target = heldPostingTarget()
 let url = ""
-const login = heldLogin(() => url, "posting_runtime", false)
+const login = heldLogin(() => url, "posting_runtime")
 let env: Env
 
 beforeAll(async () => {

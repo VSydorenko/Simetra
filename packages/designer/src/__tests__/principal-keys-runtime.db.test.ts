@@ -93,7 +93,7 @@ const target = heldTarget(
   }
 )
 let url = ""
-const login = heldLogin(() => url, "principal_keys", false)
+const login = heldLogin(() => url, "principal_keys")
 let env: Env
 
 // Усе, що бачать журнали й викликач, — для пошуку ключів.

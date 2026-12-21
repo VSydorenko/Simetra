@@ -228,31 +228,26 @@ export function describeExecuteFacts(): void {
       }
     })
 
-    // На Supabase власник схем (`postgres`) уже член ролей API, і зворотний
-    // грант утворив би цикл членства, тож випадок перевіряє профіль postgres
-    it.skipIf(testProvider() === "supabase")(
-      "a role that inherits the owner of a schema with the default ACL has USAGE (acldefault of the schema)",
-      async () => {
-        const api = profile()[0]!
-        const owner = PROVIDER_OWNER_ROLES[testProvider()]
-        await inTarget(DEFINER, ["app"], async (url) => {
-          await query(
-            testSuperuserUrl(),
-            `grant "${owner}" to "${api}" with inherit true`
+    it("a role that inherits the owner of a schema with the default ACL has USAGE (acldefault of the schema)", async () => {
+      const api = profile()[0]!
+      const owner = PROVIDER_OWNER_ROLES[testProvider()]
+      await inTarget(DEFINER, ["app"], async (url) => {
+        await query(
+          testSuperuserUrl(),
+          `grant "${owner}" to "${api}" with inherit true`
+        )
+        try {
+          const { facts } = await extractWithExecuteFacts(
+            { url },
+            scopeOf(["app"])
           )
-          try {
-            const { facts } = await extractWithExecuteFacts(
-              { url },
-              scopeOf(["app"])
-            )
-            expect(factOf(facts, "rpc")!.schemaUsageByRole[api]).toBe(true)
-            expect(facts.crossCheckFailures).toEqual([])
-          } finally {
-            await query(testSuperuserUrl(), `revoke "${owner}" from "${api}"`)
-          }
-        })
-      }
-    )
+          expect(factOf(facts, "rpc")!.schemaUsageByRole[api]).toBe(true)
+          expect(facts.crossCheckFailures).toEqual([])
+        } finally {
+          await query(testSuperuserUrl(), `revoke "${owner}" from "${api}"`)
+        }
+      })
+    })
 
     it("a change of the function ACL after the snapshot fails the cross-check", async () => {
       await inTarget(DEFINER, ["app"], async (url) => {
