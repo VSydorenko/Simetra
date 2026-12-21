@@ -60,7 +60,7 @@ if (invokedAsCommand()) {
   // Хост — до `connect()` (інакше пароль власника йде на чужий хост), ознака
   // — каталогом бази: та сама перевірка designer, що в `dev-user`
   try {
-    runSimetra(["dev-check"], dsn)
+    await runSimetra(["dev-check"], dsn)
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     process.exit(1)

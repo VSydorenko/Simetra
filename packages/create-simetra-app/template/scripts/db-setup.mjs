@@ -26,7 +26,7 @@ const ownerUrl = requiredEnv("SIMETRA_OWNER_DATABASE_URL")
 // серверу
 try {
   for (const url of [superuserUrl, authUrl, ownerUrl])
-    runSimetra(["dev-check", "--host-only"], url)
+    await runSimetra(["dev-check", "--host-only"], url)
 } catch (error) {
   console.error(`db-setup: ${error instanceof Error ? error.message : error}`)
   process.exit(1)

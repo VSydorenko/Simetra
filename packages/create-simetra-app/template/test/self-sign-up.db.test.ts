@@ -1,39 +1,26 @@
 import { randomUUID } from "node:crypto"
+import {
+  createTestRuntime,
+  type RunDatabase,
+  type TestRuntime,
+} from "@simetrajs/designer/testing"
 import { betterAuth } from "better-auth"
 import pg from "pg"
 import type { SessionClaims } from "simetra/model"
-import {
-  createCommandRuntime,
-  fromPgPool,
-  type CommandRuntime,
-} from "simetra/server"
+import type { CommandRuntime } from "simetra/server"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import {
-  appDsns,
-  prepareDatabase,
-  withClient,
-  withDatabase,
-  type AppDsns,
-} from "../../scripts/lib/app-database.mts"
-import {
-  LOGIN_SECRETS_FILE,
-  devSecret,
-  runObjectPatterns,
-  runTag,
-  testDatabaseName,
-  testSuperuserUrl,
-} from "../../../simetra/test/support"
 import runtimeCatalog from "../generated/runtime-catalog.json" with { type: "json" }
 import { authSchemaOptions, withAuthOptions } from "../scripts/auth-options.mjs"
 import { createDevUser } from "../scripts/dev-user.mjs"
 import { authOptions } from "../src/server/auth"
 import type { AuthSettings } from "../src/server/config"
 import type { MailMessage, MailTransport } from "../src/server/mail"
+import { asAdmin, openRunDatabase } from "./run-database"
 
 /**
  * Самореєстрація й права клієнта одним сценарієм (задача 6 D5; І-8, І-11). База
- * застосунку готується тим самим шляхом, що фікстура e2e (`prepareDatabase`):
- * провізія — тригер бази, права — справжні політики метаданих шаблону. Вхід —
+ * застосунку — база прогону тестового входу з моделлю шаблону: провізія —
+ * тригер бази, права — справжні політики метаданих шаблону. Вхід —
  * через `auth.handler`, як від браузера; дані — через `CommandRuntime` під
  * claims нового користувача. OAuth — потік id-token `/sign-in/social` з
  * перевизначеними `verifyIdToken` і `getUserInfo` провайдера, без мережі.
@@ -62,10 +49,9 @@ const mail: MailTransport = {
   },
 }
 
-let database: string
-let dsns: AppDsns
+let db: RunDatabase | undefined
 let authPool: pg.Pool | undefined
-let runtimePool: pg.Pool | undefined
+let testRuntime: TestRuntime | undefined
 let runtime: CommandRuntime
 let openAuth: ReturnType<typeof createAuth>
 let closedAuth: ReturnType<typeof createAuth>
@@ -179,10 +165,7 @@ const signInWithProvider = (
 }
 
 const query = <T extends pg.QueryResultRow>(sql: string, params?: unknown[]) =>
-  withClient(
-    dsns.SIMETRA_SUPERUSER_DATABASE_URL,
-    async (client) => (await client.query<T>(sql, params)).rows
-  )
+  asAdmin(db!.name, async (client) => (await client.query<T>(sql, params)).rows)
 
 const userIds = async (email: string) =>
   (
@@ -241,7 +224,7 @@ const readClients = async (user: string) =>
  */
 async function unverifiedRecord(email: string, password: string) {
   const pool = new pg.Pool({
-    connectionString: withAuthOptions(dsns.SIMETRA_AUTH_DATABASE_URL),
+    connectionString: withAuthOptions(db!.urls.auth),
   })
   try {
     const auth = betterAuth(
@@ -262,60 +245,21 @@ async function unverifiedRecord(email: string, password: string) {
   return { id: id!, tokens }
 }
 
-/** Прибирає лише базу з тегом цього прогону; чужу відмовляється чіпати. */
-async function dropDatabase(name: string): Promise<void> {
-  if (!runObjectPatterns(runTag()).databases.test(name))
-    throw new Error(`Refusing to drop the database "${name}": not tagged`)
-  await withClient(withDatabase(testSuperuserUrl(), "postgres"), (client) =>
-    client
-      .query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
-      .then(() => undefined)
-  )
-}
-
 beforeAll(async () => {
-  // Ім'я — до створення: прибирання в `afterAll` знає базу й тоді, коли
-  // підготовка впала на півдорозі
-  database = testDatabaseName("ssu")
-  dsns = appDsns(testSuperuserUrl(), database, {
-    SIMETRA_OWNER_DEV_PASSWORD: devSecret(
-      "SIMETRA_OWNER_DEV_PASSWORD",
-      LOGIN_SECRETS_FILE
-    ),
-    SIMETRA_AUTH_DEV_PASSWORD: devSecret(
-      "SIMETRA_AUTH_DEV_PASSWORD",
-      LOGIN_SECRETS_FILE
-    ),
-    SIMETRA_RUNTIME_DEV_PASSWORD: devSecret(
-      "SIMETRA_RUNTIME_DEV_PASSWORD",
-      LOGIN_SECRETS_FILE
-    ),
-  })
-  await prepareDatabase({
-    database,
-    maintenanceUrl: withDatabase(testSuperuserUrl(), "postgres"),
-    dsns,
-    origin: ORIGIN,
-    secret: SECRET,
-  })
+  db = await openRunDatabase()
   authPool = new pg.Pool({
-    connectionString: withAuthOptions(dsns.SIMETRA_AUTH_DATABASE_URL),
+    connectionString: withAuthOptions(db.urls.auth),
   })
-  runtimePool = new pg.Pool({
-    connectionString: dsns.SIMETRA_RUNTIME_DATABASE_URL,
-  })
-  runtime = await createCommandRuntime({
-    database: fromPgPool(runtimePool),
-    catalog: runtimeCatalog,
-  })
+  testRuntime = await createTestRuntime({ db, catalog: runtimeCatalog })
+  runtime = testRuntime.runtime
   openAuth = createAuth("open")
   closedAuth = createAuth("closed")
 }, 240_000)
 
 afterAll(async () => {
   await authPool?.end()
-  await runtimePool?.end()
-  if (database !== undefined) await dropDatabase(database)
+  await testRuntime?.close()
+  await db?.drop()
 }, 60_000)
 
 describe("self sign-up and client rights (D5 task 6)", () => {
@@ -355,7 +299,7 @@ describe("self sign-up and client rights (D5 task 6)", () => {
     const email = "script@example.test"
     const password = "script-record-password-0123456789"
     await createDevUser({
-      dsn: dsns.SIMETRA_AUTH_DATABASE_URL,
+      dsn: db!.urls.auth,
       email,
       name: email,
       origin: ORIGIN,

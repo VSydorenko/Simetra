@@ -3,6 +3,7 @@
 // `simetra_runtime`, — домен довіри `runCommand` (Рт6): лінт тут — гігієна
 // цього домену, а не межа безпеки. Він ловить випадкову помилку, а не
 // навмисний обхід.
+import path from "node:path"
 import tseslint from "typescript-eslint"
 import { defineConfig } from "eslint/config"
 
@@ -112,6 +113,45 @@ function dynamicImportSelectors(allowed) {
     selector: `ImportExpression[source.value=/${p.regex.replaceAll("/", "\\/")}/]`,
     message: `${p.message} (dynamic import() too)`,
   }))
+}
+
+// Шаблон мусить збиратися поза монорепо (Р-974-1): відносний імпорт, що виходить
+// за теку конфіга, у копії вказував би в нікуди. Регекс специфікатора цього не
+// виразить (`../../app` законний у `src/routes/clients/`), тож правило резолвить
+// шлях від теки файлу. Локальний плагін, а не залежність: сценарій
+// `testing-entry.pack.test.ts` копіює цей файл у споживача лише з eslint і
+// typescript-eslint. Рядкові шляхи (`globalSetup`, `readFileSync`) імпортом не є.
+const TEMPLATE_ROOT = import.meta.dirname
+
+const noOutsideImport = {
+  meta: { type: "problem", schema: [] },
+  create(context) {
+    const dir = path.dirname(context.filename)
+    const check = (node, source) => {
+      if (source?.type !== "Literal" || typeof source.value !== "string") return
+      const specifier = source.value
+      if (!/^\.\.?(?:\/|$)/.test(specifier)) return
+      const rel = path.relative(TEMPLATE_ROOT, path.resolve(dir, specifier))
+      if (
+        rel !== ".." &&
+        !rel.startsWith(`..${path.sep}`) &&
+        !path.isAbsolute(rel)
+      )
+        return
+      context.report({
+        node: source,
+        message: `Relative import "${specifier}" leaves the template folder. The template must build outside the monorepo, so a file imports only its own folder or packages by name. Fix: import the package (e.g. "simetra/model", "@simetrajs/designer/testing") or move the code into the template (template.outside-import).`,
+      })
+    }
+    return {
+      ImportDeclaration: (node) => check(node, node.source),
+      ExportNamedDeclaration: (node) => check(node, node.source),
+      ExportAllDeclaration: (node) => check(node, node.source),
+      ImportExpression: (node) => check(node, node.source),
+      TSImportEqualsDeclaration: (node) =>
+        check(node, node.moduleReference.expression),
+    }
+  },
 }
 
 const IN_PROCESS = {
@@ -246,6 +286,11 @@ export default defineConfig([
       "src/server/mail-dev.ts",
     ],
     rules: { "no-console": "error" },
+  },
+  {
+    files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
+    plugins: { template: { rules: { "no-outside-import": noOutsideImport } } },
+    rules: { "template/no-outside-import": "error" },
   },
   srcBlock(["src/**/*"], []),
   srcBlock(["src/server/**/*.ts", "src/server.ts"], [ALLOW.server]),
