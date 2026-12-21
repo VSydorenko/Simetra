@@ -8,6 +8,7 @@
 import http from "node:http"
 import { randomBytes, randomUUID } from "node:crypto"
 import { fileObjectKey } from "simetra/model"
+import { INSTANCE_MARKER_KEY } from "simetra/server"
 import runtimeCatalog from "../template/generated/runtime-catalog.json" with { type: "json" }
 import clientCatalog from "../template/generated/client-catalog.json" with { type: "json" }
 import { grantRole } from "../scripts/lib/seed.mts"
@@ -42,7 +43,7 @@ interface Json {
   [key: string]: unknown
 }
 
-/** Ключі бакета, які створила специфікація: їх видаляє `afterAll`. */
+/** Ключі бакета, які створив поточний тест: їх видаляє `afterEach`. */
 const ownKeys = new Set<string>()
 
 const filesOf = (app: App) => {
@@ -210,9 +211,9 @@ test.beforeAll(async ({ app }) => {
   await grantRole(runtime, claims.sub, app.users.a.id, "ClientFileUploader")
 })
 
-// Бакет прогону лишається порожнім: ключі файлів — власність специфікації,
-// маркер прив'язки прибирає фікстура, а непорожній бакет — її збій
-test.afterAll(async ({ app }) => {
+// Ключі файлів — власність тестів: кожен прибирає свої, і останній тест
+// бачить у бакеті лише маркер прив'язки фікстури
+test.afterEach(async ({ app }) => {
   const { s3, bucket } = filesOf(app)
   for (const key of ownKeys) await s3.deleteObject({ Bucket: bucket, Key: key })
   ownKeys.clear()
@@ -242,7 +243,8 @@ test("an upload reads back as the same bytes with the file headers, and markDele
     "sandbox; default-src 'none', frame-ancestors 'none'"
   )
   expect(typeof reply.headers["request-id"]).toBe("string")
-  // Читання без правила походження сесію не продовжує (Р-ПГ5Б-7)
+  // Відповідь читання не ставить cookie (свіжа сесія й так не продовжувалась
+  // би: це перевірка форми відповіді, а не правила Р-ПГ5Б-7)
   expect(reply.setCookie).toEqual([])
 
   // Одиночна операція без версії — відмова «немає ланцюга»: версію дає рядок
@@ -345,4 +347,12 @@ test("a Content-Length above maxBytes is refused with 413 before the body is rea
   // Відмова маршруту (`file-too-large`), а не межі тіла entry
   expect((JSON.parse(reply.text) as Json).reason).toBe("file-too-large")
   expect(await bucketKeys(app)).toEqual(before)
+})
+
+// Останній у файлі: тести вище прибрали свої ключі, тож у бакеті прогону —
+// лише маркер прив'язки, який видаляє фікстура
+test("the run bucket holds only the binding marker after the tests", async ({
+  app,
+}) => {
+  expect(await bucketKeys(app)).toEqual([INSTANCE_MARKER_KEY])
 })

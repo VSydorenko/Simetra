@@ -187,9 +187,11 @@ function functionIds(): Record<string, string> {
 }
 
 /**
- * Прибирання бакета прогону: маркер прив'язки — об'єкт фікстури, тож його
- * видаляє вона; ключі файлів видаляє сама специфікація (`afterAll`). Бакет не
- * спорожнюється гуртом: залишок специфікації — збій прогону, а не тиха чистка.
+ * Прибирання бакета прогону: маркер прив'язки — об'єкт фікстури, ключі файлів
+ * прибирає сама специфікація (`afterEach`), а її останній тест звіряє, що в
+ * бакеті лишився лише маркер. Залишок тут — збій прогону, але бакет прогону
+ * не лишається на спільному стеку й тоді: залишок (усе в `run-<тег>` створив
+ * цей прогін) видаляється до відмови.
  */
 async function removeRunBucket(
   s3: S3ClientLike,
@@ -197,12 +199,15 @@ async function removeRunBucket(
 ): Promise<void> {
   await s3.deleteObject({ Bucket: bucket, Key: INSTANCE_MARKER_KEY })
   const left = await s3.listObjectsV2({ Bucket: bucket })
-  const keys = (left.Contents ?? []).map((o) => o.Key)
+  const keys = (left.Contents ?? []).flatMap((o) =>
+    o.Key === undefined ? [] : [o.Key]
+  )
+  for (const key of keys) await s3.deleteObject({ Bucket: bucket, Key: key })
+  await deleteRunBucket(runTag(), testStack(), { fetch })
   if (keys.length > 0)
     throw new Error(
-      `the run bucket ${bucket} still holds ${keys.length} object(s) the e2e did not remove: ${keys.join(", ")}`
+      `the run bucket ${bucket} held ${keys.length} object(s) the e2e did not remove (deleted now): ${keys.join(", ")}`
     )
-  await deleteRunBucket(runTag(), testStack(), { fetch })
 }
 
 async function bringUp(
