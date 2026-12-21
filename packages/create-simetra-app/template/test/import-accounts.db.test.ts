@@ -186,13 +186,24 @@ describe("sign-in of an imported account (§5.3 tests 2–3)", () => {
   }, 60_000)
 
   it("leaves no credential account and refuses sign-in with a password", async () => {
+    // Власний імпорт: тест не залежить від попереднього `it`
+    const own = randomUUID()
+    const ownEmail = "no-password@example.test"
+    await importFile(
+      await accountsFile("no-password.jsonl", [row(own, ownEmail)])
+    )
+    const users = await query<{ id: string }>(
+      'SELECT id::text AS id FROM better_auth."user" WHERE id::text = $1',
+      [own]
+    )
+    expect(users).toEqual([{ id: own }])
     const accounts = await query<{ providerId: string }>(
       'SELECT "providerId" FROM better_auth.account WHERE "userId" = $1',
-      [id]
+      [own]
     )
     expect(accounts.filter((a) => a.providerId === "credential")).toEqual([])
     const attempt = await post("/sign-in/email", {
-      email,
+      email: ownEmail,
       password: "any-password-0123456789",
     })
     expect(attempt.status).toBe(401)
