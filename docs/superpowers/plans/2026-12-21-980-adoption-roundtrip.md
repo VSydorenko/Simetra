@@ -33,10 +33,10 @@
 
 | # | Рішення | Вплив на спеку |
 | --- | --- | --- |
-| Р-980-1 | Один предикат форми С9 у `compiler/sql/`. Підзапит `EXPR_SUBLINK` з одним `SelectStmt` без `FROM`, `WHERE`, `LIMIT` і set-операцій, з однією ціллю. Ціль — кваліфікований виклик без аргументів і модифікаторів. Псевдонім цілі (`ResTarget.name`) ігнорується: значення скалярного підзапиту від нього не залежить, а `pg_get_expr` друкує `( SELECT f() AS f)`. Будь-яка інша зміна (приведення, індексація, аргумент) — не форма. `links.ts` порівнює результат із `CURRENT_USER_FUNCTION`, `policy-functions.ts` `isActor` — з множиною акторів. Голий виклик кожен суддя вирішує сам, як і зараз. | Спека системної схеми, абзац С9: рядок «псевдонім цілі — та сама форма» |
+| Р-980-1 | Один предикат у `compiler/sql/`: `SelectStmt` без `FROM`, `WHERE`, `LIMIT` і set-операцій, з однією ціллю; ціль — кваліфікований виклик без аргументів і модифікаторів; повертає `схема.ім'я`. Псевдонім цілі (`ResTarget.name`) ігнорується: значення скалярного підзапиту від нього не залежить, а `pg_get_expr` друкує `( SELECT f() AS f)`. Будь-яка інша зміна (приведення, індексація, аргумент) — не форма. Тип підзапиту перевіряє викликач. Читають його всі три судді: `links.ts` (`EXPR_SUBLINK`, порівнює з `CURRENT_USER_FUNCTION`), `policy-functions.ts` `isActor` (`EXPR_SUBLINK`, множина акторів) і `setAtom` (`IN (SELECT f())`, `= ANY(ARRAY(SELECT f()))`). Предикат виростає з `selectOfCall`, який псевдонім уже ігнорує: поведінка `policy-functions` не змінюється, змінюється лише `links`. Голий виклик кожен суддя вирішує сам, як і зараз. | Спека системної схеми, абзац С9: рядок «псевдонім цілі — та сама форма» |
 | Р-980-2 | Зворотна генерація друкує розширення як `CREATE EXTENSION <ім'я> SCHEMA <схема>` зі схеми факту pg-delta (`payload.schema`, тобто `pg_extension.extnamespace`). Це окремий випадок `extension` у `pg-delta/map-units.ts` `unitStatements`, як `OWNED BY` у `sequence`. Ідентичність одиниці в `compiler/sql/units.ts` не змінюється: `sql.debt-extension-schema` читає схему з дерева. | немає |
 | Р-980-3 | Факт T0 у `model/schemas/project.ts`: призначення ролей API, яким провайдер дає типові привілеї (функції, таблиці, послідовності). Для supabase — усі призначення, у будь-якій схемі (як зараз). Для postgres — жодне: ні пресет, ні кластер ADP не мають. | Платформна §6.7: рядок про факт T0 |
-| Р-980-4 | Одна функція в `compiler/sql/grant-facts.ts` розкладає ролі на яруси `privilegedRoles` за провайдером. Ярус «тримає, доки не відкликано поіменно» — ролі з факту Р-980-3. Ярус «лише через `PUBLIC` чи явний грант» — решта ролей API й ролі без типових привілеїв (роль команд). `definer-reads.ts` `checkDefinerReads`, `write-paths.ts` `writers` і `definer-reads.ts` `executableBy` читають лише її. Ручних складань (`[roles.user, roles.anonymous]` поза функцією, `apiRolesOf` як ярус, `[]` + `explicitGrant`) не лишається. | немає |
+| Р-980-4 | Одна функція в `compiler/sql/grant-facts.ts` розкладає ролі на яруси `privilegedRoles` за провайдером. Ярус «тримає, доки не відкликано поіменно» — ролі з факту Р-980-3. Ярус «лише через `PUBLIC` чи явний грант» — решта ролей API й ролі без типових привілеїв (роль команд). `definer-reads.ts` `checkDefinerReads`, `write-paths.ts` `writers` і `definer-reads.ts` `executableBy` читають лише її. Ручних складань (`[roles.user, roles.anonymous]` поза функцією, `apiRolesOf` як ярус, `[]` + `explicitGrant`) не лишається. ADP застосунку `IN SCHEMA` на `TABLES` (`defaultPrivilegeFacts`) теж входить у неї: його отримувачі мають привілей на відношення схеми для `select` і для `write` (сьогодні лише `writers` читає `fromAdp`, і лише для запису). Без цього на `postgres` definer-подання, відкрите ролі API через ADP `SELECT ON TABLES`, втратило б попередження. Факт ADP несе привілеї, а не лише прапорець `write`. ADP на `FUNCTIONS` компілятор відхиляє (`sql.default-privileges-execute`), тож для `execute` його немає. | платформна §6.7: той самий рядок про факт T0 — ADP застосунку рахується отримувачам для читання й запису |
 | Р-980-5 | На `postgres` змінюється й `write`: роль API пише таблицю лише за явним грантом чи ADP застосунку (`fromAdp` лишається). Для пресету це правильно. | Спека прав, «Правило 1»: «типовими привілеями схеми» → «типовими привілеями провайдера (факт T0)»; платформна §6.7: рядок поведінки на `postgres` |
 | Р-980-6 | Набір призначень лишається за місцем виклику: `definer-reads` — ролі запиту (`user`, `anonymous`), бо сервісна роль RLS обходить і `sql.definer-caller-unchecked` про неї не говорить; `write-paths` — усі ролі, що не `null`. Функція Р-980-4 лише розкладає по ярусах. Причину виключення сервісної ролі записати коментарем біля виклику. | немає |
 | Р-980-7 | `REVOKE` від ролей API в генераторах на `postgres` лишається. Він зайвий, але нешкідливий, і extract його вже впізнає. | немає |
@@ -60,19 +60,20 @@
 
 | # | Інваріант | Тест і мутація |
 | --- | --- | --- |
-| І-1 | На `postgres` definer-функція з явним `GRANT EXECUTE … TO simetra_user` (чи `simetra_anon`) і без декларації дає `sql.definer-caller-unchecked`. | Unit `definer-reads.test.ts`, профіль `postgres`. Мутація: функція ярусів не кладе ролі API в жоден ярус — тест червоний. |
+| І-1 | На `postgres` definer-функція з `REVOKE EXECUTE … FROM PUBLIC`, без гранту ролі команд, з явним `GRANT EXECUTE … TO simetra_user` (чи `simetra_anon`) і без декларації дає `sql.definer-caller-unchecked`. Без `REVOKE … FROM PUBLIC` фікстура мутації не ловить: помилку дав би `PUBLIC` чи роль команд. | Unit `definer-reads.test.ts`, профіль `postgres`. Мутація: функція ярусів не кладе ролі API в жоден ярус — тест червоний. |
 | І-2 | На `postgres` definer-функція без `REVOKE … FROM PUBLIC` дає ту саму помилку (через `PUBLIC`). | Той самий файл. Мутація: `PUBLIC` вважається відкликаним за замовчуванням — тест червоний. |
 | І-3 | На supabase definer-функція лише з `REVOKE … FROM PUBLIC`, без відкликання від `anon`/`authenticated`, дає помилку, як і раніше. | Той самий файл, профіль `supabase`. Мутація: факт Р-980-3 для supabase порожній — тест червоний. |
 | І-4 | На `postgres` грант запису ролі API на таблицю виду чи крізь подання — шлях запису (помилка правила 1). ADP застосунку `GRANT INSERT ON TABLES TO simetra_user` у схемі — теж. Без гранту й ADP шляху немає. | Unit-тест шляхів запису (`kind-table-verbatim.test.ts` чи файл, де виконавиця знайде `writers`), обидва профілі. Мутація: на `postgres` ролі API знову в ярусі «доки не відкликано» — тест «без гранту шляху немає» червоний. Мутація: `fromAdp` викинуто — тест ADP червоний. |
 | І-5 | `ALTER DEFAULT PRIVILEGES … GRANT EXECUTE ON FUNCTIONS TO simetra_user` у SQL застосунку на `postgres` — `sql.default-privileges-execute`. Без цього новий ярус мав би діру: функція отримала б `EXECUTE` повз модель. | Unit-тест на `postgres` (наявний чи новий). Якщо діагностики немає — зупинитися й надіслати розвилку архітекторці. |
-| І-6 | Роль команд у `executableBy` має `EXECUTE` лише через `PUBLIC` чи явний грант, як і до заміни `explicitGrant`. | Unit-тест `snapshot-exempt-writers` (чи де виконавиця знайде `executableBy`). Мутація: роль команд у ярусі «доки не відкликано» — тест червоний. |
-| І-7 | Форма С9 приймає лише псевдонім. `(SELECT simetra.current_user_id())` з приведенням чи індексацією цілі, з аргументом, з `FROM`/`WHERE`/`LIMIT`/`UNION` — і далі `sql.bare-current-user` у `links` і не актор у `policy-functions`. | Unit `stage-links.test.ts`, `policy-functions.test.ts`. Мутація: предикат ігнорує будь-які ключі цілі — тест індексації червоний. Мутація: псевдонім знову відмова — тест псевдоніма червоний. |
+| І-6 | Роль команд у `executableBy` має `EXECUTE` лише через `PUBLIC` чи явний грант, як і до заміни `explicitGrant`. | Unit-тест у `definer-reads.test.ts` (новий опис для `executableBy`, обидва профілі): функція з `REVOKE … FROM PUBLIC` без гранту ролі команд — не виконувана. Мутація: роль команд у ярусі «доки не відкликано» — тест червоний. |
+| І-8 | На `postgres` definer-подання з `REVOKE ALL … FROM PUBLIC` над таблицею з RLS у схемі, де ADP застосунку `GRANT SELECT ON TABLES TO simetra_user`, дає `sql.definer-reads-rls` з `simetra_user`. Те саме для запису: ADP `GRANT INSERT ON TABLES` — шлях запису (І-4). | Unit `definer-reads.test.ts`, обидва профілі. Мутація: ADP не рахується для `select` — тест червоний. |
+| І-7 | Форма С9 приймає лише псевдонім. Предикат — дозвільний перелік ключів `SelectStmt` і виклику (як обидві нинішні копії), не перелік заборон. `(SELECT simetra.current_user_id())` з приведенням чи індексацією (`val` — `TypeCast`, `A_Indirection`), з аргументом, з `FROM`/`WHERE`/`HAVING`/`LIMIT`/`OFFSET`/`DISTINCT`/`ORDER BY`/`FOR UPDATE`/`UNION` — і далі `sql.bare-current-user` у `links` і не актор у `policy-functions`. | Unit `stage-links.test.ts`, `policy-functions.test.ts`. Мутація: `val` розгортається з `TypeCast`/`A_Indirection` — тест приведення й індексації червоний. Мутація: перевіряються лише названі ключі `SelectStmt` — тест `HAVING`/`OFFSET` червоний. Мутація: псевдонім знову відмова — тест псевдоніма червоний. |
 
 Факт `postgres` на живому стеку: тест зворотного кругу задачі 3 перевіряє оракулом ACL (`acls`), що функція з `REVOKE … FROM PUBLIC` не має рядка для `simetra_user` і `simetra_anon`. Так правило Р-980-3 спирається на каталог, а не на текст #980.
 
 ## Задачі
 
-Тест зворотного кругу кожної задачі — фікстура класу в `packages/designer/src/schema-engine/__tests__/fixtures/round-trip-classes.ts`. Вона портабельна (є в `classFixtures("postgres")`) і проганяється тестом «class fixtures survive the round trip» у `round-trip.db.test.ts`. Якщо фікстура вимагає платформного шару в цілі (функція `simetra.current_user_id`), виконавиця бере наявний помічник підготовки з `round-trip.support.ts` чи `__tests__/support/db`, а не пише свій.
+Тест зворотного кругу задач 2 і 3 — фікстура класу в `packages/designer/src/schema-engine/__tests__/fixtures/round-trip-classes.ts`. Вона портабельна (є в `classFixtures("postgres")`) і проганяється тестом «class fixtures survive the round trip» у `round-trip.db.test.ts`. Фікстура класу — сирий SQL без шару «Користувачів», тож `simetra.current_user_id()` у ній немає. Тест задачі 1 іде шляхом 1 `designer/src/schema-engine/__tests__/platform-content.support.ts`: ціль — рендер бажаного стану проєкту з шаром «Користувачів» і дослівною політикою (як `POLICY_FUNCTION_FIXTURES`), далі зворотна генерація й компіляція. Власного `CREATE FUNCTION simetra.current_user_id` у фікстурі немає.
 
 ### Задача 0 — якорі й поправки спек
 
@@ -82,13 +83,14 @@
 
 ### Задача 1 — один предикат С9 (після 0)
 
-- Файли: новий модуль у `packages/simetra/src/compiler/sql/`; `compiler/stages/links.ts` (`wrappedCall`); `compiler/sql/policy-functions.ts` (`isActor`, `selectOfCall`, `nullaryCall`).
+- Файли: новий модуль у `packages/simetra/src/compiler/sql/`; `compiler/stages/links.ts` (`wrappedCall`); `compiler/sql/policy-functions.ts` (`isActor`, `setAtom`, `selectOfCall`, `nullaryCall`).
 - Готово, коли:
-  - обидва судді читають лише новий предикат, і старих копій перевірки форми не лишилося;
+  - `links`, `isActor` і `setAtom` читають лише новий предикат, і старих копій перевірки форми не лишилося;
+  - наявні тести `policy-functions.test.ts` зелені без змін очікувань, а новий тест множини з псевдонімом (`IN ( SELECT f() AS f)`) зелений;
   - І-7 зелений, обидві мутації дають червоний;
-  - фікстура зворотного кругу з політикою `USING (owner_id = (SELECT simetra.current_user_id()))` проходить на `postgres`: тінь дорівнює цілі, `sql.bare-current-user` немає;
+  - тест шляху 1 з дослівною політикою `USING (owner_id = (SELECT simetra.current_user_id()))` проходить на `postgres`: зворотна генерація дає текст із псевдонімом, компіляція без `sql.bare-current-user`;
   - мутація «псевдонім — відмова» робить фікстуру червоною.
-- Перевірка: `run-tests unit --filter stage-links`, `run-tests unit --filter policy-functions`, `run-tests db --filter round-trip.db`.
+- Перевірка: `run-tests unit --filter stage-links`, `run-tests unit --filter policy-functions`, `run-tests db --filter round-trip.db` (шлях 1 `platform-content.support.ts` проганяє цей файл).
 - Після задачі — `pr-gate open --draft` з `Closes #980`.
 
 ### Задача 2 — схема розширення (після 0, незалежна від 1)
@@ -107,9 +109,10 @@
 
 ### Задача 3 — факт T0 і яруси ролей (після 0; рев'ю задачі — Opus)
 
-- Файли: `packages/simetra/src/model/schemas/project.ts` (факт Р-980-3); `compiler/sql/grant-facts.ts` (функція ярусів, JSDoc `privilegedRoles` без прози провайдера); `compiler/sql/definer-reads.ts` (`checkDefinerReads`, `executableBy`, `explicitGrant`); `compiler/sql/write-paths.ts` (`writers`, `apiRolesOf`).
+- Файли: `packages/simetra/src/model/schemas/project.ts` (факт Р-980-3); `compiler/sql/grant-facts.ts` (функція ярусів, JSDoc `privilegedRoles` без прози провайдера); `compiler/sql/definer-reads.ts` (`checkDefinerReads`, `executableBy`, `explicitGrant`); `compiler/sql/write-paths.ts` (`writers`, `apiRolesOf`, `defaultPrivilegeFacts` — привілеї факту ADP).
+- Нотатка для рев'ю задачі: після зміни розбіжність ключа функції у дослівному `GRANT` (`grantTargetKeys`) і її ідентичності — OUT-аргументи, некваліфіковане ім'я у файлі іншої схеми — на `postgres` уже не прикрита ярусом «доки не відкликано». Рев'юер перевіряє ключ на цих формах.
 - Готово, коли:
-  - І-1…І-6 зелені, а кожна названа мутація дає червоний;
+  - І-1…І-6 і І-8 зелені, а кожна названа мутація дає червоний;
   - unit-тести цих правил параметризовані профілем і зелені для `supabase` без змін в очікуваннях supabase;
   - фікстура зворотного кругу на `postgres`: definer-функція застосунку з `REVOKE EXECUTE … FROM PUBLIC`, без грантів ролям API, як її пише прийом (`schema/reverse/declarations.ts`), повертається без `sql.definer-caller-unchecked`, а оракул ACL не має рядків `simetra_user`/`simetra_anon`;
   - мутація «ролі API на `postgres` знову в ярусі «доки не відкликано»» робить фікстуру червоною.
