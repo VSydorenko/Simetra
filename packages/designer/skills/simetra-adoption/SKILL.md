@@ -261,13 +261,50 @@ refused by the compiler or `introspect`, not worked around.
 | `auth.jwt()` | no counterpart: claims are only `sub` and `is_anonymous`; custom claims move into application data |
 | `auth.role()` | `'authenticated'` → `(select simetra.current_user_id()) IS NOT NULL`; `'anon'` → `(select simetra.current_user_id()) IS NULL`; `'service_role'` has no counterpart, drop the branch (the operator's server login bypasses RLS). `current_user_id() IS NULL` never replaces a `service_role` check: it is true for a guest, an anonymous session and the operator login |
 | policy helper with a user parameter | dropped: it is an oracle of other people's rights |
-| policy helper with a tenant or resource parameter | a set function without parameters and the atom `<key> IN (SELECT f())` |
+| policy helper with a tenant or resource parameter | a set function without parameters and the atom `<key> IN (SELECT f())`; a "resource + action" pair — a function that narrows the reading one (below) |
 | `service_role`, PostgREST, `.rpc()` | external clients of the operator: a server-only login with `BYPASSRLS`; grants to the Supabase roles and `TO service_role` policies do not carry over |
 | grants to `anon` / `authenticated` | to `simetra_anon` / `simetra_user`, only `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
 | `ALTER DEFAULT PRIVILEGES` | do not carry over |
 | Storage, Realtime (broadcast triggers, publication), Vault | not on this route: remove them; files and signals come after promotion |
 | Supabase extensions (`pg_cron`, `supabase_vault`, `pgtap`, `hypopg`, `index_advisor`, `pg_stat_statements`) | do not carry over |
 | `OWNER TO` in the dump | removed: the owner is the session role `simetra_owner` |
+
+**"Resource + action" helpers.** Write one reading function per container
+table and one function per pair that narrows it. Only the reading function
+stands in the read policy of the container. A pair function gets `EXECUTE`
+because its `WHERE` has the top-level conjunct
+`<container key> IN (SELECT <reading function>())` (not under `OR`, not in
+`ON`, not over another column):
+
+```sql
+-- both: RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER,
+-- SET search_path = '' and the pinned head settings
+-- my_teams(): the reading function, its output is the key of teams
+SELECT t.id FROM app.teams t JOIN app.members m ON m.team_id = t.id
+WHERE m.user_id = (SELECT simetra.current_user_id())
+-- teams_invoice_create(): narrows my_teams()
+SELECT t.id FROM app.teams t
+JOIN app.members m ON m.team_id = t.id
+JOIN app.role_permissions p ON p.role_id = m.role_id
+WHERE m.user_id = (SELECT simetra.current_user_id())
+  AND t.id IN (SELECT app.my_teams())
+  AND p.resource = 'invoice' AND p.action = 'create'
+
+CREATE POLICY teams_read ON app.teams FOR SELECT TO simetra_user
+  USING (id IN (SELECT app.my_teams()));
+CREATE POLICY invoices_insert ON app.invoices FOR INSERT TO simetra_user
+  WITH CHECK (team_id IN (SELECT app.teams_invoice_create()));
+```
+
+`team_id` is a reference column: it has exactly one single-column foreign key,
+onto the key of the container. A composite key through it, such as
+`(team_id, parent_id)` onto `(team_id, id)`, does not matter.
+
+**Check the author together with the tenant.** An atom over an author column
+(`author_id IN (SELECT <my memberships>())`) alone passes a row of tenant A
+whose author is the actor's membership in tenant B. The compiler does not
+report it. Add a composite foreign key `(team_id, author_id)` onto
+`(team_id, id)` of the membership table.
 
 A provider session function of another profile in an expression, a function
 head or a function body (`auth.uid()` on `postgres`) fails `compile` with
