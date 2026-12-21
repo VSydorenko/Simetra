@@ -13,7 +13,7 @@
 
 **Мета.** Один пін сервера Postgres і `plpgsql_check` на все: тестовий стек монорепо, опублікований образ `ghcr.io/vsydorenko/simetra-postgres` і стек розробника шаблону. Споживач бере образ за дайджестом: dev споживача = CI Simetra = prod.
 
-**Архітектура.** `docker/postgres/Dockerfile` — дві стадії. `profile`: базовий образ за дайджестом + `plpgsql_check` з піном через `apt-archive` (прийом наявного `docker/postgres-stack/Dockerfile`); у ній же один рядок тегу образу `<pg>-<n>`. `stack`: `FROM profile` + `pgTAP` + мітка хешу файлів стека; лише монорепо, без реєстру. Публікується тільки `profile`. Пін опублікованого образу — `docker/postgres-image.txt`, той самий механізм, що `docker/centrifugo-image.txt`. Шаблон бере образ із піна за дайджестом. Гейт: `image:` кожного сервісу `compose.yaml` шаблону = свій файл піна в `docker/`; тег піна = тег Dockerfile; версія `<pg>` = версія `FROM`.
+**Архітектура.** `docker/postgres/Dockerfile` — дві стадії. `profile`: базовий образ за дайджестом + `plpgsql_check` з піном через `apt-archive` (прийом наявного `docker/postgres-stack/Dockerfile`); у ній же один рядок тегу образу `<pg>-<n>`. `stack`: `FROM profile` + `pgTAP` + мітка хешу файлів стека; лише монорепо, без реєстру. Публікується тільки `profile`. Пін опублікованого образу — `docker/postgres-image.txt`, той самий механізм, що `docker/centrifugo-image.txt`. Шаблон бере образ із піна за дайджестом.
 
 **Спека.** Окремої спеки немає: обсяг і «Готово, коли» — issue #978. Механізми: `docs/architecture/release.md` (політика тегів образу), `docs/architecture/repository.md` (тека `docker/`), `.agents/skills/writing-tests/references/stacks-and-ci.md`. Спека профілю `docs/superpowers/specs/2026-11-08-postgres-profile-design.md` §10 — звірка в задачі 0.
 
@@ -45,7 +45,7 @@
 
 | Концепт | Наявний механізм | Запит orient | Новий → задача |
 | --- | --- | --- | --- |
-| пін образу третьої сторони | `docker/centrifugo-image.txt` + тести «pins every third-party image» у `stack-files.test.ts` | `orient centrifugoImage` | — (поширення на Postgres і на `compose.yaml` шаблону — задачі 1, 5) |
+| пін образу третьої сторони | `docker/centrifugo-image.txt` + тести «pins every third-party image» у `stack-files.test.ts` | `orient centrifugoImage` | — (поширення на Postgres — задачі 1, 5) |
 | мітка свіжості образу стека | `stackFilesHash` / `simetra.stack-files-hash` | `orient stackFilesHash` | — (розширення каталогів — задача 1) |
 | збірка образу стека в CI | дія `.github/actions/postgres-stack` | `orient postgres-stack` | — (зведення копій — задача 2) |
 | публікація образу | — (npm-пакети публікує `publish-packages.yml`, інший реєстр і артефакт) | `orient publish-packages` | новий workflow образу → задача 3 |
