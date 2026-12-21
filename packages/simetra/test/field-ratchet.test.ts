@@ -402,7 +402,7 @@ function covers(schemaPath: string, readPath: string): boolean {
 /**
  * Фікстура має подання лише в `Document`; щоб читачі стадії 2 вправлялися на
  * кожному виді з фактом `presentation`, копія подання документа прищеплюється
- * довіднику `Item` і таблиці `Crew` (імена реквізитів і ТЧ — з їхніх даних).
+ * довіднику `Item` (імена реквізитів і ТЧ — з їхніх даних).
  */
 const hasPresentation = (data: unknown) =>
   typeof data === "object" && data !== null && "presentation" in data
@@ -418,8 +418,7 @@ function graftPresentation(stage1: FilesStageResult): void {
     kind: string,
     name: string,
     group: string,
-    replacements: Record<string, string>,
-    adjust: (presentation: Record<string, unknown>) => void = () => {}
+    replacements: Record<string, string>
   ) => {
     let text = source
     for (const [from, to] of Object.entries(replacements)) {
@@ -430,9 +429,7 @@ function graftPresentation(stage1: FilesStageResult): void {
     const target = stage1.objects.find(
       (o) => o.kind === kind && o.name === name
     )!
-    const presentation = JSON.parse(text) as Record<string, unknown>
-    adjust(presentation)
-    ;(target.data as Record<string, unknown>).presentation = presentation
+    ;(target.data as Record<string, unknown>).presentation = JSON.parse(text)
   }
   graft("Catalog", "Item", "c0000001", {
     saleItem: "itemItem",
@@ -444,26 +441,6 @@ function graftPresentation(stage1: FilesStageResult): void {
     number: "code",
     date: "description",
   })
-  graft(
-    "CustomTable",
-    "Crew",
-    "c0000002",
-    {
-      saleItem: "account",
-      saleNote: "isActive",
-      saleAmount: "userRoot",
-      number: "id",
-      date: "account",
-    },
-    (presentation) => {
-      // Таблиця без ТЧ: елемента `table` і власних дій тут немає.
-      const form = presentation.form as { elements: { type: string }[] }
-      form.elements = form.elements.filter((e) => e.type !== "table")
-      presentation.commands = [
-        { ...(presentation.commands as object[])[0], action: "read" },
-      ]
-    }
-  )
 }
 
 /**

@@ -120,15 +120,16 @@ const REF_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
 /**
  * Ролі посилань інтерфейсу з обмеженою ціллю (доповнення до задачі 7 блоку
  * UI-1): вкладена підсистема — `Subsystem`, запит читання й пов'язаний
- * список — об'єкт зі сховищем. Елемент `component` називає компонент лише
- * іменем, тож ціль завжди `InterfaceComponent` і сюди не входить.
+ * список — об'єкт зі сховищем, якого клієнтський каталог не оминає.
+ * Елемент `component` називає компонент лише іменем, тож ціль завжди
+ * `InterfaceComponent` і сюди не входить.
  */
 const INTERFACE_TARGET_ROLES: Partial<
-  Record<ReferenceRole, MetadataKind | "storage">
+  Record<ReferenceRole, MetadataKind | "storage" | "catalog">
 > = {
   "subsystem.nested": "Subsystem",
   "component.readQuery": "storage",
-  "presentation.relatedObject": "storage",
+  "presentation.relatedObject": "catalog",
 }
 
 /** Ролі, чия ціль — регістр, у який документ пише рухи (спека §8.2). */
@@ -688,10 +689,15 @@ function referenceTargetError(
   }
   const interfaceTarget = INTERFACE_TARGET_ROLES[role]
   if (interfaceTarget !== undefined) {
+    // Описану фізично таблицю (`declared`) клієнтський каталог має лише з
+    // фактом `presentation`: без нього пов'язаному списку нема чого читати.
     const fits =
       interfaceTarget === "storage"
         ? def.materializes === "table"
-        : target.kind === interfaceTarget
+        : interfaceTarget === "catalog"
+          ? def.materializes === "table" &&
+            (!def.declared || def.presentation === true)
+          : target.kind === interfaceTarget
     return fits ? undefined : "interface.target-kind"
   }
   // Тригер підписки стоїть на таблиці, тож джерело без неї слухати нічого.

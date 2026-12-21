@@ -1,11 +1,12 @@
 import { z } from "zod"
-import { codeNameSchema, iconNameSchema, metadataIdSchema } from "./identity"
+import { elementIdSchema } from "./element-id"
+import { codeNameSchema, iconNameSchema } from "./identity"
 import { metadataRefSchema } from "./metadata-ref"
 import { objectHeaderShape } from "./object-header"
 
 /**
  * Елемент підсистеми — за дискримінатором `type`: об'єкт, команда інтерфейсу
- * об'єкта (за її `id`), сторінка за іменем коду або вкладена підсистема.
+ * об'єкта (за її id: UUID чи синтетичний), сторінка за іменем коду або вкладена підсистема.
  */
 export const subsystemItemSchema = z.discriminatedUnion("type", [
   z.strictObject({
@@ -17,8 +18,9 @@ export const subsystemItemSchema = z.discriminatedUnion("type", [
     object: metadataRefSchema.meta({
       description: "Object that declares the command.",
     }),
-    command: metadataIdSchema.meta({
-      description: "Id of the interface command of the object.",
+    command: elementIdSchema.meta({
+      description:
+        "Id of the interface command of the object: the UUID of a declared command, or <objectUUID>#command:<action> (with :mark or :unmark for an action that goes both ways) for a standard command.",
     }),
   }),
   z.strictObject({

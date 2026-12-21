@@ -9,7 +9,14 @@ import {
 } from "simetra/compiler"
 import { KIND_REGISTRY, METADATA_KINDS } from "simetra/model"
 import { readReferenceDomain } from "./fixtures/reference-domain"
-import { attribute, catalog, metaFiles, project, uuid } from "./helpers"
+import {
+  attribute,
+  catalog,
+  customTable,
+  metaFiles,
+  project,
+  uuid,
+} from "./helpers"
 
 // Стадія 2 для подання, підсистеми й компонента (спека UI-1 §5.1–5.2,
 // Р-UI1-5, Р-UI1-6, Р-UI1-15): id вкладених елементів, посилання за іменем і
@@ -58,6 +65,8 @@ const brief = (result: CompileResult) =>
     .filter((d) => d.severity === "error")
     .map((d) => `${d.code} ${d.file} ${d.pointer}`)
 
+const APPROVE = { customActions: [{ id: uuid(790), name: "approve" }] }
+
 const party = (presentation: unknown, extra: Json = {}) =>
   catalog("Party", {
     attributes: [attribute("title"), attribute("notes")],
@@ -94,9 +103,9 @@ describe("identity of nested presentation elements", () => {
         ],
       },
       list: { variants: [{ title: { uk: "В" } }] },
-      commands: [{ action: "update", placement: "bar", title: { uk: "Дія" } }],
+      commands: [{ action: "approve", placement: "bar", title: { uk: "Дія" } }],
     }
-    expect(await errorsOf({ [PARTY]: party(presentation) })).toEqual([
+    expect(await errorsOf({ [PARTY]: party(presentation, APPROVE) })).toEqual([
       `identity.id-missing ${PARTY} /presentation/commands/0/id`,
       `identity.id-missing ${PARTY} /presentation/form/elements/1/children/0/id`,
       `identity.id-missing ${PARTY} /presentation/form/elements/1/id`,
@@ -116,13 +125,13 @@ describe("identity of nested presentation elements", () => {
       commands: [
         {
           id: dup,
-          action: "update",
+          action: "approve",
           placement: "bar",
           title: { uk: "Дія" },
         },
       ],
     }
-    expect(await errorsOf({ [PARTY]: party(presentation) })).toEqual([
+    expect(await errorsOf({ [PARTY]: party(presentation, APPROVE) })).toEqual([
       `identity.id-duplicate ${PARTY} /presentation/commands/0/id`,
       `identity.id-duplicate ${PARTY} /presentation/form/elements/1/id`,
     ])
@@ -145,14 +154,17 @@ describe("identity of nested presentation elements", () => {
         ],
       },
       list: { variants: [{ title: { uk: "В" } }] },
-      commands: [{ action: "update", placement: "bar", title: { uk: "Дія" } }],
+      commands: [
+        { action: "approve", placement: "bar", title: { uk: "Дія" } },
+        { standard: "create", placement: "bar" },
+      ],
       contributions: [
         { slot: "side", element: { type: "text", text: { uk: "т" } } },
       ],
     }
     const files = metaFiles({
       "project.meta.json": project(),
-      [PARTY]: party(presentation),
+      [PARTY]: party(presentation, APPROVE),
     })
     let n = 800
     const result = await fixFiles(files, {
@@ -171,6 +183,8 @@ describe("identity of nested presentation elements", () => {
     expect(after.form.elements[1]!.id).toMatch(/^[0-9a-f-]{36}$/)
     expect(after.list.variants[0]!.id).toMatch(/^[0-9a-f-]{36}$/)
     expect(after.commands[0]!.id).toMatch(/^[0-9a-f-]{36}$/)
+    // Запис `standard` власного id не має: `fix` його не призначає.
+    expect(after.commands[1]).not.toHaveProperty("id")
     expect(after.contributions[0]!.element.id).toMatch(/^[0-9a-f-]{36}$/)
     // Поле й колонка власного id не мають: їхня адреса — id елемента моделі.
     const clean = await compile(applyChanges(files, result.changes))
@@ -298,19 +312,62 @@ describe("references by name from the presentation", () => {
     ])
   })
 
-  it("lets a command name a custom action or a standard word without a diagnostic", async () => {
+  it("refuses a command action that is not a custom action of the object", async () => {
+    const command = (n: number, action: string) => ({
+      id: uuid(n),
+      action,
+      placement: "bar",
+      title: { uk: "Д" },
+    })
+    const result = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+        [PARTY]: party(
+          // Стандартна дія виду (`update`) — теж не ім'я для `action`.
+          { commands: [command(713, "ghost"), command(714, "update")] },
+          APPROVE
+        ),
+      })
+    )
+    expect(brief(result)).toEqual([
+      `interface.command-action-unknown ${PARTY} /presentation/commands/0/action`,
+      `interface.command-action-unknown ${PARTY} /presentation/commands/1/action`,
+    ])
+    expect(result.diagnostics[0]!.params).toEqual({
+      name: "ghost",
+      kind: "Catalog",
+      object: "Party",
+      actions: "approve",
+    })
+  })
+
+  it("leaves the name in requires to the later check", async () => {
     const presentation = {
       commands: [
         {
-          id: uuid(713),
-          action: "ghostAction",
+          id: uuid(715),
+          handler: "notify",
+          requires: "update",
           placement: "bar",
           title: { uk: "Д" },
         },
       ],
     }
-    // Невідому дію звітує UI-2: тут вона не посилання і не помилка стадії 2.
     expect(await errorsOf({ [PARTY]: party(presentation) })).toEqual([])
+  })
+
+  it("refuses an id on a standard command and asks for none", async () => {
+    const standard = { standard: "create", placement: "bar" }
+    expect(
+      await errorsOf({ [PARTY]: party({ commands: [standard] }) })
+    ).toEqual([])
+    expect(
+      await errorsOf({
+        [PARTY]: party({ commands: [{ ...standard, id: uuid(716) }] }),
+      })
+    ).toEqual([
+      `interfaceCommand.standard-id ${PARTY} /presentation/commands/0/id`,
+    ])
   })
 })
 
@@ -448,6 +505,21 @@ describe("references of the interface kinds to objects", () => {
     ).toEqual([])
   })
 
+  it("accepts a command item that names a standard command by its derived id", async () => {
+    expect(
+      await errorsOf({
+        [PARTY]: party(undefined),
+        [MENU]: subsystem("Menu", 731, [
+          {
+            type: "command",
+            object: { kind: "Catalog", name: "Party" },
+            command: `${uuid(500)}#command:create`,
+          },
+        ]),
+      })
+    ).toEqual([])
+  })
+
   it("reports an unknown object of a command item and of a nested subsystem", async () => {
     expect(
       await errorsOf({
@@ -498,6 +570,42 @@ describe("references of the interface kinds to objects", () => {
     ).toEqual([
       `interface.target-kind ${PARTY} /presentation/form/elements/0/object`,
     ])
+  })
+
+  it("rejects a related list over an accepted table, which the client catalog does not hold", async () => {
+    const presentation = {
+      form: {
+        elements: [
+          {
+            type: "relatedList",
+            id: uuid(723),
+            object: { kind: "CustomTable", name: "Log" },
+            attribute: "party",
+          },
+        ],
+      },
+    }
+    const result = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+        [PARTY]: party(presentation),
+        "custom-tables/Log/Log.meta.json": customTable("Log", {
+          scope: "none",
+          columns: [
+            {
+              id: uuid(724),
+              name: "party",
+              physicalName: "party",
+              type: "UUID",
+              notNull: true,
+            },
+          ],
+        }),
+      })
+    )
+    expect(brief(result)).toContain(
+      `interface.target-kind ${PARTY} /presentation/form/elements/0/object`
+    )
   })
 
   it("reports an unknown object of a subsystem item", async () => {

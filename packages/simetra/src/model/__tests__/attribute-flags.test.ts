@@ -26,13 +26,25 @@ describe("presentation flags of an attribute", () => {
     expect(d.attributes[0]).toMatchObject(flags)
   })
 
-  it("are accepted on a column of a custom table", () => {
-    const t = customTableSchema.parse({
-      kind: "CustomTable",
-      name: "T",
-      columns: [attr(flags)],
-    })
-    expect(t.columns[0]).toMatchObject(flags)
+  // Подання прийнята таблиця не має (Р-UI2-10), тож і ознак подання теж.
+  it("are rejected on a column of a custom table", () => {
+    for (const flag of Object.keys(flags)) {
+      expect(
+        customTableSchema.safeParse({
+          kind: "CustomTable",
+          name: "T",
+          columns: [attr({ [flag]: flags[flag as keyof typeof flags] })],
+        }).success,
+        flag
+      ).toBe(false)
+    }
+    expect(
+      customTableSchema.safeParse({
+        kind: "CustomTable",
+        name: "T",
+        columns: [attr()],
+      }).success
+    ).toBe(true)
   })
 
   it("are not added to an attribute that omits them", () => {
