@@ -362,6 +362,15 @@ export async function handleFileUpload(request: Request): Promise<Response> {
   }
 }
 
+// Ключ рядка — логічне ім'я реквізиту в стилі проєкту (`attributeCase`), тож
+// шукаємо його за колонкою, як `prepareAttach` у T3, а не літералом
+const FILE_NAME_COLUMN = "file_name"
+const FILE_CONTENT_TYPE_COLUMN = "file_content_type"
+
+function attributeName(object: RuntimeObject, column: string): string {
+  return object.attributes.find((a) => a.column === column)?.name ?? column
+}
+
 /** Fallback name of a file whose name has nothing left after cleaning. */
 const FALLBACK_NAME = "file"
 
@@ -509,12 +518,13 @@ export async function handleFileRead(request: Request): Promise<Response> {
       )
       return routeRefusal(request, 500, "internal")
     }
+    const name = row[attributeName(object, FILE_NAME_COLUMN)]
     return fileResponse(
       {
         body: stored.body,
         size: stored.size,
-        name: typeof row.fileName === "string" ? row.fileName : "",
-        contentType: row.fileContentType,
+        name: typeof name === "string" ? name : "",
+        contentType: row[attributeName(object, FILE_CONTENT_TYPE_COLUMN)],
       },
       object.storage?.mediaTypes ?? [],
       requestId

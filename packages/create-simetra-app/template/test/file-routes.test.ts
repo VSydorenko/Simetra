@@ -39,6 +39,12 @@ const LIMITS = { maxBytes: MAX, mediaTypes: ["text/plain"], instance: "inst" }
 const SECRET_NAME = "secret-name-7f3a.txt"
 const SECRET_FIELD = "secret-field-91bc"
 
+// Реквізити файлу — як у скомпільованому каталозі `camelCase`: ключ рядка —
+// логічне ім'я, а маршрут знаходить його за колонкою
+const FILE_ATTRIBUTES = [
+  { name: "fileName", column: "file_name" },
+  { name: "fileContentType", column: "file_content_type" },
+]
 const catalog = {
   objects: [
     {
@@ -46,6 +52,7 @@ const catalog = {
       kind: "Catalog",
       name: "ClientFile",
       storage: { maxBytes: MAX, mediaTypes: ["text/plain"] },
+      attributes: FILE_ATTRIBUTES,
     },
     { id: PLAIN, kind: "Catalog", name: "Client" },
     {
@@ -53,6 +60,7 @@ const catalog = {
       kind: "Catalog",
       name: "Contract",
       storage: { maxBytes: MAX, mediaTypes: ["application/pdf"] },
+      attributes: FILE_ATTRIBUTES,
     },
   ],
 }
@@ -1115,6 +1123,44 @@ describe("read", () => {
           Attributes: { "cause.message": "s3 read down" },
         },
       ])
+    })
+  })
+
+  describe("read: a project with attributeCase snake_case", () => {
+    it("takes the name and type from the row keys of the file attributes", async () => {
+      const snake = {
+        objects: catalog.objects.map((object) =>
+          object.id === OBJECT
+            ? {
+                ...object,
+                attributes: [
+                  { name: "file_name", column: "file_name" },
+                  { name: "file_content_type", column: "file_content_type" },
+                ],
+              }
+            : object
+        ),
+      }
+      getRuntime.mockResolvedValue({
+        withRequest: () => ({ ...runtimeView, catalog: snake }),
+      })
+      read.mockResolvedValue({
+        rows: [
+          {
+            ref: ROW,
+            version: "1",
+            file_name: "snake.txt",
+            file_size: "5",
+            file_content_type: "text/plain",
+          },
+        ],
+      })
+      const response = await fetch(download())
+      expect(response.status).toBe(200)
+      expect(response.headers.get("content-disposition")).toBe(
+        "attachment; filename*=UTF-8''snake.txt"
+      )
+      expect(response.headers.get("content-type")).toBe("text/plain")
     })
   })
 
