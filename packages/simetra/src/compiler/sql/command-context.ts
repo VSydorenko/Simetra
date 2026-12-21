@@ -9,6 +9,7 @@ import {
 } from "simetra/model"
 import { excludedBuiltin, executesSqlText } from "./builtin-exclusions"
 import { BUILTIN_FUNCTIONS, REGCLASS_BUILTINS } from "./builtin-functions"
+import { foreignProviderFunctions } from "./provider-foreign"
 import { plpgsqlExpressionTrees } from "./rewrite/plpgsql-body"
 import type { SqlParser } from "./parse"
 import type { PlpgsqlParser } from "./plpgsql"
@@ -180,6 +181,8 @@ export interface ProviderCalls {
    * коли його немає.
    */
   generated: ReadonlySet<string>
+  /** Функції сесії іншого профілю (`foreignProviderFunctions`) з їхнім профілем. */
+  foreign: ReadonlyMap<string, DatabaseProvider>
 }
 
 const BUILTIN_NAMES: ReadonlySet<string> = new Set(BUILTIN_FUNCTIONS)
@@ -228,6 +231,7 @@ export function providerCalls(
     schemas,
     models: modelCallNames(units, schemas),
     generated,
+    foreign: foreignProviderFunctions(provider),
     allowed: new Set(
       provider === undefined
         ? []
@@ -641,4 +645,32 @@ function plpgsqlWrites(sql: string, ctx: WriteContext): CommandContextHit[] {
     }
   }
   return found
+}
+
+/** Перша функція іншого профілю, яку кличе дерево (`sql.provider-function-foreign`). */
+export function foreignProviderCall(
+  value: unknown,
+  calls: Pick<ProviderCalls, "foreign">
+): { function: string; profile: DatabaseProvider } | undefined {
+  if (Array.isArray(value)) {
+    for (const v of value) {
+      const found = foreignProviderCall(v, calls)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  if (typeof value !== "object" || value === null) return undefined
+  const node = value as Record<string, unknown>
+  const call =
+    (node.FuncCall as CallNode | undefined) ??
+    (node.CallStmt as { funccall?: CallNode } | undefined)?.funccall
+  if (call !== undefined) {
+    const names = (call.funcname ?? []).map((f) => f.String?.sval)
+    if (names.length === 2 && names[0] !== undefined) {
+      const qualified = `${names[0]}.${names[1]}`
+      const profile = calls.foreign.get(qualified)
+      if (profile !== undefined) return { function: qualified, profile }
+    }
+  }
+  return foreignProviderCall(Object.values(node), calls)
 }

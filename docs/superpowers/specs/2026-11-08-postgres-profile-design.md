@@ -535,6 +535,12 @@ TRIGGER`) теж вимагає власника таблиці, тож той �
 
 FK з «Користувачів» на `better_auth."user"` немає (як С8 для Supabase).
 
+Облікові записи прийнятої бази Supabase приходять у `better_auth."user"`
+імпортом зі збереженим UUID, без паролів; перший вхід — неявною прив'язкою
+соціального входу чи кодом на пошту, з охоронцем прив'язки —
+[маршрут прийнятої бази Supabase](2026-12-21-supabase-postgres-route-design.md) §5.3–§5.4
+([ADR-0180](../../adr/0180-account-import-without-passwords.md)).
+
 ### 4.4 Claims із сесії
 
 Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Сесія й claims».
@@ -898,6 +904,9 @@ FileStore = {
 - Адаптер PostgREST лишається кодом T4 для профілю `supabase` (платформна
   спека §8.2). Рядок ПП2 «PostgREST лишається адаптером, доступним і в
   `postgres` як перехідний» знімається поправкою (§13).
+- Серверні шляхи прийнятої бази через PostgREST і `service_role` — зовнішні
+  клієнти оператора ([ADR-0160](../../adr/0160-external-writer-outside-project.md)),
+  а не механізм платформи: [маршрут прийнятої бази Supabase](2026-12-21-supabase-postgres-route-design.md) §5.1.
 
 ## 10. Стек розробки й CI
 
@@ -939,13 +948,18 @@ FileStore = {
   з `-p`; голий `docker compose -f …` без змінних дає стек 1. Профіль
   `supabase` індексу не має: `SIMETRA_STACK` ≠ 1 чи `SIMETRA_STACK_POOL` для
   нього — відмова з посиланням на ADR-0117.
+- Dockerfile образу Postgres лежить у `docker/postgres/Dockerfile` і має дві
+  стадії: `profile` (образ профілю, який публікують) і `stack` (поверх
+  `profile`: pgTAP і мітка свіжості стека). Compose стека бере його з
+  `context: ../postgres`, `target: stack`; окремого Dockerfile у
+  `docker/postgres-stack/` немає.
 - Compose-проєкт стека (`simetra-pg` для стека 1) у каталозі `docker/postgres-stack/` репо:
-  Dockerfile образу Postgres, `compose.yaml`, `dev-environment.sql`, `dev-secrets.env` (ключ Garage) і `login-secrets.env`
+  `compose.yaml`, `dev-environment.sql`, `dev-secrets.env` (ключ Garage) і `login-secrets.env`
   (паролі ролей входу; compose цей файл не читає, тож зміна паролів не
   перестворює контейнерів). Ініціалізацію
   Garage (layout, бакет `simetra-dev`, ключ) робить `scripts/db-stack.mjs`,
   а не скрипт у `docker/`. Жоден виклик Docker не пише в `docker/postgres-stack/`
-  під час прогону. Версії — у файлах стека, не в `AGENTS.md`.
+  і `docker/postgres/` під час прогону. Версії — у файлах стека, не в `AGENTS.md`.
 - Better Auth не має сервісу: він живе в host-і. Для тестів його таблиці
   створює справжня міграція закріпленої версії (§4.4) у кожній тегованій
   тестовій базі, якій потрібна ідентичність, від тегованої ролі
@@ -963,7 +977,7 @@ FileStore = {
 
 | Команда | Дія |
 | --- | --- |
-| `pnpm db:pg:start` | `docker compose -p <проєкт стека> up -d --wait` (Postgres і Garage; стек — за `SIMETRA_STACK`, без змінної стек 1; пул командам не потрібен), ініціалізація Garage і `simetra.environment = 'development'`; з ПГ-2 далі ролі Simetra й шаблон `simetra_template` кроком `simetra roles` (§3.4, §3.5) з теки `docker/postgres-stack/project/` (`project.meta.json`, `provider: "postgres"`), dev-паролі ролям входу (з `login-secrets.env`), міграція Better Auth у базі `simetra` від `simetra_auth` і повторний `simetra roles`, що дає `simetra_owner` `USAGE` на `better_auth` та `TRIGGER`, `REFERENCES` на `better_auth."user"` (усе під замком стека, повтор нічого не змінює); `start` на запущеному стеку йде як `up -d --wait --no-recreate`, без `--build`, і відмовляє, коли файли `docker/postgres-stack/**` стека відрізняються від гілки (мітка `simetra.stack-files-hash` — `sha256` вмісту цих файлів — на кожному контейнері стека: в образу `postgres` з аргументу збірки, у решти сервісів з `labels` compose; хеш залежить лише від вмісту файлів, а не від шляху checkout: bind-монтувань стек не має (Garage бере конфіг з inline `configs:`), тож стек стартує з будь-якого checkout, а `docker inspect` контейнера Garage не показує в `Mounts` жодного `bind`); зупинка стека — за власником |
+| `pnpm db:pg:start` | `docker compose -p <проєкт стека> up -d --wait` (Postgres і Garage; стек — за `SIMETRA_STACK`, без змінної стек 1; пул командам не потрібен), ініціалізація Garage і `simetra.environment = 'development'`; з ПГ-2 далі ролі Simetra й шаблон `simetra_template` кроком `simetra roles` (§3.4, §3.5) з теки `docker/postgres-stack/project/` (`project.meta.json`, `provider: "postgres"`), dev-паролі ролям входу (з `login-secrets.env`), міграція Better Auth у базі `simetra` від `simetra_auth` і повторний `simetra roles`, що дає `simetra_owner` `USAGE` на `better_auth` та `TRIGGER`, `REFERENCES` на `better_auth."user"` (усе під замком стека, повтор нічого не змінює); `start` на запущеному стеку йде як `up -d --wait --no-recreate`, без `--build`, і відмовляє, коли файли `docker/postgres/**` і `docker/postgres-stack/**` стека відрізняються від гілки (мітка `simetra.stack-files-hash` — `sha256` вмісту цих файлів, шляхи з префіксом каталогу — на кожному контейнері стека: в образу `postgres` з аргументу збірки в стадії `stack` після її останнього `RUN`, тож мітка не потрапляє в опублікований образ `profile`, а кеш шару pgTAP не скидається; ширше, на весь `docker/`, хеш не беруть: файли пінів образів міняли б мітку всіх стеків; у решти сервісів з `labels` compose; хеш залежить лише від вмісту файлів, а не від шляху checkout: bind-монтувань стек не має (Garage бере конфіг з inline `configs:`), тож стек стартує з будь-якого checkout, а `docker inspect` контейнера Garage не показує в `Mounts` жодного `bind`); зупинка стека — за власником |
 | `pnpm db:pg:stop` | `docker compose -p <проєкт стека> down` для стека за `SIMETRA_STACK` (томи лишаються; `--volumes` — лише явно) |
 | `pnpm test:db:pg` | набір базового стану `postgres` через Vitest-раннер, тест переривання і DB-тести `simetra` та `@simetrajs/designer` (проєкт `db`) на стеку `postgres`, обраному сторожем з пулу (§10.3) |
 | `pnpm demo`, `pnpm demo:drop` | `pnpm demo` — одиночка машини (порт 3000, контейнер `simetra-demo-signals`); стек — з `SIMETRA_STACK` (типово 1), `demo` і `demo:drop` мають той самий індекс, а відмова `demo:drop` про відсутню базу демо називає індекс |

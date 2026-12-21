@@ -37,7 +37,11 @@ pnpm build:packages && pnpm test:packaging
 модулі навколо стану-одинака, який ділять два входи; перелік — `CHUNKS` тесту пакування), peer-и імпортуються голими
 специфікаторами, а Vite-бандл споживача має рівно одну копію кожної бібліотеки
 зі станом на рівні модуля (`SINGLE_COPY` у
-`packages/designer/test/packaging/published-packages.pack.test.ts`). Той самий гейт іде job `packaging` у CI і в job `package` воркфлоу публікації.
+`packages/designer/test/packaging/published-packages.pack.test.ts`). Гейт
+копії шаблону (`packages/designer/test/packaging/template-copy.pack.test.ts`)
+ставить копію `packages/create-simetra-app/template/` поза репо з тих самих
+tarball-ів і проганяє її `typecheck`, `lint`, `test` і `test:db` без правок
+(`test:db` — на стеку postgres під сторожем пулу). Той самий гейт іде job `packaging` у CI і в job `package` воркфлоу публікації.
 
 ## Як випустити версію
 
@@ -111,6 +115,19 @@ workflow на `main`, `prerelease` увімкнено) лишається для
 Перевірка: `npm view simetra dist-tags` показує `next`; у чистому проєкті
 `npm i simetra@next @simetrajs/designer@next` ставить пару однієї версії без
 `overrides`.
+
+## Образ Postgres профілю `postgres`
+
+Simetra публікує стадію `profile` з `docker/postgres/Dockerfile` як
+`ghcr.io/vsydorenko/simetra-postgres` (`linux/amd64`, `linux/arm64`) з тегами
+`<pg>-<n>` і `<pg>`; стадія `stack` (pgTAP для стеку монорепо) не публікується.
+Тег — рядок `LABEL org.opencontainers.image.version=<pg>-<n>` стадії `profile`.
+
+- Запуск — вручну з `main`: `gh workflow run postgres-image.yml --ref main`
+  (`.github/workflows/postgres-image.yml`; злиття PR нічого не публікує).
+- `<pg>-<n>` не перезаписується вручну: новий вміст стадії `profile` → новий
+  `n` у рядку тегу, потім запуск воркфлоу.
+- Після першої публікації пакет у GHCR треба зробити public.
 
 ## Авторизація: Trusted Publishing
 

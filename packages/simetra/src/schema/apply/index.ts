@@ -180,6 +180,7 @@ export {
   ensurePostgresCluster,
   identityGrantSql,
   postgresClusterSet,
+  POSTGRES_AUTH_SCHEMAS,
   type PostgresClusterOptions,
   type PostgresClusterOutcome,
   type PostgresClusterResult,

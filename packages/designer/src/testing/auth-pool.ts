@@ -3,6 +3,7 @@
 import pg from "pg"
 import { parseIntoClientConfig } from "pg-connection-string"
 import { PROVIDER_IDENTITY_SOURCES } from "simetra/model"
+import type { AccountWriteContext } from "../accounts/write-account"
 import { assertDevelopmentDatabase, assertLocalHost } from "./development"
 import { TestingError } from "./errors"
 
@@ -17,7 +18,8 @@ export interface TestingAuthCookieAttributes {
 
 /**
  * The part of a Better Auth context (`await auth.$context`) the testing entry
- * uses: schema migration, the database adapter, password hashing, the
+ * uses: schema migration, the database adapter (the shape the account-write
+ * core reads), password hashing, the
  * session cookie and its signing secret.
  */
 export interface TestingAuthContext {
@@ -25,28 +27,11 @@ export interface TestingAuthContext {
   readonly secret: string
   /** The instance's static `baseURL` origin; empty when it is dynamic. */
   readonly baseURL: string
-  readonly adapter: {
-    create(data: {
-      model: "user"
-      data: {
-        name: string
-        email: string
-        emailVerified: boolean
-        createdAt: Date
-        updatedAt: Date
-      }
-    }): Promise<{ id: string; email: string }>
-  }
+  readonly adapter: AccountWriteContext["adapter"]
   readonly internalAdapter: {
-    linkAccount(account: {
-      userId: string
-      providerId: string
-      accountId: string
-      password: string
-    }): Promise<unknown>
     createSession(userId: string): Promise<{ token: string; expiresAt: Date }>
   }
-  readonly password: { hash(password: string): Promise<string> }
+  readonly password: AccountWriteContext["password"]
   readonly authCookies: {
     readonly sessionToken: {
       readonly name: string

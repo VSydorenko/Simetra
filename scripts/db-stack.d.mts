@@ -73,8 +73,8 @@ export function runChild(
   spawnFn?: SpawnFn
 ): Promise<number>
 
-/** sha256 of the files of `docker/postgres-stack/**` (or of `dir`). */
-export function stackFilesHash(dir?: string): string
+/** sha256 of the files of `docker/postgres/**` and `docker/postgres-stack/**` (or of the same directories under `root`). */
+export function stackFilesHash(root?: string): string
 
 /** StoredKey and ServerKey (base64) of a SCRAM-SHA-256 verifier. */
 export function scramKeys(

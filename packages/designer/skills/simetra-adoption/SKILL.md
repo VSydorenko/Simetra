@@ -7,8 +7,9 @@ description: "Use when bringing an existing live PostgreSQL database under Simet
 
 Covers: the scope (`--schemas`, `--tables`), the connection and shadow
 database settings, exit codes, unrepresentable objects and non-empty results,
-and the first screen after adoption: one-line list and card routes
-(`entityListRoute`, `entityCardRoute`).
+the route from a Supabase database to `postgres` (order, surface rules,
+account import), and the first screen after adoption: one-line list and card
+routes (`entityListRoute`, `entityCardRoute`).
 
 Adoption is a one-time onboarding: the database already exists, and the
 metadata is derived from it. `introspect` reads the database into metadata;
@@ -227,6 +228,112 @@ class `platform` only when the kind replaces it, and `plan` refuses
 - `diff` also reports `applyState`: `absent` while the database holds none of
   the platform's apply state (the first `apply` creates it, so it is not a
   difference), `present` otherwise.
+
+## Adopting a Supabase database on `postgres`
+
+A Supabase application moves to the `postgres` provider in a fixed order.
+Steps 1–3 are the `postgres` profile setup (`pnpm db:setup` of the template
+does them for a development database); a surface outside the table below is
+refused by the compiler or `introspect`, not worked around.
+
+1. `simetra roles`, as a superuser.
+2. The Better Auth migration, as `simetra_auth`.
+3. `simetra roles` again (grants of the owner on `better_auth."user"`).
+4. `plan` → `apply` of the metadata with only `project.meta.json` and the
+   "Users" catalog: `current_user_id()` and the provisioning triggers are
+   generated only together with the "Users" layer.
+5. Import the accounts (below), as `simetra_auth`: the provisioning trigger
+   creates the "Users" rows with the same UUIDs.
+6. The application schema from the dump, rewritten by the table below, as
+   `simetra_owner`; the data after it.
+7. `introspect`, then `diff`. On a clean adoption `diff` shows one difference:
+   the replacement of the view `simetra.kind_labels` (the registry in the
+   database still knows only "Users").
+8. `apply` closes it; a second `diff` is empty and the adoption is complete.
+
+| Supabase surface | Rule |
+| --- | --- |
+| `auth.users` | accounts move by the import below; the dump holds no `auth.*` rows |
+| foreign key to `auth.users` | to the "Users" key with `ON DELETE NO ACTION` (or `RESTRICT`); `CASCADE` and `SET NULL` do not carry over: a "Users" row is never deleted |
+| foreign key to `better_auth."user"` | never written |
+| reading `auth.users` in application SQL | none: the owner has no `SELECT` on `better_auth."user"`; keep the field SQL needs (email) in a column or attribute of your own |
+| `auth.uid()` | `(select simetra.current_user_id())`; a bare call in a function parameter `DEFAULT`, where Postgres allows no subquery |
+| `auth.jwt()` | no counterpart: claims are only `sub` and `is_anonymous`; custom claims move into application data |
+| `auth.role()` | `'authenticated'` → `(select simetra.current_user_id()) IS NOT NULL`; `'anon'` → `(select simetra.current_user_id()) IS NULL`; `'service_role'` has no counterpart, drop the branch (the operator's server login bypasses RLS). `current_user_id() IS NULL` never replaces a `service_role` check: it is true for a guest, an anonymous session and the operator login |
+| policy helper with a user parameter | dropped: it is an oracle of other people's rights |
+| policy helper with a tenant or resource parameter | a set function without parameters and the atom `<key> IN (SELECT f())` |
+| `service_role`, PostgREST, `.rpc()` | external clients of the operator: a server-only login with `BYPASSRLS`; grants to the Supabase roles and `TO service_role` policies do not carry over |
+| grants to `anon` / `authenticated` | to `simetra_anon` / `simetra_user`, only `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
+| `ALTER DEFAULT PRIVILEGES` | do not carry over |
+| Storage, Realtime (broadcast triggers, publication), Vault | not on this route: remove them; files and signals come after promotion |
+| Supabase extensions (`pg_cron`, `supabase_vault`, `pgtap`, `hypopg`, `index_advisor`, `pg_stat_statements`) | do not carry over |
+| `OWNER TO` in the dump | removed: the owner is the session role `simetra_owner` |
+
+A provider session function of another profile in an expression, a function
+head or a function body (`auth.uid()` on `postgres`) fails `compile` with
+`sql.provider-function-foreign`: use `current_user_id()` as in the table.
+
+Deleting an account (`auth.admin.deleteUser`) becomes deleting the Better Auth
+account: the user row stays and turns invalid, and the data that references it
+stays.
+
+### Account import
+
+Select the accounts from the old database, as a role that can read
+`auth.users`. The query names only the fields of `ImportedAccount`; anonymous
+accounts are not selected, so delete data rows that reference an anonymous
+account before step 6. An account without an email stays in the result with
+`email: null`: the import refuses the file (`accounts.file-invalid`) and the
+decision is the operator's.
+
+```bash
+psql "$OLD_DATABASE_URL" -At -c "
+SELECT json_build_object(
+  'id', id,
+  'email', lower(email),
+  'name', coalesce(raw_user_meta_data->>'full_name', raw_user_meta_data->>'name'),
+  'emailVerified', email_confirmed_at IS NOT NULL,
+  'createdAt', created_at,
+  'deleted', deleted_at IS NOT NULL OR coalesce(banned_until > now(), false)
+)
+FROM auth.users
+WHERE NOT is_anonymous" > accounts.jsonl
+```
+
+The file is JSON Lines, one `ImportedAccount` object per line, with exactly
+these fields and no others (`id` UUID, `email`, `name` string or `null`,
+`emailVerified`, `createdAt` ISO 8601 or `null`, `deleted`). A password hash,
+phone or provider metadata is refused, not ignored.
+
+**The file holds personal data. Never commit it; delete it after the import.**
+
+Import it from the application checkout, with the DSN of `simetra_auth` in the
+environment:
+
+```bash
+SIMETRA_AUTH_DATABASE_URL=… pnpm accounts:import --file accounts.jsonl
+```
+
+or call `importAccounts({ auth, accounts })` and `parseAccountsFile` from
+`@simetrajs/designer/accounts`. The checks run before the first write
+(all or nothing): the codes are `accounts.file-invalid`,
+`accounts.id-not-accepted`, `accounts.duplicate`,
+`accounts.provisioning-missing` (do step 4 first), `accounts.auth-pool`,
+`accounts.email-taken`, `accounts.id-taken`; a row whose user is already
+invalid in "Users" fails with `accounts.user-invalid`. Messages carry the row
+number and the `id`, never the email. A rerun of the same file is safe: rows
+already written are reported as `present`. No password is written.
+
+### First sign-in of an imported user
+
+- **Without a mail transport** the only way in is Google with implicit
+  linking: the email from Google must be verified and the imported account's
+  `emailVerified` must be `true`. A user in the report's `unverified` list
+  cannot sign in this way.
+- **The email code** works only when the host has a mail transport.
+- Social sign-in never creates a user for an unknown email when sign-up is
+  closed, and a second account of the same provider is never linked to a user
+  (`oauth_provider_already_linked`).
 
 ## First screen: one-line routes
 
