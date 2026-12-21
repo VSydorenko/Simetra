@@ -2,7 +2,7 @@
 
 Status: accepted 2026-12-21
 Decided by: owner (2026-12-21: перший споживач переходить одразу на `postgres`, PostgREST — лише зовнішній клієнт оператора)
-Supersedes in part: [ADR-0117](0117-supabase-profile-frozen.md) (Context: «прийняття бази на Supabase — пізніше»; Decision: «перед поверненням до прийняття бази Supabase — ремонт профілю `supabase`»)
+Supersedes in part: [ADR-0057](0057-provider-profiles.md) (`supabase` — профіль прийняття наявних баз); [ADR-0117](0117-supabase-profile-frozen.md) (Context: «прийняття бази на Supabase — пізніше»; Decision: «перед поверненням до прийняття бази Supabase — ремонт профілю `supabase`»)
 Spec: [маршрут прийнятої бази Supabase](../superpowers/specs/2026-12-21-supabase-postgres-route-design.md) §5; [профілі провайдера](../superpowers/specs/2026-10-23-provider-profiles-design.md) ПП1, §3, §4
 
 ## Context
