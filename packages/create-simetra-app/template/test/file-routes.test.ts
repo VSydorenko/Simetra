@@ -463,21 +463,39 @@ async function until(check: () => boolean) {
 }
 
 describe("upload: attach window (І11)", () => {
-  it("aborts a put past the window, deletes the bytes and refuses", async () => {
+  it("cuts the stream put reads when the window runs out, deletes, refuses", async () => {
     vi.stubEnv("SIMETRA_FILES_ATTACH_WINDOW_SECONDS", "1")
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    const held = heldStore()
-    fileStore.mockReturnValue(held)
-    const pending = fetch(upload())
-    await until(() => held.gates.length === 1)
+    // Клієнт надіслав шматок і далі мовчить: без обриву `put` чекав би вічно
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(1))
+      },
+    })
+    const put = store.put.bind(store)
+    let failure: unknown
+    let reading = false
+    store.put = async (...args: Parameters<typeof put>) => {
+      reading = true
+      try {
+        return await put(...args)
+      } catch (error) {
+        failure = error
+        throw error
+      }
+    }
+    const pending = fetch(upload({ body }))
+    await until(() => reading)
     await vi.advanceTimersByTimeAsync(1000)
-    held.gates[0]!()
+    await until(() => failure !== undefined)
+    expect(failure).toMatchObject({ name: "WindowExpired" })
     const response = await pending
     expect(response.status).toBe(408)
     expect(await response.json()).toMatchObject({
       reason: "file-window-expired",
     })
-    expect(held.calls.del).toEqual([held.started[0]])
+    expect(store.calls.del).toEqual([store.calls.put[0]!.key])
+    expect(store.objects.size).toBe(0)
     expect(attachFile).not.toHaveBeenCalled()
   })
 
@@ -634,6 +652,18 @@ describe("upload: host limits (І13)", () => {
 describe("upload: session re-check (І14)", () => {
   it("refuses and deletes the bytes when the session is revoked during put", async () => {
     verifySession.mockResolvedValueOnce(USER).mockResolvedValueOnce(null)
+    const response = await fetch(upload())
+    expect(response.status).toBe(401)
+    expect(await response.json()).toMatchObject({ reason: "unauthenticated" })
+    expect(attachFile).not.toHaveBeenCalled()
+    expect(store.calls.del).toEqual([store.calls.put[0]!.key])
+    expect(store.objects.size).toBe(0)
+  })
+
+  it("refuses and deletes the bytes when the session is now another user", async () => {
+    verifySession
+      .mockResolvedValueOnce(USER)
+      .mockResolvedValueOnce({ sub: "user-2", is_anonymous: false })
     const response = await fetch(upload())
     expect(response.status).toBe(401)
     expect(await response.json()).toMatchObject({ reason: "unauthenticated" })
