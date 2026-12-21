@@ -94,6 +94,25 @@ The error carries no message and no row data: the client maps `reason` to its
 own text. An exception thrown from a hook is not a refusal: the client gets
 `command.internal` and the exception goes to the log.
 
+## First sign-in of an imported user
+
+Accounts imported with `pnpm accounts:import --file <path>`, with
+`SIMETRA_AUTH_DATABASE_URL` set (the
+route from Supabase is in the `simetra-adoption` skill) have no password.
+The user signs in in one of two ways:
+
+- **Google, with implicit linking.** The first Google sign-in links to the
+  imported account when Google reports the email as verified and the imported
+  account is marked `emailVerified`. An unverified account is refused, and so
+  is an email that is not in the users when sign-up is closed
+  (`SIMETRA_SIGN_UP`). A user who already has a Google account never gets a
+  second one: the sign-in is refused with `oauth_provider_already_linked`.
+- **An email code.** It needs a mail transport; without one the host does not
+  offer this method, so production without a transport has Google only.
+
+The accounts file holds personal data: do not commit it, and delete it after
+the import.
+
 ## Sign-in limit in end-to-end tests
 
 Better Auth counts sign-in attempts per real socket address in

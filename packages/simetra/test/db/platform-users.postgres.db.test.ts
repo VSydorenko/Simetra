@@ -272,6 +272,54 @@ describe("platform users layer on Better Auth", () => {
     ])
   })
 
+  const insertAccount = (id: string, mail = email()): Promise<unknown> =>
+    asAuth(
+      `INSERT INTO ${IDENTITY} (id, name, email, "emailVerified", "createdAt", "updatedAt", "isAnonymous")
+       VALUES ($1, 'Returned', $2, false, now(), now(), false)`,
+      [id, mail]
+    )
+
+  it("a new account with the id of an invalid user is refused with the platform SQLSTATE and leaves no trace; clearing invalid lets it in", async () => {
+    const id = await signUpEmail("Gone")
+    await asAuth(`DELETE FROM ${IDENTITY} WHERE id = $1`, [id])
+    expect((await users(id))[0]!.invalid).toBe(true)
+
+    await expect(insertAccount(id)).rejects.toMatchObject({
+      code: "SF002",
+      message: "user.invalid",
+    })
+    // Відмова відкочує і обліковий запис, і ідентичність
+    expect(await accountExists(id)).toBe(false)
+    expect(await identities(id)).toEqual([])
+    expect((await users(id))[0]!.invalid).toBe(true)
+
+    // Законне повернення: спершу збереження «Користувачів» знімає `invalid`
+    await withClient(ownerUrl(), (c) =>
+      c.query("UPDATE public.users SET invalid = false WHERE id = $1", [id])
+    )
+    await insertAccount(id)
+    expect(await identities(id)).toEqual([
+      { provider: PROVIDER, subject: id, user_id: id },
+    ])
+    expect(await users(id)).toEqual([
+      { id, description: "Gone", invalid: false },
+    ])
+  })
+
+  it("an existing identity of a blocked user is returned, not refused", async () => {
+    const id = await signUpEmail("Blocked")
+    await withClient(ownerUrl(), (c) =>
+      c.query("UPDATE public.users SET invalid = true WHERE id = $1", [id])
+    )
+    const result = await withClient(ownerUrl(), (c) =>
+      c.query<{ user_id: string }>(
+        "SELECT simetra.provision_user($1, $2, $3, $4) AS user_id",
+        [PROVIDER, id, randomUUID(), "Again"]
+      )
+    )
+    expect(result.rows).toEqual([{ user_id: id }])
+  })
+
   // Review Focus: дві паралельні провізії тієї самої ідентичності. Порядок
   // фіксований: B стартує, коли A тримає незакомічену вставку, і чекає її
   it("two concurrent provisionings of one subject keep one identity and both return the first user", async () => {

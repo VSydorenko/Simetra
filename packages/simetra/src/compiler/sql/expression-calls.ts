@@ -35,6 +35,8 @@ export interface ExpressionScope {
   sequences: ReadonlySet<string>
   providerSchemas: ReadonlySet<string>
   providerFunctions: ReadonlySet<string>
+  /** Функції сесії іншого профілю з їхнім профілем (`sql.provider-function-foreign`). */
+  foreign: ReadonlyMap<string, DatabaseProvider>
   /**
    * Згенеровані функції, яких це правило не судить: їх судить
    * `sql.platform-function-call` (спека прав §5.3), тож друга діагностика була б
@@ -62,6 +64,7 @@ export function expressionScope(
     ),
     providerSchemas: calls.schemas,
     providerFunctions: calls.allowed,
+    foreign: calls.foreign,
     generated,
     scopeSets,
   }
@@ -74,6 +77,8 @@ export function expressionScope(
 export interface ExpressionCallProblem {
   call: string
   kind?: string
+  /** Профіль, якому належить функція (`sql.provider-function-foreign`). */
+  profile?: string
 }
 
 /**
@@ -98,6 +103,8 @@ export function expressionCallProblem(
   const kind = directScopeSetCall(call, scope.scopeSets)
   if (kind !== undefined) return { call: qualified, kind }
   if (scope.models.has(qualified)) return undefined
+  const profile = scope.foreign.get(qualified)
+  if (profile !== undefined) return { call: qualified, profile }
   if (scope.providerSchemas.has(schema))
     return scope.providerFunctions.has(qualified)
       ? undefined
@@ -119,6 +126,13 @@ export function expressionCallDiagnostic(
   debt = false
 ): Diagnostic {
   const at: { line?: number } = line === undefined ? {} : { line }
+  if (problem.profile !== undefined)
+    return diagnostic("sql.provider-function-foreign", file, pointer, {
+      unit,
+      function: problem.call,
+      profile: problem.profile,
+      ...at,
+    })
   return problem.kind === undefined
     ? diagnostic("sql.expression-call-not-allowed", file, pointer, {
         unit,

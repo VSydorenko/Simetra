@@ -497,6 +497,16 @@ describe("platform layer", () => {
     expect(provision).toContain("ON CONFLICT DO NOTHING")
     expect(provision).toContain("left(p_display_name, 60)")
     expect(provision).toContain("ON CONFLICT (id) DO NOTHING")
+    // Недійсний користувач: власний SQLSTATE платформи, перевірка після вставки
+    // «Користувачів» (інакше наявна ідентичність її б проходила).
+    expect(provision).toContain("ERRCODE = 'SF002'")
+    expect(provision).toContain("u.id = p_user_id AND u.invalid")
+    expect(provision.indexOf("ERRCODE = 'SF002'")).toBeGreaterThan(
+      provision.indexOf("ON CONFLICT (id) DO NOTHING")
+    )
+    expect(provision.indexOf("RETURN v_user_id")).toBeLessThan(
+      provision.indexOf("ERRCODE = 'SF002'")
+    )
     const created = unit(model, ON_CREATED).sql
     expect(created).toContain("NEW.is_anonymous IS TRUE")
     expect(created).toContain(

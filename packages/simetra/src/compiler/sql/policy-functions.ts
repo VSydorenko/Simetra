@@ -18,6 +18,7 @@ import { checkHeadSettings } from "./function-settings-shell"
 import { PUBLIC, grantFacts, type GrantFact } from "./grant-facts"
 import {
   attributeNames,
+  headDiagnostic,
   judgeQueryFunction,
   scopeSetDiagnostics,
   sessionReads,
@@ -1394,13 +1395,7 @@ export function checkPolicyFunctionHeads(
       return [
         ...scopeSetDiagnostics(judgement, unit.file, unit.line),
         ...judgement.findings.map((finding) =>
-          diagnostic("sql.head-not-allowed", unit.file, "", {
-            head,
-            chain: finding.chain.join(" → "),
-            construct: finding.construct,
-            ...(finding.detail === undefined ? {} : { detail: finding.detail }),
-            line: unit.line,
-          })
+          headDiagnostic(unit.file, head, unit.line, finding, scope.foreign)
         ),
       ]
     }),

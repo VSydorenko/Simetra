@@ -15,6 +15,33 @@ import type { HeadConstruct } from "./sql/query-shape"
 /** Опції `SET` налаштувань сесії, які фіксує корінь голови, — з одного джерела. */
 const PINNED_SETTINGS = pinnedSettingsClause()
 
+/**
+ * Підказка `sql.provider-function-foreign` за функцією — правило її рядка в
+ * таблиці поверхонь Supabase (спека маршруту §5.1); функція, якої таблиця не
+ * називає, бере запасну підказку.
+ */
+const FOREIGN_FUNCTION_HINT: Readonly<
+  Record<string, { en: string; uk: string }>
+> = {
+  "auth.uid": {
+    en: "Write (select simetra.current_user_id()) instead of auth.uid(); in the DEFAULT of a function parameter write the bare simetra.current_user_id(), because Postgres does not allow a subquery there.",
+    uk: "Пишіть (select simetra.current_user_id()) замість auth.uid(); у DEFAULT параметра функції — голий simetra.current_user_id(), бо Postgres не пускає туди підзапит.",
+  },
+  "auth.role": {
+    en: "Test the role by value: 'authenticated' becomes (select simetra.current_user_id()) IS NOT NULL, 'anon' becomes (select simetra.current_user_id()) IS NULL; 'service_role' has no equivalent, so remove that branch (the server client of the operator bypasses RLS with a BYPASSRLS login). Never replace a 'service_role' check with current_user_id() IS NULL: it is true for a guest, an anonymous session and the operator login too.",
+    uk: "Розбирайте роль за значенням: 'authenticated' стає (select simetra.current_user_id()) IS NOT NULL, 'anon' — (select simetra.current_user_id()) IS NULL; 'service_role' відповідника не має, тож приберіть цю гілку (серверний клієнт оператора обходить RLS логіном з BYPASSRLS). Перевірку 'service_role' ніколи не заміняйте на current_user_id() IS NULL: він істинний і для гостя, анонімної сесії й логіна оператора.",
+  },
+  "auth.jwt": {
+    en: "auth.jwt() has no equivalent: the claims of the postgres profile are only sub and is_anonymous. Move custom claims (tenant, capabilities) into application data and remove the branches that read them.",
+    uk: "Відповідника auth.jwt() немає: claims профілю postgres — лише sub і is_anonymous. Власні claims (тенант, можливості) перенесіть у дані застосунку й приберіть гілки, що їх читають.",
+  },
+}
+
+const FOREIGN_FUNCTION_HINT_FALLBACK = {
+  en: "Remove the call or replace it with the equivalent the session functions of this project's profile give (simetra.current_user_id() reads the current user).",
+  uk: "Приберіть виклик чи замініть його відповідником, який дають функції сесії профілю цього проєкту (simetra.current_user_id() читає поточного користувача).",
+}
+
 /** Яку ціль вимагає роль посилання інтерфейсу — для `interface.target-kind`. */
 function interfaceTargetOf(role: string | number | undefined): string {
   switch (role) {
@@ -1705,8 +1732,20 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} — функцію, якої вираз кликати не може`,
     hint: {
-      en: "Postgres evaluates a view, a policy expression and the default, generated, CHECK and index expressions of an adopted table on every read or write, also by the API role, so they call only allowlisted builtins (unqualified or pg_catalog.<name>), functions of the model by schema and name, and listed provider functions such as auth.uid(). A column default may also call nextval('<schema>.<sequence>') of a sequence of the model. set_config, functions that execute SQL text and other functions are refused in every file, debt included. Move the logic into a function of the model and call it by its qualified name, or into a command of the object.",
-      uk: "Postgres обчислює подання, вираз політики й вирази за замовчуванням, генеровані, CHECK та індексів прийнятої таблиці на кожному читанні чи записі, зокрема ролі API, тож вони кличуть лише вбудовані з переліку (некваліфіковані чи pg_catalog.<ім'я>), функції моделі за схемою й іменем і поіменні функції провайдера, як-от auth.uid(). Значення колонки за замовчуванням може ще кликати nextval('<схема>.<послідовність>') послідовності моделі. set_config, функції, що виконують текст SQL, та інші функції відмовляються в будь-якому файлі, борг включно. Перенесіть логіку у функцію моделі й кличте її кваліфікованим іменем або в команду об'єкта.",
+      en: "Postgres evaluates a view, a policy expression and the default, generated, CHECK and index expressions of an adopted table on every read or write, also by the API role, so they call only allowlisted builtins (unqualified or pg_catalog.<name>), functions of the model by schema and name, and listed provider functions of the project's profile (a function of another profile, such as auth.uid() on postgres, is sql.provider-function-foreign). A column default may also call nextval('<schema>.<sequence>') of a sequence of the model. set_config, functions that execute SQL text and other functions are refused in every file, debt included. Move the logic into a function of the model and call it by its qualified name, or into a command of the object.",
+      uk: "Postgres обчислює подання, вираз політики й вирази за замовчуванням, генеровані, CHECK та індексів прийнятої таблиці на кожному читанні чи записі, зокрема ролі API, тож вони кличуть лише вбудовані з переліку (некваліфіковані чи pg_catalog.<ім'я>), функції моделі за схемою й іменем і поіменні функції провайдера профілю проєкту (функція іншого профілю, як-от auth.uid() на postgres, — sql.provider-function-foreign). Значення колонки за замовчуванням може ще кликати nextval('<схема>.<послідовність>') послідовності моделі. set_config, функції, що виконують текст SQL, та інші функції відмовляються в будь-якому файлі, борг включно. Перенесіть логіку у функцію моделі й кличте її кваліфікованим іменем або в команду об'єкта.",
+    },
+  },
+  "sql.provider-function-foreign": {
+    en: (p) =>
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.function}(), a session function of the ${p.profile} profile that the profile of this project does not have${p.chain === undefined ? "" : `: ${p.chain}`}`,
+    uk: (p) =>
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.function}() — функцію сесії профілю ${p.profile}, якої профіль цього проєкту не має${p.chain === undefined ? "" : `: ${p.chain}`}`,
+    hint: {
+      en: (p) =>
+        `${(FOREIGN_FUNCTION_HINT[String(p.function)] ?? FOREIGN_FUNCTION_HINT_FALLBACK).en} The same applies to every expression, function head and function body of application SQL.`,
+      uk: (p) =>
+        `${(FOREIGN_FUNCTION_HINT[String(p.function)] ?? FOREIGN_FUNCTION_HINT_FALLBACK).uk} Те саме стосується кожного виразу, голови й тіла функції SQL застосунку.`,
     },
   },
   "sql.scope-set-direct-call": {
@@ -1793,8 +1832,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.head} у рядку ${p.line} виконує ${headConstruct(p.construct)?.uk ?? p.construct}${p.detail === undefined ? "" : ` (${p.detail})`}: ${p.chain}`,
     hint: {
-      en: "Functions of kind modules, subscription handlers, scope set functions, access dimension value functions and movement query blocks run in the middle of a command or of a policy, so the compiler accepts only what its allowlist names. A handler only checks: it reads with SELECT … INTO, assigns NEW and raises errors; it writes no table, runs no EXECUTE, CALL, SET or cursor, and no ASSERT (a session setting can switch ASSERT off: use IF … THEN RAISE). Every other head and every function it calls is a query function: LANGUAGE sql, a string body of exactly one SELECT, SET search_path = '' and no other SET option except the session settings a scope set function, a dimension value function or a policy function pins, at their pinned values (sql.head-settings). They read only qualified tables of kinds, adopted tables and views of the model, and call only query functions of the model, simetra.current_user_id(), generated functions that read, the listed provider functions (auth.uid(), auth.jwt(), auth.role()) and builtins of the head allowlist: pure functions without session, connection or request state. Of the session they read only current_setting('request.jwt.claims', …) with the name as a plain literal. A verbatim policy expression has no such settings, so it never reads the session time zone: write now() AT TIME ZONE '<zone>' before a conversion to date, time, timetz or timestamp, and a date literal in ISO form. In a view or a policy a builtin is written as pg_catalog.<name>. Move a write into a command of the object or a TypeScript hook.",
-      uk: "Функції модулів видів, обробники підписок, функції множини скоупу, функції значень вимірів доступу й блоки запиту рухів виконуються посеред команди чи політики, тож компілятор приймає лише те, що називає його дозвільний перелік. Обробник лише перевіряє: читає через SELECT … INTO, присвоює NEW і кидає помилки; він не пише таблиць, не виконує EXECUTE, CALL, SET, курсорів і ASSERT (ASSERT вимикає налаштування сесії: пишіть IF … THEN RAISE). Кожна інша голова й кожна функція, яку вона кличе, — функція-запит: LANGUAGE sql, рядкове тіло рівно з одного SELECT, SET search_path = '' і жодної іншої опції SET, крім налаштувань сесії, які фіксує функція множини, функція значень виміру чи функція політики, у їхніх зафіксованих значеннях (sql.head-settings). Вони читають лише кваліфіковані таблиці видів, прийняті таблиці й подання моделі та кличуть лише функції-запити моделі, simetra.current_user_id(), згенеровані функції, що читають, поіменні функції провайдера (auth.uid(), auth.jwt(), auth.role()) і вбудовані з переліку голови: чисті функції без стану сесії, з'єднання й запиту. Зі стану сесії вони читають лише current_setting('request.jwt.claims', …) з назвою голим літералом. Дослівний вираз політики таких налаштувань не має, тож ніколи не читає часової зони сесії: пишіть now() AT TIME ZONE '<зона>' перед перетворенням у date, time, timetz чи timestamp, а літерал дати — у формі ISO. У поданні чи політиці вбудовану пишуть як pg_catalog.<ім'я>. Перенесіть запис у команду об'єкта чи TypeScript-хук.",
+      en: "Functions of kind modules, subscription handlers, scope set functions, access dimension value functions and movement query blocks run in the middle of a command or of a policy, so the compiler accepts only what its allowlist names. A handler only checks: it reads with SELECT … INTO, assigns NEW and raises errors; it writes no table, runs no EXECUTE, CALL, SET or cursor, and no ASSERT (a session setting can switch ASSERT off: use IF … THEN RAISE). Every other head and every function it calls is a query function: LANGUAGE sql, a string body of exactly one SELECT, SET search_path = '' and no other SET option except the session settings a scope set function, a dimension value function or a policy function pins, at their pinned values (sql.head-settings). They read only qualified tables of kinds, adopted tables and views of the model, and call only query functions of the model, simetra.current_user_id(), generated functions that read, the listed provider functions of the project's profile (a function of another profile, such as auth.uid() on postgres, is sql.provider-function-foreign) and builtins of the head allowlist: pure functions without session, connection or request state. Of the session they read only current_setting('request.jwt.claims', …) with the name as a plain literal. A verbatim policy expression has no such settings, so it never reads the session time zone: write now() AT TIME ZONE '<zone>' before a conversion to date, time, timetz or timestamp, and a date literal in ISO form. In a view or a policy a builtin is written as pg_catalog.<name>. Move a write into a command of the object or a TypeScript hook.",
+      uk: "Функції модулів видів, обробники підписок, функції множини скоупу, функції значень вимірів доступу й блоки запиту рухів виконуються посеред команди чи політики, тож компілятор приймає лише те, що називає його дозвільний перелік. Обробник лише перевіряє: читає через SELECT … INTO, присвоює NEW і кидає помилки; він не пише таблиць, не виконує EXECUTE, CALL, SET, курсорів і ASSERT (ASSERT вимикає налаштування сесії: пишіть IF … THEN RAISE). Кожна інша голова й кожна функція, яку вона кличе, — функція-запит: LANGUAGE sql, рядкове тіло рівно з одного SELECT, SET search_path = '' і жодної іншої опції SET, крім налаштувань сесії, які фіксує функція множини, функція значень виміру чи функція політики, у їхніх зафіксованих значеннях (sql.head-settings). Вони читають лише кваліфіковані таблиці видів, прийняті таблиці й подання моделі та кличуть лише функції-запити моделі, simetra.current_user_id(), згенеровані функції, що читають, поіменні функції провайдера профілю проєкту (функція іншого профілю, як-от auth.uid() на postgres, — sql.provider-function-foreign) і вбудовані з переліку голови: чисті функції без стану сесії, з'єднання й запиту. Зі стану сесії вони читають лише current_setting('request.jwt.claims', …) з назвою голим літералом. Дослівний вираз політики таких налаштувань не має, тож ніколи не читає часової зони сесії: пишіть now() AT TIME ZONE '<зона>' перед перетворенням у date, time, timetz чи timestamp, а літерал дати — у формі ISO. У поданні чи політиці вбудовану пишуть як pg_catalog.<ім'я>. Перенесіть запис у команду об'єкта чи TypeScript-хук.",
     },
   },
   "sql.domain-check-not-allowed": {
