@@ -66,22 +66,14 @@ const at = { name: "p_at", type: "timestamp with time zone" }
 const from = { name: "p_from", type: "timestamp with time zone" }
 const to = { name: "p_to", type: "timestamp with time zone" }
 
-describe("publicRead and storage buckets contracts", () => {
-  it("access contracts carry publicRead and storage buckets", async () => {
+describe("publicRead contracts", () => {
+  it("access contracts carry publicRead", async () => {
     const entries = scopedProject2()
     const cp = catalog("Counterparty", { scope: "org", publicRead: "anon" })
     entries["catalogs/Counterparty/Counterparty.meta.json"] = cp
-    Object.assign(entries["project.meta.json"] as object, {
-      storageBuckets: [
-        { bucket: "b-files", scopeKind: "user" },
-        { bucket: "a-files", scopeKind: "org" },
-      ],
-    })
     const result = await compile(metaFiles(entries))
     expectClean(result, { allow: ["rights.scope-kind-unread"] })
     const model = result.model!
-    const id = (name: string) =>
-      model.scopeKinds.find((kind) => kind.name === name)!.id
     const counterpartyId = model.objects.find(
       (o) => o.name === "Counterparty"
     )!.id
@@ -90,10 +82,6 @@ describe("publicRead and storage buckets contracts", () => {
         .filter((a) => a.objectId === counterpartyId)
         .map((a) => a.publicRead)
     ).toEqual([["anonymous", "user"]])
-    expect(model.contracts.storageBuckets).toEqual([
-      { bucket: "a-files", scopeKindId: id("org") },
-      { bucket: "b-files", scopeKindId: id("user") },
-    ])
   })
 })
 

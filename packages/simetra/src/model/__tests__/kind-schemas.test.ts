@@ -576,8 +576,17 @@ describe("projectSchema", () => {
       accessDimensions: [],
       membershipSources: [],
       assignmentSources: [],
-      storageBuckets: [],
     })
+  })
+
+  it("refuses the removed storageBuckets field of a project file", () => {
+    const result = projectSchema.safeParse({
+      name: "Demo",
+      database: { provider: "supabase" },
+      storageBuckets: [{ bucket: "files", scopeKind: "org" }],
+    })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues[0]?.code).toBe("unrecognized_keys")
   })
 
   it("accepts title, locale, schema and snake_case naming", () => {

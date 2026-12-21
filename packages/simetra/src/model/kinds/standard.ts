@@ -143,8 +143,6 @@ export type ReferenceRole =
   | "customTable.scopeColumn"
   | "object.scope"
   | "scopeKind.root"
-  /** Вид скоупу в `project.storageBuckets[].scopeKind`. */
-  | "storage.scopeKind"
   /** Об'єкт чи роль у `project.selfSignUpAccepted` (прийняття самореєстрації). */
   | "selfSignUp.accepted"
   /** Об'єкт-джерело підписки на подію. */

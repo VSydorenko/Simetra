@@ -747,8 +747,6 @@ export interface Contracts {
   predefinedSeeds: PredefinedSeedContract[]
   /** За `table.schema`, далі `table.name`: кожна таблиця виду з RLS. */
   access: AccessContract[]
-  /** За `bucket`: вид скоупу вказано id, бо ім'я виду може змінитися. */
-  storageBuckets: { bucket: string; scopeKindId: string }[]
   /** За `subscriptionId`. */
   eventSubscriptions: EventSubscriptionContract[]
   /** За `objectId`, далі за таблицею: основна й кожна ТЧ — окремі записи. */
@@ -1352,11 +1350,7 @@ export function buildContracts(
   elementChecks: ModelStageResult["elementChecks"],
   project: Pick<
     Project,
-    | "scopeKinds"
-    | "storageBuckets"
-    | "defaultSchema"
-    | "database"
-    | "primaryDataLanguage"
+    "scopeKinds" | "defaultSchema" | "database" | "primaryDataLanguage"
   >,
   access: readonly AccessContract[],
   eventSubscriptions: readonly EventSubscriptionContract[],
@@ -1420,16 +1414,6 @@ export function buildContracts(
     numbering: numberingContracts(objects, physical, style, numberings),
     predefinedSeeds: predefinedSeedContracts(objects, physical, style, project),
     access: [...access],
-    storageBuckets: project.storageBuckets
-      .map(({ bucket, scopeKind }) => ({
-        bucket,
-        // Існування виду стереже стадія 2: до контрактів доходить лише модель
-        // без помилок.
-        scopeKindId: must(
-          project.scopeKinds.find((k) => k.name === scopeKind)?.id
-        ),
-      }))
-      .sort((a, b) => compareStrings(a.bucket, b.bucket)),
     eventSubscriptions: [...eventSubscriptions],
     personalData: personalDataContracts(objects, physical),
     ...withUsers(usersContractOf(objects, physical)),
