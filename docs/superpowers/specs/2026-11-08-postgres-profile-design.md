@@ -535,6 +535,12 @@ TRIGGER`) теж вимагає власника таблиці, тож той �
 
 FK з «Користувачів» на `better_auth."user"` немає (як С8 для Supabase).
 
+Облікові записи прийнятої бази Supabase приходять у `better_auth."user"`
+імпортом зі збереженим UUID, без паролів; перший вхід — неявною прив'язкою
+соціального входу чи кодом на пошту, з охоронцем прив'язки —
+[маршрут прийнятої бази Supabase](2026-12-21-supabase-postgres-route-design.md) §5.3–§5.4
+([ADR-0179](../../adr/0179-account-import-without-passwords.md)).
+
 ### 4.4 Claims із сесії
 
 Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Сесія й claims».
@@ -873,6 +879,9 @@ FileStore = {
 - Адаптер PostgREST лишається кодом T4 для профілю `supabase` (платформна
   спека §8.2). Рядок ПП2 «PostgREST лишається адаптером, доступним і в
   `postgres` як перехідний» знімається поправкою (§13).
+- Серверні шляхи прийнятої бази через PostgREST і `service_role` — зовнішні
+  клієнти оператора ([ADR-0160](../../adr/0160-external-writer-outside-project.md)),
+  а не механізм платформи: [маршрут прийнятої бази Supabase](2026-12-21-supabase-postgres-route-design.md) §5.1.
 
 ## 10. Стек розробки й CI
 
