@@ -13,7 +13,8 @@ services:
     # міткою образу `simetra.stack-files-hash`: так мітку має й образ, зібраний
     # у CI поза compose. Скрипт старту звіряє її на кожному контейнері стека
     build:
-      context: .
+      context: ../postgres
+      target: stack
       args:
         SIMETRA_STACK_FILES_HASH: ${SIMETRA_STACK_FILES_HASH:-}
     image: simetra-pg/postgres:17.12

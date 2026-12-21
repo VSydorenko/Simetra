@@ -28,7 +28,7 @@ export async function createDevUser(o) {
   const connectionString = withAuthOptions(o.dsn)
   // Та сама перевірка, що в designer, з тим самим рядком, з яким далі
   // відкривається пул: хост — до з'єднання, ознака — каталогом самої бази
-  runSimetra(["dev-check"], connectionString)
+  await runSimetra(["dev-check"], connectionString)
   const pool = new pg.Pool({
     connectionString,
     max: 2,

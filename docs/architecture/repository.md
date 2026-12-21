@@ -43,7 +43,7 @@ dev-залежність. Устрій — [designer.md](designer.md).
 | `examples/reference/` | синтетичний референсний домен: метадані (`metadata/`), очікувані результати прийому (`accepted/`); на ньому стоять тести компілятора, рендера, звірки й скіла |
 | `legacy/` | заморожений прототип: читати можна, збирати, тестувати й імпортувати — ні (`AGENTS.md`, «Target architecture vs. the prototype») |
 | `supabase/` | конфіг локального стека Supabase і набір базового стану провайдера для `pnpm test:db` (запуск лише через `pnpm db:start` / `db:stop`) |
-| `docker/` | файли compose-стека профілю `postgres` (`postgres-stack/`, для DB-тестів (`pnpm test:db:pg`); запуск лише через `pnpm db:pg:*`) і пін образу Centrifugo `centrifugo-image.txt`, який читають стенди тестів, demo та e2e: самого Centrifugo у стеках немає |
+| `docker/` | Dockerfile образу Postgres профілю `postgres` (`postgres/`: стадія `profile` — образ, який публікують, стадія `stack` — для стека), файли compose-стека профілю (`postgres-stack/`, для DB-тестів (`pnpm test:db:pg`); запуск лише через `pnpm db:pg:*`) і пін образу Centrifugo `centrifugo-image.txt`, який читають стенди тестів, demo та e2e: самого Centrifugo у стеках немає |
 | `scripts/` | службові скрипти репо, зокрема гард якорів документації |
 | `docs/` | BRD, ROADMAP, спеки й плани (`superpowers/`), дослідження (`research/`), ця тека |
 | `.agents/skills/`, `.claude/` | харнес агентів **розробки платформи**; скілів для споживачів тут немає |

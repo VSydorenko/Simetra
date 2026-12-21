@@ -217,37 +217,116 @@ describe("Better Auth config (host-template.md «Сесія й claims»)", () =>
     [true, undefined],
     [false, { error: "email_not_verified" }],
     [undefined, { error: "email_not_verified" }],
+    ["false" as unknown as boolean, { error: "email_not_verified" }],
   ])(
-    "validateUserInfo on create with emailVerified %s gives %j",
+    "validateUserInfo on create with emailVerified %j gives %j",
     async (emailVerified, expected) => {
       for (const method of ["oauth", "email-otp", "anonymous"]) {
         expect(
-          await options.user.validateUserInfo({
-            user: { emailVerified },
-            source: {
-              action: "create-user",
-              method,
-              oauth: { providerId: "google" },
+          await options.user.validateUserInfo(
+            {
+              user: { emailVerified },
+              source: {
+                action: "create-user",
+                method,
+                oauth: { providerId: "google" },
+              },
             },
-          })
+            linkContext([])
+          )
         ).toEqual(expected)
       }
     }
   )
 
-  it("validateUserInfo leaves sign-in and account linking to the library", async () => {
-    for (const action of ["sign-in", "link-account"] as const) {
-      expect(
-        await options.user.validateUserInfo({
-          user: { emailVerified: false },
+  // Охоронець читає облікові записи користувача з контексту маршруту
+  const linkContext = (providers: string[]) =>
+    ({
+      context: {
+        internalAdapter: {
+          findAccounts: () =>
+            Promise.resolve(providers.map((providerId) => ({ providerId }))),
+        },
+      },
+    }) as never
+
+  it("validateUserInfo leaves sign-in to the library", async () => {
+    expect(
+      await options.user.validateUserInfo(
+        {
+          user: { id: "u", emailVerified: false },
           source: {
-            action,
+            action: "sign-in",
             method: "oauth",
             oauth: { providerId: "google" },
           },
-        })
-      ).toBeUndefined()
+        },
+        linkContext(["google"])
+      )
+    ).toBeUndefined()
+  })
+
+  it.each([
+    ["google", [], undefined],
+    ["google", ["credential"], undefined],
+    ["google", ["google"], "oauth_provider_already_linked"],
+    ["github", ["google"], undefined],
+  ])(
+    "validateUserInfo on link-account to %s with accounts %j gives %s",
+    async (providerId, accounts, code) => {
+      const result = await options.user.validateUserInfo(
+        {
+          user: { id: "u", emailVerified: true },
+          source: {
+            action: "link-account",
+            method: "oauth",
+            oauth: { providerId },
+          },
+        },
+        linkContext(accounts)
+      )
+      expect(result?.error).toBe(code)
     }
+  )
+
+  // Бібліотека перевіряє адресу провайдера лише на істинність, а мапер Google
+  // передає `email_verified` як є: рядок "false" пройшов би (спека §6)
+  it.each([
+    [false, { providerId: "google" }],
+    ["false" as unknown as boolean, { providerId: "google" }],
+    [undefined, { providerId: "google" }],
+    ["false" as unknown as boolean, undefined],
+  ])(
+    "validateUserInfo refuses link-account with emailVerified %j (oauth %j)",
+    async (emailVerified, oauth) => {
+      const result = await options.user.validateUserInfo(
+        {
+          user: { id: "u", emailVerified },
+          source: { action: "link-account", method: "oauth", oauth },
+        },
+        linkContext([])
+      )
+      expect(result).toEqual({
+        error: "email_not_verified",
+        errorDescription: expect.stringContaining("(email_not_verified)"),
+      })
+    }
+  )
+
+  it("validateUserInfo fails closed when link-account carries no user id", async () => {
+    await expect(
+      options.user.validateUserInfo(
+        {
+          user: { emailVerified: true },
+          source: {
+            action: "link-account",
+            method: "oauth",
+            oauth: { providerId: "google" },
+          },
+        },
+        linkContext(["google"])
+      )
+    ).rejects.toThrow("link-account without a user id")
   })
 
   it("runs background tasks through the template defer", () => {

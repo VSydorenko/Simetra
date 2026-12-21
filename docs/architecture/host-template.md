@@ -123,6 +123,19 @@ Claims у базу T3 серіалізує одним `claimsText` (брендо
 службовим claims з `act`, `pin`, анонімністю чи обома ключами разом
 ([спека ключів](../superpowers/specs/2026-12-11-m9-principal-keys-design.md) §5.4).
 
+**Неявна прив'язка** (Better Auth 1.7.12, `account.accountLinking` шаблон не
+задає, `trustedProviders` порожній): соціальний вхід з email наявного
+користувача без облікового запису цього провайдера прив'язується лише коли
+email провайдера перевірений і локальний `emailVerified` — `true`, інакше
+відмова; невідомий email за закритої реєстрації — відмова, користувача немає.
+Код на пошту входить наявним користувачем і за закритої реєстрації. Так
+входить користувач, імпортований з Supabase
+([спека маршруту](../superpowers/specs/2026-12-21-supabase-postgres-route-design.md) §5.4):
+без транспорту листів — Google. **Охоронець** (`user.validateUserInfo`, дія
+`link-account`) відмовляє, коли користувач уже має обліковий запис того самого
+`providerId`: код `oauth_provider_already_linked` і подія
+`host.oauth-link-refused` без значень.
+
 **Розробка** (`packages/create-simetra-app/template/scripts/`). Сесія
 розробника — та сама сесія Better Auth; користувача заводить `dev-user.mjs`
 власним екземпляром Better Auth з дозволеною реєстрацією після `simetra
@@ -210,6 +223,7 @@ dev-check` над тим самим DSN ([глосарій](../GLOSSARY.md) «Б
 | `host.deferred` | `error` | збій відкладеного завдання `defer` |
 | `host.signals-key` | `warn` | ключі сигналів у перехідній фазі чи з вадою (`attributes.problem`) |
 | `host.route-error` | `error` | помилка збігу маршруту під SSR |
+| `host.oauth-link-refused` | `warn` | охоронець прив'язки відмовив: користувач уже має обліковий запис цього провайдера (`attributes.provider_id`) |
 
 Виклик інструмента агента — подія `agent.call` (опція `diagnostics` MCP-входу;
 типово `defaultSink`).
@@ -242,6 +256,11 @@ production задайте обидві змінні.
 - `createRequire`, `import()` з нелітеральним аргументом, імпорт `scripts/` і
   тестового входу designer у `src/` — помилка; пакет оракула й
   `simetra/*/testing` заборонені всьому шаблону;
+- `template/no-outside-import` (локальний плагін `eslint.config.js`, код
+  `template.outside-import`): відносний специфікатор, що виходить за теку
+  шаблону, — помилка в `import`, `export … from`, `import()` з літералом,
+  `import x = require()`. Рядкові шляхи (`globalSetup`, `readFileSync`) правило
+  не бачить;
 - `no-console` — помилка в `src/server/**`, `src/server.ts`, `src/router.tsx`:
   подію пише `journal().host(…)`. Винятки — файл `src/server/mail-dev.ts`
   (dev-лист у термінал) і рядок гідратації `router.tsx`. Та сама заборона в

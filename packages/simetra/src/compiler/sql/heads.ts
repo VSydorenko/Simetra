@@ -5,6 +5,7 @@ import {
   PROVIDER_FUNCTIONS,
   isObjectOrigin,
   type CustomTable,
+  type DatabaseProvider,
   type PhysicalSnapshot,
   type PhysicalTable,
   HEAD_READABLE_SETTINGS,
@@ -39,6 +40,7 @@ import {
   type ReferencedName,
 } from "./dependencies"
 import { routineBody } from "./function-body"
+import { foreignProviderFunctions } from "./provider-foreign"
 import { relationNameText, type SqlParser } from "./parse"
 import {
   directScopeSetCall,
@@ -79,6 +81,39 @@ export interface HeadFinding {
   detail?: string
 }
 
+/**
+ * Діагностика знахідки голови: виклик функції сесії іншого профілю —
+ * `sql.provider-function-foreign` з правилом профілю, решта —
+ * `sql.head-not-allowed` (спека маршруту §5.5).
+ */
+export function headDiagnostic(
+  file: string,
+  head: string,
+  line: number,
+  finding: HeadFinding,
+  foreign: ReadonlyMap<string, DatabaseProvider>
+): Diagnostic {
+  const profile =
+    finding.construct === "call" && finding.detail !== undefined
+      ? foreign.get(finding.detail)
+      : undefined
+  return profile !== undefined
+    ? diagnostic("sql.provider-function-foreign", file, "", {
+        unit: head,
+        function: finding.detail!,
+        profile,
+        chain: finding.chain.join(ARROW),
+        line,
+      })
+    : diagnostic("sql.head-not-allowed", file, "", {
+        head,
+        chain: finding.chain.join(ARROW),
+        construct: finding.construct,
+        ...(finding.detail === undefined ? {} : { detail: finding.detail }),
+        line,
+      })
+}
+
 /** Прямий виклик дослівної функції множини виду (`sql.scope-set-direct-call`). */
 export interface HeadScopeSetCall {
   chain: readonly string[]
@@ -113,6 +148,8 @@ export interface HeadScope {
   readable: ReadonlyMap<string, PhysicalTable>
   expressions: ReadonlyMap<string, readonly DeclaredExpression[]>
   trusted: ReadonlySet<string>
+  /** Функції сесії іншого профілю з їхнім профілем (`foreignProviderFunctions`). */
+  foreign: ReadonlyMap<string, DatabaseProvider>
   scopeSets: ScopeSetFunctions
   builtins: ReadonlySet<string>
   wrappers: ReadonlyMap<string, string>
@@ -194,6 +231,7 @@ export function headScope(
         .map((f) => `${f.schema}.${f.name}`),
       ...PROVIDER_FUNCTIONS[project.database.provider],
     ]),
+    foreign: foreignProviderFunctions(project.database.provider),
     scopeSets: verbatimScopeSetFunctions(project),
     // Позитивний перелік, а не «загальний мінус виключення»: нова
     // вбудована загального переліку не стає дозволеною в голові сама.
@@ -1809,15 +1847,7 @@ export function checkHeads(
   ) => {
     found.push(...scopeSetDiagnostics(judgement, file, line))
     for (const finding of judgement.findings) {
-      found.push(
-        diagnostic("sql.head-not-allowed", file, "", {
-          head,
-          chain: finding.chain.join(ARROW),
-          construct: finding.construct,
-          ...(finding.detail === undefined ? {} : { detail: finding.detail }),
-          line,
-        })
-      )
+      found.push(headDiagnostic(file, head, line, finding, scope.foreign))
     }
   }
   for (const unit of units) {

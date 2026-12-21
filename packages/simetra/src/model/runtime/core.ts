@@ -26,6 +26,13 @@ export const COMMAND_CORE_ERRORS = {
     // Тригер стану мови (Р-B2-4): незмінні колонки, переходи стану, видалення.
     languageState: "language-state",
   },
+  // Провізія нової ідентичності до наявного недійсного користувача (спека
+  // користувачів §5): `errcode` класу платформи, який визнає `sqlstateOf`.
+  userInvalid: {
+    errcode: "SF002",
+    message: "user.invalid",
+    provision: "provision",
+  },
   context: {
     errcode: "42501",
     message: "command.context",

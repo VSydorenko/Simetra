@@ -2,6 +2,7 @@
 // сесія інстансом фабрики застосунку на пулі ідентичності перевіреної бази,
 // без відкритих шляхів `/sign-up` і `/sign-in/*`.
 import { randomBytes } from "node:crypto"
+import { writeAccount } from "../accounts/write-account"
 import {
   type TestingAuthContext,
   type TestingAuthFactory,
@@ -62,27 +63,17 @@ export function createTestUser(
 ): Promise<TestUser> {
   const password = o.password ?? randomBytes(18).toString("base64url")
   return withAuthContext(db.urls.auth, o.auth, async (ctx) => {
-    const now = new Date()
-    // `internalAdapter.createUser` за `validateUserInfo` вимагає контексту
-    // endpoint-а, якого вхід без імпорту Better Auth не відкриє;
-    // email — нижнім регістром, як його зберігає `createUser`
-    const user = await ctx.adapter.create({
-      model: "user",
-      data: {
+    // Запис — єдиним ядром (спека маршруту §5.2): користувач і credential-
+    // обліковий запис однією транзакцією адаптера, без хуків застосунку
+    return {
+      ...(await writeAccount(ctx, {
+        email: o.email,
         name: o.name ?? o.email,
-        email: o.email.toLowerCase(),
         emailVerified: true,
-        createdAt: now,
-        updatedAt: now,
-      },
-    })
-    await ctx.internalAdapter.linkAccount({
-      userId: user.id,
-      providerId: "credential",
-      accountId: user.id,
-      password: await ctx.password.hash(password),
-    })
-    return { id: user.id, email: user.email, password }
+        password,
+      })),
+      password,
+    }
   })
 }
 

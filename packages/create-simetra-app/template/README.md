@@ -44,6 +44,8 @@ The files in `test/` name the demo objects: delete or adapt them in your copy.
 
 ## Development database
 
+`pnpm dev` starts the dev server with `.env.dev` loaded, the file `pnpm db:dev up` writes; `pnpm dev-user` and `pnpm test:db` read it the same way.
+
 The quickest way is the development stack: `pnpm db:dev up`, then `pnpm db:setup`
 (see `docs/dev-stack.md`; what a cluster must offer is in
 `docs/cluster-requirements.md`). The rest of this section describes `db:setup`
@@ -69,6 +71,11 @@ of `simetra apply --allow` (for example `drift,delete:Client.legacy`):
 SIMETRA_DB_SETUP_ALLOW=drift pnpm db:setup
 ```
 
+`pnpm test:db` reads `.env.dev` (`pnpm db:dev up && pnpm db:setup`) and needs
+`SIMETRA_SUPERUSER_DATABASE_URL` and the `SIMETRA_*_DEV_PASSWORD` variables;
+`SIMETRA_TEST_TAG` is optional. Without them it refuses with
+`template.test-env-missing` or `template.test-env-invalid`.
+
 ## Refuse a write from a `beforeWrite` hook
 
 A hook refuses a write with `ctx.reject(code, { path? })`. The client gets
@@ -86,6 +93,25 @@ beforeWrite({ ctx, draft }) {
 The error carries no message and no row data: the client maps `reason` to its
 own text. An exception thrown from a hook is not a refusal: the client gets
 `command.internal` and the exception goes to the log.
+
+## First sign-in of an imported user
+
+Accounts imported with `pnpm accounts:import --file <path>`, with
+`SIMETRA_AUTH_DATABASE_URL` set (the
+route from Supabase is in the `simetra-adoption` skill) have no password.
+The user signs in in one of two ways:
+
+- **Google, with implicit linking.** The first Google sign-in links to the
+  imported account when Google reports the email as verified and the imported
+  account is marked `emailVerified`. An unverified account is refused, and so
+  is an email that is not in the users when sign-up is closed
+  (`SIMETRA_SIGN_UP`). A user who already has a Google account never gets a
+  second one: the sign-in is refused with `oauth_provider_already_linked`.
+- **An email code.** It needs a mail transport; without one the host does not
+  offer this method, so production without a transport has Google only.
+
+The accounts file holds personal data: do not commit it, and delete it after
+the import.
 
 ## Sign-in limit in end-to-end tests
 

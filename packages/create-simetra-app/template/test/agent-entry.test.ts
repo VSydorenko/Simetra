@@ -20,9 +20,18 @@ import { agentOauthKeyEnv } from "./agent-oauth-keys"
 
 const ORIGIN = "https://app.test"
 const RESOURCE = `${ORIGIN}/mcp`
-const runtimeCatalog = runtimeCatalogSchema.parse(generatedCatalog)
+// Прапорець видів скоупу задає кожен кейс, а не метадані шаблону: каталог
+// з `generated/` лише дає форму, тож тест однаковий з видом скоупу в шаблоні й без
+const catalogWith = (scopeKinds: boolean) => ({
+  ...runtimeCatalogSchema.parse(generatedCatalog),
+  scopeKinds,
+})
 
-function entryOver(catalog?: (real: AgentToolCatalog) => AgentToolCatalog) {
+function entryOver(
+  catalog?: (real: AgentToolCatalog) => AgentToolCatalog,
+  scopeKinds = false
+) {
+  const runtimeCatalog = catalogWith(scopeKinds)
   const runtime: Record<string, unknown> = {
     catalog: runtimeCatalog,
     withRequest: () => runtime,
@@ -68,6 +77,39 @@ describe("MCP entry paths", () => {
     ["/", false],
   ])("%s goes to the MCP entry: %s", (path, expected) => {
     expect(isAgentEntryPath(path)).toBe(expected)
+  })
+})
+
+// Адаптер вимагає закріплення в токені за прапорцем каталогу рантайму
+describe("the pin rule of the MCP entry", () => {
+  const callDescribe = (entry: ReturnType<typeof entryOver>) =>
+    entry.fetch(
+      new Request(RESOURCE, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer t",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "describe", arguments: {} },
+        }),
+      })
+    )
+
+  it("scopeKinds false: a token without a pin is accepted", async () => {
+    const response = await callDescribe(entryOver(undefined, false))
+    expect(response.status).toBe(200)
+    await response.text()
+  })
+
+  it("scopeKinds true: a token without a pin is refused with 401", async () => {
+    const response = await callDescribe(entryOver(undefined, true))
+    expect(response.status).toBe(401)
+    await response.text()
   })
 })
 

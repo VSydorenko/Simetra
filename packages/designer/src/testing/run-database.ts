@@ -25,6 +25,7 @@ import {
   buildPlan,
   executePlan,
   identityGrantSql,
+  POSTGRES_AUTH_SCHEMAS,
   PROVIDER_SHADOW_TEMPLATES,
 } from "simetra/schema"
 import { readMetadataDir } from "../io/metadata-dir"
@@ -321,8 +322,10 @@ function migrateIdentity(
 /**
  * Prepares the run template once per test run (Vitest `globalSetup`): a new
  * database from the provider's shadow template, flagged as a development
- * database, with the Better Auth schema migrated by the application's `auth`
- * factory and the model of `project` (the metadata directory, as the CLI
+ * database, with every schema of the auth role (`POSTGRES_AUTH_SCHEMAS`, as
+ * `roles` creates them) owned by that role, the Better Auth schema migrated by
+ * the application's `auth` factory (the other schemas stay empty: their tables
+ * are the application's code) and the model of `project` (the metadata directory, as the CLI
  * `--dir`) applied as `simetra_owner`; then sealed as a template. `adminUrl`
  * is a superuser of the development cluster on its maintenance database, which
  * must carry the development flag. Throws {@link TestingError}:
@@ -358,9 +361,11 @@ export async function prepareRunTemplate(o: {
       await restrictConnect(admin, name)
       await withClient(runDatabaseDsn(o.adminUrl, name), async (su) => {
         await assertDevelopmentDatabase(su)
-        await su.query(
-          `CREATE SCHEMA ${quoteIdent(IDENTITY.schema)} AUTHORIZATION ${quoteIdent(AUTH_ROLE)}`
-        )
+        // Усі схеми ролі auth — як `roles`: перелік один, з платформи
+        for (const schema of POSTGRES_AUTH_SCHEMAS)
+          await su.query(
+            `CREATE SCHEMA ${quoteIdent(schema)} AUTHORIZATION ${quoteIdent(AUTH_ROLE)}`
+          )
         await migrateIdentity(urls.auth, o.auth)
         const grants = identityGrantSql(OWNER, IDENTITY)
         await su.query(grants.usage)

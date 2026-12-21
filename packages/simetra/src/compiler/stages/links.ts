@@ -23,6 +23,7 @@ import {
   checkDefaultPrivilegesExecute,
   type DeclaredFunction,
 } from "../sql/declarations"
+import { qualifiedName } from "../sql/identity"
 import { selectOfCall } from "../sql/select-of-call"
 import { checkDefinerReads } from "../sql/definer-reads"
 import { checkGeneratedCalls } from "../sql/function-body"
@@ -386,7 +387,7 @@ function wrappedCall(node: Record<string, unknown>): unknown {
   const select = sublink.subselect?.SelectStmt
   if (
     selectOfCall(select) !==
-    `${CURRENT_USER_FUNCTION.schema}.${CURRENT_USER_FUNCTION.name}`
+    qualifiedName(CURRENT_USER_FUNCTION.schema, CURRENT_USER_FUNCTION.name)
   ) {
     return undefined
   }

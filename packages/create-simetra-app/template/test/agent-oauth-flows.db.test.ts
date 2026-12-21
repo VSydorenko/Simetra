@@ -43,7 +43,7 @@ const LOOPBACK = "http://localhost:53123/callback"
 const DAY_MS = 86_400_000
 
 beforeAll(async () => {
-  stand = await startStand("aoflow")
+  stand = await startStand()
   stand.docs.set(
     "/claude.ai/oauth/claude-code-client-metadata",
     JSON.stringify(fixture("claude-code"))

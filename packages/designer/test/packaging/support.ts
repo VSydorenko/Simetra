@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
 import {
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -10,10 +11,17 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
+import pg from "pg"
+import { stackUrl } from "../../../../scripts/db-stack.mjs"
+import { runObjectPatterns, runTag } from "../../../simetra/test/db/connection"
+import { setupFor } from "../../../simetra/test/db/stack-guard"
 
 export const exec = promisify(execFile)
 
 export const REPO = resolve(import.meta.dirname, "../../../..")
+
+/** Шаблон застосунку, який копіює `create-simetra-app`. */
+export const TEMPLATE = join(REPO, "packages/create-simetra-app/template")
 
 const temps: string[] = []
 
@@ -162,12 +170,69 @@ export async function installConsumer(
 // процесам свої `npm_config_*` і `pnpm_config_*` (теку workspace,
 // налаштування репо). pnpm споживача мусить читати лише налаштування його
 // власного кореня; `PNPM_HOME` — машинне, не репо, тож лишається
-function consumerEnv(): NodeJS.ProcessEnv {
+export function consumerEnv(): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(process.env).filter(
       ([k]) => !/^(npm_|pnpm_(?!home$))/i.test(k)
     )
   )
+}
+
+/**
+ * Проєкт зі шаблону, встановлений із tarball-ів: копія `template/` у
+ * тимчасовій теці поза репо, `simetra` і `@simetrajs/designer` — із
+ * tarball-ів, решта — з реєстру. Це єдина трансформація шаблону: збірка з
+ * tarball-ів і гейт копії беруть саме її, тож гейт перевіряє той самий
+ * проєкт, що збирається. Копія не бере залежностей, виходу збірки й `.env*`
+ * робочого дерева: інакше проєкт ішов би на чужих модулях чи на базі
+ * розробника, а не на тому, що отримає споживач.
+ */
+export async function installTemplate(tarballs: {
+  simetra: string
+  designer: string
+}): Promise<string> {
+  const dir = await tempDir("simetra-template-")
+  await cp(TEMPLATE, dir, {
+    recursive: true,
+    filter: (source) =>
+      !/\/(node_modules|dist|\.output|\.nitro|\.tanstack|\.env[^/]*)$/.test(
+        source
+      ),
+  })
+
+  const manifestPath = join(dir, "package.json")
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
+    dependencies: Record<string, string>
+    devDependencies: Record<string, string>
+  }
+  manifest.dependencies.simetra = `file:${tarballs.simetra}`
+  manifest.devDependencies["@simetrajs/designer"] = `file:${tarballs.designer}`
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2))
+
+  // Налаштування репо, що впливають на збірку (обхід #8139: нижня межа
+  // Rolldown і Vite), без списку пакетів workspace; `simetra` — і для
+  // залежності designer на нього, якої в реєстрі ще немає
+  const workspace = (await readFile(join(REPO, "pnpm-workspace.yaml"), "utf8"))
+    .replace(/^packages:\n(?: {2}- .*\n)+/m, "")
+    .replace(
+      /^overrides:\n/m,
+      `overrides:\n  simetra: "file:${tarballs.simetra}"\n`
+    )
+  // Без `protobufjs: false` установка споживача падає з
+  // `ERR_PNPM_IGNORED_BUILDS` (centrifuge тягне protobufjs): запис у
+  // робочу область сценарію має зберегти правило, а не лише файл
+  if (!/^allowBuilds:\n(?: {2}\S.*\n)*? {2}protobufjs: false$/m.test(workspace))
+    throw new Error(
+      "the workspace of the template copy lost `allowBuilds: protobufjs: false` of the repo pnpm-workspace.yaml"
+    )
+  await writeFile(join(dir, "pnpm-workspace.yaml"), workspace)
+
+  await exec("pnpm", ["install", "--no-frozen-lockfile"], {
+    cwd: dir,
+    env: consumerEnv(),
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  return dir
 }
 
 /**
@@ -222,4 +287,48 @@ export function packageRoots(
     roots[pkg] = [...found].sort()
   }
   return roots
+}
+
+/** Запит суперкористувачем до бази обслуговування стека postgres прогону. */
+export async function stackAdmin(sql: string): Promise<pg.QueryResultRow[]> {
+  const client = new pg.Client({
+    connectionString: stackUrl("postgres", "postgres", "postgres"),
+  })
+  await client.connect()
+  try {
+    return (await client.query(sql)).rows
+  } finally {
+    await client.end()
+  }
+}
+
+/** Бази з тегом цього прогону, за абеткою. */
+export async function runDatabases(): Promise<string[]> {
+  const pattern = runObjectPatterns(runTag()).databases
+  return (await stackAdmin("SELECT datname FROM pg_database ORDER BY 1"))
+    .map((r) => r.datname as string)
+    .filter((name) => pattern.test(name))
+}
+
+/**
+ * Сторож пулу для файлу пакування, якому потрібна база: вільний стек
+ * postgres, тег прогону в env (дочірні процеси успадковують його в
+ * `PGAPPNAME`) і звірка стека наприкінці. Звільнення спершу видаляє бази
+ * лише свого тегу — дочірній процес, убитий тайм-аутом, не дійде до свого
+ * прибирання, — а чужі лишки називає звірка сторожа.
+ */
+export async function guardStack(): Promise<() => Promise<void>> {
+  const release = await setupFor("postgres")()
+  return async () => {
+    try {
+      for (const name of await runDatabases()) {
+        await stackAdmin(
+          `ALTER DATABASE "${name}" WITH IS_TEMPLATE false ALLOW_CONNECTIONS true`
+        )
+        await stackAdmin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
+      }
+    } finally {
+      await release()
+    }
+  }
 }

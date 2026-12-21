@@ -19,8 +19,9 @@ export default defineConfig({
           name: "db",
           include: ["test/**/*.db.test.ts", "src/**/*.db.test.ts"],
           exclude: ["**/node_modules/**"],
-          // Стеків postgres на машині кілька (ADR-0124), вільний бере той самий сторож, що й у `simetra`
-          globalSetup: ["../../simetra/test/db/stack-guard.postgres.ts"],
+          // Зв'язка шаблону з базою розробника (`.env.dev`); у монорепо ці
+          // файли запускає проєкт `db` пакета create-simetra-app під сторожем пулу
+          globalSetup: ["./test/global-setup.ts"],
           fileParallelism: false,
         },
       },

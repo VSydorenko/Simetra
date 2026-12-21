@@ -885,13 +885,29 @@ describe("@simetrajs/designer", () => {
     const files = await listPackedFiles(tarballs.designer)
     expect(files).toContain("dist/testing/index.js")
     expect(files).toContain("dist/testing/index.d.ts")
+    expect(files).toContain("dist/accounts/index.js")
+    expect(files).toContain("dist/accounts/index.d.ts")
     const m = await readPackedManifest(tarballs.designer)
     expect(Object.keys(m.exports as object)).toEqual([
       "./testing",
+      "./accounts",
       // Без явного subpath `exports` закрив би `package.json` для
       // `require.resolve` скриптів шаблону (`simetraBin`)
       "./package.json",
     ])
+  })
+
+  it("imports the accounts entry from the tarball", async () => {
+    const { stdout } = await exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        'const a = await import("@simetrajs/designer/accounts"); console.log([typeof a.importAccounts, typeof a.parseAccountsFile, typeof a.writeAccount].join())',
+      ],
+      { cwd: consumer }
+    )
+    expect(stdout.trim()).toBe("function,function,undefined")
   })
 
   // Тести `init` нижче йдуть по черзі над тим самим проєктом споживача

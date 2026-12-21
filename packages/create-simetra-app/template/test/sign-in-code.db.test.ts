@@ -1,22 +1,13 @@
 import { createHash } from "node:crypto"
+import type { RunDatabase } from "@simetrajs/designer/testing"
 import { betterAuth } from "better-auth"
-import { getMigrations } from "better-auth/db/migration"
 import pg from "pg"
-import { ensurePostgresCluster, type PostgresClusterSet } from "simetra/schema"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
-import { createApplyDatabase } from "../../../designer/src/schema-engine"
-import {
-  dropTaggedCluster,
-  prepareStackIdentity,
-  roleUrl,
-  setTestPasswords,
-  taggedClusterSet,
-  testSuperuserUrl,
-} from "../../../simetra/test/support"
 import { authSchemaOptions, withAuthOptions } from "../scripts/auth-options.mjs"
 import { authOptions } from "../src/server/auth"
 import type { AuthSettings } from "../src/server/config"
 import type { MailMessage, MailTransport } from "../src/server/mail"
+import { asAdmin, openRunDatabase } from "./run-database"
 
 /**
  * Слот надсилання коду входу (Р-D5-6, І-2…І-6). DB-рівень, бо слот — це
@@ -24,12 +15,6 @@ import type { MailMessage, MailTransport } from "../src/server/mail"
  * прибирання прострочених рядків робить справжній Better Auth: усе це є лише
  * в Postgres. Запити йдуть через `auth.handler`, як від браузера.
  */
-function withDatabaseName(dsn: string, database: string): string {
-  const url = new URL(dsn)
-  url.pathname = `/${database}`
-  return url.toString()
-}
-
 const ORIGIN = "http://localhost:3000"
 const SECRET = "simetra-sign-in-code-test-secret-0123456789"
 const SEND = "/email-otp/send-verification-otp"
@@ -43,7 +28,7 @@ const CODE_ONLY: AuthSettings = {
   providers: [],
 }
 
-let set: PostgresClusterSet
+let db: RunDatabase | undefined
 let pool: pg.Pool
 let auth: ReturnType<typeof createAuth>
 const sent: MailMessage[] = []
@@ -76,17 +61,8 @@ function createAuth() {
   })
 }
 
-async function superuser<T>(fn: (client: pg.Client) => Promise<T>): Promise<T> {
-  const client = new pg.Client({
-    connectionString: withDatabaseName(testSuperuserUrl(), set.database),
-  })
-  await client.connect()
-  try {
-    return await fn(client)
-  } finally {
-    await client.end()
-  }
-}
+const superuser = <T>(fn: (client: pg.Client) => Promise<T>): Promise<T> =>
+  asAdmin(db!.name, fn)
 
 // Ліміт плагіна за IP (3 на хвилину, реальний час) спрацьовує раніше слота й
 // теж дає `429`; новий IP на кожен запит лишає перевірці лише слот на адресу
@@ -163,46 +139,16 @@ const identifiers = (like: string) =>
   )
 
 beforeAll(async () => {
-  set = taggedClusterSet("sgncod")
-  const url = testSuperuserUrl()
-  const result = await ensurePostgresCluster(
-    createApplyDatabase({ readOnly: false }),
-    {
-      maintenance: { url: withDatabaseName(url, "postgres") },
-      target: { url: withDatabaseName(url, set.database) },
-      template: { url: withDatabaseName(url, set.template) },
-    },
-    set
-  )
-  if (!result.ok)
-    throw new Error(`roles refused: ${result.error.map((d) => d.code)}`)
-  await setTestPasswords(set)
-  const authUrl = roleUrl(set, set.auth)
-  // Міграція за опціями скрипта, як у `db-setup`: та сама форма схеми
-  await prepareStackIdentity({
-    authUrl,
-    auth: set.auth,
-    migrate: async (dsn) => {
-      const migrationPool = new pg.Pool({
-        connectionString: withAuthOptions(dsn),
-      })
-      try {
-        const { runMigrations } = await getMigrations(
-          authSchemaOptions(migrationPool, { origin: ORIGIN, secret: SECRET })
-        )
-        await runMigrations()
-      } finally {
-        await migrationPool.end()
-      }
-    },
-  })
-  pool = new pg.Pool({ connectionString: withAuthOptions(authUrl) })
+  // Схема Better Auth — з шаблону прогону, мігрованого за опціями скрипта,
+  // як у `db-setup`: та сама форма схеми
+  db = await openRunDatabase()
+  pool = new pg.Pool({ connectionString: withAuthOptions(db.urls.auth) })
   auth = createAuth()
 }, 120_000)
 
 afterAll(async () => {
   await pool?.end()
-  if (set !== undefined) await dropTaggedCluster(set)
+  await db?.drop()
 }, 60_000)
 
 beforeEach(() => {

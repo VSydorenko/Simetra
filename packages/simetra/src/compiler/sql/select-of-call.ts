@@ -1,6 +1,8 @@
 // Єдина форма С9: підзапит над викликом без аргументів. Три судді (`links`,
 // `isActor`, `setAtom`) читають лише цей предикат, щоб форма не розходилася.
 
+import { qualifiedName } from "./identity"
+
 type Fields = readonly { String?: { sval?: string } }[] | undefined
 
 // Дозвільні переліки ключів: решта (`FROM`, `WHERE`, `HAVING`, `LIMIT`,
@@ -22,7 +24,11 @@ const CALL_KEYS: ReadonlySet<string> = new Set([
 const names = (fields: Fields): (string | undefined)[] =>
   (fields ?? []).map((f) => f.String?.sval)
 
-/** Кваліфікований виклик без аргументів і модифікаторів: `схема.ім'я`. */
+/**
+ * Кваліфікований виклик без аргументів і модифікаторів: `qualifiedName`
+ * схеми й імені. Склеєні без лапок частини злили б `public."x.f"` з
+ * `"public.x".f`, і атом однієї функції зарахувався б іншій.
+ */
 export function nullaryCall(value: unknown): string | undefined {
   const call = (value as { FuncCall?: Record<string, unknown> } | null)
     ?.FuncCall
@@ -35,12 +41,12 @@ export function nullaryCall(value: unknown): string | undefined {
   ) {
     return undefined
   }
-  return parts.join(".")
+  return qualifiedName(...(parts as string[]))
 }
 
 /**
  * `SELECT <схема>.<ім'я>() [AS <псевдонім>]` і нічого більше: некорельований
- * `InitPlan` над функцією без аргументів. Повертає `схема.ім'я` чи
+ * `InitPlan` над функцією без аргументів. Повертає `qualifiedName` функції чи
  * `undefined`. Тип підзапиту (`EXPR_SUBLINK`, `ANY_SUBLINK`…) перевіряє
  * викликач.
  */
