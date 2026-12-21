@@ -51,21 +51,22 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 
 ### 5.2 Межа T0 і T4
 
-`data/store/filter.ts` стану ядра не тримає: колатор приходить параметром, `CoreLimits` не читається. До T4 його прив'язують лише код `DataError` і дві мемоїзації.
+`data/store/filter.ts` стану ядра не тримає: колатор приходить параметром, `CoreLimits` не читається. До T4 його прив'язують код `DataError`, тип рядка `Values` і дві мемоїзації. T0 бере рядок як `Readonly<Record<string, unknown>>`.
 
 | Частина `data/store/filter.ts` | Де живе | Причина |
 | --- | --- | --- |
 | `fieldInfoOf`, `filterCollator` | T0 | вхід обчислювача |
-| `kindOf`, `canonical`, `compareText`, `compareDecimal`, `compareValues`, `operand`, `condition`, `compileNode` | T0, не експортуються | чисті функції |
+| `kindOf`, `canonical`, `compareText`, `compareDecimal`, `compareValues`, `operand`, `condition`, `compileNode` | T0, не експортуються | чисті функції; `kindOf` не називає `Json`, `RichText` і `Raw`: таблиця не пускає їх до порівняння |
 | `compileFilter` | T0, без мемоїзації | викликач сам тримає скомпільовану умову |
 | `compareRows` | T0 | ділить з умовою `canonical` і `compareValues`; інакше публічними стали б вони |
 | `allows`, `sortable` | прибрано | таблиця §5.1 |
 | `WeakMap` `infos` | прибрано | ядро вже тримає `ObjectState.info`; `receiver.ts` бере його |
 | `checkKnown` і `data.unsupported-predicate` | T4 | код каналу T4 |
-| `WeakMap` `compiled` | T4 | сигнали судять той самий фільтр на кожен рядок |
-| `checkFilterBudget`, `nullableOf` | T4 | потрібні лише keyset-умові вікна |
+| `evaluateFilter` і `WeakMap` `compiled` | T4 | сигнали судять той самий фільтр на кожен рядок |
+| `checkFilterBudget` | T4 | keyset-умова вікна; межа перед `checkKnown` |
+| `nullableOf` | T4 | потрібна лише keyset-умові вікна |
 
-T0 відмовляє на невідоме поле, оператор чи вузол так само, як будівник T3: `command.invalid` зі шляхом. T4 перевіряє невідоме раніше й дає `data.unsupported-predicate`. Реекспорту T0 з `data/store/filter.ts` немає.
+T0 відмовляє на невідоме поле, оператор чи вузол так само, як будівник T3: `command.invalid` зі шляхом. Порядок у T4: мемоїзована умова → `checkFilterBudget` → `checkKnown` (`data.unsupported-predicate`) → `compileFilter` T0. Межа йде першою, бо `checkKnown` рекурсивний і власної межі не має. Реекспорту T0 з `data/store/filter.ts` немає.
 
 T0 лишається без залежностей: `Intl` і `TextEncoder` — глобалі стандарту, а не Node API чи пакети.
 
@@ -78,7 +79,7 @@ visible(values) // на кожному малюванні
 ```
 
 - **Лист.** `VisibleWhen` — підмножина `Filter`: логічне ім'я реквізиту й скаляр JSON.
-- **Рядок.** Значення — у логічній формі рядка картки, як їх дає кодек поля. Текст, якого кодек не прийняв, у рядок не потрапляє.
+- **Рядок.** Значення — у логічній формі рядка картки: перерахування — ім'я, а не мітка бази. `CardDraft.values` тримає й сирий текст, який кодек відхилив. Для такого поля UI-3 передає підтверджене значення рядка. Інакше `BigInt` кинув би виняток на малюванні, а `Integer` порівняв би `NaN`.
 - **`NULL`.** Логіка тризначна, як у SQL. Невизначений результат — `false`, тобто елемент сховано. Відсутнє поле — `NULL`.
 - **Відмови.** Усі — при компіляції, `CommandFailure` `command.invalid` з `path` від `where`; виклик на рядку в логічній формі не відмовляє. Дозвіл оператора й тип літерала раніше перевіряє UI-2.
 - **Лінивий реквізит.** Умова за ним — відмова `reason: "lazy"`, як у будівника. Для `visibleWhen` ту саму межу ставить діагностика UI-2 — зразок `rights.carrier-lazy`. До дочитування значення невідоме, і елемент блимав би.
@@ -89,8 +90,9 @@ visible(values) // на кожному малюванні
 | --- | --- | --- |
 | База й JS обирають ті самі рядки й однаково відмовляють | тест рівності; до генерованих фільтрів додано повний перебір «реквізит фікстури × оператор» | споживач оминає таблицю: T3 чи обчислювач дозволяє `lt` для пари |
 | Таблиця відповідає §5.1 | юніт-тест T0 з буквальними очікуваннями для кожного `FilterFieldType`, пари й масиву | клітинка таблиці змінена; тест рівності цього не бачить, бо змінюються обидві сторони |
-| Другої таблиці немає | тест за формою коду: поза власником жоден production-файл `simetra` і `@simetrajs/designer`, що бере з T0 `Filter`, `FilterCondition`, `FilterOperator`, `FILTER_OPERATORS` чи `OrderBy`, не містить літералів `"Json"`, `"RichText"`, `"Bytes"`, `"Raw"` | у `read-filter.ts` повернено перевірку типу |
+| Другої таблиці немає | тест за формою коду: поза власником (`model/runtime/filter-operators.ts`) жоден production-файл `simetra` і `@simetrajs/designer`, що бере з T0 `Filter`, `FilterCondition`, `FilterOperator`, `FILTER_OPERATORS` чи `OrderBy`, не містить літералів `"Json"`, `"RichText"`, `"Bytes"`, `"Raw"` | у `read-filter.ts` повернено перевірку типу |
 | T4 дає `data.unsupported-predicate` на невідоме | наявні `errors-properties.test.ts`, `data-error-what.test.ts` | прибрано `checkKnown` |
+| Межа фільтра перевіряється до невідомого | юніт-тест T4: фільтр понад межу глибини з невідомим полем дає `command.invalid`, `where` | `checkKnown` стоїть перед `checkFilterBudget` |
 
 Тест форми — не лінт: конфіг лінту змінює UI-12 (#853).
 
@@ -98,7 +100,10 @@ visible(values) // на кожному малюванні
 
 - `docs/architecture/data-read.md` «Запит читання» — правило операторів за типом і власник таблиці.
 - `docs/architecture/client-data.md` «Предикати» — обчислювач у T0, у T4 лише код невідомого й мемоїзація.
-- [Модель інтерфейсу](2026-11-26-ui-model-design.md) — поправка лінії інтерфейсу. У §5.1 «Умова видимості» замість «де його бере UI-3, вирішують UI-3 і лінія даних клієнта» — «його дає `simetra/model` (`compileFilter`)». У §5.2 додається діагностика: `visibleWhen` називає реквізит з `load: "lazy"`.
+- [Модель інтерфейсу](2026-11-26-ui-model-design.md) — поправки вносить лінія інтерфейсу:
+  - §5.3 «Умова видимості»: обчислювач дає `simetra/model` (`compileFilter`); хост застосовує скомпільовану умову на кожному малюванні;
+  - §5.2, дві діагностики `visibleWhen`: оператор не дозволений для типу реквізиту (`filterOperatorAllowed`); реквізит має `load: "lazy"`;
+  - §3: UI-2 і UI-3 залежать від #908.
 
 ## 6. Безпека й цілісність даних
 
