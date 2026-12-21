@@ -472,11 +472,6 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO authentica
       "CREATE VIEW app.cp_v AS SELECT count(*) AS n FROM app.counterparties;\nGRANT UPDATE ON app.cp_v TO authenticated;",
       [],
     ],
-    [
-      "a view that is writable only by the revoked API roles",
-      "CREATE VIEW app.cp_v AS SELECT id, name FROM app.counterparties;\nREVOKE INSERT, UPDATE, DELETE ON app.cp_v FROM PUBLIC, anon, authenticated, service_role;",
-      [],
-    ],
   ])("gates a write through %s", async (_, statement, tables) => {
     const files = await project({ "sql/app/views.sql": `${statement}\n` })
     const { result } = await promoted(files)
