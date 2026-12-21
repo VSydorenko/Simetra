@@ -184,15 +184,19 @@ export async function handleFileUpload(request: Request): Promise<Response> {
     if (contentType === undefined || !limits.mediaTypes.includes(contentType)) {
       return routeRefusal(request, 415, "file-type-not-allowed")
     }
+    // Одне правило резерву (Ф2): заявлений `Content-Length` — розмір спроби,
+    // і резерв буфера, і межа `put` беруться від нього; тіло, довше за
+    // заявлене, `put` відкидає як `too-large`. Без довжини — `maxBytes`
     const length = request.headers.get("content-length")
-    if (length !== null && /^\d+$/.test(length)) {
-      if (Number(length) > limits.maxBytes)
-        return routeRefusal(request, 413, "file-too-large")
-    }
+    const declared =
+      length !== null && /^\d+$/.test(length) ? Number(length) : undefined
+    if (declared !== undefined && declared > limits.maxBytes)
+      return routeRefusal(request, 413, "file-too-large")
+    const bound = declared ?? limits.maxBytes
 
     const release = await reserveUpload(
       guard.claims.sub,
-      uploadPeakBytes(limits.maxBytes)
+      uploadPeakBytes(bound)
     )
     if (release === undefined) {
       // 503 `routeRefusal` не журналює: подію тиску дає сам маршрут
@@ -248,7 +252,7 @@ export async function handleFileUpload(request: Request): Promise<Response> {
         try {
           ;({ size } = await store.put(key, guarded.readable, {
             contentType,
-            maxBytes: limits.maxBytes,
+            maxBytes: bound,
             instance: limits.instance,
           }))
         } catch (error) {

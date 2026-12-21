@@ -648,18 +648,52 @@ describe("upload: host limits (І13)", () => {
     expect((await first).status).toBe(201)
   })
 
-  it("reserves twice maxBytes of the buffer budget per upload", async () => {
+  it("reserves twice maxBytes of the buffer budget for an upload without Content-Length", async () => {
     // Два піки по 2 × MAX не вміщаються в 3 × MAX; два по 1 × MAX вмістилися б
     vi.stubEnv("SIMETRA_FILES_BUFFER_BUDGET_BYTES", String(3 * MAX))
     sessionsByCookie()
     const held = heldStore()
     fileStore.mockReturnValue(held)
-    const first = fetch(upload())
+    const request = upload()
+    // Передумова: тіло-масив не дає `Request` заголовка довжини
+    expect(request.headers.get("content-length")).toBeNull()
+    const first = fetch(request)
     await until(() => held.gates.length === 1)
     const second = await fetch(upload({ headers: asUser2 }))
     expect(second.status).toBe(503)
     held.gates[0]!()
     expect((await first).status).toBe(201)
+  })
+
+  it("reserves twice the declared Content-Length, not maxBytes (Ф2)", async () => {
+    // Бюджет 30: два піки по 2 × 4 = 8 вміщаються, два по 2 × MAX = 20 — ні
+    vi.stubEnv("SIMETRA_FILES_BUFFER_BUDGET_BYTES", "30")
+    sessionsByCookie()
+    const held = heldStore()
+    fileStore.mockReturnValue(held)
+    const first = fetch(upload({ headers: { "content-length": "4" } }))
+    await until(() => held.gates.length === 1)
+    const second = await fetch(
+      upload({ headers: { ...asUser2, "content-length": "4" } })
+    )
+    expect(second.status).toBe(201)
+    held.gates[0]!()
+    expect((await first).status).toBe(201)
+  })
+
+  it("bounds put by the declared Content-Length: a longer body is 413, no bytes (Ф2)", async () => {
+    // Тіло 8 байтів ≤ maxBytes 10, але довше за заявлені 4
+    const response = await fetch(
+      upload({
+        body: new Uint8Array(8),
+        headers: { "content-length": "4" },
+      })
+    )
+    expect(response.status).toBe(413)
+    expect(await response.json()).toMatchObject({ reason: "file-too-large" })
+    expect(store.calls.put).toMatchObject([{ maxBytes: 4 }])
+    expect(store.objects.size).toBe(0)
+    expect(attachFile).not.toHaveBeenCalled()
   })
 
   it("keeps the slot until put settles, not until the window timer", async () => {
