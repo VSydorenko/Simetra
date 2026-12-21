@@ -1254,42 +1254,22 @@ describe("vitest configs", () => {
     }
   )
 
-  // Проєкт `db` — стек postgres, `db-supabase` — Supabase, `bench` simetra
-  // лишається на Supabase, `bench` designer (поріг злиття сигналів) — на
-  // postgres; решта проєктів із сторожем — помилка конфігу
+  // Проєкт `db` і `bench` designer (поріг злиття сигналів) — стек postgres;
+  // решта проєктів із сторожем — помилка конфігу
   it.each([
     ["simetra/db", "postgres"],
-    ["simetra/db-supabase", "supabase"],
-    ["simetra/bench", "supabase"],
     ["designer/db", "postgres"],
-    ["designer/db-supabase", "supabase"],
     ["designer/bench", "postgres"],
   ] as const)("DB project %s runs on the %s stack", (name, stack) => {
     expect(project(name).stack).toBe(stack)
   })
 
-  // Файл ішов би двічі за `test:db` і `test:db:supabase`, якби обидва проєкти
-  // його брали; єдиний виняток — шлях переривання (нижче)
-  it.each(["simetra", "designer"])(
-    "%s: db and db-supabase share no file except interrupt",
-    (pkg) => {
-      const supabase = new Set(project(`${pkg}/db-supabase`).files)
-      const shared = project(`${pkg}/db`).files.filter((f) => supabase.has(f))
-      expect(shared).toEqual(
-        pkg === "simetra" ? ["test/db/interrupt.db.test.ts"] : []
-      )
-    }
-  )
-
-  // Шлях guard і прибиральника переривання — на кожному стеку рівно раз
-  it("interrupt.db.test.ts runs once on each stack", () => {
+  // Шлях guard і прибиральника переривання
+  it("interrupt.db.test.ts runs once", () => {
     const interrupt = "test/db/interrupt.db.test.ts"
-    const on = (stack: string) =>
-      projects
-        .filter((p) => p.stack === stack && p.files.includes(interrupt))
-        .map((p) => p.name)
-    expect(on("supabase")).toEqual(["simetra/db-supabase"])
-    expect(on("postgres")).toEqual(["simetra/db"])
+    expect(
+      projects.filter((p) => p.files.includes(interrupt)).map((p) => p.name)
+    ).toEqual(["simetra/db"])
   })
 
   // Проєкт без stack-guard ішов би на стек без замка й без звірки
@@ -1300,16 +1280,7 @@ describe("vitest configs", () => {
           .filter(({ path }) => basename(path).startsWith("stack-guard"))
           .map(({ name }) => name)
       )
-    ).toEqual(
-      new Set([
-        "simetra/db",
-        "simetra/db-supabase",
-        "simetra/bench",
-        "designer/db",
-        "designer/db-supabase",
-        "designer/bench",
-      ])
-    )
+    ).toEqual(new Set(["simetra/db", "designer/db", "designer/bench"]))
   })
 })
 

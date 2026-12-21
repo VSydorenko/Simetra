@@ -20,8 +20,7 @@ import { seedWrites, writesModel } from "./rights-write.support"
  *
  * Роль команд — через `SET LOCAL ROLE` у `commandAs`: перемикання судить
  * `session_user` (суперкористувач стека на адресі тестів), тож гранту
- * членства власнику не треба. Кейси сервісної ролі провайдера —
- * `rights-write.supabase.db.test.ts`.
+ * членства власнику не треба.
  */
 
 /**

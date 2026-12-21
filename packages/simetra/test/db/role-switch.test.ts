@@ -180,15 +180,6 @@ const ROLE_SWITCH_EXCEPTIONS: Exception[] = [
   ].map((file) => ({ file, reason: EXPECTED_SQL })),
   // DB-тести, прив'язані до стека
   {
-    file: "packages/designer/src/schema-engine/__tests__/execute-plan.supabase.db.test.ts",
-    reason: "ALTER ROLE … SET role of API_LOGIN: a Supabase regression",
-  },
-  {
-    file: "packages/simetra/test/db/subscriptions.supabase.db.test.ts",
-    reason:
-      "APP_ROLE, AUTH_SERVICE_ROLE: roles of the Supabase provider (§10.5)",
-  },
-  {
     file: "packages/designer/src/__tests__/roles-tool.postgres.db.test.ts",
     reason:
       "the roles tool on a tagged cluster (ПГ-2a): its check reads as the superuser, a database-level SET role is the case under test, and a login role reaches a request role only by SET ROLE",

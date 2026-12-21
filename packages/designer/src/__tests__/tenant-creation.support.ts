@@ -428,9 +428,7 @@ export function heldTargets(
 }
 
 /**
- * Кейси створення тенанта портом `port`: те саме тіло йде прямим портом
- * (`tenant-creation.db.test.ts`) і через пулер Supavisor
- * (`tenant-creation.supabase.db.test.ts`).
+ * Кейси створення тенанта портом `port` (`tenant-creation.db.test.ts`).
  */
 export function throughCases(target: Targets, port: Port): void {
   let a!: Env

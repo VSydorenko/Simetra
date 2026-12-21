@@ -320,10 +320,9 @@ export const deltaLine = (effect: "allow" | "deny") => ({
 })
 
 /**
- * Кейси команд адміністрування над пулом `poolOf`: те саме тіло йде прямим
- * портом (`rights-admin-commands.db.test.ts`) і через пулер Supavisor
- * (`rights-admin-commands.supabase.db.test.ts`). Ціль і пули відкривають
- * хуки файлу; тут вони — з `target` на старті блоку.
+ * Кейси команд адміністрування над пулом `poolOf`
+ * (`rights-admin-commands.db.test.ts`). Ціль і пули відкривають хуки файлу;
+ * тут вони — з `target` на старті блоку.
  */
 export function commandsCases(
   target: { env: () => Env; pools: () => Pools },
