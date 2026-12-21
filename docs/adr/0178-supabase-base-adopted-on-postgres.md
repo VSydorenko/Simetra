@@ -12,7 +12,7 @@ ADR-0117 заморозив профіль `supabase` і відклав прий
 ## Decision
 
 - Прийнята база Supabase приймається одразу на профіль `postgres`; профіль `supabase` лишається замороженим, ремонту перед прийомом немає.
-- Кожна поверхня Supabase має одне закрите правило переходу (спека маршруту §5.1): облікові записи → імпорт у Better Auth зі збереженим UUID; зовнішні ключі на `auth.users` → на «Користувачів»; `auth.uid()` → `(select simetra.current_user_id())`; `auth.jwt()` і `auth.role()` — без відповідника; `service_role` і PostgREST — зовнішні клієнти оператора (ADR-0160); Storage → порт файлів; Realtime `broadcast_changes` → прибирається.
+- Кожна поверхня Supabase має одне закрите правило переходу (спека маршруту §5.1): облікові записи → імпорт у Better Auth зі збереженим UUID; зовнішні ключі на `auth.users` → на «Користувачів»; `auth.uid()` → `(select simetra.current_user_id())`; `auth.jwt()` — без відповідника; `auth.role()` — за значенням (`authenticated` і `anon` — перевірка `current_user_id()`, `service_role` — без відповідника); `service_role` і PostgREST — зовнішні клієнти оператора (ADR-0160); Storage → порт файлів; Realtime `broadcast_changes` → прибирається.
 - Платформа не дає шимів поверхонь Supabase: ні `auth.uid()` у `postgres`, ні схеми `auth`, ні моста PostgREST.
 - Канонічний порядок прийому: ролі й міграція Better Auth → метадані платформи (проєкт і «Користувачі») → імпорт облікових записів → схема застосунку з дампу → `introspect`.
 

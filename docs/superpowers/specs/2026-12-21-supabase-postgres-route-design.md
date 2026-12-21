@@ -40,7 +40,7 @@ Supabase. Після роботи оператор має порядок кро�
 | Блок | Обсяг | Готово, коли | Залежить від |
 | --- | --- | --- | --- |
 | М1 Ядро запису облікового запису | модуль ядра в `@simetrajs/designer` (§5.2); `createTestUser` переходить на нього | `createTestUser` пише лише через ядро; тест-сторож: рядок `better_auth."user"` у `packages/designer/src` створює лише ядро; unit і DB-тести ядра §5.2 зелені | — |
-| М2 Імпорт облікових записів | `importAccounts` (§5.3), вхід `@simetrajs/designer/accounts`, скрипт шаблону `import-accounts.mjs` у `packages/create-simetra-app/template/scripts` | DB-тести §5.3 зелені на стеку `postgres` з таблицею справжньої міграції Better Auth | М1 (`writeAccount`) |
+| М2 Імпорт облікових записів | `importAccounts` (§5.3), вхід `@simetrajs/designer/accounts`, скрипт шаблону `import-accounts.mjs` у `packages/create-simetra-app/template/scripts` | DB-тести §5.3 зелені на стеку `postgres` з таблицею справжньої міграції Better Auth | М1 (`writeAccount`, перевірка id) |
 | М3 Охоронець прив'язки | `user.validateUserInfo` шаблону відмовляє прив'язці другого облікового запису провайдера (§5.4) | DB-тести §5.4 зелені, зокрема через `/sign-in/social` для імпортованого користувача | М2 (імпортований рядок у тестах) |
 | М4 Діагностика функції сесії іншого профілю | компілятор: виклик функції провайдера, якої профіль не має, — власний код із заміною (§5.5) | unit-тести §5.5 зелені; мутація перевірки — червоний тест | — |
 | М5 Документи маршруту | скіл `simetra-adoption` (розділ маршруту, запит вибірки облікових записів), документ шаблону про перший вхід, [Шаблон host-а](../../architecture/host-template.md) «Сесія й claims» | `doc anchors` і `doc lint` чисті; запит вибірки скілу називає лише поля `ImportedAccount` | М2, М3, М4 |
@@ -50,6 +50,7 @@ Supabase. Після роботи оператор має порядок кро�
 | Інтерфейс | Вид | Блок-власник | Споживачі | Де визначено |
 | --- | --- | --- | --- | --- |
 | `writeAccount` (внутрішній модуль designer) | API | М1 | `createTestUser`, `importAccounts` | §5.2 |
+| перевірка id облікового запису (функція модуля ядра) | API | М1 | `importAccounts` (передперевірка) | §5.2 |
 | `importAccounts`, `ImportedAccount`, `AccountImportReport` | API (`@simetrajs/designer/accounts`) | М2 | скрипт шаблону, тести | §5.3 |
 | файл облікових записів (JSON Lines, схема `ImportedAccount`) | формат файлу | М2 | оператор, запит вибірки скілу | §5.3 |
 | `import-accounts.mjs` у `packages/create-simetra-app/template/scripts` | CLI шаблону | М2 | оператор | §5.3 |
@@ -130,8 +131,9 @@ devDependency designer).
 Правила:
 
 - `email` пишеться нижнім регістром.
-- Заданий `id` — UUID версій 1–5 (шаблон, з яким Better Auth 1.7.12 за
-  `generateId: "uuid"` приймає явний id, `@better-auth/core`
+- Заданий `id` — UUID версій 1–5 з варіантом RFC 9562 (`[89ab]` у 17-му
+  символі): той самий регулярний вираз, з яким Better Auth 1.7.12 за
+  `generateId: "uuid"` приймає явний id (`@better-auth/core`
   `dist/db/adapter/get-id-field.mjs`); інакше відмова
   `accounts.id-not-accepted` до будь-якого запису. Перевірка — експортована
   функція модуля, нею ж користується передперевірка імпорту (§5.3).
@@ -142,7 +144,10 @@ devDependency designer).
   Усередині — лише адаптер транзакції `trx`: `trx.create` рядка `user` з
   `forceAllowId`, звірка збереженого id із заданим, `trx.create` рядка
   `account` (`providerId: "credential"`, `accountId` і `userId` — id
-  користувача, хеш) для пароля, `trx.delete` рядка `user` для `deleted`.
+  користувача, хеш, `createdAt` і `updatedAt` — поточний час: у Better Auth
+  1.7.12 `account.updatedAt` не має типового значення, а колонка міграції
+  — `NOT NULL`; ту саму форму пише `internalAdapter.linkAccount`) для
+  пароля, `trx.delete` рядка `user` для `deleted`.
   `ctx.internalAdapter` усередині не кличеться: він бере адаптер зі сховища
   `AsyncLocalStorage`, яке ставить лише `runWithTransaction`, тож писав би
   іншим з'єднанням пулу (`@better-auth/core@1.7.12`
@@ -161,7 +166,8 @@ devDependency designer).
 
 Коди `accounts.id-not-accepted` і `accounts.id-not-kept` належать ядру.
 
-**Тести.** Unit: id поза версіями 1–5 (версії 7 і нульовий UUID) —
+**Тести.** Unit: id поза версіями 1–5 (версії 7, нульовий UUID і UUID
+версії 4 з варіантом поза `[89ab]`) —
 `accounts.id-not-accepted`, адаптер не викликано; адаптер транзакції, що
 повертає інший id, — `accounts.id-not-kept`, і рядок `account` не
 писався; email у верхньому регістрі пишеться нижнім. DB: `createTestUser`
@@ -244,7 +250,9 @@ Auth застосунку на пулі `simetra_auth` (як фабрика те
    email.
 6. `deleted: true` — облікового запису немає, рядок «Користувачів» є з
    `invalid`, а рядок даних із зовнішнім ключем на цей UUID вставляється;
-   повтор — той самий стан. Обрив, вставлений після запису рядка
+   повтор — той самий стан. Рядок, імпортований раніше як `written`, у
+   повторі з `deleted: true` — облікового запису немає, рядок
+   «Користувачів» з `invalid`, у звіті `deleted`. Обрив, вставлений після запису рядка
    `deleted` у транзакції, не лишає рядка `better_auth."user"`.
 7. Файл з полем `encrypted_password` і файл з рядком, що не є JSON, —
    `accounts.file-invalid`; повідомлення не містить байтів рядка (ні
@@ -304,8 +312,9 @@ Auth застосунку на пулі `simetra_auth` (як фабрика те
 `sql.provider-function-foreign` замість загальних
 `sql.expression-call-not-allowed` (вираз), `sql.head-not-allowed`
 (конструкція `call` голови, `compiler/sql/heads.ts`) і
-`sql.function-body-statement` (гілка `dynamicText` тіла,
-`compiler/sql/command-context.ts`).
+`sql.function-body-statement` (гілка `dynamicText` тіла:
+`bodyStatementProblem` у `compiler/sql/function-body.ts`, предикат виклику
+— `compiler/sql/command-context.ts`).
 Повідомлення називає функцію й профіль; підказка — правило рядка
 таблиці §5.1: для `auth.uid()` — `(select simetra.current_user_id())`;
 для `auth.role()` — розбір за значенням, і `'service_role'` не заміняється
@@ -317,7 +326,10 @@ Auth застосунку на пулі `simetra_auth` (як фабрика те
 
 **Тести** (unit): `auth.uid()` у політиці, у голові функції політики й у
 тілі plpgsql на `postgres` — `sql.provider-function-foreign` з підказкою;
-підказка для `auth.role()` називає випадок `'service_role'`;
+підказка для `auth.role()` називає випадок `'service_role'`; тексти
+підказок `sql.expression-call-not-allowed` і `sql.head-not-allowed` не
+наводять функцій `PROVIDER_FUNCTIONS` без застереження про профіль (підказка
+`sql.function-body-statement` їх не називає й не змінюється);
 той самий SQL на `supabase` — без цієї діагностики; функція з
 `PROVIDER_FUNCTIONS` поза переліком іншого профілю — загальний код.
 
