@@ -127,7 +127,7 @@ function globalReferences(scope: Scope.Scope, names: Set<string>) {
 const noDirectNetwork = rule(
   {
     network:
-      'The global "{{name}}" is used in interface code. Interface code gets and changes data only through the data core; own loading bypasses it and shows a skeleton after the data. Fix: read with useRow or useRows and write with useMutation from "simetra/data/react" (simetra/no-direct-network).',
+      'The global "{{name}}" is used in interface code. Interface code gets and changes data only through the data core; own loading bypasses it and shows a skeleton after the data. Fix: read with useRow or useRows and write with the writer of useWriter from "simetra/data/react" (simetra/no-direct-network).',
   },
   (report, context) => ({
     Program(program) {
@@ -205,7 +205,7 @@ const forbiddenImport = (
 
 const noDbDriver = forbiddenImport(
   /^(?:pg|pg-.+|postgres|@neondatabase\/.+|@vercel\/postgres|@electric-sql\/pglite|slonik)(?:\/.*)?$/u,
-  '"{{source}}" is a database driver. Only the server code that owns the connection pool imports a driver; `import type` is allowed. Fix: in interface code use the hooks of "simetra/data/react", or move the code to the server files (simetra/no-db-driver).',
+  '"{{source}}" is a database driver. Only the server code that owns the connection pool imports a driver; `import type` is allowed. Fix: remove the import and reach the database through the server runtime that owns the pool; interface code uses the hooks of "simetra/data/react" (simetra/no-db-driver).',
   { allowTypes: true }
 )
 
@@ -216,7 +216,7 @@ const noServerEntry = forbiddenImport(
 
 const noTestingEntry = forbiddenImport(
   /^simetra\/[^/]+\/testing(?:\/.*)?$/u,
-  '"{{source}}" is a testing entry. Application code never imports simetra/*/testing. Fix: import the production entry of the same tier, or move the code into a test file where this rule is off (simetra/no-testing-entry).'
+  '"{{source}}" is a testing entry. Application code never imports simetra/*/testing. Fix: import the production entry of the same tier, for example "simetra/data" instead of "simetra/data/testing" (simetra/no-testing-entry).'
 )
 
 // Форми коду
@@ -231,7 +231,7 @@ const attributeSelector = (name: string) =>
 const noUseOptimistic = rule(
   {
     optimistic:
-      'useOptimistic is used. Only the data core shows an optimistic value, so it stays consistent with the confirmed data. Fix: declare a `predict` policy for the mutation and run it with useMutation from "simetra/data/react" (simetra/no-use-optimistic).',
+      'useOptimistic is used. Only the data core shows an optimistic value, so it stays consistent with the confirmed data. Fix: write with the writer of useWriter from "simetra/data/react" and show the progress with useMutation or the row state, never an unconfirmed value (simetra/no-use-optimistic).',
   },
   (report) => {
     const hit = (node: AstNode | undefined, computed?: boolean) => {

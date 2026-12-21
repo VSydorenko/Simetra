@@ -237,8 +237,20 @@ describe("simetraInterface", () => {
   })
 
   it("judges neither ignored files nor files outside `files`", async () => {
-    for (const file of ["src/ui/__tests__/x.tsx", "src/server/x.tsx"])
+    // `__tests__` теки списку бачить лише блок `list`: плагіна там немає
+    for (const file of [
+      "src/ui/__tests__/x.tsx",
+      "src/ui/list/__tests__/x.tsx",
+      "src/server/x.tsx",
+    ])
       expect(await refusals("export const a = Math.random()", file)).toEqual([])
+  })
+
+  it("takes `files` alone", async () => {
+    const bare = linter(...simetraInterface({ files: ["src/ui/**"] }))
+    expect(await refusals("export const a = Math.random()", UI, bare)).toEqual([
+      "simetra/no-math-random",
+    ])
   })
 
   it("lets the plugin enable one rule next to the whole set", async () => {
