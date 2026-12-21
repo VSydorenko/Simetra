@@ -3,13 +3,22 @@ import { resolve } from "node:path"
 import { promisify } from "node:util"
 import pg from "pg"
 import { describe, expect, it, vi } from "vitest"
-import { withSessionOptions } from "../../../simetra/test/support"
+import {
+  authLoginRole,
+  withSessionOptions,
+} from "../../../simetra/test/support"
 import { createApplyDatabase } from "../schema-engine"
 import {
   assertDevelopmentDatabase,
   developmentApplyDatabase,
 } from "../testing/development"
-import { markDevelopmentDatabase, withCopy } from "./support/db"
+import {
+  asSuperuser,
+  markDevelopmentDatabase,
+  query,
+  withCopy,
+  withRuntimeLogin,
+} from "./support/db"
 
 // DB-рівень: ознаку судить каталог самої бази (`pg_db_role_setting`), а
 // підробку `options=-c` (спека тестового входу §3) приймає лише справжній сервер
@@ -101,6 +110,55 @@ describe("development database check", () => {
       })
       expect((await devCheck(url)).code).toBe(0)
       expect(await applyBody(url)).toBe("body")
+    })
+  })
+
+  // Налаштування ролі (`ALTER ROLE … SET`) діє на сесії так само, як ознака,
+  // але ставить його не оператор бази: оракул — `setrole = 0` запиту
+  // `DEVELOPMENT_DATABASE_SQL`. Роль тегована, у формі ролі входу auth
+  // профілю: спільних ролей стека тест не змінює
+  it("is not fooled by a role-level setting, in this database or in all", async () => {
+    await withCopy("", async (url, name) => {
+      await withRuntimeLogin(
+        url,
+        [],
+        async (loginUrl) => {
+          const role = `"${decodeURIComponent(new URL(loginUrl).username)}"`
+          for (const scope of [`IN DATABASE "${name}"`, ""]) {
+            await query(
+              asSuperuser(url),
+              `ALTER ROLE ${role} ${scope} SET simetra.environment = 'development'`
+            )
+            try {
+              await withClient(loginUrl, async (client) => {
+                // Налаштування справді діє на сесії ролі
+                const { rows } = await client.query<{ v: string }>(
+                  "SELECT current_setting('simetra.environment') AS v"
+                )
+                expect(rows[0]!.v).toBe("development")
+                await expect(
+                  assertDevelopmentDatabase(client)
+                ).rejects.toMatchObject(refusal("testing.not-development"))
+                await expect(
+                  assertDevelopmentDatabase(client, { database: name })
+                ).rejects.toMatchObject(refusal("testing.not-development"))
+              })
+              const cli = await devCheck(loginUrl)
+              expect(cli.code).toBe(1)
+              expect(cli.stderr).toContain("testing.not-development")
+              expect(await applyBody(loginUrl)).toMatchObject(
+                refusal("testing.not-development")
+              )
+            } finally {
+              await query(
+                asSuperuser(url),
+                `ALTER ROLE ${role} ${scope} RESET simetra.environment`
+              )
+            }
+          }
+        },
+        authLoginRole()
+      )
     })
   })
 })
