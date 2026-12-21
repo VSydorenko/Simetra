@@ -409,7 +409,8 @@ function unqualifiedGrantTarget(
   ) {
     return undefined
   }
-  const statement = node.is_grant === false ? "REVOKE" : "GRANT"
+  // Розбирач не пише `is_grant` для `REVOKE`.
+  const statement = node.is_grant === true ? "GRANT" : "REVOKE"
   for (const object of node.objects ?? []) {
     if ("ObjectWithArgs" in object) {
       const fn = object.ObjectWithArgs

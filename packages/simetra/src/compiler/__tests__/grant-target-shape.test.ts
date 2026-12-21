@@ -65,7 +65,11 @@ describe("sql.grant-target-unqualified", () => {
     expect(refusals[0]).toMatchObject({
       code: CODE,
       severity: "error",
-      params: { line: 1, reason },
+      params: {
+        line: 1,
+        reason,
+        statement: sql.startsWith("REVOKE") ? "REVOKE" : "GRANT",
+      },
     })
   })
 
