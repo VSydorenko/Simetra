@@ -159,12 +159,17 @@ For T0 and every tier that reads metadata:
    on. A defect class that comes back and shows in the form of code (a
    forbidden import, call, name or SQL shape) gets a static rule — a lint
    zone or a compiler diagnostic — not one more test per case; tests prove
-   behaviour. How: skill `writing-tests`.
-9. **Standardize, don't accommodate.** A mechanism does not grow a variant
-   for every case the code already has. Bring the copies under one rule and
-   migrate the rest of the code to it; when unsure, run a narrow
-   `agent-kit:mechanism-review` first. A fork that proposes one more variant
-   first asks which copy can be folded instead.
+   behaviour. How: skill `writing-tests`. Set rigor per task, not per block,
+   and prefer the form a sibling project or common practice already uses. A
+   plan larger than the change, or a second rewrite of the same mechanism,
+   stops the work: look for the requirement that feeds it and report to the
+   owner.
+9. **One mechanism, sound requirements.** New code reuses the existing
+   mechanism instead of writing a second copy. Before building or folding a
+   mechanism, give each requirement and each variant its reason; one
+   without a reason is a defect to remove, not a case to cover. A shared
+   form may branch on the data it handles, never on which caller uses it —
+   that is the wrong abstraction; keep the copies instead.
 
 ## Commands and gates
 

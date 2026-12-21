@@ -9,9 +9,11 @@ import { EventEmitter } from "node:events"
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
@@ -63,8 +65,37 @@ import { lockPath } from "./stack-guard"
 const dockerDir = (name: string): string =>
   fileURLToPath(new URL(`../../../../docker/${name}/`, import.meta.url))
 const STACK_DIR = dockerDir("postgres-stack")
+// Dockerfile образу Postgres: стадія `profile` — образ, який публікують,
+// `stack` — поверх неї для стека монорепо
+const IMAGE_DIR = dockerDir("postgres")
+const DOCKER_DIR = dockerDir(".")
 const read = (name: string, dir = STACK_DIR): string =>
   readFileSync(join(dir, name), "utf8")
+
+/**
+ * Стадії Dockerfile за іменем `AS`, у порядку файла: образ `FROM` і рядки від
+ * свого `FROM` до наступного. `FROM` без `AS` — помилка, а не безіменна стадія:
+ * перевірки мітки й тегу шукають рядки в межах названої стадії.
+ */
+function dockerStages(
+  text: string
+): Map<string, { from: string; body: string }> {
+  const stages = new Map<string, { from: string; body: string }>()
+  const froms = [...text.matchAll(/^FROM\s+(.*)$/gm)]
+  froms.forEach((m, i) => {
+    const head = /^(\S+)\s+AS\s+(\S+)\s*$/i.exec(m[1]!)
+    if (head === null)
+      throw new Error(`Dockerfile: name every stage, got: ${m[0]}`)
+    const end = froms[i + 1]?.index ?? text.length
+    stages.set(head[2]!, { from: head[1]!, body: text.slice(m.index, end) })
+  })
+  return stages
+}
+const stage = (name: string): { from: string; body: string } => {
+  const found = dockerStages(read("Dockerfile", IMAGE_DIR)).get(name)
+  if (found === undefined) throw new Error(`Dockerfile: no stage ${name}`)
+  return found
+}
 
 // Стек один; перевірки йдуть по переліку, щоб новий стек (теку в `docker/`)
 // підключати рядком, а не копіюванням тестів
@@ -179,8 +210,7 @@ describe.each(STACKS)("compose.yaml of the $title", ({ dir, project }) => {
 // Єдине місце піну образу Centrifugo — `docker/centrifugo-image.txt`: його
 // читають стенд DB-тестів і стенд demo та e2e; у стеках образу немає
 describe("the Centrifugo image pin", () => {
-  const DOCKER_ROOT = dockerDir(".")
-  const PIN_FILE = join(DOCKER_ROOT, "centrifugo-image.txt")
+  const PIN_FILE = join(DOCKER_DIR, "centrifugo-image.txt")
 
   const filesUnder = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -194,7 +224,7 @@ describe("the Centrifugo image pin", () => {
   })
 
   it("is the only place in docker/ that names a Centrifugo image", () => {
-    const named = filesUnder(DOCKER_ROOT)
+    const named = filesUnder(DOCKER_DIR)
       .filter((file) => file !== PIN_FILE)
       .filter((file) =>
         /centrifugo\/centrifugo|image:\s*centrifugo/i.test(
@@ -210,30 +240,63 @@ describe("the Centrifugo image pin", () => {
 })
 
 describe("images of the postgres stack", () => {
-  // Свій образ (`simetra-pg/…`) збирається з Dockerfile; пін має його `FROM`
-  const thirdParty = [
-    ...[...read("compose.yaml").matchAll(/^\s*image:\s*(\S+)/gm)]
-      .map((m) => m[1]!)
-      .filter((image) => !image.startsWith("simetra-pg/")),
-    ...[...read("Dockerfile").matchAll(/^FROM\s+(\S+)/gm)].map((m) => m[1]!),
-  ]
+  // Свій образ (`simetra-pg/…`) збирається з Dockerfile; пін має його `FROM`.
+  // `FROM` попередньої стадії — не образ третьої сторони: пінувати нічого.
+  // Розбір — у тілі тесту: зламаний Dockerfile дає червоний тест, а не
+  // помилку завантаження файла
+  const stages = () => [...dockerStages(read("Dockerfile", IMAGE_DIR))]
 
   it("pins every third-party image by tag and digest", () => {
+    const named = stages()
+    const thirdParty = [
+      ...[...read("compose.yaml").matchAll(/^\s*image:\s*(\S+)/gm)]
+        .map((m) => m[1]!)
+        .filter((image) => !image.startsWith("simetra-pg/")),
+      ...named
+        .filter(
+          ([, { from }], i) =>
+            !named.slice(0, i).some(([name]) => name === from)
+        )
+        .map(([, { from }]) => from),
+    ]
     expect(thirdParty.length).toBeGreaterThan(0)
     for (const image of thirdParty) {
       expect(image).toMatch(/^[^:@\s]+:[^:@\s]+@sha256:[0-9a-f]{64}$/)
       expect(image).not.toMatch(/:latest@/)
     }
   })
+
+  it("has the stages profile, then stack on top of profile", () => {
+    expect(stages().map(([name]) => name)).toEqual(["profile", "stack"])
+    expect(stage("profile").from).toMatch(/^postgres:\S+@sha256:[0-9a-f]{64}$/)
+    expect(stage("stack").from).toBe("profile")
+  })
+
+  it("no Dockerfile is left in the stack directory", () => {
+    expect(existsSync(join(STACK_DIR, "Dockerfile"))).toBe(false)
+  })
 })
 
 describe("the postgres image version", () => {
-  const dockerfile = read("Dockerfile")
-  const fromTag = /^FROM\s+postgres:(\d+\.\d+)-/m.exec(dockerfile)?.[1]
+  const dockerfile = read("Dockerfile", IMAGE_DIR)
+  const fromTag = (): string | undefined =>
+    /^postgres:(\d+\.\d+)-/.exec(stage("profile").from)?.[1]
 
   it("the tag of the stack image is the version of the base image", () => {
-    expect(fromTag).toBeDefined()
-    expect(imageTagVersion()).toBe(fromTag)
+    expect(fromTag()).toBeDefined()
+    expect(imageTagVersion()).toBe(fromTag())
+  })
+
+  // Тег опублікованого образу `<pg>-<n>` — один рядок стадії `profile`:
+  // workflow публікації читає його звідти, `<pg>` — версія сервера з `FROM`
+  it("the profile stage names the image tag <pg>-<n> once, with the version of FROM", () => {
+    const VERSION = /^LABEL org\.opencontainers\.image\.version=(\S+)$/gm
+    expect([...dockerfile.matchAll(VERSION)]).toHaveLength(1)
+    const tag = [...stage("profile").body.matchAll(VERSION)][0]?.[1]
+    expect(tag, "tag line in the profile stage").toBeDefined()
+    const parts = /^(\d+\.\d+)-([1-9]\d*)$/.exec(tag!)
+    expect(parts, tag).not.toBeNull()
+    expect(parts![1]).toBe(fromTag())
   })
 
   it("every apt package is installed with an explicit version", () => {
@@ -253,8 +316,8 @@ describe("the postgres image version", () => {
     )
     expect(packages.map(([name]) => name)).toEqual([
       "ca-certificates",
-      "postgresql-17-pgtap",
       "postgresql-17-plpgsql-check",
+      "postgresql-17-pgtap",
     ])
     // Єдиний виняток, іменований: `ca-certificates` лише дає довіру TLS під час
     // збірки й не впливає на версію сервера чи розширень. Його пін живе тільки
@@ -268,6 +331,13 @@ describe("the postgres image version", () => {
       }
       expect(version, name).toMatch(/^\d[\w.+~-]*$/)
     }
+  })
+
+  // pgTAP потрібен лише тестам монорепо: в опублікований образ він не йде
+  it("installs plpgsql_check in profile and pgTAP only in stack", () => {
+    expect(stage("profile").body).toMatch(/^\s+postgresql-17-plpgsql-check=/m)
+    expect(stage("profile").body).not.toMatch(/pgtap/)
+    expect(stage("stack").body).toMatch(/^\s+postgresql-17-pgtap=/m)
   })
 
   it("does not install the server package: it comes from the base image", () => {
@@ -819,20 +889,110 @@ describe("stack-files hash wiring of the postgres stack", () => {
     return block!
   }
 
-  it("the Dockerfile labels the image with the build argument, after the packages", () => {
-    const dockerfile = read("Dockerfile")
-    const arg = dockerfile.indexOf("ARG SIMETRA_STACK_FILES_HASH\n")
-    const label = dockerfile.indexOf(
-      "LABEL simetra.stack-files-hash=$SIMETRA_STACK_FILES_HASH\n"
+  // Мітка лише в стадії `stack`, після її останнього `RUN`: в опублікований
+  // образ `profile` вона не потрапляє, а інший хеш не скидає кеш шару pgTAP
+  it("the stack stage labels the image with the build argument, after its last RUN", () => {
+    const { body } = stage("stack")
+    const arg = body.indexOf("\nARG SIMETRA_STACK_FILES_HASH\n")
+    const label = body.indexOf(
+      "\nLABEL simetra.stack-files-hash=$SIMETRA_STACK_FILES_HASH\n"
     )
-    expect(arg).toBeGreaterThan(dockerfile.indexOf("RUN apt-get"))
+    const lastRun = Math.max(
+      ...[...body.matchAll(/^RUN\s/gm)].map((m) => m.index)
+    )
+    expect(lastRun).toBeGreaterThan(-1)
+    expect(arg).toBeGreaterThan(lastRun)
     expect(label).toBeGreaterThan(arg)
+    expect(stage("profile").body).not.toMatch(/SIMETRA_STACK_FILES_HASH/)
+  })
+
+  it("compose builds postgres from the stack stage of docker/postgres", () => {
+    expect(serviceBlock("postgres")).toMatch(
+      /^ {4}build:\n {6}context: \.\.\/postgres\n {6}target: stack\n/m
+    )
   })
 
   it("compose passes the hash as the build argument of postgres", () => {
     expect(serviceBlock("postgres")).toMatch(
       /^ {6}args:\n {8}SIMETRA_STACK_FILES_HASH: \$\{SIMETRA_STACK_FILES_HASH:-\}$/m
     )
+  })
+
+  describe("the files hash", () => {
+    /** Копія `docker/` у тимчасовому корені: тестовий корінь з обома каталогами. */
+    const withCopy = (fn: (root: string) => void): void => {
+      const root = mkdtempSync(join(tmpdir(), "simetra-docker-copy-"))
+      try {
+        cpSync(DOCKER_DIR, root, { recursive: true })
+        fn(root)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+
+    it("is the same for a copy of docker/", () => {
+      withCopy((root) => {
+        expect(stackFilesHash(root)).toBe(stackFilesHash())
+      })
+    })
+
+    it("changes with docker/postgres/Dockerfile", () => {
+      withCopy((root) => {
+        writeFileSync(
+          join(root, "postgres/Dockerfile"),
+          `${read("Dockerfile", IMAGE_DIR)}# changed\n`
+        )
+        expect(stackFilesHash(root)).not.toBe(stackFilesHash())
+      })
+    })
+
+    it("changes with a file of docker/postgres-stack", () => {
+      withCopy((root) => {
+        writeFileSync(
+          join(root, "postgres-stack/dev-environment.sql"),
+          `${read("dev-environment.sql")}-- changed\n`
+        )
+        expect(stackFilesHash(root)).not.toBe(stackFilesHash())
+      })
+    })
+
+    // Шляхи з префіксом каталогу: той самий файл в іншому каталозі — інший стек
+    it("changes when a file moves between docker/postgres and docker/postgres-stack", () => {
+      withCopy((root) => {
+        renameSync(
+          join(root, "postgres/Dockerfile"),
+          join(root, "postgres-stack/Dockerfile")
+        )
+        expect(stackFilesHash(root)).not.toBe(stackFilesHash())
+      })
+    })
+
+    // Той самий файл в одному чи в другому каталозі: порядок файлів однаковий,
+    // тож різницю дає лише префікс каталогу в хешованому шляху
+    it("differs for the same lone file under docker/postgres and under docker/postgres-stack", () => {
+      const roots = ["postgres", "postgres-stack"].map((dir) => {
+        const root = mkdtempSync(join(tmpdir(), "simetra-docker-prefix-"))
+        mkdirSync(join(root, "postgres"))
+        mkdirSync(join(root, "postgres-stack"))
+        writeFileSync(join(root, dir, "Dockerfile"), "FROM scratch AS x\n")
+        return root
+      })
+      try {
+        expect(stackFilesHash(roots[0])).not.toBe(stackFilesHash(roots[1]))
+      } finally {
+        for (const root of roots) rmSync(root, { recursive: true, force: true })
+      }
+    })
+
+    // Ширше не можна: пін образу в `docker/` міняв би мітку всіх стеків
+    it("does not change with a file of docker/ outside the two directories", () => {
+      withCopy((root) => {
+        writeFileSync(join(root, "postgres-image.txt"), "changed\n")
+        mkdirSync(join(root, "other"))
+        writeFileSync(join(root, "other/file"), "changed\n")
+        expect(stackFilesHash(root)).toBe(stackFilesHash())
+      })
+    })
   })
 
   it.each(["garage"])(
@@ -1460,11 +1620,14 @@ describe("startPostgres", () => {
   it("accepts a running stack created from the same files in another checkout", async () => {
     const copy = mkdtempSync(join(tmpdir(), "simetra-other-checkout-"))
     try {
-      cpSync(STACK_DIR, copy, { recursive: true })
+      cpSync(DOCKER_DIR, copy, { recursive: true })
       expect(stackFilesHash(copy)).toBe(stackFilesHash())
       const stack = fakeStack({
         running: true,
-        createdFrom: { dir: copy, configHash: "hash-of-another-path" },
+        createdFrom: {
+          dir: join(copy, "postgres-stack"),
+          configHash: "hash-of-another-path",
+        },
       })
       await start(stack)
       const [up] = stack.ups()
@@ -1477,9 +1640,9 @@ describe("startPostgres", () => {
   it("refuses a running stack created with another inline Garage config, without up", async () => {
     const copy = mkdtempSync(join(tmpdir(), "simetra-other-checkout-"))
     try {
-      cpSync(STACK_DIR, copy, { recursive: true })
+      cpSync(DOCKER_DIR, copy, { recursive: true })
       writeFileSync(
-        join(copy, "compose.yaml"),
+        join(copy, "postgres-stack/compose.yaml"),
         read("compose.yaml").replace(
           "replication_factor = 1",
           "replication_factor = 1\n      # changed"
