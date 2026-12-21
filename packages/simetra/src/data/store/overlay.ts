@@ -765,7 +765,7 @@ export function createOverlay(deps: {
     }
     return shown
   }
-  // Власна мутація чи відкладений суд (Р-797-1): одне місце, з якого B2
+  // Власна мутація чи відкладений суд: одне місце, з якого B2
   // читає, чи ключ ще належить журналу.
   const pending = (queue: WriteQueue | undefined) =>
     queue !== undefined &&
@@ -863,7 +863,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The one writer of `queue.judge` (Р-797-2): a change of `ownPending`
+   * The one writer of `queue.judge`: a change of `ownPending`
    * touches the key, and a lifted judge lets an empty queue be forgotten.
    */
   const setJudge = (

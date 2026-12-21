@@ -604,7 +604,7 @@ describe("ObjectStore.remove (П15)", () => {
     })
   })
 
-  // #897: доказ відсутності без запису — надгробок ключа зі свіжою епохою.
+  // Доказ відсутності без запису — надгробок ключа зі свіжою епохою.
   it("buries a key without an entry at a fresh epoch: an older read is rejected, a later one writes", () => {
     const h = harness()
     const before = h.now()

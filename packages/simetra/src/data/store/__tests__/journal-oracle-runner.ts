@@ -51,18 +51,18 @@ import { wireFate, type RunFact } from "./write-fate-judge"
 import type { Act, AnswerHow, Step } from "./journal-oracle-steps"
 
 /*
- * Раннер моделі журналу (спека #810 §5.8 «Кроки моделі журналу», Б0 #864):
- * справжнє ядро над `createFakeSource`, модель — викликач записувача
- * (Р-864-2). Кожен `run` утримано окремо, відповідь — у будь-якому порядку.
+ * Раннер моделі журналу (спека #810 §5.8 «Кроки моделі журналу»):
+ * справжнє ядро над `createFakeSource`, модель — викликач записувача.
+ * Кожен `run` утримано окремо, відповідь — у будь-якому порядку.
  * Раннер не судить: він збирає публічні факти (виклики, `MutationStatus`,
  * `RowView`, `Mutation.settled`, утримані `run` з дротом, відповіді й журнал
- * записів фейка з автором) для суддів задачі 2. Поля ядра раннер не читає.
+ * записів фейка з автором) для суддів (`journal-oracle-judged.ts`). Поля ядра раннер не читає.
  */
 
 export const EPOCH = "e".repeat(64)
 
 /**
- * The write methods of the model as a caller (Р-864-2); `markDeletion` has no
+ * The write methods of the model as a caller; `markDeletion` has no
  * field cells (`journal-oracle-mark.ts`).
  */
 export type CallMethod = HeaderMethod | "line" | "markDeletion"
@@ -70,7 +70,7 @@ type HeaderMethod = "field" | "fields" | "command" | "overwrite" | "repeat"
 
 /**
  * What a view showed the model with one status of a mutation: the action
- * snapshot (Р-864-2). `server` of `overwrite` is the field of `row` in it.
+ * snapshot. `server` of `overwrite` is the field of `row` in it.
  */
 export interface ActionSnapshot {
   readonly call: CallRecord
@@ -161,7 +161,7 @@ export interface Frame {
   readonly lines: readonly SectionLine[] | undefined
 }
 
-/** A write of the fake server (Р-864-3 (б): the author of the last write of a field). */
+/** A write of the fake server (НТП (б): the author of the last write of a field). */
 export interface ServerWrite {
   readonly key: Key
   /** The row version after the write. */
@@ -172,7 +172,7 @@ export interface ServerWrite {
   readonly values: Values
   /** The section lines it wrote (a line delta or a foreign line change). */
   readonly lines?: readonly Values[]
-  /** The line cells a foreign line change wrote (Р-864-3 (б) for a delta). */
+  /** The line cells a foreign line change wrote (НТП (б) for a delta). */
   readonly cells?: readonly { readonly line: Key; readonly field: string }[]
   /** An own write: the row and lines of the fake just before it (НТП (б) by value). */
   readonly prior?: Readonly<{ values: Values; lines: readonly Values[] }>
@@ -607,7 +607,7 @@ export async function createJournalRun(options: JournalRunOptions) {
     )
   }
 
-  // ── Дії (Р-864-2): замикання статусу чи рядка, з якого модель їх узяла ──
+  // ── Дії: замикання статусу чи рядка, з якого модель їх узяла ──
 
   /**
    * The snapshot of the call the model acts from: the newest (`now`) or the
@@ -624,7 +624,7 @@ export async function createJournalRun(options: JournalRunOptions) {
   }
 
   /**
-   * `overwrite` as the caller (§5.3, Р-864-2): `update` with base `server`
+   * `overwrite` as the caller (§5.3): `update` with base `server`
    * of the snapshot — the field of the row the snapshot showed — and its
    * version. Only a one-field `update` with a base in `conflict`, and only
    * with a known `server`.
@@ -692,7 +692,7 @@ export async function createJournalRun(options: JournalRunOptions) {
 
   // ── Відповіді сервера ──
 
-  /** A foreign change on the fake: the model records the author (Р-864-3 (б)). */
+  /** A foreign change on the fake: the model records the author (НТП (б)). */
   const foreign = (k: Key, values: Values) => {
     if (fake.row(TASK, k) === undefined) return
     const version = fake.edit(TASK, k, values)

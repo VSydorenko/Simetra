@@ -26,7 +26,7 @@ import {
 } from "./core-support"
 
 /*
- * #897 (ядро даних «Відсутній рядок», «Токени й надгробки»): доказ
+ * Ядро даних (`client-data.md` «Відсутній рядок», «Токени й надгробки»): доказ
  * відсутності ключа без запису лишає надгробок ключа зі свіжою епохою, тож
  * читання, що стартувало до застосування доказу й несе рядок, його не садить.
  * Відсутність — видалення чи невидимість під RLS: ядро їх не розрізняє.
@@ -89,7 +89,7 @@ const answer = async (read: FakeRead, at?: number) => {
 const CARD_FORM = [CARD, isCard] as const
 const KEYS_FORM = [KEYS, isKeys] as const
 
-describe("І-897-1: an absence proof without an entry rejects an older read by key", () => {
+describe("an absence proof without an entry rejects an older read by key", () => {
   it.each([
     ["card", undefined, CARD_FORM, KEYS_FORM, false],
     ["card", "absence-unrecorded", CARD_FORM, KEYS_FORM, true],
@@ -134,7 +134,7 @@ describe("І-897-1: an absence proof without an entry rejects an older read by k
   })
 })
 
-describe("І-897-2: the proof is the same when absence is invisibility under RLS", () => {
+describe("the proof is the same when absence is invisibility under RLS", () => {
   it.each([
     [undefined, false],
     ["absence-unrecorded", true],
@@ -162,7 +162,7 @@ describe("І-897-2: the proof is the same when absence is invisibility under RLS
   )
 })
 
-describe("І-897-3: an older section read does not return the lines of an owner proven absent", () => {
+describe("an older section read does not return the lines of an owner proven absent", () => {
   it.each([
     [undefined, false],
     ["absence-unrecorded", true],
@@ -199,7 +199,7 @@ describe("І-897-3: an older section read does not return the lines of an owner 
  * є); читання, що стартувало до його застосування, відкинуто, а повтор після
  * доказу садить рядок. Рівно один повтор, а не цикл.
  */
-describe("І-897-4: a read rejected by the proof is repeated once and shows the row", () => {
+describe("a read rejected by the proof is repeated once and shows the row", () => {
   it("a card", async () => {
     const h = setup({ mode: "manual" })
     const before = h.fake.clock

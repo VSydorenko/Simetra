@@ -1,8 +1,8 @@
 import type { Key, RowView, Values, ViewSpec } from "../types"
 
 /*
- * Оракул розміщення рядка в моделі ядра (спека #792 §5.1, §5.3; план B0
- * #796, Р-796-1, Р-796-2, Р-796-5). Тут лише генеричні частини: кортеж полів
+ * Оракул розміщення рядка в моделі ядра (спека #792 §5.1, §5.3).
+ * Тут лише генеричні частини: кортеж полів
  * сортування, фільтр вигляду, власна копія значень розміщення і суд ключа.
  * Звідки береться значення розміщення й коли воно ставиться, вирішує модель
  * (`core-model.ts`) з власної історії, публічного знімка й фейка сервера —
@@ -47,7 +47,7 @@ const compare = (a: unknown, b: unknown) =>
   a === b ? 0 : String(a) < String(b) ? -1 : 1
 
 /**
- * The local filter of a view, computed by the model itself (Р-796-3: not
+ * The local filter of a view, computed by the model itself (not
  * `form.test` of the core). The model filters strings and keys only, so
  * plain string order stands for the collation.
  */
@@ -106,7 +106,7 @@ export const shownValues = (row: RowView): Values | undefined =>
 /**
  * The closed list of old-code exceptions of the placement oracle, each a row
  * of §5.6 (B2 removes them all). When the list is empty, every placement
- * source must give a demanding judgement in its pinned run (Р-796-5): the
+ * source must give a demanding judgement in its pinned run: the
  * per-source assertion turns on by itself. The label type stands apart from
  * the list, so the list can become empty while the labels still typecheck.
  */
@@ -141,7 +141,7 @@ export type PlacementSource =
   | "hydration"
   | "made-visible"
 
-/** Counters of Р-796-5 (each `> 0` in the pinned run of its profile). */
+/** Counters of the demanding judgements (each `> 0` in the pinned run of its profile). */
 export const placementCounters = {
   sources: {
     "full-load": 0,
@@ -163,7 +163,7 @@ export const placementCounters = {
     hydration: 0,
     "made-visible": 0,
   } as Record<PlacementSource, number>,
-  /** Keys out of the filter whose B1 predicate the model only can not deny (`unsure`). */
+  /** Keys out of the filter whose predicate «own mutation or deferred judge» the model only can not deny (`unsure`). */
   unsure: 0,
   /** Firings of each remaining old-code exception, by its row of §5.6. */
   exceptions: {} as Record<string, number>,
@@ -243,8 +243,8 @@ export type OutOfPlace =
 /**
  * The judgement of one key with visible values (§5.3 «Ознака»): condition 1
  * in a sorted view against the placement values, condition 2 against the
- * filter when the B1 predicate is not true. `predicate` — `true`, `false` or
- * `unsure` (Р-796-2: `unsure` counts as true — the caller counts it and
+ * filter when that predicate (spec #792 §5.2) is not true. `predicate` — `true`, `false` or
+ * `unsure` (`unsure` counts as true — the caller counts it and
  * demands nothing).
  */
 export function judgeKey(
