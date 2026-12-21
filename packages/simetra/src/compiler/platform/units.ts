@@ -534,7 +534,9 @@ const UUID_PATTERN =
  * обрізається до довжини колонки — довге ім'я не валить реєстрацію. Логіки
  * застосунку функція не кличе. Наявний рядок службового виду ідентичності не
  * отримує (спека М9 §5.2, І14): службовий користувач входить лише гілками
- * принципалів. Перевірка — після вставки «Користувачів», тож паралельну
+ * принципалів. Нова ідентичність не прив'язується й до наявного недійсного
+ * користувача (спека користувачів §5): власний SQLSTATE платформи; наявна
+ * ідентичність цієї перевірки не проходить. Перевірки — після вставки «Користувачів», тож паралельну
  * вставку вона бачить, а відмова відкочує й вставку ідентичності.
  */
 function provisionFunction(users: UsersContract): string {
@@ -562,6 +564,12 @@ function provisionFunction(users: UsersContract): string {
       `  ON CONFLICT (${key}) DO NOTHING;`,
       `  IF ${isServiceUserSql(users, "p_user_id")} THEN`,
       `    RAISE EXCEPTION USING ERRCODE = '${COMMAND_CORE_ERRORS.forbidden.errcode}', MESSAGE = '${COMMAND_CORE_ERRORS.forbidden.message}', DETAIL = '${COMMAND_CORE_ERRORS.forbidden.effect}', TABLE = ${sqlLiteral(users.table.name)};`,
+      "  END IF;",
+      "  IF EXISTS (",
+      `    SELECT 1 FROM ${qualified(users.table)} u`,
+      `    WHERE u.${key} = p_user_id AND u.${quoteIdent(users.invalidColumn)}`,
+      "  ) THEN",
+      `    RAISE EXCEPTION USING ERRCODE = '${COMMAND_CORE_ERRORS.userInvalid.errcode}', MESSAGE = '${COMMAND_CORE_ERRORS.userInvalid.message}', DETAIL = '${COMMAND_CORE_ERRORS.userInvalid.provision}', TABLE = ${sqlLiteral(users.table.name)};`,
       "  END IF;",
       "  RETURN p_user_id;",
       "END",
