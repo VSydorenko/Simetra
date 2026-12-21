@@ -262,8 +262,7 @@ export default defineConfig([
       parserOptions: { tsconfigRootDir: import.meta.dirname },
     },
     rules: {
-      // Дх9: оракул і тестові входи — не залежність шаблону, зокрема тестів
-      // і скриптів
+      // Дх9: пакет оракула — не залежність шаблону, зокрема тестів і скриптів
       "@typescript-eslint/no-restricted-imports": importRestrictions(
         new Set(Object.values(ALLOW))
       ),
