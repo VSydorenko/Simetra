@@ -1,8 +1,8 @@
 # План #908: одна таблиця «оператор × тип» і обчислювач умов у T0
 
-**Статус:** чернетка; приймає `client-data-architect`. Незлитої роботи план не потребує.
+**Статус:** прийнято `client-data-architect`. Незлитої роботи план не потребує.
 **Спільні ресурси:** рівень `db` — лише `run-tests db` (вільний стек пулу); чужий стек не спиняти. Повні рівні — лише CI.
-**Заборони:** `packages/simetra/src/compiler/**`, `packages/simetra/src/ui/**` і конфіг лінту не змінювати (UI-2, UI-12). Виняток, на погодження архітекторки: два тексти в `packages/simetra/src/compiler/messages.ts` — `attribute.load-not-allowed` і `attribute.max-bytes-not-allowed`. Злиття в `main` — лише chief-architect.
+**Заборони:** `packages/simetra/src/compiler/**`, `packages/simetra/src/ui/**` і конфіг лінту не змінювати (UI-2, UI-12). Виняток, погоджений архітекторкою: два тексти в `packages/simetra/src/compiler/messages.ts` — `attribute.load-not-allowed` і `attribute.max-bytes-not-allowed`. Злиття в `main` — лише chief-architect.
 
 ## Мета, архітектура, спека
 
@@ -68,7 +68,8 @@
 ### Задача 2. Обчислювач у T0, T4 без `filter.ts` (після 1)
 
 Перенос за спекою §5.3; рівність `Ref` — за логічним значенням; один колатор, `userCollator` немає; `nullsFirstOf` у трьох місцях. T4 бере `simetra/model`; `checkFilterBudget` стає викликом `filterWithinLimits` у `forms.ts`. Код невідомого ще живий у `source.ts` і `use-rows.ts`. Тести обчислювача й фікстура — у T0.
-Тести, що сортують за перерахуванням `status`: `packages/simetra/src/data/store/__tests__/window.test.ts`, `packages/simetra/src/data/store/__tests__/full.test.ts` і модель T4. У моделі `STATUS_FULL` і `WIDE_WINDOW` (`core-model-steps.ts`), початкові рядки й `sortEdit` (`core-model.ts`) разом переходять на нове nullable-поле `Integer` з кількома значеннями в об'єкті моделі. Заміна на `title` не годиться: `sortEdit` перестав би рухати порядок, а тест лишився б зеленим. Судді й нижні межі покриття не змінюються; закріплені зерна перевірено наново.
+Тести, що сортують за перерахуванням `status`: `packages/simetra/src/data/store/__tests__/window.test.ts`, `packages/simetra/src/data/store/__tests__/full.test.ts` і модель T4. У моделі `STATUS_FULL` і `WIDE_WINDOW` (`core-model-steps.ts`), початкові рядки й `sortEdit` (`core-model.ts`) разом переходять на нове nullable-поле `Integer` з кількома значеннями в об'єкті моделі. Заміна на `title` не годиться: `sortEdit` перестав би рухати порядок, а тест лишився б зеленим. Судді й нижні межі покриття не змінюються; закріплені зерна перевірено наново. Умови архітекторки: (1) у моделі лишається вигляд, відсортований за рядковим реквізитом; (2) самотести дефектів, які ловились через ці вигляди, ловляться тим самим шляхом, регекс `CAUGHT_BY` не розширюється, інакше розвилка; (3) сид `1282580125` з #1008 перевірено до і після зміни; якщо він більше не відтворюється, у #1008 іде коментар з останнім комітом, де він діє.
+Стоп: час понад 55 хв агента або потреба змінити суддю моделі — рядок архітекторці. Коміти задачі 1 окремо від задачі 2 не пушити.
 Готово: `packages/simetra/src/data/store/filter.ts` видалено; модельні тести T4 зелені; перелік змінених очікувань подано; typecheck і lint пакета зелені; чотири DB-тести, що імпортували `filter.ts` (`filter-equivalence`, `list-order-plan`, `search-starts-with`, `translations-index-proof` у `packages/simetra/test/db/`), зелені. Команди: `run-tests unit --changed`, `run-tests db --filter <файл>`.
 
 ### Задача 3. Одна відмова й `bigint` (після 2)
@@ -88,7 +89,7 @@ DB-тест: повний перебір — цикл, а не випадков�
 
 ### Задача 6. Документи, скіли, приклад (після 5)
 
-Перелік — спека §5.6, крім спеки інтерфейсу: її змінює UI-2. Тексти заборон `load` і `maxBytes` у регістрі — теж тут: `packages/simetra/src/model/schemas/attribute.ts` і підказки двох правил у `packages/simetra/src/compiler/messages.ts`, бо користувач бачить саме їх.
+Перелік — спека §5.6, крім спеки інтерфейсу: її змінює UI-2. Тексти заборон `load` і `maxBytes` у регістрі — теж тут: `packages/simetra/src/model/schemas/attribute.ts` і підказки двох правил у `packages/simetra/src/compiler/messages.ts`, бо користувач бачить саме їх. Підказки в `messages.ts` — останній коміт блоку, одразу після `git merge origin/main` і рядка сесії `ui2-plan`.
 Готово: `doc anchors`, `doc lint`, `pnpm metadata:check` чисті; `run-tests unit --changed` зелений.
 
 Перед фінальним рев'ю — `git merge origin/main`. Після злиття — рядок сесіям `ui2-plan` і `VISUAL-architect`.
