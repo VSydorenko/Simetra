@@ -1,9 +1,9 @@
 // Обробники файлових маршрутів (спека профілю postgres §8.2), виділені з
 // файлів маршрутів для тесту без рантайму Start, як `signal-routes.ts`. Це
-// межа довіри: права на байти судять лише `checkUpload` і `attachFile`
-// (Р-ПГ5Б-5), ключ виводить сервер, тіло обходить `PAYLOAD_MAX_BYTES`
-// (Р-ПГ5Б-8), тож межу тримає `maxBytes` об'єкта, а пам'ять процесу —
-// ліміти host-а (Р-ПГ5Б-12).
+// межа довіри: права на байти судять лише `checkUpload` і `attachFile` для
+// запису й `runtime.read` рядка для читання (Р-ПГ5Б-5), ключ виводить
+// сервер, тіло обходить `PAYLOAD_MAX_BYTES` (Р-ПГ5Б-8), тож межу тримає
+// `maxBytes` об'єкта, а пам'ять процесу — ліміти host-а (Р-ПГ5Б-12).
 import {
   catalogIndex,
   CommandFailure,
@@ -34,6 +34,7 @@ export const FILE_HEADER_MAX_LENGTH = 8192
 // Шлях розбирається з сирого `pathname`, а не з параметра роутера: `%2F` у
 // сегменті лишається закодованим і не проходить як UUID
 const UPLOAD_PATH = /^\/api\/files\/([^/]+)$/
+const READ_PATH = /^\/api\/files\/([^/]+)\/([^/]+)$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const BASE64URL = /^[A-Za-z0-9_-]+$/
 
@@ -47,10 +48,11 @@ const fileHeaderSchema = z.strictObject({
 type FileHeader = z.infer<typeof fileHeaderSchema>
 
 /**
- * Статус відповіді відмови `attachFile` — одна таблиця на модуль; тіло завжди
- * `{ ok: false, error, requestId }`, клієнт судить за `error` і `fate`.
+ * Статус відповіді на `CommandFailure` рантайму — одна таблиця для обох
+ * маршрутів (`attachFile` завантаження й `read` читання); тіло завжди
+ * `{ ok: false, error, requestId }`, клієнт судить за `error` (і `fate` запису).
  */
-const ATTACH_STATUS: Readonly<Record<string, number>> = {
+const COMMAND_STATUS: Readonly<Record<string, number>> = {
   "command.unauthenticated": 401,
   "command.forbidden": 403,
   "command.invalid": 400,
@@ -170,7 +172,7 @@ function attachFailure(
   return Response.json(
     { ok: false, error: wire, requestId },
     {
-      status: ATTACH_STATUS[wire.code] ?? 500,
+      status: COMMAND_STATUS[wire.code] ?? 500,
       headers: { "request-id": requestId },
     }
   )
@@ -356,6 +358,163 @@ export async function handleFileUpload(request: Request): Promise<Response> {
     // Ім'я файлу й поля не потрапляють у причину: це виняток сховища чи
     // рантайму, а не розбору заголовка
     journal().host("host.file-upload", "error", undefined, error, request)
+    return routeRefusal(request, 500, "internal")
+  }
+}
+
+/** Fallback name of a file whose name has nothing left after cleaning. */
+const FALLBACK_NAME = "file"
+
+/**
+ * `filename*` за RFC 5987: без керівних символів і розділювачів шляху, а
+ * `'()*` кодуються теж, бо `encodeURIComponent` їх лишає, а `attr-char` — ні.
+ * Ім'я з рядка бази — текст UTF-8, але функцію бере й D6 #444: самотній
+ * сурогат замінюється, а не кидає `URIError`.
+ */
+function dispositionOf(name: string): string {
+  const clean = name.replace(/[\p{Cc}/\\]/gu, "").replace(/\p{Cs}/gu, "\uFFFD")
+  const encoded = encodeURIComponent(
+    clean === "" ? FALLBACK_NAME : clean
+  ).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+  return `attachment; filename*=UTF-8''${encoded}`
+}
+
+/**
+ * The response of a file read (Р-ПГ5Б-14): the bytes as an `attachment`
+ * under its own `filename*`, `Content-Type` only from the object's allowed
+ * `mediaTypes` (else `application/octet-stream`), `nosniff`,
+ * `Cross-Origin-Resource-Policy: same-origin`, CSP
+ * `sandbox; default-src 'none'` and `Cache-Control: private, no-store`. The
+ * one builder of a file response; a public file route adds its own cache
+ * policy on top.
+ */
+export function fileResponse(
+  file: {
+    body: ReadableStream<Uint8Array>
+    size: number
+    name: string
+    contentType: unknown
+  },
+  mediaTypes: readonly string[],
+  requestId: string
+): Response {
+  const type =
+    typeof file.contentType === "string" &&
+    mediaTypes.includes(file.contentType)
+      ? file.contentType
+      : "application/octet-stream"
+  return new Response(file.body, {
+    status: 200,
+    headers: {
+      "content-type": type,
+      "content-length": String(file.size),
+      "content-disposition": dispositionOf(file.name),
+      "x-content-type-options": "nosniff",
+      "cross-origin-resource-policy": "same-origin",
+      "content-security-policy": "sandbox; default-src 'none'",
+      "cache-control": "private, no-store",
+      "request-id": requestId,
+    },
+  })
+}
+
+/**
+ * Відмова `runtime.read` — та сама таблиця статусів, що й у запису. Чужий
+ * виняток — `command.internal` без причини в журналі хоста: його текст може
+ * цитувати рядок (ім'я файлу), а збій читання журналює подія виклику T3.
+ */
+function readFailure(
+  catalog: RuntimeCatalog,
+  error: unknown,
+  requestId: string
+): Response {
+  const wire =
+    error instanceof CommandFailure
+      ? errorToWire(indexOf(catalog), error.error)
+      : { code: "command.internal" as const }
+  return Response.json(
+    { ok: false, error: wire, requestId },
+    {
+      status: COMMAND_STATUS[wire.code] ?? 500,
+      headers: { "request-id": requestId },
+    }
+  )
+}
+
+/**
+ * `GET /api/files/$object/$id`: streams the bytes of a file row only after
+ * `runtime.read` returned that row under the request role. A missing row,
+ * a row the user cannot see, a row of another object, a malformed id and an
+ * object without `storage` all answer the same 404 `file-not-found`. The
+ * session is checked without the origin rule (a direct address arrives with
+ * `Sec-Fetch-Site: none`) and is not refreshed.
+ */
+export async function handleFileRead(request: Request): Promise<Response> {
+  const { requestId } = requestContextOf(request)
+  try {
+    const store = fileStore()
+    if (store === undefined)
+      return routeRefusal(request, 404, "files-not-configured")
+    const guard = await guardRequest(request, { mode: "read" })
+    if (!guard.ok) return guard.response
+
+    const runtime = (await getRuntime()).withRequest(requestContextOf(request))
+    const [, segment = "", rawId = ""] =
+      READ_PATH.exec(new URL(request.url).pathname) ?? []
+    const object = storageObject(runtime.catalog, segment)
+    // Id перевіряється до читання: `z.guid()` картки дав би `command.invalid`
+    // (400) і відрізнив би хибний id від відсутнього рядка
+    if (object === undefined || !UUID.test(rawId))
+      return routeRefusal(request, 404, "file-not-found")
+    // Ключі сховища — малими літерами, як id рядка в базі
+    const id = rawId.toLowerCase()
+    let row: Record<string, unknown> | undefined
+    try {
+      const read = await runtime.read(guard.claims, {
+        object: { kind: object.kind, name: object.name },
+        id,
+      })
+      row = read.rows[0]
+    } catch (error) {
+      if (
+        error instanceof CommandFailure &&
+        error.error.code === "command.unauthenticated"
+      ) {
+        return routeRefusal(request, 401, "unauthenticated")
+      }
+      return readFailure(runtime.catalog, error, requestId)
+    }
+    // «Немає» й «не можна» — одна відповідь: рядок під RLS просто не видно
+    if (row === undefined) return routeRefusal(request, 404, "file-not-found")
+
+    // Байти — лише після рядка: `get` до `read` віддав би їх без прав
+    const stored = await store.get(fileObjectKey(object.id, id))
+    if (stored === null) {
+      // Рядок без байтів — вада сервера (звірка видаляє байти лише без
+      // рядка), а не «немає файлу»: подія без імені, лише ідентифікатори
+      journal().host(
+        "host.file-missing",
+        "error",
+        { attributes: { object: object.id, row: id } },
+        undefined,
+        request
+      )
+      return routeRefusal(request, 500, "internal")
+    }
+    return fileResponse(
+      {
+        body: stored.body,
+        size: stored.size,
+        name: typeof row.fileName === "string" ? row.fileName : "",
+        contentType: row.fileContentType,
+      },
+      object.storage?.mediaTypes ?? [],
+      requestId
+    )
+  } catch (error) {
+    // Причина — виняток сховища чи вартового: ключ сховища — лише UUID, ім'я
+    // файлу з рядка сюди не потрапляє
+    journal().host("host.file-read", "error", undefined, error, request)
     return routeRefusal(request, 500, "internal")
   }
 }

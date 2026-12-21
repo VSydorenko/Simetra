@@ -1,5 +1,5 @@
-// Маршрут завантаження файлу (спека профілю postgres §8.2, інваріанти І1–І7,
-// І11–І14 плану #128): запити йдуть через `createEntryFetch`, бо виняток межі
+// Маршрути завантаження й читання файлу (спека профілю postgres §8.2,
+// інваріанти І1–І14 плану #128): запити йдуть через `createEntryFetch`, бо виняток межі
 // тіла й заголовки ставить entry; сховище — фальшивий `FileStore`, що рахує
 // виклики й тримає байти в пам'яті.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const verifySession = vi.hoisted(() => vi.fn())
 const checkUpload = vi.hoisted(() => vi.fn())
 const attachFile = vi.hoisted(() => vi.fn())
+const read = vi.hoisted(() => vi.fn())
 const fileStore = vi.hoisted(() => vi.fn())
 const getRuntime = vi.hoisted(() => vi.fn())
 vi.mock("@tanstack/react-start/server", () => ({
@@ -30,6 +31,7 @@ const journal = useJournalCapture(
 const APP = "https://app.test"
 const OBJECT = "0b9a2f55-6f7c-4d1e-9a7b-1c2d3e4f5a6b"
 const PLAIN = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+const OTHER_STORAGE = "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a"
 const MAX = 10
 const USER = { sub: "user-1", is_anonymous: false }
 const LIMITS = { maxBytes: MAX, mediaTypes: ["text/plain"], instance: "inst" }
@@ -46,9 +48,24 @@ const catalog = {
       storage: { maxBytes: MAX, mediaTypes: ["text/plain"] },
     },
     { id: PLAIN, kind: "Catalog", name: "Client" },
+    {
+      id: OTHER_STORAGE,
+      kind: "Catalog",
+      name: "Contract",
+      storage: { maxBytes: MAX, mediaTypes: ["application/pdf"] },
+    },
   ],
 }
-const runtimeView = { catalog, checkUpload, attachFile }
+const runtimeView = { catalog, checkUpload, attachFile, read }
+
+function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes)
+      controller.close()
+    },
+  })
+}
 
 /** Фальшиве сховище: читає потік сам, як `put` адаптера, і рахує виклики. */
 function memoryStore() {
@@ -56,6 +73,7 @@ function memoryStore() {
   const calls = {
     put: [] as { key: string; maxBytes: number }[],
     del: [] as string[],
+    get: [] as string[],
   }
   const store = {
     objects,
@@ -78,6 +96,17 @@ function memoryStore() {
       objects.set(key, Buffer.concat(chunks))
       return { size }
     },
+    async get(key: string) {
+      calls.get.push(key)
+      order.push("get")
+      const bytes = objects.get(key)
+      if (bytes === undefined) return null
+      return {
+        body: streamOf(bytes),
+        size: bytes.byteLength,
+        contentType: "application/x-from-store",
+      }
+    },
     async delete(key: string) {
       calls.del.push(key)
       objects.delete(key)
@@ -86,6 +115,8 @@ function memoryStore() {
   return store
 }
 let store: ReturnType<typeof memoryStore>
+// Порядок звернень читання: байти — лише після рядка (І8)
+let order: string[] = []
 
 const encode = (value: unknown) =>
   Buffer.from(JSON.stringify(value)).toString("base64url")
@@ -140,12 +171,18 @@ beforeEach(async () => {
   if (fetch !== undefined) return
   const { createEntryFetch } = await import("../src/server")
   const { handleFileUpload } = await import("../src/server/file-routes")
-  fetch = createEntryFetch((request: Request) =>
-    request.method === "POST" &&
-    /^\/api\/files\/[^/]+$/.test(new URL(request.url).pathname)
-      ? handleFileUpload(request)
-      : new Response(null, { status: 404 })
-  )
+  const { handleFileRead } = await import("../src/server/file-routes")
+  fetch = createEntryFetch((request: Request) => {
+    const { pathname } = new URL(request.url)
+    if (request.method === "POST" && /^\/api\/files\/[^/]+$/.test(pathname))
+      return handleFileUpload(request)
+    if (
+      request.method === "GET" &&
+      /^\/api\/files\/[^/]+\/[^/]+$/.test(pathname)
+    )
+      return handleFileRead(request)
+    return new Response(null, { status: 404 })
+  })
 })
 
 /** Сесія за cookie запиту: паралельні завантаження різних користувачів. */
@@ -160,11 +197,13 @@ const asUser2 = { cookie: "u=2" }
 
 beforeEach(() => {
   vi.stubEnv("SIMETRA_APP_ORIGIN", APP)
+  order = []
   store = memoryStore()
   fileStore.mockReset().mockImplementation(() => store)
   verifySession.mockReset().mockResolvedValue(USER)
   checkUpload.mockReset().mockResolvedValue(LIMITS)
   attachFile.mockReset().mockResolvedValue({ rows: [null], changes: [] })
+  read.mockReset().mockImplementation(readRows)
   getRuntime.mockReset().mockResolvedValue({ withRequest: () => runtimeView })
 })
 afterEach(() => {
@@ -767,5 +806,359 @@ describe("upload: journal (І12)", () => {
     expect(journal.named("host.file-upload")).toMatchObject([
       { SeverityText: "ERROR", Attributes: { "cause.message": "s3 down" } },
     ])
+  })
+})
+
+// Читання (І8–І10, І12): рядок видно лише власникові, як під RLS; ім'я файлу
+// живе в рядку, тож І12 перевіряється на ньому, а не на заголовку
+const ROW = "3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b"
+const ABSENT = "4f5a6b7c-8d9e-4f0a-9b1c-2d3e4f5a6b7c"
+const BYTES = new TextEncoder().encode("hello")
+const files = new Map<
+  string,
+  { object: string; owner: string; fileName: string; fileContentType: unknown }
+>()
+
+async function readRows(
+  claims: { sub: string },
+  query: { object: { name: string }; id: string }
+) {
+  order.push("read")
+  const row = files.get(query.id)
+  return row !== undefined &&
+    row.object === query.object.name &&
+    row.owner === claims.sub
+    ? {
+        rows: [
+          {
+            ref: query.id,
+            version: "1",
+            fileName: row.fileName,
+            fileSize: String(BYTES.byteLength),
+            fileContentType: row.fileContentType,
+          },
+        ],
+      }
+    : { rows: [] }
+}
+
+function putFile(
+  fields: Partial<{ fileName: string; fileContentType: unknown }> = {}
+) {
+  files.set(ROW, {
+    object: "ClientFile",
+    owner: USER.sub,
+    fileName: SECRET_NAME,
+    fileContentType: "text/plain",
+    ...fields,
+  })
+  store.objects.set(`o/${OBJECT}/${ROW}`, BYTES)
+}
+
+function download(
+  path = `/api/files/${OBJECT}/${ROW}`,
+  headers: Record<string, string> = { "sec-fetch-site": "none" }
+) {
+  return new Request(`${APP}${path}`, { method: "GET", headers })
+}
+
+/** Відповідь без `requestId`: його значення своє в кожного запиту. */
+async function shapeOf(response: Response) {
+  const requestId = response.headers.get("request-id")
+  const body = (await response.json()) as { requestId: string }
+  expect(body.requestId).toBe(requestId)
+  const headers = [...response.headers].filter(
+    ([name]) => name !== "request-id"
+  )
+  return { status: response.status, body: { ...body, requestId: "-" }, headers }
+}
+
+// Рядок і байти — лише для читання: сховище завантаження лишається порожнім
+describe("read", () => {
+  beforeEach(() => {
+    files.clear()
+    putFile()
+  })
+
+  describe("read: success through the entry (І9)", () => {
+    it("streams the bytes with the file response headers kept by decorate", async () => {
+      const response = await fetch(download())
+      expect(response.status).toBe(200)
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(BYTES)
+      const h = response.headers
+      expect(h.get("content-disposition")).toBe(
+        "attachment; filename*=UTF-8''secret-name-7f3a.txt"
+      )
+      expect(h.get("content-type")).toBe("text/plain")
+      expect(h.get("content-length")).toBe("5")
+      expect(h.get("x-content-type-options")).toBe("nosniff")
+      expect(h.get("cross-origin-resource-policy")).toBe("same-origin")
+      expect(h.get("cache-control")).toBe("private, no-store")
+      const csp = h.get("content-security-policy") ?? ""
+      expect(csp).toContain("sandbox")
+      expect(csp).toContain("default-src 'none'")
+      expect(csp).toContain("frame-ancestors 'none'")
+      expect(read).toHaveBeenCalledWith(USER, {
+        object: { kind: "Catalog", name: "ClientFile" },
+        id: ROW,
+      })
+      expect(store.calls.get).toEqual([`o/${OBJECT}/${ROW}`])
+    })
+
+    it("reads an upper-case row id under the lower-case key", async () => {
+      const response = await fetch(
+        download(`/api/files/${OBJECT}/${ROW.toUpperCase()}`)
+      )
+      expect(response.status).toBe(200)
+      expect(store.calls.get).toEqual([`o/${OBJECT}/${ROW}`])
+    })
+
+    it.each([
+      ["a type of the object", "text/plain", "text/plain"],
+      [
+        "a type outside the object's list",
+        "text/html",
+        "application/octet-stream",
+      ],
+      ["no type", null, "application/octet-stream"],
+    ])(
+      "takes Content-Type from the row only for %s",
+      async (_case, type, expected) => {
+        putFile({ fileContentType: type })
+        const response = await fetch(download())
+        expect(response.headers.get("content-type")).toBe(expected)
+      }
+    )
+  })
+
+  describe("read: fileResponse (Р-ПГ5Б-14)", () => {
+    it("builds every header itself, without the entry", async () => {
+      const { fileResponse } = await import("../src/server/file-routes")
+      const response = fileResponse(
+        {
+          body: streamOf(BYTES),
+          size: 5,
+          name: "a.txt",
+          contentType: "text/plain",
+        },
+        ["text/plain"],
+        "req-1"
+      )
+      expect(Object.fromEntries(response.headers)).toEqual({
+        "content-type": "text/plain",
+        "content-length": "5",
+        "content-disposition": "attachment; filename*=UTF-8''a.txt",
+        "x-content-type-options": "nosniff",
+        "cross-origin-resource-policy": "same-origin",
+        "content-security-policy": "sandbox; default-src 'none'",
+        "cache-control": "private, no-store",
+        "request-id": "req-1",
+      })
+    })
+  })
+
+  describe("read: one 404 for no row and no right (І8)", () => {
+    it.each([
+      ["no row", () => files.clear(), undefined, undefined],
+      ["a row of another user", () => undefined, undefined, asUser2],
+      [
+        "a row of another object",
+        () => undefined,
+        `/api/files/${OTHER_STORAGE}/${ROW}`,
+        undefined,
+      ],
+      [
+        "a malformed row id",
+        () => undefined,
+        `/api/files/${OBJECT}/row-1`,
+        undefined,
+      ],
+      [
+        "an encoded slash in the row id",
+        () => undefined,
+        `/api/files/${OBJECT}/${ROW}%2Fx`,
+        undefined,
+      ],
+      [
+        "an object without storage",
+        () => undefined,
+        `/api/files/${PLAIN}/${ROW}`,
+        undefined,
+      ],
+      [
+        "an unknown object",
+        () => undefined,
+        `/api/files/9f9f9f9f-9f9f-4f9f-8f9f-9f9f9f9f9f9f/${ROW}`,
+        undefined,
+      ],
+      [
+        "a logical name",
+        () => undefined,
+        `/api/files/ClientFile/${ROW}`,
+        undefined,
+      ],
+    ])(
+      "answers the same 404 as a missing row for %s, bytes never read",
+      async (_case, arrange, path, cookie) => {
+        sessionsByCookie()
+        // Опорна відповідь — рядок, якого ніколи не було
+        const missing = await shapeOf(
+          await fetch(download(`/api/files/${OBJECT}/${ABSENT}`))
+        )
+        expect(missing.status).toBe(404)
+        expect(missing.body).toMatchObject({ reason: "file-not-found" })
+        arrange()
+        const response = await fetch(
+          download(path, { "sec-fetch-site": "none", ...cookie })
+        )
+        expect(await shapeOf(response)).toEqual(missing)
+        expect(store.calls.get).toEqual([])
+      }
+    )
+
+    it("reads the bytes only after the row came back", async () => {
+      await fetch(download())
+      expect(order).toEqual(["read", "get"])
+    })
+  })
+
+  describe("read: admission (Р-ПГ5Б-7)", () => {
+    it("serves a direct address without Origin and does not refresh the session", async () => {
+      const response = await fetch(download())
+      expect(response.status).toBe(200)
+      expect(verifySession).toHaveBeenCalledWith(expect.any(Headers), {
+        disableRefresh: true,
+      })
+    })
+
+    it.each([
+      ["no session", null],
+      ["an anonymous session", { sub: "anon", is_anonymous: true }],
+    ])("answers 401 for %s before the row is read", async (_case, claims) => {
+      verifySession.mockResolvedValue(claims)
+      const response = await fetch(download())
+      expect(response.status).toBe(401)
+      expect(await response.json()).toMatchObject({ reason: "unauthenticated" })
+      expect(read).not.toHaveBeenCalled()
+      expect(store.calls.get).toEqual([])
+    })
+
+    it("answers 404 files-not-configured without storage", async () => {
+      fileStore.mockReturnValue(undefined)
+      const response = await fetch(download())
+      expect(response.status).toBe(404)
+      expect(await response.json()).toMatchObject({
+        reason: "files-not-configured",
+      })
+      expect(read).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("read: failures", () => {
+    it("answers a read refusal by the shared code table, no bytes", async () => {
+      read.mockRejectedValue(new CommandFailure({ code: "command.forbidden" }))
+      const response = await fetch(download())
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({
+        ok: false,
+        error: { code: "command.forbidden" },
+        requestId: response.headers.get("request-id"),
+      })
+      expect(store.calls.get).toEqual([])
+    })
+
+    it("answers 401 when the runtime finds no session", async () => {
+      read.mockRejectedValue(
+        new CommandFailure({ code: "command.unauthenticated" })
+      )
+      const response = await fetch(download())
+      expect(response.status).toBe(401)
+      expect(await response.json()).toMatchObject({ reason: "unauthenticated" })
+    })
+
+    it("answers 500 and journals a row whose bytes are missing", async () => {
+      store.objects.clear()
+      const response = await fetch(download())
+      expect(response.status).toBe(500)
+      expect(await response.json()).toMatchObject({ reason: "internal" })
+      expect(journal.named("host.file-missing")).toMatchObject([
+        {
+          SeverityText: "ERROR",
+          Attributes: {
+            "attributes.object": OBJECT,
+            "attributes.row": ROW,
+          },
+        },
+      ])
+    })
+
+    it("journals a store failure with its cause in full mode", async () => {
+      store.get = async (): Promise<never> => {
+        throw new Error("s3 read down")
+      }
+      expect((await fetch(download())).status).toBe(500)
+      expect(journal.named("host.file-read")).toMatchObject([
+        {
+          SeverityText: "ERROR",
+          Attributes: { "cause.message": "s3 read down" },
+        },
+      ])
+    })
+  })
+
+  describe("read: file name in the header (І10)", () => {
+    it.each([
+      ["CR/LF", "a\r\nSet-Cookie: x=1.txt", "aSet-Cookie%3A%20x%3D1.txt"],
+      ["path separators", "../..\\etc/passwd", "....etcpasswd"],
+      ["quotes", 'say "hi".txt', "say%20%22hi%22.txt"],
+      ["RFC 5987 specials", "a'(1)*.txt", "a%27%281%29%2A.txt"],
+      ["non-ASCII", "звіт.pdf", "%D0%B7%D0%B2%D1%96%D1%82.pdf"],
+      ["only control characters", "\r\n\t", "file"],
+      ["a lone surrogate", "a\uD800b", "a%EF%BF%BDb"],
+    ])(
+      "encodes a name with %s into one filename*",
+      async (_case, name, encoded) => {
+        putFile({ fileName: name })
+        const response = await fetch(download())
+        expect(response.status).toBe(200)
+        expect(response.headers.get("content-disposition")).toBe(
+          `attachment; filename*=UTF-8''${encoded}`
+        )
+        expect(response.headers.get("set-cookie")).toBeNull()
+      }
+    )
+  })
+
+  describe("read: journal (І12)", () => {
+    const leaks = () =>
+      [SECRET_NAME].filter((s) => JSON.stringify(journal.lines).includes(s))
+
+    it.each([
+      ["success", () => undefined],
+      ["missing bytes", () => store.objects.clear()],
+      [
+        "a store failure",
+        () => {
+          store.get = async (): Promise<never> => {
+            throw new Error("s3 read down")
+          }
+        },
+      ],
+      [
+        "a read refusal",
+        () =>
+          read.mockRejectedValue(
+            new CommandFailure({ code: "command.forbidden" })
+          ),
+      ],
+      [
+        "a foreign read exception",
+        () => read.mockRejectedValue(new Error(`row ${SECRET_NAME}`)),
+      ],
+    ])("no host event carries the file name: %s", async (_case, arrange) => {
+      arrange()
+      await fetch(download())
+      expect(leaks()).toEqual([])
+    })
   })
 })

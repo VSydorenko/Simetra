@@ -40,6 +40,8 @@ const MESSAGES = {
     "The upload took too long: the file row must be created within the attach window after the bytes start to arrive, and the stored bytes were removed. Retry the upload over a faster connection or with a smaller file. (file-window-expired)",
   "file-upload-aborted":
     "The upload body ended with an error before it was complete: the file row is created only from a body read to its end, and the received bytes were removed. Repeat the upload and keep the connection open until the response. (file-upload-aborted)",
+  "file-not-found":
+    "No file was found: the path must be /api/files/<object UUID>/<row UUID> of a catalog with file storage and a file row the session's user may read. Check both ids and the user's rights to the row. (file-not-found)",
   internal:
     "The server failed to handle the request: the failure is in the journal under this requestId. Retry later, or give the requestId to the operator. (internal)",
 } as const
