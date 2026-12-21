@@ -636,7 +636,7 @@ describe("EventSubscription", () => {
     })
 
     // Колонку переходу пише лише її дія: грант `INSERT` присвоєння в тригері не
-    // судить. Мутація: `beforeWriteMechanics` без `transitionWrittenColumns`.
+    // судить. Мутація: `beforeWriteMechanics` без `transitionWrittenOf`.
     it.each(["posted", "posted_at", "posted_by_id", "deletion_mark"])(
       "a document source: %s belongs to the transition",
       async (column) => {
@@ -695,6 +695,29 @@ describe("EventSubscription", () => {
               attributes: ["number", "posted", "published"].map((name) =>
                 attribute(name, { type: "Boolean" })
               ),
+            }),
+          }
+        )
+      ).toEqual([])
+    })
+
+    // Без «Користувачів» колонки `postedBy` немає, тож її фізичне ім'я вільне.
+    it("an attribute that took the free physical name posted_by_id is the application's", async () => {
+      expect(
+        await found(
+          "BEGIN NEW.posted_by_id := NULL; RETURN NEW; END",
+          {
+            sources: [{ kind: "Document", name: "Act" }],
+            whenChanged: undefined,
+          },
+          {
+            "documents/Act/Act.meta.json": document("Act", {
+              attributes: [
+                attribute("poster", {
+                  type: "UUID",
+                  physicalName: "posted_by_id",
+                }),
+              ],
             }),
           }
         )

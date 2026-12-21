@@ -2,7 +2,6 @@ import {
   KIND_REGISTRY,
   MEMBERSHIP_SET_FUNCTION,
   standardLogicalName,
-  transitionWrittenColumns,
   isObjectOrigin,
   type MetadataRef,
   type MovementDecl,
@@ -64,6 +63,8 @@ import { unitCalls, unitRelations } from "../sql/dependencies"
 import { type VerbatimUnit } from "../sql/units"
 import { objectKey, type ParsedObject } from "./files"
 import { registerTargetError, type ResolvedReference } from "./identity"
+import { mainTableIn } from "./model"
+import { transitionWrittenOf } from "../standard-column"
 
 /**
  * Стадія 5 (спека П2 §8.2): зв'язки між частинами моделі, які не видно в
@@ -770,7 +771,7 @@ function checkSubscriptionHandlers(
           )
         )
       } else if (unit !== undefined) {
-        const mechanics = beforeWriteMechanics(spec, objects, project)
+        const mechanics = beforeWriteMechanics(spec, objects, project, physical)
         const carriers = beforeWriteCarriers(spec, objects, physical)
         // Рядок таблиці провайдера тригери платформи переносять у
         // «Користувачі» (спека прав §5.3), тож `RETURN OLD` чи копія запису змінили б
@@ -832,7 +833,8 @@ function checkSubscriptionHandlers(
 function beforeWriteMechanics(
   spec: SubscriptionSpec,
   objects: readonly ParsedObject[],
-  project: Project
+  project: Project,
+  physical: PhysicalSnapshot
 ): ReadonlySet<string> {
   if (spec.event !== "beforeWrite") return new Set()
   const style = project.naming.attributeCase
@@ -862,13 +864,16 @@ function beforeWriteMechanics(
     // Колонки переходів пише лише дія-перехід. Грант роль команд тримає, а
     // присвоєння в тригері — ні, і тригер ефектів на `INSERT` звіряє лише самі
     // колонки переходів, без решти їхніх шапок (`posted_at`).
-    const transitions = new Set(
-      transitionWrittenColumns(kind.actions(target.data))
-    )
+    // Набір — той самий, що й у гранту `INSERT`: лише наявні колонки таблиці.
+    const table = mainTableIn(physical.tables, target.id ?? "")
+    if (table !== undefined) {
+      for (const name of transitionWrittenOf(target, table, style)) {
+        names.add(name.toLowerCase())
+      }
+    }
     for (const def of kind.standardColumns(target.data, undefined)) {
       if (
         standard.has(standardLogicalName(def, style)) ||
-        transitions.has(def.logicalName) ||
         fixed?.has(def.logicalName)
       ) {
         names.add(def.physicalName.toLowerCase())

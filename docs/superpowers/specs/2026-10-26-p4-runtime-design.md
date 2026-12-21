@@ -1125,8 +1125,8 @@ INSERT OR UPDATE` лише на таблицях із `trackAuthor`, коли п
 `updated_by_id` рядкам, яких користувач не правив; зміна самої колонки
 авторства теж рахується зміною. Обробник `beforeWrite` не
 присвоює колонок авторства (компілятор, як копій носіїв, спека прав §5.2) і
-колонок, які пише лише дія-перехід (`transitionWrittenColumns`,
-`packages/simetra/src/model/kinds/actions.ts`): колонковий грант присвоєння в
+колонок, які пише лише дія-перехід (`transitionWrittenOf`,
+`packages/simetra/src/compiler/standard-column.ts`): колонковий грант присвоєння в
 тригері не судить, тож інакше обробник підмінив би `posted_by_id`;
 перелік колонок авторства — окремий від `mechanicsStandardNames`. `created_by_id`
 додається до незмінних колонок тригера ефектів; обидві колонки стають
