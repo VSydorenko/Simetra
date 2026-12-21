@@ -550,6 +550,32 @@ describe("upload: attach window through the session re-check (І11)", () => {
   })
 })
 
+describe("upload: client abort", () => {
+  it("refuses a body that errors mid-way: no bytes, no error event", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(1))
+      },
+      pull(controller) {
+        controller.error(new Error("connection reset by client"))
+      },
+    })
+    const response = await fetch(upload({ body }))
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({
+      reason: "file-upload-aborted",
+    })
+    expect(store.calls.del).toEqual([store.calls.put[0]!.key])
+    expect(store.objects.size).toBe(0)
+    expect(attachFile).not.toHaveBeenCalled()
+    // Обрив клієнта — відмова: жодної події рівня error, лише info відмови
+    expect(journal.lines.filter((l) => l.SeverityText === "ERROR")).toEqual([])
+    expect(journal.named("host.route-refusal")).toMatchObject([
+      { SeverityText: "INFO" },
+    ])
+  })
+})
+
 describe("upload: host limits (І13)", () => {
   it("answers 503 to the N+1-th upload of a user before its body", async () => {
     vi.stubEnv("SIMETRA_FILES_CONCURRENT_UPLOADS", "1")

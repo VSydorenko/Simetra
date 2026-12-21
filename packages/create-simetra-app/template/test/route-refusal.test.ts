@@ -28,6 +28,7 @@ describe("routeRefusal", () => {
     ["file-too-large", 413],
     ["files-busy", 503],
     ["file-window-expired", 408],
+    ["file-upload-aborted", 400],
     ["internal", 500],
   ] as const)(
     "%s: body with reason, message and requestId, Request-Id header",

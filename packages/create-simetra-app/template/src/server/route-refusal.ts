@@ -38,6 +38,8 @@ const MESSAGES = {
     "The server is busy with other uploads: the number of concurrent uploads per user and the upload buffer of the process are limited. Wait for your other uploads to finish and retry. (files-busy)",
   "file-window-expired":
     "The upload took too long: the file row must be created within the attach window after the bytes start to arrive, and the stored bytes were removed. Retry the upload over a faster connection or with a smaller file. (file-window-expired)",
+  "file-upload-aborted":
+    "The upload body ended with an error before it was complete: the file row is created only from a body read to its end, and the received bytes were removed. Repeat the upload and keep the connection open until the response. (file-upload-aborted)",
   internal:
     "The server failed to handle the request: the failure is in the journal under this requestId. Retry later, or give the requestId to the operator. (internal)",
 } as const

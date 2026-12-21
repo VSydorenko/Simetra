@@ -245,7 +245,28 @@ export async function handleFileUpload(request: Request): Promise<Response> {
       const source =
         request.body ??
         new ReadableStream<Uint8Array>({ start: (c) => c.close() })
-      void source.pipeTo(guarded.writable).catch(() => undefined)
+      // Обрив клієнта видно в момент збою читання, до відмови `put`: прапорець
+      // ставить сам pull, а не `pipeTo().catch`, що завершується вже після
+      let clientGone = false
+      const reader = source.getReader()
+      const watched = new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            let chunk: ReadableStreamReadResult<Uint8Array>
+            try {
+              chunk = await reader.read()
+            } catch (error) {
+              clientGone = true
+              throw error
+            }
+            if (chunk.done) controller.close()
+            else controller.enqueue(chunk.value)
+          },
+          cancel: (reason) => reader.cancel(reason),
+        },
+        { highWaterMark: 0 }
+      )
+      void watched.pipeTo(guarded.writable).catch(() => undefined)
       let expired = false
       const timer = setTimeout(() => {
         expired = true
@@ -266,6 +287,11 @@ export async function handleFileUpload(request: Request): Promise<Response> {
           if (expired) {
             await removeBytes(store, key, request)
             return routeRefusal(request, 408, "file-window-expired")
+          }
+          // Клієнт обірвав тіло: це відмова запиту, а не збій сервера
+          if (clientGone) {
+            await removeBytes(store, key, request)
+            return routeRefusal(request, 400, "file-upload-aborted")
           }
           if (error instanceof FileStoreError && error.reason === "too-large") {
             return routeRefusal(request, 413, "file-too-large")
