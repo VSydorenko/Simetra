@@ -603,9 +603,9 @@ describe("references of the interface kinds to objects", () => {
         }),
       })
     )
-    expect(brief(result)).toContain(
-      `interface.target-kind ${PARTY} /presentation/form/elements/0/object`
-    )
+    expect(brief(result)).toEqual([
+      `interface.target-kind ${PARTY} /presentation/form/elements/0/object`,
+    ])
   })
 
   it("reports an unknown object of a subsystem item", async () => {

@@ -55,8 +55,8 @@ const ownerIdSchema = z.guid()
  * Parses a synthetic id of the form built by {@link standardElementId};
  * `undefined` for a declared element's UUID or a malformed id. The ids of
  * derived presentation elements ({@link standardCommandId},
- * {@link relatedListId}) share the form: a caller that needs a model element
- * looks the returned name up.
+ * {@link relatedListId}) share the form, so a result does not prove that the
+ * id names a model element: check an id of unknown origin against the model.
  */
 // Розбір тим самим форматом, що будує `standardElementId`: рівно один
 // роздільник, власник — UUID, ім'я непорожнє й без крапки (крапка ділить

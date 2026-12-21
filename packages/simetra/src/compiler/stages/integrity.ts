@@ -689,8 +689,9 @@ function referenceTargetError(
   }
   const interfaceTarget = INTERFACE_TARGET_ROLES[role]
   if (interfaceTarget !== undefined) {
-    // Описану фізично таблицю (`declared`) клієнтський каталог має лише з
-    // фактом `presentation`: без нього пов'язаному списку нема чого читати.
+    // Прийнятої таблиці (`declared`) клієнтський каталог не має, тож
+    // пов'язаному списку нема чого читати (Р-UI2-10); факт `presentation`
+    // знову відкрив би її як ціль.
     const fits =
       interfaceTarget === "storage"
         ? def.materializes === "table"
