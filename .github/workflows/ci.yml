@@ -343,7 +343,7 @@ jobs:
       - name: Install browser
         run: pnpm --filter create-simetra-app exec playwright install --with-deps ${{ matrix.browser }}
       - name: Template database tests
-        run: pnpm --filter create-simetra-app-template test:db
+        run: pnpm --filter create-simetra-app test:db
       - name: Build content and tarball build
         run: pnpm --filter create-simetra-app test:build
       - name: Security e2e
