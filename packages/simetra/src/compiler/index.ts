@@ -59,6 +59,7 @@ export {
 export { loadSqlParser, relationNameText, type SqlParser } from "./sql/parse"
 export {
   IDENTITY_TRIGGERS,
+  INVALIDATE_TRIGGER,
   platformSchemaGrants,
   PROVISION_TRIGGER,
 } from "./platform/units"

@@ -89,6 +89,9 @@ export const IDENTITY_TRIGGERS: readonly string[] = Object.values(TRIGGERS)
 /** Name of the provision trigger (`provision_user`) on the identity table. */
 export const PROVISION_TRIGGER: string = TRIGGERS.provision
 
+/** Name of the invalidation trigger (`on_auth_user_removed`) on the identity table. */
+export const INVALIDATE_TRIGGER: string = TRIGGERS.invalidate
+
 const KIND_LABELS = fn("kind_labels")
 const KIND_LABEL_COLUMNS = [
   "label",
@@ -539,8 +542,9 @@ const UUID_PATTERN =
  * отримує (спека М9 §5.2, І14): службовий користувач входить лише гілками
  * принципалів. Нова ідентичність не прив'язується й до наявного недійсного
  * користувача (спека користувачів §5): власний SQLSTATE платформи; наявна
- * ідентичність цієї перевірки не проходить. Перевірки — після вставки «Користувачів», тож паралельну
- * вставку вона бачить, а відмова відкочує й вставку ідентичності.
+ * ідентичність цієї перевірки не проходить. Перевірки — після вставки
+ * «Користувачів», тож паралельну вставку вона бачить, а відмова відкочує й
+ * вставку ідентичності.
  */
 function provisionFunction(users: UsersContract): string {
   const key = quoteIdent(users.keyColumn)

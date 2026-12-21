@@ -1,3 +1,4 @@
+import { INVALIDATE_TRIGGER, PROVISION_TRIGGER } from "simetra/compiler"
 import { describe, expect, it } from "vitest"
 import { importAccounts, parseAccountsFile } from "./import-accounts"
 import type { AccountWriteContext } from "./write-account"
@@ -61,12 +62,14 @@ describe("unit parseAccountsFile", () => {
 /** Пул-заглушка: трiггер є, інших облікових записів немає. */
 const auth = (
   rows: Record<string, unknown>[] = [],
-  trigger = true
+  triggers: string[] = [PROVISION_TRIGGER, INVALIDATE_TRIGGER]
 ): Parameters<typeof importAccounts>[0]["auth"] => ({
   options: {
     database: {
       query: async (text: string) => ({
-        rows: text.includes("pg_trigger") ? (trigger ? [{}] : []) : rows,
+        rows: text.includes("pg_trigger")
+          ? triggers.map((tgname) => ({ tgname }))
+          : rows,
       }),
     },
   },
@@ -101,9 +104,31 @@ describe("unit importAccounts pre-check", () => {
   })
 
   it("refuses without the provision trigger", async () => {
-    expect(await refusal([row()], auth([], false))).toMatchObject({
+    expect(await refusal([row()], auth([], []))).toMatchObject({
       code: "accounts.provisioning-missing",
     })
+  })
+
+  it("refuses without the invalidation trigger and names it", async () => {
+    const e = await refusal([row()], auth([], [PROVISION_TRIGGER]))
+    expect(e).toMatchObject({ code: "accounts.provisioning-missing" })
+    expect(e!.message).toContain(INVALIDATE_TRIGGER)
+    expect(e!.message).not.toContain(`\`${PROVISION_TRIGGER}\``)
+  })
+
+  it("sees an upper-case id as the duplicate of its lower-case twin", async () => {
+    const e = await refusal([
+      row(),
+      row({ id: ID.toUpperCase(), email: "o@example.test" }),
+    ])
+    expect(e).toMatchObject({ code: "accounts.duplicate" })
+  })
+
+  it("lower-cases the id of a parsed row", () => {
+    const [parsed] = parseAccountsFile(
+      JSON.stringify(row({ id: ID.toUpperCase() }))
+    )
+    expect(parsed!.id).toBe(ID)
   })
 
   it("refuses a foreign id for an email and a foreign email for an id", async () => {

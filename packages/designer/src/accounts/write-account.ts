@@ -61,8 +61,11 @@ export interface AccountInput {
  */
 export async function writeAccount(
   ctx: AccountWriteContext,
-  account: AccountInput
+  input: AccountInput
 ): Promise<{ id: string; email: string }> {
+  // Один вигляд id: адаптер повертає нижній регістр, а звірка нижче — рядкова
+  const account =
+    input.id === undefined ? input : { ...input, id: input.id.toLowerCase() }
   if (account.id !== undefined) assertAccountId(account.id)
   const email = account.email.toLowerCase()
   // Хеш — до транзакції: scrypt не тримає з'єднання пулу

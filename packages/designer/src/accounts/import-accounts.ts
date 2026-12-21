@@ -1,8 +1,13 @@
 // Імпорт облікових записів (спека маршруту на postgres §5.3): розбір файлу
 // окремо від запису, передперевірка «усе або нічого» до першого запису, далі
 // по рядку через спільне ядро `writeAccount` — одна транзакція на рядок.
-import { PROVISION_TRIGGER } from "simetra/compiler"
-import { COMMAND_CORE_ERRORS, sqlstateOf } from "simetra/model"
+import { INVALIDATE_TRIGGER, PROVISION_TRIGGER } from "simetra/compiler"
+import {
+  COMMAND_CORE_ERRORS,
+  PROVIDER_IDENTITY_SOURCES,
+  quoteIdent,
+  sqlstateOf,
+} from "simetra/model"
 import { z } from "zod"
 import { isAcceptedAccountId } from "./account-id"
 import { AccountsError } from "./errors"
@@ -19,7 +24,9 @@ const FIELDS = [
 
 /** Schema of one row of the accounts file; closed, no other field passes. */
 const ImportedAccountSchema = z.strictObject({
-  id: z.uuid(),
+  // Один вигляд id від входу: звірки дублікатів, зайнятості й ядро запису
+  // порівнюють рядки, а `z.uuid()` пропускає верхній регістр
+  id: z.uuid().transform((id) => id.toLowerCase()),
   email: z.string().min(1),
   name: z.string().nullable(),
   emailVerified: z.boolean(),
@@ -41,6 +48,10 @@ export interface AccountImportReport {
   /** Written with `emailVerified: false`: no social sign-in for them. */
   readonly unverified: string[]
 }
+
+// Таблиця користувачів Better Auth — з опису профілю, не рядком у запитах
+const USER_TABLE = PROVIDER_IDENTITY_SOURCES.postgres.table
+const USER_RELATION = `${quoteIdent(USER_TABLE.schema)}.${quoteIdent(USER_TABLE.name)}`
 
 /** Структурний тип пулу `pg`: `better-auth` не залежність імпорту. */
 interface QueryPool {
@@ -168,20 +179,25 @@ export async function importAccounts(input: {
     seenEmails.set(email, line)
   })
 
-  const trigger = await pool.query(
-    `SELECT 1 FROM pg_trigger
-      WHERE tgrelid = 'better_auth."user"'::regclass
-        AND tgname = $1 AND NOT tgisinternal AND tgenabled IN ('O', 'A')`,
-    [PROVISION_TRIGGER]
+  const triggers = await pool.query(
+    `SELECT tgname FROM pg_trigger
+      WHERE tgrelid = $1::regclass
+        AND tgname = ANY($2::text[]) AND NOT tgisinternal
+        AND tgenabled IN ('O', 'A')`,
+    [USER_RELATION, [PROVISION_TRIGGER, INVALIDATE_TRIGGER]]
   )
-  if (trigger.rows.length === 0)
+  const enabled = new Set(triggers.rows.map((r) => String(r.tgname)))
+  const missing = [PROVISION_TRIGGER, INVALIDATE_TRIGGER].filter(
+    (name) => !enabled.has(name)
+  )
+  if (missing.length > 0)
     throw new AccountsError(
       "accounts.provisioning-missing",
-      `Refused: \`better_auth."user"\` has no enabled platform trigger \`${PROVISION_TRIGGER}\`, so imported accounts would get no identity and no Users row. Apply the platform layer first (step 4 of the route order), then run again. Nothing changed.`
+      `Refused: ${USER_RELATION} has no enabled platform trigger ${missing.map((n) => `\`${n}\``).join(", ")}, so imported accounts would get no identity and no Users row, or a \`deleted\` row would leave its Users row valid. Apply the platform layer first (step 4 of the route order), then run again. Nothing changed.`
     )
 
   const existing = await pool.query(
-    `SELECT id::text AS id, lower(email) AS email FROM better_auth."user"
+    `SELECT id::text AS id, lower(email) AS email FROM ${USER_RELATION}
       WHERE id::text = ANY($1::text[]) OR lower(email) = ANY($2::text[])`,
     [[...seenIds.keys()], [...seenEmails.keys()]]
   )

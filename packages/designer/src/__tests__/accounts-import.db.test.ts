@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import pg from "pg"
-import { PROVISION_TRIGGER } from "simetra/compiler"
+import { INVALIDATE_TRIGGER, PROVISION_TRIGGER } from "simetra/compiler"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { inMaintenance } from "../../../simetra/test/db/rights-seed"
 import { runTag } from "../../../simetra/test/support"
@@ -243,6 +243,45 @@ describe("db importAccounts", () => {
           `ALTER TABLE better_auth."user" ENABLE TRIGGER ${PROVISION_TRIGGER}`
         )
       }
+    })
+  })
+
+  it("accounts.provisioning-missing on a base without the invalidation trigger", async () => {
+    await inRun(
+      `ALTER TABLE better_auth."user" DISABLE TRIGGER ${INVALIDATE_TRIGGER}`
+    )
+    try {
+      const a = row({ deleted: true })
+      const e = await refusalOf([a])
+      expect(e).toMatchObject({ code: "accounts.provisioning-missing" })
+      expect(e!.message).toContain(INVALIDATE_TRIGGER)
+      expect(await authRows(a.id)).toEqual([])
+    } finally {
+      await inRun(
+        `ALTER TABLE better_auth."user" ENABLE TRIGGER ${INVALIDATE_TRIGGER}`
+      )
+    }
+  })
+
+  describe("upper-case id", () => {
+    it("is refused as a duplicate of its lower-case twin and as id-taken", async () => {
+      const a = row()
+      const upper = row({ id: a.id.toUpperCase(), email: email() })
+      expect(await refusalOf([a, upper])).toMatchObject({
+        code: "accounts.duplicate",
+      })
+      await run([a])
+      const other = row({ id: a.id.toUpperCase(), email: email() })
+      expect(await refusalOf([other])).toMatchObject({
+        code: "accounts.id-taken",
+      })
+    })
+
+    it("is written under the lower-case id", async () => {
+      const a = row()
+      const r = await run([{ ...a, id: a.id.toUpperCase() }])
+      expect(r.written).toEqual([a.id])
+      expect(await authRows(a.id)).toHaveLength(1)
     })
   })
 
