@@ -58,15 +58,24 @@ export function maintenanceUrl(dsn: string): string {
   return url.toString()
 }
 
-export default async function setup(
-  project: Pick<TestProject, "provide">
-): Promise<() => Promise<void>> {
+/**
+ * Адреса суперкористувача з оточення — для зв'язки й для баз прогону у
+ * воркерах; без неї — та сама відмова `template.test-env-missing`.
+ */
+export function superuserUrl(): string {
   const superuser = process.env[SUPERUSER_ENV]
   if (superuser === undefined || superuser === "")
     throw new TemplateTestSetupError(
       "template.test-env-missing",
       `${SUPERUSER_ENV} is not set, so the database tests have no development database. Rule: they run only against the local development stack. Fix: ${FIX} (template.test-env-missing).`
     )
+  return superuser
+}
+
+export default async function setup(
+  project: Pick<TestProject, "provide">
+): Promise<() => Promise<void>> {
+  const superuser = superuserUrl()
   // Паролі ролей `prepareRunTemplate` бере сам із `SIMETRA_*_DEV_PASSWORD`
   const template = await prepareRunTemplate({
     adminUrl: maintenanceUrl(superuser),

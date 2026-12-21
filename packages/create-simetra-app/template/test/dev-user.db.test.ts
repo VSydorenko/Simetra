@@ -1,7 +1,6 @@
 import type { RunDatabase } from "@simetrajs/designer/testing"
 import { betterAuth } from "better-auth"
 import pg from "pg"
-import { PROVIDER_LOGIN_ROLES } from "simetra/model"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { authSchemaOptions, withAuthOptions } from "../scripts/auth-options.mjs"
 import { createDevUser } from "../scripts/dev-user.mjs"
@@ -21,14 +20,17 @@ import {
  */
 
 /**
- * Адреса ролі auth у звичайній формі — хост, роль і пароль у самій адресі, як
- * у `.env.dev`. DSN входу несе їх параметрами, а кейси підміни хоста
- * переписують саме адресу.
+ * Адреса ролі auth бази прогону у звичайній формі — хост, роль і пароль у
+ * самій адресі, як у `.env.dev`. DSN входу несе їх параметрами, а кейси
+ * підміни хоста переписують саме адресу. Роль і пароль — з самого DSN входу.
  */
-function authLoginUrl(database: string): string {
-  const url = new URL(adminDsn(database))
-  url.username = encodeURIComponent(PROVIDER_LOGIN_ROLES.postgres[0]!)
-  url.password = encodeURIComponent(process.env.SIMETRA_AUTH_DEV_PASSWORD ?? "")
+function authLoginUrl(db: RunDatabase): string {
+  const login = new URL(db.urls.auth)
+  const param = (key: string, fallback: string) =>
+    login.searchParams.get(key) ?? decodeURIComponent(fallback)
+  const url = new URL(adminDsn(db.name))
+  url.username = encodeURIComponent(param("user", login.username))
+  url.password = encodeURIComponent(param("password", login.password))
   return url.toString()
 }
 
@@ -118,7 +120,7 @@ beforeAll(async () => {
   // Схема Better Auth — з шаблону прогону, мігрованого за опціями скрипта,
   // як у `db-setup`: та сама форма схеми
   db = await openRunDatabase()
-  authUrl = authLoginUrl(db.name)
+  authUrl = authLoginUrl(db)
   // База прогону народжується з ознакою, а перші кейси — відмова без неї
   await setDevelopmentFlag(db.name, false)
 }, 120_000)

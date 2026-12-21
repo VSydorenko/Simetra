@@ -8,15 +8,7 @@ import {
 } from "@simetrajs/designer/testing"
 import pg from "pg"
 import { inject } from "vitest"
-import { maintenanceUrl } from "./global-setup"
-
-function superuserUrl(): string {
-  const url = process.env.SIMETRA_SUPERUSER_DATABASE_URL
-  // globalSetup уже відмовив би без змінної; воркер її успадковує
-  if (url === undefined || url === "")
-    throw new Error("SIMETRA_SUPERUSER_DATABASE_URL is not set")
-  return url
-}
+import { maintenanceUrl, superuserUrl } from "./global-setup"
 
 /**
  * Нова база прогону для файлу тестів: тег прогону (`SIMETRA_TEST_TAG`) в
