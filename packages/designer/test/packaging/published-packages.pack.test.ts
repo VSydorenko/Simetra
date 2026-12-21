@@ -102,6 +102,7 @@ describe("simetra", () => {
       "./data",
       "./data/centrifugo",
       "./data/react",
+      "./eslint",
       "./model",
       "./schema",
       "./schemas/*",
@@ -138,6 +139,8 @@ describe("simetra", () => {
       "dist/shell/index.d.ts",
       "dist/shell/mcp/index.js",
       "dist/shell/mcp/index.d.ts",
+      "dist/eslint/index.js",
+      "dist/eslint/index.d.ts",
       "schemas/catalogs.schema.json",
       "LICENSE",
       "README.md",
@@ -185,8 +188,9 @@ describe("simetra", () => {
     expect(
       js.filter(
         (f) =>
-          !/^dist\/(model|compiler|data|schema|server|ui|shell)\//.test(f) &&
-          chunkOf(f) === undefined
+          !/^dist\/(model|compiler|data|schema|server|ui|shell|eslint)\//.test(
+            f
+          ) && chunkOf(f) === undefined
       )
     ).toEqual([])
     for (const [name, modules] of Object.entries(CHUNKS)) {
@@ -205,12 +209,13 @@ describe("simetra", () => {
     }
   })
 
-  it("declares react, react-dom, react-virtual, react-form, react-router, centrifuge and the MCP SDK as the only peers, all optional", async () => {
+  it("declares react, react-dom, react-virtual, react-form, react-router, centrifuge, the MCP SDK and eslint as the only peers, all optional", async () => {
     const m = await readPackedManifest(tarballs.simetra)
     expect(m.peerDependencies).toEqual({
       // Точна версія (Р-F4-8): адаптер спирається на опції SDK саме 2.4.0
       "@modelcontextprotocol/server": "2.4.0",
       centrifuge: "^5.8.0",
+      eslint: "^10.14.0",
       "@tanstack/react-form": "^1.33.5",
       "@tanstack/react-router": "^1.170.46",
       "@tanstack/react-virtual": "^3.14.26",
@@ -222,7 +227,7 @@ describe("simetra", () => {
       Object.values(
         m.peerDependenciesMeta as Record<string, { optional?: boolean }>
       ).map((v) => v.optional)
-    ).toEqual([true, true, true, true, true, true, true])
+    ).toEqual([true, true, true, true, true, true, true, true])
     expect(Object.keys(m.peerDependenciesMeta as object).sort()).toEqual(
       Object.keys(m.peerDependencies as object).sort()
     )
@@ -245,6 +250,23 @@ describe("simetra", () => {
         readFile(join(consumer, `node_modules/${peer}/package.json`))
       ).rejects.toThrow()
     }
+  })
+
+  // `eslint` — peer лише заради типів: правила вантажаться без нього
+  it("imports simetra/eslint in plain Node without the peer", async () => {
+    const { stdout } = await exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        'const e = await import("simetra/eslint"); console.log(typeof e.simetraInterface, typeof e.simetraPlugin)',
+      ],
+      { cwd: consumer }
+    )
+    expect(stdout.trim()).toBe("function object")
+    await expect(
+      readFile(join(consumer, "node_modules/eslint/package.json"))
+    ).rejects.toThrow()
   })
 
   it("imports every tier in plain Node", async () => {
@@ -511,7 +533,7 @@ describe("simetra/data", () => {
     // `simetra/data/centrifugo` — окремий вхід, що його імпортує за задумом.
     const allowed = new Set([
       ...Object.keys(m.peerDependencies as object).filter(
-        (p) => !p.startsWith("@tanstack/")
+        (p) => !p.startsWith("@tanstack/") && p !== "eslint"
       ),
       "simetra/model",
     ])
@@ -528,7 +550,8 @@ describe("simetra/data", () => {
     // Роутер — peer лише входу `./shell`, тож у `dist/ui` йому не місце.
     const allowed = new Set([
       ...Object.keys(m.peerDependencies as object).filter(
-        (p) => p !== "@tanstack/react-router" && p !== "centrifuge"
+        (p) =>
+          p !== "@tanstack/react-router" && p !== "centrifuge" && p !== "eslint"
       ),
       "simetra/data/react",
       // Межа ярусів дозволяє T5 імпортувати вниз; T0 залежить лише від `zod`,
@@ -580,7 +603,7 @@ describe("simetra/data", () => {
     // вхід; shell його не імпортує, але перелік peer-ів ширший за вхід.
     const allowed = new Set([
       ...Object.keys(m.peerDependencies as object).filter(
-        (p) => p !== "@tanstack/react-form"
+        (p) => p !== "@tanstack/react-form" && p !== "eslint"
       ),
       "simetra/data",
       "simetra/data/react",
@@ -595,6 +618,20 @@ describe("simetra/data", () => {
       .flatMap(([, source]) => bareSpecifiers(source))
     expect(specifiers).toContain("@tanstack/react-router")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
+  })
+
+  // Споживач лінту ставить лише `eslint` і `typescript-eslint`, тож вхід не
+  // має жодного імпорту під час виконання. Не `bareSpecifiers`: тексти
+  // повідомлень самі містять `from "simetra/…"`
+  it("the eslint entry imports nothing at runtime", async () => {
+    const js = await packedSources(tarballs.simetra, "dist/eslint/", ".js")
+    expect([...js.keys()]).toEqual(["dist/eslint/index.js"])
+    const source = js.get("dist/eslint/index.js")!
+    // Без цього порожній файл пройшов би перевірку
+    expect(source).toMatch(/^export\b/m)
+    expect(
+      source.match(/^(?:import\b|export\b[^"'\n]*\bfrom\b).*$|\bimport\s*\(/gm)
+    ).toBeNull()
   })
 
   // SDK MCP — необов'язковий peer лише входу `simetra/shell/mcp` (спека П4-F §5.4).

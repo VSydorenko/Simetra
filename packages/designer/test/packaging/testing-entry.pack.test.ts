@@ -123,6 +123,7 @@ describe("the template lint in the consumer", () => {
   const RULES = {
     static: "@typescript-eslint/no-restricted-imports",
     dynamic: "no-restricted-syntax",
+    network: "simetra/no-direct-network",
   }
   const SOURCE =
     `import { createTestMailbox } from "${ENTRY}"\n` +
@@ -136,9 +137,10 @@ describe("the template lint in the consumer", () => {
 
   /** Повідомлення лінту за правилами: файл — відносно теки споживача. */
   async function lint(
-    file: string
+    file: string,
+    source = SOURCE
   ): Promise<Record<keyof typeof RULES, string[]>> {
-    await writeFile(join(consumer, file), SOURCE)
+    await writeFile(join(consumer, file), source)
     const bin = join(consumer, "node_modules/.bin/eslint")
     // Код 1 — знайдені помилки; звіт тоді в stdout винятку
     const stdout = await exec(bin, ["--format", "json", file], {
@@ -165,6 +167,9 @@ describe("the template lint in the consumer", () => {
       dynamic: messages
         .filter((m) => m.ruleId === RULES.dynamic)
         .map((m) => m.message),
+      network: messages
+        .filter((m) => m.ruleId === RULES.network)
+        .map((m) => m.message),
     }
   }
 
@@ -187,7 +192,27 @@ describe("the template lint in the consumer", () => {
     expect(await lint("test/entry.test.ts")).toEqual({
       static: [],
       dynamic: [],
+      network: [],
     })
+  })
+
+  // Спека моделі інтерфейсу §5.12: правила пакета `simetra/eslint` з tarball-а
+  it("a client file with fetch gets one simetra/no-direct-network", async () => {
+    const found = await lint(
+      "src/routes/load.tsx",
+      'export const load = () => fetch("/api")\n'
+    )
+    expect(found.network).toEqual([
+      expect.stringContaining("simetra/no-direct-network"),
+    ])
+  })
+
+  it("a client file with a local fetch gets none (control)", async () => {
+    const found = await lint(
+      "src/routes/load.tsx",
+      'export const load = (fetch: (url: string) => void) => fetch("/api")\n'
+    )
+    expect(found.network).toEqual([])
   })
 })
 
