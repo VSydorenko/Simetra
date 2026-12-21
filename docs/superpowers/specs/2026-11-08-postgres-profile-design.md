@@ -656,6 +656,11 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
   `save_stream` у `src/api/s3/put.rs` умов не читають, `PreconditionFailed`
   є лише для `GET` і `x-amz-copy-source-if-*`), тож від перезапису захищає
   лише унікальність id; умовного запису маркера в `postgres` немає.
+- **Маршрути host-а** (ПГ-5 Б): лише два — `POST /api/files/$object`
+  (завантаження) і `GET /api/files/$object/$id` (читання). Endpoint-ів
+  видалення й заміни немає: обидва йдуть наявною командою `markDeletion`
+  через Server Function даних. Без налаштованого сховища (змінні S3 не задані)
+  обидва маршрути відмовляють 404 з `reason` `files-not-configured`.
 - **Завантаження:**
   1. endpoint перевіряє походження запиту (`RequestOrigin`, спека П4
      Рт19, fail-closed) і сесію; анонім і `current_user_id()` = `NULL` — 401;
@@ -691,30 +696,42 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
      перевіркою межі — тригер §8.3. `UPDATE` після `create` не
      використовується: він піднімав би версію й запускав тригери прав,
      змісту й обліку;
-  5. відмова кроку 4 з `fate: "not_applied"` — endpoint видаляє об'єкт; за
-     `applied` і `unknown` байти лишаються; що лишилось після збою процесу —
-     прибирає звірка.
+  5. відмова кроку 4 з `fate: "not_applied"` — endpoint видаляє байти
+     власної спроби (компенсація; те саме, коли вікно між `put` і `attachFile`
+     сплило до `attachFile`); за `applied` і `unknown` байти лишаються; що
+     лишилось після збою процесу — прибирає звірка.
 
   Кількість одночасних завантажень на користувача, бюджет буфера й не більше
   10 хв між `put` і `attachFile` обмежує host (опції шаблону, ПГ-5 Б):
-  межа обсягу судить лише закомічені рядки. Заміна файлу — лише
-  новий рядок з новим id і позначка старого (`markDeletion`); зміни байтів чи розміру на
-  місці немає: колонки розміру й типу незмінні (`BEFORE UPDATE OF` відмовляє),
-  тож облік на `UPDATE` не потрібен.
+  межа обсягу судить лише закомічені рядки. Перевищення кількості чи бюджету —
+  503 до читання тіла; вікно сплило — обрив потоку, видалення байтів, відмова.
+  **Відоме обмеження:** ці ліміти діють на процес, а не на розгортання; кілька
+  процесів множать їх.
+  Заміна файлу — два кроки клієнта: новий рядок з новим id, потім позначка
+  старого (`markDeletion`); зміни байтів чи розміру на місці немає: колонки
+  розміру й типу незмінні (`BEFORE UPDATE OF` відмовляє), тож облік на
+  `UPDATE` не потрібен. **Відоме обмеження:** збій другого кроку лишає старий
+  рядок видимим і непозначеним; повтор `markDeletion` безпечний.
 - **Читання:** endpoint читає рядок під роллю запиту (`runtime.read`) → немає
   рядка — 404 (той самий для «немає» й «не можна») → потік з
   `Content-Disposition: attachment; filename*=UTF-8''<ім'я>` (ім'я без
   керівних символів і розділювачів шляху, закодоване за RFC 5987),
   `Content-Type` з переліку дозволених типів об'єкта, інакше
   `application/octet-stream`, `X-Content-Type-Options: nosniff`,
-  `Content-Security-Policy: sandbox`, `Cache-Control: private, no-store`.
-- **Видалення:** endpoint перевіряє походження, як завантаження; команда
-  `markDeletion` позначає рядок, і файл лишається разом з ним (довідник зі
-  `storage` не має ядра `delete`). Байти не видаляє ні рантайм, ні endpoint:
-  їх прибирає лише звірка, коли рядка фізично немає (каскад власника чи
+  `Content-Security-Policy: sandbox; default-src 'none'` (як ADR-0123),
+  `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private,
+  no-store`. Читання судить сесія й «не анонім» без правила походження: пряма
+  адреса має `Sec-Fetch-Site: none`, а відповідь — `attachment` під CSP, тож
+  міжсайтова навігація нічого не розкриває.
+- **Видалення:** окремого endpoint-а немає; команда
+  `markDeletion` через Server Function даних позначає рядок, і файл лишається разом з ним (довідник зі
+  `storage` не має ядра `delete`). Байти не видаляє ні рантайм, ні endpoint
+  (крім власної невдалої спроби завантаження, крок 5): їх прибирає звірка, коли рядка фізично немає (каскад власника чи
   скоупу, майбутнє очищення позначених), через 24 год.
-- **Звірка** — фонове завдання host-а (`runtime.reconcileFiles(store, { log })`;
-  єдине місце, де байти видаляються фізично):
+- **Звірка** — команда оператора за розкладом (`files:reconcile` шаблону, cron
+  оператора; таймера в процесі сервера немає; `runtime.reconcileFiles(store,
+  { log })`; єдина звірка, тобто єдиний прибиральник сиріт; байти власної
+  невдалої спроби завантаження видаляє сам endpoint, крок 5):
   - перш за все `store.checkInstance(<відбиток із бази>)`: чужий бакет — відмова
     без жодного видалення;
   - перелічує лише префікс `o/<UUID об'єкта>/` для об'єктів каталогу з
@@ -1192,7 +1209,7 @@ pnpm db:stop
 | **ПГ-2. Провайдер у схемному рушії** (два блоки: ПГ-2a — рушій, ролі, шаблон, тест-інфра; ПГ-2b — переведення наявних DB-тестів, CI, `AGENTS.md`; ролей `simetra_signals` і `simetra_signal_consumer` блок не створює, їх приносить ПГ-4) | `postgres` у `DATABASE_PROVIDERS` і мапах за таблицею §4.2; споживачі `PROVIDER_SCHEMAS.supabase` і `SUPABASE_*` — за `scope.provider`; `renderProviderSeed(provider)`; профіль pg-delta `simetra-postgres`; запис пресету §4.1 (тип `Record<DatabaseProvider, …>` його вимагає); ролі §3 з `LOGIN_ROLE_PARENTS` і власником бази; `plpgsql_check` у цілі й шаблон `simetra_template`; власна провізія тіні й копії з шаблону (§3.5); `service: null`; гейт `plan.owner-not-bypassrls`; таблиця ідентичності в тестах — справжня міграція Better Auth закріпленої версії; переведення проєкту `db` на стек `postgres` і тестів — на дані профілю; теговані бази, `SET ROLE` і claims у Vitest-раннері pgTAP (§10.5); CI-job `db` на стеку `postgres` і окремий job `db-supabase` (рядки `supabase-bound` з ПГ-1) | проєкт `db` зелений на `postgres` від ролі з атрибутами власника, `db-supabase` — на `supabase`; каталожний гейт бачить у чужих схемах лише розширення й тригери провізії; тест ролей §3.1 зелений | ПГ-1 | М3. Перший екран |
 | **ПГ-3. Ідентичність** | адресні гранти `better_auth` у `roles` (§4.2), зокрема перенесення тимчасових грантів `USAGE`/`TRIGGER` з `pnpm db:pg:start` у `roles` з тестом на тегованому кластері; `pnpm db:roles`; `plan.identity-table-missing`, `plan.identity-trigger-locked`; `command.privileged-login` замість `runtime.privileged-login`; вибір ролі читання за `anonymousClaim`; адаптер `verifySession` — у шаблоні host-а (П4-D) | DB-тести §4.4 на таблиці справжньої міграції зелені (міграція через `search_path = better_auth`, без `schemaName`, створює таблиці саме там); план від `simetra_owner` ставить тригери провізії на `better_auth."user"`, а крок зняття тригера відмовляє `plan.identity-trigger-locked`; анонімна сесія читає лише `publicRead: anon`; `runCommand` і читання з claims Better Auth дають той самий `current_user_id()`, що й на `supabase` | ПГ-2 | М3. Перший екран |
 | **ПГ-4. Outbox, споживач, токени** | ролі `simetra_signals` і `simetra_signal_consumer` в обох профілях (дані T0, `LOGIN_ROLE_PARENTS.signals`, `roles`); таблиця, гранти, політики споживача, `NOTIFY`, `prune`; конфіг Centrifugo з designer; `simetra/server/signals` (порт, EdDSA, JWKS); стенд сигналів у тест-інфрі; разом із B2 П4-B (`23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §13) — тіла `signal` і `signal_invalidate`, `signal_topic_allowed`, `signal_payload_allowed` і `authorizeChannels` | `supabase/roles.sql` і `supabase/tests/provider-base-state.test.sql` знають `simetra_signal_consumer` і `simetra_signals`; тести [Реалтайм](../../architecture/realtime.md) «Outbox і споживач» і «Порт сервера сигналів» зелені в обох профілях; на стенді доведено фактом: `simetra.signal_outbox` зі схемою в `outbox_table_name`, `partition_notification_dsn`, `use_try_lock`, вхід `simetra_signals` з налаштуванням ролі; сигнал команди доходить, чужий канал, прострочений токен і токен з чужим `aud` відхилено; JWKS з ключем Ed25519 (`OKP`) приймається; ротація без розриву; `realtime` у стеку `supabase` вимкнено | ПГ-3, B1e, B3-4 П4-B (`23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §13; у `main`); частина B — ще #173. Сигнали прав і канали прав у підписці — B6 | М4. Realtime і права на клієнті |
-| **ПГ-5. Сховище файлів** | властивість `storage` у T0 з мапінгом; стандартні реквізити виду; облік і межа обсягу; `FileStore`, `fromS3Client`; endpoint-и й звірка в шаблоні host-а; видалення порожнього бакета тегу в прибиральнику stack-guard (§10.3), прибирання своїх об'єктів тестами | тести §8 зелені на стеку `postgres` з Garage | ПГ-3 (ідентичність у тестах), П4-D (host) | М5. Повні екрани довідника й документа |
+| **ПГ-5. Сховище файлів** | властивість `storage` у T0 з мапінгом; стандартні реквізити виду; облік і межа обсягу; `FileStore`, `fromS3Client`; два маршрути файлів (завантаження, читання), скрипти оператора `files:bind` і `files:reconcile` у шаблоні host-а; видалення порожнього бакета тегу в прибиральнику stack-guard (§10.3), прибирання своїх об'єктів тестами | тести §8 зелені на стеку `postgres` з Garage | ПГ-3 (ідентичність у тестах), П4-D (host) | М5. Повні екрани довідника й документа |
 
 ПГ-5 не залежить від ПГ-4 і може йти паралельно з ним після ПГ-3.
 

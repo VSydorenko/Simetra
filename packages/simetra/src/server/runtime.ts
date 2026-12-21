@@ -374,7 +374,7 @@ export interface CommandRuntime {
   ): Promise<CommandResult>
   /**
    * The reconciliation of the byte store with the database (platform spec
-   * §8.2): the only place bytes are physically deleted. Refuses (deletes
+   * §8.2): the only sweep of bytes (the upload endpoint deletes only the bytes of its own attempt, on `fate: "not_applied"`). Refuses (deletes
    * nothing, `report.refused`) for a bucket of another database, a marker of a
    * copied or restored database, a database in recovery, or when the guard
    * trips. Rejects with `command.nested` from inside a hook.
