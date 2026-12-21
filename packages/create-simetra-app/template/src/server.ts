@@ -141,8 +141,9 @@ function isAsset(request: Request): boolean {
 
 /**
  * Кеш і безпекові заголовки неасетних відповідей (шаблон host-а «Серверний
- * entry»); `sign-out` чистить кеш клієнта. CSP і `cache-control` маршруту
- * зливаються, а не затираються (Р-ПГ5Б-9): відповідь файлу несе власні.
+ * entry»); `sign-out` чистить кеш клієнта. CSP маршруту лишається, а
+ * `cache-control` маршруту — лише з `no-store` (Р-ПГ5Б-9): відповідь файлу
+ * несе власні.
  */
 function decorate(
   request: Request,
@@ -152,7 +153,9 @@ function decorate(
   if (isAsset(request)) return response
   const headers = new Headers(response.headers)
   const html = (headers.get("content-type") ?? "").includes("text/html")
-  if (!headers.has("cache-control")) {
+  // Свій `cache-control` маршруту лишається лише із `no-store`: `no-cache`
+  // (SSE відповіді MCP SDK) дозволяє кешу зберегти приватну відповідь
+  if (!/\bno-store\b/i.test(headers.get("cache-control") ?? "")) {
     headers.set("cache-control", html ? "private, no-store" : "no-store")
   }
   if (html) headers.append("vary", "Cookie")

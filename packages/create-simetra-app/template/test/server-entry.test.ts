@@ -443,6 +443,25 @@ describe("response headers", () => {
     }
   )
 
+  // Addendum п. 1: свій кеш маршруту лишається лише з `no-store`; SSE MCP SDK
+  // відповідає `no-cache, no-transform`, а `no-cache` дозволяє зберегти
+  // приватну відповідь агента
+  it("replaces a route cache policy without no-store", async () => {
+    const { fetch } = entry(
+      () =>
+        new Response("event: message\n\n", {
+          headers: {
+            "content-type": "text/event-stream",
+            "cache-control": "no-cache, no-transform",
+          },
+        })
+    )
+    const response = await fetch(
+      new Request("https://app.test/mcp", { method: "POST", body: "{}" })
+    )
+    expect(response.headers.get("cache-control")).toBe("no-store")
+  })
+
   it("sign-out response clears the client cache", async () => {
     const { fetch } = entry(() => Response.json({ success: true }))
     const response = await fetch(
