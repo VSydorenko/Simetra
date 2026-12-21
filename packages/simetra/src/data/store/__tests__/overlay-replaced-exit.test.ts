@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { mutationStatus } from "../mutation-status"
 import type { Mutation } from "../types"
 import {
   TASK,
@@ -122,6 +123,11 @@ describe("a mutation that replaces a refusal is one frame of the row", () => {
     })
     // Замінений запис вийшов: у журналі лише новий.
     expect(h.inspect.mutations().map((m) => m.id)).toEqual([second.id])
+    // Заміна — дія користувача над відмовою: її стан термінальний.
+    expect(mutationStatus(first)).toMatchObject({
+      state: "settled",
+      result: { ok: false, error: BUSY },
+    })
     expect(h.inspect.violations()).toEqual([])
 
     h.port.refuse = undefined

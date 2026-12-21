@@ -31,6 +31,7 @@ import { heldEpoch, markedSince } from "./epoch"
 import {
   outside,
   outsideStatus,
+  recordAction,
   recordExit,
   settledMutation,
   trackedMutation,
@@ -1194,7 +1195,7 @@ export function createOverlay(deps: {
       queue!.entries.splice(at, 1)
       count--
       entry.left = kind
-      if (EXITS[kind].byUser) entry.attempt.outside.acted = true
+      if (EXITS[kind].byUser) recordAction(entry.attempt.outside)
       tidy(entry.object, entry.key)
     }
     touch(entry)
@@ -2796,7 +2797,7 @@ export function createOverlay(deps: {
     next.entry = entry
     commit(() => {
       // Повтор — нова мутація: стан відмови осідає термінальним.
-      attempt.outside.acted = true
+      recordAction(attempt.outside)
       if (admitted.answer !== "queue") {
         begin(entry, next)
         return
