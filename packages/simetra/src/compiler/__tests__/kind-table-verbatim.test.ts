@@ -623,7 +623,7 @@ describe("other verbatim forms on a kind table keep their own codes", () => {
     "GRANT INSERT ON public.task TO authenticated",
     // Привілей TRIGGER дав би ролі самій вішати тригер на таблицю виду.
     "GRANT TRIGGER ON public.task TO authenticated",
-    "GRANT SELECT ON task TO anon",
+    "GRANT SELECT ON public.task TO anon",
   ])("%s → sql.generated-grant", async (sql) => {
     const result = await compile(await acceptDebt(files({ [EXTRA]: sql })))
     expect(result.diagnostics.map((d) => d.code)).toEqual([

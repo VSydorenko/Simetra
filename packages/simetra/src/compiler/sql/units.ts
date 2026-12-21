@@ -321,6 +321,18 @@ export function readSqlUnits(
     for (const statement of statements) {
       const start = firstToken(text, statement.start, statement.end)
       const line = position(text, start).line
+      // Одиницю не відкидаємо: решту правил (`kind-table-verbatim`, ключі
+      // цілей) вона судить далі, тож хибного зеленого повз них немає.
+      const unqualified = unqualifiedGrantTarget(statement.stmt)
+      if (unqualified !== undefined) {
+        diagnostics.push(
+          diagnostic("sql.grant-target-unqualified", source.file, "", {
+            line,
+            statement: unqualified.statement,
+            reason: unqualified.reason,
+          })
+        )
+      }
       const classified = classify(statement.stmt, {
         schema: source.schema,
         types,
@@ -364,6 +376,64 @@ export function readSqlUnits(
     }
   }
   return { units, rowRules, diagnostics }
+}
+
+/** Види цілей гранту, ім'я яких Postgres розв'язує за шляхом сесії. */
+const QUALIFIED_GRANT_OBJTYPES: ReadonlySet<string> = new Set([
+  "OBJECT_TABLE",
+  "OBJECT_SEQUENCE",
+  "OBJECT_TYPE",
+  "OBJECT_DOMAIN",
+  "OBJECT_FUNCTION",
+  "OBJECT_PROCEDURE",
+  "OBJECT_ROUTINE",
+])
+
+/**
+ * Правило форми цілі гранту (спека П2 §8.3): ціль дослівного `GRANT`/`REVOKE`
+ * кваліфікована схемою, а в сигнатурі функції немає `%TYPE`. Ключ цілі
+ * (`grantTargetKeys`) бере схему файлу й не розгортає `%TYPE`, а Postgres
+ * розв'язує ім'я за шляхом сесії, якого рендер не задає: ключ розходився б з
+ * об'єктом, який справді дістає грант. Перевіряється кожна ціль списку.
+ * Некваліфікований тип аргументу — вужчий випадок, правилом не охоплений
+ * (відоме обмеження, #990).
+ */
+function unqualifiedGrantTarget(
+  stmt: Node
+): { statement: string; reason: "unqualified" | "typeReference" } | undefined {
+  if (!("GrantStmt" in stmt)) return undefined
+  const node = stmt.GrantStmt
+  if (
+    node.targtype === "ACL_TARGET_ALL_IN_SCHEMA" ||
+    !QUALIFIED_GRANT_OBJTYPES.has(node.objtype ?? "")
+  ) {
+    return undefined
+  }
+  const statement = node.is_grant === false ? "REVOKE" : "GRANT"
+  for (const object of node.objects ?? []) {
+    if ("ObjectWithArgs" in object) {
+      const fn = object.ObjectWithArgs
+      if (
+        (fn.objargs ?? []).some(
+          (a) => "TypeName" in a && a.TypeName.pct_type === true
+        )
+      ) {
+        return { statement, reason: "typeReference" }
+      }
+      if (strings(fn.objname).length < 2) {
+        return { statement, reason: "unqualified" }
+      }
+      continue
+    }
+    const parts =
+      "RangeVar" in object
+        ? [object.RangeVar.schemaname, object.RangeVar.relname]
+        : targetParts(object)
+    if (parts.length < 2 || parts[0] === undefined || parts[0] === "") {
+      return { statement, reason: "unqualified" }
+    }
+  }
+  return undefined
 }
 
 /**
