@@ -294,7 +294,8 @@ sequence `simetra.row_version` (an update: at least old version plus 1), `update
 the client writes; on a table with carrier copies the update is `<table>_simetra_touch_update`,
 firing on a content change only. Never maintain them (`moddatetime`) or list
 them in `whenChanged`. A `beforeWrite` handler never assigns `NEW.updated_at`
-or `NEW.version` and never replaces the row (`NEW := …`, `SELECT … INTO NEW`):
+or `NEW.version`, never a column of a transition (`posted`, `posted_at`,
+`posted_by_id`, `deletion_mark`, `published`: only its action writes it) and never replaces the row (`NEW := …`, `SELECT … INTO NEW`):
 it returns `NEW`, or `NULL` to skip the write, never `OLD` or a copy of the row.
 
 ## Users, membership and rights

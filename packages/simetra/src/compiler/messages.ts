@@ -2757,12 +2757,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "subscription.handler-assigns-mechanics": {
     en: (p) =>
-      `Handler ${p.function} assigns a row-mechanics column or replaces the row (${p.problem}); the platform maintains updated_at, version and the author columns created_by_id, updated_by_id`,
+      `Handler ${p.function} assigns a column the platform writes or replaces the row (${p.problem}); the platform maintains updated_at, version, the author columns created_by_id, updated_by_id and the columns of transitions (posted, posted_at, posted_by_id, deletion_mark, published)`,
     uk: (p) =>
-      `Обробник ${p.function} присвоює колонку механіки рядка або підміняє рядок (${p.problem}); updated_at, version і колонки авторства created_by_id, updated_by_id веде платформа`,
+      `Обробник ${p.function} присвоює колонку, яку пише платформа, або підміняє рядок (${p.problem}); updated_at, version, колонки авторства created_by_id, updated_by_id і колонки переходів (posted, posted_at, posted_by_id, deletion_mark, published) веде платформа`,
     hint: {
-      en: "Change other columns of NEW and return NEW, or NULL to skip the write.",
-      uk: "Змінюйте інші колонки NEW і повертайте NEW або NULL, щоб пропустити запис.",
+      en: "Change other columns of NEW and return NEW, or NULL to skip the write. A column of a transition changes only by its action: post, unpost, markDeletion, publish, unpublish.",
+      uk: "Змінюйте інші колонки NEW і повертайте NEW або NULL, щоб пропустити запис. Колонку переходу змінює лише її дія: post, unpost, markDeletion, publish, unpublish.",
     },
   },
   "subscription.handler-assigns-carrier": {

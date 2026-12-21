@@ -159,6 +159,9 @@ post]`; позначка проведеного — `[unpost, markDeletion]`.
 
 `postedAt`, `postedBy` (`postedColumns`, `packages/simetra/src/model/kinds/standard.ts`)
 пише `post`, очищає `unpost`, обидві — в ефектах переходів; журналу немає.
+На `INSERT` їх закривають колонковий грант ролі команд і ключі `create` ядра, а
+для обробника `beforeWrite` — компілятор
+(`subscription.handler-assigns-mechanics`): грант присвоєння в тригері не судить.
 
 ## Інваріанти
 
