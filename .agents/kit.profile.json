@@ -23,7 +23,7 @@
       "db": {
         "command": ["pnpm", "exec", "vitest", "run", "--project", "db"],
         "reporter": "vitest-json",
-        "packages": ["simetra", "designer", "template"],
+        "packages": ["simetra", "designer", "e2e"],
         "timeout": 5100,
         "ci": true
       },

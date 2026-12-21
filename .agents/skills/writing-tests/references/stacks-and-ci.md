@@ -56,7 +56,10 @@ ADR-0124. This file holds the operating details.
   only on manual dispatch (`workflow_dispatch`), and a
   `packaging` job (`pnpm build:packages && pnpm test:packaging`; it needs a
   running postgres stack, which the job starts: the scenario of the designer
-  testing entry writes to the database, locally too; the packaging step of
+  testing entry and the `test:db` of the template copy (a copy of
+  `packages/create-simetra-app/template/` installed from the tarballs, which
+  also runs its `typecheck`, `lint` and `test`) write to the database, locally
+  too; the packaging step of
   `.github/workflows/publish-packages.yml` starts it too, through the same
   shared action `.github/actions/postgres-stack`). A PR that
   changes only documentation (every file under `docs/` or a Markdown file

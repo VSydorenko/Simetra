@@ -1,15 +1,9 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { loginSecrets, stackUrl } from "../../../../scripts/db-stack.mjs"
-import {
-  runObjectPatterns,
-  runTag,
-  testDatabaseName,
-} from "../../../simetra/test/db/connection"
+import { runTag, testDatabaseName } from "../../../simetra/test/db/connection"
 import { runContainerLabels } from "../../../simetra/test/db/external"
-import { setupFor } from "../../../simetra/test/db/stack-guard"
 import {
   INVITATIONS,
   policyDomain,
@@ -18,17 +12,19 @@ import {
 } from "../../../simetra/test/support"
 import {
   exec,
+  guardStack,
   installConsumer,
   packWorkspace,
-  REPO,
   removeTemps,
+  runDatabases,
+  stackAdmin,
+  TEMPLATE,
 } from "./support"
 
 // Сценарій пакування входу `@simetrajs/designer/testing` (спека тестового
 // входу §5): стороння тека з tarball-ів проходить сценарій і негативні тести.
 // Потребує свіжого `pnpm build:packages` і стека `postgres`.
 
-const TEMPLATE = join(REPO, "packages/create-simetra-app/template")
 const FIXTURES = join(import.meta.dirname, "testing-consumer")
 const ENTRY = "@simetrajs/designer/testing"
 // Сторож чекає зайнятий стек до 45 хв (`LOCK_WAIT_MS`), далі — запас на старт
@@ -203,38 +199,22 @@ describe("the consumer scenario on the postgres stack", () => {
   const adminUrl = (database: string) =>
     stackUrl("postgres", "postgres", database)
 
-  async function admin(sql: string): Promise<pg.QueryResultRow[]> {
-    const client = new pg.Client({ connectionString: adminUrl("postgres") })
-    await client.connect()
-    try {
-      return (await client.query(sql)).rows
-    } finally {
-      await client.end()
-    }
-  }
-
   /** Бази з тегом цього прогону, крім бази обслуговування без ознаки. */
-  const runDatabases = async (): Promise<string[]> =>
-    (await admin("SELECT datname FROM pg_database ORDER BY 1"))
-      .map((r) => r.datname as string)
-      .filter(
-        (name) =>
-          name !== unflagged && runObjectPatterns(runTag()).databases.test(name)
-      )
+  const scenarioDatabases = async (): Promise<string[]> =>
+    (await runDatabases()).filter((name) => name !== unflagged)
 
-  // Той самий сторож, що в DB-проєктах: вільний стек пулу, тег прогону в
-  // env (дочірній процес його успадковує в `PGAPPNAME`) і звірка стека
-  // наприкінці. Лише тут: решта тестів пакування стека не потребує. Окремий
-  // хук: сторож чекає зайнятий стек довше за типову межу хука пакування
+  // Той самий сторож, що в DB-проєктах (`guardStack`); звільнення прибирає
+  // бази лише свого тегу, з базою без ознаки включно. Окремий хук: сторож
+  // чекає зайнятий стек довше за типову межу хука пакування
   beforeAll(async () => {
-    releaseStack = await setupFor("postgres")()
+    releaseStack = await guardStack()
   }, GUARD_WAIT_MS)
 
   beforeAll(async () => {
     // База обслуговування без ознаки — для відмови `prepareRunTemplate` і
     // `createRunDatabase`; ознаку бази `postgres` стека не чіпаємо
     unflagged = testDatabaseName("noflag")
-    await admin(`CREATE DATABASE "${unflagged}"`)
+    await stackAdmin(`CREATE DATABASE "${unflagged}"`)
 
     await exec(
       join(consumer, "node_modules/.bin/simetra"),
@@ -264,20 +244,7 @@ describe("the consumer scenario on the postgres stack", () => {
   }, SCENARIO_MS + 60_000)
 
   afterAll(async () => {
-    try {
-      if (releaseStack === undefined) return
-      // Дочірній процес, убитий тайм-аутом, не дійде до свого `finally`:
-      // прибираємо бази лише свого тегу, а звірку стека робить сторож
-      for (const name of [...(await runDatabases()), unflagged ?? ""]) {
-        if (name === "") continue
-        await admin(
-          `ALTER DATABASE "${name}" WITH IS_TEMPLATE false ALLOW_CONNECTIONS true`
-        )
-        await admin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
-      }
-    } finally {
-      await releaseStack?.()
-    }
+    await releaseStack?.()
   })
 
   it("a creates the tenant, b added with a role reads it and lists the scope", () => {
@@ -337,7 +304,7 @@ describe("the consumer scenario on the postgres stack", () => {
   })
 
   it("drop() leaves no database of the run behind", async () => {
-    expect(await runDatabases()).toEqual([])
+    expect(await scenarioDatabases()).toEqual([])
   })
 })
 

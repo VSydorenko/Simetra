@@ -23,7 +23,7 @@ let stand: Stand
 let userId: string
 
 beforeAll(async () => {
-  stand = await startStand("aosweep")
+  stand = await startStand()
   userId = (await stand.signUp()).userId
 }, 180_000)
 afterAll(() => stand?.close(), 60_000)

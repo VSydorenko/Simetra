@@ -191,7 +191,7 @@ export function databasePorts(o: {
       return { id, email, password: created.password }
     },
     async firstGlobalAssignment(user, role) {
-      runSimetra(
+      await runSimetra(
         [
           "rights-maintenance",
           JSON.stringify({ action: "firstGlobalAssignment", user, role }),

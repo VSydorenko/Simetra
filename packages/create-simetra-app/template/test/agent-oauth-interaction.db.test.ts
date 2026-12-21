@@ -39,7 +39,7 @@ const LOOPBACK = "http://localhost:53123/callback"
 const client = { clientId: CLIENT, redirectUri: LOOPBACK }
 
 beforeAll(async () => {
-  stand = await startStand("aoint")
+  stand = await startStand()
   stand.docs.set(
     "/claude.ai/oauth/claude-code-client-metadata",
     JSON.stringify(fixture("claude-code"))

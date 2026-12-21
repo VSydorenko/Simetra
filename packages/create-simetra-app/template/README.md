@@ -44,6 +44,8 @@ The files in `test/` name the demo objects: delete or adapt them in your copy.
 
 ## Development database
 
+`pnpm dev` starts the dev server with `.env.dev` loaded, the file `pnpm db:dev up` writes; `pnpm dev-user` and `pnpm test:db` read it the same way.
+
 The quickest way is the development stack: `pnpm db:dev up`, then `pnpm db:setup`
 (see `docs/dev-stack.md`; what a cluster must offer is in
 `docs/cluster-requirements.md`). The rest of this section describes `db:setup`
@@ -68,6 +70,11 @@ of `simetra apply --allow` (for example `drift,delete:Client.legacy`):
 ```bash
 SIMETRA_DB_SETUP_ALLOW=drift pnpm db:setup
 ```
+
+`pnpm test:db` reads `.env.dev` (`pnpm db:dev up && pnpm db:setup`) and needs
+`SIMETRA_SUPERUSER_DATABASE_URL` and the `SIMETRA_*_DEV_PASSWORD` variables;
+`SIMETRA_TEST_TAG` is optional. Without them it refuses with
+`template.test-env-missing` or `template.test-env-invalid`.
 
 ## Refuse a write from a `beforeWrite` hook
 

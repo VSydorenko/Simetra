@@ -242,6 +242,11 @@ production задайте обидві змінні.
 - `createRequire`, `import()` з нелітеральним аргументом, імпорт `scripts/` і
   тестового входу designer у `src/` — помилка; пакет оракула й
   `simetra/*/testing` заборонені всьому шаблону;
+- `template/no-outside-import` (локальний плагін `eslint.config.js`, код
+  `template.outside-import`): відносний специфікатор, що виходить за теку
+  шаблону, — помилка в `import`, `export … from`, `import()` з літералом,
+  `import x = require()`. Рядкові шляхи (`globalSetup`, `readFileSync`) правило
+  не бачить;
 - `no-console` — помилка в `src/server/**`, `src/server.ts`, `src/router.tsx`:
   подію пише `journal().host(…)`. Винятки — файл `src/server/mail-dev.ts`
   (dev-лист у термінал) і рядок гідратації `router.tsx`. Та сама заборона в
