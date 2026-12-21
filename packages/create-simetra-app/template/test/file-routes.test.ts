@@ -19,8 +19,13 @@ vi.mock("../src/server/auth", () => ({ verifySession }))
 vi.mock("../src/server/runtime", () => ({ getRuntime, serverHash: "hash" }))
 vi.mock("../src/server/files", () => ({ fileStore }))
 
-import { CommandFailure } from "simetra/model"
-import { FileStoreError } from "simetra/server"
+import { CommandFailure, type RuntimeCatalog } from "simetra/model"
+import {
+  createDataHandler,
+  FileStoreError,
+  type CommandRuntime,
+} from "simetra/server"
+import generatedCatalog from "../generated/runtime-catalog.json"
 import { useJournalCapture } from "./journal-capture"
 
 const journal = useJournalCapture(
@@ -1219,4 +1224,141 @@ describe("read", () => {
       expect(leaks()).toEqual([])
     })
   })
+})
+
+// Ф1: одна форма відмови рантайму — тіло `error` маршрутів файлів дорівнює
+// тілу обробника даних на тій самій `CommandFailure`. Каталог — згенерований
+// шаблону з доданим регістром: так видно і мапінг шляху реквізиту, і індекс
+// регістрів (копія host-а будувала його лише з об'єктів)
+describe("routes and the data handler share the wire error (Ф1)", () => {
+  const REGISTER = "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d"
+  const real = {
+    ...generatedCatalog,
+    registers: [{ id: REGISTER, kind: "AccumulationRegister", name: "Stock" }],
+  } as unknown as RuntimeCatalog
+  const clientFile = real.objects.find((o) => o.name === "ClientFile")!
+
+  // `make(fate)`: доля — лише відмові запису; на читанні поле `fate` поза схемою
+  const cases: [string, (fate?: "not_applied") => unknown, unknown][] = [
+    [
+      "an attribute path of the object",
+      (fate) =>
+        new CommandFailure({
+          code: "command.rejected",
+          object: { kind: "Catalog", name: "ClientFile" },
+          path: "fileName",
+          pathKind: "attribute",
+          ...(fate === undefined ? {} : { fate }),
+        }),
+      {
+        code: "command.rejected",
+        object: clientFile.id,
+        path: "file_name",
+        pathKind: "attribute",
+      },
+    ],
+    [
+      "a register refusal",
+      () =>
+        new CommandFailure({
+          code: "command.unavailable",
+          object: { kind: "AccumulationRegister", name: "Stock" },
+        }),
+      { code: "command.unavailable", object: REGISTER },
+    ],
+    [
+      "a field outside the wire error",
+      () =>
+        new CommandFailure({
+          code: "command.rejected",
+          ...{ message: SECRET_NAME },
+        }),
+      { code: "command.internal" },
+    ],
+    [
+      "a foreign exception",
+      () => new Error(SECRET_NAME),
+      { code: "command.internal" },
+    ],
+  ]
+
+  async function handlerError(
+    kind: "run" | "read",
+    failure: unknown
+  ): Promise<unknown> {
+    const reject = () => Promise.reject(failure)
+    const runtime = {
+      catalog: real,
+      withRequest: () => runtime,
+      run: reject,
+      readParts: reject,
+    } as unknown as CommandRuntime
+    const request =
+      kind === "run"
+        ? {
+            type: "run",
+            operation: {
+              action: "markDeletion",
+              object: clientFile.id,
+              id: ROW,
+              expectedVersion: 1,
+              mark: true,
+            },
+            kernels: { [clientFile.id]: clientFile.kernelHash },
+          }
+        : {
+            type: "read",
+            items: [
+              { type: "query", query: { object: clientFile.id, limit: 1 } },
+            ],
+          }
+    const response = await createDataHandler(runtime, {
+      diagnostics: () => undefined,
+    })(
+      USER,
+      { subject: USER.sub, request },
+      { secFetchSite: "same-origin", origin: APP, expectedOrigin: APP }
+    )
+    return (response as { error?: unknown }).error
+  }
+
+  function onRealCatalog(): void {
+    getRuntime.mockResolvedValue({
+      withRequest: () => ({ ...runtimeView, catalog: real }),
+    })
+  }
+
+  it.each(cases)(
+    "upload — the write error of the data handler: %s",
+    async (_case, make, expected) => {
+      onRealCatalog()
+      const failure = make("not_applied")
+      attachFile.mockRejectedValue(failure)
+      const response = await fetch(
+        upload({ path: `/api/files/${clientFile.id}` })
+      )
+      const body = (await response.json()) as { error: { fate?: string } }
+      const fate =
+        failure instanceof CommandFailure && failure.error.fate !== undefined
+          ? failure.error.fate
+          : "unknown"
+      expect(body.error).toEqual({ ...(expected as object), fate })
+      expect(body.error).toEqual(await handlerError("run", failure))
+    }
+  )
+
+  it.each(cases)(
+    "read — the read error of the data handler: %s",
+    async (_case, make, expected) => {
+      onRealCatalog()
+      const failure = make()
+      read.mockRejectedValue(failure)
+      const response = await fetch(
+        download(`/api/files/${clientFile.id}/${ROW}`)
+      )
+      const body = (await response.json()) as { error: unknown }
+      expect(body.error).toEqual(expected)
+      expect(body.error).toEqual(await handlerError("read", failure))
+    }
+  )
 })

@@ -5,18 +5,18 @@
 // сервер, тіло обходить `PAYLOAD_MAX_BYTES` (Р-ПГ5Б-8), тож межу тримає
 // `maxBytes` об'єкта, а пам'ять процесу — ліміти host-а (Р-ПГ5Б-12).
 import {
-  catalogIndex,
   CommandFailure,
-  errorToWire,
   fileObjectKey,
   thrownFate,
-  wireWriteErrorSchema,
-  type CatalogIndex,
   type RuntimeCatalog,
   type RuntimeObject,
-  type WireWriteError,
+  type WriteFate,
 } from "simetra/model"
-import { FileStoreError, type FileStore } from "simetra/server"
+import {
+  commandFailureToWire,
+  FileStoreError,
+  type FileStore,
+} from "simetra/server"
 import { z } from "zod"
 import { fileLimits, uploadPeakBytes } from "./config"
 import { fileStore } from "./files"
@@ -99,16 +99,6 @@ function storageObject(
   return found?.storage === undefined ? undefined : found
 }
 
-const indexes = new WeakMap<RuntimeCatalog, CatalogIndex>()
-function indexOf(catalog: RuntimeCatalog): CatalogIndex {
-  let index = indexes.get(catalog)
-  if (index === undefined) {
-    index = catalogIndex(catalog.objects)
-    indexes.set(catalog, index)
-  }
-  return index
-}
-
 // Ліміти host-а на процес (Р-ПГ5Б-12): слоти користувачів і сума піків
 // буфера завантажень у польоті
 const slots = new Map<string, number>()
@@ -154,21 +144,19 @@ async function removeBytes(
   }
 }
 
-function attachFailure(
+/**
+ * Відмова рантайму — `{ ok: false, error, requestId }` у формі обробника даних
+ * (`commandFailureToWire` T3) зі статусом за `COMMAND_STATUS`; запис несе
+ * `fate`. Чужий виняток — `command.internal` без тексту: він може цитувати
+ * рядок (ім'я файлу), а збій виклику журналює подія T3.
+ */
+function commandFailureResponse(
   catalog: RuntimeCatalog,
   error: unknown,
-  requestId: string
+  requestId: string,
+  fate?: WriteFate
 ): Response {
-  const fate = thrownFate(error)
-  let wire: WireWriteError = { code: "command.internal", fate }
-  if (error instanceof CommandFailure) {
-    // Та сама функція форми, що й у Server Function даних (`errorToWire`)
-    const parsed = wireWriteErrorSchema.safeParse({
-      ...errorToWire(indexOf(catalog), error.error),
-      fate,
-    })
-    if (parsed.success) wire = parsed.data
-  }
+  const wire = commandFailureToWire(catalog, error, fate)
   return Response.json(
     { ok: false, error: wire, requestId },
     {
@@ -336,7 +324,12 @@ export async function handleFileUpload(request: Request): Promise<Response> {
           if (thrownFate(error) === "not_applied") {
             await removeBytes(store, key, request)
           }
-          return attachFailure(runtime.catalog, error, requestId)
+          return commandFailureResponse(
+            runtime.catalog,
+            error,
+            requestId,
+            thrownFate(error)
+          )
         }
       } finally {
         clearTimeout(timer)
@@ -428,29 +421,6 @@ export function fileResponse(
 }
 
 /**
- * Відмова `runtime.read` — та сама таблиця статусів, що й у запису. Чужий
- * виняток — `command.internal` без причини в журналі хоста: його текст може
- * цитувати рядок (ім'я файлу), а збій читання журналює подія виклику T3.
- */
-function readFailure(
-  catalog: RuntimeCatalog,
-  error: unknown,
-  requestId: string
-): Response {
-  const wire =
-    error instanceof CommandFailure
-      ? errorToWire(indexOf(catalog), error.error)
-      : { code: "command.internal" as const }
-  return Response.json(
-    { ok: false, error: wire, requestId },
-    {
-      status: COMMAND_STATUS[wire.code] ?? 500,
-      headers: { "request-id": requestId },
-    }
-  )
-}
-
-/**
  * `GET /api/files/$object/$id`: streams the bytes of a file row only after
  * `runtime.read` returned that row under the request role. A missing row,
  * a row the user cannot see, a row of another object, a malformed id and an
@@ -499,7 +469,7 @@ export async function handleFileRead(request: Request): Promise<Response> {
       ) {
         return routeRefusal(request, 404, "file-not-found")
       }
-      return readFailure(runtime.catalog, error, requestId)
+      return commandFailureResponse(runtime.catalog, error, requestId)
     }
     // «Немає» й «не можна» — одна відповідь: рядок під RLS просто не видно
     if (row === undefined) return routeRefusal(request, 404, "file-not-found")

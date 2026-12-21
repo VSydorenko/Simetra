@@ -20,6 +20,7 @@ export {
 } from "./runtime"
 export { createDataHandler } from "./data-handler"
 export { isWriteEnvelope, refusedBeforeCall } from "./write-fate"
+export { commandFailureToWire } from "./wire-failure"
 export { defaultSink } from "./default-sink"
 export {
   diagnosticActorOf,

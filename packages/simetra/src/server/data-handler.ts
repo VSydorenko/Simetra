@@ -14,10 +14,8 @@ import {
   readPartFromWire,
   readResultToWire,
   sessionClaimsSchema,
-  wireCommandErrorSchema,
   wireReadPartSchema,
   wireRunResultFor,
-  wireWriteErrorSchema,
   COMMAND_ERROR_OUTCOME,
   causeOf,
   PROVIDER_IDENTITY_SOURCES,
@@ -60,6 +58,7 @@ import {
   type WireReadItem,
 } from "./response-budget"
 import { callContextOf, parsedRequest, type CommandRuntime } from "./runtime"
+import { strictWireError } from "./wire-failure"
 import { isWriteEnvelope, refusedBeforeCall } from "./write-fate"
 
 /**
@@ -349,17 +348,13 @@ export function createDataHandler(
     // Сувора схема: поле поза `CommandError` (зокрема текст) не виходить —
     // така помилка стає `command.internal` у зовнішньому `catch`. Помилка
     // запису — зі своєю схемою й долею етапу, читання — без поля.
-    const wire: WireCommandError | WireWriteError =
-      stage.fate === undefined
-        ? wireCommandErrorSchema.parse(error)
-        : wireWriteErrorSchema.parse({ ...error, fate: stage.fate })
-    return { ok: false, error: wire, serverHash }
+    return { ok: false, error: strictWireError(error, stage.fate), serverHash }
   }
 
   const partFailure = (error: WireCommandError): WireReadItem => ({
     ok: false,
     // Та сама сувора схема, що й у відповіді цілком (`failure`).
-    error: wireCommandErrorSchema.parse(error),
+    error: strictWireError(error, undefined),
   })
 
   /**
@@ -476,7 +471,7 @@ export function createDataHandler(
     })
     if (defect !== undefined) throw new Defect(defect.error)
     for (const [part, error] of failed) {
-      failed.set(part, wireCommandErrorSchema.parse(error))
+      failed.set(part, strictWireError(error, undefined))
     }
     const value = budget.finish(result.epoch, failed)
     return "code" in value
