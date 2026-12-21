@@ -468,7 +468,7 @@ describe("create with a client id (client-write.md «create»)", () => {
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
 
-  // #897, ціна надгробка (б): доказ відсутності ключа без запису (стара
+  // Ціна надгробка для власного запису: доказ відсутності ключа без запису (стара
   // репліка), застосований після старту створення, лишає надгробок — власний
   // запис осідає без рядка, а рядок сервера показує наступне читання ключа.
   it("an absence proof of the created key after the start keeps the row out until the next read", async () => {

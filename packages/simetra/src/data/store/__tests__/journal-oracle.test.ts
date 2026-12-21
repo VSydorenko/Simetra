@@ -36,11 +36,11 @@ import { MARK_SCENARIOS, MARK_STEPS } from "./journal-oracle-mark"
 import { STIMULI, SUB_STIMULI } from "./journal-oracle-tags"
 
 /*
- * Модель журналу Б0 #864 (спека #810 §5.8, §5.14) над нинішнім `overlay.ts`:
+ * Модель журналу (спека #810 §5.8, §5.14) над нинішнім `overlay.ts`:
  * судді `journal-invariants.ts` на кожному кроці, розбіжність нинішнього коду
  * — лише мітка `JOURNAL_EXCEPTIONS`. Закріплений прогін дає кожному кроку
  * В1–В23 і А1–А3 судження, зокрема вимогливе, і кожна мітка переліку
- * спрацьовує (Р-864-4). Ж1–Ж4 судять окрему властивість лише з шапкою.
+ * спрацьовує. Ж1–Ж4 судять окрему властивість лише з шапкою.
  */
 
 const BUDGET_MS = 300_000
@@ -171,7 +171,7 @@ const journalProperty = () =>
     modelRun(runJournal(steps, beforeWrite)).then(() => undefined)
   )
 
-describe("journal model (Б0 #864): the judges on every step", () => {
+describe("journal model: the judges on every step", () => {
   it(
     "the property runs on a random seed",
     async () => {
@@ -183,7 +183,7 @@ describe("journal model (Б0 #864): the judges on every step", () => {
     BUDGET_MS
   )
 
-  // Р-864-4: судження кроку, а не стимул; кожен крок має й вимогливе
+  // Судження кроку, а не стимул; кожен крок має й вимогливе
   // судження, кожна мітка переліку спрацювала.
   it(
     "the pinned run judges every step В1–В23, А1–А3, and fires every exception",
@@ -255,7 +255,7 @@ describe("journal model (Б0 #864): the judges on every step", () => {
     }
   )
 
-  // Р-864-3 (б) судить за автором останнього запису поля на фейку: журнал
+  // НТП (б) судить за автором останнього запису поля на фейку: журнал
   // записів називає власний `run` (і той, що закомітив перед `unavailable`) і
   // чужий запис.
   it("the write log names the author and version of every fake write", async () => {
@@ -408,7 +408,7 @@ describe("journal model (Б0 #864): the judges on every step", () => {
     expect(judgementsOf("В21").excused["ЗП-1"] ?? 0).toBeGreaterThan(0)
   })
 
-  // Конфігурація мутації М3 (Р-864-6, «`cellsOf` бере скасованого»): після
+  // Конфігурація мутації (спека #810 §5.12, «`cellsOf` бере скасованого»): після
   // `cancel` P клітинка M — її база B, тож передперевірка відмовляє без
   // `run`. Клітинка від скасованого P дала б `run` з V ≠ B — НТП (а).
   it("В18.cancel: the cell of a cancelled predecessor sends no run", async () => {
@@ -492,7 +492,7 @@ const HEADER_STEPS = JOURNAL_STEPS.map((steps) =>
   steps.filter((s) => s.t !== "line")
 )
 
-describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
+describe("journal model: Ж1–Ж4 on header steps", () => {
   // Ж1–Ж4 судять лише прогони з шапкою (дельту рядка `WriteAction` не знає):
   // закріплений прогін бачить кожен стан Ж3 і прогони, де Ж4 судив межу.
   it(
@@ -524,7 +524,7 @@ describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
     BUDGET_MS
   )
 
-  // Позначка (§5.12, #811): Ж1–Ж4 судять `markDeletion` з її `mark` — Ж2
+  // Позначка (§5.12): Ж1–Ж4 судять `markDeletion` з її `mark` — Ж2
   // версію й позначку на фейку, Ж3 її спроби в журналі ядра.
   it(
     "the pinned header run with marks judges markDeletion",
@@ -665,7 +665,7 @@ describe("journal model (Б0 #864): Ж1–Ж4 on header steps", () => {
   )
 })
 
-describe("journal model (Б0 #864): markDeletion (field-refusal spec §5.12)", () => {
+describe("journal model: markDeletion (field-refusal spec §5.12)", () => {
   it.each(Object.entries(MARK_SCENARIOS))(
     "the judges hold on the scenario %s",
     async (_name, steps) => {
@@ -687,7 +687,7 @@ describe("journal model (Б0 #864): markDeletion (field-refusal spec §5.12)", (
     BUDGET_MS
   )
 
-  // Позначка губить намір користувача, якщо дії хибні (#811): кожна клітинка
+  // Позначка губить намір користувача, якщо дії хибні: кожна клітинка
   // рядка `markDeletion` має вимогливе судження дії, яку код може дати.
   it(
     "the pinned run with marks judges every cell of the row markDeletion",
@@ -708,7 +708,7 @@ describe("journal model (Б0 #864): markDeletion (field-refusal spec §5.12)", (
   )
 })
 
-describe("journal model (Б0 #864): the sequences А1–А3 (field-refusal spec §5.14)", () => {
+describe("journal model: the sequences А1–А3 (field-refusal spec §5.14)", () => {
   const both = async (steps: readonly Step[]) => {
     resetJournalJudgements()
     for (const beforeWrite of [false, true])
@@ -734,10 +734,10 @@ describe("journal model (Б0 #864): the sequences А1–А3 (field-refusal spec 
   })
 })
 
-// Кредит кроку (Р-864-4): мітка «подія після» бере лише судження з кроку
+// Кредит кроку: мітка «подія після» бере лише судження з кроку
 // мітки й пізніше; мітка «причина» — лише судження над тією самою спробою
 // виклику, що її поставила, також зроблені раніше.
-describe("journal model (Б0 #864): a step credits only its own judgements", () => {
+describe("journal model: a step credits only its own judgements", () => {
   const judged = (subjects: readonly object[]) =>
     ({
       judge: "НТП (а)",
@@ -803,7 +803,7 @@ describe("journal model (Б0 #864): a step credits only its own judgements", () 
 
 // Від'ємні перевірки предикатів кроків: розширений предикат мітить і ці
 // послідовності.
-describe("journal model (Б0 #864): a step predicate is no wider than its step", () => {
+describe("journal model: a step predicate is no wider than its step", () => {
   const f = (k: number, value: string): Step => ({
     t: "field",
     k,

@@ -48,7 +48,7 @@ import { judgedRetry } from "./write-fate-judge"
 
 /*
  * Судді журналу (`journal-invariants.ts`) у профілі запису раннера ядра
- * (Б0 #864, варіант Б): один суддя, дві історії. Цей адаптер перекладає
+ * (спека #810 §5.8): один суддя, дві історії. Цей адаптер перекладає
  * історію моделі запису (`WriteCall` з `createWriteModel`) у `JudgedCall`;
  * раннер журналу робить те саме у `journal-oracle-judged.ts`. Факти — лише
  * записи моделі, публічні статуси й рядки виглядів і фейк сервера; ні
@@ -133,7 +133,7 @@ const emptyCounters = () => ({
   classified: { erased: 0, kept: 0 },
 })
 
-/** The judgement counters of the core runner (Р-864-4); reset before a property. */
+/** The judgement counters of the core runner; reset before a property. */
 export let coreJournalJudgements = emptyCounters()
 export function resetCoreJournalJudgements() {
   coreJournalJudgements = emptyCounters()

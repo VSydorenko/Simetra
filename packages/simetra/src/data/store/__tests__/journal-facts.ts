@@ -11,7 +11,7 @@ import {
 import { keysOf } from "./core-support"
 
 /*
- * Класифікатор фактів моделі для суддів журналу (спека #810 §5.11, Б0 #864):
+ * Класифікатор фактів моделі для суддів журналу (спека #810 §5.11):
  * стирання полів виклику й перечитування, що тримає ключ, — три значення,
  * «невідомо» лише з причин Н-1…Н-5; межа «невідомо» за відмовами. Окремо від
  * суддів (`journal-invariants.ts`): обидва раннери передають сюди лише події.
@@ -25,7 +25,9 @@ import { keysOf } from "./core-support"
  * a `removed` episode; Н-2 — a list answer of several keys without the key;
  * Н-3 — a key no view shows; Н-4 — the confirming re-read waits in a full
  * read limiter; Н-5 — a purge of a pair or a rights pass erases queues by
- * the scope the store held at the start of the attempt.
+ * the scope the store held at the start of the attempt. Such an erasure is
+ * judged by Ж3 and by `rights-replace.test.ts` («reaches every holder of the
+ * pair»): that test is the guard of a lost right here, not a duplicate.
  */
 export type ErasureCause = "Н-1" | "Н-2" | "Н-3" | "Н-5"
 export type HoldCause = "Н-4"

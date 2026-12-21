@@ -235,7 +235,7 @@ describe("core model", () => {
     async () => {
       runState.tickReads = 0
       resetWriteCounters()
-      // Р-897-3: джитер профілю запису закріплено LCG із засівом 35, тож засів
+      // Джитер профілю запису закріплено LCG із засівом 35, тож засів
       // fast-check і шлях відтворюють падіння; пошук лишає справжній random.
       runState.pinnedRandom = !searchOracles && WRITE_JITTER_SEED
       try {
@@ -353,13 +353,13 @@ describe("core model", () => {
         writeCounters.typeErrors,
         "no caller error thrown (pinned)"
       ).toBeGreaterThan(0)
-      // Судді журналу (Б0 #864): кожен увімкнений дав вимогливе судження.
+      // Судді журналу: кожен увімкнений дав вимогливе судження.
       if (!searchOracles) assertCoreJournalJudged()
     },
     RIGHTS_BUDGET_MS
   )
 
-  // Профіль ширини оракула розміщення (B0 #796, Р-796-3, Р-796-5): нові
+  // Профіль ширини оракула розміщення (спека #792 §5.1): нові
   // вигляди хвоста `SPECS` судяться, а умова 2, `full` понад межу, вигляд
   // організацій і ключ сторінки вікна дають вимогливі судження.
   it(
@@ -402,7 +402,7 @@ describe("core model", () => {
         "no step in an idle window (wide)"
       ).toBeGreaterThan(0)
       if (searchOracles) return
-      // Нові вигляди судились (Р-796-3, Р-796-5): умова 1 у `full` задач за
+      // Нові вигляди судились: умова 1 у `full` задач за
       // `status` і в `full` організацій за `name`, вимогливе судження у
       // вікні з фільтром, умова 2, розміщення `full` понад межу, вигляд
       // організацій і ключ, поставлений сторінкою вікна.

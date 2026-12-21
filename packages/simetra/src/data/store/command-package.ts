@@ -11,7 +11,7 @@ import type { Values } from "./types"
 // Приватний для модуля символ бренду: пакет команди може зробити лише
 // `commandPackage` нижче. Виконавець пакета в диспетчері бере лише
 // `CommandPackage`, тож `perform` не має власного шляху до журналу й
-// транспорту (Р-811-8).
+// транспорту (`client-write.md` «Пакет команди», «Правило форми»).
 declare const packageBrand: unique symbol
 
 /**
@@ -68,7 +68,7 @@ export type CommandTarget =
   | { readonly key: string; readonly expectedVersion: number }
   | { readonly new: true; readonly creatorMember?: Values }
 
-/** The payload fields the package reads (the rest is ignored, Р-811-5). */
+/** The payload fields the package reads (the rest is ignored). */
 export interface CommandPayload {
   readonly values?: Values
   readonly tabularSections?: unknown
@@ -77,7 +77,7 @@ export interface CommandPayload {
 
 /**
  * What the caller knows about the target row at the call; read only for
- * `markDeletion`, to decide the local `noop` (Р-811-7).
+ * `markDeletion`, to decide the local `noop` (`client-write.md` «Пакет команди»).
  */
 export interface TargetFacts {
   /** `rowConfirmed(entry, currentEpoch)`. */
@@ -228,7 +228,7 @@ export function commandPackage(input: {
     ])
   const mark = markOf(payload)
   const facts = input.facts
-  // Локальний `noop` (Р-811-7): рядок підтверджено, позначка вже дорівнює
+  // Локальний `noop`: рядок підтверджено, позначка вже дорівнює
   // `mark`, і в ключа немає власної мутації — інакше тихо губився б намір
   // користувача (запис черги чи спроба ключа ще можуть змінити позначку).
   if (facts?.confirmed && facts.mark === mark && !facts.ownMutation)

@@ -15,7 +15,7 @@ import { mutationOf, isValued, type AnyMutationStatus } from "./core-support"
 import type { Key, MutationStatus, RowView, Values } from "../types"
 
 /*
- * Судді оракула журналу (спека #810 §5.8, Б0 #864): НТП (а) і (б), Б2, І-поле,
+ * Судді оракула журналу (спека #810 §5.8): НТП (а) і (б), Б2, І-поле,
  * таблиця дій з прив'язкою до знімка (§5.3, §5.12) і «одна поверхня» (Б3).
  * Ж1–Ж4 (НВП — це Ж3) лишаються в `journal-model.ts`. Один модуль на обидва
  * раннери: кожен перекладає свою історію в `JudgedCall` одним адаптером.
@@ -29,7 +29,7 @@ import type { Key, MutationStatus, RowView, Values } from "../types"
  * моделі збігається з рядком; решта суджень того самого кроку вимоглива.
  */
 
-/** A row of §5.13: the old behaviour B0 keeps as an oracle exception and #813 removes. */
+/** A row of §5.13: the old behaviour the oracle keeps as an exception and #813 removes. */
 export type JournalException = "ЗП-1" | "ЗП-2" | "ЗП-3" | "ЗП-4" | "ЗП-5"
 
 /**
@@ -74,7 +74,7 @@ export type JudgeName = (typeof JUDGES)[number]
  * One judgement: it passes or fails; a failure is excused only by a label of
  * `JOURNAL_EXCEPTIONS` whose path condition (`path`) the records match.
  * `subjects` — the calls and action events the judgement is about: the
- * counters of their steps count it (Р-864-4). `proof` — what the judgement
+ * counters of their steps count it. `proof` — what the judgement
  * proves, given by every judge. One pipeline (`journal-verdict.ts`) makes of
  * it what each runner counts.
  */
@@ -231,7 +231,7 @@ export const covers = (newer: JudgedCall, older: JudgedCall): Tri => {
 // ── НТП (а) і Б2: дріт `run` ──
 
 /**
- * НТП (а) (§5.8, Р-864-3): the `run` of a header call with a base carries
+ * НТП (а) (§5.8): the `run` of a header call with a base carries
  * `expectedValues` of each field equal to the caller's base (for `overwrite`
  * — `server` of its snapshot, its base). Old code: the cell of the carrier
  * in the queue (ЗП-1). Б2 (§5.2): a field equal to its base is never sent;
@@ -300,7 +300,7 @@ const touches = (w: JudgedWrite, call: JudgedCall, field: string) =>
     : w.fields.includes(field)
 
 /**
- * НТП (б) (§5.8, Р-864-3): the consequence on the fake. A call with a base
+ * НТП (б) (§5.8): the consequence on the fake. A call with a base
  * (`update`, `updateLine`, `overwrite`) — CAS by value (ADR-0170): its write
  * is condemned when the cell on the fake just before it differs from the
  * caller's base. Old code: the cell from a carrier in the queue whose value
@@ -676,7 +676,7 @@ export function judgeSurface(
   }
 }
 
-/** An action the model took from a snapshot (Р-864-2), as the binding judge sees it. */
+/** An action the model took from a snapshot, as the binding judge sees it. */
 export interface JudgedAction {
   readonly subject: object
   readonly call: JudgedCall

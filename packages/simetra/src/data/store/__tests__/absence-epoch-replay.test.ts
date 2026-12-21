@@ -4,10 +4,11 @@ import { REVALIDATE_MS, type Step } from "./core-model-steps"
 import { runModel, runState } from "./core-model"
 
 /*
- * #897 (І-897-5): контрприклад з 11 кроків моделі запису. Доказ відсутності
+ * Контрприклад з 11 кроків моделі запису (`client-data.md` «Сховища, власність
+ * рядка й версія», «Відсутній рядок»). Доказ відсутності
  * ключа без запису (`answer: missing`) мусить лишити надгробок зі свіжою
  * епохою; без нього старіше читання садить рядок, якого сервер суб'єкту вже не
- * показує. Джитер ядра йде з LCG із засівом 35 (Р-897-3).
+ * показує. Джитер ядра йде з LCG із засівом 35.
  */
 
 beforeEach(() => {
@@ -78,7 +79,7 @@ const failure = async (
   return undefined
 }
 
-describe("absence epoch replay (#897)", () => {
+describe("absence epoch replay", () => {
   it("holds the 11-step counterexample under the pinned jitter", async () => {
     await replay(SEED, [])
   })
