@@ -6,6 +6,13 @@ import {
   unseenJournalStates,
   writeCounters,
 } from "./journal-model"
+import {
+  BASE_RUNS,
+  expectAllCompared,
+  expectBaseCounts,
+  judgementCounts,
+  writeCounts,
+} from "./journal-counter-check"
 import { bindChecks, journalWriteModel } from "./journal-oracle-deps"
 import { K1 } from "./journal-oracle-keys"
 import { createJournalRun, type HeldRun } from "./journal-oracle-runner"
@@ -44,7 +51,7 @@ import { STIMULI, SUB_STIMULI } from "./journal-oracle-tags"
  */
 
 const BUDGET_MS = 300_000
-const RUNS = Number(process.env.JOURNAL_MODEL_RUNS ?? 100)
+const RUNS = Number(process.env.JOURNAL_MODEL_RUNS ?? BASE_RUNS)
 /** The pinned seed of the journal model. */
 const PINNED_SEED = 1
 
@@ -194,6 +201,7 @@ describe("journal model: the judges on every step", () => {
         numRuns: RUNS,
         ...interruptWithin(BUDGET_MS),
       })
+      expectBaseCounts("header and line steps", RUNS, judgementCounts())
       for (const s of STIMULI) {
         expect(judgementsOf(s).judged, `${s}: no judgement`).toBeGreaterThan(0)
         for (const judge of STEP_VERDICTS[s] ?? [])
@@ -510,6 +518,10 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
         }),
         { seed: PINNED_SEED, numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
       )
+      expectBaseCounts("header steps", RUNS, {
+        ...judgementCounts(),
+        ...writeCounts(),
+      })
       expect(limitRuns).toBeGreaterThan(0)
       expect(unseenJournalStates()).toEqual([])
       // Твердження прив'язки `run` → виклик справді звіряло обидві прив'язки.
@@ -538,6 +550,7 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
         ),
         { seed: PINNED_SEED, numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
       )
+      expectBaseCounts("header steps with marks", RUNS, writeCounts())
       expect(writeCounters.settledOk.markDeletion).toBeGreaterThan(0)
     },
     BUDGET_MS
@@ -699,6 +712,7 @@ describe("journal model: markDeletion (field-refusal spec §5.12)", () => {
         ),
         { seed: PINNED_SEED, numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
       )
+      expectBaseCounts("steps with marks", RUNS, judgementCounts())
       expect(
         MARK_CELLS.filter((c) => journalJudgements.cells[c] === 0)
       ).toEqual([])
@@ -907,5 +921,13 @@ describe("journal model: a step predicate is no wider than its step", () => {
     const snaps = repeated!.snapshots
     expect(snaps[snaps.length - 1]?.status.state).toBe("conflict")
     expect(run.calls.filter((c) => c.method === "overwrite")).toEqual([])
+  })
+})
+
+// Тимчасово для #865 (`journal-counter-base.ts`): за іншої кількості прогонів
+// числа інші, звірки немає, і це видно як пропущений тест.
+describe("journal model: the counter base of the pinned runs", () => {
+  it.skipIf(RUNS !== BASE_RUNS)("every pinned run was compared", () => {
+    expectAllCompared()
   })
 })
