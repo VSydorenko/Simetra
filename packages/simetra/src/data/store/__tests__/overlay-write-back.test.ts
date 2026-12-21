@@ -224,33 +224,6 @@ describe("write-back without a full row", () => {
     expect(h.inspect.serviceSizes().journal).toBe(0)
   })
 
-  // Р-ПМ1-9: `null` — операції без рядка, видимого клієнту; осідає без
-  // write-back і без перечитування навіть на ключі з власником. Журнал таких
-  // операцій не будує, тож `null` підставляє обгортка джерела.
-  it("a null row settles with rows [undefined], no write-back and no read, even on an owned key", async () => {
-    const h = harness(undefined, {}, (result) =>
-      result.ok ? { ...result, rows: [null] } : result
-    )
-    const { card, version } = await mounted(h)
-    const reads = h.fake.log.length
-    const m = h.core.update(
-      TASK,
-      K,
-      { title: "new" },
-      { expectedVersion: version }
-    )
-    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
-    await settle()
-    expect(h.fake.log.length).toBe(reads)
-    // Без write-back: рядок сховища лишається тим, що було до запису.
-    expect(shown(rowOf(card))).toMatchObject({
-      version,
-      values: { title: "t1" },
-    })
-    expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
-    expect(h.inspect.serviceSizes().journal).toBe(0)
-  })
-
   it("a failed re-read settles with rows [undefined] and leaves the row stale", async () => {
     const h = harness()
     const { card, version } = await mounted(h)

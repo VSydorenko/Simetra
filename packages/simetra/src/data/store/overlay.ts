@@ -299,6 +299,12 @@ export interface JournalInspection {
   readonly erased: boolean
 }
 
+/** The row of an `ok` answer to an own `run` (`undefined` — none), and its epoch. */
+interface OwnAnswer {
+  readonly row: ServerRow | undefined
+  readonly epoch: Extract<CoreRunResult, { ok: true }>["epoch"]
+}
+
 /**
  * One attempt of a mutation: one `run` (`client-write.md` «Спроба й write-back»), plus at most one more after
  * a version refusal (the retry of the version path) under the same
@@ -341,13 +347,7 @@ interface Attempt {
    * attempt waits for the re-read of the section before it settles (`client-write.md`
    * «Спроба й write-back»); the row is written in the `commit` of that settle.
    */
-  ran:
-    | {
-        readonly row: ServerRow | undefined
-        readonly epoch: Extract<CoreRunResult, { ok: true }>["epoch"]
-        readonly prior: Values | undefined
-      }
-    | undefined
+  ran: (OwnAnswer & { readonly prior: Values | undefined }) | undefined
   /** The status of the mutation once it is outside the journal. */
   readonly outside: Outside
   /** The attempt was handed to `source.run` at least once; never reset. */
@@ -1663,6 +1663,11 @@ export function createOverlay(deps: {
     result: CoreRunResult,
     local = false
   ) {
+    const row = result.ok ? result.rows[0] : undefined
+    // unreachable: `null` дають лише операції без рядка, видимого клієнту
+    // (`ROWLESS_OPERATIONS`), а журнал їх не будує.
+    if (row === null)
+      throw new Error("unreachable: the journal runs no rowless operation")
     // Ключ кореня — з відповіді, на кожному шляху осідання `ok` нижче.
     if (entry.root && result.ok) attempt.key = rootKeyOf(entry, result)
     // Скасовано чи закрито: відповідь нічого не пише (токен спроби). Ключ
@@ -1682,29 +1687,16 @@ export function createOverlay(deps: {
       fail(entry, attempt, result.error, local)
       return
     }
-    // `null` — операція без рядка, видимого клієнту (спека принципалів §5.2):
-    // осідає без write-back і без перечитування — читати нема чого. Не
-    // `undefined` («понад бюджет»), той перечитується за ключем. Журнал таких
-    // операцій не будує, тож гілка лише тримає правило, а не шлях.
-    if (result.rows[0] === null) {
-      const ran = commit(() => {
-        leave(entry, "committed")
-        attempt.resolve({ ok: true, rows: [undefined] })
-        release(entry, attempt)
-      }, tokenOf(attempt))
-      if (!ran) {
-        attempt.resolve({ ok: true, rows: [undefined] })
-        unlease(attempt)
-      }
-      return
-    }
     if (entry.delta !== undefined) {
-      ranDelta(entry, attempt, result)
+      ranDelta(entry, attempt, { row, epoch: result.epoch })
       return
     }
     if (entry.action === "create") {
       const ran = commit((writer) => {
-        const shown = settleCreate(writer, entry, attempt, result)
+        const shown = settleCreate(writer, entry, attempt, {
+          row,
+          epoch: result.epoch,
+        })
         // Запис рядка й зняття мутації — одне сповіщення (`client-write.md` «Спроба й write-back»).
         leave(entry, "committed")
         attempt.resolve({ ok: true, rows: [shown] })
@@ -1717,10 +1709,6 @@ export function createOverlay(deps: {
       return
     }
     const o = objectOf(entry.object)
-    const row = result.rows[0]
-    // unreachable: positional schema of decodeRun — `null` осів вище.
-    if (row === null)
-      throw new Error("unreachable: positional schema of decodeRun")
     const change = result.changes.find(
       (c) =>
         c.object.kind === o.ref.kind &&
@@ -1859,12 +1847,9 @@ export function createOverlay(deps: {
     writer: Writer,
     entry: JournalEntry,
     attempt: Attempt,
-    answer: Extract<CoreRunResult, { ok: true }> | undefined
+    answer: OwnAnswer | undefined
   ): ServerRow | undefined {
-    const row = answer?.rows[0]
-    // unreachable: positional schema of decodeRun — `null` осів у `onResult`.
-    if (row === null)
-      throw new Error("unreachable: positional schema of decodeRun")
+    const row = answer?.row
     // Корінь з відомим id: виняток бар'єра скоупу R — до write-back, щоб
     // рядок R не судив знімок, у якого R ще немає (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня»). Ключ
     // винятку — ключ рядка відповіді; без рядка — id єдиної зміни `create`
@@ -2461,18 +2446,14 @@ export function createOverlay(deps: {
   function ranDelta(
     entry: JournalEntry,
     attempt: Attempt,
-    result: Extract<CoreRunResult, { ok: true }>
+    { row, epoch }: OwnAnswer
   ) {
-    const row = result.rows[0]
-    // unreachable: positional schema of decodeRun — `null` осів у `onResult`.
-    if (row === null)
-      throw new Error("unreachable: positional schema of decodeRun")
     // Версія шапки, яку записала дельта (`client-write.md` «Черга ключа запису й доказ бази»).
     entry.writtenVersion = row?.version
     // Рядок шапки чекає осідання: запис підтвердженого рядка й зняття
     // мутації — одне сповіщення (`client-write.md` «Спроба й write-back»), тож до нього кадр показує
     // старий рядок з `pending`, а не рядок `run` з мутацією в журналі.
-    const answer = { row, epoch: result.epoch, prior: storedValues(entry) }
+    const answer = { row, epoch, prior: storedValues(entry) }
     const ran = commit(() => {
       attempt.ran = answer
       waitSection(entry, attempt)
