@@ -123,6 +123,19 @@ Claims у базу T3 серіалізує одним `claimsText` (брендо
 службовим claims з `act`, `pin`, анонімністю чи обома ключами разом
 ([спека ключів](../superpowers/specs/2026-12-11-m9-principal-keys-design.md) §5.4).
 
+**Неявна прив'язка** (Better Auth 1.7.12, `account.accountLinking` шаблон не
+задає, `trustedProviders` порожній): соціальний вхід з email наявного
+користувача без облікового запису цього провайдера прив'язується лише коли
+email провайдера перевірений і локальний `emailVerified` — `true`, інакше
+відмова; невідомий email за закритої реєстрації — відмова, користувача немає.
+Код на пошту входить наявним користувачем і за закритої реєстрації. Так
+входить користувач, імпортований з Supabase
+([спека маршруту](../superpowers/specs/2026-12-21-supabase-postgres-route-design.md) §5.4):
+без транспорту листів — Google. **Охоронець** (`user.validateUserInfo`, дія
+`link-account`) відмовляє, коли користувач уже має обліковий запис того самого
+`providerId`: код `oauth_provider_already_linked` і подія
+`host.oauth-link-refused` без значень.
+
 **Розробка** (`packages/create-simetra-app/template/scripts/`). Сесія
 розробника — та сама сесія Better Auth; користувача заводить `dev-user.mjs`
 власним екземпляром Better Auth з дозволеною реєстрацією після `simetra
