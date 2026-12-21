@@ -69,19 +69,82 @@
 
 ## Задачі
 
-| # | Задача | Файли / модулі | Готово, коли | Після | Перевірка |
-| --- | --- | --- | --- | --- | --- |
-| 0 | Якорі й поправки спеки | план, спека | `orient --plan` і `doc anchors` плану чисті; поправки спеки за рішеннями плану (Р-494-2: §4 `parseAccountsFile`; §5.3 тест 6 — відмова `DELETE` тестовим тригером; Р-494-8: §5.3, §6, системна схема §5, ADR-0047) уже внесено автором плану — задача лише звіряє | — | `orient --plan docs/superpowers/plans/2026-12-21-494-supabase-postgres-route.md` |
-| 1 | Ядро `writeAccount` і перевірка id | нова тека `accounts` у `packages/designer/src` (ядро, перевірка id, клас помилки `accounts.*`) | unit-тести §5.2 спеки й рядки «Збережений id» таблиці інваріантів зелені; DB: відкат при відмові посеред транзакції не лишає `user`; тест-сторож форми Р-494-5 зелений | 0 | `run-tests unit --filter packages/designer/src/accounts`; `run-tests db --filter accounts-core` (новий DB-тест у `packages/designer/src/__tests__`) |
-| 2 | `createTestUser` на ядрі | `packages/designer/src/testing/identity.ts`, `auth-pool.ts` (тип контексту), тест-сторож Р-494-6 | `createTestUser` не кличе `adapter.create`/`linkAccount` напряму; наявні `identity.db.test.ts`, `testing-runtime.db.test.ts`, `testing-signal-stand.db.test.ts` зелені; сторож Р-494-6 зелений і червоніє на доданому `adapter.create({ model: "user" })` поза ядром | 1 | `run-tests db --filter packages/designer/src/__tests__/identity.db.test.ts`; `run-tests unit --changed` |
-| 2а | Відмова провізії для недійсного | `packages/simetra/src/compiler/platform/units.ts` (`provisionFunction`), таблиця помилок ядра, тести генератора й фікстури, згенеровані файли, що несуть SQL платформного шару (перегенерувати командою репо) | рядок інваріанта «Новий обліковий запис з id недійсного» зелений; наявні тести `platform-users.postgres.db.test.ts` і генератора зелені; `pnpm metadata:check` чистий | 0 | `run-tests unit --filter packages/simetra/src/compiler`; `run-tests db --filter platform-users.postgres` |
-| 3 | Push і draft PR | — | перед push: номери ADR — вільні з `origin/main` (`doc adr-free`), `git merge origin/main`, `doc anchors && doc lint`; `pr-gate open --draft` з `Closes #494`; тіло — блоки й розвилки | 2, 2а | `pr-gate open --draft` |
-| 4 | `importAccounts` і вхід `./accounts` (SQLSTATE Р-494-8: рядок без `deleted` → `accounts.user-invalid`; рядок `deleted` → досягнутий стан, звіт `deleted`) | нова тека `accounts` у `packages/designer/src` (схема файлу, передперевірка, запис, звіт), `package.json` `exports`/`publishConfig`, `tsdown.config.ts`, пакувальний тест входу | DB-тести §5.3 спеки 1, 4–9 і інваріанти «Хеш», «Повідомлення», «Заблокований», «Email чужого id» зелені в designer; `accounts.provisioning-missing` на базі без тригера; пакувальний тест імпортує `@simetrajs/designer/accounts` з тарбола; наявна перевірка ключів `exports` у `packages/designer/test/packaging/published-packages.pack.test.ts` («ships the testing entry and keeps bin unchanged») знає `./accounts`, тарбол несе `dist/accounts/index.js` і `.d.ts` | 2 | `run-tests unit --filter packages/designer/src/accounts`; `run-tests db --filter accounts-import` (новий DB-тест там само); пакування — лише CI (job `packaging`, `pnpm test:packaging`) |
-| 5 | Скрипт шаблону й вхід імпортованого | `template/scripts/import-accounts.mjs`; DB-тест шаблону | скрипт читає `SIMETRA_AUTH_DATABASE_URL` і `--file`, друкує звіт без email; тести §5.3 спеки 2–3 (код на пошту → сесія з тим самим `id`, `current_user_id()` з її claims = `id`; немає `credential`, `/sign-in/email` — відмова) зелені | 4 | `run-tests db --filter import-accounts` (новий DB-тест у `packages/create-simetra-app/template/test`) |
-| 6 | Охоронець прив'язки | `template/src/server/auth.ts` (`validateUserInfo`), подія журналу host-а, DB-тест шаблону | тести §5.4 спеки 1–5 і чотири рядки прив'язки таблиці інваріантів зелені; наявні `self-sign-up.db.test.ts`, `auth-options.test.ts`, `auth-config.test.ts` зелені | 5 | `run-tests db --filter oauth-link` (новий DB-тест там само); `run-tests unit --changed` |
-| 7 | Діагностика `sql.provider-function-foreign` | `packages/simetra/src/compiler/messages.ts`, `compiler/diagnostics.ts` (`COMPILER_RULES`), судді `sql/heads.ts`, `sql/function-body.ts`/`sql/command-context.ts`, `sql/expression-calls.ts` | unit-тести §5.5 спеки зелені; мутація «перевірка за іменем `auth.uid` замість `PROVIDER_FUNCTIONS`» — тест з іншою функцією переліку червоний; наявні тести компілятора зелені | 0 | `run-tests unit --filter packages/simetra/src/compiler`; `pnpm metadata:check` |
-| 8 | Документи | скіл `simetra-adoption` (розділ маршруту, запит вибірки, PII файлу; перший вхід без транспорту листів — Google з неявною прив'язкою, код на пошту — лише з транспортом), `packages/create-simetra-app/template/README.md` (перший вхід імпортованого), `docs/architecture/host-template.md` «Сесія й claims» | `doc anchors` і `doc lint` чисті; запит вибірки називає лише поля `ImportedAccount` | 5, 6, 7 | `doc anchors`; `doc lint` |
-| 9 | Фінальне рев'ю | гілка | `agent-kit:landed-review` лінзами безпеки (Opus) і тестів; знахідки закрито; потім `codex-audit` на код (умова приймання: дві security major раунду 1 у зоні ідентичності), знахідки перевірено; підсумок Codex — рядок у тілі PR | 8 | `pr-gate` CI зелений |
+### Задача 0 — Якорі й поправки спеки
+
+- **Файли:** план, спека
+- **Готово, коли:** `orient --plan` і `doc anchors` плану чисті; поправки спеки за рішеннями плану (Р-494-2: §4 `parseAccountsFile`; §5.3 тест 6 — відмова `DELETE` тестовим тригером; Р-494-8: §5.3, §6, системна схема §5, ADR-0047) уже внесено автором плану — задача лише звіряє
+- **Після:** —
+- **Перевірка:** `orient --plan docs/superpowers/plans/2026-12-21-494-supabase-postgres-route.md`
+
+### Задача 1 — Ядро `writeAccount` і перевірка id
+
+- **Файли:** нова тека `accounts` у `packages/designer/src` (ядро, перевірка id, клас помилки `accounts.*`)
+- **Готово, коли:** unit-тести §5.2 спеки й рядки «Збережений id» таблиці інваріантів зелені; DB: відкат при відмові посеред транзакції не лишає `user`; тест-сторож форми Р-494-5 зелений
+- **Після:** 0
+- **Перевірка:** `run-tests unit --filter packages/designer/src/accounts`; `run-tests db --filter accounts-core` (новий DB-тест у `packages/designer/src/__tests__`)
+
+### Задача 2 — `createTestUser` на ядрі
+
+- **Файли:** `packages/designer/src/testing/identity.ts`, `auth-pool.ts` (тип контексту), тест-сторож Р-494-6
+- **Готово, коли:** `createTestUser` не кличе `adapter.create`/`linkAccount` напряму; наявні `identity.db.test.ts`, `testing-runtime.db.test.ts`, `testing-signal-stand.db.test.ts` зелені; сторож Р-494-6 зелений і червоніє на доданому `adapter.create({ model: "user" })` поза ядром
+- **Після:** 1
+- **Перевірка:** `run-tests db --filter packages/designer/src/__tests__/identity.db.test.ts`; `run-tests unit --changed`
+
+### Задача 2a — Відмова провізії для недійсного
+
+- **Файли:** `packages/simetra/src/compiler/platform/units.ts` (`provisionFunction`), таблиця помилок ядра, тести генератора й фікстури, згенеровані файли, що несуть SQL платформного шару (перегенерувати командою репо)
+- **Готово, коли:** рядок інваріанта «Новий обліковий запис з id недійсного» зелений; наявні тести `platform-users.postgres.db.test.ts` і генератора зелені; `pnpm metadata:check` чистий
+- **Після:** 0
+- **Перевірка:** `run-tests unit --filter packages/simetra/src/compiler`; `run-tests db --filter platform-users.postgres`
+
+### Задача 3 — Push і draft PR
+
+- **Файли:** —
+- **Готово, коли:** перед push: номери ADR — вільні з `origin/main` (`doc adr-free`), `git merge origin/main`, `doc anchors && doc lint`; `pr-gate open --draft` з `Closes #494`; тіло — блоки й розвилки
+- **Після:** 2, 2a
+- **Перевірка:** `pr-gate open --draft`
+
+### Задача 4 — `importAccounts` і вхід `./accounts` (SQLSTATE Р-494-8: рядок без `deleted` → `accounts.user-invalid`; рядок `deleted` → досягнутий стан, звіт `deleted`)
+
+- **Файли:** нова тека `accounts` у `packages/designer/src` (схема файлу, передперевірка, запис, звіт), `package.json` `exports`/`publishConfig`, `tsdown.config.ts`, пакувальний тест входу
+- **Готово, коли:** DB-тести §5.3 спеки 1, 4–9 і інваріанти «Хеш», «Повідомлення», «Заблокований», «Email чужого id» зелені в designer; `accounts.provisioning-missing` на базі без тригера; пакувальний тест імпортує `@simetrajs/designer/accounts` з тарбола; наявна перевірка ключів `exports` у `packages/designer/test/packaging/published-packages.pack.test.ts` («ships the testing entry and keeps bin unchanged») знає `./accounts`, тарбол несе `dist/accounts/index.js` і `.d.ts`
+- **Після:** 2
+- **Перевірка:** `run-tests unit --filter packages/designer/src/accounts`; `run-tests db --filter accounts-import` (новий DB-тест там само); пакування — лише CI (job `packaging`, `pnpm test:packaging`)
+
+### Задача 5 — Скрипт шаблону й вхід імпортованого
+
+- **Файли:** `template/scripts/import-accounts.mjs`; DB-тест шаблону
+- **Готово, коли:** скрипт читає `SIMETRA_AUTH_DATABASE_URL` і `--file`, друкує звіт без email; тести §5.3 спеки 2–3 (код на пошту → сесія з тим самим `id`, `current_user_id()` з її claims = `id`; немає `credential`, `/sign-in/email` — відмова) зелені
+- **Після:** 4
+- **Перевірка:** `run-tests db --filter import-accounts` (новий DB-тест у `packages/create-simetra-app/template/test`)
+
+### Задача 6 — Охоронець прив'язки
+
+- **Файли:** `template/src/server/auth.ts` (`validateUserInfo`), подія журналу host-а, DB-тест шаблону
+- **Готово, коли:** тести §5.4 спеки 1–5 і чотири рядки прив'язки таблиці інваріантів зелені; наявні `self-sign-up.db.test.ts`, `auth-options.test.ts`, `auth-config.test.ts` зелені
+- **Після:** 5
+- **Перевірка:** `run-tests db --filter oauth-link` (новий DB-тест там само); `run-tests unit --changed`
+
+### Задача 7 — Діагностика `sql.provider-function-foreign`
+
+- **Файли:** `packages/simetra/src/compiler/messages.ts`, `compiler/diagnostics.ts` (`COMPILER_RULES`), судді `sql/heads.ts`, `sql/function-body.ts`/`sql/command-context.ts`, `sql/expression-calls.ts`
+- **Готово, коли:** unit-тести §5.5 спеки зелені; мутація «перевірка за іменем `auth.uid` замість `PROVIDER_FUNCTIONS`» — тест з іншою функцією переліку червоний; наявні тести компілятора зелені
+- **Після:** 0
+- **Перевірка:** `run-tests unit --filter packages/simetra/src/compiler`; `pnpm metadata:check`
+
+### Задача 8 — Документи
+
+- **Файли:** скіл `simetra-adoption` (розділ маршруту, запит вибірки, PII файлу; перший вхід без транспорту листів — Google з неявною прив'язкою, код на пошту — лише з транспортом), `packages/create-simetra-app/template/README.md` (перший вхід імпортованого), `docs/architecture/host-template.md` «Сесія й claims»
+- **Готово, коли:** `doc anchors` і `doc lint` чисті; запит вибірки називає лише поля `ImportedAccount`
+- **Після:** 5, 6, 7
+- **Перевірка:** `doc anchors`; `doc lint`
+
+### Задача 9 — Фінальне рев'ю
+
+- **Файли:** гілка
+- **Готово, коли:** `agent-kit:landed-review` лінзами безпеки (Opus) і тестів; знахідки закрито; потім `codex-audit` на код (умова приймання: дві security major раунду 1 у зоні ідентичності), знахідки перевірено; підсумок Codex — рядок у тілі PR
+- **Після:** 8
+- **Перевірка:** `pr-gate` CI зелений
 
 Задача 7 не залежить від 1–6 і йде паралельно лише в окремому worktree; в одному checkout — після 6 (виконавці з комітами — послідовно).
 
