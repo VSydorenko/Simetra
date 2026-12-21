@@ -841,7 +841,8 @@ describe("sql.kind-table-verbatim: a view writes a kind table (І2–І5)", () =
     },
     {
       name: "HAVING",
-      sql: `${V} AS SELECT t.id FROM public.task t GROUP BY t.id HAVING count(*) > 0;\n${grantApi}`,
+      // Без `GROUP BY` і агрегату: подання закриває лише `HAVING`.
+      sql: `${V} AS SELECT 1 AS id FROM public.task t HAVING true;\n${grantApi}`,
     },
     {
       name: "LIMIT",
