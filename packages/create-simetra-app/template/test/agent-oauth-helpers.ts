@@ -2,21 +2,11 @@ import { createHash, randomBytes } from "node:crypto"
 import { readFileSync } from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
+import type { RunDatabase } from "@simetrajs/designer/testing"
 import { betterAuth } from "better-auth"
-import { getMigrations } from "better-auth/db/migration"
 import pg from "pg"
 import { vi } from "vitest"
-import { ensurePostgresCluster, type PostgresClusterSet } from "simetra/schema"
 import { toFetchHandler } from "srvx/node"
-import { createApplyDatabase } from "../../../designer/src/schema-engine"
-import {
-  dropTaggedCluster,
-  prepareStackIdentity,
-  roleUrl,
-  setTestPasswords,
-  taggedClusterSet,
-  testSuperuserUrl,
-} from "../../../simetra/test/support"
 import { authSchemaOptions, withAuthOptions } from "../scripts/auth-options.mjs"
 import { migrateAgentOauth } from "../scripts/db-setup-steps.mjs"
 import { createVerifySession } from "../src/server/auth"
@@ -36,11 +26,12 @@ import {
   type AgentOauthOptions,
 } from "../src/server/agent-oauth/provider"
 import { agentOauthKeyEnv } from "./agent-oauth-keys"
+import { adminDsn, openRunDatabase } from "./run-database"
 
 /**
- * Стенд сервера авторизації агентів на тегованій базі прогону: кластер
- * профілю `postgres` (схема `agent_oauth` власника auth), міграція Better
- * Auth, крок DDL `agent_oauth` від ролі auth, сервер документів CIMD.
+ * Стенд сервера авторизації агентів на базі прогону тестового входу (схеми
+ * ролі auth і міграція Better Auth — з шаблону прогону), крок DDL
+ * `agent_oauth` від ролі auth, сервер документів CIMD.
  * Сторінка взаємодії стенду віддає API взаємодії шаблону під
  * `/agent/connect/<uid>`, `/api/auth/*` — Better Auth: браузер тесту
  * (`Browser`) ходить туди зі своїм cookie-jar, як справжній.
@@ -48,12 +39,6 @@ import { agentOauthKeyEnv } from "./agent-oauth-keys"
 export const ORIGIN = "https://app.test"
 export const RESOURCE = `${ORIGIN}/mcp`
 const SECRET = "simetra-agent-oauth-test-secret-0123456789"
-
-function withDatabaseName(dsn: string, database: string): string {
-  const url = new URL(dsn)
-  url.pathname = `/${database}`
-  return url.toString()
-}
 
 export const fixture = (name: string): Record<string, unknown> =>
   JSON.parse(
@@ -78,9 +63,10 @@ export interface Credentials {
 }
 
 export interface Stand {
-  set: PostgresClusterSet
+  db: RunDatabase
   /** Пул ролі auth — той самий, що й у робочого процесу (`getAuthPool`). */
   pool: pg.Pool
+  /** Суперкористувач на базі стенда: наглядач тесту (`pg_stat_activity`). */
   admin: pg.Pool
   keys: NonNullable<AgentOauthOptions["keys"]>
   docs: Map<string, string>
@@ -106,45 +92,17 @@ export interface Stand {
   close(): Promise<void>
 }
 
-export async function startStand(tag: string): Promise<Stand> {
+export async function startStand(): Promise<Stand> {
   // Монтування читає канонічне походження з оточення, як у робочому процесі
   vi.stubEnv("SIMETRA_APP_ORIGIN", ORIGIN)
-  const set = taggedClusterSet(tag)
-  const url = testSuperuserUrl()
-  const result = await ensurePostgresCluster(
-    createApplyDatabase({ readOnly: false }),
-    {
-      maintenance: { url: withDatabaseName(url, "postgres") },
-      target: { url: withDatabaseName(url, set.database) },
-      template: { url: withDatabaseName(url, set.template) },
-    },
-    set
-  )
-  if (!result.ok)
-    throw new Error(`roles refused: ${result.error.map((d) => d.code)}`)
-  await setTestPasswords(set)
-  const authUrl = roleUrl(set, set.auth)
+  const db = await openRunDatabase()
   const options = (pool: pg.Pool) =>
     authSchemaOptions(pool, { origin: ORIGIN, secret: SECRET, signUp: true })
-  await prepareStackIdentity({
-    authUrl,
-    auth: set.auth,
-    migrate: async (u) => {
-      const pool = new pg.Pool({ connectionString: withAuthOptions(u) })
-      try {
-        await (await getMigrations(options(pool))).runMigrations()
-      } finally {
-        await pool.end()
-      }
-    },
-  })
   // Крок db-setup від ролі auth; другий запуск доводить ідемпотентність
-  await migrateAgentOauth(authUrl)
-  await migrateAgentOauth(authUrl)
-  const pool = new pg.Pool({ connectionString: withAuthOptions(authUrl) })
-  const admin = new pg.Pool({
-    connectionString: withDatabaseName(testSuperuserUrl(), set.database),
-  })
+  await migrateAgentOauth(db.urls.auth)
+  await migrateAgentOauth(db.urls.auth)
+  const pool = new pg.Pool({ connectionString: withAuthOptions(db.urls.auth) })
+  const admin = new pg.Pool({ connectionString: adminDsn(db.name) })
   const auth = betterAuth(options(pool))
 
   const docs = new Map<string, string>()
@@ -179,7 +137,7 @@ export async function startStand(tag: string): Promise<Stand> {
   let seq = 0
   const verifySession = createVerifySession((args) => auth.api.getSession(args))
   const stand: Stand = {
-    set,
+    db,
     pool,
     admin,
     keys,
@@ -233,7 +191,7 @@ export async function startStand(tag: string): Promise<Stand> {
       docServer.close()
       await pool.end()
       await admin.end()
-      await dropTaggedCluster(set)
+      await db.drop()
     },
   }
   return stand

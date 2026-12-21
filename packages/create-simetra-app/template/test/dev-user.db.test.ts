@@ -1,29 +1,34 @@
+import type { RunDatabase } from "@simetrajs/designer/testing"
 import { betterAuth } from "better-auth"
-import { getMigrations } from "better-auth/db/migration"
 import pg from "pg"
-import { ensurePostgresCluster, type PostgresClusterSet } from "simetra/schema"
+import { PROVIDER_LOGIN_ROLES } from "simetra/model"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { createApplyDatabase } from "../../../designer/src/schema-engine"
-import {
-  dropTaggedCluster,
-  prepareStackIdentity,
-  roleUrl,
-  setTestPasswords,
-  taggedClusterSet,
-  testSuperuserUrl,
-} from "../../../simetra/test/support"
 import { authSchemaOptions, withAuthOptions } from "../scripts/auth-options.mjs"
 import { createDevUser } from "../scripts/dev-user.mjs"
+import {
+  adminDsn,
+  asAdmin,
+  openRunDatabase,
+  setDevelopmentFlag,
+} from "./run-database"
 
 /**
- * `dev-user` на тегованій базі прогону. DB-рівень, бо запобіжник читає
+ * `dev-user` на базі прогону тестового входу. DB-рівень, бо запобіжник читає
  * каталог бази (`pg_db_role_setting`), а запис користувача робить справжній
- * Better Auth під ролею `simetra_auth` зі схемою `better_auth`.
+ * Better Auth під ролею `simetra_auth` зі схемою `better_auth`. Ознаку рівня
+ * ролі перевіряє `development.db.test.ts` пакета designer на тегованій ролі:
+ * тут роль auth — спільна роль стека.
  */
-/** DSN той самий, база інша. */
-function withDatabaseName(dsn: string, database: string): string {
-  const url = new URL(dsn)
-  url.pathname = `/${database}`
+
+/**
+ * Адреса ролі auth у звичайній формі — хост, роль і пароль у самій адресі, як
+ * у `.env.dev`. DSN входу несе їх параметрами, а кейси підміни хоста
+ * переписують саме адресу.
+ */
+function authLoginUrl(database: string): string {
+  const url = new URL(adminDsn(database))
+  url.username = encodeURIComponent(PROVIDER_LOGIN_ROLES.postgres[0]!)
+  url.password = encodeURIComponent(process.env.SIMETRA_AUTH_DEV_PASSWORD ?? "")
   return url.toString()
 }
 
@@ -31,20 +36,11 @@ const ORIGIN = "http://localhost:3000"
 const SECRET = "simetra-dev-user-test-secret-0123456789"
 const FLAG = "simetra.environment"
 
-let set: PostgresClusterSet
+let db: RunDatabase | undefined
 let authUrl: string
 
-async function superuser<T>(fn: (client: pg.Client) => Promise<T>): Promise<T> {
-  const client = new pg.Client({
-    connectionString: withDatabaseName(testSuperuserUrl(), set.database),
-  })
-  await client.connect()
-  try {
-    return await fn(client)
-  } finally {
-    await client.end()
-  }
-}
+const superuser = <T>(fn: (client: pg.Client) => Promise<T>): Promise<T> =>
+  asAdmin(db!.name, fn)
 
 const userCount = () =>
   superuser(async (client) =>
@@ -119,42 +115,15 @@ async function signsIn(email: string, password: string): Promise<boolean> {
 }
 
 beforeAll(async () => {
-  set = taggedClusterSet("devusr")
-  const url = testSuperuserUrl()
-  const result = await ensurePostgresCluster(
-    createApplyDatabase({ readOnly: false }),
-    {
-      maintenance: { url: withDatabaseName(url, "postgres") },
-      target: { url: withDatabaseName(url, set.database) },
-      template: { url: withDatabaseName(url, set.template) },
-    },
-    set
-  )
-  if (!result.ok)
-    throw new Error(`roles refused: ${result.error.map((d) => d.code)}`)
-  await setTestPasswords(set)
-  authUrl = roleUrl(set, set.auth)
-  // Міграція за опціями скрипта, як у `db-setup`: так схема має ту саму форму
-  await prepareStackIdentity({
-    authUrl,
-    auth: set.auth,
-    migrate: async (url) => {
-      const pool = new pg.Pool({ connectionString: withAuthOptions(url) })
-      try {
-        const { runMigrations } = await getMigrations(
-          authSchemaOptions(pool, { origin: ORIGIN, secret: SECRET })
-        )
-        await runMigrations()
-      } finally {
-        await pool.end()
-      }
-    },
-  })
+  // Схема Better Auth — з шаблону прогону, мігрованого за опціями скрипта,
+  // як у `db-setup`: та сама форма схеми
+  db = await openRunDatabase()
+  authUrl = authLoginUrl(db.name)
+  // База прогону народжується з ознакою, а перші кейси — відмова без неї
+  await setDevelopmentFlag(db.name, false)
 }, 120_000)
 
-afterAll(async () => {
-  if (set !== undefined) await dropTaggedCluster(set)
-}, 60_000)
+afterAll(() => db?.drop(), 60_000)
 
 describe("dev-user", () => {
   it("refuses a database without the database-level flag and writes nothing", async () => {
@@ -183,30 +152,8 @@ describe("dev-user", () => {
     expect(await userCount()).toBe(0)
   }, 60_000)
 
-  it("is not fooled by a role-level setting, in this database or in all", async () => {
-    const role = `"${set.auth}"`
-    const db = `"${set.database}"`
-    for (const scope of [`IN DATABASE ${db}`, ""]) {
-      await superuser((client) =>
-        client.query(`ALTER ROLE ${role} ${scope} SET ${FLAG} = 'development'`)
-      )
-      try {
-        await expect(run(authUrl)).rejects.toThrow("testing.not-development")
-        expect(await userCount()).toBe(0)
-      } finally {
-        await superuser((client) =>
-          client.query(`ALTER ROLE ${role} ${scope} RESET ${FLAG}`)
-        )
-      }
-    }
-  }, 60_000)
-
   it("refuses a non-loopback host and writes nothing", async () => {
-    await superuser((client) =>
-      client.query(
-        `ALTER DATABASE "${set.database}" SET ${FLAG} = 'development'`
-      )
-    )
+    await setDevelopmentFlag(db!.name, true)
     const remote = new URL(authUrl)
     remote.hostname = "db.example.test"
     await expect(run(remote.toString())).rejects.toThrow("testing.not-local")

@@ -20,7 +20,7 @@ import {
  */
 let stand: Stand
 beforeAll(async () => {
-  stand = await startStand("aocimd")
+  stand = await startStand()
 }, 180_000)
 afterAll(() => stand?.close(), 60_000)
 

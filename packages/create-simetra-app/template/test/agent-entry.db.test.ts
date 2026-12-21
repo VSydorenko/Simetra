@@ -76,7 +76,7 @@ const ERAS: Era[] = ["legacy", "modern"]
 const runtimeCatalog = runtimeCatalogSchema.parse(generatedCatalog)
 
 beforeAll(async () => {
-  stand = await startStand("aoentry")
+  stand = await startStand()
   stand.docs.set(
     "/claude.ai/oauth/claude-code-client-metadata",
     JSON.stringify(fixture("claude-code"))
