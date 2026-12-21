@@ -241,20 +241,24 @@ describe("the Centrifugo image pin", () => {
 
 describe("images of the postgres stack", () => {
   // Свій образ (`simetra-pg/…`) збирається з Dockerfile; пін має його `FROM`.
-  // `FROM` попередньої стадії — не образ третьої сторони: пінувати нічого
-  const stages = [...dockerStages(read("Dockerfile", IMAGE_DIR))]
-  const thirdParty = [
-    ...[...read("compose.yaml").matchAll(/^\s*image:\s*(\S+)/gm)]
-      .map((m) => m[1]!)
-      .filter((image) => !image.startsWith("simetra-pg/")),
-    ...stages
-      .filter(
-        ([, { from }], i) => !stages.slice(0, i).some(([name]) => name === from)
-      )
-      .map(([, { from }]) => from),
-  ]
+  // `FROM` попередньої стадії — не образ третьої сторони: пінувати нічого.
+  // Розбір — у тілі тесту: зламаний Dockerfile дає червоний тест, а не
+  // помилку завантаження файла
+  const stages = () => [...dockerStages(read("Dockerfile", IMAGE_DIR))]
 
   it("pins every third-party image by tag and digest", () => {
+    const named = stages()
+    const thirdParty = [
+      ...[...read("compose.yaml").matchAll(/^\s*image:\s*(\S+)/gm)]
+        .map((m) => m[1]!)
+        .filter((image) => !image.startsWith("simetra-pg/")),
+      ...named
+        .filter(
+          ([, { from }], i) =>
+            !named.slice(0, i).some(([name]) => name === from)
+        )
+        .map(([, { from }]) => from),
+    ]
     expect(thirdParty.length).toBeGreaterThan(0)
     for (const image of thirdParty) {
       expect(image).toMatch(/^[^:@\s]+:[^:@\s]+@sha256:[0-9a-f]{64}$/)
@@ -263,7 +267,7 @@ describe("images of the postgres stack", () => {
   })
 
   it("has the stages profile, then stack on top of profile", () => {
-    expect(stages.map(([name]) => name)).toEqual(["profile", "stack"])
+    expect(stages().map(([name]) => name)).toEqual(["profile", "stack"])
     expect(stage("profile").from).toMatch(/^postgres:\S+@sha256:[0-9a-f]{64}$/)
     expect(stage("stack").from).toBe("profile")
   })
@@ -275,11 +279,12 @@ describe("images of the postgres stack", () => {
 
 describe("the postgres image version", () => {
   const dockerfile = read("Dockerfile", IMAGE_DIR)
-  const fromTag = /^postgres:(\d+\.\d+)-/.exec(stage("profile").from)?.[1]
+  const fromTag = (): string | undefined =>
+    /^postgres:(\d+\.\d+)-/.exec(stage("profile").from)?.[1]
 
   it("the tag of the stack image is the version of the base image", () => {
-    expect(fromTag).toBeDefined()
-    expect(imageTagVersion()).toBe(fromTag)
+    expect(fromTag()).toBeDefined()
+    expect(imageTagVersion()).toBe(fromTag())
   })
 
   // Тег опублікованого образу `<pg>-<n>` — один рядок стадії `profile`:
@@ -291,7 +296,7 @@ describe("the postgres image version", () => {
     expect(tag, "tag line in the profile stage").toBeDefined()
     const parts = /^(\d+\.\d+)-([1-9]\d*)$/.exec(tag!)
     expect(parts, tag).not.toBeNull()
-    expect(parts![1]).toBe(fromTag)
+    expect(parts![1]).toBe(fromTag())
   })
 
   it("every apt package is installed with an explicit version", () => {
@@ -960,6 +965,23 @@ describe("stack-files hash wiring of the postgres stack", () => {
         )
         expect(stackFilesHash(root)).not.toBe(stackFilesHash())
       })
+    })
+
+    // Той самий файл в одному чи в другому каталозі: порядок файлів однаковий,
+    // тож різницю дає лише префікс каталогу в хешованому шляху
+    it("differs for the same lone file under docker/postgres and under docker/postgres-stack", () => {
+      const roots = ["postgres", "postgres-stack"].map((dir) => {
+        const root = mkdtempSync(join(tmpdir(), "simetra-docker-prefix-"))
+        mkdirSync(join(root, "postgres"))
+        mkdirSync(join(root, "postgres-stack"))
+        writeFileSync(join(root, dir, "Dockerfile"), "FROM scratch AS x\n")
+        return root
+      })
+      try {
+        expect(stackFilesHash(roots[0])).not.toBe(stackFilesHash(roots[1]))
+      } finally {
+        for (const root of roots) rmSync(root, { recursive: true, force: true })
+      }
     })
 
     // Ширше не можна: пін образу в `docker/` міняв би мітку всіх стеків
