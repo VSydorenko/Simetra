@@ -349,7 +349,7 @@ describe("runtime login role", () => {
       )
       if (present.length === 0)
         throw new Error(
-          `role ${RUNTIME} is missing: it comes from the roles of the stack; restart the stack with `pnpm db:pg:start``
+          `role ${RUNTIME} is missing: it comes from the roles of the stack; restart the stack with pnpm db:pg:start`
         )
       await client.query(renderDesiredState(model).sql)
       const subject = await signUp(client)
