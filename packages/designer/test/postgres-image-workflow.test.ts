@@ -590,27 +590,39 @@ describe("reading the image tag", () => {
     expect(run.outputs).toEqual({ tag: "17.12-3", pg: "17.12", n: "3" })
   })
 
+  // Код відмови — свій на кожен сторож: рядок без коду іншого сторожа
   it.each([
     [
       "no line in profile",
       profileWith("", "LABEL org.opencontainers.image.version=17.12-1"),
+      "PG_IMAGE_TAG_LINE",
     ],
     [
       "two lines in profile",
       profileWith(
         "LABEL org.opencontainers.image.version=17.12-1\nLABEL org.opencontainers.image.version=17.12-2"
       ),
+      "PG_IMAGE_TAG_LINE",
     ],
-    ["n = 0", profileWith("LABEL org.opencontainers.image.version=17.12-0")],
-    ["no n", profileWith("LABEL org.opencontainers.image.version=17.12")],
+    [
+      "n = 0",
+      profileWith("LABEL org.opencontainers.image.version=17.12-0"),
+      "PG_IMAGE_TAG_FORM",
+    ],
+    [
+      "no n",
+      profileWith("LABEL org.opencontainers.image.version=17.12"),
+      "PG_IMAGE_TAG_FORM",
+    ],
     [
       "a suffix",
       profileWith("LABEL org.opencontainers.image.version=17.12-1-x"),
+      "PG_IMAGE_TAG_FORM",
     ],
-  ])("refuses a tag line with %s", (_, dockerfile) => {
+  ])("refuses a tag line with %s", (_, dockerfile, code) => {
     const run = runStep("Read the image tag", { dockerfile })
     expect(run.status, run.log).not.toBe(0)
-    expect(run.log).toMatch(/PG_IMAGE_TAG_(LINE|FORM)/)
+    expect(run.log).toContain(code)
     expect(run.outputs).toEqual({})
   })
 })
