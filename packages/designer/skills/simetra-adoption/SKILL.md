@@ -296,6 +296,9 @@ CREATE POLICY invoices_insert ON app.invoices FOR INSERT TO simetra_user
   WITH CHECK (team_id IN (SELECT app.teams_invoice_create()));
 ```
 
+The role also needs table-level `SELECT` on the container and `USAGE` on its
+schema, in verbatim grants.
+
 `team_id` is a reference column: it has exactly one single-column foreign key,
 onto the key of the container. A composite key through it, such as
 `(team_id, parent_id)` onto `(team_id, id)`, does not matter.
