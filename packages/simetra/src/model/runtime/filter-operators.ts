@@ -1,0 +1,88 @@
+import type { LogicalType } from "../schemas/value-type"
+import { OPERATOR_REASONS } from "./errors"
+import { FILTER_OPERATORS, type FilterOperator } from "./read"
+
+/**
+ * The type a condition judges: a logical type, `Raw`, or a platform field —
+ * the key, version, parent and line number.
+ */
+export type FilterFieldType =
+  LogicalType | "Raw" | "Key" | "Version" | "Parent" | "LineNumber"
+
+/** A field a condition or a sort names; an array of any type only has `isNull`. */
+export interface FilterField {
+  type: FilterFieldType
+  array?: boolean
+}
+
+type OperatorGroup = "text" | "order" | "equality" | "presence"
+
+// `Record`, а не перелік винятків: новий тип без рядка не компілюється.
+// Порядок UUID для людини випадковий, а порядку за версією не потребує жоден
+// запит, тож вони лише рівність; `Key` і `LineNumber` мають порядок заради
+// keyset-умови й рядків ТЧ, `Boolean` — заради сортування списку.
+const GROUP_OF: Record<FilterFieldType, OperatorGroup> = {
+  String: "text",
+  Text: "text",
+  Integer: "order",
+  SmallInt: "order",
+  BigInt: "order",
+  Numeric: "order",
+  Boolean: "order",
+  Date: "order",
+  DateTime: "order",
+  Key: "order",
+  LineNumber: "order",
+  Ref: "equality",
+  UUID: "equality",
+  Version: "equality",
+  Parent: "equality",
+  Bytes: "presence",
+  Json: "presence",
+  RichText: "presence",
+  Raw: "presence",
+}
+
+const EQUALITY: readonly FilterOperator[] = ["eq", "ne", "in", "isNull"]
+
+const GROUP_OPERATORS: Record<OperatorGroup, readonly FilterOperator[]> = {
+  text: FILTER_OPERATORS,
+  order: [...EQUALITY, "lt", "lte", "gt", "gte"],
+  equality: EQUALITY,
+  presence: ["isNull"],
+}
+
+/**
+ * Why `op` does not apply to `field`, as one of {@link OPERATOR_REASONS};
+ * `undefined` when it applies. The one table of operators by type: the SQL
+ * builder, the evaluator and the screens ask it.
+ */
+export function filterOperatorRefusal(
+  field: FilterField,
+  op: FilterOperator
+): (typeof OPERATOR_REASONS)[keyof typeof OPERATOR_REASONS] | undefined {
+  const group = field.array === true ? "presence" : GROUP_OF[field.type]
+  if (GROUP_OPERATORS[group].includes(op)) return undefined
+  // Групу «наявність» веде її власна підказка: «рівність чи порядок» замість
+  // `contains` їй не допоможе.
+  if (group === "presence") return OPERATOR_REASONS.onlyIsNull
+  return op === "contains" || op === "startsWith"
+    ? OPERATOR_REASONS.textOnly
+    : OPERATOR_REASONS.equalityOnly
+}
+
+/** Whether a condition may apply `op` to `field`. */
+export function filterOperatorAllowed(
+  field: FilterField,
+  op: FilterOperator
+): boolean {
+  return filterOperatorRefusal(field, op) === undefined
+}
+
+/**
+ * Whether `orderBy` may name `field`: it sorts when `lt` applies, since the
+ * keyset condition of a page compares by the fields of `orderBy`.
+ */
+export function fieldOrderable(field: FilterField): boolean {
+  return filterOperatorAllowed(field, "lt")
+}
