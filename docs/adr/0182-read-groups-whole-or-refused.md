@@ -1,6 +1,6 @@
 # ADR-0182: Групи читання приходять повністю або відмовою; носій скоупу сам до ключа не додається
 
-Status: proposed
+Status: accepted 2026-12-21
 Decided by: architect
 Spec: `docs/superpowers/specs/2026-12-21-read-grouping-design.md` §5
 
