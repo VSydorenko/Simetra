@@ -1,6 +1,7 @@
 // Готує робоче дерево до пререлізу з `main`: рахує `<база>-next.<N>` над
-// реєстром і переписує версію в маніфестах публічних пакетів та
-// `PLATFORM_VERSION`. Зміни не комітяться: версію несе лише зібраний артефакт.
+// реєстром і переписує версію в маніфестах публічних пакетів, у
+// `PLATFORM_VERSION` та в каталогах шаблону. Зміни не комітяться: версію несе
+// лише зібраний артефакт.
 //
 //   node scripts/release/prepare-prerelease.mts [--base X.Y.Z]
 import { spawnSync } from "node:child_process"
@@ -11,6 +12,8 @@ import { nextPrerelease, prereleaseBase } from "./prerelease.mts"
 const REPO = resolve(import.meta.dirname, "../..")
 const PACKAGES = ["packages/simetra", "packages/designer"]
 const VERSION_FILE = "packages/simetra/src/model/runtime/platform-version.ts"
+const CATALOG_GENERATOR =
+  "packages/create-simetra-app/template/scripts/generate-catalogs.mjs"
 
 function publishedVersions(name: string): string[] {
   const r = spawnSync("npm", ["view", name, "versions", "--json"], {
@@ -71,6 +74,19 @@ function main() {
   )
   if (rewritten === source) throw new Error("PLATFORM_VERSION not found")
   writeFileSync(versionPath, rewritten)
+
+  // Каталог несе версію платформи, а рантайм вимагає рівності з власною: зі
+  // старими каталогами копія шаблону в гейті пакування відмовляє. Окремий
+  // процес — щоб компілятор прочитав уже нову `PLATFORM_VERSION`
+  const catalogs = spawnSync(process.execPath, [CATALOG_GENERATOR], {
+    cwd: REPO,
+    encoding: "utf8",
+  })
+  if (catalogs.status !== 0) {
+    throw new Error(
+      `${CATALOG_GENERATOR} failed: ${catalogs.stdout}${catalogs.stderr}`
+    )
+  }
   console.log(version)
 }
 
