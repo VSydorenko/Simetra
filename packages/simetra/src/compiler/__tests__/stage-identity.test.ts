@@ -346,9 +346,9 @@ describe("stage 2: identity", () => {
         expect.objectContaining({
           code: "identity.name-reserved",
           pointer: "/attributes/0/name",
-          message: expect.stringContaining(
-            "hold their tabular sections under this key"
-          ) as string,
+          params: expect.objectContaining({
+            sectionsKey: "tabularSections",
+          }) as object,
         }),
       ])
     }

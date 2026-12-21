@@ -1352,7 +1352,7 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
             "  beforeWrite({ draft }) {",
             "    void draft.values?.links",
             "    // @ts-expect-error a section is not a value",
-            "    void draft.values?.goods",
+            "    void draft.values?.tabularSections",
             "    return draft",
             "  },",
             "  onWrite({ row }) {",

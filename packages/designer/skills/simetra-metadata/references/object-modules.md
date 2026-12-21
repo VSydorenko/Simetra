@@ -75,12 +75,31 @@ transaction, and a failure rolls back everything, movements included.
 - `ctx.action` is `post` or `unpost` in them; the other operations of the
   document keep `create`, `update` and `markDeletion`.
 - `row` holds the attributes of the document without its tabular sections. Read
-  the lines with a card:
-  `const { rows } = await ctx.read({ object: ctx.object, id: ctx.id, tabularSections: ["goods"] })`,
-  then `rows[0].tabularSections.goods`. The read runs in the command's
-  transaction under the lock of the document, so it sees the lines an earlier
-  operation of the same `run([update, post])` saved. It applies the rights of
-  the user; to check stock, use `ctx.balances`.
+  the lines with a card. The rows of `ctx.read` are untyped, so cast the
+  sections to the generated type:
+
+  ```ts
+  export const sale = defineObjectModule<Documents.Sale>({
+    async posting({ ctx }) {
+      const { rows } = await ctx.read({
+        object: ctx.object,
+        id: ctx.id,
+        tabularSections: ["goods"],
+      })
+      const { goods } = rows[0]!.tabularSections as Pick<
+        Documents.Sale["tabularSections"],
+        "goods"
+      >
+      for (const line of goods) {
+        // line.item, line.qty, …
+      }
+    },
+  })
+  ```
+
+  The read runs in the command's transaction under the lock of the document, so
+  it sees the lines an earlier operation of the same `run([update, post])`
+  saved. It applies the rights of the user; to check stock, use `ctx.balances`.
 - `ctx.balances(register, { at? })` is available only in `posting` and
   `undoPosting`. `register` is a balance register from the document's
   `registerMovements` (its logical name or a `MetadataRef`), otherwise the
