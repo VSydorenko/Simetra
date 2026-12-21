@@ -19,6 +19,8 @@ const ALLOW = {
   ssrTransport: "ssrTransport",
   // Тести імпортують скрипти вільно; `src/` — ніколи
   scripts: "scripts",
+  // Клієнт S3 — лише в `src/server/s3-store.ts`
+  s3: "s3",
 }
 
 // Права на імпорт: кожен запис — що файл МОЖЕ, лише якщо йому це дано.
@@ -51,6 +53,12 @@ const GRANTED_IMPORTS = [
     // Хвостовий `/` і запит (`?raw`) — той самий модуль
     regex: "(?:^|/)ssr-transport(?:\\.[a-z]+)?/?(?:\\?.*)?$",
     message: "ssr-transport is imported only by src/router.tsx (Дх7).",
+  },
+  {
+    grant: ALLOW.s3,
+    regex: "^@aws-sdk(?:/.*)?$",
+    message:
+      "@aws-sdk/* is imported only by src/server/s3-store.ts: file routes reach the bytes through the FileStore port (fileStore() of src/server/files.ts).",
   },
   {
     grant: ALLOW.scripts,
@@ -225,6 +233,7 @@ const GRANTS = {
   "src/server/data-fn.ts": [ALLOW.server, ALLOW.instrument],
   "src/server/data-request.ts": [ALLOW.server, ALLOW.instrument],
   "src/server/ssr-transport.ts": [ALLOW.server],
+  "src/server/s3-store.ts": [ALLOW.server, ALLOW.s3],
   // `wrapTransport` обгортає клієнтський транспорт там, де його зібрано
   "src/data-transport.ts": [ALLOW.instrument],
   "src/router.tsx": [ALLOW.ssrTransport, ALLOW.instrument],

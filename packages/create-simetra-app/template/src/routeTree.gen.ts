@@ -16,9 +16,11 @@ import { Route as ClientsIndexRouteImport } from './routes/clients/index'
 import { Route as ClientsIdRouteImport } from './routes/clients/$id'
 import { Route as CountriesIndexRouteImport } from './routes/countries/index'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiFilesObjectRouteImport } from './routes/api/files/$object'
 import { Route as SimetraSignalsChannelTokensRouteImport } from './routes/simetra/signals/channel-tokens'
 import { Route as SimetraSignalsConnectionTokenRouteImport } from './routes/simetra/signals/connection-token'
 import { Route as SimetraSignalsJwksRouteImport } from './routes/simetra/signals/jwks'
+import { Route as ApiFilesObjectIdRouteImport } from './routes/api/files/$object.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -55,6 +57,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiFilesObjectRoute = ApiFilesObjectRouteImport.update({
+  id: '/api/files/$object',
+  path: '/api/files/$object',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SimetraSignalsChannelTokensRoute =
   SimetraSignalsChannelTokensRouteImport.update({
     id: '/simetra/signals/channel-tokens',
@@ -72,6 +79,11 @@ const SimetraSignalsJwksRoute = SimetraSignalsJwksRouteImport.update({
   path: '/simetra/signals/jwks',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiFilesObjectIdRoute = ApiFilesObjectIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => ApiFilesObjectRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -81,9 +93,11 @@ export interface FileRoutesByFullPath {
   '/clients/': typeof ClientsIndexRoute
   '/countries/': typeof CountriesIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/files/$object': typeof ApiFilesObjectRouteWithChildren
   '/simetra/signals/channel-tokens': typeof SimetraSignalsChannelTokensRoute
   '/simetra/signals/connection-token': typeof SimetraSignalsConnectionTokenRoute
   '/simetra/signals/jwks': typeof SimetraSignalsJwksRoute
+  '/api/files/$object/$id': typeof ApiFilesObjectIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -93,9 +107,11 @@ export interface FileRoutesByTo {
   '/clients': typeof ClientsIndexRoute
   '/countries': typeof CountriesIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/files/$object': typeof ApiFilesObjectRouteWithChildren
   '/simetra/signals/channel-tokens': typeof SimetraSignalsChannelTokensRoute
   '/simetra/signals/connection-token': typeof SimetraSignalsConnectionTokenRoute
   '/simetra/signals/jwks': typeof SimetraSignalsJwksRoute
+  '/api/files/$object/$id': typeof ApiFilesObjectIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -106,9 +122,11 @@ export interface FileRoutesById {
   '/clients/': typeof ClientsIndexRoute
   '/countries/': typeof CountriesIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/files/$object': typeof ApiFilesObjectRouteWithChildren
   '/simetra/signals/channel-tokens': typeof SimetraSignalsChannelTokensRoute
   '/simetra/signals/connection-token': typeof SimetraSignalsConnectionTokenRoute
   '/simetra/signals/jwks': typeof SimetraSignalsJwksRoute
+  '/api/files/$object/$id': typeof ApiFilesObjectIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -120,9 +138,11 @@ export interface FileRouteTypes {
     | '/clients/'
     | '/countries/'
     | '/api/auth/$'
+    | '/api/files/$object'
     | '/simetra/signals/channel-tokens'
     | '/simetra/signals/connection-token'
     | '/simetra/signals/jwks'
+    | '/api/files/$object/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -132,9 +152,11 @@ export interface FileRouteTypes {
     | '/clients'
     | '/countries'
     | '/api/auth/$'
+    | '/api/files/$object'
     | '/simetra/signals/channel-tokens'
     | '/simetra/signals/connection-token'
     | '/simetra/signals/jwks'
+    | '/api/files/$object/$id'
   id:
     | '__root__'
     | '/'
@@ -144,9 +166,11 @@ export interface FileRouteTypes {
     | '/clients/'
     | '/countries/'
     | '/api/auth/$'
+    | '/api/files/$object'
     | '/simetra/signals/channel-tokens'
     | '/simetra/signals/connection-token'
     | '/simetra/signals/jwks'
+    | '/api/files/$object/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -157,6 +181,7 @@ export interface RootRouteChildren {
   ClientsIndexRoute: typeof ClientsIndexRoute
   CountriesIndexRoute: typeof CountriesIndexRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiFilesObjectRoute: typeof ApiFilesObjectRouteWithChildren
   SimetraSignalsChannelTokensRoute: typeof SimetraSignalsChannelTokensRoute
   SimetraSignalsConnectionTokenRoute: typeof SimetraSignalsConnectionTokenRoute
   SimetraSignalsJwksRoute: typeof SimetraSignalsJwksRoute
@@ -213,6 +238,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/files/$object': {
+      id: '/api/files/$object'
+      path: '/api/files/$object'
+      fullPath: '/api/files/$object'
+      preLoaderRoute: typeof ApiFilesObjectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/simetra/signals/channel-tokens': {
       id: '/simetra/signals/channel-tokens'
       path: '/simetra/signals/channel-tokens'
@@ -234,8 +266,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SimetraSignalsJwksRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/files/$object/$id': {
+      id: '/api/files/$object/$id'
+      path: '/$id'
+      fullPath: '/api/files/$object/$id'
+      preLoaderRoute: typeof ApiFilesObjectIdRouteImport
+      parentRoute: typeof ApiFilesObjectRoute
+    }
   }
 }
+
+interface ApiFilesObjectRouteChildren {
+  ApiFilesObjectIdRoute: typeof ApiFilesObjectIdRoute
+}
+
+const ApiFilesObjectRouteChildren: ApiFilesObjectRouteChildren = {
+  ApiFilesObjectIdRoute: ApiFilesObjectIdRoute,
+}
+
+const ApiFilesObjectRouteWithChildren = ApiFilesObjectRoute._addFileChildren(
+  ApiFilesObjectRouteChildren,
+)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
@@ -245,6 +296,7 @@ const rootRouteChildren: RootRouteChildren = {
   ClientsIndexRoute: ClientsIndexRoute,
   CountriesIndexRoute: CountriesIndexRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiFilesObjectRoute: ApiFilesObjectRouteWithChildren,
   SimetraSignalsChannelTokensRoute: SimetraSignalsChannelTokensRoute,
   SimetraSignalsConnectionTokenRoute: SimetraSignalsConnectionTokenRoute,
   SimetraSignalsJwksRoute: SimetraSignalsJwksRoute,

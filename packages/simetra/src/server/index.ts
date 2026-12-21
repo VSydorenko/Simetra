@@ -20,6 +20,7 @@ export {
 } from "./runtime"
 export { createDataHandler } from "./data-handler"
 export { isWriteEnvelope, refusedBeforeCall } from "./write-fate"
+export { commandFailureToWire } from "./wire-failure"
 export { defaultSink } from "./default-sink"
 export {
   diagnosticActorOf,
@@ -45,6 +46,13 @@ export {
   type FileStore,
   type S3ClientLike,
 } from "./file-store"
+export {
+  fileStorageConfig,
+  FileStorageConfigError,
+  s3ClientOptions,
+  type FileStorageConfig,
+  type S3ClientOptions,
+} from "./file-storage-config"
 export {
   RECONCILE_GRACE_MS,
   type ReconcileLogEntry,

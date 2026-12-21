@@ -328,3 +328,55 @@ export function authSettings(): AuthSettings {
     providers,
   }
 }
+
+/** Ліміти завантаження файлів на процес (Р-ПГ5Б-12). */
+export interface FileLimits {
+  /** Одночасних завантажень одного користувача. */
+  concurrentUploadsPerUser: number
+  /** Сума піків буфера завантажень у польоті, у байтах. */
+  bufferBudgetBytes: number
+  /** Вікно від початку `put` до `attachFile`, у мілісекундах. */
+  attachWindowMs: number
+}
+
+const FILE_LIMIT_DEFAULTS = {
+  SIMETRA_FILES_CONCURRENT_UPLOADS: 4,
+  SIMETRA_FILES_BUFFER_BUDGET_BYTES: 256 * 1024 * 1024,
+  SIMETRA_FILES_ATTACH_WINDOW_SECONDS: 600,
+} as const
+
+/** Верхня межа вікна: довше за неї байти без рядка не живуть (Р-ПГ5Б-12). */
+export const FILES_ATTACH_WINDOW_MAX_SECONDS = 600
+
+function limitFromEnv(
+  name: keyof typeof FILE_LIMIT_DEFAULTS,
+  max?: number
+): number {
+  const raw = process.env[name]
+  if (raw === undefined || raw === "") return FILE_LIMIT_DEFAULTS[name]
+  const value = Number(raw)
+  if (
+    !/^[0-9]+$/.test(raw) ||
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    (max !== undefined && value > max)
+  ) {
+    throw new Error(
+      `${name} is not a valid limit: it must be a positive integer${max === undefined ? "" : ` of at most ${max}`}. Set it to such a number, or unset it to use the default ${FILE_LIMIT_DEFAULTS[name]}. (files-limit-invalid)`
+    )
+  }
+  return value
+}
+
+/** Читається під час виклику, як решта конфігу; хибне значення — відмова старту. */
+export function fileLimits(): FileLimits {
+  return {
+    concurrentUploadsPerUser: limitFromEnv("SIMETRA_FILES_CONCURRENT_UPLOADS"),
+    bufferBudgetBytes: limitFromEnv("SIMETRA_FILES_BUFFER_BUDGET_BYTES"),
+    attachWindowMs:
+      limitFromEnv(
+        "SIMETRA_FILES_ATTACH_WINDOW_SECONDS",
+        FILES_ATTACH_WINDOW_MAX_SECONDS
+      ) * 1000,
+  }
+}

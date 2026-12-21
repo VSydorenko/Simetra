@@ -135,3 +135,33 @@ describe("getRouter", () => {
     error.mockRestore()
   })
 })
+
+// Start запускає обробники лише знайденого маршруту й лише за точного збігу
+// (`handleServerRoutes`): батьківський `$object` (POST) і дочірній `$id` (GET)
+// не перехоплюють адрес одне одного
+describe("file routes", () => {
+  const OBJECT = "0b9a2f55-6f7c-4d1e-9a7b-1c2d3e4f5a6b"
+  const ROW = "3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b"
+
+  it.each([
+    [
+      `/api/files/${OBJECT}`,
+      "/api/files/$object",
+      ["POST"],
+      { object: OBJECT },
+    ],
+    [
+      `/api/files/${OBJECT}/${ROW}`,
+      "/api/files/$object/$id",
+      ["GET"],
+      { object: OBJECT, id: ROW },
+    ],
+  ])("%s finds %s with its own handlers", (path, id, methods, params) => {
+    const [, rawParams, found] = getRouter().getMatchedRoutes(path)
+    expect(found?.id).toBe(id)
+    expect(rawParams).toEqual(params)
+    const handlers = (found?.options as { server?: { handlers?: object } })
+      .server?.handlers
+    expect(Object.keys(handlers ?? {})).toEqual(methods)
+  })
+})

@@ -1,4 +1,4 @@
-// Прибирає демо-об'єкти `Client` і `Country` із копії шаблону: метадані,
+// Прибирає демо-об'єкти `Client`, `Country` і `ClientFile` із копії шаблону: метадані,
 // маршрути, seed і розділ `seed` у `package.json`. Код хоста демо не знає —
 // його читає лише `src/demo-config.ts`, який скрипт замінює порожньою формою.
 // Потім перегенеровує каталоги й дерево маршрутів, тож копія з власними
@@ -15,6 +15,8 @@ import config from "../simetra.config.ts"
 const DEMO_PATHS = [
   "metadata/catalogs/Client",
   "metadata/catalogs/Country",
+  "metadata/catalogs/ClientFile",
+  "metadata/roles/ClientFileUploader",
   "metadata/roles/ClientOwner",
   "metadata/roles/ClientReader",
   "metadata/roles/Administrator",

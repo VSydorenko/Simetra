@@ -6,12 +6,14 @@ One command each for the database stack and for the database setup:
 pnpm db:dev up             # Postgres with plpgsql_check, development flag on postgres; writes .env.dev on the first run
 pnpm db:setup              # roles, Better Auth migration, plan and apply
 pnpm db:dev up --signals   # Centrifugo for signals, after db:setup (Linux: host network)
+pnpm db:dev up --files     # Garage (S3) for files: writes SIMETRA_S3_* to .env.dev, creates the key and the bucket
 pnpm db:dev down [--volumes]
 ```
 
 `.env.dev` holds the development passwords, the four connection strings,
 `BETTER_AUTH_SECRET`, `SIMETRA_APP_ORIGIN` and the signal settings
-(`SIMETRA_SIGNALS_URL`, `SIMETRA_SIGNALS_KEYS`); it is git-ignored. `pnpm db:setup`
+(`SIMETRA_SIGNALS_URL`, `SIMETRA_SIGNALS_KEYS`) and, after `up --files`, the five
+`SIMETRA_S3_*` variables of file storage; it is git-ignored. `pnpm db:setup`
 reads it by itself; load it for the server with `node --env-file=.env.dev`.
 
 `pnpm db:setup` passes `--dev-passwords` to `simetra roles` when any of the four

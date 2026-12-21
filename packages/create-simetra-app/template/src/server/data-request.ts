@@ -40,7 +40,7 @@ async function respond(
   try {
     // Походження й сесія — спільний вартовий
     // (`docs/architecture/host-template.md` «Server Function даних»)
-    guard = await guardRequest(request, envelope)
+    guard = await guardRequest(request, { envelope })
     if (!guard.ok) {
       // Відмова вартового — відповідь, а не збій: `info` (Р-Ж4-7)
       const code =

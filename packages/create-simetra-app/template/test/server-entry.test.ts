@@ -312,6 +312,64 @@ describe("body limit", () => {
   })
 })
 
+// Р-ПГ5Б-8, І5: межу тіла завантаження тримає маршрут файлу (`maxBytes`
+// об'єкта), тож entry не застосовує `PAYLOAD_MAX_BYTES` лише до точного
+// `POST /api/files/<сегмент>`
+describe("body limit bypass of the upload route", () => {
+  const oversized = (path: string, method = "POST") =>
+    new Request(`https://app.test${path}`, {
+      method,
+      body: "x",
+      headers: { "content-length": String(PAYLOAD_MAX_BYTES + 1) },
+    })
+
+  it("passes an oversized Content-Length of POST /api/files/<object> to the route", async () => {
+    const { fetch, seen } = entry(() => Response.json({ ok: true }))
+    const response = await fetch(oversized("/api/files/ClientFile"))
+    expect(response.status).toBe(200)
+    expect(seen).toHaveLength(1)
+  })
+
+  it("passes a chunked body over the payload limit to the route whole", async () => {
+    const chunk = new Uint8Array(PAYLOAD_MAX_BYTES / 2 + 1)
+    const { fetch } = entry(
+      async (request) =>
+        new Response(String((await request.arrayBuffer()).byteLength))
+    )
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(chunk)
+        c.enqueue(chunk)
+        c.close()
+      },
+    })
+    const response = await fetch(
+      new Request("https://app.test/api/files/ClientFile", {
+        method: "POST",
+        body,
+        duplex: "half",
+      } as RequestInit & { duplex: "half" })
+    )
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe(String(2 * chunk.byteLength))
+  })
+
+  it.each([
+    ["POST", "/api/files/ClientFile/extra"],
+    ["POST", "/api/files/ClientFile/"],
+    ["POST", "/api/files/"],
+    ["POST", "/api/filesx"],
+    ["POST", "/api/filesx/ClientFile"],
+    ["PUT", "/api/files/ClientFile"],
+    ["PATCH", "/api/files/ClientFile"],
+  ])("keeps the limit on %s %s", async (method, path) => {
+    const { fetch, seen } = entry()
+    const response = await fetch(oversized(path, method))
+    expect(response.status).toBe(413)
+    expect(seen).toHaveLength(0)
+  })
+})
+
 describe("response headers", () => {
   it("HTML: private no-store, Vary Cookie and the security headers", async () => {
     const response = await entry().fetch(get())
@@ -337,6 +395,71 @@ describe("response headers", () => {
     )
     const response = await fetch(get({}, "/assets/app.js"))
     expect(response.headers.get("cache-control")).toBe("immutable")
+  })
+
+  // Р-ПГ5Б-9, І9: заголовки маршруту зливаються, а не затираються — на
+  // заглушці відповіді читання файлу з власними CSP і кешем
+  it("keeps the CSP and the cache policy a route sets, adding frame-ancestors", async () => {
+    const { fetch } = entry(
+      () =>
+        new Response("bytes", {
+          headers: {
+            "content-type": "application/octet-stream",
+            "content-disposition": "attachment; filename*=UTF-8''a.bin",
+            "x-content-type-options": "nosniff",
+            "cross-origin-resource-policy": "same-origin",
+            "content-security-policy": "sandbox; default-src 'none'",
+            "cache-control": "private, no-store",
+          },
+        })
+    )
+    const response = await fetch(get({}, "/api/files/ClientFile/1"))
+    expect(response.headers.get("content-disposition")).toBe(
+      "attachment; filename*=UTF-8''a.bin"
+    )
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(response.headers.get("cross-origin-resource-policy")).toBe(
+      "same-origin"
+    )
+    expect(response.headers.get("content-security-policy")).toBe(
+      "sandbox; default-src 'none', frame-ancestors 'none'"
+    )
+    expect(response.headers.get("cache-control")).toBe("private, no-store")
+  })
+
+  // Політики CSP діють незалежно: `frame-ancestors` маршруту — у тій самій
+  // політиці чи в другій через кому — не послаблює окремої політики entry
+  it.each(["frame-ancestors *", "default-src 'none', frame-ancestors *"])(
+    "keeps the entry's frame-ancestors a separate policy next to %s",
+    async (policy) => {
+      const { fetch } = entry(
+        () =>
+          new Response("x", { headers: { "content-security-policy": policy } })
+      )
+      const response = await fetch(get({}, "/x"))
+      expect(response.headers.get("content-security-policy")).toBe(
+        `${policy}, frame-ancestors 'none'`
+      )
+    }
+  )
+
+  // Addendum п. 1: свій кеш маршруту лишається лише з `no-store`; SSE MCP SDK
+  // відповідає `no-cache, no-transform`, а `no-cache` дозволяє зберегти
+  // приватну відповідь агента
+  it("replaces a route cache policy without no-store", async () => {
+    const { fetch } = entry(
+      () =>
+        new Response("event: message\n\n", {
+          headers: {
+            "content-type": "text/event-stream",
+            "cache-control": "no-cache, no-transform",
+          },
+        })
+    )
+    const response = await fetch(
+      new Request("https://app.test/mcp", { method: "POST", body: "{}" })
+    )
+    expect(response.headers.get("cache-control")).toBe("no-store")
   })
 
   it("sign-out response clears the client cache", async () => {

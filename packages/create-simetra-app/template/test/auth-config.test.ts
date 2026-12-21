@@ -603,4 +603,15 @@ describe("verifySession", () => {
     })
     expect((await result)?.sub).toBe("0a1b2c3d-0000-4000-8000-abcdefabcdef")
   })
+
+  // Р-ПГ5Б-7: читання без правила походження не продовжує сесію записом у
+  // базу (`ctx.query?.disableRefresh`, better-auth `api/routes/session.mjs`)
+  it("passes disableRefresh to getSession only when asked", async () => {
+    const getSession = vi.fn(async () => null)
+    await createVerifySession(getSession)(headers, { disableRefresh: true })
+    expect(getSession).toHaveBeenCalledWith({
+      headers,
+      query: { disableRefresh: true },
+    })
+  })
 })

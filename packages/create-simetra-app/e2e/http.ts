@@ -9,6 +9,8 @@ export interface Reply {
   headers: http.IncomingHttpHeaders
   setCookie: string[]
   text: string
+  /** Тіло як байти: `text` декодує UTF-8 і не порівнює довільний файл. */
+  body: Buffer
 }
 
 export interface RawRequest {
@@ -49,11 +51,13 @@ export function send(
         res.on("end", () => {
           // Сервер міг відмовити, не дочитавши тіло: далі нічого не шлемо
           req.destroy()
+          const body = Buffer.concat(parts)
           resolve({
             status: res.statusCode ?? 0,
             headers: res.headers,
             setCookie: res.headers["set-cookie"] ?? [],
-            text: Buffer.concat(parts).toString("utf8"),
+            text: body.toString("utf8"),
+            body,
           })
         })
         res.on("error", () => undefined)

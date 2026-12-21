@@ -3,7 +3,7 @@
 Шаблон host-а — застосунок TanStack Start у
 `packages/create-simetra-app/template/`, який споживач копіює. Він з'єднує
 рантайм команд T3 з HTTP: серверний entry, одна Server Function даних, сесія Better
-Auth, маршрути сигналів, SSR з рантаймом даних на запит. Безпеку даних тримає
+Auth, маршрути сигналів і файлів, SSR з рантаймом даних на запит. Безпеку даних тримає
 база (RLS під claims сесії); host відповідає за справжність claims і за
 власне походження запиту. Терміни — [глосарій](../GLOSSARY.md) «Інтерфейс і
 host». Рішення й причини:
@@ -23,10 +23,12 @@ host». Рішення й причини:
 | --- | --- |
 | серверний entry: адреса клієнта, межа тіла, заголовки; вхід агента й OAuth перед Start | `server.ts` |
 | відмови старту | `server/config.ts`, `start-checks.ts`, `startup-plugin.ts` |
+| форма HTTP-відмови сирого маршруту (статус, тіло, `Request-Id`, подія) | `server/route-refusal.ts` |
 | зв'язування рантайму команд: пул `simetra_runtime`, `createCommandRuntime`, `createDataHandler` | `server/runtime.ts` |
 | вартовий запиту й транспорт даних (`dataFn`, `ssrTransport`) | `server/request-guard.ts`, `data-fn.ts`, `data-request.ts`, `ssr-transport.ts` |
 | сесія: конфіг Better Auth, `verifySession`, читання сесії для SSR | `server/auth.ts`, `auth-db.ts`, `session.ts` |
 | сигнали: маршрути токенів і JWKS, клієнт токенів | `server/signal-routes.ts`, `routes/simetra/signals/`, `signal-tokens-client.ts` |
+| файли: обробники двох маршрутів і `fileResponse`; ліміти host-а на завантаження; `FileStore` процесу; клієнт S3 (єдине місце шаблону з `@aws-sdk/*`); скрипти оператора `files:bind`, `files:reconcile` (`scripts/files-*.mjs`, обгортки над командами CLI `simetra files-bind` / `files-reconcile`); Garage у compose | `server/file-routes.ts`, `routes/api/files/`, `server/file-limits.ts`, `server/files.ts`, `server/s3-store.ts`; compose стенда розробки (профіль `files`, `pnpm db:dev up --files`) |
 | SSR і клієнт: роутер, область host-а, `RuntimeHolder`, видимість, шина вкладок | `router.tsx`, `host-scope.ts`, `host-session.ts`, `visibility.ts`, `tab-bus.ts` |
 
 Ціль збірки — Nitro `node-server`; демо host знає лише через `demo-config.ts`;
@@ -36,7 +38,12 @@ host». Рішення й причини:
 **Відмови старту.** Плагін Nitro `startupPlugin` і верхній рівень `server.ts`
 синхронно перевіряють канонічне `SIMETRA_APP_ORIGIN`, `BETTER_AUTH_SECRET` у
 production, ключі входу агента, налаштування входу (`assertAuthStartable`) і
-пару `SIMETRA_SIGNALS_URL` / `SIMETRA_SIGNALS_KEYS` (обидві або жодної).
+пару `SIMETRA_SIGNALS_URL` / `SIMETRA_SIGNALS_KEYS` (обидві або жодної),
+п'ять змінних `SIMETRA_S3_*` сховища файлів (`fileStorageConfig` з
+`simetra/server`; усі або жодної; код
+`files-config-incomplete`, хибна адреса — `files-config-invalid`) і ліміти
+завантаження `SIMETRA_FILES_*` (`files-limit-invalid`). Без змінних S3 шаблон
+стартує: файлові маршрути відповідають 404 `files-not-configured`.
 Плагін потрібен, бо production Nitro вантажить entry лише першим запитом;
 ротація без зрілого ключа — попередження ([Реалтайм](realtime.md) «Токени»).
 
@@ -57,15 +64,21 @@ production, ключі входу агента, налаштування вхо�
   Транспорт SSR контексту не передає: обробник створює свій UUID.
 - **`Request-Id`** стоїть на кожній неасетній відповіді. Власну відмову entry,
   зокрема 413, і заголовок, і тіло несуть з тим самим `requestId`.
-- **Межа тіла** (`limitBody`) діє на кожен не-`GET`/`HEAD` запит, шлях не
-  впливає: `Content-Length` понад `PAYLOAD_MAX_BYTES`, `Content-Encoding` не
+- **Межа тіла** (`limitBody`) діє на кожен не-`GET`/`HEAD` запит, крім одного
+  винятку: точного `POST /api/files/<один сегмент>` (без хвоста), який
+  визначає одна експортована функція `bypassesBodyLimit`; межу його тіла
+  тримає сам маршрут (`maxBytes` об'єкта, «Маршрути файлів»). `Content-Length` понад `PAYLOAD_MAX_BYTES`, `Content-Encoding` не
   `identity` чи потік-лічильник на межі — HTTP 413, `command.invalid` з
   `reason: payload-too-large`. Тіло наперед не читається; стан лічильника entry
   звіряє й після виклику Start, бо Start може проковтнути виняток читання.
 - **Заголовки** неасетної відповіді: `Cache-Control: no-store`, HTML —
   `private, no-store` і `Vary: Cookie`; `nosniff`, `Referrer-Policy:
-  same-origin`, `frame-ancestors 'none'`; успішний вихід — `Clear-Site-Data:
-  "cache"`.
+  same-origin`; успішний вихід — `Clear-Site-Data: "cache"`. Власний
+  `Cache-Control` маршруту лишається, якщо містить `no-store` (відповідь файлу;
+  `no-cache` не лишається). `frame-ancestors 'none'` додається окремою
+  політикою `Content-Security-Policy` поруч із політикою маршруту, а не
+  директивою в ній: кожна політика діє незалежно, тож CSP маршруту заборони
+  вбудовування не послабить.
 
 ## Server Function даних
 
@@ -152,9 +165,124 @@ dev-check` над тим самим DSN ([глосарій](../GLOSSARY.md) «Б
 грант `runtime.authorizeChannels` на кожен запит ([Реалтайм](realtime.md)
 «Авторизація каналу», «Токени»). Статуси: 403 — походження, 401 — без сесії,
 без користувача, анонім чи `session-changed`, 400 — тіло, 503 — немає ключа
-підпису чи зрілого ключа, 500 — решта, без тексту винятку. Без конфігу сигналів усі три маршрути — 404, клієнт
+підпису чи зрілого ключа, 500 — решта, без тексту винятку. Тіло кожної відмови — `{ reason, message, requestId }`
+(`route-refusal`, «Маршрути файлів» «Форма відмови» нижче). Без конфігу сигналів усі три маршрути — 404, клієнт
 працює без каналу. Клієнт токенів на 401 замінює `RuntimeHolder` і йде на вхід, лише
 якщо `RuntimeHolder` досі тримає той самий `subject`; на 403 — лише `SignalAuthRefused`.
+
+## Маршрути файлів
+
+Два сирі маршрути (`routes/api/files/`, обробники — `file-routes.ts`) над
+портом `FileStore` ([спека профілю `postgres`](../superpowers/specs/2026-11-08-postgres-profile-design.md)
+§8.2; ADR-0060, ADR-0123: посилань на байти без сесії немає):
+
+- `POST /api/files/$object` — завантаження;
+- `GET /api/files/$object/$id` — читання.
+
+`$object` — UUID об'єкта каталогу, що має `storage`, `$id` — UUID рядка. Шлях
+розбирається з сирого `pathname`: закодований `/` не стає іншим об'єктом.
+Видалення й заміна — наявна команда `markDeletion` через Server Function даних;
+endpoint-ів для них немає. Права на байти судить лише рядок файлу: `checkUpload`
+і `attachFile` для запису, `runtime.read` під роллю запиту для читання; рядок,
+що посилається на файл, прав не дає.
+
+**Форма відмови.** Одна для всіх сирих маршрутів шаблону — `routeRefusal`
+(`route-refusal.ts`): статус, тіло `{ reason, message, requestId }`, заголовок
+`Request-Id`; текст має чотири частини й код (`reason`). Відмова зі статусом
+нижче 500 — подія `host.route-refusal` (`info`); збій 5xx журналює свою
+подію сам. Тіло відповіді рантайму (`checkUpload`, `attachFile`, `read`) — інше:
+`{ ok: false, error, requestId }`, де `error` — та сама форма, що в обробника
+даних (`commandFailureToWire` з `simetra/server`), статус за однією таблицею `COMMAND_STATUS`:
+`command.unauthenticated` 401, `command.forbidden` 403, `command.invalid` 400,
+`command.rejected` 409, `command.unavailable` 503, решта 500; помилка запису
+несе `fate`.
+
+**Завантаження** — перевірки в порядку, кожна відмовляє до наступної:
+
+1. сховище не налаштоване — 404 `files-not-configured`;
+2. `guardRequest` у режимі запису (походження, сесія, не анонім) — 403/401;
+3. `Content-Encoding` не `identity` — 415 (межа рахує сирі байти);
+4. заголовок `X-Simetra-File` — base64url від JSON за суворою схемою (`name`,
+   `scope?`, `fields?`; не довше 8192 символів; поля `id` немає — id рядка
+   генерує сервер), інакше 400 `file-header-invalid`; виняток розбору в журнал
+   не йде, бо цитує вхід;
+5. невідомий `$object` чи об'єкт без `storage`, або відмова `checkUpload` —
+   та сама 403 `file-forbidden`: вона не розкриває, чи об'єкт існує;
+6. `Content-Type` запиту (без параметрів, малими літерами) поза `mediaTypes`
+   об'єкта — 415; `Content-Length` понад `maxBytes` — 413 до читання тіла;
+7. ліміти host-а — 503 `files-busy` до читання тіла;
+8. `FileStore.put` потоком із межею — розміром спроби, потім повторна перевірка сесії
+   (інший користувач чи відмова — байти видаляються), потім `attachFile`.
+
+Успіх — 201 `{ ok: true, id, requestId }`. Ключ байтів виводить сервер
+(`fileObjectKey`).
+
+**Компенсація.** Байти власної спроби видаляє сам маршрут, коли доведено, що
+рядка немає: `attachFile` відмовив з `fate: "not_applied"`, вікно до `attachFile`
+сплило (408 `file-window-expired`), клієнт обірвав тіло (400
+`file-upload-aborted`), сесія змінилася за час `put`. За `applied` і `unknown`
+байти лишаються звірці; збій самого видалення — подія `host.file-delete`.
+
+**Ліміти host-а** (`file-limits.ts`; env, читаються як решта конфігу; хибне
+значення — відмова старту `files-limit-invalid`; типові значення —
+`FILE_LIMIT_DEFAULTS` у `config.ts`, найдовше вікно —
+`FILES_ATTACH_WINDOW_MAX_SECONDS`):
+
+| Змінна | Що обмежує |
+| --- | --- |
+| `SIMETRA_FILES_CONCURRENT_UPLOADS` | одночасних завантажень одного користувача |
+| `SIMETRA_FILES_BUFFER_BUDGET_BYTES` | сума піків буфера завантажень у польоті; пік одного — `uploadPeakBytes` від розміру спроби (один множник на слот і бюджет) |
+| `SIMETRA_FILES_ATTACH_WINDOW_SECONDS` | вікно від початку `put` до `attachFile`: сплило — обрив потоку, видалення байтів, відмова |
+
+**Розмір спроби** — одне правило резерву: заявлений `Content-Length` (уже не
+більший за `maxBytes`), без нього — `maxBytes`. Від нього беруться і пік буфера
+в бюджеті, і межа `put`; тіло, довше за заявлене, `put` відкидає — 413
+`file-too-large`, байтів у сховищі немає.
+
+Слот і резерв бюджету звільняються після завершення `put` (чи всієї спроби), а
+не за таймером: обірваний потік ще може тримати буфер. Ліміти — на процес.
+
+**Читання.** Вартовий у режимі читання: лише сесія й «не анонім», без правила
+походження (пряма адреса дає `Sec-Fetch-Site: none`; cookie `SameSite=Lax`, а
+відповідь — `attachment` під CSP, тож міжсайтова навігація нічого не
+розкриває); сесія читається з `disableRefresh`, тож такий запит не продовжує
+сесію записом і не ставить `Set-Cookie`. Невідомий об'єкт чи об'єкт без
+`storage`, хибний `$id`, відмова `command.forbidden` на читання, невидимий
+рядок — одна 404 `file-not-found`. Байти — лише після рядка. Рядок без байтів —
+500 `internal` і подія `host.file-missing`.
+
+**Відповідь читання** будує одна функція `fileResponse`: `Content-Disposition:
+attachment; filename*=UTF-8''…` (ім'я без керівних символів, `/` і `\`,
+кодування RFC 5987), `Content-Type` із `mediaTypes` об'єкта, інакше
+`application/octet-stream`, `nosniff`, `Cross-Origin-Resource-Policy:
+same-origin`, CSP `sandbox; default-src 'none'`, `Cache-Control: private,
+no-store`. Публічний маршрут файлу (D6 #444) бере її ж і додає свою політику
+кешу.
+
+**Звірка й прив'язка бакета** — команди оператора, таймера в процесі сервера
+немає. `pnpm files:bind` — перша прив'язка бакета до бази (`bindFileStore`),
+повтор безпечний; її кличе й `pnpm db:setup`, коли змінні S3 задано.
+`pnpm files:reconcile` друкує `ReconcileReport` (JSON), ненульовий код — на
+`refused`, записи журналу звірки — у stderr. Скрипти — обгортки над командами
+CLI `simetra files-bind` і `simetra files-reconcile` (designer; `db:setup` кличе
+`files-bind --if-configured`): команда бере DSN ролі рантайму
+(`SIMETRA_RUNTIME_DATABASE_URL`) і `generated/runtime-catalog.json`, а розбір
+змінних `SIMETRA_S3_*` і опції клієнта S3 — з `simetra/server`
+(`fileStorageConfig`, `s3ClientOptions`), ті самі, що в сервера: ті самі коди
+відмов. Запуск за розкладом — cron оператора, наприклад щодоби:
+
+```cron
+17 3 * * * cd /srv/app && pnpm files:reconcile >> /var/log/app-files-reconcile.log 2>&1
+```
+
+Без звірки сироти (байти без рядка, зокрема після збою процесу між `put` і
+`attachFile`) накопичуються в бакеті, а рядки без байтів ніхто не помічає;
+живим даним це не шкодить. Звірка видаляє лише сироти, старші за `RECONCILE_GRACE_MS` (`simetra/server`).
+
+**Розробка.** `pnpm db:dev up --files` піднімає Garage (профіль `files` у
+compose), пише змінні S3 у `.env.dev`, створює ключ і бакет. Демо-довідник
+`ClientFile` зі `storage` і роль `ClientFileUploader` — демо-метадані
+`strip-demo` їх прибирає.
 
 ## Рантайм даних на сервері й у браузері
 
@@ -214,6 +342,12 @@ dev-check` над тим самим DSN ([глосарій](../GLOSSARY.md) «Б
 | `host.session` | `error` | збій читання сесії |
 | `host.data-function` | `error` | необроблений виняток Server Function даних |
 | `host.data-refusal` | `info` | відмова вартового походження чи межі тіла; відповідь, не збій |
+| `host.route-refusal` | `info` | відмова сирого маршруту зі статусом нижче 500 (`http.status`, `attributes.reason`); відповідь, не збій |
+| `host.files-busy` | `warn` | завантаження відмовлено лімітом host-а (503); 5xx за задумом, `route-refusal` її не журналює |
+| `host.file-upload` | `error` | збій завантаження файлу (виняток сховища чи рантайму) |
+| `host.file-delete` | `error` | збій компенсаційного видалення байтів; їх прибере звірка |
+| `host.file-read` | `error` | збій читання файлу |
+| `host.file-missing` | `error` | рядок файлу є, байтів у сховищі немає; лише ідентифікатори об'єкта й рядка |
 | `host.signal-tokens-unavailable` | `warn` | маршрут токенів сигналів відповів 503: див. нижче |
 | `host.signal-route` | `error` | інший збій маршруту сигналів |
 | `host.invitation` | `error` | збій запрошення; лише ім'я класу помилки, секрет запрошення не потрапляє й у повному режимі |
@@ -224,6 +358,10 @@ dev-check` над тим самим DSN ([глосарій](../GLOSSARY.md) «Б
 | `host.signals-key` | `warn` | ключі сигналів у перехідній фазі чи з вадою (`attributes.problem`) |
 | `host.route-error` | `error` | помилка збігу маршруту під SSR |
 | `host.oauth-link-refused` | `warn` | охоронець прив'язки відмовив: користувач уже має обліковий запис цього провайдера (`attributes.provider_id`) |
+
+Рівень `error` — лише збій, якого клієнт не може викликати сам; відмову
+запиту чи тиск ліміту він не виправдовує (`info`, `warn`). Ім'я й поля файлу
+в події не потрапляють у жодному режимі.
 
 Виклик інструмента агента — подія `agent.call` (опція `diagnostics` MCP-входу;
 типово `defaultSink`).
@@ -251,6 +389,8 @@ production задайте обидві змінні.
   `SIMETRA_RUNTIME_DATABASE_URL` і рядки з `SET ROLE`, `set_config`,
   `simetra.`, `request.jwt.claims` — лише `runtime.ts`;
 - `simetra/server` — лише `src/server/**` і `src/server.ts`;
+- `@aws-sdk/*` — лише `server/s3-store.ts`: маршрути доходять до байтів через
+  порт `FileStore`;
 - `inProcess` — лише `ssr-transport.ts`, його імпортує лише `router.tsx`, і
   обидва не вживають `createServerFn`; `#instrument` — лише точки з гранту;
 - `createRequire`, `import()` з нелітеральним аргументом, імпорт `scripts/` і
@@ -270,8 +410,9 @@ production задайте обидві змінні.
 ## Інваріанти
 
 1. `inProcess` не доходить до обробника з HTTP-шляху.
-2. Відмова походження передує будь-якому кроку з сесією — на `dataFn` і на
-   маршрутах токенів.
+2. Відмова походження передує будь-якому кроку з сесією — на шляхах запису:
+   `dataFn`, маршрути токенів, завантаження файлу. Єдиний виняток — режим
+   читання вартового (`GET` файлу): лише сесія й «не анонім», з `disableRefresh`.
 3. Перевірка сесії одна для розробки й production; production-збірка не має
    dev-шляху ідентичності й e2e-обв'язки.
 4. Пул `simetra_runtime` — лише в зв'язуванні рантайму команд.
@@ -286,4 +427,8 @@ production задайте обидві змінні.
 - **Повна CSP** — з оформленням; зараз лише `frame-ancestors 'none'`.
 - **Спільний пакет правил лінту** для застосунків поза шаблоном — блок UI-12
   [моделі інтерфейсу](../superpowers/specs/2026-11-26-ui-model-design.md) §5.12.
-- **Маршруту завантаження файлів** немає (#491): межа тіла — на кожен шлях.
+- **Ліміти завантаження файлів** (`file-limits.ts`) діють на процес, а не на
+  розгортання; кілька процесів множать їх.
+- **`HEAD`** файлу іде в обробник `GET`: зайвий `GetObject`, тіло не віддається.
+- **`pnpm demo` без сховища:** файлові маршрути демо відповідають 404
+  `files-not-configured`, першу прив'язку бакета демо не робить (#1006).

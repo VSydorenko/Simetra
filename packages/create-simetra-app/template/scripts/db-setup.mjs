@@ -5,7 +5,7 @@
 // `better_auth."user"`) → `simetra plan` і `simetra apply` від `simetra_owner`.
 // DSN беруться лише зі змінних оточення: argv видно в `ps`. Пункти плану, які
 // `apply` дозволяє лише явно, — у `SIMETRA_DB_SETUP_ALLOW` (значення `--allow`).
-import { runDbSetup, runSimetra } from "./db-setup-steps.mjs"
+import { RUNTIME_CATALOG, runDbSetup, runSimetra } from "./db-setup-steps.mjs"
 import config from "../simetra.config.ts"
 
 function requiredEnv(name) {
@@ -65,6 +65,21 @@ try {
     applied === undefined
       ? "db-setup: the database already matches the metadata"
       : `db-setup: applied ${applied}`
+  )
+} catch (error) {
+  console.error(`db-setup: ${error instanceof Error ? error.message : error}`)
+  process.exit(1)
+}
+
+// Файли: коли S3 задано, бакет прив'язується до щойно налаштованої бази тут же
+// (`simetra files-bind`, як `pnpm files:bind`); без S3 команда нічого не робить
+// і не вимагає DSN рантайму, а часткова множина змінних — відмова
+try {
+  process.stdout.write(
+    await runSimetra(
+      ["files-bind", RUNTIME_CATALOG, "--if-configured"],
+      process.env.SIMETRA_RUNTIME_DATABASE_URL ?? ""
+    )
   )
 } catch (error) {
   console.error(`db-setup: ${error instanceof Error ? error.message : error}`)

@@ -4,6 +4,7 @@ import {
   appOrigin,
   authSecret,
   authSettings,
+  fileLimits,
   signalsConfig,
 } from "../src/server/config"
 import { agentOauthKeyEnv } from "./agent-oauth-keys"
@@ -332,5 +333,51 @@ describe("authSettings", () => {
     clear()
     vi.stubEnv("SIMETRA_SIGN_IN_METHODS", "password")
     expect(() => authSettings()).not.toThrow()
+  })
+})
+
+describe("fileLimits", () => {
+  const NAMES = [
+    "SIMETRA_FILES_CONCURRENT_UPLOADS",
+    "SIMETRA_FILES_BUFFER_BUDGET_BYTES",
+    "SIMETRA_FILES_ATTACH_WINDOW_SECONDS",
+  ]
+  const clear = () => {
+    for (const name of NAMES) vi.stubEnv(name, undefined)
+  }
+
+  it("has defaults, with a window of at most ten minutes", () => {
+    clear()
+    expect(fileLimits()).toEqual({
+      concurrentUploadsPerUser: 4,
+      bufferBudgetBytes: 256 * 1024 * 1024,
+      attachWindowMs: 600_000,
+    })
+  })
+
+  it("reads the options from the environment", () => {
+    clear()
+    vi.stubEnv("SIMETRA_FILES_CONCURRENT_UPLOADS", "2")
+    vi.stubEnv("SIMETRA_FILES_BUFFER_BUDGET_BYTES", "1048576")
+    vi.stubEnv("SIMETRA_FILES_ATTACH_WINDOW_SECONDS", "30")
+    expect(fileLimits()).toEqual({
+      concurrentUploadsPerUser: 2,
+      bufferBudgetBytes: 1_048_576,
+      attachWindowMs: 30_000,
+    })
+  })
+
+  it.each([
+    ["SIMETRA_FILES_CONCURRENT_UPLOADS", "0"],
+    ["SIMETRA_FILES_CONCURRENT_UPLOADS", "two"],
+    ["SIMETRA_FILES_BUFFER_BUDGET_BYTES", "-1"],
+    ["SIMETRA_FILES_BUFFER_BUDGET_BYTES", "1.5"],
+    ["SIMETRA_FILES_ATTACH_WINDOW_SECONDS", "601"],
+  ])("refuses %s=%s with a stable code", (name, value) => {
+    clear()
+    vi.stubEnv(name, value)
+    expect(() => fileLimits()).toThrow(
+      new RegExp(`${name}.*\\(files-limit-invalid\\)`)
+    )
   })
 })

@@ -843,25 +843,6 @@ export const projectSchema = z
     assignmentSources: z.array(assignmentSourceSchema).default([]).meta({
       description: "Adopted tables that hold role assignments of one level.",
     }),
-    // Бакет — ключ політик сховища провайдера; сам бакет створює провайдер,
-    // а тут лише декларація, за якою П3 генерує політики за скоупом.
-    storageBuckets: z
-      .array(
-        z.strictObject({
-          bucket: z.string().min(1).meta({
-            description: "Name of the provider storage bucket.",
-          }),
-          scopeKind: elementNameSchema.meta({
-            description:
-              "Name of the project scope kind that scopes access to the bucket.",
-          }),
-        })
-      )
-      .default([])
-      .meta({
-        description:
-          "Provider storage buckets whose access policies follow a scope kind.",
-      }),
   })
   .superRefine((project, ctx) => {
     refineInterfaceNames(project.interface, ctx)

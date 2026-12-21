@@ -1,16 +1,24 @@
 // Стек розробника застосунку (`docker/compose.yaml`): `up` пише `.env.dev`
 // при першому запуску, піднімає Postgres із `plpgsql_check` і ставить ознаку
 // бази розробника на `postgres`; `up --signals`
-// додає Centrifugo (після `pnpm db:setup`); `down [--volumes]` зупиняє.
+// додає Centrifugo (після `pnpm db:setup`); `up --files` — Garage (S3) із ключем
+// і бакетом та змінними `SIMETRA_S3_*` у `.env.dev`; `down [--volumes]` зупиняє.
 // Docker-а скрипт не обходить: усе йде через `docker compose` проєкту.
 //
-//   pnpm db:dev up [--signals]
+//   pnpm db:dev up [--signals] [--files]
 //   pnpm db:dev down [--volumes]
 import { spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { filesEnvironment, initGarage } from "./garage-init.mjs"
 import { simetraBin } from "./simetra-bin.mjs"
 import { generateSignalsKeys } from "./signals-keys.mjs"
 import config from "../simetra.config.ts"
@@ -95,7 +103,7 @@ export function composeProject() {
     .replace(/[^a-z0-9]+/g, "-")}`
 }
 
-function compose(args, { signals = false, input } = {}) {
+function compose(args, { signals = false, files = false, input } = {}) {
   const result = spawnSync(
     "docker",
     [
@@ -107,11 +115,13 @@ function compose(args, { signals = false, input } = {}) {
       "--env-file",
       ENV_FILE,
       ...(signals ? ["--profile", "signals"] : []),
+      ...(files ? ["--profile", "files"] : []),
       ...args,
     ],
     {
       // SQL — у stdin `psql`, а не в argv
       ...(input === undefined ? { stdio: "inherit" } : { input }),
+      encoding: "utf8",
       cwd: ROOT,
     }
   )
@@ -120,6 +130,7 @@ function compose(args, { signals = false, input } = {}) {
       process.stderr.write(`${result.stdout ?? ""}${result.stderr ?? ""}`)
     process.exit(result.status ?? 1)
   }
+  return result.stdout ?? ""
 }
 
 /**
@@ -151,8 +162,8 @@ export const POSTGRES_PSQL_ARGS = [
  * першому: том міг пережити образ. Образ ознаки не несе: його можуть
  * перевикористати поза розробкою, а `initdb` бачить лише порожній том.
  */
-export function startStack(run, { signals = false } = {}) {
-  run(["up", "-d", "--build", "--wait"], { signals })
+export function startStack(run, { signals = false, files = false } = {}) {
+  run(["up", "-d", "--build", "--wait"], { signals, files })
   run(POSTGRES_PSQL_ARGS, { input: DEVELOPMENT_FLAG_SQL })
 }
 
@@ -196,6 +207,24 @@ function readEnvFile() {
   )
 }
 
+/**
+ * Змінні файлів дописуються до наявного `.env.dev`, а не перегенеровуються:
+ * паролі бази вже діють, а ключ Garage мусить пережити повторний `up --files`.
+ */
+function ensureFilesEnvironment() {
+  const present = readEnvFile()
+  const missing = Object.entries(
+    filesEnvironment({
+      s3Port: Number(process.env.SIMETRA_GARAGE_S3_PORT) || undefined,
+    })
+  ).filter(([name]) => present[name] === undefined)
+  if (missing.length > 0)
+    appendFileSync(
+      ENV_FILE,
+      `${missing.map(([name, value]) => `${name}=${value}`).join("\n")}\n`
+    )
+}
+
 async function main(argv) {
   const [command, ...flags] = argv
   if (command === "up") {
@@ -213,10 +242,21 @@ async function main(argv) {
       )
     const signals = flags.includes("--signals")
     if (signals) writeCentrifugoConfig(readEnvFile())
-    startStack(compose, { signals })
+    const files = flags.includes("--files")
+    if (files) ensureFilesEnvironment()
+    startStack(compose, { signals, files })
+    if (files) {
+      // Одним `up` Garage піднятий, але без layout S3 не відповідає
+      initGarage((args) => compose(args, { files, input: "" }), readEnvFile())
+    }
+    const parts = [
+      "Postgres",
+      ...(signals ? ["Centrifugo"] : []),
+      ...(files ? ["Garage"] : []),
+    ]
     console.log(
-      signals
-        ? "db:dev: Postgres and Centrifugo are up"
+      signals || files
+        ? `db:dev: ${parts.join(", ")} are up`
         : "db:dev: Postgres is up; run `pnpm db:setup` next"
     )
   } else if (command === "down") {
@@ -227,11 +267,15 @@ async function main(argv) {
     compose([
       "--profile",
       "signals",
+      "--profile",
+      "files",
       "down",
       ...flags.filter((f) => f === "--volumes"),
     ])
   } else {
-    console.error("usage: pnpm db:dev up [--signals] | down [--volumes]")
+    console.error(
+      "usage: pnpm db:dev up [--signals] [--files] | down [--volumes]"
+    )
     process.exit(1)
   }
 }
