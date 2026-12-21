@@ -464,12 +464,12 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO authentica
     ],
     [
       "a view with security_invoker",
-      "CREATE VIEW app.cp_v WITH (security_invoker = true) AS SELECT id, name FROM app.counterparties;",
+      "CREATE VIEW app.cp_v WITH (security_invoker = true) AS SELECT id, name FROM app.counterparties;\nGRANT UPDATE ON app.cp_v TO authenticated;",
       [],
     ],
     [
       "an aggregating view",
-      "CREATE VIEW app.cp_v AS SELECT count(*) AS n FROM app.counterparties;",
+      "CREATE VIEW app.cp_v AS SELECT count(*) AS n FROM app.counterparties;\nGRANT UPDATE ON app.cp_v TO authenticated;",
       [],
     ],
     [

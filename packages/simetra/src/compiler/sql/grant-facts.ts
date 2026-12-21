@@ -70,13 +70,6 @@ export const WRITE_PRIVILEGES: ReadonlySet<string> = new Set([
   "trigger",
 ])
 
-/**
- * Привілеї, відкликання яких прибирає запис крізь подання: Postgres пише
- * крізь автооновлюване подання лише операторами `INSERT`/`UPDATE`/`DELETE`,
- * тож роль без жодного з них шляху не має, а з одним — має.
- */
-const VIEW_WRITE_PRIVILEGES = ["insert", "update", "delete"] as const
-
 /** Вид привілею для `privilegedRoles`: `write` — будь-який привілей запису. */
 export type GrantedPrivilege = "execute" | "select" | "write"
 
@@ -92,9 +85,7 @@ export interface PrivilegeTarget {
  * з `roles` — ролі API чи ролі команд, без ярусів. `PUBLIC` — без явного
  * відкликання від `PUBLIC` чи з явним грантом йому (Postgres дає `PUBLIC`
  * `EXECUTE` функцій); будь-яка інша роль — через `PUBLIC` або явним грантом
- * їй. Типових привілеїв провайдера в моделі немає (на `postgres` їх не дають
- * ні пресет, ні кластер), тож «доки не відкликано» діє лише для `select`
- * з ADP застосунку `IN SCHEMA` на `TABLES` з `SELECT` чи `ALL`: його
+ * їй. «Доки не відкликано» діє лише для `select` з ADP застосунку `IN SCHEMA` на `TABLES` з `SELECT` чи `ALL`: його
  * отримувач має привілей на відношеннях схеми, доки його не відкликано
  * поіменно (ADP дає привілей при створенні, пізніший `REVOKE` знімає).
  * Порядок операторів не моделюється (грант перемагає): для попередження
@@ -102,10 +93,8 @@ export interface PrivilegeTarget {
  * передачі привілею не прибирає.
  *
  * Привілей `write` (спека прав §6.1): таблиці й подання, на відміну від
- * функцій, `PUBLIC` типових привілеїв не мають — `PUBLIC` пише лише явним
- * грантом; відкликання запису — коли відкликано кожен із `INSERT`, `UPDATE`,
- * `DELETE` (`ALL` — усі). ADP запису читає `writers`: воно перемагає
- * відкликання.
+ * функцій, `PUBLIC` типових привілеїв не мають — `PUBLIC` і роль пишуть
+ * лише явним грантом (грант перемагає відкликання). ADP запису читає `writers`.
  */
 export function privilegedRoles(
   target: PrivilegeTarget,
@@ -128,12 +117,10 @@ export function privilegedRoles(
     facts.some(
       (f) => f.grant && f.roles.has(role) && covers(f, names(privilege))
     )
-  const needed = privilege === "write" ? VIEW_WRITE_PRIVILEGES : [privilege]
   const revoked = (role: string) =>
-    needed.every((p) =>
-      facts.some(
-        (f) => !f.grant && !f.optionOnly && f.roles.has(role) && covers(f, [p])
-      )
+    facts.some(
+      (f) =>
+        !f.grant && !f.optionOnly && f.roles.has(role) && covers(f, [privilege])
     )
   const publicHas =
     granted(PUBLIC) || (privilege !== "write" && !revoked(PUBLIC))

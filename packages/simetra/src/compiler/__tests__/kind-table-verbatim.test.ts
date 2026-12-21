@@ -798,8 +798,8 @@ describe("sql.kind-table-verbatim: a view writes a kind table (І2–І5)", () =
       expected: [viewPath("view:public.v", COMMAND)],
     },
     {
-      // Відкликано лише `INSERT`: `UPDATE` і `DELETE` крізь подання лишились.
-      name: "a view with only INSERT revoked",
+      // Грант перемагає відкликання: роль із грантом `UPDATE` лишається в шляху.
+      name: "a view with UPDATE granted and INSERT revoked",
       sql: `${V} ${OVER};\n${grantApi}\nREVOKE INSERT ON public.v FROM PUBLIC, ${FROM_API};`,
       expected: [viewPath("view:public.v", API_ROLES)],
     },
@@ -820,74 +820,72 @@ describe("sql.kind-table-verbatim: a view writes a kind table (І2–І5)", () =
   it.each([
     {
       name: "security_invoker",
-      sql: `${V} WITH (security_invoker = true) ${OVER};`,
+      sql: `${V} WITH (security_invoker = true) ${OVER};\n${grantApi}`,
     },
     {
       name: "security_invoker = on",
-      sql: `${V} WITH (security_invoker = on) ${OVER};`,
+      sql: `${V} WITH (security_invoker = on) ${OVER};\n${grantApi}`,
     },
     {
       // Подання з `security_invoker` — не шлях, а вкладене без нього судиться саме.
       name: "an invoker view over a view without security_invoker",
-      sql: `CREATE VIEW public.v2 WITH (security_invoker = true) AS SELECT * FROM public.task;\n${V} WITH (security_invoker = true) AS SELECT * FROM public.v2;`,
+      sql: `CREATE VIEW public.v2 WITH (security_invoker = true) AS SELECT * FROM public.task;\n${V} WITH (security_invoker = true) AS SELECT * FROM public.v2;\n${grantApi}`,
     },
     {
       name: "DISTINCT",
-      sql: `${V} AS SELECT DISTINCT t.id FROM public.task t;`,
+      sql: `${V} AS SELECT DISTINCT t.id FROM public.task t;\n${grantApi}`,
     },
     {
       name: "GROUP BY",
-      sql: `${V} AS SELECT t.id FROM public.task t GROUP BY t.id;`,
+      sql: `${V} AS SELECT t.id FROM public.task t GROUP BY t.id;\n${grantApi}`,
     },
     {
       name: "HAVING",
-      sql: `${V} AS SELECT t.id FROM public.task t GROUP BY t.id HAVING count(*) > 0;`,
+      sql: `${V} AS SELECT t.id FROM public.task t GROUP BY t.id HAVING count(*) > 0;\n${grantApi}`,
     },
-    { name: "LIMIT", sql: `${V} AS SELECT t.id FROM public.task t LIMIT 1;` },
-    { name: "OFFSET", sql: `${V} AS SELECT t.id FROM public.task t OFFSET 1;` },
+    {
+      name: "LIMIT",
+      sql: `${V} AS SELECT t.id FROM public.task t LIMIT 1;\n${grantApi}`,
+    },
+    {
+      name: "OFFSET",
+      sql: `${V} AS SELECT t.id FROM public.task t OFFSET 1;\n${grantApi}`,
+    },
     {
       name: "WITH",
-      sql: `${V} AS WITH x AS (SELECT 1) SELECT t.id FROM public.task t;`,
+      sql: `${V} AS WITH x AS (SELECT 1) SELECT t.id FROM public.task t;\n${grantApi}`,
     },
     {
       name: "UNION",
-      sql: `${V} AS SELECT t.id FROM public.task t UNION SELECT t.id FROM public.task t;`,
+      sql: `${V} AS SELECT t.id FROM public.task t UNION SELECT t.id FROM public.task t;\n${grantApi}`,
     },
     {
       name: "a join",
-      sql: `${V} AS SELECT t.id FROM public.task t JOIN public.task u ON u.id = t.id;`,
+      sql: `${V} AS SELECT t.id FROM public.task t JOIN public.task u ON u.id = t.id;\n${grantApi}`,
     },
     {
       name: "two relations in FROM",
-      sql: `${V} AS SELECT t.id FROM public.task t, public.task u;`,
+      sql: `${V} AS SELECT t.id FROM public.task t, public.task u;\n${grantApi}`,
     },
     {
       name: "a subquery in FROM",
-      sql: `${V} AS SELECT s.id FROM (SELECT id FROM public.task) s;`,
+      sql: `${V} AS SELECT s.id FROM (SELECT id FROM public.task) s;\n${grantApi}`,
     },
     {
       name: "an aggregate",
-      sql: `${V} AS SELECT count(*) AS id FROM public.task t;`,
+      sql: `${V} AS SELECT count(*) AS id FROM public.task t;\n${grantApi}`,
     },
     {
       name: "a window function",
-      sql: `${V} AS SELECT row_number() OVER () AS id FROM public.task t;`,
+      sql: `${V} AS SELECT row_number() OVER () AS id FROM public.task t;\n${grantApi}`,
     },
     {
       name: "a window function over a named window",
-      sql: `${V} AS SELECT row_number() OVER w AS id FROM public.task t WINDOW w AS (ORDER BY t.id);`,
-    },
-    {
-      name: "the write revoked from PUBLIC and every API role",
-      sql: `${V} ${OVER};\nREVOKE ALL ON public.v FROM PUBLIC, ${FROM_API};`,
-    },
-    {
-      name: "INSERT, UPDATE and DELETE revoked one by one",
-      sql: `${V} ${OVER};\nREVOKE INSERT, UPDATE, DELETE ON public.v FROM PUBLIC, ${FROM_API};`,
+      sql: `${V} AS SELECT row_number() OVER w AS id FROM public.task t WINDOW w AS (ORDER BY t.id);\n${grantApi}`,
     },
     {
       name: "a view over a table that is not a kind table",
-      sql: `${V} AS SELECT n.id FROM public.${TASK_NOTE_ADOPTED_TABLE} n;`,
+      sql: `${V} AS SELECT n.id FROM public.${TASK_NOTE_ADOPTED_TABLE} n;\n${grantApi}`,
     },
     {
       // Р-980-5: без гранту й типових привілеїв застосунку шляху немає.
@@ -896,7 +894,7 @@ describe("sql.kind-table-verbatim: a view writes a kind table (І2–І5)", () =
     },
     {
       name: "a materialized view",
-      sql: `CREATE MATERIALIZED VIEW public.v AS SELECT t.id FROM public.task t;`,
+      sql: `CREATE MATERIALIZED VIEW public.v AS SELECT t.id FROM public.task t;\n${grantApi}`,
     },
   ])("$name → no path", async ({ sql }) => {
     expect(await rule1(sql)).toEqual([])
