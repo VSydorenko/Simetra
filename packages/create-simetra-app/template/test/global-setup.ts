@@ -30,7 +30,7 @@ export class TemplateTestSetupError extends Error {
 
 const SUPERUSER_ENV = "SIMETRA_SUPERUSER_DATABASE_URL"
 const FIX =
-  "run `pnpm db:dev up && pnpm db:setup` (db:dev up writes it to .env.dev) and load .env.dev into the test environment"
+  "run `pnpm db:dev up && pnpm db:setup` (db:dev up writes it to .env.dev, `pnpm test:db` loads it)"
 const PROJECT = fileURLToPath(
   new URL(`../${config.metadataDir}`, import.meta.url)
 )

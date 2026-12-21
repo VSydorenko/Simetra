@@ -44,6 +44,8 @@ The files in `test/` name the demo objects: delete or adapt them in your copy.
 
 ## Development database
 
+`pnpm dev` starts the dev server with `.env.dev` loaded, the file `pnpm db:dev up` writes; `pnpm dev-user` and `pnpm test:db` read it the same way.
+
 The quickest way is the development stack: `pnpm db:dev up`, then `pnpm db:setup`
 (see `docs/dev-stack.md`; what a cluster must offer is in
 `docs/cluster-requirements.md`). The rest of this section describes `db:setup`
