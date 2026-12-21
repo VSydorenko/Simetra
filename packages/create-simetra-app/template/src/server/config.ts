@@ -403,14 +403,6 @@ const FILE_LIMIT_DEFAULTS = {
 /** Верхня межа вікна: довше за неї байти без рядка не живуть (Р-ПГ5Б-12). */
 export const FILES_ATTACH_WINDOW_MAX_SECONDS = 600
 
-/**
- * Пік буфера одного завантаження: тіло + копія під час запису (коментар `put`
- * у `file-store.ts`). Множник — тут, один раз: бюджет і слот рахують ним.
- */
-export function uploadPeakBytes(maxBytes: number): number {
-  return 2 * maxBytes
-}
-
 function limitFromEnv(
   name: keyof typeof FILE_LIMIT_DEFAULTS,
   max?: number

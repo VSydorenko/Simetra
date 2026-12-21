@@ -7,7 +7,6 @@ import {
   fileLimits,
   fileStorageConfig,
   signalsConfig,
-  uploadPeakBytes,
 } from "../src/server/config"
 import { agentOauthKeyEnv } from "./agent-oauth-keys"
 import { generateKey, mismatchedKey } from "./signal-keys"
@@ -439,9 +438,5 @@ describe("fileLimits", () => {
     expect(() => fileLimits()).toThrow(
       new RegExp(`${name}.*\\(files-limit-invalid\\)`)
     )
-  })
-
-  it("counts the peak of one upload as twice maxBytes", () => {
-    expect(uploadPeakBytes(1000)).toBe(2000)
   })
 })

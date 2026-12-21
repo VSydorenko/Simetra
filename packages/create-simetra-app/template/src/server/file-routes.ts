@@ -18,7 +18,7 @@ import {
   type FileStore,
 } from "simetra/server"
 import { z } from "zod"
-import { fileLimits, uploadPeakBytes } from "./config"
+import { attachWindowMs, reserveUpload, uploadPeakBytes } from "./file-limits"
 import { fileStore } from "./files"
 import { journal } from "./journal"
 import { guardRequest } from "./request-guard"
@@ -97,31 +97,6 @@ function storageObject(
   const id = segment.toLowerCase()
   const found = catalog.objects.find((object) => object.id === id)
   return found?.storage === undefined ? undefined : found
-}
-
-// Ліміти host-а на процес (Р-ПГ5Б-12): слоти користувачів і сума піків
-// буфера завантажень у польоті
-const slots = new Map<string, number>()
-let reservedBytes = 0
-
-/** Резерв слота й піку буфера; `undefined` — ліміт вичерпано. */
-function reserve(user: string, maxBytes: number): (() => void) | undefined {
-  const limits = fileLimits()
-  const peak = uploadPeakBytes(maxBytes)
-  const used = slots.get(user) ?? 0
-  if (used >= limits.concurrentUploadsPerUser) return undefined
-  if (reservedBytes + peak > limits.bufferBudgetBytes) return undefined
-  slots.set(user, used + 1)
-  reservedBytes += peak
-  let released = false
-  return () => {
-    if (released) return
-    released = true
-    reservedBytes -= peak
-    const left = (slots.get(user) ?? 1) - 1
-    if (left === 0) slots.delete(user)
-    else slots.set(user, left)
-  }
 }
 
 class WindowExpired extends Error {
@@ -215,7 +190,10 @@ export async function handleFileUpload(request: Request): Promise<Response> {
         return routeRefusal(request, 413, "file-too-large")
     }
 
-    const release = reserve(guard.claims.sub, limits.maxBytes)
+    const release = await reserveUpload(
+      guard.claims.sub,
+      uploadPeakBytes(limits.maxBytes)
+    )
     if (release === undefined) {
       // 503 `routeRefusal` не журналює: подію тиску дає сам маршрут
       journal().host("host.files-busy", "warn", undefined, undefined, request)
@@ -261,7 +239,7 @@ export async function handleFileUpload(request: Request): Promise<Response> {
       const timer = setTimeout(() => {
         expired = true
         abort(new WindowExpired())
-      }, fileLimits().attachWindowMs)
+      }, attachWindowMs())
       // Вікно — від початку `put` до `attachFile` (Р-ПГ5Б-12): таймер живе й
       // під час повторної перевірки сесії, а знімається перед `attachFile`, щоб
       // обрив не влучив у вже прочитаний потік посеред запису рядка
