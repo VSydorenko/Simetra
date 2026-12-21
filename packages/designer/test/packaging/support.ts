@@ -11,6 +11,10 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
+import pg from "pg"
+import { stackUrl } from "../../../../scripts/db-stack.mjs"
+import { runObjectPatterns, runTag } from "../../../simetra/test/db/connection"
+import { setupFor } from "../../../simetra/test/db/stack-guard"
 
 export const exec = promisify(execFile)
 
@@ -283,4 +287,48 @@ export function packageRoots(
     roots[pkg] = [...found].sort()
   }
   return roots
+}
+
+/** Запит суперкористувачем до бази обслуговування стека postgres прогону. */
+export async function stackAdmin(sql: string): Promise<pg.QueryResultRow[]> {
+  const client = new pg.Client({
+    connectionString: stackUrl("postgres", "postgres", "postgres"),
+  })
+  await client.connect()
+  try {
+    return (await client.query(sql)).rows
+  } finally {
+    await client.end()
+  }
+}
+
+/** Бази з тегом цього прогону, за абеткою. */
+export async function runDatabases(): Promise<string[]> {
+  const pattern = runObjectPatterns(runTag()).databases
+  return (await stackAdmin("SELECT datname FROM pg_database ORDER BY 1"))
+    .map((r) => r.datname as string)
+    .filter((name) => pattern.test(name))
+}
+
+/**
+ * Сторож пулу для файлу пакування, якому потрібна база: вільний стек
+ * postgres, тег прогону в env (дочірні процеси успадковують його в
+ * `PGAPPNAME`) і звірка стека наприкінці. Звільнення спершу видаляє бази
+ * лише свого тегу — дочірній процес, убитий тайм-аутом, не дійде до свого
+ * прибирання, — а чужі лишки називає звірка сторожа.
+ */
+export async function guardStack(): Promise<() => Promise<void>> {
+  const release = await setupFor("postgres")()
+  return async () => {
+    try {
+      for (const name of await runDatabases()) {
+        await stackAdmin(
+          `ALTER DATABASE "${name}" WITH IS_TEMPLATE false ALLOW_CONNECTIONS true`
+        )
+        await stackAdmin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
+      }
+    } finally {
+      await release()
+    }
+  }
 }

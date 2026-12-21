@@ -1,15 +1,12 @@
 import { glob, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
-import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { stackUrl } from "../../../../scripts/db-stack.mjs"
 import provideTemplateDbEnv from "../../../create-simetra-app/scripts/template-db-env"
-import { runObjectPatterns, runTag } from "../../../simetra/test/db/connection"
-import { setupFor } from "../../../simetra/test/db/stack-guard"
 import {
   consumerEnv,
   exec,
+  guardStack,
   installTemplate,
   packWorkspace,
   REPO,
@@ -111,6 +108,8 @@ async function runProject(script: "test" | "test:db"): Promise<ProjectRun> {
     numTodoTests: number
     testResults: {
       name: string
+      status: string
+      message: string
       assertionResults: { fullName: string; status: string }[]
     }[]
   }
@@ -119,11 +118,15 @@ async function runProject(script: "test" | "test:db"): Promise<ProjectRun> {
     total: report.numTotalTests,
     passed: report.numPassedTests,
     skipped: report.numPendingTests + report.numTodoTests,
-    notPassed: report.testResults.flatMap((r) =>
-      r.assertionResults
+    // Файл, що не завантажився, не має тестів: його називає статус файлу
+    notPassed: report.testResults.flatMap((r) => [
+      ...(r.status === "passed"
+        ? []
+        : [`${r.status} file: ${relative(copy, r.name)}: ${r.message}`]),
+      ...r.assertionResults
         .filter((a) => a.status !== "passed")
-        .map((a) => `${a.status}: ${relative(copy, r.name)} > ${a.fullName}`)
-    ),
+        .map((a) => `${a.status}: ${relative(copy, r.name)} > ${a.fullName}`),
+    ]),
     failure,
   }
 }
@@ -147,7 +150,9 @@ async function sourceTests(db: boolean): Promise<string[]> {
 
 /** Прогін проєкту без хибного зеленого: набір файлів і кожен тест пройшов. */
 async function expectGreen(run: ProjectRun, db: boolean): Promise<void> {
-  expect(run.files).toEqual(await sourceTests(db))
+  // Вивід збою — у повідомленні першої звірки: впалий globalSetup дає
+  // порожній звіт, і причина лише у виводі; упалий тест назве `notPassed`
+  expect(run.files, run.failure).toEqual(await sourceTests(db))
   expect(run.notPassed).toEqual([])
   expect(run.skipped).toBe(0)
   expect(run.total).toBeGreaterThan(0)
@@ -196,46 +201,19 @@ describe("the template copy installed from the tarballs", () => {
 describe("the template copy on the postgres stack", () => {
   let releaseStack: (() => Promise<void>) | undefined
 
-  async function admin(sql: string): Promise<pg.QueryResultRow[]> {
-    const client = new pg.Client({
-      connectionString: stackUrl("postgres", "postgres", "postgres"),
-    })
-    await client.connect()
-    try {
-      return (await client.query(sql)).rows
-    } finally {
-      await client.end()
-    }
-  }
-
-  // Сторож пулу в процесі гейту: вільний стек, тег прогону в env (дочірній
-  // процес його успадковує) і звірка стека наприкінці. Окремий хук: сторож
-  // чекає зайнятий стек довше за типову межу хука пакування
+  // Сторож пулу в процесі гейту (`guardStack`): вільний стек, тег прогону в
+  // env, звірка стека наприкінці, а звільнення прибирає бази лише свого
+  // тегу. Окремий хук: сторож чекає зайнятий стек довше за типову межу хука
+  // пакування
   beforeAll(async () => {
-    releaseStack = await setupFor("postgres")()
+    releaseStack = await guardStack()
     // Контракт середовища тестів шаблону — той самий міст, що в монорепо
     // (Р-974-3): URL суперкористувача стека, паролі ролей і тег прогону
     provideTemplateDbEnv()
   }, GUARD_WAIT_MS)
 
   afterAll(async () => {
-    try {
-      if (releaseStack === undefined) return
-      // Дочірній процес, убитий тайм-аутом, не дійде до свого teardown:
-      // прибираємо бази лише свого тегу, а звірку стека робить сторож
-      const pattern = runObjectPatterns(runTag()).databases
-      const left = (await admin("SELECT datname FROM pg_database"))
-        .map((r) => r.datname as string)
-        .filter((name) => pattern.test(name))
-      for (const name of left) {
-        await admin(
-          `ALTER DATABASE "${name}" WITH IS_TEMPLATE false ALLOW_CONNECTIONS true`
-        )
-        await admin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
-      }
-    } finally {
-      await releaseStack?.()
-    }
+    await releaseStack?.()
   })
 
   it(
