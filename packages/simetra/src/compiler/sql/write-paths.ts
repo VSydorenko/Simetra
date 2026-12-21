@@ -4,7 +4,6 @@ import type {
   GrantStmt,
   Node,
   RangeVar,
-  RoleSpec,
 } from "libpg-query"
 import {
   PLATFORM_SCHEMA,
@@ -18,8 +17,12 @@ import { isSecurityInvoker } from "./definer-reads"
 import {
   PUBLIC,
   WRITE_PRIVILEGES,
+  defaultPrivilegeFacts,
   grantFacts,
+  granteeNames,
   privilegedRoles,
+  writesOf,
+  type DefaultPrivilegeFact,
 } from "./grant-facts"
 import { modelViews, routineBody, type ModelView } from "./function-body"
 import { qualifiedName, splitIdentity, unquoteIdent } from "./identity"
@@ -119,13 +122,12 @@ export function writePaths(
           .filter((f) => f.grant && f.keys.includes(key))
           .flatMap((f) => [...f.roles])
       ),
-    ].filter((r) => r !== PUBLIC && !apiRoles.includes(r))
+    ].filter((r) => r !== PUBLIC)
     const direct = privilegedRoles(
-      (k) => k === key,
+      { matches: (k) => k === key, schema: view.schema },
       "write",
       grants,
-      apiRoles,
-      named
+      [...new Set([...apiRoles, ...named])]
     )
     // ADP схеми ставить рушій перед вузлами схеми, тож порядок операторів не
     // має значення (`defaultPrivilegeEdges`).
@@ -491,14 +493,6 @@ function aggregates(value: unknown): boolean {
   )
 }
 
-const writesOf = (privileges: readonly Node[]) =>
-  privileges.length === 0 ||
-  privileges.some((node) => {
-    const priv = "AccessPriv" in node ? (node.AccessPriv as AccessPriv) : {}
-    const name = priv.priv_name ?? "all"
-    return name === "all" || WRITE_PRIVILEGES.has(name)
-  })
-
 /** Привілеї послідовності, що дають `setval`/`nextval`; `SELECT` — лише `currval`. */
 const SEQUENCE_WRITE_PRIVILEGES: ReadonlySet<string> = new Set([
   "usage",
@@ -522,17 +516,6 @@ const DYNAMIC_ROLES: ReadonlySet<string> = new Set([
   "SESSION_USER",
   "CURRENT_ROLE",
 ])
-
-/** Отримувачі гранту: `PUBLIC`, ім'я ролі чи ключове слово (`CURRENT_USER`…). */
-function granteeNames(grantees: readonly Node[] | undefined): string[] {
-  return (grantees ?? []).flatMap((n) => {
-    if (!("RoleSpec" in n)) return []
-    const spec = n.RoleSpec as RoleSpec
-    if (spec.roletype === "ROLESPEC_PUBLIC") return [PUBLIC]
-    if (spec.roletype === "ROLESPEC_CSTRING") return [spec.rolename ?? ""]
-    return [spec.roletype?.replace("ROLESPEC_", "") ?? ""]
-  })
-}
 
 /**
  * Явний грант запису на ціль Правила 1 (спека прав §6.1, рядок І6): помилка будь-якій ролі, крім
@@ -616,64 +599,6 @@ function grantPath(
     if (sequence !== undefined) return path(sequence, unqualified)
   }
   return undefined
-}
-
-/** `ALTER DEFAULT PRIVILEGES … GRANT` застосунку: що, кому, де. */
-export interface DefaultPrivilegeFact {
-  unit: VerbatimUnit
-  objtype: string
-  /** Схеми `IN SCHEMA`; порожньо — глобальне ADP. */
-  schemas: readonly string[]
-  /** `FOR ROLE`: імена; `undefined` — не названо. */
-  forRoles: readonly string[] | undefined
-  grantees: readonly string[]
-  grantOption: boolean
-  /** Привілей запису на `TABLES`. */
-  write: boolean
-}
-
-interface DefaultPrivilegesTree {
-  options?: { DefElem?: { defname?: string; arg?: Node } }[]
-  action?: GrantStmt
-}
-
-export function defaultPrivilegeFacts(
-  units: readonly VerbatimUnit[]
-): DefaultPrivilegeFact[] {
-  return units.flatMap((unit) => {
-    const stmt = (
-      unit.tree as { AlterDefaultPrivilegesStmt?: DefaultPrivilegesTree }
-    ).AlterDefaultPrivilegesStmt
-    if (
-      unit.class !== "defaultPrivileges" ||
-      stmt?.action === undefined ||
-      stmt.action.is_grant !== true
-    )
-      return []
-    const items = (name: string): Node[] | undefined => {
-      const arg = (stmt.options ?? []).find((o) => o.DefElem?.defname === name)
-        ?.DefElem?.arg
-      return arg !== undefined && "List" in arg
-        ? (arg.List.items ?? [])
-        : undefined
-    }
-    const roles = items("roles")
-    return [
-      {
-        unit,
-        objtype: stmt.action.objtype ?? "",
-        schemas: (items("schemas") ?? []).map((n) =>
-          "String" in n ? (n.String.sval ?? "") : ""
-        ),
-        forRoles: roles === undefined ? undefined : granteeNames(roles),
-        grantees: granteeNames(stmt.action.grantees),
-        grantOption: stmt.action.grant_option === true,
-        write:
-          stmt.action.objtype === "OBJECT_TABLE" &&
-          writesOf(stmt.action.privileges ?? []),
-      },
-    ]
-  })
 }
 
 /** Класи об'єктів правила ADP; `FUNCTIONS`/`ROUTINES` судить `sql.default-privileges-execute`. */

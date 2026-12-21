@@ -855,20 +855,15 @@ export function describeAdoptionFate(): void {
           observed.grants.add(identity)
     }, 300_000)
 
-    it("a definer function nobody may call keeps the caller refusal (#665)", async () => {
-      // Після застосування функція має `EXECUTE` для ролей API, хоч джерело
-      // їх відкликало (#665), тож прийом бачить викликачів, яких декларація
-      // не дозволяє: відмова класу ремонту, як до блоку
+    it("a definer function nobody may call is adopted without the caller refusal (Р-980-3)", async () => {
+      // Після застосування ролі API не мають `EXECUTE`: на `postgres` типових
+      // привілеїв провайдера немає, тож `REVOKE … FROM PUBLIC` залишає функцію
+      // лише власнику, і прийом не бачить викликачів, яких декларація
+      // не дозволяє
       const source = await compiledSource(await kindlessDefinerFolder())
       await withAppliedTarget(source, async (url) => {
         const { reversed } = await adoptedKindless(source, url)
-        expectRefusals(reversed.diagnostics, [
-          {
-            code: "sql.definer-caller-unchecked",
-            schema: "app",
-            name: "definer_fn",
-          },
-        ])
+        expectRefusals(reversed.diagnostics, [])
       })
     }, 300_000)
   })

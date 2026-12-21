@@ -6,12 +6,11 @@ import {
 } from "simetra/model"
 import type { CompiledModel } from "../../compile"
 import { diagnostic, type Diagnostic } from "../../diagnostics"
-import { PUBLIC } from "../../sql/grant-facts"
+import { PUBLIC, defaultPrivilegeFacts } from "../../sql/grant-facts"
 import type { SqlParser } from "../../sql/parse"
 import type { PlpgsqlParser } from "../../sql/plpgsql"
 import type { VerbatimUnit } from "../../sql/units"
 import {
-  defaultPrivilegeFacts,
   defaultPrivilegeTables,
   grantDetail,
   grantedTables,

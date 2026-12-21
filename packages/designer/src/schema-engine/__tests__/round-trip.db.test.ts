@@ -218,6 +218,46 @@ describe("the builtin PUBLIC privilege beside a schema ADP", () => {
   })
 })
 
+describe("an owner-only definer function of the application", () => {
+  // Р-980-3: ролі API без гранту `EXECUTE` функції не тримають: на `postgres`
+  // ні пресет, ні кластер типових привілеїв їм не дають. Так прийом пише
+  // definer-функцію, яку не кличе ніхто (`REVOKE … FROM PUBLIC`, гранти
+  // ролям API відсутні), і компілятор не вимагає для неї перевірки викликача.
+  it("returns without the caller refusal and leaves no ACL row of an API role", async () => {
+    const scope = scopeOf(["app"])
+    const api = PROVIDER_API_ROLES[testProvider()]
+    const pinned = PINNED_SESSION_SETTINGS.map(
+      (s) => `SET ${s.name} = '${s.value}'`
+    ).join(" ")
+    await inTarget(
+      `CREATE SCHEMA app;
+       CREATE FUNCTION app.owner_only() RETURNS int LANGUAGE sql STABLE
+         SECURITY DEFINER SET search_path = '' ${pinned}
+         AS $$ SELECT 1 $$;
+       REVOKE EXECUTE ON FUNCTION app.owner_only() FROM PUBLIC;`,
+      scope,
+      async (target) => {
+        // `roundTripOf` не терпить ні відмов прийому, ні помилок компіляції
+        const result = await roundTripOf(target, scope, {
+          defaultSchema: "app",
+          attributeCase: "snake_case",
+          databaseProvider: testProvider(),
+        })
+        for (const shape of [result.target, result.shadow])
+          expect(
+            shape.acls
+              .find((a) => a.object === "f:app.owner_only()")
+              ?.acl.filter((item) =>
+                [api.user, api.anonymous].some((role) =>
+                  item.startsWith(`${role}=`)
+                )
+              )
+          ).toEqual([])
+      }
+    )
+  })
+})
+
 describe("a role of the application's own", () => {
   it("is assumed, and a grant to it survives the round trip", async () => {
     // Роль — інфраструктура кластера (спека §6.9): межа керує грантами на неї,

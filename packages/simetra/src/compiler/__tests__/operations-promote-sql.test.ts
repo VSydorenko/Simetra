@@ -444,17 +444,23 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO authentica
   })
 
   // І13: подання без `security_invoker` пише базову таблицю від власника, тож
-  // роль API (без відкликання запису) пише промотовану таблицю крізь нього.
+  // роль API з явним грантом запису пише промотовану таблицю крізь нього
+  // (Р-980-3: без гранту й типових привілеїв застосунку ролі API запису не мають).
   it.each([
     [
       "a plain view",
-      "CREATE VIEW app.cp_v AS SELECT id, name FROM app.counterparties;",
+      "CREATE VIEW app.cp_v AS SELECT id, name FROM app.counterparties;\nGRANT UPDATE ON app.cp_v TO authenticated;",
       ["app.counterparties"],
     ],
     [
       "a view over a view",
-      "CREATE VIEW app.cp_base AS SELECT id, name FROM app.counterparties;\nCREATE VIEW app.cp_v WITH (security_invoker = true) AS SELECT id FROM app.cp_base;",
+      "CREATE VIEW app.cp_base AS SELECT id, name FROM app.counterparties;\nCREATE VIEW app.cp_v WITH (security_invoker = true) AS SELECT id FROM app.cp_base;\nGRANT UPDATE ON app.cp_base TO authenticated;",
       ["app.counterparties"],
+    ],
+    [
+      "a view without any grant of the write",
+      "CREATE VIEW app.cp_v AS SELECT id, name FROM app.counterparties;",
+      [],
     ],
     [
       "a view with security_invoker",

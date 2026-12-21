@@ -15,7 +15,13 @@ import {
 import type { DeclaredFunction } from "./declarations"
 import { AGGREGATE_COMPONENTS } from "./dependencies"
 import { grantRole } from "./execute-grants"
-import { PUBLIC, grantFacts, privilegedRoles } from "./grant-facts"
+import {
+  PUBLIC,
+  defaultPrivilegeFacts,
+  grantFacts,
+  privilegedRoles,
+  type PrivilegeTarget,
+} from "./grant-facts"
 import type { SqlParser } from "./parse"
 import type { PlpgsqlParser } from "./plpgsql"
 import type { PolicyFunctions } from "./policy-functions"
@@ -60,8 +66,8 @@ export type DefinerReadsForm = "function" | "view" | "materializedView"
  * (платформна спека §6.7, спека декларацій функцій §5.1). Недекларована така
  * функція в будь-якій одиниці SQL застосунку, борг включно, — помилка
  * `sql.definer-caller-unchecked` незалежно від того, що вона читає. Роль
- * команд діє від імені користувача, тож рахується теж, але лише через
- * `PUBLIC` чи явний грант: типових привілеїв провайдера вона не має.
+ * команд діє від імені користувача, тож рахується теж, за тим самим правилом
+ * `privilegedRoles`, що й ролі API: через `PUBLIC` чи явний грант.
  * Недекларовану функцію модуля виду правило не судить: її `EXECUTE` виводить
  * платформа з порожніми призначеннями. Агрегат над definer-складовою судиться
  * завжди: його `EXECUTE` декларація складової не обмежує. Задекларовану
@@ -94,6 +100,7 @@ export function checkDefinerReads(
   const roles = PROVIDER_API_ROLES[provider]
   const apiRoles = [roles.user, roles.anonymous]
   const commandRole = grantRole("command", provider)
+  const adp = defaultPrivilegeFacts(units)
   const found: Diagnostic[] = []
   for (const unit of units) {
     const form = formOf(unit, units, skipped)
@@ -116,8 +123,10 @@ export function checkDefinerReads(
         targetOf(unit),
         form === "function" ? "execute" : "select",
         grants,
-        apiRoles,
-        form === "function" && commandRole !== null ? [commandRole] : []
+        form === "function" && commandRole !== null
+          ? [...apiRoles, commandRole]
+          : apiRoles,
+        adp
       )
       if (!privileged.some((role) => role !== PUBLIC)) continue
       if (form === "function") {
@@ -308,11 +317,11 @@ export function isSecurityInvoker(unit: VerbatimUnit): boolean {
 }
 
 /**
- * Чи `role` може виконати функцію чи процедуру за дослівними грантами:
- * через `PUBLIC` (Postgres дає йому `EXECUTE` за замовчуванням, тож діє
- * лише явний `REVOKE … FROM PUBLIC` без гранту `PUBLIC`) чи явним грантом
- * ролі. Типові привілеї відкликанням не рахуються: вони діють лише на
- * об'єкти, створені після них і названою роллю.
+ * Чи `role` може виконати функцію чи процедуру за дослівними грантами: за
+ * правилом `privilegedRoles` — через `PUBLIC` (Postgres дає йому `EXECUTE` за
+ * замовчуванням, тож діє лише явний `REVOKE … FROM PUBLIC` без гранту
+ * `PUBLIC`) чи явним грантом ролі. Типові привілеї відкликанням не рахуються:
+ * вони діють лише на об'єкти, створені після них і названою роллю.
  */
 export function executableBy(
   unit: VerbatimUnit,
@@ -320,30 +329,9 @@ export function executableBy(
   role: string,
   parse: SqlParser
 ): boolean {
-  const own = new Set([`function|${identityKey(unit.identity)}`])
   return (
-    privilegedRoles(
-      (key) => ownsTarget(own, key),
-      "execute",
-      grantFacts(units, parse),
-      []
-    ).length > 0 || explicitGrant(own, units, role, parse)
-  )
-}
-
-function explicitGrant(
-  own: ReadonlySet<string>,
-  units: readonly VerbatimUnit[],
-  role: string,
-  parse: SqlParser
-): boolean {
-  return grantFacts(units, parse).some(
-    (fact) =>
-      fact.grant &&
-      fact.roles.has(role) &&
-      fact.keys.some((key) => ownsTarget(own, key)) &&
-      (fact.privileges.length === 0 ||
-        fact.privileges.some((p) => p.name === "execute" || p.name === "all"))
+    privilegedRoles(targetOf(unit), "execute", grantFacts(units, parse), [role])
+      .length > 0
   )
 }
 
@@ -397,7 +385,7 @@ function securityInvoker(options: Options): boolean {
 }
 
 /** Чи ключ цілі гранту (`grantTargetKeys`) називає одиницю. */
-function targetOf(unit: VerbatimUnit): (key: string) => boolean {
+function targetOf(unit: VerbatimUnit): PrivilegeTarget {
   if (
     unit.class === "function" ||
     unit.class === "procedure" ||
@@ -406,10 +394,10 @@ function targetOf(unit: VerbatimUnit): (key: string) => boolean {
     // `ON FUNCTION f` без аргументів — кожне перевантаження, як `ownsTarget`;
     // грант процедури й агрегату має той самий ключ `function|`.
     const own = new Set([`function|${identityKey(unit.identity)}`])
-    return (key) => ownsTarget(own, key)
+    return { matches: (key) => ownsTarget(own, key), schema: unit.schema }
   }
   // Ключ цілі гранту-таблиці — за правилом ідентичності (`grantTargetKeys`):
   // сирий `схема.ім'я` не збігся б із грантом на подання `"V"`.
   const own = `table|${qualifiedName(unit.schema, unit.name)}`
-  return (key) => key === own
+  return { matches: (key) => key === own, schema: unit.schema }
 }
