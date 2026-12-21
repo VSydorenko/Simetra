@@ -227,20 +227,39 @@ export function getAuth(): ReturnType<typeof createAuth> {
   return auth
 }
 
-type GetSession = (args: { headers: Headers }) => Promise<{
+type GetSession = (args: {
+  headers: Headers
+  query?: { disableRefresh: true }
+}) => Promise<{
   user: { id: string; isAnonymous?: boolean | null }
 } | null>
 
 /** Claims сесії застосунку; `sub` — UUID користувача нижнім регістром. */
 export type AppClaims = { sub: string; is_anonymous: boolean }
 
+/** Options of a session read. */
+export interface VerifySessionOptions {
+  /**
+   * Read the session without extending it (no database write, no
+   * `Set-Cookie`): for a request admitted without the origin rule.
+   */
+  disableRefresh?: boolean
+}
+
 /**
  * Адаптер сесії → claims (шаблон host-а «Сесія й claims»); `sub` — нижнім
  * регістром.
  */
 export function createVerifySession(getSession: GetSession) {
-  return async (headers: Headers): Promise<AppClaims | null> => {
-    const session = await getSession({ headers })
+  return async (
+    headers: Headers,
+    options?: VerifySessionOptions
+  ): Promise<AppClaims | null> => {
+    const session = await getSession(
+      options?.disableRefresh === true
+        ? { headers, query: { disableRefresh: true } }
+        : { headers }
+    )
     if (session === null) return null
     return {
       sub: session.user.id.toLowerCase(),
@@ -250,6 +269,12 @@ export function createVerifySession(getSession: GetSession) {
   }
 }
 
-export function verifySession(headers: Headers): Promise<AppClaims | null> {
-  return createVerifySession((args) => getAuth().api.getSession(args))(headers)
+export function verifySession(
+  headers: Headers,
+  options?: VerifySessionOptions
+): Promise<AppClaims | null> {
+  return createVerifySession((args) => getAuth().api.getSession(args))(
+    headers,
+    options
+  )
 }

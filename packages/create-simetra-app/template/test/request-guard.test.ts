@@ -90,4 +90,45 @@ describe("guardRequest", () => {
     expect(result.ok).toBe(false)
     expect(journal.named("host.route-refusal")).toEqual([])
   })
+
+  it("default mode reads the session without disableRefresh", async () => {
+    const request = post({ origin: APP })
+    await guardRequest(request)
+    expect(verifySession).toHaveBeenCalledWith(request.headers)
+  })
+})
+
+// Р-ПГ5Б-7: режим читання для `GET` файлу — пряма адреса не несе фактів
+// походження, а сесію перевіряють без продовження
+describe("guardRequest read mode", () => {
+  const direct = () =>
+    new Request(`${APP}/api/files/x/1`, {
+      headers: { "sec-fetch-site": "none" },
+    })
+
+  it("admits a direct navigation that the default mode refuses", async () => {
+    const refused = await guardRequest(direct())
+    expect(refused).toMatchObject({ ok: false, reason: "origin" })
+    const admitted = await guardRequest(direct(), { mode: "read" })
+    expect(admitted).toMatchObject({ ok: true, claims: { sub: "u1" } })
+  })
+
+  it("reads the session with disableRefresh", async () => {
+    const request = direct()
+    await guardRequest(request, { mode: "read" })
+    expect(verifySession).toHaveBeenCalledWith(request.headers, {
+      disableRefresh: true,
+    })
+  })
+
+  it.each([
+    ["no session", null],
+    ["an anonymous session", { sub: "a", is_anonymous: true }],
+  ])("refuses %s with 401", async (_case, claims) => {
+    verifySession.mockResolvedValue(claims)
+    const result = await guardRequest(direct(), { mode: "read" })
+    expect(result).toMatchObject({ ok: false, reason: "unauthenticated" })
+    if (result.ok) throw new Error("unreachable")
+    expect(result.response.status).toBe(401)
+  })
 })
