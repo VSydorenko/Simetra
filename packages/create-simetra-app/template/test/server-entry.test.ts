@@ -397,6 +397,53 @@ describe("response headers", () => {
     expect(response.headers.get("cache-control")).toBe("immutable")
   })
 
+  // Р-ПГ5Б-9, І9: заголовки маршруту зливаються, а не затираються — на
+  // заглушці відповіді читання файлу з власними CSP і кешем
+  it("keeps the CSP and the cache policy a route sets, adding frame-ancestors", async () => {
+    const { fetch } = entry(
+      () =>
+        new Response("bytes", {
+          headers: {
+            "content-type": "application/octet-stream",
+            "content-disposition": "attachment; filename*=UTF-8''a.bin",
+            "x-content-type-options": "nosniff",
+            "cross-origin-resource-policy": "same-origin",
+            "content-security-policy": "sandbox; default-src 'none'",
+            "cache-control": "private, no-store",
+          },
+        })
+    )
+    const response = await fetch(get({}, "/api/files/ClientFile/1"))
+    expect(response.headers.get("content-disposition")).toBe(
+      "attachment; filename*=UTF-8''a.bin"
+    )
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(response.headers.get("cross-origin-resource-policy")).toBe(
+      "same-origin"
+    )
+    expect(response.headers.get("content-security-policy")).toBe(
+      "sandbox; default-src 'none'; frame-ancestors 'none'"
+    )
+    expect(response.headers.get("cache-control")).toBe("private, no-store")
+  })
+
+  // Директива, що повторюється, діє першою: власна `frame-ancestors`
+  // маршруту послабила б `'none'` entry
+  it("replaces a frame-ancestors directive of the route", async () => {
+    const { fetch } = entry(
+      () =>
+        new Response("x", {
+          headers: {
+            "content-security-policy": "frame-ancestors *; default-src 'none'",
+          },
+        })
+    )
+    const response = await fetch(get({}, "/x"))
+    expect(response.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; frame-ancestors 'none'"
+    )
+  })
+
   it("sign-out response clears the client cache", async () => {
     const { fetch } = entry(() => Response.json({ success: true }))
     const response = await fetch(

@@ -140,8 +140,25 @@ function isAsset(request: Request): boolean {
 }
 
 /**
+ * CSP маршруту з `frame-ancestors 'none'` entry. Власна `frame-ancestors`
+ * маршруту прибирається: з двох однакових директив діє перша, тож вона
+ * послабила б заборону вбудовування.
+ */
+function withFrameAncestors(policy: string | null): string {
+  const own = (policy ?? "")
+    .split(";")
+    .map((directive) => directive.trim())
+    .filter(
+      (directive) =>
+        directive !== "" && !/^frame-ancestors(\s|$)/i.test(directive)
+    )
+  return [...own, "frame-ancestors 'none'"].join("; ")
+}
+
+/**
  * Кеш і безпекові заголовки неасетних відповідей (шаблон host-а «Серверний
- * entry»); `sign-out` чистить кеш клієнта.
+ * entry»); `sign-out` чистить кеш клієнта. CSP і `cache-control` маршруту
+ * зливаються, а не затираються (Р-ПГ5Б-9): відповідь файлу несе власні.
  */
 function decorate(
   request: Request,
@@ -151,12 +168,17 @@ function decorate(
   if (isAsset(request)) return response
   const headers = new Headers(response.headers)
   const html = (headers.get("content-type") ?? "").includes("text/html")
-  headers.set("cache-control", html ? "private, no-store" : "no-store")
+  if (!headers.has("cache-control")) {
+    headers.set("cache-control", html ? "private, no-store" : "no-store")
+  }
   if (html) headers.append("vary", "Cookie")
   headers.set("request-id", requestId)
   headers.set("x-content-type-options", "nosniff")
   headers.set("referrer-policy", "same-origin")
-  headers.set("content-security-policy", "frame-ancestors 'none'")
+  headers.set(
+    "content-security-policy",
+    withFrameAncestors(headers.get("content-security-policy"))
+  )
   const { pathname } = new URL(request.url)
   if (
     pathname === "/api/auth/sign-out" &&
