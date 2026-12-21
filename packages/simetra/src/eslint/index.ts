@@ -90,6 +90,30 @@ function staticName(key: AstNode | undefined, computed: boolean | undefined) {
 
 const memberName = (node: AstNode) => staticName(node.property, node.computed)
 
+/**
+ * `const { member } = object` і його форми присвоєння — той самий доступ до
+ * члена. Лише з названого об'єкта: проп чи параметр з тим самим ім'ям законні.
+ */
+function destructuredMember(
+  object: string,
+  member: string,
+  onProperty: (node: AstNode) => void
+): Visitors {
+  const check = (
+    pattern: AstNode | undefined,
+    from: AstNode | null | undefined
+  ) => {
+    if (pattern?.type !== "ObjectPattern" || from?.name !== object) return
+    for (const p of pattern.properties ?? [])
+      if (staticName(p.key, p.computed) === member) onProperty(p)
+  }
+  return {
+    VariableDeclarator: (node) => check(node.id, node.init),
+    AssignmentExpression: (node) => check(node.left, node.right),
+    AssignmentPattern: (node) => check(node.left, node.right),
+  }
+}
+
 // Мережа
 
 const NETWORK_NAMES = new Set([
@@ -247,9 +271,14 @@ const noUseOptimistic = rule(
         if (node.source?.value !== "react") return
         for (const s of node.specifiers ?? []) hit(s.local)
       },
+      // Реекспорт усього модуля віддає й `useOptimistic`
+      ExportAllDeclaration: (node) => {
+        if (node.source?.value === "react") report(node, "optimistic")
+      },
       MemberExpression: (node) => hit(node.property, node.computed),
-      // `const { useOptimistic } = React` — той самий доступ до члена
-      "ObjectPattern > Property": (node) => hit(node.key, node.computed),
+      ...destructuredMember("React", "useOptimistic", (node) =>
+        report(node, "optimistic")
+      ),
     }
   }
 )
@@ -270,35 +299,23 @@ const noMathRandom = rule(
     random:
       "Math.random is used in interface code. A random value in render differs between the server and the client. Fix: use useId from React for element ids, or take the value from the data (simetra/no-math-random).",
   },
-  (report) => {
-    const destructured = (
-      pattern: AstNode | undefined,
-      from: AstNode | null | undefined
-    ) => {
-      if (pattern?.type !== "ObjectPattern" || from?.name !== "Math") return
-      for (const p of pattern.properties ?? [])
-        if (staticName(p.key, p.computed) === "random") report(p, "random")
-    }
-    return {
-      MemberExpression: (node) => {
-        if (node.object?.name === "Math" && memberName(node) === "random")
-          report(node, "random")
-      },
-      VariableDeclarator: (node) => destructured(node.id, node.init),
-      AssignmentExpression: (node) => destructured(node.left, node.right),
-      AssignmentPattern: (node) => destructured(node.left, node.right),
-    }
-  }
+  (report) => ({
+    MemberExpression: (node) => {
+      if (node.object?.name === "Math" && memberName(node) === "random")
+        report(node, "random")
+    },
+    ...destructuredMember("Math", "random", (node) => report(node, "random")),
+  })
 )
 
 const scrollOnlyInList = rule(
   {
     virtual:
-      '"{{source}}" is imported outside the list component. Only the list component virtualizes rows, so the scroll anchor lives in one place. Fix: render the list component, or move this code into the folder passed as `list` to simetraInterface (simetra/scroll-only-in-list).',
+      '"{{source}}" is imported outside the list component. Only the list component virtualizes rows, so the scroll anchor lives in one place. Fix: render VirtualList or ListHost from "simetra/ui", or move this code into the folder passed as `list` to simetraInterface (simetra/scroll-only-in-list).',
     attribute:
-      "onScroll is used outside the list component. State changes on scroll make scrolling stutter. Fix: render the list component, or move this code into the folder passed as `list` to simetraInterface (simetra/scroll-only-in-list).",
+      'onScroll is used outside the list component. Only the list component handles scrolling, because state changes on scroll make it stutter. Fix: render VirtualList or ListHost from "simetra/ui", or move this code into the folder passed as `list` to simetraInterface (simetra/scroll-only-in-list).',
     listener:
-      'addEventListener("scroll") is used outside the list component. Only the list component listens to scrolling. Fix: render the list component, or move this code into the folder passed as `list` to simetraInterface (simetra/scroll-only-in-list).',
+      'addEventListener("scroll") is used outside the list component. Only the list component listens to scrolling. Fix: render VirtualList or ListHost from "simetra/ui", or move this code into the folder passed as `list` to simetraInterface (simetra/scroll-only-in-list).',
   },
   (report) => ({
     ...moduleImports((source, node) => {

@@ -85,11 +85,16 @@ const CASES: Record<string, Case> = {
       'import * as React from "react"\nexport const a = React.useOptimistic',
       'import React from "react"\nexport const a = React["useOptimistic"]',
       'import * as React from "react"\nexport const { useOptimistic } = React',
+      'export * from "react"',
+      'export * as R from "react"',
     ],
     allowed: [
       'import { useState } from "react"\nexport const a = useState',
       'import * as React from "react"\nexport const a = React.useState',
       'import { useOptimistic } from "./x"\nexport const a = useOptimistic',
+      'export * from "./x"',
+      "export const a = ({ useOptimistic }: { useOptimistic: boolean }) => useOptimistic",
+      "export const a = (props: { useOptimistic: boolean }) => {\n  const { useOptimistic } = props\n  return useOptimistic\n}",
     ],
   },
   "no-suppress-hydration-warning": {
@@ -210,6 +215,19 @@ describe("simetra/eslint rules", () => {
     expect(
       await refusals("export const a = fetch\nwindow.fetch()", UI, declared)
     ).toEqual(["simetra/no-direct-network", "simetra/no-direct-network"])
+  })
+})
+
+describe("simetra/scroll-only-in-list messages", () => {
+  it("names the component to render and states the rule", () => {
+    const messages = Object.values(
+      simetraPlugin.rules["scroll-only-in-list"]!.meta!.messages!
+    )
+    expect(messages).toHaveLength(3)
+    for (const message of messages) {
+      expect(message).toContain('VirtualList or ListHost from "simetra/ui"')
+      expect(message).toMatch(/\. Only the list component [^.]+[.,]/u)
+    }
   })
 })
 
