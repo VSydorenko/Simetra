@@ -1899,11 +1899,11 @@ describe("maintenance only from the owner login", () => {
   // правами поза переліком: йому режим відкрито, отже відмову дає саме перелік
   const strayLogin = testRoleName("stray_login")
   it.each([
-    ["a login outside the provider list", strayLogin, undefined],
-    ["the provider login", authLoginRole(), "rights-context"],
+    ["enables", "a login outside the provider list", strayLogin, undefined],
+    ["never enables", "a provider login", authLoginRole(), "rights-context"],
   ] as const)(
-    "%s that owns the rights functions: maintenance refusal is %s",
-    async (_, login, refused) => {
+    "%s maintenance for %s that owns the rights functions",
+    async (_verdict, _login, login, refused) => {
       const model = await ownerLoginModel()
       expect(model.diagnostics).toEqual([])
       await withRollback(async (client) => {
