@@ -1,3 +1,4 @@
+import { isPlainObject } from "simetra/model"
 import { runtimeHandleOf } from "./runtime/handle"
 import type { DataRuntime } from "./runtime/runtime"
 import type { CoreSession } from "./store/core"
@@ -242,52 +243,71 @@ export interface DataWriter {
   defaults(object: ObjectName): Values
 }
 
-const isPlain = (v: unknown): v is Record<string, unknown> =>
+const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v)
 
-// Не-об'єкт, `null` і масив лишаються як є: їх відхиляє перевірка з кодом,
-// а копія приховала б вид помилки.
-const copy = <T>(v: T): T => (isPlain(v) ? ({ ...v } as T) : v)
+/**
+ * Глибока копія значення поля: звичайні об'єкти й масиви, які приймає
+ * кодування; решта йде як є — її відхилить воно ж. Копія лишає те, за чим воно
+ * судить: дірку масиву, символьний ключ, власний `__proto__`. На місці циклу —
+ * `undefined`: відмова та сама, а порівняння баз завершується.
+ */
+function deepCopy(value: unknown, ancestors: Set<unknown>): unknown {
+  if (!Array.isArray(value) && !isPlainObject(value)) return value
+  if (ancestors.has(value)) return undefined
+  ancestors.add(value)
+  const out: object = Array.isArray(value) ? new Array(value.length) : {}
+  for (const key of Reflect.ownKeys(value)) {
+    const enumerable = Object.prototype.propertyIsEnumerable.call(value, key)
+    if (typeof key === "string" && !enumerable) continue
+    Object.defineProperty(out, key, {
+      value: deepCopy((value as Record<PropertyKey, unknown>)[key], ancestors),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  ancestors.delete(value)
+  return out
+}
 
 /**
- * Опції запису: сам об'єкт і ті його поля, що самі є записами значень.
- * Копія знімається одним проходом власних полів до будь-якої перевірки.
+ * Знімок запису значень. Не-об'єкт, `null` і масив лишаються як є: їх
+ * відхиляє перевірка з кодом, а копія приховала б вид помилки.
  */
-function optionsOf<T>(options: T): T {
-  if (!isPlain(options)) return options
-  const out: Record<string, unknown> = { ...options }
-  for (const name of ["baseValues", "creatorMember"])
-    if (name in out) out[name] = copy(out[name])
+function valuesOf<T>(values: T): T {
+  if (!isRecord(values)) return values
+  const out: Record<string, unknown> = { ...values }
+  for (const name of Object.keys(out))
+    try {
+      out[name] = deepCopy(out[name], new Set([values]))
+    } catch {
+      // Геттер, що кидає, чи вкладеність понад стек: `undefined` дає ту саму
+      // відмову `command.invalid` поля, а не сирий виняток.
+      out[name] = undefined
+    }
   return out as T
 }
 
 /**
- * Ціль `perform`: рядок чи вибір рядків копіюється як є, а ціль `create`
- * (`{ new: true, creatorMember }`) ще й знімає `creatorMember` — інакше
- * перевірка й дріт прочитали б живий об'єкт викликача двічі.
+ * Знімок опцій, цілі чи `payload`; глибоко — лише їхні записи значень.
  */
-function targetOf(target: unknown): unknown {
-  const out = copy(target)
-  if (isPlain(out) && "creatorMember" in out)
-    out.creatorMember = copy(out.creatorMember)
-  return out
-}
-
-/** `payload` і його `values`, у тому ж виді, що дав викликач. */
-function payloadOf(payload: unknown): unknown {
-  if (!isPlain(payload)) return payload
-  const out: Record<string, unknown> = { ...payload }
-  if ("values" in out) out.values = copy(out.values)
-  return out
+function inputOf<T>(input: T): T {
+  if (!isRecord(input)) return input
+  const out: Record<string, unknown> = { ...input }
+  for (const name of ["values", "baseValues", "creatorMember"])
+    if (name in out) out[name] = valuesOf(out[name])
+  return out as T
 }
 
 /**
  * Builds the writer of a core; `createDataRuntime` calls it once and keeps
  * the writer in the runtime handle. The input of the caller (`values`,
  * `baseValues`, `creatorMember`, `payload`, the targets of `perform`) is
- * copied once here, on the public boundary: the core judges and journals only
- * the copy, so a getter or a later change by the caller cannot make the check
- * and the journal see different values.
+ * copied once here, on the public boundary, plain objects and arrays at every
+ * depth: the core judges and journals only the copy, so neither a getter nor a
+ * later change by the caller, also inside a `Json` value, changes a queued
+ * edit or its base.
  */
 export function createWriter(core: CoreSession): DataWriter {
   const perform = core.perform as (
@@ -298,11 +318,11 @@ export function createWriter(core: CoreSession): DataWriter {
   ) => Mutation | readonly Mutation[]
   return Object.freeze({
     update: (object, id, values, options) =>
-      core.update(object, id, copy(values), optionsOf(options)),
+      core.update(object, id, valuesOf(values), inputOf(options)),
     create: (object, values, options) =>
-      core.create(object, copy(values), optionsOf(options)),
+      core.create(object, valuesOf(values), inputOf(options)),
     markDeletion: (object, id, mark, options) =>
-      core.markDeletion(object, id, mark, optionsOf(options)),
+      core.markDeletion(object, id, mark, inputOf(options)),
     perform: ((
       object: ObjectName,
       action: string,
@@ -313,20 +333,20 @@ export function createWriter(core: CoreSession): DataWriter {
         object,
         action,
         Array.isArray(target)
-          ? target.map(copy)
-          : (targetOf(target) as PerformTarget),
-        payloadOf(payload) as PerformPayload | undefined
+          ? (target.map(inputOf) as PerformTarget)
+          : inputOf(target),
+        inputOf(payload)
       )) as DataWriter["perform"],
     addLine: (object, owner, section, line, values) =>
-      core.addLine(object, owner, section, line, copy(values)),
+      core.addLine(object, owner, section, line, valuesOf(values)),
     updateLine: (object, owner, section, line, values, options) =>
       core.updateLine(
         object,
         owner,
         section,
         line,
-        copy(values),
-        optionsOf(options)
+        valuesOf(values),
+        inputOf(options)
       ),
     removeLine: (object, owner, section, line) =>
       core.removeLine(object, owner, section, line),
