@@ -270,7 +270,7 @@ refused by the compiler or `introspect`, not worked around.
 | `auth.jwt()` | no counterpart: claims are only `sub` and `is_anonymous`; custom claims move into application data |
 | `auth.role()` | `'authenticated'` → `(select simetra.current_user_id()) IS NOT NULL`; `'anon'` → `(select simetra.current_user_id()) IS NULL`; `'service_role'` has no counterpart, drop the branch (the operator's server login bypasses RLS). `current_user_id() IS NULL` never replaces a `service_role` check: it is true for a guest, an anonymous session and the operator login |
 | policy helper with a user parameter | dropped: it is an oracle of other people's rights |
-| policy helper with a tenant or resource parameter | a set function without parameters and the atom `<key> IN (SELECT f())`; a "resource + action" pair — a function that narrows the reading one (below) |
+| policy helper with a tenant or resource parameter | a policy function in a closed schema and the atom `<key> IN (SELECT <schema>.f())`; one function per "resource + action" pair ("Policy functions" below) |
 | `service_role`, PostgREST, `.rpc()` | external clients of the operator: a server-only login with `BYPASSRLS`; grants to the Supabase roles and `TO service_role` policies do not carry over |
 | grants to `anon` / `authenticated` | to `simetra_anon` / `simetra_user`, only `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
 | `ALTER DEFAULT PRIVILEGES` | do not carry over |
@@ -278,47 +278,126 @@ refused by the compiler or `introspect`, not worked around.
 | Supabase extensions (`pg_cron`, `supabase_vault`, `pgtap`, `hypopg`, `index_advisor`, `pg_stat_statements`) | do not carry over |
 | `OWNER TO` in the dump | removed: the owner is the session role `simetra_owner` |
 
-**"Resource + action" helpers.** Write one reading function per container
-table and one function per pair that narrows it. Only the reading function
-stands in the read policy of the container. A pair function gets `EXECUTE`
-because its `WHERE` has the top-level conjunct
-`<container key> IN (SELECT <reading function>())` (not under `OR`, not in
-`ON`, not over another column):
+### Policy functions
 
-```sql
--- both: RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER,
--- SET search_path = '' and the pinned head settings
--- my_teams(): the reading function, its output is the key of teams
-SELECT t.id FROM app.teams t JOIN app.members m ON m.team_id = t.id
-WHERE m.user_id = (SELECT simetra.current_user_id())
--- teams_invoice_create(): narrows my_teams()
-SELECT t.id FROM app.teams t
-JOIN app.members m ON m.team_id = t.id
-JOIN app.role_permissions p ON p.role_id = m.role_id
-WHERE m.user_id = (SELECT simetra.current_user_id())
-  AND t.id IN (SELECT app.my_teams())
-  AND p.resource = 'invoice' AND p.action = 'create'
+A function that a verbatim policy calls takes no parameters and is
+`RETURNS SETOF uuid`, `LANGUAGE sql STABLE SECURITY DEFINER` with
+`SET search_path = ''` and the pinned settings below, in a **closed schema**:
+not `public`, and no role but the owner has `USAGE` on it or needs it. The
+policy still runs the function, a direct call by the role fails with `42501`,
+and the platform derives `EXECUTE` from `TO` of the policies. In that schema
+keep no scope set function, no dimension values function and no function
+granted to an external role: each of them opens it.
 
-CREATE POLICY teams_read ON app.teams FOR SELECT TO simetra_user
-  USING (id IN (SELECT app.my_teams()));
+```sql simetra:policies
+-- sql/policy_fn/functions.sql
+CREATE FUNCTION policy_fn.my_teams() RETURNS SETOF uuid
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+  SET TimeZone = 'UTC' SET DateStyle = 'ISO, MDY'
+  SET IntervalStyle = 'postgres' SET extra_float_digits = '1'
+  SET bytea_output = 'hex' SET lc_monetary = 'C' SET lc_numeric = 'C'
+  SET lc_time = 'C' SET timezone_abbreviations = 'Default'
+  SET standard_conforming_strings = 'on' SET array_nulls = 'on'
+  SET transform_null_equals = 'off' SET quote_all_identifiers = 'off'
+  SET xmloption = 'content' SET xmlbinary = 'base64'
+  SET default_text_search_config = 'pg_catalog.simple'
+  SET gin_fuzzy_search_limit = '0'
+  AS $$ SELECT m.team_id FROM app.members m
+        WHERE m.user_id = (SELECT simetra.current_user_id()) $$;
+
+CREATE FUNCTION policy_fn.my_orgs() RETURNS SETOF uuid
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+  SET TimeZone = 'UTC' SET DateStyle = 'ISO, MDY'
+  SET IntervalStyle = 'postgres' SET extra_float_digits = '1'
+  SET bytea_output = 'hex' SET lc_monetary = 'C' SET lc_numeric = 'C'
+  SET lc_time = 'C' SET timezone_abbreviations = 'Default'
+  SET standard_conforming_strings = 'on' SET array_nulls = 'on'
+  SET transform_null_equals = 'off' SET quote_all_identifiers = 'off'
+  SET xmloption = 'content' SET xmlbinary = 'base64'
+  SET default_text_search_config = 'pg_catalog.simple'
+  SET gin_fuzzy_search_limit = '0'
+  AS $$ SELECT m.org_id FROM app.members m
+        WHERE m.user_id = (SELECT simetra.current_user_id()) $$;
+
+-- sql/app/policies.sql
+CREATE POLICY invoices_read ON app.invoices FOR SELECT TO simetra_user
+  USING (team_id IN (SELECT policy_fn.my_teams()));
 CREATE POLICY invoices_insert ON app.invoices FOR INSERT TO simetra_user
-  WITH CHECK (team_id IN (SELECT app.teams_invoice_create()));
+  WITH CHECK (team_id IN (SELECT policy_fn.my_teams())
+    AND org_id IN (SELECT policy_fn.my_orgs()));
 ```
 
-The role also needs table-level `SELECT` on the container and `USAGE` on its
-schema, in verbatim grants.
+- **Tenant column.** If the table has one, the write check verifies it too, not
+  only the reference to the parent. The compiler does not: it accepts an atom
+  over a column of a composite foreign key (a 1:1 table keyed `(team_id, id)`
+  included), and then `UPDATE team_id` onto another team can pass. A composite
+  foreign key `(org_id, team_id)` onto `(org_id, id)` of the parent keeps an
+  actor of two tenants from mixing them.
+- **Keys handed on.** A policy gives its keys to every function it calls itself,
+  and you answer for that; the compiler does not judge it.
+- **Author column.** `author_id IN (SELECT <my memberships>())` alone passes a
+  row of tenant A whose author is the actor's membership in tenant B. Add a
+  composite foreign key `(team_id, author_id)` onto `(team_id, id)` of the
+  membership table, with `UNIQUE (team_id, id)` there and `NOT NULL` on
+  `team_id`: a `NULL` column switches the check off.
+- **Own key.** A new row is checked by an atom over another column, usually the
+  reference to the container. A table without one (a root) binds the row to the
+  actor without a policy function (`owner_id = (SELECT simetra.current_user_id())`).
+  `INSERT … RETURNING` or `ON CONFLICT` also checks the `SELECT` policy: if that
+  one asks for the new row's own key, add a permissive `FOR SELECT` policy over
+  the other column.
+- **Pinned agents.** A scope pin does not narrow a verbatim policy. Narrow the
+  function yourself, with one more conjunct:
+  `AND m.team_id IN (SELECT simetra.rights_scope_set('<scope kind id>'::uuid))`.
 
-`team_id` is a reference column: it has exactly one single-column foreign key,
-onto the key of the container. A composite key through it, such as
-`(team_id, parent_id)` onto `(team_id, id)`, does not matter.
+**Moving functions.** `introspect` writes the folder even when a policy helper
+is not a policy function yet. Put its `CREATE FUNCTION <schema>.f()` into
+`sql/<schema>/`, call it by the new name in every policy and policy function,
+remove its verbatim `GRANT`/`REVOKE`, run `fix` (it drops the old identity from
+`sql-debt.json`), then `plan` and `apply`.
 
-**Check the author together with the tenant.** An atom over an author column
-(`author_id IN (SELECT <my memberships>())`) alone passes a row of tenant A
-whose author is the actor's membership in tenant B. The compiler does not
-report it. Beside the single-column key of `author_id` add a composite foreign
-key `(team_id, author_id)` onto `(team_id, id)` of the membership table. It
-needs a `UNIQUE (team_id, id)` there and `NOT NULL` on `team_id`: a `NULL`
-column switches the check off.
+Only verbatim policies and functions of the same schema call a function of a
+closed schema. A function that others call too (a view, a trigger, a function of
+another schema) has two ways out: it lives in an open schema without policy
+functions (a `SECURITY DEFINER` one declared, with `callers: []` when only a
+trigger or the owner runs it), or the policy functions move to a schema of their
+own. If the policy function itself is what they call, move the logic they need
+into another function that no policy calls.
+
+| Refusal | Fix |
+| --- | --- |
+| `sql.policy-helper-correlated`: `parameters`, `language`, `volatility`, `returns` | give the function the shape above |
+| the same, `openSchema` | move it to a closed schema; the message names what opens this one |
+| the same, `checkOwnKey` | the write check calls a policy function beside the table's own key, or in a form other than the atom: check the reference column with `IN (SELECT f())` |
+| the same, `dimension` | the policy calls a dimension values function: write a separate policy function |
+| the same, `policyRoles` | name in `TO` `simetra_user`, `simetra_command` or an external role, never `PUBLIC` or an anonymous role |
+| `sql.closed-function-call` | the two ways out above |
+| `sql.head-settings`, `sql.head-not-allowed` | pin the settings; the body is one closed `SELECT` |
+| `sql.generated-grant`, `sql.declaration-platform-form` | remove your `GRANT` or declaration: the platform derives `EXECUTE` |
+| `plan.policy-function-reachable` | a role reaches both `EXECUTE` on the function and `pg_read_all_data` or `pg_write_all_data`: run the `REVOKE` the hint prints |
+
+**The function may be wider than the row it points at.** An assignment onto a
+container of another tenant that is already in the data passes the atom. Look
+for such rows before you rely on the function:
+
+```sql
+SELECT m.id, m.org_id, t.org_id AS team_org_id
+FROM app.members m JOIN app.teams t ON t.id = m.team_id
+WHERE m.org_id IS DISTINCT FROM t.org_id;
+```
+
+Then look for **rows whose tenant is not mine**, as one user, through the
+policies (connected as a login that may `SET ROLE simetra_user`); the result
+must be empty:
+
+```sql
+BEGIN;
+SET LOCAL ROLE simetra_user;
+SELECT set_config('request.jwt.claims', '{"sub":"<user id>"}', true);
+SELECT id, org_id FROM app.invoices
+WHERE org_id IS NULL OR org_id NOT IN ('<tenant ids of this user>');
+ROLLBACK;
+```
 
 A Supabase session function (such as `auth.uid()`) in an expression, a function
 head or a function body fails `compile` with
