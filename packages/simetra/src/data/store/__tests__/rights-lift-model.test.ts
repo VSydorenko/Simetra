@@ -40,12 +40,15 @@ type Step =
 
 const STEP: fc.Arbitrary<Step> = fc.oneof(
   fc.record({ t: fc.constant("create" as const) }),
-  fc.record({
-    t: fc.constant("read" as const),
-    root: fc.boolean(),
-    lags: fc.boolean(),
-    late: fc.boolean(),
-  }),
+  {
+    weight: 3,
+    arbitrary: fc.record({
+      t: fc.constant("read" as const),
+      root: fc.boolean(),
+      lags: fc.boolean(),
+      late: fc.boolean(),
+    }),
+  },
   fc.record({ t: fc.constant("known" as const) }),
   fc.record({
     t: fc.constant("replace" as const),
@@ -207,8 +210,11 @@ async function run(steps: readonly Step[]) {
 }
 
 const BUDGET_MS = 30_000
+// Ваду #950 показує в середньому одна послідовність зі ста п'ятдесяти: менше
+// прогонів лишало б випадковий пошук зеленим на ній.
+const RUNS = 1000
 const property = () =>
-  fc.asyncProperty(fc.array(STEP, { maxLength: 12 }), (steps) =>
+  fc.asyncProperty(fc.array(STEP, { maxLength: 12, size: "max" }), (steps) =>
     modelRun(run(steps))
   )
 
@@ -226,7 +232,7 @@ describe("the denied pair with the root create exception", () => {
     "holds no row of a denied pair read before the last barrier",
     async () => {
       await fc.assert(property(), {
-        numRuns: 100,
+        numRuns: RUNS,
         ...interruptWithin(BUDGET_MS),
       })
     },
@@ -239,7 +245,7 @@ describe("the denied pair with the root create exception", () => {
       seen.liftsOverOtherPair = 0
       seen.readsAcrossLift = 0
       await fc.assert(property(), {
-        numRuns: 100,
+        numRuns: RUNS,
         seed: 950,
         ...interruptWithin(BUDGET_MS),
       })
