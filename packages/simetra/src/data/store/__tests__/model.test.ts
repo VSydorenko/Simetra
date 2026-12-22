@@ -336,6 +336,10 @@ describe("core model", () => {
         "no run at the caller's version behind a refusal (pinned)"
       ).toBeGreaterThan(0)
       expect(
+        versionKept.epoch,
+        "no run at the caller's version over an epoch switch (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
         writeCounters.leftOnSettle,
         "no refusal judged out of the journal at its settle (pinned)"
       ).toBeGreaterThan(0)

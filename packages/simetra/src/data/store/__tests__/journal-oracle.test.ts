@@ -460,13 +460,16 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
       // чи лишено — за причиною.
       const { baseHanded, leftOnSettle, versionMoved, versionChained } =
         writeCounters
+      // Епохи версій цей раннер не перемикає: причину `epoch` судить модель ядра.
+      const { epoch, ...kept } = writeCounters.versionKept
+      expect(epoch).toBe(0)
       expect(
         Object.entries({
           baseHanded,
           leftOnSettle,
           versionMoved,
           versionChained,
-          ...writeCounters.versionKept,
+          ...kept,
         }).filter(([, count]) => count === 0)
       ).toEqual([])
       expect(unknownOverBound(journalJudgements.units)).toEqual([])

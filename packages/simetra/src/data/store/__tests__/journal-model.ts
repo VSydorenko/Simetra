@@ -160,7 +160,7 @@ export interface WriteCall {
   /** The version epoch at the call. */
   readonly epoch: string | null
   /** Why an own write settled beside it left its version: the last cause. */
-  kept?: "foreign" | "older" | "refused"
+  kept?: "foreign" | "older" | "epoch" | "refused"
   /** The attempts of the call: the first and each `retry`. */
   readonly attempts: ModelAttempt[]
   /** The user cancelled it. */
@@ -255,7 +255,7 @@ export const writeCounters = {
   /** The same over two own writes or more. */
   versionChained: 0,
   /** A `run` judged at the version the last own write beside it did not move, by the cause. */
-  versionKept: { foreign: 0, older: 0, refused: 0 },
+  versionKept: { foreign: 0, older: 0, epoch: 0, refused: 0 },
   /** Calls on a key the model could not tell free or busy (free or busy key). */
   unsureFree: 0,
   /** Calls that replaced a covered refusal on a key the model knows free. */
@@ -291,7 +291,7 @@ export function resetWriteCounters() {
   writeCounters.localUnjudged = 0
   writeCounters.versionMoved = 0
   writeCounters.versionChained = 0
-  writeCounters.versionKept = { foreign: 0, older: 0, refused: 0 }
+  writeCounters.versionKept = { foreign: 0, older: 0, epoch: 0, refused: 0 }
   writeCounters.unsureFree = 0
   writeCounters.freeReplace = 0
   writeCounters.removedErasures = 0
@@ -310,7 +310,11 @@ export const unseenJournalStates = () =>
 export interface WriteModelDeps {
   /** The stored scope of the task key now; `undefined` — no row. */
   readonly storedScope: (key: Key) => string | null | undefined
-  /** The version epoch the core knows now (its diagnostics). */
+  /**
+   * The version epoch the core knows now: its diagnostics, not the history of
+   * the fake. Межа оракула: яку епоху ядро вже прийняло, публічні факти не
+   * кажуть, тож хибу самого `versionEpochs` Ж2 не побачить.
+   */
   readonly epoch: () => string | null
   /** The length of the fake read log now. */
   readonly logLength: () => number
@@ -487,7 +491,8 @@ export function createWriteModel(deps: WriteModelDeps) {
 
   /**
    * The one rule of the version in the key queue (`client-write.md` «Черга
-   * ключа запису й доказ бази»), from the fake: an own write that settled `ok`
+   * ключа запису й доказ бази»), from the fake, but for the epoch of now
+   * (`WriteModelDeps.epoch`): an own write that settled `ok`
    * took the row from the version before it to its own; a newer call still
    * waiting that sends the version before it sends the own one, when the
    * answer and the call belong to the epoch of now. A foreign write in
@@ -516,7 +521,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       else if (c.epoch === deps.epoch() && attempt.runEpoch === c.epoch) {
         c.sends = after
         c.moved++
-      }
+      } else c.kept = "epoch"
     }
   }
 
