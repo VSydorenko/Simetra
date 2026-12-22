@@ -21,7 +21,7 @@ beforeAll(async () => {
 type Group =
   "imports" | "syntax" | "console" | "outside" | "driver" | "server" | "testing"
 const RULES: Record<Group, string> = {
-  imports: "@typescript-eslint/no-restricted-imports",
+  imports: "template/import-grants",
   syntax: "no-restricted-syntax",
   console: "no-console",
   outside: "template/no-outside-import",
@@ -209,13 +209,13 @@ describe("consumer lint", () => {
 
   it("applies the S3 grant to dynamic import() too", async () => {
     await expectRefused(
-      "syntax",
+      "imports",
       "src/server/data-fn.ts",
       'export const load = () => import("@aws-sdk/client-s3")\n',
       "src/server/s3-store.ts"
     )
     await expectAllowed(
-      "syntax",
+      "imports",
       "src/server/s3-store.ts",
       'export const load = () => import("@aws-sdk/client-s3")\n'
     )
@@ -272,6 +272,19 @@ describe("consumer lint", () => {
     await expectAllowed("testing", "test/x.test.ts", use("simetra/model"))
   })
 
+  it("refuses import() of the oracle package in src, test and scripts", async () => {
+    for (const file of ["src/routes/x.tsx", "test/x.test.ts", "scripts/x.mjs"])
+      for (const specifier of [TEST_HOST, `${TEST_HOST}/oracle`]) {
+        const code = `export const m = () => import("${specifier}")`
+        const messages = await reported(code, file)
+        expect(
+          messages.map((m) => m.ruleId),
+          `${file}: ${code}`
+        ).toEqual(["template/import-grants"])
+        expect(messages[0]?.message).toContain("template.oracle-package")
+      }
+  })
+
   it("keeps the designer testing entry out of src, every extension and grant included", async () => {
     // Спека тестового входу §4, п. 2: тести споживача імпортують вхід, production-код
     // — ніколи; `allowJs` пускає в `src/` і не-TS файли
@@ -283,10 +296,10 @@ describe("consumer lint", () => {
       "src/server/runtime.ts",
     ]) {
       await expectRefused("imports", file, use(entry), "testing entry")
-      await expectRefused("syntax", file, dynamic, "testing entry")
+      await expectRefused("imports", file, dynamic, "testing entry")
     }
     await expectAllowed("imports", "test/x.test.ts", use(entry))
-    await expectAllowed("syntax", "test/x.test.ts", dynamic)
+    await expectAllowed("imports", "test/x.test.ts", dynamic)
   })
 
   it("lets only the named points import #instrument", async () => {
@@ -334,7 +347,7 @@ describe("consumer lint", () => {
       ["src/server/auth.ts", "../../scripts/dev-user.mjs", "Scripts"],
     ]
     for (const [file, specifier, text] of cases)
-      await expectRefused("syntax", file, dynamic(specifier), text)
+      await expectRefused("imports", file, dynamic(specifier), text)
     for (const [file, specifier, group] of [
       ["src/routes/x.tsx", "pg", "driver"],
       ["src/server/data-fn.ts", "postgres", "driver"],
@@ -347,7 +360,7 @@ describe("consumer lint", () => {
     await expectAllowed("driver", "src/server/runtime.ts", dynamic("pg"))
     await expectAllowed("server", "src/server/x.ts", dynamic("simetra/server"))
     await expectAllowed(
-      "syntax",
+      "imports",
       "src/router.tsx",
       dynamic("./server/ssr-transport")
     )
@@ -459,6 +472,58 @@ describe("consumer lint", () => {
     ])
       await expectRefused("outside", file, code, "template.outside-import")
   })
+
+  // Рядки, яких у конфігу ще немає: таблиця приймає їх без зміни правила
+  it("takes new rows of the import table as they are", async () => {
+    const row = (name: string, module: string, files: string[]) => ({
+      module,
+      files,
+      code: `template.${name}`,
+      message: "Probe rule. Fix: none",
+    })
+    const probe = new ESLint({
+      cwd: ROOT,
+      overrideConfig: {
+        rules: {
+          "template/import-grants": [
+            "error",
+            [
+              {
+                ...row("child-process", "^(?:node:)?child_process$", ["**/*"]),
+                allow: ["scripts/db-dev.mjs"],
+              },
+              row("script-platform", "^(?:simetra|@simetrajs/)", [
+                "scripts/*.mjs",
+              ]),
+            ],
+          ],
+        },
+      },
+    })
+    const codes = async (file: string, specifier: string) => {
+      const [result] = await probe.lintText(use(specifier), {
+        filePath: join(ROOT, file),
+      })
+      const messages = result?.messages ?? []
+      expect(messages.filter((m) => m.fatal || m.ruleId === null)).toEqual([])
+      return messages
+        .filter((m) => m.ruleId === RULES.imports)
+        .map((m) => /\((template\.[a-z-]+)\)\.$/.exec(m.message)?.[1])
+    }
+    const table: [string, string, string[]][] = [
+      ["scripts/x.mjs", "child_process", ["template.child-process"]],
+      ["test/x.test.ts", "node:child_process", ["template.child-process"]],
+      ["scripts/db-dev.mjs", "node:child_process", []],
+      ["scripts/x.mjs", "simetra/model", ["template.script-platform"]],
+      ["scripts/x.mjs", "simetra-extra", ["template.script-platform"]],
+      ["scripts/x.mjs", "@simetrajs/designer", ["template.script-platform"]],
+      ["test/x.test.ts", "simetra/model", []],
+    ]
+    for (const [file, specifier, expected] of table)
+      expect(await codes(file, specifier), `${file}: ${specifier}`).toEqual(
+        expected
+      )
+  }, 60_000)
 
   // Форми таблиці спеки моделі інтерфейсу §5.12 із пакета `simetra/eslint`
   it("reports every interface form once in a client file", async () => {
