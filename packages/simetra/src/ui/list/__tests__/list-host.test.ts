@@ -424,7 +424,9 @@ describe("ListHost", () => {
     expect(button(p, text("action.retry"))).toBeDefined()
     const writeText = vi.fn<(code: string) => Promise<void>>(async () => {})
     vi.stubGlobal("navigator", { clipboard: { writeText } })
-    fireEvent.click(button(p, text("action.copyCode"))!)
+    await act(async () => {
+      fireEvent.click(button(p, text("action.copyCode"))!)
+    })
     expect(writeText).toHaveBeenCalledExactlyOnceWith("command.forbidden")
     vi.unstubAllGlobals()
   })

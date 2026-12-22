@@ -1535,7 +1535,7 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expect(alert.getAttribute("data-save-error")).toBe("command.forbidden")
     expect(alert.textContent).toBe(text("outcome.forbidden"))
     expectNoCode(o.c, "command.forbidden")
-    click(o.c, "action.copyCode")
+    await act(async () => click(o.c, "action.copyCode"))
     expect(writeText).toHaveBeenCalledExactlyOnceWith("command.forbidden")
   })
 
@@ -1552,7 +1552,9 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expect(alert.getAttribute("data-field-error")).toBe("command.invalid")
     expect(alert.textContent).toBe(text("outcome.invalid"))
     expectNoCode(o.c, "command.invalid")
-    act(() => void fireEvent.click(button(field, "action.copyCode")!))
+    await act(async () => {
+      fireEvent.click(button(field, "action.copyCode")!)
+    })
     expect(writeText).toHaveBeenCalledExactlyOnceWith("command.invalid")
   })
 
@@ -1658,7 +1660,7 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expect(node.getAttribute("data-error")).toBe("command.unavailable")
     expect(status(o.c)).toBe(text("outcome.tryAgain"))
     expectNoCode(o.c, "command.unavailable")
-    click(o.c, "action.copyCode")
+    await act(async () => click(o.c, "action.copyCode"))
     expect(writeText).toHaveBeenCalledExactlyOnceWith("command.unavailable")
   })
 

@@ -563,7 +563,11 @@ describe("simetra/data", () => {
     // `simetra/data/centrifugo` — окремий вхід, що його імпортує за задумом.
     const allowed = new Set([
       ...Object.keys(m.peerDependencies as object).filter(
-        (p) => !p.startsWith("@tanstack/") && p !== "eslint"
+        (p) =>
+          !p.startsWith("@tanstack/") &&
+          p !== "eslint" &&
+          p !== "@base-ui/react" &&
+          p !== "lucide-react"
       ),
       "simetra/model",
     ])
