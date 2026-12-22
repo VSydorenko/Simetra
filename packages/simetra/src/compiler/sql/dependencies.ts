@@ -176,14 +176,16 @@ export function textCalls(text: string, parse: SqlParser): ReferencedName[] {
 
 /**
  * Імена всіх просторів у тексті оператора: тіло plpgsql граф не читає, тож
- * генератор, що знає тіло, називає ребра `requires` з виразів тіла.
+ * генератор, що знає тіло, називає ребра `requires` з виразів тіла. Текст
+ * розбирається раз, а простір обирає читач: розбір — найдорожча частина
+ * компіляції.
  */
 export function textNames(
   text: string,
-  parse: SqlParser,
-  space: PgSpace
-): ReferencedName[] {
-  return names(new ReferenceCollector(parse).statementReferences(text), space)
+  parse: SqlParser
+): (space: PgSpace) => ReferencedName[] {
+  const refs = new ReferenceCollector(parse).statementReferences(text)
+  return (space) => names(refs, space)
 }
 
 function unitReferences(
