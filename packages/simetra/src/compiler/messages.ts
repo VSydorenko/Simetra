@@ -2646,14 +2646,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "form.related-list-target": {
     en: (p) =>
-      `The related list names attribute "${p.attribute}" of ${p.sourceKind} "${p.source}", which gives no list for ${p.kind} "${p.object}"`,
+      `The related list names attribute "${p.attribute}" of ${p.sourceKind} "${p.source}", which is not a single reference to ${p.kind} "${p.object}"`,
     uk: (p) =>
-      `Пов'язаний список називає реквізит "${p.attribute}" ${p.sourceKind} "${p.source}", а він не дає списку для ${p.kind} "${p.object}"`,
+      `Пов'язаний список називає реквізит "${p.attribute}" ${p.sourceKind} "${p.source}", а той не посилається одиночним посиланням на ${p.kind} "${p.object}"`,
     hint: {
       en: (p) =>
-        `A related list goes through a declared Ref attribute of the header (not an array) that references the object of the form, or through the owner field. ${p.attributes ? `Name one of: ${p.attributes}; or remove the element.` : `${p.sourceKind} "${p.source}" has none: remove the element.`}`,
+        `A related list goes through one header attribute that references the object of the form: a single Ref (not an array) or a standard reference field (owner, parent, author). ${p.attributes ? `Name one of: ${p.attributes}; or remove the element.` : `${p.sourceKind} "${p.source}" has none: remove the element.`}`,
       uk: (p) =>
-        `Пов'язаний список іде за оголошеним реквізитом Ref шапки (не масивом), що посилається на об'єкт форми, або за полем власника. ${p.attributes ? `Назвіть один з: ${p.attributes}; або приберіть елемент.` : `У ${p.sourceKind} "${p.source}" таких немає: приберіть елемент.`}`,
+        `Пов'язаний список іде за одним реквізитом шапки, що посилається на об'єкт форми: одиночним Ref (не масивом) або стандартним полем-посиланням (власник, батько, автор). ${p.attributes ? `Назвіть один з: ${p.attributes}; або приберіть елемент.` : `У ${p.sourceKind} "${p.source}" таких немає: приберіть елемент.`}`,
     },
   },
   "form.slot-duplicate": {

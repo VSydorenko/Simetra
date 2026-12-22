@@ -324,6 +324,34 @@ describe("related lists of a form", () => {
     }
   )
 
+  // Стандартні посилання: підлеглі елементи ієрархії й посилання на
+  // «Користувачів» (авторство, проведення).
+  it.each([
+    ["Card", "Catalog", "Card", "parent"],
+    ["Users", "Catalog", "Link", "createdBy"],
+    ["Users", "Catalog", "Link", "updatedBy"],
+    ["Users", "Document", "Task", "postedBy"],
+    ["Users", "Catalog", "GlobalRoleAssignments", "subject"],
+  ])(
+    "accepts on the form of %s a standard reference %s %s.%s",
+    async (host, kind, name, attributeName) => {
+      const files = domain("card")
+      const path = `catalogs/${host}/${host}.meta.json`
+      const data = JSON.parse(files.get(path)!) as Json
+      const element = {
+        type: "relatedList",
+        id: uuid(59),
+        object: { kind, name },
+        attribute: attributeName,
+      }
+      files.set(
+        path,
+        JSON.stringify({ ...data, presentation: form([element]) })
+      )
+      expect(found(await compileRights(files))).toEqual([])
+    }
+  )
+
   it.each(["foreign", "cards", "note", "createdBy"])(
     "refuses %s and names the attributes that reference the object",
     async (name) => {

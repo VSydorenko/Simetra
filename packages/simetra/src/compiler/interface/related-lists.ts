@@ -6,6 +6,10 @@ import {
 } from "simetra/model"
 import type { CompiledModel, SourceObject } from "../compile"
 import { objectEntity } from "../entity-fields"
+import {
+  standardRefTargets,
+  standardTargetRefs,
+} from "../stages/standard-targets"
 
 const refKey = (ref: MetadataRef) => `${ref.kind}.${ref.name}`
 
@@ -13,16 +17,19 @@ const refKey = (ref: MetadataRef) => `${ref.kind}.${ref.name}`
 export interface IncomingReference extends CatalogRelatedList {
   /** Ім'я реквізиту — для тексту діагностики. */
   name: string
-  /** `false` — реквізит має `offerToUser: false`. */
+  /**
+   * Чи пропонує список інтерфейс: оголошений `Ref` без `offerToUser: false`
+   * або власник. Решту посилань список лише приймає, коли його оголошено.
+   */
   offered: boolean
 }
 
 /**
- * Посилання, за якими можливий пов'язаний список, за id об'єкта-цілі, по всій
- * моделі за один обхід; порядок — `model.objects`, далі реквізити запису.
- * Джерело й ціль — записи `entries`. Посилання дає оголошений `Ref` шапки або
- * стандартне поле власника; авторство й `parent` відпадають тим, що вони не
- * власник. Посилання з рядків табличної частини списку не дають.
+ * Одиночні посилання шапки за id об'єкта-цілі, по всій моделі за один обхід;
+ * порядок — `model.objects`, далі реквізити запису. Джерело й ціль — записи
+ * `entries`. Посилання дає оголошений `Ref` і кожне стандартне поле-посилання
+ * (власник, батько, авторство, учасник). Масив посилань і посилання з рядків
+ * табличної частини сюди не входять.
  */
 export function incomingReferences(
   model: CompiledModel,
@@ -30,23 +37,31 @@ export function incomingReferences(
 ): ReadonlyMap<string, readonly IncomingReference[]> {
   const entryById = new Map(entries.map((entry) => [entry.id, entry]))
   const idByRef = new Map(model.objects.map((o) => [refKey(o), o.id]))
+  const standardTargets = standardRefTargets(model.objects, model.project)
   const lists = new Map<string, IncomingReference[]>()
 
   const addObject = (object: SourceObject) => {
     const entry = entryById.get(object.id)
     if (entry === undefined) return
     const entity = objectEntity(model, object)!
-    // Ціль стандартного власника запис не несе: колонка має тип UUID.
-    const owners = (object.data as { owners?: MetadataRef[] }).owners ?? []
-
     for (const attribute of entry.attributes) {
       const { id, name, ref, pair } = attribute
       if (id === undefined) continue
       let targets: (string | undefined)[]
+      let offered: boolean
       if (parseStandardElementId(id) !== undefined) {
-        if (entity.standard.get(name)?.ref !== "owners") continue
-        targets = owners.map((owner) => idByRef.get(refKey(owner)))
+        // Ціль стандартного посилання запис не несе: колонка має тип UUID.
+        const column = entity.standard.get(name)
+        if (column?.ref === undefined) continue
+        targets =
+          column.ref === "self"
+            ? [object.id]
+            : standardTargetRefs(column, object.data, standardTargets).map(
+                (target) => idByRef.get(refKey(target))
+              )
+        offered = column.ref === "owners"
       } else {
+        offered = entity.elements.get(id)?.offerToUser !== false
         // Масив і перерахування не мають ні `ref`, ні `pair`.
         targets =
           pair === undefined
@@ -61,7 +76,7 @@ export function incomingReferences(
           object: object.id,
           attribute: id,
           name,
-          offered: entity.elements.get(id)?.offerToUser !== false,
+          offered,
         })
         lists.set(target, list)
       }
@@ -72,7 +87,7 @@ export function incomingReferences(
   return lists
 }
 
-/** Списки, які пропонує інтерфейс: посилання без `offerToUser: false`. */
+/** Списки типової форми й каталогу елементів: лише `offered`. */
 export function relatedLists(
   model: CompiledModel,
   entries: readonly Pick<CatalogEntry, "id" | "attributes">[]
