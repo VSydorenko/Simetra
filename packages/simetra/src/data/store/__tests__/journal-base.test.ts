@@ -226,6 +226,37 @@ describe("the facts both families of journal judges share", () => {
       ])
     })
 
+    it("stays with a refusal whose newer edits were dropped, in its moment or before it", () => {
+      for (const before of [false, true]) {
+        const { facts, join, refuse, base } = world()
+        const a = join(title("b"), title("a"), "pending")
+        const newer = [
+          join(title("c"), title("a")),
+          join(title("d"), title("a")),
+        ]
+        // Історія прогону стирання ще не датувала: каже лише публічний стан.
+        for (const c of newer) c.state = "dropped"
+        if (before) facts.sync()
+        refuse(a, "conflict")
+        expect(facts.leftFor(a)).toBe(false)
+        // Відмова досі в журналі: наступна правка бере її базу.
+        const next = join(title("e"), title("b"))
+        expect(base(next)).toEqual(["a"])
+        expect(facts.leftFor(a)).toBe(true)
+      }
+    })
+
+    it("one dropped newer edit does not hide the live one behind it", () => {
+      const { facts, join, refuse, base } = world()
+      const a = join(title("b"), title("a"), "pending")
+      const gone = join(title("c"), title("b"))
+      const live = join(title("d"), title("b"))
+      gone.state = "dropped"
+      refuse(a)
+      expect(facts.leftFor(a)).toBe(true)
+      expect(base(live)).toEqual(["a"])
+    })
+
     it("an unknown erasure leaves two candidates; a third value is wrong all the same", () => {
       const { facts, join, refuse } = world()
       const a = join(title("b"), title("a"), "pending")

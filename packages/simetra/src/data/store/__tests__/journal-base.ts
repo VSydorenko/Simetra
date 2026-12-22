@@ -112,7 +112,9 @@ export const handedOver = (c: EditFacts, expected: ExpectedBase, f: string) =>
  * «Очікувана база» of every call of one run. A refused header edit with a
  * base that wrote nothing leaves once a newer edit with a base covers it; the
  * nearest newer header call of its fields takes its bases, when it is such an
- * edit, still waits and was made from the refused values. The answer depends
+ * edit, still waits and was made from the refused values. A newer edit that
+ * was erased before the refusal, or in its very moment, stands in the journal
+ * no more and covers nobody. The answer depends
  * on which calls stood in the journal at that moment, so the runner tells the
  * moments: around each call and action, and after each step.
  */
@@ -145,6 +147,9 @@ export function expectedBases<C extends EditFacts>() {
           c.seq > older.seq &&
           c.key === older.key &&
           erasedNow(c.erased()) !== true &&
+          // Стерта в черзі вийшла тим самим `commit`, що й відмова: публічний
+          // стан каже це раніше, ніж історія прогону датує стирання.
+          c.status()?.state !== "dropped" &&
           fields.some((f) => Object.hasOwn(c.values, f))
       )
       const leaves = and(

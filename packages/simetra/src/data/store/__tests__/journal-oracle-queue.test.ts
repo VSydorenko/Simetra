@@ -279,3 +279,38 @@ describe.each(PATHS)("the queue sequences, $path", ({ beforeWrite }) => {
     }
   )
 })
+
+// Старша летить перечитуванням повтору версії, коли `removed` стирає чергу:
+// новіших у журналі вже немає, тож її відмова лишається користувачеві.
+describe("a refusal whose newer edits were erased", () => {
+  const field = (value: string): Step => ({
+    t: "field",
+    k: 0,
+    field: "title",
+    value,
+    base: "shown",
+  })
+  const steps: Step[] = [
+    { t: "drain" },
+    field("b"),
+    field("c"),
+    field("d"),
+    { t: "foreign", k: 0, field: "notes", value: "z" },
+    { t: "holdReads", on: true },
+    { t: "answer", pick: 0, how: "ok" },
+    { t: "remove", k: 0 },
+    { t: "holdReads", on: false },
+  ]
+
+  it("stays conflict, the newer ones are dropped (by version)", async () => {
+    let states: (string | undefined)[] = []
+    const run = await runJournal(steps, true, (facts) => ({
+      closing: () => {
+        states = facts.calls.map((c) => facts.statusOf(c)?.state)
+      },
+    }))
+    expect(states).toEqual(["conflict", "dropped", "dropped"])
+    expect(run.runs).toHaveLength(1)
+    await runHeader(steps.slice(0, -1), true)
+  })
+})

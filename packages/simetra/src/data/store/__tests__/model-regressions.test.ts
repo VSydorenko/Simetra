@@ -1,6 +1,14 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { interruptWithin, modelRun, settleRuns } from "./core-support"
+import { mutationStatus } from "../mutation-status"
+import {
+  TASK,
+  interruptWithin,
+  modelRun,
+  settle,
+  settleRuns,
+} from "./core-support"
+import { K, harness, holdReads, mounted, rowOf } from "./overlay-harness"
 import { assertEvaluated } from "./o2"
 import { assertEvaluated as assertO3Evaluated, o3Judged, o3Skipped } from "./o3"
 import { placementCounters, resetPlacementCounters } from "./placement-oracle"
@@ -50,6 +58,78 @@ describe("core model regressions", () => {
         beforeWrite: false,
       })
     )
+  })
+
+  // Сид 487681958 випадкової властивості запису: перший `run` відмовлено за
+  // версією, перечитування повтору каже «рядка немає» і тим самим `commit`
+  // стирає обидві новіші правки поля. Замінити першу вже нікому.
+  describe("a version refusal whose re-read finds no row, two newer edits waiting (seed 487681958)", () => {
+    it.each([false, true])(
+      "the model agrees with the core (judged %s)",
+      async (judged) => {
+        const steps: Step[] = [
+          { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+          { t: "ahead", pick: 0, own: false },
+          { t: "follow", pick: 0 },
+          { t: "follow", pick: 0 },
+          { t: "answer", pick: 0, how: "missing", at: 0 },
+        ]
+        await modelRun(
+          runModel(
+            steps,
+            true,
+            "full",
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            judged,
+            { beforeWrite: false }
+          )
+        )
+      }
+    )
+
+    // Наслідок ядра — літерал, а не слово моделі.
+    it("the core keeps the first as conflict and drops the newer ones", async () => {
+      const h = harness(undefined, { beforeWrite: [TASK] })
+      const { card, version } = await mounted(h)
+      h.fake.edit(TASK, K, { notes: "theirs" })
+      holdReads(h.fake)
+      const edit = (value: string) =>
+        h.core.update(
+          TASK,
+          K,
+          { title: value },
+          { expectedVersion: version, baseValues: { title: "t1" } }
+        )
+      const calls = [edit("b"), edit("c"), edit("d")]
+      const states = () => calls.map((m) => mutationStatus(m).state)
+      await settle()
+      expect(h.port.runs).toBe(1)
+      expect(states()).toEqual(["pending", "queued", "queued"])
+      h.fake.setVisibleScopes([])
+      h.fake.hold = undefined
+      h.fake.deliverAll()
+      await settle()
+      expect(states()).toEqual(["conflict", "dropped", "dropped"])
+      expect(await calls[0]!.settled).toMatchObject({
+        ok: false,
+        error: { code: "command.conflict", reason: "version" },
+      })
+      for (const m of calls.slice(1))
+        expect(await m.settled).toMatchObject({
+          ok: false,
+          error: { code: "data.mutation-erased" },
+        })
+      expect(rowOf(card)).toMatchObject({
+        state: "removed",
+        mutation: { id: calls[0]!.id, state: "conflict" },
+      })
+      expect(h.port.runs).toBe(1)
+      expect(h.fake.row(TASK, K)!.values.title).toBe("t1")
+    })
   })
 
   // Спрямований прогін (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»):
