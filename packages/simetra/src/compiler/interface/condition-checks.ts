@@ -61,10 +61,7 @@ function valueForm(field: FieldDescriptor): Record<string, string> {
       values: attribute.enumValues.map((v) => v.name).join(", "),
     }
   }
-  if (attribute?.pair !== undefined) return { form: "pair" }
-  return field.type === "Numeric" || field.type === "BigInt"
-    ? { form: "decimal" }
-    : {}
+  return attribute?.pair === undefined ? {} : { form: "pair" }
 }
 
 function conditionProblems(

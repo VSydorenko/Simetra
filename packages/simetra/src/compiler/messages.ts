@@ -1,4 +1,8 @@
-import { PLATFORM_SCHEMA, PROVIDER_IDENTITY_SOURCES } from "simetra/model"
+import {
+  OPERATOR_REASONS,
+  PLATFORM_SCHEMA,
+  PROVIDER_IDENTITY_SOURCES,
+} from "simetra/model"
 import type {
   Diagnostic,
   DiagnosticParams,
@@ -2515,9 +2519,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Умова ${p.kind} "${p.object}" застосовує "${p.op}" до реквізиту "${p.attribute}" (${p.type}), а він такого оператора не приймає`,
     hint: {
       en: (p) =>
-        `${p.reason === "only-isNull" ? `A ${p.type} value is only checked for presence: "isNull" takes no "value", wrap it in "not" for a filled one.` : p.reason === "text-only" ? `"contains" and "startsWith" apply only to String and Text.` : `A ${p.type} value has no order.`} Use one of: ${p.operators}; or name another attribute.`,
+        `${p.reason === OPERATOR_REASONS.onlyIsNull ? `A ${p.type} value is only checked for presence: "isNull" takes no "value", wrap it in "not" for a filled one.` : p.reason === OPERATOR_REASONS.textOnly ? `"contains" and "startsWith" apply only to String and Text.` : `A ${p.type} value has no order.`} Use one of: ${p.operators}; or name another attribute.`,
       uk: (p) =>
-        `${p.reason === "only-isNull" ? `Значення ${p.type} перевіряють лише на наявність: "isNull" не бере "value", для заповненого загорніть у "not".` : p.reason === "text-only" ? `"contains" і "startsWith" діють лише на String і Text.` : `Значення ${p.type} порядку не має.`} Візьміть один з: ${p.operators}; або назвіть інший реквізит.`,
+        `${p.reason === OPERATOR_REASONS.onlyIsNull ? `Значення ${p.type} перевіряють лише на наявність: "isNull" не бере "value", для заповненого загорніть у "not".` : p.reason === OPERATOR_REASONS.textOnly ? `"contains" і "startsWith" діють лише на String і Text.` : `Значення ${p.type} порядку не має.`} Візьміть один з: ${p.operators}; або назвіть інший реквізит.`,
     },
   },
   "interface.condition-lazy": {
@@ -2543,17 +2547,13 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? `A polymorphic reference compares with no literal: use "op": "isNull" without "value" (wrap it in "not" for a filled one).`
           : p.form === "enum"
             ? `Write the logical name of a value of the enumeration (${p.values}).`
-            : p.form === "decimal"
-              ? `${p.type} is written as a string, for example "10", within the limits of the attribute.`
-              : `Write a ${p.type} value within the limits of the attribute: a UUID as a string, a Date as "YYYY-MM-DD", a DateTime as ISO 8601 with a zone.`,
+            : `Write a ${p.type} value within the limits of the attribute: Numeric and BigInt as a string, a UUID as a string, a Date as "YYYY-MM-DD", a DateTime as ISO 8601 with a zone.`,
       uk: (p) =>
         p.form === "pair"
           ? `Поліморфне посилання з літералом не порівнюється: візьміть "op": "isNull" без "value" (для заповненого загорніть у "not").`
           : p.form === "enum"
             ? `Напишіть логічне ім'я значення перерахування (${p.values}).`
-            : p.form === "decimal"
-              ? `${p.type} пишуть рядком, наприклад "10", у межах реквізиту.`
-              : `Напишіть значення ${p.type} в межах реквізиту: UUID — рядком, Date — "РРРР-ММ-ДД", DateTime — ISO 8601 з поясом.`,
+            : `Напишіть значення ${p.type} в межах реквізиту: Numeric і BigInt — рядком, UUID — рядком, Date — "РРРР-ММ-ДД", DateTime — ISO 8601 з поясом.`,
     },
   },
   "interface.sort-field": {
