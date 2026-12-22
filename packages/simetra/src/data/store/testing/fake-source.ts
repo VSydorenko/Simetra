@@ -796,6 +796,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       // Спосіб звірки `update` — той самий суд, що й у `runWrite` (`byFields`).
       reconciliation: [reconciliation],
       previousVersions: [previousVersion],
+      // Дії фейка (`create`, `update`, `markDeletion`) рядок лишають; хуків
+      // запису він не має.
+      writtenVersions: [version],
       epoch: fake.epoch,
     }
   }

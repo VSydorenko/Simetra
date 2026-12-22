@@ -1235,13 +1235,15 @@ describe("CoreSource: run and version", () => {
     operation: "update",
   }
 
+  // Версії 13 і 14 — не версія рядка й зміни (4): «до» й «після» лише з дроту.
   it("sends the wire operation with the kernel hash of its object and decodes the answer", async () => {
     const p = port(() =>
       Promise.resolve({
         rows: [wireRow],
         changes: [wireChange],
         reconciliation: ["version"],
-        previousVersions: [3],
+        previousVersions: [13],
+        writtenVersions: [14],
         epoch: E,
       })
     )
@@ -1257,6 +1259,8 @@ describe("CoreSource: run and version", () => {
       ],
       changes: [{ ...wireChange, object: TASK }],
       reconciliation: "version",
+      previousVersions: [13],
+      writtenVersions: [14],
       epoch: E,
     })
     // Мітка перерахування, UUID об'єкта й хеш ядра лише цього об'єкта.
@@ -1284,6 +1288,7 @@ describe("CoreSource: run and version", () => {
         changes: [],
         reconciliation: [null],
         previousVersions: [null],
+        writtenVersions: [null],
         epoch: E,
       })
     )
@@ -1299,6 +1304,8 @@ describe("CoreSource: run and version", () => {
       rows: [null],
       changes: [],
       reconciliation: null,
+      previousVersions: [null],
+      writtenVersions: [null],
       epoch: E,
     })
     expect(p.runs.map((r) => r.operation?.action)).toEqual([
@@ -1312,7 +1319,8 @@ describe("CoreSource: run and version", () => {
       Promise.resolve({
         changes: [wireChange],
         reconciliation: ["fields"],
-        previousVersions: [3],
+        previousVersions: [13],
+        writtenVersions: [14],
         epoch: E,
       })
     )
@@ -1321,6 +1329,8 @@ describe("CoreSource: run and version", () => {
       rows: [undefined],
       changes: [{ ...wireChange, object: TASK }],
       reconciliation: "fields",
+      previousVersions: [13],
+      writtenVersions: [14],
       epoch: E,
     })
   })
@@ -1441,6 +1451,8 @@ describe("CoreSource: run and version", () => {
         },
       ],
       reconciliation: "version",
+      previousVersions: [version],
+      writtenVersions: [next],
       epoch: E,
     })
     expect(await source.run(op)).toStrictEqual({

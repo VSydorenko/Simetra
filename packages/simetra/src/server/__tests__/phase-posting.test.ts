@@ -243,12 +243,13 @@ describe("lock and reopen phases of a document update", () => {
   })
 })
 
-describe("previousVersions of the document phases", () => {
+describe("previousVersions and writtenVersions of the document phases", () => {
   it("an update by fields gives the locked version, not the client one", async () => {
     const w = world({ version: 10, posted: false })
     const { result } = await run(w, upd({ expectedValues: { code: "A" } }, 3))
-    const { previousVersions, rows } = await result
+    const { previousVersions, writtenVersions, rows } = await result
     expect(previousVersions).toEqual([10])
+    expect(writtenVersions).toEqual([11])
     expect(rows).toEqual([
       { ref: ID, version: 11, posted: false, code: "A", company: COMPANY },
     ])
@@ -265,15 +266,36 @@ describe("previousVersions of the document phases", () => {
   ])("reopening does not change it: %s", async (_, batch) => {
     const w = world({ version: 10, posted: true })
     const { result } = await run(w, batch)
-    const { previousVersions } = await result
+    const { previousVersions, writtenVersions } = await result
     expect(w.log).toEqual(["lock", "reopen", "save", "post"])
     expect(previousVersions).toEqual([10, 12])
+    // «Після» `update` — версія `save`, а не замка (10) чи повторного відкриття (11).
+    expect(writtenVersions).toEqual([12, 13])
   })
 
   it("unpost and markDeletion give the version of their phase", async () => {
     const w = world({ version: 10, posted: true })
     const { result } = await run(w, [act("unpost", 10), act("markDeletion")])
-    expect((await result).previousVersions).toEqual([10, 11])
+    const { previousVersions, writtenVersions } = await result
+    expect(previousVersions).toEqual([10, 11])
+    expect(writtenVersions).toEqual([11, 12])
+  })
+
+  // Подія проведення може писати свій документ: версія вкладеної фази —
+  // не версія операції, інакше клієнт перекрив би запис події без `conflict`.
+  it("a posting event that writes the same document does not change the written version", async () => {
+    const w = world({ version: 10, posted: false })
+    const { result } = await run(w, act("post", 10), {
+      "Document.Doc": {
+        async posting({ ctx }) {
+          await ctx.run(act("markDeletion", 11) as HookOperation)
+        },
+      },
+    })
+    const { writtenVersions, changes } = await result
+    expect(w.log).toEqual(["post", "mark_deletion"])
+    expect(changes.map((c) => c.version)).toEqual([11, 12])
+    expect(writtenVersions).toEqual([11])
   })
 })
 

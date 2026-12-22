@@ -228,6 +228,13 @@ export type CoreRunResult =
        * `"version"`); `null` for any other action.
        */
       reconciliation: Reconciliation | null
+      /**
+       * Per operation, as the server says (`CommandResult.previousVersions`,
+       * `CommandResult.writtenVersions`): the row version before the operation
+       * and the one its own phase left.
+       */
+      previousVersions: (number | null)[]
+      writtenVersions: (number | null)[]
       epoch: string
     }
   | { ok: false; error: CommandError }
@@ -734,7 +741,8 @@ export function createCoreSource(
   ): CoreRunResult => {
     const parsed = wireRunResultFor([operation]).safeParse(value)
     if (!parsed.success) return unreadRun()
-    const { rows, changes, epoch } = parsed.data
+    const { rows, changes, epoch, previousVersions, writtenVersions } =
+      parsed.data
     const reconciliation = parsed.data.reconciliation[0] ?? null
     const mapped = changesFromWire(index, changes)
     if (!mapped.ok) return unreadRun()
@@ -745,6 +753,8 @@ export function createCoreSource(
         rows: [undefined],
         changes: mapped.value,
         reconciliation,
+        previousVersions,
+        writtenVersions,
         epoch,
       }
     }
@@ -757,6 +767,8 @@ export function createCoreSource(
         rows: [null],
         changes: mapped.value,
         reconciliation,
+        previousVersions,
+        writtenVersions,
         epoch,
       }
     }
@@ -772,6 +784,8 @@ export function createCoreSource(
         rows: [row],
         changes: mapped.value,
         reconciliation,
+        previousVersions,
+        writtenVersions,
         epoch,
       }
     } catch (error) {

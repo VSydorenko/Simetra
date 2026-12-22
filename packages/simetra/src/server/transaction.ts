@@ -190,10 +190,12 @@ async function commandTransaction(
       const chain: Chain = new Map()
       const rows: (Record<string, unknown> | null)[] = []
       const previousVersions: (number | null)[] = []
+      const writtenVersions: (number | null)[] = []
       for (const op of ops) {
         const phase = await runPhase(tx, op, fullTabularArrays, chain)
         rows.push(phase.row)
         previousVersions.push(phase.previousVersion)
+        writtenVersions.push(phase.writtenVersion)
       }
       if (attach !== undefined) {
         // Запис, який не забрав тригер вкладення, означає, що `create` не
@@ -239,6 +241,7 @@ async function commandTransaction(
             op.action === "update" ? op.reconciliation : null
           ),
           previousVersions,
+          writtenVersions,
         },
         afterCommit: tx.afterCommit,
       }

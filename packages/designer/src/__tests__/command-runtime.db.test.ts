@@ -464,12 +464,13 @@ describe("command runtime over the engine target", () => {
       expect(done.rows[0]).toMatchObject(outcome)
       expect(await storedVersion(id)).not.toBe(current)
       expect(done.previousVersions).toEqual([current])
+      expect(done.writtenVersions).toEqual([await storedVersion(id)])
     }
   )
 
   // Зсув позицій видно лише на рядках з різними версіями: схема передачі
   // судить довжину масиву, а не порядок.
-  it("previousVersions of a batch of two updates follows the operation positions", async () => {
+  it("previousVersions and writtenVersions of a batch of two updates follow the operation positions", async () => {
     const rt = await runtime(fromPgPool(env.direct))
     const [a, b] = [randomUUID(), randomUUID()]
     await rt.run(env.me.session, [createGauge(a), createGauge(b)])
@@ -488,6 +489,57 @@ describe("command runtime over the engine target", () => {
     ])
     expect(done.rows.map((r) => r!.ref)).toEqual([a, b])
     expect(done.previousVersions).toEqual(before)
+    const after = [await storedVersion(a), await storedVersion(b)]
+    expect(after[0]).not.toBe(after[1])
+    expect(done.writtenVersions).toEqual(after)
+  })
+
+  // І-3а: `onWrite` пише той самий рядок. Наслідок для клієнта — `conflict` від
+  // ядра за версією «після» й ціле значення хука — доводить лише Postgres.
+  it("writtenVersions is the version before onWrite: the next command with it conflicts and the hook's value stays", async () => {
+    const id = randomUUID()
+    let nested = false
+    const rt = await runtime(fromPgPool(env.direct), {
+      objectModules: {
+        [MODULE_KEY]: defineObjectModule({
+          async onWrite({ ctx, row }) {
+            if (nested) return
+            nested = true
+            await ctx.run({
+              action: "update",
+              object: GAUGE,
+              id,
+              expectedVersion: (row as { version: number }).version,
+              values: { reading: 7 },
+            })
+          },
+        }) as ObjectModule<object>,
+      },
+    })
+    const done = await rt.run(env.me.session, createGauge(id))
+    const stored = await storedVersion(id)
+    const [written] = done.writtenVersions
+    // Запис хука пішов далі за версію операції.
+    expect(done.changes.map((c) => c.version)).toEqual([written, stored])
+    expect(written).not.toBe(stored)
+    expect(
+      await refusal(
+        rt.run(env.me.session, {
+          action: "update",
+          object: GAUGE,
+          id,
+          expectedVersion: written as number,
+          values: { reading: 1 },
+        })
+      )
+    ).toMatchObject({
+      code: "command.conflict",
+      reason: "version",
+      currentVersion: stored,
+    })
+    expect(
+      (await rt.read(env.me.session, { object: GAUGE, id })) as unknown
+    ).toMatchObject({ rows: [{ reading: 7, version: stored }] })
   })
 
   // Відмову ядра фази `ctx.run` дає Postgres; перехоплена хуком, вона однаково

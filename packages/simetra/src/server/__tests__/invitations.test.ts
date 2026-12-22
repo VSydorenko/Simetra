@@ -374,6 +374,7 @@ describe("the issue row through the data handler", () => {
         epoch: expect.any(String),
         reconciliation: [null, null],
         previousVersions: [null, null],
+        writtenVersions: [expect.any(Number), null],
       },
       serverHash: "hash-1",
     })

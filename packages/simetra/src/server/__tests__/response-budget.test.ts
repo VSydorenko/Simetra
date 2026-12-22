@@ -560,6 +560,7 @@ describe("fitRunResult", () => {
       epoch: EPOCH,
       reconciliation: ["fields", "version"] as Reconciliation[],
       previousVersions: [7, 8],
+      writtenVersions: [17, 18],
     }
     expect(
       fitRunResult(index, [update(link.id), update(sample.id)], result, HASH)
@@ -572,6 +573,7 @@ describe("fitRunResult", () => {
       epoch: EPOCH,
       reconciliation: result.reconciliation,
       previousVersions: [7, 8],
+      writtenVersions: [17, 18],
     })
   })
 
@@ -588,6 +590,7 @@ describe("fitRunResult", () => {
           epoch: EPOCH,
           reconciliation: ["fields"],
           previousVersions: [7],
+          writtenVersions: [17],
         },
         HASH
       )
@@ -596,14 +599,23 @@ describe("fitRunResult", () => {
       epoch: EPOCH,
       reconciliation: ["fields"],
       previousVersions: [7],
+      writtenVersions: [17],
     })
   })
+
+  // Поля, які результат несе завжди: у мірі меж вони є, інакше межа зсунута
+  // на їхню довжину.
+  const kept = {
+    reconciliation: ["version"],
+    previousVersions: [7],
+    writtenVersions: [17],
+  }
 
   it("епоха входить у міру відповіді", () => {
     const measure = (code: string, epoch: string | null) =>
       jsonBytes({
         ok: true,
-        value: { rows: [{ id: ID, code }], changes: [], epoch },
+        value: { rows: [{ id: ID, code }], changes: [], epoch, ...kept },
         serverHash: HASH,
         requestId: REQUEST_ID,
       })
@@ -622,6 +634,7 @@ describe("fitRunResult", () => {
           epoch: EPOCH,
           reconciliation: ["version"],
           previousVersions: [7],
+          writtenVersions: [17],
         },
         HASH
       )
@@ -630,6 +643,7 @@ describe("fitRunResult", () => {
       epoch: EPOCH,
       reconciliation: ["version"],
       previousVersions: [7],
+      writtenVersions: [17],
     })
     expect(
       fitRunResult(
@@ -641,6 +655,7 @@ describe("fitRunResult", () => {
           epoch: null,
           reconciliation: ["version"],
           previousVersions: [7],
+          writtenVersions: [17],
         },
         HASH
       )
@@ -650,6 +665,7 @@ describe("fitRunResult", () => {
       epoch: null,
       reconciliation: ["version"],
       previousVersions: [7],
+      writtenVersions: [17],
     })
   })
 
@@ -657,7 +673,7 @@ describe("fitRunResult", () => {
     const measure = (code: string) =>
       jsonBytes({
         ok: true,
-        value: { rows: [{ id: ID, code }], changes: [], epoch: null },
+        value: { rows: [{ id: ID, code }], changes: [], epoch: null, ...kept },
         serverHash: HASH,
         requestId: REQUEST_ID,
       })
@@ -666,7 +682,7 @@ describe("fitRunResult", () => {
     const code = "x".repeat(RESPONSE_BUDGET_BYTES - measure("") + 1)
     const withoutField = jsonBytes({
       ok: true,
-      value: { rows: [{ id: ID, code }], changes: [], epoch: null },
+      value: { rows: [{ id: ID, code }], changes: [], epoch: null, ...kept },
       serverHash: HASH,
     })
     expect(withoutField).toBeLessThanOrEqual(RESPONSE_BUDGET_BYTES)
@@ -680,6 +696,7 @@ describe("fitRunResult", () => {
         epoch: null,
         reconciliation: ["version"],
         previousVersions: [7],
+        writtenVersions: [17],
       },
       HASH
     )
@@ -735,6 +752,7 @@ describe("fitRunResult", () => {
             epoch: EPOCH,
             reconciliation,
             previousVersions: [2, null, 4],
+            writtenVersions: [12, null, 14],
           },
           HASH
         )
@@ -744,6 +762,7 @@ describe("fitRunResult", () => {
         epoch: EPOCH,
         reconciliation,
         previousVersions: [2, null, 4],
+        writtenVersions: [12, null, 14],
       })
     })
 
@@ -761,6 +780,7 @@ describe("fitRunResult", () => {
             epoch: EPOCH,
             reconciliation: [null],
             previousVersions: [null],
+            writtenVersions: [null],
           },
           HASH
         )
@@ -770,6 +790,7 @@ describe("fitRunResult", () => {
         epoch: EPOCH,
         reconciliation: [null],
         previousVersions: [null],
+        writtenVersions: [null],
       })
     })
   })
@@ -786,6 +807,7 @@ describe("fitRunResult", () => {
           epoch: EPOCH,
           reconciliation: ["version"],
           previousVersions: [7],
+          writtenVersions: [17],
         },
         HASH
       )
@@ -795,6 +817,7 @@ describe("fitRunResult", () => {
       epoch: EPOCH,
       reconciliation: ["version"],
       previousVersions: [7],
+      writtenVersions: [17],
     })
   })
 
@@ -817,6 +840,7 @@ describe("fitRunResult", () => {
           epoch: EPOCH,
           reconciliation: [],
           previousVersions: [],
+          writtenVersions: [],
         },
         HASH
       )
@@ -845,6 +869,7 @@ describe("fitRunResult", () => {
         epoch: EPOCH,
         reconciliation: [],
         previousVersions: [],
+        writtenVersions: [],
       },
       HASH
     )
@@ -854,6 +879,7 @@ describe("fitRunResult", () => {
       epoch: EPOCH,
       reconciliation: [],
       previousVersions: [],
+      writtenVersions: [],
     })
     expect(responseSize({ changes, epoch: EPOCH })).toBeLessThan(
       RESPONSE_BUDGET_BYTES / 10

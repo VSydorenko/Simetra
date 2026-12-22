@@ -288,6 +288,7 @@ describe("the key issue row through the data handler", () => {
             changes: [],
             reconciliation: [null],
             previousVersions: [null],
+            writtenVersions: [null],
             epoch: HARNESS_EPOCH,
           }),
       }),
@@ -307,6 +308,7 @@ describe("the key issue row through the data handler", () => {
         epoch: HARNESS_EPOCH,
         reconciliation: [null],
         previousVersions: [null],
+        writtenVersions: [null],
       },
       serverHash: keysCatalog.snapshotHash,
     })
@@ -385,6 +387,7 @@ describe("the key phases", () => {
       expect(result.changes).toEqual([])
       expect(result.reconciliation).toEqual([null])
       expect(result.previousVersions).toEqual([null])
+      expect(result.writtenVersions).toEqual([null])
       expect(log).not.toHaveBeenCalled()
     }
   )

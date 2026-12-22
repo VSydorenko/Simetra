@@ -101,6 +101,15 @@ export interface CommandResult {
    */
   previousVersions: (number | null)[]
   /**
+   * The version the own phase of each operation left on the row, by position.
+   * It is taken before `onWrite` and the posting events: a hook that writes the
+   * same row does not change it, so a client that sends it next gets
+   * `command.conflict` and the value of the hook stays. `null` for an action
+   * that leaves no row with a version (`ACTIONS_WITHOUT_WRITTEN_VERSION`). Like
+   * `previousVersions`, it is only in the result.
+   */
+  writtenVersions: (number | null)[]
+  /**
    * The row version epoch, read in the command transaction after its writes
    * (`docs/architecture/client-write.md` «Версія рядка»): versions compare only within one epoch. A
    * command without an epoch rolls back as `command.internal`.

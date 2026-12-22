@@ -444,6 +444,8 @@ export interface WireRunResult {
   reconciliation: (Reconciliation | null)[]
   /** Per operation position: the row version before it (`CommandResult.previousVersions`). */
   previousVersions: (number | null)[]
+  /** Per operation position: the version its phase left (`CommandResult.writtenVersions`). */
+  writtenVersions: (number | null)[]
 }
 
 // Ключ ТЧ закодованого рядка (`encodeRow`): рядок `run` їх не несе.
@@ -459,8 +461,8 @@ const SECTIONS = "tabularSections"
  * again), every catalog row cut to its key and version (invitations spec §4,
  * principal keys spec §5.3). A `null`
  * row — an operation without a visible row (principals spec §5.2) — is never
- * cut or re-encoded. `changes`, `epoch`, `reconciliation` and
- * `previousVersions` always go. Row `i` belongs to `operations[i]`
+ * cut or re-encoded. `changes`, `epoch`, `reconciliation`,
+ * `previousVersions` and `writtenVersions` always go. Row `i` belongs to `operations[i]`
  * (`CommandResult.rows` — one row per input operation, in input order).
  *
  * `changes` never exceed the budget: there are at most `BATCH_MAX` batch
@@ -480,6 +482,7 @@ export function fitRunResult(
     epoch: string | null
     reconciliation: (Reconciliation | null)[]
     previousVersions: (number | null)[]
+    writtenVersions: (number | null)[]
   },
   serverHash: string
 ): WireRunResult {
@@ -512,9 +515,16 @@ export function fitRunResult(
     )
   })
   // Епоха — у мірі, як у читанні: вона частина відповіді, що серіалізується.
-  const { changes, epoch, reconciliation, previousVersions } = result
+  const { changes, epoch, reconciliation, previousVersions, writtenVersions } =
+    result
   // Поля, які бюджет не урізає: одні й ті самі на кожному виході.
-  const kept = { changes, epoch, reconciliation, previousVersions }
+  const kept = {
+    changes,
+    epoch,
+    reconciliation,
+    previousVersions,
+    writtenVersions,
+  }
   const value = { rows, ...kept }
   if (responseBytes(value, serverHash) <= RESPONSE_BUDGET_BYTES) return value
   if (!issues.includes(true)) return kept

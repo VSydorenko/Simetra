@@ -440,6 +440,7 @@ describe("the null row through the data handler", () => {
         epoch: expect.any(String),
         reconciliation: [null, null],
         previousVersions: [null, null],
+        writtenVersions: [null, null],
       },
       serverHash: expect.any(String),
     })

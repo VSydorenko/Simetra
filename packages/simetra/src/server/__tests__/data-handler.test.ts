@@ -1057,6 +1057,7 @@ describe("createDataHandler: steps 4–6", () => {
       epoch: HARNESS_EPOCH,
       reconciliation: [null],
       previousVersions: [null],
+      writtenVersions: [1],
     })
     expect(calls.run).toBe(1)
   })
@@ -1230,6 +1231,7 @@ describe("createDataHandler: steps 4–6", () => {
             epoch: HARNESS_EPOCH,
             reconciliation: [],
             previousVersions: [],
+            writtenVersions: [],
           }),
       },
       runOf(createClient),
@@ -1423,6 +1425,7 @@ describe("createDataHandler: steps 4–6", () => {
             epoch: RUN_EPOCH,
             reconciliation: [null],
             previousVersions: [null],
+            writtenVersions: [1],
           }),
       }),
       { diagnostics: log.diagnostics }
@@ -1440,6 +1443,7 @@ describe("createDataHandler: steps 4–6", () => {
       epoch: RUN_EPOCH,
       reconciliation: [null],
       previousVersions: [null],
+      writtenVersions: [1],
     })
     expect(log.causes()).toHaveLength(0)
   })
@@ -1711,7 +1715,7 @@ describe("expectedValues in wire form", () => {
       )
     )
     // Версія під замком ядра доходить до дроту, а не версія клієнта.
-    expect(value).toMatchObject({ previousVersions: [7] })
+    expect(value).toMatchObject({ previousVersions: [7], writtenVersions: [8] })
     expect(db.calls).toContainEqual({
       text: 'SELECT "public"."link_save"($1::jsonb, $2::bigint, $3::jsonb) AS r',
       params: [

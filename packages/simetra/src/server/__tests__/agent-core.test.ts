@@ -336,6 +336,7 @@ describe("agent core JSON values", () => {
           epoch: "e",
           reconciliation: [null],
           previousVersions: [null],
+          writtenVersions: [1],
         }),
       },
     })
@@ -353,6 +354,7 @@ describe("agent core JSON values", () => {
       epoch: "e",
       reconciliation: [null],
       previousVersions: [null],
+      writtenVersions: [1],
     })
   })
 
@@ -375,6 +377,7 @@ describe("agent core JSON values", () => {
           epoch: "e",
           reconciliation: [null],
           previousVersions: [null],
+          writtenVersions: [1],
         }),
       },
     })
@@ -412,6 +415,7 @@ describe("agent core describe allow-list", () => {
           epoch: "e",
           reconciliation: [],
           previousVersions: [],
+          writtenVersions: [],
         }),
       },
     })
