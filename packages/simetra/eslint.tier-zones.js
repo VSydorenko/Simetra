@@ -223,7 +223,6 @@ function dataPurity(kind) {
 // спека §9. Збіг точний: субшлях — це окремий вхід зі своїм вмістом.
 const T5_IMPORTS = [
   "react",
-  "@tanstack/react-form",
   "@tanstack/react-virtual",
   "simetra/model",
   "simetra/data",

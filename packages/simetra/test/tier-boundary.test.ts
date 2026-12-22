@@ -198,17 +198,8 @@ describe("tier zones", () => {
     const reactCreate = (attr: string) =>
       `import React from "react"\nexport const a = React.createElement("div", { ${attr}: () => {} })\n`
 
-    // Безголові UI-бібліотеки, які називає спека, дозволені в T5; роутер,
-    // рушії даних і host-фреймворк — ні (межа фреймворку, AGENTS.md).
-    it.each(EXTS)(
-      "allows the headless form library in T5 (.%s)",
-      async (ext) => {
-        expect(
-          await restricted(importOf("@tanstack/react-form"), ui(ext))
-        ).toEqual([])
-      }
-    )
-
+    // Роутер, рушії даних і host-фреймворк у T5 заборонені (межа фреймворку,
+    // AGENTS.md); дозвільний перелік бібліотек — «T5 import list» нижче.
     it.each(
       EXTS.flatMap((ext) =>
         [
@@ -934,7 +925,6 @@ describe("tier zones", () => {
 
     it.each([
       "react",
-      "@tanstack/react-form",
       "@tanstack/react-virtual",
       "simetra/model",
       "simetra/data",
@@ -951,6 +941,7 @@ describe("tier zones", () => {
       "next-themes",
       "clsx",
       "@tanstack/react-router",
+      "@tanstack/react-form",
       "@tanstack/react-virtual-core",
       "react-dom/client",
       "zod",
@@ -1012,19 +1003,17 @@ describe("tier zones", () => {
       }
     })
 
-    it.each([
-      "react",
-      "simetra/data/react",
-      "@tanstack/react-form",
-      "@tanstack/react-virtual",
-    ])("refuses %s with the model message", async (spec) => {
-      for (const file of [inside, nested]) {
-        const msgs = await purity(importOf(spec), file)
-        expect(msgs, file).toHaveLength(1)
-        expect(msgs[0]).toContain("t5.model-import")
-        expect(msgs[0]).toContain(`'${spec}'`)
+    it.each(["react", "simetra/data/react", "@tanstack/react-virtual"])(
+      "refuses %s with the model message",
+      async (spec) => {
+        for (const file of [inside, nested]) {
+          const msgs = await purity(importOf(spec), file)
+          expect(msgs, file).toHaveLength(1)
+          expect(msgs[0]).toContain("t5.model-import")
+          expect(msgs[0]).toContain(`'${spec}'`)
+        }
       }
-    })
+    )
 
     // Вихід із моделі відносним шляхом — друга копія модуля в `dist/ui/model`
     it.each([
