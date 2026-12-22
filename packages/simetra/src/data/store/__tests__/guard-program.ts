@@ -21,15 +21,18 @@ const BASE_OPTIONS: ts.CompilerOptions = {
   types: [],
 }
 
-/** Виробничі джерела `data` (без тестів) однією програмою. */
-export function dataProgram(): {
+/**
+ * Виробничі джерела `data` однією програмою; `tests` додає теки `__tests__` —
+ * для правила, яке тримають і тести.
+ */
+export function dataProgram({ tests = false } = {}): {
   readonly program: ts.Program
   readonly files: readonly string[]
 } {
   const files = readdirSync(DATA, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile() && e.name.endsWith(".ts"))
     .map((e) => join(e.parentPath, e.name))
-    .filter((f) => !f.includes("/__tests__/"))
+    .filter((f) => tests || !f.includes("/__tests__/"))
   const program = ts.createProgram(files, {
     ...BASE_OPTIONS,
     lib: ["lib.es2022.d.ts"],
@@ -52,7 +55,7 @@ export function inlineProgram(sources: Record<string, string>) {
     files.get(file) ?? original(file, ...rest)
   host.fileExists = (file) => files.has(file)
   host.readFile = (file) => sources[file]
-  host.directoryExists = (dir) => dir === "/v" || dir === "/"
+  host.directoryExists = (dir) => ["/", "/v", "/v/sync"].includes(dir)
   host.realpath = (path) => path
   return ts.createProgram([...files.keys()], options, host)
 }
