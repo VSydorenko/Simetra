@@ -22,6 +22,7 @@ import { handlerAssigns } from "../stages/links"
 import { findStandardColumn } from "../standard-column"
 import {
   LANGUAGES_TABLE,
+  ORGANIZATION_FILE,
   TICKET_FILE,
   catalog,
   commandCoreLayer,
@@ -31,6 +32,7 @@ import {
   languagesLayer,
   objects,
   policyDomain,
+  refAttribute,
   scopeRootCarrier,
   singleTenantRights,
   ticketParentHandler,
@@ -260,6 +262,7 @@ describe("catalogCommandContracts", () => {
         target: "region",
         targetKey: "id",
         array: false,
+        scopeHeld: true,
       },
       {
         form: "single",
@@ -267,6 +270,7 @@ describe("catalogCommandContracts", () => {
         target: "ticket",
         targetKey: "id",
         array: false,
+        scopeHeld: true,
       },
       {
         form: "pair",
@@ -298,6 +302,8 @@ describe("catalogCommandContracts", () => {
       target,
       targetKey: "id",
       array,
+      // Масив FK не має, тож скоуп звіряє ядро
+      scopeHeld: !array,
     })
     expect(named(contractOf(contracts, "ticket").references)).toEqual([
       // Без `created_by_id`/`updated_by_id`: їх ставить платформа, не вхід.
@@ -329,6 +335,41 @@ describe("catalogCommandContracts", () => {
     ])
   })
 
+  // У кореня скоуп несе ключ, у його ТЧ — `parent_id`: складений FK там є, а
+  // зайва звірка порівнювала б тенант цілі з самою собою на кожному записі.
+  it("скоуп посилань кореня і його ТЧ тримає складений FK", async () => {
+    const region = { kind: "Catalog", name: "Region" }
+    const rooted = contractsOf(
+      await compiled(
+        compileRights(
+          policyDomain(writeRoles(), adminRoles(), {
+            [ORGANIZATION_FILE]: {
+              attributes: [refAttribute(9701, "region", "region_id", region)],
+              tabularSections: [
+                {
+                  id: uuid(9702),
+                  name: "offices",
+                  physicalName: "organization_offices",
+                  attributes: [
+                    refAttribute(9703, "region", "region_id", region),
+                  ],
+                },
+              ],
+            },
+          })
+        )
+      )
+    )
+    const root = contractOf(rooted, "organization")
+    for (const references of [
+      root.references,
+      root.tabularSections[0]!.references,
+    ])
+      expect(references).toMatchObject([
+        { column: "region_id", scopeHeld: true },
+      ])
+  })
+
   // Кожне стандартне посилання реєстру — посилання ядра (крім колонки
   // скоупу й власника рядка ТЧ): інакше `subject` чи `custom_role`
   // невидимого рядка свого тенанта розрізняли б «є» й «нема» відмовою FK.
@@ -342,6 +383,7 @@ describe("catalogCommandContracts", () => {
         target: "org_member",
         targetKey: "id",
         array: false,
+        scopeHeld: true,
       },
       {
         form: "single",
@@ -349,6 +391,7 @@ describe("catalogCommandContracts", () => {
         target: "org_roles",
         targetKey: "id",
         array: false,
+        scopeHeld: true,
       },
     ])
   })
@@ -446,6 +489,7 @@ describe("власник підпорядкованого довідника —
         target: "ticket",
         targetKey: "id",
         array: false,
+        scopeHeld: true,
       },
     ],
     [
