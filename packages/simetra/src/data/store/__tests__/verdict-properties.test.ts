@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { channelTopic, type RightsSnapshot } from "simetra/model"
 import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
 import { coreInternals, type CoreSession } from "../core"
-import { keyId } from "../epoch"
+import { keyId, type Epochs } from "../epoch"
 import { visibleRow } from "../object-store"
 import type { OwnerScope } from "../section-store"
 import type { Scope } from "../session"
@@ -13,6 +13,7 @@ import {
   ORG,
   TASK,
   interruptWithin,
+  isCard,
   isValued,
   modelRun,
   seededRandom,
@@ -68,18 +69,53 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
+/** Real stores under the journal; `blind` replaces what they ask, not it. */
+function watched(blind: Partial<Epochs> = {}) {
+  const { session, store, sections, write, now } = harness({
+    limits: { tombstonesMax: 2 },
+  })
+  const { epochs } = session
+  const object = { name: OBJECT, entry: task, rows: store, sections }
+  const journal = journalOf(epochs, [object])
+  Object.assign(epochs, blind)
+  return {
+    ...{ epochs, store, journal, now },
+    hide: () => write((s) => void store.hideKeys(s, [K1])),
+    put(at: number, values?: Values) {
+      write((s) => void store.put(s, row(K1, 1, values), at, true))
+      journal.check()
+    },
+    evict() {
+      for (const other of ["u", "v"]) {
+        epochs.bury(other)
+        epochs.hide(other)
+      }
+    },
+  }
+}
+type Watched = ReturnType<typeof watched>
+
 /** The violated mark as the write met it; none — it was placed later. */
 const metBy = ({ source, mark }: Violation) =>
   source?.under?.find((met) => met.mark === mark)
 const isHide = (by?: MarkAuthor) => by === "hideKeys"
 
-/** The write is a `put` over a row in this state, and no certain mark stood. */
-function putOver(before: "live" | "hidden", { source }: Violation) {
-  // Наявний надгробок, бар'єр чи поховання `main` судить і для живого рядка:
-  // запис під ними — вада самого суду, хоч би яка ще позначка стояла поруч.
-  const certain = source?.under?.some((m) => m.held && !isHide(m.mark.by))
-  return source?.by === "put" && source.before === before && !certain
-}
+/** The write itself showed its values over a row in this state. */
+const wrote = (by: "put" | "writeBack", before: string, v: Violation) =>
+  v.source?.by === by && v.source.before === before && v.source.shown === true
+
+/**
+ * The mark was already evicted and covers the key or the pair the row had: over
+ * the pair of the answer alone `main` does ask the horizon (`moved`).
+ */
+const evicted = (v: Violation) =>
+  metBy(v)?.evicted === true &&
+  (v.mark!.id === keyId(v.object, v.key) ||
+    (v.source?.from !== undefined && v.mark!.covers(v.object, v.source.from)))
+
+/** A certain mark stood: `main` asks it over a live row too, so no class. */
+const certain = ({ source }: Violation) =>
+  source?.under?.some((met) => met.held && !isHide(met.mark.by)) === true
 
 const LAZY = task.attributes.filter((a) => a.load === "lazy").map((a) => a.name)
 
@@ -89,42 +125,50 @@ const CLASSES: readonly {
   readonly is: (v: Violation) => boolean
 }[] = [
   {
-    // Р20. Зняття, старше за позначку, пізнішої не вибачає.
-    divergence: 18,
-    is: ({ field, source, mark }) =>
-      LAZY.includes(field) &&
-      mark !== undefined &&
-      (source?.outlived?.at ?? -1) >= mark.at,
-  },
-  {
     divergence: 1,
     is: (v) =>
-      putOver("live", v) && isHide(v.mark?.by) && metBy(v)?.held === true,
+      wrote("put", "live", v) &&
+      isHide(v.mark?.by) &&
+      metBy(v)?.held === true &&
+      !certain(v),
   },
-  // Витіснена мітка `hide` лишає той самий горизонт, що й надгробок.
   {
     divergence: 2,
-    is: (v) => putOver("live", v) && metBy(v)?.held === false,
+    is: (v) => wrote("put", "live", v) && evicted(v) && !certain(v),
   },
   {
     divergence: 30,
-    is: (v) => putOver("hidden", v) && metBy(v)?.held === false,
+    is: (v) => wrote("put", "hidden", v) && evicted(v) && !certain(v),
   },
   {
     divergence: 7,
     is: (v) =>
-      v.source?.by === "writeBack" &&
-      v.source.before === "live" &&
+      wrote("writeBack", "live", v) &&
       isHide(v.mark?.by) &&
       metBy(v)?.held === true,
   },
+  {
+    // Р20. Показав значення не його запис, а пізніше зняття; старше за
+    // позначку зняття її не вибачає.
+    divergence: 18,
+    is: (v) =>
+      LAZY.includes(v.field) &&
+      !(v.source?.shown === true && metBy(v) !== undefined) &&
+      v.mark !== undefined &&
+      (v.source?.outlived?.at ?? -1) >= v.mark.at,
+  },
 ]
 
-/** The row of the report, or the violation itself: a new one is red as text. */
-const classOf = (v: Violation) =>
-  CLASSES.find(({ is }) => is(v))?.divergence ??
-  `${v.object} ${v.field}: ${v.source?.by} ${v.source?.at} over ` +
-    `${v.source?.before} < ${v.mark?.by} ${v.mark?.at}`
+/** The only row of the report; none or several — the violation as red text. */
+function classOf(v: Violation) {
+  const [found, ...more] = CLASSES.filter(({ is }) => is(v))
+  if (found !== undefined && more.length === 0) return found.divergence
+  const { source, mark } = v
+  return (
+    `${v.object} ${v.field}: ${source?.by} ${source?.at} over ` +
+    `${source?.before} < ${mark?.by} ${mark?.at}, classes: ${found === undefined ? 0 : more.length + 1}`
+  )
+}
 const classesOf = (violations: readonly Violation[]) =>
   [...new Set(violations.map(classOf))].sort()
 
@@ -134,6 +178,8 @@ describe("no violation outside the rows of the report", () => {
       .array(step, { minLength: 10, maxLength: 80, size: "max" })
       .map((groups) => groups.flat())
   const one = (step: fc.Arbitrary<Step>) => list(step.map((s) => [s]))
+  // Зміна генератора кроків зсуває засіви: клас, що перестав спрацьовувати,
+  // повертає інший засів чи більше прогонів, а не коротший перелік нижче.
   // Ті самі шляхи, що й у закріплених прогонів `model.test.ts`, удвічі довші:
   // за одинарного числа профіль прав не доходить до рядка 2.
   const profiles = [
@@ -229,41 +275,100 @@ describe("no violation outside the rows of the report", () => {
     expect(cells).toEqual(new Set(CLASSES.map((c) => c.divergence)))
   })
 
-  it("a certain mark that stands excuses no other mark over the write", () => {
-    const { session, store, sections, write, now } = harness()
-    const { epochs } = session
-    const object = { name: OBJECT, entry: task, rows: store, sections }
-    const journal = journalOf(epochs, [object])
-    // Сліпе сховище: на `main` такий запис відкидає надгробок.
-    Object.assign(epochs, { buriedSince: () => false })
+  // Сліпі сховища: справжні тут рядка не показали б, тож класи стережуть
+  // запис, якого `main` не робить.
+  type Blind = Partial<Epochs>
+  const never = () => false
+  /** The row of S gets an old answer from T, whose mark is already evicted. */
+  const moveUnder = ({ epochs, put, now, evict }: Watched) => {
     const at = now()
-    write((s) => store.hideKeys(s, [K1]))
-    epochs.bury(keyId(OBJECT, K1))
-    write((s) => store.put(s, row(K1, 1), now(), true))
-    write((s) => store.put(s, row(K1, 1), at, true))
-    journal.check()
-    expect(new Set(journal.violations.map((v) => v.mark!.by)).size).toBe(2)
-    const known = journal.violations.map(classOf).filter(Number.isInteger)
-    expect(known).toEqual([])
+    epochs.buryPair(OBJECT, T)
+    evict()
+    put(now())
+    put(at, { org: T })
+  }
+  it.each<[string, Blind, (h: Watched) => void, (number | string)[]]>([
+    ["a move under an evicted mark hides the row", {}, moveUnder, []],
+    [
+      "a certain mark that stands excuses no other mark over the write",
+      { buriedSince: never },
+      ({ hide, epochs, put, now }) => {
+        const at = now()
+        hide()
+        epochs.bury(keyId(OBJECT, K1))
+        put(now())
+        put(at)
+      },
+      ["title<buryNarrowed", "title<hideKeys"],
+    ],
+    [
+      "a mark placed after the write is of no class",
+      {},
+      ({ epochs, put, now }) => {
+        put(now())
+        put(now())
+        epochs.hide(keyId("Catalog.Other", K1))
+        epochs.bury(keyId(OBJECT, K1))
+      },
+      ["title<buryNarrowed"],
+    ],
+    [
+      "an evicted mark of the pair of the answer alone is of no class",
+      { evictedSince: never },
+      moveUnder,
+      ["title<purgeScope"],
+    ],
+    [
+      "an evicted mark of the pair the row had is of class 2",
+      {},
+      ({ epochs, put, now, evict }) => {
+        const at = now()
+        epochs.buryPair(OBJECT, S)
+        evict()
+        put(now())
+        put(at)
+      },
+      [2],
+    ],
+    [
+      "an evicted `hideKeys` is of class 2, a standing one of class 1",
+      {},
+      ({ hide, put, now, evict }) => {
+        const at = now()
+        hide()
+        evict()
+        put(now())
+        const later = now()
+        put(at)
+        hide()
+        put(now())
+        put(later)
+      },
+      [1, 2],
+    ],
+    [
+      "a lift excuses a lazy value only from the marks before it",
+      {},
+      ({ hide, epochs, put, now }) => {
+        put(now(), { notes: "old" })
+        hide()
+        put(now())
+        epochs.bury(keyId(OBJECT, K1))
+      },
+      [18, "notes<buryNarrowed", "title<buryNarrowed"],
+    ],
+  ])("%s", (_, blind, act, classes) => {
+    const h = watched(blind)
+    act(h)
+    h.journal.check()
+    const kinds = h.journal.violations
+      .filter(({ field }) => field === "title" || field === "notes")
+      .map((v) => {
+        const found = classOf(v)
+        return typeof found === "number" ? found : `${v.field}<${v.mark!.by}`
+      })
+    expect([...new Set(kinds)].sort()).toEqual(classes)
   })
-})
-
-it("a lift excuses a lazy value only from the marks before it", () => {
-  const { session, store, sections, write, now } = harness()
-  const { epochs } = session
-  const object = { name: OBJECT, entry: task, rows: store, sections }
-  const journal = journalOf(epochs, [object])
-  write((s) => store.put(s, row(K1, 1, { notes: "old" }), now(), true))
-  write((s) => store.hideKeys(s, [K1]))
-  write((s) => store.put(s, row(K1, 1), now(), true))
-  // Надгробок без прибирання рядка: на `main` такого автора немає.
-  epochs.bury(keyId(OBJECT, K1))
-  journal.check()
-  const notes = journal.violations.filter((v) => v.field === "notes")
-  expect(notes.map((v) => [v.mark!.by, classOf(v)])).toEqual([
-    ["hideKeys", 18],
-    ["buryNarrowed", expect.stringContaining("notes")],
-  ])
 })
 
 const E = "e".repeat(64)
@@ -432,8 +537,14 @@ describe("an answer older than the mark, author by author", () => {
 
 describe("the lines of a tabular section", () => {
   /** The pair of the header; the scope of the lines before the mark, late. */
-  type Lines = { header?: string; stored: OwnerScope; late?: OwnerScope }
-  const unknown: Lines = { stored: "unknown" }
+  type Lines = {
+    readonly header?: string
+    readonly stored?: OwnerScope
+    readonly late: OwnerScope
+    /** The pair a newer read moves the header to. */
+    readonly moves?: string
+  }
+  const unknown: Lines = { stored: "unknown", late: "unknown" }
   it.each<[MarkAuthor, string, Lines, Place]>([
     // Шапка жива, пара дозволена, зріз фактів той самий: шапки прохід не
     // ховає, тож судить лише мітка власника (М6).
@@ -445,34 +556,56 @@ describe("the lines of a tabular section", () => {
     ],
     // Пари не названо: судить останнє поховання будь-якої (М7).
     ["purgeScope", "any pair", unknown, purge({ scope: T })],
-    ["purgeScope", "the stored pair", { stored: S }, purge({ scope: S })],
+    [
+      "purgeScope",
+      "the stored pair",
+      { stored: S, late: S },
+      purge({ scope: S }),
+    ],
     [
       "purgeScope",
       "the pair of the header",
-      { header: T, stored: S },
+      // Шапка переїхала після позначки: ключа й пари рядків вона не покриває.
+      { header: S, late: S, moves: T },
       purge({ scope: T }),
     ],
-    ["purgeKeys", "the key", { header: S, stored: S }, purge({ keys: [K1] })],
-    ["barrier", "the snapshot", unknown, denyS],
-  ])("%s of %s", async (by, _, { header, stored, late = stored }, place) => {
-    const w = await world(by === "hideOwner" ? scopes(S) : BOTH)
-    if (header) w.put(w.start(), "old", { org: header })
-    w.lines(w.start(), stored)
-    expect(w.linesAt()).toBeDefined()
-    const at = w.start()
-    await place(w)
-    expect(w.journal.marks.map((mark) => mark.by)).toContain(by)
-    // Мітка власника ТЧ шапки не покриває (А.3).
-    expect(w.shown()).toBe(by === "hideOwner" ? "old" : undefined)
-    if (header) w.put(w.start(), "new", { org: header })
-    w.lines(at, late)
-    expect(w.fired()).toEqual([])
-    const fresh = w.start()
-    w.lines(fresh, late)
-    w.lines(at, late)
-    expect([w.linesAt(), w.fired()]).toEqual([fresh, []])
-    w.close()
-  })
+    [
+      "purgeKeys",
+      "the key",
+      { header: S, stored: S, late: S },
+      purge({ keys: [K1] }),
+    ],
+    // Той самий зріз і рядків у сховищі немає: прохід нічого не ставить.
+    [
+      "barrier",
+      "the snapshot",
+      { late: "unknown" },
+      (w) => w.rights(scopes(S)),
+    ],
+  ])(
+    "%s of %s",
+    async (by, _, { header, stored, late, moves = header }, place) => {
+      const w = await world(scopes(S))
+      if (header) w.put(w.start(), "old", { org: header })
+      if (stored) w.lines(w.start(), stored)
+      expect(w.linesAt() !== undefined).toBe(stored !== undefined)
+      const at = w.start()
+      await place(w)
+      const placed = w.journal.marks.filter((mark) => mark.at > at)
+      expect(placed.map((mark) => mark.by)).toContain(by)
+      // Мітка власника ТЧ шапки не покриває (А.3).
+      const stays = by === "hideOwner" || moves !== header
+      expect(w.shown()).toBe(stays ? "old" : undefined)
+      if (moves) w.put(w.start(), "new", { org: moves })
+      w.lines(at, late)
+      expect(w.fired()).toEqual([])
+      const fresh = w.start()
+      w.lines(fresh, late)
+      w.lines(at, late)
+      expect([w.linesAt(), w.fired()]).toEqual([fresh, []])
+      w.close()
+    }
+  )
 })
 
 // Знімає `hide` читання списку: ліниве значення лишилось від старшого.
@@ -481,17 +614,14 @@ divergentCell({
   title: "`hideKeys`, then a list read without the lazy field",
   expected: seen({ values: { title: 20 } }),
   observe() {
-    const { session, store, sections, write, now } = harness()
-    const { epochs } = session
-    const object = { name: OBJECT, entry: task, rows: store, sections }
-    const journal = journalOf(epochs, [object])
-    const put = (at: number, values: Values) => {
+    const { epochs, store, journal, now, hide, put } = watched()
+    const until = (at: number) => {
       while (now() < at) epochs.next()
-      write((s) => store.put(s, row(K1, 1, values), at, true))
+      return at
     }
-    put(10, { title: 10, notes: 10 })
-    write((s) => store.hideKeys(s, [K1]))
-    put(20, { title: 20 })
+    put(until(10), { title: 10, notes: 10 })
+    hide()
+    put(until(20), { title: 20 })
     journal.check()
     const { title, notes } = visibleRow(store.get(K1)!)!
     const values: Record<string, number> = { title: title as number }
@@ -536,7 +666,8 @@ describe("scenarios over the core", () => {
     void w.core.revalidate(TASK, { visibleOnly: true })
     await settle()
     expect(w.rows.get(K1)!.scope).toBe(T)
-    if (!stays) w.fake.setVisibleScopes([S])
+    // Утримане перечитування: рядок прибирає сама втрата, а не відповідь.
+    if (!stays) w.fake.hold = (read) => read.object === TASK
     const before = w.journal.marks.length
     await lose(w)
     const placed = w.journal.marks.slice(before).map((mark) => mark.by)
@@ -551,35 +682,49 @@ describe("scenarios over the core", () => {
     w.close()
   })
 
-  it("a narrowing: the read in flight shows nothing, the reads after it do", async () => {
+  // Решта частин того самого запиту падає: інакше хвіст полагодив би рядок, хоч
+  // би яку епоху мало саме це читання.
+  it.each([
+    ["the listener's read of its flush", "full", 100],
+    ["the restarted first load", "card", undefined],
+  ] as const)("a narrowing: %s starts after it", async (_, kind, limit) => {
     const w = await world(BOTH)
-    w.fake.hold = undefined
     w.fake.insert(TASK, taskValues(1, { ref: K1, title: "before" }))
-    const card = w.core.view(CARD)
-    watch(card)
-    await settle()
-    w.fake.hold = (read) => read.object === TASK
-    const again = () => w.core.revalidate(TASK, { visibleOnly: true })
-    void again()
-    await settle()
-    const old = w.fake.take()
-    const clock = w.fake.clock
-    w.fake.edit(TASK, K1, { title: "after" })
-    let asked = false
-    card.subscribe(() => {
-      if (!asked) void again()
-      asked = true
+    const loaded = kind === "full"
+    const view = w.core.view(loaded ? { kind, object: TASK } : CARD)
+    let states: (string | undefined)[] = []
+    view.subscribe(() => {
+      const state = view.getSnapshot().rows[0]?.state
+      // Сторінку вікна читає лише слухач: інші вигляди її не просять.
+      if (loaded && state === "hidden" && !states.includes(state))
+        w.core.view({ kind: "window", object: TASK }).subscribe(() => {})
+      states = [...states, state]
     })
+    await settle()
+    if (loaded) {
+      w.fake.take().answer()
+      await settle()
+      expect(w.shown()).toBe("before")
+      void w.core.revalidate(TASK, { visibleOnly: true })
+      await settle()
+    }
+    const old = w.fake.take()
+    const { clock } = w.fake
+    w.fake.edit(TASK, K1, { title: "after" })
     await w.rights(NARROWED)
-    expect(asked).toBe(true)
     old.answer(clock)
     await settle()
     expect([w.shown(), w.fired()]).toEqual([undefined, []])
-    w.fake.hold = undefined
-    w.fake.deliverAll()
+    const own = w.fake.take(({ log: { query } }) =>
+      loaded
+        ? query !== undefined && "limit" in query && query.limit === limit
+        : isCard({ query })
+    )
+    for (const other of [...w.fake.pending])
+      other.fail({ code: "command.unavailable" })
+    own.answer()
     await settle()
-    // Хвіст читає списком, тож ліниве поле лишилось від картки: рядок 18.
-    expect([w.shown(), w.fired()]).toEqual(["after", [18]])
+    expect([w.shown(), w.fired()]).toEqual(["after", []])
     w.close()
   })
 

@@ -159,6 +159,18 @@ describe("a visible value and the marks that cover its row", () => {
     on.put()
     expect(source!.outlived).toMatchObject({ at: on.now() })
   })
+
+  it("a lift that carried the field, but did not bring it, is not named", () => {
+    on.put({ notes: "old" })
+    on.hide(K1, true)
+    // Сховище взяло інше значення, ніж несла відповідь: гетер дає щоразу нове.
+    const answer = Object.assign(row(K1, 1), { versionEpoch: V })
+    const notes = { enumerable: true, get: () => ({}) }
+    Object.defineProperty(answer.values, "notes", notes)
+    on.write((s) => on.store.put(s, answer, on.now(), true))
+    expect(found(on.journal)).toEqual(["notes<hideKeys"])
+    expect(on.journal.violations[0]!.source!.outlived).toBeUndefined()
+  })
 })
 
 describe("the lazy value that outlived a move", () => {

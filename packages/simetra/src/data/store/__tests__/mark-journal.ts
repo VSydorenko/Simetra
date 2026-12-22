@@ -45,12 +45,23 @@ export interface Source {
   readonly scope: OwnerScope
   /** The write that first took the row out of `scope` (its `seq`). */
   left?: number
-  /** The write that lifted `hidden` of the row and did not carry this value (Р20). */
+  /** The write that lifted `hidden` of the row without carrying the field (Р20). */
   outlived?: Source
   /** The state of the entry before the write; none for lines. */
   readonly before?: "none" | "removed" | "hidden" | "live"
-  /** The newer marks over the written row; `held` — not evicted yet. */
-  readonly under?: readonly { readonly mark: Mark; readonly held: boolean }[]
+  /** The pair of the entry before the write; none without an entry. */
+  readonly from?: OwnerScope
+  /** The write itself left its row shown. */
+  readonly shown?: boolean
+  /**
+   * The newer marks over the written row; `held` — not evicted yet, `evicted` —
+   * only a horizon newer than the read stands for the mark.
+   */
+  readonly under?: readonly {
+    readonly mark: Mark
+    readonly held: boolean
+    readonly evicted: boolean
+  }[]
 }
 
 export interface Violation {
@@ -193,7 +204,7 @@ export function journalOf(
     placed()
   }
   const { bury, buryPair, buryObject, hide, setBarrier } = epochs
-  const { hiddenSince, buriedSince } = epochs
+  const { hiddenSince, buriedSince, evictedSince } = epochs
   // Невідомий скоуп ТЧ пари не називає: покриває поховання будь-якої.
   const byId = (by: MarkAuthor, id: string, at: number, since = buriedSince) =>
     place({
@@ -245,6 +256,7 @@ export function journalOf(
     ): T {
       const before = stateOf(rows.get(key))
       const held = rows.get(key)?.row
+      const from = rows.get(key)?.scope
       const result = run()
       const now = rows.get(key)
       if (!brought || !now?.row || now.row === held) return result
@@ -253,16 +265,24 @@ export function journalOf(
       const base = { seq: event(scope), at, by, scope, before }
       const under = marks
         .filter((mark) => mark.at > at && coversValue(mark, o, key, base))
-        .map((mark) => ({ mark, held: mark.held() }))
-      const source: Source = { ...base, under }
+        .map((mark) => {
+          const { id } = mark
+          const held = mark.held()
+          const evicted = !held && id !== undefined && evictedSince(id, at)
+          return { mark, held, evicted }
+        })
+      const shown = stateOf(now) === "live"
+      const source: Source = { ...base, from, shown, under }
       // Джерело — лише в поля, яке справді тримає значення відповіді.
       const sources = new Map(held && sourcesOf.get(held.values))
       for (const [name, value] of Object.entries(brought.values))
         if (Object.is(now.row.values[name], value)) sources.set(name, source)
-      const lifts = before === "hidden" && stateOf(now) === "live"
-      for (const kept of sources.values()) {
+      const lifts = before === "hidden" && shown
+      for (const [name, kept] of sources) {
         if (kept.scope !== scope) kept.left ??= source.seq
-        if (lifts && kept !== source) kept.outlived = source
+        // Принесене, але не взяте поле лишилось не через форму читання.
+        if (lifts && !Object.hasOwn(brought.values, name))
+          kept.outlived = source
       }
       sourcesOf.set(now.row.values, sources)
       return result
