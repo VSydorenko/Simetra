@@ -223,9 +223,11 @@ describe("scope of a single reference in the command core", () => {
     const seen = async (user: string) => {
       const result = await queryAs<{ id: string }>(
         tx.client(),
+        "user",
         claimsFor("user", id(user)),
         "SELECT id FROM public.ledger"
       )
+      if (!("rows" in result)) throw new Error(result.code)
       return result.rows.map((r) => r.id).sort()
     }
     expect(await seen("single")).toEqual([id("ledger@A")])
