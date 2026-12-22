@@ -1,7 +1,7 @@
 # Маршрут прийнятої бази Supabase на профіль `postgres`: правила поверхонь, імпорт облікових записів, перший вхід
 
 Issue: #494 — статус живе в GitHub (`track`), не в цьому файлі
-Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) · ADR: [ADR-0179](../../adr/0179-supabase-base-adopted-on-postgres.md), [ADR-0180](../../adr/0180-account-import-without-passwords.md), [ADR-0048](../../adr/0048-account-deletion-invalidates-user.md), [ADR-0049](../../adr/0049-session-contract-current-user-id.md), [ADR-0094](../../adr/0094-policy-function-nullary-set.md), [ADR-0160](../../adr/0160-external-writer-outside-project.md)
+Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) · ADR: [ADR-0179](../../adr/0179-supabase-base-adopted-on-postgres.md), [ADR-0180](../../adr/0180-account-import-without-passwords.md), [ADR-0048](../../adr/0048-account-deletion-invalidates-user.md), [ADR-0049](../../adr/0049-session-contract-current-user-id.md), [ADR-0094](../../adr/0094-policy-function-nullary-set.md), [ADR-0194](../../adr/0194-closed-set-function.md), [ADR-0160](../../adr/0160-external-writer-outside-project.md)
 Parent: [профіль `postgres`](2026-11-08-postgres-profile-design.md) (§4 «Ідентичність», §9 «Перехідного PostgREST немає»)
 Mechanisms touched: [Шаблон host-а](../../architecture/host-template.md) «Сесія й claims»; провізія користувачів ([системна схема й користувачі](2026-10-07-system-schema-users-design.md) §5); тестовий вхід designer ([тестування споживача](2026-11-30-consumer-testing-design.md)); скіл `simetra-adoption` (`packages/designer/skills/simetra-adoption/SKILL.md`)
 
@@ -99,7 +99,7 @@ Supabase. Після роботи оператор має порядок кро�
 | `auth.jwt()` | відповідника немає: claims `postgres` — лише `sub` і `is_anonymous` (ADR-0062); власні claims (тенант, можливості) переходять у дані застосунку, гілки на них знімаються |
 | `auth.role()` | за значенням: `'authenticated'` → `(select simetra.current_user_id()) IS NOT NULL`; `'anon'` → `(select simetra.current_user_id()) IS NULL`; `'service_role'` — відповідника немає: гілка знімається, бо серверний клієнт оператора обходить RLS логіном з `BYPASSRLS` (ADR-0160). `current_user_id() IS NULL` ніколи не заміняє перевірку `service_role`: він істинний і для гостя, анонімної сесії й логіна оператора |
 | хелпер політики з параметром користувача | знімається: він — оракул чужих прав (ADR-0094) |
-| хелпер політики з параметром тенанта чи ресурсу | функція множини без параметрів за ADR-0094 і атом `<ключ> IN (SELECT f())`; перевірка запису — #981 |
+| хелпер політики з параметром тенанта чи ресурсу | функція політики за ADR-0194: без параметрів, у закритій схемі; атом `<ключ> IN (SELECT <схема>.f())` ([декларації функцій](2026-11-18-sql-function-declarations-design.md) §5.8) |
 | `service_role`, PostgREST, `.rpc()` | зовнішні клієнти оператора (ADR-0160): логін оператора з `BYPASSRLS` лише для сервера, не член ролей платформи; гранти ролям Supabase (`anon`, `authenticated`, `service_role`) і політики `TO service_role` не переносяться; знімаються потаблично з промоцією |
 | гранти `anon` / `authenticated` | на `simetra_anon` / `simetra_user`, лише `SELECT`, `INSERT`, `UPDATE`, `DELETE`; `TRUNCATE`, `REFERENCES`, `TRIGGER`, `MAINTAIN` не переносяться |
 | `ALTER DEFAULT PRIVILEGES` | не переносяться |
