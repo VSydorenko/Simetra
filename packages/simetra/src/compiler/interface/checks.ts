@@ -10,6 +10,7 @@ import {
 } from "simetra/model"
 import type { CompiledModel, SourceObject } from "../compile"
 import { diagnostic, type Diagnostic } from "../diagnostics"
+import { objectTarget } from "../reference-targets"
 import { customActionsOf } from "../rights/facts"
 import { objectCommands, standardCommands } from "./commands"
 import { conditionDiagnostics } from "./condition-checks"
@@ -161,13 +162,12 @@ function subsystemDiagnostics(
       )
     }
     if (item.type !== "command") return []
-    // Об'єкт пункту вже розв'язала стадія 2: ім'я вдруге не шукаємо.
-    const target = model.references.find(
-      (r) =>
-        r.role === "subsystem.object" &&
-        r.from.objectId === subsystem.id &&
-        r.from.pointer === `${at}/object`
-    )?.to.id
+    const target = objectTarget(
+      subsystem,
+      `${at}/object`,
+      "subsystem.object",
+      model.references
+    )
     const object = model.objects.find((o) => o.id === target)
     if (object === undefined) return []
     const entry = entries.get(object.id)

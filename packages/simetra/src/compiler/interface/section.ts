@@ -15,7 +15,6 @@ import type {
   InterfaceComponent,
   ListDeclaration,
   Presentation,
-  ReferenceRole,
   SlotContribution,
   Subsystem,
   VisibleWhen,
@@ -23,6 +22,7 @@ import type {
 import type { CompiledModel, SourceObject } from "../compile"
 import { objectEntity } from "../entity-fields"
 import { present } from "../present"
+import { addressesOf, type Address } from "../reference-targets"
 import { objectCommands } from "./commands"
 import { defaultForm, isFormField } from "./default-form"
 import { relatedLists } from "./related-lists"
@@ -31,34 +31,6 @@ import { relatedLists } from "./related-lists"
 // перебудовано вузол за вузлом: нове поле метаданих не потрапляє до клієнта,
 // доки його не названо тут. Дослівно йдуть лише листи — назви, скаляри й
 // відкриті записи `editor` і `params`.
-
-/** Id цілі посилання об'єкта за місцем у його файлі й роллю. */
-type Address = (pointer: string, role: ReferenceRole) => string
-
-const addressKey = (objectId: string, pointer: string, role: ReferenceRole) =>
-  `${objectId} ${role} ${pointer}`
-
-function addressesOf(
-  model: CompiledModel
-): (object: Pick<SourceObject, "id" | "name">) => Address {
-  const ids = new Map(
-    model.references.map(({ from, role, to }) => [
-      addressKey(from.objectId, from.pointer, role),
-      to.id,
-    ])
-  )
-  return (object) => (pointer, role) => {
-    const id = ids.get(addressKey(object.id, pointer, role))
-    // Невідоме ім'я вже звітувала стадія 2: тут це дефект компілятора, а
-    // пропуск мовчки лишив би форму без елемента.
-    if (id === undefined) {
-      throw new Error(
-        `internal: no ${role} reference at ${object.name}${pointer}`
-      )
-    }
-    return id
-  }
-}
 
 function conditionOf(tree: VisibleWhen): CatalogCondition {
   if ("and" in tree) return { and: tree.and.map(conditionOf) }
@@ -364,7 +336,7 @@ export function interfaceSection(
   if (entries.length === 0) return undefined
   const objects = new Map(model.objects.map((o) => [o.id, o]))
   const lists = relatedLists(model, entries)
-  const addressOf = addressesOf(model)
+  const addressOf = addressesOf(model.references)
   const ofKind = (kind: SourceObject["kind"]) =>
     model.objects.filter((o) => o.kind === kind)
   return {

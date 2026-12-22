@@ -13,6 +13,7 @@ import {
   type Presentation,
 } from "simetra/model"
 import type { SourceObject } from "../compile"
+import { objectTarget } from "../reference-targets"
 import type { ResolvedReference } from "../stages/identity"
 
 /** Вигляд команди з декларації; відсутній ключ — декларація про це мовчить. */
@@ -66,7 +67,7 @@ const appearanceOf = ({
  * повторна тут пропускаються: їх звітує перевірка подання.
  */
 export function objectCommands(
-  object: Pick<SourceObject, "id" | "data">,
+  object: Pick<SourceObject, "id" | "file" | "data">,
   entry: Pick<CatalogEntry, "id" | "operationFacts"> | undefined,
   references: readonly ResolvedReference[]
 ): CatalogObjectCommand[] {
@@ -88,17 +89,15 @@ export function objectCommands(
       if (!overrides.has(id)) overrides.set(id, command)
       return
     }
-    // Id дії вже розв'язала стадія 2: ім'я вдруге не шукаємо.
     const actionId = (key: "action" | "requires") =>
-      references.find(
-        (r) =>
-          r.from.objectId === object.id &&
-          r.from.pointer === `/presentation/commands/${index}/${key}` &&
-          r.role ===
-            (key === "action"
-              ? "presentation.commandAction"
-              : "presentation.commandRequires")
-      )?.to.id
+      objectTarget(
+        object,
+        `/presentation/commands/${index}/${key}`,
+        key === "action"
+          ? "presentation.commandAction"
+          : "presentation.commandRequires",
+        references
+      )
     // Без id команди `action` чи `handler` модель не чиста (`fix` його дає).
     const { id, handler, writes } = command
     if (id === undefined) return

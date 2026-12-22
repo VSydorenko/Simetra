@@ -283,7 +283,7 @@ describe("objectCommands", () => {
     const object = objectOf(plain, "Region")
     const entry = entryOf(plain, "Region")
     const list = objectCommands(
-      { id: object.id, data: { presentation: { commands } } },
+      { ...object, data: { presentation: { commands } } },
       entry,
       []
     )
@@ -299,7 +299,7 @@ describe("objectCommands", () => {
     const commands = [{ id: PRINT_COMMAND, handler: "print", requires: "nope" }]
     expect(
       objectCommands(
-        { id: object.id, data: { presentation: { commands } } },
+        { ...object, data: { presentation: { commands } } },
         undefined,
         []
       )

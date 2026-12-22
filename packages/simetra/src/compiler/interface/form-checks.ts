@@ -13,6 +13,7 @@ import {
 import type { CompiledModel, SourceObject } from "../compile"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { objectEntity } from "../entity-fields"
+import { objectTarget } from "../reference-targets"
 
 // Перевірки форми (спека UI-1 §5.2). Модель тут уже без помилок: посилання
 // розв'язала стадія 2, і імена вдруге ніхто не шукає.
@@ -79,13 +80,12 @@ function paramDiagnostics(
   element: Extract<FormElement, { type: "component" }>,
   pointer: string
 ): Diagnostic[] {
-  // Компонент уже розв'язала стадія 2.
-  const target = model.references.find(
-    (r) =>
-      r.role === "presentation.component" &&
-      r.from.objectId === object.id &&
-      r.from.pointer === `${pointer}/component`
-  )?.to.id
+  const target = objectTarget(
+    object,
+    `${pointer}/component`,
+    "presentation.component",
+    model.references
+  )
   const component = model.objects.find((o) => o.id === target)
   if (component === undefined) return []
   const parameters = (component.data as InterfaceComponent).parameters ?? {}
@@ -158,12 +158,12 @@ function enumValuesOf(
   component: SourceObject,
   parameter: string
 ): string[] | undefined {
-  const target = model.references.find(
-    (r) =>
-      r.role === "component.parameterRef" &&
-      r.from.objectId === component.id &&
-      r.from.pointer === `/parameters/${parameter}/ref`
-  )?.to.id
+  const target = objectTarget(
+    component,
+    `/parameters/${parameter}/ref`,
+    "component.parameterRef",
+    model.references
+  )
   const object = model.objects.find((o) => o.id === target)
   if (object === undefined || !KIND_REGISTRY[object.kind].valueElements) {
     return undefined
