@@ -97,7 +97,20 @@ export interface PolicyFunctions {
    * `sql.policy-helper-correlated`, інші коди ремонту тієї самої функції
    * вона поглинає (одна функція — одна причина ремонту, §5.8).
    */
-  refused: string[]
+  refused: RefusedPolicyFunction[]
+}
+
+/**
+ * Функція, яку кличе політика, поза формою. Ролі `TO` викликачів — ті, яким
+ * `EXECUTE` дасть генератор після ремонту: прийом бази їхніх грантів у теку не
+ * пише. Порожні, коли `TO` називає роль, якій генератор його не дасть.
+ */
+export interface RefusedPolicyFunction extends Pick<
+  PolicyFunction,
+  "purposes" | "externalRoles"
+> {
+  /** Ідентичність одиниці. */
+  identity: string
 }
 
 export interface PolicyFunctionsInput {
@@ -797,18 +810,31 @@ function callerPurposes(
 ): Pick<PolicyFunction, "purposes" | "externalRoles"> | undefined {
   const { table } = candidate.form
   if (table === undefined) return undefined
+  const proven = rolesOf(candidate.callers).every(
+    (role) =>
+      readsKeys(role, candidate, candidates, tables) &&
+      selectsTable(role, table, grants) &&
+      usesSchema(role, table.schema, units)
+  )
+  return proven ? callerRoles(candidate.callers) : undefined
+}
+
+const rolesOf = (callers: readonly Policy[]) => [
+  ...new Set(callers.flatMap((p) => p.roles)),
+]
+
+/**
+ * Ролі `TO` політик-викликачів без доказів; `undefined` — котрась роль не є ні
+ * роллю сесії, ні зовнішньою.
+ */
+function callerRoles(
+  callers: readonly Policy[]
+): Pick<PolicyFunction, "purposes" | "externalRoles"> | undefined {
   const purposes = new Set<GrantPurpose>()
   const external = new Set<string>()
-  for (const role of new Set(candidate.callers.flatMap((p) => p.roles))) {
+  for (const role of rolesOf(callers)) {
     const own = sessionPurposes(role)
-    if (
-      own === undefined ||
-      !readsKeys(role, candidate, candidates, tables) ||
-      !selectsTable(role, table, grants) ||
-      !usesSchema(role, table.schema, units)
-    ) {
-      return undefined
-    }
+    if (own === undefined) return undefined
     for (const p of own) purposes.add(p)
     if (isExternalRole(role)) external.add(role)
   }
@@ -1187,7 +1213,13 @@ export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
           (r) =>
             form.reasons.has(r) || (r === "policyRoles" && roles === undefined)
         )
-    result.refused.push(unit.identity)
+    result.refused.push({
+      identity: unit.identity,
+      ...((dimension ? undefined : callerRoles(candidate.callers)) ?? {
+        purposes: [],
+        externalRoles: [],
+      }),
+    })
     result.diagnostics.push(
       diagnostic("sql.policy-helper-correlated", unit.file, "", {
         schema: unit.schema,

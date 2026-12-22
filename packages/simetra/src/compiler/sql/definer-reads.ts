@@ -99,7 +99,7 @@ export function checkDefinerReads(
       functionIdentity(s.function.schema, s.function.name, [])
     )
   )
-  const absorbed = new Set(policies.refused)
+  const absorbed = new Set(policies.refused.map((r) => r.identity))
   const modules = closedModuleOwners(objects)
   const declarations = new Map(declared.map((d) => [d.unit, d.declaration]))
   const grants = grantFacts(units, parse)

@@ -7159,12 +7159,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "introspect.definer-foreign-grant": {
     en: (p) =>
-      `${p.function}: EXECUTE for ${p.role} cannot be a caller (${p.reason})`,
+      `${p.function}: the folder does not reproduce EXECUTE of ${p.role} (${p.reason})`,
     uk: (p) =>
-      `${p.function}: EXECUTE для ${p.role} не може бути викликачем (${p.reason})`,
+      `${p.function}: тека не відтворює EXECUTE ролі ${p.role} (${p.reason})`,
     hint: {
-      en: "The ACL of a declared function belongs to the platform, and membership of such a role in an API role would bypass the caller check. Revoke the grant in the database, or describe the access through callers.",
-      uk: "ACL задекларованої функції належить платформі, а членство такої ролі в ролі API обійшло б перевірку викликачів. Приберіть грант у базі або опишіть доступ викликачами.",
+      en: "Introspection writes nothing while the folder would silently take a privilege away. If the privilege comes from ALTER DEFAULT PRIVILEGES, revoke that default as the role that set it and introspect again: existing functions keep their EXECUTE, and the folder then names it with a GRANT. If the grant has WITH GRANT OPTION or another grantor, revoke it and grant EXECUTE as the owner without the option. If the role does not need the function, REVOKE EXECUTE ON FUNCTION … FROM the role.",
+      uk: "Прийом нічого не пише, доки тека мовчки забирала б право. Якщо право дали ALTER DEFAULT PRIVILEGES, відкличте це типове право від ролі, що його задала, і повторіть прийом: наявні функції свій EXECUTE збережуть, а тека назве його оператором GRANT. Якщо грант має WITH GRANT OPTION чи іншого грантора, відкличте його й видайте EXECUTE від власника без опції. Якщо роль функції не потребує — REVOKE EXECUTE ON FUNCTION … FROM цієї ролі.",
     },
   },
   "introspect.definer-callers-drift": {
