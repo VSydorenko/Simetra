@@ -63,7 +63,8 @@ export function defineInterfaceCode<Names extends InterfaceCodeNames>() {
           `No code is registered for "${name}" in ${kind}. ` +
             "Every name the metadata declares has one lazy import in defineInterfaceCode, and no other name has one. " +
             "Declare the name (an InterfaceComponent object, or project.interface.handlers, listViews or pages), " +
-            `regenerate interface-names.d.ts with "simetra compile --out <dir>" and register it under ${kind}. ` +
+            `regenerate interface-names.d.ts with "simetra compile --out <dir>" and register it under its list ` +
+            "(components, handlers, listViews or pages). " +
             "(ui.code-not-registered)"
         )
       }
