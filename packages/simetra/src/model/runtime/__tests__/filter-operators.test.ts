@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
+  attributeGroupable,
+  attributeSummable,
   fieldOrderRefusal,
   fieldOrderable,
   filterOperatorAllowed,
@@ -7,6 +9,7 @@ import {
   OPERATOR_REASONS,
   type FilterFieldType,
   type FilterOperator,
+  type LogicalType,
 } from "../.."
 
 /**
@@ -125,5 +128,49 @@ describe("filter operators by type", () => {
       equalityOnly: "equality-only",
       textOnly: "text-only",
     })
+  })
+})
+
+/** Що групується й що підсумовується (спека групування читання §5.1). */
+const AGGREGATES: Record<
+  LogicalType | "Raw",
+  { groupable: boolean; summable: boolean }
+> = {
+  String: { groupable: true, summable: false },
+  Text: { groupable: true, summable: false },
+  Integer: { groupable: true, summable: true },
+  SmallInt: { groupable: true, summable: true },
+  BigInt: { groupable: true, summable: true },
+  Numeric: { groupable: true, summable: true },
+  Boolean: { groupable: true, summable: false },
+  Date: { groupable: true, summable: false },
+  DateTime: { groupable: true, summable: false },
+  Ref: { groupable: true, summable: false },
+  UUID: { groupable: true, summable: false },
+  Bytes: { groupable: false, summable: false },
+  Json: { groupable: false, summable: false },
+  RichText: { groupable: false, summable: false },
+  Raw: { groupable: false, summable: false },
+}
+
+describe("grouping and summing by attribute", () => {
+  it.each(Object.entries(AGGREGATES) as [LogicalType | "Raw", object][])(
+    "%s",
+    (type, expected) => {
+      expect({
+        groupable: attributeGroupable({ type }),
+        summable: attributeSummable({ type }),
+      }).toStrictEqual(expected)
+      // Лінивість і масив відмовляють кожна окремо від типу.
+      expect(attributeGroupable({ type, load: "lazy" })).toBe(false)
+      expect(attributeSummable({ type, load: "lazy" })).toBe(false)
+      expect(attributeGroupable({ type, array: true })).toBe(false)
+      expect(attributeSummable({ type, array: true })).toBe(false)
+    }
+  )
+
+  it("refuses a field with no attribute: the key and the version", () => {
+    expect(attributeGroupable(undefined)).toBe(false)
+    expect(attributeSummable(undefined)).toBe(false)
   })
 })

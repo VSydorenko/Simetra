@@ -47,7 +47,10 @@ export interface JsonCommandResult {
   epoch: string | null
 }
 
-/** A read result for JSON: rows with `bigint` as decimal strings, or a count. */
+/**
+ * A read result for JSON: rows with `bigint` as decimal strings, a count or
+ * groups.
+ */
 export type JsonReadResult =
   | {
       rows: JsonRow[]
@@ -55,6 +58,13 @@ export type JsonReadResult =
       ownerVersion?: number
     }
   | ReadCount
+  | {
+      groups: {
+        key: JsonRow
+        count: number
+        sum?: Record<string, string | null>
+      }[]
+    }
 
 /**
  * Помилка інструмента даних: код T3 і `requestId` виклику — той самий, що в
@@ -68,7 +78,7 @@ export type DataReadData = JsonReadResult | DataError
 export type DataCommandData = { result: JsonCommandResult } | DataError
 
 /**
- * Зведення результату даних для тексту MCP і CLI: кількість рядків чи змін
+ * Зведення результату даних для тексту MCP і CLI: кількість рядків, груп чи змін
  * або код помилки T3 з причиною — повні дані йдуть у структурований вивід.
  */
 export function summarizeData(
@@ -81,6 +91,7 @@ export function summarizeData(
   if ("count" in data)
     return `${name}: ${data.capped === true ? "over " : ""}${count(data.count, "row")} counted`
   if ("rows" in data) return `${name}: ${count(data.rows.length, "row")}`
+  if ("groups" in data) return `${name}: ${count(data.groups.length, "group")}`
   // Id нового рядка людина бачить у тексті: його могли згенерувати designer
   // чи T3 (корінь скоупу), і без нього наступна команда над рядком неможлива.
   const created = data.result.changes
@@ -345,7 +356,7 @@ async function onRuntime<D>(
 export const dataReadTool = defineTool({
   name: "data-read",
   description:
-    "Reads rows under RLS as the user given by --as: a card by id, a page by filter tree (where, orderBy, offset, limit up to 200) or a capped count. A card may carry its tabular sections; a card or a page may include the target rows of Ref attributes. A tabular section reads as the lines of one owner (with ownerVersion), a page or a count. BigInt values come as decimal strings. A runtime error comes as data.error with a code.",
+    "Reads rows under RLS as the user given by --as: a card by id, a page by filter tree (where, orderBy, offset, limit up to 200) or a capped count. A card may carry its tabular sections; a card or a page may include the target rows of Ref attributes. A tabular section reads as the lines of one owner (with ownerVersion), a page or a count. An accumulation register reads as a page or a count with `register` and `source`: 'movements', { virtualTable: 'balance', at?, recorder?: { object, id }, inclusive? } or { virtualTable: 'balanceAndTurnovers' | 'turnovers', from, to } (moments are ISO with a time zone; null from or to is an open bound). `groupBy` with optional `sum`, over an object or a register source, returns whole groups or is refused with too-many-groups (no order, offset or limit; `groupBy: []` is one total row); groups cover all visible tenants, and sums over movements ignore the movement kind sign and `active` (use a virtual table for balances). BigInt values come as decimal strings. A runtime error comes as data.error with a code.",
   input: z.strictObject({ query: readQuerySchema }),
   files: "read",
   database: "none",

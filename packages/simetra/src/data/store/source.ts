@@ -51,11 +51,17 @@ import { notSent } from "./write-fate"
 const BATCH_ABORTED = "batch-aborted"
 const BATCH_BUDGET = "batch-budget"
 
-/** A logical read the core sends: every form but the counts. */
-export type RowsQuery = Exclude<ReadQuery, { count: true }>
+/** A logical read the core sends: every form but the counts and the groups. */
+export type RowsQuery = Exclude<
+  ReadQuery,
+  { count: true } | { groupBy: unknown }
+>
 
-/** A page of a register source: a register read form but the count. */
-export type RegisterPageQuery = Exclude<RegisterReadQuery, { count: true }>
+/** A page of a register source: a register read form but the count and groups. */
+export type RegisterPageQuery = Exclude<
+  RegisterReadQuery,
+  { count: true } | { groupBy: unknown }
+>
 
 /**
  * The refusal of a read the limiter never started: it was queued or asked

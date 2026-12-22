@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import {
   CommandFailure,
   catalogIndex,
@@ -36,6 +36,7 @@ import {
   BATCH_RETRY_PAUSE_MS,
   type CorePart,
   type CoreSource,
+  type RegisterPageQuery,
   type RowsQuery,
   type ReadLimiter,
   type ServerPort,
@@ -2039,5 +2040,18 @@ describe("CoreSource: the result part of a register page", () => {
         .flatMap(([wires]) => wires)
         .map((wire) => wire.type === "query" && wire.query)
     ).toMatchObject([{ register: hours.id }])
+  })
+})
+
+describe("queries of the core", () => {
+  // Порожнє перетинання, а не `not.toExtend`: на об'єднанні той проходить завжди.
+  it("RowsQuery has no groups form", () => {
+    expectTypeOf<Extract<RowsQuery, { groupBy: unknown }>>().toBeNever()
+    expectTypeOf<RowsQuery>().not.toBeNever()
+  })
+
+  it("RegisterPageQuery has no groups form", () => {
+    expectTypeOf<Extract<RegisterPageQuery, { groupBy: unknown }>>().toBeNever()
+    expectTypeOf<RegisterPageQuery>().not.toBeNever()
   })
 })

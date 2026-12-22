@@ -61,6 +61,8 @@ export const LIMIT_REASONS = {
   batchTooLarge: "batch-too-large",
   /** A tabular section array longer than `TABULAR_LINES_MAX`. */
   tabularTooLarge: "tabular-too-large",
+  /** A read with `groupBy` over `READ_GROUPS_MAX` groups. */
+  tooManyGroups: "too-many-groups",
   /** A value over its attribute's `maxBytes`. */
   tooLarge: "too-large",
   /** A request body over `PAYLOAD_MAX_BYTES`. */
