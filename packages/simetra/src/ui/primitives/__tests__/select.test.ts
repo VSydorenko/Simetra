@@ -30,6 +30,7 @@ function mount(initial: string | null = "Open", name?: string) {
       createElement(Field, {
         label: "Status",
         error: "Wrong",
+        labelBy: "id",
         children: (control) =>
           createElement(Select, {
             ...control,
@@ -97,6 +98,52 @@ describe("Select", () => {
     expect(o.trigger.textContent).toBe("closed")
     await waitFor(() => expect(popup()).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(o.trigger))
+  })
+
+  // Рідний `<select>` на чинному значенні мовчить; інакше картка без змін
+  // стала б чернеткою. Кожен випадок спершу доводить, що дія доходить.
+  it.each<[string, string | null, string, string | null]>([
+    ["the current value", "Open", "open", "Closed"],
+    ["the empty choice over null", null, "none", "Open"],
+  ])(
+    "writes nothing when Enter confirms %s",
+    async (_, value, label, other) => {
+      const o = mount(value)
+      act(() => o.trigger.focus())
+      await pressKey(o.trigger)
+      await enter(option(label))
+      await waitFor(() => expect(popup()).toBeNull())
+      expect(o.onChange).not.toHaveBeenCalled()
+      await pressKey(o.trigger)
+      await enter(option(other!.toLowerCase()))
+      expect(o.onChange.mock.calls).toEqual([[other]])
+    }
+  )
+
+  it("writes nothing when a typed letter finds the current value on the closed list", async () => {
+    const type = async (o: ReturnType<typeof mount>, key: string) => {
+      act(() => o.trigger.focus())
+      // Пункти закритого списку Base UI монтує після фокусу.
+      await waitFor(() =>
+        expect(document.querySelector("[role=option]")).not.toBeNull()
+      )
+      await act(async () => void fireEvent.keyDown(o.trigger, { key }))
+    }
+    const same = mount("Closed")
+    await type(same, "c")
+    expect(same.onChange).not.toHaveBeenCalled()
+    cleanup()
+    const other = mount("Open")
+    await type(other, "c")
+    expect(other.onChange.mock.calls).toEqual([["Closed"]])
+    expect(popup()).toBeNull()
+  })
+
+  it("does not open on a press of its label", async () => {
+    mount()
+    // jsdom, як і браузер, передає натиск підпису з `for` на кнопку.
+    await act(async () => void fireEvent.click(screen.getByText("Status")))
+    expect(popup()).toBeNull()
   })
 
   it("returns the focus to the trigger on Escape and writes nothing", async () => {
@@ -188,7 +235,13 @@ describe("Select", () => {
 
   it("sends its value with a form, as a native select does", () => {
     const data = (o: ReturnType<typeof mount>) => [...new FormData(o.form)]
-    expect(data(mount("Closed", "status"))).toEqual([["status", "Closed"]])
+    const chosen = mount("Closed", "status")
+    expect(data(chosen)).toEqual([["status", "Closed"]])
+    // Один елемент, а не список однойменних.
+    expect(chosen.form.elements.namedItem("status")).toMatchObject({
+      tagName: "INPUT",
+      value: "Closed",
+    })
     cleanup()
     expect(data(mount(null, "status"))).toEqual([["status", ""]])
   })

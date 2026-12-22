@@ -236,18 +236,19 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     ["Boolean", { type: "Boolean" }, "switch", true],
     ["перерахування", { type: "Ref", enumValues: ENUM }, "combobox", "Open"],
   ])(
-    "%s: підпис і відмова зв'язані з елементом, що несе data-field і name",
+    "%s: підпис і відмова зв'язані з елементом, що несе data-field; name — один на поле",
     (_, overrides, role, value) => {
       render(
         createElement(
           "div",
           null,
-          createElement("label", { htmlFor: "x" }, "Name"),
+          createElement("p", { id: "label" }, "Name"),
           createElement(FieldEditor, {
             attribute: attr(overrides),
             value,
             onChange: () => {},
             id: "x",
+            "aria-labelledby": "label",
             "aria-describedby": "why",
             "aria-invalid": true,
           }),
@@ -259,7 +260,8 @@ describe("FieldEditor — редагування за таблицею §5.3", (
         description: "Refused",
       })
       expect(element.getAttribute("aria-invalid")).toBe("true")
-      expect(element.getAttribute("name")).toBe("f")
+      expect(element.id).toBe("x")
+      expect(document.querySelectorAll('[name="f"]')).toHaveLength(1)
       expect([...document.querySelectorAll("[data-field]")]).toEqual([element])
     }
   )

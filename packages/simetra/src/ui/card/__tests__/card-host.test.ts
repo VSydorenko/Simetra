@@ -496,6 +496,36 @@ describe("CardHost — показ", () => {
     expect(table.textContent).not.toContain(owner)
   })
 
+  it("підтверджене чинне значення переліку — не правка: «Зберегти» вимкнено", async () => {
+    const o = await opened()
+    const trigger = slot(o.c, "status").querySelector("[role=combobox]")!
+    const options = () => [...document.querySelectorAll("[role=option]")]
+    const pick = async (same: boolean) => {
+      await act(async () => void fireEvent.click(trigger, { detail: 0 }))
+      const item = options().find(
+        (i) => (i.textContent === trigger.textContent) === same
+      )!
+      await act(async () => void fireEvent.keyDown(item, { key: "Enter" }))
+    }
+    await pick(true)
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
+    expect(o.blocks.at(-1)).toBe(false)
+    // Контроль: інший пункт — правка.
+    await pick(false)
+    expect(button(o.c, "action.save")?.disabled).toBe(false)
+  })
+
+  it("натиск підпису не відкриває списку переліку", async () => {
+    const o = await opened()
+    const field = slot(o.c, "status")
+    await act(async () => void fireEvent.click(field.querySelector("label")!))
+    const trigger = field.querySelector("[role=combobox]")!
+    expect(trigger.getAttribute("aria-expanded")).toBe("false")
+    // Контроль: натиск самої кнопки відкриває.
+    await act(async () => void fireEvent.click(trigger, { detail: 0 }))
+    expect(trigger.getAttribute("aria-expanded")).toBe("true")
+  })
+
   it("editable = false (поле шапки застаріле) — поля лише для показу", async () => {
     const o = await opened()
     expect(input(o.c, "title")).not.toBeNull()

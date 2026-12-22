@@ -3,6 +3,7 @@ export {
   FieldEditor,
   FieldView,
   isEditableType,
+  labelBy,
   type FieldEditorProps,
   type FieldViewProps,
 } from "./field"

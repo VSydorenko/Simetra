@@ -45,15 +45,19 @@ export function Select(props: SelectProps): ReactElement {
     {
       id,
       value,
-      // Ім'я й тут: прихований input Base UI несе значення у форму, як ніс
-      // рідний `<select>`.
+      // Ім'я лише тут: його дістає прихований input Base UI, тож форма має
+      // один елемент зі значенням, як із рідним `<select>`.
       name,
       disabled,
-      onValueChange: (next) => onChange(next),
+      // Base UI кличе й тоді, коли підтверджено чинний пункт. Рідний
+      // `<select>` тут мовчить, а чернетка записала б правку без зміни.
+      onValueChange: (next) => {
+        if (next !== value) onChange(next)
+      },
     },
     createElement(
       BaseSelect.Trigger,
-      { ...trigger, name, className: "simetra-select" },
+      { ...trigger, className: "simetra-select" },
       // Текст дає наш рендер, а не сховище Base UI: воно дістає значення лише
       // ефектом після коміту, і один коміт показував би старий вибір.
       createElement(

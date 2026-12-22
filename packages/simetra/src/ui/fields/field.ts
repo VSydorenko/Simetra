@@ -67,6 +67,14 @@ export function isEditableType(attribute: CatalogEntryAttribute): boolean {
   return kind !== "object" && kind !== "uuid" && kind !== "unsupported"
 }
 
+/**
+ * How a label names the editor of the attribute: the list of an enumeration
+ * opens on a press, so its label only names it.
+ */
+export function labelBy(attribute: CatalogEntryAttribute): "for" | "id" {
+  return fieldKind(attribute) === "enum" ? "id" : "for"
+}
+
 export interface FieldViewProps {
   attribute: CatalogEntryAttribute
   /** A logical value of the row, as the store holds it. */
@@ -109,8 +117,10 @@ export function FieldView({
 }
 
 /**
- * `id`, `aria-describedby` and `aria-invalid` go to the control itself: a
- * `<label for>` names it, and the refusal beside it describes it.
+ * `id` and the `aria-*` properties go to the control itself. A `<label for>`
+ * names it; name an enumeration through `aria-labelledby` instead, because a
+ * press on a `for` label opens its list. `name` of an enumeration stands on
+ * the hidden input that carries the value into a form.
  */
 export interface FieldEditorProps extends FieldControl {
   attribute: CatalogEntryAttribute
@@ -192,6 +202,7 @@ export function FieldEditor({
   }
   const common = {
     id: control.id,
+    "aria-labelledby": control["aria-labelledby"],
     "aria-describedby": control["aria-describedby"],
     "aria-invalid": control["aria-invalid"],
     name: attribute.name,

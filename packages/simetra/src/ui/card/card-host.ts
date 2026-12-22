@@ -13,6 +13,7 @@ import {
   FieldView,
   cardFields,
   isEditableType,
+  labelBy,
   type FieldColumn,
 } from "../fields"
 import {
@@ -112,6 +113,7 @@ function Field(props: {
     { "data-field-slot": name },
     createElement(FieldFrame, {
       label: title(`catalog.${object}.${name}`, attribute.title, name),
+      labelBy: labelBy(attribute),
       // Біля поля — його відмова: кодек T0 чи `command.invalid` з `path`.
       error:
         error === undefined
