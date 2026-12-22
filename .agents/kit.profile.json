@@ -43,6 +43,7 @@
     "docs": "docs",
     "glossary": "docs/GLOSSARY.md",
     "adr": "docs/adr",
+    "architecture": "docs/architecture",
     "skills": [".agents/skills", "packages/*/skills"],
     "anchors": {
       "include": [
@@ -84,6 +85,9 @@
       ".agents/skills/*/SKILL.md",
       "packages/*/README.md"
     ]
+  },
+  "private": {
+    "kept": ["simetra-private"]
   },
   "format": {
     "check": ["pnpm", "exec", "prettier", "--check"]
