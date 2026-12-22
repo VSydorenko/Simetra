@@ -305,7 +305,7 @@ const listQuerySchema = z
   })
   .meta({
     description:
-      "A page of rows without lazy attributes. The key sorts last; past the offset limit continue with a `where` on the key.",
+      "A page of rows without lazy attributes. The key sorts last; past the offset limit sort by the key alone and continue with a `where` on it.",
   })
 const countQuerySchema = z
   .strictObject({
