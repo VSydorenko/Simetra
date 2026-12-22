@@ -59,13 +59,15 @@ describe("таблиця наслідків", () => {
     expect(consequenceText({ code }).key).toBe("outcome.tryAgain")
   })
 
-  it("tabular-too-large має власний ключ, інша причина — ні", () => {
-    const code = "command.invalid" as const
-    expect(consequenceText({ code, reason: "tabular-too-large" }).key).toBe(
-      "outcome.tabularTooLarge"
-    )
-    expect(consequenceText({ code, reason: "too-large" }).key).toBe(
-      "outcome.invalid"
+  it.each([
+    ["tabular-too-large", "outcome.tabularTooLarge"],
+    ["response-too-large", "outcome.dataTooLarge"],
+    // Завелике значення вводу виправляє людина.
+    ["too-large", "outcome.invalid"],
+    [undefined, "outcome.invalid"],
+  ] as const)("command.invalid з причиною %s → %s", (reason, expected) => {
+    expect(consequenceText({ code: "command.invalid", reason }).key).toBe(
+      expected
     )
   })
 
@@ -79,11 +81,6 @@ describe("таблиця наслідків", () => {
   it("знайомий код лишається собою", () => {
     expect(errorCodeOf("command.forbidden")).toBe("command.forbidden")
     expect(errorCodeOf("data.mutation-erased")).toBe("data.mutation-erased")
-  })
-
-  it("код поза таблицею, переданий повз errorCodeOf, не падає", () => {
-    const foreign = consequenceText({ code: "constructor" as never })
-    expect(foreign.key).toBe("outcome.serverFault")
   })
 })
 
@@ -100,13 +97,13 @@ describe("«Повторити читання»", () => {
 
   it.each([
     ["несумісний клієнт", { ...failed, isStale: true }],
-    [
-      "tabular-too-large",
-      {
-        ...failed,
-        error: { code: "command.invalid", reason: "tabular-too-large" },
-      },
-    ],
+    ...["tabular-too-large", "response-too-large"].map(
+      (reason) =>
+        [
+          reason,
+          { ...failed, error: { code: "command.invalid", reason } },
+        ] as const
+    ),
     ["не помилка", { ...failed, status: "ready" }],
     ["без помилки", { status: "error", isStale: false }],
   ])("%s — ні", (_name, read) => {

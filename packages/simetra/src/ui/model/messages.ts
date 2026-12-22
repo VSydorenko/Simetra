@@ -51,6 +51,7 @@ export const en = {
     "Some values are not accepted. Correct them and try again.",
   "outcome.tabularTooLarge":
     "This table has too many lines to be handled here.",
+  "outcome.dataTooLarge": "This data is too large to be shown here.",
   "outcome.constraint":
     "The values break a data rule, such as a duplicate or a missing value. Correct them and try again.",
   "outcome.rejected":
@@ -128,6 +129,7 @@ export const uk: Record<MessageKey, string> = {
   "outcome.invalid":
     "Деякі значення не приймаються. Виправте їх і спробуйте ще раз.",
   "outcome.tabularTooLarge": "У цій таблиці забагато рядків для обробки.",
+  "outcome.dataTooLarge": "Ці дані завеликі, щоб показати їх тут.",
   "outcome.constraint":
     "Значення порушують правило даних: наприклад, повтор або пропущене значення. Виправте їх і спробуйте ще раз.",
   "outcome.rejected":

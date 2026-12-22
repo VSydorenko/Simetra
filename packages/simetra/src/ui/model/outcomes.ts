@@ -72,30 +72,46 @@ export function errorCodeOf(value: unknown): CommandErrorCode | DataStateCode {
     : "command.internal"
 }
 
+// Дві причини розміру того самого коду, у яких ввід не винен: порада коду
+// «виправте значення» людині нічого не дала б.
+const SIZE_OUTCOMES = new Map<string | undefined, OutcomeKey>([
+  ["tabular-too-large", "outcome.tabularTooLarge"],
+  ["response-too-large", "outcome.dataTooLarge"],
+])
+
 /**
- * Whether the refusal says a tabular section is over `TABULAR_LINES_MAX`: the
- * server does not cut it but refuses, so reading again gives the same.
+ * The text of a refusal over a size limit, when it is one. The server does not
+ * cut the data but refuses, so reading again gives the same.
  */
+function sizeOutcome(error: {
+  readonly code: string
+  readonly reason?: string
+}): OutcomeKey | undefined {
+  return error.code === "command.invalid"
+    ? SIZE_OUTCOMES.get(error.reason)
+    : undefined
+}
+
+/** Whether the refusal says a tabular section is over `TABULAR_LINES_MAX`. */
 export function isTabularTooLarge(error: {
   readonly code: string
   readonly reason?: string
 }): boolean {
-  return (
-    error.code === "command.invalid" && error.reason === "tabular-too-large"
-  )
+  return sizeOutcome(error) === "outcome.tabularTooLarge"
 }
 
 function codeOutcome(error: {
   readonly code: CommandErrorCode | DataErrorCode
   readonly reason?: string
 }): OutcomeKey {
+  const size = sizeOutcome(error)
+  if (size !== undefined) return size
   const { code } = error
-  if (isTabularTooLarge(error)) return "outcome.tabularTooLarge"
-  if (Object.hasOwn(OUTCOMES, code))
-    return OUTCOMES[code as keyof typeof OUTCOMES]
   // Поза таблицею за типом — лише код викликача; незнайомий рядок із мережі
   // звужує `errorCodeOf`.
-  return code.startsWith("data.") ? CALLER_OUTCOME : OUTCOMES[errorCodeOf(code)]
+  return Object.hasOwn(OUTCOMES, code)
+    ? OUTCOMES[code as keyof typeof OUTCOMES]
+    : CALLER_OUTCOME
 }
 
 /**
@@ -121,8 +137,8 @@ export function consequenceText(error: {
 
 /**
  * Whether a failed read offers «Retry», alike for a card and a list: an
- * incompatible client (`isStale`) reads nothing, and a tabular section over the
- * limit reads the same again.
+ * incompatible client (`isStale`) reads nothing, and data over a size limit
+ * reads the same again.
  */
 export function offersReadRetry(read: {
   readonly status: string
@@ -133,6 +149,6 @@ export function offersReadRetry(read: {
     read.status === "error" &&
     read.error !== undefined &&
     !read.isStale &&
-    !isTabularTooLarge(read.error)
+    sizeOutcome(read.error) === undefined
   )
 }
