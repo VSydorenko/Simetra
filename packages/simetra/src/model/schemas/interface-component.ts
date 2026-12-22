@@ -50,9 +50,13 @@ export const interfaceComponentReadQuerySchema = z.strictObject({
  * скоупу й фізичного імені немає.
  */
 export const interfaceComponentSchema = z.strictObject({
-  ...z
-    .object(objectHeaderShape)
-    .omit({ schema: true, scope: true, physicalName: true }).shape,
+  ...z.object(objectHeaderShape).omit({
+    schema: true,
+    scope: true,
+    physicalName: true,
+    // Опис цих видів не читає ніхто: розділ каталогу й кодоген його не беруть.
+    description: true,
+  }).shape,
   kind: z
     .literal("InterfaceComponent")
     .meta({ description: "Metadata kind; always InterfaceComponent." }),

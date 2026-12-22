@@ -437,6 +437,7 @@ describe("expectedValues of an update", () => {
   const MAX = 8
   const noteCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
     format: 1,
+    sortLanguage: "en-US",
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",

@@ -77,8 +77,9 @@ describe("customTableSchema", () => {
     expect(res.success).toBe(true)
   })
 
-  // Ціль FK (спека прав §4.7): колонки `CustomTable`, ключ таблиці виду або зовнішня
-  // таблиця; змішана форма й невідомий ключ — відмова схеми.
+  // Ціль FK (`docs/architecture/rights.md` «Обсяг: власність, контейнер,
+  // вимір»): колонки `CustomTable`, ключ таблиці виду або зовнішня таблиця;
+  // змішана форма й невідомий ключ — відмова схеми.
   it.each([
     [{ object: { kind: "CustomTable", name: "P" }, columns: ["id"] }, true],
     [{ object: { kind: "Catalog", name: "P" }, key: "ref" }, true],

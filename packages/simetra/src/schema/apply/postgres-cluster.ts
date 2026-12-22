@@ -6,10 +6,7 @@ import {
   quoteIdent,
 } from "simetra/model"
 import type { DbConnection, EngineDiagnostic } from "../engine"
-import {
-  PROVIDER_DATABASE_LOCALES,
-  PROVIDER_SHADOW_TEMPLATES,
-} from "../engine/provider/presets"
+import { PROVIDER_SHADOW_TEMPLATES } from "../engine/provider/presets"
 import { applyDiagnostic } from "./diagnostic"
 import { CLUSTER_ADVISORY_LOCK } from "./execute"
 import { PLPGSQL_CHECK } from "./function-checks"
@@ -49,6 +46,8 @@ export interface PostgresClusterSet {
   template: string
   /** The target database. */
   database: string
+  /** The ICU language of the target database and of the template. */
+  sortLanguage: string
   /**
    * The identity table of the profile (`PROVIDER_IDENTITY_SOURCES`): the owner
    * gets `USAGE` on its schema and `TRIGGER, REFERENCES` on the table only.
@@ -92,9 +91,13 @@ export type PostgresClusterResult =
 
 /**
  * The names of the postgres profile for the target database `database`, taken
- * from the T0/T2 data (spec of the profile §3.1).
+ * from the T0/T2 data (spec of the profile §3.1), with the sort language of
+ * the project (`sortLanguageOf`).
  */
-export function postgresClusterSet(database: string): PostgresClusterSet {
+export function postgresClusterSet(
+  database: string,
+  sortLanguage: string
+): PostgresClusterSet {
   const [auth] = PROVIDER_LOGIN_ROLES
   if (auth === undefined)
     throw new Error("the platform data has no auth login role")
@@ -106,6 +109,7 @@ export function postgresClusterSet(database: string): PostgresClusterSet {
     auth,
     template: PROVIDER_SHADOW_TEMPLATES,
     database,
+    sortLanguage,
     identity: PROVIDER_IDENTITY_SOURCES.table,
   }
 }
@@ -311,9 +315,9 @@ export interface DatabaseRow extends TemplateRow {
   icuRules: string | null
 }
 
-// Колляція баз, які створює `roles`: одне джерело для `CREATE DATABASE` і
-// звірки наявних
-const DATABASE_LOCALE = PROVIDER_DATABASE_LOCALES
+// Провайдер локалі баз, які створює `roles`: лише ICU сортує як колатор
+// клієнта. Мову дає проєкт
+const LOCALE_PROVIDER = "icu"
 const localeName = (provider: string, locale: string) => `${provider} ${locale}`
 
 /**
@@ -323,16 +327,25 @@ const localeName = (provider: string, locale: string) => `${provider} ${locale}`
  * теж міняють порядок: та сама локаль з ними сортує не як колатор клієнта.
  */
 export function databaseLocaleViolation(
-  found: Pick<DatabaseRow, "localeProvider" | "locale" | "icuRules">
+  found: Pick<DatabaseRow, "localeProvider" | "locale" | "icuRules">,
+  sortLanguage: string
 ): string | undefined {
   const name = localeName(found.localeProvider, found.locale)
-  if (
-    found.localeProvider !== DATABASE_LOCALE.provider ||
-    found.locale !== DATABASE_LOCALE.locale
-  )
+  if (found.localeProvider !== LOCALE_PROVIDER || found.locale !== sortLanguage)
     return name
   return found.icuRules === null ? undefined : `${name} with ICU rules`
 }
+
+/**
+ * Параметр підказки: мова, яку можна вписати в `sortLanguage`, щоб проєкт
+ * збігся з наявною базою. Базі не з ICU чи з правилами ICU не допоможе жодна.
+ */
+const databaseLanguage = (
+  found: Pick<DatabaseRow, "localeProvider" | "locale" | "icuRules">
+): { databaseLanguage?: string } =>
+  found.localeProvider === LOCALE_PROVIDER && found.icuRules === null
+    ? { databaseLanguage: found.locale }
+    : {}
 
 /**
  * Стан шаблону: `sealed` — довірений без з'єднання (його вміст міг змінити
@@ -471,13 +484,34 @@ export async function readExtensionAvailable(
   return row?.available === true
 }
 
+/**
+ * Whether the server has an ICU collation of exactly this language. Without it
+ * `CREATE DATABASE` only warns (`icu_validation_level`) and sorts by the root
+ * order. The collations that initdb imports are the same in every database.
+ */
+export async function readSortLanguageAvailable(
+  tx: ApplyTransaction,
+  language: string
+): Promise<boolean> {
+  const [row] = await tx.query<{ available: boolean }>(
+    [
+      "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_collation c",
+      "  WHERE c.collprovider = 'i' AND c.colllocale = $1::text",
+      "    AND c.collnamespace = 'pg_catalog'::pg_catalog.regnamespace) AS available",
+    ].join("\n"),
+    [language]
+  )
+  return row?.available === true
+}
+
 // Колляцію задають лише від `template0`: інший шаблон несе свою, і Postgres
 // відхилив би несумісну
-const CREATE_DATABASE_OPTIONS = [
-  `TEMPLATE ${q("template0")}`,
-  `LOCALE_PROVIDER ${DATABASE_LOCALE.provider}`,
-  `ICU_LOCALE ${literal(DATABASE_LOCALE.locale)}`,
-].join(" ")
+const createDatabaseOptions = (sortLanguage: string): string =>
+  [
+    `TEMPLATE ${q("template0")}`,
+    `LOCALE_PROVIDER ${LOCALE_PROVIDER}`,
+    `ICU_LOCALE ${literal(sortLanguage)}`,
+  ].join(" ")
 
 interface DatabaseFacts {
   extensionsSchema: boolean
@@ -710,6 +744,32 @@ async function readDatabases(
   return new Map(rows.map((r) => [r.name, r]))
 }
 
+/**
+ * The refusal of `plan` when the current database sorts by another language
+ * than the project: `apply` would pass, and the client would then order rows
+ * unlike the database. The same check as in `roles`.
+ */
+export async function currentDatabaseLocaleRefusal(
+  tx: ApplyTransaction,
+  sortLanguage: string
+): Promise<EngineDiagnostic | undefined> {
+  const [current] = await tx.query<{ name: string }>(
+    "SELECT pg_catalog.current_database()::text AS name"
+  )
+  if (current === undefined) throw new Error("current_database returned no row")
+  const row = (await readDatabases(tx, [current.name])).get(current.name)
+  if (row === undefined) throw new Error("pg_database has no current database")
+  const actual = databaseLocaleViolation(row, sortLanguage)
+  return actual === undefined
+    ? undefined
+    : applyDiagnostic("plan.database-locale", "error", {
+        database: current.name,
+        expected: localeName(LOCALE_PROVIDER, sortLanguage),
+        actual,
+        ...databaseLanguage(row),
+      })
+}
+
 /** Знімок фази читання, за яким діє фаза запису. */
 interface Snapshot {
   roles: ReadonlySet<string>
@@ -841,21 +901,30 @@ async function readPhase(
     [set.template, "template"],
   ] as const) {
     const row = databases.get(name)
-    const actual = row && databaseLocaleViolation(row)
-    if (actual !== undefined)
+    const actual = row && databaseLocaleViolation(row, set.sortLanguage)
+    if (row !== undefined && actual !== undefined)
       refusal.push(
         applyDiagnostic("roles.database-locale", "error", {
           database: name,
           kind,
-          expected: localeName(
-            DATABASE_LOCALE.provider,
-            DATABASE_LOCALE.locale
-          ),
+          expected: localeName(LOCALE_PROVIDER, set.sortLanguage),
           actual,
+          ...databaseLanguage(row),
         })
       )
   }
   const template = templateState(databases.get(set.template))
+  // Невідому мову Postgres лише попереджає, тож до створення бази її шукають
+  // серед колляцій сервера; наявну базу вже звірено вище
+  if (
+    (targetRow === undefined || template.state === "absent") &&
+    !(await readSortLanguageAvailable(maintenance, set.sortLanguage))
+  )
+    refusal.push(
+      applyDiagnostic("roles.sort-language-unavailable", "error", {
+        language: set.sortLanguage,
+      })
+    )
   if (template.state === "unsafe")
     refusal.push(
       applyDiagnostic("roles.unsafe-template", "error", {
@@ -1120,7 +1189,7 @@ async function writePhase(
   else {
     await dbs.statement(
       conns.maintenance,
-      `CREATE DATABASE ${q(set.database)} OWNER ${q(set.owner)} ${CREATE_DATABASE_OPTIONS}`
+      `CREATE DATABASE ${q(set.database)} OWNER ${q(set.owner)} ${createDatabaseOptions(set.sortLanguage)}`
     )
     created.push(set.database)
   }
@@ -1176,7 +1245,7 @@ async function writePhase(
     if (snapshot.template === "absent") {
       await dbs.statement(
         conns.maintenance,
-        `CREATE DATABASE ${q(set.template)} ${CREATE_DATABASE_OPTIONS}`
+        `CREATE DATABASE ${q(set.template)} ${createDatabaseOptions(set.sortLanguage)}`
       )
       created.push(set.template)
     } else present.push(set.template)

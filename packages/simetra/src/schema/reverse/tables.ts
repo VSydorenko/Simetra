@@ -25,7 +25,9 @@ export interface TableNames {
 
 /**
  * Основна таблиця збереженого об'єкта виду: FK на неї називає форму ключа, а
- * не колонки (спека прав §4.7). `keys` — фізичні колонки цілі (`columnsKey`) → форма.
+ * не колонки (`docs/architecture/rights.md`
+ * «Обсяг: власність, контейнер, вимір»). `keys` — фізичні колонки цілі
+ * (`columnsKey`) → форма.
  */
 export interface KindTableNames {
   kind: string

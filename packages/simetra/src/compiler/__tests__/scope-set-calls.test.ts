@@ -19,12 +19,13 @@ import {
 import { customTable, uuid } from "./helpers"
 
 /*
- * Р-F1-10 (спека прав §5.3): SQL застосунку кличе дослівну функцію множини
- * виду лише через обгортку `simetra.rights_scope_set` — закріплення скоупу й
- * знімок актора звужують лише її. Кожна форма — прямий виклик дає
- * `sql.scope-set-direct-call`, той самий SQL через обгортку — без помилок.
- * Три судді: голови (`Walk.call`), одиниці-вирази (`expressionCallProblem`) і
- * решта тіл, борг включно (`checkScopeSetCalls`).
+ * Р-F1-10 (`docs/architecture/application-sql.md` «Виклики функцій платформи»):
+ * SQL застосунку кличе дослівну функцію множини виду лише через обгортку
+ * `simetra.rights_scope_set` — закріплення скоупу й знімок актора звужують лише
+ * її. Кожна форма — прямий виклик дає `sql.scope-set-direct-call`, той самий
+ * SQL через обгортку — без помилок. Три судді: голови (`Walk.call`),
+ * одиниці-вирази (`expressionCallProblem`) і решта тіл, борг включно
+ * (`checkScopeSetCalls`).
  */
 
 const SHARED = "sql/public/shared.sql"

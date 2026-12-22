@@ -6,11 +6,11 @@ import { objectHeaderShape } from "./object-header"
 import { appSchemaNameSchema } from "./pg-schema"
 
 /**
- * Кастомна дія об'єкта (спека прав §3): елемент з `id` і `name`, але без
- * `physicalName` — у даних дію називає її UUID, а не ім'я. `dml` не
- * оголошується: компілятор виводить його з того, чи є що писати, тож
- * оголошення не може розійтися з ефектами. `title`/`description` відкладено
- * до споживача (П4).
+ * Кастомна дія об'єкта (`docs/architecture/rights.md` «Словник дій і граф
+ * вимог»): елемент з `id` і `name`, але без `physicalName` — у даних дію
+ * називає її UUID, а не ім'я. `dml` не оголошується: компілятор виводить його з
+ * того, чи є що писати, тож оголошення не може розійтися з ефектами.
+ * `title`/`description` відкладено до споживача (П4).
  */
 export const customActionSchema = z.strictObject({
   // Як у реквізиту: обов'язковість id дає стадія 2.
@@ -55,10 +55,11 @@ export const customActionsSchema = z
   })
 
 /**
- * Носій прав (Рх21): реквізит самого об'єкта або шлях з двох кроків —
- * посилання в межах скоупу й реквізит його цілі. Довших шляхів немає:
- * кожен крок — це з'єднання в політиці рядка, а один крок покриває
- * «коментар задачі належить виконавцю задачі».
+ * Носій прав (`docs/architecture/rights.md` «Обсяг: власність, контейнер,
+ * вимір»): реквізит самого об'єкта або шлях з двох кроків — посилання в межах
+ * скоупу й реквізит його цілі. Довших шляхів немає: кожен крок — це з'єднання в
+ * політиці рядка, а один крок покриває «коментар задачі належить виконавцю
+ * задачі».
  */
 export const rightsCarrierSchema = z
   .union([elementNameSchema, z.tuple([elementNameSchema, elementNameSchema])])
@@ -79,14 +80,18 @@ export const containerBindingSchema = elementNameSchema.meta({
     "Attribute of this object that binds a row to its rights container, or to an object bound to one (a chain of bindings).",
 })
 
-/** Власники рядка (спека прав §4.2): порожній перелік — це відсутність поля. */
+/**
+ * Власники рядка (`docs/architecture/rights.md` «Обсяг: власність, контейнер,
+ * вимір»): порожній перелік — це відсутність поля.
+ */
 export const ownershipSchema = z.array(rightsCarrierSchema).min(1)
 
 /**
- * Вимір доступу проєкту (спека прав §4.4): скоуплений довідник значень і
- * джерело значень користувача — таблиця зв'язку чи дослівна функція. Вимір —
- * елемент проєкту з UUID, бо обсяг гранту називає його id, а ім'я може
- * змінитися. `title`/`description` відкладено до споживача (П4).
+ * Вимір доступу проєкту (`docs/architecture/rights.md` «Обсяг: власність,
+ * контейнер, вимір»): скоуплений довідник значень і джерело значень користувача
+ * — таблиця зв'язку чи дослівна функція. Вимір — елемент проєкту з UUID, бо
+ * обсяг гранту називає його id, а ім'я може змінитися. `title`/`description`
+ * відкладено до споживача (П4).
  */
 export const accessDimensionSchema = z.strictObject({
   // Як у виду скоупу: обов'язковість id дає стадія 2.
@@ -140,8 +145,8 @@ export const accessDimensionSchema = z.strictObject({
 export type AccessDimension = z.infer<typeof accessDimensionSchema>
 
 /**
- * Мапінг об'єкта на вимір: реквізит або шлях з двох кроків (як носій прав,
- * Рх21), чий кінцевий `Ref` — на довідник значень виміру.
+ * Мапінг об'єкта на вимір: реквізит або шлях з двох кроків (як носій прав), чий
+ * кінцевий `Ref` — на довідник значень виміру.
  */
 export const accessMappingSchema = z.union([
   z.strictObject({
@@ -173,9 +178,9 @@ export const accessSchema = z.array(accessMappingSchema).min(1).meta({
 })
 
 /**
- * Рівень призначення (спека прав §4.1, §4.7): глобальний, вид скоупу чи
- * об'єкт-контейнер. Одна форма для ролі й джерела призначень, тож рівень
- * джерела порівнюється з рівнем ролі без перекладу.
+ * Рівень призначення (`docs/architecture/rights.md` «Рівні призначення»):
+ * глобальний, вид скоупу чи об'єкт-контейнер. Одна форма для ролі й джерела
+ * призначень, тож рівень джерела порівнюється з рівнем ролі без перекладу.
  */
 export const assignedOnSchema = z
   .union([
@@ -199,11 +204,11 @@ export const assignedOnSchema = z
 export type AssignedOn = z.infer<typeof assignedOnSchema>
 
 /**
- * Кон'юнкт умови рядків прийнятого джерела (спека прав §4.7):
- * рівність колонки літералу чи перевірка на `NULL`. Умова лише звужує рядки
- * джерела — рядок, що їй не відповідає, не належить джерелу (наприклад, рядок
- * іншого рівня поліморфної таблиці). Тип літерала звіряє з типом колонки
- * стадія 4.
+ * Кон'юнкт умови рядків прийнятого джерела (`docs/architecture/rights.md`
+ * «Джерела членства й призначень»): рівність колонки літералу чи перевірка на
+ * `NULL`. Умова лише звужує рядки джерела — рядок, що їй не відповідає, не
+ * належить джерелу (наприклад, рядок іншого рівня поліморфної таблиці). Тип
+ * літерала звіряє з типом колонки стадія 4.
  */
 export const sourceConditionSchema = z
   .union([
@@ -239,9 +244,10 @@ const sourceWhereSchema = z.array(sourceConditionSchema).default([]).meta({
 })
 
 /**
- * Прийняте джерело членства (спека прав §4.7): `CustomTable`, чиї рядки
- * пов'язують користувача зі значенням виду скоупу. Колонки — логічні імена
- * колонок таблиці, тож перейменування колонки переписує мапінг.
+ * Прийняте джерело членства (`docs/architecture/rights.md` «Джерела членства й
+ * призначень»): `CustomTable`, чиї рядки пов'язують користувача зі значенням
+ * виду скоупу. Колонки — логічні імена колонок таблиці, тож перейменування
+ * колонки переписує мапінг.
  */
 export const membershipSourceSchema = z.strictObject({
   // Як у виду скоупу: обов'язковість id дає стадія 2.
@@ -276,8 +282,9 @@ export const membershipSourceSchema = z.strictObject({
 export type MembershipSource = z.infer<typeof membershipSourceSchema>
 
 /**
- * Прийняте джерело призначень (спека прав §4.7): `CustomTable`, чиї рядки
- * дають учаснику роль на одному рівні. Рівень — стала джерела (спека прав §4.7).
+ * Прийняте джерело призначень (`docs/architecture/rights.md` «Джерела членства
+ * й призначень»): `CustomTable`, чиї рядки дають учаснику роль на одному рівні.
+ * Рівень — стала джерела.
  */
 export const assignmentSourceSchema = z.strictObject({
   id: metadataIdSchema.optional(),
@@ -294,9 +301,10 @@ export const assignmentSourceSchema = z.strictObject({
       member: elementNameSchema.meta({
         description: "Column with the member (a user for the global level).",
       }),
-      // Роль — ключ у колонці джерела або посилання на прийняту таблицю
-      // ролей (спека прав §4.7): ключ системної ролі споживач тоді тримає в таблиці
-      // ролей, і `where` ролі відсікає кастомні ролі з тим самим ключем.
+      // Роль — ключ у колонці джерела або посилання на прийняту таблицю ролей
+      // (`docs/architecture/rights.md` «Джерела членства й призначень»): ключ
+      // системної ролі споживач тоді тримає в таблиці ролей, і `where` ролі
+      // відсікає кастомні ролі з тим самим ключем.
       role: z
         .union([
           elementNameSchema,
@@ -323,8 +331,9 @@ export const assignmentSourceSchema = z.strictObject({
           description:
             "Column with the role key declared by a role in sourceKeys, or a reference to an adopted role table with the key column.",
         }),
-      // Три стани (спека прав §4.7): колонка, `null` — скоуп з учасника, пропуск
-      // — `scopeColumn` таблиці; без нього пропуск — помилка стадії 4.
+      // Три стани (`docs/architecture/rights.md` «Джерела членства й
+      // призначень»): колонка, `null` — скоуп з учасника, пропуск —
+      // `scopeColumn` таблиці; без нього пропуск — помилка стадії 4.
       scope: elementNameSchema.nullable().optional().meta({
         description:
           "Scope level only: column with the scope of the row, which must equal the scope of the member; null takes the scope from the member; omitted means the scopeColumn of the table.",
@@ -344,9 +353,9 @@ export const assignmentSourceSchema = z.strictObject({
 export type AssignmentSource = z.infer<typeof assignmentSourceSchema>
 
 /**
- * Рівень ролі (спека прав §4.1, Рх7): рівні джерела плюс «кожен дійсний
- * користувач» — без рядків призначень, тож джерелам ця форма не потрібна
- * (спека прав Рх7).
+ * Рівень ролі (`docs/architecture/rights.md` «Рівні призначення»): рівні
+ * джерела плюс «кожен дійсний користувач» — без рядків призначень, тож джерелам
+ * ця форма не потрібна.
  */
 export const roleAssignedOnSchema = z
   .union([
@@ -381,9 +390,10 @@ const includeSchema = z.array(metadataRefSchema).default([]).meta({
 })
 
 /**
- * Обсяг гранту (спека прав §3): усі рядки, власні рядки чи рядки зі значенням
- * виміру доступу користувача. Вимір названо іменем елемента проєкту, тож
- * перейменування виміру переписує грант.
+ * Обсяг гранту (`docs/architecture/rights.md` «Обсяг: власність, контейнер,
+ * вимір»): усі рядки, власні рядки чи рядки зі значенням виміру доступу
+ * користувача. Вимір названо іменем елемента проєкту, тож перейменування виміру
+ * переписує грант.
  */
 export const extentSchema = z
   .union([
@@ -403,17 +413,19 @@ export const extentSchema = z
 export type Extent = z.infer<typeof extentSchema>
 
 /**
- * Об'єкти гранту (спека прав §4.1): явний перелік або «усі об'єкти рівня ролі, чиї
- * дії мають цю» — щоб роль не перелічувала кожен документ заради `post`.
+ * Об'єкти гранту (`docs/architecture/rights.md` «Набори, ролі, дельта»): явний
+ * перелік або «усі об'єкти рівня ролі, чиї дії мають цю» — щоб роль не
+ * перелічувала кожен документ заради `post`.
  */
 export const objectSelectorSchema = z
   .union([
     z.array(metadataRefSchema).min(1),
     z.strictObject({
-      // Лише слово словника: кастомна дія в різних об'єктах — різні UUID
-      // (спека прав §4.1), тож описка тут — помилка схеми, а не тихий порожній вибір.
-      // Платформне слово схема пропускає навмисно: його відмову з власним кодом
-      // `rights.platform-action` дає компілятор (спека запрошень §8), а не загальна помилка схеми.
+      // Лише слово словника: кастомна дія в різних об'єктах — різні UUID, тож
+      // описка тут — помилка схеми, а не тихий порожній вибір. Платформне слово
+      // схема пропускає навмисно: його відмову з власним кодом
+      // `rights.platform-action` дає компілятор (спека запрошень §8), а не
+      // загальна помилка схеми.
       withAction: z
         .enum(
           STANDARD_ACTIONS.filter((action) => action !== "administerRights")
@@ -463,7 +475,10 @@ const denySchema = z
       "Remove the actions from what the grants of the role and its sets give.",
   })
 
-/** Запис гранту набору: без `deny` — віднімання належить ролі (спека прав §4.1). */
+/**
+ * Запис гранту набору: без `deny` — віднімання належить ролі
+ * (`docs/architecture/rights.md` «Набори, ролі, дельта»).
+ */
 export const setGrantEntrySchema = z.union([
   z.strictObject({ grantAll: grantAllSchema }),
   z.strictObject({ grant: grantSchema }),
@@ -471,7 +486,10 @@ export const setGrantEntrySchema = z.union([
 
 export type SetGrantEntry = z.infer<typeof setGrantEntrySchema>
 
-/** Запис гранту ролі: `deny` віднімає з архетипу після розгортання (спека прав §4.1). */
+/**
+ * Запис гранту ролі: `deny` віднімає з архетипу після розгортання
+ * (`docs/architecture/rights.md` «Складання»).
+ */
 export const grantEntrySchema = z.union([
   z.strictObject({ grantAll: grantAllSchema }),
   z.strictObject({ grant: grantSchema }),
@@ -492,8 +510,9 @@ export function grantEntryForm(entry: GrantEntry) {
 }
 
 /**
- * Набір прав (спека прав §4.1, Рх16): іменована група грантів, яку
- * включають ролі й інші набори. Цикл включень — помилка компілятора.
+ * Набір прав (`docs/architecture/rights.md` «Набори, ролі, дельта»): іменована
+ * група грантів, яку включають ролі й інші набори. Цикл включень — помилка
+ * компілятора.
  */
 export const rightsSetSchema = z.strictObject({
   ...rightsDeclarationHeader,
@@ -509,9 +528,11 @@ export const rightsSetSchema = z.strictObject({
 export type RightsSet = z.infer<typeof rightsSetSchema>
 
 /**
- * Роль (спека прав §4.1): рівень призначення, повні права, включені набори.
- * `assignedOn` призначається раз (Рх20); `sourceKeys` — ключі ролі в даних
- * прийнятих джерел призначень (§4.7).
+ * Роль (`docs/architecture/rights.md` «Набори, ролі, дельта»): рівень
+ * призначення, повні права, включені набори. `assignedOn` призначається раз
+ * (`docs/architecture/rights.md` «Рівні призначення»); `sourceKeys` — ключі
+ * ролі в даних прийнятих джерел призначень (`docs/architecture/rights.md`
+ * «Джерела членства й призначень»).
  */
 export const roleSchema = z.strictObject({
   ...rightsDeclarationHeader,

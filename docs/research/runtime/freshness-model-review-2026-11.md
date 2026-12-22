@@ -230,7 +230,7 @@
   - #206, #189, #263, #281;
   - віхи М5 і М5b.
 - **Прецеденти:**
-  - `docs/superpowers/specs/2026-10-17-rights-design.md`;
+  - `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md`;
   - архів плану Права-2c1 (`git show e4627849^:…`);
   - `packages/designer/src/tools/signals-config.ts`;
   - `packages/simetra/eslint.tier-zones.js`.

@@ -20,6 +20,9 @@ jobs:
   changes:
     name: Changes
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       code: ${{ steps.classify.outputs.code }}
     steps:
@@ -31,6 +34,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          MARKER: Full run (base ${{ github.base_ref }})
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ "$EVENT" != "pull_request" ]; then
@@ -39,22 +46,81 @@ jobs:
           fi
           docs=('^docs/.*$' '^(.*/)?[^/]*\.md$' '^\.claude/skills/.*$')
           except=('^packages/.*$')
-          files=$(git -c core.quotepath=false diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")
-          code=false
           # Порожній список — невідомо, що змінено: вважаємо кодом.
-          [ -n "$files" ] || code=true
-          while IFS= read -r f; do
-            [ -n "$f" ] || continue
-            doc=false
-            for re in "${docs[@]}"; do
-              if [[ $f =~ $re ]]; then doc=true; fi
-            done
-            for re in "${except[@]}"; do
-              if [[ $f =~ $re ]]; then doc=false; fi
-            done
-            if [ "$doc" = false ]; then code=true; fi
-          done <<< "$files"
+          docs_only() {
+            local f re doc
+            [ -n "$1" ] || return 1
+            while IFS= read -r f; do
+              doc=false
+              for re in "${docs[@]}"; do
+                if [[ $f =~ $re ]]; then doc=true; fi
+              done
+              for re in "${except[@]}"; do
+                if [[ $f =~ $re ]]; then doc=false; fi
+              done
+              [ "$doc" = true ] || return 1
+            done <<< "$1"
+          }
+          # Вирішує найновіший повний прогін цієї гілки проти цієї бази: зелений — BASELINE, інший — ні.
+          # Ім'я гілки у fork обирає чужа людина: лише значення поля (-f), ніколи не текст команди.
+          find_baseline() {
+            local runs id sha state rc marker
+            # Перезапуск усіх jobs ховає висновок попередньої спроби цього самого прогону.
+            [ "${GITHUB_RUN_ATTEMPT:-}" = 1 ] || { why="this is a re-run of all jobs"; return 1; }
+            [ -n "${HEAD_REF:-}" ] || { why="the event names no head branch"; return 1; }
+            runs=$(gh api -X GET "repos/{owner}/{repo}/actions/workflows/"ci.yml/runs \
+              -f "branch=$HEAD_REF" -f event=pull_request -f per_page=20 \
+              --jq '.workflow_runs | sort_by(-.run_number)[] | "\(.id) \(.head_sha) \(.status) \(.conclusion)"') \
+              || { why="cannot list the runs"; return 1; }
+            while read -r id sha state; do
+              if ! [[ $id =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]]; then why="unexpected run list"; return 1; fi
+              if [ "$id" = "${GITHUB_RUN_ID:-}" ]; then continue; fi
+              rc=0
+              git merge-base --is-ancestor "$sha" "$HEAD_SHA" || rc=$?
+              if [ "$rc" -eq 1 ]; then continue; fi
+              [ "$rc" -eq 0 ] || { why="git does not know the run commit $sha"; return 1; }
+              marker=$(gh api -X GET "repos/{owner}/{repo}/actions/runs/$id/jobs" -f per_page=100 \
+                --jq '.jobs[] | select(.name == "Changes") | .steps[] | select(.name == env.MARKER) | .conclusion') \
+                || { why="cannot read the jobs of run $id"; return 1; }
+              case "$state/$marker" in
+                "completed success/success") baseline=$sha; return 0 ;;
+                */success) why="the last full run $id is not green"; return 1 ;;
+                completed*|*/skipped) ;; # не повний прогін цієї бази: шукаємо далі
+                *) why="run $id has not said yet whether it is full"; return 1 ;;
+              esac
+            done <<< "$runs"
+            why="no full run of this branch against this base"
+            return 1
+          }
+          # Від BASELINE до HEAD змінилися лише документи, а workflow той самий.
+          only_docs_since() {
+            local merges since
+            # Конфлікт злиття, розв'язаний «нашим» файлом, губить виправлення бази, а diff того не показує.
+            merges=$(git rev-list --merges --max-count=1 "$1..$HEAD_SHA") || { why="cannot read the history since $1"; return 1; }
+            [ -z "$merges" ] || { why="there is a merge commit since the full green run on $1"; return 1; }
+            # GITHUB_SHA — злиття, чий workflow зараз виконується; base.sha події буває старішим за справжню базу.
+            git diff --quiet "$1" "${GITHUB_SHA:-}" -- :/.github/workflows/ci.yml || { why="the workflow file is not the one of $1"; return 1; }
+            since=$(git -c core.quotepath=false diff --no-renames --ignore-submodules=none --name-only "$1" "$HEAD_SHA") || { why="cannot compare with $1"; return 1; }
+            docs_only "$since" || { why="not documents only since the full green run on $1"; return 1; }
+          }
+          code=true
+          baseline=
+          why=
+          files=$(git -c core.quotepath=false diff --no-renames --ignore-submodules=none --name-only "$BASE_SHA...$HEAD_SHA")
+          if docs_only "$files"; then
+            code=false
+            rule="the whole PR is documents only"
+          elif find_baseline && only_docs_since "$baseline"; then
+            code=false
+            rule="documents only since the full green run on $baseline"
+          else
+            rule="full run, the PR has code: $why"
+          fi
+          echo "docs-only: $rule"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Full run (base ${{ github.base_ref }})
+        if: steps.classify.outputs.code == 'true'
+        run: echo "The heavy jobs run on this commit; a later docs-only push is compared with it."
   # <<< agent-kit: docs-only
 
   checks:

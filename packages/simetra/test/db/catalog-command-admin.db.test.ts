@@ -355,11 +355,12 @@ describe("catalog command core on rights system catalogs and Users", () => {
     expect(outcome).toMatchObject({ code: "42501", detail: "role-in-use" })
   })
 
-  // Спека прав §7: `_save` пише шапку раніше за ТЧ, тож перевірка домену на
-  // операторі шапки відхилила б новий архетип з новими дельтами одним
-  // викликом; на COMMIT судиться результат. Роль засіває власник у точці
-  // збереження кейсу: `task_comment read any` — у домені `org`, але не
-  // контейнерного рівня, `task read any` — у домені обох.
+  // `_save` пише шапку раніше за ТЧ, тож перевірка домену на операторі шапки
+  // відхилила б новий архетип з новими дельтами одним викликом; на COMMIT
+  // судиться результат (`docs/architecture/rights-administration.md`
+  // «Запобіжники на COMMIT»). Роль засіває власник у точці збереження кейсу:
+  // `task_comment read any` — у домені `org`, але не контейнерного рівня, `task
+  // read any` — у домені обох.
   it("save with a new archetype and deltas from the new level's domain passes", async () => {
     const client = tx.client()
     const id = randomUUID()
@@ -503,12 +504,13 @@ describe("catalog command core on rights system catalogs and Users", () => {
     })
   })
 
-  // Знімок актора (спека прав §5.1, §7): факти актора — на
-  // початок транзакції. DB, бо що бачать RLS і ядро після першої зміни
-  // джерела, вирішує Postgres: тригер `BEFORE … FOR EACH STATEMENT`, гілки
-  // функцій за заголовком xid і відкат точок збереження. Кожен запис з
-  // контекстом — у точці збереження `commandSteps`: знімок живе до кінця
-  // транзакції опису, і лишений знімок зламав би наступні кейси.
+  // Знімок актора (`docs/architecture/rights-administration.md`
+  // «Знімок прав актора»): факти актора — на початок транзакції. DB, бо що
+  // бачать RLS і ядро після першої зміни джерела, вирішує Postgres: тригер
+  // `BEFORE … FOR EACH STATEMENT`, гілки функцій за заголовком xid і відкат
+  // точок збереження. Кожен запис з контекстом — у точці збереження
+  // `commandSteps`: знімок живе до кінця транзакції опису, і лишений знімок
+  // зламав би наступні кейси.
   const claimsOf = (user: string) => claimsFor("user", key(user))
   const steps = (
     user: string,

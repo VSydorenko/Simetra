@@ -1,6 +1,7 @@
--- Оракул еквівалентності замикання прав (спека прав §5.4): тіла, згенеровані кодом
--- до переписування `closurePass` (коміт b2d7c39a), під іменами `*_before`.
--- Тестова фікстура, а не шлях продукту: її читає `closure-oracle.ts`.
+-- Оракул еквівалентності замикання прав (`docs/architecture/rights.md`
+-- «Складання»): тіла, згенеровані кодом до переписування `closurePass` (коміт
+-- b2d7c39a), під іменами `*_before`. Тестова фікстура, а не шлях продукту: її
+-- читає `closure-oracle.ts`.
 
 CREATE OR REPLACE FUNCTION simetra.rights_mine_before()
 RETURNS TABLE (level text, level_id uuid, scope uuid, container uuid, object text, action text, extent text, dimension_id uuid)

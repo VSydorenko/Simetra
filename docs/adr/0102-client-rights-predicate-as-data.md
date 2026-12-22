@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-23
 Decided by: architect
-Spec: [спека прав](../superpowers/specs/2026-10-17-rights-design.md) §5.4, §6.3; П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §8.3, §9.2
+Spec: [Права](../architecture/rights.md) «Форма предиката»; [Ядро даних клієнта](../architecture/client-data.md) «Кеш прав клієнта»; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §5.4, §6.3; П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §8.3, §9.2
 Doc: [Реалтайм](../architecture/realtime.md), [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context

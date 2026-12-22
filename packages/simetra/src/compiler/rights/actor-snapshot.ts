@@ -6,9 +6,10 @@ import { INPUT_COLUMNS } from "./admin-tables"
 import type { MineInputs } from "./functions"
 
 /**
- * Факти актора, які знімок бере до першої зміни їхнього джерела (спека прав
- * §5.1, §7): рядки прав, мої скоупи, мої значення вимірів і вихід дослівних
- * функцій множини видів скоупу.
+ * Факти актора, які знімок бере до першої зміни їхнього джерела
+ * (`docs/architecture/rights-administration.md` «Знімок прав актора»): рядки
+ * прав, мої скоупи, мої значення вимірів і вихід дослівних функцій множини
+ * видів скоупу.
  */
 export type SnapshotFact = "rights" | "scopes" | "values" | "scopeSets"
 
@@ -25,8 +26,9 @@ const platform = (name: string): QualifiedName => ({
 })
 
 /**
- * Таблиці знімка (спека прав §7): заголовки фактів, входи факту `rights`,
- * кеш прав початку на COMMIT і рядки решти фактів.
+ * Таблиці знімка (`docs/architecture/rights-administration.md` «Знімок прав
+ * актора»): заголовки фактів, входи факту `rights`, кеш прав початку на COMMIT
+ * і рядки решти фактів.
  */
 export const SNAPSHOT_TABLES = {
   header: platform("rights_tx_header"),

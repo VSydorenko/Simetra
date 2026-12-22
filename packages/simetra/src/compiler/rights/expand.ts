@@ -85,22 +85,24 @@ const supports = (contract: RightsContract, extent: ProjectionExtent) =>
 
 /**
  * Дії, які рівень ролі дозволяє на об'єкті; `undefined` — об'єкт поза
- * рівнем. Нескоуплений об'єкт роль скоупу лише читає (спека прав Рх7); глобальна
- * роль і «кожен користувач» покривають нескоуплені об'єкти — в однотенантному
- * проєкті це всі; контейнерна — прив'язані до свого контейнера (спека прав §4.3).
- * Спільне правило рівня для розгортання ролі й домену рівня функцій прав.
- * `explicit` — пару називає явний грант (чи домен рівня для дельти), а не
- * розгортання `grantAll`, `withAction` чи `fullAccess`.
+ * рівнем. Нескоуплений об'єкт роль скоупу лише читає
+ * (`docs/architecture/rights.md` «Рівні призначення»); глобальна роль і «кожен
+ * користувач» покривають нескоуплені об'єкти — в однотенантному проєкті це всі;
+ * контейнерна — прив'язані до свого контейнера. Спільне правило рівня для
+ * розгортання ролі й домену рівня функцій прав. `explicit` — пару називає явний
+ * грант (чи домен рівня для дельти), а не розгортання `grantAll`, `withAction`
+ * чи `fullAccess`.
  */
 export function allowedActions(
   level: CompiledRoleLevel,
   contract: RightsContract,
   explicit: boolean
 ): ReadonlySet<string> | undefined {
-  // Корінь скоупу (спека прав Рх7): `create` дає лише явний грант ролі `global`
-  // чи `everyUser`. `has_right` рахує всі рівні, крім контейнера, тож грант
-  // рівня скоупу (і його `fullAccess`) відкрив би носію створення тенантів;
-  // розгортання ж пару не дає, бо модель тенанта — явний вибір застосунку.
+  // Корінь скоупу (`docs/architecture/rights.md` «Рівні призначення»): `create`
+  // дає лише явний грант ролі `global` чи `everyUser`. `has_right` рахує всі
+  // рівні, крім контейнера, тож грант рівня скоупу (і його `fullAccess`)
+  // відкрив би носію створення тенантів; розгортання ж пару не дає, бо модель
+  // тенанта — явний вибір застосунку.
   if (contract.root === true) {
     if (level.level === "global" || level.level === "everyUser") {
       return explicit ? new Set(["create"]) : undefined
@@ -117,8 +119,9 @@ function levelActions(
   level: CompiledRoleLevel,
   contract: RightsContract
 ): ReadonlySet<string> | undefined {
-  // Довідник прав належить лише своєму рівню (спека прав §4.6): інакше роль скоупу
-  // через `read` нескоуплених бачила б, хто адмін платформи.
+  // Довідник прав належить лише своєму рівню
+  // (`docs/architecture/rights-administration.md` «Системні об'єкти прав»):
+  // інакше роль скоупу через `read` нескоуплених бачила б, хто адмін платформи.
   if (contract.system !== undefined && !ownRightsLevel(level, contract)) {
     return undefined
   }
@@ -142,8 +145,9 @@ function levelActions(
 }
 
 /**
- * Рівень системного довідника прав — його власний скоуп (спека прав §4.6): вид скоупу
- * — роль цього виду, без скоупу — глобальна роль.
+ * Рівень системного довідника прав — його власний скоуп
+ * (`docs/architecture/rights-administration.md` «Системні об'єкти прав»): вид
+ * скоупу — роль цього виду, без скоупу — глобальна роль.
  */
 function ownRightsLevel(
   level: CompiledRoleLevel,
@@ -153,15 +157,19 @@ function ownRightsLevel(
   return level.level === "global" && contract.scopeKindId === undefined
 }
 
-/** «Кожен користувач» не має обсягу `any`: рядки відкриває лише власність чи вимір (спека прав Рх7). */
+/**
+ * «Кожен користувач» не має обсягу `any`: рядки відкриває лише власність чи
+ * вимір (`docs/architecture/rights.md` «Рівні призначення»).
+ */
 export const levelAllowsExtent = (
   level: CompiledRoleLevel,
   extent: ProjectionExtent
 ) => level.level !== "everyUser" || extent !== "any"
 
 /**
- * `create` кореня скоупу не має обсягу виміру (спека прав Рх7): носія виміру
- * нового кореня обирав би сам творець, тож вимір нічого не обмежував би.
+ * `create` кореня скоупу не має обсягу виміру (`docs/architecture/rights.md`
+ * «Рівні призначення»): носія виміру нового кореня обирав би сам творець, тож
+ * вимір нічого не обмежував би.
  */
 export const actionAllowsExtent = (
   contract: RightsContract,
@@ -170,13 +178,14 @@ export const actionAllowsExtent = (
 ) => contract.root !== true || action !== "create" || typeof extent === "string"
 
 /**
- * Розгортання ролі в рядки проєкції (спека прав §3, §4.1): гранти ролі й
- * наборів її замикання в межах рівня, породження `any` → `own` і виміри
- * (спека прав §4.4), `deny` ролі з точністю до обсягу (спека прав §4.1), перевірка вимог і злиття
- * однакових рядків з об'єднанням джерел. Перевірки, що не залежать
- * від рівня, уже зробила стадія 4; тут — лише ті, яких без рівня не видно.
- * Роль з `fullAccess` рядки має так само: її обхід перевірок — справа
- * функцій прав.
+ * Розгортання ролі в рядки проєкції (`docs/architecture/rights.md` «Набори,
+ * ролі, дельта»): гранти ролі й наборів її замикання в межах рівня, породження
+ * `any` → `own` і виміри (`docs/architecture/rights.md` «Обсяг: власність,
+ * контейнер, вимір»), `deny` ролі з точністю до обсягу
+ * (`docs/architecture/rights.md` «Складання»), перевірка вимог і злиття
+ * однакових рядків з об'єднанням джерел. Перевірки, що не залежать від рівня,
+ * уже зробила стадія 4; тут — лише ті, яких без рівня не видно. Роль з
+ * `fullAccess` рядки має так само: її обхід перевірок — справа функцій прав.
  */
 export function expandRole(
   role: RoleInput,
@@ -228,7 +237,8 @@ export function expandRole(
     for (const source of sources) row.sources.set(source.id, source)
   }
   // `X@any` дає й `X@own` та `X@<вимір>`: інакше `deny X@any` зняв би все, а
-  // грант `any` не покривав би рядків, які відкриває вужчий обсяг (спека прав §4.4).
+  // грант `any` не покривав би рядків, які відкриває вужчий обсяг
+  // (`docs/architecture/rights.md` «Складання»).
   const grantRow = (
     contract: RightsContract,
     action: string,
@@ -247,7 +257,8 @@ export function expandRole(
 
   // Пари (об'єкт, дія) запису `grant`/`deny`, які рівень дозволяє. Явний
   // перелік стадія 4 вже перевірила на дії й обсяги цілей, тож тут лишається
-  // рівень; селектор за дією непридатні пари пропускає (спека прав §4.1).
+  // рівень; селектор за дією непридатні пари пропускає
+  // (`docs/architecture/rights.md` «Набори, ролі, дельта»).
   const resolve = (grant: ResolvedGrant) => {
     if (grant.extent !== undefined && !levelAllowsExtent(level, grant.extent)) {
       diagnostics.push(extentLevelError(grant, grant.extent))
@@ -262,7 +273,9 @@ export function expandRole(
       // обсяг запису. Об'єкта запис не називав, тож непридатна пара — не
       // помилка, а просто не його пара; запис без рядків — теж не помилка.
       for (const contract of ctx.rights.values()) {
-        // Системні довідники прав дає лише явний грант (спека прав §4.6).
+        // Системні довідники прав дає лише явний грант
+        // (`docs/architecture/rights-administration.md` «Що дає
+        // `administerRights`»).
         if (contract.system !== undefined) continue
         const allowed = allowedActions(level, contract, false)
         if (allowed?.has(selector.withAction) !== true) continue
@@ -332,17 +345,20 @@ export function expandRole(
         const extent = grant.extent!
         if (!levelAllowsExtent(level, extent)) {
           // Власний запис ролі суперечить її рівню — помилка; у наборі рівня
-          // немає, тож набір під такою роллю просто нічого не дає (спека прав §4.1).
+          // немає, тож набір під такою роллю просто нічого не дає
+          // (`docs/architecture/rights.md` «Набори, ролі, дельта»).
           if (declaration === role) {
             diagnostics.push(extentLevelError(grant, extent))
           }
           continue
         }
         // `grantAll` бере кожну дію, яку рівень дозволяє, і пропускає
-        // об'єкти без обсягу (спека прав §4.1); кастомні дії теж — об'єкт один, тож
-        // UUID однозначний.
+        // об'єкти без обсягу (`docs/architecture/rights.md` «Набори, ролі,
+        // дельта»); кастомні дії теж — об'єкт один, тож UUID однозначний.
         for (const contract of ctx.rights.values()) {
-          // Системні довідники прав дає лише явний грант (спека прав §4.6).
+          // Системні довідники прав дає лише явний грант
+          // (`docs/architecture/rights-administration.md` «Що дає
+          // `administerRights`»).
           if (contract.system !== undefined) continue
           const allowed = allowedActions(level, contract, false)
           if (allowed === undefined || !supports(contract, extent)) continue
@@ -361,7 +377,8 @@ export function expandRole(
   }
 
   // `deny` — лише власні записи ролі (набір його не має): перевіряється як
-  // грант і віднімає після розгортання й породження (спека прав §4.1).
+  // грант і віднімає після розгортання й породження
+  // (`docs/architecture/rights.md` «Складання»).
   for (const grant of role.grants) {
     if (grant.form !== "deny") continue
     for (const { contract, action } of resolve(grant)) {
@@ -375,7 +392,8 @@ export function expandRole(
     }
   }
 
-  // Вимога `X ⇒ Y` для обсягу e виконана, коли є `Y@e` або `Y@any` (спека прав §4.4).
+  // Вимога `X ⇒ Y` для обсягу e виконана, коли є `Y@e` або `Y@any`
+  // (`docs/architecture/rights.md` «Складання»).
   for (const row of rows.values()) {
     // Поруч є `X@any`: якщо вимога не виконана тут, то й там (немає `Y@any`),
     // і помилка вже стоїть на `any` — одна на хибу, а не на кожен обсяг.

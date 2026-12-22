@@ -15,7 +15,8 @@ import { uuid } from "./helpers"
  * (`plan.promotion-base`, `promotion-transition.test.ts`), тож запис дає лише
  * `promote` над моделлю, яку застосовано. Одна зміна моделі недосяжна; двома
  * застосуваннями (спершу без джерела) — досяжна, тож промоцію в каталог прав
- * `promote` відмовляє (спека прав §4.7), а в звичайний довідник пропускає.
+ * `promote` відмовляє (`docs/architecture/rights-administration.md`
+ * «Розгортання: перевірки плану»), а в звичайний довідник пропускає.
  */
 
 function promote(files: ReadonlyMap<string, string>, mapping: PromoteInput) {

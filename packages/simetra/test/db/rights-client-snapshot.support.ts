@@ -495,9 +495,10 @@ export function defineRightsClientSnapshotCases(): void {
     // Нескоуплений контейнер: пару T4 відкриває будь-який запис
     // `heldContainers` мітки — оракул база, а не очікування тесту.
     it("readAllowed of the unscoped container equals a visible project row", async () => {
-      const entry = buildClientCatalog(buildRuntimeCatalog(model)).objects.find(
-        (e) => e.name === "Project"
-      )!
+      const entry = buildClientCatalog(
+        buildRuntimeCatalog(model),
+        model
+      ).objects.find((e) => e.name === "Project")!
       expect(entry.rights).toBeDefined()
       expect(entry.scopeKindId).toBeUndefined()
       const answers: [boolean, boolean][] = []

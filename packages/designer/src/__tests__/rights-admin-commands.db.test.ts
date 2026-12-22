@@ -71,12 +71,13 @@ describe("rights administration commands over a planned and applied target", () 
     )
   })
 
-  // Читання без xid не платить за знімок (спека прав §7): гілку знімка
-  // функції фактів обирають за `txid_current_if_assigned()`, тож без xid
-  // таблиць знімка не торкається жоден оператор. DB, бо рахує Postgres.
-  // Судить план, а не лише лічильник сканів: btree з ключем `NULL`
-  // (`xid = txid_current_if_assigned()`) виходить до лічильника `idx_scan`,
-  // тож `EXISTS` по заголовку без охорони `CASE` лічильник не бачить.
+  // Читання без xid не платить за знімок (`docs/architecture/rights.md`
+  // «Функції прав»): гілку знімка функції фактів обирають за
+  // `txid_current_if_assigned()`, тож без xid таблиць знімка не торкається
+  // жоден оператор. DB, бо рахує Postgres. Судить план, а не лише лічильник
+  // сканів: btree з ключем `NULL` (`xid = txid_current_if_assigned()`) виходить
+  // до лічильника `idx_scan`, тож `EXISTS` по заголовку без охорони `CASE`
+  // лічильник не бачить.
   it("reads through rights functions in a read only transaction without an xid", async () => {
     const home = await seedOrg(env.owner, { reader: [TICKET_WRITER_ID] })
     const row = randomUUID()

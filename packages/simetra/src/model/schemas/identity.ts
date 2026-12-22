@@ -96,6 +96,11 @@ export const iconNameSchema = z
       "Icon identifier in kebab-case (for example `file-text`); never a URL or markup.",
   })
 
+/** Клавіатурне скорочення команди — і в метаданих, і в розділі каталогу. */
+export const shortcutSchema = z.string().min(1).max(32).meta({
+  description: "Keyboard shortcut of the command, for example Ctrl+S.",
+})
+
 /**
  * Перетворює PascalCase або camelCase ім'я у snake_case.
  * Приклади: SalesOrder → sales_order, CurrencyExchangeRates → currency_exchange_rates.

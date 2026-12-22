@@ -74,9 +74,10 @@ function sourceFilter(
 }
 
 /**
- * Holder kind policies (rights spec §7): which user kinds a count of holders
- * leaves out, as a predicate on the holder's actor. A closed table — every
- * caller of `holderRows` names its policy, there is no default.
+ * Holder kind policies (`docs/architecture/rights-administration.md` «Носії»):
+ * which user kinds a count of holders leaves out, as a predicate on the
+ * holder's actor. A closed table — every caller of `holderRows` names its
+ * policy, there is no default.
  */
 const HOLDER_POLICIES = {
   all: undefined,
@@ -129,9 +130,10 @@ type HolderCatalog = {
 }
 
 /**
- * Direct, active holders of a rights level (rights spec §7) under the kind
- * policy `policy` — the one builder of holder rows for the guards, the
- * snapshot, the deploy plan and the maintenance tool.
+ * Direct, active holders of a rights level
+ * (`docs/architecture/rights-administration.md` «Носії») under the kind policy
+ * `policy` — the one builder of holder rows for the guards, the snapshot, the
+ * deploy plan and the maintenance tool.
  */
 export function holderRows(
   policy: HolderPolicy,

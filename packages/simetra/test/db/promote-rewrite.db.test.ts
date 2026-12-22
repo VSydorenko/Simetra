@@ -82,7 +82,8 @@ async function promoted() {
     newId: () => uuid(++n),
   })
   // Контакти лишаються CustomTable, тож їхній каскад на промотований об'єкт
-  // промоція переводить у restrict із попередженням (спека прав §4.7).
+  // промоція переводить у restrict із попередженням
+  // (`docs/architecture/rights.md` «Обсяг: власність, контейнер, вимір»).
   expect(result.diagnostics.map((d) => [d.code, d.params])).toEqual([
     [
       "promote.cascade-to-restrict",

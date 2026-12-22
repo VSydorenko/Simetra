@@ -3,6 +3,7 @@ import {
   CommandFailure,
   type CatalogIndex,
   type CommandError,
+  type FilterCollator,
 } from "simetra/model"
 import {
   DataError,
@@ -114,7 +115,7 @@ export interface RegistryContext {
   readonly index: CatalogIndex
   readonly limits: CoreLimits
   readonly strict: boolean
-  readonly filterCollator: Intl.Collator
+  readonly filterCollator: FilterCollator
   readonly log: (entry: CoreLogEntry) => void
   readonly ops: StoreOps
   readonly rowViews: RowViews

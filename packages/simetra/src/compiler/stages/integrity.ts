@@ -118,8 +118,9 @@ const REF_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
 
 /**
  * Ролі посилань інтерфейсу з обмеженою ціллю (доповнення до задачі 7 блоку
- * UI-1): вкладена підсистема — `Subsystem`, запит читання й пов'язаний
- * список — об'єкт виду з фактом реєстру `presentation`.
+ * UI-1): вкладена підсистема — `Subsystem`, запит читання — об'єкт зі
+ * сховищем, пов'язаний список і об'єкт пункту підсистеми (`object`, `command`)
+ * — вид з фактом реєстру `presentation`: іншого клієнтський каталог не тримає.
  * Елемент `component` називає компонент лише іменем, тож ціль завжди
  * `InterfaceComponent` і сюди не входить.
  */
@@ -127,6 +128,7 @@ const INTERFACE_TARGET_ROLES: Partial<
   Record<ReferenceRole, MetadataKind | "storage" | "presentation">
 > = {
   "subsystem.nested": "Subsystem",
+  "subsystem.object": "presentation",
   "component.readQuery": "storage",
   "presentation.relatedObject": "presentation",
 }
@@ -854,7 +856,7 @@ function checkSubscriptions(
       )
     }
     // Джерело з копіями носіїв дає пару `<physicalName>` і `<physicalName>_insert`
-    // і без `whenChanged` (спека прав §5.2).
+    // і без `whenChanged` (`docs/architecture/rights.md` «Копії носіїв»).
     const copies = spec.sources.some((source) => {
       const table = tables.get(source.pointer)
       const physical =
@@ -1506,9 +1508,10 @@ function checkDeclaredTable(
       const target = byKey.get(
         objectKey(references.object.kind, references.object.name)
       )
-      // Каскад від таблиці виду (спека прав §4.7) виконував би посеред команди
-      // платформи вирази й борговий код прийнятої таблиці: таблицю виду
-      // змінює лише платформа. Між прийнятими таблицями каскад лишається.
+      // Каскад від таблиці виду (`docs/architecture/rights.md` «Обсяг:
+      // власність, контейнер, вимір») виконував би посеред команди платформи
+      // вирази й борговий код прийнятої таблиці: таблицю виду змінює лише
+      // платформа. Між прийнятими таблицями каскад лишається.
       if (target !== undefined && !isDeclaredTable(target)) {
         for (const field of ["onDelete", "onUpdate"] as const) {
           const action = foreignKey[field]
@@ -1577,7 +1580,8 @@ function checkDeclaredTable(
 }
 
 /**
- * FK прийнятої таблиці на таблицю виду веде лише на ключ (спека прав §4.7): на
+ * FK прийнятої таблиці на таблицю виду веде лише на ключ
+ * (`docs/architecture/rights.md` «Обсяг: власність, контейнер, вимір»): на
  * `ref` чи на складений `(<скоуп>, <ключ>)` таблиці зі скоупом. Роль команд
  * змінює будь-який унікальний реквізит довідника, і FK `NO ACTION` мовчки
  * блокував би команду дочірніми рядками; ключ незмінний. До того ж перевірка
@@ -1621,15 +1625,16 @@ function foreignKeyTargetProblem(
 }
 
 /**
- * Вирази метаданих прийнятих таблиць (спека прав §5.3): значення за
- * замовчуванням, генеровані колонки, CHECK, ключі-вирази й предикати
- * індексів — довільний SQL, який Postgres обчислює на кожному записі в
- * таблицю, зокрема записі ролі API. Тож їхні виклики — дозвільний перелік
- * одиниць-виразів (`sql.expression-call-not-allowed`): `set_config` і
- * виконання тексту SQL у нього не входять. Виклик функції платформи поза
- * переліком, що читає, — `sql.platform-function-call`. Єдиний виняток —
- * `nextval` послідовності моделі у `DEFAULT` (колонка `serial`). Вираз, що
- * не розбирається, судить Postgres під час застосування.
+ * Вирази метаданих прийнятих таблиць (`docs/architecture/application-sql.md`
+ * «Виклики функцій платформи»): значення за замовчуванням, генеровані колонки,
+ * CHECK, ключі-вирази й предикати індексів — довільний SQL, який Postgres
+ * обчислює на кожному записі в таблицю, зокрема записі ролі API. Тож їхні
+ * виклики — дозвільний перелік одиниць-виразів
+ * (`sql.expression-call-not-allowed`): `set_config` і виконання тексту SQL у
+ * нього не входять. Виклик функції платформи поза переліком, що читає, —
+ * `sql.platform-function-call`. Єдиний виняток — `nextval` послідовності моделі
+ * у `DEFAULT` (колонка `serial`). Вираз, що не розбирається, судить Postgres
+ * під час застосування.
  */
 export function checkDeclaredExpressions(
   objects: readonly ParsedObject[],

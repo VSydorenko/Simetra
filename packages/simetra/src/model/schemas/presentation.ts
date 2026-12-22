@@ -5,6 +5,7 @@ import {
   codeNameSchema,
   elementNameSchema,
   iconNameSchema,
+  shortcutSchema,
   metadataIdSchema,
 } from "./identity"
 import { localizedStringSchema } from "./localized-string"
@@ -113,9 +114,7 @@ export const interfaceCommandSchema = z
     }),
     title: localizedStringSchema.optional(),
     icon: iconNameSchema.optional(),
-    shortcut: z.string().min(1).max(32).optional().meta({
-      description: "Keyboard shortcut of the command, for example Ctrl+S.",
-    }),
+    shortcut: shortcutSchema.optional(),
     confirm: localizedStringSchema.optional().meta({
       description: "Confirmation question shown before the command runs.",
     }),

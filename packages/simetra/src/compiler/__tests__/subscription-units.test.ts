@@ -370,8 +370,9 @@ describe("subscriptions on a table with carrier copies", () => {
     .join(" OR ")
 
   it("a subscription on a table with copies ignores copy-only updates", async () => {
-    // Поширення копій — не зміна змісту (спека прав §5.2): без `whenChanged` пара
-    // тригерів, оновлення — з умовою змісту.
+    // Поширення копій — не зміна змісту (`docs/architecture/rights.md`
+    // «Копії носіїв»): без `whenChanged` пара тригерів, оновлення — з умовою
+    // змісту.
     expect(await triggers()).toEqual([
       tree(
         "CREATE TRIGGER count_comment AFTER UPDATE ON public.task_comment FOR EACH ROW " +

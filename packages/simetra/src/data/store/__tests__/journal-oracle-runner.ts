@@ -317,6 +317,7 @@ export async function createJournalRun(options: JournalRunOptions) {
   }
   const core: CoreSession = createCore({
     subject: "u1",
+    sortLanguage: "en-US",
     source: createCoreSource(
       () => fake.adapter,
       fake.index,

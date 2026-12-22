@@ -32,8 +32,8 @@ are served by `simetra mcp` with the same input.
   template `simetra_template` that `simetra roles` creates, so the connecting
   role needs `CREATEDB`. `roles` needs `metadata/project.meta.json` and a
   superuser; it refuses a database that `simetra_owner` does not own.
-  `introspect` keeps that file, so write its `name`, `defaultSchema` and
-  `naming.attributeCase` as the project will have them.
+  `introspect` keeps that file, so write its `name`, `defaultSchema`,
+  `sortLanguage` and `naming.attributeCase` as the project will have them.
 - Roles are cluster infrastructure: they are not described in metadata, and
   grants to them are. A role the database grants to is assumed to exist.
 
@@ -233,7 +233,10 @@ Steps 1–3 are the database setup (`pnpm db:setup` of the template
 does them for a development database); a surface outside the table below is
 refused by the compiler or `introspect`, not worked around.
 
-1. Write `metadata/project.meta.json`, then `simetra roles`, as a superuser.
+1. Write `metadata/project.meta.json` with `sortLanguage` (the language by which
+   the application sorts text; `en-US` when absent), then `simetra roles`, as a
+   superuser. `roles` creates the database with that language, and it cannot be
+   changed later without a dump and a restore.
 2. The Better Auth migration, as `simetra_auth`.
 3. `simetra roles` again (grants of the owner on `better_auth."user"`).
 4. `plan` → `apply` of the metadata with only `project.meta.json` and the

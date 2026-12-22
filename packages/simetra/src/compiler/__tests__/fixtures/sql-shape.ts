@@ -53,7 +53,9 @@ export function bodyShape(createFunction: string) {
 
 /**
  * Функція plpgsql з нелітеральним `EXECUTE` — недосудна для обходу
- * досяжності (спека прав §5.3) і поза закритою оболонкою, тож у спільному файлі — борг.
+ * досяжності (`docs/architecture/application-sql.md`
+ * «Виклики функцій платформи») і поза закритою оболонкою, тож у спільному файлі
+ * — борг.
  */
 export const dynamicFunction = (name: string, args = "", returns = "int") =>
   `CREATE FUNCTION ${name}(${args}) RETURNS ${returns} LANGUAGE plpgsql VOLATILE AS $$ BEGIN EXECUTE format('SELECT %s', 1); RETURN NULL; END $$;\n`
@@ -107,7 +109,7 @@ export const funcNames = (shape: ReturnType<typeof bodyShape>) =>
 
 /**
  * Запити гілок диспетчера факту (`RETURN QUERY`) у порядку тексту: гілка
- * знімка, потім жива (спека прав §5.1).
+ * знімка, потім жива (`docs/architecture/rights.md` «Функції прав»).
  */
 export function dispatcherQueries(createFunction: string): string[] {
   const parsed = plpgsql!(createFunction)

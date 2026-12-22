@@ -90,8 +90,27 @@ export const COMPILER_RULES = [
   "reference.ambiguous",
   "form.element-duplicate",
   "form.standard-section-column",
+  "form.required-missing",
+  "form.related-list-target",
+  "form.slot-duplicate",
+  "form.contribution-slot-unknown",
+  "form.pinned-conditional",
+  "form.component-param-unknown",
+  "form.component-param-missing",
+  "form.component-param-invalid",
   "interface.target-kind",
   "interface.command-action-unknown",
+  "interface.command-requires-unknown",
+  "interface.standard-command-unknown",
+  "interface.standard-command-duplicate",
+  "interface.subsystem-command-unknown",
+  "interface.code-name-undeclared",
+  "interface.condition-operator",
+  "interface.condition-lazy",
+  "interface.condition-value",
+  "interface.sort-field",
+  "interface.group-field",
+  "interface.query-key-attribute",
   "customTable.column-unknown",
   "customTable.index-derived-column",
   "posting.field-unknown",
@@ -390,6 +409,7 @@ export const COMPILER_RULES = [
   "plan.fingerprint-disagrees",
   "plan.schema-only-proof",
   "plan.owner-mismatch",
+  "plan.database-locale",
   "plan.platform-role-missing",
   "plan.platform-role-shape",
   "plan.role-missing",
@@ -452,6 +472,7 @@ export const COMPILER_RULES = [
   "roles.unsafe-template",
   "roles.database-owner",
   "roles.database-locale",
+  "roles.sort-language-unavailable",
   "roles.shared-cluster",
   "roles.extension-unavailable",
   "roles.dev-password-missing",
@@ -560,13 +581,15 @@ export interface Diagnostic {
  * не видно: попередження називає межу, а не порушення. Платформа лише читає
  * прийняте джерело членства чи призначень (`rights.adopted-source-writes`):
  * шляхи запису в нього — справа застосунку, тож це попередження про межу
- * відповідальності, а не відмова (спека прав §4.7). Зміна ролі чи claims в
+ * відповідальності, а не відмова (`docs/architecture/rights-administration.md`
+ * «Прийняті джерела: що запобіжник не бачить»). Зміна ролі чи claims в
  * одиниці боргу (`debtPredicate`: модуль прийнятого об'єкта `CustomTable`,
  * `PgEnum` чи спільний `sql/`-файл) може лишатися, доки одиниця — борг:
  * голова кличе лише функції-запити, у яких такого запису немає
  * (`sql.head-not-allowed`), а новий неперелічений борг — `sql.debt-grows`
- * (спека прав §5.3); у закритій оболонці, закритому модулі, обробнику й
- * функції множини такий запис — помилка `sql.command-context-write`. Власника
+ * (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»);
+ * у закритій оболонці, закритому модулі, обробнику й функції множини такий
+ * запис — помилка `sql.command-context-write`. Власника
  * `SECURITY DEFINER`-функції чи подання статично не видно, а подання може
  * само фільтрувати рядки функціями прав, тож читання таблиці під RLS повз
  * права викликача — попередження (платформна спека §6.7). Творець кореня без

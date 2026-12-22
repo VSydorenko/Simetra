@@ -482,7 +482,10 @@ export const catalogRightsSubjectSchema = z.union([
   z.strictObject({ scopeKind: z.string() }),
 ])
 
-/** An extent a grant may limit an action to (rights spec §3). */
+/**
+ * An extent a grant may limit an action to (`docs/architecture/rights.md`
+ * «Обсяг: власність, контейнер, вимір»).
+ */
 export const catalogRightsExtentSchema = z.discriminatedUnion("form", [
   z.strictObject({ form: z.literal("any") }),
   z.strictObject({ form: z.literal("own") }),
@@ -826,6 +829,8 @@ export const runtimeCatalogSchema = z
     /** Версія платформи, що зібрала каталог: суддя сумісності бачить нею оновлення. */
     platformVersion: z.string(),
     snapshotHash: z.string(),
+    /** Мова сортування проєкту: нею створено базу й порівнює рядки клієнт. */
+    sortLanguage: z.string(),
     /** Проєкт має функції прав: клієнт шле `rights` і підписується на сигнали. */
     rightsSnapshot: z.literal(true).optional(),
     /** Проєкт дозволяє самореєстрацію: host відмовляє старту `open` без нього. */

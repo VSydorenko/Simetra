@@ -506,7 +506,8 @@ describe("covered classes match the pinned engine", () => {
       // членства не несе — ні платформних, ні провайдера, ні суперкористувача
       expect(cluster).toEqual([])
       // Без ролі в сирому виді перевірка вище порожня: бажаний стан кожної
-      // фікстури грантує роль команд (гранти схеми `simetra`, спека прав §5.1)
+      // фікстури грантує роль команд (гранти схеми `simetra`,
+      // `docs/architecture/rights.md` «Функції прав»)
       if (desiredSql !== BROAD_SQL)
         expect([...roles]).toContain(PLATFORM_ROLES.command)
       // Кожен інший вид факту, що трапився, перепис рахує як покритий клас

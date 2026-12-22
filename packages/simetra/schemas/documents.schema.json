@@ -2023,10 +2023,10 @@
                 "description": "Icon identifier in kebab-case (for example `file-text`); never a URL or markup."
               },
               "shortcut": {
-                "description": "Keyboard shortcut of the command, for example Ctrl+S.",
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 32
+                "maxLength": 32,
+                "description": "Keyboard shortcut of the command, for example Ctrl+S."
               },
               "confirm": {
                 "description": "Confirmation question shown before the command runs.",

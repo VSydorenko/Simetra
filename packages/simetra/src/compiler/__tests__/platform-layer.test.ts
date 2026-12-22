@@ -247,7 +247,8 @@ describe("platform layer", () => {
   })
 
   it("the command role executes current_user_id and uses the simetra schema", async () => {
-    // Функції прав від ролі команд кличуть `current_user_id` (спека прав §5.1).
+    // Функції прав від ролі команд кличуть `current_user_id`
+    // (`docs/architecture/rights.md` «Функції прав»).
     const model = await withUsers()
     const grants = platformUnits(model)
       .filter((u) => u.class === "grant")

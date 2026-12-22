@@ -4,7 +4,8 @@
 
 /**
  * Імена вбудованих функцій `pg_catalog`, які може кликати SQL голови
- * (спека прав §5.3): решта вбудованих — поза дозвільною межею.
+ * (`docs/architecture/application-sql.md` «Голови»): решта вбудованих — поза
+ * дозвільною межею.
  */
 export const BUILTIN_FUNCTIONS: readonly string[] = [
   "RI_FKey_cascade_del",

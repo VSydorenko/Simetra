@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-17
 Decided by: owner
-Spec: [спека прав](../superpowers/specs/2026-10-17-rights-design.md) §2 (Рх12, Рх22)
+Spec: [Права](../architecture/rights.md) «Act-as і закріплення», «Відомі обмеження»; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §2 (Рх12, Рх22)
 
 ## Context
 

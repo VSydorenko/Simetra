@@ -59,6 +59,7 @@ function harness() {
   }
   const core = createCore({
     subject: "u1",
+    sortLanguage: "en-US",
     source: createCoreSource(
       () => fake.adapter,
       fake.index,

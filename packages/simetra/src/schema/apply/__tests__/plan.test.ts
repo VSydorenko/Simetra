@@ -226,6 +226,45 @@ describe("buildPlan", () => {
     }
   )
 
+  // `apply` пройшов би, а клієнт сортував би не так, як база, — і мовчки
+  it.each([
+    ["uk", undefined, "en-US"],
+    ["en-US", "uk", "uk"],
+  ])(
+    "refuses a database that sorts by %s when the project says %s, before any state read",
+    async (locale, sortLanguage, expected) => {
+      const compiled = (await compile(policyDomain(adminRoles()))).model!
+      const model = {
+        ...compiled,
+        project: { ...compiled.project, sortLanguage },
+      }
+      const queries: string[] = []
+      const target = await fakeTarget(model, { notCopies: [], locale, queries })
+      expect(
+        await buildPlan(
+          fakeEngine([]),
+          { reader: target.reader, scratch: emptyScratch },
+          model,
+          { target: { url: "postgres://target" } },
+          []
+        )
+      ).toMatchObject({
+        status: "refused",
+        diagnostics: [
+          {
+            code: "plan.database-locale",
+            params: {
+              database: "app",
+              expected: `icu ${expected}`,
+              actual: `icu ${locale}`,
+            },
+          },
+        ],
+      })
+      expect(queries.at(-1)).toContain("daticurules")
+    }
+  )
+
   // Гейт таблиці ідентичності — у тій самій читальній транзакції,
   // що й гейт власника: відмова до стану, платформних ролей і будь-якої тіні
   it("refuses a plan without the identity table before any state read or platform-role check", async () => {
@@ -456,15 +495,17 @@ describe("buildPlan", () => {
             ) =>
               (sql.includes("server_version_num")
                 ? [{ num: 170004, version: "17.4", major: 17 }]
-                : sql.includes("AS bypassrls")
-                  ? [{ bypassrls: true, superuser: false }]
-                  : sql.includes("pg_auth_members")
-                    ? [role(PLATFORM_ROLES.signalConsumer)]
-                    : sql.includes("rolname AS name")
-                      ? ((params?.[0] ?? []) as string[]).map((name) => ({
-                          name,
-                        }))
-                      : []) as unknown as R[],
+                : localeAnswer(sql) !== undefined
+                  ? localeAnswer(sql)
+                  : sql.includes("AS bypassrls")
+                    ? [{ bypassrls: true, superuser: false }]
+                    : sql.includes("pg_auth_members")
+                      ? [role(PLATFORM_ROLES.signalConsumer)]
+                      : sql.includes("rolname AS name")
+                        ? ((params?.[0] ?? []) as string[]).map((name) => ({
+                            name,
+                          }))
+                        : []) as unknown as R[],
             extract: () => Promise.reject(new Error("no extract expected")),
           }),
       }
@@ -1084,6 +1125,17 @@ class ReachedLockRights extends Error {}
 /** Фейкова ціль дійшла до читання «сліпих» функцій (`readBlindFunctions`). */
 class ReachedBlindFunctions extends Error {}
 
+/** Відповідь фейкової цілі на звірку мови сортування; `undefined` — інший запит. */
+function localeAnswer(
+  sql: string,
+  locale = "en-US"
+): Record<string, unknown>[] | undefined {
+  if (sql.includes("current_database()::text AS name")) return [{ name: "app" }]
+  return sql.includes("daticurules")
+    ? [{ name: "app", localeProvider: "icu", locale, icuRules: null }]
+    : undefined
+}
+
 const EMPTY_CATALOG: CatalogModel = { tables: [], enumTypes: [], units: [] }
 
 /**
@@ -1099,6 +1151,8 @@ async function fakeTarget(
     notCopies: readonly string[]
     /** Атрибути ролі сесії для гейта власника; за замовчуванням є BYPASSRLS. */
     owner?: { bypassrls: boolean; superuser: boolean } | "none"
+    /** Мова сортування бази цілі; за замовчуванням — типова мова проєкту. */
+    locale?: string
     /** Усі запити, які бачить фейк, — у порядку надходження. */
     queries?: string[]
     /** Факти таблиці ідентичності; за замовчуванням повні (гейт проходить). */
@@ -1158,6 +1212,8 @@ async function fakeTarget(
   const platformFunctions: string[][] = []
   const answer = (sql: string, params: readonly unknown[] = []): unknown[] => {
     o.queries?.push(sql)
+    const locale = localeAnswer(sql, o.locale)
+    if (locale !== undefined) return locale
     if (sql.includes("pg_database"))
       return [{ major: 17, encoding: "UTF8", collate: "C", ctype: "C" }]
     if (sql.includes("server_version_num"))

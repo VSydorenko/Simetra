@@ -55,8 +55,9 @@ const ref = (kind: string, name: string) => ({ kind, name })
 
 /**
  * Вид `org` без довідника членства: членство дає прийнята таблиця, тож
- * функція множини — дослівна (спека прав Рх7), а `OrgMember` і зв'язок над ним
- * прибрано. Виконавець задачі посилається на прийняту таблицю.
+ * функція множини — дослівна (`docs/architecture/rights.md`
+ * «Джерела членства й призначень»), а `OrgMember` і зв'язок над ним прибрано.
+ * Виконавець задачі посилається на прийняту таблицю.
  */
 function adopted(
   project: Record<string, unknown>,
@@ -113,7 +114,8 @@ async function codes(files: Files) {
 describe("adopted sources", () => {
   it("compiles a membership source and an assignment source", async () => {
     // Три джерела над однією `RoleGrant` — лише з несумісними умовами
-    // дискримінатора `level` (спека прав §4.7).
+    // дискримінатора `level` (`docs/architecture/rights.md`
+    // «Джерела членства й призначень»).
     const level = (value: string) => [{ column: "level", equals: value }]
     const table = grantTable()
     const model = await compiled(

@@ -43,6 +43,7 @@
     "docs": "docs",
     "glossary": "docs/GLOSSARY.md",
     "adr": "docs/adr",
+    "architecture": "docs/architecture",
     "skills": [".agents/skills", "packages/*/skills"],
     "anchors": {
       "include": [
@@ -85,6 +86,9 @@
       "packages/*/README.md"
     ]
   },
+  "private": {
+    "kept": ["simetra-private"]
+  },
   "format": {
     "check": ["pnpm", "exec", "prettier", "--check"]
   },
@@ -96,6 +100,6 @@
     }
   },
   "kit": {
-    "version": "0.16.0"
+    "version": "0.25.0"
   }
 }

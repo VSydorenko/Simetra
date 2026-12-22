@@ -69,9 +69,9 @@ export function grantProjectReferences(
 }
 
 /**
- * Спільні факти декларацій прав (спека прав §4.1): вид без сховища, як
- * підписка на подію, але й без фізичного імені — у базі їх видно лише
- * в згенерованій проєкції, а в даних — за UUID.
+ * Спільні факти декларацій прав (`docs/architecture/rights.md` «Набори, ролі,
+ * дельта»): вид без сховища, як підписка на подію, але й без фізичного імені —
+ * у базі їх видно лише в згенерованій проєкції, а в даних — за UUID.
  */
 export const rightsDeclarationFacts = {
   referenceable: false,
@@ -90,7 +90,7 @@ export const rightsDeclarationFacts = {
   standardColumns: () => [],
 } as const satisfies Partial<KindDefinition>
 
-/** Набір прав (Рх16): іменована група грантів, яку включають ролі й набори. */
+/** Набір прав: іменована група грантів, яку включають ролі й набори. */
 export const rightsSetKind: KindDefinition = {
   ...rightsDeclarationFacts,
   kind: "RightsSet",

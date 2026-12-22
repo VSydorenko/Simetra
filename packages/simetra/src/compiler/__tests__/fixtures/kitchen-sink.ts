@@ -207,6 +207,7 @@ export function kitchenSink(): Map<string, string> {
     defaultSchema: "public",
     naming: { attributeCase: "camelCase" },
     timezone: "Europe/Kyiv",
+    sortLanguage: "uk",
     selfSignUp: true,
     // Оголошені імена клієнтського коду: обробник, вид списку, сторінка.
     interface: {
@@ -284,9 +285,9 @@ export function kitchenSink(): Map<string, string> {
         values: { function: { schema: "public", name: "my_partner_ids" } },
       },
     ],
-    // Прийняті джерела (спека прав §4.7): членство виду `user`, у якого немає
-    // довідника членства, і призначення на всіх трьох рівнях. Id — поза
-    // лічильником, як у вимірів.
+    // Прийняті джерела (`docs/architecture/rights.md` «Джерела членства й
+    // призначень»): членство виду `user`, у якого немає довідника членства, і
+    // призначення на всіх трьох рівнях. Id — поза лічильником, як у вимірів.
     membershipSources: [
       {
         id: uuid(9910),
@@ -301,9 +302,10 @@ export function kitchenSink(): Map<string, string> {
       },
     ],
     // Три джерела над однією `RoleGrant` розділяє дискримінатор `level`
-    // (спека прав §4.7); літерали не збігаються з жодним логічним іменем фікстури.
-    // `orgGrants` — рівень скоупу без колонки скоупу (скоуп з учасника) і
-    // роль через таблицю ролей `SourceRole`.
+    // (`docs/architecture/rights.md` «Джерела членства й призначень»);
+    // літерали не збігаються з жодним логічним іменем фікстури. `orgGrants` —
+    // рівень скоупу без колонки скоупу (скоуп з учасника) і роль через таблицю
+    // ролей `SourceRole`.
     assignmentSources: [
       {
         id: uuid(9911),
@@ -511,6 +513,8 @@ export function kitchenSink(): Map<string, string> {
     presentation: {
       form: {
         elements: [
+          // Дата — обов'язковий реквізит, який дає людина.
+          { type: "field", attribute: "date" },
           { type: "field", attribute: "saleItem" },
           {
             type: "field",
@@ -603,7 +607,8 @@ export function kitchenSink(): Map<string, string> {
     writeMode: "RecorderSubordinate",
     // Підлеглий регістр пишуть лише рухи: кастомна дія без ефектів.
     customActions: customActions("read", [], false),
-    // Регістр мапить доступ лише на свій вимір (спека прав §5.2): шлях — на об'єктах.
+    // Регістр мапить доступ лише на свій вимір (`docs/architecture/rights.md`
+    // «Копії носіїв»): шлях — на об'єктах.
     access: [{ attribute: "item", dimension: "item" }],
     recorderTypes: [ref("Document", "Sale")],
     standardAttributeOverrides: overrides("period"),
@@ -638,7 +643,8 @@ export function kitchenSink(): Map<string, string> {
     recorderTypes: [ref("Document", "Sale")],
     // Регістр накопичення пишуть лише рухи: кастомна дія без ефектів.
     customActions: customActions("read", [], false),
-    // Регістр мапить доступ лише на свій вимір (спека прав §5.2): шлях — на об'єктах.
+    // Регістр мапить доступ лише на свій вимір (`docs/architecture/rights.md`
+    // «Копії носіїв»): шлях — на об'єктах.
     access: [{ attribute: "item", dimension: "item" }],
     standardAttributeOverrides: overrides("period"),
     dimensions: [
@@ -825,7 +831,8 @@ export function kitchenSink(): Map<string, string> {
           object: ref("Catalog", "Organization"),
           key: "ref",
         },
-        // Каскад від таблиці виду до прийнятої таблиці заборонено (спека прав §4.7).
+        // Каскад від таблиці виду до прийнятої таблиці заборонено
+        // (`docs/architecture/rights.md` «Обсяг: власність, контейнер, вимір»).
         onDelete: "restrict",
         onUpdate: "restrict",
         deferrable: "initiallyDeferred",
@@ -962,7 +969,8 @@ export function kitchenSink(): Map<string, string> {
     ...header("Catalog", "Users", "users"),
     scope: "none",
     role: "users",
-    // Ключ — власник лише рядка самих «Користувачів» (спека прав §4.2).
+    // Ключ — власник лише рядка самих «Користувачів»
+    // (`docs/architecture/rights.md` «Обсяг: власність, контейнер, вимір»).
     ownership: ["ref"],
   }
 
@@ -1001,7 +1009,8 @@ export function kitchenSink(): Map<string, string> {
     ],
     primaryKey: { name: "crew_pk", columns: ["id"] },
     // Скоуп джерела членства — скоуп таблиці, а `columns.scope` — її
-    // скоуп-колонка (спека прав §4.2).
+    // скоуп-колонка (`docs/architecture/rights.md` «Джерела членства й
+    // призначень»).
     scope: "user",
     scopeColumn: "userRoot",
     // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
@@ -1053,11 +1062,11 @@ export function kitchenSink(): Map<string, string> {
     scope: "none",
   }
 
-  // Набори й ролі (спека прав §4.1): роль кожного рівня, з ключами в
-  // джерелах свого рівня й включеннями. Id — поза лічильником, як у джерел.
-  // Гранти задають кожну форму запису, обсягу й селектора, і кожен —
-  // у межах рівня своїх ролей: `Viewers` включають і глобальна, і роль
-  // скоупу, тож він дає лише нескоуплених «Користувачів».
+  // Набори й ролі (`docs/architecture/rights.md` «Набори, ролі, дельта»): роль
+  // кожного рівня, з ключами в джерелах свого рівня й включеннями. Id — поза
+  // лічильником, як у джерел. Гранти задають кожну форму запису, обсягу й
+  // селектора, і кожен — у межах рівня своїх ролей: `Viewers` включають і
+  // глобальна, і роль скоупу, тож він дає лише нескоуплених «Користувачів».
   const declaration = (n: number, kind: string, name: string) => ({
     ...schemaHint(kind),
     id: uuid(n),
@@ -1286,8 +1295,9 @@ export function kitchenSink(): Map<string, string> {
     "roles/PartnerManager/PartnerManager.meta.json": partnerManager,
     "roles/Visitor/Visitor.meta.json": visitor,
     "sql/public/subscription-handlers.sql": handlers,
-    // Функція значень виміру `partner` — у закритій формі (спека прав §4.4): читає
-    // лише таблицю застосунку й поточного користувача.
+    // Функція значень виміру `partner` — у закритій формі
+    // (`docs/architecture/rights.md` «Обсяг: власність, контейнер, вимір»):
+    // читає лише таблицю застосунку й поточного користувача.
     "sql/public/access-dimensions.sql": `CREATE FUNCTION public.my_partner_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT p.id FROM public.partner p WHERE (SELECT simetra.current_user_id()) IS NOT NULL $$;`,
   }
   for (const [name, value] of Object.entries(constants)) {

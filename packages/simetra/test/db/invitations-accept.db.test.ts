@@ -412,10 +412,11 @@ describe("invitations: acceptance", () => {
     }
   )
 
-  // Межа `maxHolders` ролі (спека прав §7; спека запрошень §5): прийняття
-  // дописує носія, тож його COMMIT судить межу так само, як команда. Рівно на
-  // межі — приймається; понад — відмова `command.forbidden` / `max-holders`
-  // на COMMIT, без даних рядка й без дописаних прав.
+  // Межа `maxHolders` ролі (`docs/architecture/rights-administration.md`
+  // «Носії»; спека запрошень §5): прийняття дописує носія, тож його COMMIT
+  // судить межу так само, як команда. Рівно на межі — приймається; понад —
+  // відмова `command.forbidden` / `max-holders` на COMMIT, без даних рядка й
+  // без дописаних прав.
   it("accepts the last free seat of a capped role and refuses one over the limit on COMMIT", async () => {
     await isolated("max_holders_at_limit", async () => {
       const s = await plant("capped-pending@A")
@@ -457,8 +458,9 @@ describe("invitations: acceptance", () => {
     })
   })
 
-  // Ключ межі — пара (роль, скоуп) (спека прав §7): роль понад межу (межу
-  // знижено в метаданих чи відоме обмеження `invalid` `true → false`)
+  // Ключ межі — пара (роль, скоуп)
+  // (`docs/architecture/rights-administration.md` «Носії»): роль понад межу
+  // (межу знижено в метаданих чи відоме обмеження `invalid` `true → false`)
   // блокує лише прийняття її носія, а не учасника без обмеженої ролі.
   it("a role over its limit refuses only the acceptance of its own holder", async () => {
     /** Два дієві носії `OrgCapped` (межа 1) у A — понад межу. */
@@ -922,12 +924,13 @@ describe("invitations: acceptance", () => {
   })
 })
 
-// Інваріант паралельних транзакцій межі `maxHolders` для прийняття (спека
-// прав §7): тригер членства бере рядок версії прав скоупу, тож прийняття
-// чекає на команду, що тримає останнє місце, а не бачить його порожнім.
-// Послідовні COMMIT замка не доводять — відкладена перевірка прийняття бачить
-// закомічений рядок команди й без нього, тому тест утверджує очікування на
-// замок. Дві сесії потребують закоміченої моделі — тегована база.
+// Інваріант паралельних транзакцій межі `maxHolders` для прийняття
+// (`docs/architecture/rights-administration.md` «Носії»): тригер членства бере
+// рядок версії прав скоупу, тож прийняття чекає на команду, що тримає останнє
+// місце, а не бачить його порожнім. Послідовні COMMIT замка не доводять —
+// відкладена перевірка прийняття бачить закомічений рядок команди й без нього,
+// тому тест утверджує очікування на замок. Дві сесії потребують закоміченої
+// моделі — тегована база.
 describe("invitations: acceptance against a command under the maxHolders limit", () => {
   const db = taggedModelDatabase("accept_max_holders")
   const ids: Seed = {}

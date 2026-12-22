@@ -1,6 +1,7 @@
 {
   "format": 1,
-  "snapshotHash": "02ced628dfd5ab47a74ed95be4a9990f9352e1c8c5f1b01e285916bd0f48c5b2",
+  "snapshotHash": "8c23b80fee6718743fadacaea1f45d2b52c1833700971e20c5223e3b0e6a4650",
+  "sortLanguage": "en-US",
   "rightsSnapshot": true,
   "roles": [
     {
@@ -1151,5 +1152,446 @@
       ],
       "tabularSections": []
     }
-  ]
+  ],
+  "interface": {
+    "objects": [
+      {
+        "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+        "form": {
+          "arrangement": "tabs",
+          "threshold": 4,
+          "customizable": true,
+          "elements": [
+            {
+              "type": "group",
+              "id": "aebc9056-48c8-49a6-af6a-c479b82f880a",
+              "movable": true,
+              "children": [
+                {
+                  "type": "field",
+                  "attribute": "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
+                  "movable": true
+                },
+                {
+                  "type": "field",
+                  "attribute": "2762a523-c604-4bbd-9971-bc6cc3cda241",
+                  "movable": true
+                },
+                {
+                  "type": "field",
+                  "attribute": "af2bb168-ee0c-4b1d-9729-d48ce691300c",
+                  "movable": true
+                }
+              ]
+            },
+            {
+              "type": "tabs",
+              "id": "4db6ec34-1d28-4d7b-8722-79d0a24efad9",
+              "movable": true,
+              "children": [
+                {
+                  "type": "tab",
+                  "id": "62f5b63b-2b34-475f-a00a-473e68e3a5e9",
+                  "title": {
+                    "en": "Contacts"
+                  },
+                  "movable": true,
+                  "children": [
+                    {
+                      "type": "table",
+                      "section": "1b5bd8cd-ee2a-4d70-8c46-e6c59ff58fd5",
+                      "children": [
+                        {
+                          "type": "column",
+                          "attribute": "1eab3c6f-ca51-4a70-99d3-49ca2b1446c1",
+                          "movable": true
+                        },
+                        {
+                          "type": "column",
+                          "attribute": "fe32a682-539e-4e93-9bed-e68c2cf9bae3",
+                          "movable": true
+                        }
+                      ],
+                      "movable": true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "list": {
+          "columns": [
+            "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
+            "2762a523-c604-4bbd-9971-bc6cc3cda241",
+            "af2bb168-ee0c-4b1d-9729-d48ce691300c"
+          ],
+          "sort": [
+            {
+              "attribute": "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
+              "direction": "asc"
+            }
+          ]
+        },
+        "commands": [
+          {
+            "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#command:create",
+            "operation": "create",
+            "right": "create",
+            "placement": "bar",
+            "title": {
+              "en": "New client"
+            },
+            "icon": "plus"
+          },
+          {
+            "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#command:update",
+            "operation": "update",
+            "right": "update"
+          },
+          {
+            "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#command:markDeletion:mark",
+            "operation": "markDeletion",
+            "mark": true,
+            "right": "markDeletion"
+          },
+          {
+            "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#command:markDeletion:unmark",
+            "operation": "markDeletion",
+            "mark": false,
+            "right": "markDeletion"
+          }
+        ],
+        "elements": {
+          "attributes": [
+            "08f4943e-0296-4fbd-8d89-61b6f11355ee#code",
+            "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
+            "2762a523-c604-4bbd-9971-bc6cc3cda241",
+            "af2bb168-ee0c-4b1d-9729-d48ce691300c"
+          ],
+          "relatedLists": []
+        }
+      },
+      {
+        "id": "0513fe36-2f37-4391-b46b-501e21bb5730",
+        "form": {
+          "arrangement": "auto",
+          "threshold": 4,
+          "customizable": true,
+          "elements": [
+            {
+              "type": "field",
+              "attribute": "0513fe36-2f37-4391-b46b-501e21bb5730#code",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "0513fe36-2f37-4391-b46b-501e21bb5730#description",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "0513fe36-2f37-4391-b46b-501e21bb5730#fileName",
+              "pinned": true,
+              "movable": true
+            }
+          ]
+        },
+        "commands": [
+          {
+            "id": "0513fe36-2f37-4391-b46b-501e21bb5730#command:create",
+            "operation": "create",
+            "right": "create"
+          },
+          {
+            "id": "0513fe36-2f37-4391-b46b-501e21bb5730#command:update",
+            "operation": "update",
+            "right": "update"
+          },
+          {
+            "id": "0513fe36-2f37-4391-b46b-501e21bb5730#command:markDeletion:mark",
+            "operation": "markDeletion",
+            "mark": true,
+            "right": "markDeletion"
+          },
+          {
+            "id": "0513fe36-2f37-4391-b46b-501e21bb5730#command:markDeletion:unmark",
+            "operation": "markDeletion",
+            "mark": false,
+            "right": "markDeletion"
+          }
+        ],
+        "elements": {
+          "attributes": [
+            "0513fe36-2f37-4391-b46b-501e21bb5730#code",
+            "0513fe36-2f37-4391-b46b-501e21bb5730#description",
+            "0513fe36-2f37-4391-b46b-501e21bb5730#fileName"
+          ],
+          "relatedLists": []
+        }
+      },
+      {
+        "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5",
+        "form": {
+          "arrangement": "auto",
+          "threshold": 4,
+          "customizable": true,
+          "elements": [
+            {
+              "type": "field",
+              "attribute": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#code",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#description",
+              "movable": true
+            },
+            {
+              "type": "relatedList",
+              "id": "2762a523-c604-4bbd-9971-bc6cc3cda241#related",
+              "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+              "attribute": "2762a523-c604-4bbd-9971-bc6cc3cda241",
+              "movable": true
+            }
+          ]
+        },
+        "commands": [
+          {
+            "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#command:create",
+            "operation": "create",
+            "right": "create"
+          },
+          {
+            "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#command:update",
+            "operation": "update",
+            "right": "update"
+          },
+          {
+            "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#command:markDeletion:mark",
+            "operation": "markDeletion",
+            "mark": true,
+            "right": "markDeletion"
+          },
+          {
+            "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#command:markDeletion:unmark",
+            "operation": "markDeletion",
+            "mark": false,
+            "right": "markDeletion"
+          }
+        ],
+        "elements": {
+          "attributes": [
+            "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#code",
+            "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#description"
+          ],
+          "relatedLists": [
+            {
+              "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+              "attribute": "2762a523-c604-4bbd-9971-bc6cc3cda241"
+            }
+          ]
+        }
+      },
+      {
+        "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e",
+        "form": {
+          "arrangement": "auto",
+          "threshold": 4,
+          "customizable": true,
+          "elements": [
+            {
+              "type": "field",
+              "attribute": "7539667a-7ed8-4438-bb93-2d6d847bb86e#code",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "7539667a-7ed8-4438-bb93-2d6d847bb86e#description",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "7539667a-7ed8-4438-bb93-2d6d847bb86e#subject",
+              "pinned": true,
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "7539667a-7ed8-4438-bb93-2d6d847bb86e#archetype",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "7539667a-7ed8-4438-bb93-2d6d847bb86e#customRole",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "7539667a-7ed8-4438-bb93-2d6d847bb86e#container",
+              "movable": true
+            }
+          ]
+        },
+        "commands": [
+          {
+            "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#command:create",
+            "operation": "create",
+            "right": "administerRights"
+          },
+          {
+            "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#command:update",
+            "operation": "update",
+            "right": "administerRights"
+          },
+          {
+            "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#command:markDeletion:mark",
+            "operation": "markDeletion",
+            "mark": true,
+            "right": "administerRights"
+          },
+          {
+            "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#command:markDeletion:unmark",
+            "operation": "markDeletion",
+            "mark": false,
+            "right": "administerRights"
+          },
+          {
+            "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#command:delete",
+            "operation": "delete",
+            "right": "administerRights"
+          }
+        ],
+        "elements": {
+          "attributes": [
+            "7539667a-7ed8-4438-bb93-2d6d847bb86e#code",
+            "7539667a-7ed8-4438-bb93-2d6d847bb86e#description",
+            "7539667a-7ed8-4438-bb93-2d6d847bb86e#subject",
+            "7539667a-7ed8-4438-bb93-2d6d847bb86e#archetype",
+            "7539667a-7ed8-4438-bb93-2d6d847bb86e#customRole",
+            "7539667a-7ed8-4438-bb93-2d6d847bb86e#container"
+          ],
+          "relatedLists": []
+        }
+      },
+      {
+        "id": "212f0a7e-14da-420e-9791-3efb9931b2f0",
+        "form": {
+          "arrangement": "auto",
+          "threshold": 4,
+          "customizable": true,
+          "elements": [
+            {
+              "type": "field",
+              "attribute": "212f0a7e-14da-420e-9791-3efb9931b2f0#code",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "212f0a7e-14da-420e-9791-3efb9931b2f0#description",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "212f0a7e-14da-420e-9791-3efb9931b2f0#archetype",
+              "pinned": true,
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "212f0a7e-14da-420e-9791-3efb9931b2f0#order",
+              "movable": true
+            },
+            {
+              "type": "table",
+              "section": "212f0a7e-14da-420e-9791-3efb9931b2f0#delta",
+              "children": [],
+              "movable": true
+            }
+          ]
+        },
+        "commands": [
+          {
+            "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#command:create",
+            "operation": "create",
+            "right": "administerRights"
+          },
+          {
+            "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#command:update",
+            "operation": "update",
+            "right": "administerRights"
+          },
+          {
+            "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#command:markDeletion:mark",
+            "operation": "markDeletion",
+            "mark": true,
+            "right": "administerRights"
+          },
+          {
+            "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#command:markDeletion:unmark",
+            "operation": "markDeletion",
+            "mark": false,
+            "right": "administerRights"
+          }
+        ],
+        "elements": {
+          "attributes": [
+            "212f0a7e-14da-420e-9791-3efb9931b2f0#code",
+            "212f0a7e-14da-420e-9791-3efb9931b2f0#description",
+            "212f0a7e-14da-420e-9791-3efb9931b2f0#archetype",
+            "212f0a7e-14da-420e-9791-3efb9931b2f0#order"
+          ],
+          "relatedLists": []
+        }
+      },
+      {
+        "id": "1220b990-252c-48c4-88e8-bc46b4f9344d",
+        "form": {
+          "arrangement": "auto",
+          "threshold": 4,
+          "customizable": true,
+          "elements": [
+            {
+              "type": "field",
+              "attribute": "1220b990-252c-48c4-88e8-bc46b4f9344d#code",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "1220b990-252c-48c4-88e8-bc46b4f9344d#description",
+              "movable": true
+            },
+            {
+              "type": "relatedList",
+              "id": "af2bb168-ee0c-4b1d-9729-d48ce691300c#related",
+              "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+              "attribute": "af2bb168-ee0c-4b1d-9729-d48ce691300c",
+              "movable": true
+            }
+          ]
+        },
+        "commands": [
+          {
+            "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#command:update",
+            "operation": "update",
+            "right": "update"
+          }
+        ],
+        "elements": {
+          "attributes": [
+            "1220b990-252c-48c4-88e8-bc46b4f9344d#code",
+            "1220b990-252c-48c4-88e8-bc46b4f9344d#description"
+          ],
+          "relatedLists": [
+            {
+              "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+              "attribute": "af2bb168-ee0c-4b1d-9729-d48ce691300c"
+            }
+          ]
+        }
+      }
+    ],
+    "components": [],
+    "subsystems": []
+  }
 }

@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
+import { runtimeHandleOf } from "../../runtime/handle"
+import { createFakeSource } from "../testing/fake-source"
+import { createTestRuntime, testCatalog } from "../testing/test-runtime"
 import { DEFAULT_CORE_LIMITS, type ViewSpec } from "../types"
 import {
+  OBJECTS,
   ORG,
   S,
   TASK,
@@ -112,6 +116,37 @@ describe("full", () => {
       )
     expect(keysIn(handle.getSnapshot())).toEqual(expected.map((r) => r.key))
   })
+
+  // Через рантайм: мову несе каталог, а не опція, яку тест дав би ядру сам
+  it.each([
+    ["uk", ["гай", "ґанок", "apple"]],
+    ["en-US", ["apple", "гай", "ґанок"]],
+  ])(
+    "orders by the sort language %s of the catalog",
+    async (sortLanguage, expected) => {
+      const fake = createFakeSource({ objects: OBJECTS })
+      for (const [i, title] of ["ґанок", "apple", "гай"].entries())
+        fake.insert(TASK, taskValues(i + 1, { title }))
+      const { runtime } = createTestRuntime({
+        fake,
+        catalog: { ...testCatalog(), sortLanguage },
+      })
+      try {
+        const handle = runtimeHandleOf(runtime).core.view({
+          ...full,
+          orderBy: [{ attribute: "title", direction: "asc" }],
+        })
+        watch(handle)
+        await settle()
+        const titles = keysIn(handle.getSnapshot()).map(
+          (k) => fake.row(TASK, k)!.values.title
+        )
+        expect(titles).toEqual(expected)
+      } finally {
+        runtime.dispose()
+      }
+    }
+  )
 
   it("leaves no revisions or cached row views after every view and timer is released", async () => {
     const { core, fake, inspect } = setup()

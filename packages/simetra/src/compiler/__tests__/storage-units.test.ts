@@ -297,8 +297,9 @@ describe("application SQL leaves the storage alone (invariant 7)", () => {
     expect(codes(result.diagnostics)).toEqual(["sql.command-context-write"])
   })
 
-  // Нелокальний `SET` — ще й зміна сесії пулу: правило локальності (спека прав §6.1)
-  // судить його незалежно від захищеного налаштування.
+  // Нелокальний `SET` — ще й зміна сесії пулу: правило локальності
+  // (`docs/architecture/application-sql.md` «Дозволені оператори тіла») судить
+  // його незалежно від захищеного налаштування.
   it("SET ROLE simetra_files is also a pool-session setting", async () => {
     const result = await compiledWith(
       plpgsql("SET ROLE simetra_files", "VOLATILE")

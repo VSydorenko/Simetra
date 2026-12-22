@@ -60,7 +60,7 @@ if (invokedAsCommand()) {
   }
   prepareStackIdentity({
     authUrl: requiredEnv(AUTH_URL_ENV),
-    auth: postgresClusterSet("simetra").auth,
+    auth: postgresClusterSet("simetra", "en-US").auth,
   }).catch((error: unknown) => {
     console.error(
       `better-auth-cli: ${error instanceof Error ? error.message : String(error)}`

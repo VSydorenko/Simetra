@@ -110,8 +110,9 @@ describe("buildEffectsUnits", () => {
   it("checks the root row against the effects of the command action", () => {
     const t = "task"
     // Колонки порівняння — змістові без ключа (тригери ключа) і скоупу
-    // (окрема умова, спека прав §5.3). Авторство — механіка (спека П4 §6.8): поза змістом,
-    // а автор рядка — серед незмінних (спека П4 §6.8).
+    // (окрема умова, `docs/architecture/rights.md`
+    // «Політики запису й ядро команди»). Авторство — механіка (спека П4 §6.8):
+    // поза змістом, а автор рядка — серед незмінних (спека П4 §6.8).
     const content = contentColumns(tableOf(domain, t), "camelCase")
       .map((c) => c.name)
       .filter((c) => c !== "id" && c !== "org_id")
@@ -129,9 +130,10 @@ describe("buildEffectsUnits", () => {
     ])
     const except = (...columns: string[]) =>
       content.filter((c) => !columns.includes(c))
-    // Шапка `update` — уся шапка без колонок переходів (спека прав §5.3), тож
-    // оновлення порівнює саме їх.
-    // posted_at і posted_by_id пише лише ядро post: `update` їх не змінює.
+    // Шапка `update` — уся шапка без колонок переходів
+    // (`docs/architecture/rights.md` «Словник дій і граф вимог»), тож
+    // оновлення порівнює саме їх. posted_at і posted_by_id пише лише ядро post:
+    // `update` їх не змінює.
     const updateCompared = [
       "posted",
       "posted_at",
@@ -148,8 +150,11 @@ describe("buildEffectsUnits", () => {
     const body = [
       ...PREAMBLE,
       // Незмінні колонки — лише на оновленні: вставка під `create` свій
-      // скоуп лише отримує (спека прав §5.3). Ключ тут не перевіряється: його
-      // тримають тригери ключа для будь-якого автора (спека прав §7).
+      // скоуп лише отримує (`docs/architecture/rights.md`
+      // «Політики запису й ядро команди»). Ключ тут не перевіряється: його
+      // тримають тригери ключа для будь-якого автора
+      // (`docs/architecture/rights-administration.md`
+      // «Ролі, дельти й рядки членства»).
       ...raiseIf(
         "TG_OP = 'UPDATE' AND OLD.org_id IS DISTINCT FROM NEW.org_id",
         t,
@@ -223,8 +228,9 @@ describe("buildEffectsUnits", () => {
     expect(fk.columns).toEqual(["org_id", "parent_id"])
     const body = [
       ...PREAMBLE,
-      // Скоуп рядка ТЧ (спека прав §5.3) і його власник (спека прав §5.3) незмінні: рядок
-      // не переходить ні до іншого тенанта, ні до іншого документа.
+      // Скоуп рядка ТЧ і його власник незмінні (`docs/architecture/rights.md`
+      // «Політики запису й ядро команди»): рядок не переходить ні до іншого
+      // тенанта, ні до іншого документа.
       ...raiseIf(
         "TG_OP = 'UPDATE' AND OLD.org_id IS DISTINCT FROM NEW.org_id",
         t,
@@ -267,9 +273,9 @@ describe("buildEffectsUnits", () => {
   })
 
   it("the scope column is compared only on update", () => {
-    // спека прав §5.3: на вставці `OLD` немає — новий рядок під `create` і рядок ТЧ
-    // свій скоуп лише отримують, тож жодна умова з `NEW.org_id` не діє поза
-    // `UPDATE`.
+    // `docs/architecture/rights.md` «Політики запису й ядро команди»: на
+    // вставці `OLD` немає — новий рядок під `create` і рядок ТЧ свій скоуп лише
+    // отримують, тож жодна умова з `NEW.org_id` не діє поза `UPDATE`.
     for (const table of ["task", CHECKLIST_TABLE]) {
       const conditions = bodyShape(fnOf(domain, table).sql).flatMap((s) =>
         s.expressions.filter((e) => e.role === "condition").map((e) => e.tree)

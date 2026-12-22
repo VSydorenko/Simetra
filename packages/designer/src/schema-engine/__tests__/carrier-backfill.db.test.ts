@@ -50,8 +50,9 @@ import {
  * Вихідна модель звичайного плану: `policyDomain()` без носіїв на `Task` і
  * без власності коментаря — тож у цільовій `task_checklist` отримує три копії
  * на одному зв'язку, а коментар і вкладення — копію шляху. Колонки з іменами
- * копій уже є з чужими значеннями (спека прав §5.2): реквізит `legacyOwner` коментаря
- * й `assignee` рядка ТЧ, яких цільова модель не має.
+ * копій уже є з чужими значеннями (`docs/architecture/rights.md`
+ * «Копії носіїв»): реквізит `legacyOwner` коментаря й `assignee` рядка ТЧ, яких
+ * цільова модель не має.
  */
 function sourceFiles(): Map<string, string> {
   const files = policyDomain(
@@ -120,7 +121,10 @@ function targetFiles(): Map<string, string> {
   return files
 }
 
-/** Тригери ефектів дії (спека прав §5.3) на таблицях, за іменами. */
+/**
+ * Тригери ефектів дії (`docs/architecture/rights.md`
+ * «Політики запису й ядро команди») на таблицях, за іменами.
+ */
 const effectsTriggers = (url: string, tables: string[]) =>
   query<{ table: string; trigger: string }>(
     url,
@@ -262,10 +266,10 @@ describe.concurrent("carrier copy steps on live rows", () => {
         COMMENT_TABLE,
         ATTACHMENTS_TABLE,
       ])
-      // Спека прав §5.2: `legacyOwner` коментаря й `assignee` рядка ТЧ — звичайні
-      // колонки з даними під іменами копій, тож їхні оператори перезаписують
-      // чужі дані: `destructive` з дозволом. Копія вкладення — чисте
-      // заповнення без дозволу
+      // `docs/architecture/rights.md` «Копії носіїв»: `legacyOwner` коментаря й
+      // `assignee` рядка ТЧ — звичайні колонки з даними під іменами копій, тож
+      // їхні оператори перезаписують чужі дані: `destructive` з дозволом. Копія
+      // вкладення — чисте заповнення без дозволу
       const carriers = artifact.steps.filter((s) => s.origin === "carriers")
       expect(
         carriers.map((s) => ({

@@ -138,6 +138,12 @@ describe("judgeCatalogCompatibility", () => {
       incompatible("platformVersion"),
     ],
     [
+      "another sortLanguage",
+      base,
+      runtimeCatalog({ sortLanguage: "uk" }),
+      incompatible("sortLanguage"),
+    ],
+    [
       "rightsSnapshot missing in the applied catalog",
       base,
       without("rightsSnapshot"),

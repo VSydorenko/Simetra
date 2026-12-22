@@ -74,6 +74,8 @@ export interface FakeSourceInit {
   readonly epoch?: string | null
   /** The catalog snapshot hash a `version` part answers; default `"fake-snapshot"`. */
   readonly snapshotHash?: string
+  /** The sort language of the fake database; default `"en-US"`. */
+  readonly sortLanguage?: string
   /**
    * Objects whose module has `beforeWrite` (ADR-0096): the server checks the
    * version instead of the fields (`p_expected_values` is NULL) and refuses
@@ -317,7 +319,7 @@ function byKeys(filter: Filter | undefined, keyName: string): boolean {
  */
 export function createFakeSource(init: FakeSourceInit): FakeSource {
   const index = catalogIndex(init.objects)
-  const collator = filterCollator()
+  const collator = filterCollator(init.sortLanguage ?? "en-US")
   const tables = new Map<ObjectName, Map<Key, Revision<Values>[]>>()
   const lines = new Map<string, Revision<readonly Values[]>[]>()
   const beforeWrite = new Set<ObjectName>()

@@ -245,9 +245,12 @@ const ANNOUNCEMENT = {
  * `TaskEditors`, а той — `TaskReaders`, тож замикання включень має два
  * кроки. Контейнерна роль вимагає прапорця контейнера на `Project`.
  * Нескоуплений документ `Announcement` має `post`, якого рівень скоупу на
- * ньому не дає (спека прав Рх7). Грантів типові ролі й набори не мають.
- * Системні довідники прав — по одному на (роль, рівень) для рівнів `org` і
- * глобального (спека прав §4.6); вони мають лише `read` і поза селекторами (спека прав §4.6),
+ * ньому не дає (`docs/architecture/rights.md` «Рівні призначення»). Грантів
+ * типові ролі й набори не мають. Системні довідники прав — по одному на (роль,
+ * рівень) для рівнів `org` і глобального
+ * (`docs/architecture/rights-administration.md` «Системні об'єкти прав»); вони
+ * мають лише `read` і `administerRights` і поза селекторами
+ * (`docs/architecture/rights-administration.md` «Що дає `administerRights`»),
  * тож рядків проєкції інших тестів не змінюють.
  */
 export function rolesAndSets(): Record<string, Record<string, unknown>> {
@@ -319,7 +322,10 @@ function systemCatalogs(
   }
 }
 
-/** Системний довідник прав (спека прав §4.6) з роллю й рівнем — власним скоупом. */
+/**
+ * Системний довідник прав (`docs/architecture/rights-administration.md`
+ * «Системні об'єкти прав») з роллю й рівнем — власним скоупом.
+ */
 export function systemCatalog(
   id: string,
   name: string,
@@ -524,10 +530,11 @@ export function membersSource(overrides: Record<string, unknown> = {}) {
 }
 
 /**
- * Шар: членство виду `org` дає прийнята таблиця, а не `OrgMember` (спека прав Рх7).
- * Функція множини — дослівна; довідник членства й зв'язок над ним прибрано,
- * виконавець задачі посилається на прийняту таблицю. Саме джерело членства
- * тест додає сам — разом з іншими полями проєкту.
+ * Шар: членство виду `org` дає прийнята таблиця, а не `OrgMember`
+ * (`docs/architecture/rights.md` «Джерела членства й призначень»). Функція
+ * множини — дослівна; довідник членства й зв'язок над ним прибрано, виконавець
+ * задачі посилається на прийняту таблицю. Саме джерело членства тест додає сам
+ * — разом з іншими полями проєкту.
  */
 export function adoptedMembership(): Layer {
   return {
@@ -569,7 +576,8 @@ export function globalGrantsSource(overrides: Record<string, unknown> = {}) {
  * Однотенантний проєкт прав: без видів скоупу, «Користувачі», контейнер
  * `Project`, задача з прив'язкою до нього, контейнерна роль `ProjectLead` з
  * `read@any` на задачі й глобальні системні довідники — контейнерні
- * призначення без виду скоупу лежать у глобальному довіднику (спека прав §4.6).
+ * призначення без виду скоупу лежать у глобальному довіднику
+ * (`docs/architecture/rights-administration.md` «Системні об'єкти прав»).
  * Перевизначення зливається з файлом за шляхом, як у `rightsFiles`.
  */
 export function singleTenantRights(
@@ -802,11 +810,12 @@ function section(id: number, name: string, physicalName: string, attr: string) {
  * крок копії; у звіту — генерована колонка періоду типової нумерації);
  * регістр `TaskHours` — вимір доступу на виміру регістра й похідні таблиці;
  * «Користувачі» — носій-ключ і ТЧ `devices`; підписка `onWrite` на коментарі
- * лише сповіщає (`RAISE NOTICE`): обробник лише перевіряє (спека прав §5.3), а
- * службовий лічильник лишається прийнятою таблицею домену. Ролі читають усе скоуплене (`TaskReaders`
- * через `OrgMember`), а «Користувачів» — і рівень скоупу, і `Everyone` (свій
- * рядок), тож проєкт компілюється без попереджень. Шар поверх `withRoles`:
- * типові файли `rightsFiles` не змінюються.
+ * лише сповіщає (`RAISE NOTICE`): обробник лише перевіряє
+ * (`docs/architecture/application-sql.md` «Голови»), а службовий лічильник
+ * лишається прийнятою таблицею домену. Ролі читають усе скоуплене
+ * (`TaskReaders` через `OrgMember`), а «Користувачів» — і рівень скоупу, і
+ * `Everyone` (свій рядок), тож проєкт компілюється без попереджень. Шар поверх
+ * `withRoles`: типові файли `rightsFiles` не змінюються.
  */
 export function policyDomain(...layers: Layer[]): Map<string, string> {
   const files = withRoles(policyLayer(), ...layers)
@@ -1066,9 +1075,10 @@ export const BULLETIN_FILE = "catalogs/Bulletin/Bulletin.meta.json"
  * Ролі запису поверх `policyDomain()`: кастомна дія `reassign` на `Task`
  * (лише шапка `assignee`, без ТЧ); `TaskWriter` пише `Task` і коментарі,
  * `post` — лише `own`; `TaskMarker` лише позначає на видалення;
- * `ProjectWriter` — контейнерна роль, на якій мутація межі тенанта (спека прав §5.2) дає
- * інший результат (предикат контейнера не містить умови скоупу); довідник
- * `Bulletin` з `publicRead`.
+ * `ProjectWriter` — контейнерна роль, на якій мутація межі тенанта
+ * (`docs/architecture/rights.md` «Політики читання») дає інший результат
+ * (предикат контейнера не містить умови скоупу); довідник `Bulletin` з
+ * `publicRead`.
  */
 export function writeRoles(): Layer {
   const task = objects(["Document", "Task"])
@@ -1248,7 +1258,8 @@ export const MEMBER_CREATOR_ID = uuid(6747)
  * `MemberCreator` — роль скоупу, що заводить і позначає учасників `OrgMember`
  * без жодного гранту на дані: доводить, що зміна членства командою не дає
  * актору прав у тій самій транзакції — права транзакції ті, що були на її
- * початку (знімок актора, спека прав §7).
+ * початку (знімок актора, `docs/architecture/rights-administration.md`
+ * «Знімок прав актора»).
  */
 export function memberCreator(): Layer {
   return {
@@ -1275,11 +1286,12 @@ export const PROJECT_CAPPED_ID = uuid(9762)
 export const GLOBAL_CAPPED_ID = uuid(9763)
 
 /**
- * Ролі з `maxHolders` кожного рівня (спека прав §7, межа `maxHolders`):
- * `OrgCapped` — одна на скоуп, `OrgCappedPair` — дві (межа читається за
- * роллю, а не одна на рівень), контейнерна `ProjectCapped` — одна на
- * контейнер, `GlobalCapped` — одна на глобальному рівні. Окремий шар: інші
- * тести цих ролей не призначають, тож межа їх не зачіпає.
+ * Ролі з `maxHolders` кожного рівня (межа `maxHolders`,
+ * `docs/architecture/rights-administration.md` «Носії»): `OrgCapped` — одна на
+ * скоуп, `OrgCappedPair` — дві (межа читається за роллю, а не одна на рівень),
+ * контейнерна `ProjectCapped` — одна на контейнер, `GlobalCapped` — одна на
+ * глобальному рівні. Окремий шар: інші тести цих ролей не призначають, тож межа
+ * їх не зачіпає.
  */
 export function cappedRoles(): Layer {
   const task = objects(["Document", "Task"])
@@ -2262,7 +2274,8 @@ export const RIGHTS_ONLY_ADMIN_ID = uuid(6751)
  * secondScopeKind())`: `TeamRightsAdmin` адмініструє права виду `team` —
  * адміністратор іншого виду з тим самим id скоупу; `RightsOnlyAdmin`
  * адмініструє права `org` без `read` на задачах — пояснення рядка, якого
- * викликач не бачить (спека прав §5.1).
+ * викликач не бачить (`docs/architecture/rights-administration.md`
+ * «Аналіз прав»).
  */
 export function analysisRoles(): Layer {
   return {
@@ -2302,7 +2315,8 @@ export function analysisRoles(): Layer {
 
 /**
  * Нескоупована константа `Rate`: у глобальній ролі `Support` її `update`
- * природний для вставки й оновлення (спека прав §3).
+ * природний для вставки й оновлення (`docs/architecture/rights.md`
+ * «Словник дій і граф вимог»).
  */
 export function globalConstant(): Layer {
   return {
@@ -2427,7 +2441,7 @@ export const TAG_ID = uuid(6590)
 /**
  * Шар з прийнятою таблицею `Tag` (`public.tag`), яку `tagMapping` промотує
  * в довідник без кроків даних, змін типу й перетворень одиниць: план із
- * промоцією поверх домену політик (спека прав §5.2).
+ * промоцією поверх домену політик.
  */
 export function promotableTag(): Layer {
   return {
@@ -2473,7 +2487,7 @@ export const TASK_NOTE_ADOPTED_TABLE = "task_notes"
  * Шар з прийнятою таблицею `TaskNote` (`public.task_notes`), яку
  * `taskNoteMapping` промотує в довідник `task_note` скоупу `org` з власністю
  * шляхом через задачу: перейменована промоцією таблиця отримує копію носія
- * (спека прав §5.2).
+ * (`docs/architecture/rights.md` «Копії носіїв»).
  */
 export function promotableTaskNote(): Layer {
   return {
@@ -2595,14 +2609,14 @@ export function globalGrantTable(overrides: Record<string, unknown> = {}) {
 }
 
 /**
- * Шар прийнятих джерел поверх домену політик (спека прав §4.7): членство виду
- * `org` дає `Membership` (джерело `members`), контейнерні призначення
- * `ProjectLead` — `RoleGrant` (`grants`, учасник — рядок `Membership`),
- * глобальні призначення `Support` — `GlobalGrant` (`globalGrants`, учасник —
- * користувач). Довідники прав `org` лишаються (рівень скоупу джерелом не
- * покрито, спека прав §4.7), а глобальні прибрано: єдину глобальну роль покриває
- * джерело. Вимір `region` прибрано — його зв'язок `MemberRegion` прибрав
- * `adoptedMembership()`. Збирає `adoptedSourcesDomain`.
+ * Шар прийнятих джерел поверх домену політик (`docs/architecture/rights.md`
+ * «Джерела членства й призначень»): членство виду `org` дає `Membership`
+ * (джерело `members`), контейнерні призначення `ProjectLead` — `RoleGrant`
+ * (`grants`, учасник — рядок `Membership`), глобальні призначення `Support` —
+ * `GlobalGrant` (`globalGrants`, учасник — користувач). Довідники прав `org`
+ * лишаються (рівень скоупу джерелом не покрито), а глобальні прибрано: єдину
+ * глобальну роль покриває джерело. Вимір `region` прибрано — його зв'язок
+ * `MemberRegion` прибрав `adoptedMembership()`. Збирає `adoptedSourcesDomain`.
  */
 export function adoptedSources(): Layer {
   const membership = adoptedMembership()
@@ -2690,11 +2704,11 @@ export function activeGrants(): Layer {
 }
 
 /**
- * Проєкт без «Користувачів» (спека прав §4.6): прибирає довідник і все, що на
- * нього посилається, — авторство `Task` і «Користувачів» із грантів
- * `TaskReaders` і `Everyone`; власність і ТЧ «Користувачів» ідуть разом із
- * файлом. Прийняті джерела лишаються — лише з ними права без «Користувачів»
- * можливі.
+ * Проєкт без «Користувачів» (`docs/architecture/rights.md`
+ * «Джерела членства й призначень»): прибирає довідник і все, що на нього
+ * посилається, — авторство `Task` і «Користувачів» із грантів `TaskReaders` і
+ * `Everyone`; власність і ТЧ «Користувачів» ідуть разом із файлом. Прийняті
+ * джерела лишаються — лише з ними права без «Користувачів» можливі.
  */
 export function withoutUsers(): Layer {
   return {
@@ -2719,9 +2733,10 @@ export function withoutUsers(): Layer {
 
 /**
  * Другий вид скоупу `team` поряд із прийнятим членством `org` — для кейсу між
- * видами (спека прав §5.1). Обидва види оголошено одним значенням `scopeKinds`:
- * `withRoles` зливає файли поверхнево, і `secondScopeKind()` повернув би
- * `org` форму `membership`. Решта файлів — з `secondScopeKind()`.
+ * видами (`docs/architecture/rights.md` «Функції прав»). Обидва види оголошено
+ * одним значенням `scopeKinds`: `withRoles` зливає файли поверхнево, і
+ * `secondScopeKind()` повернув би `org` форму `membership`. Решта файлів — з
+ * `secondScopeKind()`.
  */
 export function adoptedCrossKind(): Layer {
   const { [PROJECT_FILE]: project, ...rest } = secondScopeKind()
@@ -2855,12 +2870,13 @@ export function polyContainerGrantsSource(
 }
 
 /**
- * Шар поліморфних призначень поверх `adoptedSources()` (спека прав §4.7): одна
- * таблиця `PolyGrant` під джерелом рівня скоупу `polyGrants` і контейнерним
+ * Шар поліморфних призначень поверх `adoptedSources()`
+ * (`docs/architecture/rights.md` «Джерела членства й призначень»): одна таблиця
+ * `PolyGrant` під джерелом рівня скоупу `polyGrants` і контейнерним
  * `polyContainerGrants`, розділеними дискримінатором `scopeType`; роль — через
  * таблицю ролей `SourceRole` з умовою «без тенанта». Обидва рівні тоді покриті
- * джерелами, тож довідники прав `org` прибрано. `assignmentSources`
- * повторено повністю: шари зливаються поверхнево.
+ * джерелами, тож довідники прав `org` прибрано. `assignmentSources` повторено
+ * повністю: шари зливаються поверхнево.
  */
 export function polymorphicGrants(): Layer {
   const base = adoptedSources()
@@ -3613,10 +3629,11 @@ export function tenantOperator(): Layer {
 }
 
 /**
- * Створення кореня (спека прав §5.2) поверх домену політик:
- * самообслуговування й оператор разом; корінь `Organization` має другого
- * власника `owner` і ТЧ `sites` (`scopeRootCarrier()`) — `create@own` кореня
- * дає лише автор, а `INSERT` ТЧ кореня лишається колонковим.
+ * Створення кореня (`docs/architecture/rights.md` «Рівні призначення») поверх
+ * домену політик: самообслуговування й оператор разом; корінь `Organization`
+ * має другого власника `owner` і ТЧ `sites` (`scopeRootCarrier()`) —
+ * `create@own` кореня дає лише автор, а `INSERT` ТЧ кореня лишається
+ * колонковим.
  */
 export function rootCreationDomain(): Map<string, string> {
   return policyDomain(

@@ -25,7 +25,7 @@ import type { Values } from "../store/types"
  */
 
 const info = fieldInfoOf(filterObject)
-const collator = filterCollator()
+const collator = filterCollator("en-US")
 
 /** Детермінований ГПСЧ (mulberry32): ті самі 500 рядків на кожному запуску. */
 function prng(seed: number) {

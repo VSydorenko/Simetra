@@ -543,7 +543,8 @@ export async function seedAdministration(client: pg.Client): Promise<Seed> {
   // Права в іншому тенанті не покривають приріст у цьому: повний доступ у B
   // і лише адміністрування прав у A.
   await assign("bAdminRightsRole", "bAdmin@A", RIGHTS_ADMIN_ID)
-  // Позначені рядки — база для зняття позначки, що дає повний приріст (спека прав §7).
+  // Позначені рядки — база для зняття позначки, що дає повний приріст
+  // (`docs/architecture/rights-administration.md` «Не більше, ніж маєш сам»).
   await row("markedRole", "org_role_assignments", {
     org_id: ids.A,
     ...assignmentRow(ids["target@A"]!, {

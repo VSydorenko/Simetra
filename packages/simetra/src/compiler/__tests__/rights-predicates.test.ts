@@ -96,9 +96,10 @@ const isHeldSet = (condition: PredicateCondition) =>
 
 /**
  * Рівно одна множина з гранту: без неї предикат відкрив би рядок без
- * жодного права, з двома — декартів добуток (§5.4). Виняток — лише обсяг
- * `as_container` (спека прав контейнера §1): одна умова над контейнерами з
- * призначенням актора і жодної з гранту.
+ * жодного права, з двома — декартів добуток (`docs/architecture/rights.md`
+ * «Форма предиката»). Виняток — лише обсяг `as_container` (спека прав
+ * контейнера §1): одна умова над контейнерами з призначенням актора і жодної з
+ * гранту.
  */
 function expectGrantShape(predicate: RightsPredicate): void {
   if (predicate.extent === "as_container") {
@@ -140,9 +141,10 @@ function whereOf(table: string, condition: string): Record<string, unknown> {
 }
 
 /**
- * Форма відрендереної умови за §5.4: `column` — `<колонка> = ANY
- * (ARRAY(SELECT …))`, `currentUser` — `<колонка> = (SELECT …)`, `boolean` —
- * голий скалярний підзапит. Повертає підзапити умови.
+ * Форма відрендереної умови за `docs/architecture/rights.md` «Форма предиката»:
+ * `column` — `<колонка> = ANY (ARRAY(SELECT …))`, `currentUser` —
+ * `<колонка> = (SELECT …)`, `boolean` — голий скалярний підзапит. Повертає
+ * підзапити умови.
  */
 function shapeOf(table: string, condition: PredicateCondition): SubLink[] {
   const where = whereOf(table, renderCondition(condition))
@@ -194,7 +196,7 @@ describe("rights predicates", () => {
       ["derived", "main", "path", "section"],
     ],
   ])(
-    "every predicate of %s keeps at most one grant-dependent set (§5.4)",
+    "every predicate of %s keeps at most one grant-dependent set",
     async (_name, files, expectedShapes) => {
       // Правило — на кожній таблиці, на яку лягає політика прав: основній,
       // ТЧ (копії носіїв), з носієм шляху (копія шляху) і похідній таблиці
@@ -547,7 +549,8 @@ describe("rights predicates", () => {
 
 describe("root insert is boolean", () => {
   // Новий корінь ще не має скоупу серед моїх: `INSERT` кореня судить право
-  // створення булевою формою (спека прав §5.2), а не множиною скоупів.
+  // створення булевою формою (`docs/architecture/rights.md`
+  // «Політики запису й ядро команди»), а не множиною скоупів.
   let model: CompiledModel
   beforeAll(async () => {
     model = await compiled(rootCreationDomain())

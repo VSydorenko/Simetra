@@ -26,9 +26,9 @@ import {
 } from "../../../compiler/__tests__/fixtures/rights"
 
 /**
- * Копії носіїв без значень (спека прав §5.2) і кроки даних плану, що їх заповнюють
- * (спека промоції §7.2): яка копія чекає значень і який крок, SQL та замок її
- * заповнюють.
+ * Копії носіїв без значень (`docs/architecture/rights.md` «Копії носіїв») і
+ * кроки даних плану, що їх заповнюють (спека промоції §7.2): яка копія чекає
+ * значень і який крок, SQL та замок її заповнюють.
  */
 
 const CHECKLIST = { schema: "public", name: CHECKLIST_TABLE }
@@ -86,8 +86,9 @@ const created = (o: { tables?: string[]; columns?: string[] } = {}) =>
 
 describe("pendingCarrierCopies", () => {
   // Чим колонка копії була в `applied` — випадок 3 (звичайна колонка)
-  // перезаписує дані й іде в `overwrites` (спека прав §5.2). Колонку, яку
-  // створює двигун цього плану, план заповнює, хоч би що казав `applied`
+  // перезаписує дані й іде в `overwrites` (`docs/architecture/rights.md` «Копії
+  // носіїв»). Колонку, яку створює двигун цього плану, план заповнює, хоч би що
+  // казав `applied`
   it.each([
     {
       case: "already-copy",
@@ -142,7 +143,8 @@ describe("pendingCarrierCopies", () => {
       expected: [{ table: CHECKLIST, columns: COPIES, overwrites: [] }],
     },
     {
-      // Без знімка (спека прав §5.2) наявна колонка з іменем копії — колонка з даними
+      // Без знімка (`docs/architecture/rights.md` «Копії носіїв») наявна
+      // колонка з іменем копії — колонка з даними
       case: "fresh",
       applied: undefined,
       created: created(),
@@ -326,8 +328,9 @@ describe("carrierBackfillSteps", () => {
   })
 
   it("marker snapshot to footprint: a step for the table with rows, none for a table the plan creates", async () => {
-    // Ланцюг плану (спека прав §5.2): у marker колонки копій `checklist` і
-    // `attachments` не були копіями; `attachments` план створює наново
+    // Ланцюг плану (`docs/architecture/rights.md` «Копії носіїв»): у marker
+    // колонки копій `checklist` і `attachments` не були копіями; `attachments`
+    // план створює наново
     const physical = (await compileRights(policyDomain())).model!.physical
     const applied = physical.tables.map((t) =>
       [CHECKLIST_TABLE, ATTACHMENTS_TABLE].includes(t.name)

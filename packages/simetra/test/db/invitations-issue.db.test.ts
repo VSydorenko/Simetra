@@ -60,8 +60,9 @@ const MEMBER = "org_member"
 const SECTION = "org_member_devices"
 
 // ТЧ довідника членства: скасування учасника, що має рядки ТЧ, — каскад FK
-// власника, який тригер ТЧ пропускає (спека прав §6.2: рядок ТЧ без власника
-// видаляється лише каскадом).
+// власника, який тригер ТЧ пропускає (`docs/architecture/rights.md`
+// «Політики запису й ядро команди»: рядок ТЧ без власника видаляється лише
+// каскадом).
 const MEMBER_SECTION = {
   [MEMBER_FILE]: {
     tabularSections: [
@@ -350,7 +351,9 @@ describe("invitations: membership rules of the effects trigger", () => {
   })
 
   // Поза командою правила не діють: учасника з користувачем вставляє й
-  // видаляє режим обслуговування (спека запрошень §3, спека прав §7).
+  // видаляє режим обслуговування (спека запрошень §3,
+  // `docs/architecture/rights-administration.md`
+  // «Обслуговування під мігратором»).
   it("maintenance inserts and deletes a member with a user", async () => {
     const client = tx.client()
     await client.query("SAVEPOINT maintenance")

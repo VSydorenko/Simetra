@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { appSchemaNameSchema } from "./pg-schema"
 import { localizedStringSchema } from "./localized-string"
-import { LANGUAGE_CODE_PATTERN } from "./language-code"
+import { LANGUAGE_CODE_PATTERN, canonicalSortLanguage } from "./language-code"
 import type { SchemaRule } from "./rules"
 import { ATTRIBUTE_CASES, codeNameSchema, elementNameSchema } from "./identity"
 import { metadataRefSchema } from "./metadata-ref"
@@ -127,9 +127,11 @@ export const PROVIDER_SCHEMAS: readonly string[] = [
   "information_schema",
 ]
 
-// Довіри до цілої схеми провайдера немає (спека прав §5.3): голова кличе лише
-// поіменні функції, що читають; нова — поповнення переліку з рев'ю. Виклик
-// будь-якої іншої функції схеми провайдера судиться як виконання тексту SQL.
+// Довіри до цілої схеми провайдера немає
+// (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»):
+// голова кличе лише поіменні функції, що читають; нова — поповнення переліку з
+// рев'ю. Виклик будь-якої іншої функції схеми провайдера судиться як виконання
+// тексту SQL.
 /**
  * Provider functions that application SQL running inside a command (kind
  * module functions, subscription handlers, set and dimension functions,
@@ -138,8 +140,9 @@ export const PROVIDER_SCHEMAS: readonly string[] = [
 export const PROVIDER_FUNCTIONS: readonly string[] = []
 
 // Вирази прийнятих таблиць, подання й політики кличуть функції провайдера
-// поіменно (спека прав §5.3): цей перелік доповнює `PROVIDER_FUNCTIONS` лише для них,
-// тож голова нових довірених функцій не дістає. Поповнення — з рев'ю.
+// поіменно (`docs/architecture/application-sql.md` «Виклики функцій
+// платформи»): цей перелік доповнює `PROVIDER_FUNCTIONS` лише для них, тож
+// голова нових довірених функцій не дістає. Поповнення — з рев'ю.
 /**
  * Provider functions that expression units (metadata expressions of adopted
  * tables, views, verbatim policy expressions) may call in addition to
@@ -163,7 +166,7 @@ export const PROVIDER_EXPRESSION_FUNCTIONS: readonly ProviderExpressionFunction[
   ]
 
 /**
- * Ролі платформи за призначенням (платформна спека §6.7, спека прав §5.1):
+ * Ролі платформи за призначенням (платформна спека §6.7):
  * на відміну від ролей API їх не дає провайдер — на базі споживача їх
  * створює designer (`simetra roles`).
  * Роль кластерна: її немає в бажаному SQL, і згенерований SQL нею не
@@ -180,7 +183,9 @@ export const PLATFORM_ROLES = {
  * них входять, а права вони беруть лише через `SET ROLE` — членства
  * `INHERIT FALSE, SET TRUE`. Гранту згенерованого SQL вони не отримують
  * (`GrantPurpose` їх не знає), а режим обслуговування прав для них не
- * вмикається: рантайм не власник функцій прав (спека прав §7).
+ * вмикається: рантайм не власник функцій прав
+ * (`docs/architecture/rights-administration.md` «Обслуговування під
+ * мігратором»).
  */
 export const PLATFORM_LOGIN_ROLES = {
   runtime: "simetra_runtime",
@@ -196,7 +201,7 @@ export const LOGIN_ROLE_REQUEST_PURPOSES: readonly RequestRolePurpose[] = [
   "anonymous",
 ]
 
-// Ім'я живе лише тут: літерала поза T0 немає (спека прав §5.3).
+// Ім'я живе лише тут: літерала поза T0 немає.
 /**
  * The session setting through which `runCommand` passes the command context;
  * its value is a JSON `CommandContext`.
@@ -226,12 +231,12 @@ export const RIGHTS_MAINTENANCE_SETTING = "simetra.rights_maintenance"
 export const SESSION_CLAIMS_SETTING = "request.jwt.claims"
 
 // `session_replication_role = replica` вимикає тригери платформи (носії,
-// ефекти, механіка, RI), а в сесії пулу — і для чужих команд (спека прав §5.3).
+// ефекти, механіка, RI), а в сесії пулу — і для чужих команд
+// (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»).
 // Підміна будь-якого з них посеред оператора команди змінила б, кого й що
-// бачать політики запису (спека прав §5.3): claims визначають користувача,
-// а `RESET ROLE` вийшов би з ролі команд. Простори імен, а не окремі імена:
-// наступне налаштування платформи чи стара форма `request.jwt.claim.*` не
-// стають новою дірою.
+// бачать політики запису: claims визначають користувача, а `RESET ROLE` вийшов
+// би з ролі команд. Простори імен, а не окремі імена: наступне налаштування
+// платформи чи стара форма `request.jwt.claim.*` не стають новою дірою.
 /**
  * The namespace of the platform's own session settings: the command context
  * and every later platform setting.
@@ -240,8 +245,10 @@ export const PLATFORM_SETTING_PREFIX = "simetra."
 
 // `search_path`: definer-функція застосунку з порожнім шляхом пошуку, що змінила
 // його в тілі, кликала б функцію платформи без схеми повз `checkPlatformCalls`,
-// який судить лише кваліфікований `simetra.*` (спека прав §5.3). Опція оболонки
-// `CREATE … SET search_path = ''` — не запис: її судить `closed-forms`.
+// який судить лише кваліфікований `simetra.*`
+// (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»).
+// Опція оболонки `CREATE … SET search_path = ''` — не запис: її судить
+// `closed-forms`.
 /**
  * Session settings that application SQL must never change: name prefixes
  * (case-insensitive) and exact names.
@@ -376,8 +383,9 @@ export interface IdentitySource {
   providerKey: string
   /**
    * Чи `sub` сесії — і є id користувача (С8): лише тоді права без
-   * «Користувачів» можливі з прийнятим джерелом членства (спека прав §4.6),
-   * бо колонка користувача джерела зіставляється з `sub` напряму.
+   * «Користувачів» можливі з прийнятим джерелом членства
+   * (`docs/architecture/rights.md` «Джерела членства й призначень»), бо
+   * колонка користувача джерела зіставляється з `sub` напряму.
    */
   subjectIsUserId: boolean
   /**
@@ -556,6 +564,30 @@ export const projectSchema = z
       description:
         "IANA time zone in which the platform determines day, month, quarter and year.",
     }),
+    // Мова, якою база й клієнт порівнюють рядки (спека профілю §3.4). Без
+    // дефолту, як `selfSignUp`: він змінив би хеш кожного проєкту; значення
+    // відсутнього поля дає `sortLanguageOf`. Перевірка — тут, а не поруч із
+    // `project.timezone-unknown`: той читач повертає проєкт попри помилку, і
+    // `roles` створив би базу з хибною мовою.
+    sortLanguage: z
+      .string()
+      .superRefine((value, ctx) => {
+        const canonical = canonicalSortLanguage(value)
+        if (canonical === value) return
+        ctx.addIssue({
+          code: "custom",
+          message: "is not a canonical language code with a known sort order",
+          params: {
+            rule: "project.sort-language-invalid" satisfies SchemaRule,
+            ...(canonical === undefined ? {} : { expected: canonical }),
+          },
+        })
+      })
+      .optional()
+      .meta({
+        description:
+          "Language (BCP 47) by which the database and the client sort and compare text; en-US when absent. `roles` creates the database with it; an existing database cannot change it.",
+      }),
     // Самореєстрація — рішення застосунку (D5, Р-D5-8): host при відкритій
     // реєстрації перевіряє цей прапорець у каталозі рантайму. Без дефолту:
     // дефолт потрапив би в канонічний знімок і змінив хеш кожного проєкту;
@@ -695,3 +727,8 @@ export const projectSchema = z
   })
 
 export type Project = z.infer<typeof projectSchema>
+
+/** The sort language of a project: the single place of the default. */
+export function sortLanguageOf(project: Pick<Project, "sortLanguage">): string {
+  return project.sortLanguage ?? "en-US"
+}

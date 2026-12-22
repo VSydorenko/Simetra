@@ -361,8 +361,9 @@ export function customTables(): Map<string, string> {
       ],
       primaryKey: { name: "ledger_pk", columns: ["id"] },
     }),
-    // FK у межах тенанта на скоуплений довідник (спека прав §4.7): ціль — складений
-    // `UNIQUE (<скоуп>, <ключ>)`, що його Postgres має прийняти як ціль FK.
+    // FK у межах тенанта на скоуплений довідник (`docs/architecture/rights.md`
+    // «Обсяг: власність, контейнер, вимір»): ціль — складений `UNIQUE (<скоуп>,
+    // <ключ>)`, що його Postgres має прийняти як ціль FK.
     "catalogs/Partner/Partner.meta.json": catalog("Partner", {
       scope: "org",
     }),
@@ -516,8 +517,9 @@ export function movementQuery(): Map<string, string> {
       ],
     },
     // Функції множини скоупу — справжні одиниці з тілом: `LANGUAGE sql`
-    // перевіряє його при створенні. Голова не читає `auth.users` (спека прав §5.3):
-    // поточного користувача дає поіменна функція провайдера.
+    // перевіряє його при створенні. Голова не читає `auth.users`
+    // (`docs/architecture/application-sql.md` «Голови»): поточного користувача
+    // дає поіменна функція провайдера.
     [SCOPE_FUNCTIONS_FILE]: [
       "CREATE FUNCTION app.org_ids() RETURNS SETOF uuid LANGUAGE sql STABLE",
       `  SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()}`,

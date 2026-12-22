@@ -46,5 +46,6 @@ export const subsystemKind: KindDefinition = {
   dir: "subsystems",
   schema: subsystemSchema,
   keyOrder: keyOrderOf(subsystemSchema),
+  interfaceDeclaration: "subsystem",
   references,
 }

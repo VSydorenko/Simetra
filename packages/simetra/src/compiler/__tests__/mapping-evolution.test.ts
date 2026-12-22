@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import { buildClientCatalog } from "simetra/compiler"
+import { buildClientCatalog, type CompiledModel } from "simetra/compiler"
 import {
   catalogIndex,
   changesFromWire,
@@ -54,8 +54,9 @@ let issue: CatalogEntry
 // ~8,5 с, тобто майже весь типовий ліміт 10 с, а під навантаженням повного
 // прогону CI перевищує його. Ліміт — з запасом ~3,5× від виміру.
 beforeAll(async () => {
-  ;({ a, aPrime } = await evolvedCatalogs())
-  client = catalogIndex(buildClientCatalog(a).objects)
+  let model: CompiledModel
+  ;({ a, model, aPrime } = await evolvedCatalogs())
+  client = catalogIndex(buildClientCatalog(a, model).objects)
   server = catalogIndex(aPrime.objects)
   ticket = client.byId.get(TICKET_ID)!
   issue = server.byId.get(TICKET_ID)!

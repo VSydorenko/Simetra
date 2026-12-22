@@ -53,7 +53,10 @@ async function errors(sql: string, overrides = {}) {
   return result.diagnostics.filter((d) => d.severity === "error")
 }
 
-/** `sql.head-not-allowed` судді голів (спека прав §5.3): конструкція, деталь, ланцюжок. */
+/**
+ * `sql.head-not-allowed` судді голів (`docs/architecture/application-sql.md`
+ * «Голови»): конструкція, деталь, ланцюжок.
+ */
 const heads = (found: Diagnostic[]) =>
   found
     .filter((d) => d.code === "sql.head-not-allowed")
@@ -319,8 +322,9 @@ describe("access dimension value function", () => {
     const params = async (sql: string) =>
       rightsErrors(await errors(sql)).map((d) => [d.code, d.params])
     // Виклик функції, що виконує текст SQL, у тілі відмовляє ранній блок —
-    // дозвільний перелік тіла (`dynamicText`, спека прав §5.3): до судження функції
-    // виміру справа не доходить.
+    // дозвільний перелік тіла (`dynamicText`,
+    // `docs/architecture/application-sql.md` «`search_path` і динамічний
+    // текст»): до судження функції виміру справа не доходить.
     const textWrites = async (sql: string) =>
       (await errors(sql))
         .filter((d) => d.code === "sql.function-body-statement")
@@ -460,8 +464,9 @@ describe("access dimension value function", () => {
 
     it("rejects other platform functions and non-sql links, allows pg_catalog builtins", async () => {
       // Виклик функції платформи поза переліком, що читає, і тіло іншої мови
-      // відмовляє ранній блок (спека прав §5.3, §6.1): до судження функції виміру
-      // справа не доходить.
+      // відмовляє ранній блок (`docs/architecture/application-sql.md` «Виклики
+      // функцій платформи», «Дозволені оператори тіла»): до судження функції
+      // виміру справа не доходить.
       const early = async (sql: string) =>
         (await errors(sql)).map((d) => [d.code, d.params])
       expect(await early(head_("SELECT simetra.role_ids()"))).toEqual([

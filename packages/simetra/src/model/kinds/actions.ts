@@ -38,9 +38,9 @@ export interface KindAction {
   /** Direct edges of the kind only, without the general `read` edge. */
   requires: readonly StandardAction[]
   effects: ActionEffects
-  // Факт реєстру, а не гілка за видом (спека прав §3): регістр не має
-  // `create`/`update`/`delete`, лише `write`, а константа вставляє через
-  // `update`.
+  // Факт реєстру, а не гілка за видом (`docs/architecture/rights.md` «Словник
+  // дій і граф вимог»): регістр не має `create`/`update`/`delete`, лише
+  // `write`, а константа вставляє через `update`.
   /**
    * The natural action of its DML: it covers `effects.dml` for the rows that
    * are not the command's root row. At most one such action per DML.

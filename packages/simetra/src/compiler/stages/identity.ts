@@ -1,5 +1,8 @@
 import {
+  isStandardCommandOperation,
   KIND_REGISTRY,
+  OBJECT_OPERATIONS,
+  TWO_WAY_ACTIONS,
   NO_SCOPE,
   expectsKindLabel,
   matchesAttributeCase,
@@ -777,13 +780,13 @@ function resolveDimension(
 }
 
 /**
- * Посилання прийнятих джерел (спека прав §4.7): таблиця, вид скоупу, контейнер
- * рівня, колонки, колонки умов `where` і таблиця ролей з її колонками
- * (спека прав §4.7). Власник — саме джерело, як у виміру: перейменування
- * таблиці, колонки чи виду бачить індекс і переписує мапінг. Невідома колонка
- * прийнятої таблиці — помилка опису джерела тут, як і будь-яке ім'я колонки,
- * що називає опис таблиці; ціль не `CustomTable` і невідомий вид звітують
- * правила джерела стадії 4.
+ * Посилання прийнятих джерел (`docs/architecture/rights.md` «Джерела членства й
+ * призначень»): таблиця, вид скоупу, контейнер рівня, колонки, колонки умов
+ * `where` і таблиця ролей з її колонками. Власник — саме джерело, як у виміру:
+ * перейменування таблиці, колонки чи виду бачить індекс і переписує мапінг.
+ * Невідома колонка прийнятої таблиці — помилка опису джерела тут, як і будь-яке
+ * ім'я колонки, що називає опис таблиці; ціль не `CustomTable` і невідомий вид
+ * звітують правила джерела стадії 4.
  */
 function resolveSources(
   project: Project | undefined,
@@ -808,7 +811,8 @@ function resolveSources(
   }
   // Таблиця за посиланням і колонки над нею: пари «вказівник → логічне ім'я
   // колонки». Той самий шлях резолвить таблицю-джерело й таблицю ролей
-  // (спека прав §4.7), колонки `columns`, умов `where` і ключа ролі.
+  // (`docs/architecture/rights.md` «Джерела членства й призначень»), колонки
+  // `columns`, умов `where` і ключа ролі.
   const table = (
     sourceId: string | undefined,
     found: { pointer: string; ref: { kind: string; name: string } },
@@ -1103,9 +1107,10 @@ function resolveElementReferences(
     ) {
       continue
     }
-    // Ціль-вид FK називає ключем, а не колонками (спека прав §4.7): колонки на ній —
-    // помилка форми стадії 4 (`customTable.fk-target-not-key`), а не
-    // невідома колонка, тож імена тут не резолвляться.
+    // Ціль-вид FK називає ключем, а не колонками (`docs/architecture/rights.md`
+    // «Обсяг: власність, контейнер, вимір»): колонки на ній — помилка форми
+    // стадії 4 (`customTable.fk-target-not-key`), а не невідома колонка, тож
+    // імена тут не резолвляться.
     if (
       role === "customTable.foreignKeyTarget" &&
       !KIND_REGISTRY[target.kind].declared
@@ -1143,6 +1148,7 @@ function resolveElementReferences(
             kind: target.kind,
             object: target.name,
             actions: [...table.keys()].join(", "),
+            ...standardReplacement(target, name),
           })
         )
         continue
@@ -1284,6 +1290,26 @@ function modelNames(
     names.rows.set(String(namespace.section.name), row)
   }
   return names
+}
+
+/**
+ * Що радити, коли `action` називає стандартну дію виду: заміну на `standard`,
+ * а для дії без команди (`read`) — прибрати запис: `standard` такої команди не
+ * знайшов би, а кастомну дію з цим іменем відхиляють права.
+ */
+function standardReplacement(
+  object: ParsedObject,
+  name: string
+): { replacement?: "one-way" | "two-way" | "none" } {
+  const standard = KIND_REGISTRY[object.kind]
+    .actions(object.data)
+    .some((action) => action.name === name)
+  if (!standard) return {}
+  const isCommand = OBJECT_OPERATIONS.filter(isStandardCommandOperation).some(
+    (operation) => operation === name
+  )
+  if (!isCommand) return { replacement: "none" }
+  return { replacement: TWO_WAY_ACTIONS.has(name) ? "two-way" : "one-way" }
 }
 
 /** Кастомні дії об'єкта за іменем — тим самим читачем, що й права. */
@@ -1747,7 +1773,8 @@ function resolveCustomActionRequires(
 }
 
 /**
- * Ім'я кастомної дії в `actions` гранту чи `deny` (спека прав §4.1) — посилання на
+ * Ім'я кастомної дії в `actions` гранту чи `deny`
+ * (`docs/architecture/rights.md` «Набори, ролі, дельта») — посилання на
  * дію єдиного явного об'єкта запису: одне ім'я в різних об'єктах — різні
  * UUID, тож без одного об'єкта ціль неоднозначна. Окремий резолвер чекає
  * переходу на `elementReferences()` з таблицею імен над `namespacesOf`

@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-17
 Decided by: owner
-Spec: [спека прав](../superpowers/specs/2026-10-17-rights-design.md) §2 (Рх3, Рх4, Рх16), §4.1
+Spec: [Права](../architecture/rights.md) «Набори, ролі, дельта»; [Адміністрування прав](../architecture/rights-administration.md) «Системні об'єкти прав»; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §2 (Рх3, Рх4, Рх16), §4.1
 
 ## Context
 

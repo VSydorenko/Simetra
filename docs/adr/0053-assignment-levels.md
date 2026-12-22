@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-17
 Decided by: owner
-Spec: [спека прав](../superpowers/specs/2026-10-17-rights-design.md) §2 (Рх7, Рх14, Рх19), §4.6, §4.7
+Spec: [Права](../architecture/rights.md) «Рівні призначення», «Джерела членства й призначень»; [Адміністрування прав](../architecture/rights-administration.md) «Творець кореня»; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §2 (Рх7, Рх14, Рх19), §4.6, §4.7
 
 ## Context
 

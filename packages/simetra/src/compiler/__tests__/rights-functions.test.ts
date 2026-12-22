@@ -355,7 +355,10 @@ const SIGNATURES = [
   "function:simetra.rights_journal_of(uuid,uuid,int4)",
 ].sort()
 
-/** Без довідника членства «Користувачів» не обмежує видимість (спека прав §5.2). */
+/**
+ * Без довідника членства «Користувачів» не обмежує видимість
+ * (`docs/architecture/rights.md` «Політики читання»).
+ */
 const WITHOUT_MEMBERSHIP = SIGNATURES.filter(
   (s) =>
     s !== "function:simetra.rights_visible_users()" &&
@@ -363,8 +366,9 @@ const WITHOUT_MEMBERSHIP = SIGNATURES.filter(
 )
 
 /**
- * Живі варіанти фактів актора (спека прав §5.1): кличуть їх лише функції від
- * власника, тож без `EXECUTE` знімка не обійти. Аргументи — типи сигнатури.
+ * Живі варіанти фактів актора (`docs/architecture/rights.md` «Функції прав»):
+ * кличуть їх лише функції від власника, тож без `EXECUTE` знімка не обійти.
+ * Аргументи — типи сигнатури.
  */
 const LIVE_VARIANTS: readonly [QualifiedName, string][] = [
   [RIGHTS_FUNCTIONS.mineLive, ""],
@@ -375,8 +379,9 @@ const LIVE_VARIANTS: readonly [QualifiedName, string][] = [
 ]
 
 /**
- * Варіанти аналізу (спека прав §5.1): кличуть їх лише функції аналізу від власника,
- * тож без `SECURITY DEFINER` і без `EXECUTE`.
+ * Варіанти аналізу (`docs/architecture/rights.md` «Функції прав»): кличуть їх
+ * лише функції аналізу від власника, тож без `SECURITY DEFINER` і без
+ * `EXECUTE`.
  */
 const VARIANTS = [
   RIGHTS_FUNCTIONS.scopesOf,
@@ -389,8 +394,8 @@ const VARIANTS = [
 ].map((fn) => fn.name)
 
 /**
- * Диспетчери фактів актора (спека прав §5.1): у моделі зі знімком —
- * `plpgsql`, а не SQL з гілками.
+ * Диспетчери фактів актора (`docs/architecture/rights.md` «Функції прав»): у
+ * моделі зі знімком — `plpgsql`, а не SQL з гілками.
  */
 const DISPATCHERS = [
   RIGHTS_FUNCTIONS.mine,
@@ -400,7 +405,10 @@ const DISPATCHERS = [
   RIGHTS_FUNCTIONS.scopeSet,
 ].map((fn) => fn.name)
 
-/** Функції аналізу (спека прав §5.1): `EXECUTE` — без ролі гостя. */
+/**
+ * Функції аналізу (`docs/architecture/rights.md` «Функції прав»): `EXECUTE` —
+ * без ролі гостя.
+ */
 const ANALYSIS = [
   RIGHTS_FUNCTIONS.member,
   RIGHTS_FUNCTIONS.who,
@@ -505,13 +513,15 @@ describe("rights functions", () => {
           }
         }
       }
-      // Кастомна дія — за UUID (Рх18); нескоуплені об'єкти — лише `read`.
+      // Кастомна дія — за UUID (`docs/architecture/rights.md` «Словник дій і
+      // граф вимог»); нескоуплені об'єкти — лише `read`.
       expect(rows).toContain(`task ${REASSIGN_ID} any `)
       expect(rows).toContain("announcement read any ")
       expect(rows).toContain("users read any ")
       expect(rows).not.toContain("announcement create any ")
       // Розгортання — не селектор: адмін бачить довідники прав свого рівня,
-      // а глобальних не бачить (спека прав §4.6).
+      // а глобальних не бачить (`docs/architecture/rights-administration.md`
+      // «Системні об'єкти прав»).
       expect(rows).toContain("org_roles read any ")
       expect(rows).toContain("org_role_assignments read any ")
       expect(rows.filter((r) => r.startsWith("global_"))).toEqual([])
@@ -528,7 +538,7 @@ describe("rights functions", () => {
       [EVERYONE_ID, "everyUser", null, null, null],
     ])
     // Рівень, покритий прийнятим джерелом, рядком довідника не вмикається
-    // (спека прав Рх14).
+    // (`docs/architecture/rights.md` «Джерела членства й призначень»).
     const sourced = await compiled(
       withRoles(BASE, {
         [PROJECT_FILE]: { assignmentSources: [grantsSource()] },
@@ -591,7 +601,8 @@ describe("rights functions", () => {
   ])(
     "the requires of every action are transitively closed: %s",
     async (_, build) => {
-      // Якір доказу двох проходів замикання (спека прав Рх9).
+      // Якір доказу двох проходів замикання (`docs/architecture/rights.md`
+      // «Складання»).
       const result = await build()
       const rights: RightsContract[] = result.model!.contracts.rights
       expect(rights.length).toBeGreaterThan(0)
@@ -645,10 +656,11 @@ describe("rights functions", () => {
   })
 
   it("held compares the container kind with the row scope kind, not the storage", () => {
-    // Скоуп без виду нічого не означає (спека прав §5.1): контейнер зіставляється з
-    // видом скоупу рядка призначення, а не лише через рівень зберігання
-    // архетипу. `storage_id` рядка джерела — id джерела (спека прав §4.7), тож вид
-    // несе окрема колонка; рядок довідника дає в неї свій `storage_id`.
+    // Скоуп без виду нічого не означає (`docs/architecture/rights.md` «Функції
+    // прав»): контейнер зіставляється з видом скоупу рядка призначення, а не
+    // лише через рівень зберігання архетипу. `storage_id` рядка джерела — id
+    // джерела, тож вид несе окрема колонка; рядок довідника дає в неї свій
+    // `storage_id`.
     for (const arm of unionArms(cteQuery(model, "assignments"))) {
       expect(target(arm, "scope_kind_id")).toEqual(target(arm, "storage_id"))
     }
@@ -718,7 +730,8 @@ describe("rights functions", () => {
     // Таблиці членства згадують лише шаблон «моїх скоупів» (живий варіант;
     // публічна функція читає його чи знімок) і межа
     // «Користувачів» — остання лише в з'єднанні з «моїми скоупами»
-    // (спека прав §5.2) — разом з їхніми варіантами аналізу (спека прав §5.1), шаблон
+    // (`docs/architecture/rights.md` «Політики читання») — разом з їхніми
+    // варіантами аналізу (`docs/architecture/rights.md` «Функції прав»), шаблон
     // функції множини членства й функції аналізу (учасники скоупу запиту під
     // гейтом): мої скоупи обчислює одне місце.
     const readers = rightsUnits(model)
@@ -849,9 +862,10 @@ describe("rights functions", () => {
   })
 
   it("reads the members of every scope kind only in my scopes of that kind", async () => {
-    // спека прав §5.1: учасники довідника членства виду K — лише за рядками
-    // `rights_my_scopes()` з `scope_kind_id = K`, інакше учасник іншого виду
-    // з тим самим значенням скоупу відкрив би чужих користувачів.
+    // `docs/architecture/rights.md` «Функції прав»: учасники довідника членства
+    // виду K — лише за рядками `rights_my_scopes()` з `scope_kind_id = K`,
+    // інакше учасник іншого виду з тим самим значенням скоупу відкрив би чужих
+    // користувачів.
     const two = await compiled(withRoles(BASE, secondScopeKind()))
     expect(membershipJoins(two)).toEqual([
       { scopeKind: ORG_KIND_ID, scope: "m.org_id" },
@@ -914,8 +928,9 @@ const CURRENT = "(SELECT simetra.current_user_id())"
 
 describe("root create is explicit only", () => {
   // Розгортання (`fullAccess`, `grantAll`, `withAction`) `create` кореня не дає
-  // (спека прав Рх7); домен рівня `global`/`everyUser` пару містить —
-  // дельта глобальної кастомної ролі може її дати, ⊆ стримує.
+  // (`docs/architecture/rights.md` «Рівні призначення»); домен рівня
+  // `global`/`everyUser` пару містить — дельта глобальної кастомної ролі може
+  // її дати, ⊆ стримує.
   let model: CompiledModel
   beforeAll(async () => {
     model = await compiled(
@@ -1043,8 +1058,9 @@ describe("rights functions over adopted sources", () => {
   })
 
   it("an assignment source joins the key and is typed by kind", async () => {
-    // спека прав §4.7: невідомий ключ — нуль рядків (внутрішнє з'єднання); учасник
-    // контейнерного джерела — лише мій учасник виду скоупу контейнера.
+    // `docs/architecture/rights.md` «Джерела членства й призначень»: невідомий
+    // ключ — нуль рядків (внутрішнє з'єднання); учасник контейнерного джерела —
+    // лише мій учасник виду скоупу контейнера.
     const keys = (id: string) =>
       `JOIN simetra.rights_source_keys() k ON k.source_id = '${id}'::uuid AND k.key = src.role_key`
     expect(sourceArm(model, GRANTS_SOURCE_ID)).toEqual(
@@ -1095,8 +1111,9 @@ describe("rights functions over adopted sources", () => {
   })
 
   it("a source row passes only for a role of the source level", () => {
-    // спека прав §4.7: рівень зберігання ролей, покритих джерелом, — `NULL`
-    // (спека прав §4.6), тож рядок джерела типізує рівень джерела — стала генератора.
+    // `docs/architecture/rights.md` «Джерела членства й призначень»: рівень
+    // зберігання ролей, покритих джерелом, — `NULL`, тож рядок джерела типізує
+    // рівень джерела — стала генератора.
     const columns =
       "x.storage, x.storage_id, x.scope, x.container, x.custom_role, x.archetype, x.scope_kind_id, r.level, r.level_id"
     // Свої CTE `typed` (`my_scopes`, `assignments`) судять інші кейси.
@@ -1112,8 +1129,9 @@ describe("rights functions over adopted sources", () => {
   })
 
   it("visible users include an adopted membership", () => {
-    // спека прав §5.2: учасники джерела — лише за моїми скоупами того самого виду й
-    // з тією самою умовою активності, що «мої скоупи».
+    // `docs/architecture/rights.md` «Політики читання»: учасники джерела — лише
+    // за моїми скоупами того самого виду й з тією самою умовою активності, що
+    // «мої скоупи».
     expect(
       bodyTree(functionUnit(model, RIGHTS_FUNCTIONS.visibleUsers.name))
     ).toEqual(
@@ -1124,9 +1142,10 @@ describe("rights functions over adopted sources", () => {
   })
 
   it("a membership where narrows my scopes and visible users", async () => {
-    // спека прав §4.7: умова рядків членства — та сама в «моїх скоупах» і в межі
-    // «Користувачів». Закріплення (Р-F1-4) — лише в «моїх скоупах»: межа
-    // «Користувачів» читає їх.
+    // `docs/architecture/rights.md` «Джерела членства й призначень»: умова
+    // рядків членства — та сама в «моїх скоупах» і в межі «Користувачів».
+    // Закріплення (Р-F1-4) — лише в «моїх скоупах»: межа «Користувачів» читає
+    // їх.
     const narrowed = await compiled(
       adoptedSourcesDomain({
         [PROJECT_FILE]: {
@@ -1204,7 +1223,7 @@ describe("rights functions over a polymorphic adopted source", () => {
   it("a polymorphic source filters rows, checks the row scope and joins the role table", () => {
     // Скоуп рядка — скоуп учасника; рядок іншого рівня поліморфної таблиці
     // відсікає `where`; кастомну роль із ключем системної — умова ролі
-    // (спека прав §4.7).
+    // (`docs/architecture/rights.md` «Джерела членства й призначень»).
     expect(sourceArm(model, POLY_GRANTS_SOURCE_ID)).toEqual(
       polyArm(" AND s.scope = src.org_id")
     )
@@ -1362,9 +1381,9 @@ describe("rights administration functions", () => {
 })
 
 /**
- * Фікстури шаблону прав (спека прав §5.1): разом вони мають
- * обидві форми гілки зв'язку виміру, функцію множини членства, прийняті й
- * поліморфні джерела, два види скоупу й однотенантний проєкт.
+ * Фікстури шаблону прав (`docs/architecture/rights.md` «Функції прав»): разом
+ * вони мають обидві форми гілки зв'язку виміру, функцію множини членства,
+ * прийняті й поліморфні джерела, два види скоупу й однотенантний проєкт.
  */
 const TEMPLATE_FIXTURES: [string, () => Promise<CompileResult>][] = [
   ["base", () => compileRights(withRoles(BASE))],
@@ -1440,8 +1459,8 @@ function renamed(
 }
 
 /**
- * Користувач варіанта `fn` (спека прав §5.1): дійсний — як у `current_user_id()`;
- * без «Користувачів» — аргумент як є.
+ * Користувач варіанта `fn` (`docs/architecture/rights.md` «Функції прав»):
+ * дійсний — як у `current_user_id()`; без «Користувачів» — аргумент як є.
  */
 function variantUser(model: CompiledModel, fn: string): string {
   const users = model.contracts.users
@@ -1455,9 +1474,9 @@ const qualifiedName = (fn: { schema: string; name: string }) =>
   `${fn.schema}.${fn.name}`
 
 /**
- * Відповідність шаблону прав (спека прав §5.1): поточний користувач → дійсний `p_user`, функції
- * множини поточного користувача → їхні варіанти з `p_user`, параметри
- * функції `from` → параметри варіанта.
+ * Відповідність шаблону прав (`docs/architecture/rights.md` «Функції прав»):
+ * поточний користувач → дійсний `p_user`, функції множини поточного користувача
+ * → їхні варіанти з `p_user`, параметри функції `from` → параметри варіанта.
  */
 function toVariant(
   model: CompiledModel,
@@ -1495,7 +1514,10 @@ function toVariant(
   }
 }
 
-/** Відповідність шаблону прав (спека прав §5.1) у зворотний бік — для `rights_detail_of`. */
+/**
+ * Відповідність шаблону прав (`docs/architecture/rights.md` «Функції прав») у
+ * зворотний бік — для `rights_detail_of`.
+ */
 function toCurrent(
   model: CompiledModel,
   variant: { name: string }
@@ -1572,8 +1594,8 @@ function withoutCatalog(body: unknown): unknown {
 }
 
 /**
- * Жива гілка функції факту: другий `RETURN QUERY` диспетчера (спека прав
- * §5.1); SQL-тіло без знімка — як є.
+ * Жива гілка функції факту: другий `RETURN QUERY` диспетчера
+ * (`docs/architecture/rights.md` «Функції прав»); SQL-тіло без знімка — як є.
  */
 function liveArm(unit: SqlUnit): unknown {
   if (routineLanguage(unit.tree as never) !== "plpgsql") return bodyTree(unit)
@@ -1839,9 +1861,10 @@ const globalRequest = (fn: string) =>
   `${fn}.p_scope_kind = '${ZERO}'::uuid AND ${fn}.p_scope = '${ZERO}'::uuid`
 
 /**
- * Гейт аналізу (спека прав §5.1) фікстури прав: `administerRights` на довіднику призначень
- * рівня запиту — глобальному чи `org`. Глобальна рука — лише без закріплення
- * (Р-F1-7): фікстура має вид `org`, тож читач закріплення є.
+ * Гейт аналізу (`docs/architecture/rights-administration.md` «Аналіз прав»)
+ * фікстури прав: `administerRights` на довіднику призначень рівня запиту —
+ * глобальному чи `org`. Глобальна рука — лише без закріплення (Р-F1-7):
+ * фікстура має вид `org`, тож читач закріплення є.
  */
 function gate(fn: string, levels: ("global" | "org")[]): string {
   const arms = levels.map((level) => {
@@ -1856,7 +1879,7 @@ function gate(fn: string, levels: ("global" | "org")[]): string {
   return `(${arms.join(" OR ")})`
 }
 
-/** Рядки рівня запиту (спека прав §5.1): скоуп, контейнер `Project` цього скоупу, глобальні. */
+/** Рядки рівня запиту: скоуп, контейнер `Project` цього скоупу, глобальні. */
 const requestRows = (fn: string, global: string) =>
   `((d.level = 'scope' AND d.level_id = ${fn}.p_scope_kind AND d.scope = ${fn}.p_scope) OR (d.level = 'container' AND CASE d.level_id WHEN '${PROJECT_ID}'::uuid THEN '${ORG_KIND_ID}'::uuid ELSE NULL::uuid END = ${fn}.p_scope_kind AND d.scope = ${fn}.p_scope) OR (${globalRequest(fn)} AND d.level ${global}))`
 
@@ -1886,9 +1909,9 @@ describe("rights analysis functions", () => {
   })
 
   it("rights_member reads only a member of the requested scope, behind the gate", () => {
-    // спека прав §5.1: учасник — рядок членства виду й скоупу запиту з `id =
-    // p_member`; глобальний запит — `p_member` і є користувач. Рядки прав —
-    // лише рівня запиту.
+    // Учасник — рядок членства виду й скоупу запиту з `id = p_member`;
+    // глобальний запит — `p_member` і є користувач. Рядки прав — лише рівня
+    // запиту.
     const fn = F.member.name
     expect(bodyTree(functionUnit(model, fn))).toEqual(
       tree(
@@ -1908,8 +1931,8 @@ describe("rights analysis functions", () => {
   })
 
   it("rights_who lists the members of the requested scope and the global owners, behind the gate", () => {
-    // спека прав §5.1: глобальний запит — власники глобальних призначень і рядок ролі
-    // «кожного користувача» без користувача й учасника.
+    // Глобальний запит — власники глобальних призначень і рядок ролі «кожного
+    // користувача» без користувача й учасника.
     const fn = F.who.name
     const right = `${fn}.p_object`
     const action = `${fn}.p_action`
@@ -2000,8 +2023,9 @@ describe("rights analysis functions", () => {
     )
 
   it("an adopted membership source narrows the members of the requested scope by its where", async () => {
-    // спека прав §5.1, §4.7: рядок іншого рівня поліморфної таблиці членства не
-    // стає учасником скоупу запиту — ті самі умови, що в «моїх скоупах».
+    // `docs/architecture/rights.md` «Джерела членства й призначень»: рядок
+    // іншого рівня поліморфної таблиці членства не стає учасником скоупу запиту
+    // — ті самі умови, що в «моїх скоупах».
     const narrowed = await compiled(
       adoptedSourcesDomain({
         [PROJECT_FILE]: {
@@ -2033,8 +2057,9 @@ describe("rights analysis functions", () => {
 
   it("the global request sees the rows of a container without a scope kind, a scope request does not", async () => {
     // Призначення контейнера без виду скоупу лежать на глобальному рівні
-    // (спека прав §4.6): їх показує глобальний запит під глобальним гейтом, а рядок
-    // скоупу їх не покриває. Власники — і з глобального довідника.
+    // (`docs/architecture/rights-administration.md` «Системні об'єкти прав»):
+    // їх показує глобальний запит під глобальним гейтом, а рядок скоупу їх не
+    // покриває. Власники — і з глобального довідника.
     const single = await compiled(singleTenantRights())
     const rows = (fn: string, levels: string) =>
       exprTree(

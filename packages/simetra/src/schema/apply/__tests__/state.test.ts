@@ -477,6 +477,7 @@ describe("applyStateOf", () => {
 
 const RUNTIME_CATALOG: RuntimeCatalog = {
   format: 1,
+  sortLanguage: "en-US",
   platformVersion: PLATFORM_VERSION,
   snapshotHash: "t",
   scopeKinds: false,

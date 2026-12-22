@@ -69,6 +69,10 @@
       "type": "string",
       "minLength": 1
     },
+    "sortLanguage": {
+      "description": "Language (BCP 47) by which the database and the client sort and compare text; en-US when absent. `roles` creates the database with it; an existing database cannot change it.",
+      "type": "string"
+    },
     "selfSignUp": {
       "description": "Whether users may register themselves; enables the self sign-up warning and host start check.",
       "type": "boolean"

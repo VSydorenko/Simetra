@@ -142,7 +142,9 @@ function unitGates(
     unsupported("its records are written by a recorder")
   }
   // Рядки прийнятої таблиці стали б членствами чи призначеннями, яких правило
-  // запису службових користувачів ніколи не судило (спека прав §4.7).
+  // запису службових користувачів ніколи не судило
+  // (`docs/architecture/rights-administration.md` «Розгортання: перевірки
+  // плану»).
   if (
     (data as { membership?: unknown }).membership !== undefined ||
     def.rightsSystem?.(data) === "roleAssignments"
@@ -771,8 +773,9 @@ export async function promoteObject(
     identity: unit.identity,
     file: placed(unit).file,
   }))
-  // Вхідні каскади, переведені в `restrict` (спека прав §4.7): крок з дозволом
-  // пункту `delete:` (on delete) чи `update:` (on update) плану застосування.
+  // Вхідні каскади, переведені в `restrict` (`docs/architecture/rights.md`
+  // «Обсяг: власність, контейнер, вимір»): крок з дозволом пункту `delete:` (on
+  // delete) чи `update:` (on update) плану застосування.
   const warnings: Diagnostic[] = [...cascade.restricted]
   const contract = (
     unit: FileUnit,

@@ -16,9 +16,10 @@ import { PG_CATALOG_TYPES } from "../../src/compiler/sql/pg-catalog-types"
 import { withRollback } from "./connection"
 
 /**
- * Дозвільний перелік вбудованих (спека прав §5.3) проти каталогу закріпленої версії
- * Postgres — причина DB-рівня: новий мажор, що додав чи прибрав вбудовану,
- * — червоний тест і регенерація з переглядом diff, а не мовчазний дозвіл.
+ * Дозвільний перелік вбудованих (`docs/architecture/application-sql.md`
+ * «Виклики функцій платформи») проти каталогу закріпленої версії Postgres —
+ * причина DB-рівня: новий мажор, що додав чи прибрав вбудовану, — червоний тест
+ * і регенерація з переглядом diff, а не мовчазний дозвіл.
  */
 describe("builtin function allowlist", () => {
   it("matches pg_catalog minus the exclusions, and every excluded name exists", async () => {
@@ -78,7 +79,8 @@ describe("builtin function allowlist", () => {
   })
 
   // Ім'я типу, якого перелік не знає, тимчасова таблиця тіла могла б
-  // затінити (спека прав §6.1): перелік, згенерований над іншою версією, —
+  // затінити (`docs/architecture/application-sql.md`
+  // «Дозволені оператори тіла»): перелік, згенерований над іншою версією, —
   // червоний тест в обидва боки.
   it("lists exactly the type names of pg_catalog", async () => {
     const live = await withRollback(async (client) => {

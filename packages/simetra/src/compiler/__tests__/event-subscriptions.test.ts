@@ -471,7 +471,8 @@ describe("EventSubscription", () => {
       })
     ).toEqual([[TABLE_SQL, "setConfig"]])
     // Зміна ролі в обробнику з модуля боргу — теж помилка, а не попередження
-    // боргового SQL (спека прав §5.3): обробник виконується посеред команди.
+    // боргового SQL (`docs/architecture/application-sql.md` «Голови»): обробник
+    // виконується посеред команди.
     expect(
       await forms({
         [HANDLER_FILE]: undefined,
@@ -490,9 +491,9 @@ describe("EventSubscription", () => {
     const handler = (body: string) =>
       `CREATE FUNCTION app.stamp() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ ${body} $$;`
     // Процедури, які кличе обробник, — функції моделі; `CALL` обробнику
-    // заборонено (спека прав §5.3), але присвоєння механіки через `INOUT` судиться
-    // окремо. Процедура — борг, тож перелік приймає його: предмет тут —
-    // присвоєння, а не ратчет.
+    // заборонено (`docs/architecture/application-sql.md` «Голови»), але
+    // присвоєння механіки через `INOUT` судиться окремо. Процедура — борг, тож
+    // перелік приймає його: предмет тут — присвоєння, а не ратчет.
     const routines = {
       "sql/app/routines.sql": ["bump", "swap", "log"]
         .map(
@@ -524,8 +525,8 @@ describe("EventSubscription", () => {
         d.pointer,
         d.params?.problem ?? d.params?.detail,
       ])
-    // Оператор поза переліком обробника (спека прав §5.3) — окрема перевірка голів:
-    // присвоєння механіки судиться й тоді.
+    // Оператор поза переліком обробника (`docs/architecture/application-sql.md`
+    // «Голови») — окрема перевірка голів: присвоєння механіки судиться й тоді.
     const head = (detail: string) => [
       "sql.head-not-allowed",
       HANDLER_FILE,
@@ -851,7 +852,7 @@ describe("EventSubscription", () => {
           `CREATE FUNCTION public.count_comment() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ ${body} $$;`
         )
         // Викликані обробником — функції моделі: `log` — функція-запит
-        // (спека прав §5.3), процедура — борг.
+        // (`docs/architecture/application-sql.md` «Голови»), процедура — борг.
         files.set(
           "sql/public/routines.sql",
           "CREATE PROCEDURE public.bump(INOUT v uuid) LANGUAGE plpgsql AS $$ BEGIN END $$;\n" +
@@ -876,7 +877,8 @@ describe("EventSubscription", () => {
       const reads = (column: string) => [
         at("subscription.handler-reads-carrier", column),
       ]
-      // `CALL` і `INSERT` обробнику заборонено (спека прав §5.3) — окрема перевірка.
+      // `CALL` і `INSERT` обробнику заборонено
+      // (`docs/architecture/application-sql.md` «Голови») — окрема перевірка.
       const statement = [
         "sql.head-not-allowed",
         COUNT_COMMENT_SQL_FILE,

@@ -5,12 +5,13 @@ import { policyDomain, profileLayer } from "../../../simetra/test/support"
 import { query, withModelTarget } from "./support/db"
 
 /**
- * Правило 1 (спека прав §6.1) судить некваліфіковану ціль DML тіла за
- * відомими таблицями схеми `simetra`: таблицями знімка й стану застосування
- * (`PLATFORM_STATE_TABLES`). Відношення схеми, якого ці переліки не знають,
- * некваліфіковане ім'я пройшло б повз правило, тож нове відношення платформи
- * без запису в знімку чи в переліку стану — червоний тест. Подання, у яке
- * Postgres не пише (`pg_relation_is_updatable`), ціллю DML не буває.
+ * Правило 1 (`docs/architecture/application-sql.md` «Шляхи запису») судить
+ * некваліфіковану ціль DML тіла за відомими таблицями схеми `simetra`:
+ * таблицями знімка й стану застосування (`PLATFORM_STATE_TABLES`). Відношення
+ * схеми, якого ці переліки не знають, некваліфіковане ім'я пройшло б повз
+ * правило, тож нове відношення платформи без запису в знімку чи в переліку
+ * стану — червоний тест. Подання, у яке Postgres не пише
+ * (`pg_relation_is_updatable`), ціллю DML не буває.
  */
 describe("relations of the platform schema", () => {
   it("are tables of the snapshot or of the apply state", async () => {

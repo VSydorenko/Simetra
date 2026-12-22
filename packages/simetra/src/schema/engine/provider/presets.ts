@@ -42,22 +42,6 @@ export const PROVIDER_INSTALLABLE_EXTENSIONS: readonly string[] = []
  */
 export const PROVIDER_SHADOW_TEMPLATES = "simetra_template"
 
-/** Колляція бази: провайдер локалі `CREATE DATABASE` і локаль. */
-export interface DatabaseLocale {
-  provider: "icu"
-  locale: string
-}
-
-/**
- * Колляція баз, які створює `roles` (спека профілю postgres §3.4): обчислювач фільтра
- * на клієнті порівнює рядки колатором `en-US` (`docs/architecture/data-read.md`
- * «Запит читання»), тож база мусить сортувати так само.
- */
-export const PROVIDER_DATABASE_LOCALES = {
-  provider: "icu",
-  locale: "en-US",
-} as const satisfies DatabaseLocale
-
 /**
  * Розширення, якими межа не керує: їх готує шаблон тіні, а не застосунок
  * (спека профілю postgres §3.5). Перепис і політика двигуна виключають їх з

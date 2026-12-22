@@ -606,10 +606,11 @@ export function commandsCases(
     expect(await holdersOf(last.id)).toEqual([last.people.holder!.user])
   })
 
-  // Права команди — права початку її транзакції (спека прав §7): знімок
-  // фактів бере перший запис у джерело, тут — самопризначення, тож
-  // видане собі право не діє до COMMIT. Відмову дає ядро бази тією самою
-  // причиною, що й запис без ролі; DB, бо знімок і RLS — це база.
+  // Права команди — права початку її транзакції
+  // (`docs/architecture/rights-administration.md` «Знімок прав актора»): знімок
+  // фактів бере перший запис у джерело, тут — самопризначення, тож видане собі
+  // право не діє до COMMIT. Відмову дає ядро бази тією самою причиною, що й
+  // запис без ролі; DB, бо знімок і RLS — це база.
   describe("the database judges a batch by the rights at the start of its transaction", () => {
     const ticketVersion = async () =>
       (await rowOf(TICKET_TABLE, ticket))!.version as number
@@ -751,8 +752,8 @@ export function commandsCases(
 
   // Членство — дані застосунку: зміна членства командою не дає актору
   // прав у тій самій транзакції — права транзакції ті, що були на її
-  // початку (знімок актора, спека прав §7). DB, бо це тримають знімок і
-  // RLS бази, а не T3.
+  // початку (знімок актора, `docs/architecture/rights-administration.md`
+  // «Знімок прав актора»). DB, бо це тримають знімок і RLS бази, а не T3.
   describe("a membership change gives the actor no right", () => {
     let home: Org
     let away: { org: string; member: string; ticket: string }

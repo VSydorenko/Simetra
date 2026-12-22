@@ -7,6 +7,7 @@ import {
   type CatalogEntry,
   type CatalogIndex,
   type Filter,
+  type FilterCollator,
   type FieldInfo,
   type MetadataRef,
 } from "simetra/model"
@@ -53,7 +54,7 @@ export interface Form {
 /** What form validation needs from the core. */
 export interface FormContext {
   readonly index: CatalogIndex
-  readonly filterCollator: Intl.Collator
+  readonly filterCollator: FilterCollator
   objectOf(name: ObjectName): ObjectState
 }
 

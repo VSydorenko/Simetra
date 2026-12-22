@@ -1199,7 +1199,8 @@ describe("register totals: recalculate and verify", () => {
   )
 
   // Інваріант 9: обслуговування й тригер — лише власнику; SQL застосунку не
-  // кличе згенерованих функцій, що пишуть (спека прав §5.3).
+  // кличе згенерованих функцій, що пишуть
+  // (`docs/architecture/application-sql.md` «Виклики функцій платформи»).
   it("maintenance and trigger functions are not executable by the command and query roles", async () => {
     await withRollback(async (client) => {
       await deploy(client, registersK4())

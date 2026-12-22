@@ -21,6 +21,7 @@ import {
   type RoleAssignedOn,
   type SourceCondition,
 } from "simetra/model"
+import { objectTarget } from "../reference-targets"
 import type {
   CompiledAssignedOn,
   CompiledRoleLevel,
@@ -30,7 +31,7 @@ import type {
 import type { ParsedObject } from "../stages/files"
 import type { ResolvedReference } from "../stages/identity"
 import type { CarrierContext } from "./carriers"
-import { must, objectTarget, projectTarget } from "./references"
+import { must, projectTarget } from "./references"
 
 // Спільні факти прав для правил стадії 4 і контрактів: обидва читають ті самі
 // поля розібраного об'єкта й ті самі рядки індексу посилань, тож і читання
@@ -293,7 +294,8 @@ export function sourceLevel(
 }
 
 /**
- * Тип літерала рівності умови `where` за колонкою (спека прав §4.7): текст, uuid,
+ * Тип літерала рівності умови `where` за колонкою
+ * (`docs/architecture/rights.md` «Джерела членства й призначень»): текст, uuid,
  * логічне чи ціле, у кожному разі не масив; інше — `undefined` (колонку
  * умова рівності не порівнює). Один тлумач для правила стадії 4 і контракту.
  */
@@ -359,10 +361,10 @@ export function includedSets(
 }
 
 /**
- * Обсяги, які об'єкт підтримує (спека прав §3): `any` — завжди, `own` — з
- * власністю, вимір — з мапінгом `access` на нього. Одне читання для
- * контракту й правил гранту, тож «обсяг підтримано» не розійдеться з тим,
- * що бачать генератори прав.
+ * Обсяги, які об'єкт підтримує (`docs/architecture/rights.md` «Обсяг:
+ * власність, контейнер, вимір»): `any` — завжди, `own` — з власністю, вимір — з
+ * мапінгом `access` на нього. Одне читання для контракту й правил гранту,
+ * тож «обсяг підтримано» не розійдеться з тим, що бачать генератори прав.
  */
 export function supportedExtents(
   object: ParsedObject,

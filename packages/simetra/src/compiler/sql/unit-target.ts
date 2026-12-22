@@ -271,13 +271,14 @@ const DML_STATEMENTS = [
 ] as const
 
 /**
- * Відношення, у яке пише оператор тіла функції (Правило 1, спека прав §6.1): лише
- * `relation` DML. Відношення, які DML лише читає (`UPDATE … FROM`, `DELETE …
- * USING`, `MERGE … USING`), ціллю не є — вони під RLS і правами, як запит
- * команди; вкладений оператор, що змінює дані (CTE), судиться окремо. Решта
- * операторів цілей не має: що тіло може виконувати, судить дозвільний
- * перелік операторів (спека прав §6.1), тож денайліст за ціллю (`ALTER TABLE`,
- * `TRUNCATE`, `COMMENT`…) зайвий.
+ * Відношення, у яке пише оператор тіла функції (Правило 1,
+ * `docs/architecture/application-sql.md` «Шляхи запису»): лише `relation` DML.
+ * Відношення, які DML лише читає (`UPDATE … FROM`, `DELETE … USING`, `MERGE …
+ * USING`), ціллю не є — вони під RLS і правами, як запит команди; вкладений
+ * оператор, що змінює дані (CTE), судиться окремо. Решта операторів цілей не
+ * має: що тіло може виконувати, судить дозвільний перелік операторів
+ * (`docs/architecture/application-sql.md` «Дозволені оператори тіла»), тож
+ * денайліст за ціллю (`ALTER TABLE`, `TRUNCATE`, `COMMENT`…) зайвий.
  */
 export function bodyStatementTargets(stmt: Node, schema: string): UnitTarget[] {
   for (const key of DML_STATEMENTS) {
