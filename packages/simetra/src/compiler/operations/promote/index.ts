@@ -683,8 +683,13 @@ export async function promoteObject(
     },
     unitMapping(model, main.object.id, [{ promoted: main }, ...recorded])
   )
-  // Обидва знімки — власні: розбіжність тут — помилка самої операції.
-  if (!derived.ok) throw new Error(`promotion facts: ${derived.detail}`)
+  // Знімок теки з помилкою пізнішої стадії може не дати фактів: причину називає
+  // компіляція. Розбіжність на чистій теці — помилка самої операції.
+  if (!derived.ok) {
+    const { result } = await narrowAndCompile(files, completed, o)
+    if (!result.ok) return result
+    throw new Error(`promotion facts: ${derived.detail}`)
+  }
   const { facts } = derived
   const map = renameMap(model, names, facts)
   const rewrite = rewriteCandidates(
