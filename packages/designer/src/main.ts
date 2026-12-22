@@ -20,6 +20,8 @@ const main = defineCommand({
     mcp: () => import("./commands/mcp").then((m) => m.default),
     init: () => import("./commands/init").then((m) => m.default),
     "dev-check": () => import("./commands/dev-check").then((m) => m.default),
+    "accounts-import": () =>
+      import("./commands/accounts-import").then((m) => m.default),
     "files-bind": () =>
       import("./commands/files").then((m) => m.filesBindCommand),
     "files-reconcile": () =>

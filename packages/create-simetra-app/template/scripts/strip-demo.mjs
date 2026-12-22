@@ -84,7 +84,7 @@ export async function stripDemo(root) {
   delete manifest.scripts?.seed
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
   await regenerateRouteTree(root)
-  generateCatalogs(join(root, config.generatedDir), root)
+  await generateCatalogs(join(root, config.generatedDir), root)
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

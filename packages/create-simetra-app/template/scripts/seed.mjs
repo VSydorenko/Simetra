@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import pg from "pg"
-import { runSimetra } from "./db-setup-steps.mjs"
+import { runSimetra } from "./run-process.mjs"
 
 /** Рядки `Country` і `Client`; `code` — унікальний `varchar(9)`. */
 export async function seed(client, { count, owner }) {
