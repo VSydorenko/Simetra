@@ -2,9 +2,7 @@ import pg from "pg"
 import {
   PLATFORM_ROLES,
   PLATFORM_SCHEMA,
-  PROVIDER_API_ROLES,
   PROVIDER_IDENTITY_SOURCES,
-  type DatabaseProvider,
   type SessionClaims,
 } from "simetra/model"
 import { fromPgPool, readRoleOf } from "simetra/server"
@@ -33,22 +31,14 @@ import { UsageError } from "./usage-error"
 export const DATA_GUARD_FACTS_SQL = `SELECT r.rolsuper, r.rolbypassrls,
   COALESCE((SELECT pg_catalog.pg_has_role(session_user, c.oid, 'SET')
             FROM pg_catalog.pg_roles c WHERE c.rolname = $1), false) AS command,
-  COALESCE(pg_catalog.pg_has_role(session_user, n.nspowner, 'MEMBER'), false) AS migrator,
-  COALESCE((SELECT pg_catalog.pg_has_role(session_user, s.oid, 'MEMBER')
-            FROM pg_catalog.pg_roles s WHERE s.rolname = $2), false) AS service
+  COALESCE(pg_catalog.pg_has_role(session_user, n.nspowner, 'MEMBER'), false) AS migrator
 FROM pg_catalog.pg_roles r
-LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = $3
+LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = $2
 WHERE r.rolname = session_user`
 
-/** Параметри {@link DATA_GUARD_FACTS_SQL} для профілю провайдера. */
-export function dataGuardFactsParams(
-  provider: DatabaseProvider
-): (string | null)[] {
-  return [
-    PLATFORM_ROLES.command,
-    PROVIDER_API_ROLES[provider].service,
-    PLATFORM_SCHEMA,
-  ]
+/** Параметри {@link DATA_GUARD_FACTS_SQL}. */
+export function dataGuardFactsParams(): string[] {
+  return [PLATFORM_ROLES.command, PLATFORM_SCHEMA]
 }
 
 interface GuardFacts {
@@ -56,7 +46,6 @@ interface GuardFacts {
   rolbypassrls: boolean
   command: boolean
   migrator: boolean
-  service: boolean
 }
 
 /**
@@ -64,16 +53,11 @@ interface GuardFacts {
  * названий в `act` (RFC 8693) і прав не дає. Claim аноніма — явно `false`:
  * сесію без нього рантайм відмовляє.
  */
-export function dataSession(
-  provider: DatabaseProvider,
-  o: { as: string; agent?: string }
-): SessionClaims {
-  const role = readRoleOf(provider)
-  const claim = PROVIDER_IDENTITY_SOURCES[provider].anonymousClaim
+export function dataSession(o: { as: string; agent?: string }): SessionClaims {
   return {
     sub: o.as,
-    ...(role === undefined ? {} : { role }),
-    ...(claim === null ? {} : { [claim]: false }),
+    role: readRoleOf(),
+    [PROVIDER_IDENTITY_SOURCES.anonymousClaim]: false,
     ...(o.agent === undefined ? {} : { act: { sub: o.agent } }),
   }
 }
@@ -84,10 +68,7 @@ export function dataSession(
  * клієнті, яким далі піде рантайм (`max: 1`). Клієнт звільняється до
  * повернення: за `max: 1` незвільнений клієнт заблокував би рантайм.
  */
-async function checkGuards(
-  pool: pg.Pool,
-  provider: DatabaseProvider
-): Promise<void> {
+async function checkGuards(pool: pg.Pool): Promise<void> {
   const client = await pool.connect()
   // Обрив backend між запитами не має валити процес: причина й так дійде
   // через запит
@@ -97,7 +78,7 @@ async function checkGuards(
     await client.query("BEGIN READ ONLY")
     const { rows } = await client.query<GuardFacts>(
       DATA_GUARD_FACTS_SQL,
-      dataGuardFactsParams(provider)
+      dataGuardFactsParams()
     )
     await client.query("COMMIT")
     const facts = rows[0]
@@ -107,7 +88,6 @@ async function checkGuards(
       facts.rolsuper ||
       facts.rolbypassrls ||
       facts.migrator ||
-      facts.service ||
       !facts.command
     )
       throw new DataGuardRefusal("login-refused")
@@ -148,7 +128,7 @@ export function dataResource(
     describe: describeConnection(url),
     as: o.as,
     ...(o.agent === undefined ? {} : { agent: o.agent }),
-    async open(provider): Promise<DataSession> {
+    async open(): Promise<DataSession> {
       try {
         // Розбір — окремо від хоста: нерозбірний рядок має свою відмову з
         // іменем змінної; з'єднання конструктор не відкриває
@@ -168,14 +148,14 @@ export function dataResource(
       // Помилка простого клієнта не має валити процес (MCP-сервер)
       pool.on("error", () => {})
       try {
-        await checkGuards(pool, provider)
+        await checkGuards(pool)
       } catch (error) {
         await pool.end().catch(() => {})
         throw error
       }
       return {
         database: fromPgPool(pool),
-        session: dataSession(provider, o),
+        session: dataSession(o),
         close: () => pool.end(),
       }
     },
@@ -217,12 +197,11 @@ function boundary(error: unknown, describe: string): unknown {
  */
 export async function withData<T>(
   resource: DataResource,
-  provider: DatabaseProvider,
   fn: (s: DataSession) => Promise<T>
 ): Promise<T> {
   let session: DataSession
   try {
-    session = await resource.open(provider)
+    session = await resource.open()
   } catch (error) {
     throw boundary(error, resource.describe)
   }

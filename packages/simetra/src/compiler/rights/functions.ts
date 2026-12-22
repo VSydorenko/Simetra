@@ -9,7 +9,6 @@ import {
   quoteIdent,
   tabularParentColumn,
   type AttributeCase,
-  type DatabaseProvider,
   type GrantPurpose,
   type PhysicalSnapshot,
   type PhysicalTable,
@@ -207,14 +206,14 @@ export function rightsUserOf(
 
 /**
  * Хто виконує функції множини й помічники (спека прав §5.1): роль запиту
- * користувача, сервісна (для неї — порожні множини) і роль команд. Функції
+ * користувача і роль команд. Функції
  * даних не виконує ніхто, крім власника: їх кличуть лише функції `definer`.
  */
-const SET_ROLES: readonly GrantPurpose[] = ["user", "service", "command"]
+const SET_ROLES: readonly GrantPurpose[] = ["user", "command"]
 
 /**
- * Хто виконує функції аналізу прав (спека прав §5.1): без сервісної ролі — у неї немає
- * користувача, а аналіз розкриває чужі права.
+ * Хто виконує функції аналізу прав (спека прав §5.1): без гостя — у нього
+ * немає користувача, а аналіз розкриває чужі права.
  */
 export const ANALYSIS_ROLES: readonly GrantPurpose[] = ["user", "command"]
 
@@ -275,13 +274,12 @@ interface Declaration {
 export function hasSessionUser(
   // Структурно, а не `Pick<Contracts>`: правила стадії 4 судять до побудови
   // контрактів і дають лише факти файлів.
-  contracts: { users?: unknown; membershipSources: readonly unknown[] },
-  provider: DatabaseProvider
+  contracts: { users?: unknown; membershipSources: readonly unknown[] }
 ): boolean {
   return (
     contracts.users !== undefined ||
     (contracts.membershipSources.length > 0 &&
-      PROVIDER_IDENTITY_SOURCES[provider].subjectIsUserId)
+      PROVIDER_IDENTITY_SOURCES.subjectIsUserId)
   )
 }
 
@@ -291,15 +289,12 @@ export function hasSessionUser(
  * неіснуючу функцію, не застосувалась би. Без жодної `Role` прав немає; без
  * функції поточного користувача — теж (fail-closed, спека прав §4.6).
  */
-export function hasRightsFunctions(
-  contracts: {
-    roles: readonly unknown[]
-    users?: unknown
-    membershipSources: readonly unknown[]
-  },
-  provider: DatabaseProvider
-): boolean {
-  return contracts.roles.length > 0 && hasSessionUser(contracts, provider)
+export function hasRightsFunctions(contracts: {
+  roles: readonly unknown[]
+  users?: unknown
+  membershipSources: readonly unknown[]
+}): boolean {
+  return contracts.roles.length > 0 && hasSessionUser(contracts)
 }
 
 /**
@@ -310,13 +305,9 @@ export function hasActorSnapshot(
   contracts: Pick<
     Contracts,
     "rightsCatalogs" | "roles" | "users" | "membershipSources"
-  >,
-  provider: DatabaseProvider
+  >
 ): boolean {
-  return (
-    contracts.rightsCatalogs.length > 0 &&
-    hasRightsFunctions(contracts, provider)
-  )
+  return contracts.rightsCatalogs.length > 0 && hasRightsFunctions(contracts)
 }
 
 /**
@@ -328,11 +319,10 @@ export function hasVisibleUsers(
   contracts: Pick<
     Contracts,
     "roles" | "users" | "membership" | "membershipSources"
-  >,
-  provider: DatabaseProvider
+  >
 ): boolean {
   return (
-    hasRightsFunctions(contracts, provider) &&
+    hasRightsFunctions(contracts) &&
     contracts.users !== undefined &&
     (contracts.membership.length > 0 || contracts.membershipSources.length > 0)
   )
@@ -349,11 +339,10 @@ export function buildRightsUnits(
   contracts: RightsFunctionContracts,
   physical: PhysicalSnapshot,
   attributeCase: AttributeCase,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
-  if (!hasRightsFunctions(contracts, provider)) return []
+  if (!hasRightsFunctions(contracts)) return []
   const F = RIGHTS_FUNCTIONS
   const text = (name: string): [string, string] => [name, "text"]
   const uuid = (name: string): [string, string] => [name, "uuid"]
@@ -726,7 +715,7 @@ export function buildRightsUnits(
       "SETOF uuid",
       scopeSetOfBody(contracts, of(F.scopeSetOf))
     ),
-    ...(hasVisibleUsers(contracts, provider)
+    ...(hasVisibleUsers(contracts)
       ? [
           definer(
             F.visibleUsers,
@@ -873,8 +862,7 @@ export function buildRightsUnits(
       ...executeGrants(
         `${qualified(fn)}(${types})`,
         grants ??
-          (shape === "definer" || shape === "dispatcher" ? SET_ROLES : []),
-        provider
+          (shape === "definer" || shape === "dispatcher" ? SET_ROLES : [])
       ),
     ].map((text, i): SqlUnit => ({
       ...generatedUnit(text, PLATFORM_SCHEMA, parse),

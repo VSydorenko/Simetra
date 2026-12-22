@@ -63,7 +63,7 @@ beforeAll(async () => {
 
 describe("signal authorization units", () => {
   it("grants EXECUTE on the topic oracle only to the command and user roles, the shape rule and the senders only to the command role (реалтайм «Ядро команди», «Авторизація каналу»)", () => {
-    const roles = PROVIDER_API_ROLES.postgres
+    const roles = PROVIDER_API_ROLES
     const topic = "simetra.signal_topic_allowed(text, boolean)"
     const payload = "simetra.signal_payload_allowed(jsonb)"
     const commandOnly = (fn: string) => [
@@ -247,7 +247,6 @@ describe("signal authorization units", () => {
         ),
       },
       physical: open.physical,
-      provider: open.project.database.provider,
       module: open.project.name,
       units: open.sqlUnits.filter((u) => u.generator !== "signal"),
       parse: await loadSqlParser(),

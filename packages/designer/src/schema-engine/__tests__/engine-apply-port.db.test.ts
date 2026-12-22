@@ -10,7 +10,6 @@ import {
   leftoverShadows,
   provisionedShadows,
 } from "../../__tests__/support/shadows"
-import { testProvider } from "../../../../simetra/test/support"
 
 /**
  * Порт `SchemaEngine` для застосування: межа сегмента,
@@ -19,7 +18,7 @@ import { testProvider } from "../../../../simetra/test/support"
  */
 
 const engine = createPgDeltaEngine()
-const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+const scope: EngineScope = { schemas: ["app"] }
 
 /** План «ціль → бажане» над окремою ціллю з `targetSql`. */
 function planOf(targetSql: string, desiredSql: string): Promise<EnginePlan> {

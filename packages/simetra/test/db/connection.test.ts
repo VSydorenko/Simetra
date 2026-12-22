@@ -42,7 +42,7 @@ import {
   withRollback,
   withSessionOptions,
 } from "./connection"
-import { PROVIDER_ENV, profileStack } from "./profile"
+import { testStack } from "./profile"
 
 describe("shadowAgeMinutes", () => {
   const NOW = Date.UTC(2026, 9, 14, 12, 0, 0)
@@ -240,17 +240,15 @@ describe("stack addresses by profile", () => {
   })
 
   it("takes the defaults from the profile", () => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
     vi.stubEnv("SIMETRA_TEST_DATABASE_URL", "")
     vi.stubEnv("SIMETRA_TEST_SUPERUSER_URL", "")
     delete process.env.SIMETRA_TEST_DATABASE_URL
     delete process.env.SIMETRA_TEST_SUPERUSER_URL
-    expect(testDatabaseUrl()).toBe(profileStack("postgres").databaseUrl)
-    expect(testSuperuserUrl()).toBe(profileStack("postgres").superuserUrl)
+    expect(testDatabaseUrl()).toBe(testStack().databaseUrl)
+    expect(testSuperuserUrl()).toBe(testStack().superuserUrl)
   })
 
   it("the default addresses follow SIMETRA_STACK on each call", () => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
     vi.stubEnv("SIMETRA_TEST_DATABASE_URL", "")
     vi.stubEnv("SIMETRA_TEST_SUPERUSER_URL", "")
     delete process.env.SIMETRA_TEST_DATABASE_URL
@@ -261,7 +259,6 @@ describe("stack addresses by profile", () => {
   })
 
   it("lets SIMETRA_TEST_* variables override the profile", () => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
     vi.stubEnv("SIMETRA_TEST_DATABASE_URL", "postgresql://a@h/db")
     vi.stubEnv("SIMETRA_TEST_SUPERUSER_URL", "postgresql://b@h/db")
     expect(testDatabaseUrl()).toBe("postgresql://a@h/db")
@@ -291,7 +288,7 @@ function fakeClient(
 }
 
 describe("login and session options of a URL", () => {
-  const tests = profileStack("postgres").databaseUrl
+  const tests = testStack().databaseUrl
 
   it("loginUrl drops the options parameter and sets the login", () => {
     const url = new URL(loginUrl(tests, "simetra_auth", "p@ss"))
@@ -304,7 +301,7 @@ describe("login and session options of a URL", () => {
   it("withSessionOptions keeps -c role= and appends the extra settings", () => {
     const url = new URL(withSessionOptions(tests, "-c bytea_output=escape"))
     expect(url.searchParams.getAll("options")).toEqual([
-      `-c role=${PROVIDER_OWNER_ROLES.postgres} -c bytea_output=escape`,
+      `-c role=${PROVIDER_OWNER_ROLES} -c bytea_output=escape`,
     ])
     const plain = new URL(
       withSessionOptions("postgresql://u@h/db", "-c jit=off")
@@ -326,11 +323,10 @@ describe("testOwnerLoginUrl", () => {
   })
 
   it("postgres: a direct login of the owner, without options", () => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
     vi.stubEnv("SIMETRA_TEST_DATABASE_URL", "")
     delete process.env.SIMETRA_TEST_DATABASE_URL
     const url = new URL(testOwnerLoginUrl())
-    expect(url.username).toBe(PROVIDER_OWNER_ROLES.postgres)
+    expect(url.username).toBe(PROVIDER_OWNER_ROLES)
     expect(url.password).not.toBe("")
     expect(url.searchParams.has("options")).toBe(false)
     expect(url.pathname).toBe("/simetra")
@@ -586,54 +582,33 @@ describe("request roles of the run profile", () => {
     vi.unstubAllEnvs()
   })
 
-  it.each(["postgres"] as const)(
-    "%s: testRoleFor reads PROVIDER_API_ROLES of the profile",
-    (provider) => {
-      vi.stubEnv(PROVIDER_ENV, provider)
-      for (const purpose of ["user", "anonymous", "service"] as const)
-        expect(testRoleFor(purpose)).toBe(PROVIDER_API_ROLES[provider][purpose])
-    }
-  )
+  it("testRoleFor reads PROVIDER_API_ROLES", () => {
+    for (const purpose of ["user", "anonymous"] as const)
+      expect(testRoleFor(purpose)).toBe(PROVIDER_API_ROLES[purpose])
+  })
 
   // `docs/architecture/host-template.md` «Сесія й claims»: роль ставить
   // сервер, а не claim
   it("postgres: claims carry sub and is_anonymous, no role", () => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
     expect(claimsFor("user", "u1")).toEqual({ sub: "u1", is_anonymous: false })
     expect(claimsFor("anonymous")).toEqual({ is_anonymous: true })
-    expect(() => claimsFor("service")).toThrow(
-      "no service role in postgres profile"
-    )
-  })
-
-  it("postgres: asRole of the service purpose refuses before any statement", async () => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
-    const client = fakeClient()
-    await expect(asRole(client, "service", {})).rejects.toThrow(
-      "no service role in postgres profile"
-    )
-    expect(client.sql).toEqual([])
   })
 
   it("asRole sets the claims, switches the role and checks it", async () => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
-    const client = fakeClient(() => [
-      { role: PROVIDER_API_ROLES.postgres.user },
-    ])
+    const client = fakeClient(() => [{ role: PROVIDER_API_ROLES.user }])
     await asRole(client, "user", { sub: "u1" })
     expect(client.sql).toEqual([
       `SELECT set_config($1, $2, true) ["${SESSION_CLAIMS_SETTING}","{\\"sub\\":\\"u1\\"}"]`,
-      `SET LOCAL ROLE ${PROVIDER_API_ROLES.postgres.user}`,
+      `SET LOCAL ROLE ${PROVIDER_API_ROLES.user}`,
       "SELECT current_user AS role",
     ])
   })
 
   // Поза транзакцією `SET LOCAL` — лише WARNING: запит пішов би від власника
   it("asRole throws when the role did not switch", async () => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
     const client = fakeClient(() => [{ role: "postgres" }])
     await expect(asRole(client, "user", {})).rejects.toThrow(
-      `runs as postgres, not ${PROVIDER_API_ROLES.postgres.user}`
+      `runs as postgres, not ${PROVIDER_API_ROLES.user}`
     )
   })
 })
@@ -643,8 +618,8 @@ describe("signUp on the postgres profile", () => {
     vi.unstubAllEnvs()
   })
 
-  const auth = PROVIDER_LOGIN_ROLES.postgres[0]!
-  const { schema, name } = PROVIDER_IDENTITY_SOURCES.postgres.table
+  const auth = PROVIDER_LOGIN_ROLES[0]!
+  const { schema, name } = PROVIDER_IDENTITY_SOURCES.table
   const caller = (sql: string): Record<string, unknown>[] =>
     sql.startsWith("SELECT session_user")
       ? [{ session: "simetra_owner", role: "simetra_command" }]
@@ -659,7 +634,6 @@ describe("signUp on the postgres profile", () => {
   ])(
     "refuses %s, which Better Auth cannot hold, before any statement",
     async (field, account) => {
-      vi.stubEnv(PROVIDER_ENV, "postgres")
       const client = fakeClient(caller)
       await expect(signUp(client, account)).rejects.toThrow(field)
       expect(client.sql).toEqual([])
@@ -671,7 +645,6 @@ describe("signUp on the postgres profile", () => {
   it.each(["success", "failure"] as const)(
     "inserts as the auth login and restores the caller's session_user and current_user on %s",
     async (path) => {
-      vi.stubEnv(PROVIDER_ENV, "postgres")
       const client = fakeClient((sql) => {
         if (path === "failure" && sql.startsWith("INSERT"))
           throw new Error("duplicate email")

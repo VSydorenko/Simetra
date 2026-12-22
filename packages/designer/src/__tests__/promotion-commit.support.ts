@@ -24,7 +24,6 @@ import {
   acceptDebt,
   metaFiles,
   project as projectFile,
-  testProvider,
   uuid,
 } from "../../../simetra/test/support"
 import { query } from "./support/db"
@@ -37,7 +36,7 @@ import { query } from "./support/db"
 
 export const SIMETRA = resolve(__dirname, "../../../simetra")
 export const ENV = "SIMETRA_DATABASE_URL"
-export const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+export const scope: EngineScope = { schemas: ["app"] }
 
 const disposers: (() => Promise<void>)[] = []
 
@@ -136,7 +135,6 @@ export async function projectWith(
     metaFiles({
       "project.meta.json": projectFile({
         defaultSchema: "app",
-        database: { provider: testProvider() },
       }),
       [MEMBER_FILE]: o.member ?? member(),
       ...o.files,

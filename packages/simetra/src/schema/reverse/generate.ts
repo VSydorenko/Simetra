@@ -40,12 +40,10 @@ import {
   SQL_DEBT_FILE,
   formatProjectFile,
   isObjectTable,
-  DATABASE_PROVIDERS,
   type AttributeCase,
   type CatalogModel,
   type CatalogTable,
   type CatalogUnit,
-  type DatabaseProvider,
 } from "simetra/model"
 import {
   GENERATED_KINDS,
@@ -85,7 +83,6 @@ export interface ReverseOptions {
     name: string
     defaultSchema: string
     attributeCase: AttributeCase
-    databaseProvider: DatabaseProvider
   }
   /** Наявна тека метаданих: шлях відносно `metadata/` → вміст. */
   existing: ReadonlyMap<string, string>
@@ -251,7 +248,6 @@ const listed = (list: readonly string[]) =>
 function layerTriggers(
   catalog: CatalogModel,
   kinds: ReadonlySet<string>,
-  provider: DatabaseProvider,
   parse: SqlParser
 ): PlatformReference["units"][number][] {
   const tables = new Map(
@@ -298,7 +294,7 @@ function layerTriggers(
       !layer.columns.every((name) => table.columns.some((c) => c.name === name))
     )
       continue
-    const own = renderModelIndependentLayer(table, provider, parse).find(
+    const own = renderModelIndependentLayer(table, parse).find(
       (u) => u.class === "trigger" && u.identity === unit.identity
     )
     if (own !== undefined) found.push(own)
@@ -308,8 +304,8 @@ function layerTriggers(
 
 /**
  * Розпізнавач платформного вмісту каталогу (`platformRecogniser`) з еталоном
- * за вмістом (спека П2 §9, «Платформне — за вмістом»): установка провайдера
- * (файлу проєкту, коли він є) і шар, що не залежить від моделі, для таблиць
+ * за вмістом (спека П2 §9, «Платформне — за вмістом»): установка платформи
+ * й шар, що не залежить від моделі, для таблиць
  * без виду теки; тека, що компілюється, додає свої згенеровані одиниці з
  * тілом, яке фіксує платформа, і таблиці платформи своєї моделі — лише з
  * еталоном теки у формі каталогу (`reference`). Одиниці, крім грантів,
@@ -319,19 +315,16 @@ function layerTriggers(
  * одиниця на колонку), тож їх дає модель теки. Тож
  * повторний прийом над текою першого не губить шару таблиць `CustomTable`.
  * Родини, вміст яких залежить від моделі видів, без теки еталона не мають і
- * йдуть у теку. Невідомий провайдер уже названо
- * `introspect.project-mismatch` чи помилкою файлу проєкту.
+ * йдуть у теку.
  */
 async function platformOf(
-  provider: DatabaseProvider,
   kept: CompiledModel | undefined,
   reference: CatalogModel | undefined,
   kinds: ReadonlySet<string>,
   catalog: CatalogModel,
   parse: SqlParser
-): Promise<PlatformRecogniser | undefined> {
-  if (!DATABASE_PROVIDERS.includes(provider)) return undefined
-  const install = await platformInstall(provider)
+): Promise<PlatformRecogniser> {
+  const install = await platformInstall()
   const folder =
     kept === undefined || reference === undefined
       ? { tables: [], units: [] }
@@ -342,8 +335,8 @@ async function platformOf(
       // Одиниці теки — останніми: та сама ідентичність у теці важить більше
       units: [
         ...install.units,
-        ...renderSharedTriggerFunctions(provider, parse),
-        ...layerTriggers(catalog, kinds, provider, parse),
+        ...renderSharedTriggerFunctions(parse),
+        ...layerTriggers(catalog, kinds, parse),
         ...folder.units,
       ],
     },
@@ -474,9 +467,8 @@ function foreignKeyDiagnostics(
 
 /**
  * Розбіжність наявного проєкту з запитом: файл проєкту не переписується, тож
- * діють його `name`, `defaultSchema`, `naming.attributeCase` і
- * `database.provider`, а виклик має
- * про це знати, а не отримати інші імена й схеми мовчки.
+ * діють його `name`, `defaultSchema` і `naming.attributeCase`, а
+ * виклик має про це знати, а не отримати інші імена й схеми мовчки.
  */
 function projectMismatch(
   folder: ExistingFolder,
@@ -497,12 +489,6 @@ function projectMismatch(
       "/naming/attributeCase",
       project.attributeCase,
       requested.attributeCase,
-    ],
-    [
-      "database.provider",
-      "/database/provider",
-      project.databaseProvider,
-      requested.databaseProvider,
     ],
   ] as const
   return fields
@@ -605,7 +591,6 @@ export async function reverseGenerate(
     }
   }
   const platform = await platformOf(
-    folder.project?.databaseProvider ?? o.project.databaseProvider,
     kept,
     o.reference,
     elsewhere.relations,
@@ -613,7 +598,7 @@ export async function reverseGenerate(
     o.parse
   )
   for (const table of model.tables)
-    if (platform?.table(table) === true)
+    if (platform.table(table) === true)
       elsewhere.relations.add(qualified(table.schema, table.name))
   const existingOf = (kind: string, schema: string, physical: string) =>
     folder.objects.get(objectKey(kind, schema, physical))
@@ -743,7 +728,7 @@ export async function reverseGenerate(
   // Виклики тригерної функції рахуються й серед одиниць збережених файлів і
   // збережених підписок: функція, яку кличе ще й тригер чи підписка
   // довідника, не належить одній таблиці.
-  const appUnits = model.units.filter((u) => platform?.unit(u) !== true)
+  const appUnits = model.units.filter((u) => platform.unit(u) !== true)
   const layout = (units: readonly CatalogUnit[]) =>
     layoutUnits(units, {
       parse: o.parse,
@@ -783,7 +768,6 @@ export async function reverseGenerate(
         formatProjectFile({
           name: o.project.name,
           defaultSchema: o.project.defaultSchema,
-          database: { provider: o.project.databaseProvider },
           naming: { attributeCase: o.project.attributeCase },
         })
       )
@@ -835,7 +819,6 @@ export async function reverseGenerate(
   const declared = await declareFunctions({
     units: appUnits,
     facts: o.executeFacts,
-    provider: folder.project?.databaseProvider ?? o.project.databaseProvider,
     defaultSchema,
     parse: o.parse,
     plpgsql: await loadPlpgsqlParser(),

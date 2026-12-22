@@ -269,7 +269,6 @@ export {
 export {
   BUILT_IN_LIST_VIEW,
   projectSchema,
-  DATABASE_PROVIDERS,
   COMMAND_SETTING,
   NUMBER_PREFIX_SETTING,
   TOUCHED_KEYS_SETTING,
@@ -294,9 +293,9 @@ export {
   PROVIDER_EXPRESSION_FUNCTIONS,
   PROVIDER_FUNCTIONS,
   SESSION_CLAIMS_SETTING,
+  SUPABASE_NAMES,
   type ApiRolePurpose,
   type CommandContext,
-  type DatabaseProvider,
   type GrantPurpose,
   type IdentityNameSource,
   type IdentitySource,

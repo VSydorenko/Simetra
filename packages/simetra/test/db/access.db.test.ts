@@ -20,7 +20,6 @@ import {
   hasPrivilege,
   tenant,
 } from "./access.support"
-import { testProvider } from "./profile"
 
 /**
  * Доступ до таблиць виду на справжньому Postgres (платформна спека §6.7,
@@ -30,7 +29,7 @@ import { testProvider } from "./profile"
 
 const user = (sub: string) => claimsFor("user", sub)
 
-/** Ролі запиту профілю: сервісна — не роль запиту, і профіль її може не мати. */
+/** Призначення ролей запиту. */
 const REQUEST_PURPOSES = [
   "user",
   "anonymous",
@@ -192,13 +191,13 @@ describe.each(SCENARIOS)("kind table access in schema $schema", (scenario) => {
   })
 
   it("no role outside the profile holds a privilege on a kind table", async () => {
-    // Сервісної ролі в обхід RLS профіль може не мати (`postgres`), а грант
+    // Грант
     // таблиці чи колонки ролі поза профілем — ні `PUBLIC`, ні ролі входу —
     // відкрив би рядки повз політики читання.
     await withRollback(async (client) => {
       await deploy(client)
       const allowed = [
-        PROVIDER_OWNER_ROLES[testProvider()],
+        PROVIDER_OWNER_ROLES,
         ...REQUEST_PURPOSES.map((purpose) => testRoleFor(purpose)!),
         ...Object.values(PLATFORM_ROLES),
       ]

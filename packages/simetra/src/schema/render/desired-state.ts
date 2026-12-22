@@ -1,5 +1,5 @@
 import type { CompiledModel } from "simetra/compiler"
-import { quoteIdent } from "simetra/model"
+import { PROVIDER_SCHEMAS, quoteIdent } from "simetra/model"
 import {
   renderComments,
   renderEnumType,
@@ -21,10 +21,7 @@ export interface DesiredState {
 // для них або зайвий, або вимагав би прав, яких у застосунку немає.
 export const UNMANAGED_SCHEMAS: ReadonlySet<string> = new Set([
   "public",
-  "auth",
-  "storage",
-  "realtime",
-  "extensions",
+  ...PROVIDER_SCHEMAS,
 ])
 
 /**

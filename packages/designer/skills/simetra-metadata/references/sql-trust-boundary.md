@@ -37,8 +37,8 @@ Only commands write a table of a kind: write a change of its rows as a
 command of the object or its TypeScript hook. No application SQL, in any
 file and in debt too, writes one: an `INSERT`, `UPDATE`, `DELETE` or `MERGE`
 in a function or procedure body whose target is a table of a kind, a tabular
-section, a view of the model over one, the provider's account table
-(`auth.users`) or any relation of the platform schema `simetra` is
+section, a view of the model over one, the identity provider's account table
+(`better_auth.user`) or any relation of the platform schema `simetra` is
 `sql.kind-table-verbatim` with the form `functionBody`, also
 inside a literal `EXECUTE`, a `DO` block or a function the body creates.
 Reading the table (`SELECT`, `FOR UPDATE`, `UPDATE … FROM`, `MERGE … USING`)
@@ -55,7 +55,7 @@ into metadata or a migration.
 
 - `nonLiteralExecute`, `dynamicText` (a call of a builtin that executes SQL
   text, such as `query_to_xml`, or of any function of a provider schema that
-  is not on the provider's reviewed list, such as `dblink` or `cron.schedule`;
+  is not on the reviewed list, such as `extensions.dblink_exec`;
   in a body without an empty `search_path`, also an unqualified call that is
   neither a builtin nor a function of the model) and
   `language` (a language other than `sql` and `plpgsql`) cannot be judged:
@@ -107,7 +107,7 @@ model they call, by an allowlist (`sql.head-not-allowed`):
   `NEW`, raises errors and returns `NEW` or `NULL`. It writes no table and runs
   no `EXECUTE`, `CALL`, `SET`, cursor or `ASSERT` (a session setting can
   switch `ASSERT` off: check with `IF … THEN RAISE`). A `beforeWrite` handler on a provider
-  table (`auth.users`) does not assign `NEW` either. A write the handler did
+  table (`better_auth.user`) does not assign `NEW` either. A write the handler did
   belongs to a command or a TypeScript hook.
 - **Everything else is a query function.** `LANGUAGE sql`, a string body of
   exactly one `SELECT` (no `INTO`, no `FOR UPDATE`, no data-modifying `WITH`),

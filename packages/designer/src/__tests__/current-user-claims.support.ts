@@ -15,7 +15,6 @@ import {
   policyDomain,
   profileLayer,
   runtimeValuesLayer,
-  testProvider,
 } from "../../../simetra/test/support"
 import {
   heldResource,
@@ -67,7 +66,7 @@ const heldEnv = () =>
         )
         await withRuntimeLogin(
           url,
-          [PLATFORM_ROLES.command, readRoleOf(testProvider())!],
+          [PLATFORM_ROLES.command, readRoleOf()!],
           async (login) => {
             const pool = new pg.Pool({ connectionString: login })
             try {
@@ -101,8 +100,8 @@ export function describeBetterAuthClaims() {
     afterAll(() => target.close(), 60_000)
 
     it("runCommand and runtime.read resolve current_user_id to the users row id", async () => {
-      // Claims у формі сесії Better Auth — ті самі в обох профілях: без
-      // claim `role`, з явним claim аноніма
+      // Claims у формі сесії Better Auth: без claim `role`, з явним
+      // claim аноніма
       const claims = {
         sub: env.user,
         is_anonymous: false,

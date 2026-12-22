@@ -288,7 +288,6 @@ export async function runStages(
       ? undefined
       : expressionScope(
           sql.units,
-          stage1.project.database.provider,
           new Set(
             derived
               .filter(
@@ -332,7 +331,6 @@ export async function runStages(
       isDebt,
       parse,
       plpgsql,
-      stage1.project?.database.provider,
       declared,
       calls,
       policies
@@ -381,8 +379,7 @@ export async function runStages(
           stage3.physical.tables,
           sql.units,
           parse,
-          plpgsql,
-          stage1.project?.database.provider
+          plpgsql
         )),
     // Дозвільний перелік операторів тіла (спека прав §6.1) і виклики функцій
     // платформи (спека прав §5.3) знімка не потребують: стадія 5 після них судить
@@ -693,15 +690,12 @@ export async function runStages(
   // Знімок актора (спека прав §7): з ним публічні функції фактів, функції
   // членства й межа тенанта дослівної функції множини читають факти
   // транзакції на її початок.
-  const actorSnapshot = hasActorSnapshot(
-    {
-      rightsCatalogs,
-      roles,
-      users,
-      membershipSources: sources.membershipSources,
-    },
-    stage1.project.database.provider
-  )
+  const actorSnapshot = hasActorSnapshot({
+    rightsCatalogs,
+    roles,
+    users,
+    membershipSources: sources.membershipSources,
+  })
   const access = accessContracts(
     stage1.objects,
     physical,
@@ -712,10 +706,11 @@ export async function runStages(
     stage1.project.naming.attributeCase,
     new Set(scopeSetFunctions.map((set) => set.scopeKindId)),
     new Set(
-      hasRightsFunctions(
-        { roles, users, membershipSources: sources.membershipSources },
-        stage1.project.database.provider
-      )
+      hasRightsFunctions({
+        roles,
+        users,
+        membershipSources: sources.membershipSources,
+      })
         ? scopeSetFunctions.map((set) => set.scopeKindId)
         : []
     )
@@ -763,15 +758,12 @@ export async function runStages(
   // контрактах прав, а чи читає дія рядок через межу «Користувачів» — на
   // контрактах доступу й членства, тож суддя стоїть після їх побудови, до
   // одиниць. Хибна `check` — не клас ремонту, тож зупиняє і в режимі `repair`.
-  const visibleUsers = hasVisibleUsers(
-    {
-      roles,
-      users,
-      membership,
-      membershipSources: sources.membershipSources,
-    },
-    stage1.project.database.provider
-  )
+  const visibleUsers = hasVisibleUsers({
+    roles,
+    users,
+    membership,
+    membershipSources: sources.membershipSources,
+  })
   const checkForms = checkDeclaredChecks(
     declared,
     sql.units,
@@ -855,7 +847,6 @@ export async function runStages(
     access,
     physical,
     attributeCase: stage1.project.naming.attributeCase,
-    provider: stage1.project.database.provider,
     module,
     parse,
   }
@@ -883,7 +874,7 @@ export async function runStages(
       parse,
       // Ключ провайдера ідентичності — тимчасово пресет бази: окрема вісь
       // провайдера ідентичності з'явиться з другим таким провайдером.
-      PROVIDER_IDENTITY_SOURCES[stage1.project.database.provider]
+      PROVIDER_IDENTITY_SOURCES
     ),
     ...buildAccessUnits(
       access,
@@ -896,20 +887,13 @@ export async function runStages(
         membershipSources: sources.membershipSources,
       },
       physical,
-      stage1.project.database.provider,
       module,
       parse
     ),
-    ...buildFunctionExecuteUnits(
-      executeSources,
-      stage1.project.database.provider,
-      module,
-      parse
-    ),
+    ...buildFunctionExecuteUnits(executeSources, module, parse),
     ...buildMechanicsUnits(
       physical,
       stage1.project.naming.attributeCase,
-      stage1.project.database.provider,
       module,
       parse
     ),
@@ -917,7 +901,6 @@ export async function runStages(
     ...buildKeyUnits(
       physical,
       stage1.project.naming.attributeCase,
-      stage1.project.database.provider,
       module,
       parse
     ),
@@ -925,7 +908,6 @@ export async function runStages(
       physical,
       { roles, users, membershipSources: sources.membershipSources },
       stage1.project.naming.attributeCase,
-      stage1.project.database.provider,
       module,
       parse
     ),
@@ -933,7 +915,6 @@ export async function runStages(
       physical,
       stage1.objects,
       stage1.project.naming.attributeCase,
-      stage1.project.database.provider,
       module,
       parse
     ),
@@ -941,7 +922,6 @@ export async function runStages(
       physical,
       stage1.objects,
       stage1.project.naming.attributeCase,
-      stage1.project.database.provider,
       module,
       parse
     ),
@@ -961,7 +941,6 @@ export async function runStages(
     ...buildCarrierUnits(
       physical,
       stage1.project.naming.attributeCase,
-      stage1.project.database.provider,
       module,
       parse
     ),
@@ -974,7 +953,6 @@ export async function runStages(
       },
       bindings: stage3.bindings,
       physical,
-      provider: stage1.project.database.provider,
       module,
       parse,
     }),
@@ -982,20 +960,17 @@ export async function runStages(
       rightsInputs,
       physical,
       stage1.project.naming.attributeCase,
-      stage1.project.database.provider,
       module,
       parse
     ),
     ...buildExplainUnits(
       { ...rightsInputs, access, kindLabels },
       physical,
-      stage1.project.database.provider,
       module,
       parse
     ),
     ...buildCommandUnits(
       { rights, roles, users, membershipSources: sources.membershipSources },
-      stage1.project.database.provider,
       module,
       parse
     ),
@@ -1011,7 +986,6 @@ export async function runStages(
       scopeKinds,
       physical,
       stage1.project.naming.attributeCase,
-      stage1.project.database.provider,
       module,
       parse
     ),
@@ -1024,7 +998,6 @@ export async function runStages(
         membershipSources: sources.membershipSources,
       },
       scopeKinds,
-      stage1.project.database.provider,
       module,
       parse
     ),
@@ -1046,10 +1019,11 @@ export async function runStages(
   // Під функціями прав, а не лише під знімком актора: та сама множина дає
   // таблиці фактів тригерам сигналу прав (`docs/architecture/realtime.md`
   // «Сигнали прав»).
-  const rightsFunctions = hasRightsFunctions(
-    { roles, users, membershipSources: sources.membershipSources },
-    stage1.project.database.provider
-  )
+  const rightsFunctions = hasRightsFunctions({
+    roles,
+    users,
+    membershipSources: sources.membershipSources,
+  })
   // Незмінність проведеного — для кожного проєкту: правило діє для будь-якого
   // автора запису; `command_current` є лише з функціями прав.
   baseUnits.push(
@@ -1057,7 +1031,6 @@ export async function runStages(
       physical,
       stage1.objects,
       stage1.project.naming.attributeCase,
-      stage1.project.database.provider,
       rightsFunctions,
       module,
       parse
@@ -1080,7 +1053,6 @@ export async function runStages(
         rightsFunctions,
         timezone: stage1.project.timezone,
       },
-      stage1.project.database.provider,
       module,
       parse
     )
@@ -1110,13 +1082,7 @@ export async function runStages(
     // Винятки знімка стереже лише знімок актора: без нього запис у
     // виняток фактів транзакції не зсуває.
     ...(actorSnapshot
-      ? snapshotExemptWriters(
-          snapshot,
-          sql.units,
-          parse,
-          plpgsql,
-          stage1.project.database.provider
-        )
+      ? snapshotExemptWriters(snapshot, sql.units, parse, plpgsql)
       : []),
   ]
   if (snapshotProblems.length > 0) {
@@ -1131,7 +1097,6 @@ export async function runStages(
       physical,
       stage1.objects,
       stage1.project.naming.attributeCase,
-      stage1.project.database.provider,
       module,
       parse,
       snapshot,
@@ -1178,7 +1143,6 @@ export async function runStages(
       membershipSources: sources.membershipSources,
     },
     physical,
-    provider: stage1.project.database.provider,
     module,
     units: baseUnits,
     parse,
@@ -1197,7 +1161,6 @@ export async function runStages(
       movementQueries: wrappers,
       physical,
       attributeCase: stage1.project.naming.attributeCase,
-      provider: stage1.project.database.provider,
       module,
       units: [...baseUnits, ...signalUnits],
       parse,
@@ -1218,7 +1181,6 @@ export async function runStages(
       membershipSources: sources.membershipSources,
     },
     physical,
-    provider: stage1.project.database.provider,
     module,
     units: baseUnits,
     parse,
@@ -1241,7 +1203,6 @@ export async function runStages(
         objects: stage1.objects,
         sources: snapshot,
         attributeCase: stage1.project.naming.attributeCase,
-        provider: stage1.project.database.provider,
         module,
         parse,
       })
@@ -1271,7 +1232,6 @@ export async function runStages(
       membershipSources: sources.membershipSources,
     },
     physical,
-    provider: stage1.project.database.provider,
     module,
     units: baseUnits,
     parse,
@@ -1295,7 +1255,6 @@ export async function runStages(
       scopeKinds,
       physical,
       attributeCase: stage1.project.naming.attributeCase,
-      provider: stage1.project.database.provider,
       module,
       ...(stage1.project.principals === undefined
         ? {}
@@ -1323,7 +1282,6 @@ export async function runStages(
         membershipSources: sources.membershipSources,
       },
       physical,
-      provider: stage1.project.database.provider,
       module,
       units: baseUnits,
       parse,
@@ -1670,7 +1628,6 @@ export function sqlStage(
           stage1.project.naming.attributeCase
         )
   const calls = providerCalls(
-    stage1.project?.database.provider,
     sql.units,
     new Set((derived ?? []).map((f) => `${f.schema}.${f.name}`))
   )
@@ -1685,7 +1642,6 @@ export function sqlStage(
       : policyFunctions({
           units: sql.units,
           tables: stage3.physical.tables,
-          provider: stage1.project.database.provider,
           forms: staticFormSources(stage1.objects, stage1.project),
           membershipFunctions: new Set(
             (derived ?? [])

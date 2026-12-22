@@ -28,7 +28,6 @@ import {
   policyDomain,
   profileLayer,
   runtimeValuesLayer,
-  testProvider,
 } from "../../../simetra/test/support"
 import {
   heldResource,
@@ -48,7 +47,7 @@ import {
  */
 
 const GAUGE: MetadataRef = { kind: "Catalog", name: "Gauge" }
-const REQUEST_ROLE = readRoleOf(testProvider())!
+const REQUEST_ROLE = readRoleOf()!
 
 interface Env {
   catalog: RuntimeCatalog

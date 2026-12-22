@@ -12,7 +12,6 @@ import {
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
 import { claimsFor, commandAs, type Refusal } from "./connection"
-import { testProvider } from "./profile"
 import {
   assignmentRow,
   deploy,
@@ -109,10 +108,8 @@ describe("principal key functions", () => {
   // Таблицю ключів пишуть і читають лише функції платформи від власника
   // (спека ключів §5.3): жодна роль API й роль команд прав на неї не мають.
   it("grants no API role and not the command role any right on the keys table", async () => {
-    const api = PROVIDER_API_ROLES[testProvider()]
-    const roles = [api.user, api.anonymous, api.service, PLATFORM_ROLES.command]
-      .filter((role): role is string => typeof role === "string")
-      .sort()
+    const api = PROVIDER_API_ROLES
+    const roles = [api.user, api.anonymous, PLATFORM_ROLES.command].sort()
     const { rows } = await tx
       .client()
       .query(

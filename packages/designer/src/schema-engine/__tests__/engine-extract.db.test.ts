@@ -4,7 +4,6 @@ import type { EngineScope } from "simetra/schema"
 import {
   FIXTURES,
   readReferenceDomain,
-  testProvider,
   testRoleFor,
 } from "../../../../simetra/test/support"
 import {
@@ -22,12 +21,12 @@ import {
 describe("extract maps pg-delta facts into the catalog model", () => {
   for (const [name, fixture] of FIXTURES) {
     it(name, async () => {
-      await expectExtractMatchesModel(fixture(testProvider()))
+      await expectExtractMatchesModel(fixture())
     })
   }
 
   it("reference domain", async () => {
-    await expectExtractMatchesModel(readReferenceDomain(testProvider()))
+    await expectExtractMatchesModel(readReferenceDomain())
   })
 
   it("every unit class maps to the compiler identity", async () => {
@@ -36,8 +35,8 @@ describe("extract maps pg-delta facts into the catalog model", () => {
 })
 
 describe("properties without a model field are loud", () => {
-  const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
-  const OWNER = PROVIDER_OWNER_ROLES[testProvider()]
+  const scope: EngineScope = { schemas: ["app"] }
+  const OWNER = PROVIDER_OWNER_ROLES
   const ANON = testRoleFor("anonymous")
 
   it("unlogged table and not valid foreign key are unrepresentable", async () => {

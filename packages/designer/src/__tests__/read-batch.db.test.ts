@@ -34,7 +34,6 @@ import {
   policyDomain,
   profileLayer,
   readQueryLayer,
-  testProvider,
   testRoleFor,
 } from "../../../simetra/test/support"
 import {
@@ -60,7 +59,7 @@ import {
 const GAUGE: MetadataRef = { kind: "Catalog", name: "Gauge" }
 const COMMENT: MetadataRef = { kind: "Catalog", name: "TaskComment" }
 const NOTE: MetadataRef = { kind: "Catalog", name: "TicketNote" }
-const REQUEST_ROLE = readRoleOf(testProvider())!
+const REQUEST_ROLE = readRoleOf()!
 // Анонімна роль є в кожному профілі, що його бере прогін
 const ANONYMOUS_ROLE = testRoleFor("anonymous")!
 const HEX64 = /^[0-9a-f]{64}$/

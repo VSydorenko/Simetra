@@ -1,19 +1,20 @@
 // Модель з'єднання тестів на стеку `postgres` для з'єднань рушія: порт
-// застосування й тінь pg-delta з адреси тестів стартують власником (спека
+// застосування й тінь двигуна з адреси тестів стартують власником (спека
 // профілю §10.3, запобіжник 1). Решту моделі перевіряє
 // `simetra/test/db/connection-model.postgres.db.test.ts`.
-import { provisionCoLocatedShadow, withDatabaseName } from "@supabase/pg-delta"
+import { withDatabaseName } from "@supabase/pg-delta"
 import pg from "pg"
 import { PROVIDER_OWNER_ROLES } from "simetra/model"
+import { PROVIDER_SHADOW_TEMPLATES } from "simetra/schema"
 import { describe, expect, it } from "vitest"
 import {
   testDatabaseUrl,
-  testProvider,
   testSuperuserUrl,
 } from "../../../simetra/test/support"
 import { createApplyDatabase } from "../schema-engine"
+import { provisionTemplateShadow } from "../schema-engine/pg-delta/template-shadow"
 
-const OWNER = PROVIDER_OWNER_ROLES[testProvider()]
+const OWNER = PROVIDER_OWNER_ROLES
 const SUPERUSER = new URL(testSuperuserUrl()).username
 
 describe("engine connections from the test URL start as the owner", () => {
@@ -30,7 +31,10 @@ describe("engine connections from the test URL start as the owner", () => {
   })
 
   it("(iv) withDatabaseName keeps options: the engine's shadow runs as the owner", async () => {
-    const shadow = await provisionCoLocatedShadow(testDatabaseUrl())
+    const shadow = await provisionTemplateShadow(
+      testDatabaseUrl(),
+      PROVIDER_SHADOW_TEMPLATES
+    )
     try {
       // Адреса тіні від рушія і та, що будує тест через `withDatabaseName`
       for (const url of [

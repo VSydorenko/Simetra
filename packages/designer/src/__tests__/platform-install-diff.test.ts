@@ -220,15 +220,10 @@ const EXACT = {
 /** Очікувані об'єкти моделі SHOP: без «Користувачів», схема — стану. */
 async function expected(): Promise<InstallExpectation> {
   const compiled = await compile(
-    new Map([
-      [
-        "project.meta.json",
-        JSON.stringify({ name: "Shop", database: { provider: "postgres" } }),
-      ],
-    ])
+    new Map([["project.meta.json", JSON.stringify({ name: "Shop" })]])
   )
   return installObjects(
-    await platformInstall("postgres"),
+    await platformInstall(),
     applyStateOwnership(compiled.model!).owns
   )
 }

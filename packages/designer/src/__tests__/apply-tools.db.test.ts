@@ -55,7 +55,6 @@ import {
   customTable,
   metaFiles,
   project as projectFile,
-  testProvider,
   testRoleName,
   testSuperuserUrl,
   uuid,
@@ -138,10 +137,10 @@ vi.mock("../schema-engine", async (importOriginal) => {
 const engine = createPgDeltaEngine()
 const SIMETRA = resolve(__dirname, "../../../simetra")
 const ENV = "SIMETRA_DATABASE_URL"
-const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+const scope: EngineScope = { schemas: ["app"] }
 
 /** Роль плану: власник профілю, від якого сесія застосування. */
-const SESSION_OWNER = PROVIDER_OWNER_ROLES[testProvider()]
+const SESSION_OWNER = PROVIDER_OWNER_ROLES
 
 /** Роль, якій за спиною платформи передають таблицю цілі. */
 const OWNER = testRoleName("apply_tools_owner")
@@ -194,7 +193,6 @@ async function writeMetadata(
     metaFiles({
       "project.meta.json": projectFile({
         defaultSchema: "app",
-        database: { provider: testProvider() },
       }),
       ...entries,
     })

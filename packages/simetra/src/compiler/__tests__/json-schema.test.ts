@@ -51,7 +51,7 @@ describe("buildJsonSchemas", () => {
     ).toEqual(Object.keys(buildJsonSchemas()).sort())
   })
 
-  it("the functions file schema lists the four caller purposes", () => {
+  it("the functions file schema lists the three caller purposes", () => {
     // Редактор підказує ті самі викликачі, що приймає стадія 1 (§5.1 `callers`).
     const schema = buildJsonSchemas()["functions.schema.json"] as JsonObject
     const functions = (schema.properties as Record<string, JsonObject>)
@@ -61,7 +61,6 @@ describe("buildJsonSchemas", () => {
     expect((callers.items as JsonObject).enum).toEqual([
       "user",
       "anonymous",
-      "service",
       "command",
     ])
     expect(entry.required).toEqual(["function", "callers"])

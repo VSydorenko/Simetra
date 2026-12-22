@@ -8,7 +8,6 @@ import {
   versionColumn,
   isObjectTable,
   type AttributeCase,
-  type DatabaseProvider,
   type PhysicalColumn,
   type PhysicalSnapshot,
   type PhysicalTable,
@@ -222,7 +221,6 @@ export const ROW_VERSION_COLUMN = VERSION.physicalName
 export function buildMechanicsUnits(
   physical: PhysicalSnapshot,
   attributeCase: AttributeCase,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
@@ -248,14 +246,14 @@ export function buildMechanicsUnits(
     shared(
       `CREATE SEQUENCE ${quoteIdent(ROW_VERSION_SEQUENCE.schema)}.${quoteIdent(ROW_VERSION_SEQUENCE.name)} AS bigint MINVALUE 1 NO CYCLE CACHE 1;`
     ),
-    ...sequenceRevokes(ROW_VERSION_SEQUENCE, provider).map(shared),
+    ...sequenceRevokes(ROW_VERSION_SEQUENCE).map(shared),
   ]
   if (tables.length === 0) return sequence.sort(byIdentity)
   // Тригер, що спрацьовує в ролі, яка пише, не потребує `EXECUTE` функції, тож
   // жодна роль API його не має (платформна спека §6.7).
   const units: SqlUnit[] = [
     ...sequence,
-    ...renderMechanicsFunction(provider, parse).map((u) => ({ ...u, module })),
+    ...renderMechanicsFunction(parse).map((u) => ({ ...u, module })),
     ...tables.flatMap((table): SqlUnit[] => {
       // Поширення копій носіїв не підвищує версію (спека прав §5.2): оновлення —
       // окремим тригером з умовою, бо на вставці `OLD` немає. Зміна автора —
@@ -285,19 +283,14 @@ export function buildMechanicsUnits(
  * Спільна функція механіки з грантами: текст не залежить від моделі, тож його
  * рендерить одне місце — і генератор, і еталон зворотної генерації.
  */
-export function renderMechanicsFunction(
-  provider: DatabaseProvider,
-  parse: SqlParser
-): RenderedUnit[] {
+export function renderMechanicsFunction(parse: SqlParser): RenderedUnit[] {
   const shared = (sql: string): RenderedUnit => ({
     ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
     generator: "mechanics",
   })
   return [
     shared(touchFunction()),
-    ...executeGrants(qualifiedCall(MECHANICS_FUNCTION), [], provider).map(
-      shared
-    ),
+    ...executeGrants(qualifiedCall(MECHANICS_FUNCTION), []).map(shared),
   ]
 }
 

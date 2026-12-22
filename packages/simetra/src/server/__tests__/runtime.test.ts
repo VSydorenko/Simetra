@@ -1,7 +1,5 @@
 import {
   BATCH_MAX,
-  PROVIDER_API_ROLES,
-  PROVIDER_IDENTITY_SOURCES,
   TABULAR_LINES_MAX,
   runtimeCatalogSchema,
   type RuntimeObject,
@@ -39,9 +37,9 @@ const BEGIN = {
   text: "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY",
   params: [],
 }
-// Факти ролі входу — перший оператор кожної транзакції створення; параметри
-// профілю postgres: схема платформи, власник профілю, сервісна роль (її немає) і ролі
-// входу провайдера літералом масиву (порт передає лише текст).
+// Факти ролі входу — перший оператор кожної транзакції створення; параметри:
+// схема платформи, роль-власник і ролі входу провайдера літералом масиву (порт
+// передає лише текст).
 const FACTS = {
   text: `SELECT
   COALESCE((SELECT pg_catalog.pg_has_role(session_user, n.nspowner, 'MEMBER')
@@ -63,11 +61,9 @@ const FACTS = {
           AND pg_catalog.pg_has_role(session_user, x.oid, 'MEMBER')) AS write_all_data,
   EXISTS (SELECT FROM pg_catalog.pg_roles x WHERE x.rolname = 'pg_database_owner'
           AND pg_catalog.pg_has_role(session_user, x.oid, 'MEMBER')) AS database_owner,
-  EXISTS (SELECT FROM pg_catalog.pg_roles x WHERE x.rolname = ANY ($4::text[])
-          AND pg_catalog.pg_has_role(session_user, x.oid, 'MEMBER')) AS provider_login,
-  COALESCE((SELECT pg_catalog.pg_has_role(session_user, s.oid, 'MEMBER')
-            FROM pg_catalog.pg_roles s WHERE s.rolname = $3), false) AS service`,
-  params: ["simetra", "simetra_owner", null, '{"simetra_auth"}'],
+  EXISTS (SELECT FROM pg_catalog.pg_roles x WHERE x.rolname = ANY ($3::text[])
+          AND pg_catalog.pg_has_role(session_user, x.oid, 'MEMBER')) AS provider_login`,
+  params: ["simetra", "simetra_owner", '{"simetra_auth"}'],
 }
 const FACT_COLUMNS = [
   "owner",
@@ -79,7 +75,6 @@ const FACT_COLUMNS = [
   "write_all_data",
   "database_owner",
   "provider_login",
-  "service",
 ] as const
 /** Рядок фактів: істинні лише `held`. */
 const facts = (
@@ -96,7 +91,7 @@ const member = (role: string) => ({
             FROM pg_catalog.pg_roles r WHERE r.rolname = $1), false) AS member`,
   params: [role],
 })
-// Ролі запиту профілю postgres за призначенням: `user`, далі `anonymous`.
+// Ролі запиту за призначенням: `user`, далі `anonymous`.
 const MEMBER = member("simetra_user")
 const MEMBER_ANON = member("simetra_anon")
 const MEMBER_FILES = member("simetra_files")
@@ -194,7 +189,6 @@ describe("createCommandRuntime", () => {
     ["write_all_data", "write-all-data"],
     ["database_owner", "database-owner"],
     ["provider_login", "provider-login"],
-    ["service", "service"],
   ] as const)(
     "refuses a login role holding %s as privileged-login %s, before anything else",
     async (column, reason) => {
@@ -284,7 +278,7 @@ describe("createCommandRuntime", () => {
 
   it.each<[string, Answer]>([
     ["no row", { rows: [] }],
-    ["a null fact", { rows: [{ ...facts().rows[0], service: null }] }],
+    ["a null fact", { rows: [{ ...facts().rows[0], provider_login: null }] }],
   ])(
     "refuses facts with %s as command.internal and logs it",
     async (_, answer) => {
@@ -697,30 +691,12 @@ describe("an object without operations", () => {
 })
 
 describe("readRoleOf", () => {
-  it.each([
-    [["user"] as const, "user", "simetra_user"],
-    [["user"] as const, "anonymous", undefined],
-    [["user", "anonymous"] as const, "anonymous", "simetra_anon"],
-    [[] as const, "user", undefined],
-  ] as const)("reads purposes %j for %s as %s", (purposes, purpose, role) => {
-    expect(
-      readRoleOf(
-        "postgres",
-        { supabase: [], postgres: purposes },
-        PROVIDER_API_ROLES,
-        purpose
-      )
-    ).toBe(role)
+  it("reads under the user role by default", () => {
+    expect(readRoleOf()).toBe("simetra_user")
   })
 
-  it("reads under the user role of the postgres profile", () => {
-    expect(readRoleOf("postgres")).toBe("simetra_user")
-  })
-
-  it("reads the anonymous role of the postgres profile by default tables", () => {
-    expect(readRoleOf("postgres", undefined, undefined, "anonymous")).toBe(
-      "simetra_anon"
-    )
+  it("reads the anonymous role by its purpose", () => {
+    expect(readRoleOf("anonymous")).toBe("simetra_anon")
   })
 })
 
@@ -735,18 +711,7 @@ describe("sessionKind", () => {
     ['"yes"', { is_anonymous: "yes" }, "invalid"],
     ["an absent claim", {}, "invalid"],
   ])("reads the anonymous claim %s (%o) as %s", (_, claims, kind) => {
-    expect(sessionKind("postgres", { sub: "user-1", ...claims })).toBe(kind)
-  })
-
-  it("reads every session of a profile without the anonymous claim as user", () => {
-    const sources = {
-      ...PROVIDER_IDENTITY_SOURCES,
-      supabase: { ...PROVIDER_IDENTITY_SOURCES.supabase, anonymousClaim: null },
-    }
-    expect(sessionKind("supabase", { sub: "user-1" }, sources)).toBe("user")
-    expect(
-      sessionKind("supabase", { sub: "user-1", is_anonymous: true }, sources)
-    ).toBe("user")
+    expect(sessionKind({ sub: "user-1", ...claims })).toBe(kind)
   })
 })
 

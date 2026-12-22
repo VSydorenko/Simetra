@@ -5,7 +5,6 @@ import {
   quoteIdent,
   isObjectTable,
   type AttributeCase,
-  type DatabaseProvider,
   type PhysicalColumn,
   type PhysicalSnapshot,
   type PhysicalTable,
@@ -291,7 +290,6 @@ function authorSource(links: readonly CarrierLink[]): ObjectTable & {
 function authorSourcesUnits(
   physical: PhysicalSnapshot,
   attributeCase: AttributeCase,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
@@ -323,7 +321,7 @@ function authorSourcesUnits(
       ),
     },
   ]
-  return [create, ...executeGrants(`${fn}()`, ["command"], provider)].map(
+  return [create, ...executeGrants(`${fn}()`, ["command"])].map(
     (sql, i): SqlUnit => ({
       ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
       ownerObjectId: users.origin.objectId,
@@ -347,7 +345,6 @@ function authorSourcesUnits(
 export function buildCarrierUnits(
   physical: PhysicalSnapshot,
   attributeCase: AttributeCase,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
@@ -356,7 +353,6 @@ export function buildCarrierUnits(
   const units: SqlUnit[] = authorSourcesUnits(
     physical,
     attributeCase,
-    provider,
     module,
     parse
   )
@@ -390,9 +386,7 @@ export function buildCarrierUnits(
     const sources = uniqueTables(group.map((l) => l.source))
     units.push(
       unit(table, deriveFunction(fn, group), sources.map(tableNode)),
-      ...executeGrants(`${relation(fn)}()`, [], provider).map((sql) =>
-        unit(table, sql)
-      ),
+      ...executeGrants(`${relation(fn)}()`, []).map((sql) => unit(table, sql)),
       unit(
         table,
         `CREATE TRIGGER ${q(carrierTriggerNames(table).derive)} BEFORE INSERT OR UPDATE ON ${relation(table)} FOR EACH ROW EXECUTE FUNCTION ${relation(fn)}();`
@@ -417,9 +411,7 @@ export function buildCarrierUnits(
     const execute = `EXECUTE FUNCTION ${relation(fn)}();`
     units.push(
       unit(source, propagateFunction(fn, group), dependents.map(tableNode)),
-      ...executeGrants(`${relation(fn)}()`, [], provider).map((sql) =>
-        unit(source, sql)
-      ),
+      ...executeGrants(`${relation(fn)}()`, []).map((sql) => unit(source, sql)),
       unit(
         source,
         `CREATE TRIGGER ${q(names.propagate)} AFTER UPDATE ON ${relation(source)} FOR EACH ROW WHEN (${changed}) ${execute}`

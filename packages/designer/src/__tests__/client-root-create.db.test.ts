@@ -19,7 +19,6 @@ import {
   profileLayer,
   tenantOperator,
   tenantSelfService,
-  testProvider,
 } from "../../../simetra/test/support"
 import { sessionOf } from "./support/db"
 import {
@@ -185,7 +184,7 @@ describe("root create with creatorMember through the data handler", () => {
     ).toEqual([])
   })
 
-  const claim = PROVIDER_IDENTITY_SOURCES[testProvider()].anonymousClaim!
+  const claim = PROVIDER_IDENTITY_SOURCES.anonymousClaim!
   // Без дійсного користувача команди немає (Рт8 спеки П4): гість (claim
   // аноніма) і сесія, `sub` якої не зареєстрований, доходять до бази й там
   // судяться `current_user_id()` = `NULL`; запит без сесії відмовляє обробник.

@@ -205,7 +205,6 @@ export function kitchenSink(): Map<string, string> {
     // Основна мова даних (Р-B2-6) — не мова інтерфейсу `defaultLocale`.
     primaryDataLanguage: "uk",
     defaultSchema: "public",
-    database: { provider: "postgres" },
     naming: { attributeCase: "camelCase" },
     timezone: "Europe/Kyiv",
     selfSignUp: true,

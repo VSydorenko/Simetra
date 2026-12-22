@@ -17,7 +17,6 @@ import {
   asSessionLogin,
   asStackSuperuser,
   expectFileEndRoles,
-  expectPoolRole,
   restoreOwnerRole,
   setLocalSetting,
   testDatabaseUrl,
@@ -27,13 +26,11 @@ import {
   withRollback,
   withSessionOptions,
 } from "./connection"
-import { testProvider } from "./profile"
 
-const provider = testProvider()
-const OWNER = PROVIDER_OWNER_ROLES[provider]
+const OWNER = PROVIDER_OWNER_ROLES
 const SUPERUSER = new URL(testSuperuserUrl()).username
 // Інша роль входу стека для вкладеного `asSessionLogin`
-const OTHER_LOGIN = PROVIDER_LOGIN_ROLES[provider][0]!
+const OTHER_LOGIN = PROVIDER_LOGIN_ROLES[0]!
 
 interface Who {
   current: string
@@ -90,10 +87,8 @@ describe("every connection from the test URL starts as the owner", () => {
       await client.query(`SET LOCAL ROLE ${PLATFORM_ROLES.command}`)
       expect((await who(client)).current).toBe(PLATFORM_ROLES.command)
       await restoreOwnerRole(client)
-      await client.query(`SET LOCAL ROLE ${PROVIDER_API_ROLES[provider].user}`)
-      expect((await who(client)).current).toBe(
-        PROVIDER_API_ROLES[provider].user
-      )
+      await client.query(`SET LOCAL ROLE ${PROVIDER_API_ROLES.user}`)
+      expect((await who(client)).current).toBe(PROVIDER_API_ROLES.user)
       await restoreOwnerRole(client)
       expect((await who(client)).current).toBe(OWNER)
     })
@@ -266,7 +261,7 @@ describe("(ii′) asSessionLogin", () => {
   // власника
   it("lets a seed under the maintenance mode pass the maintenance guard", async () => {
     await withRollback(async (client) => {
-      const guard = `SELECT ${maintenanceSql(provider)} AS ok`
+      const guard = `SELECT ${maintenanceSql()} AS ok`
       await setLocalSetting(client, RIGHTS_MAINTENANCE_SETTING, "on")
       expect((await client.query(guard)).rows).toEqual([{ ok: false }])
       await asSessionLogin(client, OWNER, async () => {
@@ -314,10 +309,8 @@ describe("(vii) withRollback catches a role drift in the test that caused it", (
     "concurrent cases with different roles: the request role",
     async () => {
       await withRollback(async (client) => {
-        await client.query(
-          `SET LOCAL ROLE ${PROVIDER_API_ROLES[provider].user}`
-        )
-        await holdRole(client, PROVIDER_API_ROLES[provider].user)
+        await client.query(`SET LOCAL ROLE ${PROVIDER_API_ROLES.user}`)
+        await holdRole(client, PROVIDER_API_ROLES.user)
       })
     }
   )
@@ -334,31 +327,5 @@ describe("the checks of the setup file", () => {
     await expect(expectFileEndRoles()).rejects.toThrow(
       `runs as ${SUPERUSER} (superuser), not ${OWNER}`
     )
-  })
-
-  // Клієнт, якого тест не повернув, інакше вішав би перевірку пулу
-  it("a pool with a client still checked out fails within the deadline, with its counters", async () => {
-    const pool = new pg.Pool({ connectionString: testDatabaseUrl(), max: 1 })
-    const held = await pool.connect()
-    try {
-      await expect(expectPoolRole(pool, 300)).rejects.toThrow(
-        /within 300 ms \(totalCount 1, idleCount 0, waitingCount 1\)/
-      )
-    } finally {
-      held.release()
-      await pool.end()
-    }
-  })
-
-  it("a pool whose clients run as its start role passes", async () => {
-    const pool = new pg.Pool({ connectionString: testDatabaseUrl(), max: 2 })
-    try {
-      const [a, b] = await Promise.all([pool.connect(), pool.connect()])
-      a!.release()
-      b!.release()
-      await expectPoolRole(pool)
-    } finally {
-      await pool.end()
-    }
   })
 })

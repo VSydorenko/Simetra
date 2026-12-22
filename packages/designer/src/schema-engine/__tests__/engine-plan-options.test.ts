@@ -12,7 +12,7 @@ vi.mock("@supabase/pg-delta", async (importOriginal) => ({
 const { PgDeltaCatalog, createPgDeltaEngine, scopeKeyOf } =
   await import("../pg-delta/adapter")
 
-const scope: EngineScope = { schemas: ["app"], provider: "postgres" }
+const scope: EngineScope = { schemas: ["app"] }
 const noFacts = { facts: () => [] } as unknown as FactBase
 
 function catalog(tag: string, key = scopeKeyOf(scope)) {

@@ -36,14 +36,14 @@ const FOREIGN_FUNCTION_HINT: Readonly<
     uk: "Розбирайте роль за значенням: 'authenticated' стає (select simetra.current_user_id()) IS NOT NULL, 'anon' — (select simetra.current_user_id()) IS NULL; 'service_role' відповідника не має, тож приберіть цю гілку (серверний клієнт оператора обходить RLS логіном з BYPASSRLS). Перевірку 'service_role' ніколи не заміняйте на current_user_id() IS NULL: він істинний і для гостя, анонімної сесії й логіна оператора.",
   },
   "auth.jwt": {
-    en: "auth.jwt() has no equivalent: the claims of the postgres profile are only sub and is_anonymous. Move custom claims (tenant, capabilities) into application data and remove the branches that read them.",
-    uk: "Відповідника auth.jwt() немає: claims профілю postgres — лише sub і is_anonymous. Власні claims (тенант, можливості) перенесіть у дані застосунку й приберіть гілки, що їх читають.",
+    en: "auth.jwt() has no equivalent: the session claims are only sub and is_anonymous. Move custom claims (tenant, capabilities) into application data and remove the branches that read them.",
+    uk: "Відповідника auth.jwt() немає: claims сесії — лише sub і is_anonymous. Власні claims (тенант, можливості) перенесіть у дані застосунку й приберіть гілки, що їх читають.",
   },
 }
 
 const FOREIGN_FUNCTION_HINT_FALLBACK = {
-  en: "Remove the call or replace it with the equivalent the session functions of this project's profile give (simetra.current_user_id() reads the current user).",
-  uk: "Приберіть виклик чи замініть його відповідником, який дають функції сесії профілю цього проєкту (simetra.current_user_id() читає поточного користувача).",
+  en: "Remove the call or replace it with the equivalent the platform gives (simetra.current_user_id() reads the current user).",
+  uk: "Приберіть виклик чи замініть його відповідником платформи (simetra.current_user_id() читає поточного користувача).",
 }
 
 /** Яку ціль вимагає роль посилання інтерфейсу — для `interface.target-kind`. */
@@ -529,8 +529,8 @@ const KIND_MODULE_REPLACEMENT: Readonly<
     uk: "Використайте нумерацію виду (номер чи код).",
   },
   extension: {
-    en: "Extensions belong to the provider profile of the project.",
-    uk: "Розширення належать профілю провайдера проєкту.",
+    en: "Extensions belong to the database provider.",
+    uk: "Розширення належать провайдеру бази.",
   },
   domain: {
     en: "Use the logical types of attributes and their properties.",
@@ -803,8 +803,8 @@ const POLICY_FUNCTION_REASON: Readonly<
     uk: "RESTRICTIVE-політика SELECT таблиці T, що діє на викликачів, не стоїть кон'юнктом її WHERE над T або читає те, що в тілі власника означає інше (ролі сесії, функції ролей і привілеїв, таблиці під RLS, подання)",
   },
   actorUnbound: {
-    en: "its result is not bound to the actor: one SELECT over base tables joined by equalities, with a top-level WHERE conjunct <column> = auth.uid() or simetra.current_user_id(), or <column> IN (SELECT <schema>.g()) over another policy or set function",
-    uk: "її результат не прив'язаний до актора: один SELECT над базовими таблицями, з'єднаними рівностями, з кон'юнктом верхнього рівня WHERE <колонка> = auth.uid() чи simetra.current_user_id() або <колонка> IN (SELECT <схема>.g()) над іншою функцією політики чи функцією множини",
+    en: "its result is not bound to the actor: one SELECT over base tables joined by equalities, with a top-level WHERE conjunct <column> = simetra.current_user_id(), or <column> IN (SELECT <schema>.g()) over another policy or set function",
+    uk: "її результат не прив'язаний до актора: один SELECT над базовими таблицями, з'єднаними рівностями, з кон'юнктом верхнього рівня WHERE <колонка> = simetra.current_user_id() або <колонка> IN (SELECT <схема>.g()) над іншою функцією політики чи функцією множини",
   },
   checkOwnKey: {
     en: "a calling policy checks a new row (its WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) with an atom over the key of its own table, but the set holds no key of a new row and for UPDATE sees only the old row; check the new row with an atom over a reference column in an explicit WITH CHECK, <reference column> IN (SELECT <schema>.g()) where g is the policy function of the referenced table, or, in a table without a reference column, with an explicit WITH CHECK without a policy function that binds the row to the actor, such as <owner column> = <actor function>, never a constant",
@@ -815,8 +815,8 @@ const POLICY_FUNCTION_REASON: Readonly<
     uk: "вираз політики-викликача — не один атом множини <X> IN (SELECT <схема>.f()) чи OR таких атомів над функціями політик, де X — гола колонка таблиці політики: її ключ або носій посилання, єдина колонка рівно одного одноколонкового зовнішнього ключа на одноколонковий первинний ключ uuid таблиці (складені зовнішні ключі через цю колонку не рахуються); AND, NOT, інші умови, вирази й інші колонки — не форма",
   },
   policyRoles: {
-    en: "a calling policy names PUBLIC, a role without a session or outside the purposes, or a role that does not read T itself: no PERMISSIVE FOR SELECT or ALL policy on T itself TO the role (or PUBLIC) calls the function through an atom over the key of T in USING (an atom over a reference column does not count) and the function narrows no policy function that does, or the role has no table-level SELECT on T or no USAGE on the schema of T; name in TO only roles of the user, service or command purposes, and give each of them a PERMISSIVE FOR SELECT policy on T TO the role with USING (<key of T> IN (SELECT <schema>.f())), or add the top-level conjunct <key of T> IN (SELECT <schema>.g()) to the WHERE of the function, where g is a policy function of the same T that such a policy already calls for the role; the role also needs SELECT on T and USAGE on its schema",
-    uk: "політика-викликач називає PUBLIC, роль без сесії чи поза призначеннями або роль, що не читає T сама: жодна PERMISSIVE-політика FOR SELECT чи ALL на самій T TO цієї ролі (чи PUBLIC) не кличе функцію в USING атомом над ключем T (атом над носієм посилання не рахується) і функція не звужує функцію політики, для якої така політика є, або роль не має SELECT на T на рівні таблиці чи USAGE на схему T; називайте в TO лише ролі призначень user, service чи command і дайте кожній PERMISSIVE-політику FOR SELECT на T TO цієї ролі з USING (<ключ T> IN (SELECT <схема>.f())) або додайте у WHERE функції кон'юнкт верхнього рівня <ключ T> IN (SELECT <схема>.g()), де g — функція політики тієї самої T, яку така політика вже кличе для цієї ролі; роль потребує ще SELECT на T та USAGE на її схему",
+    en: "a calling policy names PUBLIC, a role without a session or outside the purposes, or a role that does not read T itself: no PERMISSIVE FOR SELECT or ALL policy on T itself TO the role (or PUBLIC) calls the function through an atom over the key of T in USING (an atom over a reference column does not count) and the function narrows no policy function that does, or the role has no table-level SELECT on T or no USAGE on the schema of T; name in TO only roles of the user or command purposes, and give each of them a PERMISSIVE FOR SELECT policy on T TO the role with USING (<key of T> IN (SELECT <schema>.f())), or add the top-level conjunct <key of T> IN (SELECT <schema>.g()) to the WHERE of the function, where g is a policy function of the same T that such a policy already calls for the role; the role also needs SELECT on T and USAGE on its schema",
+    uk: "політика-викликач називає PUBLIC, роль без сесії чи поза призначеннями або роль, що не читає T сама: жодна PERMISSIVE-політика FOR SELECT чи ALL на самій T TO цієї ролі (чи PUBLIC) не кличе функцію в USING атомом над ключем T (атом над носієм посилання не рахується) і функція не звужує функцію політики, для якої така політика є, або роль не має SELECT на T на рівні таблиці чи USAGE на схему T; називайте в TO лише ролі призначень user чи command і дайте кожній PERMISSIVE-політику FOR SELECT на T TO цієї ролі з USING (<ключ T> IN (SELECT <схема>.f())) або додайте у WHERE функції кон'юнкт верхнього рівня <ключ T> IN (SELECT <схема>.g()), де g — функція політики тієї самої T, яку така політика вже кличе для цієї ролі; роль потребує ще SELECT на T та USAGE на її схему",
   },
 }
 
@@ -901,9 +901,9 @@ function kindTableVerbatim(p: Record<string, unknown>): {
   const platform = String(p.table).startsWith(`${PLATFORM_SCHEMA}.`)
   // Політика й тригер стоять і на джерелі ідентичностей провайдера, яке не є
   // таблицею виду: текст називає його.
-  const identity = Object.values(PROVIDER_IDENTITY_SOURCES).some(
-    ({ table }) => `${table.schema}.${table.name}` === p.table
-  )
+  const identity =
+    `${PROVIDER_IDENTITY_SOURCES.table.schema}.${PROVIDER_IDENTITY_SOURCES.table.name}` ===
+    p.table
   const noun = platform
     ? {
         en: "a table of the platform schema",
@@ -1432,18 +1432,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Оберіть іншу схему: платформа тримає власні об'єкти в simetra.",
     },
   },
-  "project.database-required": {
-    en: (p) =>
-      p.field === "provider"
-        ? "project.meta.json declares no database provider"
-        : "project.meta.json declares no database",
-    uk: (p) =>
-      p.field === "provider"
-        ? "project.meta.json не вказує провайдера бази"
-        : "project.meta.json не описує базу",
+  "project.database-removed": {
+    en: () => 'project.meta.json declares "database", which is not a key',
+    uk: () => 'project.meta.json описує "database", а такого ключа немає',
     hint: {
-      en: 'Add "database": { "provider": "supabase" } to project.meta.json.',
-      uk: 'Додайте "database": { "provider": "supabase" } до project.meta.json.',
+      en: 'The platform runs only on postgres, so a project does not choose a database provider. Delete the whole "database" object from project.meta.json.',
+      uk: 'Платформа працює лише на postgres, тож проєкт не обирає провайдера бази. Видаліть увесь об\'єкт "database" з project.meta.json.',
     },
   },
   "scope.not-allowed": {
@@ -1514,8 +1508,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: () => "project.meta.json is missing",
     uk: () => "Немає project.meta.json",
     hint: {
-      en: "Create project.meta.json at the root of metadata/.",
-      uk: "Створіть project.meta.json у корені metadata/.",
+      en: "Every command that reads the metadata directory needs this file: it names the project. Nothing changed. Create project.meta.json at the root of metadata/, or run the command in the metadata directory.",
+      uk: "Цей файл потрібен кожній команді, що читає теку метаданих: він називає проєкт. Нічого не змінено. Створіть project.meta.json у корені metadata/ або запустіть команду в теці метаданих.",
     },
   },
   "project.timezone-unknown": {
@@ -1770,15 +1764,15 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} — функцію, якої вираз кликати не може`,
     hint: {
-      en: "Postgres evaluates a view, a policy expression and the default, generated, CHECK and index expressions of an adopted table on every read or write, also by the API role, so they call only allowlisted builtins (unqualified or pg_catalog.<name>), functions of the model by schema and name, and listed provider functions of the project's profile (a function of another profile, such as auth.uid() on postgres, is sql.provider-function-foreign). A column default may also call nextval('<schema>.<sequence>') of a sequence of the model. set_config, functions that execute SQL text and other functions are refused in every file, debt included. Move the logic into a function of the model and call it by its qualified name, or into a command of the object.",
-      uk: "Postgres обчислює подання, вираз політики й вирази за замовчуванням, генеровані, CHECK та індексів прийнятої таблиці на кожному читанні чи записі, зокрема ролі API, тож вони кличуть лише вбудовані з переліку (некваліфіковані чи pg_catalog.<ім'я>), функції моделі за схемою й іменем і поіменні функції провайдера профілю проєкту (функція іншого профілю, як-от auth.uid() на postgres, — sql.provider-function-foreign). Значення колонки за замовчуванням може ще кликати nextval('<схема>.<послідовність>') послідовності моделі. set_config, функції, що виконують текст SQL, та інші функції відмовляються в будь-якому файлі, борг включно. Перенесіть логіку у функцію моделі й кличте її кваліфікованим іменем або в команду об'єкта.",
+      en: "Postgres evaluates a view, a policy expression and the default, generated, CHECK and index expressions of an adopted table on every read or write, also by the API role, so they call only allowlisted builtins (unqualified or pg_catalog.<name>), functions of the model by schema and name, and listed provider functions (a Supabase session function, such as auth.uid(), is sql.provider-function-foreign). A column default may also call nextval('<schema>.<sequence>') of a sequence of the model. set_config, functions that execute SQL text and other functions are refused in every file, debt included. Move the logic into a function of the model and call it by its qualified name, or into a command of the object.",
+      uk: "Postgres обчислює подання, вираз політики й вирази за замовчуванням, генеровані, CHECK та індексів прийнятої таблиці на кожному читанні чи записі, зокрема ролі API, тож вони кличуть лише вбудовані з переліку (некваліфіковані чи pg_catalog.<ім'я>), функції моделі за схемою й іменем і поіменні функції провайдера (функція сесії Supabase, як-от auth.uid(), — sql.provider-function-foreign). Значення колонки за замовчуванням може ще кликати nextval('<схема>.<послідовність>') послідовності моделі. set_config, функції, що виконують текст SQL, та інші функції відмовляються в будь-якому файлі, борг включно. Перенесіть логіку у функцію моделі й кличте її кваліфікованим іменем або в команду об'єкта.",
     },
   },
   "sql.provider-function-foreign": {
     en: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.function}(), a session function of the ${p.profile} profile that the profile of this project does not have${p.chain === undefined ? "" : `: ${p.chain}`}`,
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.function}(), a Supabase session function that the database of the project does not have${p.chain === undefined ? "" : `: ${p.chain}`}`,
     uk: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.function}() — функцію сесії профілю ${p.profile}, якої профіль цього проєкту не має${p.chain === undefined ? "" : `: ${p.chain}`}`,
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.function}() — функцію сесії Supabase, якої база проєкту не має${p.chain === undefined ? "" : `: ${p.chain}`}`,
     hint: {
       en: (p) =>
         `${(FOREIGN_FUNCTION_HINT[String(p.function)] ?? FOREIGN_FUNCTION_HINT_FALLBACK).en} The same applies to every expression, function head and function body of application SQL.`,
@@ -1870,8 +1864,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.head} у рядку ${p.line} виконує ${headConstruct(p.construct)?.uk ?? p.construct}${p.detail === undefined ? "" : ` (${p.detail})`}: ${p.chain}`,
     hint: {
-      en: "Functions of kind modules, subscription handlers, scope set functions, access dimension value functions and movement query blocks run in the middle of a command or of a policy, so the compiler accepts only what its allowlist names. A handler only checks: it reads with SELECT … INTO, assigns NEW and raises errors; it writes no table, runs no EXECUTE, CALL, SET or cursor, and no ASSERT (a session setting can switch ASSERT off: use IF … THEN RAISE). Every other head and every function it calls is a query function: LANGUAGE sql, a string body of exactly one SELECT, SET search_path = '' and no other SET option except the session settings a scope set function, a dimension value function or a policy function pins, at their pinned values (sql.head-settings). They read only qualified tables of kinds, adopted tables and views of the model, and call only query functions of the model, simetra.current_user_id(), generated functions that read, the listed provider functions of the project's profile (a function of another profile, such as auth.uid() on postgres, is sql.provider-function-foreign) and builtins of the head allowlist: pure functions without session, connection or request state. Of the session they read only current_setting('request.jwt.claims', …) with the name as a plain literal. A verbatim policy expression has no such settings, so it never reads the session time zone: write now() AT TIME ZONE '<zone>' before a conversion to date, time, timetz or timestamp, and a date literal in ISO form. In a view or a policy a builtin is written as pg_catalog.<name>. Move a write into a command of the object or a TypeScript hook.",
-      uk: "Функції модулів видів, обробники підписок, функції множини скоупу, функції значень вимірів доступу й блоки запиту рухів виконуються посеред команди чи політики, тож компілятор приймає лише те, що називає його дозвільний перелік. Обробник лише перевіряє: читає через SELECT … INTO, присвоює NEW і кидає помилки; він не пише таблиць, не виконує EXECUTE, CALL, SET, курсорів і ASSERT (ASSERT вимикає налаштування сесії: пишіть IF … THEN RAISE). Кожна інша голова й кожна функція, яку вона кличе, — функція-запит: LANGUAGE sql, рядкове тіло рівно з одного SELECT, SET search_path = '' і жодної іншої опції SET, крім налаштувань сесії, які фіксує функція множини, функція значень виміру чи функція політики, у їхніх зафіксованих значеннях (sql.head-settings). Вони читають лише кваліфіковані таблиці видів, прийняті таблиці й подання моделі та кличуть лише функції-запити моделі, simetra.current_user_id(), згенеровані функції, що читають, поіменні функції провайдера профілю проєкту (функція іншого профілю, як-от auth.uid() на postgres, — sql.provider-function-foreign) і вбудовані з переліку голови: чисті функції без стану сесії, з'єднання й запиту. Зі стану сесії вони читають лише current_setting('request.jwt.claims', …) з назвою голим літералом. Дослівний вираз політики таких налаштувань не має, тож ніколи не читає часової зони сесії: пишіть now() AT TIME ZONE '<зона>' перед перетворенням у date, time, timetz чи timestamp, а літерал дати — у формі ISO. У поданні чи політиці вбудовану пишуть як pg_catalog.<ім'я>. Перенесіть запис у команду об'єкта чи TypeScript-хук.",
+      en: "Functions of kind modules, subscription handlers, scope set functions, access dimension value functions and movement query blocks run in the middle of a command or of a policy, so the compiler accepts only what its allowlist names. A handler only checks: it reads with SELECT … INTO, assigns NEW and raises errors; it writes no table, runs no EXECUTE, CALL, SET or cursor, and no ASSERT (a session setting can switch ASSERT off: use IF … THEN RAISE). Every other head and every function it calls is a query function: LANGUAGE sql, a string body of exactly one SELECT, SET search_path = '' and no other SET option except the session settings a scope set function, a dimension value function or a policy function pins, at their pinned values (sql.head-settings). They read only qualified tables of kinds, adopted tables and views of the model, and call only query functions of the model, simetra.current_user_id(), generated functions that read, the listed provider functions (a Supabase session function, such as auth.uid(), is sql.provider-function-foreign) and builtins of the head allowlist: pure functions without session, connection or request state. Of the session they read only current_setting('request.jwt.claims', …) with the name as a plain literal. A verbatim policy expression has no such settings, so it never reads the session time zone: write now() AT TIME ZONE '<zone>' before a conversion to date, time, timetz or timestamp, and a date literal in ISO form. In a view or a policy a builtin is written as pg_catalog.<name>. Move a write into a command of the object or a TypeScript hook.",
+      uk: "Функції модулів видів, обробники підписок, функції множини скоупу, функції значень вимірів доступу й блоки запиту рухів виконуються посеред команди чи політики, тож компілятор приймає лише те, що називає його дозвільний перелік. Обробник лише перевіряє: читає через SELECT … INTO, присвоює NEW і кидає помилки; він не пише таблиць, не виконує EXECUTE, CALL, SET, курсорів і ASSERT (ASSERT вимикає налаштування сесії: пишіть IF … THEN RAISE). Кожна інша голова й кожна функція, яку вона кличе, — функція-запит: LANGUAGE sql, рядкове тіло рівно з одного SELECT, SET search_path = '' і жодної іншої опції SET, крім налаштувань сесії, які фіксує функція множини, функція значень виміру чи функція політики, у їхніх зафіксованих значеннях (sql.head-settings). Вони читають лише кваліфіковані таблиці видів, прийняті таблиці й подання моделі та кличуть лише функції-запити моделі, simetra.current_user_id(), згенеровані функції, що читають, поіменні функції провайдера (функція сесії Supabase, як-от auth.uid(), — sql.provider-function-foreign) і вбудовані з переліку голови: чисті функції без стану сесії, з'єднання й запиту. Зі стану сесії вони читають лише current_setting('request.jwt.claims', …) з назвою голим літералом. Дослівний вираз політики таких налаштувань не має, тож ніколи не читає часової зони сесії: пишіть now() AT TIME ZONE '<зона>' перед перетворенням у date, time, timetz чи timestamp, а літерал дати — у формі ISO. У поданні чи політиці вбудовану пишуть як pg_catalog.<ім'я>. Перенесіть запис у команду об'єкта чи TypeScript-хук.",
     },
   },
   "sql.domain-check-not-allowed": {
@@ -2121,8 +2115,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.function} — SECURITY DEFINER і діє від імені користувача (викликачі user чи command), але декларація не називає перевірки`,
     hint: {
-      en: "A SECURITY DEFINER function runs as its owner, who bypasses row level security, and the command role acts for the user, so a command hook with an id from the client would read past the rights. Name the check in the declaration (check: action, object, row or scope), make the function SECURITY INVOKER, or leave only the service caller.",
-      uk: "Функція SECURITY DEFINER виконується від свого власника, який обходить захист рядків, а роль команд діє від імені користувача, тож хук команди з id від клієнта читав би повз права. Назвіть перевірку в декларації (check: action, object, row чи scope), зробіть функцію SECURITY INVOKER або залиште лише викликача service.",
+      en: "A SECURITY DEFINER function runs as its owner, who bypasses row level security, and the command role acts for the user, so a command hook with an id from the client would read past the rights. Name the check in the declaration (check: action, object, row or scope), make the function SECURITY INVOKER, or declare it without callers.",
+      uk: "Функція SECURITY DEFINER виконується від свого власника, який обходить захист рядків, а роль команд діє від імені користувача, тож хук команди з id від клієнта читав би повз права. Назвіть перевірку в декларації (check: action, object, row чи scope), зробіть функцію SECURITY INVOKER або оголосіть її без викликачів.",
     },
   },
   "sql.declaration-check-form": {
@@ -2997,10 +2991,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "subscription.provider-table-unknown": {
-    en: (p) =>
-      `Provider table ${p.table} is not an event source of the ${p.provider} preset`,
-    uk: (p) =>
-      `Таблиця провайдера ${p.table} не є джерелом подій пресету ${p.provider}`,
+    en: (p) => `Provider table ${p.table} is not an event source`,
+    uk: (p) => `Таблиця провайдера ${p.table} не є джерелом подій`,
     hint: {
       en: (p) => `Event sources of the preset: ${p.known}.`,
       uk: (p) => `Джерела подій пресету: ${p.known}.`,
@@ -4031,16 +4023,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Declare roles with system role assignments catalogs, or remove principals from the project.",
       uk: "Оголосіть ролі із системними довідниками «Призначення ролей» або приберіть principals із проєкту.",
-    },
-  },
-  "principals.profile": {
-    en: (p) =>
-      `Principals are declared on the ${p.provider} profile: service users and their keys exist only on the postgres profile`,
-    uk: (p) =>
-      `Принципалів оголошено на профілі ${p.provider}: службові користувачі та їхні ключі є лише на профілі postgres`,
-    hint: {
-      en: 'Set database.provider to "postgres", or remove principals from the project.',
-      uk: 'Задайте database.provider "postgres" або приберіть principals із проєкту.',
     },
   },
   "rights.root-create-author": {
@@ -5875,9 +5857,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `План перевіряє тіла функцій через ${p.extension}, але на сервері такого розширення немає: його немає ні в базі, ні в pg_available_extensions. Нічого не записано`,
     hint: {
       en: (p) =>
-        `Install the package of the extension ${p.extension} on the database server (for a Debian-based Postgres image from the PGDG repository it is postgresql-<major>-${String(p.extension).replaceAll("_", "-")}), then apply again. A rehearsal copy on another server needs the package there too. When the plan found the extension installed, put it back into the database as well (\`simetra roles\` on the postgres profile), or plan again.`,
+        `Install the package of the extension ${p.extension} on the database server (for a Debian-based Postgres image from the PGDG repository it is postgresql-<major>-${String(p.extension).replaceAll("_", "-")}), then apply again. A rehearsal copy on another server needs the package there too. When the plan found the extension installed, put it back into the database as well (\`simetra roles\`), or plan again.`,
       uk: (p) =>
-        `Поставте пакет розширення ${p.extension} на сервер бази (для образу Postgres на Debian з репозиторію PGDG це postgresql-<major>-${String(p.extension).replaceAll("_", "-")}) і застосуйте знову. Копії репетиції на іншому сервері пакет потрібен і там. Коли план застав розширення встановленим, поверніть його й у базу (\`simetra roles\` у профілі postgres) або сплануйте знову.`,
+        `Поставте пакет розширення ${p.extension} на сервер бази (для образу Postgres на Debian з репозиторію PGDG це postgresql-<major>-${String(p.extension).replaceAll("_", "-")}) і застосуйте знову. Копії репетиції на іншому сервері пакет потрібен і там. Коли план застав розширення встановленим, поверніть його й у базу (\`simetra roles\`) або сплануйте знову.`,
     },
   },
   "apply.replication-role": {
@@ -6089,8 +6071,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Платформної ролі ${p.role}, якій згенерований SQL дає гранти, немає на сервері ${p.server === "shadow" ? "тіні" : "цілі"}`,
     hint: {
-      en: "Nothing was planned or created. Platform roles live in the cluster, not in the database, so plan and apply do not create them: run `simetra roles` once with a role that has CREATEROLE, and run the command again.",
-      uk: "Нічого не сплановано й не створено. Платформні ролі живуть у кластері, а не в базі, тож план і застосування їх не створюють: один раз запустіть `simetra roles` від ролі з CREATEROLE і повторіть команду.",
+      en: "Nothing was planned or created. Platform roles live in the cluster, not in the database, so plan and apply do not create them: run `simetra roles` once as a superuser, and run the command again.",
+      uk: "Нічого не сплановано й не створено. Платформні ролі живуть у кластері, а не в базі, тож план і застосування їх не створюють: один раз запустіть `simetra roles` суперкористувачем і повторіть команду.",
     },
   },
   "plan.role-missing": {
@@ -6106,7 +6088,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           "Nothing was planned or created. Roles live in the cluster, not in the database, so plan and apply do not create them.",
           p.providerRoles === ""
             ? undefined
-            : `Run \`simetra roles\` once with a role that has CREATEROLE to create ${p.providerRoles}, and run the command again.`,
+            : `Run \`simetra roles\` once as a superuser to create ${p.providerRoles}, and run the command again.`,
           p.operatorRoles === ""
             ? undefined
             : `The operator creates the login and CONNECT for ${p.operatorRoles}; see docs/external-writer.md of the app.`,
@@ -6118,7 +6100,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           "Нічого не сплановано й не створено. Ролі живуть у кластері, а не в базі, тож план і застосування їх не створюють.",
           p.providerRoles === ""
             ? undefined
-            : `Один раз запустіть \`simetra roles\` від ролі з CREATEROLE, щоб створити ${p.providerRoles}, і повторіть команду.`,
+            : `Один раз запустіть \`simetra roles\` суперкористувачем, щоб створити ${p.providerRoles}, і повторіть команду.`,
           p.operatorRoles === ""
             ? undefined
             : `Логін і CONNECT для ${p.operatorRoles} створює оператор; див. docs/external-writer.md застосунку.`,
@@ -6155,16 +6137,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Nothing was planned or written. Connect as your own migrator login: a role of the application with BYPASSRLS that no provider service uses.",
       uk: "Нічого не сплановано й не записано. Підключіться власним входом мігратора: роллю застосунку з BYPASSRLS, якою не користується жоден сервіс провайдера.",
-    },
-  },
-  "plan.shadow-base-unsupported": {
-    en: () =>
-      "A separate shadow server is not supported with the postgres profile: shadows are built from the template database of the target cluster",
-    uk: () =>
-      "Окремий сервер тіней не підтримано в профілі postgres: тіні будують із бази-шаблону кластера цілі",
-    hint: {
-      en: "Nothing was planned or created. Run the command without the shadow server variable.",
-      uk: "Нічого не сплановано й не створено. Запустіть команду без змінної сервера тіней.",
     },
   },
   "plan.identity-table-missing": {
@@ -6503,18 +6475,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "План не записано. Відкличте привілеї запису, типові привілеї чи політики запису на цілі й побудуйте план знову; див. відкрите питання «Шлях запису після промоції» у спеці промоції.",
     },
   },
-  // Попередження, не відмова: читання сервісним ключем вид свідомо не дає
-  // (спека промоції §8 «Сервісна роль»), а запис зупиняє `plan.write-path`
-  "plan.service-role-access-lost": {
-    en: (p) =>
-      `Server code using the service key loses access to ${p.tables}: after promotion the service role has no privileges on kind tables`,
-    uk: (p) =>
-      `Серверний код на сервісному ключі втрачає доступ до ${p.tables}: після промоції сервісна роль не має привілеїв на таблицях виду`,
-    hint: {
-      en: "If server code reads or writes these tables with the service key, keep them CustomTable until platform commands (P4).",
-      uk: "Якщо серверний код читає чи пише ці таблиці сервісним ключем, лишіть їх CustomTable до команд платформи (П4).",
-    },
-  },
   "plan.provider-trigger-taken": {
     en: (p) =>
       `Trigger ${p.trigger} on ${p.table} already exists and was not created by Simetra; the generated trigger would silently replace it`,
@@ -6718,26 +6678,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Перевірте обробник: UPDATE, що записує в ці колонки їхні поточні значення, його більше не запускає.",
     },
   },
-  // `services` — таблиці провайдера, які займає сам провайдер для оператора
-  // кроку (спека промоції §7.2): одне попередження на крок з переліком таблиць
   "plan.foreign-exclusive-lock": {
     en: (p) =>
-      p.services === undefined
-        ? `Step ${p.step} takes ACCESS EXCLUSIVE on ${p.table}, a table outside the managed schemas: every read of it is blocked until the apply transaction ends`
-        : `Step ${p.step} makes the provider take ACCESS EXCLUSIVE on its tables ${p.table}: ${p.services} stall until the apply transaction ends`,
+      `Step ${p.step} takes ACCESS EXCLUSIVE on ${p.table}, a table outside the managed schemas: every read of it is blocked until the apply transaction ends`,
     uk: (p) =>
-      p.services === undefined
-        ? `Крок ${p.step} бере ACCESS EXCLUSIVE на ${p.table} — таблиці поза керованими схемами: кожне її читання заблоковане до кінця транзакції застосування`
-        : `Через крок ${p.step} провайдер бере ACCESS EXCLUSIVE на своїх таблицях ${p.table}: ${p.services} стоять до кінця транзакції застосування`,
+      `Крок ${p.step} бере ACCESS EXCLUSIVE на ${p.table} — таблиці поза керованими схемами: кожне її читання заблоковане до кінця транзакції застосування`,
     hint: {
-      en: (p) =>
-        p.services === undefined
-          ? "Apply when the services that read this table can wait, or split the change so that this step goes alone."
-          : "The provider takes these locks for policy and trigger statements of the applying role. Apply when these services can wait, or split the change so that policy and trigger changes go alone.",
-      uk: (p) =>
-        p.services === undefined
-          ? "Застосовуйте, коли сервіси, що читають цю таблицю, можуть зачекати, або розділіть зміну, щоб цей крок ішов окремо."
-          : "Провайдер бере ці замки для операторів політик і тригерів ролі, що застосовує. Застосовуйте, коли ці служби можуть зачекати, або розділіть зміну, щоб зміни політик і тригерів ішли окремо.",
+      en: "Apply when the services that read this table can wait, or split the change so that this step goes alone.",
+      uk: "Застосовуйте, коли сервіси, що читають цю таблицю, можуть зачекати, або розділіть зміну, щоб цей крок ішов окремо.",
     },
   },
   "plan.plpgsql-check-unavailable": {
@@ -6752,11 +6700,11 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: (p) =>
         p.on === "copy"
-          ? "A promotion requires plpgsql_check and is refused without it; another plan only warns. The copy lives on the server of the proof copies (shadowBase when it is set): make plpgsql_check available there for the applying role, or use a server that has it, then plan again."
+          ? "A promotion requires plpgsql_check and is refused without it; another plan only warns. The copy lives on the server of the proof copies: make plpgsql_check available there for the applying role, or use a server that has it, then plan again."
           : "A promotion requires plpgsql_check and is refused without it; another plan only warns. Install plpgsql_check on the database (or let the applying role install it), then plan again.",
       uk: (p) =>
         p.on === "copy"
-          ? "Промоція вимагає plpgsql_check і без нього відхиляється; інший план лише попереджає. Копія живе на сервері копій доказу (shadowBase, коли його задано): зробіть там plpgsql_check доступним для ролі застосування чи візьміть сервер, де воно є, і сплануйте знову."
+          ? "Промоція вимагає plpgsql_check і без нього відхиляється; інший план лише попереджає. Копія живе на сервері копій доказу: зробіть там plpgsql_check доступним для ролі застосування чи візьміть сервер, де воно є, і сплануйте знову."
           : "Промоція вимагає plpgsql_check і без нього відхиляється; інший план лише попереджає. Поставте plpgsql_check у базі (чи дозвольте ролі застосування його ставити) і сплануйте знову.",
     },
   },
@@ -6816,9 +6764,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "roles.superuser-required": {
     en: (p) =>
-      `The connecting role is not a superuser on ${p.database}: the postgres profile prepares the cluster only as a superuser that logs in as itself`,
+      `The connecting role is not a superuser on ${p.database}: the command prepares the cluster only as a superuser that logs in as itself`,
     uk: (p) =>
-      `Роль підключення не є суперкористувачем у ${p.database}: профіль postgres готує кластер лише від суперкористувача, що входить під власним іменем`,
+      `Роль підключення не є суперкористувачем у ${p.database}: команда готує кластер лише від суперкористувача, що входить під власним іменем`,
     hint: {
       en: "This step was refused before it ran; roles or the database created earlier stay. Run `simetra roles` with a superuser DSN of the server through `--database-url-env`, naming a variable other than the owner's.",
       uk: "Цей крок відхилено до його виконання; створені раніше ролі чи база лишаються. Запустіть `simetra roles` з DSN суперкористувача сервера через `--database-url-env`, указавши змінну, відмінну від змінної власника.",
@@ -6890,20 +6838,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Nothing was written. Install the package of the extension on the database server (for a Debian-based Postgres image from the PGDG repository it is postgresql-<major>-${String(p.extension).replaceAll("_", "-")}), then run \`simetra roles\` again.`,
       uk: (p) =>
         `Нічого не записано. Поставте пакет розширення на сервер бази (для образу Postgres на Debian з репозиторію PGDG це postgresql-<major>-${String(p.extension).replaceAll("_", "-")}) і запустіть \`simetra roles\` знову.`,
-    },
-  },
-  "roles.dev-passwords-unsupported": {
-    en: (p) =>
-      p.provider === undefined
-        ? "devPasswords needs the provider postgres, and the directory has no project.meta.json"
-        : `devPasswords needs the provider postgres, and the project has ${p.provider}`,
-    uk: (p) =>
-      p.provider === undefined
-        ? "devPasswords потребує провайдера postgres, а в теці немає project.meta.json"
-        : `devPasswords потребує провайдера postgres, а проєкт має ${p.provider}`,
-    hint: {
-      en: "Nothing was written. Only the postgres profile creates its login roles in `simetra roles`; drop devPasswords, or run the command in a metadata directory whose project file selects postgres.",
-      uk: "Нічого не записано. Лише профіль postgres створює свої ролі входу в `simetra roles`; приберіть devPasswords або запустіть команду в теці метаданих, файл проєкту якої обирає postgres.",
     },
   },
   "roles.dev-password-missing": {
@@ -7188,8 +7122,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: () =>
       "ACL або членство ролей змінилися під час introspect; запустіть його ще раз",
     hint: {
-      en: "Either the rights fingerprint of the snapshot (functions and schemas in scope, roles of the profile and their membership) differs from a fresh read of the catalog (check: fingerprint), or the EXECUTE facts derived from the snapshot disagree with the database's own privilege check for a role of the profile (check: privilege; params function, role, privilege), or a SECURITY DEFINER function of the folder has no EXECUTE fact in the snapshot (check: fact; param function). Nothing was written.",
-      uk: "Відбиток прав знімка (функції й схеми межі, ролі профілю та їхнє членство) відрізняється від свіжого читання каталогу (check: fingerprint), або факти EXECUTE, виведені зі знімка, розходяться з власною перевіркою привілеїв бази для ролі профілю (check: privilege; параметри function, role, privilege), або SECURITY DEFINER функція теки не має факту EXECUTE у знімку (check: fact; параметр function). Нічого не записано.",
+      en: "Either the rights fingerprint of the snapshot (functions and schemas in scope, request and platform roles and their membership) differs from a fresh read of the catalog (check: fingerprint), or the EXECUTE facts derived from the snapshot disagree with the database's own privilege check for one of these roles (check: privilege; params function, role, privilege), or a SECURITY DEFINER function of the folder has no EXECUTE fact in the snapshot (check: fact; param function). Nothing was written.",
+      uk: "Відбиток прав знімка (функції й схеми межі, ролі запиту й платформи та їхнє членство) відрізняється від свіжого читання каталогу (check: fingerprint), або факти EXECUTE, виведені зі знімка, розходяться з власною перевіркою привілеїв бази для однієї з цих ролей (check: privilege; параметри function, role, privilege), або SECURITY DEFINER функція теки не має факту EXECUTE у знімку (check: fact; параметр function). Нічого не записано.",
     },
   },
   "introspect.simetra-managed": {

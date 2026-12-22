@@ -1,4 +1,3 @@
 {
-  "name": "simetra-dev",
-  "database": { "provider": "postgres" }
+  "name": "simetra-dev"
 }

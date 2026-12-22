@@ -1,4 +1,4 @@
-// Статичний тест: пропуск не ховає перевірку. У файлах проєкту `db` — без `.supabase.` і `.postgres.` у
+// Статичний тест: пропуск не ховає перевірку. У файлах проєкту `db` — без `.postgres.` у
 // назві, вони йдуть на кожному стеку — кейс не пропускається за профілем:
 // ні `.skip`/`.todo`, ні `skipIf`/`runIf` з умовою, що читає профіль, ні
 // порівняння `testRoleFor(…)` з `null`, за яким кейс тихо виходить. Кейс,
@@ -15,17 +15,13 @@ const REPO = fileURLToPath(new URL("../../../../", import.meta.url))
 
 const ROOTS = ["packages/simetra", "packages/designer"]
 
-// Що читає профіль прогону: функції й дані профілю тестів і T0
-const PROFILE = /\b(testProvider|testRoleFor|profileStack|provider)\b|PROVIDER_/
+// Що читає профіль: функції тестів і дані T0
+const PROFILE = /\b(testRoleFor|testStack)\b|PROVIDER_/
 const ROLE_FOR = /\btestRoleFor\(/
 
-/** Файли проєкту `db`: без `.supabase.` і `.postgres.` у назві. */
+/** Файли проєкту `db`: без `.postgres.` у назві. */
 function isDbFile(file: string): boolean {
-  return (
-    file.endsWith(".db.test.ts") &&
-    !file.includes(".supabase.") &&
-    !file.includes(".postgres.")
-  )
+  return file.endsWith(".db.test.ts") && !file.includes(".postgres.")
 }
 
 function dbFiles(dir: string): string[] {
@@ -269,7 +265,6 @@ describe("profile skips in db files", () => {
 
   it("finds the db files", () => {
     expect(files).toContain("packages/simetra/test/db/access.db.test.ts")
-    expect(files.some((f) => f.includes(".supabase."))).toBe(false)
   })
 
   it("skip no case by the profile outside the named places", () => {
@@ -295,15 +290,15 @@ describe("the skip checker", () => {
   })
 
   it.each([
-    ["testProvider()", `it.skipIf(testProvider() === "postgres")("x", f)`],
-    ["PROVIDER_ data", `test.runIf(PROVIDER_API_ROLES.x.service)("x", f)`],
+    ["testStack()", `it.skipIf(testStack().index === 1)("x", f)`],
+    ["PROVIDER_ data", `test.runIf(PROVIDER_API_ROLES.user)("x", f)`],
     [
       "a constant from the profile",
-      `const role = testRoleFor("service")\nit.runIf(role !== undefined)("x", f)`,
+      `const role = testRoleFor("anonymous")\nit.runIf(role !== undefined)("x", f)`,
     ],
     [
       "a loop over profile data",
-      `const api = PROVIDER_API_ROLES[provider]\nconst R = [["a", api.user]]\nfor (const [l, role] of R) it.skipIf(role === undefined)(l, f)`,
+      `const api = PROVIDER_API_ROLES\nconst R = [["a", api.user]]\nfor (const [l, role] of R) it.skipIf(role === undefined)(l, f)`,
     ],
   ])("rejects skipIf/runIf reading %s", (_, code) => {
     expect(sample(code)).toEqual([expect.stringMatching(/on the profile/)])
@@ -321,15 +316,15 @@ describe("the skip checker", () => {
   it.each([
     [
       "with a profile condition",
-      `it("x", (ctx) => ctx.skip(testProvider() === "postgres"))`,
+      `it("x", (ctx) => ctx.skip(testStack().index === 1))`,
     ],
     [
       "under an if on the profile",
-      `it("x", async (ctx) => { if (testProvider() === "postgres") ctx.skip() })`,
+      `it("x", async (ctx) => { if (testStack().index === 1) ctx.skip() })`,
     ],
     [
       "destructured from the context",
-      `it("x", async ({ skip }) => { if (PROVIDER_API_ROLES[p].service === null) skip() })`,
+      `it("x", async ({ skip }) => { if (PROVIDER_API_ROLES.user === "x") skip() })`,
     ],
     ["as todo", `test("x", (context) => context.todo())`],
     [
@@ -362,11 +357,11 @@ describe("the skip checker", () => {
   it.each([
     [
       "directly",
-      `it("x", async () => { if (testRoleFor("service") === null) return })`,
+      `it("x", async () => { if (testRoleFor("anonymous") === null) return })`,
     ],
     [
       "through a constant",
-      `it("x", async () => { const r = testRoleFor("service"); if (r === null) return })`,
+      `it("x", async () => { const r = testRoleFor("anonymous"); if (r === null) return })`,
     ],
   ])("rejects testRoleFor compared with null %s", (_, code) => {
     expect(sample(code)).toEqual(["testRoleFor compared with null"])

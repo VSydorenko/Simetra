@@ -10,12 +10,7 @@ import {
   channelTopic,
   quoteIdent,
 } from "simetra/model"
-import {
-  catalog,
-  metaFiles,
-  project,
-  testProvider,
-} from "../../../simetra/test/support"
+import { catalog, metaFiles, project } from "../../../simetra/test/support"
 import { asSuperuser, query, withModelTarget } from "./support/db"
 
 /**
@@ -37,7 +32,7 @@ const CHANNEL = channelTopic({
 async function compiled(): Promise<CompiledModel> {
   const result = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: testProvider() } }),
+      "project.meta.json": project(),
       "catalogs/Currency/Currency.meta.json": catalog("Currency"),
     })
   )
@@ -400,9 +395,7 @@ export function describeSignalOutbox(): void {
     it("the request roles get nothing on the outbox", async () => {
       await withModelTarget(model, (url) =>
         inRollback(asSuperuser(url), async (client) => {
-          await client.query(
-            `SET LOCAL ROLE ${PROVIDER_API_ROLES[testProvider()].user}`
-          )
+          await client.query(`SET LOCAL ROLE ${PROVIDER_API_ROLES.user}`)
           expect(await codeOf(client, `SELECT 1 FROM ${TABLE}`)).toBe("42501")
           expect(await insert(client, signal())).toBe("42501")
         })

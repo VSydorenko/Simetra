@@ -9,7 +9,6 @@ import {
   ZERO_UUID,
   filePlatformColumns,
   quoteIdent,
-  type DatabaseProvider,
   type ObjectTable,
   type PhysicalSnapshot,
 } from "simetra/model"
@@ -84,7 +83,6 @@ export interface StorageInput {
     "access" | "membership" | "rights" | "roles" | "users" | "membershipSources"
   >
   physical: PhysicalSnapshot
-  provider: DatabaseProvider
   module: string
   /** Одиниці інших генераторів: функції, які кличе тіло, — ребра `requires`. */
   units: readonly Pick<SqlUnit, "class" | "identity">[]
@@ -205,12 +203,10 @@ function headroomCondition(object: StorageObject, rightsOn: boolean): string {
  * нульовими UUID виду й скоупу (§8.3).
  */
 export function buildStorageUnits(input: StorageInput): SqlUnit[] {
-  const { provider, contracts } = input
+  const { contracts } = input
   const objects = storageObjects(input)
   const files = quoteIdent(PLATFORM_ROLES.files)
-  const apiRoles = Object.values(PROVIDER_API_ROLES[provider]).filter(
-    (role): role is string => typeof role === "string"
-  )
+  const apiRoles = Object.values(PROVIDER_API_ROLES)
   const unit = (
     sql: string,
     schema: string = PLATFORM_SCHEMA,
@@ -233,7 +229,7 @@ export function buildStorageUnits(input: StorageInput): SqlUnit[] {
   if (objects.length === 0) {
     return []
   }
-  const rightsOn = hasRightsFunctions(contracts, provider)
+  const rightsOn = hasRightsFunctions(contracts)
 
   const functionSql = (
     name: QualifiedName,
@@ -263,11 +259,9 @@ export function buildStorageUnits(input: StorageInput): SqlUnit[] {
     const signature = `${qualified(name)}(${types})`
     return [
       unit(sql, PLATFORM_SCHEMA, { requires: bodyRequires(sql, input) }),
-      ...executeGrants(
-        signature,
-        grantee === "user" ? ["user"] : [],
-        provider
-      ).map((grant) => unit(grant)),
+      ...executeGrants(signature, grantee === "user" ? ["user"] : []).map(
+        (grant) => unit(grant)
+      ),
       ...(grantee === "files"
         ? [unit(`GRANT EXECUTE ON FUNCTION ${signature} TO ${files};`)]
         : []),
@@ -506,7 +500,7 @@ export function buildStorageUnits(input: StorageInput): SqlUnit[] {
       // Тригер спрацьовує без права виконання (платформна спека §6.7), тож
       // `EXECUTE` функцій тригерів не має ніхто
       ...[fns.attach, fns.immutable, fns.usage].flatMap((name) =>
-        executeGrants(`${qualified(name)}()`, [], provider).map((g) => owned(g))
+        executeGrants(`${qualified(name)}()`, []).map((g) => owned(g))
       ),
       owned(
         `CREATE TRIGGER ${quoteIdent(names.attach)} BEFORE INSERT ON ${qualified(o.table)} ${execute(fns.attach)}`

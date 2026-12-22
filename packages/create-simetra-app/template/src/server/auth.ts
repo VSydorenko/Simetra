@@ -328,7 +328,7 @@ export function createVerifySession(getSession: GetSession) {
     if (session === null) return null
     return {
       sub: session.user.id.toLowerCase(),
-      // Завжди булеве: профіль з `anonymousClaim` вимагає claim у запиті
+      // Завжди булеве: сесію без claim анонімності сервер відмовляє
       is_anonymous: session.user.isAnonymous === true,
     }
   }

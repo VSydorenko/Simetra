@@ -234,17 +234,6 @@ const byCodeUnit = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0
 
 /**
- * Сліпі функції, розділені пресетом провайдера (спека промоції §7.2):
- * `blind` дають попередження, `expected` — функції базового стану провайдера
- * з його переліку, вивід плану лише називає їхню кількість. Обидва —
- * текст `regprocedure`, відсортований.
- */
-export interface BlindFunctions {
-  blind: string[]
-  expected: string[]
-}
-
-/**
  * Функції, яких перевірка тіл не бачить (спека промоції §7.2). Обсяг
  * той самий, що в валідаторів і `plpgsql_check` (`FUNCTION_SCOPE_SQL`):
  * - функція іншої процедурної мови: її валідатор вантажить бібліотеку в
@@ -255,30 +244,20 @@ export interface BlindFunctions {
  * - коли `plpgsql_check` є: подієва plpgsql-функція і тригерна без
  *   нетехнічного тригера — їх він не перевіряє.
  *
- * `expected` — ідентичності пресету провайдера
- * (`PROVIDER_EXPECTED_BLIND_FUNCTIONS`): `<схема>.<ім'я>(<oidvectortypes>)`
- * без лапок. Схема й ім'я функції кваліфіковані завжди, на відміну від
- * тексту `regprocedure`; типи аргументів `oidvectortypes` пише так само, як
- * `format_type`, — без схеми, коли тип видно в `search_path`. Тож від шляху
- * ідентичність не залежить лише для вбудованих типів аргументів (схема
- * `pg_catalog`); запис пресету з типом іншої схеми мусить бути таким, як його
- * друкує каталог під шляхом ревалідації.
+ * Повертає відсортований текст `regprocedure`.
  */
 export async function readBlindFunctions(
   tx: ApplyTransaction,
   plpgsqlCheck: "available" | "unavailable",
-  expected: readonly string[],
   platform: readonly string[]
-): Promise<BlindFunctions> {
-  const rows = await tx.query<{ signature: string; expected: boolean }>(
-    `SELECT p.oid::pg_catalog.regprocedure::text AS signature,
-       (n.nspname || '.' || p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')')
-         = ANY($2::text[]) AS expected
+): Promise<string[]> {
+  const rows = await tx.query<{ signature: string }>(
+    `SELECT p.oid::pg_catalog.regprocedure::text AS signature
      FROM pg_catalog.pg_proc p
      JOIN pg_catalog.pg_language l ON l.oid = p.prolang
      JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
      WHERE ${FUNCTION_SCOPE_SQL}
-       AND ${NOT_PLATFORM_SQL("$3")}
+       AND ${NOT_PLATFORM_SQL("$2")}
        AND (
          l.lanname NOT IN ('sql', 'plpgsql', 'c', 'internal')
          OR (l.lanname IN ('sql', 'plpgsql')
@@ -289,14 +268,9 @@ export async function readBlindFunctions(
              AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
                WHERE t.tgfoid = p.oid AND NOT t.tgisinternal))))
        )`,
-    [plpgsqlCheck === "available", [...expected], [...platform]]
+    [plpgsqlCheck === "available", [...platform]]
   )
-  const signatures = (want: boolean) =>
-    rows
-      .filter((r) => r.expected === want)
-      .map((r) => r.signature)
-      .sort(byCodeUnit)
-  return { blind: signatures(false), expected: signatures(true) }
+  return rows.map((r) => r.signature).sort(byCodeUnit)
 }
 
 /**

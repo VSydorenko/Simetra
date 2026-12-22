@@ -1,4 +1,4 @@
-import { PROVIDER_IDENTITY_SOURCES, type DatabaseProvider } from "simetra/model"
+import { PROVIDER_IDENTITY_SOURCES } from "simetra/model"
 import {
   attribute,
   catalog,
@@ -72,14 +72,11 @@ function movementsInto(
   }
 }
 
-/** Скоуплений проєкт регістрів на профілі `provider`. */
-export function registersK4(
-  provider: DatabaseProvider = "postgres"
-): Map<string, string> {
-  const users = PROVIDER_IDENTITY_SOURCES[provider]
+/** Скоуплений проєкт регістрів. */
+export function registersK4(): Map<string, string> {
+  const users = PROVIDER_IDENTITY_SOURCES
   return metaFiles({
     "project.meta.json": project({
-      database: { provider },
       timezone: K4_TIMEZONE,
       scopeKinds: [
         {
@@ -245,12 +242,9 @@ export function registersK4WithRoles(): Map<string, string> {
  * рядок і дата), а без вимірів — одинак (`Cash`, функція коду без
  * аргументів).
  */
-export function unscopedRegistersK4(
-  provider: DatabaseProvider = "postgres"
-): Map<string, string> {
+export function unscopedRegistersK4(): Map<string, string> {
   return metaFiles({
     "project.meta.json": project({
-      database: { provider },
       timezone: K4_TIMEZONE,
     }),
     "documents/Sale/Sale.meta.json": document(

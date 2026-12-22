@@ -1,6 +1,4 @@
 import {
-  supabasePolicy,
-  supabaseProfile,
   validatePolicy,
   type IntegrationProfile,
   type Policy,
@@ -13,8 +11,7 @@ import {
 import { PROVIDER_SCHEMAS } from "simetra/model"
 
 /**
- * Базова політика провайдера `postgres` (спека профілю postgres §4.2): власна, не
- * похідна від Supabase. `better_auth` припущена (її створює міграція Better
+ * Базова політика двигуна (спека профілю postgres §4.2). `better_auth` припущена (її створює міграція Better
  * Auth), але керованим лишається лише тригер застосунку на `better_auth.user`;
  * `agent_oauth` (сервер авторизації агентів) припущена й виключена цілком:
  * її створює `roles`, а таблиці — крок налаштування бази шаблону, тож без
@@ -25,7 +22,7 @@ import { PROVIDER_SCHEMAS } from "simetra/model"
  */
 export const postgresBasePolicy: Policy = {
   id: "simetra-postgres-base",
-  assumedSchemas: [...PROVIDER_ASSUMED_SCHEMAS.postgres],
+  assumedSchemas: [...PROVIDER_ASSUMED_SCHEMAS],
   filter: [
     {
       match: {
@@ -77,17 +74,11 @@ export const postgresBasePolicy: Policy = {
   ],
 }
 
-const PROVIDER_BASE_POLICY: Record<EngineScope["provider"], Policy> = {
-  supabase: supabasePolicy,
-  postgres: postgresBasePolicy,
-}
-
 /**
- * Політика межі §6.9 поверх базової політики провайдера. Фільтр двигуна — «перше збігле
+ * Політика межі §6.9 поверх базової політики. Фільтр двигуна — «перше збігле
  * правило виграє», а власні правила стоять перед успадкованими, тож наші
- * правила лише звужують межу, а правила пресета вирішують, що в схемах
- * провайдера належить застосунку (тригер на `auth.users`, політика на
- * `storage.objects`, членство в `supabase_realtime`).
+ * правила лише звужують межу, а базова політика вирішує, що в схемах
+ * провайдера належить застосунку (тригер на `better_auth."user"`).
  *
  * Керована схема керується цілком, зокрема її типові привілеї для ролей
  * провайдера: бажаний стан оголошує їх явно (платформна спека §6.9).
@@ -96,10 +87,10 @@ const PROVIDER_BASE_POLICY: Record<EngineScope["provider"], Policy> = {
  * генерація пише одиницею лише відмінність цілі від пресету.
  */
 export function scopePolicy(scope: EngineScope): Policy {
-  const inside = [...scope.schemas, ...PROVIDER_SCHEMAS[scope.provider]]
+  const inside = [...scope.schemas, ...PROVIDER_SCHEMAS]
   const policy: Policy = {
     id: "simetra-scope",
-    extends: [PROVIDER_BASE_POLICY[scope.provider]],
+    extends: [postgresBasePolicy],
     filter: [
       // Зовнішній тригер на таблиці провайдера (`providerTriggerInBoundarySql`
       // — те саме правило для перепису, відбитка й середовища тіні): залежить
@@ -114,7 +105,7 @@ export function scopePolicy(scope: EngineScope): Policy {
         match: {
           all: [
             { kind: "trigger" },
-            { schema: [...PROVIDER_SCHEMAS[scope.provider]] },
+            { schema: [...PROVIDER_SCHEMAS] },
             { edgeTo: { kind: "function" } },
             {
               not: {
@@ -130,7 +121,7 @@ export function scopePolicy(scope: EngineScope): Policy {
         match: {
           all: [
             { kind: "extension" },
-            { name: [...PROVIDER_UNMANAGED_EXTENSIONS[scope.provider]] },
+            { name: [...PROVIDER_UNMANAGED_EXTENSIONS] },
           ],
         },
         action: "exclude",
@@ -184,13 +175,7 @@ export function scopePolicy(scope: EngineScope): Policy {
   return policy
 }
 
-/**
- * Профіль двигуна для межі. Supabase: пресет з політикою межі замість його
- * власної. Postgres: без обробників розширень і без пресету провайдера.
- */
+/** Профіль двигуна для межі: без обробників розширень. */
 export function scopeProfile(scope: EngineScope): IntegrationProfile {
-  const policy = scopePolicy(scope)
-  if (scope.provider === "postgres")
-    return { id: "simetra-postgres", handlers: [], policy }
-  return { ...supabaseProfile, id: "simetra-supabase", policy }
+  return { id: "simetra-postgres", handlers: [], policy: scopePolicy(scope) }
 }

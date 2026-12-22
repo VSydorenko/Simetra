@@ -14,7 +14,6 @@ import {
   profileLayer,
   RICH_TEXT_EMPTINESS_CASES,
   STARTER_KIT_SAMPLE,
-  testProvider,
   UNKNOWN_NODE_SAMPLE,
 } from "../../../simetra/test/support"
 import {
@@ -34,8 +33,8 @@ import {
  */
 
 const GAUGE: MetadataRef = { kind: "Catalog", name: "Gauge" }
-const REQUEST_ROLE = readRoleOf(testProvider())!
-const USER_ROLE = PROVIDER_API_ROLES[testProvider()].user
+const REQUEST_ROLE = readRoleOf()!
+const USER_ROLE = PROVIDER_API_ROLES.user
 const MIB = 1024 * 1024
 
 const docOf = (text: string) => ({

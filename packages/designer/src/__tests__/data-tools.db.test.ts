@@ -127,8 +127,8 @@ describe("data tools over a real database", () => {
 
     /**
      * Власником схеми `simetra` на час `fn` стає тегована `NOLOGIN`-роль без
-     * членств провайдера: власник цілі (`postgres`) — ще й член сервісної
-     * ролі з `BYPASSRLS`, тож член його не дав би одного факту.
+     * атрибутів: власник цілі сам має `BYPASSRLS`, тож член його не дав би
+     * одного факту.
      */
     const withSchemaOwner = async <T>(
       fn: (schemaOwner: string) => Promise<T>

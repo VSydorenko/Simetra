@@ -1,7 +1,6 @@
 import {
   COMMAND_SETTING,
   PLATFORM_SCHEMA,
-  type DatabaseProvider,
   COMMAND_CORE_ERRORS,
 } from "simetra/model"
 import {
@@ -66,11 +65,10 @@ function actionPairs(rights: Contract["rights"]): [string, string][] {
  */
 export function buildCommandUnits(
   contracts: Contract,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
-  if (!hasRightsFunctions(contracts, provider)) return []
+  if (!hasRightsFunctions(contracts)) return []
   const F = COMMAND_FUNCTIONS
   const parsedNode: CreationNode = {
     type: "unit",
@@ -139,11 +137,9 @@ export function buildCommandUnits(
         `AS ${tag}\n${body}\n${tag};`
       return [
         { sql: create, requires },
-        ...executeGrants(
-          `${qualified(fn)}(${types})`,
-          ["command"],
-          provider
-        ).map((sql) => ({ sql, requires: undefined })),
+        ...executeGrants(`${qualified(fn)}(${types})`, ["command"]).map(
+          (sql) => ({ sql, requires: undefined })
+        ),
       ]
     })
     .map(({ sql, requires }): SqlUnit => ({

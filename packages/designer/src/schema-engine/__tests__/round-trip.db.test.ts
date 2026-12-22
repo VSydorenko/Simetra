@@ -16,7 +16,6 @@ import {
 import {
   claimSubject,
   superuserClient,
-  testProvider,
   testRoleFor,
   testRoleName,
 } from "../../../../simetra/test/support"
@@ -59,7 +58,7 @@ import {
 useRoundTrip()
 
 /** Ролі профілю в SQL фікстур: власник (грантор ACL) і анонімна роль API. */
-const OWNER = PROVIDER_OWNER_ROLES[testProvider()]
+const OWNER = PROVIDER_OWNER_ROLES
 const ANON = testRoleFor("anonymous")
 
 /** Один оператор від суперкористувача стека (клієнт закривається одразу). */
@@ -81,7 +80,6 @@ describe("class fixtures survive the round trip", () => {
       const project = {
         defaultSchema: fixture.schemas[0]!,
         attributeCase: "snake_case" as const,
-        databaseProvider: testProvider(),
       }
       await inTarget(fixture.sql, scope, async (target) => {
         if (fixture.refused !== undefined) {
@@ -114,7 +112,6 @@ describe("the builtin PUBLIC privilege beside a schema ADP", () => {
   const roundTripOptions = {
     defaultSchema: "app",
     attributeCase: "snake_case" as const,
-    databaseProvider: testProvider(),
   }
   const publicAcl = (object: string) => (shape: OracleShape) =>
     shape.acls
@@ -224,7 +221,7 @@ describe("an owner-only definer function of the application", () => {
   // ролям API відсутні), і компілятор не вимагає для неї перевірки викликача.
   it("returns without the caller refusal and leaves no ACL row of an API role", async () => {
     const scope = scopeOf(["app"])
-    const api = PROVIDER_API_ROLES[testProvider()]
+    const api = PROVIDER_API_ROLES
     const pinned = PINNED_SESSION_SETTINGS.map(
       (s) => `SET ${s.name} = '${s.value}'`
     ).join(" ")
@@ -240,7 +237,6 @@ describe("an owner-only definer function of the application", () => {
         const result = await roundTripOf(target, scope, {
           defaultSchema: "app",
           attributeCase: "snake_case",
-          databaseProvider: testProvider(),
         })
         for (const shape of [result.target, result.shadow])
           expect(
@@ -277,7 +273,6 @@ describe("a role of the application's own", () => {
           const result = await roundTripOf(target, scope, {
             defaultSchema: "app",
             attributeCase: "snake_case",
-            databaseProvider: testProvider(),
           })
           expect(
             result.extracted.model.units
@@ -298,8 +293,7 @@ describe("a role of the application's own", () => {
   })
 })
 
-// Корпус прийому з нуля й інваріанти «платформне — за вмістом» — спільні з
-// файлом профілю Supabase
+// Корпус прийому з нуля й інваріанти «платформне — за вмістом»
 describeAdoptionFromScratch()
 // Фікстури бази Simetra (спека П2 §9) — лише профіль `postgres`; повнота
 // рахує й фікстури корпусу вище, тож реєструється після них
@@ -315,8 +309,8 @@ describeRecorderInvariant()
  * Ні `simetra.current_pin`, ні викликів `rights_scope_set` чужа база не має.
  */
 const FOREIGN_SCOPE_SETS = (() => {
-  const api = PROVIDER_API_ROLES[testProvider()]
-  const callers = [api.user, ...(api.service === null ? [] : [api.service])]
+  const api = PROVIDER_API_ROLES
+  const callers = [api.user]
   const pinned = PINNED_SESSION_SETTINGS.map(
     (s) => `SET ${s.name} = '${s.value}'`
   ).join(" ")
@@ -339,7 +333,7 @@ const FOREIGN_SCOPE_SETS = (() => {
       AS $$ SELECT id FROM app.organization $$;
     CREATE FUNCTION app.user_ids() RETURNS SETOF uuid LANGUAGE sql STABLE
       SECURITY DEFINER SET search_path = '' ${pinned}
-      AS $$ SELECT ${claimSubject(testProvider()).sql} $$;
+      AS $$ SELECT ${claimSubject().sql} $$;
     REVOKE EXECUTE ON FUNCTION app.org_ids() FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION app.user_ids() FROM PUBLIC;
     ${callers
@@ -377,7 +371,6 @@ describe("adoption from scratch with named scope set functions", () => {
     const project = {
       defaultSchema: "app",
       attributeCase: "snake_case" as const,
-      databaseProvider: testProvider(),
     }
     await inTarget(FOREIGN_SCOPE_SETS, scope, async (target) => {
       const { files: kept } = await refusedAdoption(target, scope, project, [
@@ -584,7 +577,6 @@ describe("function volatility is read under the extraction search_path", () => {
             name: "RoundTrip",
             defaultSchema: "app",
             attributeCase: "snake_case",
-            databaseProvider: testProvider(),
           },
           existing: new Map(),
           newId: () => randomUUID(),

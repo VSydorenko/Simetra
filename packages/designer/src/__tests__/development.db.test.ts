@@ -87,6 +87,12 @@ describe("development database check", () => {
       const cli = await devCheck(forged)
       expect(cli.code).toBe(1)
       expect(cli.stderr).toContain("testing.not-development")
+      // Готова команда для бази з'єднання: ім'я дає каталог
+      expect(cli.stderr).toMatch(
+        new RegExp(
+          `ALTER DATABASE "?${name}"? SET simetra\\.environment = 'development';`
+        )
+      )
       expect(await applyBody(forged)).toMatchObject(
         refusal("testing.not-development")
       )

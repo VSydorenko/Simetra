@@ -5,11 +5,10 @@ import {
   PROVIDER_EXPRESSION_FUNCTIONS,
   PROVIDER_FUNCTIONS,
   PROVIDER_SCHEMAS,
-  type DatabaseProvider,
 } from "simetra/model"
 import { excludedBuiltin, executesSqlText } from "./builtin-exclusions"
 import { BUILTIN_FUNCTIONS, REGCLASS_BUILTINS } from "./builtin-functions"
-import { foreignProviderFunctions } from "./provider-foreign"
+import { FOREIGN_SESSION_FUNCTIONS } from "./provider-foreign"
 import { plpgsqlExpressionTrees } from "./rewrite/plpgsql-body"
 import type { SqlParser } from "./parse"
 import type { PlpgsqlParser } from "./plpgsql"
@@ -161,7 +160,7 @@ export function isBuiltinSetConfig(
  * так, а не навпаки.
  */
 export interface ProviderCalls {
-  /** Схеми провайдера (`PROVIDER_SCHEMAS`); без проєкту — порожньо. */
+  /** Схеми провайдера (`PROVIDER_SCHEMAS`). */
   schemas: ReadonlySet<string>
   /**
    * Функції провайдера, що рев'ю визнало не виконуючими текст SQL
@@ -181,8 +180,8 @@ export interface ProviderCalls {
    * коли його немає.
    */
   generated: ReadonlySet<string>
-  /** Функції сесії іншого профілю (`foreignProviderFunctions`) з їхнім профілем. */
-  foreign: ReadonlyMap<string, DatabaseProvider>
+  /** Функції сесії Supabase (`FOREIGN_SESSION_FUNCTIONS`). */
+  foreign: ReadonlySet<string>
 }
 
 const BUILTIN_NAMES: ReadonlySet<string> = new Set(BUILTIN_FUNCTIONS)
@@ -220,26 +219,19 @@ export function modelCallNames(
 
 /** Дані суддівства викликів провайдера (`schema.name`, спека прав §5.3). */
 export function providerCalls(
-  provider: DatabaseProvider | undefined,
   units: readonly VerbatimUnit[],
   generated: ReadonlySet<string> = new Set()
 ): ProviderCalls {
-  const schemas = new Set(
-    provider === undefined ? [] : PROVIDER_SCHEMAS[provider]
-  )
+  const schemas = new Set(PROVIDER_SCHEMAS)
   return {
     schemas,
     models: modelCallNames(units, schemas),
     generated,
-    foreign: foreignProviderFunctions(provider),
-    allowed: new Set(
-      provider === undefined
-        ? []
-        : [
-            ...PROVIDER_FUNCTIONS[provider],
-            ...PROVIDER_EXPRESSION_FUNCTIONS[provider].map((f) => f.name),
-          ]
-    ),
+    foreign: FOREIGN_SESSION_FUNCTIONS,
+    allowed: new Set([
+      ...PROVIDER_FUNCTIONS,
+      ...PROVIDER_EXPRESSION_FUNCTIONS.map((f) => f.name),
+    ]),
     units,
   }
 }
@@ -647,11 +639,11 @@ function plpgsqlWrites(sql: string, ctx: WriteContext): CommandContextHit[] {
   return found
 }
 
-/** Перша функція іншого профілю, яку кличе дерево (`sql.provider-function-foreign`). */
+/** Перша функція сесії Supabase, яку кличе дерево (`sql.provider-function-foreign`). */
 export function foreignProviderCall(
   value: unknown,
   calls: Pick<ProviderCalls, "foreign">
-): { function: string; profile: DatabaseProvider } | undefined {
+): string | undefined {
   if (Array.isArray(value)) {
     for (const v of value) {
       const found = foreignProviderCall(v, calls)
@@ -668,8 +660,7 @@ export function foreignProviderCall(
     const names = (call.funcname ?? []).map((f) => f.String?.sval)
     if (names.length === 2 && names[0] !== undefined) {
       const qualified = `${names[0]}.${names[1]}`
-      const profile = calls.foreign.get(qualified)
-      if (profile !== undefined) return { function: qualified, profile }
+      if (calls.foreign.has(qualified)) return qualified
     }
   }
   return foreignProviderCall(Object.values(node), calls)

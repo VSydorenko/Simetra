@@ -11,7 +11,6 @@ import {
   tabularParentColumn,
   objectTable,
   type AttributeCase,
-  type DatabaseProvider,
   type PhysicalSnapshot,
   type PhysicalTable,
   type StandardColumnDef,
@@ -188,8 +187,8 @@ const BUMP_NODE: CreationNode = {
  * групова `NOLOGIN`-роль, а мігратор лише її член, режим недоступний: членство
  * пропустило б суперкористувача.
  */
-export function maintenanceSql(provider: DatabaseProvider): string {
-  const logins = PROVIDER_LOGIN_ROLES[provider].map(sqlLiteral).join(", ")
+export function maintenanceSql(): string {
+  const logins = PROVIDER_LOGIN_ROLES.map(sqlLiteral).join(", ")
   return `coalesce(current_setting(${sqlLiteral(RIGHTS_MAINTENANCE_SETTING)}, true) = 'on', false) AND session_user = current_user AND session_user::text <> ALL (ARRAY[${logins}]::text[])`
 }
 
@@ -394,11 +393,7 @@ function transitionSql(
   ].join("\n")
 }
 
-function catalogBody(
-  config: CatalogTable,
-  provider: DatabaseProvider,
-  style: AttributeCase
-): string {
+function catalogBody(config: CatalogTable, style: AttributeCase): string {
   const branches = (["INSERT", "UPDATE", "DELETE"] as const).map(
     (operation, index) =>
       `${index === 0 ? "IF" : "ELSIF"} TG_OP = '${operation}' THEN\n${transitionSql(
@@ -415,7 +410,7 @@ function catalogBody(
     "  v_action text;",
     "  v_maintenance boolean;",
     "BEGIN",
-    `  v_maintenance := (${maintenanceSql(provider)});`,
+    `  v_maintenance := (${maintenanceSql()});`,
     `  SELECT c.action INTO v_action FROM ${ref(COMMAND_FUNCTIONS.current)}() c;`,
     `  IF v_action IS NULL AND NOT v_maintenance THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.rightsContext, config.table)} END IF;`,
     `  ${branches.join("\n  ")}\n  END IF;`,
@@ -687,7 +682,6 @@ export function rightsSnapshotLines(
  * його рядків: оператор, що бере знімок, сам читає живі факти, рівні знімку.
  */
 function snapshotBody(
-  provider: DatabaseProvider,
   facts: readonly SnapshotFact[],
   contracts: GuardContracts,
   physical: PhysicalSnapshot,
@@ -701,7 +695,7 @@ function snapshotBody(
     "  v_actor uuid;",
     "BEGIN",
     `  SELECT c.action INTO v_action FROM ${ref(COMMAND_FUNCTIONS.current)}() c;`,
-    `  IF v_action IS NULL OR (${maintenanceSql(provider)}) THEN RETURN NULL; END IF;`,
+    `  IF v_action IS NULL OR (${maintenanceSql()}) THEN RETURN NULL; END IF;`,
     `  v_actor := ${currentUser};`,
     `  IF EXISTS (SELECT 1 FROM ${HEADER} WHERE xid = txid_current() AND actor IS DISTINCT FROM v_actor) THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.rightsContext)} END IF;`,
     `  IF NOT EXISTS (SELECT 1 FROM (VALUES ${missing}) f(fact) WHERE NOT EXISTS (SELECT 1 FROM ${HEADER} h WHERE h.xid = txid_current() AND h.fact = f.fact)) THEN RETURN NULL; END IF;`,
@@ -1478,7 +1472,6 @@ function memberEventBody(
   contracts: GuardContracts,
   physical: PhysicalSnapshot,
   operation: "INSERT" | "UPDATE" | "DELETE",
-  provider: DatabaseProvider,
   style: AttributeCase
 ): string {
   const key = q(member.keyColumn)
@@ -1552,7 +1545,7 @@ function memberEventBody(
   return [
     "DECLARE v_action text; v_maintenance boolean;",
     "BEGIN",
-    `  v_maintenance := (${maintenanceSql(provider)});`,
+    `  v_maintenance := (${maintenanceSql()});`,
     `  SELECT c.action INTO v_action FROM ${ref(COMMAND_FUNCTIONS.current)}() c;`,
     repeated,
     changed,
@@ -1578,8 +1571,7 @@ function usersEventBody(
   contracts: GuardContracts,
   physical: PhysicalSnapshot,
   operation: "INSERT" | "UPDATE",
-  attributeCase: AttributeCase,
-  provider: DatabaseProvider
+  attributeCase: AttributeCase
 ): string {
   const key = q(users.keyColumn)
   const invalid = q(users.invalidColumn)
@@ -1619,7 +1611,7 @@ function usersEventBody(
   return [
     "DECLARE v_action text; v_maintenance boolean;",
     "BEGIN",
-    `  v_maintenance := (${maintenanceSql(provider)});`,
+    `  v_maintenance := (${maintenanceSql()});`,
     `  SELECT c.action INTO v_action FROM ${ref(COMMAND_FUNCTIONS.current)}() c;`,
     repeated.length === 0
       ? ""
@@ -1642,13 +1634,12 @@ export function buildRightsGuardUnits(
   physical: PhysicalSnapshot,
   objects: readonly Pick<ParsedObject, "id" | "kind">[],
   attributeCase: AttributeCase,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser,
   sources: SnapshotSources,
   scopeKinds: readonly Pick<CompiledScopeKind, "invitations" | "principals">[]
 ): SqlUnit[] {
-  if (!hasActorSnapshot(contracts, provider)) return []
+  if (!hasActorSnapshot(contracts)) return []
   // «Призначення ролей» кожного виду з запрошеннями: ключ `invitation`
   // судиться набором видачі їхніх призначень (спека запрошень §4).
   const invitations = scopeKinds.flatMap((kind) => {
@@ -1699,7 +1690,7 @@ export function buildRightsGuardUnits(
     requires?: readonly CreationNode[]
   ) => {
     add(definer(name, "trigger", body), ownerObjectId, requires)
-    for (const sql of executeGrants(`${ref(name)}()`, [], provider))
+    for (const sql of executeGrants(`${ref(name)}()`, []))
       add(sql, ownerObjectId)
   }
   const addTruncate = (table: ObjectTable) => {
@@ -1719,7 +1710,7 @@ export function buildRightsGuardUnits(
     const snapshot = functionName(name, labels.snapshot)
     addFunction(
       snapshot,
-      snapshotBody(provider, facts, contracts, physical, attributeCase),
+      snapshotBody(facts, contracts, physical, attributeCase),
       owner,
       [
         unitNode(COMMAND_FUNCTIONS.current),
@@ -1743,7 +1734,7 @@ export function buildRightsGuardUnits(
     const table = tableName(config.table)
     const owner = config.table.origin.objectId
     const fn = functionName(table, labels.rights)
-    addFunction(fn, catalogBody(config, provider, attributeCase), owner, [
+    addFunction(fn, catalogBody(config, attributeCase), owner, [
       unitNode(COMMAND_FUNCTIONS.current),
       BUMP_NODE,
       { type: "table", schema: PLATFORM_SCHEMA, name: "rights_journal" },
@@ -1786,14 +1777,7 @@ export function buildRightsGuardUnits(
             : "REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows"
       addFunction(
         fn,
-        memberEventBody(
-          member,
-          contracts,
-          physical,
-          operation,
-          provider,
-          attributeCase
-        ),
+        memberEventBody(member, contracts, physical, operation, attributeCase),
         owner,
         [unitNode(COMMAND_FUNCTIONS.current), BUMP_NODE]
       )
@@ -1818,14 +1802,7 @@ export function buildRightsGuardUnits(
           : "REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows"
       addFunction(
         fn,
-        usersEventBody(
-          users,
-          contracts,
-          physical,
-          operation,
-          attributeCase,
-          provider
-        ),
+        usersEventBody(users, contracts, physical, operation, attributeCase),
         owner,
         [
           unitNode(COMMAND_FUNCTIONS.current),

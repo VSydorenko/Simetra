@@ -48,7 +48,6 @@ import {
   TICKET_READER_ID,
   TICKET_WRITER_ID,
   runTag,
-  testProvider,
 } from "../../../simetra/test/support"
 import { nodeExec, runContainers } from "../../../simetra/test/db/external"
 import {
@@ -1020,7 +1019,7 @@ export function describeSignalReceiver(
         }
       }
       // Контейнер кейсу прибрано, лишився тільки основний стенд прогону
-      const left = (await runContainers(testProvider(), nodeExec)).filter(
+      const left = (await runContainers(nodeExec)).filter(
         (container) => container.tag === runTag()
       )
       expect(left.map((container) => container.name)).toEqual([stand.name])

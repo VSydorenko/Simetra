@@ -26,18 +26,6 @@ import {
  * database has a marker.
  */
 
-export const ADOPTION_PROVIDER = "postgres" as const
-
-/** The `project.meta.json` of `files` on the `postgres` profile. */
-export function onPostgres(files: Map<string, string>): Map<string, string> {
-  const meta = JSON.parse(files.get("project.meta.json")!) as object
-  files.set(
-    "project.meta.json",
-    JSON.stringify({ ...meta, database: { provider: ADOPTION_PROVIDER } })
-  )
-  return files
-}
-
 const STORAGE = { maxBytes: 1024, mediaTypes: ["image/png"] }
 const ATTACHMENT_FILE = "catalogs/Attachment/Attachment.meta.json"
 
@@ -63,7 +51,6 @@ export const usersOnlyFolder = () =>
   metaFiles({
     "project.meta.json": project({
       defaultSchema: "app",
-      database: { provider: ADOPTION_PROVIDER },
     }),
     "catalogs/Users/Users.meta.json": rightsCatalog(
       uuid(6003),
@@ -90,7 +77,7 @@ export function withCallGuard(files: Map<string, string>): Map<string, string> {
         {
           id: uuid(9310),
           function: { name: "guarded_read" },
-          callers: ["service"],
+          callers: [],
           check: {
             action: "read",
             object: { kind: "Document", name: "Task" },
@@ -103,8 +90,8 @@ export function withCallGuard(files: Map<string, string>): Map<string, string> {
   return files
 }
 
-/** A kind with `rootCreator` (#593) on the `postgres` profile. */
-export const rootCreatorFolder = () => onPostgres(rootCreationDomain())
+/** A kind with `rootCreator` (#593). */
+export const rootCreatorFolder = () => rootCreationDomain()
 
 const KINDLESS_FUNCTION = (name: string, shell: string) =>
   `CREATE FUNCTION app.${name}() RETURNS int LANGUAGE sql ${shell} AS $$ SELECT 1 $$;`
@@ -121,7 +108,6 @@ function kindlessFolder(
     metaFiles({
       "project.meta.json": project({
         defaultSchema: "app",
-        database: { provider: ADOPTION_PROVIDER },
       }),
       "custom-tables/Notes/Notes.meta.json": customTable("Notes", {
         id: uuid(9201),

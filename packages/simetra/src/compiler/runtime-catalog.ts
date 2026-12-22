@@ -188,8 +188,7 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
     format: 1,
     platformVersion: PLATFORM_VERSION,
     snapshotHash: model.hash,
-    provider: model.project.database.provider,
-    ...(hasRightsFunctions(model.contracts, model.project.database.provider)
+    ...(hasRightsFunctions(model.contracts)
       ? { rightsSnapshot: true as const, ...adoptedFactsOf(model) }
       : {}),
     ...(model.project.selfSignUp ? { selfSignUp: true as const } : {}),
@@ -771,7 +770,7 @@ function rightsOf(
   facts: Facts
 ): Pick<RuntimeObject, "rights"> {
   const { model } = facts
-  const { contracts, objects, project } = model
+  const { contracts, objects } = model
   const contract = contracts.rights.find((r) => r.objectId === objectId)
   if (contract === undefined) return {}
   const main = command.table
@@ -842,12 +841,7 @@ function rightsOf(
               carrier: carrierOf(contract.binding.carrier),
             },
           }),
-      readBoundary: [
-        ...readBoundaries(
-          access,
-          hasVisibleUsers(contracts, project.database.provider)
-        ),
-      ],
+      readBoundary: [...readBoundaries(access, hasVisibleUsers(contracts))],
       ...(contract.root === true
         ? {
             root:

@@ -1,16 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { compile, type Diagnostic } from "simetra/compiler"
-import { PROVIDER_FUNCTIONS } from "simetra/model"
+import { SUPABASE_NAMES } from "simetra/model"
 import { MESSAGES, localize } from "../messages"
-import {
-  policyDomain,
-  promotableTaskNote,
-  PROJECT_FILE,
-} from "./fixtures/rights"
+import { policyDomain, promotableTaskNote } from "./fixtures/rights"
 import { acceptDebt } from "./helpers"
 
 /*
- * Функція сесії іншого профілю в SQL застосунку (спека маршруту §5.5): один
+ * Функція сесії Supabase в SQL застосунку (спека маршруту §5.5): один
  * код замість загальних відмов виразу, голови й тіла функції.
  */
 
@@ -18,16 +14,11 @@ const EXTRA = "sql/public/extra.sql"
 const MODULE = "custom-tables/TaskNote/TaskNote.sql"
 const PLACES = [EXTRA, MODULE]
 
-const profile = (provider: "postgres" | "supabase") => ({
-  [PROJECT_FILE]: { database: { provider } },
-})
-
 async function compiled(
-  provider: "postgres" | "supabase",
   file: string,
   sql: string
 ): Promise<readonly Diagnostic[]> {
-  const files = policyDomain(promotableTaskNote(), profile(provider))
+  const files = policyDomain(promotableTaskNote())
   files.set(file, sql)
   return (await compile(await acceptDebt(files))).diagnostics
 }
@@ -53,17 +44,14 @@ const FORMS: Readonly<Record<string, (call: string) => string>> = {
   "a plpgsql body": (call) => body(`PERFORM ${call}`),
 }
 
-/** Кожна функція `PROVIDER_FUNCTIONS` supabase, якої `postgres` не має. */
-const FOREIGN = PROVIDER_FUNCTIONS.supabase.filter(
-  (name) => !PROVIDER_FUNCTIONS.postgres.includes(name)
-)
+const FOREIGN = SUPABASE_NAMES.sessionFunctions
 
 describe("sql.provider-function-foreign (спека маршруту §5.5)", () => {
-  it("the foreign list is the list of PROVIDER_FUNCTIONS, three functions today", () => {
+  it("the foreign list is the list of SUPABASE_NAMES, three functions today", () => {
     expect(FOREIGN).toEqual(["auth.uid", "auth.jwt", "auth.role"])
   })
 
-  describe.each(FOREIGN)("%s on postgres", (fn) => {
+  describe.each(FOREIGN)("%s", (fn) => {
     it.each(
       PLACES.flatMap((file) =>
         Object.entries(FORMS).map(([form, make]) => ({ file, form, make }))
@@ -71,69 +59,49 @@ describe("sql.provider-function-foreign (спека маршруту §5.5)", ()
     )(
       "in $form of $file → one provider-function-foreign",
       async ({ file, make }) => {
-        const diagnostics = await compiled("postgres", file, make(`${fn}()`))
+        const diagnostics = await compiled(file, make(`${fn}()`))
         expect(codes(diagnostics)).toEqual(["sql.provider-function-foreign"])
-        expect(diagnostics[0]!.params).toMatchObject({
-          function: fn,
-          profile: "supabase",
-        })
+        expect(diagnostics[0]!.params).toMatchObject({ function: fn })
         expect(diagnostics[0]!.hint).toBeTypeOf("string")
-      }
-    )
-
-    it.each(Object.entries(FORMS))(
-      "the same SQL in %s on supabase has no such diagnostic",
-      async (_form, make) => {
-        expect(
-          codes(await compiled("supabase", EXTRA, make(`${fn}()`)))
-        ).not.toContain("sql.provider-function-foreign")
       }
     )
   })
 
   it("the hint of auth.uid() gives the replacement of the table row", async () => {
-    const [d] = await compiled("postgres", EXTRA, policy("auth.uid() = id"))
+    const [d] = await compiled(EXTRA, policy("auth.uid() = id"))
     expect(d!.hint).toContain("(select simetra.current_user_id())")
   })
 
   it("the hint of auth.role() names 'service_role' and refuses the IS NULL stand-in", async () => {
-    const [d] = await compiled(
-      "postgres",
-      EXTRA,
-      policy("auth.role() = 'service_role'")
-    )
+    const [d] = await compiled(EXTRA, policy("auth.role() = 'service_role'"))
     expect(d!.hint).toContain("'service_role'")
     expect(d!.hint).toContain("IS NOT NULL")
     expect(d!.hint).toMatch(/Never replace a 'service_role' check/)
   })
 
-  it("the hint of auth.jwt() names the claims of the profile", async () => {
-    const [d] = await compiled(
-      "postgres",
-      EXTRA,
-      policy("auth.jwt() IS NOT NULL")
-    )
+  it("the hint of auth.jwt() names the claims of the session", async () => {
+    const [d] = await compiled(EXTRA, policy("auth.jwt() IS NOT NULL"))
     expect(d!.hint).toContain("sub")
     expect(d!.hint).toContain("is_anonymous")
   })
 
-  it("a function outside the list of another profile keeps the general code", async () => {
-    expect(
-      codes(await compiled("postgres", EXTRA, view("auth.email()")))
-    ).toEqual(["sql.expression-call-not-allowed"])
-    expect(
-      codes(await compiled("postgres", EXTRA, body("PERFORM auth.email()")))
-    ).toEqual(["sql.function-body-statement"])
+  it("a function outside the list keeps the general code", async () => {
+    expect(codes(await compiled(EXTRA, view("auth.email()")))).toEqual([
+      "sql.expression-call-not-allowed",
+    ])
+    expect(codes(await compiled(EXTRA, body("PERFORM auth.email()")))).toEqual([
+      "sql.function-body-statement",
+    ])
   })
 })
 
 describe("hints of the general codes (спека маршруту §5.5)", () => {
-  const all = Object.values(PROVIDER_FUNCTIONS).flat()
+  const all = SUPABASE_NAMES.sessionFunctions
   const hintOf = (code: keyof typeof MESSAGES, locale: "en" | "uk") =>
     localize({ code, params: {} }, locale).hint ?? ""
 
   it.each(["en", "uk"] as const)(
-    "expression-call-not-allowed and head-not-allowed name no provider function without the profile caveat (%s)",
+    "expression-call-not-allowed and head-not-allowed name no provider function without the caveat (%s)",
     (locale) => {
       for (const code of [
         "sql.expression-call-not-allowed",

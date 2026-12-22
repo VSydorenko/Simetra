@@ -13,12 +13,8 @@ import type {
  * (його отримувач — чужий для декларації), тож його факт не потрібен: грант
  * цій ролі видно в ACL функції як сторонній.
  */
-export function profileRoles(provider: EngineScope["provider"]): string[] {
-  const roles = [
-    ...Object.values(PROVIDER_API_ROLES[provider]),
-    PLATFORM_ROLES.command,
-  ].filter((role): role is string => typeof role === "string")
-  return [...new Set(roles)]
+export function profileRoles(): string[] {
+  return [...Object.values(PROVIDER_API_ROLES), PLATFORM_ROLES.command]
 }
 
 /**
@@ -198,7 +194,7 @@ select jsonb_build_object(
 export async function readRightsFingerprint(
   client: pg.ClientBase,
   scope: EngineScope,
-  roles: readonly string[] = profileRoles(scope.provider)
+  roles: readonly string[] = profileRoles()
 ): Promise<string> {
   const { rows } = await client.query<{ fingerprint: string }>(
     FINGERPRINT_SQL,
@@ -224,7 +220,7 @@ export async function readExecuteFacts(
   snapshot: pg.ClientBase,
   fresh: pg.ClientBase,
   scope: EngineScope,
-  roles: readonly string[] = profileRoles(scope.provider)
+  roles: readonly string[] = profileRoles()
 ): Promise<ExecuteFacts> {
   const { rows } = await snapshot.query<FactRow>(FACTS_SQL, [
     [...scope.schemas],

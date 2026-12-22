@@ -3,7 +3,6 @@ import {
   BATCH_MAX,
   CENTRIFUGO_CHANNEL_MAX,
   LIMIT_REASONS,
-  LOGIN_ROLE_REQUEST_PURPOSES,
   MODEL_MISMATCH_REASONS,
   OBJECT_MODULE_KEYS,
   PLATFORM_ROLES,
@@ -29,11 +28,8 @@ import {
   runtimeCatalogSchema,
   type CommandError,
   type CommandResult,
-  type DatabaseProvider,
-  type IdentitySource,
   type ObjectModule,
   type Operation,
-  type ProviderApiRoles,
   type ServerReadPart,
   type ReadPartValue,
   type ServerReadQuery,
@@ -145,8 +141,8 @@ export interface CommandRuntimeOptions {
   defer?: (work: Promise<unknown>) => void
   /**
    * Reads through the fallback path when the login role lacks the user
-   * request role. Membership in the anonymous request role of the profile is
-   * always required.
+   * request role. Membership in the anonymous request role is always
+   * required.
    */
   readFallback?: boolean
   /** Attempts in total on serialization failure or deadlock; default 3. */
@@ -285,8 +281,8 @@ export interface CommandRuntime {
     options?: CommandRunOptions
   ): Promise<CommandResult>
   /**
-   * Reads rows under the request role of the profile, or through the
-   * fallback path (P4 spec §6.11); rejects with `CommandFailure`.
+   * Reads rows under the user request role, or through the fallback
+   * path (P4 spec §6.11); rejects with `CommandFailure`.
    */
   read<Q extends ServerReadQuery>(
     session: SessionClaims,
@@ -311,13 +307,12 @@ export interface CommandRuntime {
   /**
    * The rights snapshot of the session's user and its `rightsVersion`
    * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Знімок»), read as
-   * a one-part batch: one `REPEATABLE READ READ ONLY` transaction, one statement under the request role. An anonymous session
-   * with the profile's anonymous read role gets the empty snapshot without a
-   * database call. Rejects with `CommandFailure`: `command.unauthenticated`
-   * for an invalid session, or an anonymous one in a project without an
-   * anonymous read role; `command.invalid` when the
-   * catalog has no rights functions; `command.internal` when the function's
-   * output fails `rightsSnapshotSchema`.
+   * a one-part batch: one `REPEATABLE READ READ ONLY` transaction, one
+   * statement under the request role. An anonymous session gets the empty
+   * snapshot without a database call. Rejects with `CommandFailure`:
+   * `command.unauthenticated` for an invalid session; `command.invalid` when
+   * the catalog has no rights functions; `command.internal` when the
+   * function's output fails `rightsSnapshotSchema`.
    */
   rightsSnapshot(session: SessionClaims): Promise<RightsSnapshotValue>
   /**
@@ -554,43 +549,21 @@ export interface Workspace {
 // Межа каналів одного виклику `authorizeChannels`.
 const AUTHORIZE_CHANNELS_MAX = 256
 
-/**
- * The request role of `purpose` the server reads under for a provider
- * profile; `undefined` — the profile names none (P4 spec Рт18). Таблиці —
- * параметри, щоб правило перевірялося на підставлених профілях.
- */
-export function readRoleOf(
-  provider: DatabaseProvider,
-  purposes: Readonly<
-    Record<DatabaseProvider, readonly RequestRolePurpose[]>
-  > = LOGIN_ROLE_REQUEST_PURPOSES,
-  roles: Readonly<
-    Record<DatabaseProvider, ProviderApiRoles>
-  > = PROVIDER_API_ROLES,
-  purpose: RequestRolePurpose = "user"
-): string | undefined {
-  return purposes[provider].includes(purpose)
-    ? roles[provider][purpose]
-    : undefined
+/** The request role of `purpose` the server reads under (P4 spec Рт18). */
+export function readRoleOf(purpose: RequestRolePurpose = "user"): string {
+  return PROVIDER_API_ROLES[purpose]
 }
 
 /**
  * The kind of a session by the anonymous claim of the provider
- * (`PROVIDER_IDENTITY_SOURCES[provider].anonymousClaim`): `true` or `"true"`
- * — `"anonymous"`, `false` or `"false"` — `"user"`, any other value or none —
- * `"invalid"`. A provider without anonymous sessions reads every session as
- * `"user"`. `sources` is a parameter so the rule is testable on a substituted
- * profile.
+ * (`PROVIDER_IDENTITY_SOURCES.anonymousClaim`): `true` or `"true"` —
+ * `"anonymous"`, `false` or `"false"` — `"user"`, any other value or none —
+ * `"invalid"`.
  */
 export function sessionKind(
-  provider: DatabaseProvider,
-  claims: SessionClaims,
-  sources: Readonly<
-    Record<DatabaseProvider, IdentitySource>
-  > = PROVIDER_IDENTITY_SOURCES
+  claims: SessionClaims
 ): "user" | "anonymous" | "invalid" {
-  const claim = sources[provider].anonymousClaim
-  if (claim === null) return "user"
+  const claim = PROVIDER_IDENTITY_SOURCES.anonymousClaim
   // Лише власний ключ: claim, успадкований від прототипу, — не claim сесії.
   const value: unknown = Object.hasOwn(claims, claim)
     ? (claims as Record<string, unknown>)[claim]
@@ -605,13 +578,10 @@ export function sessionKind(
 }
 
 /** Вид сесії для запиту; недійсна сесія — відмова до будь-якого I/O. */
-function checkedKind(
-  provider: DatabaseProvider,
-  session: SessionClaims
-): "user" | "anonymous" {
+function checkedKind(session: SessionClaims): "user" | "anonymous" {
   let kind: ReturnType<typeof sessionKind>
   try {
-    kind = sessionKind(provider, session)
+    kind = sessionKind(session)
   } catch {
     // Claims, читання яких кидає, — збій викликача, а не відмова сесії.
     throw new CommandFailure({ code: "command.internal" })
@@ -669,10 +639,8 @@ const LOGIN_FACTS = `SELECT
           AND pg_catalog.pg_has_role(session_user, x.oid, 'MEMBER')) AS write_all_data,
   EXISTS (SELECT FROM pg_catalog.pg_roles x WHERE x.rolname = 'pg_database_owner'
           AND pg_catalog.pg_has_role(session_user, x.oid, 'MEMBER')) AS database_owner,
-  EXISTS (SELECT FROM pg_catalog.pg_roles x WHERE x.rolname = ANY ($4::text[])
-          AND pg_catalog.pg_has_role(session_user, x.oid, 'MEMBER')) AS provider_login,
-  COALESCE((SELECT pg_catalog.pg_has_role(session_user, s.oid, 'MEMBER')
-            FROM pg_catalog.pg_roles s WHERE s.rolname = $3), false) AS service`
+  EXISTS (SELECT FROM pg_catalog.pg_roles x WHERE x.rolname = ANY ($3::text[])
+          AND pg_catalog.pg_has_role(session_user, x.oid, 'MEMBER')) AS provider_login`
 // Колонка факту → причина відмови, у порядку пріоритету причин.
 const LOGIN_FACT_REASONS = [
   ["owner", PRIVILEGED_LOGIN_REASONS.owner],
@@ -684,7 +652,6 @@ const LOGIN_FACT_REASONS = [
   ["write_all_data", PRIVILEGED_LOGIN_REASONS.writeAllData],
   ["database_owner", PRIVILEGED_LOGIN_REASONS.databaseOwner],
   ["provider_login", PRIVILEGED_LOGIN_REASONS.providerLogin],
-  ["service", PRIVILEGED_LOGIN_REASONS.service],
 ] as const
 
 // Порт передає лише текстові параметри, тож перелік ролей — літералом масиву
@@ -692,11 +659,10 @@ const LOGIN_FACT_REASONS = [
 const textArray = (values: readonly string[]): string =>
   `{${values.map((v) => `"${v.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`).join(",")}}`
 
-const loginFactsParams = (provider: DatabaseProvider): (string | null)[] => [
+const LOGIN_FACTS_PARAMS = [
   PLATFORM_SCHEMA,
-  PROVIDER_OWNER_ROLES[provider],
-  PROVIDER_API_ROLES[provider].service,
-  textArray(PROVIDER_LOGIN_ROLES[provider]),
+  PROVIDER_OWNER_ROLES,
+  textArray(PROVIDER_LOGIN_ROLES),
 ]
 
 /**
@@ -742,7 +708,7 @@ const budgetSchema = z.int().min(1000).optional()
 
 /**
  * Створення рантайму — одна транзакція `READ ONLY` на оболонці (режим
- * `start`): факти ролі входу, членство в кожній ролі запиту профілю й у ролі
+ * `start`): факти ролі входу, членство в кожній ролі запиту й у ролі
  * сховища, роль команд, застосований каталог рантайму. `applied` — відповідь
  * функції каталогу як є (`jsonb` текстом); `null` — рядка marker немає чи
  * схеми платформи немає, `undefined` — функції немає. Керування через
@@ -750,8 +716,7 @@ const budgetSchema = z.int().min(1000).optional()
  */
 async function inspect(
   database: CommandDatabase,
-  catalog: RuntimeCatalog,
-  roles: Readonly<Partial<Record<RequestRolePurpose, string>>>
+  roles: Readonly<Record<RequestRolePurpose, string>>
 ): Promise<{
   members: Record<RequestRolePurpose, boolean>
   applied: string | null | undefined
@@ -763,9 +728,8 @@ async function inspect(
     }
     // Першим оператором: привілейована роль входу відмовляє раніше, ніж
     // рантайм щось про базу вирішив.
-    const facts = (
-      await send(statement(LOGIN_FACTS, ...loginFactsParams(catalog.provider)))
-    ).rows[0]
+    const facts = (await send(statement(LOGIN_FACTS, ...LOGIN_FACTS_PARAMS)))
+      .rows[0]
     const reason = privilegedReason(facts)
     if (reason === undefined) throw anomaly("no login facts")
     if (reason !== null) {
@@ -971,26 +935,21 @@ async function start(
   objectModules: Readonly<Record<string, ObjectModule<object>>>,
   limits: Limits
 ): Promise<RuntimeState> {
-  const roles: Partial<Record<RequestRolePurpose, string>> = {}
-  for (const purpose of ["user", "anonymous"] as const) {
-    const role = readRoleOf(catalog.provider, undefined, undefined, purpose)
-    if (role !== undefined) roles[purpose] = role
+  const roles = {
+    user: readRoleOf("user"),
+    anonymous: readRoleOf("anonymous"),
   }
-  const { members, applied } = await inspect(database, catalog, roles)
+  const { members, applied } = await inspect(database, roles)
   judgeApplied(catalog, applied)
-  if (
-    roles.user !== undefined &&
-    !members.user &&
-    options.readFallback !== true
-  ) {
+  if (!members.user && options.readFallback !== true) {
     throw new CommandFailure({
       code: "command.read-role-missing",
       role: roles.user,
     })
   }
-  // Запасного шляху для аноніма немає: роль команд читала б від імені
-  // користувача там, де профіль дає гостя.
-  if (roles.anonymous !== undefined && !members.anonymous) {
+  // Запасного шляху для аноніма немає: роль команд читала б гостя
+  // від імені користувача.
+  if (!members.anonymous) {
     throw new CommandFailure({
       code: "command.read-role-missing",
       role: roles.anonymous,
@@ -1003,8 +962,7 @@ async function start(
     defer: options.defer,
     ...limits,
     readRoles: {
-      // Профіль без ролі запиту чи явний запасний шлях — читання користувача
-      // під роллю команд.
+      // Явний запасний шлях — читання користувача під роллю команд.
       user: members.user ? roles.user : undefined,
       anonymous: roles.anonymous,
     },
@@ -1039,7 +997,7 @@ function runtimeOf(
   const methods: Pick<CommandRuntime, RuntimeMethod> = {
     // Анонімна команда йде далі: її судить `current_user_id()` = `NULL`.
     run: async (session, input, options) => {
-      checkedKind(catalog.provider, session)
+      checkedKind(session)
       return runCommand(
         state,
         session,
@@ -1082,7 +1040,7 @@ function runtimeOf(
       authorizeChannels(state, session, channels),
     checkUpload: (session, input) => checkUpload(state, session, input),
     attachFile: async (session, input) => {
-      checkedKind(catalog.provider, session)
+      checkedKind(session)
       const prepared = prepareAttach(catalog, input)
       return runAttach(state, session, prepared.operation, prepared.attach)
     },
@@ -1114,7 +1072,7 @@ function runtimeOf(
       rejectNested()
       const initiator = checkedInitiator(options?.initiator)
       requirePrincipalKeys(state)
-      return serviceSession(state, userId, {
+      return serviceSession(userId, {
         system: true,
         ...(initiator === undefined ? {} : { initiator }),
       })
@@ -1297,8 +1255,7 @@ function inCalls(
             method,
             fate: RUNTIME_METHODS[method].fate,
             request,
-            anonymousClaim:
-              PROVIDER_IDENTITY_SOURCES[catalog.provider].anonymousClaim,
+            anonymousClaim: PROVIDER_IDENTITY_SOURCES.anonymousClaim,
             objectIdOf: objectIdOf(catalog),
             countsOf: (value) => RUNTIME_METHODS[method].counts?.(args, value),
           }
@@ -1344,16 +1301,13 @@ const INVALID_KEY: CommandError = { code: "principal.invalid-key" }
  * службовим claims.
  */
 function serviceSession(
-  state: RuntimeState,
   sub: string,
   service: { principal_key: string } | { system: true; initiator?: Initiator }
 ): SessionClaims {
-  const anonymous =
-    PROVIDER_IDENTITY_SOURCES[state.catalog.provider].anonymousClaim
   return {
     sub,
     ...service,
-    ...(anonymous === null ? {} : { [anonymous]: false }),
+    [PROVIDER_IDENTITY_SOURCES.anonymousClaim]: false,
   }
 }
 
@@ -1377,7 +1331,7 @@ async function principalEnroll(
     keyId: answer.keyId,
     key,
     expiresAt: answer.expiresAt,
-    claims: serviceSession(state, answer.userId, { principal_key: hash }),
+    claims: serviceSession(answer.userId, { principal_key: hash }),
   }
 }
 
@@ -1411,7 +1365,7 @@ async function principalSession(
     }
   ).then(valueOrThrow)
   if (user === null) throw new CommandFailure(INVALID_KEY)
-  return serviceSession(state, user, { principal_key: hash })
+  return serviceSession(user, { principal_key: hash })
 }
 
 const PRINCIPAL_KEYS_OF = `SELECT pg_catalog.jsonb_build_object('id', k.id, 'kind', k.kind, 'issuedBy', k.issued_by, 'entryKeyId', k.entry_key_id, 'issuedAt', k.issued_at, 'expiresAt', k.expires_at, 'revokedBy', k.revoked_by, 'revokedAt', k.revoked_at)::text AS r FROM ${ident(PLATFORM_SCHEMA)}.${ident(PRINCIPAL_KEYS_OF_FUNCTION_NAME)}($1::uuid) k ORDER BY k.issued_at, k.id`
@@ -1428,7 +1382,7 @@ async function principalKeys(
 ): Promise<PrincipalKeyRecord[]> {
   rejectNested()
   requirePrincipalKeys(state)
-  checkedKind(state.catalog.provider, session)
+  checkedKind(session)
   const claims = claimsText(session, "schema")
   if (hasActClaim(claims)) throw new CommandFailure(FORBIDDEN)
   if (!uuidSchema.safeParse(userId).success) {
@@ -1486,7 +1440,7 @@ async function acceptInvitation(
   let kind: ReturnType<typeof sessionKind>
   let claims: ClaimsText
   try {
-    kind = sessionKind(state.catalog.provider, session)
+    kind = sessionKind(session)
     claims = claimsText(session, "schema")
   } catch (error) {
     // Claims, читання яких кидає, — збій викликача, а не відмова сесії.
@@ -1560,7 +1514,7 @@ async function workspaces(
   // (`rights_my_scopes` — загальна функція прав), тож у проєкті без
   // запрошень творець кореня теж бачить свій скоуп.
   // Гість не учасник жодного скоупу: до бази не йде.
-  if (checkedKind(state.catalog.provider, session) === "anonymous") return []
+  if (checkedKind(session) === "anonymous") return []
   const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
   const { catalog } = state
@@ -1646,16 +1600,11 @@ const OVER_BUDGET: CommandError = {
 }
 
 /**
- * Роль читання сесії: гість — роль `anonymous` профілю, і ніколи не роль
+ * Роль читання сесії: гість — роль `anonymous`, і ніколи не роль
  * користувача чи команд; користувач — роль `user` чи запасний шлях.
  */
 function readRoleFor(state: RuntimeState, session: SessionClaims): string {
-  if (checkedKind(state.catalog.provider, session) === "anonymous") {
-    if (state.readRoles.anonymous === undefined) {
-      throw new CommandFailure({ code: "command.unauthenticated" })
-    }
-    return state.readRoles.anonymous
-  }
+  if (checkedKind(session) === "anonymous") return state.readRoles.anonymous
   // Запасний шлях — роль команд, без `simetra.command`.
   return state.readRoles.user ?? PLATFORM_ROLES.command
 }
@@ -1690,7 +1639,7 @@ async function readParts(
   if (parts.filter((part) => part.type === "rights").length > 1) {
     throw new CommandFailure({ code: "command.invalid" })
   }
-  const anonymous = checkedKind(state.catalog.provider, session) === "anonymous"
+  const anonymous = checkedKind(session) === "anonymous"
   // Перевірка частин — до `BEGIN`: хибна частина відмовляє лише собі
   // й не займає з'єднання.
   const items: ReadPartOutcome[] = new Array(parts.length)
@@ -1899,7 +1848,7 @@ async function authorizeChannels(
   // До будь-якого I/O: друге з'єднання в хуку чекало б на замок своєї ж
   // команди.
   rejectNested()
-  const kind = checkedKind(state.catalog.provider, session)
+  const kind = checkedKind(session)
   const requested = requestedChannels(channels)
   // Гість не має ні з'єднання, ні каналів (реалтайм «Токени»): до бази не йде.
   if (kind === "anonymous") return createChannelGrant(null, [])
@@ -1956,7 +1905,7 @@ async function checkUpload(
   // команди.
   rejectNested()
   // Гість не пише файлів і до бази не йде.
-  if (checkedKind(state.catalog.provider, session) === "anonymous") return null
+  if (checkedKind(session) === "anonymous") return null
   const object = storageObjectOf(state.catalog, input?.object)
   if (object === undefined) return null
   const scope = scopeOf(object, input.scope)

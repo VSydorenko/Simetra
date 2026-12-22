@@ -7,7 +7,7 @@ import pg from "pg"
 import { quoteIdent } from "simetra/model"
 import { ShadowTemplateMissingError } from "../errors"
 
-/** Префікс імені тіні двигуна: той самий, що в `provisionCoLocatedShadow`, — за ним прибиральник упізнає тіні. */
+/** Префікс імені тіні, той самий, що в pg-delta: за ним прибиральник упізнає тіні. */
 const SHADOW_PREFIX = "pgdelta_shadow_"
 
 /** `DROP` тіні, що не вдався: ім'я тіні й SQLSTATE, коли сервер його дав. */

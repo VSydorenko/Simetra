@@ -5,7 +5,6 @@ import {
   PLATFORM_SETTING_PREFIX,
   PROVIDER_OWNER_ROLES,
   PROVIDER_SCHEMAS,
-  type DatabaseProvider,
   type GrantPurpose,
   type Project,
 } from "simetra/model"
@@ -594,9 +593,8 @@ const CALL_FORMS: ReadonlySet<CommandContextHit["form"]> = new Set([
  * і спільних `sql/`-файлів, обробники підписок і функції множини — будь-де;
  * одиниця боргу (`isDebt` — `debtPredicate` ратчета) — лише платформним
  * префіксом, решта її записів — попередження `sql.debt-session-write`
- * (спека прав §5.3). Виклик функції схеми провайдера `provider` поза позитивним
- * переліком судиться формою `dynamicText` (спека прав §5.3); без проєкту
- * провайдера немає. У
+ * (спека прав §5.3). Виклик функції схеми провайдера поза позитивним
+ * переліком судиться формою `dynamicText` (спека прав §5.3). У
  * функції чи процедурі цю форму судить перелік тіла (`judgedElsewhere`).
  */
 export function checkSqlModules(
@@ -606,14 +604,11 @@ export function checkSqlModules(
   isDebt: (unit: VerbatimUnit) => boolean,
   parse: SqlParser,
   plpgsql: PlpgsqlParser,
-  provider: DatabaseProvider | undefined,
   declared: readonly DeclaredFunction[],
   calls: ProviderCalls,
   policies: PolicyFunctions
 ): Diagnostic[] {
   const owners = closedModuleOwners(objects)
-  const owner =
-    provider === undefined ? undefined : PROVIDER_OWNER_ROLES[provider]
   const closed = (unit: { ownerFile?: string }) =>
     unit.ownerFile !== undefined && owners.has(unit.ownerFile)
   // Перевантаження рахуються серед усіх функцій схеми (простір `pg_proc`:
@@ -647,7 +642,7 @@ export function checkSqlModules(
       parse,
       plpgsql,
       calls,
-      owner
+      PROVIDER_OWNER_ROLES
     ).filter((hit) => !judgedElsewhere(unit, hit))
     if (writes.length === 0) continue
     const name = unit.schema === "" ? unit.name : `${unit.schema}.${unit.name}`
@@ -696,12 +691,9 @@ export function checkSqlModules(
   // імені виклик не рятує (Postgres обирає перевантаження за аргументами).
   // Помилка скрізь, борг включно: тоді в схемах застосунку функцій розширень
   // немає, і збіг з моделлю за `схема.ім'я` надійний.
-  const providerSchemas: ReadonlySet<string> = new Set(
-    provider === undefined ? [] : PROVIDER_SCHEMAS[provider]
-  )
+  const providerSchemas: ReadonlySet<string> = new Set(PROVIDER_SCHEMAS)
   for (const unit of units) {
-    if (provider === undefined || unit.class !== "extension" || closed(unit))
-      continue
+    if (unit.class !== "extension" || closed(unit)) continue
     const schema = extensionSchema(unit.tree)
     if (schema !== undefined && providerSchemas.has(schema)) continue
     found.push(
@@ -740,7 +732,7 @@ export function checkSqlModules(
             parse,
             plpgsql,
             calls,
-            owner
+            PROVIDER_OWNER_ROLES
           ).find((hit) => !judgedElsewhere(unit, hit))
         : undefined
     if (write !== undefined) {

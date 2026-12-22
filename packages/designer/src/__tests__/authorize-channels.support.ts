@@ -17,7 +17,6 @@ import {
   ORG_KIND_ID,
   TICKET_WRITER_ID,
   queryAs,
-  testProvider,
 } from "../../../simetra/test/support"
 import { SIGNAL_FUNCTIONS } from "../../../simetra/src/compiler/signal/names"
 import { sessionOf } from "./support/db"
@@ -220,7 +219,7 @@ export function describeAuthorizeChannels(): void {
 
     // Інваріант 9: гість не має ні з'єднання, ні каналів — і до бази не йде.
     it("an anonymous session gets an empty grant without a connection", async () => {
-      const claim = PROVIDER_IDENTITY_SOURCES[testProvider()].anonymousClaim!
+      const claim = PROVIDER_IDENTITY_SOURCES.anonymousClaim!
       const reader = own.people.reader!
       const { runtime, connects } = await counted()
       const grant = await runtime.authorizeChannels(

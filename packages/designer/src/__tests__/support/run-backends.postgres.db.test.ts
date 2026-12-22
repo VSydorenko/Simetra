@@ -1,11 +1,7 @@
 import pg from "pg"
 import { describe, expect, it } from "vitest"
 import type { EngineScope } from "simetra/schema"
-import {
-  runApplicationName,
-  runTag,
-  testProvider,
-} from "../../../../simetra/test/support"
+import { runApplicationName, runTag } from "../../../../simetra/test/support"
 import { inTarget, withCopy } from "./db"
 import { waitForRunBackendsGone } from "./shadows"
 
@@ -18,7 +14,7 @@ import { waitForRunBackendsGone } from "./shadows"
  * прогону підуть із неї, а не змагається з ними.
  */
 
-const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+const scope: EngineScope = { schemas: ["app"] }
 
 describe("backends of the run on a target", () => {
   it("waitForRunBackendsGone names a backend of this run still on the database, then passes once it left", async () => {

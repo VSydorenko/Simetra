@@ -1,11 +1,6 @@
 // S3-клієнт тестів: Garage стека, з фіксованим dev-ключем.
 import { S3 } from "@aws-sdk/client-s3"
-import {
-  devSecret,
-  profileStack,
-  type TestProvider,
-  type TestStack,
-} from "./profile"
+import { devSecret, testStack, type TestStack } from "./profile"
 
 /**
  * The slice of the aggregate `S3` client that tests and the run-bucket
@@ -35,11 +30,10 @@ export function garageDevKeyId(): string {
 }
 
 /**
- * The S3 config of a stack (or of the stack of profile `p`, computed now).
+ * The S3 config of a stack (by default of the stack of the run, computed now).
  * The Garage address comes from the stack, never from a constant.
  */
-export function s3ConfigOf(target: TestStack | TestProvider): S3Config {
-  const stack = typeof target === "string" ? profileStack(target) : target
+export function s3ConfigOf(stack: TestStack = testStack()): S3Config {
   return {
     endpoint: stack.garageS3Url,
     region: "garage",
@@ -53,7 +47,7 @@ export function s3ConfigOf(target: TestStack | TestProvider): S3Config {
  * `garage`, the dev key). Path-style: the stack resolves no bucket
  * subdomains.
  */
-export function s3Of(stack: TestStack | TestProvider): S3ClientLike {
+export function s3Of(stack: TestStack = testStack()): S3ClientLike {
   const c = s3ConfigOf(stack)
   return new S3({
     endpoint: c.endpoint,

@@ -14,7 +14,6 @@ import {
   rollbackDatabase,
   superuserClient,
   testDatabaseUrl,
-  testProvider,
   testRoleName,
   withRollback,
 } from "../../../simetra/test/support"
@@ -31,7 +30,7 @@ import { asSuperuser, dropRoles } from "./support/db"
  */
 
 const TARGET = [{ server: "target" as const, db: { url: testDatabaseUrl() } }]
-const SESSION_OWNER = PROVIDER_OWNER_ROLES[testProvider()]
+const SESSION_OWNER = PROVIDER_OWNER_ROLES
 const id = quoteIdent
 /** Тегований виконавець з CREATEROLE без SUPERUSER: так `roles` запускає оператор. */
 const EXECUTOR = testRoleName("sig_exec")

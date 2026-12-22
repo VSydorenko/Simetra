@@ -8,11 +8,7 @@ import {
   type StableId,
 } from "@supabase/pg-delta"
 import { readSqlUnits, type SqlParser } from "simetra/compiler"
-import {
-  quoteIdent,
-  type CatalogUnit,
-  type DatabaseProvider,
-} from "simetra/model"
+import { quoteIdent, type CatalogUnit } from "simetra/model"
 import { PROVIDER_PUBLIC_SCHEMA_GRANTS } from "simetra/schema"
 import { unknownKeys, type MappingIssue } from "./map-tables"
 
@@ -193,21 +189,14 @@ function defaultsFor(target: StableId, defaults: AclDefaults): DefaultEntry[] {
  * тінь засіяна саме ним, тож рівне пресету — не одиниця застосунку, а
  * відмінність від нього — явна одиниця (спека промоції §9.9).
  */
-function presetGrants(
-  schema: StableId,
-  provider: DatabaseProvider
-): (typeof PROVIDER_PUBLIC_SCHEMA_GRANTS)[DatabaseProvider] {
+function presetGrants(schema: StableId): typeof PROVIDER_PUBLIC_SCHEMA_GRANTS {
   return schema.kind === "schema" && schema.name === "public"
-    ? PROVIDER_PUBLIC_SCHEMA_GRANTS[provider]
+    ? PROVIDER_PUBLIC_SCHEMA_GRANTS
     : []
 }
 
 /** Права, які пара (об'єкт, отримувач) має без жодного `GRANT`. */
-function expectedPrivileges(
-  fact: Fact,
-  defaults: AclDefaults,
-  provider: DatabaseProvider
-): PrivilegeSet {
+function expectedPrivileges(fact: Fact, defaults: AclDefaults): PrivilegeSet {
   const id = fact.id as Extract<StableId, { kind: "acl" }>
   const ownerDefault = fact.payload._ownerDefault
   if (Array.isArray(ownerDefault))
@@ -218,9 +207,7 @@ function expectedPrivileges(
   )
   const builtin =
     id.grantee === "PUBLIC" ? PUBLIC_DEFAULT[id.target.kind] : undefined
-  const preset = presetGrants(id.target, provider).find(
-    (g) => g.grantee === id.grantee
-  )
+  const preset = presetGrants(id.target).find((g) => g.grantee === id.grantee)
   // Об'єднання, а не вибір: ADP схеми лише додає права, а для рядка схеми
   // двигун синтезує порожній маркер `PUBLIC`, який відкликання не означає —
   // «або-або» губило б вбудований `EXECUTE`/`USAGE` і явний `REVOKE … FROM PUBLIC`
@@ -259,7 +246,6 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
 function aclStatement(
   fact: Fact,
   defaults: AclDefaults,
-  provider: DatabaseProvider,
   issues: MappingIssue[]
 ): string[] {
   unknownKeys(fact, issues)
@@ -275,7 +261,7 @@ function aclStatement(
   }
   const privileges = strings(fact.payload.privileges)
   const grantable = strings(fact.payload.grantable)
-  const expected = expectedPrivileges(fact, defaults, provider)
+  const expected = expectedPrivileges(fact, defaults)
   const column = id.column === undefined ? "" : ` (${quoteIdent(id.column)})`
   const list = (privs: readonly string[]) =>
     privs.map((p) => `${p}${column}`).join(", ")
@@ -351,12 +337,11 @@ export function revokedDefaultStatements(
  */
 export function revokedPresetStatements(
   view: FactBase,
-  schema: StableId,
-  provider: DatabaseProvider
+  schema: StableId
 ): string[] {
   const target = grantTarget(schema)
   if (target === undefined) return []
-  return presetGrants(schema, provider)
+  return presetGrants(schema)
     .filter(
       (g) =>
         view.get({ kind: "acl", target: schema, grantee: g.grantee }) ===
@@ -447,7 +432,6 @@ export function unitStatements(
   fact: Fact,
   produced: ProducedBy,
   defaults: AclDefaults,
-  provider: DatabaseProvider,
   issues: MappingIssue[]
 ): string[] {
   switch (fact.id.kind) {
@@ -465,7 +449,7 @@ export function unitStatements(
         })
       return [String(fact.payload.def)]
     case "acl":
-      return aclStatement(fact, defaults, provider, issues)
+      return aclStatement(fact, defaults, issues)
     case "sequence": {
       // Текст послідовності — з дії двигуна, а `OWNED BY` — окрема дія без
       // цілі, тож її форму звіряємо з payload тут

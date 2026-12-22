@@ -4,11 +4,7 @@ import { createPgDeltaEngine } from ".."
 import { asSuperuser, query } from "../../__tests__/support/db"
 import { engineFacts } from "../pg-delta/adapter"
 import { coverageGaps } from "../pg-delta/fingerprint-coverage"
-import {
-  testDatabaseUrl,
-  testProvider,
-  testRoleFor,
-} from "../../../../simetra/test/support"
+import { testDatabaseUrl, testRoleFor } from "../../../../simetra/test/support"
 import { PROVIDER_OWNER_ROLES } from "simetra/model"
 
 /**
@@ -19,11 +15,11 @@ import { PROVIDER_OWNER_ROLES } from "simetra/model"
 
 const engine = createPgDeltaEngine()
 const stack = { url: testDatabaseUrl() }
-const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+const scope: EngineScope = { schemas: ["app"] }
 // Ролі API профілю: на postgres це `simetra_user`/`simetra_anon`
 const USER = testRoleFor("user")
 const ANON = testRoleFor("anonymous")
-const OWNER = PROVIDER_OWNER_ROLES[testProvider()]
+const OWNER = PROVIDER_OWNER_ROLES
 
 // Лише суперкористувач створює публікацію `FOR TABLES IN SCHEMA`, розширення
 // `postgres_fdw` і сервер обгортки; власник цілі на стеку postgres не

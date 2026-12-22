@@ -1,7 +1,7 @@
 # Дані клієнта: квитанції `run`
 
 Issue: #111 (B1, B2), #647 (B3) — статус живе в GitHub (`track`), не в цьому файлі
-Glossary: [GLOSSARY](../../GLOSSARY.md) («Квитанція», «Мутація») · ADR: [ADR-0082](../../adr/0082-row-version-from-sequence-idempotent-run.md), [ADR-0095](../../adr/0095-platform-tables-are-snapshot-tables.md), [ADR-0117](../../adr/0117-supabase-profile-frozen.md)
+Glossary: [GLOSSARY](../../GLOSSARY.md) («Квитанція», «Мутація») · ADR: [ADR-0082](../../adr/0082-row-version-from-sequence-idempotent-run.md), [ADR-0095](../../adr/0095-platform-tables-are-snapshot-tables.md)
 Mechanisms touched: [Транзакція сервера](../../architecture/server-transaction.md), [Читання даних](../../architecture/data-read.md) «Конверт і обробник», [Ядро даних клієнта](../../architecture/client-data.md) «Запис», [Реалтайм](../../architecture/realtime.md) «Outbox і споживач», [Шаблон host-а](../../architecture/host-template.md)
 Plan: [план квитанцій](../plans/2026-12-07-m5a-receipts.md) (рішення Р-КВ-N)
 
@@ -23,7 +23,6 @@ Plan: [план квитанцій](../plans/2026-12-07-m5a-receipts.md) (ріш
   плану, не нове правило.
 - Модель долі запису (`fate`, `fateOf`) — [client-write.md](../../architecture/client-write.md)
   «Помилки» й [спека журналу, частина «Сервер»](2026-12-18-tech-journal-server-design.md) §5.3.
-- Профіль `supabase`: адаптера й тестів квитанцій немає (ADR-0117).
 - Персистентний журнал мутацій: журнал живе в пам'яті сторінки.
 
 ## 3. Блоки

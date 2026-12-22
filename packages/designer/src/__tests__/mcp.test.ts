@@ -28,7 +28,6 @@ import { rolesTool } from "../tools/roles-tool"
 import type { DataResource, DatabaseResource } from "../tools/types"
 import {
   addAdoptedTag,
-  postgresProject,
   project,
   snapshotOf,
   tagMapping,
@@ -657,7 +656,7 @@ describe("simetra mcp", TOOL_PIPELINE, () => {
   // Середовище сервера доходить до `roles`: без нього всі змінні паролів
   // були б відсутні. Ціль віддалена — відмова до будь-якого з'єднання
   it("passes the server environment to roles devPasswords", async () => {
-    const dir = await postgresProject()
+    const dir = await project()
     const env = {
       SIMETRA_DATABASE_URL: "postgres://su:pw@db.example.com:5432/app",
       SIMETRA_OWNER_DEV_PASSWORD: "x",
@@ -966,7 +965,6 @@ describe("data over MCP", TOOL_PIPELINE, () => {
 
   it.each([
     [["--database-url-env", SECRET_URL], "--database-url-env"],
-    [["--shadow-url-env", SECRET_URL], "--shadow-url-env"],
     [["--data-url-env", SECRET_URL, "--as", AS], "--data-url-env"],
     [["--data-url-env", "APP_DATA", "--as", "not-a-uuid"], "--as"],
   ])("launch flags %j are refused without the value", (argv, flag) => {

@@ -8,9 +8,8 @@ import { execFile } from "node:child_process"
 import { isRunTag } from "./connection"
 import {
   garageAdminToken,
-  profileStack,
+  testStack,
   stackEnvPrefix,
-  type TestProvider,
   type TestStack,
 } from "./profile"
 import { garageDevKeyId } from "./s3"
@@ -50,11 +49,11 @@ export const nodeExec: Exec = (file, args, opts) =>
 
 /**
  * `docker run` label args of a container of run `tag` on the stack of
- * profile `p`: the guard sees and removes a container only by both labels.
+ * the stack: the guard sees and removes a container only by both labels.
  * The stack label is the stack key (`postgres-2`), not the profile.
  */
-export function runContainerLabels(tag: string, p: TestProvider): string[] {
-  const key = profileStack(p).key
+export function runContainerLabels(tag: string): string[] {
+  const key = testStack().key
   return ["--label", `${RUN_LABEL}=${tag}`, "--label", `${STACK_LABEL}=${key}`]
 }
 
@@ -159,21 +158,19 @@ export async function removeEmptyRunBucket(
 }
 
 /**
- * Every container of profile `p` that carries a run label, with its tag. A
+ * Every container of the stack that carries a run label, with its tag. A
  * container without a tag value is not a run's and is skipped. Throws when
  * docker fails or does not answer within `timeoutMs`: an empty list then
  * would hide a leak.
  */
 export function runContainers(
-  p: TestProvider,
   exec: Exec,
   timeoutMs: number = CALL_TIMEOUT_MS
 ): Promise<{ name: string; tag: string }[]> {
-  return listContainers(p, exec, timeoutMs)
+  return listContainers(exec, timeoutMs)
 }
 
 async function listContainers(
-  p: TestProvider,
   exec: Exec,
   timeoutMs: number
 ): Promise<{ name: string; tag: string }[]> {
@@ -187,7 +184,7 @@ async function listContainers(
       "--filter",
       `label=${RUN_LABEL}`,
       "--filter",
-      `label=${STACK_LABEL}=${profileStack(p).key}`,
+      `label=${STACK_LABEL}=${testStack().key}`,
       "--format",
       `{{.Names}}\t{{.Label "${RUN_LABEL}"}}`,
     ],
@@ -258,7 +255,7 @@ async function bucketObjects(
 }
 
 /**
- * Removes the containers of run `tag` on the stack of profile `p`
+ * Removes the containers of run `tag` on the stack of the run
  * (`docker rm -f -v`) and its bucket `run-<tag>` when it is empty
  * ({@link removeEmptyRunBucket}); a bucket with objects is left and reported.
  * Throws only on a malformed tag, before any call; otherwise never throws and
@@ -268,11 +265,10 @@ async function bucketObjects(
  */
 export async function removeRunResources(
   tag: string,
-  p: TestProvider,
   deps: { exec: Exec; fetch: Fetch; deadlineMs: number }
 ): Promise<{ removed: string[]; left: string[]; cleanup: string[] }> {
   checkTag(tag)
-  const stack = profileStack(p)
+  const stack = testStack()
   const deadline = Date.now() + deps.deadlineMs
   // Кожен виклик обмежений рештою дедлайну: прибиральник у обробнику сигналу
   // має власну межу, і завислий docker чи Garage не мусить її з'їсти
@@ -286,7 +282,7 @@ export async function removeRunResources(
     error instanceof Error ? error.message : String(error)
 
   try {
-    const containers = (await listContainers(p, deps.exec, budget())).filter(
+    const containers = (await listContainers(deps.exec, budget())).filter(
       (c) => c.tag === tag
     )
     for (const { name } of containers)

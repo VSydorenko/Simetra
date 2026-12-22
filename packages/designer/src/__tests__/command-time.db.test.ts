@@ -26,7 +26,6 @@ import {
   gaugeLineCheckLayer,
   policyDomain,
   profileLayer,
-  testProvider,
 } from "../../../simetra/test/support"
 import {
   asSuperuser,
@@ -51,7 +50,7 @@ import {
 
 const GAUGE: MetadataRef = { kind: "Catalog", name: "Gauge" }
 const MODULE_KEY = "Catalog.Gauge"
-const REQUEST_ROLE = readRoleOf(testProvider())!
+const REQUEST_ROLE = readRoleOf()!
 
 interface Env {
   catalog: RuntimeCatalog

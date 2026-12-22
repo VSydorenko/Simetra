@@ -118,17 +118,9 @@ const MIN_KEY_BYTES = 32
  * Creates the MCP entry over an agent tool catalog. Every request to the MCP
  * path is refused with 401 unless the host's token port verifies it for this
  * resource, for a signed-in user, with a pin when the application has scope
- * kinds. Throws on the `supabase` database profile.
+ * kinds.
  */
 export function createMcpEntry(options: McpEntryOptions): McpEntry {
-  const { provider } = options.runtimeCatalog
-  // Вхід агентів спирається на сервер авторизації профілю `postgres`; на
-  // іншому профілі (зокрема замороженому `supabase`, ADR-0117) відмова на
-  // створенні, а не мовчазне 401 на кожному запиті.
-  if (provider !== "postgres")
-    throw new Error(
-      `The MCP entry is not available on the "${provider}" database profile; agent sign-in needs the postgres profile`
-    )
   if (options.inputHashKey.byteLength < MIN_KEY_BYTES)
     throw new Error(
       `The MCP entry needs an inputHashKey of at least ${MIN_KEY_BYTES} bytes`

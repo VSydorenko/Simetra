@@ -9,7 +9,6 @@ import {
   standardLogicalName,
   TOUCHED_KEYS_SETTING,
   type AttributeCase,
-  type DatabaseProvider,
   type GrantPurpose,
   type PhysicalColumn,
   type PhysicalSnapshot,
@@ -206,7 +205,6 @@ export interface TotalsInput {
   access: readonly Pick<AccessContract, "table" | "publicRead">[]
   physical: PhysicalSnapshot
   attributeCase: AttributeCase
-  provider: DatabaseProvider
   module: string
   parse: SqlParser
 }
@@ -1040,8 +1038,7 @@ export function buildTotalsUnits(input: TotalsInput): SqlUnit[] {
       const signature = `${qualified(keyCode)}(${shape.key.map((k) => k.type).join(", ")})`
       for (const sql of executeGrants(
         signature,
-        keyCodePurposes(shape, input.access),
-        input.provider
+        keyCodePurposes(shape, input.access)
       ))
         add(sql, owner, schema)
     }
@@ -1052,7 +1049,7 @@ export function buildTotalsUnits(input: TotalsInput): SqlUnit[] {
       schema,
       requires
     )
-    for (const sql of executeGrants(`${qualified(fn)}()`, [], input.provider))
+    for (const sql of executeGrants(`${qualified(fn)}()`, []))
       add(sql, owner, schema)
     for (const { operation, trigger } of totalsTriggerNames(
       register.movements
@@ -1095,7 +1092,7 @@ export function buildTotalsUnits(input: TotalsInput): SqlUnit[] {
       schema
     )
     for (const fn of [maintenance.recalculate, maintenance.verify])
-      for (const sql of executeGrants(`${qualified(fn)}()`, [], input.provider))
+      for (const sql of executeGrants(`${qualified(fn)}()`, []))
         add(sql, owner, schema)
   }
   return units.sort((a, b) => compareStrings(a.identity, b.identity))

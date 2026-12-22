@@ -301,7 +301,6 @@ describe("the signals-config tool", () => {
   it("generates the config of the project and names both DSN variables", async () => {
     const dir = await projectDir({
       name: "Acme",
-      database: { provider: "postgres" },
     })
     const r = await invoke(tool, input, opts(dir))
     expect(r.ok).toBe(true)
@@ -330,7 +329,6 @@ describe("the signals-config tool", () => {
   it("refuses an http: JWKS address on an external host", async () => {
     const dir = await projectDir({
       name: "Acme",
-      database: { provider: "postgres" },
     })
     const r = await invoke(
       tool,

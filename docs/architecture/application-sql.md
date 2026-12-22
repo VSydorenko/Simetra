@@ -87,7 +87,7 @@
 | дослівна функція множини напряму, а не через `rights_scope_set`: закріплення додає обгортка (без видів скоупу її немає, і виклик відмовить застосування плану) | `sql.scope-set-direct-call` |
 | те саме в боргу поза досяжним агентом; у досяжному винятку немає | попередження `sql.debt-scope-set-call` |
 | вираз (подання, політика, агрегат, тригер, `DEFAULT` домену, вираз прийнятої таблиці) кличе не вбудовану з переліку, не функцію моделі за `схема.ім'я` і не `PROVIDER_EXPRESSION_FUNCTIONS`; сюди ж `set_config` і `SFUNC = f` без схеми | `sql.expression-call-not-allowed` |
-| функція сесії іншого профілю | `sql.provider-function-foreign` |
+| функція сесії Supabase (`auth.uid`, `auth.jwt`, `auth.role`) | `sql.provider-function-foreign` |
 | політика кличе `current_user_id()` не підзапитом `(select …)` | `sql.bare-current-user` |
 
 - Досяжне агентом — замикання від голів, таблиць, які пишуть ядра, і цілей

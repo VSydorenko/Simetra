@@ -34,14 +34,14 @@ const unitOf = (sql: string) => {
 
 describe("platformInstall", () => {
   it("holds the platform tables and every unit of the outbox generator", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     expect(install.tables.map((t) => [t.schema, t.name])).toEqual([
       ["simetra", "number_counters"],
       ["simetra", "numbers"],
       [SIGNAL_OUTBOX.schema, SIGNAL_OUTBOX.name],
     ])
     const identities = new Set(install.units.map((u) => u.identity))
-    const outbox = outboxUnits("Any", "postgres", parse)
+    const outbox = outboxUnits("Any", parse)
     expect(outbox.length).toBeGreaterThan(0)
     expect(outbox.filter((u) => !identities.has(u.identity))).toEqual([])
     expect(identities).toContain(
@@ -50,7 +50,7 @@ describe("platformInstall", () => {
   })
 
   it("the recogniser takes install objects and the install's own grants only", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     const platform = platformRecogniser(install, parse)
     const outbox = catalogFromSnapshot({
       tables: [...install.tables],
@@ -95,7 +95,7 @@ describe("platformInstall", () => {
   // Грант установки з опцією під ідентичністю гранту установки (#277):
   // помічник судить атоми дерева розбору, а не ідентичність
   it("a grant with the option under the identity of an install grant is not the platform's", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     const platform = platformRecogniser(install, parse)
     const grants = install.units.filter(
       (u) => u.class === "grant" && u.identity.startsWith("grant:grant:")
@@ -153,7 +153,7 @@ describe("platformInstall: rich_text_is_empty", () => {
   const ROLES = ["simetra_anon", "simetra_command", "simetra_user"]
 
   it("the install holds the function and its grants, the recogniser takes them", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     expect(
       install.units
         .map((u) => u.identity)
@@ -188,7 +188,7 @@ describe("platformInstall: rich_text_is_empty", () => {
   })
 
   it("the catalog form is the platform's; reordered options, another volatility, no STRICT or lax mode are not", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     const platform = platformRecogniser(install, parse)
     const fn = install.units.find((u) => u.identity === FN)!
     // Тіло між долар-лапками генератора — те, що каталог зберігає в

@@ -70,10 +70,10 @@ export interface BodyProblem {
   statement: string
   line: number
   /**
-   * Виклик функції сесії іншого профілю (`sql.provider-function-foreign`):
+   * Виклик функції сесії Supabase (`sql.provider-function-foreign`):
    * лише в `dynamicText`, де цей виклик лише й відмовлено.
    */
-  foreign?: { function: string; profile: string }
+  foreign?: string
 }
 
 /** Оператор, який тіло виконує, і його рядок від початку тексту одиниці. */
@@ -556,8 +556,7 @@ export function checkFunctionBodies(
                 })
               : diagnostic("sql.provider-function-foreign", unit.file, "", {
                   unit: fn,
-                  function: problem.foreign.function,
-                  profile: problem.foreign.profile,
+                  function: problem.foreign,
                   line: unit.line + problem.line - 1,
                 }),
           ]

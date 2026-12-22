@@ -7,7 +7,6 @@ import {
   TOPIC_UUID_PATTERN,
   ZERO_UUID,
   quoteIdent,
-  type DatabaseProvider,
   type PhysicalSnapshot,
 } from "simetra/model"
 import {
@@ -72,7 +71,6 @@ export interface SignalInput {
     | "membershipSources"
   >
   physical: PhysicalSnapshot
-  provider: DatabaseProvider
   module: string
   /** Одиниці інших генераторів: функції, які кличе тіло, — ребра `requires`. */
   units: readonly Pick<SqlUnit, "class" | "identity">[]
@@ -113,8 +111,8 @@ interface SignalFacts {
  * (fail-closed).
  */
 export function buildSignalUnits(input: SignalInput): SqlUnit[] {
-  const { contracts, provider } = input
-  if (!hasRightsFunctions(contracts, provider)) return []
+  const { contracts } = input
+  if (!hasRightsFunctions(contracts)) return []
   const facts = signalFacts(input)
   const kinds = scopeKindSets(contracts.access)
   const unit = (sql: string, requires?: SqlUnit["requires"]): SqlUnit => ({
@@ -146,9 +144,7 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
     },
   ].flatMap(({ signature, sql }) => [
     unit(sql, bodyRequires(sql, input)),
-    ...executeGrants(signature, ["command"], provider).map((grant) =>
-      unit(grant)
-    ),
+    ...executeGrants(signature, ["command"]).map((grant) => unit(grant)),
   ])
   // Сигнали прав (реалтайм «Ядро команди»): `EXECUTE` нікому — їх кличе лише
   // definer-тригер сигналу прав від власника; грант дав би будь-якій ролі
@@ -164,7 +160,7 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
     },
   ].flatMap(({ signature, sql }) => [
     unit(sql, bodyRequires(sql, input)),
-    ...executeGrants(signature, [], provider).map((grant) => unit(grant)),
+    ...executeGrants(signature, []).map((grant) => unit(grant)),
   ])
   return [
     ...senders,
@@ -173,15 +169,13 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
     // реалтайм «Авторизація каналу»: `PUBLIC` дав би будь-якій ролі з `USAGE`
     // на `simetra` оракул прав; `EXECUTE` — роль, що вставляє в outbox, і роль,
     // що видає токени.
-    ...executeGrants(topicSignature, ["user", "command"], provider).map(
-      (grant) => unit(grant)
+    ...executeGrants(topicSignature, ["user", "command"]).map((grant) =>
+      unit(grant)
     ),
     payloadUnit,
     // реалтайм «Авторизація каналу»: інакше правило форми стало б другим входом
     // в оракул.
-    ...executeGrants(payloadSignature, ["command"], provider).map((grant) =>
-      unit(grant)
-    ),
+    ...executeGrants(payloadSignature, ["command"]).map((grant) => unit(grant)),
     unit(
       `CREATE POLICY ${SIGNAL_INSERT_POLICY} ON ${qualified(SIGNAL_OUTBOX)} ` +
         `FOR INSERT TO ${quoteIdent(PLATFORM_ROLES.command)} ` +
@@ -191,8 +185,8 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
 }
 
 function signalFacts(input: SignalInput): SignalFacts[] {
-  const { contracts, physical, provider } = input
-  const model = { physical, contracts, project: { database: { provider } } }
+  const { contracts, physical } = input
+  const model = { physical, contracts }
   const rightsById = new Map(contracts.rights.map((r) => [r.objectId, r]))
   // Вид, межа тенанта й безрядкове право `read` — однаково для об'єкта й
   // регістра: той самий контракт доступу основної таблиці й контракт прав.

@@ -311,7 +311,7 @@ describe("providerTriggerConflicts", () => {
     // `trigger:better_auth.user.on_user`
     const onUser = () =>
       compiled({
-        "project.meta.json": project({ database: { provider: "postgres" } }),
+        "project.meta.json": project(),
         ...subscription(7304, "OnUser", {
           physicalName: "on_user",
           sources: [{ providerTable: "better_auth.user" }],

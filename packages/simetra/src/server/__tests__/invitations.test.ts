@@ -302,7 +302,6 @@ describe("the issue row through the data handler", () => {
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
-    provider: "postgres",
     invitations: true,
     objects: [client, invitedMember],
   })

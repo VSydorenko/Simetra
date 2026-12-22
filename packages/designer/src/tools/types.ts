@@ -1,5 +1,5 @@
 import type { Diagnostic, FileChange } from "simetra/compiler"
-import type { DatabaseProvider, SessionClaims } from "simetra/model"
+import type { SessionClaims } from "simetra/model"
 import type { DbConnection } from "simetra/schema"
 import type { CommandDatabase } from "simetra/server"
 import type { z } from "zod"
@@ -57,10 +57,9 @@ export type DatabaseAccess = (typeof DATABASE_ACCESS)[number]
 export const DATA_ACCESS = ["none", "read", "write"] as const
 export type DataAccess = (typeof DATA_ACCESS)[number]
 
-/** Відкрите підключення одного виклику: ціль і, за потреби, база для тіні. */
+/** Відкрите підключення одного виклику. */
 export interface DatabaseContext {
   target: DbConnection
-  shadowBase?: DbConnection
   /** `host:port/db` без користувача й пароля — єдине, що можна показати. */
   describe: string
 }
@@ -97,7 +96,7 @@ export interface DataResource {
   as: string
   /** UUID агента для claim `act` (RFC 8693); прав не дає. */
   agent?: string
-  open(provider: DatabaseProvider): Promise<DataSession>
+  open(): Promise<DataSession>
 }
 
 /** Ресурс бази отримує лише інструмент, що оголосив вісь `database`. */

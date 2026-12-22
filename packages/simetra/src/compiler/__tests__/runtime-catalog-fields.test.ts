@@ -16,7 +16,6 @@ import {
 } from "simetra/model"
 import { postingK3Layer } from "./fixtures/posting-k3"
 import {
-  PROJECT_FILE,
   adminRoles,
   commandCoreLayer,
   compileRights,
@@ -34,7 +33,6 @@ import { expectClean } from "./helpers"
 const compiled = async (layer: Layer = {}): Promise<CompiledModel> => {
   const result = await compileRights(
     policyDomain(
-      { [PROJECT_FILE]: { database: { provider: "postgres" } } },
       writeRoles(),
       adminRoles(),
       commandCoreLayer(),
@@ -51,7 +49,6 @@ let catalog: RuntimeCatalog
 beforeAll(async () => {
   model = await compiled()
   catalog = buildRuntimeCatalog(model)
-  expect(catalog.provider).toBe("postgres")
 })
 
 /** Поля інтерфейсу рядка й ТЧ шапки: ім'я ТЧ → ім'я її інтерфейсу. */

@@ -8,7 +8,7 @@ claims сесії); клієнт — зручність, не межа. Терм
 умовне читання, поля пошуку. Рішення й причини:
 
 - [ADR-0065](../adr/0065-contracts-in-t0-runtime-in-t3.md) — контракти в T0, виконання в T3;
-- [ADR-0058](../adr/0058-read-source-by-profile.md), [ADR-0117](../adr/0117-supabase-profile-frozen.md) — джерело читання — Server Function; профіль `supabase` заморожено, адаптера PostgREST немає;
+- [ADR-0058](../adr/0058-read-source-by-profile.md), [ADR-0184](../adr/0184-single-provider-postgres.md) — джерело читання — Server Function; адаптера PostgREST немає;
 - [ADR-0074](../adr/0074-session-scoped-core-no-server-cache.md) — сервер не кешує даних користувача;
 - [ADR-0075](../adr/0075-list-strategies-from-metadata.md) — стратегія списку з метаданих;
 - [ADR-0076](../adr/0076-tabular-sections-own-store-full-replace.md) — ТЧ читається й пишеться цілком;
@@ -229,8 +229,8 @@ READ ONLY — [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design
 повертає сирі рядки, декодує T4. Відповідь картки несе кожну ліниву колонку
 форми; рядок без неї — дефект джерела (`command.internal`). Запис, лічильник і знімок прав через
 адаптер не йдуть: вони — `DataTransport`. Виняток транспорту —
-`command.unavailable`, оригінал — у журнал рантайму. Типовий адаптер кожного
-профілю — Server Function; застосунок перевизначає адаптер для об'єкта в
+`command.unavailable`, оригінал — у журнал рантайму. Типовий адаптер —
+Server Function; застосунок перевизначає адаптер для об'єкта в
 налаштуваннях рантайму даних. Стратегію читання об'єкта (`residency`,
 типово `window`) теж дають ці налаштування: поля метаданих для неї ще немає.
 

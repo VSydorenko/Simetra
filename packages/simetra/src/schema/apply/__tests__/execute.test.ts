@@ -27,7 +27,6 @@ import {
   type PreservedTable,
   type RehearsalProof,
   type RehearsalReport,
-  PROVIDER_LOCKS,
 } from "simetra/schema"
 import { RAISE_SYNCHRONOUS_COMMIT_SQL } from "../settings"
 import {
@@ -75,19 +74,6 @@ function step(id: string, sql: string, over: Partial<PlanStep> = {}): PlanStep {
   }
 }
 
-/**
- * План профілю `supabase` для кейсів, чиї порядок чи дані зникають разом з
- * ним: переліки замків провайдера є, перевидання функцій (фаза 12a) немає.
- */
-const ON_SUPABASE: Pick<ExecutablePlan, "scope" | "providerLocks"> = {
-  scope: { schemas: ["app", "simetra"], provider: "supabase" },
-  providerLocks: PROVIDER_LOCKS.supabase.sources.map((source) => ({
-    setting: source.setting,
-    statements: [...source.statements],
-    tables: [],
-  })),
-}
-
 /** Хеш плану для звіту з доказів фейкової репетиції. */
 const PLAN_HASH = "e".repeat(64)
 
@@ -108,7 +94,7 @@ const DESIRED = fingerprint("desired")
 const plan: ExecutablePlan = {
   fromHash: null,
   toHash: "b".repeat(64),
-  scope: { schemas: ["app", "simetra"], provider: "postgres" },
+  scope: { schemas: ["app", "simetra"] },
   engine: { name: "pg-delta", version: "1.0.0-alpha.60" },
   steps: [
     step("s1", "ALTER TABLE app.t ADD COLUMN d int", {
@@ -134,7 +120,6 @@ const plan: ExecutablePlan = {
   server: SERVER,
   ledgerHead: null,
   implicitLocks: [],
-  providerLocks: [],
   locks: [
     { schema: "app", name: "t", mode: "accessExclusive" },
     { schema: "app", name: "x.y", mode: "accessExclusive" },
@@ -278,7 +263,6 @@ interface Script {
   /** Сліпі функції цілі; типово немає. */
   blind?: string[]
   /** Сліпі функції цілі з переліку пресету провайдера; типово немає. */
-  expectedBlind?: string[]
   /** Факти `plpgsql_check` бази поверх «немає, але можна поставити». */
   plpgsql?: Record<string, unknown>
   /** Групи помилок `plpgsql_check` за номером виклику: 0 — до, 1 — після. */
@@ -413,8 +397,6 @@ function labelOf(sql: string): string | undefined {
   if (sql.includes("current_user")) return "role"
   if (sql.includes("FROM pg_catalog.pg_locks")) return "held-locks"
   if (sql.includes("c.oid::text AS oid")) return "existing"
-  if (sql.includes("current_setting($1, true)")) return "provider-setting"
-  if (sql.includes("current_schemas(true)")) return "provider-tables"
   if (sql.includes("k.contype = 'f'")) return "foreign-keys"
   if (sql.includes("x(schema text, name text)")) return "present"
   if (sql.includes("FROM pg_catalog.pg_default_acl")) return "environment"
@@ -549,11 +531,6 @@ function fakeDb(script: Script = {}) {
                   ? [
                       ...(script.blind ?? []).map((signature) => ({
                         signature,
-                        expected: false,
-                      })),
-                      ...(script.expectedBlind ?? []).map((signature) => ({
-                        signature,
-                        expected: true,
                       })),
                     ]
                   : label === "invalid"
@@ -562,56 +539,46 @@ function fakeDb(script: Script = {}) {
                       ? [{ ...PLPGSQL_FACTS, ...script.plpgsql }]
                       : label === "plpgsql-check"
                         ? (script.plpgsqlGroups?.(plpgsqlCalls++) ?? [])
-                        : label === "provider-setting"
-                          ? [
-                              {
-                                value: null,
-                              },
-                            ]
-                          : label === "provider-tables"
-                            ? []
-                            : label === "present"
-                              ? (script.present ?? [])
-                              : label === "environment"
-                                ? (script.environment ?? []).map((r) => ({
-                                    ...r,
-                                  }))
-                                : label === "existing"
-                                  ? (script.existing ?? [])
-                                  : label === "held-locks"
-                                    ? (script.held ?? [])
-                                    : label === "try-lock"
-                                      ? [{ locked: script.locked ?? true }]
-                                      : label === "role"
-                                        ? [
-                                            {
-                                              role:
-                                                script.role ?? "simetra_owner",
-                                            },
-                                          ]
-                                        : sql.includes(" AS marker")
-                                          ? [{ marker: false, ledger: false }]
-                                          : sql.includes("to_regclass")
-                                            ? [{ exists: true }]
-                                            : label === "lookup"
-                                              ? script.ledgerHasApply === true
-                                                ? [
-                                                    {
-                                                      format:
-                                                        script.ledgerFormat ??
-                                                        1,
-                                                    },
-                                                  ]
-                                                : []
-                                              : sql.includes("encode(sha256")
-                                                ? [
-                                                    stepsRan
-                                                      ? (script.resultSections ??
-                                                        DESIRED.sections)
-                                                      : (script.targetSections ??
-                                                        TARGET.sections),
-                                                  ]
-                                                : []
+                        : label === "present"
+                          ? (script.present ?? [])
+                          : label === "environment"
+                            ? (script.environment ?? []).map((r) => ({
+                                ...r,
+                              }))
+                            : label === "existing"
+                              ? (script.existing ?? [])
+                              : label === "held-locks"
+                                ? (script.held ?? [])
+                                : label === "try-lock"
+                                  ? [{ locked: script.locked ?? true }]
+                                  : label === "role"
+                                    ? [
+                                        {
+                                          role: script.role ?? "simetra_owner",
+                                        },
+                                      ]
+                                    : sql.includes(" AS marker")
+                                      ? [{ marker: false, ledger: false }]
+                                      : sql.includes("to_regclass")
+                                        ? [{ exists: true }]
+                                        : label === "lookup"
+                                          ? script.ledgerHasApply === true
+                                            ? [
+                                                {
+                                                  format:
+                                                    script.ledgerFormat ?? 1,
+                                                },
+                                              ]
+                                            : []
+                                          : sql.includes("encode(sha256")
+                                            ? [
+                                                stepsRan
+                                                  ? (script.resultSections ??
+                                                    DESIRED.sections)
+                                                  : (script.targetSections ??
+                                                    TARGET.sections),
+                                              ]
+                                            : []
           return rows as R[]
         },
         extract: async (): Promise<Extracted> => {
@@ -675,12 +642,7 @@ const target = { url: "postgres://fake" }
 describe("executePlan", () => {
   it("runs one attempt in the order of decision 11", async () => {
     const { db, log, params } = fakeDb()
-    const outcome = await executePlan(
-      db,
-      target,
-      { ...plan, ...ON_SUPABASE },
-      options
-    )
+    const outcome = await executePlan(db, target, plan, options)
     expect(outcome).toMatchObject({ status: "committed", attempts: 1 })
     expect(log).toEqual([
       "BEGIN",
@@ -693,8 +655,6 @@ describe("executePlan", () => {
       "role",
       "timeouts",
       "state",
-      "provider-setting",
-      "provider-setting",
       "environment",
       // 4e. Факти сервера, голова ledger
       "server",
@@ -712,6 +672,12 @@ describe("executePlan", () => {
       "ALTER TABLE app.t ADD COLUMN d int",
       "CREATE INDEX i ON app.u (id)",
       'ALTER TABLE app."x.y" ADD COLUMN e int',
+      "set-settings",
+      // 12a. Перевидання функцій межі
+      "get-settings",
+      "set-settings",
+      "reissue-set",
+      ...REISSUED.map((f) => f.definition),
       "set-settings",
       "set-constraints",
       // 15. Ревалідація й сліпі функції
@@ -2067,7 +2033,7 @@ describe("executePlan", () => {
   })
 
   // Фаза 12a (спека промоції §7.2, «Перевидання функцій»): умова
-  // кроків і профілю, та сама транзакція після кроків і до стану (unit),
+  // кроків, та сама транзакція після кроків і до стану (unit),
   // відмова з іменем функції
   describe("function re-issue (phase 12a)", () => {
     const environment = step("s4", "GRANT SELECT ON app.n TO simetra_user", {
@@ -2122,18 +2088,13 @@ describe("executePlan", () => {
         expect(seen[label], label).toEqual([pinned])
     })
 
-    it.each([
-      ["a plan without steps on postgres", { ...onPostgres, steps: [] }],
-      ["a plan with steps on supabase", { ...onPostgres, ...ON_SUPABASE }],
-    ])("re-issues nothing for %s", async (_, subject) => {
+    it("re-issues nothing for a plan without steps", async () => {
       const { db, log } = fakeDb()
       // План без кроків відбитка не змінює: результат — той самий стан
       const outcome = await executePlan(
         db,
         target,
-        subject.steps.length === 0
-          ? { ...subject, desiredFingerprint: TARGET }
-          : subject,
+        { ...onPostgres, steps: [], desiredFingerprint: TARGET },
         options
       )
       expect(outcome).toMatchObject({ status: "committed" })
@@ -2776,27 +2737,6 @@ describe("executePlan", () => {
         },
       ],
     })
-  })
-
-  it("does not warn about the provider's expected blind functions", async () => {
-    const { db, params } = fakeDb({
-      blind: ["app.fh()"],
-      expectedBlind: ["pgbouncer.get_auth(text)"],
-    })
-    const outcome = await executePlan(
-      db,
-      target,
-      { ...plan, ...ON_SUPABASE, plpgsqlCheck: "transient" },
-      options
-    )
-    expect(outcome.diagnostics).toEqual([
-      expect.objectContaining({
-        code: "apply.function-check-blind",
-        params: { count: 1, functions: "app.fh()" },
-      }),
-    ])
-    expect(params.blind![0]).toBe(true)
-    expect(params.blind![1]).toContain("pgbouncer.get_auth(text)")
   })
 
   it("throws when the validator block ends without its result", async () => {
@@ -3744,7 +3684,6 @@ describe("executePlan", () => {
       target,
       {
         ...promoted,
-        ...ON_SUPABASE,
         promotion: {
           ...promoted.promotion!,
           ...tabled,
@@ -3782,6 +3721,12 @@ describe("executePlan", () => {
       "ALTER TABLE app.t ADD COLUMN d int",
       "CREATE INDEX i ON app.u (id)",
       'ALTER TABLE app."x.y" ADD COLUMN e int',
+      "set-settings",
+      // 12a. Перевидання функцій межі
+      "get-settings",
+      "set-settings",
+      "reissue-set",
+      ...REISSUED.map((f) => f.definition),
       "set-settings",
       "set-constraints",
       // Заміри «після» — до ревалідації
@@ -4192,16 +4137,11 @@ describe("executePlan", () => {
         existing: [{ oid: "9", schema: "app", name: "w", ancestors: [] }],
         held: [{ oid: "9", mode: "ShareLock" }],
       })
-      const outcome = await executePlan(
-        fake.db,
-        target,
-        { ...(await withData()), ...ON_SUPABASE },
-        {
-          ...rehearse,
-          rehearsal: stubRehearsal,
-          clock: fake.clock,
-        }
-      )
+      const outcome = await executePlan(fake.db, target, await withData(), {
+        ...rehearse,
+        rehearsal: stubRehearsal,
+        clock: fake.clock,
+      })
       if (outcome.status !== "rolledBack")
         throw new Error(`not rolled back: ${outcome.status}`)
       const { durations: timings, ...rest } = outcome.evidence
@@ -4269,6 +4209,7 @@ describe("executePlan", () => {
         "write",
         "engine",
         "environment",
+        "reissue",
         "deferred",
         "measureAfter",
         "revalidation",

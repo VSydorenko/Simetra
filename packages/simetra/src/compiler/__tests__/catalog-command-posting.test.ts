@@ -116,8 +116,7 @@ describe("ядра оболонки проведення: форма одини�
         .map((u) => u.sql.trim())
       for (const grant of executeGrants(
         `public.task_report_${name}(uuid, bigint)`,
-        ["command"],
-        model.project.database.provider
+        ["command"]
       )) {
         expect(grants).toContain(grant.trim())
       }

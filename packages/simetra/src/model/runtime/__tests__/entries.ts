@@ -359,7 +359,6 @@ export const runtimeCatalog = (
   format: 1,
   platformVersion: "0.0.0-test",
   snapshotHash: "hash-1",
-  provider: "postgres",
   rightsSnapshot: true,
   scopeKinds: false,
   adoptedFacts: { membershipKinds: [] },

@@ -333,7 +333,7 @@ describe("the consumer scenario on the postgres stack", () => {
 
 /** Мітки контейнера прогону в формі `labels` стенда сигналів. */
 function labelsOf(tag: string): Record<string, string> {
-  const args = runContainerLabels(tag, "postgres")
+  const args = runContainerLabels(tag)
   const labels: Record<string, string> = {}
   for (let i = 1; i < args.length; i += 2) {
     const [key, value] = args[i]!.split("=", 2) as [string, string]

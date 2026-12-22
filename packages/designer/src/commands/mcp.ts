@@ -22,9 +22,7 @@ export function mcpOptionsFrom(
   argv: readonly string[]
 ): McpToolOptions {
   const databaseEnv = args["database-url-env"]
-  const shadow = args["shadow-url-env"]
   checkEnvName("--database-url-env", databaseEnv)
-  if (shadow !== undefined) checkEnvName("--shadow-url-env", shadow)
   const launch = parseDataLaunch({
     dataUrlEnv: args["data-url-env"],
     as: args.as,
@@ -38,10 +36,7 @@ export function mcpOptionsFrom(
     allowDataWrite: args["allow-data-write"],
     allowRightsWrite: args["allow-rights-write"],
     fullDatabaseErrors: args["full-database-errors"],
-    database: databaseResource(env, {
-      url: databaseEnv,
-      ...(shadow === undefined ? {} : { shadow }),
-    }),
+    database: databaseResource(env, { url: databaseEnv }),
     databaseEnv,
     ...(data === undefined ? {} : { data }),
     ...(launch === undefined ? {} : { dataEnv: launch.urlEnv }),

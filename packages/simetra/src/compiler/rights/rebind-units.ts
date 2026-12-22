@@ -1,7 +1,6 @@
 import {
   COMMAND_CORE_ERRORS,
   quoteIdent,
-  type DatabaseProvider,
   type ObjectTable,
   type PhysicalSnapshot,
 } from "simetra/model"
@@ -40,7 +39,6 @@ export interface RebindInput {
   /** Ланцюжки стадії 3 (`ModelStageResult.bindings`) — джерело нащадків. */
   bindings: ReadonlyMap<string, ObjectBinding>
   physical: PhysicalSnapshot
-  provider: DatabaseProvider
   module: string
   parse: SqlParser
 }
@@ -66,8 +64,8 @@ const functionNode = (
  * plpgsql граф не читає, тож функції тіла — явні ребра `requires`.
  */
 export function buildRebindUnits(input: RebindInput): SqlUnit[] {
-  const { contracts, physical, provider, module, parse } = input
-  if (!hasRightsFunctions(contracts, provider)) return []
+  const { contracts, physical, module, parse } = input
+  if (!hasRightsFunctions(contracts)) return []
   const rightsById = new Map(contracts.rights.map((c) => [c.objectId, c]))
   const F = RIGHTS_FUNCTIONS
   const units: SqlUnit[] = []
@@ -118,9 +116,7 @@ export function buildRebindUnits(input: RebindInput): SqlUnit[] {
         ),
         requires
       ),
-      ...executeGrants(`${relation(fn)}()`, [], provider).map((sql) =>
-        unit(sql)
-      ),
+      ...executeGrants(`${relation(fn)}()`, []).map((sql) => unit(sql)),
       unit(
         `CREATE TRIGGER ${q(carrierTriggerNames(table).rebind)} AFTER UPDATE ON ${relation(table)} FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION ${relation(fn)}();`
       )

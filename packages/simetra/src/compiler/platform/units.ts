@@ -7,7 +7,6 @@ import {
   SESSION_CLAIMS_SETTING,
   isObjectOrigin,
   PRINCIPAL_KEY_HASH_PATTERN,
-  type DatabaseProvider,
   type GrantPurpose,
   type IdentityNameSource,
   type IdentitySource,
@@ -48,18 +47,11 @@ import {
 /**
  * Призначення ролей, що кличуть функцію сесії: у політиці її виконує роль
  * запиту, тож їм потрібні `USAGE` схеми й `EXECUTE` функції поточного
- * користувача (спека користувачів §3). Сервісна роль сесії не має й отримує
- * `NULL`, а не помилку доступу. Роль команд кличе функції прав схеми
- * `simetra`, а ті — функцію поточного користувача (спека прав §5.1). Схему
- * від PostgREST ховає конфіг провайдера, а не відсутність `USAGE`; таблиці
+ * користувача (спека користувачів §3). Роль команд кличе функції прав схеми
+ * `simetra`, а ті — функцію поточного користувача (спека прав §5.1). Таблиці
  * схеми закриті відсутністю грантів.
  */
-const SESSION_ROLES: readonly GrantPurpose[] = [
-  "user",
-  "anonymous",
-  "service",
-  "command",
-]
+const SESSION_ROLES: readonly GrantPurpose[] = ["user", "anonymous", "command"]
 
 const IDENTITIES: QualifiedName = {
   schema: PLATFORM_SCHEMA,
@@ -77,7 +69,6 @@ const TRIGGERS = {
   provision: "simetra_provision_user",
   provisionConverted: "simetra_provision_converted_user",
   invalidate: "simetra_invalidate_user",
-  invalidateSoftDelete: "simetra_invalidate_user_soft_delete",
 } as const
 
 /**
@@ -107,7 +98,7 @@ export interface PlatformLayerInput {
   objects: readonly ParsedObject[]
   physical: PhysicalSnapshot
   contracts: Pick<Contracts, "users" | "membershipSources">
-  project: Pick<Project, "name" | "database" | "scopeKinds" | "principals">
+  project: Pick<Project, "name" | "scopeKinds" | "principals">
 }
 
 /**
@@ -127,8 +118,7 @@ export interface PlatformLayerInput {
  * й роль команд. Функції — plpgsql: тіла Postgres при створенні не
  * перевіряє, а порядок дають явні ребра `requires`.
  *
- * SQL провізії й недійсності один загальний над фактами `source`: новий
- * провайдер — новий запис `PROVIDER_IDENTITY_SOURCES`, а не новий SQL.
+ * SQL провізії й недійсності один загальний над фактами `source`.
  */
 export function buildPlatformUnits(
   input: PlatformLayerInput,
@@ -136,20 +126,19 @@ export function buildPlatformUnits(
   source: IdentitySource
 ): SqlUnit[] {
   const { users } = input.contracts
-  const { provider } = input.project.database
   // Outbox сигналів і порожність `RichText` — у кожному проєкті, незалежно
   // від «Користувачів».
-  const outbox = outboxUnits(input.project.name, provider, parse)
-  const richText = richTextEmptinessUnits(input.project.name, provider, parse)
+  const outbox = outboxUnits(input.project.name, parse)
+  const richText = richTextEmptinessUnits(input.project.name, parse)
   // Читач закріплення — лише з видами скоупу (Р-F1-2), але незалежно від
   // «Користувачів» і функції сесії: обгортка дослівного виду кличе його й у
   // проєкті без них.
   const pin = hasPinReader(input.project)
-    ? currentPinUnits(input.project.name, provider, parse)
+    ? currentPinUnits(input.project.name, parse)
     : []
   if (users === undefined) {
-    const subject = hasSessionUser(input.contracts, provider)
-      ? subjectUserUnits(input.project.name, provider, parse, source)
+    const subject = hasSessionUser(input.contracts)
+      ? subjectUserUnits(input.project.name, parse, source)
       : []
     return [...subject, ...pin, ...richText, ...outbox].sort((a, b) =>
       compareStrings(a.identity, b.identity)
@@ -202,10 +191,10 @@ export function buildPlatformUnits(
     },
   ]
   const units: SqlUnit[] = [
-    ...platformSchemaGrants(provider).map((sql) => unit(sql)),
+    ...platformSchemaGrants().map((sql) => unit(sql)),
     ...functions.flatMap(({ signature, fn, roles }) => [
       fn,
-      ...executeGrants(signature, roles, provider).map((grant) => unit(grant)),
+      ...executeGrants(signature, roles).map((grant) => unit(grant)),
     ]),
     ...triggers(source).map((sql) => unit(sql)),
     unit(kindLabelsView(input.objects, input.physical)),
@@ -224,7 +213,6 @@ export function buildPlatformUnits(
  */
 function subjectUserUnits(
   module: string,
-  provider: DatabaseProvider,
   parse: SqlParser,
   source: IdentitySource
 ): SqlUnit[] {
@@ -235,11 +223,7 @@ function subjectUserUnits(
   })
   return [
     unit(subjectUserFunction(source)),
-    ...executeGrants(
-      `${qualified(CURRENT_USER)}()`,
-      SESSION_ROLES,
-      provider
-    ).map(unit),
+    ...executeGrants(`${qualified(CURRENT_USER)}()`, SESSION_ROLES).map(unit),
   ].sort((a, b) => compareStrings(a.identity, b.identity))
 }
 
@@ -257,11 +241,7 @@ export function hasPinReader(project: Pick<Project, "scopeKinds">): boolean {
  * й ролі команд. Одиниця проєкту без власника-об'єкта, як `rich_text_is_empty`:
  * читач не залежить від «Користувачів».
  */
-function currentPinUnits(
-  module: string,
-  provider: DatabaseProvider,
-  parse: SqlParser
-): SqlUnit[] {
+function currentPinUnits(module: string, parse: SqlParser): SqlUnit[] {
   const unit = (sql: string): SqlUnit => ({
     ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
     module,
@@ -269,11 +249,9 @@ function currentPinUnits(
   })
   return [
     unit(currentPinFunction()),
-    ...executeGrants(
-      `${qualified(CURRENT_PIN_FUNCTION)}()`,
-      SESSION_ROLES,
-      provider
-    ).map(unit),
+    ...executeGrants(`${qualified(CURRENT_PIN_FUNCTION)}()`, SESSION_ROLES).map(
+      unit
+    ),
   ].sort((a, b) => compareStrings(a.identity, b.identity))
 }
 
@@ -316,11 +294,7 @@ function currentPinFunction(): string {
  * outbox: CHECK потрібен і без «Користувачів». `USAGE` схеми дає не вона, а
  * `platformSchemaGrants` чи стан застосування.
  */
-function richTextEmptinessUnits(
-  module: string,
-  provider: DatabaseProvider,
-  parse: SqlParser
-): SqlUnit[] {
+function richTextEmptinessUnits(module: string, parse: SqlParser): SqlUnit[] {
   const unit = (sql: string): SqlUnit => ({
     ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
     module,
@@ -330,8 +304,7 @@ function richTextEmptinessUnits(
     unit(richTextIsEmptyFunction()),
     ...executeGrants(
       `${qualified(RICH_TEXT_IS_EMPTY_FUNCTION)}(jsonb)`,
-      SESSION_ROLES,
-      provider
+      SESSION_ROLES
     ).map(unit),
   ].sort((a, b) => compareStrings(a.identity, b.identity))
 }
@@ -379,16 +352,14 @@ function richTextIsEmptyFunction(): string {
  * сама форма, в якій їх читає extract, тож зворотна генерація впізнає їх як
  * описані.
  */
-export function platformSchemaGrants(provider: DatabaseProvider): string[] {
+export function platformSchemaGrants(): string[] {
   const schema = quoteIdent(PLATFORM_SCHEMA)
   return [
     `REVOKE ALL ON SCHEMA ${schema} FROM PUBLIC;`,
-    ...SESSION_ROLES.flatMap((purpose) => {
-      const role = grantRole(purpose, provider)
-      return role === null
-        ? []
-        : [`GRANT USAGE ON SCHEMA ${schema} TO ${quoteIdent(role)};`]
-    }),
+    ...SESSION_ROLES.map(
+      (purpose) =>
+        `GRANT USAGE ON SCHEMA ${schema} TO ${quoteIdent(grantRole(purpose))};`
+    ),
   ]
 }
 
@@ -456,10 +427,7 @@ function serviceBranches(
   source: IdentitySource
 ): string[] {
   const user = (column: string) => `u.${quoteIdent(column)}`
-  const anonymous =
-    source.anonymousClaim === null
-      ? ""
-      : ` OR v_claims ->> ${sqlLiteral(source.anonymousClaim)} = 'true'`
+  const anonymous = ` OR v_claims ->> ${sqlLiteral(source.anonymousClaim)} = 'true'`
   const system: ServiceUserKind = "system"
   return [
     "  IF v_claims ? 'principal_key' AND v_claims ? 'system' THEN",
@@ -514,13 +482,9 @@ function subjectUserFunction(source: IdentitySource): string {
     "  v_subject text := v_claims ->> 'sub';",
     "BEGIN",
     ...SERVICE_CLAIMS_GUARD,
-    ...(source.anonymousClaim === null
-      ? []
-      : [
-          `  IF v_claims ->> ${sqlLiteral(source.anonymousClaim)} = 'true' THEN`,
-          "    RETURN NULL;",
-          "  END IF;",
-        ]),
+    `  IF v_claims ->> ${sqlLiteral(source.anonymousClaim)} = 'true' THEN`,
+    "    RETURN NULL;",
+    "  END IF;",
     `  IF v_subject ~ ${sqlLiteral(UUID_PATTERN)} THEN`,
     "    RETURN v_subject::uuid;",
     "  END IF;",
@@ -617,8 +581,8 @@ function onCreatedFunction(source: IdentitySource): string {
 }
 
 /**
- * Недійсність (спека користувачів §6): обліковий запис видалено фізично чи
- * м'яко — ідентичність зникає, користувач стає недійсним, але рядок лишається:
+ * Недійсність (спека користувачів §6): обліковий запис видалено —
+ * ідентичність зникає, користувач стає недійсним, але рядок лишається:
  * на нього посилаються авторство й дані застосунку.
  */
 function onRemovedFunction(
@@ -643,8 +607,8 @@ function onRemovedFunction(
 }
 
 /**
- * Реєстрація, конвертація анонімного входу, видалення й м'яке видалення
- * облікового запису. Конвертація — UPDATE того самого рядка, тож провізує її
+ * Реєстрація, конвертація анонімного входу й видалення облікового
+ * запису. Конвертація — UPDATE того самого рядка, тож провізує її
  * окремий тригер тією самою ідемпотентною функцією: джерела найменування
  * читаються на момент конвертації.
  */
@@ -656,10 +620,6 @@ function triggers(source: IdentitySource): string[] {
     source.anonymousColumn === undefined
       ? undefined
       : quoteIdent(source.anonymousColumn)
-  const deletedAt =
-    source.deletedAtColumn === undefined
-      ? undefined
-      : quoteIdent(source.deletedAtColumn)
   return [
     `CREATE TRIGGER ${TRIGGERS.provision} AFTER INSERT ON ${table} ${execute(ON_CREATED)}`,
     ...(anonymous === undefined
@@ -670,13 +630,6 @@ function triggers(source: IdentitySource): string[] {
             `EXECUTE FUNCTION ${qualified(ON_CREATED)}();`,
         ]),
     `CREATE TRIGGER ${TRIGGERS.invalidate} AFTER DELETE ON ${table} ${execute(ON_REMOVED)}`,
-    ...(deletedAt === undefined
-      ? []
-      : [
-          `CREATE TRIGGER ${TRIGGERS.invalidateSoftDelete} AFTER UPDATE OF ${deletedAt} ON ${table} ` +
-            `FOR EACH ROW WHEN (OLD.${deletedAt} IS NULL AND NEW.${deletedAt} IS NOT NULL) ` +
-            `EXECUTE FUNCTION ${qualified(ON_REMOVED)}();`,
-        ]),
   ]
 }
 

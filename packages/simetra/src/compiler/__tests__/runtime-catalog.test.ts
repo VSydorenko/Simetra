@@ -234,7 +234,6 @@ describe("buildRuntimeCatalog", () => {
   it("passes the T0 schema and carries the model hash", () => {
     expect(runtimeCatalogSchema.parse(catalog)).toEqual(catalog)
     expect(catalog.snapshotHash).toBe(model.hash)
-    expect(catalog.provider).toBe(model.project.database.provider)
   })
 
   it("is deterministic across compilations", async () => {
@@ -747,7 +746,7 @@ describe("buildRuntimeCatalog: signal", () => {
   it("Users is not a signal object once its boundary is generated", () => {
     // Передумова: без видимих користувачів межі «Користувачів» немає, і кейс
     // нічого б не доводив.
-    expect(hasVisibleUsers(model.contracts, "postgres")).toBe(true)
+    expect(hasVisibleUsers(model.contracts)).toBe(true)
     expect(objectOf("Users").signal).toBe(false)
   })
 
@@ -1230,7 +1229,7 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "0cddda98c750f5192c0d1d3ccffaee500c07ef5d024d1dcc0ea94fb76eb532a0"
+      "f0b2b0e56f3a3d4237ef51925b748d8f6af82a7dea5a4942fa8b189a24acc50b"
     )
   })
 })
@@ -1632,7 +1631,7 @@ describe("buildRuntimeCatalog: rights snapshot fields", () => {
   })
 
   it("rightsSnapshot is set when the project has rights functions", () => {
-    expect(hasRightsFunctions(model.contracts, "postgres")).toBe(true)
+    expect(hasRightsFunctions(model.contracts)).toBe(true)
     expect(catalog.rightsSnapshot).toBe(true)
   })
 

@@ -435,13 +435,11 @@ describe("sql.declaration-check-not-applied in the pipeline", () => {
   })
 
   // Мутація: повернути пропуск без `user`/`command` у `checkDeclaredGuards`
-  // (спека §5.2: судить кожну декларацію з `check`, зокрема `[]` і service).
+  // (спека §5.2: судить кожну декларацію з `check`, зокрема `[]`).
   it.each<{ callers: SqlFunctionDeclaration["callers"] }>([
     { callers: [] },
-    { callers: ["service"] },
     { callers: ["command"] },
-    { callers: ["command", "service"] },
-    { callers: ["user", "service"] },
+    { callers: ["user"] },
   ])(
     "callers $callers: a body without the guard is refused",
     async ({ callers }) => {
@@ -502,11 +500,11 @@ describe("sql.declaration-check-not-applied in the pipeline", () => {
     expect(await lineOf("\nBEGIN\nEND\n")).toMatchObject({ line: 3 })
   })
 
-  it("a function declared with the proven guard passes for service-only callers", async () => {
+  it("a function declared with the proven guard passes without callers", async () => {
     const { diagnostics } = await compile(
       files(
         "BEGIN PERFORM simetra.rights_require('read', 'task', p_row); END",
-        ["service"]
+        []
       )
     )
     expect(

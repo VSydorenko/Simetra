@@ -49,10 +49,9 @@ import { expandedProjection } from "../rights/functions"
 const PROVISION = "provisionPrincipal"
 const PRINCIPALS = { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 }
 
-/** Проєкт фікстури прав на профілі `postgres` з `principals` чи без нього. */
+/** Проєкт фікстури прав з `principals` чи без нього. */
 const project = (withPrincipals: boolean): Layer => ({
   [PROJECT_FILE]: {
-    database: { provider: "postgres" },
     ...(withPrincipals ? { principals: PRINCIPALS } : {}),
   },
 })
@@ -99,15 +98,11 @@ describe("principals.* compiler errors", () => {
     role: "users",
     scope: "none",
   }
-  const bare = (
-    provider: string,
-    files: Record<string, Record<string, unknown>>
-  ) =>
+  const bare = (files: Record<string, Record<string, unknown>>) =>
     compile(
       metaFiles({
         [PROJECT_FILE]: {
           name: "PrincipalsApp",
-          database: { provider },
           principals: PRINCIPALS,
         },
         ...files,
@@ -121,13 +116,13 @@ describe("principals.* compiler errors", () => {
   })
 
   it("requires role assignments when the project has Users alone", async () => {
-    expect(errors(await bare("postgres", { [USERS_FILE]: users }))).toEqual([
+    expect(errors(await bare({ [USERS_FILE]: users }))).toEqual([
       at("principals.rights-required"),
     ])
   })
 
   it("requires Users and role assignments in a project without both", async () => {
-    expect(errors(await bare("postgres", {}))).toEqual([
+    expect(errors(await bare({}))).toEqual([
       at("principals.rights-required"),
       at("principals.users-required"),
     ])
@@ -169,41 +164,25 @@ describe("principals.* compiler errors", () => {
 
   // Права без «Користувачів» мають і інші помилки: тест судить лише родину.
   it("requires Users in a project with role assignments", async () => {
-    const result = await bare("postgres", { ...SYSTEM_CATALOGS, ...SUPPORT })
+    const result = await bare({ ...SYSTEM_CATALOGS, ...SUPPORT })
     expect(principalCodes(result)).toEqual(["principals.users-required"])
   })
 
   // Без ролі таблиць прав немає (`rightsAdminTables`): системні довідники
   // самі призначень не дають.
   it("requires a role besides the system catalogs", async () => {
-    const result = await bare("postgres", {
+    const result = await bare({
       [USERS_FILE]: users,
       ...SYSTEM_CATALOGS,
     })
     expect(principalCodes(result)).toEqual(["principals.rights-required"])
   })
 
-  it("requires the postgres profile", async () => {
-    const result = await compileRights(
-      withRoles({
-        [PROJECT_FILE]: {
-          database: { provider: "supabase" },
-          principals: PRINCIPALS,
-        },
-      })
-    )
-    expect(errors(result)).toEqual([
-      at("principals.profile", { provider: "supabase" }),
-    ])
-  })
-
-  it("is silent on a complete postgres project and without the setting", async () => {
+  it("is silent on a complete project and without the setting", async () => {
     expect(errors(await compileRights(withRoles(ON)))).toEqual([])
     expect(
-      errors(await bare("supabase", {})).filter((d) =>
-        d.code.startsWith("principals.")
-      )
-    ).toHaveLength(3)
+      errors(await bare({})).filter((d) => d.code.startsWith("principals."))
+    ).toHaveLength(2)
     const off = await compileRights(withRoles())
     expect(
       off.diagnostics.filter((d) => d.code.startsWith("principals."))
@@ -454,16 +433,13 @@ describe("provisionPrincipal on Users of a single-tenant project", () => {
     files: Record<string, Record<string, unknown>> = {}
   ) => {
     const result = await compileRights(
-      singleTenantRights(
-        {
-          [PROJECT_FILE]: {
-            principals: PRINCIPALS,
-            ...(sources.length === 0 ? {} : { assignmentSources: sources }),
-          },
-          ...files,
+      singleTenantRights({
+        [PROJECT_FILE]: {
+          principals: PRINCIPALS,
+          ...(sources.length === 0 ? {} : { assignmentSources: sources }),
         },
-        "postgres"
-      )
+        ...files,
+      })
     )
     expect(errors(result)).toEqual([])
     return provisionHolders(buildRuntimeCatalog(result.model!))

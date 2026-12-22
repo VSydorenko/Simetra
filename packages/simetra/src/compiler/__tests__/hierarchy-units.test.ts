@@ -124,9 +124,7 @@ describe("buildHierarchyUnits", () => {
         .filter((u) => u.class === "grant")
         .map((u) => u.sql)
         .sort()
-    ).toEqual(
-      executeGrants("public.ticket_simetra_hierarchy()", [], "postgres").sort()
-    )
+    ).toEqual(executeGrants("public.ticket_simetra_hierarchy()", []).sort())
   })
 
   it("AFTER INSERT with a parent and AFTER UPDATE of the parent value, without OF", () => {

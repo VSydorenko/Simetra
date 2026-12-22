@@ -1,7 +1,4 @@
 import {
-  PROVIDER_API_ROLES,
-  PROVIDER_OWNER_ROLES,
-  type DatabaseProvider,
   type GrantPurpose,
   type Project,
   type SqlFunctionDeclaration,
@@ -140,14 +137,14 @@ export type StaticPlatformForm = Exclude<PlatformForm, "policyFunction">
  * Призначення `EXECUTE` кожної форми платформи: їх виводить генератор
  * (`buildFunctionExecuteUnits`), а перехід декларації у форму порівнює
  * з ними викликачів. Функцію множини кличе політика від імені запиту (ролі
- * користувача, сервісна й команд); обробник — тригер, функцію значень виміру
+ * користувача й команд); обробник — тригер, функцію значень виміру
  * — тіло `rights_dimension_values*` від власника, тож обом не потрібна жодна
  * роль API.
  */
 export const PLATFORM_FORM_PURPOSES: Readonly<
   Record<StaticPlatformForm, readonly GrantPurpose[]>
 > = {
-  setFunction: ["user", "service", "command"],
+  setFunction: ["user", "command"],
   subscriptionHandler: [],
   dimension: [],
 }
@@ -257,8 +254,7 @@ export function checkDeclarations(
  * Перевірку з `check` доводить запобіжник виклику (`guardOf`,
  * `sql/guard-of.ts`) після побудови контрактів прав, а не ця стадія. Роль без сесії перевірки користувача не має зовсім —
  * `sql.declaration-anonymous-definer`. Invoker-функція виконується з правами
- * викликача, тож її викликачі не судяться; лише `service` — теж: сервісна
- * роль не діє від імені користувача.
+ * викликача, тож її викликачі не судяться.
  */
 export function checkDeclaredCallers(
   declared: readonly DeclaredFunction[],
@@ -286,17 +282,6 @@ export function checkDeclaredCallers(
   })
 }
 
-/**
- * Схеми, типові привілеї яких на функції ставить сам провайдер від своєї
- * ролі-власника (керована `public` Supabase, платформна спека §6.9): такий ADP
- * — не SQL застосунку. ACL кожної функції там тримає похідний `REVOKE` від
- * `PUBLIC` і ролей API поза викликачами, тож майбутній функції він нічого не
- * відкриває.
- */
-export const PROVIDER_DEFAULT_PRIVILEGE_SCHEMAS: Readonly<
-  Record<DatabaseProvider, readonly string[]>
-> = { supabase: ["public"], postgres: [] }
-
 interface DefaultPrivilegesTree {
   options?: {
     DefElem?: {
@@ -323,18 +308,15 @@ interface DefaultPrivilegesTree {
  * `ON ROUTINES` у той самий `OBJECT_FUNCTION`) у SQL застосунку — помилка
  * `sql.default-privileges-execute` (спека декларацій функцій §5.1): він
  * дав би `EXECUTE` майбутнім функціям повз виведені гранти, а `EXECUTE`
- * виводить лише платформа. `REVOKE` лише звужує, тож не судиться. Виняток —
- * ADP ролі-власника провайдера в його керованій схемі
- * (`PROVIDER_DEFAULT_PRIVILEGE_SCHEMAS`) власнику й ролям API: без `FOR ROLE`
- * ADP діє для ролі, що застосовує схему, тобто для власника. Ключ класу ремонту: `schema` —
+ * виводить лише платформа. `REVOKE` лише звужує, тож не судиться. Винятку немає —
+ * зокрема й для ролі-власника в `public`. Ключ класу ремонту: `schema` —
  * схеми `IN SCHEMA` через кому (порожньо — глобальний ADP), `name` —
  * ідентичність одиниці ADP: вона несе й тип об'єктів, напрям, отримувачів і
  * привілеї, тож два різні ADP на ту саму схему й роль не зливаються в один
  * ключ, і мутація, що додала другий, — нова помилка класу.
  */
 export function checkDefaultPrivilegesExecute(
-  units: readonly VerbatimUnit[],
-  provider: DatabaseProvider
+  units: readonly VerbatimUnit[]
 ): Diagnostic[] {
   return units.flatMap((unit) => {
     const stmt = (
@@ -351,39 +333,6 @@ export function checkDefaultPrivilegesExecute(
         e?.defname === name ? (e.arg?.List?.items ?? []) : []
       )
     const schemas = items("schemas").map((i) => i.String?.sval ?? "")
-    // Роль поза `ROLESPEC_CSTRING` (`CURRENT_USER`…) — порожнє ім'я: не
-    // власник (fail-closed).
-    const roles = items("roles").map((i) =>
-      i.RoleSpec?.roletype === "ROLESPEC_CSTRING"
-        ? (i.RoleSpec.rolename ?? "")
-        : ""
-    )
-    const managed = PROVIDER_DEFAULT_PRIVILEGE_SCHEMAS[provider]
-    const owner = PROVIDER_OWNER_ROLES[provider]
-    // Отримувачі пресету — власник і ролі API: ACL кожної функції керованої
-    // схеми тримає похідний `REVOKE` від ролей API поза викликачами, тож ADP
-    // пресету майбутній функції нічого не відкриває. `checkDefinerReads`
-    // типових привілеїв не рахує (Р-980-3): роль API, як і роль команд, має
-    // `EXECUTE` лише через `PUBLIC` чи явний грант. Тому ADP ролі команд чи
-    // іншій ролі винятком не є, а на `postgres` керованих схем немає й
-    // винятку теж.
-    const presetRoles = new Set<string>([
-      owner,
-      ...Object.values(PROVIDER_API_ROLES[provider]).filter(
-        (role): role is string => typeof role === "string"
-      ),
-    ])
-    if (
-      schemas.length > 0 &&
-      schemas.every((schema) => managed.includes(schema)) &&
-      roles.every((role) => role === owner) &&
-      (stmt.action.grantees ?? []).every(
-        ({ RoleSpec: spec }) =>
-          spec?.roletype === "ROLESPEC_CSTRING" &&
-          presetRoles.has(spec.rolename ?? "")
-      )
-    )
-      return []
     return [
       diagnostic("sql.default-privileges-execute", unit.file, "", {
         schema: [...schemas].sort(compareStrings).join(","),

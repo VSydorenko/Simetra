@@ -50,7 +50,7 @@ export function taggedClusterSet(label: string): PostgresClusterSet {
     },
     template: testDatabaseName(`${label}_tpl`),
     database: testDatabaseName(label),
-    identity: PROVIDER_IDENTITY_SOURCES.postgres.table,
+    identity: PROVIDER_IDENTITY_SOURCES.table,
   }
 }
 
