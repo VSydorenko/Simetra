@@ -791,6 +791,11 @@ describe("useCardDraft — запис", () => {
     await flush()
     expect(draftState(o.c)).toBe("unknown")
     expect(status(o.c)).toBe(text("state.unknown"))
+    // Запис міг відбутися: тексту «спробуйте ще раз» тут немає.
+    expect(o.c.querySelector("[data-save-error]")?.textContent).toBe(
+      text("outcome.fateUnknown")
+    )
+    expect(button(o.c, "action.copyCode")).toBeDefined()
     click(o.c, "action.dismiss")
     expect(draftState(o.c)).toBe("idle")
     expect(input(o.c, "title")?.value).toBe("maybe")
@@ -1513,12 +1518,72 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
   it("без clipboard чи з його відмовою кнопка мовчки нічого не робить", async () => {
     vi.stubGlobal("navigator", {})
     const o = await refused({ code: "command.forbidden", fate: "not_applied" })
-    click(o.c, "action.copyCode")
-    vi.stubGlobal("navigator", {
-      clipboard: { writeText: () => Promise.reject(new Error("denied")) },
-    })
-    click(o.c, "action.copyCode")
+    const failures: unknown[] = []
+    const onError = (event: Event) => {
+      event.preventDefault()
+      failures.push(event)
+    }
+    const onRejection = (reason: unknown) => void failures.push(reason)
+    window.addEventListener("error", onError)
+    window.addEventListener("unhandledrejection", onError)
+    // jsdom події відхиленого проміса не шле: її дає лише Node.
+    process.on("unhandledRejection", onRejection)
+    try {
+      click(o.c, "action.copyCode")
+      vi.stubGlobal("navigator", {
+        clipboard: { writeText: () => Promise.reject(new Error("denied")) },
+      })
+      click(o.c, "action.copyCode")
+      await flush()
+      await new Promise((done) => setTimeout(done, 0))
+      expect(failures).toEqual([])
+    } finally {
+      window.removeEventListener("error", onError)
+      window.removeEventListener("unhandledrejection", onError)
+      process.off("unhandledRejection", onRejection)
+    }
+  })
+
+  // Рядок показує відмову запису поза карткою, а стан власної спроби чернетки
+  // називає `label` картки.
+  async function behindForeignRefusal() {
+    const o = await opened()
+    o.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
+    act(
+      () =>
+        void writerOf(o.runtime).update(
+          TASK,
+          K,
+          { notes: "other" },
+          { expectedVersion: versionOf(o) }
+        )
+    )
     await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("failed")
+    type(o.c, "title", "mine")
+    return o
+  }
+
+  it("власна спроба в дорозі за відмови поза карткою — «Saving…»", async () => {
+    const o = await behindForeignRefusal()
+    o.wire.hold = true
+    click(o.c, "action.save")
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("failed")
+    expect(draftState(o.c)).toBe("saving")
+    expect(status(o.c)).toBe(text("state.pending"))
+  })
+
+  it("власна спроба без відповіді за відмови поза карткою — unknown", async () => {
+    const o = await behindForeignRefusal()
+    o.wire.replies.push(new Error("network"))
+    click(o.c, "action.save")
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("failed")
+    expect(draftState(o.c)).toBe("unknown")
+    expect(status(o.c)).toBe(text("state.unknown"))
   })
 
   it("помилка читання — текст, код лише в data-error, кнопка поза живим регіоном", async () => {

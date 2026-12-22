@@ -727,6 +727,9 @@ describe("ListRow — стани мутації", () => {
       expect(stateOf(row)).toBe("hidden")
       expect(row.textContent).toBe(text("state.hidden"))
       expect(row.querySelector("[data-field]")).toBeNull()
+      const cell = row.querySelector('[role="gridcell"]')!
+      expect(cell.hasAttribute("title")).toBe(false)
+      expect(cell.hasAttribute("data-error")).toBe(false)
       // Ні значення, ні ціль посилання, ні код відмови — навіть в атрибутах.
       for (const secret of ["secret", "secret-ref", "secret.code"])
         expect(slot.outerHTML).not.toContain(secret)

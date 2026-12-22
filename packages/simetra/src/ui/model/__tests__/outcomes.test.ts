@@ -39,6 +39,26 @@ describe("таблиця наслідків", () => {
     })
   })
 
+  // Код обох випадків сам радить повторити: доля запису мусить його перекрити.
+  it.each([
+    ["unknown", "outcome.fateUnknown"],
+    ["applied", "outcome.fateApplied"],
+  ] as const)("fate %s старша за код → %s", (fate, expected) => {
+    const code = "command.unavailable" as const
+    expect(consequenceText({ code, reason: "r", fate })).toEqual({
+      key: expected,
+      params: { code, reason: "r" },
+    })
+  })
+
+  it("fate not_applied і помилка без fate (читання) — текст коду", () => {
+    const code = "command.unavailable" as const
+    expect(consequenceText({ code, fate: "not_applied" }).key).toBe(
+      "outcome.tryAgain"
+    )
+    expect(consequenceText({ code }).key).toBe("outcome.tryAgain")
+  })
+
   it("tabular-too-large має власний ключ, інша причина — ні", () => {
     const code = "command.invalid" as const
     expect(consequenceText({ code, reason: "tabular-too-large" }).key).toBe(

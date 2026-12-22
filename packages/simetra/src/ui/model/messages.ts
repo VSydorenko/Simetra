@@ -32,6 +32,10 @@ export const en = {
   "value.no": "No",
   "value.notInSlice": "Not shown in this slice",
   "app.updateRequired": "An app update is required",
+  "outcome.fateUnknown":
+    "It is not known whether the changes were saved. Check the data before you repeat this.",
+  "outcome.fateApplied":
+    "The changes were saved but could not be shown. Refresh the data and do not repeat this.",
   "outcome.forbidden": "You do not have permission to do this.",
   "outcome.unauthenticated": "Your session has ended. Sign in again.",
   "outcome.conflict":
@@ -100,6 +104,10 @@ export const uk: Record<MessageKey, string> = {
   "value.no": "Ні",
   "value.notInSlice": "Не показується в зрізі",
   "app.updateRequired": "Потрібне оновлення застосунку",
+  "outcome.fateUnknown":
+    "Невідомо, чи збережено зміни. Перевірте дані, перш ніж повторювати.",
+  "outcome.fateApplied":
+    "Зміни збережено, але показати їх не вдалося. Оновіть дані, не повторюйте.",
   "outcome.forbidden": "У вас немає права на цю дію.",
   "outcome.unauthenticated": "Сеанс завершився. Увійдіть знову.",
   "outcome.conflict":

@@ -336,13 +336,14 @@ interface CardStateEntry {
 /** What a card shows in each draft state: a new state needs its row here. */
 export const CARD_STATES = {
   idle: { items: ["save", "refresh"] },
+  // `label` називає картку й тоді, коли рядок показує іншу мутацію: відмова
+  // запису поза карткою старша за власну спробу чернетки.
   saving: { label: "pending", items: ["save", "refresh"] },
   failed: {
     label: "failed",
     items: ["save", "saveError", "refresh", "retry", "cancel"],
   },
   conflict: {
-    label: "conflict",
     unreadKey: "state.refreshing",
     items: ["save", "saveError", "refresh", "takeServer", "overwrite"],
   },
