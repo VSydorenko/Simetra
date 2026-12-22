@@ -4,49 +4,28 @@ import {
   STANDARD_ACTIONS,
   standardCommandId,
   TWO_WAY_ACTIONS,
+  type CatalogActionCommand,
   type CatalogEntry,
+  type CatalogHandlerCommand,
+  type CatalogObjectCommand,
+  type CatalogStandardCommand,
   type InterfaceCommand,
   type Presentation,
-  type StandardAction,
-  type StandardCommandOperation,
 } from "simetra/model"
 import type { SourceObject } from "../compile"
 import type { ResolvedReference } from "../stages/identity"
 
 /** Вигляд команди з декларації; відсутній ключ — декларація про це мовчить. */
 type CommandAppearance = Pick<
-  InterfaceCommand,
+  CatalogStandardCommand,
   "placement" | "title" | "icon" | "shortcut" | "confirm"
 >
 
-export interface StandardCommand {
-  id: string
-  operation: StandardCommandOperation
-  /** Лише в дії з двома напрямами: `true` ставить позначку. */
-  mark?: boolean
-  right: StandardAction
-}
-
-/** Стандартна команда з застосованою декларацією `standard`. */
-export type EffectiveStandardCommand = StandardCommand &
-  CommandAppearance & { removed?: true }
-
-export type ActionCommand = CommandAppearance & {
-  id: string
-  /** Id кастомної дії; її право й є правом команди. */
-  action: string
-}
-
-export type HandlerCommand = CommandAppearance & {
-  id: string
-  handler: string
-  /** Id кастомної дії або слово стандартної. */
-  requires?: string
-  writes?: boolean
-}
-
-export type ObjectCommand =
-  EffectiveStandardCommand | ActionCommand | HandlerCommand
+/** Стандартна команда без декларації `standard`. */
+export type StandardCommand = Omit<
+  CatalogStandardCommand,
+  "removed" | keyof CommandAppearance
+>
 
 /** Стандартні команди запису каталогу в порядку `OBJECT_OPERATIONS`. */
 export function standardCommands(
@@ -90,7 +69,7 @@ export function objectCommands(
   object: Pick<SourceObject, "id" | "data">,
   entry: Pick<CatalogEntry, "id" | "operationFacts"> | undefined,
   references: readonly ResolvedReference[]
-): ObjectCommand[] {
+): CatalogObjectCommand[] {
   const declared =
     (object.data as { presentation?: Presentation }).presentation?.commands ??
     []
@@ -98,7 +77,7 @@ export function objectCommands(
   // Адреса запису `standard` — синтетичний id, тож «команди немає» — це
   // просто id поза переліком.
   const overrides = new Map<string, InterfaceCommand>()
-  const own: (ActionCommand | HandlerCommand)[] = []
+  const own: (CatalogActionCommand | CatalogHandlerCommand)[] = []
 
   declared.forEach((command, index) => {
     if (command.standard !== undefined) {
@@ -144,7 +123,7 @@ export function objectCommands(
     })
   })
 
-  const effective = standard.map((command): EffectiveStandardCommand => {
+  const effective = standard.map((command): CatalogStandardCommand => {
     const override = overrides.get(command.id)
     if (override === undefined) return command
     return override.removed === undefined

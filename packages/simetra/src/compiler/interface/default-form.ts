@@ -1,53 +1,62 @@
 import {
+  FORM_THRESHOLD_DEFAULT,
   parseStandardElementId,
   relatedListId,
   type CatalogEntry,
+  type CatalogEntryAttribute,
+  type CatalogForm,
+  type CatalogFormElement,
+  type CatalogRelatedList,
 } from "simetra/model"
-import type { RelatedList } from "./related-lists"
 
-/** Елемент типової форми: елементи моделі адресовано id, а не іменами. */
-export type DefaultFormElement =
-  | { type: "field"; attribute: string }
-  | { type: "table"; section: string }
-  | { type: "relatedList"; id: string; object: string; attribute: string }
-
-export interface DefaultForm {
-  arrangement: "auto"
-  elements: DefaultFormElement[]
+/**
+ * Чи показує типова форма поле реквізиту; те саме правило — у каталозі
+ * елементів. Службовий реквізит людині не показують, а стандартне поле, якого
+ * не пише жодна команда, веде система.
+ */
+export function isFormField(
+  attribute: CatalogEntryAttribute
+): attribute is CatalogEntryAttribute & { id: string } {
+  const { id, service, insert, update } = attribute
+  if (id === undefined || service === true) return false
+  return parseStandardElementId(id) === undefined || insert || update
 }
 
 /**
  * Форма об'єкта, який її не оголошує: поля шапки в порядку каталогу, таблиця
  * на кожну табличну частину, далі пов'язані списки. `lists` — результат
- * `relatedLists` по всій моделі.
+ * `relatedLists` по всій моделі. Решта властивостей — типові значення
+ * `formSchema`.
  */
 export function defaultForm(
   entry: Pick<CatalogEntry, "id" | "attributes" | "tabularSections">,
-  lists: ReadonlyMap<string, readonly RelatedList[]>
-): DefaultForm {
-  const fields = entry.attributes.flatMap(
-    ({ id, service, insert, update }): DefaultFormElement[] => {
-      if (id === undefined || service === true) return []
-      // Стандартне поле, якого не пише жодна команда, веде система.
-      const standard = parseStandardElementId(id) !== undefined
-      if (standard && !insert && !update) return []
-      return [{ type: "field", attribute: id }]
-    }
-  )
+  lists: ReadonlyMap<string, readonly CatalogRelatedList[]>
+): CatalogForm {
   return {
     arrangement: "auto",
+    threshold: FORM_THRESHOLD_DEFAULT,
+    customizable: true,
     elements: [
-      ...fields,
-      ...entry.tabularSections.map((section): DefaultFormElement => ({
+      ...entry.attributes
+        .filter(isFormField)
+        .map(({ id }): CatalogFormElement => ({
+          type: "field",
+          attribute: id,
+          movable: true,
+        })),
+      ...entry.tabularSections.map((section): CatalogFormElement => ({
         type: "table",
         section: section.id,
+        children: [],
+        movable: true,
       })),
       ...(lists.get(entry.id) ?? []).map(
-        ({ object, attribute }): DefaultFormElement => ({
+        ({ object, attribute }): CatalogFormElement => ({
           type: "relatedList",
           id: relatedListId(attribute),
           object,
           attribute,
+          movable: true,
         })
       ),
     ],

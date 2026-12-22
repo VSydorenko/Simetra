@@ -1,10 +1,14 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { buildRuntimeCatalog, type CompiledModel } from "simetra/compiler"
-import type { RuntimeCatalog } from "simetra/model"
+import type {
+  CatalogFormElement,
+  CatalogRelatedList,
+  RuntimeCatalog,
+} from "simetra/model"
 // Внутрішні шви компілятора: з `simetra/compiler` навмисно не експортуються.
 import { objectEntity } from "../entity-fields"
-import { defaultForm, type DefaultFormElement } from "../interface/default-form"
-import { relatedLists, type RelatedList } from "../interface/related-lists"
+import { defaultForm } from "../interface/default-form"
+import { relatedLists } from "../interface/related-lists"
 import {
   PROJECT_FILE,
   adminRoles,
@@ -55,7 +59,7 @@ const files = () =>
 interface Built {
   model: CompiledModel
   runtime: RuntimeCatalog
-  lists: ReadonlyMap<string, readonly RelatedList[]>
+  lists: ReadonlyMap<string, readonly CatalogRelatedList[]>
 }
 
 async function build(): Promise<Built> {
@@ -89,9 +93,9 @@ const listsOf = (target: string) =>
 
 const formOf = (name: string) => defaultForm(entryOf(name), built.lists)
 
-const ofType = <T extends DefaultFormElement["type"]>(name: string, type: T) =>
+const ofType = <T extends CatalogFormElement["type"]>(name: string, type: T) =>
   formOf(name).elements.filter(
-    (e): e is Extract<DefaultFormElement, { type: T }> => e.type === type
+    (e): e is Extract<CatalogFormElement, { type: T }> => e.type === type
   )
 
 const fieldsOf = (name: string) =>
@@ -151,7 +155,11 @@ describe("defaultForm", () => {
 
   it("is automatic: fields, then tables, then related lists", () => {
     const form = formOf("Users")
-    expect(form.arrangement).toBe("auto")
+    expect(form).toMatchObject({
+      arrangement: "auto",
+      threshold: 4,
+      customizable: true,
+    })
     expect(form.elements.map((e) => e.type)).toEqual([
       "field",
       "field",
@@ -163,7 +171,12 @@ describe("defaultForm", () => {
   it("shows a standard tabular section as a table without columns", () => {
     const id = entryOf("OrgRoles").id
     expect(ofType("OrgRoles", "table")).toStrictEqual([
-      { type: "table", section: `${id}#delta` },
+      {
+        type: "table",
+        section: `${id}#delta`,
+        children: [],
+        movable: true,
+      },
     ])
   })
 
@@ -171,6 +184,7 @@ describe("defaultForm", () => {
     expect(formOf("Folder").elements).toContainEqual({
       type: "field",
       attribute: RELATED,
+      movable: true,
     })
     expect(ofType("Folder", "relatedList")).toStrictEqual([
       {
@@ -178,11 +192,13 @@ describe("defaultForm", () => {
         id: `${RELATED}#related`,
         object: FOLDER,
         attribute: RELATED,
+        movable: true,
       },
     ])
     expect(formOf("Folder").elements).toContainEqual({
       type: "field",
       attribute: HIDDEN,
+      movable: true,
     })
   })
 
@@ -193,6 +209,7 @@ describe("defaultForm", () => {
       id: `${contract}#related:owner`,
       object: contract,
       attribute: `${contract}#owner`,
+      movable: true,
     })
   })
 

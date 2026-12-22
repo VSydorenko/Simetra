@@ -1,18 +1,11 @@
 import {
   parseStandardElementId,
   type CatalogEntry,
+  type CatalogRelatedList,
   type MetadataRef,
 } from "simetra/model"
 import type { CompiledModel, SourceObject } from "../compile"
 import { objectEntity } from "../entity-fields"
-
-/** Пов'язаний список: об'єкт, що посилається, і його реквізит-посилання. */
-export interface RelatedList {
-  /** Id об'єкта, рядки якого показує список. */
-  object: string
-  /** Id реквізиту цього об'єкта, який посилається на ціль. */
-  attribute: string
-}
 
 const refKey = (ref: MetadataRef) => `${ref.kind}.${ref.name}`
 
@@ -26,10 +19,10 @@ const refKey = (ref: MetadataRef) => `${ref.kind}.${ref.name}`
 export function relatedLists(
   model: CompiledModel,
   entries: readonly Pick<CatalogEntry, "id" | "attributes">[]
-): ReadonlyMap<string, readonly RelatedList[]> {
+): ReadonlyMap<string, readonly CatalogRelatedList[]> {
   const entryById = new Map(entries.map((entry) => [entry.id, entry]))
   const idByRef = new Map(model.objects.map((o) => [refKey(o), o.id]))
-  const lists = new Map<string, RelatedList[]>()
+  const lists = new Map<string, CatalogRelatedList[]>()
 
   const addObject = (object: SourceObject) => {
     const entry = entryById.get(object.id)
