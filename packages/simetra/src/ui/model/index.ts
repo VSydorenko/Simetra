@@ -21,7 +21,6 @@ export {
   type CardDraftState,
   type CardWriteError,
   type DraftActions,
-  type DraftAttempt,
   type DraftEdit,
   type DraftFacts,
   type DraftStore,

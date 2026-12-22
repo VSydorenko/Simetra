@@ -435,6 +435,20 @@ describe("переходи чернетки", () => {
     })
   })
 
+  it("мітка спроби стану чернетки не показує, а чужа мітка нічого не міняє", () => {
+    const store = edited()
+    store.sent()
+    const attempt = store.attempt()
+    expect(Reflect.ownKeys(attempt)).toEqual([])
+    const other = edited()
+    other.sent()
+    const before = store.getState()
+    store.confirmed(other.attempt(), 6)
+    expect(store.getState()).toBe(before)
+    store.confirmed(attempt, 6)
+    expect(store.view(factsOver(rowAt(6))).dirty).toBe(false)
+  })
+
   it("знімок сховища стабільний, а слухач чує лише зміну", () => {
     const store = createDraftStore()
     edit(store, "title", "old", 5)

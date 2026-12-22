@@ -148,9 +148,6 @@ export interface DraftWrite {
   readonly expectedVersion: number
 }
 
-/** A mark of a sent attempt for {@link DraftStore.confirmed}: which edits it carries. */
-export type DraftAttempt = Pick<Draft, "generation" | "sent">
-
 /** Holds the edits of one draft; a transition is applied at once: the next call sees it. */
 export interface DraftStore {
   /** An opaque snapshot, stable between transitions; read the draft through {@link view}. */
@@ -163,13 +160,18 @@ export interface DraftStore {
   edit(edit: DraftEdit): void
   /** An attempt leaves with every edit made so far; `undefined` — the draft has no base, nothing leaves. */
   sent(): DraftWrite | undefined
-  /** The mark of the last attempt; a `retry` of the core carries the same edits, so it takes the same mark. */
-  attempt(): DraftAttempt
+  /**
+   * An opaque mark of the last attempt for {@link confirmed}: which edits it
+   * carries. A `retry` of the core carries the same edits, so it takes the
+   * mark of the attempt it repeats.
+   */
+  attempt(): object
   /**
    * An attempt succeeded: drops the edits it carried. `version` is the one of
-   * the confirmed row, when the answer carried it.
+   * the confirmed row, when the answer carried it. A mark of another store
+   * changes nothing.
    */
-  confirmed(attempt: DraftAttempt, version: number | undefined): void
+  confirmed(attempt: object, version: number | undefined): void
   /** «Overwrite»: the user accepted the shown server row as the new base. */
   rebase(version: number): void
   /** Drops every edit; an answer to an older attempt is ignored from now on. */
@@ -180,6 +182,8 @@ export interface DraftStore {
 export function createDraftStore(): DraftStore {
   let draft = freshDraft(0)
   const listeners = new Set<() => void>()
+  // Ревізії спроби — поза міткою: форма стану чернетки не контракт (Р-475а-2б).
+  const attempts = new WeakMap<object, Pick<Draft, "generation" | "sent">>()
   const apply = (event: DraftEvent) => {
     const next = reduceDraft(draft, event)
     if (next === draft) return
@@ -200,9 +204,16 @@ export function createDraftStore(): DraftStore {
       apply({ type: "sent" })
       return { values: draftValues(draft), expectedVersion: base }
     },
-    attempt: () => ({ generation: draft.generation, sent: draft.sent }),
-    confirmed: ({ generation, sent }, version) =>
-      apply({ type: "confirmed", generation, sent, version }),
+    attempt() {
+      const mark = Object.freeze({})
+      attempts.set(mark, { generation: draft.generation, sent: draft.sent })
+      return mark
+    },
+    confirmed(attempt, version) {
+      const carried = attempts.get(attempt)
+      if (carried !== undefined)
+        apply({ type: "confirmed", ...carried, version })
+    },
     rebase: (version) => apply({ type: "rebase", version }),
     reset: () => apply({ type: "reset" }),
   }
