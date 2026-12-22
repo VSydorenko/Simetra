@@ -283,7 +283,9 @@ describe("fitParts: групи не ріжуться", () => {
       HASH
     )
     expect(budget.fit(0, groupsOf(3 * MIB))).toBe("accept")
-    expect(budget.fit(1, groupsOf(MIB, 3))).toBe("overflow")
+    // Кожна група дрібна: префікс у залишок умістився б, тож тест бачить
+    // обрізання.
+    expect(budget.fit(1, groupsOf(MIB / 4, 8))).toBe("overflow")
     const out = budget.finish(EPOCH, new Map())
     expect(out).toMatchObject({
       items: [
