@@ -233,11 +233,13 @@ describe("simetra", () => {
     }
   })
 
-  it("declares react, react-dom, react-virtual, react-router, centrifuge, the MCP SDK and eslint as the only peers, all optional", async () => {
+  it("declares react, react-dom, react-virtual, react-router, Base UI, Lucide, centrifuge, the MCP SDK and eslint as the only peers, all optional", async () => {
     const m = await readPackedManifest(tarballs.simetra)
     expect(m.peerDependencies).toEqual({
       // Точна версія (Р-F4-8): адаптер спирається на опції SDK саме 2.4.0
       "@modelcontextprotocol/server": "2.4.0",
+      "@base-ui/react": "^1.10.0",
+      "lucide-react": "^1.95.0",
       centrifuge: "^5.8.0",
       eslint: "^10.14.0",
       "@tanstack/react-router": "^1.170.46",
@@ -250,7 +252,7 @@ describe("simetra", () => {
       Object.values(
         m.peerDependenciesMeta as Record<string, { optional?: boolean }>
       ).map((v) => v.optional)
-    ).toEqual([true, true, true, true, true, true, true])
+    ).toEqual([true, true, true, true, true, true, true, true, true])
     expect(Object.keys(m.peerDependenciesMeta as object).sort()).toEqual(
       Object.keys(m.peerDependencies as object).sort()
     )
@@ -582,6 +584,8 @@ describe("simetra/data", () => {
           p !== "@tanstack/react-router" && p !== "centrifuge" && p !== "eslint"
       ),
       "simetra/data/react",
+      // Субшляхи peer-а названо поіменно: лише ті, що є в переліку T5
+      "@base-ui/react/button",
       // Межа ярусів дозволяє T5 імпортувати вниз; T0 залежить лише від `zod`,
       // а план вимагає кодек T0 (каталог клієнта) у хостах.
       "simetra/model",
@@ -592,6 +596,7 @@ describe("simetra/data", () => {
       ...(await packedSources(tarballs.simetra, "dist/ui/", ".js")).values(),
     ].flatMap(bareSpecifiers)
     expect(specifiers).toContain("@tanstack/react-virtual")
+    expect(specifiers).toContain("@base-ui/react/button")
     expect(specifiers).toContain("simetra/ui/model")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
   })

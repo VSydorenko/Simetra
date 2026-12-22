@@ -63,6 +63,10 @@ const T5_REFUSED = [
   "@tanstack/react-form",
   "@tanstack/react-virtual-core",
   "react-dom/client",
+  "@base-ui/react",
+  "@base-ui/react/input",
+  "@base-ui/react/select",
+  "lucide-react/dynamic",
   "zod",
   "pg",
   "centrifuge",
@@ -949,6 +953,8 @@ describe("tier zones", () => {
     it.each([
       "react",
       "@tanstack/react-virtual",
+      "@base-ui/react/button",
+      "lucide-react",
       "simetra/model",
       "simetra/data",
       "simetra/data/react",
@@ -1090,17 +1096,20 @@ describe("tier zones", () => {
       }
     })
 
-    it.each(["react", "simetra/data/react", "@tanstack/react-virtual"])(
-      "refuses %s with the model message",
-      async (spec) => {
-        for (const file of [inside, nested]) {
-          const msgs = await purity(importOf(spec), file)
-          expect(msgs, file).toHaveLength(1)
-          expect(msgs[0]).toContain("t5.model-import")
-          expect(msgs[0]).toContain(`'${spec}'`)
-        }
+    it.each([
+      "react",
+      "simetra/data/react",
+      "@tanstack/react-virtual",
+      "@base-ui/react/button",
+      "lucide-react",
+    ])("refuses %s with the model message", async (spec) => {
+      for (const file of [inside, nested]) {
+        const msgs = await purity(importOf(spec), file)
+        expect(msgs, file).toHaveLength(1)
+        expect(msgs[0]).toContain("t5.model-import")
+        expect(msgs[0]).toContain(`'${spec}'`)
       }
-    )
+    })
 
     // Зона моделі не повторює заборон решти T5 (пізніший блок flat config
     // замінює опції правила), тож кожну мусить покривати її власний перелік.

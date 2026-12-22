@@ -249,6 +249,8 @@ function dataPurity(kind) {
 const T5_IMPORTS = [
   "react",
   "@tanstack/react-virtual",
+  "@base-ui/react/button",
+  "lucide-react",
   "simetra/model",
   "simetra/data",
   "simetra/data/react",
