@@ -262,7 +262,7 @@ describe("the data of the table", () => {
     [
       /journal/,
       /live/,
-      ["DP", "DP<R"],
+      ["DP"],
       "the scope of the start is known: `markedSince` asks its pair through the same `barred` as the write-back",
     ],
     [

@@ -810,6 +810,8 @@ export const CELLS: readonly Cell[] = [
   ]),
   ...of("journal", "live", [
     [[], "given", GIVEN],
+    // Скоуп старту — дозволена пара, тож заборонену пару відповіді тут не питають.
+    [["DP<R"], "skipped denied", NOTHING, { ...moved, divergence: 24 }],
     ...each(KEY, "skipped marked", NOTHING),
     // Відповідь уже в T: пару старту судить лише журнал.
     [[], "given", GIVEN, moved],
