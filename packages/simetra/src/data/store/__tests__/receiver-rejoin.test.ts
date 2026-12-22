@@ -16,6 +16,7 @@ import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import { createFakeSource } from "../testing/fake-source"
 import { coreInternals } from "../core"
 import { QUIET_MS, REJOIN_JITTER_MS } from "../receiver"
+import { DISCARD_PAUSE_MS } from "../session"
 import { failurePause } from "../subsets"
 import { DEFAULT_CORE_LIMITS, type Key, type ViewSpec } from "../types"
 import {
@@ -202,6 +203,87 @@ describe("the rejoin wave", () => {
     h.core.setVisible(full, true)
     await settle()
     expect(rowReads(from)).toHaveLength(1)
+  })
+
+  // Рядок 28 §5.14 спеки ядра: сигнал чекає паузи збоїв, дія користувача — ні.
+  it.each(["the end of the pause", "refresh()"] as const)(
+    "a wave in the failure pause of a view reads it only at %s, in one read",
+    async (by) => {
+      const h = await open(full)
+      const rowReads = (from: number) =>
+        h.fake.log.filter((r) => r.request >= from && r.query).length
+      h.fake.mode = "manual"
+      void h.core.revalidate(TASK, { visibleOnly: true })
+      await settle()
+      h.fake.take(0).fail("command.unavailable")
+      h.fake.mode = "auto"
+      await settle()
+      const pause = failurePause(1, DEFAULT_CORE_LIMITS.revalidateIntervalMs)
+      expect(pause).toBeGreaterThan(REJOIN_JITTER_MS)
+      const from = h.fake.requests.length
+      h.log.length = 0
+      h.transport.join(channel, false)
+      await advance(REJOIN_JITTER_MS)
+      // Хвиля спрацювала: `version` і `rights` пішли, вигляд чекає паузи.
+      expect(requestsSince(h, from)).toEqual([2])
+      expect(rowReads(from)).toBe(0)
+      expect(h.handle.getSnapshot().staleComposition).toBe(true)
+      // Сплеск рахує вигляди, яким хвиля поставила вимогу, у її мить.
+      expect(h.log).toContainEqual({
+        kind: "revalidate-burst",
+        objects: 1,
+        views: 1,
+      })
+      if (by === "refresh()") h.handle.refresh()
+      else {
+        await advance(pause - REJOIN_JITTER_MS - 1)
+        expect(rowReads(from)).toBe(0)
+        await advance(1)
+      }
+      await settle()
+      expect(rowReads(from)).toBe(1)
+      expect(h.handle.getSnapshot()).toMatchObject({ status: "ready" })
+      expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
+    }
+  )
+
+  // Пауза відкинутих відповідей: без неї у вимозі хвиля читала б вигляд
+  // одразу, доки база відповідає з покинутої епохи.
+  it("a wave in the pause of discarded answers waits for its end: one read per pause, no error", async () => {
+    const [abandoned, current] = ["a".repeat(64), "b".repeat(64)]
+    const h = await open(full, 3, undefined, abandoned)
+    const rowReads = (from: number) =>
+      h.fake.log.filter((r) => r.request >= from && r.query).length
+    // Перемикання епохи й перечитування, що доводить рядки нової.
+    h.fake.epoch = current
+    h.handle.refresh()
+    await settle()
+    await advance(DEFAULT_CORE_LIMITS.revalidateIntervalMs)
+    expect(h.inspect.versionEpochs()).toMatchObject({ current, discards: 0 })
+    const statuses: string[] = []
+    h.handle.subscribe(() => statuses.push(h.handle.getSnapshot().status))
+    h.fake.epoch = abandoned
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    const from = h.fake.requests.length
+    // Хвиля без розкиду спрацьовує посеред паузи.
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    h.transport.join(channel, false)
+    await settle()
+    await advance(0)
+    expect(requestsSince(h, from)).toEqual([2])
+    await advance(DISCARD_PAUSE_MS - 1)
+    expect(rowReads(from)).toBe(0)
+    await advance(1)
+    expect(rowReads(from)).toBe(1)
+    h.fake.epoch = current
+    await advance(2 * DISCARD_PAUSE_MS - 1)
+    expect(rowReads(from)).toBe(1)
+    await advance(1)
+    expect(rowReads(from)).toBe(2)
+    expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
+    expect(statuses).not.toContain("error")
   })
 
   // Знімок показує вимогу за видимістю: перехід її змінює й без запису.

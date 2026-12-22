@@ -726,7 +726,7 @@ const INVENTORY: readonly Root[] = [
   [at("subsets.ts"), "loadMore"], // P1, P2, P3
   [at("core.ts"), "runDue"], // R1
   [at("core.ts"), "reconcile"], // R2, R5, R6
-  [at("writer.ts"), "revalidate"], // R2, R4, R8
+  [at("writer.ts"), "revalidate"], // R2, R8
   [at("core.ts"), "revalidate"], // R7
   [at("core.ts"), "fireWave"], // R4
   [at("core.ts"), "endHydration"], // R5
