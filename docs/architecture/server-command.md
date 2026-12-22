@@ -409,10 +409,9 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 - **Версії «до»** — поле `previousVersions` результату: масив за позиціями
   операцій, на кожній — версія, яку рядок мав до операції. Що саме є «до» —
   [posting.md](posting.md) «Версія «до»»; опис поля — JSDoc `CommandResult`.
-- `null` у `previousVersions` стоїть рівно на `create`, `issueInvitation`,
-  `provisionPrincipal`, `issuePrincipalKey` і `revokePrincipalKey`; решта дій дає
-  ціле число. Перелік закритий і живе в одному місці T0
-  (`packages/simetra/src/model/runtime/envelope.ts`). `provisionPrincipal` на
+- `null` у `previousVersions` стоїть рівно на діях закритого переліку
+  `ACTIONS_WITHOUT_PREVIOUS_VERSION` (`packages/simetra/src/model/runtime/envelope.ts`);
+  решта дій дає ціле число. `provisionPrincipal` на
   рівні скоупу рядок має, але `null` тут — свідомий виняток: його ядро версії
   «до» не дає, а черга T4 цієї дії не виконує.
 - `previousVersions` є лише в результаті: у `changes`, сигнали, журнал платформи

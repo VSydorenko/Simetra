@@ -1112,6 +1112,8 @@ describe("command transaction", () => {
       [ID, 2],
       [OTHER, 3],
     ])
+    // Зайва позиція відкоченої спроби дала б відмову схеми вже після `COMMIT`.
+    expect(result.previousVersions).toEqual([null, null])
   })
 
   it("destroys the connection when ROLLBACK fails", async () => {
