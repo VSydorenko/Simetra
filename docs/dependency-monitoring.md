@@ -152,8 +152,9 @@ WebSocket Node з токенами порту `simetra/server/signals`. Producti
 
 Необов'язкові peer пакета `simetra` (ADR-0196); точні піни в його
 `devDependencies` і в `dependencies` шаблону, збіг тримають групи версій
-syncpack. Імпортуються лише субшляхи й імена з `T5_IMPORTS`
-(`packages/simetra/eslint.tier-zones.js`).
+syncpack. Імпортуються лише входи з `T5_IMPORTS`
+(`packages/simetra/eslint.tier-zones.js`); іконки беруться поіменно — це
+домовленість, лінт її не тримає.
 
 На оновленні Base UI звірити: вимкнена кнопка з `focusableWhenDisabled` лишає
 фокус і не надсилає форму (`packages/simetra/src/ui/primitives/__tests__/button.test.ts`).

@@ -76,6 +76,11 @@ test("a component with shadcn names takes the base colours", async ({
     expect(expected).not.toBe(TRANSPARENT)
     expect(await style(page, element, property)).toBe(expected)
   }
+  // Очікуване читається з тієї самої сторінки: тема Tailwind, старша за нашу,
+  // звела б бренд і поверхню наведення в один колір, і збіг лишився б зеленим
+  expect(await style(page, "#primary", "background-color")).not.toBe(
+    await style(page, "#accent", "background-color")
+  )
   // Контроль: без стилів платформи в тих самих імен значень немає
   await load(page, LAYERS, TAILWIND)
   expect(await style(page, "#primary", "background-color")).toBe(TRANSPARENT)

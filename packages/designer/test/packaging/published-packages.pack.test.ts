@@ -239,7 +239,7 @@ describe("simetra", () => {
       // Точна версія (Р-F4-8): адаптер спирається на опції SDK саме 2.4.0
       "@modelcontextprotocol/server": "2.4.0",
       "@base-ui/react": "^1.10.0",
-      "lucide-react": "^1.95.0",
+      "lucide-react": "^1.94.0",
       centrifuge: "^5.8.0",
       eslint: "^10.14.0",
       "@tanstack/react-router": "^1.170.46",
