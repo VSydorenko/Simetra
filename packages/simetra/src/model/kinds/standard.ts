@@ -207,7 +207,7 @@ export type ReferenceRole =
   | "presentation.sort"
   /** Реквізит шапки в `groupBy` списку чи варіанта. */
   | "presentation.groupBy"
-  /** Дія (стандартна чи кастомна) команди інтерфейсу — `action`. */
+  /** Кастомна дія команди інтерфейсу — `action`. */
   | "presentation.commandAction"
   /** Дія, яку вимагає команда з обробником — `requires`. */
   | "presentation.commandRequires"
