@@ -1753,7 +1753,6 @@ export async function revalidateViews(
       // Повтор R18: вимога, що лишилась, бо прохід стартував раніше за e, і яку
       // ніхто інший не прочитає; на прихованій вкладці його відкладає шлюз.
       const again = settleTarget(entry.s, flight, outcome, failure, {
-        readFailed: entry.failure !== undefined,
         ...(entry.report === undefined ? {} : { report: entry.report }),
         ...(outcome === "applied"
           ? { covered: ctx.registry.covered(entry.s) }

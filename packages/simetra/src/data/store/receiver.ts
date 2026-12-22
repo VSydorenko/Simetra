@@ -1151,7 +1151,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
             return
           for (const s of subsetsOf(writer, entry.job.o))
             settleTarget(s, flight, outcome, failure, {
-              readFailed: true,
               unconfirmedSince: since,
             })
         },

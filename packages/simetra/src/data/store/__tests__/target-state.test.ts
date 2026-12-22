@@ -341,7 +341,6 @@ describe("TargetState: політ осів — доказ, строк, місц�
       settle({
         outcome: "failed",
         evidence: undefined,
-        applyFailed: true,
         sectionRead: 12,
       })
     )
@@ -645,22 +644,22 @@ describe("TargetState: політ осів — доказ, строк, місц�
     }
   })
 
-  it("збій застосування відповіді паузи збоїв не рахує, збій читання — рахує з часом старту", () => {
-    const base = createTargetState()
-    const failed = (over: Partial<SettleInput>) =>
-      settleFlight(
-        base,
-        settle({
-          outcome: "failed",
-          evidence: undefined,
-          startedAt: 77,
-          ...over,
-        })
-      )
-    expect(failed({ applyFailed: true }).failures).toBe(0)
-    expect(failed({ applyFailed: true, flight: "reread" }).failures).toBe(0)
-    expect(failed({})).toMatchObject({ failures: 1, failedAt: 77 })
-  })
+  it.each(["load", "reread"] as const)(
+    "збій польоту %s рахує паузу збоїв з часом старту",
+    (flight) => {
+      expect(
+        settleFlight(
+          createTargetState(),
+          settle({
+            flight,
+            outcome: "failed",
+            evidence: undefined,
+            startedAt: 77,
+          })
+        )
+      ).toMatchObject({ failures: 1, failedAt: 77 })
+    }
+  )
 
   it("дефект самотесту знімає вимогу без доказу; робочий шлях — ні", () => {
     const s = withReqs(composition(5), behind(5))

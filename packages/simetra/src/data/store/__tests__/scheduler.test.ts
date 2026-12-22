@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import type { CommandErrorCode } from "simetra/model"
+import { coreInternals } from "../core"
 import { createScheduler } from "../scheduler"
 import { DISCARDS_MAX } from "../session"
 import type { CoreLimits, ViewSpec } from "../types"
@@ -113,6 +114,24 @@ function breakServer(
     return true
   }
   return moments
+}
+
+/**
+ * Перші `times` відповідей не застосовуються: запис рядка кидає. Число збоїв
+ * обмежене, щоб мутація «паузи немає» падала на твердженні, а не крутила
+ * цикл до таймауту.
+ */
+function breakApply(h: CoreHarness, times: number) {
+  const { ops } = coreInternals(h.core)
+  const put = ops.put.bind(ops)
+  let left = times
+  vi.spyOn(ops, "put").mockImplementation((...args) => {
+    if (left > 0) {
+      left--
+      throw new Error("the answer does not apply")
+    }
+    return put(...args)
+  })
 }
 
 const readsAt = (h: CoreHarness) => h.fake.log.length
@@ -380,6 +399,43 @@ describe("scheduler: the pause after a failure", () => {
     h.fake.hold = undefined
     h.core.resume()
     await advance(I)
+    expect(view.getSnapshot().status).toBe("ready")
+  })
+
+  // Рядок 27 §5.14: збій застосування — збій читання, а не привід читати знову
+  // одразу.
+  it("an answer that does not apply counts the failure pause: the shown view is read at 60, 66 and 78 s", async () => {
+    const h = build()
+    const { view } = await loadedTask(h)
+    const base = readsAt(h)
+    breakApply(h, 2)
+    await advance(I)
+    expect(view.getSnapshot().status).toBe("error")
+    expect(readsAt(h) - base).toBe(1)
+    await advance(5_999)
+    expect(readsAt(h) - base).toBe(1)
+    await advance(1)
+    expect(view.getSnapshot().status).toBe("error")
+    expect(readsAt(h) - base).toBe(2)
+    await advance(11_999)
+    expect(readsAt(h) - base).toBe(2)
+    await advance(1)
+    expect(readsAt(h) - base).toBe(3)
+    expect(view.getSnapshot().status).toBe("ready")
+  })
+
+  it("the answer of the first load does not apply: the load is repeated after the pause, without a user action", async () => {
+    const h = build()
+    breakApply(h, 1)
+    const view = h.core.view(taskKeys(1, 2))
+    watch(view)
+    await settle()
+    expect(view.getSnapshot().status).toBe("error")
+    expect(readsAt(h)).toBe(1)
+    await advance(5_999)
+    expect(readsAt(h)).toBe(1)
+    await advance(1)
+    expect(readsAt(h)).toBe(2)
     expect(view.getSnapshot().status).toBe("ready")
   })
 

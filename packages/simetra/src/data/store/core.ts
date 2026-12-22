@@ -2941,7 +2941,6 @@ export function createCore(options: {
           entry.outcome === "discarded-by-epoch" ? "discard" : "apply",
         settleTarget: (settled, result, _evidence, failure) => {
           settleTarget(target, settled, result, failure, {
-            readFailed: false,
             settledAt: now(),
           })
         },

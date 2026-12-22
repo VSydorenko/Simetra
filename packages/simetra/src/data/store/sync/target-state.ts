@@ -405,8 +405,6 @@ export interface SettleInput {
   readonly epoch?: number
   /** Монотонний годинник на старті польоту (строк, пауза збоїв). */
   readonly startedAt: number
-  /** Збій став у застосуванні відповіді, а не в читанні: паузи збоїв не рахує. */
-  readonly applyFailed?: boolean
   /** Ревізія шапки на старті: є в завантаження картки чи ТЧ. */
   readonly headerRevision?: number
   /**
@@ -636,9 +634,8 @@ export function settleFlight(
       }
   }
 
-  // Строк: успіх рухає його; збій читання рахує паузу збоїв за правилом виду
-  // з часом старту (`main`: `failedAt = startedAt`). Збій застосування
-  // відповіді паузи не рахує.
+  // Строк: успіх рухає його; збій читання чи застосування відповіді рахує
+  // паузу збоїв за правилом виду з часом старту.
   if (applied && rules.successMovesDeadline)
     next = {
       ...next,
@@ -646,11 +643,7 @@ export function settleFlight(
       failures: 0,
       failedAt: undefined,
     }
-  if (
-    input.outcome === "failed" &&
-    input.applyFailed !== true &&
-    rules.failureCounts === "always"
-  )
+  if (input.outcome === "failed" && rules.failureCounts === "always")
     next = { ...next, failures: next.failures + 1, failedAt: input.startedAt }
 
   return withRevision(state, next)

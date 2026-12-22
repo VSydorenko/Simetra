@@ -374,8 +374,6 @@ export function settleTarget(
   outcome: SettleOutcome,
   failure: { readonly error: unknown } | undefined,
   context: {
-    /** Збій самого читання, а не дефект застосування: лише він рахує паузу. */
-    readonly readFailed: boolean
     /** Потрібна лише сторінці: системне перечитування вкладку не судить. */
     readonly tabHidden?: () => boolean
     /** Звіт запису кроку 5 (епоха читання ТЧ, яку взяло сховище). */
@@ -403,9 +401,7 @@ export function settleTarget(
   // лише ознаки реєстру (`loaded`, `status`, `error`, банери).
   // Час старту потрібен лише тому осіданню, що рухає строк чи паузу збоїв.
   const counts = (applied: boolean) =>
-    applied
-      ? rules.successMovesDeadline
-      : context.readFailed && rules.failureCounts === "always"
+    applied ? rules.successMovesDeadline : rules.failureCounts === "always"
   // Вхід переходу, а не сам перехід: поле запису присвоюється лише прямим
   // результатом виклику переходу (страж).
   // Строк `rights` — мить відправки частини: її пише спроба польоту, і
@@ -435,7 +431,6 @@ export function settleTarget(
       (counts(applied)
         ? required(flight.startedAt, "its start time")
         : (flight.startedAt ?? 0)),
-    applyFailed: !context.readFailed,
     ...(context.report?.sectionRead === undefined
       ? {}
       : { sectionRead: context.report.sectionRead }),
@@ -503,8 +498,8 @@ export function settleTarget(
     return !required(context.tabHidden, "its tab check")()
   }
   if (outcome === "failed" && failure !== undefined) {
-    // Паузу збоїв рахує лише збій самого читання (для завантаження — вже
-    // завантаженого вигляду): дефект застосування її не веде.
+    // Збій застосування — теж збій читання (рядок 27 §5.14 спеки ядра): без
+    // паузи вигляд читався б поспіль, доки відповідь не застосовується.
     s.targetState = settleFlight(s.targetState, settle(false))
     s.status = "error"
     s.error = errorOf(failure.error)
@@ -665,7 +660,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       applyFailed: (_e, error) => ctx.log({ kind: "listener-failed", error }),
       settleTarget: (f, outcome, _evidence, failure) => {
         const again = settleTarget(s, f, outcome, failure, {
-          readFailed: entry.failure !== undefined,
           tabHidden: ctx.tabHidden,
           ...(entry.report === undefined ? {} : { report: entry.report }),
           ...(outcome === "applied" ? { covered: coveredBy(s) } : {}),
