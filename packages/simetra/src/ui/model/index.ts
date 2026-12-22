@@ -11,6 +11,14 @@ export {
   type ConsequenceText,
 } from "./outcomes"
 export {
+  atRisk,
+  exitAnswer,
+  type ExitAnswer,
+  type ExitFacts,
+  type ExitKind,
+  type ExitRisk,
+} from "./exit"
+export {
   resolveText,
   resolveTitle,
   type TextOptions,

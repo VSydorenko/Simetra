@@ -268,8 +268,13 @@ const NO_ACTIONS: DraftActions = {
 /** What a card may show and do now, by its draft and {@link DraftFacts}. */
 export interface DraftView {
   readonly state: CardDraftState
-  /** The draft holds edits; a host blocks navigation meanwhile. */
+  /** The draft holds edits. */
   readonly dirty: boolean
+  /**
+   * The draft holds edits that no own write in flight carries: made after it
+   * left, or without one. Known while the row is `hidden` too.
+   */
+  readonly unsent: boolean
   /**
    * The confirmed version the draft is based on: the row version when the
    * draft started. `expectedVersion` of a save; it moves only with an own
@@ -332,7 +337,9 @@ export interface DraftView {
  * збережених полів (тоді посилання зникає); відмова поза журналом (`refused`,
  * `dropped`) — `failed`.
  */
-function mutationState(status: ShownMutation | undefined): CardDraftState {
+export function mutationState(
+  status: ShownMutation | undefined
+): CardDraftState {
   if (status === undefined) return "idle"
   switch (status.state) {
     case "queued":
@@ -389,6 +396,12 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
   const edited = new Set(purged ? [] : Object.keys(draft.fields))
   const dirty = edited.size > 0
   const { base } = draft
+  // Правки несе лише власна спроба в дорозі й лише до посланої ревізії:
+  // чужий запис рядка й спроба, що осіла відмовою, їх не несуть.
+  const carried = mutationState(own) === "saving" ? draft.sent : 0
+  const unsent =
+    !purged &&
+    Object.values(draft.fields).some(({ revision }) => revision > carried)
   // Охорона кожного нового запису чернетки. `editable` уже несе `removed`,
   // `hidden`, застарілий рядок і несумісний клієнт; кодек лишається фактом
   // самої чернетки.
@@ -409,6 +422,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
   return {
     state,
     dirty,
+    unsent,
     base: shown === undefined ? undefined : base,
     shown,
     values:

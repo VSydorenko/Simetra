@@ -122,6 +122,7 @@ describe("вигляд чернетки — єдина перевірка пок
       ...NOTHING,
       state: "hidden",
       dirty: true,
+      unsent: true,
       edited: new Set(["title", "notes"]),
       canCancel: true,
       actions: { cancel: noop },
@@ -148,6 +149,7 @@ describe("вигляд чернетки — єдина перевірка пок
       ...NOTHING,
       state: "purged",
       dirty: false,
+      unsent: false,
       edited: new Set(),
       actions: { cancel: noop },
     })
@@ -161,6 +163,7 @@ describe("вигляд чернетки — єдина перевірка пок
       ...NOTHING,
       state: "conflict",
       dirty: true,
+      unsent: true,
       edited: new Set(["title"]),
       canCancel: true,
       actions: { cancel: noop },
