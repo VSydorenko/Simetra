@@ -145,7 +145,7 @@ interface Allowed {
 }
 
 /** The own mutation the draft shows: its status, or the row's mutation. */
-type Shown = MutationStatus | RowMutation
+type ShownMutation = MutationStatus | RowMutation
 
 /**
  * The draft state by the status of its own mutation: a success is `saving`
@@ -153,7 +153,7 @@ type Shown = MutationStatus | RowMutation
  * a refusal the user acted on elsewhere is `idle`; a refusal outside the
  * journal (`refused`, `dropped`) is `failed`.
  */
-function draftState(status: Shown | undefined): CardDraftState {
+function draftState(status: ShownMutation | undefined): CardDraftState {
   if (status === undefined) return "idle"
   switch (status.state) {
     case "queued":
@@ -174,7 +174,7 @@ function draftState(status: Shown | undefined): CardDraftState {
  * code (ADR-0138, ЗП-1). Its own `retry` is the core's answer; a refusal
  * outside the journal has no mutation to repeat, so the draft sends anew.
  */
-function offersRetry(status: Shown | undefined): boolean {
+function offersRetry(status: ShownMutation | undefined): boolean {
   if (status === undefined) return false
   if ("retry" in status) return status.retry !== undefined
   return status.state === "refused" || status.state === "dropped"
@@ -217,14 +217,14 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   // Без власного посилання (картку перемонтовано) — відмова мутації рядка з
   // того самого журналу (`row.mutation`, Е3): інакше вона лишилась би на
   // рядку без дій і тримала б місце в журналі. Схований рядок її теж несе.
-  const status: Shown | undefined =
+  const status: ShownMutation | undefined =
     useMutation(mutation) ??
     (row !== undefined && row.state !== "removed" && "mutation" in row
       ? row.mutation
       : undefined)
   const latest = useRef(card)
   latest.current = card
-  const own = useRef<Shown | undefined>(status)
+  const own = useRef<ShownMutation | undefined>(status)
   own.current = status
   const allowed = useRef<Allowed>({
     save: false,
@@ -331,9 +331,9 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
 
   const retry = useCallback(() => {
     if (!allowed.current.retry) return
-    const shown = own.current
+    const held = own.current
     const retried =
-      shown !== undefined && "retry" in shown ? shown.retry : undefined
+      held !== undefined && "retry" in held ? held.retry : undefined
     if (retried !== undefined) {
       const next = retried()
       if (next !== undefined) track(next, meta.current.sent)
@@ -346,16 +346,16 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   }, [track, send])
 
   const cancel = useCallback(() => {
-    const shown = own.current
+    const held = own.current
     const cancelled =
-      shown !== undefined && "cancel" in shown ? shown.cancel : undefined
+      held !== undefined && "cancel" in held ? held.cancel : undefined
     reset()
     cancelled?.()
   }, [reset])
 
   const dismiss = useCallback(() => {
-    const shown = own.current
-    if (shown !== undefined && "dismiss" in shown) shown.dismiss()
+    const held = own.current
+    if (held !== undefined && "dismiss" in held) held.dismiss()
   }, [])
 
   const edited = useMemo(() => new Set(Object.keys(draft)), [draft])
