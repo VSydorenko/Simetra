@@ -71,10 +71,10 @@ const within = (record: object, allowed: ReadonlySet<string>): boolean =>
  * unknown object UUID; for `run` — a missing or different `kernelHash` of any
  * operation's object, a column outside the insert or update list of the action
  * (`expectedValues` of an update included), an unknown section id; for a query
- * part of `read` — a filter, sort or `include` column outside the regular
- * and lazy read lists (pair type columns excluded: a read never names them),
+ * part of `read` — a filter, sort, group, sum or `include` column outside the
+ * regular and lazy read lists (pair type columns excluded: a read never names them),
  * an unknown section id; for a register read part — an unknown register
- * UUID, virtual table or recorder document UUID, a filter or sort column
+ * UUID, virtual table or recorder document UUID, a filter, sort, group or sum column
  * outside the columns of its source. Returns `command.stale-client` with the request's object (or
  * register) UUID, or `undefined` when compatible; one incompatible operation
  * refuses the whole batch, a read part refuses only itself. Never throws on
@@ -167,6 +167,8 @@ type QueryShape = Partial<{
   tabularSections: true | string[]
   where: Filter
   orderBy: { attribute: string }[]
+  groupBy: { attribute: string }[]
+  sum: string[]
   include: string[]
 }>
 
@@ -200,10 +202,14 @@ function filterColumns(filter: Filter, out: string[]): string[] {
 }
 
 /** Колонки, які запит називає за ціллю: спільні для об'єкта й регістра. */
-function namedColumns(query: Pick<QueryShape, "where" | "orderBy">): string[] {
+function namedColumns(
+  query: Pick<QueryShape, "where" | "orderBy" | "groupBy" | "sum">
+): string[] {
   return [
     ...(query.where === undefined ? [] : filterColumns(query.where, [])),
     ...(query.orderBy ?? []).map((item) => item.attribute),
+    ...(query.groupBy ?? []).map((item) => item.attribute),
+    ...(query.sum ?? []),
   ]
 }
 
@@ -246,7 +252,8 @@ function checkRead(
 /**
  * Звірка читання регістра (client-data «Звірка сумісності й контракт сесії») —
  * як об'єктна: невідомий UUID регістра, невідома віртуальна таблиця (як
- * невідома ТЧ) чи колонка фільтра або сортування поза колонками джерела —
+ * невідома ТЧ) чи колонка фільтра, сортування, групи або суми поза колонками
+ * джерела —
  * `command.stale-client` з UUID регістра. Колонку мітки пари запит не називає:
  * пару адресує її `column`.
  */

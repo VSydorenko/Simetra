@@ -782,6 +782,12 @@ describe("wire schemas", () => {
       { object: OBJECT_ID, id: ID, tabularSections: ["lines"] },
     ],
     ["a list without a limit", false, { object: OBJECT_ID, where }],
+    [
+      "groups",
+      true,
+      { object: OBJECT_ID, where, groupBy: [{ attribute: "a" }], sum: ["b"] },
+    ],
+    ["groups of a reference", false, { object: REF, groupBy: [] }],
   ])("wireReadQuerySchema: %s", (_, ok, value) => {
     expect(wireReadQuerySchema.safeParse(value).success).toBe(ok)
   })
@@ -846,6 +852,7 @@ describe("wire schemas", () => {
       "a card with named sections",
       { object: OBJECT_ID, id: ID, tabularSections: [SECTION_ID] },
     ],
+    ["groups", { object: OBJECT_ID, groupBy: [] }],
   ])("wireReadQuerySchema: known on %s is known-form", (_, query) => {
     const parsed = wireReadQuerySchema.safeParse({ ...query, known: KNOWN })
     const [issue] = parsed.error?.issues ?? []
@@ -912,6 +919,18 @@ describe("wire schemas", () => {
       ["movements page", page("movements")],
       ["movements count", { register: REG, source: "movements", count: true }],
       [
+        "groups of a source with a recorder by UUID",
+        {
+          register: REG,
+          source: {
+            virtualTable: "balance",
+            recorder: { object: OBJECT_ID, id: ID },
+          },
+          groupBy: [{ attribute: "item_id" }],
+          sum: ["qty"],
+        },
+      ],
+      [
         "balance with a recorder by UUID",
         page({
           virtualTable: "balance",
@@ -972,6 +991,7 @@ describe("wire schemas", () => {
     it.each<[string, Record<string, unknown>]>([
       ["a page", page("movements")],
       ["a count", { register: REG, source: "movements", count: true }],
+      ["groups", { register: REG, source: "movements", groupBy: [] }],
     ])("refuses known on %s with known-form", (_, query) => {
       const parsed = wireReadQuerySchema.safeParse({ ...query, known: KNOWN })
       const [issue] = parsed.error?.issues ?? []

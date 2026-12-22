@@ -1003,6 +1003,8 @@ type QueryShape = Partial<{
   tabularSections: true | string[]
   where: Filter
   orderBy: { attribute: string }[]
+  groupBy: { attribute: string }[]
+  sum: string[]
   include: string[]
 }>
 
@@ -1016,6 +1018,8 @@ type RegisterShape = {
   source: SourceShape
   where?: Filter
   orderBy?: { attribute: string }[]
+  groupBy?: { attribute: string }[]
+  sum?: string[]
 }
 
 /** Колонки джерела регістра; `undefined` — віртуальної таблиці немає. */
@@ -1026,9 +1030,9 @@ function sourceColumns(
   return registerSource(register, source)?.columns
 }
 
-/** `where` і `orderBy` мапляться за колонками цілі; решта запиту — як є. */
+/** Імена умов, порядку й груп мапляться за колонками цілі; решта — як є. */
 function mapConditions(
-  query: Pick<QueryShape, "where" | "orderBy">,
+  query: Pick<QueryShape, "where" | "orderBy" | "groupBy" | "sum">,
   target: ReadTarget,
   way: ReadWay,
   out: Row
@@ -1043,6 +1047,18 @@ function mapConditions(
         way.column(target, item.attribute, `orderBy.${i}.attribute`)
       ),
     }))
+  }
+  if (query.groupBy !== undefined) {
+    out.groupBy = query.groupBy.map((item, i) => ({
+      attribute: way.columnOut(
+        way.column(target, item.attribute, `groupBy.${i}.attribute`)
+      ),
+    }))
+  }
+  if (query.sum !== undefined) {
+    out.sum = query.sum.map((name, i) =>
+      way.columnOut(way.column(target, name, `sum.${i}`))
+    )
   }
 }
 
@@ -1119,11 +1135,11 @@ function readQueryMap(
 
 /**
  * Maps a logical read query to its wire form (T4): the object becomes its
- * UUID, names in `where`, `orderBy` and `include` physical columns, sections
- * their ids. Condition values: a version becomes integer text, an
- * enumeration its label, a pair `{ type: <target label>, id }`, a `bigint`
- * integer text; the rest stays as is. A register read maps its register and
- * `source.recorder.object` to UUIDs and the names of `where` and `orderBy` to
+ * UUID, names in `where`, `orderBy`, `include`, `groupBy` and `sum` physical
+ * columns, sections their ids. Condition values: a version becomes integer
+ * text, an enumeration its label, a pair `{ type: <target label>, id }`, a
+ * `bigint` integer text; the rest stays as is. A register read maps its
+ * register and `source.recorder.object` to UUIDs and its attribute names to
  * the columns of its source; the moment parameters pass as they are. A name
  * outside the catalog (a register or virtual table too) and an
  * untranslatable value are `invalid` with the logical path of the node, as
@@ -1287,12 +1303,6 @@ function queryTarget(
   return { entry, section }
 }
 
-/** Імена реквізитів груп у запиті, яких форми запиту ще не несуть у типі. */
-type GroupsShape = {
-  groupBy?: readonly { attribute: string }[]
-  sum?: readonly string[]
-}
-
 /**
  * Реквізити ключа й сум запиту за логічними іменами цілі (шапка об'єкта чи
  * джерело регістра); одні для обох напрямків кодека.
@@ -1305,12 +1315,14 @@ function groupAttributes(
   keys: readonly CatalogEntryAttribute[]
   sums: readonly CatalogEntryAttribute[]
 } {
+  // Групи у відповідь на іншу форму — дефект того, хто відповів.
+  if (!("groupBy" in query)) throw fail("groupBy")
   // Форма груп не приймає `tabularSection`, тож ціль об'єкта — лише шапка.
   const attributes =
     "register" in query
       ? registerRowColumns(index, query, fail)
       : queryTarget(index, query, fail).entry.attributes
-  const { groupBy = [], sum = [] } = query as GroupsShape
+  const { groupBy, sum = [] } = query
   const named = (field: string, names: readonly string[]) =>
     names.map((name) => {
       const attribute = attributes.find((a) => a.name === name)

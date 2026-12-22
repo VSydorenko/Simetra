@@ -188,6 +188,21 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
         limit: 10,
       },
     ],
+    [
+      "groups of movements by a pair with sums",
+      {
+        register: STOCK,
+        source: "movements",
+        groupBy: [{ attribute: "recorder" }],
+        sum: ["count"],
+      },
+      {
+        register: REGISTER_ID,
+        source: "movements",
+        groupBy: [{ attribute: "recorder_id" }],
+        sum: ["cnt"],
+      },
+    ],
   ])("round-trips: %s", (_name, logical, wire) => {
     expect(ok(readQueryToWire(index, logical))).toEqual(wire)
     expect(ok(readQueryFromWire(index, wire))).toEqual(logical)
@@ -251,6 +266,25 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
         limit: 1,
       },
       "orderBy.1.attribute",
+    ],
+    [
+      "a column outside the source in groupBy",
+      {
+        register: STOCK,
+        source: { virtualTable: "balance" },
+        groupBy: [{ attribute: "org" }, { attribute: "recorder" }],
+      },
+      "groupBy.1.attribute",
+    ],
+    [
+      "a column outside the source in sum",
+      {
+        register: STOCK,
+        source: "movements",
+        groupBy: [],
+        sum: ["hours", "countClosing"],
+      },
+      "sum.1",
     ],
     [
       "a recorder document outside the catalog",
@@ -383,13 +417,12 @@ describe("register read result: readResultToWire / readResultFromWire", () => {
     expect(readResultToWire(index, query, { rows })).toEqual({ rows: [wire] })
   })
 
-  // Форми `groupBy` у схемі запиту ще немає, тож запит — приведенням.
-  const groups = {
+  const groups: ServerReadQuery = {
     register: STOCK,
     source: "movements",
     groupBy: [{ attribute: "recorder" }],
     sum: ["hours", "count"],
-  } as unknown as ServerReadQuery
+  }
   const wireGroup = (sum: Record<string, string | null>) => ({
     groups: [
       {

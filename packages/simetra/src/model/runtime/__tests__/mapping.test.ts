@@ -909,6 +909,26 @@ describe("readQueryToWire / readQueryFromWire", () => {
         count: true,
       },
     ],
+    [
+      "groups: a pair by its id column, an enumeration, a sum",
+      {
+        object: TASK,
+        where: { attribute: "status", op: "eq", value: "Open" },
+        groupBy: [{ attribute: "subject" }, { attribute: "title" }],
+        sum: ["amount"],
+      },
+      {
+        object: OBJECT_ID,
+        where: { attribute: "status", op: "eq", value: "open" },
+        groupBy: [{ attribute: "subject_id" }, { attribute: "title_col" }],
+        sum: ["amount_col"],
+      },
+    ],
+    [
+      "the total of an empty groupBy",
+      { object: TASK, groupBy: [] },
+      { object: OBJECT_ID, groupBy: [] },
+    ],
   ])("maps %s both ways", (_, logical, wire, back) => {
     expect(readQueryToWire(readIndex, logical)).toEqual({
       ok: true,
@@ -994,6 +1014,16 @@ describe("readQueryToWire / readQueryFromWire", () => {
       },
       { object: OBJECT_ID, column: "__proto__" },
     ],
+    [
+      "a groupBy column",
+      { object: OBJECT_ID, groupBy: [{ attribute: "nope" }] },
+      { object: OBJECT_ID, column: "nope" },
+    ],
+    [
+      "a sum column",
+      { object: OBJECT_ID, groupBy: [], sum: ["nope"] },
+      { object: OBJECT_ID, column: "nope" },
+    ],
   ])("readQueryFromWire: %s is unknown", (_, wire, unknown) => {
     expect(readQueryFromWire(readIndex, wire)).toEqual({ ok: false, unknown })
   })
@@ -1057,6 +1087,19 @@ describe("readQueryToWire / readQueryFromWire", () => {
         limit: 1,
       },
       "where.attribute",
+    ],
+    [
+      "a groupBy attribute",
+      {
+        object: TASK,
+        groupBy: [{ attribute: "title" }, { attribute: "nope" }],
+      },
+      "groupBy.1.attribute",
+    ],
+    [
+      "a sum name",
+      { object: TASK, groupBy: [], sum: ["amount", "nope"] },
+      "sum.1",
     ],
   ])("readQueryToWire: %s is invalid at its path", (_, query, path) => {
     expect(readQueryToWire(readIndex, query)).toEqual({
@@ -1492,8 +1535,9 @@ describe("readResultToWire / readResultFromWire: known markers", () => {
 })
 
 // Форми `groupBy` і `sum` у схемі запиту ще немає, тож запит — приведенням.
-const grouped = (fields: object) =>
-  ({ object: TASK, ...fields }) as unknown as ServerReadQuery
+const grouped = (
+  fields: Omit<Extract<ReadQuery, { groupBy: unknown }>, "object">
+): ServerReadQuery => ({ object: TASK, ...fields })
 const by = (...names: string[]) => names.map((attribute) => ({ attribute }))
 
 describe("group read result: readResultToWire / readResultFromWire", () => {
@@ -1613,6 +1657,15 @@ describe("group read result: readResultToWire / readResultFromWire", () => {
   ])("refuses to encode %s", (_, broken) => {
     const value = { groups: [{ ...group, ...broken }] }
     expect(() => readResultToWire(index, query, value)).toThrow(WireEncodeError)
+  })
+
+  it("throws for groups in the answer to a query without groupBy", () => {
+    const list: ReadQuery = { object: TASK, limit: 1 }
+    const value = { groups: [{ key: {}, count: 0 }] }
+    expect(() => readResultToWire(index, list, value)).toThrow(WireEncodeError)
+    expect(() => readResultFromWire(index, list, value)).toThrow(
+      WireDecodeError
+    )
   })
 
   it("throws for a name the target has not", () => {

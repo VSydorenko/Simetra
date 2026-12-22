@@ -7,4 +7,8 @@ describe("LIMIT_REASONS", () => {
   it("names the refusal of an unread base with the wire string base-unread", () => {
     expect(LIMIT_REASONS.baseUnread).toBe("base-unread")
   })
+
+  it("names the refusal of too many groups with the wire string too-many-groups", () => {
+    expect(LIMIT_REASONS.tooManyGroups).toBe("too-many-groups")
+  })
 })
