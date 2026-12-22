@@ -155,7 +155,8 @@ const CLASSES: readonly {
       LAZY.includes(v.field) &&
       !(v.source?.shown === true && metBy(v) !== undefined) &&
       v.mark !== undefined &&
-      (v.source?.outlived?.at ?? -1) >= v.mark.at,
+      (v.source?.outlived?.at ?? -1) >= v.mark.at &&
+      !certain(v),
   },
 ]
 
@@ -209,6 +210,12 @@ describe("no violation outside the rows of the report", () => {
         let journal: MarkJournal | undefined
         const { random } = Math
         if (!searchOracles) Math.random = seededRandom()
+        // Ключ створення обирає кошик горизонту: випадковий міняв би й знахідки.
+        let made = 0
+        const ids = vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
+          const tail = String(++made).padStart(12, "0")
+          return `a0000000-0000-4000-8000-${tail}`
+        })
         const write = name === "write" ? { beforeWrite } : undefined
         const signals = name !== "rights"
         try {
@@ -234,6 +241,7 @@ describe("no violation outside the rows of the report", () => {
           held.reads?.stop()
           held.core?.close("disposed")
           Math.random = random
+          ids.mockRestore()
         }
       }
       type Run = [Step[], boolean, Profile, boolean]
