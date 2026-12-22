@@ -104,7 +104,7 @@ describe("вигляд чернетки — єдина перевірка пок
       refusedDraft().view(factsOver(row, { own: failedAt("title") }))
     ).toMatchObject({
       state: "failed",
-      dirty: true,
+      edited: new Set(["title", "notes"]),
       shown: row,
       values: { title: "secret", notes: "secret too long" },
       base: 5,
@@ -121,7 +121,6 @@ describe("вигляд чернетки — єдина перевірка пок
     expect(view).toEqual({
       ...NOTHING,
       state: "hidden",
-      dirty: true,
       unsent: true,
       edited: new Set(["title", "notes"]),
       canCancel: true,
@@ -148,7 +147,6 @@ describe("вигляд чернетки — єдина перевірка пок
     expect(refusedDraft().view(facts)).toEqual({
       ...NOTHING,
       state: "purged",
-      dirty: false,
       unsent: false,
       edited: new Set(),
       actions: { cancel: noop },
@@ -162,7 +160,6 @@ describe("вигляд чернетки — єдина перевірка пок
     expect(store.view(factsOver(undefined, { own: conflict }))).toEqual({
       ...NOTHING,
       state: "conflict",
-      dirty: true,
       unsent: true,
       edited: new Set(["title"]),
       canCancel: true,
@@ -383,7 +380,6 @@ describe("один запис чернетки", () => {
     edit(store, "title", "other", 5)
     edit(store, "title", row.values.title, 5)
     expect(store.view(factsOver(row))).toMatchObject({
-      dirty: true,
       edited: new Set(["title"]),
       canSave: true,
     })
@@ -431,7 +427,7 @@ describe("переходи чернетки", () => {
     const row = rowAt(8)
     expect(store.view(factsOver(row))).toMatchObject({
       state: "idle",
-      dirty: false,
+      edited: new Set(),
       values: row.values,
       base: undefined,
       fieldErrors: {},
@@ -449,7 +445,7 @@ describe("переходи чернетки", () => {
     store.confirmed(other.attempt(), 6)
     expect(store.getState()).toBe(before)
     store.confirmed(attempt, 6)
-    expect(store.view(factsOver(rowAt(6))).dirty).toBe(false)
+    expect(store.view(factsOver(rowAt(6))).edited).toEqual(new Set())
   })
 
   it("знімок сховища стабільний, а слухач чує лише зміну", () => {

@@ -74,7 +74,7 @@ describe("useCardDraft — сховище чернетки", () => {
       { values: { title: "second", notes: "added" } },
     ])
     // Послано все, тож успіх лишає чисту чернетку.
-    expect(o.draft.current).toMatchObject({ state: "idle", dirty: false })
+    expect(o.draft.current).toMatchObject({ state: "idle", edited: new Set() })
   })
 
   it("purged скидає чернетку й без перемонтування: рядок, що повернувся, правок не має", async () => {
@@ -84,7 +84,7 @@ describe("useCardDraft — сховище чернетки", () => {
     o.rerender({ status: "purged" })
     expect(o.draft.current.state).toBe("purged")
     o.rerender({})
-    expect(o.draft.current).toMatchObject({ state: "idle", dirty: false })
+    expect(o.draft.current).toMatchObject({ state: "idle", edited: new Set() })
     expect(o.draft.current.values).toMatchObject({ title: "t1" })
   })
 
@@ -107,7 +107,7 @@ describe("useCardDraft — сховище чернетки", () => {
     })
     // Відповідь справді дійшла: рядок уже нової версії, а база стара.
     expect(o.draft.current.shown?.version).toBeGreaterThan(base!)
-    expect(o.draft.current).toMatchObject({ dirty: true, base })
+    expect(o.draft.current).toMatchObject({ edited: new Set(["title"]), base })
     expect(o.draft.current.values).toMatchObject({ title: "new" })
   })
 
@@ -131,8 +131,11 @@ describe("useCardDraft — сховище чернетки", () => {
       { values: { title: "first" } },
       { values: { title: "first" } },
     ])
-    const { shown, values, dirty, base: moved, state } = o.draft.current
-    expect({ state, dirty }).toEqual({ state: "idle", dirty: true })
+    const { shown, values, edited, base: moved, state } = o.draft.current
+    expect({ state, edited }).toEqual({
+      state: "idle",
+      edited: new Set(["title"]),
+    })
     expect(values).toMatchObject({ title: "later" })
     // Підтверджено стару правку, і база — версія саме цього успіху.
     expect(shown?.values).toMatchObject({ title: "first" })
@@ -160,7 +163,10 @@ describe("useCardDraft — сховище чернетки", () => {
       o.draft.current.save()
     })
     expect(o.sent()).toEqual([])
-    expect(o.draft.current).toMatchObject({ state: "idle", dirty: true })
+    expect(o.draft.current).toMatchObject({
+      state: "idle",
+      edited: new Set(["title"]),
+    })
   })
 
   it("чиста чернетка: правка й save в одній події — запис іде", async () => {
@@ -191,7 +197,7 @@ describe("useCardDraft — сховище чернетки", () => {
     })
     await acted(() => o.wire.release())
     expect(o.sent()).toHaveLength(1)
-    expect(o.draft.current).toMatchObject({ state: "idle", dirty: false })
+    expect(o.draft.current).toMatchObject({ state: "idle", edited: new Set() })
   })
 
   it("cancel у saving і в unknown правок не чіпає; dismiss знімає лише показ", async () => {
@@ -214,7 +220,7 @@ describe("useCardDraft — сховище чернетки", () => {
     expect(o.draft.current).toMatchObject({
       state: "unknown",
       canCancel: false,
-      dirty: true,
+      edited: new Set(["title"]),
       values: { title: "again" },
     })
     act(() => o.draft.current.dismiss())

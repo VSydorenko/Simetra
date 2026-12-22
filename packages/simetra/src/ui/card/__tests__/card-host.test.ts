@@ -597,7 +597,7 @@ describe("CardHost — показ", () => {
 })
 
 describe("useCardDraft — запис", () => {
-  it("«Зберегти» шле лише змінені атрибути з expectedVersion = база; dirty блокує навігацію", async () => {
+  it("«Зберегти» шле лише змінені атрибути з expectedVersion = база; правка блокує навігацію", async () => {
     const o = await opened()
     const v = versionOf(o)
     expect(o.blocks.at(-1)).toBe(false)
@@ -1205,16 +1205,16 @@ describe("useCardDraft — закриття, сховування, несумі�
           base: undefined,
         })
       expect(o.draft.current.state).toBe(state)
-      expect(o.draft.current.dirty).toBe(kept)
+      expect(o.draft.current.edited).toEqual(new Set(kept ? ["title"] : []))
     })
   })
 
-  // `dirty` під `removed` хибне й без скидання, тож скидання видно лише на
+  // `edited` під `removed` порожнє й без скидання, тож скидання видно лише на
   // рядку, що повернувся.
   it("removed скидає чернетку: рядок, що повернувся, не має старої правки", async () => {
     const o = await opened({ probe: true })
     act(() => o.draft.current.setValue("title", "old-draft"))
-    expect(o.draft.current.dirty).toBe(true)
+    expect(o.draft.current.edited).toEqual(new Set(["title"]))
     await act(() => o.events.rowRemoved(TASK, K))
     expect(o.read.current.row?.state).toBe("removed")
     await act(async () => {
@@ -1224,7 +1224,7 @@ describe("useCardDraft — закриття, сховування, несумі�
     })
     expect(o.read.current.row?.state).toBe("synced")
     expect(o.draft.current.values).toMatchObject({ title: "back" })
-    expect(o.draft.current.dirty).toBe(false)
+    expect(o.draft.current.edited).toEqual(new Set())
   })
 
   it("purged над живим рядком — хук не показує нічого", async () => {

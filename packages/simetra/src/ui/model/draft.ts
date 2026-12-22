@@ -268,8 +268,6 @@ const NO_ACTIONS: DraftActions = {
 /** What a card may show and do now, by its draft and {@link DraftFacts}. */
 export interface DraftView {
   readonly state: CardDraftState
-  /** The draft holds edits. */
-  readonly dirty: boolean
   /**
    * The draft holds edits that no own write in flight carries: made after it
    * left, or without one. Known while the row is `hidden` too.
@@ -421,7 +419,6 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
 
   return {
     state,
-    dirty,
     unsent,
     base: shown === undefined ? undefined : base,
     shown,
