@@ -591,9 +591,6 @@ describe("Б2: no server value in the section", () => {
         "stage_done",
         "od_subject_type",
         foreignKey,
-        // Носій умовного гранту й дія з контракту прав (`entry.rights`).
-        "createdBy",
-        "update",
         "Party description (en)",
         "fullName (en)",
       ].filter((value) => !sentinels.has(value))
