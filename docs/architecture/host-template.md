@@ -147,7 +147,9 @@ email провайдера перевірений і локальний `emailVe
 без транспорту листів — Google. **Охоронець** (`user.validateUserInfo`, дія
 `link-account`) відмовляє, коли користувач уже має обліковий запис того самого
 `providerId`: код `oauth_provider_already_linked` і подія
-`host.oauth-link-refused` без значень.
+`host.oauth-link-refused` без значень. Він відмовляє також створенню й прив'язці,
+коли `emailVerified` провайдера не строго `true` (`email_not_verified`): бібліотека
+перевіряє на прив'язці лише істинність, і рядок `"false"` пройшов би.
 
 **Розробка** (`packages/create-simetra-app/template/scripts/`). Сесія
 розробника — та сама сесія Better Auth; користувача заводить `dev-user.mjs`
