@@ -1403,7 +1403,7 @@ export function createOverlay(deps: {
    * Inside a `commit`: the key queue is empty and holds no unresolved refusal —
    * the confirmed row of the own write is judged by the filter of the views
    * (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»). While a successor waits the row stays in the views and the store
-   * (the successor takes its base from it); while a refusal (`failed`,
+   * (the successor checks its `baseValues` against it and takes its version); while a refusal (`failed`,
    * `conflict`, `unknown`) waits for the user, the row stays too, or the
    * refused edit would vanish from where the user saw it. The judge is
    * pending across both until `release`, `cancel` or `dismiss` lands.

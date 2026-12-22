@@ -44,8 +44,9 @@ export interface DataWriter {
    * `baseValues` that was refused without being written leaves the journal
    * once a newer edit with `baseValues` covers its fields — its `settled`
    * keeps the refusal — and the newer one, made from the refused values, is
-   * checked against the bases of the refused one. Every other refusal stays
-   * with its actions.
+   * checked against the bases of the refused one. While the key is busy, every
+   * other refusal stays with its actions; on a free key a newer update
+   * replaces each such refusal it covers, without taking its base.
    *
    * With `baseValues` — the value of each field of `values` when the edit
    * began — their bases go as `expectedValues` (a concurrent change of
@@ -213,7 +214,8 @@ export interface DataWriter {
    * section: a difference settles `conflict` (reason `fields`), a line that
    * is gone `conflict` (`line-missing`), both without the transport. A base is
    * a plain value (JSON, or an array with `bigint` items): anything else, at
-   * any depth, settles `conflict`, even when it looks equal to the stored value.
+   * any depth, settles `conflict`, even when it looks equal to the stored value;
+   * a base of `undefined` counts as `null`.
    * `data.base-values-incomplete` also for `baseValues` that do not cover
    * every field, and `data.field-not-writable` for a field without `update`: stricter than the server on purpose, which
    * checks a line against the insert attributes only.
