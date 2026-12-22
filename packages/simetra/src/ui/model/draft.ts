@@ -4,6 +4,7 @@ import type {
   MutationStatus,
   RowMutation,
   RowView,
+  WritableAnswer,
 } from "simetra/data"
 import type { CommandError } from "simetra/model"
 
@@ -137,6 +138,8 @@ export interface DraftEdit {
   readonly value: unknown
   /** The confirmed row version the user sees: the base of a new draft. */
   readonly version: number | undefined
+  /** The answer of the core for this field: `useRow().fieldWritable(field)`. */
+  readonly writable: WritableAnswer
   /** The codec refusal of the input, if any. */
   readonly error?: CommandError
 }
@@ -156,8 +159,15 @@ export interface DraftStore {
   subscribe(listener: () => void): () => void
   /** What a host may show and do now, over `facts`. */
   view(facts: DraftFacts): DraftView
-  /** Records an edit. */
-  edit(edit: DraftEdit): void
+  /**
+   * Records an edit and returns `"ok"`, or refuses it and returns the reason
+   * of {@link DraftEdit.writable}: the user does not see the value of this
+   * version, so a save over it could erase a newer value without `conflict`.
+   * Show the reason and take the edit again when the core answers `"ok"`. A
+   * field the draft already holds is always accepted: its base is as old as
+   * its value.
+   */
+  edit(edit: DraftEdit): WritableAnswer
   /** An attempt leaves with every edit made so far; `undefined` — the draft has no base, nothing leaves. */
   sent(): DraftWrite | undefined
   /**
@@ -197,7 +207,14 @@ export function createDraftStore(): DraftStore {
       return () => void listeners.delete(listener)
     },
     view: (facts) => draftView(draft, facts),
-    edit: (edit) => apply({ type: "edit", ...edit }),
+    edit({ writable, ...edit }) {
+      // Виняток — лише саме поле (#1156): інше поле чернетки могло взяти базою
+      // вже нову версію, значення якої для цього поля людина не бачила.
+      if (writable !== "ok" && !Object.hasOwn(draft.fields, edit.field))
+        return writable
+      apply({ type: "edit", ...edit })
+      return "ok"
+    },
     sent() {
       const { base } = draft
       if (base === undefined) return undefined
