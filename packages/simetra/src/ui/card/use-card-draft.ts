@@ -100,8 +100,9 @@ export interface CardDraft {
   readonly offersRetry: boolean
   /**
    * «Retry» is allowed now: {@link offersRetry}; a new save after `refused`
-   * or `dropped` also needs no codec refusal, as it sends the current edits.
-   * The mutation's own `retry` sends the old values and needs nothing more.
+   * or `dropped` also takes the write guard of «Save» (an editable card and
+   * no codec refusal), as it sends the current edits. The mutation's own
+   * `retry` sends the old values and needs nothing more.
    */
   readonly canRetry: boolean
   /** Records an edit; `error` is the codec refusal of the input, if any. */
@@ -139,10 +140,11 @@ interface DraftMeta {
 }
 
 /*
- * Охорона нового запису чернетки: її беруть `save` і `overwrite`, а не лише
- * кнопки. `editable` хука вже несе `removed`, `hidden`, застарілий рядок і
- * несумісний клієнт; кодек лишається фактом самої чернетки. `retry` її не бере
- * (ЗП-1): що повторити, вирішує ядро.
+ * Охорона нового запису чернетки: її беруть `save`, `overwrite` і нова спроба
+ * `retry` після `refused` / `dropped`, а не лише кнопки. `editable` хука вже
+ * несе `removed`, `hidden`, застарілий рядок і несумісний клієнт; кодек
+ * лишається фактом самої чернетки. `retry` мутації журналу її не бере (ЗП-1):
+ * що повторити, вирішує ядро.
  */
 function draftWritable(
   card: UseRowResult,
@@ -412,12 +414,11 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   // «Перезаписати» шле правки чернетки: без них перезаписувати нічого.
   const canOverwrite = serverRead && canWrite && dirty
   const retryOffered = state === "failed" && offersRetry(status)
-  // ЗП-1: `retry` мутації шле старі значення, тож відмова кодека його не
-  // стосується; нова спроба після `refused` / `dropped` шле поточні правки.
-  // Умови `isStale` немає: ядро ховає рядки застарілого об'єкта.
+  // ЗП-1: `retry` мутації шле старі значення, і чи можна його, відповідає лише
+  // ядро; нова спроба після `refused` / `dropped` — новий запис поточних правок,
+  // тож бере ту саму охорону, що й «Зберегти».
   const resends = status !== undefined && "retry" in status
-  const canRetry =
-    retryOffered && (resends || Object.keys(codecErrors).length === 0)
+  const canRetry = retryOffered && (resends || canWrite)
   allowed.current = { save: canSave, overwrite: canOverwrite, retry: canRetry }
 
   return {

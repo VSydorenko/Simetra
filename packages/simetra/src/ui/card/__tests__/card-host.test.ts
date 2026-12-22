@@ -922,6 +922,31 @@ describe("useCardDraft — перечитування і відмова стан
     expect(draftState(o.c)).toBe("idle")
     expect(o.c.querySelector("[data-save-error]")).toBeNull()
   })
+
+  // Нова спроба після `refused` — новий запис, тож бере охорону «Зберегти».
+  it("ЗП-1: refused на застарілому рядку — «Повторити» вимкнено, як і «Зберегти»", async () => {
+    const o = await opened()
+    seed(o.fake, 2, JOURNAL_MAX + 1)
+    type(o.c, "title", "mine")
+    o.wire.hold = true
+    for (let n = 2; n <= JOURNAL_MAX + 1; n++)
+      writerOf(o.runtime).update(
+        TASK,
+        key(n),
+        { title: "x" },
+        { expectedVersion: o.fake.row(TASK, key(n))!.version }
+      )
+    click(o.c, "action.save")
+    await flush()
+    expect(draftState(o.c)).toBe("failed")
+    expect(button(o.c, "action.retry")?.disabled).toBe(false)
+    await act(() => o.events.rowStale(TASK, K))
+    await flush()
+    expect(status(o.c)).toContain(text("state.stale"))
+    expect(draftState(o.c)).toBe("failed")
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
+    expect(button(o.c, "action.retry")?.disabled).toBe(true)
+  })
 })
 
 describe("useCardDraft — закриття, сховування, несумісний клієнт", () => {
