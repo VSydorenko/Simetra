@@ -392,14 +392,14 @@ Server Function даних, без endpoint-ів.
 Хости сторінок ставлять атрибути контракту записувача B3-10: `[data-region]` на
 списку, панелі й картці; `[data-row-key]` і `[data-state]` на рядку;
 `[data-field]` на полі; `[data-scroll]` на області прокрутки;
-`[data-loading]`, `[data-skeleton]`, `[data-stream-slot]` на слотах;
-`[data-status]` зі значенням `status` чи `security` на регіонах стану читання
-хоста; `[data-error]`, `[data-field-error]`, `[data-save-error]` на відмовах.
-Атрибути ставить T5, а не
-застосунок. Глобали обв'язки (`window.__oracleHydrated`,
+`[data-loading]`, `[data-skeleton]`, `[data-stream-slot]` на слотах. Атрибути
+ставить T5, а не застосунок. Глобали обв'язки (`window.__oracleHydrated`,
 `__oracleRecoverable`, `__oracleBuild`, `__oracleTransport`) і журнал
 Server Function з результатом дає лише **e2e-збірка**
 шаблону через `#instrument` (§8.2), не production.
+
+Регіони стану читання хоста (§5.4) несуть `[data-status]`: `status` чи
+`security`.
 
 Маркери стану подання для тестів застосунку — `data-hydrated` на `<html>`
 (ставить T6), `data-view-state` і `data-writes` на кожному `[data-region]`
