@@ -425,6 +425,7 @@ describe("tool catalog", TOOL_PIPELINE, () => {
       "snapshot.json",
       "desired-state.sql",
       "entities.d.ts",
+      "interface-names.d.ts",
       "runtime-catalog.json",
       "client-catalog.json",
     ])

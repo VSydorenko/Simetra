@@ -112,6 +112,7 @@ describe("simetra compile", TOOL_PIPELINE, () => {
       "client-catalog.json",
       "desired-state.sql",
       "entities.d.ts",
+      "interface-names.d.ts",
       "runtime-catalog.json",
       "snapshot.json",
     ])
