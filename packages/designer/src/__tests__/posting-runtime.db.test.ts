@@ -46,7 +46,7 @@ const HOURS = { kind: "AccumulationRegister", name: "TaskHours" } as const
 
 const target = heldPostingTarget()
 let url = ""
-const login = heldLogin(() => url, "posting_runtime", false)
+const login = heldLogin(() => url, "posting_runtime")
 let env: Env
 
 beforeAll(async () => {
@@ -278,6 +278,52 @@ describe("a batch of the document carries the version (К3-20, К3-21, К3-22, �
       )
     ).toMatchObject({ code: "command.conflict" })
     expect(await sumOf("task_hours", x)).toBe("4.00")
+  })
+
+  it("ctx.read in posting sees the lines the same [update, post] saved, in the command's transaction under the lock of the document", async () => {
+    const x = await region()
+    const d = await draft([line("1", x)])
+    const [kept, added] = [{ ...d.lines[0]!, spent: "2" }, line("3", x)]
+    const inside: unknown[] = []
+    const outside: unknown[] = []
+    let lock = ""
+    const commands = await rt({
+      "Document.TaskReport": {
+        posting: async ({ ctx }) => {
+          // Не `FOR KEY SHARE`: він іде ланцюгом версій рядка й чекає
+          // `post`, не зважаючи на `NOWAIT`
+          lock = await env.owner
+            .query(
+              "SELECT 1 FROM public.task_report WHERE id = $1 FOR NO KEY UPDATE NOWAIT",
+              [ctx.id]
+            )
+            .then(
+              () => "free",
+              (error: { code?: string }) => error.code ?? "?"
+            )
+          const { rows } = await ctx.read({
+            object: REPORT,
+            id: ctx.id,
+            tabularSections: ["lines"],
+          })
+          inside.push(
+            rows[0]!.posted,
+            ...(
+              rows[0]!.tabularSections as Record<"lines", { spent: string }[]>
+            ).lines.map((l) => l.spent)
+          )
+          // Інше з'єднання бачить закомічене: рядки до пакета
+          outside.push(...(await stateOf(ctx.id)).lines.map((l) => l.spent))
+        },
+      },
+    })
+    await commands.run(as("w"), [
+      updateOp(d, [kept, added], d.version),
+      op("post", d),
+    ])
+    expect(lock).toBe("55P03")
+    expect(inside).toEqual([true, "2.0000", "3.0000"])
+    expect(outside).toEqual(["1.0000"])
   })
 
   it("К3-21: [update, post] with an array that skips a row read on the client's version is tabular-rows-missing, the row stays", async () => {

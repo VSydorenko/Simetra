@@ -7,7 +7,14 @@ import { saveModeSchema } from "../schemas/save-mode"
 import { storageSchema } from "../schemas/storage"
 import { DATABASE_PROVIDERS } from "../schemas/project"
 import { EMPTY_VALUES, LOGICAL_TYPES } from "../schemas/value-type"
+import { STANDARD_ACTIONS } from "../kinds/actions"
+import {
+  OBJECT_OPERATIONS,
+  isStandardCommandOperation,
+  type StandardCommandOperation,
+} from "./operation"
 import { VIRTUAL_TABLE_KINDS } from "./read"
+import { sameValue } from "./same-value"
 
 /**
  * Base types a bound parameter is cast to. Без `character`: `$n::character`
@@ -50,7 +57,17 @@ export const qualifiedNameSchema = z.strictObject({
  * the client catalog know about it (`docs/architecture/client-data.md` «Клієнтський каталог»).
  */
 export const catalogEntryAttributeSchema = z.strictObject({
+  /**
+   * The id of the model element behind the attribute: the UUID of a declared
+   * attribute, or `standardElementId` of the object for a standard one.
+   * Absent on a service attribute (`service`) and on a column of a standard
+   * tabular section: the interface does not address them. A register measure
+   * carries the id of its resource.
+   */
+  id: elementIdSchema.optional(),
   name: z.string(),
+  /** Заголовок з метаданих, усі мови як є; без нього споживач показує `name`. */
+  title: localizedStringSchema.optional(),
   column: z.string(),
   type: z.enum([...LOGICAL_TYPES, "Raw"]),
   array: z.literal(true).optional(),
@@ -72,6 +89,11 @@ export const catalogEntryAttributeSchema = z.strictObject({
    * генерована з неї колонка. Частковий маркер `known` несе його поточним.
    */
   copy: z.literal(true).optional(),
+  /**
+   * A service attribute, not one for a person: the scope carrier or a rights
+   * copy (`copy`). The compiler decides; the interface only reads the mark.
+   */
+  service: z.literal(true).optional(),
   /** Значення `Ref` на перерахування: логічне ім'я й мітка бази. */
   enumValues: z
     .array(z.strictObject({ name: z.string(), label: z.string() }))
@@ -119,14 +141,13 @@ export const catalogEntryAttributeSchema = z.strictObject({
 /** A runtime attribute: the shared part plus the database types of T3. */
 export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
   /**
-   * Людські мітки з метаданих, обидві мови як є. Лише в рантаймі: клієнтський
-   * каталог їх не несе (П4 §6.3), тож `kernelHash` і браузер не змінюються.
+   * Опис з метаданих, усі мови як є. Лише в рантаймі — для каталогу
+   * інструментів агента (П4 §6.3); `title` — у спільній частині.
    */
-  title: localizedStringSchema.optional(),
   description: localizedStringSchema.optional(),
   /**
    * Реквізит документа, обов'язковий при проведенні (шапка чи рядок ТЧ):
-   * чернетка може його не мати. Лише в рантаймі, як `title`.
+   * чернетка може його не мати. Лише в рантаймі, як `description`.
    */
   requiredOnPost: z.literal(true).optional(),
   /** Лише для `type` і декодування; у SQL не йде. */
@@ -166,6 +187,8 @@ export const catalogEntrySectionSchema = z.strictObject({
   // Id, а не ім'я: ім'я змінюється перейменуванням, форма передачі — ні.
   id: elementIdSchema,
   name: z.string(),
+  /** Заголовок ТЧ з метаданих; опису в ТЧ немає. */
+  title: localizedStringSchema.optional(),
   table: qualifiedNameSchema,
   key: z.string(),
   keyName: z.string(),
@@ -181,8 +204,6 @@ export const catalogEntrySectionSchema = z.strictObject({
 /** A runtime tabular section: the shared part plus its constraints. */
 export const runtimeSectionSchema = catalogEntrySectionSchema
   .extend({
-    /** Мітка ТЧ з метаданих; опису в ТЧ немає. */
-    title: localizedStringSchema.optional(),
     attributes: z.array(runtimeAttributeSchema),
     constraints: z.array(runtimeConstraintSchema),
   })
@@ -206,13 +227,22 @@ export const runtimeOperationTargetSchema = z.strictObject({
 })
 
 /**
+ * The target of a standard command: its context is a standard action, which
+ * the shared part shows as the right of the command (`operationFacts`).
+ */
+// Платформні операції — ні: контекст ключів принципала — не дія прав.
+export const runtimeCommandTargetSchema = runtimeOperationTargetSchema.extend({
+  context: z.enum(STANDARD_ACTIONS),
+})
+
+/**
  * `post` документа (`docs/architecture/posting.md` «Ядра проведення», «Події й
  * читання для контролю»): імена відкладених FK реєстратора (T3 мапить `23503` з
  * таким іменем у `reopen-without-post`) і регістри з читанням для контролю.
  * Обидва переліки йдуть у `kernelHash` разом з рештою `operations`:
  * перейменування чи нова функція — інший контракт ядра.
  */
-export const runtimePostTargetSchema = runtimeOperationTargetSchema.extend({
+export const runtimePostTargetSchema = runtimeCommandTargetSchema.extend({
   recorderForeignKeys: z.array(
     z.strictObject({
       registerId: z.guid(),
@@ -511,10 +541,96 @@ export const catalogRightsSchema = z.strictObject({
   scopeSet: z.enum(["membership", "verbatim"]).optional(),
 })
 
+/**
+ * The operations of a runtime catalog object: the kernel function of each and
+ * the action of its rights context.
+ */
+export const runtimeOperationsSchema = z.strictObject({
+  create: runtimeCommandTargetSchema
+    .extend({ root: runtimeRootCreateSchema.optional() })
+    .optional(),
+  // `lock` — ядро фази замка документа (проведення «Ядра проведення»).
+  update: runtimeCommandTargetSchema
+    .extend({ lock: runtimeCommandTargetSchema.optional() })
+    .optional(),
+  // Лише в документа з рухами (`post`/`unpost` разом).
+  post: runtimePostTargetSchema.optional(),
+  // `reopen` — ядро повторного відкриття проведеного документа.
+  unpost: runtimeCommandTargetSchema
+    .extend({ reopen: runtimeCommandTargetSchema.optional() })
+    .optional(),
+  markDeletion: runtimeCommandTargetSchema.optional(),
+  delete: runtimeCommandTargetSchema.optional(),
+  // Лише в об'єкта з умовним `publicRead` (Р-D1-11).
+  publish: runtimeCommandTargetSchema.optional(),
+  unpublish: runtimeCommandTargetSchema.optional(),
+  // Лише на довіднику членства виду із запрошеннями (спека запрошень §8).
+  issueInvitation: runtimeOperationTargetSchema.optional(),
+  // На довіднику членства виду без прийнятих джерел і на «Користувачах»
+  // за глобального рівня призначень, лише з `principals` (спека
+  // принципалів §5.2).
+  provisionPrincipal: runtimeOperationTargetSchema.optional(),
+  // Лише на «Користувачах» і лише з `principals`, незалежно від рівнів
+  // призначень (спека ключів §5.3); обидві разом: за видачею T3 судить
+  // доступність усіх операцій і методів ключів.
+  issuePrincipalKey: runtimeOperationTargetSchema.optional(),
+  revokePrincipalKey: runtimeOperationTargetSchema.optional(),
+})
+
+const operationFactSchema = z.strictObject({
+  /** The action the rights context of the operation names. */
+  right: z.enum(STANDARD_ACTIONS),
+})
+
+/**
+ * The operation facts of a catalog entry: which standard commands
+ * (`STANDARD_COMMAND_OPERATIONS`) the object executes, the right of each and
+ * whether an update may reopen a posted document. A hint for the interface;
+ * the server judges.
+ */
+// Ключі названо явно, а не виведено: `satisfies` звіряє їх з таблицею, а
+// `reopen` приймає лише `unpost`.
+export const catalogOperationFactsSchema = z.strictObject({
+  create: operationFactSchema.optional(),
+  update: operationFactSchema.optional(),
+  markDeletion: operationFactSchema.optional(),
+  delete: operationFactSchema.optional(),
+  publish: operationFactSchema.optional(),
+  unpublish: operationFactSchema.optional(),
+  post: operationFactSchema.optional(),
+  /** `reopen` — the object has the reopening core (`operations.unpost.reopen`). */
+  unpost: operationFactSchema
+    .extend({ reopen: z.literal(true).optional() })
+    .optional(),
+} satisfies Record<StandardCommandOperation, z.ZodType>)
+
+/**
+ * The operation facts of `operations`: the one derivation, for the compiler
+ * and for the check of the runtime catalog. Without `operations` there are no
+ * facts.
+ */
+export function operationFactsOf(
+  operations: RuntimeOperations | undefined
+): CatalogOperationFacts | undefined {
+  if (operations === undefined) return undefined
+  const facts: CatalogOperationFacts = {}
+  for (const operation of OBJECT_OPERATIONS) {
+    if (!isStandardCommandOperation(operation)) continue
+    const target = operations[operation]
+    if (target !== undefined) facts[operation] = { right: target.context }
+  }
+  if (facts.unpost !== undefined && operations.unpost?.reopen !== undefined) {
+    facts.unpost.reopen = true
+  }
+  return facts
+}
+
 /** A catalog object of the shared catalog part. */
 export const catalogEntrySchema = z.strictObject({
   id: z.guid(),
   name: z.string(),
+  /** Заголовок об'єкта з метаданих, усі мови як є. */
+  title: localizedStringSchema.optional(),
   kind: metadataKindSchema,
   kindLabel: z.string(),
   table: qualifiedNameSchema,
@@ -537,6 +653,12 @@ export const catalogEntrySchema = z.strictObject({
    */
   rootCreate: z.literal(true).optional(),
   /**
+   * The facts of the standard commands the object executes. Derived from
+   * `operations` (`operationFactsOf`); absent when the object has none.
+   * The runtime catalog schema refuses facts that differ from it.
+   */
+  operationFacts: catalogOperationFactsSchema.optional(),
+  /**
    * The kernel contract hash (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): SHA-256 of the canonical form
    * of the entry's operations.
    */
@@ -553,13 +675,6 @@ export const catalogEntrySchema = z.strictObject({
    * `authenticated` — лише користувачу (`docs/architecture/client-data.md` «Втрата доступу», `readAllowed`).
    */
   publicRead: z.enum(["anon", "authenticated"]).optional(),
-  /**
-   * Роль умовного `publicRead`: відкрито лише рядки з `published = true`
-   * (Р-D1-12). Поле поруч із `publicRead`, а не замість: клієнт, що читає
-   * `publicRead`, не бачить умовного об'єкта відкритим; поле лише для
-   * сервера, у клієнтський каталог воно не потрапляє.
-   */
-  publicReadPublished: z.enum(["anon", "authenticated"]).optional(),
   /**
    * Сховище файлів довідника (`Catalog.storage`): клієнт і маршрут бачать
    * межу розміру й дозволені типи без звернення до метаданих.
@@ -593,6 +708,13 @@ export const catalogEntrySchema = z.strictObject({
 export const runtimeObjectSchema = catalogEntrySchema
   .extend({
     /**
+     * Роль умовного `publicRead`: відкрито лише рядки з `published = true`
+     * (Р-D1-12). Поле поруч із `publicRead`, а не замість: клієнт, що читає
+     * `publicRead`, не бачить умовного об'єкта відкритим. Лише в рантаймі:
+     * схема клієнтського каталогу його відхиляє.
+     */
+    publicReadPublished: z.enum(["anon", "authenticated"]).optional(),
+    /**
      * Лише на довіднику членства: колонка користувача, яку разом із ключем і
      * скоупом примушує платформа (`creatorMember`, спека П4 §6.13).
      */
@@ -603,43 +725,10 @@ export const runtimeObjectSchema = catalogEntrySchema
      * ефективного нумератора, а клієнтського каталогу поля не має.
      */
     numbering: z.strictObject({ attribute: z.string() }).optional(),
-    title: localizedStringSchema.optional(),
     description: localizedStringSchema.optional(),
     attributes: z.array(runtimeAttributeSchema),
     tabularSections: z.array(runtimeSectionSchema),
-    operations: z
-      .strictObject({
-        create: runtimeOperationTargetSchema
-          .extend({ root: runtimeRootCreateSchema.optional() })
-          .optional(),
-        // `lock` — ядро фази замка документа (проведення «Ядра проведення»).
-        update: runtimeOperationTargetSchema
-          .extend({ lock: runtimeOperationTargetSchema.optional() })
-          .optional(),
-        // Лише в документа з рухами (`post`/`unpost` разом).
-        post: runtimePostTargetSchema.optional(),
-        // `reopen` — ядро повторного відкриття проведеного документа.
-        unpost: runtimeOperationTargetSchema
-          .extend({ reopen: runtimeOperationTargetSchema.optional() })
-          .optional(),
-        markDeletion: runtimeOperationTargetSchema.optional(),
-        delete: runtimeOperationTargetSchema.optional(),
-        // Лише в об'єкта з умовним `publicRead` (Р-D1-11).
-        publish: runtimeOperationTargetSchema.optional(),
-        unpublish: runtimeOperationTargetSchema.optional(),
-        // Лише на довіднику членства виду із запрошеннями (спека запрошень §8).
-        issueInvitation: runtimeOperationTargetSchema.optional(),
-        // На довіднику членства виду без прийнятих джерел і на «Користувачах»
-        // за глобального рівня призначень, лише з `principals` (спека
-        // принципалів §5.2).
-        provisionPrincipal: runtimeOperationTargetSchema.optional(),
-        // Лише на «Користувачах» і лише з `principals`, незалежно від рівнів
-        // призначень (спека ключів §5.3); обидві разом: за видачею T3 судить
-        // доступність усіх операцій і методів ключів.
-        issuePrincipalKey: runtimeOperationTargetSchema.optional(),
-        revokePrincipalKey: runtimeOperationTargetSchema.optional(),
-      })
-      .optional(),
+    operations: runtimeOperationsSchema.optional(),
     constraints: z.array(runtimeConstraintSchema),
   })
   .superRefine((object, ctx) => {
@@ -664,6 +753,17 @@ export const runtimeObjectSchema = catalogEntrySchema
         code: "custom",
         path: ["rootCreate"],
         message: "rootCreate differs from operations.create.root",
+      })
+    }
+    // Клієнт судить про команди за фактами, а ядро — за `operations`.
+    if (
+      !sameValue(object.operationFacts, operationFactsOf(object.operations))
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["operationFacts"],
+        message:
+          "operationFacts differs from operations: derive it with operationFactsOf",
       })
     }
     if (
@@ -850,6 +950,8 @@ export type RuntimeSection = z.infer<typeof runtimeSectionSchema>
 export type RuntimeOperationTarget = z.infer<
   typeof runtimeOperationTargetSchema
 >
+export type RuntimeOperations = z.infer<typeof runtimeOperationsSchema>
+export type CatalogOperationFacts = z.infer<typeof catalogOperationFactsSchema>
 export type RuntimeRegister = z.infer<typeof runtimeRegisterSchema>
 export type RuntimeRootCreate = z.infer<typeof runtimeRootCreateSchema>
 export type RuntimeObject = z.infer<typeof runtimeObjectSchema>

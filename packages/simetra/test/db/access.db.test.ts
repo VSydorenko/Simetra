@@ -25,8 +25,7 @@ import { testProvider } from "./profile"
 /**
  * Доступ до таблиць виду на справжньому Postgres (платформна спека §6.7,
  * §6.8): згенеровані гранти й політики читання вперше виконуються тут, а не
- * лише звіряються текстом. Два сценарії — `access.support.ts`. Кейси
- * сервісної ролі провайдера — `access.supabase.db.test.ts`.
+ * лише звіряються текстом. Два сценарії — `access.support.ts`.
  */
 
 const user = (sub: string) => claimsFor("user", sub)

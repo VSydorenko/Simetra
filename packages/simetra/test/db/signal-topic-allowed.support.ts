@@ -383,15 +383,7 @@ const TOPIC_SQL = "SELECT simetra.signal_topic_allowed($1, $2) AS v"
 const PAYLOAD_SQL = "SELECT simetra.signal_payload_allowed($1) AS v"
 const OUTBOX_INSERT = `INSERT INTO ${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name} (method, payload) VALUES ('publish', $1::jsonb)`
 
-/**
- * `platformRoles` — чи може з'єднання тестів стати роллю команд і роллю
- * входу споживача: на стеку postgres сесія — суперкористувач, на Supabase
- * вхід тестів (`postgres`) ні `SET ROLE simetra_command`, ні `SET SESSION
- * AUTHORIZATION` не має. Без них лишаються оракул і відмова аноніму.
- */
-export function defineSignalTopicCases(options: {
-  platformRoles: boolean
-}): void {
+export function defineSignalTopicCases(): void {
   describe("signal_topic_allowed and the outbox insert policy", () => {
     const tx = describeTransaction()
     let ids: Seed = {}
@@ -503,92 +495,90 @@ export function defineSignalTopicCases(options: {
     })
     const BY_POLICY = { code: "42501", policy: true }
 
-    if (options.platformRoles) {
-      // реалтайм «Авторизація каналу»: сигнали прав шле лише definer-код
-      // власника, тож роль команд не вставляє їх ні в канал прав, ні в канал
-      // користувача.
-      it.each([
-        ["own scope rights", `simetra-rights:${ORG_KIND_ID}:{A}`],
-        ["global rights", `simetra-rights:${ZERO_UUID}:${ZERO_UUID}`],
-        ["own user", "simetra-user:{m1}"],
-      ])(
-        "the command role cannot insert a rights signal into %s",
-        async (_, channel) => {
-          const { completed, refusal } = await insertAs("m1", {
-            channel: topicOf({ raw: channel }),
-            data: { op: "rights" },
-          })
-          expect(completed).toEqual([])
-          expect(refused(refusal)).toEqual(BY_POLICY)
-        }
-      )
-
-      // Інваріант 5: форму сигналу судить політика `INSERT`, а не довіра до
-      // ядра; та сама відмова, що й у чужий канал.
-      it.each([
-        ["an extra data field", { extra: 1 }],
-        ["the rights op", { op: "rights" }],
-        ["a foreign object", { object: ANNOUNCEMENT_ID }],
-        ["an invented key name", { keys: { ref: randomUUID() } }],
-        ["two keys", { keys: { id: randomUUID(), code: randomUUID() } }],
-        ["version 0", { row_ver: 0 }],
-        ["a fractional version", { row_ver: 1.5 }],
-        ["invalidate with keys", { op: "invalidate", row_ver: undefined }],
-      ])("the command role cannot insert %s", async (_, data) => {
-        const { completed, refusal } = await insertAs("m1", change("A", data))
+    // реалтайм «Авторизація каналу»: сигнали прав шле лише definer-код
+    // власника, тож роль команд не вставляє їх ні в канал прав, ні в канал
+    // користувача.
+    it.each([
+      ["own scope rights", `simetra-rights:${ORG_KIND_ID}:{A}`],
+      ["global rights", `simetra-rights:${ZERO_UUID}:${ZERO_UUID}`],
+      ["own user", "simetra-user:{m1}"],
+    ])(
+      "the command role cannot insert a rights signal into %s",
+      async (_, channel) => {
+        const { completed, refusal } = await insertAs("m1", {
+          channel: topicOf({ raw: channel }),
+          data: { op: "rights" },
+        })
         expect(completed).toEqual([])
         expect(refused(refusal)).toEqual(BY_POLICY)
-      })
+      }
+    )
 
-      it("the command role inserts a change and an invalidate of an allowed channel", async () => {
-        const invalidate = {
-          channel: changes(ORG_KIND_ID, key("A"), TASK_ID),
-          data: { object: TASK_ID, op: "invalidate" },
-        }
-        const { completed, refusal } = await insertAs(
-          "m4",
-          change("A"),
-          invalidate
-        )
-        expect(refusal).toBeUndefined()
-        expect(completed).toHaveLength(2)
-      })
+    // Інваріант 5: форму сигналу судить політика `INSERT`, а не довіра до
+    // ядра; та сама відмова, що й у чужий канал.
+    it.each([
+      ["an extra data field", { extra: 1 }],
+      ["the rights op", { op: "rights" }],
+      ["a foreign object", { object: ANNOUNCEMENT_ID }],
+      ["an invented key name", { keys: { ref: randomUUID() } }],
+      ["two keys", { keys: { id: randomUUID(), code: randomUUID() } }],
+      ["version 0", { row_ver: 0 }],
+      ["a fractional version", { row_ver: 1.5 }],
+      ["invalidate with keys", { op: "invalidate", row_ver: undefined }],
+    ])("the command role cannot insert %s", async (_, data) => {
+      const { completed, refusal } = await insertAs("m1", change("A", data))
+      expect(completed).toEqual([])
+      expect(refused(refusal)).toEqual(BY_POLICY)
+    })
 
-      // Інваріант 1, шлях ролі команд: `data.id` ставить тригер з `id` рядка.
-      it("a forged data.id of the command role is rewritten", async () => {
-        const { completed, refusal } = await commandSteps(
-          tx.client(),
-          claims("m1"),
-          [
-            {
-              sql: OUTBOX_INSERT,
-              params: [JSON.stringify(change("A", { id: "1" }))],
-            },
-            {
-              check: async (client) =>
-                (
-                  await client.query<{ ok: boolean }>(
-                    `SELECT bool_and(payload -> 'data' ->> 'id' = id::text AND payload ->> 'idempotency_key' = id::text) AS ok FROM ${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`
-                  )
-                ).rows[0]!.ok,
-            },
-          ]
-        )
-        expect(refusal).toBeUndefined()
-        expect(completed[1]).toBe(true)
-      })
+    it("the command role inserts a change and an invalidate of an allowed channel", async () => {
+      const invalidate = {
+        channel: changes(ORG_KIND_ID, key("A"), TASK_ID),
+        data: { object: TASK_ID, op: "invalidate" },
+      }
+      const { completed, refusal } = await insertAs(
+        "m4",
+        change("A"),
+        invalidate
+      )
+      expect(refusal).toBeUndefined()
+      expect(completed).toHaveLength(2)
+    })
 
-      // Інваріант 3: дозволений рядок не відкриває транзакції інших каналів.
-      it("an allowed then a forbidden channel in one transaction refuses the second", async () => {
-        const { completed, refusal } = await insertAs(
-          "m1",
-          change("A"),
-          change("B")
-        )
-        expect(completed).toHaveLength(1)
-        expect(refused(refusal)).toEqual(BY_POLICY)
-      })
-    }
+    // Інваріант 1, шлях ролі команд: `data.id` ставить тригер з `id` рядка.
+    it("a forged data.id of the command role is rewritten", async () => {
+      const { completed, refusal } = await commandSteps(
+        tx.client(),
+        claims("m1"),
+        [
+          {
+            sql: OUTBOX_INSERT,
+            params: [JSON.stringify(change("A", { id: "1" }))],
+          },
+          {
+            check: async (client) =>
+              (
+                await client.query<{ ok: boolean }>(
+                  `SELECT bool_and(payload -> 'data' ->> 'id' = id::text AND payload ->> 'idempotency_key' = id::text) AS ok FROM ${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`
+                )
+              ).rows[0]!.ok,
+          },
+        ]
+      )
+      expect(refusal).toBeUndefined()
+      expect(completed[1]).toBe(true)
+    })
+
+    // Інваріант 3: дозволений рядок не відкриває транзакції інших каналів.
+    it("an allowed then a forbidden channel in one transaction refuses the second", async () => {
+      const { completed, refusal } = await insertAs(
+        "m1",
+        change("A"),
+        change("B")
+      )
+      expect(completed).toHaveLength(1)
+      expect(refused(refusal)).toEqual(BY_POLICY)
+    })
 
     // Інваріант 4: ні споживач з підробленими claims справжнього учасника,
     // ні анонім оракула не питають — відмова гранту, а не `false`.
@@ -619,7 +609,7 @@ export function defineSignalTopicCases(options: {
         })
       )
 
-    // Ролі запиту провайдера (на Supabase — з типовими привілеями схеми):
+    // Ролі запиту провайдера:
     // outbox і відправка для них закриті цілком, а оракул `user` має лише за
     // реалтайм «Авторизація каналу» — його відповіді звіряють кейси підписки
     // вище.
@@ -710,28 +700,26 @@ export function defineSignalTopicCases(options: {
       }
     )
 
-    if (options.platformRoles) {
-      it.each(ORACLES)(
-        "%s is closed to the signal consumer with a member's claims",
-        async (_, sql, params) => {
-          const client = tx.client()
-          const consumer = await outcome(
-            asSessionLogin(client, PLATFORM_LOGIN_ROLES.signals, async () => {
-              await setLocalSetting(
-                client,
-                SESSION_CLAIMS_SETTING,
-                JSON.stringify(claims("m1"))
-              )
-              await client.query(
-                `SET LOCAL ROLE ${PLATFORM_ROLES.signalConsumer}`
-              )
-              await client.query(sql, [...params()])
-            })
-          )
-          expect(consumer).toEqual(DENIED)
-        }
-      )
-    }
+    it.each(ORACLES)(
+      "%s is closed to the signal consumer with a member's claims",
+      async (_, sql, params) => {
+        const client = tx.client()
+        const consumer = await outcome(
+          asSessionLogin(client, PLATFORM_LOGIN_ROLES.signals, async () => {
+            await setLocalSetting(
+              client,
+              SESSION_CLAIMS_SETTING,
+              JSON.stringify(claims("m1"))
+            )
+            await client.query(
+              `SET LOCAL ROLE ${PLATFORM_ROLES.signalConsumer}`
+            )
+            await client.query(sql, [...params()])
+          })
+        )
+        expect(consumer).toEqual(DENIED)
+      }
+    )
   })
 
   describe("signal_topic_allowed without scope kinds", () => {

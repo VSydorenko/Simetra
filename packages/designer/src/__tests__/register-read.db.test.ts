@@ -237,7 +237,7 @@ const target = heldTarget(
   ["rights.scope-kind-unread"]
 )
 let url = ""
-const login = heldLogin(() => url, "register_read", false)
+const login = heldLogin(() => url, "register_read")
 let env: Env
 let rt: CommandRuntime
 

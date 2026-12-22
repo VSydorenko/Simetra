@@ -63,6 +63,8 @@ import { unitCalls, unitRelations } from "../sql/dependencies"
 import { type VerbatimUnit } from "../sql/units"
 import { objectKey, type ParsedObject } from "./files"
 import { registerTargetError, type ResolvedReference } from "./identity"
+import { mainTableIn } from "./model"
+import { transitionWrittenOf } from "../standard-column"
 
 /**
  * Стадія 5 (спека П2 §8.2): зв'язки між частинами моделі, які не видно в
@@ -769,7 +771,7 @@ function checkSubscriptionHandlers(
           )
         )
       } else if (unit !== undefined) {
-        const mechanics = beforeWriteMechanics(spec, objects, project)
+        const mechanics = beforeWriteMechanics(spec, objects, project, physical)
         const carriers = beforeWriteCarriers(spec, objects, physical)
         // Рядок таблиці провайдера тригери платформи переносять у
         // «Користувачі» (спека прав §5.3), тож `RETURN OLD` чи копія запису змінили б
@@ -822,8 +824,8 @@ function checkSubscriptionHandlers(
 }
 
 /**
- * Фізичні імена колонок механіки джерел підписки `beforeWrite` (спека промоції
- * §9.3); порожньо для іншої події. Результат `AFTER`-обробника Postgres
+ * Фізичні імена колонок механіки й переходів джерел підписки `beforeWrite`
+ * (спека промоції §9.3, спека П4 §6.8); порожньо для іншої події. Результат `AFTER`-обробника Postgres
  * ігнорує, а `beforeDelete` не має `NEW`, тож зламати механіку може лише
  * `beforeWrite`. Колонки — з реєстру виду, як і в самої механіки: таблиця
  * провайдера й `CustomTable` їх не мають, хоч би як звалися їхні колонки.
@@ -831,7 +833,8 @@ function checkSubscriptionHandlers(
 function beforeWriteMechanics(
   spec: SubscriptionSpec,
   objects: readonly ParsedObject[],
-  project: Project
+  project: Project,
+  physical: PhysicalSnapshot
 ): ReadonlySet<string> {
   if (spec.event !== "beforeWrite") return new Set()
   const style = project.naming.attributeCase
@@ -858,6 +861,16 @@ function beforeWriteMechanics(
           kind.languageState?.(target.data)?.stateColumn,
         ])
       : undefined
+    // Колонки переходів пише лише дія-перехід. Грант роль команд тримає, а
+    // присвоєння в тригері — ні, і тригер ефектів на `INSERT` звіряє лише самі
+    // колонки переходів, без решти їхніх шапок (`posted_at`).
+    // Набір — той самий, що й у гранту `INSERT`: лише наявні колонки таблиці.
+    const table = mainTableIn(physical.tables, target.id ?? "")
+    if (table !== undefined) {
+      for (const name of transitionWrittenOf(target, table, style)) {
+        names.add(name.toLowerCase())
+      }
+    }
     for (const def of kind.standardColumns(target.data, undefined)) {
       if (
         standard.has(standardLogicalName(def, style)) ||

@@ -90,6 +90,7 @@ const TABLES = [
       "pair_team",
       "owner_ref",
       "dual_id",
+      "both_id",
     ],
     "enabled",
     "public",
@@ -100,6 +101,9 @@ const TABLES = [
       [["owner_ref"], "docs", ["owner_id"]],
       [["dual_id"], "docs", ["id"]],
       [["dual_id"], "flags", ["id"]],
+      // Складений FK названо першим: порядок у знімку вибору не міняє.
+      [["both_id", "pair_team"], "docs", ["id", "team_id"]],
+      [["both_id"], "docs", ["id"]],
     ]
   ),
   // Ключ, що водночас FK на `docs`.
@@ -887,7 +891,23 @@ describe("policyFunctions: the set atom", () => {
     })
   })
 
-  // Носій — лише колонка з рівно одним FK зі знімка, одноколонковим, на
+  it("takes a column with one single-column foreign key and a composite one as a carrier", () => {
+    expect(
+      judged(
+        BASE +
+          onItems(
+            "items_sel",
+            "SELECT",
+            "USING (both_id IN (SELECT public.f()))"
+          )
+      )
+    ).toEqual({
+      diagnostics: [],
+      functions: [verdict("f", "docs", ["docs.docs_read", "items.items_sel"])],
+    })
+  })
+
+  // Носій — лише колонка з рівно одним одноколонковим FK зі знімка, на
   // первинний ключ C; X — колонка, не вираз.
   it.each<{ name: string; using: string }>([
     { name: "a uuid column without a foreign key", using: "loose_id" },
@@ -1179,6 +1199,193 @@ describe("policyFunctions: the set atom", () => {
           restrictive("status = 'open'", "service_role")
       )
     ).toEqual(refused("restrictiveBound", "policyRoles"))
+  })
+})
+
+// Доказ включенням (§5.8, ADR-0178 §4): `f` кличе лише політика запису P,
+// тож власної бази не має, а читання T доводить `g` — функція політики
+// читання T, яку `f` звужує.
+describe("policyFunctions: proof by inclusion", () => {
+  const named = (name: string, body: string) =>
+    fn(body).replace("public.f(", `public.${name}(`)
+  /** `g` — функція читання `docs`: база доказу. */
+  const READ = named("g", `SELECT d.id ${JOIN} WHERE ${ACTOR}`)
+  const reads = (name: string, to = "authenticated") =>
+    policy(`id IN (SELECT public.${name}())`, { name: `read_${name}`, to })
+  const INSERT = `CREATE POLICY items_ins ON public.items FOR INSERT TO authenticated WITH CHECK (doc_id IN (SELECT public.f()));\n`
+  const NESTED = "d.id IN (SELECT public.g())"
+  const SERVICE_GRANT = "GRANT SELECT ON TABLE public.docs TO service_role;\n"
+  const names = (sql: string) => {
+    const { diagnostics, functions } = judged(sql)
+    return { diagnostics, functions: functions.map((f) => f.function) }
+  }
+  const reasons = (sql: string) =>
+    judged(sql).diagnostics.map(([, name, reason, detail]) =>
+      [name, reason, detail].filter((p) => p !== undefined).join(" ")
+    )
+
+  it.each<{ name: string; body: string }>([
+    { name: "IN", body: `SELECT d.id ${JOIN} WHERE ${ACTOR} AND ${NESTED}` },
+    {
+      name: "= ANY (ARRAY(…))",
+      body: `SELECT d.id ${JOIN} WHERE ${ACTOR} AND d.id = ANY (ARRAY(SELECT public.g()))`,
+    },
+    {
+      name: "the first conjunct, a bare column and no other actor binding",
+      body: `SELECT id FROM public.docs WHERE id IN (SELECT public.g()) AND status = 'open'`,
+    },
+  ])("accepts a function that narrows a reading one: $name", ({ body }) => {
+    expect(names(READ + reads("g") + fn(body) + INSERT + GRANT)).toEqual({
+      diagnostics: [],
+      functions: ["public.g", "public.f"],
+    })
+  })
+
+  it("accepts a chain of two links", () => {
+    expect(
+      names(
+        READ +
+          reads("g") +
+          named("h", `SELECT d.id FROM public.docs d WHERE ${NESTED}`) +
+          `CREATE POLICY items_del ON public.items FOR DELETE TO authenticated USING (doc_id IN (SELECT public.h()));\n` +
+          fn(
+            "SELECT d.id FROM public.docs d WHERE d.id IN (SELECT public.h())"
+          ) +
+          INSERT +
+          GRANT
+      )
+    ).toEqual({
+      diagnostics: [],
+      functions: ["public.g", "public.h", "public.f"],
+    })
+  })
+
+  it.each<{ name: string; sql: string; expected: string[] }>([
+    {
+      name: "without the nested atom",
+      sql: READ + reads("g") + fn() + INSERT + GRANT,
+      expected: ["public.f policyRoles"],
+    },
+    {
+      name: "when g reads T only for another role",
+      sql:
+        READ +
+        reads("g", "service_role") +
+        where(NESTED) +
+        INSERT +
+        GRANT +
+        SERVICE_GRANT,
+      expected: ["public.f policyRoles"],
+    },
+    {
+      name: "when the atom is under OR",
+      sql:
+        READ +
+        reads("g") +
+        where(`(${NESTED} OR d.status = 'open')`) +
+        INSERT +
+        GRANT,
+      expected: ["public.f policyRoles"],
+    },
+    {
+      name: "when the atom is in ON, not in WHERE",
+      sql:
+        READ +
+        reads("g") +
+        fn(`SELECT d.id ${JOIN} AND ${NESTED} WHERE ${ACTOR}`) +
+        INSERT +
+        GRANT,
+      expected: ["public.f policyRoles"],
+    },
+    {
+      name: "when the atom is over another column of T",
+      sql:
+        READ +
+        reads("g") +
+        where("d.owner_id IN (SELECT public.g())") +
+        INSERT +
+        GRANT,
+      expected: ["public.f policyRoles"],
+    },
+    {
+      name: "when the atom is over a column of another input",
+      sql:
+        READ +
+        reads("g") +
+        where("m.id IN (SELECT public.g())") +
+        INSERT +
+        GRANT,
+      expected: ["public.f policyRoles"],
+    },
+    {
+      name: "when g is a policy function of another table",
+      sql:
+        named(
+          "g",
+          "SELECT i.id FROM public.items i WHERE i.owner_id = (SELECT auth.uid())"
+        ) +
+        policy("id IN (SELECT public.g())", { name: "read_g", on: "items" }) +
+        "GRANT SELECT ON TABLE public.items TO authenticated;\n" +
+        where(NESTED) +
+        INSERT +
+        GRANT,
+      expected: ["public.f policyRoles"],
+    },
+    {
+      name: "when g itself is outside the form",
+      sql:
+        named("g", `SELECT d.id ${JOIN} WHERE ${ACTOR}`).replace(
+          "STABLE",
+          "VOLATILE"
+        ) +
+        reads("g") +
+        where(NESTED) +
+        INSERT +
+        GRANT,
+      expected: ["public.g volatility", "public.f policyRoles"],
+    },
+    {
+      name: "when the functions form a cycle and none has a base",
+      sql:
+        named(
+          "g",
+          `SELECT d.id ${JOIN} WHERE ${ACTOR} AND d.id IN (SELECT public.f())`
+        ) +
+        `CREATE POLICY items_del ON public.items FOR DELETE TO authenticated USING (doc_id IN (SELECT public.g()));\n` +
+        where(NESTED) +
+        INSERT +
+        GRANT,
+      expected: ["public.g policyRoles", "public.f policyRoles"],
+    },
+    {
+      name: "when f lacks a RESTRICTIVE bound of T that g carries",
+      sql:
+        named("g", `SELECT d.id ${JOIN} WHERE ${ACTOR} AND d.status = 'open'`) +
+        reads("g") +
+        where(NESTED) +
+        INSERT +
+        GRANT +
+        restrictive("status = 'open'"),
+      expected: ["public.f restrictiveBound"],
+    },
+  ])("refuses $name", ({ sql, expected }) => {
+    expect(reasons(sql).sort()).toEqual(expected.sort())
+  })
+
+  // Прив'язка до актора доводить зв'язок з актором, а не право читати рядок:
+  // `docs` — будь-яка T, чиї ключі прямий виклик віддав би через спільну
+  // команду (для таблиці користувачів — id співчленів).
+  it("refuses keys reached through a shared membership, even beside an atom of another function not over the key of T", () => {
+    const shared = `SELECT d.id FROM public.docs d JOIN public.members m2 ON m2.user_id = d.id JOIN public.members m ON m.team_id = m2.team_id WHERE ${ACTOR}`
+    expect(
+      reasons(
+        READ +
+          reads("g") +
+          fn(`${shared} AND m2.id IN (SELECT public.g())`) +
+          INSERT +
+          GRANT
+      )
+    ).toEqual(["public.f policyRoles"])
   })
 })
 

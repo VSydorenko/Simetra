@@ -74,6 +74,8 @@ export function presentationIdentifiedElements(
     })
   }
   records(presentation.commands).forEach((element, index) => {
+    // Запис `standard` власного id не має (ADR-0174): ні вимоги, ні `fix`.
+    if (element.standard !== undefined) return
     found.push({ pointer: `/presentation/commands/${index}`, element })
   })
   return found
@@ -273,8 +275,9 @@ export function presentationElementReferences(
       own(`${base}/groupBy`, body.groupBy, "presentation.groupBy")
     }
   }
-  // Дія команди — слово словника виду чи кастомна дія: невідоме ім'я тут не
-  // помилка, його звітує UI-2, тож `required` немає.
+  // `action` називає лише кастомну дію: невідоме ім'я — помилка стадії 2.
+  // `requires` приймає й стандартну дію виду, тож `required` немає: невідоме
+  // ім'я звітує UI-2.
   presentation.commands?.forEach((command, index) => {
     const at = `${BASE}/commands/${index}`
     if (command.action !== undefined) {
@@ -283,6 +286,7 @@ export function presentationElementReferences(
         name: command.action,
         role: "presentation.commandAction",
         of: "customAction",
+        required: true,
       })
     }
     if (command.requires !== undefined) {

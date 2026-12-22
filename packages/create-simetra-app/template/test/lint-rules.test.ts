@@ -18,16 +18,20 @@ beforeAll(async () => {
   await eslint.lintText("", { filePath: join(ROOT, "src/router.tsx") })
 }, 60_000)
 
-type Group = "imports" | "syntax" | "console" | "outside"
+type Group =
+  "imports" | "syntax" | "console" | "outside" | "driver" | "server" | "testing"
 const RULES: Record<Group, string> = {
-  imports: "@typescript-eslint/no-restricted-imports",
+  imports: "template/import-grants",
   syntax: "no-restricted-syntax",
   console: "no-console",
   outside: "template/no-outside-import",
+  driver: "simetra/no-db-driver",
+  server: "simetra/no-server-entry",
+  testing: "simetra/no-testing-entry",
 }
 
-/** Повідомлення правила; фатальна помилка розбору — виняток, а не порожній масив. */
-async function lint(code: string, file: string, group: Group) {
+/** Усі повідомлення файлу; фатальна помилка розбору — виняток, а не порожній масив. */
+async function reported(code: string, file: string) {
   const [result] = await eslint.lintText(code, {
     filePath: join(ROOT, file),
   })
@@ -37,6 +41,12 @@ async function lint(code: string, file: string, group: Group) {
     throw new Error(
       `${file}: lint did not run: ${broken.map((m) => m.message).join("; ")}`
     )
+  return messages
+}
+
+/** Повідомлення одного правила. */
+async function lint(code: string, file: string, group: Group) {
+  const messages = await reported(code, file)
   return messages.filter((m) => m.ruleId === RULES[group]).map((m) => m.message)
 }
 
@@ -62,27 +72,27 @@ describe("consumer lint", () => {
   it("lets a Postgres driver in only the runtime and auth pool modules", async () => {
     for (const driver of ["pg", "postgres", "@neondatabase/serverless"])
       await expectRefused(
-        "imports",
+        "driver",
         "src/routes/x.tsx",
         use(driver),
-        "A Postgres driver"
+        RULES.driver
       )
     await expectRefused(
-      "imports",
+      "driver",
       "src/server/data-fn.ts",
       use("pg"),
-      "A Postgres driver"
+      RULES.driver
     )
     for (const file of ["src/server/runtime.ts", "src/server/auth-db.ts"])
-      await expectAllowed("imports", file, use("pg"))
+      await expectAllowed("driver", file, use("pg"))
     // Тип драйвера пул не відкриває, а `test/` і `scripts/` поза правилом
     await expectAllowed(
-      "imports",
+      "driver",
       "src/server/auth.ts",
       'import type { Pool } from "pg"\nexport type P = Pool\n'
     )
-    await expectAllowed("imports", "test/x.db.test.ts", use("pg"))
-    await expectAllowed("imports", "scripts/x.mjs", use("pg"))
+    await expectAllowed("driver", "test/x.db.test.ts", use("pg"))
+    await expectAllowed("driver", "scripts/x.mjs", use("pg"))
   })
 
   it("lets only runtime.ts read the runtime DSN variable", async () => {
@@ -156,21 +166,16 @@ describe("consumer lint", () => {
 
   it("keeps simetra/server inside src/server", async () => {
     for (const file of ["src/routes/x.tsx", "src/router.tsx", "src/client.tsx"])
-      await expectRefused(
-        "imports",
-        file,
-        use("simetra/server"),
-        "src/server/**"
-      )
+      await expectRefused("server", file, use("simetra/server"), RULES.server)
     await expectRefused(
-      "imports",
+      "server",
       "src/routes/x.tsx",
       use("simetra/server/internal"),
-      "src/server/**"
+      RULES.server
     )
     for (const file of ["src/server/x.ts", "src/server.ts"])
-      await expectAllowed("imports", file, use("simetra/server"))
-    await expectAllowed("imports", "src/routes/x.tsx", use("simetra/model"))
+      await expectAllowed("server", file, use("simetra/server"))
+    await expectAllowed("server", "src/routes/x.tsx", use("simetra/model"))
   })
 
   it("lets only s3-store.ts import the S3 client", async () => {
@@ -204,13 +209,13 @@ describe("consumer lint", () => {
 
   it("applies the S3 grant to dynamic import() too", async () => {
     await expectRefused(
-      "syntax",
+      "imports",
       "src/server/data-fn.ts",
       'export const load = () => import("@aws-sdk/client-s3")\n',
       "src/server/s3-store.ts"
     )
     await expectAllowed(
-      "syntax",
+      "imports",
       "src/server/s3-store.ts",
       'export const load = () => import("@aws-sdk/client-s3")\n'
     )
@@ -261,9 +266,23 @@ describe("consumer lint", () => {
     ]) {
       await expectRefused("imports", file, use(TEST_HOST), "oracle")
       await expectRefused("imports", file, use(`${TEST_HOST}/oracle`), "oracle")
-      await expectRefused("imports", file, use(TESTING_ENTRY), "testing")
+      await expectRefused("testing", file, use(TESTING_ENTRY), RULES.testing)
     }
     await expectAllowed("imports", "test/x.test.ts", use("simetra/model"))
+    await expectAllowed("testing", "test/x.test.ts", use("simetra/model"))
+  })
+
+  it("refuses import() of the oracle package in src, test and scripts", async () => {
+    for (const file of ["src/routes/x.tsx", "test/x.test.ts", "scripts/x.mjs"])
+      for (const specifier of [TEST_HOST, `${TEST_HOST}/oracle`]) {
+        const code = `export const m = () => import("${specifier}")`
+        const messages = await reported(code, file)
+        expect(
+          messages.map((m) => m.ruleId),
+          `${file}: ${code}`
+        ).toEqual(["template/import-grants"])
+        expect(messages[0]?.message).toContain("template.oracle-package")
+      }
   })
 
   it("keeps the designer testing entry out of src, every extension and grant included", async () => {
@@ -277,10 +296,10 @@ describe("consumer lint", () => {
       "src/server/runtime.ts",
     ]) {
       await expectRefused("imports", file, use(entry), "testing entry")
-      await expectRefused("syntax", file, dynamic, "testing entry")
+      await expectRefused("imports", file, dynamic, "testing entry")
     }
     await expectAllowed("imports", "test/x.test.ts", use(entry))
-    await expectAllowed("syntax", "test/x.test.ts", dynamic)
+    await expectAllowed("imports", "test/x.test.ts", dynamic)
   })
 
   it("lets only the named points import #instrument", async () => {
@@ -323,19 +342,25 @@ describe("consumer lint", () => {
     const dynamic = (specifier: string) =>
       `export const m = () => import("${specifier}")`
     const cases: [string, string, string][] = [
-      ["src/routes/x.tsx", "pg", "Postgres driver"],
-      ["src/server/data-fn.ts", "postgres", "Postgres driver"],
-      ["src/routes/x.tsx", "simetra/server", "src/server/**"],
       ["src/server/auth.ts", "#instrument", "#instrument"],
       ["src/server/data-fn.ts", "./ssr-transport", "src/router.tsx"],
       ["src/server/auth.ts", "../../scripts/dev-user.mjs", "Scripts"],
     ]
     for (const [file, specifier, text] of cases)
-      await expectRefused("syntax", file, dynamic(specifier), text)
-    await expectAllowed("syntax", "src/server/runtime.ts", dynamic("pg"))
-    await expectAllowed("syntax", "src/server/x.ts", dynamic("simetra/server"))
+      await expectRefused("imports", file, dynamic(specifier), text)
+    for (const [file, specifier, group] of [
+      ["src/routes/x.tsx", "pg", "driver"],
+      ["src/server/data-fn.ts", "postgres", "driver"],
+      ["src/routes/x.tsx", "simetra/server", "server"],
+      // Тестовий вхід і `import()` — з пакетом правил (Р-853-5)
+      ["src/routes/x.tsx", TESTING_ENTRY, "testing"],
+      ["scripts/x.mjs", TESTING_ENTRY, "testing"],
+    ] as const)
+      await expectRefused(group, file, dynamic(specifier), RULES[group])
+    await expectAllowed("driver", "src/server/runtime.ts", dynamic("pg"))
+    await expectAllowed("server", "src/server/x.ts", dynamic("simetra/server"))
     await expectAllowed(
-      "syntax",
+      "imports",
       "src/router.tsx",
       dynamic("./server/ssr-transport")
     )
@@ -446,5 +471,145 @@ describe("consumer lint", () => {
       "test/sign-in-code.db.test.ts",
     ])
       await expectRefused("outside", file, code, "template.outside-import")
+  })
+
+  // Рядки, яких у конфігу ще немає: таблиця приймає їх без зміни правила
+  it("takes new rows of the import table as they are", async () => {
+    const row = (name: string, module: string, files: string[]) => ({
+      module,
+      files,
+      code: `template.${name}`,
+      message: "Probe rule. Fix: none",
+    })
+    const probe = new ESLint({
+      cwd: ROOT,
+      overrideConfig: {
+        rules: {
+          "template/import-grants": [
+            "error",
+            [
+              {
+                ...row("child-process", "^(?:node:)?child_process$", ["**/*"]),
+                allow: ["scripts/db-dev.mjs"],
+              },
+              row("script-platform", "^(?:simetra|@simetrajs/)", [
+                "scripts/*.mjs",
+              ]),
+            ],
+          ],
+        },
+      },
+    })
+    const codes = async (file: string, specifier: string) => {
+      const [result] = await probe.lintText(use(specifier), {
+        filePath: join(ROOT, file),
+      })
+      const messages = result?.messages ?? []
+      expect(messages.filter((m) => m.fatal || m.ruleId === null)).toEqual([])
+      return messages
+        .filter((m) => m.ruleId === RULES.imports)
+        .map((m) => /\((template\.[a-z-]+)\)\.$/.exec(m.message)?.[1])
+    }
+    const table: [string, string, string[]][] = [
+      ["scripts/x.mjs", "child_process", ["template.child-process"]],
+      ["test/x.test.ts", "node:child_process", ["template.child-process"]],
+      ["scripts/db-dev.mjs", "node:child_process", []],
+      ["scripts/x.mjs", "simetra/model", ["template.script-platform"]],
+      ["scripts/x.mjs", "simetra-extra", ["template.script-platform"]],
+      ["scripts/x.mjs", "@simetrajs/designer", ["template.script-platform"]],
+      ["test/x.test.ts", "simetra/model", []],
+    ]
+    for (const [file, specifier, expected] of table)
+      expect(await codes(file, specifier), `${file}: ${specifier}`).toEqual(
+        expected
+      )
+  }, 60_000)
+
+  // Форми таблиці спеки моделі інтерфейсу §5.12 із пакета `simetra/eslint`
+  it("reports every interface form once in a client file", async () => {
+    const forms: [string, string][] = [
+      ["no-direct-network", 'export const a = () => fetch("/x")'],
+      [
+        "no-use-optimistic",
+        'import { useOptimistic } from "react"\nexport const a = useOptimistic',
+      ],
+      [
+        "no-suppress-hydration-warning",
+        "export const a = <time suppressHydrationWarning />",
+      ],
+      ["no-math-random", "export const a = Math.random()"],
+      ["scroll-only-in-list", "export const a = <div onScroll={() => 1} />"],
+      ["scroll-only-in-list", use("@tanstack/react-virtual")],
+      ["no-db-driver", use("pg")],
+      ["no-server-entry", use("simetra/server")],
+      ["no-testing-entry", use(TESTING_ENTRY)],
+    ]
+    for (const [id, code] of forms) {
+      const messages = await reported(code, "src/routes/x.tsx")
+      expect(
+        messages.map((m) => m.ruleId),
+        code
+      ).toEqual([`simetra/${id}`])
+    }
+  })
+
+  it("lets only the sign-in and signal-token modules reach the network", async () => {
+    const code = 'export const a = () => fetch("/x")'
+    const ids = async (file: string, source = code) =>
+      (await reported(source, file)).map((m) => m.ruleId)
+    for (const file of [
+      "src/session-actions.ts",
+      "src/signal-tokens-client.ts",
+    ]) {
+      expect(await ids(file), file).toEqual([])
+      // Виняток — лише мережа: решта правил пакета у файлі діє
+      expect(await ids(file, "export const a = Math.random()"), file).toEqual([
+        "simetra/no-math-random",
+      ])
+    }
+    expect(await ids("src/host-session.ts")).toEqual([
+      "simetra/no-direct-network",
+    ])
+  })
+
+  // Перелік файлів — по одному на кожен блок конфігу: жоден не має втратити
+  // заборони (Р-853-5). `true` — імпорт відхилено рівно одним повідомленням
+  it("keeps the driver, server and testing entry bans on a file of every config block", async () => {
+    // [файл, драйвер заборонено, simetra/server заборонено]
+    const table: [string, boolean, boolean][] = [
+      ["src/routes/x.tsx", true, true],
+      ["src/server/x.ts", true, false],
+      ["src/server/x.tsx", true, true],
+      ["src/server.ts", true, false],
+      ["src/server/runtime.ts", false, false],
+      ["src/server/auth-db.ts", false, false],
+      ["src/server/data-fn.ts", true, false],
+      ["src/server/data-request.ts", true, false],
+      ["src/server/ssr-transport.ts", true, false],
+      ["src/server/s3-store.ts", true, false],
+      ["src/data-transport.ts", true, true],
+      ["src/router.tsx", true, true],
+      ["src/client.tsx", true, true],
+      ["test/x.test.ts", false, false],
+      ["scripts/x.mjs", false, false],
+    ]
+    const dynamic = (specifier: string) =>
+      `export const m = () => import("${specifier}")`
+    const actual: string[] = []
+    const expected: string[] = []
+    for (const [file, driver, server] of table) {
+      const cases: [string, string, boolean][] = [
+        ["pg", use("pg"), driver],
+        ["pg import()", dynamic("pg"), driver],
+        ["server", use("simetra/server"), server],
+        ["server import()", dynamic("simetra/server"), server],
+        ["testing", use(TESTING_ENTRY), true],
+      ]
+      for (const [label, code, refused] of cases) {
+        expected.push(`${file} ${label}: ${refused ? 1 : 0}`)
+        actual.push(`${file} ${label}: ${(await reported(code, file)).length}`)
+      }
+    }
+    expect(actual).toEqual(expected)
   })
 })

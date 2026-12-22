@@ -37,10 +37,7 @@
     "test:docs": "vitest run --project unit .docs.test.",
     "test:watch": "vitest --project unit",
     "test:db": "vitest run --project db",
-    "test:db:supabase": "vitest run --project db-supabase",
     "schemas:update": "UPDATE_JSON_SCHEMAS=1 vitest run --project unit json-schema",
-    "bench:rights": "vitest run --project bench rights",
-    "bench:tabular": "vitest run --project bench tabular",
     "catalog-functions": "node scripts/catalog-functions.ts",
     "builtin-functions": "node scripts/builtin-functions.ts"
   },
@@ -56,6 +53,7 @@
     "@tanstack/react-router": "^1.170.46",
     "@tanstack/react-virtual": "^3.14.26",
     "centrifuge": "^5.8.0",
+    "eslint": "^10.14.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -64,6 +62,9 @@
       "optional": true
     },
     "centrifuge": {
+      "optional": true
+    },
+    "eslint": {
       "optional": true
     },
     "@tanstack/react-form": {
@@ -123,6 +124,7 @@
     "./ui": "./src/ui/index.ts",
     "./shell": "./src/shell/index.ts",
     "./shell/mcp": "./src/shell/mcp/index.ts",
+    "./eslint": "./src/eslint/index.ts",
     "./schemas/*": "./schemas/*"
   },
   "publishConfig": {
@@ -171,6 +173,10 @@
       "./shell/mcp": {
         "types": "./dist/shell/mcp/index.d.ts",
         "import": "./dist/shell/mcp/index.js"
+      },
+      "./eslint": {
+        "types": "./dist/eslint/index.d.ts",
+        "import": "./dist/eslint/index.js"
       },
       "./schemas/*": "./schemas/*"
     }

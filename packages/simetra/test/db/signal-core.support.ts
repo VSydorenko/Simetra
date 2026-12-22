@@ -141,14 +141,7 @@ const BY_POLICY = {
   message: `new row violates row-level security policy for table "${SIGNAL_OUTBOX.name}"`,
 }
 
-/**
- * `platformRoles` — чи може з'єднання тестів стати роллю команд: на
- * Supabase вхід тестів (`postgres`) цього не може (вхід тестів Supabase не
- * стає роллю команд), тож там лишаються гранти функцій і тіло `signal` від власника.
- */
-export function defineSignalCoreCases(options: {
-  platformRoles: boolean
-}): void {
+export function defineSignalCoreCases(): void {
   describe("signal functions", () => {
     const tx = describeTransaction()
     let model: CompiledModel
@@ -264,8 +257,6 @@ export function defineSignalCoreCases(options: {
       ])
     })
   })
-
-  if (!options.platformRoles) return
 
   describe("signal of the command core", () => {
     const tx = describeTransaction()

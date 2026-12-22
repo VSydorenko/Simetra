@@ -23,7 +23,9 @@ const present = <K extends string, V>(
 // не потрапляє до клієнта, доки його не названо тут
 // (`docs/architecture/data-read.md` «Дві форми»).
 const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
+  ...present("id", a.id),
   name: a.name,
+  ...present("title", a.title),
   column: a.column,
   type: a.type,
   ...present("array", a.array),
@@ -36,6 +38,7 @@ const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
   update: a.update,
   ...present("generated", a.generated),
   ...present("copy", a.copy),
+  ...present("service", a.service),
   ...present("enumValues", a.enumValues),
   ...present("pair", a.pair),
   ...present("ref", a.ref),
@@ -47,6 +50,7 @@ const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
 const sectionOf = (s: RuntimeSection): CatalogEntrySection => ({
   id: s.id,
   name: s.name,
+  ...present("title", s.title),
   table: s.table,
   key: s.key,
   keyName: s.keyName,
@@ -61,6 +65,7 @@ const sectionOf = (s: RuntimeSection): CatalogEntrySection => ({
 const entryOf = (o: RuntimeObject): CatalogEntry => ({
   id: o.id,
   name: o.name,
+  ...present("title", o.title),
   kind: o.kind,
   kindLabel: o.kindLabel,
   table: o.table,
@@ -72,6 +77,7 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   ...present("scopeColumn", o.scopeColumn),
   ...present("creatorMembership", o.creatorMembership),
   ...present("rootCreate", o.rootCreate),
+  ...present("operationFacts", o.operationFacts),
   kernelHash: o.kernelHash,
   signal: o.signal,
   ...present("publicRead", o.publicRead),

@@ -12,8 +12,8 @@ import {
 import { PROVIDER_OWNER_ROLES } from "simetra/model"
 
 /**
- * Спільний каталог контракту покриття відбитка (платформна спека §6.2) для
- * `fingerprint-coverage.db.test.ts` і `fingerprint-coverage.supabase.db.test.ts`:
+ * Каталог контракту покриття відбитка (платформна спека §6.2) для
+ * `fingerprint-coverage.db.test.ts`:
  * каталог багатий настільки, щоб двигун видобув кожне поле мапи.
  */
 

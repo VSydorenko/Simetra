@@ -91,6 +91,7 @@ export const COMPILER_RULES = [
   "form.element-duplicate",
   "form.standard-section-column",
   "interface.target-kind",
+  "interface.command-action-unknown",
   "customTable.column-unknown",
   "customTable.index-derived-column",
   "posting.field-unknown",

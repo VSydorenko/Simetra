@@ -47,6 +47,8 @@ function interfaceTargetOf(role: string | number | undefined): string {
   switch (role) {
     case "subsystem.nested":
       return "an object of kind Subsystem"
+    case "presentation.relatedObject":
+      return "a catalog or a document (a related list shows only a kind with presentation)"
     default:
       return "an object with storage (a table)"
   }
@@ -57,6 +59,8 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
   switch (role) {
     case "subsystem.nested":
       return "об'єкт виду Subsystem"
+    case "presentation.relatedObject":
+      return "довідник або документ (пов'язаний список показує лише вид із поданням)"
     default:
       return "об'єкт зі сховищем (таблицею)"
   }
@@ -799,12 +803,12 @@ const POLICY_FUNCTION_REASON: Readonly<
     uk: "політика-викликач перевіряє новий рядок (її WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) атомом над ключем власної таблиці, але в множині немає ключа нового рядка, а для UPDATE вона бачить лише старий рядок; перевіряйте новий рядок атомом над носієм посилання в явному WITH CHECK, <носій посилання> IN (SELECT <схема>.g()), де g — функція політики таблиці посилання, а в таблиці без носія посилання — явним WITH CHECK без функції політики, що прив'язує рядок до актора, наприклад <колонка власника> = <функція актора>, ніколи не константою",
   },
   policyShape: {
-    en: "a calling policy expression is not one set atom <X> IN (SELECT <schema>.f()) or an OR of such atoms over policy functions, where X is a bare column of the policy table: its key, or a reference column, the only column of exactly one single-column foreign key onto the single-column uuid primary key of a table; AND, NOT, other conditions, expressions and other columns are not the form",
-    uk: "вираз політики-викликача — не один атом множини <X> IN (SELECT <схема>.f()) чи OR таких атомів над функціями політик, де X — гола колонка таблиці політики: її ключ або носій посилання, єдина колонка рівно одного одноколонкового зовнішнього ключа на одноколонковий первинний ключ uuid таблиці; AND, NOT, інші умови, вирази й інші колонки — не форма",
+    en: "a calling policy expression is not one set atom <X> IN (SELECT <schema>.f()) or an OR of such atoms over policy functions, where X is a bare column of the policy table: its key, or a reference column, the only column of exactly one single-column foreign key onto the single-column uuid primary key of a table (composite foreign keys through the column do not count); AND, NOT, other conditions, expressions and other columns are not the form",
+    uk: "вираз політики-викликача — не один атом множини <X> IN (SELECT <схема>.f()) чи OR таких атомів над функціями політик, де X — гола колонка таблиці політики: її ключ або носій посилання, єдина колонка рівно одного одноколонкового зовнішнього ключа на одноколонковий первинний ключ uuid таблиці (складені зовнішні ключі через цю колонку не рахуються); AND, NOT, інші умови, вирази й інші колонки — не форма",
   },
   policyRoles: {
-    en: "a calling policy names PUBLIC, a role without a session or outside the purposes, or a role that does not read T itself: no PERMISSIVE FOR SELECT or ALL policy on T itself TO the role (or PUBLIC) calls the function through an atom over the key of T in USING (an atom over a reference column does not count), or the role has no table-level SELECT on T or no USAGE on the schema of T; name in TO only roles of the user, service or command purposes, and give each of them a PERMISSIVE FOR SELECT policy on T TO the role with USING (<key of T> IN (SELECT <schema>.f())), SELECT on T and USAGE on its schema",
-    uk: "політика-викликач називає PUBLIC, роль без сесії чи поза призначеннями або роль, що не читає T сама: жодна PERMISSIVE-політика FOR SELECT чи ALL на самій T TO цієї ролі (чи PUBLIC) не кличе функцію в USING атомом над ключем T (атом над носієм посилання не рахується), або роль не має SELECT на T на рівні таблиці чи USAGE на схему T; називайте в TO лише ролі призначень user, service чи command і дайте кожній PERMISSIVE-політику FOR SELECT на T TO цієї ролі з USING (<ключ T> IN (SELECT <схема>.f())), SELECT на T та USAGE на її схему",
+    en: "a calling policy names PUBLIC, a role without a session or outside the purposes, or a role that does not read T itself: no PERMISSIVE FOR SELECT or ALL policy on T itself TO the role (or PUBLIC) calls the function through an atom over the key of T in USING (an atom over a reference column does not count) and the function narrows no policy function that does, or the role has no table-level SELECT on T or no USAGE on the schema of T; name in TO only roles of the user, service or command purposes, and give each of them a PERMISSIVE FOR SELECT policy on T TO the role with USING (<key of T> IN (SELECT <schema>.f())), or add the top-level conjunct <key of T> IN (SELECT <schema>.g()) to the WHERE of the function, where g is a policy function of the same T that such a policy already calls for the role; the role also needs SELECT on T and USAGE on its schema",
+    uk: "політика-викликач називає PUBLIC, роль без сесії чи поза призначеннями або роль, що не читає T сама: жодна PERMISSIVE-політика FOR SELECT чи ALL на самій T TO цієї ролі (чи PUBLIC) не кличе функцію в USING атомом над ключем T (атом над носієм посилання не рахується) і функція не звужує функцію політики, для якої така політика є, або роль не має SELECT на T на рівні таблиці чи USAGE на схему T; називайте в TO лише ролі призначень user, service чи command і дайте кожній PERMISSIVE-політику FOR SELECT на T TO цієї ролі з USING (<ключ T> IN (SELECT <схема>.f())) або додайте у WHERE функції кон'юнкт верхнього рівня <ключ T> IN (SELECT <схема>.g()), де g — функція політики тієї самої T, яку така політика вже кличе для цієї ролі; роль потребує ще SELECT на T та USAGE на її схему",
   },
 }
 
@@ -1322,8 +1326,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: () =>
       "Команда інтерфейсу має хибний набір ключів: вона називає рівно один з action, handler і standard",
     hint: {
-      en: "Use action for a standard or custom action, handler (with optional requires and writes) for a client handler, standard (with mark or removed) to move or remove a standard command; placement and title are required unless the command is removed. A command carries no rights of its own.",
-      uk: "Для стандартної чи кастомної дії — action, для клієнтського обробника — handler (з необов'язковими requires і writes), щоб перенести чи прибрати стандартну команду — standard (з mark або removed); placement і title обов'язкові, якщо команду не прибрано. Власних прав команда не має.",
+      en: "Use action for a custom action (customActions), handler (with optional requires and writes) for a client handler, standard (with mark or removed) to show a standard action as a command, move or remove it; placement and title are required unless the command is removed. A command carries no rights of its own.",
+      uk: "Для кастомної дії (customActions) — action, для клієнтського обробника — handler (з необов'язковими requires і writes), щоб назвати стандартну дію, перенести чи прибрати її команду — standard (з mark або removed); placement і title обов'язкові, якщо команду не прибрано. Власних прав команда не має.",
+    },
+  },
+  "interfaceCommand.standard-id": {
+    en: () => "A standard command entry of presentation.commands has an id",
+    uk: () => "Запис standard у presentation.commands має id",
+    hint: {
+      en: 'A standard command has only a derived id (<objectUUID>#command:<action>): remove the "id" key.',
+      uk: 'Стандартна команда має лише виведений id (<objectUUID>#command:<action>): приберіть ключ "id".',
     },
   },
   "interfaceCommand.mark": {
@@ -2019,8 +2031,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Функцію ${p.function} у рядку ${p.line} кличе дослівна політика, але вона не функція політики: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.uk ?? p.reason}${p.detail === undefined ? "" : ` (ще: ${p.detail})`}`,
     hint: {
-      en: `A role of the query can call a function that a policy calls also as an RPC, so the platform grants EXECUTE only to a policy function, whose direct call returns no more than the policy lets the actor read (ADR-0178): no parameters, RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, the key of its table T bound to the actor. Each calling policy expression is a set atom <X> IN (SELECT <schema>.f()) or an OR of such atoms, where X is the key of the policy table (T is that table) or a reference column, the only column of one single-column foreign key onto the uuid primary key of T. The check of a new row (WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) is never an atom over the key of the policy table: it is an atom over a reference column, or, in a table without one, an explicit WITH CHECK without a policy function that binds the row to the actor (<owner column> = <actor function>), never a constant. Each role of each calling policy reads T itself: a PERMISSIVE FOR SELECT policy on T TO the role with <key of T> IN (SELECT <schema>.f()), table-level SELECT on T and USAGE on its schema. Rewrite the function and its policies into this form, or, when it answers with facts of the actor about another table (members, tenants), reduce it to the set function of a scope kind.`,
-      uk: `Роль запиту може кликати функцію, яку кличе політика, ще й як RPC, тож EXECUTE платформа дає лише функції політики, прямий виклик якої повертає не більше, ніж політика дозволяє актору читати (ADR-0178): без параметрів, RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, ключ її таблиці T, прив'язаний до актора. Кожен вираз політики-викликача — атом множини <X> IN (SELECT <схема>.f()) чи OR таких атомів, де X — ключ таблиці політики (T — ця таблиця) або носій посилання, єдина колонка одного одноколонкового зовнішнього ключа на первинний ключ uuid таблиці T. Перевірка нового рядка (WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) ніколи не атом над ключем таблиці політики: це атом над носієм посилання, а в таблиці без нього — явний WITH CHECK без функції політики, що прив'язує рядок до актора (<колонка власника> = <функція актора>), ніколи не константа. Кожна роль кожної політики-викликача читає T сама: PERMISSIVE-політика FOR SELECT на T TO цієї ролі з <ключ T> IN (SELECT <схема>.f()), SELECT на T на рівні таблиці й USAGE на її схему. Перепишіть функцію та її політики в цю форму або, коли вона відповідає фактами актора про іншу таблицю (учасники, тенанти), зведіть її до функції множини виду скоупу.`,
+      en: `A role of the query can call a function that a policy calls also as an RPC, so the platform grants EXECUTE only to a policy function, whose direct call returns no more than the policy lets the actor read (ADR-0178): no parameters, RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, the key of its table T bound to the actor. Each calling policy expression is a set atom <X> IN (SELECT <schema>.f()) or an OR of such atoms, where X is the key of the policy table (T is that table) or a reference column, the only column of one single-column foreign key onto the uuid primary key of T (composite foreign keys do not count). The check of a new row (WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) is never an atom over the key of the policy table: it is an atom over a reference column, or, in a table without one, an explicit WITH CHECK without a policy function that binds the row to the actor (<owner column> = <actor function>), never a constant. Each role of each calling policy reads T itself: a PERMISSIVE FOR SELECT policy on T TO the role with <key of T> IN (SELECT <schema>.f()), table-level SELECT on T and USAGE on its schema. One reading function per T is enough: a function with the top-level WHERE conjunct <key of T> IN (SELECT <schema>.g()), where g is a policy function of the same T that the role reads T through, needs no policy of its own on T. Rewrite the function and its policies into this form, or, when it answers with facts of the actor about another table (members, tenants), reduce it to the set function of a scope kind.`,
+      uk: `Роль запиту може кликати функцію, яку кличе політика, ще й як RPC, тож EXECUTE платформа дає лише функції політики, прямий виклик якої повертає не більше, ніж політика дозволяє актору читати (ADR-0178): без параметрів, RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, ключ її таблиці T, прив'язаний до актора. Кожен вираз політики-викликача — атом множини <X> IN (SELECT <схема>.f()) чи OR таких атомів, де X — ключ таблиці політики (T — ця таблиця) або носій посилання, єдина колонка одного одноколонкового зовнішнього ключа на первинний ключ uuid таблиці T (складені не рахуються). Перевірка нового рядка (WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) ніколи не атом над ключем таблиці політики: це атом над носієм посилання, а в таблиці без нього — явний WITH CHECK без функції політики, що прив'язує рядок до актора (<колонка власника> = <функція актора>), ніколи не константа. Кожна роль кожної політики-викликача читає T сама: PERMISSIVE-політика FOR SELECT на T TO цієї ролі з <ключ T> IN (SELECT <схема>.f()), SELECT на T на рівні таблиці й USAGE на її схему. На T досить однієї функції читання: функція з кон'юнктом верхнього рівня WHERE <ключ T> IN (SELECT <схема>.g()), де g — функція політики тієї самої T, через яку роль читає T, власної політики на T не потребує. Перепишіть функцію та її політики в цю форму або, коли вона відповідає фактами актора про іншу таблицю (учасники, тенанти), зведіть її до функції множини виду скоупу.`,
     },
   },
   "sql.declaration-target-missing": {
@@ -2381,8 +2393,17 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "identity.name-reserved": {
     en: (p) =>
-      `Name "${p.name}" is taken by a standard element of the kind ${p.kind}`,
-    uk: (p) => `Ім'я "${p.name}" зайняте стандартним елементом виду ${p.kind}`,
+      p.sectionsKey !== undefined
+        ? `Name "${p.name}" is taken: rows of the kind ${p.kind} hold their tabular sections under this key`
+        : `Name "${p.name}" is taken by a standard element of the kind ${p.kind}`,
+    uk: (p) =>
+      p.sectionsKey !== undefined
+        ? `Ім'я "${p.name}" зайняте: рядки виду ${p.kind} тримають під цим ключем табличні частини`
+        : `Ім'я "${p.name}" зайняте стандартним елементом виду ${p.kind}`,
+    hint: {
+      en: "A name of the platform cannot name an element of the object: rename the element.",
+      uk: "Ім'я платформи не може бути іменем елемента об'єкта: перейменуйте елемент.",
+    },
   },
   "reference.unresolved": {
     en: (p) => `${p.kind} "${p.name}" does not exist`,
@@ -2390,6 +2411,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "References name the declared element by its logical name (a standard attribute in the project naming style): fix the spelling or declare the element.",
       uk: "Посилання називає оголошений елемент за логічним іменем (стандартний реквізит — у стилі імен проєкту): виправте написання або оголосіть елемент.",
+    },
+  },
+  "interface.command-action-unknown": {
+    en: (p) =>
+      `The action "${p.name}" of an interface command is not a custom action of ${p.kind} "${p.object}"`,
+    uk: (p) =>
+      `Дія "${p.name}" команди інтерфейсу не є кастомною дією ${p.kind} "${p.object}"`,
+    hint: {
+      en: (p) =>
+        `action names only an entry of customActions of the object (declared: ${p.actions || "none"}). Fix the name or declare the action there; for a standard action of the kind use "standard": "<action>" instead of "action".`,
+      uk: (p) =>
+        `action називає лише запис customActions об'єкта (оголошені: ${p.actions || "немає"}). Виправте ім'я чи оголосіть там дію; для стандартної дії виду замість "action" використайте "standard": "<дія>".`,
     },
   },
   "form.element-duplicate": {
@@ -2757,12 +2790,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "subscription.handler-assigns-mechanics": {
     en: (p) =>
-      `Handler ${p.function} assigns a row-mechanics column or replaces the row (${p.problem}); the platform maintains updated_at, version and the author columns created_by_id, updated_by_id`,
+      `Handler ${p.function} assigns a column the platform writes or replaces the row (${p.problem}); the platform maintains updated_at, version, the author columns created_by_id, updated_by_id and the columns of transitions (posted, posted_at, posted_by_id, deletion_mark, published)`,
     uk: (p) =>
-      `Обробник ${p.function} присвоює колонку механіки рядка або підміняє рядок (${p.problem}); updated_at, version і колонки авторства created_by_id, updated_by_id веде платформа`,
+      `Обробник ${p.function} присвоює колонку, яку пише платформа, або підміняє рядок (${p.problem}); updated_at, version, колонки авторства created_by_id, updated_by_id і колонки переходів (posted, posted_at, posted_by_id, deletion_mark, published) веде платформа`,
     hint: {
-      en: "Change other columns of NEW and return NEW, or NULL to skip the write.",
-      uk: "Змінюйте інші колонки NEW і повертайте NEW або NULL, щоб пропустити запис.",
+      en: "Change other columns of NEW and return NEW, or NULL to skip the write. A column of a transition changes only by its action: post, unpost, markDeletion, publish, unpublish.",
+      uk: "Змінюйте інші колонки NEW і повертайте NEW або NULL, щоб пропустити запис. Колонку переходу змінює лише її дія: post, unpost, markDeletion, publish, unpublish.",
     },
   },
   "subscription.handler-assigns-carrier": {

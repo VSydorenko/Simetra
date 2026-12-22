@@ -29,7 +29,9 @@ export const client = defineObjectModule<Catalogs.Client>({
   `id` or `mark`; the runtime checks the returned draft again.
 - `onWrite` (1C `ПриЗаписи`) sees the written row in the same transaction.
   The row has the shape of a card read: the tabular sections that the phase
-  wrote are under `row.tabularSections.<name>`.
+  wrote are under `row.tabularSections.<name>`, never at the top level;
+  they are those of the draft `beforeWrite` returned, any other is absent. In the phase that creates a
+  scope root, a row its author may not read has only the key and the version.
 - Both run on the operations `create`, `update` and `markDeletion`;
   `delete` raises no module event. On `markDeletion` the draft is empty and
   the mark is `ctx.mark`.
@@ -72,6 +74,32 @@ transaction, and a failure rolls back everything, movements included.
 
 - `ctx.action` is `post` or `unpost` in them; the other operations of the
   document keep `create`, `update` and `markDeletion`.
+- `row` holds the attributes of the document without its tabular sections. Read
+  the lines with a card. The rows of `ctx.read` are untyped, so cast the
+  sections to the generated type:
+
+  ```ts
+  export const sale = defineObjectModule<Documents.Sale>({
+    async posting({ ctx }) {
+      const { rows } = await ctx.read({
+        object: ctx.object,
+        id: ctx.id,
+        tabularSections: ["goods"],
+      })
+      const { goods } = rows[0]!.tabularSections as Pick<
+        Documents.Sale["tabularSections"],
+        "goods"
+      >
+      for (const line of goods) {
+        // line.item, line.qty, …
+      }
+    },
+  })
+  ```
+
+  The read runs in the command's transaction under the lock of the document, so
+  it sees the lines an earlier operation of the same `run([update, post])`
+  saved. It applies the rights of the user; to check stock, use `ctx.balances`.
 - `ctx.balances(register, { at? })` is available only in `posting` and
   `undoPosting`. `register` is a balance register from the document's
   `registerMovements` (its logical name or a `MetadataRef`), otherwise the

@@ -94,14 +94,7 @@ const sorted = (values: readonly string[]): string[] => [...values].sort()
 const digestOf = (values: readonly string[]): string =>
   createHash("sha256").update(sorted(values).join(",")).digest("hex")
 
-/**
- * `platformRoles` — чи може з'єднання тестів стати роллю команд і роллю
- * входу споживача сигналів: на Supabase вхід тестів (`postgres`) ні того, ні
- * іншого не має.
- */
-export function defineRightsClientSnapshotCases(options: {
-  platformRoles: boolean
-}): void {
+export function defineRightsClientSnapshotCases(): void {
   describe("rights_client_snapshot with scope kinds", () => {
     const tx = describeTransaction()
     const ids: Seed = {}
@@ -397,41 +390,37 @@ export function defineRightsClientSnapshotCases(options: {
       })
     })
 
-    if (options.platformRoles) {
-      it("the command role reads the same value as the user role", async () => {
-        const { completed, refusal } = await commandSteps(
-          tx.client(),
-          claimsFor("user", ids.m1),
-          [{ sql: SNAPSHOT_SQL, params: [] }]
-        )
-        expect(refusal).toBeUndefined()
-        const { rows } = completed[0] as { rows: { v: string }[] }
-        expect(rows[0]!.v).toBe((await snapshot("m1")).text)
-      })
+    it("the command role reads the same value as the user role", async () => {
+      const { completed, refusal } = await commandSteps(
+        tx.client(),
+        claimsFor("user", ids.m1),
+        [{ sql: SNAPSHOT_SQL, params: [] }]
+      )
+      expect(refusal).toBeUndefined()
+      const { rows } = completed[0] as { rows: { v: string }[] }
+      expect(rows[0]!.v).toBe((await snapshot("m1")).text)
+    })
 
-      it("is closed to the signal consumer with a member's claims", async () => {
-        const client = tx.client()
-        const consumer = await asSessionLogin(
-          client,
-          PLATFORM_LOGIN_ROLES.signals,
-          async () => {
-            await setLocalSetting(
-              client,
-              SESSION_CLAIMS_SETTING,
-              JSON.stringify(claimsFor("user", ids.m1))
-            )
-            await client.query(
-              `SET LOCAL ROLE ${PLATFORM_ROLES.signalConsumer}`
-            )
-            await client.query(SNAPSHOT_SQL)
-          }
-        ).then(
-          () => ({ code: "allowed" }),
-          (e: { code?: string }) => ({ code: e.code })
-        )
-        expect(consumer).toEqual({ code: "42501" })
-      })
-    }
+    it("is closed to the signal consumer with a member's claims", async () => {
+      const client = tx.client()
+      const consumer = await asSessionLogin(
+        client,
+        PLATFORM_LOGIN_ROLES.signals,
+        async () => {
+          await setLocalSetting(
+            client,
+            SESSION_CLAIMS_SETTING,
+            JSON.stringify(claimsFor("user", ids.m1))
+          )
+          await client.query(`SET LOCAL ROLE ${PLATFORM_ROLES.signalConsumer}`)
+          await client.query(SNAPSHOT_SQL)
+        }
+      ).then(
+        () => ({ code: "allowed" }),
+        (e: { code?: string }) => ({ code: e.code })
+      )
+      expect(consumer).toEqual({ code: "42501" })
+    })
   })
 
   describe("rights_client_snapshot without scope kinds and rights catalogs", () => {

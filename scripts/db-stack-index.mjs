@@ -63,13 +63,3 @@ export function postgresStack(index) {
     garageAdminPort: 3903 + shift,
   }
 }
-
-/** Throws (ADR-0117) when the frozen `supabase` profile meets a pool selection. */
-export function assertSupabaseUnindexed(env = process.env) {
-  const hasStack = env[STACK_ENV] !== undefined && stackIndex(env) !== 1
-  if (hasStack || env[STACK_POOL_ENV] !== undefined) {
-    throw new Error(
-      `The supabase profile has no stack index: ${STACK_ENV} other than 1 and ${STACK_POOL_ENV} apply only to postgres (ADR-0117)`
-    )
-  }
-}

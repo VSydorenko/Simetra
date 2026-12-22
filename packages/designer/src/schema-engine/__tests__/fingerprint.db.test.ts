@@ -21,9 +21,7 @@ import {
 } from "./fingerprint.support"
 
 /**
- * SQL-відбиток каталогу. Спільна підготовка — `fingerprint.support.ts`;
- * відбиток поверхонь і службових ролей провайдера —
- * `fingerprint.supabase.db.test.ts`.
+ * SQL-відбиток каталогу. Спільна підготовка — `fingerprint.support.ts`.
  */
 
 useFingerprintRole()
