@@ -308,6 +308,19 @@ async function reach(
   expect(o.draft.current?.state ?? draftState(o.c)).toBe(state)
 }
 
+/** Fills the journal with writes of other keys that wait for an answer. */
+function fillJournal(o: Opened) {
+  seed(o.fake, 2, JOURNAL_MAX + 1)
+  o.wire.hold = true
+  for (let n = 2; n <= JOURNAL_MAX + 1; n++)
+    writerOf(o.runtime).update(
+      TASK,
+      key(n),
+      { title: "x" },
+      { expectedVersion: o.fake.row(TASK, key(n))!.version }
+    )
+}
+
 /** What takes the write away from the card (П4-D §5.2, §5.4, `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»). */
 const BLOCKERS: [string, (o: Opened) => Promise<void>][] = [
   [
@@ -882,17 +895,8 @@ describe("useCardDraft — перечитування і відмова стан
   // ЗП-1: відмова до журналу (`refused`) — «Повторити» активна й шле нову спробу.
   it("ЗП-1: журнал повний — код data.journal-full біля «Зберегти», правки лишаються; «Повторити» шле знову, з відмовою кодека вимкнена", async () => {
     const o = await opened()
-    seed(o.fake, 2, JOURNAL_MAX + 1)
     type(o.c, "title", "mine")
-    // Журнал заповнюють записи інших ключів, що чекають на відповідь.
-    o.wire.hold = true
-    for (let n = 2; n <= JOURNAL_MAX + 1; n++)
-      writerOf(o.runtime).update(
-        TASK,
-        key(n),
-        { title: "x" },
-        { expectedVersion: o.fake.row(TASK, key(n))!.version }
-      )
+    fillJournal(o)
     const sent = runs(o).length
     click(o.c, "action.save")
     await flush()
@@ -926,16 +930,8 @@ describe("useCardDraft — перечитування і відмова стан
   // Нова спроба після `refused` — новий запис, тож бере охорону «Зберегти».
   it("ЗП-1: refused на застарілому рядку — «Повторити» вимкнено, як і «Зберегти»", async () => {
     const o = await opened()
-    seed(o.fake, 2, JOURNAL_MAX + 1)
     type(o.c, "title", "mine")
-    o.wire.hold = true
-    for (let n = 2; n <= JOURNAL_MAX + 1; n++)
-      writerOf(o.runtime).update(
-        TASK,
-        key(n),
-        { title: "x" },
-        { expectedVersion: o.fake.row(TASK, key(n))!.version }
-      )
+    fillJournal(o)
     click(o.c, "action.save")
     await flush()
     expect(draftState(o.c)).toBe("failed")
