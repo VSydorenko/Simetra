@@ -1078,6 +1078,7 @@ function attributes(
     if (value?.type === "PgEnum") {
       throw new Error(`internal: catalog field ${field.name} is a PgEnum`)
     }
+    const copy = field.columns.some((c) => copies?.has(c) === true)
     const insert = field.columns.every((c) => keys.insert.has(c))
     const update = field.columns.every((c) => keys.update.has(c))
     const enumValues =
@@ -1142,8 +1143,10 @@ function attributes(
       insert,
       update,
       ...(field.generated ? { generated: true as const } : {}),
-      ...(field.columns.some((c) => copies?.has(c) === true)
-        ? { copy: true as const }
+      ...(copy ? { copy: true as const } : {}),
+      // Носій скоупу й копію прав веде платформа: людині їх не показують.
+      ...(copy || field.scopeKindId !== undefined
+        ? { service: true as const }
         : {}),
       ...(enumValues === undefined ? {} : { enumValues }),
       ...(field.columns.length === 2

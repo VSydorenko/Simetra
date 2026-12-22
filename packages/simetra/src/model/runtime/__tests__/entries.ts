@@ -45,6 +45,8 @@ const runtimeAttributes = (): RuntimeAttribute[] => [
     required: true,
     insert: true,
     update: false,
+    // Колонка скоупу: компілятор позначає її службовою.
+    service: true,
     ref: { object: ORGANIZATION_ID, constraint: "task_org_id_fkey" },
   },
   {

@@ -74,6 +74,11 @@ export const catalogEntryAttributeSchema = z.strictObject({
    * генерована з неї колонка. Частковий маркер `known` несе його поточним.
    */
   copy: z.literal(true).optional(),
+  /**
+   * A service attribute, not one for a person: the scope carrier or a rights
+   * copy (`copy`). The compiler decides; the interface only reads the mark.
+   */
+  service: z.literal(true).optional(),
   /** Значення `Ref` на перерахування: логічне ім'я й мітка бази. */
   enumValues: z
     .array(z.strictObject({ name: z.string(), label: z.string() }))

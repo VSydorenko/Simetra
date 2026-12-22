@@ -10,19 +10,21 @@ export interface FieldColumn {
 }
 
 /**
- * Службова колонка — не реквізит для людини: ключ, версія, колонка скоупу й
- * колонка-мітка пари (`typeColumn`). Ключ і версія в `attributes` каталогу вже
- * не трапляються, але фільтр їх називає, щоб форма каталогу не вирішувала, що
- * показувати; колонка скоупу в скоупленого довідника є й реквізитом.
+ * Службова колонка — не реквізит для людини. Чи службовий реквізит (носій
+ * скоупу, копія колонки прав), каже позначка каталогу `service`: її рахує
+ * компілятор, власного правила тут немає. Ключ, версія й колонка-мітка пари
+ * (`typeColumn`) — не реквізити й позначки не мають: в `attributes` каталогу
+ * вони не трапляються, але фільтр їх називає, щоб форма каталогу не
+ * вирішувала, що показувати.
  */
 function serviceColumns(entry: CatalogEntry): ReadonlySet<string> {
   return new Set([
     entry.key,
     entry.versionColumn,
-    ...(entry.scopeColumn === undefined ? [] : [entry.scopeColumn]),
-    ...entry.attributes.flatMap((a) =>
-      a.pair === undefined ? [] : [a.pair.typeColumn]
-    ),
+    ...entry.attributes.flatMap((a) => [
+      ...(a.service === true ? [a.column] : []),
+      ...(a.pair === undefined ? [] : [a.pair.typeColumn]),
+    ]),
   ])
 }
 

@@ -264,7 +264,8 @@
               "required": false,
               "insert": false,
               "update": false,
-              "copy": true
+              "copy": true,
+              "service": true
             }
           ]
         }

@@ -1,6 +1,7 @@
 import ts from "typescript"
 import { beforeAll, describe, expect, it } from "vitest"
 import {
+  buildClientCatalog,
   buildRuntimeCatalog,
   emitEntityTypes,
   type CompiledModel,
@@ -8,6 +9,8 @@ import {
 import {
   KIND_REGISTRY,
   SECTIONS_KEY,
+  type CatalogEntryAttribute,
+  type ClientCatalog,
   type MetadataKind,
   type RuntimeCatalog,
 } from "simetra/model"
@@ -142,6 +145,81 @@ describe("the entity types and the runtime catalog name the same fields", () => 
     // Без цього рівність мовчки пройшла б на домені без потрібних форм.
     for (const [form, count] of Object.entries(seen)) {
       expect(count, form).toBeGreaterThan(0)
+    }
+  })
+})
+
+/** Реквізити кожного запису обох каталогів за шляхом `Об'єкт[.ТЧ].реквізит`. */
+function attributesByPath(from: RuntimeCatalog | ClientCatalog) {
+  const found = new Map<string, CatalogEntryAttribute>()
+  const add = (path: string, list: readonly CatalogEntryAttribute[]) => {
+    for (const a of list) found.set(`${path}.${a.name}`, a)
+  }
+  for (const object of from.objects) {
+    add(object.name, object.attributes)
+    for (const section of object.tabularSections) {
+      add(`${object.name}.${section.name}`, section.attributes)
+    }
+  }
+  for (const register of from.registers ?? []) {
+    add(register.name, register.fields)
+    add(`${register.name}.movements`, register.movements.columns)
+    for (const table of register.virtualTables) {
+      add(`${register.name}.${table.kind}`, table.columns)
+    }
+  }
+  return found
+}
+
+describe("the service mark", () => {
+  // Очікуване — з фізичного походження колонки, а не з каталогу: носій скоупу
+  // (`scopeKindId`) і копія носія прав (`copyOf`).
+  const serviceColumns = (table: { schema: string; name: string }) =>
+    model.physical.tables
+      .find((t) => t.schema === table.schema && t.name === table.name)!
+      .columns.filter(
+        (c) =>
+          c.origin.scopeKindId !== undefined || c.origin.copyOf !== undefined
+      )
+      .map((c) => c.name)
+  const marked = (attributes: readonly CatalogEntryAttribute[]) =>
+    attributes.filter((a) => a.service === true).map((a) => a.column)
+
+  it("is on the scope carrier and the rights copies, and only on them", () => {
+    let carriers = 0
+    let copies = 0
+    const check = (
+      table: { schema: string; name: string },
+      attributes: readonly CatalogEntryAttribute[],
+      path: string
+    ) => {
+      const present = new Set(attributes.map((a) => a.column))
+      expect(marked(attributes), path).toEqual(
+        serviceColumns(table).filter((c) => present.has(c))
+      )
+      copies += attributes.filter((a) => a.service && a.copy).length
+      carriers += attributes.filter((a) => a.service && !a.copy).length
+    }
+    for (const object of catalog.objects) {
+      check(object.table, object.attributes, object.name)
+      for (const section of object.tabularSections) {
+        check(section.table, section.attributes, section.name)
+      }
+    }
+    for (const register of catalog.registers ?? []) {
+      const { movements } = register
+      check(movements.table, movements.columns, register.name)
+    }
+    expect(carriers).toBeGreaterThan(0)
+    expect(copies).toBeGreaterThan(0)
+  })
+
+  it("reaches the client catalog", () => {
+    const client = attributesByPath(buildClientCatalog(catalog))
+    const services = [...attributesByPath(catalog)].filter(([, a]) => a.service)
+    expect(services.length).toBeGreaterThan(0)
+    for (const [path] of services) {
+      expect(client.get(path)?.service, path).toBe(true)
     }
   })
 })

@@ -252,6 +252,8 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   update: "columnLists",
   generated: "equal",
   copy: "equal",
+  // Позначку читає лише інтерфейс: T3 її в SQL не кладе.
+  service: "notJudged",
   enumValues: "equal",
   pair: "equal",
   ref: "equal",
