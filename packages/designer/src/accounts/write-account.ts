@@ -1,4 +1,4 @@
-// Єдине ядро запису облікового запису (спека маршруту на postgres §5.2):
+// Єдине ядро запису облікового запису (ADR-0180):
 // рядок `better_auth."user"` і, з паролем, рядок `account` — одним записом
 // у транзакції адаптера Better Auth. Better Auth лише devDependency
 // designer, тож контекст — структурний тип, як `TestingAuthContext`.
@@ -55,7 +55,9 @@ export interface AccountInput {
  * transaction, so the database triggers leave an invalid Users row. A
  * `deleted` account whose `id` already exists is only deleted. The email is
  * stored lowercased. Writes only through the transaction adapter, never
- * `ctx.internalAdapter`. Throws {@link AccountsError}:
+ * `ctx.internalAdapter`. The application's user-create hooks
+ * (`user.validateUserInfo`, `databaseHooks.user.create`) do not run. Throws
+ * {@link AccountsError}:
  * `accounts.id-not-accepted` (before any write), `accounts.id-not-kept`
  * (after rollback).
  */
@@ -74,6 +76,10 @@ export async function writeAccount(
       ? undefined
       : await ctx.password.hash(account.password)
   const now = new Date()
+  // Усередині — лише `trx`: `ctx.internalAdapter` бере адаптер з
+  // `AsyncLocalStorage`, куди адаптер транзакції кладе лише
+  // `runWithTransaction`, а `adapter.transaction` — ні. Він писав би іншим
+  // з'єднанням пулу, повз цю транзакцію й її відкат
   const id = await ctx.adapter.transaction(async (trx) => {
     if (account.deleted === true && account.id !== undefined) {
       const existing = await trx.findOne({
