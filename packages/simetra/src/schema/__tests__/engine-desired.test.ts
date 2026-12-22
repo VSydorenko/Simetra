@@ -34,7 +34,7 @@ async function scopeOf(
 describe("engineScope", () => {
   it("takes the provider from the project database", async () => {
     const scope = await scopeOf("")
-    expect(scope.scope.provider).toBe("supabase")
+    expect(scope.scope.provider).toBe("postgres")
   })
 
   it("takes the default schema and the schemas of tables and units", async () => {
@@ -42,7 +42,7 @@ describe("engineScope", () => {
       "CREATE VIEW reports.note_view AS SELECT id FROM app.note;\n"
     )
     expect(scope).toEqual({
-      scope: { schemas: ["app", "reports", "simetra"], provider: "supabase" },
+      scope: { schemas: ["app", "reports", "simetra"], provider: "postgres" },
       diagnostics: [],
     })
   })
@@ -52,16 +52,15 @@ describe("engineScope", () => {
       [
         "CREATE FUNCTION app.on_user() RETURNS trigger LANGUAGE plpgsql",
         "  AS $$ BEGIN RETURN NEW; END $$;",
-        "CREATE TRIGGER app_on_user AFTER INSERT ON auth.users",
+        'CREATE TRIGGER app_on_user AFTER INSERT ON better_auth."user"',
         "  FOR EACH ROW EXECUTE FUNCTION app.on_user();",
-        "CREATE POLICY app_read ON storage.objects FOR SELECT TO authenticated USING (true);",
-        "GRANT SELECT ON app.note TO authenticated;",
+        "GRANT SELECT ON app.note TO simetra_user;",
         "",
       ].join("\n")
     )
-    // Політика й тригер на таблицях провайдера — поверхня пресету, у межі
+    // Тригер на таблиці провайдера — поверхня пресету, у межі
     expect(scope).toEqual({
-      scope: { schemas: ["app", "simetra"], provider: "supabase" },
+      scope: { schemas: ["app", "simetra"], provider: "postgres" },
       diagnostics: [],
     })
   })

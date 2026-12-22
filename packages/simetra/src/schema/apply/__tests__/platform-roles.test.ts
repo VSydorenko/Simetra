@@ -624,7 +624,7 @@ describe("platformRoleRefusals of a check-only login role", () => {
 describe("platformRoleRefusals of the signals login role", () => {
   const SIGNALS = PLATFORM_LOGIN_ROLES.signals
   const CONSUMER = PLATFORM_ROLES.signalConsumer
-  const login = platformRoleSet("supabase").login
+  const login = platformRoleSet("postgres").login
   const consumer = row({
     name: CONSUMER,
     members: [
@@ -745,21 +745,6 @@ describe("platformRoleRefusals of the signals login role", () => {
 
 describe("platformRoleSet", () => {
   it("adds the runtime login role only when the provider is known", () => {
-    expect(platformRoleSet("supabase")).toEqual({
-      names: Object.values(PLATFORM_ROLES),
-      login: [
-        {
-          name: RUNTIME,
-          memberOf: [COMMAND, FILES, "authenticated", "anon"],
-        },
-        {
-          name: PLATFORM_LOGIN_ROLES.signals,
-          memberOf: [PLATFORM_ROLES.signalConsumer],
-          settings: { role: PLATFORM_ROLES.signalConsumer },
-        },
-      ],
-      checkLogin: [],
-    })
     expect(platformRoleSet("postgres")).toEqual({
       names: Object.values(PLATFORM_ROLES),
       login: [
@@ -806,8 +791,8 @@ describe("requiredRoles", () => {
     // Група споживача сигналів — з грантів outbox, що є в кожному проєкті
     expect(requiredRoles(withoutUsers.sql, parse)).toEqual({
       platform: [PLATFORM_ROLES.command, PLATFORM_ROLES.signalConsumer],
-      // Ролі запиту API провайдера за замовчуванням (supabase)
-      other: ["anon", "authenticated", "service_role"],
+      // Ролі запиту API провайдера
+      other: ["simetra_anon", "simetra_user"],
     })
     // З «Користувачами» ті самі гранти дає платформний шар
     const users = await compileRights(rightsFiles())
@@ -815,8 +800,8 @@ describe("requiredRoles", () => {
     const withUsers = await desiredForApply(users.model!)
     expect(requiredRoles(withUsers.sql, parse)).toEqual({
       platform: [PLATFORM_ROLES.command, PLATFORM_ROLES.signalConsumer],
-      // Ролі запиту API провайдера за замовчуванням (supabase)
-      other: ["anon", "authenticated", "service_role"],
+      // Ролі запиту API провайдера
+      other: ["simetra_anon", "simetra_user"],
     })
   })
 
@@ -1271,15 +1256,18 @@ describe("ensurePlatformRoles", () => {
   describe("the login roles of the T0 data", () => {
     const SIGNALS = PLATFORM_LOGIN_ROLES.signals
     const CONSUMER = PLATFORM_ROLES.signalConsumer
-    const roles = platformRoleSet("supabase")
+    const roles = platformRoleSet("postgres")
 
     it("creates the signals login role with its pair and its role setting, then finds it present", async () => {
       const { dbs, writes } = fakeCluster({
         canCreate: { [TARGET.url]: true },
         roles: {
-          [TARGET.url]: [row({ name: "authenticated" }), row({ name: "anon" })],
+          [TARGET.url]: [
+            row({ name: "simetra_user" }),
+            row({ name: "simetra_anon" }),
+          ],
         },
-        admin: ["authenticated", "anon"],
+        admin: ["simetra_user", "simetra_anon"],
       })
       expect(await ensurePlatformRoles(dbs, [BOTH[0]!], roles)).toEqual({
         created: [
@@ -1319,11 +1307,11 @@ describe("ensurePlatformRoles", () => {
           [TARGET.url]: [
             row({ members: [member()] }),
             row({ name: CONSUMER, members: [member()] }),
-            row({ name: "authenticated" }),
-            row({ name: "anon" }),
+            row({ name: "simetra_user" }),
+            row({ name: "simetra_anon" }),
           ],
         },
-        admin: [COMMAND, "authenticated", "anon"],
+        admin: [COMMAND, "simetra_user", "simetra_anon"],
       })
       expect(await ensurePlatformRoles(dbs, [BOTH[0]!], roles)).toEqual({
         created: [

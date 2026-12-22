@@ -700,15 +700,15 @@ describe("classifyRemovals", () => {
     // з `old_code`, а запис називає старе ім'я
     const columnGrant = unit(
       "grant",
-      "grant:app.catalog_items:authenticated:update",
+      "grant:app.catalog_items:simetra_user:update",
       "catalog_items",
-      "GRANT UPDATE (code) ON TABLE app.catalog_items TO authenticated"
+      "GRANT UPDATE (code) ON TABLE app.catalog_items TO simetra_user"
     )
     const readGrant = unit(
       "grant",
-      "grant:app.catalog_items:anon:select",
+      "grant:app.catalog_items:simetra_anon:select",
       "catalog_items",
-      "GRANT SELECT ON TABLE app.catalog_items TO anon"
+      "GRANT SELECT ON TABLE app.catalog_items TO simetra_anon"
     )
     const removals = classify(
       record({
@@ -731,7 +731,7 @@ describe("classifyRemovals", () => {
             class: "grant",
             schema: "app",
             table: "items",
-            name: "grant:authenticated:update(old_code)",
+            name: "grant:simetra_user:update(old_code)",
           }),
         ],
       }),
@@ -744,13 +744,13 @@ describe("classifyRemovals", () => {
     )
     expect(removals).toEqual([
       {
-        path: "units.grant:app.catalog_items:anon:select",
+        path: "units.grant:app.catalog_items:simetra_anon:select",
         kind: "missing",
         covered: null,
         tables: CATALOG_ITEMS,
       },
       {
-        path: "units.grant:app.catalog_items:authenticated:update",
+        path: "units.grant:app.catalog_items:simetra_user:update",
         kind: "missing",
         covered: "removed",
         tables: CATALOG_ITEMS,
@@ -760,7 +760,7 @@ describe("classifyRemovals", () => {
       expect.objectContaining({
         code: "plan.removal-unclassified",
         severity: "error",
-        params: { paths: "units.grant:app.catalog_items:anon:select" },
+        params: { paths: "units.grant:app.catalog_items:simetra_anon:select" },
       }),
     ])
   })
@@ -1259,7 +1259,7 @@ describe("stepConversions", () => {
           class: "grant",
           schema: "app",
           table: "items",
-          name: "grant:authenticated:update(old_code)",
+          name: "grant:simetra_user:update(old_code)",
         }),
         conversion("property", {
           kind: "default",
@@ -1286,7 +1286,7 @@ describe("stepConversions", () => {
       ),
       step(
         "s3",
-        "REVOKE UPDATE (code) ON TABLE app.catalog_items FROM authenticated"
+        "REVOKE UPDATE (code) ON TABLE app.catalog_items FROM simetra_user"
       ),
       step(
         "s4",
@@ -1318,13 +1318,13 @@ describe("stepConversions", () => {
           class: "grant",
           schema: "app",
           table: "items",
-          name: "grant:authenticated:update(old_code)",
+          name: "grant:simetra_user:update(old_code)",
         }),
       ],
     })
     const revoke = step(
       "s3",
-      "REVOKE UPDATE (old_code) ON TABLE app.items FROM authenticated"
+      "REVOKE UPDATE (old_code) ON TABLE app.items FROM simetra_user"
     )
     // Той самий оператор кроком двигуна клас має, кроком середовища — ні
     expect([...stepConversions([revoke], rec, intent(), parse)]).toEqual([
@@ -1370,8 +1370,7 @@ describe("access and permission items", () => {
     clone: CatalogModel,
     desired: CatalogModel,
     dependents: Map<string, string[]> = new Map(),
-    i: RenameIntent = intent(),
-    serviceAccess: Map<string, string[]> = new Map()
+    i: RenameIntent = intent()
   ) =>
     accessChanges({
       record: rec,
@@ -1379,8 +1378,8 @@ describe("access and permission items", () => {
       clone,
       desired,
       dependents,
-      serviceAccess,
-      provider: "supabase",
+      serviceAccess: new Map(),
+      provider: "postgres",
       parse,
     })
 
@@ -1450,15 +1449,23 @@ describe("access and permission items", () => {
       record({}),
       model(
         [table("items")],
-        [grant("anon", "GRANT SELECT ON TABLE app.items TO anon")]
+        [
+          grant(
+            "simetra_anon",
+            "GRANT SELECT ON TABLE app.items TO simetra_anon"
+          ),
+        ]
       ),
       model(
         [table("items")],
         [
-          grant("anon", "GRANT SELECT (id) ON TABLE app.items TO anon"),
           grant(
-            "authenticated",
-            "GRANT SELECT ON TABLE app.items TO authenticated"
+            "simetra_anon",
+            "GRANT SELECT (id) ON TABLE app.items TO simetra_anon"
+          ),
+          grant(
+            "simetra_user",
+            "GRANT SELECT ON TABLE app.items TO simetra_user"
           ),
         ]
       )
@@ -1468,8 +1475,8 @@ describe("access and permission items", () => {
         table: { schema: "app", name: "items" },
         policies: [],
         grants: [
-          "changed grant:app.items:anon:select",
-          "extra grant:app.items:authenticated:select",
+          "changed grant:app.items:simetra_anon:select",
+          "extra grant:app.items:simetra_user:select",
         ],
         dependents: [],
       },
@@ -1480,7 +1487,7 @@ describe("access and permission items", () => {
     // Той самий доступ — жодної зміни й жодного пункту
     const same = model(
       [table("items")],
-      [grant("anon", "GRANT SELECT ON TABLE app.items TO anon")]
+      [grant("simetra_anon", "GRANT SELECT ON TABLE app.items TO simetra_anon")]
     )
     expect(access(record({}), same, same)).toEqual([])
   })
@@ -1495,12 +1502,12 @@ describe("access and permission items", () => {
         [
           policy(
             "items_select",
-            "CREATE POLICY items_select ON app.items FOR SELECT TO authenticated USING (true)"
+            "CREATE POLICY items_select ON app.items FOR SELECT TO simetra_user USING (true)"
           ),
-          // Інша команда ролі не покриває: `anon` тут пише, а не читає
+          // Інша команда ролі не покриває: `simetra_anon` тут пише, а не читає
           policy(
             "items_insert",
-            "CREATE POLICY items_insert ON app.items FOR INSERT TO anon WITH CHECK (true)"
+            "CREATE POLICY items_insert ON app.items FOR INSERT TO simetra_anon WITH CHECK (true)"
           ),
         ]
       ),
@@ -1509,11 +1516,11 @@ describe("access and permission items", () => {
         [
           policy(
             "items_read",
-            "CREATE POLICY items_read ON app.items AS PERMISSIVE FOR SELECT TO authenticated USING (true)"
+            "CREATE POLICY items_read ON app.items AS PERMISSIVE FOR SELECT TO simetra_user USING (true)"
           ),
           policy(
             "items_public_read",
-            "CREATE POLICY items_public_read ON app.items AS PERMISSIVE FOR SELECT TO anon, authenticated USING (true)"
+            "CREATE POLICY items_public_read ON app.items AS PERMISSIVE FOR SELECT TO simetra_anon, simetra_user USING (true)"
           ),
         ]
       )
@@ -1521,7 +1528,7 @@ describe("access and permission items", () => {
     expect(changes.map((c) => c.policies)).toEqual([
       [
         "missing policy:app.items.items_insert",
-        "extra policy:app.items.items_public_read adds roles anon",
+        "extra policy:app.items.items_public_read adds roles simetra_anon",
         "extra policy:app.items.items_read",
         "missing policy:app.items.items_select",
       ],
@@ -1594,7 +1601,7 @@ describe("access and permission items", () => {
         [
           policy(
             "items_public_read",
-            "CREATE POLICY items_public_read ON app.items AS PERMISSIVE FOR SELECT TO anon, authenticated USING (true)"
+            "CREATE POLICY items_public_read ON app.items AS PERMISSIVE FOR SELECT TO simetra_anon, simetra_user USING (true)"
           ),
         ]
       )
@@ -1602,7 +1609,7 @@ describe("access and permission items", () => {
     expect(changes.map((c) => c.policies)).toEqual([
       [
         "missing policy:app.items.items_all",
-        "extra policy:app.items.items_public_read adds roles anon",
+        "extra policy:app.items.items_public_read adds roles simetra_anon",
       ],
     ])
   })
@@ -1621,7 +1628,7 @@ describe("access and permission items", () => {
         [table("items")],
         [
           policy(
-            "CREATE POLICY items_public_read ON app.items FOR SELECT TO authenticated USING (true)"
+            "CREATE POLICY items_public_read ON app.items FOR SELECT TO simetra_user USING (true)"
           ),
         ]
       ),
@@ -1629,13 +1636,13 @@ describe("access and permission items", () => {
         [table("items")],
         [
           policy(
-            "CREATE POLICY items_public_read ON app.items AS PERMISSIVE FOR SELECT TO anon, authenticated USING (true)"
+            "CREATE POLICY items_public_read ON app.items AS PERMISSIVE FOR SELECT TO simetra_anon, simetra_user USING (true)"
           ),
         ]
       )
     )
     expect(changes.map((c) => c.policies)).toEqual([
-      ["changed policy:app.items.items_public_read adds roles anon"],
+      ["changed policy:app.items.items_public_read adds roles simetra_anon"],
     ])
   })
 
@@ -1647,10 +1654,10 @@ describe("access and permission items", () => {
       model(
         [table("items")],
         [
-          // Обмежувальна політика лише звужує доступ: `anon` читання не мав
+          // Обмежувальна політика лише звужує доступ: `simetra_anon` читання не мав
           policy(
             "items_guard",
-            "CREATE POLICY items_guard ON app.items AS RESTRICTIVE FOR SELECT TO anon USING (true)"
+            "CREATE POLICY items_guard ON app.items AS RESTRICTIVE FOR SELECT TO simetra_anon USING (true)"
           ),
         ]
       ),
@@ -1659,7 +1666,7 @@ describe("access and permission items", () => {
         [
           policy(
             "items_public_read",
-            "CREATE POLICY items_public_read ON app.items AS PERMISSIVE FOR SELECT TO anon USING (true)"
+            "CREATE POLICY items_public_read ON app.items AS PERMISSIVE FOR SELECT TO simetra_anon USING (true)"
           ),
         ]
       )
@@ -1667,14 +1674,14 @@ describe("access and permission items", () => {
     expect(changes.map((c) => c.policies)).toEqual([
       [
         "missing policy:app.items.items_guard",
-        "extra policy:app.items.items_public_read adds roles anon",
+        "extra policy:app.items.items_public_read adds roles simetra_anon",
       ],
     ])
   })
 
   it("a restrictive generated policy opens no roles", () => {
     // Межа тенанта лише звужує доступ: прийнятої політики `INSERT`
-    // немає, але нова `RESTRICTIVE` ролі `authenticated` нічого не відкриває
+    // немає, але нова `RESTRICTIVE` ролі `simetra_user` нічого не відкриває
     const changes = access(
       record({}),
       model([table("items")]),
@@ -1685,49 +1692,13 @@ describe("access and permission items", () => {
             "policy",
             "policy:app.items.items_scope_insert",
             "items_scope_insert",
-            "CREATE POLICY items_scope_insert ON app.items AS RESTRICTIVE FOR INSERT TO authenticated WITH CHECK (org_id = ANY (ARRAY(SELECT app.my_orgs())))"
+            "CREATE POLICY items_scope_insert ON app.items AS RESTRICTIVE FOR INSERT TO simetra_user WITH CHECK (org_id = ANY (ARRAY(SELECT app.my_orgs())))"
           ),
         ]
       )
     )
     expect(changes.map((c) => c.policies)).toEqual([
       ["extra policy:app.items.items_scope_insert"],
-    ])
-  })
-
-  it("lists a table that only loses the service role access, read under the old name", () => {
-    const same = model([table("catalog_items")])
-    const changes = access(
-      record({
-        tables: [
-          { id: OBJECT_ID, schema: "app", from: "items", to: "catalog_items" },
-        ],
-      }),
-      same,
-      same,
-      new Map(),
-      intent({ tables: [["catalog_items", "items"]] }),
-      new Map([[tableKey("app", "items"), ["SELECT", "REFERENCES"]]])
-    )
-    expect(changes).toEqual([
-      {
-        table: { schema: "app", name: "catalog_items" },
-        policies: [],
-        grants: [],
-        serviceRole: {
-          role: "service_role",
-          privileges: ["SELECT", "REFERENCES"],
-        },
-        dependents: [],
-      },
-    ])
-    expect(promotionPermissionItems(changes, [], [], [])).toEqual([
-      {
-        token: "access:app.catalog_items",
-        summary: [
-          "service role service_role loses SELECT, REFERENCES: server code on the service key loses access; the server reaches kind data through platform commands (P4)",
-        ],
-      },
     ])
   })
 
@@ -1926,16 +1897,16 @@ describe("access and permission items", () => {
     // пройшло б, тож одиниця покрита класом removed лише для таблиці ТЧ
     const grant = unit(
       "grant",
-      "grant:app.items,app.items_lines:anon:select",
+      "grant:app.items,app.items_lines:simetra_anon:select",
       "items",
-      "GRANT SELECT ON TABLE app.items, app.items_lines TO anon"
+      "GRANT SELECT ON TABLE app.items, app.items_lines TO simetra_anon"
     )
     const key = (t: string): PromotionObject => ({
       kind: "unit",
       class: "grant",
       schema: "app",
       table: t,
-      name: "grant:anon:select",
+      name: "grant:simetra_anon:select",
     })
     const tables = [table("items"), table("items_lines")]
     const removals = classify(
@@ -1959,7 +1930,7 @@ describe("access and permission items", () => {
     )
     expect(removals).toEqual([
       {
-        path: "units.grant:app.items,app.items_lines:anon:select",
+        path: "units.grant:app.items,app.items_lines:simetra_anon:select",
         kind: "missing",
         covered: "removed",
         tables: [{ schema: "app", name: "items_lines" }],
@@ -2046,7 +2017,7 @@ describe("platformReplacements", () => {
       desired: model([table("item")], o.units ?? []),
       clone: model([table("item")], o.cloneUnits ?? []),
       valueElementColumns: o.labels ?? [],
-      provider: "supabase",
+      provider: "postgres",
       // Бажані таблиці без копій носіїв: умов змісту немає
       physical: { tables: [] },
       attributeCase: "snake_case",
@@ -2366,7 +2337,7 @@ describe("platformReplacements", () => {
       "policy",
       "policy:app.item.items_read",
       "items_read",
-      "CREATE POLICY items_read ON app.item FOR SELECT TO authenticated USING (x)"
+      "CREATE POLICY items_read ON app.item FOR SELECT TO simetra_user USING (x)"
     )
 
     it("refuses a policy when the shadow has no policy on the table", () => {
@@ -2472,7 +2443,7 @@ describe("platformReplacements", () => {
         "app.item",
         "REVOKE ALL ON TABLE app.item FROM PUBLIC"
       ),
-      ...["anon", "authenticated", "service_role"].map((role) =>
+      ...["simetra_anon", "simetra_user"].map((role) =>
         unit(
           "grant",
           `grant:app.item:revoke:${role}:all`,
@@ -2482,21 +2453,21 @@ describe("platformReplacements", () => {
       ),
       unit(
         "grant",
-        "grant:app.item:grant:authenticated:select",
+        "grant:app.item:grant:simetra_user:select",
         "app.item",
-        "GRANT SELECT ON TABLE app.item TO authenticated"
+        "GRANT SELECT ON TABLE app.item TO simetra_user"
       ),
       unit(
         "policy",
         "policy:app.item.item_scope_read",
         "item_scope_read",
-        "CREATE POLICY item_scope_read ON app.item AS RESTRICTIVE FOR SELECT TO authenticated, simetra_command USING (org_id = ANY (ARRAY(SELECT app.my_orgs())))"
+        "CREATE POLICY item_scope_read ON app.item AS RESTRICTIVE FOR SELECT TO simetra_user, simetra_command USING (org_id = ANY (ARRAY(SELECT app.my_orgs())))"
       ),
       unit(
         "policy",
         "policy:app.item.item_read_any",
         "item_read_any",
-        "CREATE POLICY item_read_any ON app.item AS PERMISSIVE FOR SELECT TO authenticated, simetra_command USING ((SELECT simetra.has_right('item', 'read', 'any')))"
+        "CREATE POLICY item_read_any ON app.item AS PERMISSIVE FOR SELECT TO simetra_user, simetra_command USING ((SELECT simetra.has_right('item', 'read', 'any')))"
       ),
     ]
 
@@ -2531,33 +2502,27 @@ describe("platformReplacements", () => {
     describe("grant", () => {
       it("is replaced by the generated SELECT to the user role", () => {
         expect(
-          verdict("grant", "GRANT SELECT ON TABLE app.item TO authenticated")
+          verdict("grant", "GRANT SELECT ON TABLE app.item TO simetra_user")
         ).toEqual([])
       })
 
       it("is not replaced when it grants more than SELECT", () => {
         expect(
-          verdict("grant", "GRANT ALL ON TABLE app.item TO authenticated")
+          verdict("grant", "GRANT ALL ON TABLE app.item TO simetra_user")
         ).toEqual(MISSING)
       })
 
       it("is replaced when it revokes what the generated REVOKE ALL revokes", () => {
         expect(
-          verdict("grant", "REVOKE ALL ON TABLE app.item FROM anon")
+          verdict("grant", "REVOKE ALL ON TABLE app.item FROM simetra_anon")
         ).toEqual([])
-      })
-
-      it("is not replaced for the service role, which gets no grant", () => {
-        expect(
-          verdict("grant", "GRANT SELECT ON TABLE app.item TO service_role")
-        ).toEqual(MISSING)
       })
 
       it("is not replaced when it keeps the grant option", () => {
         expect(
           verdict(
             "grant",
-            "GRANT SELECT ON TABLE app.item TO authenticated WITH GRANT OPTION"
+            "GRANT SELECT ON TABLE app.item TO simetra_user WITH GRANT OPTION"
           )
         ).toEqual(MISSING)
       })
@@ -2566,7 +2531,7 @@ describe("platformReplacements", () => {
         expect(
           verdict(
             "grant",
-            "GRANT SELECT (id) ON TABLE app.item TO authenticated"
+            "GRANT SELECT (id) ON TABLE app.item TO simetra_user"
           )
         ).toEqual([])
       })
@@ -2584,7 +2549,7 @@ describe("platformReplacements", () => {
         expect(
           verdict(
             "grant",
-            "GRANT SELECT ON TABLE app.item TO authenticated, anon"
+            "GRANT SELECT ON TABLE app.item TO simetra_user, simetra_anon"
           )
         ).toEqual(MISSING)
       })
@@ -2606,7 +2571,7 @@ describe("platformReplacements", () => {
           expect(
             verdict(
               "grant",
-              `GRANT UPDATE (${column}) ON TABLE app.item TO authenticated`
+              `GRANT UPDATE (${column}) ON TABLE app.item TO simetra_user`
             )
           ).toEqual(MISSING)
         }
@@ -2616,7 +2581,7 @@ describe("platformReplacements", () => {
         expect(
           verdict(
             "grant",
-            'GRANT SELECT ("Code", "a,b") ON TABLE app.item TO authenticated'
+            'GRANT SELECT ("Code", "a,b") ON TABLE app.item TO simetra_user'
           )
         ).toEqual([])
       })
@@ -2626,13 +2591,13 @@ describe("platformReplacements", () => {
       it("checks only the pairs of its own grant option", () => {
         const a = adopted(
           "grant",
-          "GRANT SELECT (id) ON TABLE app.item TO authenticated"
+          "GRANT SELECT (id) ON TABLE app.item TO simetra_user"
         )
         const optioned = unit(
           "grant",
           "grant:optioned",
           "app.item",
-          "GRANT SELECT ON TABLE app.item TO authenticated WITH GRANT OPTION"
+          "GRANT SELECT ON TABLE app.item TO simetra_user WITH GRANT OPTION"
         )
         expect(
           gate({ conversions: [conversion("platform", a.object)] }, [], [], {
@@ -2649,7 +2614,7 @@ describe("platformReplacements", () => {
           class: "grant",
           schema: "app",
           table: "",
-          name: "grant:authenticated:usage",
+          name: "grant:simetra_user:usage",
         }
         expect(
           gate({ conversions: [conversion("platform", key)] }, [], [], {
@@ -2663,7 +2628,7 @@ describe("platformReplacements", () => {
         // не показує; її втрату показують write-path, політика чи RLS плану
         const a = adopted(
           "grant",
-          "GRANT ALL ON TABLE app.item TO authenticated"
+          "GRANT ALL ON TABLE app.item TO simetra_user"
         )
         expect(
           gate({ conversions: [conversion("platform", a.object)] }, [], [], {
@@ -2678,7 +2643,7 @@ describe("platformReplacements", () => {
         expect(
           verdict(
             "policy",
-            "CREATE POLICY p ON app.item FOR SELECT TO authenticated USING (x)"
+            "CREATE POLICY p ON app.item FOR SELECT TO simetra_user USING (x)"
           )
         ).toEqual([])
       })
@@ -2708,7 +2673,7 @@ describe("platformReplacements", () => {
         expect(
           verdict(
             "policy",
-            "CREATE POLICY p ON app.item AS RESTRICTIVE FOR SELECT TO authenticated USING (x)"
+            "CREATE POLICY p ON app.item AS RESTRICTIVE FOR SELECT TO simetra_user USING (x)"
           )
         ).toEqual(MISSING)
       })
@@ -2717,7 +2682,7 @@ describe("platformReplacements", () => {
         expect(
           verdict(
             "policy",
-            "CREATE POLICY p ON app.item FOR SELECT TO anon USING (x)"
+            "CREATE POLICY p ON app.item FOR SELECT TO simetra_anon USING (x)"
           )
         ).toEqual(MISSING)
       })
@@ -2731,7 +2696,7 @@ describe("platformReplacements", () => {
         expect(
           verdict(
             "policy",
-            "CREATE POLICY p ON app.item FOR SELECT TO authenticated USING (x)",
+            "CREATE POLICY p ON app.item FOR SELECT TO simetra_user USING (x)",
             scopeOnly
           )
         ).toEqual(MISSING)
@@ -2743,7 +2708,7 @@ describe("platformReplacements", () => {
         expect(
           verdict(
             "policy",
-            "CREATE POLICY p ON app.item FOR SELECT TO authenticated USING (true)",
+            "CREATE POLICY p ON app.item FOR SELECT TO simetra_user USING (true)",
             grantsOnly
           )
         ).toEqual(MISSING)
@@ -2820,7 +2785,7 @@ describe("platformReplacements", () => {
             cloneEquivalence: [],
             shadowEquivalence: [],
             valueElementColumns: [],
-            provider: "supabase",
+            provider: "postgres",
           }).map((d) => d.code),
           narrowed: updateOfNarrowings(input).map((d) => [
             d.code,
@@ -3199,7 +3164,7 @@ describe("platformReplacements", () => {
             cloneEquivalence: [],
             shadowEquivalence: [],
             valueElementColumns: [],
-            provider: "supabase",
+            provider: "postgres",
             parse,
           }).map((d) => d.code)
         }

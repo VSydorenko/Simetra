@@ -25,19 +25,18 @@ describe("ownerRefusal", () => {
 
   // Спільний вхід сервісів провайдера — відмова навіть з BYPASSRLS чи
   // суперкористувачем: власником об'єктів застосунку став би вхід сервісів
-  it.each(
-    (["supabase", "postgres"] as const).flatMap((provider) =>
-      PROVIDER_LOGIN_ROLES[provider].map((role) => [provider, role] as const)
-    )
-  )("refuses the %s provider login %s", (provider, role) => {
-    expect(
-      ownerRefusal({ role, bypassrls: true, superuser: true }, provider)
-    ).toMatchObject({
-      code: "plan.owner-provider-login",
-      severity: "error",
-      params: { role },
-    })
-  })
+  it.each(PROVIDER_LOGIN_ROLES.postgres)(
+    "refuses the provider login %s",
+    (role) => {
+      expect(
+        ownerRefusal({ role, bypassrls: true, superuser: true }, "postgres")
+      ).toMatchObject({
+        code: "plan.owner-provider-login",
+        severity: "error",
+        params: { role },
+      })
+    }
+  )
 
   it("judges the login by the model's provider", () => {
     // `simetra_auth` — вхід провайдера лише профілю `postgres`
