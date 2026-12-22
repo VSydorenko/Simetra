@@ -1059,6 +1059,9 @@ export function createOverlay(deps: {
     let resolve!: (result: MutationResult) => void
     const settled = new Promise<MutationResult>((r) => (resolve = r))
     const id = nextMutationId()
+    // `resolve` живе, доки жива спроба: замикає лише ім'я об'єкта, бо весь
+    // аргумент тримав би попередників черги (`before`), яких `begin` відпускає.
+    const { object } = entry
     const attempt: Attempt = {
       id,
       readEpoch: session.epochs.now(),
@@ -1087,7 +1090,7 @@ export function createOverlay(deps: {
             ? {
                 ok: true,
                 key: attempt.key,
-                rows: result.rows.map((row) => shownRow(entry.object, row)),
+                rows: result.rows.map((row) => shownRow(object, row)),
               }
             : result
         )
