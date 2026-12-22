@@ -997,7 +997,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
 
   const run = async (batch: Batch): Promise<void> => {
     const jobs: Job[] = []
-    const flights: Promise<void>[] = []
     // ТЧ власників читання ключів: шапка пишеться після їхнього осідання, щоб
     // нова версія шапки не застала ТЧ у польоті (зайве перечитування).
     const sectionsOf = new Map<Job, Promise<void>>()
@@ -1108,7 +1107,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         ).done.catch((error: unknown) =>
           writer.log({ kind: "listener-failed", error })
         )
-        flights.push(flight)
         sectionsOf.set(job, flight)
       }
     }
@@ -1116,7 +1114,8 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     // Кожне читання ключів осідає своєю відповіддю (і ТЧ свого об'єкта), одним
     // `commit`: відповідь, що чекала б повільних перечитувань інших об'єктів
     // пачки, лягла б пізніше за новіші читання й розійшлася б із ними (П15).
-    // Пачка тримає single-flight, доки не осядуть читання ключів і ТЧ власників.
+    // Пачка тримає single-flight, доки не осядуть читання ключів, а з ними й ТЧ
+    // власників: шапка осідає після них.
     const land = async (job: Job) => {
       const answered = await job.answer
       const entry: LandEntry = {
@@ -1173,7 +1172,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         },
       })
     }
-    await Promise.all([...jobs.map(land), ...flights])
+    await Promise.all(jobs.map(land))
   }
 
   // Відпущений канал тримає епоху відпускання, лише поки в сховищі є його
