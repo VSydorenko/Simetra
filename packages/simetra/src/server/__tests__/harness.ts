@@ -43,10 +43,7 @@ export const BEGIN = {
   text: "BEGIN ISOLATION LEVEL READ COMMITTED",
   params: [],
 }
-/**
- * Вираз оператора claims, що закріплює одне налаштування T0
- * (`docs/architecture/server-transaction.md` «Рядок режиму»).
- */
+/** Вираз оператора claims, що закріплює одне налаштування T0 (спека П4 §6.5 крок 2). */
 export const pinnedSetting = ({
   name,
   value,
@@ -54,8 +51,7 @@ export const pinnedSetting = ({
   name: string
   value: string
 }) => `pg_catalog.set_config('${name}', '${value.replaceAll("'", "''")}', true)`
-// Закріплені налаштування — з переліку T0 у його порядку
-// (`docs/architecture/server-transaction.md` «Рядок режиму»).
+// Закріплені налаштування — з переліку T0 у його порядку (спека П4 §6.5 крок 2).
 export const CLAIMS = {
   text:
     "SELECT pg_catalog.set_config('request.jwt.claims', $1, true), " +

@@ -48,8 +48,7 @@ describe("wire schemas", () => {
   // без форми передачі, має зламати перевірку типів.
   it("carry the same fields as the logical error and change", () => {
     // Місце несумісності моделі `section` і `id` лишається в процесі
-    // (`docs/architecture/server-command.md` «Старт рантайму»): дріт їх не
-    // несе.
+    // (П4 §6.3): дріт їх не несе.
     expectTypeOf<keyof WireWriteError>().toEqualTypeOf<
       Exclude<keyof CommandError, "section" | "id">
     >()
