@@ -17,6 +17,7 @@ import {
 } from "../mapping"
 import type { ServerReadQuery } from "../read"
 import { WireDecodeError, WireEncodeError } from "../wire"
+import type { CatalogEntry } from "../catalog"
 import {
   RECORDER_ID,
   REGISTER_ID,
@@ -646,5 +647,77 @@ describe("register row: the marker key", () => {
     expect(
       readResultFromWire(own, query, { rows: [{ $known: "x" }] })
     ).toStrictEqual({ rows: [{ flag: "x" }] })
+  })
+})
+
+describe("catalog target: one record of an object or a register", () => {
+  it("is found by UUID and by <kind>.<name> in both sections", () => {
+    const object = index.targetById.get(RECORDER_ID)
+    expect(object).toStrictEqual({
+      id: RECORDER_ID,
+      ref: DOC,
+      name: "Document.Doc",
+      kindLabel: doc.kindLabel,
+      scopeKind: doc.scopeKindId,
+      signal: true,
+      publicRead: undefined,
+      section: "objects",
+      versionHash: doc.kernelHash,
+    })
+    expect(index.targetByName.get("Document.Doc")).toBe(object)
+
+    const stock = index.targetById.get(REGISTER_ID)
+    expect(stock).toStrictEqual({
+      id: REGISTER_ID,
+      ref: STOCK,
+      name: "AccumulationRegister.Stock",
+      kindLabel: register.kindLabel,
+      scopeKind: register.scopeKind,
+      signal: true,
+      publicRead: undefined,
+      section: "registers",
+      versionHash: register.readHash,
+    })
+    expect(index.targetByName.get("AccumulationRegister.Stock")).toBe(stock)
+    expect(index.byId.has(REGISTER_ID)).toBe(false)
+  })
+
+  it("keeps the index when a consumer writes into a mapped error", () => {
+    const error = errorFromWire(index, {
+      code: "command.rejected",
+      object: REGISTER_ID,
+    })
+    expect(() => Object.assign(error.object!, { name: "Other" })).toThrow(
+      TypeError
+    )
+    expect(index.targetById.get(REGISTER_ID)!.ref).toStrictEqual(STOCK)
+  })
+
+  it("is not a catalog entry by type", () => {
+    const target = index.targetById.get(RECORDER_ID)!
+    // @ts-expect-error у цілі немає реквізитів і ключа
+    const entry: CatalogEntry = target
+    expect(entry).toBe(target)
+  })
+
+  it.each<[string, () => unknown]>([
+    [
+      "a register with the UUID of an object",
+      () => catalogIndex([doc], [{ ...register, id: doc.id }]),
+    ],
+    [
+      "two objects with one UUID",
+      () => catalogIndex([doc, { ...doc, name: "Other" }]),
+    ],
+    [
+      "two objects with one name",
+      () => catalogIndex([doc, { ...doc, id: UNKNOWN_ID }]),
+    ],
+    [
+      "two registers with one name",
+      () => catalogIndex([], [register, { ...register, id: UNKNOWN_ID }]),
+    ],
+  ])("refuses %s", (_, build) => {
+    expect(build).toThrow(/catalog\.duplicate-target/)
   })
 })

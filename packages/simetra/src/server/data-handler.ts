@@ -134,12 +134,10 @@ function mappingRefusal(
   object: string,
   error: CommandError
 ): WireCommandError {
-  const entry = index.byId.get(object) ?? index.registerById.get(object)
+  const entry = index.targetById.get(object)
   return errorToWire(
     index,
-    entry === undefined
-      ? error
-      : { ...error, object: { kind: entry.kind, name: entry.name } }
+    entry === undefined ? error : { ...error, object: entry.ref }
   )
 }
 
