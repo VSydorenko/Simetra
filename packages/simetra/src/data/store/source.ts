@@ -35,6 +35,7 @@ import {
   type WireReadParts,
 } from "simetra/model"
 import { effectiveEpoch } from "./epoch"
+import { scopeFieldOf } from "./object-store"
 import {
   recordOf,
   type Flight,
@@ -50,11 +51,17 @@ import { notSent } from "./write-fate"
 const BATCH_ABORTED = "batch-aborted"
 const BATCH_BUDGET = "batch-budget"
 
-/** A logical read the core sends: every form but the counts. */
-export type RowsQuery = Exclude<ReadQuery, { count: true }>
+/** A logical read the core sends: every form but the counts and the groups. */
+export type RowsQuery = Exclude<
+  ReadQuery,
+  { count: true } | { groupBy: unknown }
+>
 
-/** A page of a register source: a register read form but the count. */
-export type RegisterPageQuery = Exclude<RegisterReadQuery, { count: true }>
+/** A page of a register source: a register read form but the count and groups. */
+export type RegisterPageQuery = Exclude<
+  RegisterReadQuery,
+  { count: true } | { groupBy: unknown }
+>
 
 /**
  * The refusal of a read the limiter never started: it was queued or asked
@@ -404,9 +411,13 @@ const internal = (): { ok: false; error: CommandError } => ({
 // Відповідь `ok: true` на `run`, яку джерело не розібрало, — дефект сервера
 // вже після його `COMMIT`: запис стоїть (`applied`, `docs/architecture/client-write.md` «Помилки»), тож це не
 // спільна помилка читання `internal()`.
-const unreadRun = (): { ok: false; error: CommandError } => ({
+const unreadRun = (detail?: string): { ok: false; error: CommandError } => ({
   ok: false,
-  error: { code: "command.internal", fate: "applied" },
+  error: {
+    code: "command.internal",
+    fate: "applied",
+    ...(detail === undefined ? {} : { detail }),
+  },
 })
 
 /**
@@ -775,9 +786,8 @@ export function createCoreSource(
         epoch,
       }
     } catch (error) {
-      if (error instanceof WireDecodeError || error instanceof CommandFailure) {
-        return unreadRun()
-      }
+      if (error instanceof CommandFailure) return unreadRun(error.error.detail)
+      if (error instanceof WireDecodeError) return unreadRun()
       throw error
     }
   }
@@ -971,8 +981,10 @@ const isTooLarge = (error: CommandError): boolean =>
   error.reason === LIMIT_REASONS.responseTooLarge
 
 /**
- * A confirmed row of `entry` from logical values; a row without its key or
- * version breaks the source contract and is `CommandFailure` `command.internal`.
+ * A confirmed row of `entry` from logical values; a row without its key, its
+ * version or, for a scoped object, the value of its scope field breaks the
+ * source contract and is `CommandFailure` `command.internal`. Every row the store takes from an
+ * answer is built here.
  */
 export function serverRow(
   entry: CatalogEntry,
@@ -983,6 +995,19 @@ export function serverRow(
   const version = values[entry.versionName]
   if (typeof key !== "string" || typeof version !== "number") {
     throw new CommandFailure({ code: "command.internal" })
+  }
+  // Без скоупу сховище підняло б версію рядка й лишило б його під старою
+  // парою прав, а з порожнім поклало б під пару, якої не буває: `purge` такого
+  // рядка не знайшов би. Колонка скоупу об'єкта — `NOT NULL`.
+  const scope = scopeFieldOf(entry)
+  if (
+    scope !== undefined &&
+    (typeof values[scope] !== "string" || values[scope] === "")
+  ) {
+    throw new CommandFailure({
+      code: "command.internal",
+      detail: `A row of ${entry.kind}.${entry.name} has no value in the scope field "${scope}". Every row of a scoped object carries its key, version and scope. Return the column "${entry.scopeColumn}", never empty, in every row of the answer.`,
+    })
   }
   return { key, version, versionEpoch, values }
 }

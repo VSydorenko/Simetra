@@ -83,10 +83,45 @@ A query takes one of these forms:
 - a count `{ object, where?, count: true }`;
 - the lines of an owner `{ object, tabularSection, owner }`;
 - a page of lines `{ object, tabularSection, where?, orderBy?, offset?, limit }`;
-- a count of lines `{ object, tabularSection, where?, count: true }`.
+- a count of lines `{ object, tabularSection, where?, count: true }`;
+- a page of an accumulation register
+  `{ register, source, where?, orderBy?, offset?, limit }`;
+- a count of a register `{ register, source, where?, count: true }`;
+- groups of an object `{ object, where?, groupBy: [{ attribute }], sum? }`;
+- groups of a register
+  `{ register, source, where?, groupBy: [{ attribute }], sum? }`.
 
-The result is `{ rows, included?, ownerVersion? }` or `{ count, capped? }`;
-a count stops at 10000 and then comes `capped`.
+`register` is `{ kind, name }`; `source` is `"movements"`,
+`{ "virtualTable": "balance", "at"?, "recorder"?: { object, id },
+"inclusive"? }` or `{ "virtualTable": "balanceAndTurnovers" | "turnovers",
+"from", "to" }`. Moments are ISO with a time zone; `from` and `to` are
+required, and `null` is an open bound.
+
+The result is `{ rows, included?, ownerVersion? }`, `{ count, capped? }` or
+`{ groups: [{ key, count, sum? }] }`; a count stops at 10000 and then comes
+`capped`.
+
+Groups give totals without reading the rows:
+
+- `groupBy` names up to 4 different attributes that take `eq` and are not
+  lazy; the key and the version are not groupable. `[]` is one total row over
+  the whole selection. `sum` names 1 to 16 different `Integer`, `SmallInt`,
+  `BigInt` or `Numeric` attributes that are neither arrays nor lazy. A refused
+  name is `command.invalid` with `path` (`groupBy.<i>.attribute`, `sum.<i>`),
+  and reason `lazy` for a lazy attribute.
+- Groups come whole or the read is refused with `command.invalid`, reason
+  `too-many-groups`, past 1000 groups: narrow `where` or group by fewer
+  attributes. There is no order, offset or limit: sort the result yourself.
+- `key` holds the grouped values as a row would, `null` being a group of its
+  own. `count` is exact, without the cap of a count. `sum` comes only when
+  asked for, as decimal strings, and `null` when the group has no value. With
+  a non-empty `groupBy` an empty selection gives no groups.
+- Groups cover every row the user may see in all their tenants: for one
+  tenant name the scope attribute in `where`, for a total per tenant name it
+  in `groupBy`.
+- Sums over `movements` add the columns as they are: they ignore the sign of
+  the movement kind and `active`. For balances and turnovers use a virtual
+  table as the `source`.
 
 - `where` is a tree: `{ "and": [...] }`, `{ "or": [...] }`, `{ "not": ... }`
   and conditions `{ "attribute", "op", "value" }`. Operators: `eq`, `ne`,
@@ -148,6 +183,18 @@ Read a page of rows:
     "where": { "attribute": "symbol", "op": "eq", "value": "$" },
     "orderBy": [{ "attribute": "description", "direction": "asc" }],
     "limit": 50
+  }
+}
+```
+
+Count and sum the rows of each group:
+
+```json simetra:data-read
+{
+  "query": {
+    "object": { "kind": "Document", "name": "Invoice" },
+    "groupBy": [{ "attribute": "customer" }],
+    "sum": ["total"]
   }
 }
 ```

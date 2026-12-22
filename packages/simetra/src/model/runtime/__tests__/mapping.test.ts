@@ -22,7 +22,12 @@ import {
   readResultToWire,
 } from "../mapping"
 import type { Operation } from "../operation"
-import type { ReadQueryValue, ReadQuery, ReadResult } from "../read"
+import type {
+  ReadQueryValue,
+  ReadQuery,
+  ReadResult,
+  ServerReadQuery,
+} from "../read"
 import type { Change } from "../result"
 import { WireDecodeError, WireEncodeError } from "../wire"
 import {
@@ -904,6 +909,26 @@ describe("readQueryToWire / readQueryFromWire", () => {
         count: true,
       },
     ],
+    [
+      "groups: a pair by its id column, an enumeration, a sum",
+      {
+        object: TASK,
+        where: { attribute: "status", op: "eq", value: "Open" },
+        groupBy: [{ attribute: "subject" }, { attribute: "title" }],
+        sum: ["amount"],
+      },
+      {
+        object: OBJECT_ID,
+        where: { attribute: "status", op: "eq", value: "open" },
+        groupBy: [{ attribute: "subject_id" }, { attribute: "title_col" }],
+        sum: ["amount_col"],
+      },
+    ],
+    [
+      "the total of an empty groupBy",
+      { object: TASK, groupBy: [] },
+      { object: OBJECT_ID, groupBy: [] },
+    ],
   ])("maps %s both ways", (_, logical, wire, back) => {
     expect(readQueryToWire(readIndex, logical)).toEqual({
       ok: true,
@@ -989,6 +1014,16 @@ describe("readQueryToWire / readQueryFromWire", () => {
       },
       { object: OBJECT_ID, column: "__proto__" },
     ],
+    [
+      "a groupBy column",
+      { object: OBJECT_ID, groupBy: [{ attribute: "nope" }] },
+      { object: OBJECT_ID, column: "nope" },
+    ],
+    [
+      "a sum column",
+      { object: OBJECT_ID, groupBy: [], sum: ["nope"] },
+      { object: OBJECT_ID, column: "nope" },
+    ],
   ])("readQueryFromWire: %s is unknown", (_, wire, unknown) => {
     expect(readQueryFromWire(readIndex, wire)).toEqual({ ok: false, unknown })
   })
@@ -1052,6 +1087,19 @@ describe("readQueryToWire / readQueryFromWire", () => {
         limit: 1,
       },
       "where.attribute",
+    ],
+    [
+      "a groupBy attribute",
+      {
+        object: TASK,
+        groupBy: [{ attribute: "title" }, { attribute: "nope" }],
+      },
+      "groupBy.1.attribute",
+    ],
+    [
+      "a sum name",
+      { object: TASK, groupBy: [], sum: ["amount", "nope"] },
+      "sum.1",
     ],
   ])("readQueryToWire: %s is invalid at its path", (_, query, path) => {
     expect(readQueryToWire(readIndex, query)).toEqual({
@@ -1483,5 +1531,149 @@ describe("readResultToWire / readResultFromWire: known markers", () => {
         rows: [marker],
       } as ReadQueryValue)
     ).toThrow(WireEncodeError)
+  })
+})
+
+const grouped = (
+  fields: Omit<Extract<ReadQuery, { groupBy: unknown }>, "object">
+): ServerReadQuery => ({ object: TASK, ...fields })
+const by = (...names: string[]) => names.map((attribute) => ({ attribute }))
+
+describe("group read result: readResultToWire / readResultFromWire", () => {
+  // Понад 2^63: сума ширша за тип реквізиту.
+  const HUGE = 18446744073709551617n
+  const query = grouped({
+    groupBy: by("status", "subject", "title"),
+    sum: ["amount"],
+  })
+  const key = { status: "status", type: "subject_type", id: "subject_id" }
+  const wireKey = {
+    [key.status]: "open",
+    [key.type]: "project",
+    [key.id]: TARGET_ID,
+    title_col: "a",
+  }
+  const wire = (group: object = {}): WireReadResult => ({
+    groups: [
+      { key: wireKey, count: 2, sum: { amount_col: String(HUGE) }, ...group },
+    ],
+  })
+
+  it("round-trips a pair, an enumeration, a null group and sums", () => {
+    const logical: ReadQueryValue = {
+      groups: [
+        {
+          key: {
+            status: "Open",
+            subject: { type: "Catalog.Project", id: TARGET_ID },
+            title: "a",
+          },
+          count: 2,
+          sum: { amount: HUGE },
+        },
+        {
+          key: { status: null, subject: null, title: null },
+          count: 1,
+          sum: { amount: null },
+        },
+      ],
+    }
+    const encoded: WireReadResult = {
+      groups: [
+        { key: wireKey, count: 2, sum: { amount_col: String(HUGE) } },
+        {
+          key: {
+            status: null,
+            subject_type: null,
+            subject_id: null,
+            title_col: null,
+          },
+          count: 1,
+          sum: { amount_col: null },
+        },
+      ],
+    }
+    expect(readResultToWire(index, query, logical)).toStrictEqual(encoded)
+    expect(readResultFromWire(index, query, encoded)).toStrictEqual(logical)
+  })
+
+  it("round-trips the total of an empty groupBy without sums", () => {
+    const total = grouped({ groupBy: [] })
+    const value = { groups: [{ key: {}, count: 0 }] }
+    expect(readResultToWire(index, total, value)).toStrictEqual(value)
+    expect(readResultFromWire(index, total, value)).toStrictEqual(value)
+  })
+
+  it.each<[string, object]>([
+    [
+      "an unknown enumeration label",
+      { key: { ...wireKey, status: "archived" } },
+    ],
+    [
+      "an unknown pair target",
+      { key: { ...wireKey, subject_type: "warehouse" } },
+    ],
+    [
+      "a missing key column",
+      { key: { status: "open", subject_type: null, subject_id: null } },
+    ],
+    [
+      "one column of a pair",
+      { key: { status: "open", subject_id: TARGET_ID, title_col: "a" } },
+    ],
+    ["an extra key column", { key: { ...wireKey, amount_col: "1" } }],
+    ["no sum", { sum: undefined }],
+    ["a missing sum column", { sum: {} }],
+    ["an extra sum column", { sum: { amount_col: "1", title_col: "1" } }],
+    ["a fractional integer sum", { sum: { amount_col: "1.5" } }],
+    ["a numeric JSON sum", { sum: { amount_col: 1 } }],
+    ["a negative count", { count: -1 }],
+    ["a count past 2^53", { count: 2 ** 53 }],
+  ])("refuses to decode %s", (_, group) => {
+    expect(() => readResultFromWire(index, query, wire(group))).toThrow(
+      WireDecodeError
+    )
+  })
+
+  it("refuses a sum the query did not ask for", () => {
+    const counted = grouped({ groupBy: by("status", "subject", "title") })
+    expect(() => readResultFromWire(index, counted, wire())).toThrow(
+      WireDecodeError
+    )
+  })
+
+  const group = {
+    key: { status: "Open", subject: null, title: "a" },
+    count: 1,
+    sum: { amount: 1n },
+  }
+  it.each<[string, object]>([
+    ["a missing key attribute", { key: { status: "Open", subject: null } }],
+    ["no sum", { sum: undefined }],
+    ["a missing sum", { sum: {} }],
+    ["a number for an integer sum", { sum: { amount: 1 } }],
+    ["a fractional count", { count: 1.5 }],
+  ])("refuses to encode %s", (_, broken) => {
+    const value = { groups: [{ ...group, ...broken }] }
+    expect(() => readResultToWire(index, query, value)).toThrow(WireEncodeError)
+  })
+
+  it("throws for groups in the answer to a query without groupBy", () => {
+    const list: ReadQuery = { object: TASK, limit: 1 }
+    const value = { groups: [{ key: {}, count: 0 }] }
+    expect(() => readResultToWire(index, list, value)).toThrow(WireEncodeError)
+    expect(() => readResultFromWire(index, list, value)).toThrow(
+      WireDecodeError
+    )
+  })
+
+  it("throws for a name the target has not", () => {
+    const lost = grouped({ groupBy: by("nope") })
+    expect(() =>
+      readResultToWire(index, lost, { groups: [{ key: {}, count: 0 }] })
+    ).toThrow(WireEncodeError)
+    expect(() =>
+      readResultFromWire(index, lost, { groups: [{ key: {}, count: 0 }] })
+    ).toThrow(WireDecodeError)
   })
 })

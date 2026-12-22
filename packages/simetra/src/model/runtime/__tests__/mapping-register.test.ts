@@ -188,6 +188,21 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
         limit: 10,
       },
     ],
+    [
+      "groups of movements by a pair with sums",
+      {
+        register: STOCK,
+        source: "movements",
+        groupBy: [{ attribute: "recorder" }],
+        sum: ["count"],
+      },
+      {
+        register: REGISTER_ID,
+        source: "movements",
+        groupBy: [{ attribute: "recorder_id" }],
+        sum: ["cnt"],
+      },
+    ],
   ])("round-trips: %s", (_name, logical, wire) => {
     expect(ok(readQueryToWire(index, logical))).toEqual(wire)
     expect(ok(readQueryFromWire(index, wire))).toEqual(logical)
@@ -251,6 +266,25 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
         limit: 1,
       },
       "orderBy.1.attribute",
+    ],
+    [
+      "a column outside the source in groupBy",
+      {
+        register: STOCK,
+        source: { virtualTable: "balance" },
+        groupBy: [{ attribute: "org" }, { attribute: "recorder" }],
+      },
+      "groupBy.1.attribute",
+    ],
+    [
+      "a column outside the source in sum",
+      {
+        register: STOCK,
+        source: "movements",
+        groupBy: [],
+        sum: ["hours", "countClosing"],
+      },
+      "sum.1",
     ],
     [
       "a recorder document outside the catalog",
@@ -382,6 +416,60 @@ describe("register read result: readResultToWire / readResultFromWire", () => {
     ])
     expect(readResultToWire(index, query, { rows })).toEqual({ rows: [wire] })
   })
+
+  const groups: ServerReadQuery = {
+    register: STOCK,
+    source: "movements",
+    groupBy: [{ attribute: "recorder" }],
+    sum: ["hours", "count"],
+  }
+  const wireGroup = (sum: Record<string, string | null>) => ({
+    groups: [
+      {
+        key: { recorder_type: "doc", recorder_id: ROW_ID },
+        count: 3,
+        sum,
+      },
+    ],
+  })
+
+  it("round-trips groups of a source: a numeric sum keeps its text", () => {
+    const logical = {
+      groups: [
+        {
+          key: { recorder: { type: "Document.Doc", id: ROW_ID } },
+          count: 3,
+          sum: { hours: "-0.10000000000000000001", count: BIG },
+        },
+      ],
+    }
+    const wire = wireGroup({
+      hours: "-0.10000000000000000001",
+      cnt: String(BIG),
+    })
+    expect(readResultToWire(index, groups, logical)).toStrictEqual(wire)
+    expect(readResultFromWire(index, groups, wire)).toStrictEqual(logical)
+  })
+
+  it.each(["NaN", "Infinity", "-Infinity", "1e3", ""])(
+    "refuses the numeric sum %j both ways",
+    (hours) => {
+      expect(() =>
+        readResultFromWire(index, groups, wireGroup({ hours, cnt: "1" }))
+      ).toThrow(WireDecodeError)
+      expect(() =>
+        readResultToWire(index, groups, {
+          groups: [
+            {
+              key: { recorder: null },
+              count: 1,
+              sum: { hours, count: 1n },
+            },
+          ],
+        })
+      ).toThrow(WireEncodeError)
+    }
+  )
 
   it("passes a count and `more` and carries no included or ownerVersion", () => {
     const page: ServerReadQuery = {

@@ -35,6 +35,11 @@ const invalid = (
 // Рядок, який дає `bytea_output = hex`: кодоген теж читає `Bytes` рядком.
 const BYTES_TEXT = /^\\x(?:[0-9a-fA-F]{2})*$/
 export const INTEGER_TEXT = /^[+-]?\d+$/
+
+/** Whether `value` is a non-negative safe integer: a count or a position. */
+export const isNonNegativeInteger = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+
 // `\u0000` і непарний сурогат: `text` і `jsonb` їх не зберігають, і база
 // відмовила б сирою помилкою вже в транзакції.
 const LONE_SURROGATE =
