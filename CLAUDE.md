@@ -15,7 +15,8 @@
 - **Orchestrator + validator.** Delegate work that splits into independent
   parts, and small mechanical tasks when your own context is already long: each
   call re-reads it. Look up a point fact yourself. Use a Workflow only when the
-  owner asks for one. Validate every finding and decision yourself.
+  owner asks for one. Before you act on an agent's finding, check it against the
+  code or the source it cites.
 - **Model tiering is mandatory.** Every Workflow `agent()` gets an explicit
   `model` and `effort`: recon → Sonnet; analysis, verification, synthesis →
   Opus; trivial mechanics → low effort. Named agents take their model from
@@ -45,8 +46,8 @@ plan to `agent-kit:execute`, or asking to close a merged block
 Memory files (`~/.claude/projects/.../memory/`) are local and outside git;
 other harnesses and cloud sessions don't see them. Anything critical for the
 work lives in committed files. Memory holds only machine state, Claude Code
-runbooks and live state of unfinished tasks — never facts that already live in
-specs or skills.
+runbooks, live state of unfinished tasks and the owner's working rules for this
+machine's sessions — never facts that already live in specs or skills.
 
 ## Tools
 

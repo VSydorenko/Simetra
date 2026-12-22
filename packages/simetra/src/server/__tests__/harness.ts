@@ -210,7 +210,7 @@ export function answer(
   if (text.includes("rights_role_")) {
     return { rows: [{ r: JSON.stringify({ id: ID, version: 1, code: "R" }) }] }
   }
-  // Форму відповіді `save` визначає лише `p_expected_values` (спека П4 §6.6).
+  // Форму відповіді `save` визначає лише `p_expected_values` (`write-core.md` «Зміна шапки»).
   if (text.includes('_save"(') && params[2] != null) {
     return { rows: [{ r: fieldSave(coreRow(), 7) }] }
   }

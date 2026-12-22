@@ -857,7 +857,7 @@ interface PhaseResult {
   previousVersion: number | null
 }
 
-/** Відповідь `save` за полями: рядок і версія під замком ядра (спека П4 §6.6). */
+/** Відповідь `save` за полями: рядок і версія під замком ядра (`write-core.md` «Зміна шапки»). */
 const fieldSaveSchema = z.strictObject({
   row: z.record(z.string(), z.unknown()),
   previousVersion: z
