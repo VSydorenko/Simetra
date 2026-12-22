@@ -1,6 +1,9 @@
-import type { CatalogEntry, SourceAdapter } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { CommandFailure } from "simetra/model"
+import {
+  CommandFailure,
+  type CatalogEntry,
+  type SourceAdapter,
+} from "simetra/model"
 import { coreInternals } from "../core"
 import { includedFrom } from "../include"
 import { serverRow } from "../source"
@@ -53,7 +56,7 @@ function omitting() {
                 value: {
                   ...item.value,
                   rows: item.value.rows.map((row) => {
-                    const rest = { ...row }
+                    const rest = { ...(row as Record<string, unknown>) }
                     delete rest.org_id
                     return rest
                   }),
