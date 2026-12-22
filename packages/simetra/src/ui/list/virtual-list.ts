@@ -1,4 +1,8 @@
-import { useVirtualizer } from "@tanstack/react-virtual"
+import {
+  observeElementOffset,
+  useVirtualizer,
+  type Virtualizer,
+} from "@tanstack/react-virtual"
 import {
   createElement,
   useCallback,
@@ -11,7 +15,7 @@ import {
   type ReactNode,
 } from "react"
 import type { RowView } from "simetra/data/react"
-import { DENSE_ROW_HEIGHT, ROW_HEIGHT, ROW_SLOT } from "./geometry"
+import { ROW_HEIGHT, ROW_SLOT } from "./geometry"
 import { createRowHeight, slotHeight } from "./row-height"
 
 export interface VirtualListProps {
@@ -36,16 +40,7 @@ export interface VirtualListProps {
   height: number
 }
 
-/*
- * Запас рядків. Нижня межа — на прокрутку; решта — щоб рядки, намальовані за
- * запасною висотою, вкривали область і за найщільнішої теми: справжнє число
- * після гідратації діє лише з першої прокрутки.
- */
-const overscanOf = (height: number) =>
-  Math.max(
-    6,
-    Math.ceil(height / DENSE_ROW_HEIGHT) - Math.ceil(height / ROW_HEIGHT)
-  )
+const OVERSCAN = 6
 
 const noopSubscribe = () => () => {}
 
@@ -147,6 +142,28 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
     [rows, before, rowHeight]
   )
   const el = useRef<HTMLDivElement | null>(null)
+  // Звіряє число зі справжньою висотою слота. Слоти однакові, тож годиться
+  // будь-який.
+  const see = useCallback(
+    (list: Virtualizer<HTMLDivElement, Element>) => {
+      const node = el.current
+      const slot = measure ? null : node?.querySelector("[data-index]")
+      const next = slot ? slotHeight(slot) : undefined
+      if (!node || next === undefined) return
+      const before = rowHeights.see(next)
+      if (before === undefined) return
+      // Розкладка вже нова, а прокрутка стара: перший видимий рядок вертається
+      // на своє місце. Рядок, від якого видно менше пікселя, першим не є.
+      const offset = list.scrollOffset ?? 0
+      const row = Math.floor((offset + 1) / before)
+      const hidden = Math.min(offset - row * before, next - 1)
+      node.scrollTop = row * next + hidden
+      // Подія прокрутки прийде лише наступним кадром, а діапазон рахується
+      // зараз.
+      list.scrollOffset = node.scrollTop
+    },
+    [rowHeights, measure]
+  )
   const startAt = props.startAt
   const initial =
     startAt === "end" ? Math.max(0, count * rowHeight - height) : 0
@@ -162,13 +179,22 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
           node.getBoundingClientRect().height
       ),
     getItemKey: keyAt,
-    overscan: overscanOf(height),
+    overscan: OVERSCAN,
     // Рендер після прокрутки синхронний: асинхронний дав би порожню смугу.
     useFlushSync: true,
     // SSR і перший клієнтський рендер: той самий прямокутник — той самий
     // діапазон рядків, без зміни DOM після гідратації.
     initialRect: { width: 1000, height },
     initialOffset: initial,
+    // Нижчі рядки коротшають вміст, і браузер біля кінця сам обрізає прокрутку,
+    // а її подія йде раніше за спостерігач розміру. Тож висота звіряється до
+    // того, як віртуалізатор дістане обрізане місце: інакше якір рахувався б
+    // від нього.
+    observeElementOffset: (list, report) =>
+      observeElementOffset(list, (_offset, isScrolling) => {
+        see(list)
+        report(list.scrollElement?.scrollTop ?? 0, isScrolling)
+      }),
     // Якір читання за ключем на prepend і обрізання країв.
     anchorTo: "end",
   })
@@ -251,44 +277,21 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
     : // Постійна висота: `removed` і `hidden` не рухають сусідів.
       { height: ROW_SLOT, overflow: "hidden" }
 
-  // Справжня висота рядка. Спостерігається будь-який слот: вони однакові, а
-  // той, що прокручено геть, замінює інший.
-  const watched = useRef<Element | null>(null)
-  const observer = useRef<ResizeObserver | null>(null)
+  // Зміну змінної без рендеру ловить спостерігач загальної висоти: цей елемент
+  // стоїть завжди, а слот зміна висоти сама може прибрати.
+  const sizer = useRef<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
-    if (measure || watched.current?.isConnected === true) return
-    const slot = el.current?.querySelector("[data-index]") ?? null
-    watched.current = slot
-    observer.current?.disconnect()
-    if (slot === null) return
-    const see = () => {
-      const node = el.current
-      const next = slotHeight(slot)
-      if (node === null || next === undefined) return
-      const before = rowHeights.see(next)
-      if (before === undefined) return
-      // Розкладка вже нова, а прокрутка стара: перший видимий рядок вертається
-      // на своє місце. Рядок, від якого видно менше пікселя, першим не є.
-      const offset = virtualizer.scrollOffset ?? 0
-      const row = Math.floor((offset + 1) / before)
-      const hidden = Math.min(offset - row * before, next - 1)
-      node.scrollTop = row * next + hidden
-      // Подія прокрутки прийде лише наступним кадром, а діапазон рахується
-      // зараз.
-      virtualizer.scrollOffset = node.scrollTop
-    }
-    see()
-    if (typeof ResizeObserver === "undefined") return
-    observer.current = new ResizeObserver(see)
-    observer.current.observe(slot)
-  })
-  useLayoutEffect(
-    () => () => {
-      observer.current?.disconnect()
-      watched.current = null
-    },
-    []
-  )
+    if (sizer.current === null || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => see(virtualizer))
+    observer.observe(sizer.current)
+    return () => observer.disconnect()
+  }, [see, virtualizer])
+  // Перше число — до малювання. У схованій області слотів немає, а показана
+  // дістає їх уже після спостерігача, тож поява слотів — теж привід звірити.
+  const hasSlots = items.length > 0
+  useLayoutEffect(() => {
+    if (hasSlots) see(virtualizer)
+  }, [see, virtualizer, hasSlots])
 
   return createElement(
     "div",
@@ -305,6 +308,7 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
           height: measure ? virtualizer.getTotalSize() : rowsOf(count),
           position: "relative",
         },
+        ref: sizer,
       },
       // Рядки в потоці під одним зсувом: вимір висоти не рухає вже
       // намальованих рядків, лише наступні й загальну висоту.

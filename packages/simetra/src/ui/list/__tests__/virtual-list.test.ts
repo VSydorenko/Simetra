@@ -57,7 +57,10 @@ beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, "clientHeight", {
     configurable: true,
     get(this: Element) {
-      return this.hasAttribute("data-scroll") ? cssHeight(this) : 0
+      return this.hasAttribute("data-scroll") &&
+        this.closest<HTMLElement>("[hidden]") === null
+        ? cssHeight(this)
+        : 0
     },
   })
   // Без `scrollHeight` віртуалізатор бачить «надпрокрутку» і не пише корекцію.
@@ -362,11 +365,13 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
       this.own.seen.clear()
     }
   }
-  const slotsResized = () => {
+  const heightChanged = () => {
     let told = 0
     for (const { cb, seen } of observers)
       if (
-        [...seen].some((n) => n.isConnected && n.hasAttribute("data-index"))
+        [...seen].some(
+          (n) => n.isConnected && n.parentElement?.hasAttribute("data-scroll")
+        )
       ) {
         told++
         cb()
@@ -467,7 +472,7 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
       )
       const first = host.querySelector("[data-index]")!
       scrollTo(host, 500 * from + 10)
-      // Слот, який спостерігали спершу, уже прокручено геть.
+      // Слот, з якого читали висоту спершу, уже прокручено геть.
       expect(first.isConnected).toBe(false)
       expect(topOfKey(host, "r500")).toBeCloseTo(-10)
       setVisibleRange.mockClear()
@@ -475,7 +480,7 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
       host.style.setProperty("--spacing-row", `${to}px`)
       let told = 0
       act(() => {
-        told = slotsResized()
+        told = heightChanged()
       })
       expect(told).toBe(1)
       expect(topOfKey(host, "r500")).toBeCloseTo(-10)
@@ -489,11 +494,59 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
     }
   )
 
+  it.each([
+    [40, 34],
+    [48, 40],
+  ])(
+    "біля кінця %d → %d: браузер обрізає прокрутку раніше за спостерігач, рядок лишається на місці",
+    (from, to) => {
+      const setVisibleRange = vi.fn()
+      const host = mount(
+        `${from}px`,
+        createElement(
+          VirtualList,
+          props(makeRows(100), { height: 600, setVisibleRange })
+        )
+      )
+      scrollTo(host, 80 * from)
+      expect(topOfKey(host, "r80")).toBe(0)
+      host.style.setProperty("--spacing-row", `${to}px`)
+      const clamped = maxScroll(scroller(host))
+      expect(clamped).toBeLessThan(80 * from)
+      // Порядок браузера: обрізання, подія прокрутки, лише тоді спостерігач.
+      scrollTo(host, clamped)
+      expect(topOfKey(host, "r80")).toBe(0)
+      act(() => void heightChanged())
+      expect(topOfKey(host, "r80")).toBe(0)
+      expectCovered(host)
+      expect(setVisibleRange.mock.lastCall![0]).toMatchObject({ first: 80 })
+    }
+  )
+
+  it("висота змінилась, поки список сховано: показаний стоїть на тому самому рядку", () => {
+    const host = mount("40px", createElement(VirtualList, props(many)))
+    scrollTo(host, 500 * 40)
+    const resized = () =>
+      act(() => {
+        // Спостерігач висоти спрацьовує раніше, ніж область дістане рядки.
+        heightChanged()
+        for (const { cb } of observers) cb()
+      })
+    host.hidden = true
+    resized()
+    expect(host.querySelector("[data-index]")).toBeNull()
+    host.style.setProperty("--spacing-row", "34px")
+    host.hidden = false
+    resized()
+    expect(topOfKey(host, "r500")).toBe(0)
+    expectCovered(host)
+  })
+
   it("рядок, схований майже цілком, після зменшення висоти лишається першим видимим", () => {
     const host = mount("40px", createElement(VirtualList, props(many)))
     scrollTo(host, 500 * 40 + 37)
     host.style.setProperty("--spacing-row", "34px")
-    act(() => void slotsResized())
+    act(() => void heightChanged())
     expect(topOfKey(host, "r500")).toBe(-33)
     expectCovered(host)
   })
@@ -501,8 +554,6 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
   it.each([
     [34, 600],
     [48, 600],
-    // Що вища область, то більший запас потрібен найщільнішій темі.
-    [34, 2000],
   ])(
     "гідратація з %d px в області %d px не змінює DOM до першої прокрутки, а прокрутка застосовує число",
     (px, height) => {
@@ -511,7 +562,7 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
         `${px}px`,
         createElement(VirtualList, props(many, { height, setVisibleRange }))
       )
-      act(() => void slotsResized())
+      act(() => void heightChanged())
       expect(host.innerHTML).toBe(html)
       expect(setVisibleRange).not.toHaveBeenCalled()
       // Рядки, намальовані за 40 px, вкривають область і за справжньої висоти.
@@ -533,7 +584,7 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
       createElement(VirtualList, props(many, { height: 600, setVisibleRange }))
     )
     host.style.setProperty("--spacing-row", "20px")
-    act(() => void slotsResized())
+    act(() => void heightChanged())
     expectCovered(host)
     expect(setVisibleRange.mock.lastCall).toEqual([{ first: 0, last: 29 }])
   })

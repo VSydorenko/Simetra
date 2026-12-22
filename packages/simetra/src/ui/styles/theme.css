@@ -209,6 +209,7 @@
     --spacing-control-sm: 26px;
     --spacing-control-md: 30px;
     --spacing-control-lg: 36px;
+    /* Ціле число px: дробове зсуває рядки після зміни висоти */
     --spacing-row: 40px;
     --spacing-topbar: 46px;
     --spacing-sidebar-row: 30px;
