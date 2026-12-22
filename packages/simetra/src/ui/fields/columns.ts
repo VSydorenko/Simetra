@@ -1,4 +1,8 @@
-import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
+import type {
+  CatalogEntry,
+  CatalogEntryAttribute,
+  CatalogEntrySection,
+} from "simetra/model"
 
 /** A column of a list or a field of a card: the catalog attribute and its title. */
 export interface FieldColumn {
@@ -10,24 +14,29 @@ export interface FieldColumn {
 }
 
 /**
- * Службова колонка — не реквізит для людини: ключ, версія, колонка скоупу й
- * колонка-мітка пари (`typeColumn`). Ключ і версія в `attributes` каталогу вже
- * не трапляються, але фільтр їх називає, щоб форма каталогу не вирішувала, що
- * показувати; колонка скоупу в скоупленого довідника є й реквізитом.
+ * Службова колонка — не реквізит для людини. Чи службовий реквізит (носій
+ * скоупу, копія колонки прав), каже позначка каталогу `service`: її рахує
+ * компілятор, власного правила тут немає. Ключ, версія й колонка-мітка пари
+ * (`typeColumn`) — не реквізити й позначки не мають: в `attributes` каталогу
+ * вони не трапляються, але фільтр їх називає, щоб форма каталогу не
+ * вирішувала, що показувати.
  */
-function serviceColumns(entry: CatalogEntry): ReadonlySet<string> {
+function serviceColumns(
+  entry: CatalogEntry | CatalogEntrySection
+): ReadonlySet<string> {
   return new Set([
     entry.key,
-    entry.versionColumn,
-    ...(entry.scopeColumn === undefined ? [] : [entry.scopeColumn]),
-    ...entry.attributes.flatMap((a) =>
-      a.pair === undefined ? [] : [a.pair.typeColumn]
-    ),
+    // Рядок ТЧ власної версії не має.
+    ...("versionColumn" in entry ? [entry.versionColumn] : []),
+    ...entry.attributes.flatMap((a) => [
+      ...(a.service === true ? [a.column] : []),
+      ...(a.pair === undefined ? [] : [a.pair.typeColumn]),
+    ]),
   ])
 }
 
 function columnsOf(
-  entry: CatalogEntry,
+  entry: CatalogEntry | CatalogEntrySection,
   include: (attribute: CatalogEntryAttribute) => boolean
 ): FieldColumn[] {
   const service = serviceColumns(entry)
@@ -45,7 +54,12 @@ export function headerColumns(entry: CatalogEntry): FieldColumn[] {
   return columnsOf(entry, (a) => a.load !== "lazy")
 }
 
-/** Card fields: like {@link headerColumns}, lazy attributes included. */
-export function cardFields(entry: CatalogEntry): FieldColumn[] {
+/**
+ * Card fields of the header or of a tabular section: like
+ * {@link headerColumns}, lazy attributes included.
+ */
+export function cardFields(
+  entry: CatalogEntry | CatalogEntrySection
+): FieldColumn[] {
   return columnsOf(entry, () => true)
 }

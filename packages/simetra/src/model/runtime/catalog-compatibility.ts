@@ -8,6 +8,7 @@ import {
   type RuntimeSection,
 } from "./catalog"
 import { objectColumns } from "./columns"
+import { sameValue } from "./same-value"
 
 /**
  * The verdict of the catalog compatibility judgement (P4 spec §6.3): the first
@@ -25,33 +26,6 @@ interface Mismatch {
 
 /** A rule of one top-level field: host value against applied value. */
 export type CatalogFieldRule<T> = (host: T, applied: T) => Mismatch | undefined
-
-// Обидва боки — розібраний JSON: порядок ключів не важить (застосований
-// приходить із jsonb), порядок масивів важить, відсутній ключ дорівнює
-// `undefined`.
-function sameValue(left: unknown, right: unknown): boolean {
-  if (left === right) return true
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return (
-      Array.isArray(left) &&
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((item, i) => sameValue(item, right[i]))
-    )
-  }
-  if (
-    typeof left !== "object" ||
-    typeof right !== "object" ||
-    left === null ||
-    right === null
-  ) {
-    return false
-  }
-  const l = left as Record<string, unknown>
-  const r = right as Record<string, unknown>
-  const keys = new Set([...Object.keys(l), ...Object.keys(r)])
-  return [...keys].every((key) => sameValue(l[key], r[key]))
-}
 
 const equal = <T>(host: T, applied: T): Mismatch | undefined =>
   sameValue(host, applied) ? undefined : {}
@@ -200,6 +174,8 @@ export const OBJECT_COMPATIBILITY_RULES = {
   scopeColumn: "equal",
   creatorMembership: "equal",
   rootCreate: "equal",
+  // Похідна `operations`: їх судить `equal` і `kernelHash`.
+  operationFacts: "notJudged",
   kernelHash: "contract",
   signal: "equal",
   publicRead: "equal",
@@ -239,6 +215,8 @@ export const SECTION_COMPATIBILITY_RULES = {
 
 /** The rules of the fields of a runtime attribute (header and section line). */
 export const ATTRIBUTE_COMPATIBILITY_RULES = {
+  // Id читає лише інтерфейс: T3 пише й читає за колонкою, її судить `column`.
+  id: "notJudged",
   name: "equal",
   column: "equal",
   type: "equal",
@@ -252,6 +230,8 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   update: "columnLists",
   generated: "equal",
   copy: "equal",
+  // Позначку читає лише інтерфейс: T3 її в SQL не кладе.
+  service: "notJudged",
   enumValues: "equal",
   pair: "equal",
   ref: "equal",

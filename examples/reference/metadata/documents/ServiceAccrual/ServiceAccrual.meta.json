@@ -265,8 +265,7 @@
     },
     "commands": [
       {
-        "id": "6d74269f-c936-4e8b-8daa-580b9e73f0a5",
-        "action": "post",
+        "standard": "post",
         "placement": "bar",
         "title": {
           "uk": "Провести"

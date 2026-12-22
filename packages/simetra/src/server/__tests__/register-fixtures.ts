@@ -1,4 +1,5 @@
 import {
+  operationFactsOf,
   runtimeCatalogSchema,
   type RuntimeAttribute,
   type RuntimeCatalog,
@@ -95,7 +96,7 @@ export const stock: RuntimeRegister = {
 
 const postOf = (name: string, registers: readonly string[]) => ({
   function: { schema: "public", name: `${name}_post` },
-  context: "post",
+  context: "post" as const,
   recorderForeignKeys: registers.map((registerId) => ({
     registerId,
     table: { schema: "public", name: "stock" },
@@ -107,11 +108,16 @@ const postOf = (name: string, registers: readonly string[]) => ({
 const documentOf = (name: string, registers: readonly string[]) => {
   const table = name.toLowerCase()
   const base = commandObject({ name, table })
+  const operations: RuntimeObject["operations"] = {
+    ...base.operations,
+    post: postOf(table, registers),
+  }
   return {
     ...base,
     kind: "Document",
     kindLabel: table,
-    operations: { ...base.operations, post: postOf(table, registers) },
+    operations,
+    operationFacts: operationFactsOf(operations),
   } as RuntimeObject
 }
 

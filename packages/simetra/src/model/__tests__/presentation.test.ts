@@ -247,6 +247,13 @@ describe("standard command mark", () => {
     )
   })
 
+  it("takes no id: the address of a standard command is derived", () => {
+    const found = commandIssues({ standard: oneWay.name, id: ID })
+    expect(rulesOf(found)).toEqual(["interfaceCommand.standard-id"])
+    expect(found[0]).toMatchObject({ path: ["commands", 0, "id"] })
+    expect(commandIssues(command({ action: "a", id: ID }))).toEqual([])
+  })
+
   it("names only an action of the standard vocabulary", () => {
     expect(commandIssues({ standard: "bogus" })).not.toEqual([])
   })
