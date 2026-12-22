@@ -27,6 +27,7 @@ import { uuid } from "../../../simetra/src/compiler/__tests__/helpers"
 import { signUp } from "../../../simetra/test/support"
 import {
   commandRefusal,
+  seedMember,
   seedRuntimeActor,
   seedUnderMaintenance,
   sessionOf,
@@ -168,29 +169,6 @@ async function files(): Promise<Map<string, string>> {
   return out
 }
 
-/** Учасник наявного тенанта з архетипами; `member` — рядок членства. */
-async function memberOf(
-  owner: pg.Client,
-  org: string,
-  archetypes: readonly string[]
-): Promise<{ user: string; member: string }> {
-  const member = randomUUID()
-  let user = ""
-  await seedUnderMaintenance(owner, async () => {
-    user = await signUp(owner)
-    await owner.query(
-      "INSERT INTO public.org_member (id, org_id, user_id) VALUES ($1, $2, $3)",
-      [member, org, user]
-    )
-    for (const archetype of archetypes)
-      await owner.query(
-        "INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ($1, $2, $3, $4)",
-        [randomUUID(), org, member, archetype]
-      )
-  })
-  return { user, member }
-}
-
 /**
  * Актори тенанта `org`: `w` проводить звіти, `full` читає регістр повністю
  * (`OrgMember`), `narrow` — лише регіони свого членства й пише звіти (для
@@ -204,14 +182,16 @@ const target = heldTarget(
       TASK_WRITER_ID,
       REGION_READER_ID,
     ])
-    const full = await memberOf(owner, w.org, [
-      ORG_MEMBER_ROLE_ID,
-      TURNOVER_READER_ID,
-    ])
-    const narrow = await memberOf(owner, w.org, [
-      HOURS_REGION_READER_ID,
-      REPORT_WRITER_ID,
-    ])
+    const full = await seedMember(
+      owner,
+      [w.org],
+      [ORG_MEMBER_ROLE_ID, TURNOVER_READER_ID]
+    )
+    const narrow = await seedMember(
+      owner,
+      [w.org],
+      [HOURS_REGION_READER_ID, REPORT_WRITER_ID]
+    )
     const foreign = await seedRuntimeActor(owner, [
       ORG_MEMBER_ROLE_ID,
       TURNOVER_READER_ID,
@@ -230,7 +210,7 @@ const target = heldTarget(
       org: w.org,
       full: full.user,
       narrow: narrow.user,
-      narrowMember: narrow.member,
+      narrowMember: narrow.members[0]!,
       foreign: foreign.user,
     }
   },

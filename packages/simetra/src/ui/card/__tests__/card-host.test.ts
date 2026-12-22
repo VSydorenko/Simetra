@@ -14,6 +14,7 @@ import { writerOf } from "simetra/data"
 import {
   DataRuntimeProvider,
   useRow,
+  useRows,
   type UseRowResult,
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
@@ -23,6 +24,7 @@ import { JOURNAL_MAX } from "../../../data/store/types"
 import {
   OBJECTS,
   TASK,
+  isCard,
   key,
   seed,
   settle,
@@ -105,6 +107,8 @@ async function opened(
     lines?: Parameters<FakeSource["setLines"]>[3]
     /** Mounts the bare hook instead of the host, to call its functions. */
     probe?: boolean
+    /** Runs over the live runtime before the card is mounted. */
+    before?: (runtime: DataRuntime, fake: FakeSource) => Promise<void>
     /** A sibling of the card that suspends forever while it gets this key. */
     suspendOn?: string
     /** The interface language and the application's text function. */
@@ -119,6 +123,7 @@ async function opened(
   if (options.lines !== undefined)
     fake.setLines(TASK, K, "lines", options.lines)
   const { runtime, catalog, wire } = makeRuntime(fake, options.adapter, objects)
+  await options.before?.(runtime, fake)
   const holder = createRuntimeHolder(runtime)
   // Кожен виклик `useExitGuard` — кадр хоста: останній каже, чи питає він на
   // закритті вкладки.
@@ -494,7 +499,75 @@ describe("CardHost — показ", () => {
     expect(table.textContent).not.toContain(owner)
   })
 
-  it("editable = false (поле шапки застаріле) — поля лише для показу", async () => {
+  // Без ТЧ: недочитана ТЧ закриває кожне поле картки (`section-incomplete`).
+  const withoutSections = [
+    { ...task, tabularSections: [] },
+    ...OBJECTS.slice(1),
+  ]
+
+  /** The card over a row of an open list; the read of the card waits for `read()`. */
+  async function openedFromList() {
+    const o = await opened({
+      objects: withoutSections,
+      before: async (runtime, fake) => {
+        // Окремий відкритий список того самого рантайму.
+        const List = () => {
+          useRows({ object: TASK })
+          return null
+        }
+        render(
+          createElement(
+            DataRuntimeProvider,
+            { holder: createRuntimeHolder(runtime) },
+            createElement(List)
+          )
+        )
+        await flush()
+        fake.hold = isCard
+      },
+    })
+    const read = async () => {
+      o.fake.hold = undefined
+      o.fake.take(isCard).answer()
+      await flush()
+    }
+    return { ...o, read }
+  }
+
+  it("#1157: картка з рядка списку — ліниве поле не редаговане, доки не прочитано", async () => {
+    const o = await openedFromList()
+    expect(input(o.c, "title")?.value).toBe("t1")
+    expect(slot(o.c, "notes")).not.toBeNull()
+    expect(input(o.c, "notes")).toBeNull()
+    await o.read()
+    expect(input(o.c, "notes")?.value).toBe("body 1")
+    type(o.c, "notes", "mine")
+    click(o.c, "action.save")
+    await flush()
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ notes: "mine" })
+  })
+
+  it("поле, яке чернетка вже тримає, лишається редагованим, коли застаріло; решту закриває ТЧ старої версії", async () => {
+    const o = await opened()
+    type(o.c, "notes", "mine")
+    await act(() => o.events.fieldStale(TASK, K, { title: "newer" }))
+    expect(input(o.c, "notes")?.value).toBe("mine")
+    expect(input(o.c, "title")).toBeNull()
+    type(o.c, "notes", "mine too")
+    expect(input(o.c, "notes")?.value).toBe("mine too")
+  })
+
+  it("застаріле поле закрите, свіже поле того самого рядка редаговане; «Зберегти» чекає дочитування", async () => {
+    const o = await opened({ objects: withoutSections })
+    await act(() => o.events.fieldStale(TASK, K, { title: "newer" }))
+    expect(input(o.c, "notes")).toBeNull()
+    expect(input(o.c, "title")?.value).toBe("newer")
+    type(o.c, "title", "mine")
+    expect(input(o.c, "title")?.value).toBe("mine")
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
+  })
+
+  it("шапка новіша за ТЧ (і поле застаріле) — поля лише для показу", async () => {
     const o = await opened()
     expect(input(o.c, "title")).not.toBeNull()
     // Новіша шапка без лінивого `notes` приходить чужою зміною: поле `notes`

@@ -8,7 +8,11 @@ import {
   knownSchema,
   readQuerySchema,
   type Filter,
+  type ReadCount,
+  type ReadGroups,
   type ReadQuery,
+  type ReadResultOf,
+  type ReadRows,
   type RegisterReadQuery,
   type ServerReadQuery,
 } from "../read"
@@ -184,6 +188,12 @@ describe("knownFormAllowed", () => {
       false,
       { register: { kind: "AccumulationRegister", name: "R" }, count: true },
     ],
+    ["the groups of an object", false, { groupBy: [] }],
+    [
+      "the groups of a register",
+      false,
+      { register: { kind: "AccumulationRegister", name: "R" }, groupBy: [] },
+    ],
   ])("%s -> %s", (_, allowed, query) => {
     expect(knownFormAllowed(query)).toBe(allowed)
   })
@@ -339,5 +349,77 @@ describe("register read forms", () => {
     // перетинання з формами регістра — справжня перевірка вузького типу.
     expectTypeOf<Extract<ReadQuery, { register: unknown }>>().toBeNever()
     expectTypeOf<RegisterReadQuery>().not.toBeNever()
+  })
+})
+
+describe("groups read forms", () => {
+  const object = { kind: "Catalog", name: "Task" }
+  const register = { kind: "AccumulationRegister", name: "Stock" }
+  const ID = "11111111-1111-4111-8111-111111111111"
+  const by = (...names: string[]) => names.map((attribute) => ({ attribute }))
+  const names = (n: number) => values(n).map((i) => `a${i}`)
+
+  describe.each<[string, object]>([
+    ["an object", { object }],
+    ["a register", { register, source: "movements" }],
+  ])("of %s", (_, target) => {
+    const groups = (extra: object) => ({ ...target, ...extra })
+    const failure = (extra: object) =>
+      readQuerySchema.safeParse(groups(extra)).error?.issues[0]
+
+    it.each<[string, object]>([
+      ["an empty groupBy", { groupBy: [] }],
+      ["4 attributes", { groupBy: by(...names(4)) }],
+      ["16 sums", { groupBy: [], sum: names(16) }],
+      ["one name grouped and summed", { groupBy: by("a"), sum: ["a"] }],
+      ["where", { groupBy: by("a"), where: leaf() }],
+    ])("accepts %s", (_, extra) => {
+      expect(readQuerySchema.safeParse(groups(extra)).data).toEqual(
+        groups(extra)
+      )
+    })
+
+    it.each<[string, object, PropertyKey[]]>([
+      ["5 attributes", { groupBy: by(...names(5)) }, ["groupBy"]],
+      [
+        "a repeated attribute",
+        { groupBy: by("a", "b", "a") },
+        ["groupBy", 2, "attribute"],
+      ],
+      ["an attribute as a bare name", { groupBy: ["a"] }, ["groupBy", 0]],
+      ["an empty sum", { groupBy: [], sum: [] }, ["sum"]],
+      ["17 sums", { groupBy: [], sum: names(17) }, ["sum"]],
+      ["a repeated sum", { groupBy: [], sum: ["a", "b", "a"] }, ["sum", 2]],
+      ["a bad where", { groupBy: [], where: { and: [] } }, ["where", "and"]],
+    ])("refuses %s at its path", (_, extra, path) => {
+      expect(failure(extra)?.path).toEqual(path)
+    })
+
+    // Форму обирає `groupBy`, тож відмова називає зайвим сам чужий ключ.
+    it.each<[string, unknown]>([
+      ["limit", 10],
+      ["offset", 0],
+      ["orderBy", [{ attribute: "a", direction: "asc" }]],
+      ["include", ["a"]],
+      ["count", true],
+      ["id", ID],
+      ["tabularSection", "lines"],
+    ])("refuses the extra key %s by its name", (key, value) => {
+      const issue = failure({ groupBy: [], [key]: value })
+      expect(issue?.path).toEqual([])
+      expect(issue?.message).toContain(`"${key}"`)
+    })
+  })
+
+  it("type the result by the form", () => {
+    type Page = { object: ReadQuery["object"]; limit: number }
+    type Count = { object: ReadQuery["object"]; count: true }
+    type Groups = { object: ReadQuery["object"]; groupBy: [] }
+    expectTypeOf<ReadResultOf<Groups>>().toEqualTypeOf<ReadGroups>()
+    expectTypeOf<ReadResultOf<Count>>().toEqualTypeOf<ReadCount>()
+    expectTypeOf<ReadResultOf<Page>>().toEqualTypeOf<ReadRows>()
+    expectTypeOf<
+      ReadResultOf<Extract<RegisterReadQuery, { groupBy: unknown }>>
+    >().toEqualTypeOf<ReadGroups>()
   })
 })

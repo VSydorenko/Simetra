@@ -3,8 +3,16 @@ import type {
   CatalogEntryAttribute,
   CatalogEntrySection,
 } from "./catalog"
-import { normalDateTime } from "../schemas/value-type"
-import { INTEGER_TEXT, encodeItemValue, isPlainObject } from "./values"
+import { columnsOf } from "./columns"
+import type { WireReadResult } from "./envelope"
+import type { ReadGroups } from "./read"
+import { isWithinType, normalDateTime } from "../schemas/value-type"
+import {
+  INTEGER_TEXT,
+  encodeItemValue,
+  isNonNegativeInteger,
+  isPlainObject,
+} from "./values"
 
 /**
  * Кодек форми передачі (`docs/architecture/data-read.md` «Кодек»): рядок
@@ -400,4 +408,149 @@ export function decodeRow(
     out.set(SECTIONS_KEY, Object.fromEntries(logical))
   }
   return Object.fromEntries(out)
+}
+
+// Набір колонок дорівнює запиту: група без однієї колонки ключа злилась би з
+// сусідньою, а зайва колонка означає, що сторони групують по-різному.
+function exactColumns(
+  raw: unknown,
+  columns: readonly string[],
+  name: string
+): Record<string, unknown> {
+  if (!isPlainObject(raw)) throw new WireDecodeError(name)
+  const wrong =
+    columns.find((c) => !own(raw, c)) ??
+    Object.keys(raw).find((c) => !columns.includes(c))
+  if (wrong !== undefined) throw new WireDecodeError(wrong)
+  return raw
+}
+
+/**
+ * Decodes a key: a record whose physical columns equal those of `attributes`.
+ * Unlike {@link decodeValues} it refuses a missing or extra column and an
+ * enumeration label or pair target the catalog does not know. Throws
+ * {@link WireDecodeError}.
+ */
+export function decodeKey(
+  attributes: readonly CatalogEntryAttribute[],
+  raw: unknown
+): LogicalRow {
+  const key = exactColumns(raw, attributes.flatMap(columnsOf), "key")
+  // Суворо з обох боків: два ключі з новими мітками без поля стали б однаковими.
+  return decodeValues(attributes, key, { strict: true })
+}
+
+// ---------------------------------------------------------------- groups
+
+/** One group of {@link ReadGroups} by logical names. */
+export type ReadGroup = ReadGroups["groups"][number]
+
+/** One group in wire form: key and sums by physical columns, sums as text. */
+export type WireReadGroup = Extract<
+  WireReadResult,
+  { groups: unknown }
+>["groups"][number]
+
+// `Numeric` без меж точності й масштабу: сума ширша за тип реквізиту.
+// `NaN` і `Infinity` не є десятковим дробом.
+const isDecimalText = (value: unknown): value is string =>
+  typeof value === "string" && isWithinType({ type: "Numeric" }, value)
+
+function encodeSum(
+  attribute: CatalogEntryAttribute,
+  value: unknown,
+  path: string
+): string | null {
+  if (value === null) return null
+  if (attribute.type === "Numeric") {
+    if (!isDecimalText(value)) throw new WireEncodeError(path)
+    return value
+  }
+  // Сума цілих ширша за тип реквізиту, тож `number` її не несе.
+  if (typeof value !== "bigint") throw new WireEncodeError(path)
+  return String(value)
+}
+
+function decodeSum(
+  attribute: CatalogEntryAttribute,
+  value: unknown
+): bigint | string | null {
+  if (value === null) return null
+  if (attribute.type === "Numeric") {
+    if (!isDecimalText(value)) throw new WireDecodeError(attribute.column)
+    return value
+  }
+  if (typeof value !== "string" || !INTEGER_TEXT.test(value)) {
+    throw new WireDecodeError(attribute.column)
+  }
+  return BigInt(value)
+}
+
+/**
+ * Encodes one group of a read into its wire form: the key by the value rules of
+ * {@link encodeColumns}, each sum as text or `null`; `keys` are the grouped
+ * attributes and `sums` the summed ones, and `sum` is absent without them.
+ * Throws {@link WireEncodeError} for a key or sum without its attribute, a
+ * value outside the type (a `NaN` or `Infinity` sum among them) or a count that
+ * is not a non-negative safe integer.
+ */
+export function encodeGroup(
+  keys: readonly CatalogEntryAttribute[],
+  sums: readonly CatalogEntryAttribute[],
+  group: ReadGroup
+): WireReadGroup {
+  if (!isNonNegativeInteger(group.count)) throw new WireEncodeError("count")
+  if (!isPlainObject(group.key)) throw new WireEncodeError("key")
+  // `encodeColumns` мовчки пропускає відсутнє поле, а ключ групи буває лише
+  // повний.
+  const missing = keys.find((a) => !own(group.key, a.name))
+  if (missing !== undefined) throw new WireEncodeError(`key.${missing.name}`)
+  const out: WireReadGroup = {
+    key: encodeColumns(keys, group.key),
+    count: group.count,
+  }
+  if (sums.length === 0) return out
+  const sum = group.sum
+  if (!isPlainObject(sum)) throw new WireEncodeError("sum")
+  out.sum = Object.fromEntries(
+    sums.map((a) => {
+      const path = `sum.${a.name}`
+      if (!own(sum, a.name)) throw new WireEncodeError(path)
+      return [a.column, encodeSum(a, sum[a.name], path)]
+    })
+  )
+  return out
+}
+
+/**
+ * Decodes one wire group into logical names, for a client response and a
+ * database row alike. The physical columns of the key and of the sums equal
+ * those of `keys` and `sums`, an enumeration label or pair target the catalog
+ * does not know is refused, an integer sum is a `bigint` from integer text and
+ * a `Numeric` sum is finite decimal text. Throws {@link WireDecodeError}.
+ */
+export function decodeGroup(
+  keys: readonly CatalogEntryAttribute[],
+  sums: readonly CatalogEntryAttribute[],
+  wire: WireReadGroup
+): ReadGroup {
+  if (!isPlainObject(wire)) throw new WireDecodeError("groups")
+  if (!isNonNegativeInteger(wire.count)) throw new WireDecodeError("count")
+  const out: ReadGroup = {
+    key: decodeKey(keys, wire.key),
+    count: wire.count,
+  }
+  if (sums.length === 0) {
+    if (wire.sum !== undefined) throw new WireDecodeError("sum")
+    return out
+  }
+  const sum = exactColumns(
+    wire.sum,
+    sums.map((a) => a.column),
+    "sum"
+  )
+  out.sum = Object.fromEntries(
+    sums.map((a) => [a.name, decodeSum(a, sum[a.column])])
+  )
+  return out
 }

@@ -1,5 +1,6 @@
 import fc from "fast-check"
 import { describe, expect, it } from "vitest"
+import type { WritableAnswer } from "simetra/data"
 import type { CommandError } from "simetra/model"
 import { DataError, what } from "../../../data/errors"
 import {
@@ -65,7 +66,14 @@ const edit = (
   value: unknown,
   version: number | undefined,
   error?: CommandError
-) => store.edit({ field, value, version, error })
+) =>
+  store.edit({
+    field,
+    value,
+    version,
+    writable: "ok",
+    error,
+  })
 
 /** Sends the draft; the returned function answers this attempt with success. */
 function send(store: DraftStore) {
@@ -96,6 +104,56 @@ const NOTHING = {
   canRetry: false,
   canCancel: false,
 }
+
+describe("правка поля, яке ядро не дає писати (#1156, #1157)", () => {
+  const editAs = (
+    store: DraftStore,
+    field: string,
+    writable: WritableAnswer,
+    version = 6
+  ) => store.edit({ field, value: "mine", version, writable })
+  const over = (store: DraftStore) => store.view(factsOver(rowAt(6)))
+
+  it.each<WritableAnswer>([
+    "stale-field",
+    "stale-row",
+    "stale-client",
+    "removed",
+    "hidden",
+    "needs-refresh",
+    "section-incomplete",
+  ])("%s: правку не прийнято, причину повернуто, сховище мовчить", (reason) => {
+    const store = createDraftStore()
+    const before = store.getState()
+    let calls = 0
+    store.subscribe(() => void calls++)
+    expect(editAs(store, "notes", reason)).toBe(reason)
+    expect(store.getState()).toBe(before)
+    expect(calls).toBe(0)
+    expect(editAs(store, "notes", "ok")).toBe("ok")
+    expect(over(store)).toMatchObject({ edited: new Set(["notes"]), base: 6 })
+  })
+
+  it.each([5, 6])(
+    "інше поле в чернетці з базою %i винятку не дає",
+    (version) => {
+      const store = createDraftStore()
+      edit(store, "title", "mine", version)
+      expect(editAs(store, "notes", "stale-field")).toBe("stale-field")
+      expect(over(store)).toMatchObject({
+        edited: new Set(["title"]),
+        base: version,
+      })
+    }
+  )
+
+  it("поле, яке чернетка вже тримає, приймається над старою базою", () => {
+    const store = createDraftStore()
+    edit(store, "notes", "first", 5)
+    expect(editAs(store, "notes", "stale-field")).toBe("ok")
+    expect(over(store)).toMatchObject({ values: { notes: "mine" }, base: 5 })
+  })
+})
 
 describe("вигляд чернетки — єдина перевірка показу", () => {
   it("контроль: над показаним рядком вигляд дає правки, базу й обидві відмови", () => {

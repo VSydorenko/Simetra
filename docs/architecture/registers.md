@@ -155,8 +155,8 @@ p_to` — порожній період. Тип міри — розширени�
 ## Серверне читання
 
 Форми регістра — варіанти `readQuerySchema` ([Читання даних](data-read.md)
-«Запит читання»): `{ register, source, where?, orderBy?, offset?, limit }` чи
-`count: true`; `source` — `"movements"`, `{ virtualTable: "balance", at?,
+«Запит читання»): `{ register, source, where?, orderBy?, offset?, limit }`,
+`count: true` чи групи `groupBy` і `sum?`; `source` — `"movements"`, `{ virtualTable: "balance", at?,
 recorder?, inclusive? }` чи `{ virtualTable: "balanceAndTurnovers" |
 "turnovers", from, to }`. Моменти — ISO з явним поясом; `from` і `to`
 обов'язкові, `null` — відкрита межа; `recorder` — лише документ, що пише рухи
@@ -166,6 +166,7 @@ recorder?, inclusive? }` чи `{ virtualTable: "balanceAndTurnovers" |
 
 - Помилка читання регістра несе `object` — `MetadataRef` регістра (`refOf` у `packages/simetra/src/server/errors.ts`).
 - Форма регістра не має `id`, `include` і ТЧ; `known` на ній — відмова `known-form` ([Читання даних](data-read.md) «Умовне читання й епоха версій»; `knownFormAllowed` у `packages/simetra/src/model/runtime/read.ts`).
+- Групи — за будь-якою колонкою джерела, яка приймає `eq`: реєстратором, періодом, видом руху чи `active` теж. Групи над віртуальною таблицею сумують її міри. Групи над `movements` сумують колонки як є, без знака виду руху й ознаки `active`, тож залишок і оборот бере віртуальна таблиця.
 - Порядок — члени `orderBy`, далі кожна колонка ключа джерела, якої в них немає, за зростанням (`sourceOrder`).
 - Для правила сторінки ([Читання даних](data-read.md) «Конверт і обробник») ключ — ключ джерела: читання за ключами — лише коли кожна його колонка має `eq` чи `in` (`isSourcePage` у `packages/simetra/src/server/response-budget.ts`).
 

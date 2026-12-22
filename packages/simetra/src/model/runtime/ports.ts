@@ -7,10 +7,14 @@ import type {
 } from "./envelope"
 
 /**
- * A wire read query a source adapter can serve: both count forms are left
- * out, because counting goes through the data transport, not the adapter.
+ * A wire read query a source adapter can serve: the count forms and the groups
+ * form are left out, because counting and grouping go through the data
+ * transport, not the adapter.
  */
-export type WireRowsQuery = Exclude<WireReadQuery, { count: true }>
+export type WireRowsQuery = Exclude<
+  WireReadQuery,
+  { count: true } | { groupBy: unknown }
+>
 
 /**
  * A part an adapter is asked to read: a rows query part. The catalog
