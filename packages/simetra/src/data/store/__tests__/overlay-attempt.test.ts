@@ -73,7 +73,11 @@ describe("ok only from the attempt's own run, which carries every given field (c
    * "n" }` waits behind it. `committed` — the server wrote P's `"a"` before
    * it answered.
    */
-  async function refusedPredecessor(refusal: CommandError, committed: boolean) {
+  async function refusedPredecessor(
+    refusal: CommandError,
+    committed: boolean,
+    base = "t1"
+  ) {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -84,27 +88,39 @@ describe("ok only from the attempt's own run, which carries every given field (c
       { title: "a" },
       { expectedVersion: version, baseValues: { title: "t1" } }
     )
-    const s = h.core.update(TASK, K, { title: "a", notes: "n" }, both(version))
+    const s = h.core.update(
+      TASK,
+      K,
+      { title: "a", notes: "n" },
+      {
+        expectedVersion: version,
+        baseValues: { title: base, notes: "body 1" },
+      }
+    )
     if (committed) h.fake.edit(TASK, K, { title: "a" })
     h.port.release()
     await p.settled
     h.port.refuse = undefined
     h.port.hold = false
     await settle()
-    return { h, s }
+    return { h, s, version }
   }
 
   for (const code of ["command.forbidden", "command.internal"] as const) {
-    it(`P refused ${code}, nothing committed: S sends title too — conflict without a run, never ok without title`, async () => {
-      const { h, s } = await refusedPredecessor(
+    it(`P refused ${code}, nothing committed: S sends title too and settles ok over the caller's base`, async () => {
+      const { h, s, version } = await refusedPredecessor(
         { code, fate: "not_applied" },
         false
       )
-      expect(await s.settled).toEqual({ ok: false, error: conflict })
-      expect(h.port.runs).toBe(1)
+      expect(await s.settled).toMatchObject({ ok: true })
+      expect(ops(h)[1]).toMatchObject({
+        expectedVersion: version,
+        values: { title: "a", notes: "n" },
+        expectedValues: { title: "t1", notes: "body 1" },
+      })
       expect(h.fake.row(TASK, K)!.values).toMatchObject({
-        title: "t1",
-        notes: "body 1",
+        title: "a",
+        notes: "n",
       })
     })
   }
@@ -112,7 +128,8 @@ describe("ok only from the attempt's own run, which carries every given field (c
   it("P refused command.internal after it committed: S runs with title and notes over the confirmed row", async () => {
     const { h, s } = await refusedPredecessor(
       { code: "command.internal", fate: "applied" },
-      true
+      true,
+      "a"
     )
     expect(await s.settled).toMatchObject({ ok: true })
     expect(ops(h)[1]).toMatchObject({

@@ -112,6 +112,18 @@ const scopedTask: CatalogEntry = {
   ],
 }
 
+/** Реквізит рядка, однойменний з полем шапки `title`. */
+const titledTask: CatalogEntry = {
+  ...scopedTask,
+  tabularSections: scopedTask.tabularSections.map((section) => ({
+    ...section,
+    attributes: [
+      ...section.attributes,
+      catalogEntryAttribute({ name: "title", column: "title" }),
+    ],
+  })),
+}
+
 /** Рядок, як його тримає сервер: зі `stamp`, якого клієнт не шле. */
 const line = (ref: string, qty: number, comment: string): Values => ({
   ref,
@@ -128,13 +140,14 @@ async function owner(
     view?: boolean
     /** The version epoch of the server; `null` — a database without one. */
     epoch?: string | null
+    entry?: CatalogEntry
   } = {}
 ) {
   const port: Port = { runs: [], refuse: undefined, before: undefined }
   const h = setup({
     ...(options.epoch === null ? {} : { epoch: options.epoch ?? EPOCH }),
     now: () => Date.now(),
-    objects: [scopedTask, org],
+    objects: [options.entry ?? scopedTask, org],
     server: (fake): ServerPort => ({
       run(request) {
         port.runs.push(request.operation as Record<string, unknown>)
@@ -386,7 +399,7 @@ describe("the start pre-check of the line", () => {
     expect(linesOf(h)).toEqual([line(L2, 2, "b")])
   })
 
-  it("two quick edits of one field of a line: the successor's cell is the predecessor's value — no conflict", async () => {
+  it("two quick edits of one field of a line: a stale base behind the own ok delta settles conflict without a run", async () => {
     const h = await owner()
     const first = h.core.updateLine(
       TASK,
@@ -406,9 +419,55 @@ describe("the start pre-check of the line", () => {
     )
     await pump(12)
     expect(await first.settled).toMatchObject({ ok: true })
-    expect(await second.settled).toMatchObject({ ok: true })
-    expect(h.port.runs).toHaveLength(2)
-    expect(linesOf(h)).toEqual([line(L1, 3, "a"), line(L2, 2, "b")])
+    expect(await second.settled).toMatchObject({
+      ok: false,
+      error: {
+        code: "command.conflict",
+        reason: "fields",
+        fate: "not_applied",
+      },
+    })
+    expect(h.port.runs).toHaveLength(1)
+    expect(linesOf(h)).toEqual([line(L1, 2, "a"), line(L2, 2, "b")])
+  })
+
+  it("a delta with a field of the same name is no header edit: it neither takes the base of a refused one nor stops it (#1144)", async () => {
+    const h = await owner({
+      entry: titledTask,
+      lines: [{ ...line(L1, 1, "a"), title: "b" }],
+    })
+    const edit = (title: string, base: string) =>
+      h.core.update(
+        TASK,
+        K,
+        { title },
+        { expectedVersion: version(h), baseValues: { title: base } }
+      )
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
+    const refused = edit("b", "t1")
+    await pump()
+    const delta = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { title: "z" },
+      { baseValues: { title: "b" } }
+    )
+    await pump(8)
+    expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
+      [refused.id, "failed"],
+      [delta.id, "failed"],
+    ])
+    h.port.refuse = undefined
+    const newer = edit("c", "b")
+    await pump()
+    expect(await newer.settled).toMatchObject({ ok: true })
+    expect(h.port.runs.at(-1)).toMatchObject({
+      values: { title: "c" },
+      expectedValues: { title: "t1" },
+    })
+    expect(h.fake.row(TASK, K)!.values.title).toBe("c")
   })
 
   it("a delta and a header update of the owner go one after another through its key queue", async () => {

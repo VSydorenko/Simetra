@@ -754,7 +754,7 @@ describe("the key queue (client-write.md «Черга ключа запису й
     })
   })
 
-  it("a refused predecessor: the successor carrying its field settles conflict without a run", async () => {
+  it("a refused predecessor without a base stays with its actions; the successor runs from the caller's version", async () => {
     const h = harness()
     const { card, seen, version } = await mounted(h)
     h.port.hold = true
@@ -777,27 +777,22 @@ describe("the key queue (client-write.md «Черга ключа запису й
       ok: false,
       error: { code: "command.busy" },
     })
-    expect(await second.settled).toEqual({
-      ok: false,
-      error: {
-        code: "command.conflict",
-        reason: "fields",
-        fate: "not_applied",
-      },
-    })
-    await settle()
-    expect(h.port.runs).toBe(1)
-    // Обидві осіли тим самим `commit`; рядок показує мутацію за пріоритетом
-    // `conflict` наступника старший за `failed` попередника.
+    h.port.refuse = undefined
+    // Відмова першої й старт другої — один `commit`, один кадр; рядок показує
+    // відмову: вона старша за спробу в польоті.
     expect(seen.seen.length).toBe(before + 1)
     expect(shown(rowOf(card))).toMatchObject({
-      state: "conflict",
+      state: "failed",
       values: { title: "t1" },
-      mutation: { id: second.id, state: "conflict" },
+      mutation: { id: first.id, state: "failed" },
     })
+    h.port.release()
+    expect(await second.settled).toMatchObject({ ok: true })
+    await settle()
+    expect(ops(h).map((op) => op.expectedVersion)).toEqual([version, version])
+    expect(shown(rowOf(card)).values.title).toBe("b")
     expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
       [first.id, "failed"],
-      [second.id, "conflict"],
     ])
   })
 

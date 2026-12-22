@@ -354,7 +354,7 @@ describe("update with baseValues (client-write.md «update: база — клі�
     }
   })
 
-  it("two quick edits of one field: the successor's cell is the predecessor's value, not the caller's base", async () => {
+  it("two quick edits of one field: the second runs over the shown value of the first", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
@@ -364,12 +364,12 @@ describe("update with baseValues (client-write.md «update: база — клі�
       { title: "a" },
       { expectedVersion: version, baseValues: { title: "t1" } }
     )
-    // Хост дає базу з початку редагування — значення до першої правки.
+    // Поле показує значення першої, ще в польоті: воно й база другої.
     const second = h.core.update(
       TASK,
       K,
       { title: "b" },
-      { expectedVersion: version, baseValues: { title: "t1" } }
+      { expectedVersion: version, baseValues: { title: "a" } }
     )
     h.port.release()
     await settle()
@@ -386,12 +386,36 @@ describe("update with baseValues (client-write.md «update: база — клі�
     expect(shown(rowOf(card)).values.title).toBe("b")
   })
 
-  it("a refused predecessor: the successor with its field settles conflict without a run, though the caller's base matches", async () => {
+  it("two quick edits of one field: a stale base behind the own ok write settles conflict without a run", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    // База з початку редагування: її людина бачила до першої правки.
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    h.port.release()
+    expect(await first.settled).toMatchObject({ ok: true })
+    expect(await second.settled).toEqual({ ok: false, error: conflict })
+    expect(h.port.runs).toBe(1)
+    expect(h.fake.row(TASK, K)!.values.title).toBe("a")
+  })
+
+  it("a refused predecessor: the successor runs over the caller's base and the server checks it", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
     h.port.refuse = { code: "command.busy", fate: "not_applied" }
-    h.core.update(
+    const first = h.core.update(
       TASK,
       K,
       { title: "a" },
@@ -404,11 +428,20 @@ describe("update with baseValues (client-write.md «update: база — клі�
       { expectedVersion: version, baseValues: { title: "t1" } }
     )
     h.port.release()
-    expect(await second.settled).toEqual({ ok: false, error: conflict })
-    expect(h.port.runs).toBe(1)
+    expect(await first.settled).toMatchObject({ ok: false })
+    h.port.refuse = undefined
+    await settle()
+    h.port.release()
+    expect(await second.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toBe(2)
+    expect(ops(h)[1]).toMatchObject({
+      expectedVersion: version,
+      values: { title: "b" },
+      expectedValues: { title: "t1" },
+    })
   })
 
-  it("a successor repeating a refused predecessor's value still sends it: the start pre-check gives conflict without a run", async () => {
+  it("a successor repeating a refused predecessor's value still sends it", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
@@ -428,18 +461,21 @@ describe("update with baseValues (client-write.md «update: база — клі�
     h.port.release()
     await first.settled
     h.port.refuse = undefined
-    // Клітинка `title` — значення відмовленого попередника, а не
-    // підтвердженого рядка: «збережено» без `title` хост не почує.
-    expect(await second.settled).toEqual({ ok: false, error: conflict })
     await settle()
-    expect(h.port.runs).toBe(1)
-    expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
-      [first.id, "failed"],
-      [second.id, "conflict"],
-    ])
+    h.port.release()
+    // `run` несе й `title`: «збережено» без нього хост не почує.
+    expect(await second.settled).toMatchObject({ ok: true })
+    await settle()
+    expect(h.port.runs).toBe(2)
+    expect(ops(h)[1]).toMatchObject({
+      expectedVersion: version,
+      values: { title: "a", notes: "x" },
+      expectedValues: { title: "t1", notes: "body 1" },
+    })
+    expect(h.inspect.mutations()).toEqual([])
     expect(shown(rowOf(card)).values).toMatchObject({
-      title: "t1",
-      notes: "body 1",
+      title: "a",
+      notes: "x",
     })
   })
 
@@ -539,7 +575,7 @@ describe("update with baseValues (client-write.md «update: база — клі�
     }
   })
 
-  it("a value equal to a live predecessor's cell is no noop: it waits and the start pre-check judges it", async () => {
+  it("a value equal to a live predecessor's is no noop: it waits, and its start judges the caller's base", async () => {
     for (const refused of [true, false]) {
       const h = harness()
       const { version } = await mounted(h)
@@ -568,16 +604,17 @@ describe("update with baseValues (client-write.md «update: база — клі�
       h.port.hold = false
       h.port.release()
       if (refused) {
-        expect(await repeat.settled).toEqual({ ok: false, error: conflict })
-        expect(h.port.runs).toBe(1)
-      } else {
-        // Зайвий `run` «a поверх a» — не дефект (принцип 8).
         expect(await repeat.settled).toMatchObject({ ok: true })
         expect(h.port.runs).toBe(2)
         expect(ops(h)[1]).toMatchObject({
+          expectedVersion: version,
           values: { title: "a" },
-          expectedValues: { title: "a" },
+          expectedValues: { title: "t1" },
         })
+      } else {
+        // База з-перед успішного попередника застаріла.
+        expect(await repeat.settled).toEqual({ ok: false, error: conflict })
+        expect(h.port.runs).toBe(1)
       }
     }
   })
@@ -803,7 +840,7 @@ describe("the status of a mutation for a host (Е3, client-data.md «Стан м
   })
 })
 
-describe("a cancelled predecessor gives no cells (K1, client-write.md «Черга ключа запису й доказ бази»)", () => {
+describe("the successor of a refused head keeps the caller's base (K1, client-write.md «Черга ключа запису й доказ бази»)", () => {
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
   const base = (version: number) => ({
@@ -813,12 +850,13 @@ describe("a cancelled predecessor gives no cells (K1, client-write.md «Черг
 
   /**
    * The head `{ title: "a" }` is refused with its confirmation re-read still
-   * open, so `successor` waits queued with the head's cell; the user cancels
-   * the head before the re-read settles and starts the successor.
+   * open, so `successor` waits queued. A successor with a base covers the
+   * head, which has left; one without does not, and the user cancels the head
+   * before the re-read settles and starts the successor.
    * `committed` — the server did write the head's `"a"` before it answered
    * `internal`: only the re-read can tell.
    */
-  async function cancelledHead(
+  async function refusedHead(
     successor: (h: Harness, version: number) => Mutation,
     { committed = false }: { committed?: boolean } = {}
   ) {
@@ -836,24 +874,24 @@ describe("a cancelled predecessor gives no cells (K1, client-write.md «Черг
     h.port.hold = false
     await settle()
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-    const refused = mutationOf(shown(rowOf(card)))!
-    expect(refused).toMatchObject({ id: head.id, state: "failed" })
+    const left = h.inspect.mutations().every((m) => m.id !== head.id)
     let settled = false
     void next.settled.then(() => (settled = true))
-    refused.cancel!()
+    if (!left) mutationOf(shown(rowOf(card)))!.cancel!()
     await settle()
-    // Re-read still held: whatever settled by now settled at the cancel.
-    const settledAtCancel = settled
+    // Re-read still held: the successor must not have settled without it.
+    const settledEarly = settled
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
-    return { h, card, version, next, settledAtCancel }
+    return { h, card, version, next, left, settledEarly }
   }
 
-  it("the successor's cell is the caller's base again: it runs with it as expectedValues", async () => {
-    const { h, card, next } = await cancelledHead((h, version) =>
+  it("the refused head has left and its successor runs over the caller's base", async () => {
+    const { h, card, next, left } = await refusedHead((h, version) =>
       h.core.update(TASK, K, { title: "b" }, base(version))
     )
+    expect(left).toBe(true)
     expect(await next.settled).toMatchObject({
       ok: true,
       rows: [{ values: { title: "b" } }],
@@ -866,10 +904,11 @@ describe("a cancelled predecessor gives no cells (K1, client-write.md «Черг
     expect(shown(rowOf(card)).values).toMatchObject({ title: "b" })
   })
 
-  it("without baseValues the field has no cell: the caller's version, no expectedValues", async () => {
-    const { h, version, next } = await cancelledHead((h, version) =>
+  it("a successor without baseValues: the head stays until cancelled, then the caller's version goes without expectedValues", async () => {
+    const { h, version, next, left } = await refusedHead((h, version) =>
       h.core.update(TASK, K, { title: "b" }, { expectedVersion: version })
     )
+    expect(left).toBe(false)
     expect(await next.settled).toMatchObject({ ok: true })
     expect(h.port.runs).toBe(2)
     expect(ops(h)[1]).toEqual({
@@ -881,8 +920,8 @@ describe("a cancelled predecessor gives no cells (K1, client-write.md «Черг
     })
   })
 
-  it("a field equal to the cancelled cell is sent all along: after the cancel its cell is the caller's base", async () => {
-    const { h, card, next } = await cancelledHead((h, version) =>
+  it("a field equal to the refused value is sent over the caller's base", async () => {
+    const { h, card, next } = await refusedHead((h, version) =>
       h.core.update(
         TASK,
         K,
@@ -904,11 +943,11 @@ describe("a cancelled predecessor gives no cells (K1, client-write.md «Черг
     })
   })
 
-  it("a successor that now equals its base does not settle at the cancel: it starts after the re-read and runs over its base", async () => {
-    const { h, next, settledAtCancel } = await cancelledHead((h, version) =>
+  it("a successor equal to its base does not settle on the refusal: it starts after the re-read and runs", async () => {
+    const { h, next, settledEarly } = await refusedHead((h, version) =>
       h.core.update(TASK, K, { title: "t1" }, base(version))
     )
-    expect(settledAtCancel).toBe(false)
+    expect(settledEarly).toBe(false)
     expect(await next.settled).toMatchObject({ ok: true })
     expect(h.port.runs).toBe(2)
     expect(ops(h)[1]).toMatchObject({
@@ -917,12 +956,12 @@ describe("a cancelled predecessor gives no cells (K1, client-write.md «Черг
     })
   })
 
-  it("P1: the cancelled head did commit — a successor equal to its base gets conflict against the confirmed row, not ok", async () => {
-    const { h, card, next, settledAtCancel } = await cancelledHead(
+  it("P1: the refused head did commit — a successor equal to its base gets conflict against the confirmed row, not ok", async () => {
+    const { h, card, next, settledEarly } = await refusedHead(
       (h, version) => h.core.update(TASK, K, { title: "t1" }, base(version)),
       { committed: true }
     )
-    expect(settledAtCancel).toBe(false)
+    expect(settledEarly).toBe(false)
     expect(await next.settled).toMatchObject({
       ok: false,
       error: { code: "command.conflict" },
@@ -937,8 +976,8 @@ describe("a cancelled predecessor gives no cells (K1, client-write.md «Черг
     })
   })
 
-  it("P2: a field equal to its new base stays sent — the run carries it", async () => {
-    const { h, next } = await cancelledHead((h, version) =>
+  it("P2: a field equal to its base stays sent — the run carries it", async () => {
+    const { h, next } = await refusedHead((h, version) =>
       h.core.update(
         TASK,
         K,
@@ -960,8 +999,8 @@ describe("a cancelled predecessor gives no cells (K1, client-write.md «Черг
     })
   })
 
-  it("P2: the cancelled head did commit — conflict without a run, no partial write of the other field", async () => {
-    const { h, next } = await cancelledHead(
+  it("P2: the refused head did commit — conflict without a run, no partial write of the other field", async () => {
+    const { h, next } = await refusedHead(
       (h, version) =>
         h.core.update(
           TASK,
@@ -982,40 +1021,6 @@ describe("a cancelled predecessor gives no cells (K1, client-write.md «Черг
     expect(h.fake.row(TASK, K)!.values).toMatchObject({
       title: "a",
       notes: "body 1",
-    })
-  })
-
-  it("the cell falls to the predecessor before the cancelled one, though that one has settled", async () => {
-    const h = harness()
-    const { card, version } = await mounted(h)
-    h.port.hold = true
-    const first = h.core.update(TASK, K, { title: "a" }, base(version))
-    const second = h.core.update(TASK, K, { title: "b" }, base(version))
-    const third = h.core.update(TASK, K, { title: "c" }, base(version))
-    h.port.release()
-    expect(await first.settled).toMatchObject({ ok: true })
-    await settle()
-    // Друга стартувала з клітинкою першої; її відхиляє сервер, а
-    // перечитування підтвердження тримає ключ.
-    h.port.refuse = { code: "command.internal", fate: "not_applied" }
-    holdReads(h.fake)
-    h.port.release()
-    await second.settled
-    h.port.refuse = undefined
-    h.port.hold = false
-    await settle()
-    mutationOf(shown(rowOf(card)))!.cancel!()
-    h.fake.hold = undefined
-    h.fake.deliverAll()
-    await settle()
-    expect(await third.settled).toMatchObject({
-      ok: true,
-      rows: [{ values: { title: "c" } }],
-    })
-    expect(h.port.runs).toBe(3)
-    expect(ops(h)[2]).toMatchObject({
-      values: { title: "c" },
-      expectedValues: { title: "a" },
     })
   })
 })
