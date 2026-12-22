@@ -383,8 +383,8 @@ export function settleTarget(
     readonly report?: WriteReport
     /**
      * Збій читання ключів приймача (клітинка `keysFailure`): вигляд об'єкта
-     * лише чекає перечитування з цієї епохи — вимога «склад не підтверджено»
-     * й банер, без `status` і паузи збоїв, яких вигляд на `main` тут не має.
+     * лише чекає перечитування з цієї епохи — вимога «склад не підтверджено»,
+     * без збереженого банера, `status` і паузи збоїв: сам вигляд не збійнув.
      */
     readonly unconfirmedSince?: number
     /** Цілі, чию вимогу шапки це читання може зняти як чужий політ (рядок 20). */
@@ -394,7 +394,6 @@ export function settleTarget(
   }
 ): boolean {
   if (context.unconfirmedSince !== undefined && !("part" in s)) {
-    s.needsRefresh = true
     requireConfirmation(s, context.unconfirmedSince)
     s.targetState = derivedInputChanged(s.targetState, "registry-flag")
     return false

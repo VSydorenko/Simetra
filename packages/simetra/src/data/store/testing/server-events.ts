@@ -4,12 +4,12 @@ import {
   type CatalogEntry,
   type RightsSnapshot,
 } from "simetra/model"
+import { runtimeHandleOf } from "../../runtime/handle"
 import type { DataRuntime } from "../../runtime/runtime"
 import { isCard, isKeys, settle } from "../__tests__/core-support"
 import { scopeOf } from "../object-store"
 import { QUIET_MS } from "../receiver"
 import type { Key, Values } from "../types"
-import type { FakeRead } from "./fake-source"
 import { TEST_SCOPE, testRuntimeOf } from "./test-runtime"
 import { staleKernel } from "./server-transport"
 
@@ -17,7 +17,8 @@ import { staleKernel } from "./server-transport"
  * Подія сервера для тестів хостів: кожна подія — зміна на фейковому сервері
  * плюс сигнал фейковим каналом, тож клієнт отримує її тим самим шляхом, що
  * у застосунку (пачка сигналів, читання ключів, знімок прав). Ядро помічник
- * не пише й не віддає: тест бачить лише наслідок через публічний знімок.
+ * не віддає: тест бачить лише наслідок через публічний знімок. Пише в ядро
+ * лише `refreshNeeded` — стан, якого жодна подія сервера не дає.
  */
 
 // Пачка сигналів закривається реальним таймером тиші; запас — на макрозадачу.
@@ -192,23 +193,18 @@ export function serverEvents(runtime: DataRuntime) {
     },
 
     /**
-     * The keys read that follows a change signal fails: the client cannot
-     * tell what changed and asks the user to refresh (`needsRefresh`). The
-     * state lives until the retry (pause 500 ms) or a user refresh succeeds;
-     * to keep it past that, hold the reads (`fake.hold`) after this event.
+     * The views of the object ask the user to refresh (`needsRefresh`) until
+     * a user refresh succeeds. The mark is set directly: no server event
+     * leaves it on a visible card any more, since a failed keys read is
+     * followed at once by a system re-read.
      */
     async refreshNeeded(object: string, key: Key) {
-      const row = stored(object, key)
-      const held = (read: FakeRead) => read.object === object && isKeys(read)
-      fake.hold = held
-      try {
-        emitChange(object, "update", key, row.version + 1, row.values)
-        await sleep(BATCH_WAIT_MS)
-        await settle()
-        fake.take(held).fail("command.unavailable")
-      } finally {
-        fake.hold = undefined
-      }
+      stored(object, key)
+      const { core } = runtimeHandleOf(runtime)
+      core.commit(
+        (w) => w.markViews(object, { needsRefresh: true }),
+        core.token()
+      )
       await settle()
     },
 

@@ -1098,7 +1098,7 @@ describe("purge of a pair", () => {
 })
 
 describe("a failed key read", () => {
-  it("is not lost: the views of the object get needsRefresh and the failure is logged", async () => {
+  it("is not lost: the views of the object are re-read at once without a refresh banner, and the failure is logged", async () => {
     const h = await open(keysView(key(1)))
     h.fake.mode = "manual"
     const v = h.fake.edit(TASK, key(1), { title: "x" })
@@ -1106,7 +1106,10 @@ describe("a failed key read", () => {
     await closeBatch()
     h.fake.take(0).fail("command.unavailable")
     await settle()
-    expect(h.handle.getSnapshot().needsRefresh).toBe(true)
+    // Свіжість веде вимога, а не збережений банер: він пережив би й успішне
+    // перечитування і тримав би «Зберегти» картки вимкненим.
+    expect(h.handle.getSnapshot().staleComposition).toBe(true)
+    expect(h.handle.getSnapshot().needsRefresh).toBe(false)
     expect(h.log.some((e) => e.kind === "listener-failed")).toBe(true)
     // Склад не підтверджено: вимогу читає строк «зараз», і лише раз — перехід
     // у видимість після успіху нового читання не дає.
@@ -1115,6 +1118,7 @@ describe("a failed key read", () => {
     h.fake.deliverAll()
     await settle()
     expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
+    expect(h.handle.getSnapshot().needsRefresh).toBe(false)
     const from = h.fake.requests.length
     h.core.setVisible(keysView(key(1)), false)
     h.core.setVisible(keysView(key(1)), true)
