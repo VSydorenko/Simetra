@@ -1,6 +1,7 @@
 import { createElement, type ReactElement } from "react"
 import type { RowView } from "simetra/data/react"
-import { useMessage, type MessageKey } from "../messages"
+import type { MessageKey } from "simetra/ui/model"
+import { useTexts } from "../messages"
 import { STATE_CELL_WIDTH } from "./geometry"
 
 /** The state a host shows for a row: `RowView.state`, priority applied by the core. */
@@ -23,7 +24,7 @@ export function stateMessageKey(state: DisplayState): MessageKey | undefined {
 }
 
 function StateText(props: { messageKey: MessageKey }) {
-  return useMessage(props.messageKey)
+  return useTexts().message(props.messageKey)
 }
 
 /**
@@ -34,19 +35,21 @@ export function UpdateRequiredLabel(): ReactElement {
   return createElement(
     "span",
     { "data-app": "update-required" },
-    useMessage("app.updateRequired")
+    useTexts().message("app.updateRequired")
   )
 }
 
 /**
  * The first cell of a list row: the text name of the row state at a fixed
- * width. A state change is announced politely (`aria-live`); `title` carries
- * a hint, e.g. the error code of a failed save. `stale` (the `RowView.stale`
+ * width. A state change is announced politely (`aria-live`); `errorCode` of a
+ * failed save goes to `data-error` and `title` carries its text for a person.
+ * `stale` (the `RowView.stale`
  * fact) adds the stale hint when a mutation state takes the label.
  */
 export function StateCell(props: {
   state: DisplayState
   title?: string
+  errorCode?: string
   stale?: boolean
 }): ReactElement {
   const key = stateMessageKey(props.state)
@@ -64,6 +67,7 @@ export function StateCell(props: {
       role: "gridcell",
       "aria-live": "polite",
       title: props.title,
+      "data-error": props.errorCode,
       style: {
         flex: "none",
         width: STATE_CELL_WIDTH,

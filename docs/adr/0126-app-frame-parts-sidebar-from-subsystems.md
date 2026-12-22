@@ -1,6 +1,6 @@
 # ADR-0126: рамка застосунку — бокове меню з підсистем, без верхньої смуги; частини рамки можна замінити або не підключати
 
-Status: accepted 2026-11-26
+Status: accepted 2026-11-26; «верхньої смуги немає» — заступлено [ADR-0195](0195-standard-frame-with-top-bar-and-developer-settings.md)
 Decided by: owner
 Spec: [модель інтерфейсу](../superpowers/specs/2026-11-26-ui-model-design.md) §5.6
 

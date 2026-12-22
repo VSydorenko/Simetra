@@ -31,10 +31,12 @@ import {
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
-import { MESSAGES, type MessageKey } from "../../messages"
+import { en, type MessageKey } from "simetra/ui/model"
+import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import { ListHost, ListRow, edgeLoader } from "../list-host"
+import { SelectionPanel } from "../selection-panel"
 import { VirtualList } from "../virtual-list"
 import { serverEvents } from "../../../data/store/testing/server-events"
 import {
@@ -49,7 +51,7 @@ import { catalogIndex } from "simetra/model"
 // (`pending`, `failed`, `conflict`, `unknown`) малюються з рядка напряму:
 // їх відтворення ядром перевіряють тести T4, а тут — лише показ.
 
-const text = (key: MessageKey) => MESSAGES.en[key]
+const text = (key: MessageKey) => en[key]
 
 // jsdom не має розкладки: область прокрутки має висоту списку, слоти —
 // сталу висоту рядка.
@@ -119,7 +121,7 @@ function navigation() {
   const adapter = {
     openCard: vi.fn<(object: string, key: string) => void>(),
     openList: vi.fn(),
-    useBlockWhile: () => {},
+    useExitGuard: () => {},
   }
   return adapter satisfies NavigationAdapter
 }
@@ -415,10 +417,87 @@ describe("ListHost", () => {
     act(() => fake.take().fail("command.forbidden"))
     await flush()
     const p = panel(view.container)
-    expect(p.querySelector("[data-error]")?.getAttribute("data-error")).toBe(
-      "command.forbidden"
-    )
+    const node = p.querySelector('[data-panel="status"] [data-error]')!
+    expect(node.getAttribute("data-error")).toBe("command.forbidden")
+    expect(node.textContent).toBe(text("outcome.forbidden"))
+    expect(view.container.textContent).not.toContain("command.forbidden")
     expect(button(p, text("action.retry"))).toBeDefined()
+    const writeText = vi.fn<(code: string) => Promise<void>>(async () => {})
+    vi.stubGlobal("navigator", { clipboard: { writeText } })
+    fireEvent.click(button(p, text("action.copyCode"))!)
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("command.forbidden")
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ["несумісний клієнт", { code: "command.unavailable" }, true],
+    [
+      "tabular-too-large",
+      { code: "command.invalid", reason: "tabular-too-large" },
+      false,
+    ],
+  ] as const)("помилка вибірки, %s — без «Повторити»", (_n, error, isStale) => {
+    const nothing = () => {}
+    const view = render(
+      createElement(SelectionPanel, {
+        view: {
+          status: "error",
+          error,
+          reason: undefined,
+          hasNewRows: false,
+          needsRefresh: false,
+          isStale,
+          refresh: nothing,
+          showNew: nothing,
+        },
+      })
+    )
+    expect(view.container.querySelector("[data-error]")).not.toBeNull()
+    expect(button(view.container, text("action.retry"))).toBeUndefined()
+  })
+
+  it("заголовки колонок: translate, інакше title мовою, інакше ім'я", async () => {
+    const titled = OBJECTS.map((object, i) =>
+      i !== 0
+        ? object
+        : {
+            ...object,
+            rights: catalogRights(),
+            attributes: object.attributes.map((a) =>
+              a.name === "status" ? { ...a, title: { uk: "Стан" } } : a
+            ),
+          }
+    )
+    const harness = makeRuntime({ objects: titled })
+    seed(harness.fake, 1, 1)
+    const view = render(
+      createElement(
+        MessagesProvider,
+        {
+          locale: "uk",
+          translate: (k: string) =>
+            k === `catalog.${TASK}.title` ? "Тема" : undefined,
+        },
+        createElement(
+          CatalogProvider,
+          { catalog: harness.catalog },
+          createElement(
+            NavigationProvider,
+            { adapter: navigation() },
+            createElement(
+              DataRuntimeProvider,
+              { holder: createRuntimeHolder(harness.runtime) },
+              createElement(ListHost, { object: TASK })
+            )
+          )
+        )
+      )
+    )
+    await flush()
+    const headers = [
+      ...view.container.querySelectorAll('[role="columnheader"]'),
+    ].map((h) => h.textContent)
+    expect(headers).toEqual(["", "Тема", "Стан", "subject"])
   })
 
   it("purged прибирає значення в тому самому кадрі й оголошує assertive", async () => {
@@ -621,11 +700,19 @@ describe("ListRow — стани мутації", () => {
     )
   })
 
-  it("failed — код відмови в підказці", () => {
-    const row = draw(synced({ state: "failed" }))
-    expect(row.querySelector('[role="gridcell"]')?.getAttribute("title")).toBe(
-      "secret.code"
+  it("failed — код відмови в data-error, у тексті й підказці лише наслідок", () => {
+    const row = draw(
+      synced({
+        state: "failed",
+        mutation: { ...mutation, error: { code: "command.forbidden" } },
+      })
     )
+    const cell = row.querySelector('[role="gridcell"]')!
+    expect(cell.getAttribute("data-error")).toBe("command.forbidden")
+    expect(cell.getAttribute("title")).toBe(text("outcome.forbidden"))
+    expect(cell.textContent).toBe(text("state.failed"))
+    // Кнопка копіювання — лише в картці й панелі.
+    expect(button(row, text("action.copyCode"))).toBeUndefined()
   })
 
   it.each(["synced", "pending", "failed", "conflict", "unknown", "stale"])(
@@ -640,6 +727,9 @@ describe("ListRow — стани мутації", () => {
       expect(stateOf(row)).toBe("hidden")
       expect(row.textContent).toBe(text("state.hidden"))
       expect(row.querySelector("[data-field]")).toBeNull()
+      const cell = row.querySelector('[role="gridcell"]')!
+      expect(cell.hasAttribute("title")).toBe(false)
+      expect(cell.hasAttribute("data-error")).toBe(false)
       // Ні значення, ні ціль посилання, ні код відмови — навіть в атрибутах.
       for (const secret of ["secret", "secret-ref", "secret.code"])
         expect(slot.outerHTML).not.toContain(secret)

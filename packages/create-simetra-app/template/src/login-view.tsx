@@ -8,8 +8,27 @@ import {
   signIn,
   signInWithEmailCode,
   signInWithProvider,
+  type ActionCode,
   type ActionResult,
 } from "./session-actions"
+
+// Власні тексти застосунку, а не таблиця наслідків платформи (UI-3а,
+// Р-475а-14): жоден не каже, чи існує такий користувач
+const SIGN_IN_TEXTS = {
+  "command.forbidden":
+    "Sign-in was not accepted. Check what you entered and try again.",
+  "command.rate-limited": "Too many attempts. Wait a little and try again.",
+  "command.internal": "Something went wrong. Try again later.",
+} as const satisfies Record<ActionCode, string>
+
+/** Відмова входу: людині — текст, коду лишається місце в атрибуті. */
+export function SignInRefusal({ code }: { code: ActionCode }) {
+  return (
+    <p role="alert" data-simetra-error={code}>
+      {SIGN_IN_TEXTS[code]}
+    </p>
+  )
+}
 
 /**
  * Форма входу: доступна й із живою сесією (без перенаправлення), бо вхід
@@ -24,7 +43,7 @@ export function LoginView({
   methods: LoginMethods
 }) {
   const router = useRouter()
-  const [error, setError] = useState<string | undefined>()
+  const [error, setError] = useState<ActionCode | undefined>()
   const [busy, setBusy] = useState(false)
   // Адреса, на яку надіслано код: `undefined` — перший крок
   const [codeFor, setCodeFor] = useState<string | undefined>()
@@ -127,11 +146,7 @@ export function LoginView({
           Sign in with {provider}
         </button>
       ))}
-      {error === undefined ? null : (
-        <p role="alert" data-simetra-error={error}>
-          {error}
-        </p>
-      )}
+      {error === undefined ? null : <SignInRefusal code={error} />}
     </div>
   )
 }

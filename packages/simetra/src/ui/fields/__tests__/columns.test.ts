@@ -22,10 +22,12 @@ describe("headerColumns / cardFields", () => {
     ])
   })
 
-  it("заголовок колонки — логічне ім'я", () => {
-    expect(headerColumns(catalogEntry())[0]).toMatchObject({
+  it("колонка несе ім'я й реквізит каталогу з його title, а мови не знає", () => {
+    const entry = catalogEntry()
+    const [first] = headerColumns(entry)
+    expect(first).toStrictEqual({
       name: "title",
-      title: "title",
+      attribute: entry.attributes.find((a) => a.name === "title"),
     })
   })
 

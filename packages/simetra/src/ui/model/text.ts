@@ -1,0 +1,74 @@
+import type { LocalizedString } from "simetra/model"
+import { en, uk, type MessageKey } from "./messages"
+
+/**
+ * The text function of the application. `undefined`, or an answer equal to the
+ * key, means it has no text for it, so `i18n.t` fits as is.
+ */
+export type Translate = (
+  key: string,
+  params?: Readonly<Record<string, string>>
+) => string | undefined
+
+/** What a text is resolved for. */
+export interface TextOptions {
+  /** The interface language; one the platform has no catalog for reads `en`. */
+  readonly locale: string
+  readonly translate?: Translate
+}
+
+const CATALOGS: Readonly<Record<string, Record<MessageKey, string>>> = {
+  en,
+  uk,
+}
+
+// Мова — довільний рядок: лише власні властивості, інакше «constructor» дав би
+// прототип.
+function own<T>(
+  record: Readonly<Record<string, T>>,
+  key: string
+): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined
+}
+
+function translated(
+  translate: Translate | undefined,
+  key: string,
+  params?: Readonly<Record<string, string>>
+): string | undefined {
+  const text = translate?.(key, params)
+  return text === key ? undefined : text
+}
+
+/** A platform message: `translate`, else the platform catalog, else `en`. */
+export function resolveText(
+  key: MessageKey,
+  options: TextOptions,
+  params?: Readonly<Record<string, string>>
+): string {
+  return (
+    translated(options.translate, key, params) ??
+    (own(CATALOGS, options.locale) ?? en)[key]
+  )
+}
+
+/**
+ * The name of an object, attribute or tabular section: `translate`, else the
+ * metadata `title` in the interface language, else `title.en`, else the logical
+ * name. `key` is `catalog.<kind>.<name>`, then `.<attribute>`, or `.<section>`
+ * and `.<attribute>` for a column of a section.
+ */
+export function resolveTitle(
+  key: string,
+  title: LocalizedString | undefined,
+  name: string,
+  options: TextOptions
+): string {
+  return (
+    translated(options.translate, key) ??
+    (title === undefined
+      ? undefined
+      : (own<string | undefined>(title, options.locale) ?? title.en)) ??
+    name
+  )
+}

@@ -1,16 +1,24 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react"
-import { useState } from "react"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
+import type { RouterHistory } from "@tanstack/react-router"
+import { createElement, useSyncExternalStore } from "react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { failedWrite } from "../../data/__tests__/support"
 import { createRuntimeHolder } from "../../data/runtime/holder"
 import { ORG, TASK, key, settle } from "../../data/store/__tests__/core-support"
+import { pressEscape, stubDialog } from "../../ui/__tests__/dialog-stub"
 import { entityCardRoute, entityListRoute } from "../routes"
-import { harness, memoryRouter, route } from "./support"
+import { browserHistory, harness, memoryRouter, route } from "./support"
 
 const flush = () => act(async () => void (await settle()))
 const task = { kind: "Catalog", name: "Task" } as const
 
-afterEach(cleanup)
+// jsdom прокрутки не має, а роутер відновлює її після кожного переходу.
+beforeEach(() => void vi.spyOn(window, "scrollTo").mockReturnValue())
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 describe("entityListRoute", () => {
   it("preloads the very view the host subscribes to", async () => {
@@ -260,42 +268,522 @@ describe("routerNavigation", () => {
       expect(router.state.location.pathname).toBe("/tasks")
     )
   })
+})
 
-  it("useBlockWhile(true) blocks a transition, (false) lets it pass", async () => {
-    const { app, holder } = harness()
-    let setDirty: (dirty: boolean) => void = () => {}
-    const { router, navigation, element } = memoryRouter({
+describe("сторож виходу на справжньому роутері", () => {
+  stubDialog()
+  const histories: RouterHistory[] = []
+  afterEach(async () => {
+    cleanup()
+    // Розмонтування повторює зупинене посилання: історія має дійти до кінця,
+    // перш ніж її розібрано.
+    await settle()
+    for (const history of histories.splice(0)) history.destroy()
+  })
+
+  const CARD = `/tasks/${key(1)}`
+  const screenOf = (name: string) => () =>
+    createElement("p", { "data-screen": name })
+
+  /** Дає дійти переходам історії jsdom: кожен — таймер, відкіт — ще один. */
+  const drain = () =>
+    act(async () => {
+      for (let n = 0; n < 12; n++) {
+        await new Promise<void>((done) => setTimeout(done, 0))
+        await settle()
+      }
+    })
+
+  /** Runs `body` with the scheduling of a browser instead of `act`. */
+  const unscheduled = async (body: () => void) => {
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    env.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      body()
+      await new Promise<void>((done) => setTimeout(done, 20))
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = true
+    }
+  }
+
+  /**
+   * Історія /a (0), /b (1), картка (2), /z (3); відкрито картку.
+   * `signedInOnly` — застосунок без сесії картки не малює.
+   */
+  async function onCard(signedInOnly = false) {
+    const made = harness()
+    const { app, holder } = made
+    const history = browserHistory("/a")
+    histories.push(history)
+    const entity = app.object(task)
+    const blocks = vi.spyOn(history, "block")
+    const card = entityCardRoute(entity)
+    const SignedIn = () =>
+      useSyncExternalStore(
+        holder.subscribe,
+        () => holder.current() !== undefined
+      )
+        ? createElement(card.component)
+        : createElement("p", { "data-screen": "signed-out" })
+    const { router, element } = memoryRouter({
       app,
       data: holder,
-      initial: "/tasks",
+      history,
+      initial: "/a",
       routes: (root) => [
-        listRoute(app, root),
-        route(root, "/other", { component: () => null }),
+        ...["/a", "/b", "/z", "/o", "/login"].map((path) =>
+          route(root, path, { component: screenOf(path) })
+        ),
+        route(
+          root,
+          "/tasks/$id",
+          signedInOnly ? { ...card, component: SignedIn } : card
+        ),
       ],
-      extra: () => {
-        const [dirty, set] = useState(true)
-        setDirty = set
-        navigation.useBlockWhile(dirty)
-        return null
+    })
+    const { container } = render(element)
+    await drain()
+    const o = { ...made, router, history, container, blocks }
+    for (const to of ["/b", CARD, "/z"]) await go(o, to)
+    await back()
+    expect(where(o)).toEqual(at(CARD, 2))
+    return o
+  }
+  type OnCard = Awaited<ReturnType<typeof onCard>>
+
+  /** Адреса вкладки, індекс запису, місце роутера й історії, екран. */
+  const where = (o: Pick<OnCard, "router" | "history" | "container">) => ({
+    path: window.location.pathname,
+    index: (window.history.state as { __TSR_index: number }).__TSR_index,
+    router: o.router.state.location.pathname,
+    history: o.history.location.pathname,
+    historyIndex: o.history.location.state.__TSR_index,
+    screen: screen(o),
+  })
+  const screen = ({ container }: Pick<OnCard, "container">) => {
+    const row = container
+      .querySelector('[data-region="card"]')
+      ?.getAttribute("data-key")
+    return row == null
+      ? container.querySelector("[data-screen]")?.getAttribute("data-screen")
+      : `/tasks/${row}`
+  }
+  const at = (path: string, index: number) => ({
+    path,
+    index,
+    router: path,
+    history: path,
+    historyIndex: index,
+    screen: path,
+  })
+
+  // Проміс зупиненого переходу не завершується: його не чекаємо.
+  const go = async (o: Pick<OnCard, "router">, to: string) => {
+    act(() => void o.router.navigate({ to }))
+    await drain()
+  }
+  const back = async () => {
+    act(() => window.history.back())
+    await drain()
+  }
+  const forward = async () => {
+    act(() => window.history.forward())
+    await drain()
+  }
+
+  const question = (o: OnCard) =>
+    o.container.querySelector<HTMLDialogElement>("dialog[open]")
+  const press = async (o: OnCard, name: string) => {
+    const button = [...o.container.querySelectorAll("button")].find(
+      (b) => b.textContent === name
+    )
+    expect(button, name).toBeDefined()
+    act(() => void fireEvent.click(button!))
+    await drain()
+  }
+  const title = (o: OnCard) =>
+    o.container.querySelector<HTMLInputElement>('input[data-field="title"]')!
+  const type = (o: OnCard, value: string) =>
+    act(() => void fireEvent.change(title(o), { target: { value } }))
+  const closeTab = () => {
+    const event = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  const link = (o: OnCard) => go(o, "/o")
+  const MOVES: [
+    string,
+    ((o: OnCard) => Promise<void>)[],
+    ReturnType<typeof at>,
+  ][] = [
+    ["посилання", [link], at("/o", 3)],
+    [
+      "інший id того самого маршруту",
+      [(o) => go(o, `/tasks/${key(2)}`)],
+      at(`/tasks/${key(2)}`, 3),
+    ],
+    ["«Назад»", [back], at("/b", 1)],
+    ["«Вперед»", [forward], at("/z", 3)],
+    ["«Назад» двічі", [back, back], at("/b", 1)],
+    ["«Назад» і «Вперед»", [back, forward], at("/z", 3)],
+    ["«Назад» і посилання", [back, link], at("/o", 3)],
+    ["посилання й «Назад»", [link, back], at("/b", 1)],
+    [
+      "перехід на два записи назад",
+      [
+        async () => {
+          act(() => window.history.go(-2))
+          await drain()
+        },
+      ],
+      at("/a", 0),
+    ],
+  ]
+
+  describe.each(MOVES)("%s", (_, moves, target) => {
+    /** Правка й переходи: кожен зупинено, адреса й екран — картка. */
+    async function stopped() {
+      const o = await onCard()
+      type(o, "mine")
+      title(o).focus()
+      for (const move of moves) {
+        await move(o)
+        expect(where(o)).toEqual(at(CARD, 2))
+        expect(question(o)).not.toBeNull()
+      }
+      return o
+    }
+
+    it("«Вийти» веде саме туди; нова правка на картці знову охороняється", async () => {
+      const o = await stopped()
+      await press(o, "Leave")
+      expect(where(o)).toEqual(target)
+      expect(question(o)).toBeNull()
+
+      await go(o, `/tasks/${key(3)}`)
+      type(o, "again")
+      await back()
+      expect(screen(o)).toBe(`/tasks/${key(3)}`)
+      expect(question(o)).not.toBeNull()
+    })
+
+    it.each<[string, (o: OnCard) => Promise<void>]>([
+      ["«Лишитися»", (o) => press(o, "Stay")],
+      [
+        "Esc",
+        async (o) => {
+          act(() => pressEscape(question(o)!))
+          await drain()
+        },
+      ],
+    ])(
+      "%s — картка з правкою й фокусом; «Назад» знову питає",
+      async (_, stay) => {
+        const o = await stopped()
+        await stay(o)
+        expect(where(o)).toEqual(at(CARD, 2))
+        expect(question(o)).toBeNull()
+        expect(title(o).value).toBe("mine")
+        expect(document.activeElement).toBe(title(o))
+        await back()
+        expect(where(o)).toEqual(at(CARD, 2))
+        expect(question(o)).not.toBeNull()
+      }
+    )
+  })
+
+  it("чиста картка: переходи вільні, вкладка не питає; блокувальник один на картку", async () => {
+    const o = await onCard()
+    const mounted = o.blocks.mock.calls.length
+    expect(closeTab()).toBe(false)
+    type(o, "mine")
+    type(o, "mine too")
+    expect(closeTab()).toBe(true)
+    await press(o, "Cancel")
+    expect(closeTab()).toBe(false)
+    expect(o.blocks.mock.calls.length).toBe(mounted)
+    await back()
+    expect(where(o)).toEqual(at("/b", 1))
+  })
+
+  it("#807: повернення на картку з відмовою в журналі — вихід питає", async () => {
+    const o = await onCard()
+    type(o, "mine")
+    o.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
+    await press(o, "Save")
+    await link(o)
+    await press(o, "Leave")
+    expect(where(o)).toEqual(at("/o", 3))
+    // Картка нова, правок у неї немає — лишилася відмова журналу.
+    await back()
+    expect(where(o)).toEqual(at(CARD, 2))
+    const draft = o.container.querySelector('[data-region="card"]')
+    expect(draft?.getAttribute("data-draft")).toBe("failed")
+    await link(o)
+    expect(where(o)).toEqual(at(CARD, 2))
+    expect(question(o)).not.toBeNull()
+    expect(closeTab()).toBe(true)
+  })
+
+  it("«Лишитися», потім успішне збереження — картка лишається", async () => {
+    const o = await onCard()
+    type(o, "mine")
+    await link(o)
+    await press(o, "Stay")
+    await press(o, "Save")
+    expect(o.fake.row(TASK, key(1))!.values).toMatchObject({ title: "mine" })
+    expect(where(o)).toEqual(at(CARD, 2))
+  })
+
+  it("«Зберегти» й одразу посилання — без питання, вихід після успіху; вкладка питає", async () => {
+    const o = await onCard()
+    type(o, "mine")
+    o.wire.hold = true
+    await press(o, "Save")
+    await link(o)
+    expect(where(o)).toEqual(at(CARD, 2))
+    expect(question(o)).toBeNull()
+    expect(closeTab()).toBe(true)
+    act(() => o.wire.release())
+    await drain()
+    expect(where(o)).toEqual(at("/o", 3))
+  })
+
+  it("«Зберегти» й «Назад» — після успіху картка лишається, друге «Назад» виходить", async () => {
+    const o = await onCard()
+    type(o, "mine")
+    o.wire.hold = true
+    await press(o, "Save")
+    await back()
+    act(() => o.wire.release())
+    await drain()
+    expect(where(o)).toEqual(at(CARD, 2))
+    expect(closeTab()).toBe(false)
+    await back()
+    expect(where(o)).toEqual(at("/b", 1))
+  })
+
+  it("«Зберегти», «Назад», успіх до кінця відкоту, нова правка, «Назад» — питання", async () => {
+    const o = await onCard()
+    type(o, "mine")
+    o.wire.hold = true
+    await press(o, "Save")
+    // Перший `popstate` — сам «Назад», другий — відкіт: відповідь сервера
+    // приходить між ними.
+    const pops: string[] = []
+    const onPop = () => {
+      pops.push(window.location.pathname)
+      if (pops.length === 1) o.wire.release()
+    }
+    window.addEventListener("popstate", onPop)
+    await back()
+    window.removeEventListener("popstate", onPop)
+    expect(pops).toEqual(["/b", CARD])
+    expect(where(o)).toEqual(at(CARD, 2))
+    expect(closeTab()).toBe(false)
+    type(o, "newer")
+    await back()
+    expect(where(o)).toEqual(at(CARD, 2))
+    expect(question(o)).not.toBeNull()
+  })
+
+  it.each<[string, (o: OnCard) => Promise<void>]>([
+    [
+      "вихід: заміна рантайму, розмонтування, потім перехід",
+      async (o) => {
+        await act(async () => {
+          // Порядок `signOut` шаблону: перехід — у продовженні промісу.
+          const signOut = async () => {
+            await Promise.resolve()
+            o.holder.replace(undefined, "signed-out")
+          }
+          await signOut().then(
+            () => void o.router.navigate({ to: "/login", replace: true })
+          )
+        })
+        await drain()
       },
-    })
-    render(element)
-    await flush()
+    ],
+    [
+      "заміна рантайму й перехід в одному такті",
+      async (o) => {
+        // Порядок `clientTransport` шаблону. Поза `act`: розклад справжній —
+        // React малює мікрозадачею, поставленою раніше за відповідь
+        // блокувальника, тож розмонтування її випереджає.
+        await unscheduled(() => {
+          o.holder.replace(undefined, "signed-out")
+          void o.router.navigate({ to: "/login", replace: true })
+        })
+        await drain()
+      },
+    ],
+  ])("виняток безпеки (%s) — вхід без питання", async (_, leaveSession) => {
+    for (const asked of [true, false]) {
+      const o = await onCard()
+      type(o, "mine")
+      if (asked) await back()
+      expect(question(o) !== null).toBe(asked)
+      await leaveSession(o)
+      expect(where(o)).toEqual(at("/login", 2))
+      expect(o.container.querySelector("dialog")).toBeNull()
+      cleanup()
+      o.history.destroy()
+    }
+  })
 
-    // Заблокований перехід не завершується, тож його проміс не чекаємо.
-    await act(async () => {
-      void router.navigate({ to: "/other" })
-      await settle()
-    })
-    expect(router.state.location.pathname).toBe("/tasks")
+  describe("зупинене посилання й закриття картки", () => {
+    const toLogin = (o: OnCard, ignoreBlocker = false) =>
+      void o.router.navigate({ to: "/login", replace: true, ignoreBlocker })
+    /** Порядок `signOut` шаблону з розкладом браузера, а не `act`. */
+    const signOut = async (o: OnCard) => {
+      await unscheduled(() => {
+        const done = (async () => {
+          await Promise.resolve()
+          o.holder.replace(undefined, "signed-out")
+        })()
+        void done.then(() => toLogin(o))
+      })
+      await drain()
+    }
+    /** Рантайм закрився сам: картка дістає кадр `purged` до заміни. */
+    const closedFirst = async (o: OnCard) => {
+      await unscheduled(() => o.runtime.dispose())
+      const card = o.container.querySelector('[data-region="card"]')
+      expect(card?.getAttribute("data-draft")).toBe("purged")
+      await signOut(o)
+    }
+    /** Вхід на місці картки, а під ним — запис, що був під нею. */
+    const expectLogin = async (o: OnCard) => {
+      expect(where(o)).toEqual(at("/login", 2))
+      expect(o.container.querySelector("dialog")).toBeNull()
+      await back()
+      expect(where(o)).toEqual(at("/b", 1))
+    }
 
-    await act(async () => {
-      setDirty(false)
-      await settle()
+    it.each<[string, (o: OnCard) => Promise<void>, boolean]>([
+      ["без кадру purged", signOut, false],
+      ["без кадру purged, застосунок картки вже не малює", signOut, true],
+      ["із кадром purged", closedFirst, false],
+    ])("питання відкрито, вихід %s — лише вхід", async (_, leave, only) => {
+      const o = await onCard(only)
+      type(o, "mine")
+      await link(o)
+      expect(question(o)).not.toBeNull()
+      await leave(o)
+      await expectLogin(o)
     })
-    await act(async () => {
-      await router.navigate({ to: "/other" })
+
+    it.each<[string, (o: OnCard) => Promise<void>]>([
+      ["без кадру purged", signOut],
+      ["із кадром purged", closedFirst],
+    ])(
+      "повільне збереження, посилання чекає, вихід %s — лише вхід",
+      async (_, leave) => {
+        const o = await onCard()
+        type(o, "mine")
+        o.wire.hold = true
+        await press(o, "Save")
+        await link(o)
+        expect(where(o)).toEqual(at(CARD, 2))
+        expect(question(o)).toBeNull()
+        await leave(o)
+        await expectLogin(o)
+      }
+    )
+
+    it("закриття рантайму й перенаправлення в одному такті — вхід, а не зависання", async () => {
+      const o = await onCard()
+      type(o, "mine")
+      await unscheduled(() => {
+        o.runtime.dispose()
+        toLogin(o)
+      })
+      await drain()
+      await expectLogin(o)
     })
-    expect(router.state.location.pathname).toBe("/other")
+
+    it("вихід у кадрі питання, до ефекту цього кадру — вхід, а не зависання", async () => {
+      const o = await onCard()
+      type(o, "mine")
+      let left = 0
+      // Мікрозадача між комітом питання й ефектом кадру: перехід на вхід
+      // зупинено раніше, ніж кадр посилання дійшов до своєї мітки.
+      const observer = new MutationObserver(() => {
+        if (question(o) === null) return
+        observer.disconnect()
+        left++
+        o.holder.replace(undefined, "signed-out")
+        toLogin(o)
+      })
+      observer.observe(o.container, { childList: true, subtree: true })
+      await unscheduled(() => void o.router.navigate({ to: "/o" }))
+      await drain()
+      expect(left).toBe(1)
+      await expectLogin(o)
+    })
+
+    it("перехід повз сторожів веде на свою адресу", async () => {
+      const o = await onCard()
+      type(o, "mine")
+      await link(o)
+      expect(question(o)).not.toBeNull()
+      await unscheduled(() => toLogin(o, true))
+      await drain()
+      await expectLogin(o)
+    })
+
+    it("рядок вилучено за відкритого питання — посилання повторено", async () => {
+      const o = await onCard()
+      type(o, "mine")
+      await link(o)
+      expect(question(o)).not.toBeNull()
+      await act(() => o.events.rowRemoved(TASK, key(1)))
+      await drain()
+      expect(where(o)).toEqual(at("/o", 3))
+    })
+  })
+
+  it("інший рантайм і посилання в одному такті — нова картка охороняється", async () => {
+    const o = await onCard()
+    type(o, "mine")
+    const next = harness().runtime
+    await unscheduled(() => {
+      o.holder.replace(next)
+      void o.router.navigate({ to: `/tasks/${key(3)}` })
+    })
+    await drain()
+    const target = at(`/tasks/${key(3)}`, 3)
+    expect(where(o)).toEqual(target)
+    type(o, "newer")
+    await back()
+    expect(where(o)).toEqual(target)
+    expect(question(o)).not.toBeNull()
+  })
+
+  it("reloadDocument — питання є, «Вийти» лише закриває його", async () => {
+    const o = await onCard()
+    type(o, "mine")
+    act(() => void o.router.navigate({ to: "/o", reloadDocument: true }))
+    await drain()
+    expect(question(o)).not.toBeNull()
+    const length = window.history.length
+    await press(o, "Leave")
+    expect(question(o)).toBeNull()
+    expect(where(o)).toEqual(at(CARD, 2))
+    expect(window.history.length).toBe(length)
+  })
+
+  it("подія історії про той самий запис переходом не є", async () => {
+    const o = await onCard()
+    type(o, "mine")
+    const rollback = vi.spyOn(window.history, "go")
+    act(() => void window.dispatchEvent(new PopStateEvent("popstate")))
+    await drain()
+    expect(question(o)).toBeNull()
+    expect(rollback).not.toHaveBeenCalled()
+    rollback.mockRestore()
   })
 })

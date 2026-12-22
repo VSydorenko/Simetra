@@ -15,16 +15,26 @@ import {
   isEditableType,
   type FieldColumn,
 } from "../fields"
-import { useMessage, type MessageKey } from "../messages"
-import { useNavigation } from "../navigation"
+import {
+  isTabularTooLarge,
+  offersReadRetry,
+  type MessageKey,
+} from "simetra/ui/model"
+import { useTexts } from "../messages"
+import { CopyCodeButton, RefusalText } from "../refusal"
 import { viewMarkers } from "../view-markers"
-import { stateMessageKey, UpdateRequiredLabel } from "../list/state-cell"
+import {
+  stateMessageKey,
+  UpdateRequiredLabel,
+  type DisplayState,
+} from "../list/state-cell"
 import {
   useCardDraft,
   type CardDraft,
   type CardDraftState,
   type ShownRow,
 } from "./use-card-draft"
+import { useExitQuestion } from "./exit-question"
 
 export interface CardHostProps {
   /** Logical object name `"<kind>.<name>"`. */
@@ -45,7 +55,7 @@ export function cardQuery(entry: CatalogEntry): {
 }
 
 function Text(props: { messageKey: MessageKey }) {
-  return useMessage(props.messageKey)
+  return useTexts().message(props.messageKey)
 }
 
 function Button(props: {
@@ -77,17 +87,19 @@ function statusKey(
     return card.status === "loading" ? "state.loading" : undefined
   const state: CardStateEntry = CARD_STATES[draft.state]
   // Серверний рядок конфлікту ще читається: показуємо читання, не стару базу.
-  return unreadKey(draft) ?? state.key ?? stateMessageKey(row.state)
+  return unreadKey(draft) ?? stateMessageKey(state.label ?? row.state)
 }
 
 function Field(props: {
+  object: string
   column: FieldColumn
   shown: ShownRow
   card: UseRowResult
   draft: CardDraft
 }): ReactElement {
-  const { column, shown, card, draft } = props
+  const { object, column, shown, card, draft } = props
   const { attribute, name } = column
+  const { title } = useTexts()
   // Поле редаговане лише за правом атрибута, цілою шапкою й сумісним
   // клієнтом (§5.2); тип, якого зріз не редагує, — показ.
   const editable =
@@ -97,7 +109,11 @@ function Field(props: {
   return createElement(
     "div",
     { "data-field-slot": name },
-    createElement("label", null, column.title),
+    createElement(
+      "label",
+      null,
+      title(`catalog.${object}.${name}`, attribute.title, name)
+    ),
     editable
       ? createElement(FieldEditor, {
           attribute,
@@ -110,8 +126,12 @@ function Field(props: {
       ? createElement(
           "span",
           { role: "alert", "data-field-error": error.code },
-          error.code
+          createElement(RefusalText, { error })
         )
+      : null,
+    // Код — лише відмови запису: відмова кодека вводу на сервері не була.
+    error !== undefined && error === draft.error
+      ? createElement(CopyCodeButton, { code: error.code })
       : null,
     shown.staleFields.includes(name)
       ? createElement(
@@ -133,25 +153,28 @@ function Field(props: {
 }
 
 function Section(props: {
+  object: string
   section: CatalogEntrySection
   data: CardSection | undefined
   card: UseRowResult
 }): ReactElement {
-  const { section, data, card } = props
+  const { object, section, data, card } = props
+  const { title } = useTexts()
   const error = card.error
   // Понад `TABULAR_LINES_MAX` сервер не обрізає, а відмовляє (П4-D §5.2):
   // таблиця показує причину, а не неповні рядки.
   if (
-    error?.code === "command.invalid" &&
+    error !== undefined &&
     "reason" in error &&
-    error.reason === "tabular-too-large" &&
+    isTabularTooLarge(error) &&
     (error.path === undefined ||
       (error.pathKind === "attribute" && error.path === section.name))
   ) {
     return createElement(
       "div",
       { "data-section": section.name, "data-section-state": error.reason },
-      error.reason
+      createElement(RefusalText, { error }),
+      createElement(CopyCodeButton, { code: error.code })
     )
   }
   const lines = [...(data?.lines ?? [])].sort(
@@ -169,7 +192,17 @@ function Section(props: {
       createElement(
         "tr",
         null,
-        ...columns.map((c) => createElement("th", { key: c.name }, c.title))
+        ...columns.map((c) =>
+          createElement(
+            "th",
+            { key: c.name },
+            title(
+              `catalog.${object}.${section.name}.${c.name}`,
+              c.attribute.title,
+              c.name
+            )
+          )
+        )
       )
     ),
     createElement(
@@ -226,9 +259,14 @@ const ITEMS = {
     Object.values(draft.fieldErrors).some((e) => e === draft.error)
       ? null
       : createElement(
-          "span",
-          { role: "alert", "data-save-error": draft.error.code },
-          draft.error.code
+          Fragment,
+          null,
+          createElement(
+            "span",
+            { role: "alert", "data-save-error": draft.error.code },
+            createElement(RefusalText, { error: draft.error })
+          ),
+          createElement(CopyCodeButton, { code: draft.error.code })
         ),
   // Перечитування — не запис, тож охорона запису його не вимикає: так
   // картка виходить і з `needsRefresh`, і з конфлікту, чиє перечитування
@@ -240,29 +278,28 @@ const ITEMS = {
           onClick: card.refresh,
         })
       : null,
-  // «Повторити» — лише коли мутація її дає; чи ввімкнена, каже `canRetry`
-  // (ЗП-1).
+  // «Повторити» — лише `retry` ядра, без власних умов (ЗП-1).
   retry: ({ draft }: ItemProps) =>
-    draft.offersRetry
+    draft.canRetry
       ? createElement(Button, {
           messageKey: "action.retry",
           onClick: draft.retry,
-          disabled: !draft.canRetry,
         })
       : null,
   cancel: ({ draft }: ItemProps) =>
-    createElement(Button, {
-      messageKey: "action.cancel",
-      onClick: draft.cancel,
-    }),
+    draft.canCancel
+      ? createElement(Button, {
+          messageKey: "action.cancel",
+          onClick: draft.cancel,
+        })
+      : null,
   // «Взяти серверне» — те саме скидання чернетки й мутації, що й
-  // «Скасувати»: поля повертаються до серверного рядка.
+  // «Скасувати»: поля повертаються до серверного рядка. Перечитування не
+  // чекає: доти поля на мить показують стару базу.
   takeServer: ({ draft }: ItemProps) =>
     createElement(Button, {
       messageKey: "action.takeServer",
       onClick: draft.cancel,
-      // До перечитування сховище тримає базу, а не серверний рядок.
-      disabled: !draft.serverRead,
     }),
   overwrite: ({ draft }: ItemProps) =>
     createElement(Button, {
@@ -278,8 +315,12 @@ const ITEMS = {
 }
 
 interface CardStateEntry {
-  /** The status text of the state; without it the row state names the card. */
-  readonly key?: MessageKey
+  /**
+   * The row state whose text names the card, also when the row does not show
+   * the mutation (`refused`, `dropped`); without it the row state names the
+   * card.
+   */
+  readonly label?: DisplayState
   /** The status text while the server row of the state is still being read. */
   readonly unreadKey?: MessageKey
   /**
@@ -293,23 +334,24 @@ interface CardStateEntry {
 
 /** What a card shows in each draft state: a new state needs its row here. */
 export const CARD_STATES = {
-  idle: { items: ["save", "saveError", "refresh"] },
-  saving: { key: "state.pending", items: ["save", "saveError", "refresh"] },
+  idle: { items: ["save", "refresh", "cancel"] },
+  // `label` називає картку й тоді, коли рядок показує іншу мутацію: відмова
+  // запису поза карткою старша за власну спробу чернетки.
+  saving: { label: "pending", items: ["save", "refresh"] },
   failed: {
-    key: "state.failed",
+    label: "failed",
     items: ["save", "saveError", "refresh", "retry", "cancel"],
   },
   conflict: {
-    key: "state.conflict",
     unreadKey: "state.refreshing",
     items: ["save", "saveError", "refresh", "takeServer", "overwrite"],
   },
   unknown: {
-    key: "state.unknown",
+    label: "unknown",
     items: ["save", "saveError", "refresh", "dismiss"],
   },
   purged: { bare: true, items: ["reload"] },
-  hidden: { items: ["save", "saveError", "refresh"] },
+  hidden: { items: ["save", "refresh", "cancel"] },
 } satisfies Record<CardDraftState, CardStateEntry>
 
 function Actions({ card, draft }: ItemProps) {
@@ -340,7 +382,7 @@ function writerNumber(writer: DataWriter): number {
 /**
  * The standard card of an object (P4-D spec §5.2): the header fields in
  * catalog order with the card draft, and every tabular section
- * read-only. A dirty draft blocks navigation. A `hidden` card shows no value
+ * read-only. Leaving it with unsaved work asks the user. A `hidden` card shows no value
  * of the row or the draft; a purged or `removed` one drops the draft. Another
  * runtime, object or key is another card with a clean draft. Needs
  * `CatalogProvider`, `NavigationProvider` and `DataRuntimeProvider`.
@@ -361,12 +403,19 @@ function CardBody(props: CardHostProps): ReactElement {
   const fields = useMemo(() => cardFields(entry), [entry])
   const card = useRow({ object, id, ...query })
   const draft = useCardDraft({ object, id, card })
-  useNavigation().useBlockWhile(draft.dirty)
+  const exitQuestion = useExitQuestion(draft.atRisk, card.status === "purged")
   const key = statusKey(card, draft)
   const row = card.row
   const shown = draft.shown
   // Стан мутації старший за `stale` у назві, але факт застарілості рядка
   // показується підказкою поруч (`docs/architecture/page-hosts.md` «Стан → показ → дії»).
+  // Понад межу рядків говорить сама таблиця, а не статус.
+  const readError =
+    card.status === "error" &&
+    card.error !== undefined &&
+    !isTabularTooLarge(card.error)
+      ? card.error
+      : undefined
   const staleHint =
     shown?.stale === true && key !== undefined && key !== "state.stale"
   return createElement(
@@ -396,24 +445,32 @@ function CardBody(props: CardHostProps): ReactElement {
               createElement(Text, { messageKey: "state.stale" })
             )
           : null,
-        card.status === "error" &&
-          card.error !== undefined &&
-          !("reason" in card.error && card.error.reason === "tabular-too-large")
+        // Рядок новіший за базу правки: база не рухається, тож збереження
+        // дасть `conflict`.
+        draft.storeAhead
           ? createElement(
               "span",
-              { "data-error": card.error.code },
-              card.error.code
+              { "data-hint": "store-ahead" },
+              createElement(Text, { messageKey: "state.storeAhead" })
+            )
+          : null,
+        readError !== undefined
+          ? createElement(
+              "span",
+              { "data-error": readError.code },
+              createElement(RefusalText, { error: readError })
             )
           : null
       ),
+      // Кнопка стоїть поза живим регіоном: оголошується лише текст.
+      readError !== undefined
+        ? createElement(CopyCodeButton, { code: readError.code })
+        : null,
       // Помилка першого завантаження не має рядка, тож `Actions` порожні:
       // повтор стоїть у статусі, як у панелі списку.
       // Несумісний клієнт нічого не читає (stale-object): повтор був би
       // мертвою кнопкою.
-      card.status === "error" &&
-        card.error !== undefined &&
-        !card.isStale &&
-        !("reason" in card.error && card.error.reason === "tabular-too-large")
+      offersReadRetry(card)
         ? createElement(Button, {
             messageKey: "action.retry",
             onClick: card.refresh,
@@ -440,6 +497,7 @@ function CardBody(props: CardHostProps): ReactElement {
           ...fields.map((column) =>
             createElement(Field, {
               key: column.name,
+              object,
               column,
               shown,
               card,
@@ -453,10 +511,12 @@ function CardBody(props: CardHostProps): ReactElement {
       : entry.tabularSections.map((section) =>
           createElement(Section, {
             key: section.name,
+            object,
             section,
             data: card.tabularSections[section.name],
             card,
           })
-        )
+        ),
+    exitQuestion
   )
 }
