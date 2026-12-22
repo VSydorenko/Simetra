@@ -16,14 +16,19 @@ import { useNavigation, type ExitBy, type ExitGuard } from "../navigation"
 interface StoppedMove {
   readonly proceed: () => void
   readonly by: ExitBy
+  /** The card has committed a frame since it stopped the move. */
+  seen?: true
 }
 
 /**
  * Guards the exits of a card and returns the question to render, `null`
  * while there is none. `atRisk` answers for the moment of the call and is
- * stable.
+ * stable; `purged` — the view of the card was closed.
  */
-export function useExitQuestion(atRisk: () => ExitRisk): ReactElement | null {
+export function useExitQuestion(
+  atRisk: () => ExitRisk,
+  purged: boolean
+): ReactElement | null {
   // Зупинений перехід — у посиланні, бо сторож відповідає між кадрами; стан
   // лише дає кадр, у якому факт буде прочитано знову.
   const held = useRef<StoppedMove | undefined>(undefined)
@@ -46,6 +51,13 @@ export function useExitQuestion(atRisk: () => ExitRisk): ReactElement | null {
     const move = take()
     if (move?.by === "link") move.proceed()
   }, [take])
+  // Картку закрито: повторюється лише перехід, зупинений у тому самому такті,
+  // — це перенаправлення на вхід. Уже показаний питанням чи очікуванням
+  // застарів і побіг би поруч із цим перенаправленням.
+  const close = useCallback(() => {
+    if (held.current?.seen === true) take()
+    else release()
+  }, [release, take])
 
   const guard = useMemo<ExitGuard>(
     () => ({
@@ -68,16 +80,19 @@ export function useExitQuestion(atRisk: () => ExitRisk): ReactElement | null {
   // Кожен кадр, без залежностей: факт міг стати `nothing` між зупинкою й
   // кадром, і порівняння з попереднім кадром цього не побачило б.
   useEffect(() => {
-    if (held.current !== undefined && exitAnswer(atRisk(), "inApp") === "leave")
-      release()
+    const move = held.current
+    if (move === undefined) return
+    if (exitAnswer(atRisk(), "inApp") !== "leave") move.seen = true
+    else if (purged) close()
+    else release()
   })
   useEffect(() => {
     unmounted.current = false
     return () => {
       unmounted.current = true
-      release()
+      close()
     }
-  }, [release])
+  }, [close])
 
   return stopped !== undefined && exitAnswer(atRisk(), "inApp") === "ask"
     ? createElement(ExitDialog, {

@@ -1905,22 +1905,47 @@ describe("CardHost — сторож виходу", () => {
     expect(moved).toHaveBeenCalledTimes(1)
   })
 
-  it.each<[ExitBy, number]>([
-    ["link", 1],
-    ["history", 0],
-  ])(
-    "заміна рантайму за відкритого питання: %s повторено %i раз",
-    async (by, times) => {
-      const o = await opened()
-      type(o.c, "title", "mine")
-      const { moved } = leave(o, by)
-      expect(question(o)).not.toBeNull()
-      act(() => o.holder.replace(undefined, "signed-out"))
-      expect(o.c.querySelector("dialog")).toBeNull()
-      expect(moved).toHaveBeenCalledTimes(times)
-      expect(leave(o).answer).toBe("leave")
-    }
-  )
+  // Рантайм, закритий сам, дає кадр `purged` тій самій картці; заміна в
+  // тримачі — розмонтування.
+  const CLOSINGS: [string, (o: Opened) => void][] = [
+    ["кадр purged", (o) => o.runtime.dispose()],
+    ["розмонтування", (o) => o.holder.replace(undefined, "signed-out")],
+  ]
+  describe.each(CLOSINGS)("закриття картки: %s", (_, close) => {
+    it.each<ExitBy>(["link", "history"])(
+      "показаний перехід забуто (%s)",
+      async (by) => {
+        const o = await opened()
+        type(o.c, "title", "mine")
+        const { moved } = leave(o, by)
+        expect(question(o)).not.toBeNull()
+        act(() => close(o))
+        expect(draftState(o.c)).toBe("purged")
+        expect(o.c.querySelector("dialog")).toBeNull()
+        act(() => o.unmount())
+        expect(moved).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each<[ExitBy, number]>([
+      ["link", 1],
+      ["history", 0],
+    ])(
+      "перехід, зупинений у тому самому такті: %s повторено %i раз",
+      async (by, times) => {
+        const o = await opened()
+        type(o.c, "title", "mine")
+        const moved = vi.fn()
+        act(() => {
+          close(o)
+          expect(guardOf(o).inApp(moved, by)).toBe("stay")
+        })
+        expect(draftState(o.c)).toBe("purged")
+        expect(o.c.querySelector("dialog")).toBeNull()
+        expect(moved).toHaveBeenCalledTimes(times)
+      }
+    )
+  })
 
   it("пропущений перехід забуває зупинений, а не повторює його слідом", async () => {
     const o = await opened()

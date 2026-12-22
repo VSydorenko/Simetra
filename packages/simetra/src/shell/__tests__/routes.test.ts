@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import type { RouterHistory } from "@tanstack/react-router"
-import { createElement } from "react"
+import { createElement, useSyncExternalStore } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { failedWrite } from "../../data/__tests__/support"
 import { createRuntimeHolder } from "../../data/runtime/holder"
@@ -13,7 +13,12 @@ import { browserHistory, harness, memoryRouter, route } from "./support"
 const flush = () => act(async () => void (await settle()))
 const task = { kind: "Catalog", name: "Task" } as const
 
-afterEach(cleanup)
+// jsdom прокрутки не має, а роутер відновлює її після кожного переходу.
+beforeEach(() => void vi.spyOn(window, "scrollTo").mockReturnValue())
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 describe("entityListRoute", () => {
   it("preloads the very view the host subscribes to", async () => {
@@ -268,15 +273,12 @@ describe("routerNavigation", () => {
 describe("сторож виходу на справжньому роутері", () => {
   stubDialog()
   const histories: RouterHistory[] = []
-  // jsdom прокрутки не має, а роутер відновлює її після кожного переходу.
-  beforeEach(() => void vi.spyOn(window, "scrollTo").mockReturnValue())
   afterEach(async () => {
     cleanup()
     // Розмонтування повторює зупинене посилання: історія має дійти до кінця,
     // перш ніж її розібрано.
     await settle()
     for (const history of histories.splice(0)) history.destroy()
-    vi.restoreAllMocks()
   })
 
   const CARD = `/tasks/${key(1)}`
@@ -304,14 +306,25 @@ describe("сторож виходу на справжньому роутері",
     }
   }
 
-  /** Історія /a (0), /b (1), картка (2), /z (3); відкрито картку. */
-  async function onCard() {
+  /**
+   * Історія /a (0), /b (1), картка (2), /z (3); відкрито картку.
+   * `signedInOnly` — застосунок без сесії картки не малює.
+   */
+  async function onCard(signedInOnly = false) {
     const made = harness()
     const { app, holder } = made
     const history = browserHistory("/a")
     histories.push(history)
     const entity = app.object(task)
     const blocks = vi.spyOn(history, "block")
+    const card = entityCardRoute(entity)
+    const SignedIn = () =>
+      useSyncExternalStore(
+        holder.subscribe,
+        () => holder.current() !== undefined
+      )
+        ? createElement(card.component)
+        : createElement("p", { "data-screen": "signed-out" })
     const { router, element } = memoryRouter({
       app,
       data: holder,
@@ -321,7 +334,11 @@ describe("сторож виходу на справжньому роутері",
         ...["/a", "/b", "/z", "/o", "/login"].map((path) =>
           route(root, path, { component: screenOf(path) })
         ),
-        route(root, "/tasks/$id", entityCardRoute(entity)),
+        route(
+          root,
+          "/tasks/$id",
+          signedInOnly ? { ...card, component: SignedIn } : card
+        ),
       ],
     })
     const { container } = render(element)
@@ -615,6 +632,98 @@ describe("сторож виходу на справжньому роутері",
       cleanup()
       o.history.destroy()
     }
+  })
+
+  describe("зупинене посилання й закриття картки", () => {
+    const toLogin = (o: OnCard, ignoreBlocker = false) =>
+      void o.router.navigate({ to: "/login", replace: true, ignoreBlocker })
+    /** Порядок `signOut` шаблону з розкладом браузера, а не `act`. */
+    const signOut = async (o: OnCard) => {
+      await unscheduled(() => {
+        const done = (async () => {
+          await Promise.resolve()
+          o.holder.replace(undefined, "signed-out")
+        })()
+        void done.then(() => toLogin(o))
+      })
+      await drain()
+    }
+    /** Рантайм закрився сам: картка дістає кадр `purged` до заміни. */
+    const closedFirst = async (o: OnCard) => {
+      await unscheduled(() => o.runtime.dispose())
+      const card = o.container.querySelector('[data-region="card"]')
+      expect(card?.getAttribute("data-draft")).toBe("purged")
+      await signOut(o)
+    }
+    /** Вхід на місці картки, а під ним — запис, що був під нею. */
+    const expectLogin = async (o: OnCard) => {
+      expect(where(o)).toEqual(at("/login", 2))
+      expect(o.container.querySelector("dialog")).toBeNull()
+      await back()
+      expect(where(o)).toEqual(at("/b", 1))
+    }
+
+    it.each<[string, (o: OnCard) => Promise<void>, boolean]>([
+      ["без кадру purged", signOut, false],
+      ["без кадру purged, застосунок картки вже не малює", signOut, true],
+      ["із кадром purged", closedFirst, false],
+    ])("питання відкрито, вихід %s — лише вхід", async (_, leave, only) => {
+      const o = await onCard(only)
+      type(o, "mine")
+      await link(o)
+      expect(question(o)).not.toBeNull()
+      await leave(o)
+      await expectLogin(o)
+    })
+
+    it.each<[string, (o: OnCard) => Promise<void>]>([
+      ["без кадру purged", signOut],
+      ["із кадром purged", closedFirst],
+    ])(
+      "повільне збереження, посилання чекає, вихід %s — лише вхід",
+      async (_, leave) => {
+        const o = await onCard()
+        type(o, "mine")
+        o.wire.hold = true
+        await press(o, "Save")
+        await link(o)
+        expect(where(o)).toEqual(at(CARD, 2))
+        expect(question(o)).toBeNull()
+        await leave(o)
+        await expectLogin(o)
+      }
+    )
+
+    it("закриття рантайму й перенаправлення в одному такті — вхід, а не зависання", async () => {
+      const o = await onCard()
+      type(o, "mine")
+      await unscheduled(() => {
+        o.runtime.dispose()
+        toLogin(o)
+      })
+      await drain()
+      await expectLogin(o)
+    })
+
+    it("перехід повз сторожів веде на свою адресу", async () => {
+      const o = await onCard()
+      type(o, "mine")
+      await link(o)
+      expect(question(o)).not.toBeNull()
+      await unscheduled(() => toLogin(o, true))
+      await drain()
+      await expectLogin(o)
+    })
+
+    it("рядок вилучено за відкритого питання — посилання повторено", async () => {
+      const o = await onCard()
+      type(o, "mine")
+      await link(o)
+      expect(question(o)).not.toBeNull()
+      await act(() => o.events.rowRemoved(TASK, key(1)))
+      await drain()
+      expect(where(o)).toEqual(at("/o", 3))
+    })
   })
 
   it("інший рантайм і посилання в одному такті — нова картка охороняється", async () => {
