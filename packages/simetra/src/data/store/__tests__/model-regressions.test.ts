@@ -5,7 +5,7 @@ import { assertEvaluated } from "./o2"
 import { assertEvaluated as assertO3Evaluated, o3Judged, o3Skipped } from "./o3"
 import { placementCounters, resetPlacementCounters } from "./placement-oracle"
 import { resetWriteCounters, writeCounters } from "./journal-model"
-import { REVALIDATE_MS, type Step } from "./core-model-steps"
+import { REVALIDATE_MS, type Profile, type Step } from "./core-model-steps"
 import { runState, runModel, property, BUDGET_MS } from "./core-model"
 
 beforeEach(() => {
@@ -1055,4 +1055,115 @@ describe("core model regressions", () => {
     ]
     await runModel(steps, true, "burial", [], true, true, true)
   }, 120_000)
+
+  // #1008: суд поля сортування у випадкових прогонах (`ownLeft`) вимагав
+  // `needsRefresh` там, де ядро власного запису свідомо не судить: правку стерто
+  // до відповіді `run` або рядок сховано в мить суду. Кроки — стиснуті
+  // контрприклади; `judge = false` і джитер 35 — як у випадковій властивості
+  // запису.
+  it.each([
+    {
+      why: "a write erased before its `run` answer, view 11",
+      seed: 1282580125,
+      steps: [
+        { t: "update", k: 2, lazy: false, base: 0 },
+        { t: "rights", what: "regain", object: 0, scope: 0 },
+        { t: "preload", v: 0, short: false },
+        { t: "race", group: 0, settle: "now" },
+        { t: "unsub", v: 0, release: false },
+        { t: "update", k: 0, lazy: false, base: 0 },
+        { t: "sub", v: 11 },
+        { t: "overwrite", pick: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "sub", v: 0 },
+        {
+          t: "signal",
+          org: false,
+          k: 0,
+          op: "update",
+          ch: 0,
+          ver: 0,
+          change: false,
+        },
+      ],
+      preloaded: true,
+      profile: "burial",
+    },
+    {
+      why: "a write erased before its `run` answer, view 5",
+      seed: 52053892,
+      steps: [
+        { t: "update", k: 0, lazy: false, base: 0 },
+        { t: "purgeScope", org: false, scope: 0 },
+        { t: "overwrite", pick: 0 },
+        { t: "ownFirst", scope: 0 },
+        { t: "transport", ch: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        {
+          t: "signal",
+          org: false,
+          k: 0,
+          op: "update",
+          ch: 0,
+          ver: 0,
+          change: false,
+        },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "slow", v: 0 },
+        { t: "replay", pick: 0 },
+        { t: "ahead", pick: 0, own: false },
+        { t: "join", ch: 0, recovered: false },
+      ],
+      preloaded: false,
+      profile: "full",
+    },
+    {
+      why: "a row hidden by a stale client when its judge comes, view 5",
+      seed: 101,
+      steps: [
+        { t: "write", k: 2, lazy: false, base: 0, based: true, same: false },
+        { t: "mark", k: 2, mark: false, base: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "unavailable", at: 0 },
+        { t: "stale", org: false },
+        { t: "ahead", pick: 0, own: false },
+        { t: "act", k: 2, act: "dismiss" },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "purgeScope", org: false, scope: 0 },
+        { t: "purgeKey", org: false, k: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+      preloaded: true,
+      profile: "full",
+    },
+  ] satisfies {
+    why: string
+    seed: number
+    steps: Step[]
+    preloaded: boolean
+    profile: Profile
+  }[])(
+    "demands no needsRefresh the core does not owe: $why (seed $seed)",
+    async ({ steps, preloaded, profile }) => {
+      runState.pinnedRandom = 35
+      try {
+        await modelRun(
+          runModel(
+            steps,
+            preloaded,
+            profile,
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            false,
+            { beforeWrite: false }
+          )
+        )
+      } finally {
+        runState.pinnedRandom = false
+      }
+    }
+  )
 })

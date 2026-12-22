@@ -2930,28 +2930,27 @@ export async function runModelOn(
   const runBases = new Map<WriteCall, { readonly values: Values } | undefined>()
 
   /**
-   * Перевірка кроку: факти моделі запису за крок — підтвердження, стирання й
-   * стан черги ключа. Повертає ключі, чий суд настав (`due`) чи міг настати
-   * (`unsure` — модель не відрізняє перечитування підтвердження від іншого
-   * читання ключа); `due` знімає суд.
+   * Факти моделі запису за крок: підтвердження, стирання, черга. Повертає ключі,
+   * чий суд настав (`due`) чи міг настати (`unsure` — модель не відрізняє
+   * перечитування підтвердження від іншого читання); `due` знімає суд.
    */
   const ownJudged = () => {
     const judged = new Map<Key, OwnJudge & { due: boolean }>()
     if (write === undefined) return judged
     const erased = writes.takeOwnErased()
     for (const { key, values, call } of writes.takeOwnConfirms()) {
+      // Стерту до відповіді `run` правку ядро не судить (`confirmed()`).
+      if (call.erased) continue
       // Стирання того самого кроку могло лягти й до підтвердження, й після.
       const sure = !erased.has(key)
       const judge = ownJudges.get(key)
       if (judge === undefined) {
-        // Перше підтвердження прогону черги фіксує базу, як `confirmed()`
-        // ядра: значення, показані в мить
-        // відповіді `run` саме цього виклику. Рядок, схований тоді, бази не
-        // дає — ядро поле сортування не судить (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»); підтвердження, рядка
-        // якого модель не бачить, — теж. До #691: між відповіддю `run` і
-        // підтвердженням читання за ключем може принести чужу зміну поля
-        // сортування без `needsRefresh` (позначка — лише з перечитуванням
-        // вигляду, відхилення від `client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»); модель цей шлях не судить.
+        // Перше підтвердження прогону черги фіксує базу, як `confirmed()` ядра:
+        // показані у відповідь `run` значення. Схований тоді рядок чи невидимий
+        // моделі бази не дає (`client-data.md` «Суд власного запису — одна
+        // точка»). До #691 читання за ключем між `run` і підтвердженням може
+        // принести чужу зміну поля сортування без `needsRefresh` (відхилення від
+        // «Правило стабільності» там само); модель цей шлях не судить.
         const base =
           sure && values !== undefined && call !== undefined
             ? runBases.get(call)
@@ -2979,12 +2978,11 @@ export async function runModelOn(
 
   /**
    * Підтверджений рядок власного запису, якого фільтр живого `full` чи
-   * `window` задач не приймає, виходить зі складу в мить суду — дія
-   * користувача (`client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»); поки черга ключа не спорожніла чи відмова чекає
-   * користувача, він лишається. Прийнятий рядок стоїть на місці; його поле
-   * сортування судить оракул розміщення. Вимагає
-   * лише суд, певний за записами моделі; невідомий рядок нічого не виправдовує.
-   * Повертає склад до кроку без рядків, що вийшли виправдано.
+   * `window` задач не приймає, виходить зі складу в мить суду — дія користувача
+   * (`client-data.md` «Правило стабільності»); поки черга ключа не спорожніла чи
+   * відмова чекає користувача, він лишається. Прийнятий стоїть на місці; його
+   * поле сортування судить оракул розміщення. Вимагає лише певний суд показаного
+   * рядка. Повертає склад до кроку без рядків, що вийшли виправдано.
    */
   const ownLeft = (
     label: string,
@@ -3003,10 +3001,12 @@ export async function runModelOn(
       if (!Object.hasOwn(values, "title")) continue
       const strict = own.due && own.sure
       const stays = seen.keys.includes(key)
+      // Схованого в мить суду рядка ядро не судить (`judgeOwn`, `visibleRow`).
+      const shown = seen.shown?.has(key) === true
       const title = String(values.title)
       if (!acceptsFilter(spec, values)) {
         if (stays) {
-          if (strict)
+          if (strict && shown)
             fail(
               label,
               `view ${v}: the own write of ${key} confirmed «${title}» outside the filter, the row stayed`
@@ -3024,7 +3024,7 @@ export async function runModelOn(
       if (
         !judge &&
         strict &&
-        stays &&
+        shown &&
         own.base !== undefined &&
         sortFields(spec).length > 0 &&
         !sameTuple(tupleOf(spec, own.base.values), tupleOf(spec, values)) &&
