@@ -57,8 +57,8 @@ export interface FormContext {
   objectOf(name: ObjectName): ObjectState
 }
 
-// `bigint` операнда — своїм цілим текстом: операнд умови — дані JSON, а
-// ключ форми й знімок SSR інакше не серіалізуються.
+/** A `bigint` operand of a condition as its integer text; other values as they are. */
+// Операнд умови — дані JSON: ключ форми й знімок SSR інакше не серіалізуються.
 export const operandText = (value: unknown): unknown =>
   typeof value === "bigint" ? String(value) : value
 
