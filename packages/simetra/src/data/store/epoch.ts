@@ -65,7 +65,7 @@ export interface Epochs {
    * Sets the rights barrier of the current snapshot (`docs/architecture/client-data.md` «Сховища, власність
    * рядка й версія», «Втрата доступу»):
    * a virtual tombstone of every pair the snapshot denies, newer than any
-   * read that started before the snapshot was applied. `undefined` — none.
+   * read that started before its `appliedEpoch`. `undefined` — none.
    */
   setBarrier(barrier: PairBarrier | undefined): void
   /**
