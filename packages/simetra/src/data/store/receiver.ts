@@ -1005,9 +1005,17 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     // виводить із неї сам. Наступна епоха: читання пачки стартують з неї й
     // знімають вимогу, а ті, що вже в польоті, — ні.
     const since = session.epochs.next()
+    const requireViews = (objects: readonly ObjectName[]) => {
+      if (objects.length === 0) return
+      ctx.commit((w) => {
+        for (const object of objects)
+          w.markViews(object, { unconfirmedSince: since })
+      }, token)
+    }
     const unconfirmed: ObjectName[] = []
     const keyed: {
       object: ObjectName
+      stale: boolean
       signals: ObjectBatch
       o: ObjectState
       views: ReturnType<typeof activeViews>
@@ -1024,9 +1032,9 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     }
     for (const [object, signals] of batch) {
       // Несумісний об'єкт (ядро даних «Звірка сумісності й контракт сесії»):
-      // читання ключів судить шлюз (K1, K2) у `startJob`; гілки прихованої
-      // вкладки й цілого об'єкта стереже іменована перевірка — вона береже не
-      // читання, а позначки виглядів, строк, сплеск і діагностику (рішення
+      // читання ключів судить шлюз (K1, K2) у `startJob`; цілий об'єкт і
+      // непочате читання ключів стереже іменована перевірка — вона береже не
+      // читання, а позначки виглядів, сплеск і діагностику (рішення
       // архітекторки 25.11).
       const stale = writer.isStale(object)
       const o = writer.objectOf(object)
@@ -1047,38 +1055,39 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
             views: reread,
           })
         )
-      // Прихована вкладка нічого не шле (`docs/architecture/realtime.md` «Обробка пачки об'єкта»): вигляди чекають `resume()`.
-      // Іменована перевірка (рішення архітекторки 25.11): вона береже не
-      // читання (K1, K2, R9 відкладає шлюз), а не-читальні ефекти пачки
-      // на прихованій вкладці — діагностику й вимогу складу виглядам.
-      if (ctx.tabHidden()) {
-        if (stale) continue
-        note([])
-        unconfirmed.push(object)
-        continue
-      }
       if (plan.whole) {
         if (stale) continue
-        if (watcher !== undefined)
-          note(revalidateTargets(writer, object, { visibleOnly: true }))
-        count(views)
+        // Прихована вкладка нічого не шле (`docs/architecture/realtime.md` «Обробка пачки об'єкта»): вигляди чекають `resume()`.
+        // Іменована перевірка (рішення архітекторки 25.11): вона береже не
+        // читання, а діагностику — перечитування й сплеску тут немає.
+        if (ctx.tabHidden()) note([])
+        else {
+          if (watcher !== undefined)
+            note(revalidateTargets(writer, object, { visibleOnly: true }))
+          count(views)
+        }
         unconfirmed.push(object)
         continue
       }
-      keyed.push({ object, signals, o, views, plan, note })
+      keyed.push({ object, stale, signals, o, views, plan, note })
     }
     // Вимога — до читань ключів: перепланування від `commit` стає в чергу
     // мікрозадач раніше за скидання збирача, тож вигляди й ключі змішаної
     // пачки йдуть одним запитом. Коли читати вигляд, вирішує строк вимоги, і
     // пачка цього читання не чекає.
-    if (unconfirmed.length > 0)
-      ctx.commit((w) => {
-        for (const object of unconfirmed)
-          w.markViews(object, { unconfirmedSince: since })
-      }, token)
-    for (const { object, signals, o, views, plan, note } of keyed) {
+    requireViews(unconfirmed)
+    // Сигнал, чиє читання не почалось (прихована вкладка, зокрема коли її
+    // сховав слухач `commit` вище), лишає виглядам об'єкта вимогу. Судить
+    // відмова шлюзу, а не друга перевірка вкладки.
+    const unread: ObjectName[] = []
+    for (const { object, stale, signals, o, views, plan, note } of keyed) {
       const job = startJob(object, o, plan, signals)
-      if (job === undefined) continue
+      if (job === undefined) {
+        if (stale) continue
+        note([])
+        unread.push(object)
+        continue
+      }
       jobs.push(job)
       count(views)
       // Нова версія шапки власника з видимою ТЧ веде до перечитування ТЧ
@@ -1110,6 +1119,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         sectionsOf.set(job, flight)
       }
     }
+    requireViews(unread)
     if (burst.objects > 0) writer.log({ kind: "revalidate-burst", ...burst })
     // Кожне читання ключів осідає своєю відповіддю (і ТЧ свого об'єкта), одним
     // `commit`: відповідь, що чекала б повільних перечитувань інших об'єктів
