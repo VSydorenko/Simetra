@@ -1239,6 +1239,34 @@ describe("core model regressions", () => {
     await modelRun(runModel(steps, false, "full"))
   })
 
+  // Виправдання вище діє лише на кроці свого підтвердження: рядок, який
+  // користувач повернув оновленням, системне перечитування прибрати не сміє.
+  it("excuses the leave of an own write only at the step that confirms it (#887)", async () => {
+    const ok: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const steps: Step[] = [
+      { t: "sub", v: 6 },
+      ok,
+      { t: "edit", k: 2, title: 0 },
+      { t: "update", k: 2, lazy: true, base: 1 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      ok,
+      ok,
+      { t: "edit", k: 2, title: 3 },
+      { t: "refresh", v: 6, showNew: false },
+      ok,
+      ok,
+      { t: "edit", k: 2, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      ok,
+      ok,
+    ]
+    await expect(
+      modelRun(runModel(steps, false, "full", ["reread-changes-layout"], true))
+    ).rejects.toThrow(/view 6 composition/)
+    // Контроль: без дефекту той самий прогін зелений.
+    await modelRun(runModel(steps, false, "full", [], true))
+  })
+
   // #1089: `purgeKey` зсуває горизонт витіснення власника ТЧ, і вигляд 4
   // дістає вимогу «ціль відстала від шапки». Її читає перший `commit`, що
   // зачепив вигляд, — тут він на `resume`, і вік вигляду його не стримує.

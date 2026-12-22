@@ -1113,7 +1113,6 @@ export const grewAtEdge = (
   const grown = now.length - old.length
   const added = now.flatMap((x, i) => (old.includes(x) ? [] : [i]))
   return (
-    paging > 0 &&
     grown > 0 &&
     grown <= paging * page &&
     now.filter((x) => old.includes(x)).join() === old.join() &&
