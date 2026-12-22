@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
 import {
@@ -12,6 +13,7 @@ import {
   type Divergence,
   type Observation,
 } from "./verdict-divergences"
+import { CELLS, titleOf } from "./verdict-oracle"
 
 // Перелік може бути порожнім, тож кожне правило доводить фікстура.
 
@@ -23,11 +25,49 @@ function reportRows(markdown: string) {
   return rows.map((row) => cells(row).slice(1))
 }
 
+/** A stop that the architects approved: this very row in these very cells. */
+interface Approved extends Pick<Divergence, "n" | "read" | "main" | "target"> {
+  readonly cells: readonly string[]
+}
+
+const APPROVED: readonly Approved[] = [
+  // Нижча версія нічого не доводить про скоуп: видимий рядок стоїть.
+  {
+    n: 27,
+    read: 20,
+    main: seen({ values: { title: 40 }, hidden: true, tail: true }),
+    target: seen({ values: { title: 40 } }),
+    cells: [
+      "read; live; P:T; pair T; version lower",
+      "read; live; DP; pair T; version lower",
+    ],
+  },
+  // Схований запис уже дістав свій хвіст, коли його ховали.
+  {
+    n: 28,
+    read: 20,
+    main: seen({ values: { title: 10 }, hidden: true, tail: true }),
+    target: seen({ values: { title: 10 }, hidden: true }),
+    cells: [
+      "read; EH<R; P:T; pair T; version lower",
+      "read; EH<R; DP; pair T",
+      "read; EH<R; DP; pair T; version lower",
+    ],
+  },
+]
+
+interface Exceptions {
+  readonly approved: readonly Approved[]
+  /** The titles of the cells of a row. */
+  readonly titlesOf: (n: number) => readonly string[]
+}
+
 /** Every disagreement of the list, the report and the cells of the block. */
 function judgeReport(
   list: readonly Divergence[],
   markdown: string,
-  used: readonly number[]
+  used: readonly number[],
+  { approved, titlesOf }: Exceptions = { approved: [], titlesOf: () => [] }
 ): string[] {
   const out: string[] = []
   const report = reportRows(markdown)
@@ -40,7 +80,21 @@ function judgeReport(
   }
   for (const row of list) {
     const direction = directionOf(row)
-    if (direction !== "посилює" && direction !== "живучість")
+    const exception = approved.find(({ n, read, main, target }) =>
+      isDeepStrictEqual(
+        [n, read, main, target],
+        [row.n, row.read, row.main, row.target]
+      )
+    )
+    if (exception !== undefined) {
+      // Погоджено клітинки, а не літерал: той самий в іншій — знову стоп. Номер
+      // поза даними таблиці видно з лічби літералів.
+      const cells = [...titlesOf(row.n)].sort()
+      const count = used.filter((n) => n === row.n).length
+      const named = [...exception.cells].sort()
+      if (!isDeepStrictEqual(cells, named) || count !== named.length)
+        out.push(`${row.n}: approved for other cells`)
+    } else if (direction !== "посилює" && direction !== "живучість")
       out.push(`${row.n}: ${direction} is a stop`)
     const fields = differing(row.main, row.target).join(", ")
     const cells = report.find(([n]) => Number(n) === row.n)
@@ -86,7 +140,12 @@ describe("Appendix Б and the list of divergences", () => {
   it("agree with each other and with the cells of the block", () => {
     const report = readFileSync(join(HERE, REPORT), "utf8")
     const used = files.flatMap((file) => file.used)
-    expect(judgeReport(DIVERGENCES, report, used)).toEqual([])
+    const titlesOf = (n: number) =>
+      CELLS.filter((cell) => cell.divergence === n).map(titleOf)
+    const exceptions = { approved: APPROVED, titlesOf }
+    expect(judgeReport(DIVERGENCES, report, used, exceptions)).toEqual([])
+    const listed = DIVERGENCES.map(({ n }) => n)
+    expect(listed).toEqual(expect.arrayContaining(APPROVED.map(({ n }) => n)))
   })
 
   it("only the helper of the block waits for red", () => {
@@ -128,6 +187,27 @@ describe("the rules of the report", () => {
   it.each(["Р1", "`tail`", "посилює", "Б1"])("another %s", (cell) => {
     const line = LINE.replace(cell, "інше")
     expect(judgeReport([ROW], report(line), [2])).toHaveLength(1)
+  })
+
+  it("an exception is one row in the named cells", () => {
+    const approved = [{ ...weaker, cells: ["a", "b"] }]
+    const judge = (row: Divergence, titles: string[], used = [2, 2]) =>
+      judgeReport([row], report(weakLine), used, {
+        approved,
+        titlesOf: () => titles,
+      })
+    const others = ["2: approved for other cells"]
+    expect(judge(weaker, ["b", "a"])).toEqual([])
+    expect(judge(weaker, ["a", "b", "c"], [2, 2, 2])).toEqual(others)
+    expect(judge(weaker, ["a", "b"], [2, 2, 2])).toEqual(others)
+    expect(judge(weaker, ["a"], [2])).toEqual(others)
+    const literal = {
+      ...weaker,
+      main: seen({ values: { title: 8 }, tail: true }),
+    }
+    expect(judge(literal, ["a", "b"])).toContainEqual(
+      expect.stringContaining("is a stop")
+    )
   })
 
   it("the scan sees every form of the name, but no comment or text", () => {
