@@ -2915,7 +2915,7 @@ export function createOverlay(deps: {
     )
       throw new DataError(
         "data.base-values-incomplete",
-        what`updateLine on ${on}.${sn}: baseValues do not cover every field of values`
+        what`updateLine on ${on}.${sn}: baseValues do not cover every field of values; pass a plain object: field → the value the user saw in it`
       )
     // Неповний масив тихо видалив би незавантажені рядки: без повної
     // підмножини й без вигляду, що її прочитає, — помилка розробника. Власник
@@ -2985,7 +2985,7 @@ export function createOverlay(deps: {
       )
         throw new DataError(
           "data.base-values-incomplete",
-          what`update on ${on}: baseValues do not cover every field of values`
+          what`update on ${on}: baseValues do not cover every field of values; pass a plain object: field → the value the user saw in it`
         )
       // Хост чує `ok` лише з відповіді сервера на `run` цієї спроби, і
       // `run` несе кожне дане поле (`client-write.md` «`update`: база — клітинки й версія», «Дріт»): поле, рівне базі, теж іде —

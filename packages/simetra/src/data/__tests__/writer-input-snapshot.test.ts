@@ -797,6 +797,37 @@ describe("a value the copy cannot carry is equal to nothing", () => {
     })
   })
 
+  // Покриття судять за іменами полів, тож такий об'єкт пройшов би перевірку й
+  // лишився б посиланням викликача: чуже, рівне зміненій базі, перезаписалось би.
+  it.each([
+    { name: "an array", make: () => [] },
+    { name: "a function", make: () => () => 1 },
+  ])("baseValues that are $name with fields are refused", async ({ make }) => {
+    const h = await opened(JSON_TITLE)
+    const refusal = expect.objectContaining({
+      code: "data.base-values-incomplete",
+      message: expect.stringContaining("pass a plain object") as string,
+    }) as Error
+    expect(() =>
+      h.writer.update(TASK, key(1), { title: ["c"] } as never, {
+        expectedVersion: 1,
+        baseValues: Object.assign(make(), { title: ["a"] }) as never,
+      })
+    ).toThrow(refusal)
+    expect(() =>
+      h.writer.updateLine(
+        TASK,
+        key(1),
+        "lines",
+        key(7),
+        { comment: "mine" },
+        { baseValues: Object.assign(make(), { comment: "a" }) as never }
+      )
+    ).toThrow(refusal)
+    await settle()
+    expect(h.sent()).toBe("[]")
+  })
+
   // Без чужого запису передана база `["a"]` дала б `ok`.
   it.each([{ foreign: false }, { foreign: true }])(
     "the base of a refused value is not handed over (foreign write: $foreign)",

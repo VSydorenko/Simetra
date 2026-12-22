@@ -54,8 +54,8 @@ export interface DataWriter {
    * its base, and the update settles `{ ok: true }` only from the server's
    * answer to its own `run`. A base is the value the user saw in the field:
    * over an own edit still in flight, the value of that edit
-   * (`RowView.fields`). A base is a plain value (JSON, or an array with
-   * `bigint` items): anything else, at any depth, settles `conflict`, even when
+   * (`RowView.fields`). A base is a plain value (JSON, a `bigint`, or
+   * an array with `bigint` items): anything else, at any depth, settles `conflict`, even when
    * it looks equal to the stored value. The bases are checked before the attempt against
    * the confirmed row; when the stored row is not confirmed — missing,
    * removed, hidden, marked stale by a version epoch switch or a newer known
@@ -213,7 +213,7 @@ export interface DataWriter {
    * earlier delta changes it. The bases are checked against the line in the confirmed
    * section: a difference settles `conflict` (reason `fields`), a line that
    * is gone `conflict` (`line-missing`), both without the transport. A base is
-   * a plain value (JSON, or an array with `bigint` items): anything else, at
+   * a plain value (JSON, a `bigint`, or an array with `bigint` items): anything else, at
    * any depth, settles `conflict`, even when it looks equal to the stored value;
    * a base of `undefined` counts as `null`.
    * `data.base-values-incomplete` also for `baseValues` that do not cover
@@ -305,7 +305,13 @@ function inputOf<T>(input: T): T {
   const out: Record<string, unknown> = { ...input }
   for (const name of ["values", "creatorMember"])
     if (name in out) out[name] = valuesOf(out[name])
-  if ("baseValues" in out) out.baseValues = valuesOf(out.baseValues, noBase)
+  if ("baseValues" in out) {
+    const base = out.baseValues
+    // Масив чи функція з полями пройшли б перевірку покриття, але лишились би
+    // об'єктом викликача: порожній запис дає `data.base-values-incomplete`.
+    const live = Object(base) === base && !isRecord(base)
+    out.baseValues = live ? {} : valuesOf(base, noBase)
+  }
   return out as T
 }
 
