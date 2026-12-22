@@ -796,11 +796,10 @@ const PLACES: readonly Group[] = [
   {
     inventory: false,
     reason:
-      "Запит умови шлюзу для таймера: строк хвилі приєднання, строк R1 `freshness.requestReread` і перемикання епохи не ставиться закритій сесії й несумісному об'єкту; читання судить `admit` у такті",
+      "Запит умови шлюзу для таймера: строк хвилі приєднання й строк R1 перемикання епохи не ставиться закритій сесії й несумісному об'єкту; читання судить `admit` у такті",
     sites: [
       "core.ts::createCore.joinWave gate.closed",
       "core.ts::createCore.joinWave gate.staleObject",
-      "core.ts::createCore.core.requestReread gate.closed",
       "core.ts::createCore.onSwitch gate.staleObject",
       "core.ts::createCore.schedule gate.staleObject",
     ],

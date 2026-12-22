@@ -188,15 +188,6 @@ export interface CoreSession {
      * without targets leaves it. `undefined` before the first one.
      */
     lastTickAt(): number | undefined
-    /**
-     * Puts the objects' due time at `now + U[0, jitterMs)`; a due time that
-     * has come (`jitterMs` 0 included) is read by the merged re-plan of the
-     * microtask, without a timer — the calls of one turn make one batch.
-     */
-    requestReread(
-      objects: readonly ObjectName[],
-      options: { jitterMs: number }
-    ): void
   }
   /**
    * Aborted when the session closes; internal, for the write transport and
@@ -2170,20 +2161,16 @@ export function createCore(options: {
 
   // Строки об'єктів у планувальнику (`client-data.md` «Стан цілі»): перемикання
   // епохи (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»)
-  // чи сигнал на прихованій вкладці перечитує всі видимі вигляди об'єкта.
-  // Таймера на об'єкт немає: строк виконує такт, а на прихованій вкладці —
-  // `resume()`. Пауза відкинутих — не тут, а у стані вигляду (`retryAt`).
-  // `cause` строку — причина читання, яке він виконає; два строки, що
-  // зливаються, лишають причину першого (черга пам'ятає, хто її поставив).
+  // перечитує всі видимі вигляди об'єкта. Таймера на об'єкт немає: строк
+  // виконує такт, а на прихованій вкладці — `resume()`. Пауза відкинутих — не
+  // тут, а у стані вигляду (`retryAt`). `cause` строку — причина читання, яке
+  // він виконає.
   const scheduled = new Map<ObjectName, { at: number; cause: ReadCause }>()
   function schedule(object: ObjectName, delayMs: number, cause: ReadCause) {
     // Несумісний об'єкт не читається (ядро даних «Звірка сумісності й контракт
     // сесії»): строк йому не ставимо — запит умови шлюзу для таймера.
     if (gate.staleObject(object)) return
-    const at = now() + delayMs
-    const held = scheduled.get(object)
-    if (held === undefined) scheduled.set(object, { at, cause })
-    else held.at = Math.min(held.at, at)
+    scheduled.set(object, { at: now() + delayMs, cause })
     scheduler.request()
   }
 
@@ -2747,7 +2734,6 @@ export function createCore(options: {
     attempts: attemptLog.attempts,
     hiddenKeys,
     pendingWrites: (object) => pendingWrites.get(object) ?? 0,
-    schedule,
     journal: {
       erase: (object, key) => overlay.erase(object, key),
       eraseScope: (object, scope) => overlay.eraseScope(object, scope),
@@ -3038,15 +3024,6 @@ export function createCore(options: {
     subject: options.subject,
     freshness: {
       lastTickAt: () => lastTickAt,
-      requestReread(names, { jitterMs }) {
-        // Строк R1 — запит умови шлюзу для таймера.
-        if (gate.closed()) return
-        for (const name of names)
-          schedule(name, Math.floor(Math.random() * jitterMs), {
-            reason: "requirement",
-            requirement: "composition-unconfirmed",
-          })
-      },
     },
     signal: session.signal,
     view: (spec) => registry.view(spec),

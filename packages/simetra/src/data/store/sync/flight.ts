@@ -231,7 +231,7 @@ export interface Gate {
   issued(flight: Flight): boolean
   /**
    * Запит умови `closed` поза `admit`: таймери, що не ставлять
-   * строку закритій сесії (хвиля приєднання, `freshness.requestReread`).
+   * строку закритій сесії (хвиля приєднання).
    * Той самий предикат, що судить `admit`: токен сесії недійсний.
    */
   closed(): boolean

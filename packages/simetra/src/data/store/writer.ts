@@ -72,7 +72,7 @@ import {
   type RereadOutcome,
 } from "./sync/flight"
 import { rulesOf, settlePass, type SettleEntry } from "./sync/settle-pass"
-import type { ReadCause, ReadWhy } from "./sync/vocabulary"
+import type { ReadWhy } from "./sync/vocabulary"
 import type {
   ActiveView,
   GenerationToken,
@@ -135,12 +135,6 @@ export interface WriterContext extends ReaderHost {
    * them once the `commit` ends (`revalidateHolders`), not inside it.
    */
   readonly hiddenKeys: Map<ObjectName, Set<Key>>
-  /**
-   * Sets the due time of the object in the scheduler (`now + delayMs`): the
-   * re-read of its visible views waits for the tick, and on a hidden tab for
-   * `resume()` (`client-data.md` «Стан цілі»).
-   */
-  schedule(object: ObjectName, delayMs: number, cause: ReadCause): void
   /**
    * The mutation journal: a purge erases the fields of the mutations it
    * touches in the same `commit`.
