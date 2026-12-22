@@ -24,7 +24,6 @@ import {
 } from "../types"
 import { REREAD_TIMEOUT_MS } from "../writer"
 import {
-  OBJECTS,
   TASK,
   settle,
   taskValues,
@@ -42,13 +41,14 @@ import {
   L2,
   LINES,
   LINE_VALUES,
+  OBJECTS,
   VALUES,
   type Field,
   type LineField,
 } from "./journal-oracle-keys"
 import { markCall } from "./journal-oracle-mark"
 import { wireFate, type RunFact } from "./write-fate-judge"
-import type { Act, AnswerHow, Step } from "./journal-oracle-steps"
+import type { Act, AnswerHow, BaseMode, Step } from "./journal-oracle-steps"
 
 /*
  * Раннер моделі журналу (спека #810 §5.8 «Кроки моделі журналу»):
@@ -142,6 +142,8 @@ export interface HeldRun {
   reason?: string
   /** The fake wrote it (`ok`, or `unavailable` after the commit). */
   committed?: boolean
+  /** The row version its own phase wrote (a hook may write a later one). */
+  version?: number
   /** Its answer never reached the core: the core holds `unknown`. */
   lost?: boolean
 }
@@ -332,8 +334,8 @@ export async function createJournalRun(options: JournalRunOptions) {
 
   for (const k of KEYS) fake.insert(TASK, taskValues(Number(k.slice(-1))))
   fake.setLines(TASK, K1, "lines", [
-    { ref: L1, qty: 1, comment: "a" },
-    { ref: L2, qty: 2, comment: "b" },
+    { ref: L1, qty: 1, comment: "a", title: "b" },
+    { ref: L2, qty: 2, comment: "b", title: "b" },
   ])
   const subscribed: (() => void)[] = []
   const hold = (view: ViewHandle) => {
@@ -386,14 +388,23 @@ export async function createJournalRun(options: JournalRunOptions) {
   }
 
   /**
-   * The base of a field as a caller gives it: the shown value; a field the
+   * The base of a field as a caller gives it: `shown` — the value the field
+   * shows (its own unsaved edit in `RowView.fields`, else the row), as an edit
+   * session takes it; `row` — the confirmed row under such an edit; a field the
    * view does not show (lazy `notes` of a list) — the fake row's value, as a
    * caller who read it elsewhere.
    */
-  const baseOf = (k: Key, field: string, mode: "shown" | "seen"): unknown => {
+  const baseOf = (
+    k: Key,
+    field: string,
+    mode: "shown" | "row" | "seen"
+  ): unknown => {
     if (mode === "seen" && seen.get(k)?.[field] !== undefined)
       return seen.get(k)![field]
-    const shown = shownValue(k, field)
+    const row = rowOf(k)
+    const own =
+      mode === "shown" && isValued(row) ? row.fields[field] : undefined
+    const shown = own === undefined ? shownValue(k, field) : own.value
     return shown !== undefined
       ? shown
       : (fake.row(TASK, k)?.values[field] ?? null)
@@ -519,13 +530,12 @@ export async function createJournalRun(options: JournalRunOptions) {
     )
 
   /** `update` with `baseValues` on one field (the autosave write). */
-  const field = (
-    k: Key,
-    name: Field,
-    value: unknown,
-    base: "shown" | "seen" | "value" | "same"
-  ) => {
-    const shown = baseOf(k, name, "shown")
+  const field = (k: Key, name: Field, value: unknown, base: BaseMode) => {
+    const shown = baseOf(
+      k,
+      name,
+      base === "row" || base === "same" ? "row" : "shown"
+    )
     const given = base === "same" ? shown : value
     const fromSeen = base === "seen" && seen.get(k)?.[name] !== undefined
     return update(
@@ -698,6 +708,7 @@ export async function createJournalRun(options: JournalRunOptions) {
     if (fake.row(TASK, k) === undefined) return
     const version = fake.edit(TASK, k, values)
     writes.push({ key: k, version, author: "foreign", values, step: stepIndex })
+    return version
   }
   const foreignLine = (line: Key, values: Values) => {
     if (fake.row(TASK, K1) === undefined) return
@@ -801,9 +812,10 @@ export async function createJournalRun(options: JournalRunOptions) {
     run.committed = true
     if (k !== undefined) {
       const { values, lines } = writtenOf(run)
+      run.version = fake.row(TASK, k)!.version
       writes.push({
         key: k,
-        version: fake.row(TASK, k)!.version,
+        version: run.version,
         author: run,
         values,
         prior,
@@ -816,6 +828,17 @@ export async function createJournalRun(options: JournalRunOptions) {
       return refuse({ code: "command.unavailable" }, true)
     // Відповідь після `COMMIT` не зібралась: доходить `applied` (журнал «Сервер» §5.3).
     if (how === "applied") return refuse({ code: "command.internal" })
+    // Хук пише той самий рядок після власної фази: у відповіді його бачать лише `changes`.
+    if (how === "hook" && k !== undefined) {
+      const version = foreign(k, {
+        notes: otherValue("notes", [fake.row(TASK, k)!.values.notes]),
+      })
+      const answer = value as { readonly changes: readonly object[] }
+      value = {
+        ...answer,
+        changes: [...answer.changes, { ...answer.changes[0], version }],
+      }
+    }
     run.outcome = "ok"
     notify("answered", run)
     resolve(value)

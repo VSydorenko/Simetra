@@ -53,8 +53,9 @@ describe("core model regressions", () => {
   })
 
   // Спрямований прогін (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»):
-  // відмова `unknown` ключа чекає користувача, поки наступники черги
-  // осідають `ok` із заголовком, якого фільтр вигляду 6 не приймає. Рядок
+  // відмова `unknown` ключа чекає користувача, поки наступник черги з базою,
+  // переданою відмовленою правкою того самого поля, осідає `ok` із
+  // заголовком, якого фільтр вигляду 6 не приймає. Рядок
   // лишається у вигляді, доки відмову не розв'язано (`dismiss`), і виходить
   // у мить розв'язання; у вигляді 5 він стоїть на місці з `needsRefresh`
   // (поле сортування змінилось відносно значення до першого запису черги).
@@ -67,9 +68,9 @@ describe("core model regressions", () => {
       { t: "update", k: 0, lazy: true, base: 0 },
       { t: "run", pick: 0, how: "unavailable", at: 0 },
       { t: "answer", pick: 0, how: "ok", at: 0 },
-      { t: "write", k: 0, lazy: false, base: 0, based: false, same: false },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
       { t: "follow", pick: 0 },
-      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "busy", at: 0 },
       { t: "run", pick: 0, how: "ok", at: 0 },
       { t: "act", k: 0, act: "dismiss" },
     ]
@@ -117,6 +118,9 @@ describe("core model regressions", () => {
         { t: "markStale", k: 0, plus: 0 },
         { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
         { t: "follow", pick: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "busy", at: 0 },
         { t: "own", scope: 0, high: false },
         { t: "access", which: 0 },
       ],
@@ -159,12 +163,11 @@ describe("core model regressions", () => {
       expect(writeCounters.ownLeft, "no own row left by the filter").toBe(1)
     }
   )
-  // Задача 14, раунд 2: перша правка ліниве поле підтверджує
-  // перечитуванням, перед яким прийшов чужий запис; друга, з клітинкою від
-  // першої, звіряє її з рядком перечитування й шле його версію, а не
-  // успадковану. Її `ok` не доводить проміжку від версії викликача, тож
-  // позначка позаду шле версію викликача, і модель не чекає успадкованої.
-  it("a predecessor that sent the version of its checked row, not the inherited one, gives no chain base", async () => {
+  // Чужий запис між двома командами й позначкою: «до» першої — версія
+  // викликача, тож друга й позначка беруть її «після»; чужий запис лишає
+  // цю версію, і сервер відмовляє обом.
+  it("a foreign change behind the first command leaves the version of the calls after it", async () => {
+    resetWriteCounters()
     const steps: Step[] = [
       { t: "sub", v: 2 },
       { t: "answer", pick: 0, how: "ok", at: 0 },
@@ -192,6 +195,7 @@ describe("core model regressions", () => {
         { beforeWrite: false }
       )
     )
+    expect(writeCounters.versionMoved, "a run at another version").toBe(2)
   })
   // Позаду власного `update`, що осів `ok` на ключі, який
   // права звузили (рядок відповіді не записано), наступник шляху версії

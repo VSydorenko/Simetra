@@ -20,6 +20,8 @@ import type { Stimulus, SubStimulus } from "./journal-oracle-tags"
 /** How the model's server answers a held `run`. */
 export type AnswerHow =
   | "ok"
+  /** `ok`, and a hook of the server wrote `notes` of the same row after the own phase. */
+  | "hook"
   /**
    * `command.unavailable` the server answers from a rolled-back transaction
    * (`not_applied`): the state `failed` with `retry`.
@@ -42,18 +44,22 @@ export type AnswerHow =
 /** An action of the model as a caller. */
 export type Act = "retry" | "cancel" | "dismiss" | "overwrite"
 
+/**
+ * What base a caller gives: `shown` — the value the field shows (its unsaved
+ * edit, else the row), as an edit session does; `row` — the confirmed value
+ * under such an edit (another writer: В18); `seen` — the value at the last
+ * `look`; `value` — the value itself (a revert); `same` — the confirmed value
+ * as both the value and the base.
+ */
+export type BaseMode = "shown" | "row" | "seen" | "value" | "same"
+
 export type Step =
   | {
       t: "field"
       k: number
       field: Field
       value: unknown
-      /**
-       * `shown` — the value the view shows; `seen` — the value at the last
-       * `look`; `value` — the value itself (a revert); `same` — the shown
-       * value as both the value and the base.
-       */
-      base: "shown" | "seen" | "value" | "same"
+      base: BaseMode
     }
   | { t: "fields"; k: number; values: Values }
   | { t: "command"; k: number; values: Values; version: "shown" | "first" }
@@ -109,14 +115,7 @@ const fieldStep: fc.Arbitrary<Step> = fc
   .tuple(
     anyKey,
     anyField,
-    fc.constantFrom<"shown" | "seen" | "value" | "same">(
-      "shown",
-      "shown",
-      "shown",
-      "seen",
-      "value",
-      "same"
-    )
+    fc.constantFrom<BaseMode>("shown", "shown", "row", "seen", "value", "same")
   )
   .chain(([k, field, base]) =>
     valueOf(field).map((value): Step => ({ t: "field", k, field, value, base }))
@@ -225,7 +224,7 @@ const drain: Step = { t: "drain" }
 const f = (
   field: Field,
   value: unknown,
-  base: "shown" | "seen" | "value" | "same" = "shown",
+  base: BaseMode = "shown",
   k = 0
 ): Step => ({ t: "field", k, field, value, base })
 const ans = (how: AnswerHow, pick = 0): Step => ({ t: "answer", pick, how })
@@ -238,6 +237,14 @@ const act = (
 const tick: Step = { t: "tick" }
 /** A clean journal and a known title of K1: `a`. */
 const reset: Step[] = [drain, f("title", "a"), ans("ok"), drain]
+/** A refused edit on a free key, then a newer one. */
+const overFree = (from: readonly Step[]): Step[] => [
+  ...from,
+  f("title", "b"),
+  ans("failed"),
+  tick,
+  f("title", "c"),
+]
 
 /**
  * The directed scenarios that leave the key and the object usable. The
@@ -260,7 +267,7 @@ export const SCENARIOS: Readonly<Record<string, readonly Step[]>> = {
   // В5.
   unknown: [drain, f("title", "b"), ans("unavailable")],
   // В6.
-  overFree: [drain, f("title", "b"), ans("failed"), tick, f("title", "c")],
+  overFree: overFree([drain]),
   // В7: ключ тримає перечитування підтвердження цієї відмови.
   overReread: [
     drain,
@@ -391,12 +398,13 @@ export const SCENARIOS: Readonly<Record<string, readonly Step[]>> = {
     tick,
     f("title", "c"),
   ],
-  // В18: база ≠ значенню попередника в польоті; `cancel` попередника.
+  // В18: база ≠ значенню попередника в польоті; `cancel` попередника. Його
+  // покрито частково, тож відмовлений він лишається в журналі.
   baseCancel: [
-    drain,
+    ...reset,
     { t: "holdReads", on: true },
-    f("title", "b"),
-    f("title", "c"),
+    { t: "fields", k: 0, values: { title: "b", notes: "y" } },
+    f("title", "c", "row"),
     ans("failed"),
     act("cancel", 1),
     { t: "holdReads", on: false },
@@ -409,7 +417,7 @@ export const SCENARIOS: Readonly<Record<string, readonly Step[]>> = {
     drain,
     { t: "holdReads", on: true },
     f("title", "b"),
-    f("title", "c"),
+    f("title", "c", "row"),
     ans("unavailable"),
     f("title", "a"),
     act("dismiss", 2),
@@ -477,6 +485,199 @@ export const SCENARIOS: Readonly<Record<string, readonly Step[]>> = {
   ],
 }
 
+const command = (
+  values: Values,
+  version: "shown" | "first" = "shown"
+): Step => ({ t: "command", k: 0, values, version })
+const foreign = (field: Field, value: unknown): Step => ({
+  t: "foreign",
+  k: 0,
+  field,
+  value,
+})
+
+/**
+ * Послідовності передачі бази й версії черги (спека #810 §5.8, після таблиці
+ * кроків): кожна — ще й спрямований сценарій з літеральним наслідком
+ * (`journal-oracle-queue.test.ts`). Початок — заголовок `a` без журналу.
+ */
+export const QUEUE_SEQUENCES = {
+  handed: [
+    ...reset,
+    f("title", "b"),
+    f("title", "c"),
+    ans("failed"),
+    ans("ok"),
+  ],
+  handedFree: [...overFree(reset), ans("ok")],
+  // Чужий запис відмовленого значення на головному шляху лишається цілим.
+  handedForeign: [
+    ...reset,
+    f("title", "b"),
+    f("title", "c"),
+    foreign("title", "b"),
+    ans("failed"),
+    ans("ok"),
+  ],
+  retryOlder: [
+    ...reset,
+    command({ title: "b" }),
+    command({ title: "c" }),
+    ans("failed"),
+    act("retry", 1),
+    ans("ok"),
+    ans("ok"),
+  ],
+  twoRefusals: [
+    ...reset,
+    { t: "fields", k: 0, values: { title: "b", notes: "y" } },
+    f("title", "b"),
+    ans("failed"),
+    tick,
+    { t: "fields", k: 0, values: { title: "c", notes: "z" } },
+    ans("ok"),
+  ],
+  // Прапорець: дві правки поля від того самого показаного значення.
+  toggle: [
+    ...reset,
+    f("title", "b"),
+    f("title", "b"),
+    f("title", "a"),
+    ans("failed"),
+    ans("ok"),
+    ans("ok"),
+  ],
+  neighbour: [
+    ...reset,
+    f("title", "b"),
+    command({ title: "b" }),
+    f("title", "c"),
+    ans("failed"),
+    ans("failed"),
+    ans("ok"),
+  ],
+  partly: [
+    ...reset,
+    { t: "fields", k: 0, values: { title: "b", notes: "y" } },
+    f("title", "c"),
+    ans("failed"),
+    ans("ok"),
+  ],
+  unknownHead: [
+    ...reset,
+    f("title", "b"),
+    f("title", "c"),
+    ans("unavailable"),
+    ans("ok"),
+  ],
+  hook: [
+    ...reset,
+    f("title", "b"),
+    command({ title: "c" }),
+    ans("hook"),
+    ans("ok"),
+  ],
+  sameName: [
+    ...reset,
+    f("title", "b"),
+    { t: "line", line: 0, field: "title", value: "c" },
+    f("title", "c"),
+    ans("failed"),
+    ans("ok"),
+    ans("ok"),
+  ],
+  staleOverOk: [
+    ...reset,
+    f("title", "b"),
+    f("title", "c", "row"),
+    ans("ok"),
+    ans("ok"),
+  ],
+  moved: [
+    ...reset,
+    f("title", "b"),
+    command({ notes: "y" }),
+    ans("ok"),
+    ans("ok"),
+  ],
+  chained: [
+    ...reset,
+    f("title", "b"),
+    command({ title: "c" }),
+    command({ notes: "y" }),
+    ans("ok"),
+    ans("ok"),
+    ans("ok"),
+  ],
+  // В21: дельта з базою, старою за дельтою того самого поля в польоті.
+  lineStale: [
+    ...reset,
+    { t: "line", line: 0, field: "qty", value: 3 },
+    { t: "line", line: 0, field: "qty", value: 2 },
+    ans("ok"),
+    ans("ok"),
+  ],
+  // Прийняті обмеження 1–3 (`client-write.md` «Відомі обмеження»).
+  committedHead: [
+    ...reset,
+    f("title", "b"),
+    command({ notes: "y" }),
+    ans("committed"),
+    ans("ok"),
+  ],
+  foreignBefore: [
+    ...reset,
+    f("title", "b"),
+    command({ title: "c" }),
+    foreign("notes", "z"),
+    ans("ok"),
+    ans("ok"),
+    ans("ok"),
+  ],
+  foreignAfter: [
+    ...reset,
+    f("title", "b"),
+    command({ title: "c" }),
+    ans("ok"),
+    foreign("notes", "z"),
+    ans("ok"),
+  ],
+} as const satisfies Readonly<Record<string, readonly Step[]>>
+
+/**
+ * Кілька швидких правок одного поля від показаного, з командою між ними чи
+ * без, і відмова голови: рівні значення через одну правку випадкові кроки
+ * майже не ставлять.
+ */
+const quickEdits: fc.Arbitrary<Step[]> = fc
+  .tuple(
+    fc.array(
+      fc.oneof(
+        {
+          weight: 4,
+          arbitrary: fc.constantFrom("a", "b").map((v) => f("title", v)),
+        },
+        {
+          weight: 1,
+          arbitrary: fc
+            .constantFrom("b", "c")
+            .map((title) => command({ title })),
+        }
+      ),
+      { minLength: 3, maxLength: 3 }
+    ),
+    fc.array(fc.constantFrom<AnswerHow>("ok", "ok", "failed"), {
+      minLength: 2,
+      maxLength: 2,
+    })
+  )
+  .map(([edits, rest]) => [
+    ...reset,
+    ...edits,
+    ans("failed"),
+    ...rest.map((how) => ans(how)),
+  ])
+
 /**
  * The steps each directed scenario gives on its own (over both paths), each
  * judged: the generator mixes them into random steps.
@@ -510,7 +711,7 @@ export const SCENARIO_STIMULI: Readonly<
   noServer: ["В20", "В20.none"],
   serverAppears: ["В20", "В20.now"],
   lineBase: ["В21", "В21.cancel"],
-  settlesAfter: ["В22"],
+  settlesAfter: ["В22", "В22.base"],
   noBaseNewer: ["В23"],
   ownAgainst: ["А1"],
   purge: ["В15", "В15.purge"],
@@ -574,7 +775,14 @@ export const JOURNAL_STEPS: fc.Arbitrary<Step[]> = fc
     fc.array(
       fc.oneof(
         { weight: 12, arbitrary: JOURNAL_STEP.map((s): Step[] => [s]) },
-        { weight: 3, arbitrary: SCENARIO_STEPS }
+        { weight: 3, arbitrary: SCENARIO_STEPS },
+        {
+          weight: 2,
+          arbitrary: fc.constantFrom(
+            ...Object.values(QUEUE_SEQUENCES).map((s): Step[] => [...s])
+          ),
+        },
+        { weight: 1, arbitrary: quickEdits }
       ),
       { minLength: 4, maxLength: 30, size: "max" }
     ),

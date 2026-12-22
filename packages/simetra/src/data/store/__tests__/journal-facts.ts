@@ -109,18 +109,6 @@ export const erasedNow = (e: Erasure): Tri => {
   }
 }
 
-/** Erased before the step: an unknown erasure is at its cause's step or never. */
-export const erasedBefore = (e: Erasure, step: number): Tri => {
-  switch (e.kind) {
-    case "erased":
-      return e.step < step
-    case "kept":
-      return false
-    case "unknown":
-      return e.step < step ? { unknown: e.cause } : false
-  }
-}
-
 /** Erased at the step or after it. */
 export const erasedSince = (e: Erasure, step: number): Tri => {
   switch (e.kind) {

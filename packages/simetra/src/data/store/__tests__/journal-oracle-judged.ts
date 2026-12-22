@@ -10,10 +10,12 @@ import {
   type KeyAnswer,
   type UnknownCause,
 } from "./journal-facts"
+import { expectedBases, handedOver } from "./journal-base"
 import {
   ACTION_CELLS,
   JOURNAL_EXCEPTIONS,
   JUDGES,
+  confirmedCells,
   judgeAction,
   judgeActions,
   judgeCovered,
@@ -63,7 +65,7 @@ import {
   type Stimulus,
   type SubStimulus,
 } from "./journal-oracle-tags"
-import { retryAfter } from "./write-fate-judge"
+import { fateAfter, retryAfter } from "./write-fate-judge"
 
 /*
  * Судді журналу в раннері журналу (спека #810 §5.8): адаптер історії раннера
@@ -94,11 +96,9 @@ export interface StepJudgements {
 export const EXCEPTION_JUDGES: Readonly<
   Record<JournalException, readonly JudgeName[]>
 > = {
-  "ЗП-1": ["НТП (а)", "НТП (б)"],
   "ЗП-2": ["Б2"],
   "ЗП-3": ["І-поле", "І-поле: виклик"],
   "ЗП-4": ["таблиця дій", "прив'язка"],
-  "ЗП-5": ["НТП (б)"],
 }
 
 export const STEP_VERDICTS: Readonly<
@@ -125,13 +125,16 @@ export const STEP_VERDICTS: Readonly<
   В15: ["І-поле"],
   В16: ["І-поле", "таблиця дій"],
   В17: ["І-поле"],
-  В18: ["НТП (б)"],
+  // Стара база за успішним попередником — `conflict` без `run`.
+  В18: ["НТП (б)", "НТП: немає run"],
   // Гілка скасованого попередника: клітинка — база, НТП (а) вимоглива.
   "В18.cancel": ["НТП (а)"],
-  В19: ["НТП (б)"],
+  В19: ["НТП: немає run"],
   В20: ["прив'язка", "НТП: дія без run"],
-  В21: ["НТП (б)"],
+  В21: ["НТП (б)", "НТП: немає run"],
   В22: ["НТП (а)"],
+  // Базу передано: очікуване клітинки відрізняється від даного викликачем.
+  "В22.base": ["НТП (а)"],
   В23: ["І-поле"],
   А1: ["НТП (а)"],
   А2: ["І-поле"],
@@ -194,6 +197,7 @@ export const STEP_CREDIT = {
   "В20.none": "event",
   "В20.now": "event",
   "В21.cancel": "event",
+  "В22.base": "event",
 } as const satisfies Readonly<Record<StepTag, "event" | "cause">>
 
 /**
@@ -396,7 +400,7 @@ export function journalJudges(): JournalJudges {
       step: () => facts.step(),
     })
     let closed = false
-    const recounted = new Map<CallRecord, Set<JudgedCall>>()
+    const bases = expectedBases<JudgedCall>()
     const firstState = new Map<
       CallRecord,
       { state: JudgedState | undefined; full: boolean }
@@ -434,8 +438,10 @@ export function journalJudges(): JournalJudges {
         for (const [p, state] of c.before)
           if (fields(p))
             before.set(j(p), { state, inJournal: facts.inJournal(p) })
-      const own = new Set<JudgedCall>()
-      recounted.set(c, own)
+      const runs = () =>
+        c.runs
+          .slice(attemptFrom.get(c) ?? 0)
+          .map((r) => (r.outcome === undefined ? undefined : factOf(r)))
       return {
         subject: c,
         seq: c.seq,
@@ -444,6 +450,7 @@ export function journalJudges(): JournalJudges {
         line: c.line,
         values: c.values,
         base: c.baseValues,
+        expected: (f) => bases.baseOf(j(c), f),
         seen: c.expectedVersion,
         step: c.step,
         before,
@@ -454,7 +461,6 @@ export function journalJudges(): JournalJudges {
                 .filter((p) => p.key === c.key)
                 .map((p) => heldReread(facts, p))
             ),
-        recounted: own,
         accepted: () => {
           const s = firstState.get(c)?.state
           return (
@@ -469,20 +475,13 @@ export function journalJudges(): JournalJudges {
         status: () => facts.statusOf(c),
         inJournal: () => facts.inJournal(c),
         erased: () => erasure.of(c),
-        refused: () => {
-          const m = c.attempts[c.attempts.length - 1]
-          const result = m === undefined ? undefined : c.results.get(m)
-          return result !== undefined && !result.ok
-        },
+        fate: () => fateAfter(runs()),
         attemptRuns: () =>
           c.runs.slice(attemptFrom.get(c) ?? 0).map((r) => r.outcome),
         retryable: () => {
           const m = c.attempts[c.attempts.length - 1]
           const result = m === undefined ? undefined : c.results.get(m)
-          const runs = c.runs
-            .slice(attemptFrom.get(c) ?? 0)
-            .map((r) => (r.outcome === undefined ? undefined : factOf(r)))
-          return result?.ok === false && retryAfter(runs, result.error.code)
+          return result?.ok === false && retryAfter(runs(), result.error.code)
         },
       }
     }
@@ -524,6 +523,7 @@ export function journalJudges(): JournalJudges {
         observe()
         attemptId.set(made, {})
         judged.set(made, adapt(made))
+        bases.calling(j(made))
         countCall(facts, made, tag)
       },
       called: (made) => {
@@ -534,6 +534,7 @@ export function journalJudges(): JournalJudges {
         firstState.set(made, { state: status?.state, full })
         if (status?.state === "failed" && status.cancel !== undefined)
           acceptedFailed.add(made)
+        bases.called(j(made).accepted())
         // Заміна в мить виклику: відмова, що була в журналі, осіла без дії
         // користувача.
         const replaced = [...made.before]
@@ -567,10 +568,19 @@ export function journalJudges(): JournalJudges {
         if (run.call === undefined) return
         const op = run.operation as
           { values?: Values; expectedValues?: Values } | undefined
+        // «Базу передано»: лише коли очікуване відрізняється від даного.
+        const call = j(run.call)
+        if (
+          call.method === "update" &&
+          Object.keys(call.values).some((f) =>
+            handedOver(call, call.expected(f), f)
+          )
+        )
+          tag(run.call, "В22.base")
         // `run` спроби `retry` судиться й на кроці її дії (В8).
         const retry = retryOf.get(run.call)
         judgeWire(
-          j(run.call),
+          call,
           { values: op?.values ?? {}, expected: op?.expectedValues },
           retry === undefined ? verdict : withSubject(verdict, retry)
         )
@@ -602,14 +612,6 @@ export function journalJudges(): JournalJudges {
                       ? w.prior!.values[f]
                       : w.prior!.lines.find((l) => l.ref === line)?.[f],
                 }),
-            ...(w.author === "foreign"
-              ? {}
-              : {
-                  expected: (
-                    w.author.operation as
-                      { expectedValues?: Values } | undefined
-                  )?.expectedValues,
-                }),
           })
         }
         if (run.committed !== true || run.call === undefined) return
@@ -634,16 +636,8 @@ export function journalJudges(): JournalJudges {
               now?.id === snap.status.id &&
               now[what] !== undefined
         const field = fieldOf(c)
-        // Скасування попередника, поки наступник чекає черги, знімає його
-        // клітинку (як `rebaseQueued`).
-        if (what === "cancel" && held)
-          for (const n of facts.calls)
-            if (
-              n.key === c.key &&
-              n.before.has(c) &&
-              facts.statusOf(n)?.state === "queued"
-            )
-              recounted.get(n)!.add(j(c))
+        if ((what === "cancel" || what === "dismiss") && held) bases.acted(j(c))
+        if (what === "retry" && held) bases.retrying(j(c))
         // Нова спроба `retry` шле свої `run` після цієї миті.
         if (what === "retry" && held) {
           attemptId.set(c, {})
@@ -682,6 +676,7 @@ export function journalJudges(): JournalJudges {
             a.retried = true
             retryOf.set(c, a.event)
           }
+        bases.retried()
       },
       erase: (k, how) => {
         at = `step ${facts.step()} ${how}`
@@ -697,6 +692,7 @@ export function journalJudges(): JournalJudges {
         at = `step ${index}`
         countStatuses(facts, tag)
         observe()
+        bases.retried()
         for (const a of acted) {
           const c = a.snap.call
           const status = facts.statusOf(c)
@@ -730,7 +726,16 @@ export function journalJudges(): JournalJudges {
         )
         judgeActions(calls, facts.rowOf, verdict)
         judgeSurface(calls, KEYS, facts.rowOf, verdict)
-        judgeNoRun(calls, verdict)
+        judgeNoRun(
+          calls,
+          (c) =>
+            confirmedCells(
+              c,
+              facts.rowOf(c.key),
+              c.line === undefined ? undefined : facts.lineOf(c.line)
+            ),
+          verdict
+        )
       },
     }
   }
