@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto"
 import pg from "pg"
 import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
-import { PROVIDER_API_ROLES } from "simetra/model"
+import { PROVIDER_API_ROLES, SQL_DEBT_FILE } from "simetra/model"
+import { renderDesiredState } from "simetra/schema"
 import {
   acceptDebt,
   catalog,
@@ -13,7 +14,13 @@ import {
 } from "../../src/compiler/__tests__/helpers"
 import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { signUp } from "./auth"
-import { asRole, claimsFor, queryAs, withRollback } from "./connection"
+import {
+  asRole,
+  claimsFor,
+  queryAs,
+  restoreOwnerRole,
+  withRollback,
+} from "./connection"
 import { deploy, insert } from "./rights-seed"
 
 /**
@@ -561,38 +568,71 @@ describe("set atoms over a reference carrier in Postgres", () => {
     })
   })
 
-  // Межа правила про викликача без `USAGE` (спека §5.8) стоїть на поведінці
-  // Postgres: `USAGE` він звіряє, лише коли розв'язує ім'я, а `EXECUTE` —
-  // щоразу.
-  it("a helper of the closed schema: a name bound at creation needs EXECUTE, a text body also USAGE", async () => {
-    const result = await compile(
-      await selfFiles(
+  // Ремонт `sql.closed-function-call` (спека §5.8) від початку до бази:
+  // definer-функція тригера лежала в закритій схемі; автор переніс її у
+  // відкриту й задекларував без викликачів. Борг — той самий перелік, що й до
+  // перенесення. Право на функцію Postgres звіряє, коли тригер створюють, а не
+  // коли він спрацьовує: це вердикт бази.
+  it("a trigger function moved out of the closed schema and declared without callers still fires", async () => {
+    const files = (schema: string) =>
+      selfFiles(
         NODES_READ +
-          "CREATE FUNCTION sets.h() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT 1 $$;\n" +
-          "CREATE FUNCTION public.w_atomic() RETURNS int LANGUAGE sql STABLE SET search_path = '' BEGIN ATOMIC SELECT sets.h(); END;\n" +
-          "CREATE FUNCTION public.w_default(p int DEFAULT sets.h()) RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT p $$;\n"
+          policy(
+            "nodes_ins",
+            "nodes",
+            "INSERT",
+            "WITH CHECK (parent_id IN (SELECT sets.g()))"
+          ) +
+          // Команду ставить тригер: політики її не судять, а актор не пише.
+          `CREATE FUNCTION ${schema}.inherit_team() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$ BEGIN NEW.team_id := COALESCE((SELECT n.team_id FROM public.nodes n WHERE n.id = NEW.parent_id), NEW.team_id); RETURN NEW; END $$;\n` +
+          `CREATE TRIGGER nodes_team BEFORE INSERT ON public.nodes FOR EACH ROW EXECUTE FUNCTION ${schema}.inherit_team();\n`
       )
+    const before = await files("sets")
+    expect(refusals(await compile(before))).toEqual([
+      ["sql.closed-function-call", "sets.inherit_team", undefined, undefined],
+    ])
+    const result = await compile(
+      new Map([
+        ...(await files("app")),
+        [SQL_DEBT_FILE, before.get(SQL_DEBT_FILE)!],
+        [
+          "sql/public/policies.functions.json",
+          JSON.stringify({
+            functions: [
+              {
+                id: uuid(7281),
+                function: { schema: "app", name: "inherit_team" },
+                callers: [],
+              },
+            ],
+          }),
+        ],
+      ])
     )
-    expect(refusals(result)).toEqual([])
+    expect(result.diagnostics).toEqual([])
+    expect(renderDesiredState(result.model!).sql).toMatch(
+      /REVOKE (?:ALL|EXECUTE) ON FUNCTION app\.inherit_team\(\) FROM PUBLIC/
+    )
     await withRollback(async (client) => {
       await deploy(client, result.model!)
-      // Рядкове тіло суддя відмовляє, тож його створює сам тест.
-      await client.query(
-        "CREATE FUNCTION public.w_text() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT sets.h() $$"
+      const ids = await seedSelf(client)
+      const { rows } = await client.query(
+        "SELECT has_function_privilege($1, 'app.inherit_team()', 'EXECUTE') AS execute",
+        [USER_ROLE]
       )
-      const actor = await signUp(client)
-      const seen = async () => ({
-        atomic: await keysAs(client, actor, "SELECT public.w_atomic() AS id"),
-        default: await keysAs(client, actor, "SELECT public.w_default() AS id"),
-        text: await keysAs(client, actor, "SELECT public.w_text() AS id"),
-      })
-      expect(await seen()).toEqual({ atomic: [1], default: [1], text: "42501" })
-      await client.query("REVOKE EXECUTE ON FUNCTION sets.h() FROM PUBLIC")
-      expect(await seen()).toEqual({
-        atomic: "42501",
-        default: "42501",
-        text: "42501",
-      })
+      expect(rows).toEqual([{ execute: false }])
+      const node = randomUUID()
+      await asRole(client, "user", claimsFor("user", ids.member))
+      await client.query(
+        "INSERT INTO public.nodes (id, parent_id) VALUES ($1, $2)",
+        [node, ids.root]
+      )
+      await restoreOwnerRole(client)
+      const inserted = await client.query(
+        "SELECT c.team_id = p.team_id AS inherited FROM public.nodes c JOIN public.nodes p ON p.id = c.parent_id WHERE c.id = $1",
+        [node]
+      )
+      expect(inserted.rows).toEqual([{ inherited: true }])
     })
   })
 

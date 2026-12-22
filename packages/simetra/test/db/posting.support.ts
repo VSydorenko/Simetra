@@ -25,7 +25,7 @@ import {
   postingK3Layer,
   reportNoteBlock,
 } from "../../src/compiler/__tests__/fixtures/posting-k3"
-import { acceptDebt, expectClean } from "../../src/compiler/__tests__/helpers"
+import { expectClean } from "../../src/compiler/__tests__/helpers"
 import { signUp } from "./auth"
 import { type Refusal, setLocalSetting } from "./connection"
 import {
@@ -103,13 +103,11 @@ export type Seeder = (
  * (`reportNoteBlock`), а не конструктор: блок читає `task`, якого користувач-
  * реєстратор не бачить (К3-4), і лишає порожнім запит звіту без `text`; шлях
  * конструктора для цього регістра фікстура лишає юніт-тестам. `extra` — шари й SQL-файли поверх фікстури (запити
- * рухів, що потрібні лише одному кейсу); `debt` — прийняти борг дослівного SQL
- * з `extra`: решта наборів боргу не має, і компіляція це звіряє.
+ * рухів, що потрібні лише одному кейсу).
  */
 export function postingSession(
   label: string,
-  extra: readonly HandlerFixture[] = [],
-  { debt = false }: { debt?: boolean } = {}
+  extra: readonly HandlerFixture[] = []
 ) {
   const db = taggedModelDatabase(label)
   const ids: Seed = {}
@@ -127,21 +125,22 @@ export function postingSession(
   }> {
     const handler: HandlerFixture = postedEditHandler()
     const block: HandlerFixture = reportNoteBlock()
-    const files = withSql(
-      policyDomain(
-        writeRoles(),
-        commandCoreLayer(),
-        postingK3Layer(),
-        handler.layer,
-        block.layer,
-        ...extra.map((e) => e.layer),
-        profileLayer()
-      ),
-      handler,
-      block,
-      ...extra
+    const result = await compileRights(
+      withSql(
+        policyDomain(
+          writeRoles(),
+          commandCoreLayer(),
+          postingK3Layer(),
+          handler.layer,
+          block.layer,
+          ...extra.map((e) => e.layer),
+          profileLayer()
+        ),
+        handler,
+        block,
+        ...extra
+      )
     )
-    const result = await compileRights(debt ? await acceptDebt(files) : files)
     // Вид `crew` — корінь-документ без ролі, що читає його рядки
     expectClean(result, { allow: ["rights.scope-kind-unread"] })
     await db.create()

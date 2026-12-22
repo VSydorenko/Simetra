@@ -3,10 +3,9 @@ import type { CustomTable, SqlUnitClass } from "simetra/model"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
 import { isDeclaredTable } from "../stages/model"
-import { functionSettingsOf, hasEffectiveEmptySearchPath } from "./closed-forms"
+import { hasEffectiveEmptySearchPath } from "./closed-forms"
 import { isBuiltin } from "./command-context"
 import { declaredExpressions } from "./custom-table-sql"
-import { isSecurityDefiner } from "./definer-reads"
 import { unitCalls } from "./dependencies"
 import { isExpressionUnit } from "./expression-calls"
 import { routineBody } from "./function-body"
@@ -19,10 +18,10 @@ import type { VerbatimUnit } from "./units"
 
 /*
  * Виклики закритих функцій (спека декларацій функцій §5.8, ADR-0194,
- * рішення 3). Закрита схема захищає функцію політики лише від запиту, який
- * мусить назвати її ім'я. Подання, тригер чи definer-функція, що вже
- * розв'язали ім'я, виконали б її для ролі, яка схеми не бачить, тож кличуть
- * функцію політики лише дослівні політики й інші функції політик.
+ * рішення 3). Закрита схема захищає свої функції лише від запиту, який мусить
+ * назвати ім'я. Подання, тригер чи функція, що вже розв'язали ім'я, виконали б
+ * їх для ролі, яка схеми не бачить, тож правило одне й питає лише місце
+ * функції: її кличуть дослівні політики й функції тієї самої схеми.
  */
 
 /**
@@ -68,46 +67,11 @@ type Unqualified = "none" | "builtin" | "any"
 interface Source {
   tree: unknown
   unqualified: Unqualified
-  /**
-   * Текст тіла: ім'я розв'язується під час виконання з правами викликача, тож
-   * схема потребує `USAGE`. Решту зв'язано під час створення.
-   */
-  late?: true
 }
 
 interface FunctionTree {
   options?: { DefElem?: { defname?: string } }[]
   sql_body?: unknown
-}
-
-interface SettingsTree {
-  AlterFunctionStmt?: {
-    actions?: {
-      DefElem?: { defname?: string; arg?: { Boolean?: { boolval?: boolean } } }
-    }[]
-  }
-}
-
-/**
- * Чи функція може виконуватися з правами викликача. Порядку одиниць
- * `ALTER FUNCTION` модель не знає, тож `SECURITY INVOKER` у будь-якій з них —
- * так (fail-closed). `isSecurityDefiner` за тим самим правилом бере `DEFINER`:
- * для решти читачів небезпечний саме він.
- */
-function mayRunAsCaller(
-  unit: VerbatimUnit,
-  units: readonly VerbatimUnit[]
-): boolean {
-  return (
-    !isSecurityDefiner(unit, units) ||
-    functionSettingsOf(unit, units).some((settings) =>
-      ((settings.tree as SettingsTree).AlterFunctionStmt?.actions ?? []).some(
-        ({ DefElem: option }) =>
-          option?.defname === "security" &&
-          option.arg?.Boolean?.boolval !== true
-      )
-    )
-  )
 }
 
 /**
@@ -140,7 +104,8 @@ function routineSources(
     return [shell, { tree: atomic, unqualified: empty ? "any" : "builtin" }]
   const body = routineBody(unit.tree as Node, unit.sql, parse, plpgsql)
   const unqualified: Unqualified = empty ? "none" : "builtin"
-  const statements = [
+  return [
+    shell,
     ...body.statements.map(({ stmt }) => ({ tree: stmt, unqualified })),
     ...textSources(
       body.values.map((v) => v.text),
@@ -148,7 +113,6 @@ function routineSources(
       unqualified
     ),
   ]
-  return [shell, ...statements.map((s) => ({ ...s, late: true as const }))]
 }
 
 /** Розібрані тексти; нерозбірний уже відмовив його власний суддя. */
@@ -165,11 +129,17 @@ function textSources(
   })
 }
 
-/** Закрита функція, яку кличуть: функція політики чи допоміжна функція. */
+/** Класи одиниць, що ділять простір `pg_proc`. */
+const ROUTINES: ReadonlySet<SqlUnitClass> = new Set([
+  "function",
+  "procedure",
+  "aggregate",
+])
+
+/** Закрита функція, яку кличуть. */
 interface Callee {
   schema: string
   name: string
-  target: "policy" | "helper"
   /** Збіг за іменем без схеми, яке має й вбудована: автор міг кликати її. */
   builtin: boolean
 }
@@ -187,88 +157,55 @@ export interface ClosedFunctionCallsInput {
  * `sql.closed-function-call`: одна діагностика на пару «хто кличе — кого
  * кличуть».
  *
- * - Функцію політики, прийняту чи відхилену, кличе не політика й не інша
- *   функція політики. Відхилену теж: інакше автор спершу лагодив би форму, а
- *   тоді діставав другу хвилю помилок.
- * - Текст тіла функції з правами викликача поза закритою схемою кличе
- *   будь-яку функцію цієї схеми: без `USAGE` вона впала б лише під час
- *   виконання. `BEGIN ATOMIC` і значення параметрів за замовчуванням `USAGE` не
- *   потребують; definer-функцію, відкриту там за `EXECUTE`, відмовляє
- *   `sql.definer-caller-unchecked`.
- *
- * Запит рухів друге правило не судить. Його обгортка — функція з правами
- * викликача, і `EXECUTE` на неї має `PUBLIC` за типовим правилом Postgres, але
- * проведення кличе її від імені власника. Прямий виклик роллю запиту йде з
- * правами цієї ролі й падає на схемі (`posting-closed-schema.db.test.ts`).
+ * Закриті — кожна функція закритої схеми й кожна функція політики, також
+ * відхилена й у відкритій схемі: інакше автор спершу переносив би її, а тоді
+ * діставав другу хвилю помилок. Подання, тригер чи процедура тієї самої схеми —
+ * не виняток: їх виконує роль, яка схеми не бачить.
  */
 export function checkClosedFunctionCalls(
   input: ClosedFunctionCallsInput
 ): Diagnostic[] {
   const { units, objects, defaultSchema, policies, parse, plpgsql } = input
   if (policies.candidates.length === 0) return []
-  const allowed = new Set(policies.candidates.map((u) => u.identity))
+  const candidates = new Set(policies.candidates)
   const byName = new Map<string, VerbatimUnit[]>()
-  for (const fn of policies.candidates)
-    byName.set(fn.name, [...(byName.get(fn.name) ?? []), fn])
-  // Процедура й агрегат ділять із функціями простір `pg_proc`.
-  const helpers = new Map(
-    units
-      .filter(
-        (u) =>
-          (u.class === "function" ||
-            u.class === "procedure" ||
-            u.class === "aggregate") &&
-          policies.closedSchemas.has(u.schema)
-      )
-      .map((u) => [qualifiedName(u.schema, u.name), u])
-  )
+  for (const unit of units)
+    if (
+      candidates.has(unit) ||
+      (ROUTINES.has(unit.class) && policies.closedSchemas.has(unit.schema))
+    )
+      byName.set(unit.name, [...(byName.get(unit.name) ?? []), unit])
 
-  /** Кого кличуть дерева; `outside` — схема викликача для другого правила. */
+  /** Кого кличуть дерева; `own` — схема, функції якої викликачеві дозволено. */
   const callees = (
     sources: readonly Source[],
-    outside?: string
+    own?: string
   ): Iterable<Callee> => {
     const found = new Map<string, Callee>()
-    const add = (
-      { schema, name }: VerbatimUnit,
-      target: Callee["target"],
-      builtin = false
-    ) => {
+    const add = ({ schema, name }: VerbatimUnit, builtin = false) => {
+      if (schema === own) return
       const key = qualifiedName(schema, name)
       found.set(key, {
         schema,
         name,
-        target,
         builtin: builtin || found.get(key)?.builtin === true,
       })
     }
-    for (const { tree, unqualified, late } of sources) {
+    for (const { tree, unqualified } of sources) {
       for (const call of unitCalls({ tree }, parse)) {
+        const builtin = call.schema === undefined && isBuiltin(call.name)
         if (
           call.schema === undefined &&
-          (unqualified === "none" ||
-            (unqualified === "builtin" && !isBuiltin(call.name)))
+          (unqualified === "none" || (unqualified === "builtin" && !builtin))
         )
           continue
-        const functions = (byName.get(call.name) ?? []).filter(
-          (u) => call.schema === undefined || u.schema === call.schema
-        )
-        const builtin = call.schema === undefined && isBuiltin(call.name)
-        for (const fn of functions) add(fn, "policy", builtin)
-        const helper =
-          functions.length > 0 ||
-          late !== true ||
-          outside === undefined ||
-          call.schema === undefined ||
-          call.schema === outside
-            ? undefined
-            : helpers.get(qualifiedName(call.schema, call.name))
-        if (helper !== undefined) add(helper, "helper")
+        for (const fn of byName.get(call.name) ?? [])
+          if (call.schema === undefined || fn.schema === call.schema)
+            add(fn, builtin)
       }
       if (unqualified === "none") continue
       for (const name of attributeNames(tree))
-        for (const fn of byName.get(name) ?? [])
-          if (singleArgument(fn)) add(fn, "policy")
+        for (const fn of byName.get(name) ?? []) if (singleArgument(fn)) add(fn)
     }
     return found.values()
   }
@@ -280,13 +217,12 @@ export function checkClosedFunctionCalls(
     line: number | undefined,
     found: Iterable<Callee>
   ): Diagnostic[] =>
-    [...found].map(({ schema, name, target, builtin }) =>
+    [...found].map(({ schema, name, builtin }) =>
       diagnostic("sql.closed-function-call", file, pointer, {
         schema,
         name,
         function: `${schema}.${name}`,
         unit,
-        target,
         ...(builtin ? { builtin: name } : {}),
         ...(line === undefined ? {} : { line }),
       })
@@ -294,7 +230,6 @@ export function checkClosedFunctionCalls(
 
   const ofUnits = units.flatMap((unit) => {
     if (CLOSED_CALL_CLASSES[unit.class] !== "unit") return []
-    if (allowed.has(unit.identity)) return []
     const routine = unit.class === "function" || unit.class === "procedure"
     const sources = routine
       ? routineSources(unit, units, parse, plpgsql)
@@ -306,13 +241,12 @@ export function checkClosedFunctionCalls(
               : ("any" as const),
           },
         ]
-    const invoker = routine && mayRunAsCaller(unit, units)
     return report(
       unit.file,
       "",
       unit.identity,
       unit.line,
-      callees(sources, invoker ? unit.schema : undefined)
+      callees(sources, unit.class === "function" ? unit.schema : undefined)
     )
   })
   const ofBlocks = objects.flatMap((object) =>

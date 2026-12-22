@@ -19,9 +19,8 @@ import {
 import { acceptDebt, metaFiles, salesDocument, uuid } from "./helpers"
 
 /*
- * Спека декларацій функцій §5.8, ADR-0194, рішення 3: функцію політики
- * кличуть лише дослівні політики й інші функції політик, а функція з правами
- * викликача поза закритою схемою не кличе жодної функції цієї схеми.
+ * Спека декларацій функцій §5.8, ADR-0194, рішення 3: функцію закритої схеми
+ * кличуть лише дослівні політики й функції тієї самої схеми.
  */
 
 let parse: SqlParser
@@ -85,9 +84,9 @@ function judge(sql: string, { objects = [], forms = [] }: Extra = {}) {
   return { units, policies, diagnostics }
 }
 
-/** Відмови як [хто кличе, кого кличуть, чим є той, кого кличуть]. */
+/** Відмови як [хто кличе, кого кличуть]. */
 const seen = (diagnostics: readonly Diagnostic[]) =>
-  diagnostics.map((d) => [d.params?.unit, d.params?.function, d.params?.target])
+  diagnostics.map((d) => [d.params?.unit, d.params?.function])
 
 const calls = (sql: string, extra?: Extra) =>
   seen(judge(sql, extra).diagnostics)
@@ -152,7 +151,8 @@ describe("checkClosedFunctionCalls: every class of SQL units", () => {
       caller: "the movement query into Stock",
     },
     policy: { sql: READ_POLICY(undefined, { name: "docs_write" }) },
-    grant: { sql: "GRANT EXECUTE ON FUNCTION sets.f() TO simetra_user;" },
+    // `GRANT` на сусіда відкрив би схему.
+    grant: { sql: "REVOKE EXECUTE ON FUNCTION sets.f() FROM PUBLIC;" },
     defaultPrivileges: {
       sql: "ALTER DEFAULT PRIVILEGES IN SCHEMA sets REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;",
     },
@@ -164,16 +164,29 @@ describe("checkClosedFunctionCalls: every class of SQL units", () => {
     functionSettings: { sql: "ALTER FUNCTION sets.f() SET TimeZone = 'UTC';" },
   }
 
-  it.each(SQL_UNIT_CLASSES)("%s", (cls) => {
-    const { sql, caller, objects } = CASES[cls]
-    const { units, policies, diagnostics } = judge(BASE + sql, { objects })
+  const CALLEES = ["f", "h"] as const
+  it.each(
+    SQL_UNIT_CLASSES.flatMap((cls) => CALLEES.map((callee) => [cls, callee]))
+  )("%s calls sets.%s", (cls, callee) => {
+    const row = CASES[cls as SqlUnitClass]
+    const { caller } = row
+    // Сусід `sets.h` функцією політики не є: правило дивиться лише на схему.
+    const to = (text: string) => text.replaceAll("sets.f(", `sets.${callee}(`)
+    const sql = to(row.sql).replace("SFUNC = sets.f", `SFUNC = sets.${callee}`)
+    const objects = row.objects?.map((o) => ({
+      ...o,
+      movementBlocks: o.movementBlocks?.map((b) => ({ ...b, sql: to(b.sql) })),
+    }))
+    const { units, policies, diagnostics } = judge(BASE + HELPER + sql, {
+      objects,
+    })
     if (objects === undefined)
-      expect(units.slice(2).map((u) => u.class)).toContain(cls)
+      expect(units.slice(3).map((u) => u.class)).toContain(cls)
     expect(policies.functions.map((f) => f.unit.identity)).toEqual([
       "function:sets.f()",
     ])
     expect(seen(diagnostics)).toEqual(
-      caller === undefined ? [] : [[caller, "sets.f", "policy"]]
+      caller === undefined ? [] : [[caller, `sets.${callee}`]]
     )
   })
 })
@@ -220,16 +233,8 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
       sql: "CREATE DOMAIN public.d AS uuid CHECK (VALUE = sets.f());",
       caller: "domain:public.d",
     },
-    {
-      name: "a function in the same schema",
-      sql: routine("SELECT sets.f()", {
-        name: "sets.w",
-        options: `SECURITY DEFINER ${EMPTY_PATH}`,
-      }),
-      caller: "function:sets.w()",
-    },
   ])("refuses $name", ({ sql, caller = W }) => {
-    expect(calls(BASE + sql)).toEqual([[caller, "sets.f", "policy"]])
+    expect(calls(BASE + sql)).toEqual([[caller, "sets.f"]])
   })
 
   it.each([
@@ -245,7 +250,7 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
   ])("refuses the aggregate component %s", (options) => {
     expect(
       calls(`${BASE}CREATE AGGREGATE public.a(uuid) (${options});`)
-    ).toEqual([["aggregate:public.a(uuid)", "sets.f", "policy"]])
+    ).toEqual([["aggregate:public.a(uuid)", "sets.f"]])
   })
 
   it("refuses an aggregate component written as a string", () => {
@@ -253,7 +258,7 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
       calls(
         `${NOW}CREATE AGGREGATE public.a(uuid) (SFUNC = 'now', STYPE = uuid);`
       )
-    ).toEqual([["aggregate:public.a(uuid)", "sets.now", "policy"]])
+    ).toEqual([["aggregate:public.a(uuid)", "sets.now"]])
   })
 
   // Прийнята функція параметрів не має, тож записом `x.f` кличуть лише
@@ -273,8 +278,8 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
       }) +
       routine(body, { name: "public.shut" })
     expect(calls(sql)).toEqual([
-      ["view:public.v", "sets.g", "policy"],
-      ["function:public.open()", "sets.g", "policy"],
+      ["view:public.v", "sets.g"],
+      ["function:public.open()", "sets.g"],
     ])
   })
 
@@ -300,9 +305,9 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
           "CREATE VIEW public.v AS SELECT now() AS n, pg_catalog.now() AS m;\n"
       )
     ).toEqual([
-      ["function:public.named()", "sets.now", "policy"],
-      ["function:public.altered()", "sets.now", "policy"],
-      ["view:public.v", "sets.now", "policy"],
+      ["function:public.named()", "sets.now"],
+      ["function:public.altered()", "sets.now"],
+      ["view:public.v", "sets.now"],
     ])
   })
 
@@ -319,7 +324,7 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
       sql: "CREATE FUNCTION public.w() RETURNS timestamptz LANGUAGE sql SET search_path = sets, pg_catalog BEGIN ATOMIC SELECT now(); END;",
     },
   ])("refuses a name shared with a builtin in $name", ({ sql, caller = W }) => {
-    expect(calls(NOW + sql)).toEqual([[caller, "sets.now", "policy"]])
+    expect(calls(NOW + sql)).toEqual([[caller, "sets.now"]])
   })
 
   it("names the builtin only where an unqualified name matched it", () => {
@@ -345,7 +350,7 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
       calls(
         `${BASE}ALTER PUBLICATION p ADD TABLE public.docs WHERE (id IN (SELECT f()));`
       )
-    ).toEqual([["publication:p:add:public.docs", "sets.f", "policy"]])
+    ).toEqual([["publication:p:add:public.docs", "sets.f"]])
   })
 
   it("names each called function once per caller", () => {
@@ -357,8 +362,8 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
           routine("SELECT sets.f() UNION SELECT sets.g() UNION SELECT sets.f()")
       )
     ).toEqual([
-      [W, "sets.f", "policy"],
-      [W, "sets.g", "policy"],
+      [W, "sets.f"],
+      [W, "sets.g"],
     ])
   })
 })
@@ -367,135 +372,149 @@ describe("checkClosedFunctionCalls: who may call", () => {
   const VOLATILE = POLICY_SHELL.replace("STABLE", "VOLATILE")
   const G_READ = READ_POLICY(undefined, { name: "g_read", fn: "g" })
   const CALLS_F = ["d.id IN (SELECT sets.f())"]
+  const CALLS_H = ["d.id IN (SELECT sets.h())"]
+  const by = (name: string, body: string, security = "") =>
+    routine(body, { name, options: `${security} ${EMPTY_PATH}` })
 
-  it("another policy function, accepted or refused, may call", () => {
-    for (const shell of [POLICY_SHELL, VOLATILE])
-      expect(
-        calls(
-          BASE + POLICY_FUNCTION({ name: "g", shell, where: CALLS_F }) + G_READ
-        )
-      ).toEqual([])
+  it.each<{ name: string; sql: string }>([
+    {
+      name: "a policy function calls another one",
+      sql: BASE + POLICY_FUNCTION({ name: "g", where: CALLS_F }) + G_READ,
+    },
+    {
+      name: "a refused policy function calls another one",
+      sql:
+        BASE +
+        POLICY_FUNCTION({ name: "g", shell: VOLATILE, where: CALLS_F }) +
+        G_READ,
+    },
+    {
+      name: "a neighbour calls a policy function",
+      sql: BASE + by("sets.w", "SELECT sets.f()"),
+    },
+    {
+      name: "a definer neighbour calls a policy function",
+      sql: BASE + by("sets.w", "SELECT sets.f()", "SECURITY DEFINER"),
+    },
+    {
+      name: "a policy function calls a neighbour",
+      sql: POLICY_FUNCTION({ where: CALLS_H }) + READ_POLICY() + HELPER,
+    },
+    {
+      name: "a neighbour calls a neighbour",
+      sql: BASE + HELPER + by("sets.w", "SELECT sets.h()"),
+    },
+  ])("allowed: $name of the same closed schema", ({ sql }) => {
+    const { policies, diagnostics } = judge(sql)
+    expect([...policies.closedSchemas]).toEqual(["sets"])
+    expect(seen(diagnostics)).toEqual([])
   })
 
-  it("a refused policy function is as closed as an accepted one", () => {
+  // `more` — друга закрита схема: власна функція політики й сусід.
+  it("refuses a function of another closed schema, a policy function too", () => {
+    const { policies, diagnostics } = judge(
+      BASE +
+        HELPER +
+        POLICY_FUNCTION({ name: "g", where: [...CALLS_F, ...CALLS_H] }).replace(
+          "FUNCTION sets.g",
+          "FUNCTION more.g"
+        ) +
+        G_READ.replace("sets.g", "more.g") +
+        by("more.w", "SELECT sets.h()", "SECURITY DEFINER")
+    )
+    expect([...policies.closedSchemas].sort()).toEqual(["more", "sets"])
+    expect(seen(diagnostics)).toEqual([
+      ["function:more.g()", "sets.f"],
+      ["function:more.g()", "sets.h"],
+      ["function:more.w()", "sets.h"],
+    ])
+  })
+
+  it("refuses a view, a trigger and a procedure of the same schema", () => {
+    expect(
+      calls(
+        BASE +
+          "CREATE VIEW sets.v AS SELECT sets.f() AS id;\n" +
+          `CREATE PROCEDURE sets.p() LANGUAGE plpgsql ${EMPTY_PATH} AS $$ BEGIN PERFORM sets.f(); END $$;\n` +
+          "CREATE TRIGGER t BEFORE INSERT ON sets.x FOR EACH ROW EXECUTE FUNCTION sets.f();"
+      )
+    ).toEqual([
+      ["view:sets.v", "sets.f"],
+      ["procedure:sets.p()", "sets.f"],
+      ["trigger:sets.x.t", "sets.f"],
+    ])
+  })
+
+  it("closes the schema of a policy function refused for its form", () => {
     const { policies, diagnostics } = judge(
       POLICY_FUNCTION({ shell: VOLATILE }) +
         READ_POLICY() +
-        "CREATE VIEW public.v AS SELECT sets.f() AS id;"
+        HELPER +
+        "CREATE VIEW public.v AS SELECT sets.f() AS f, sets.h() AS h;"
     )
     expect(policies.refused.map((r) => r.identity)).toEqual([
       "function:sets.f()",
     ])
-    expect(seen(diagnostics)).toEqual([["view:public.v", "sets.f", "policy"]])
+    expect(seen(diagnostics)).toEqual([
+      ["view:public.v", "sets.f"],
+      ["view:public.v", "sets.h"],
+    ])
   })
 
-  // Функція значень виміру — інша форма платформи: політика кличе її
-  // помилково, тож ні закритою, ні дозволеним викликачем вона не стає.
-  it("a values function of a dimension is neither closed nor a caller", () => {
+  // Схему відкрито: сусід вільний, а функцію політики судять одразу, щоб
+  // після перенесення її в закриту схему не було другої хвилі помилок.
+  it("judges only the policy function of an open schema", () => {
+    expect(
+      calls(
+        BASE +
+          HELPER +
+          "GRANT USAGE ON SCHEMA sets TO simetra_user;\n" +
+          routine("SELECT sets.f() UNION SELECT sets.h()")
+      )
+    ).toEqual([[W, "sets.f"]])
+  })
+
+  // Ім'я збігається з сусідом закритої схеми: судить схема, яку названо.
+  it("does not judge a schema that holds no policy function", () => {
+    const other = routine("SELECT NULL::uuid", { name: "tools.h" })
+    expect(calls(BASE + HELPER + other + routine("SELECT tools.h()"))).toEqual(
+      []
+    )
+  })
+
+  it("closes a procedure and an aggregate of the schema too", () => {
+    expect(
+      calls(
+        BASE +
+          `CREATE PROCEDURE sets.p() LANGUAGE sql ${EMPTY_PATH} AS $$ SELECT 1 $$;\n` +
+          "CREATE AGGREGATE sets.a(uuid) (SFUNC = public.s, STYPE = uuid);\n" +
+          `CREATE PROCEDURE public.q() LANGUAGE plpgsql ${EMPTY_PATH} AS $$ BEGIN CALL sets.p(); END $$;\n` +
+          "CREATE VIEW public.v AS SELECT sets.a(d.id) AS id FROM public.docs d;"
+      )
+    ).toEqual([
+      ["procedure:public.q()", "sets.p"],
+      ["view:public.v", "sets.a"],
+    ])
+  })
+
+  // Функція значень виміру функцією політики не стає, тож своєї схеми не
+  // закриває, а в чужій закритій — викликач, як кожна інша функція.
+  it("a values function of a dimension does not close its schema", () => {
     const forms: PlatformFormSource[] = [
-      { function: { schema: "sets", name: "g" }, form: "dimension" },
+      { function: { schema: "dims", name: "g" }, form: "dimension" },
     ]
     expect(
       calls(
         BASE +
-          POLICY_FUNCTION({ name: "g", where: CALLS_F }) +
-          G_READ +
-          "CREATE VIEW public.v AS SELECT sets.g() AS id;",
+          POLICY_FUNCTION({ name: "g", where: CALLS_F }).replace(
+            "FUNCTION sets.g",
+            "FUNCTION dims.g"
+          ) +
+          G_READ.replace("sets.g", "dims.g") +
+          "CREATE VIEW public.v AS SELECT dims.g() AS id;",
         { forms }
       )
-    ).toEqual([["function:sets.g()", "sets.f", "policy"]])
-  })
-})
-
-describe("checkClosedFunctionCalls: a caller without USAGE", () => {
-  const CALL = "SELECT sets.h()"
-
-  it.each<{ name: string; sql: string; caller?: string }>([
-    { name: "an invoker function", sql: routine(CALL) },
-    {
-      name: "an invoker procedure",
-      sql: `CREATE PROCEDURE public.p() LANGUAGE plpgsql ${EMPTY_PATH} AS $$ BEGIN PERFORM sets.h(); END $$;`,
-      caller: "procedure:public.p()",
-    },
-    {
-      name: "a definer function made SECURITY INVOKER by ALTER",
-      sql: `${routine(CALL, { options: `SECURITY DEFINER ${EMPTY_PATH}` })}ALTER FUNCTION public.w() SECURITY INVOKER;`,
-    },
-    {
-      name: "a function that ALTER makes both DEFINER and INVOKER",
-      sql: `${routine(CALL)}ALTER FUNCTION public.w() SECURITY DEFINER;\nALTER FUNCTION public.w() SECURITY INVOKER;`,
-    },
-    {
-      name: "an invoker trigger function",
-      sql: routine("BEGIN PERFORM sets.h(); RETURN NEW; END", {
-        language: "plpgsql",
-        returns: "trigger",
-      }),
-    },
-  ])("refuses the call of a helper from $name", ({ sql, caller = W }) => {
-    expect(calls(BASE + HELPER + sql)).toEqual([[caller, "sets.h", "helper"]])
-  })
-
-  it.each<{ name: string; sql: string }>([
-    {
-      name: "a definer function",
-      sql: routine(CALL, { options: `SECURITY DEFINER ${EMPTY_PATH}` }),
-    },
-    {
-      name: "a function made SECURITY DEFINER by ALTER",
-      sql: `${routine(CALL)}ALTER FUNCTION public.w() SECURITY DEFINER;`,
-    },
-    {
-      name: "a function of the same schema",
-      sql: routine(CALL, { name: "sets.w" }),
-    },
-    { name: "a view", sql: `CREATE VIEW public.v AS ${CALL} AS id;` },
-    // Ім'я зв'язано під час створення: схеми викликач уже не називає.
-    {
-      name: "BEGIN ATOMIC of an invoker function",
-      sql: `CREATE FUNCTION public.w() RETURNS uuid LANGUAGE sql ${EMPTY_PATH} BEGIN ATOMIC ${CALL}; END;`,
-    },
-    {
-      name: "the default of a parameter of an invoker function",
-      sql: `CREATE FUNCTION public.w(p uuid DEFAULT sets.h()) RETURNS uuid LANGUAGE sql ${EMPTY_PATH} AS $$ SELECT p $$;`,
-    },
-  ])("lets $name call a helper", ({ sql }) => {
-    expect(calls(BASE + HELPER + sql)).toEqual([])
-  })
-
-  it("does not judge a schema that is open or holds no policy function", () => {
-    const open = "GRANT USAGE ON SCHEMA sets TO simetra_user;\n"
-    const other = routine("SELECT NULL::uuid", { name: "tools.h" })
-    expect(calls(BASE + HELPER + open + routine(CALL))).toEqual([])
-    expect(calls(BASE + other + routine("SELECT tools.h()"))).toEqual([])
-  })
-
-  it("closes the schema of a policy function refused for its form", () => {
-    expect(
-      calls(
-        POLICY_FUNCTION({ shell: POLICY_SHELL.replace("STABLE", "VOLATILE") }) +
-          READ_POLICY() +
-          HELPER +
-          routine(CALL)
-      )
-    ).toEqual([[W, "sets.h", "helper"]])
-  })
-
-  // Порада про SECURITY DEFINER відкрила б функцію політики, тож вона перша.
-  it("names a policy function as such, also for an invoker trigger function", () => {
-    expect(
-      calls(
-        BASE +
-          HELPER +
-          routine("BEGIN PERFORM sets.f(), sets.h(); RETURN NEW; END", {
-            language: "plpgsql",
-            returns: "trigger",
-          })
-      )
-    ).toEqual([
-      [W, "sets.f", "policy"],
-      [W, "sets.h", "helper"],
-    ])
+    ).toEqual([["function:dims.g()", "sets.f"]])
   })
 })
 
@@ -645,68 +664,19 @@ describe("closed function calls in a compile", () => {
     ).toEqual([["sql.closed-function-call", "documents/Sale/Sale.sql", 1]])
   })
 
-  // Зв'язане ім'я схема вже не захищає: подання чи тригер виконує допоміжну
-  // definer-функцію й для ролі без `USAGE`. Її тримає суддя definer-функцій,
-  // який винятку для закритої схеми не робить.
-  const DEFINER_HELPER = routine("SELECT d.id FROM public.docs d LIMIT 1", {
-    name: "sets.h",
-    returns: "uuid",
-    options: `STABLE SECURITY DEFINER ${EMPTY_PATH}`,
-  })
-  const DOCS_CHECK = { checks: [{ name: "c", expression: "sets.h() <> id" }] }
-  it.each<{ name: string; sql?: string; field?: Record<string, unknown> }>([
-    { name: "called by nothing" },
-    {
-      name: "called by a view",
-      sql: "CREATE VIEW public.v WITH (security_invoker = true) AS SELECT sets.h() AS id;\n",
-    },
-    {
-      name: "called by a trigger",
-      sql:
-        routine("BEGIN RETURN NEW; END", {
-          name: "public.t",
-          language: "plpgsql",
-          returns: "trigger",
-          options: `VOLATILE ${EMPTY_PATH}`,
-        }) +
-        "CREATE TRIGGER t BEFORE INSERT ON public.docs FOR EACH ROW WHEN (NEW.id = sets.h()) EXECUTE FUNCTION public.t();\n",
-    },
-    { name: "called by CHECK of an adopted table", field: DOCS_CHECK },
-    // Роль запиту кличе функцію зі своїми правами, а та — допоміжну.
-    {
-      name: "called by BEGIN ATOMIC of an invoker function",
-      sql: `CREATE FUNCTION public.w() RETURNS uuid LANGUAGE sql STABLE ${EMPTY_PATH} BEGIN ATOMIC SELECT sets.h(); END;\n`,
-    },
-    {
-      name: "called by the default of a parameter of an invoker function",
-      sql: `CREATE FUNCTION public.w(p uuid DEFAULT sets.h()) RETURNS uuid LANGUAGE sql STABLE ${EMPTY_PATH} AS $$ SELECT p $$;\n`,
-    },
-  ])(
-    "refuses a definer helper of the closed schema that PUBLIC may execute, $name",
-    async ({ sql = "", field = {} }) => {
-      const { diagnostics } = await compiled(
-        DEFINER_HELPER + sql,
-        editDocs((table) => Object.assign(table, field))
-      )
-      expect(
-        errors(diagnostics).map((d) => [d.code, d.params?.function])
-      ).toEqual([["sql.definer-caller-unchecked", "sets.h"]])
-    }
-  )
-
-  it("warns of a view that reads past row level security through a helper of the closed schema", async () => {
+  // Винятку для закритої схеми суддя definer-функцій не робить: `PUBLIC` на
+  // сусідній definer-функції — помилка, хоч її ніхто й не кличе.
+  it("refuses a definer neighbour that PUBLIC may execute", async () => {
     const { diagnostics } = await compiled(
-      DEFINER_HELPER +
-        "REVOKE EXECUTE ON FUNCTION sets.h() FROM PUBLIC;\n" +
-        "CREATE VIEW public.v AS SELECT sets.h() AS id;\n" +
-        "GRANT SELECT ON TABLE public.v TO simetra_user;\n"
+      routine("SELECT d.id FROM public.docs d LIMIT 1", {
+        name: "sets.h",
+        returns: "uuid",
+        options: `STABLE SECURITY DEFINER ${EMPTY_PATH}`,
+      })
     )
-    expect(errors(diagnostics)).toEqual([])
     expect(
-      diagnostics
-        .filter((d) => d.code === "sql.definer-reads-rls")
-        .map((d) => [d.params?.object, d.params?.tables])
-    ).toEqual([["public.v", "public.docs"]])
+      errors(diagnostics).map((d) => [d.code, d.params?.function])
+    ).toEqual([["sql.definer-caller-unchecked", "sets.h"]])
   })
 
   // Одна причина — одна діагностика: виклик без схеми й текст, зібраний з
