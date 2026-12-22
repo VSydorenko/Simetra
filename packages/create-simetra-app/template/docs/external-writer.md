@@ -79,16 +79,20 @@ written only by commands, so a write grant on it is an error. A grant on a
 materialized view or a procedure is outside the form too and stays SQL debt: use
 a view or a function instead.
 
-A `SECURITY DEFINER` function runs past row level security, so it must check its
-caller: declare it in `<name>.functions.json` with the caller `user` and a
-`check`, then grant it to the login. Without the declaration the grant is
-`sql.definer-caller-unchecked`; on a function declared only for `command` or
-`anonymous` it is `sql.generated-grant`.
+A `SECURITY DEFINER` function runs as its owner, past row level security. You may
+grant one to the login by name when nobody else can execute it: revoke `EXECUTE`
+from `PUBLIC` and from each API role. If the function reads a table under row
+level security, `compile` warns with `sql.definer-reads-rls`. **Checking the
+caller inside such a function is the responsibility of the application.** Where
+the grants and policies of the login are enough, as in most reads, prefer
+`SECURITY INVOKER`.
 
-A `check` names an object that has a rights contract, and a `CustomTable` has
-none. Make a function over adopted tables `SECURITY INVOKER`: the grants and
-policies of the login then apply. Or promote the table first. Do not name an
-unrelated object in `check`: it checks nothing.
+- If `PUBLIC`, an API role or the command role can execute it too, it is an
+  error (`sql.definer-caller-unchecked`).
+- A function declared in `<name>.functions.json` accepts the grant only with the
+  caller `user` and a `check`; otherwise it is `sql.generated-grant`. A `check`
+  names an object that has a rights contract, and a `CustomTable` has none. Do
+  not name an unrelated object in `check`: it checks nothing.
 
 ### What the platform derives
 
@@ -111,7 +115,8 @@ cluster-level objects belong to the operator.
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `plan.role-missing`              | A role that the desired SQL names does not exist on the target.  Run `simetra roles` for a provider API role; the operator script creates any other login. |
 | `sql.debt-grows`                 | The grant is outside the declared form: name the object with its schema, one of the objects and privileges in "What the project declares".           |
-| `sql.definer-caller-unchecked`   | The login may execute a `SECURITY DEFINER` function that names no check of its caller. Declare it with the caller `user` and a `check`; over a `CustomTable` make it `SECURITY INVOKER`. |
+| `sql.definer-caller-unchecked`   | `PUBLIC`, an API role or the command role can execute an undeclared `SECURITY DEFINER` function. Revoke `EXECUTE` from them, or declare the function.  |
+| `sql.definer-reads-rls`          | A warning: the login reads a table under row level security as the owner of the function or view. Make sure that is what you want.                  |
 | `sql.policy-helper-correlated`   | Reason `policyRoles`: the login is in `TO` of a policy but does not read the table of the policy function itself.                                  |
 | `sql.statement-not-allowed`      | `GRANT`/`REVOKE`/`COMMENT` on a database or another cluster-level object in a `.sql` file (detail `clusterObject`). Move `GRANT CONNECT` into the operator script. |
 | `engine.shadow-load-failed`      | No longer expected for a missing role: `plan.role-missing` comes before the shadow.                                                                 |

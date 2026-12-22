@@ -1349,6 +1349,24 @@ describe("promoteObject: debt that writes the promoted table (Rule 4, спека
     ])
   })
 
+  // ADR-0160: definer-функція з грантом лише зовнішній ролі компілюється з
+  // попередженням, але промоція її запису мовчки не забирає.
+  it("refuses a definer function that writes it and is granted only to an external role", async () => {
+    const files = await taskNotes({
+      [SHARED]: `CREATE FUNCTION public.add_note() RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$ INSERT INTO ${table} (id) VALUES (NULL) $$;
+REVOKE EXECUTE ON FUNCTION public.add_note() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.add_note() TO app_bridge;
+`,
+    })
+    const { result } = await promoted(files, taskNoteMapping())
+    expect(result.ok).toBe(false)
+    expect(
+      result.diagnostics
+        .filter((d) => d.code === "promote.debt-writes-table")
+        .map((d) => d.params?.identity)
+    ).toEqual(["function:public.add_note()"])
+  })
+
   it("does not refuse a function that only reads it", async () => {
     const files = await taskNotes({
       [SHARED]: `CREATE FUNCTION public.note_count() RETURNS bigint LANGUAGE sql STABLE AS $$ SELECT count(*) FROM ${table} $$;\n`,

@@ -71,9 +71,10 @@ export type DefinerReadsForm = "function" | "view" | "materializedView"
  * функція в будь-якій одиниці SQL застосунку, борг включно, — помилка
  * `sql.definer-caller-unchecked` незалежно від того, що вона читає. Роль
  * команд діє від імені користувача, тож рахується теж, за тим самим правилом
- * `privilegedRoles`, що й ролі API: через `PUBLIC` чи явний грант. Так само
- * рахується зовнішня роль, якій дано грант (ADR-0160): claims вона ставить
- * сама, тож неперевірений викликач там не безпечніший.
+ * `privilegedRoles`, що й ролі API: через `PUBLIC` чи явний грант.
+ * Зовнішня роль помилки не дає (ADR-0160): claims вона ставить сама, тож
+ * перевірка викликача її не зупиняє, а поіменний грант і є оголошенням
+ * застосунку. Функція, відкрита лише їй, — попередження Р30.
  * Недекларовану функцію модуля виду правило не судить: її `EXECUTE` виводить
  * платформа з порожніми призначеннями. Агрегат над definer-складовою судиться
  * завжди: його `EXECUTE` декларація складової не обмежує. Задекларовану
@@ -133,12 +134,15 @@ export function checkDefinerReads(
         [
           ...apiRoles,
           ...(form === "function" && commandRole !== null ? [commandRole] : []),
-          ...externalGrantees(targetOf(unit), privilege, grants, adp),
         ],
         adp
       )
-      if (!privileged.some((role) => role !== PUBLIC)) continue
-      if (form === "function") {
+      const unchecked = privileged.some((role) => role !== PUBLIC)
+      const external = externalGrantees(targetOf(unit), privilege, grants, adp)
+      if (!unchecked && external.length === 0) continue
+      if (form !== "function" || !unchecked)
+        privileged = [...privileged, ...external]
+      else {
         // Функцію, яку кличе дослівна політика не у формі функції політики,
         // ремонтує `sql.policy-helper-correlated`: виправлення його знімає й
         // цю помилку (форма виводить `EXECUTE`, декларація без політики-

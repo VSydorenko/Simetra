@@ -947,12 +947,12 @@ before any database work: the claim must be present, `true` or `false`.
 
 A `SECURITY DEFINER` function runs as its owner, the applying role, which
 bypasses row-level security (`FORCE ROW LEVEL SECURITY` does not stop it).
-One that a role of the API, an external role (or `PUBLIC`) may `EXECUTE` fails `compile` with
+One that a role of the API (or `PUBLIC`) may `EXECUTE` fails `compile` with
 `sql.definer-caller-unchecked` in any `.sql` file, SQL debt included, whatever
 it reads, until it names the check of its caller. Two ways out: link it to a
 scope kind as its set function (or to an access dimension as its values
-function), or declare its signature with the named check (an external role
-needs the caller `user` and a `check`). After `introspect`
+function), or declare its signature with the named check. A function open
+by name only to an external role is a warning (`sql.definer-reads-rls`). After `introspect`
 from scratch, set functions come back unlinked and fail this way until you
 link them.
 

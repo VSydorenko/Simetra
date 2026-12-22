@@ -542,20 +542,24 @@ export async function declareFunctions(
       plpgsql
     )
     const sqlPath = input.functionPaths.get(unit.identity)
-    // Декларація з `user` і `check`: наявна або та, яку напише ця генерація
-    const callerChecked =
-      count === 1 &&
-      (input.described.has(unit.identity)
-        ? kept.get(tupleKey(schema, name))?.checked === true
-        : unit.class === "function" &&
-          sqlPath !== undefined &&
-          shell === undefined &&
-          args !== undefined &&
-          derivedCallers(named[0]!).callers.includes("user"))
+    // Без декларації грант зовнішній ролі лишається дослівним оголошенням
+    // (ADR-0160). З декларацією, наявною чи тією, яку напише ця генерація,
+    // тека відтворює його лише за викликача `user` і `check`
+    const acl = derivedCallers(named[0]!)
+    const keptDeclaration = kept.get(tupleKey(schema, name))
+    const reproducible = input.described.has(unit.identity)
+      ? keptDeclaration === undefined || keptDeclaration.checked
+      : count !== 1 ||
+        unit.class !== "function" ||
+        sqlPath === undefined ||
+        shell !== undefined ||
+        (args === undefined
+          ? acl.callers.length === 0 && acl.anonymous.length === 0
+          : acl.callers.includes("user"))
     for (const fact of firstOfName ? named : [])
       foreign(fact, (role) =>
         policy === undefined
-          ? callerChecked && isExternalRole(role)
+          ? reproducible && isExternalRole(role)
           : policy.externalRoles.includes(role)
       )
     if (policy !== undefined) {

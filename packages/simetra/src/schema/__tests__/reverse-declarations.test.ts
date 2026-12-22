@@ -642,12 +642,6 @@ describe("the ACL of a definer function", () => {
     reason: RegExp
   }[] = [
     {
-      name: "a role of the application",
-      fact: { grants: ["app_reader"] },
-      role: "app_reader",
-      reason: /not a role of the provider profile/,
-    },
-    {
       name: "the signal consumer role",
       fact: { grants: [PLATFORM_ROLES.signalConsumer] },
       role: PLATFORM_ROLES.signalConsumer,
@@ -689,10 +683,56 @@ describe("the ACL of a definer function", () => {
   )
 })
 
-// ADR-0160: тека відтворює `EXECUTE` зовнішньої ролі лише на функції з
-// викликачем `user` і `check`; грант лишається дослівним, а не губиться з
-// рештою грантів задекларованої функції.
+// ADR-0160: грант зовнішній ролі — дослівне оголошення. Функція без декларації
+// його несе, задекларована — лише з викликачем `user` і `check`; губитися з
+// рештою грантів задекларованої функції він не сміє.
 describe("EXECUTE of an external role on a declared function", () => {
+  it("a function open only to it gets no declaration, the grant stays and compiles", async () => {
+    const result = await reverseGenerate(
+      model(
+        [
+          rpc("rpc", "NULL;"),
+          "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;",
+          "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO app_bridge;",
+        ].join("\n")
+      ),
+      options(
+        FOLDER(),
+        facts(
+          fact("rpc", {
+            grants: ["app_bridge"],
+            identityArguments: "p_id uuid",
+          })
+        )
+      )
+    )
+    expect(errorsOf(result)).toEqual([])
+    expect(
+      [...result.files.keys()].filter((f) => f.endsWith(".functions.json"))
+    ).toEqual([])
+    expect([...result.files.values()].join("\n")).toContain(
+      "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO app_bridge"
+    )
+    expect(
+      (await compile(result.files)).diagnostics.filter(
+        (d) => d.severity === "error"
+      )
+    ).toEqual([])
+  })
+
+  it("a guarded function without the user caller cannot carry it: introspect.definer-foreign-grant", async () => {
+    const result = await reverseGenerate(
+      model(guarded("rpc")),
+      options(FOLDER(), facts(fact("rpc", { grants: ["app_bridge"] })))
+    )
+    expect(
+      result.diagnostics
+        .filter((d) => d.code === "introspect.definer-foreign-grant")
+        .map((d) => d.params?.role)
+    ).toEqual(["app_bridge"])
+    expect(result.changes).toEqual([])
+  })
+
   it("the grant survives adoption and the folder compiles without a grant error", async () => {
     const sql = [
       guarded("rpc"),
@@ -968,7 +1008,7 @@ describe("an overloaded definer function", () => {
         FOLDER(),
         facts(
           fact("rpc", first),
-          fact("rpc", { ...second, grants: ["app_reader"] })
+          fact("rpc", { ...second, grants: [PLATFORM_ROLES.signalConsumer] })
         )
       )
     )
@@ -976,7 +1016,9 @@ describe("an overloaded definer function", () => {
       result.diagnostics
         .filter((d) => d.code === "introspect.definer-foreign-grant")
         .map((d) => [d.params?.function, d.params?.role])
-    ).toEqual([["public.rpc(p_id uuid, p_other uuid)", "app_reader"]])
+    ).toEqual([
+      ["public.rpc(p_id uuid, p_other uuid)", PLATFORM_ROLES.signalConsumer],
+    ])
     expect(result.changes).toEqual([])
   })
 

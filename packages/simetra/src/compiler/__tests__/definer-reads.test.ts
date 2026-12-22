@@ -121,18 +121,60 @@ async function compiled(sql: Record<string, string>, layers: Layer[] = []) {
 // будь-якій одиниці SQL застосунку, борг включно, незалежно від того, що вона
 // читає; попередження Р30 її не дублює.
 describe("checkDefinerReads: SECURITY DEFINER functions", () => {
-  // ADR-0160: claims зовнішня роль ставить сама, тож неперевірений викликач
-  // для неї — та сама помилка, що й для ролі API.
-  it("a function granted only to an external role", async () => {
+  // ADR-0160: claims зовнішня роль ставить сама, тож перевірка викликача її не
+  // зупиняє: поіменний грант лише їй — оголошення з попередженням. Будь-який
+  // доступ ролі API чи `PUBLIC` поруч лишає помилку.
+  const BRIDGE = grants(`GRANT EXECUTE ON FUNCTION ${RPC}() TO`, ["app_bridge"])
+
+  it("a function granted only to an external role warns", async () => {
     const result = await compiled({
-      [RPC_FILE]:
-        countTask() +
-        revokeExecute(...ALL) +
-        grants(`GRANT EXECUTE ON FUNCTION ${RPC}() TO`, ["app_bridge"]),
+      [RPC_FILE]: countTask() + revokeExecute(...ALL) + BRIDGE,
     })
     expect(brief(result.diagnostics, CODES)).toEqual([
-      refused(RPC, "app_bridge"),
+      warned(RPC, { roles: "app_bridge" }),
     ])
+  })
+
+  it.each([
+    {
+      name: "the default EXECUTE of PUBLIC",
+      sql: BRIDGE,
+      roles: EVERY_CALLER,
+    },
+    {
+      name: "a grant to the user role",
+      sql:
+        revokeExecute(...ALL) +
+        BRIDGE +
+        grants(`GRANT EXECUTE ON FUNCTION ${RPC}() TO`, [API.user]),
+      roles: API.user,
+    },
+    {
+      name: "a grant to the command role",
+      sql:
+        revokeExecute(...ALL) +
+        BRIDGE +
+        grants(`GRANT EXECUTE ON FUNCTION ${RPC}() TO`, [COMMAND]),
+      roles: COMMAND,
+    },
+  ])("beside an external role $name stays an error", async ({ sql, roles }) => {
+    const result = await compiled({ [RPC_FILE]: countTask() + sql })
+    expect(brief(result.diagnostics, CODES)).toEqual([refused(RPC, roles)])
+  })
+
+  // Грант зовнішній ролі не послаблює Правила 1: таблицю виду пишуть команди.
+  it("a function granted only to an external role that writes a table of a kind is an error", async () => {
+    const result = await compiled({
+      [RPC_FILE]:
+        `CREATE FUNCTION ${RPC}() RETURNS bigint LANGUAGE sql VOLATILE ${CLOSED} AS $$ DELETE FROM ${TASK}; SELECT 1::bigint $$;\n` +
+        revokeExecute(...ALL) +
+        BRIDGE,
+    })
+    expect(
+      result.diagnostics
+        .filter((d) => d.severity === "error")
+        .map((d) => [d.code, d.params?.form, d.params?.table])
+    ).toEqual([["sql.kind-table-verbatim", "functionBody", TASK]])
   })
 
   it("a view granted only to an external role warns", async () => {
