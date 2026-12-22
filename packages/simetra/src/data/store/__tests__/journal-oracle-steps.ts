@@ -61,7 +61,8 @@ export type Step =
       value: unknown
       base: BaseMode
     }
-  | { t: "fields"; k: number; values: Values }
+  /** `row` — the field whose base is the confirmed value under its edit (`BaseMode`); the others go `shown`. */
+  | { t: "fields"; k: number; values: Values; row?: Field }
   | { t: "command"; k: number; values: Values; version: "shown" | "first" }
   | { t: "line"; line: number; field: LineField; value: unknown }
   /** `markDeletion` of the key (`journal-oracle-mark.ts`): a call without field cells. */
@@ -135,11 +136,22 @@ export const JOURNAL_ENTRIES: fc.WeightedArbitrary<Step>[] = [
   {
     weight: 2,
     arbitrary: fc
-      .tuple(anyKey, valueOf("title"), valueOf("notes"))
-      .map(([k, title, notes]): Step => ({
+      .tuple(
+        anyKey,
+        valueOf("title"),
+        valueOf("notes"),
+        fc.constantFrom<Field | undefined>(
+          undefined,
+          undefined,
+          "title",
+          "notes"
+        )
+      )
+      .map(([k, title, notes, row]): Step => ({
         t: "fields",
         k,
         values: { title, notes },
+        ...(row === undefined ? {} : { row }),
       })),
   },
   {
@@ -568,6 +580,30 @@ export const QUEUE_SEQUENCES = {
     f("title", "b"),
     f("title", "c"),
     ans("unavailable"),
+    ans("ok"),
+  ],
+  // Відповідь після `COMMIT` не зібралась: правку записано, база лишається.
+  appliedHead: [
+    ...reset,
+    f("title", "b"),
+    f("title", "c"),
+    ans("applied"),
+    ans("ok"),
+  ],
+  // Збіглась база лише одного з двох полів: не передають жодної.
+  oneBaseOff: [
+    ...reset,
+    { t: "fields", k: 0, values: { title: "b", notes: "y" } },
+    { t: "fields", k: 0, values: { title: "c", notes: "z" }, row: "notes" },
+    ans("failed"),
+    ans("ok"),
+  ],
+  // Ширша правка бере базу лише відмовленого поля, решту лишає.
+  handedWide: [
+    ...reset,
+    f("title", "b"),
+    { t: "fields", k: 0, values: { title: "c", notes: "y" } },
+    ans("failed"),
     ans("ok"),
   ],
   hook: [

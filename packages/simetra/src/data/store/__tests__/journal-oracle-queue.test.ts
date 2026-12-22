@@ -106,6 +106,26 @@ const EXPECTED: Readonly<Record<keyof typeof QUEUE_SEQUENCES, Expected>> = {
     server: { title: "a" },
     first: "unknown",
   },
+  appliedHead: {
+    outcomes: ["internal", "ok"],
+    bases: ["a", "b"],
+    server: { title: "c" },
+    first: "unknown",
+  },
+  oneBaseOff: {
+    outcomes: ["unavailable", "conflict"],
+    bases: ["a"],
+    server: { title: "a", notes: "body 1" },
+    first: "settled",
+    counts: ["leftOnSettle"],
+  },
+  handedWide: {
+    outcomes: ["unavailable", "ok"],
+    bases: ["a", "a"],
+    server: { title: "c", notes: "y" },
+    first: "settled",
+    counts: ["baseHanded", "leftOnSettle"],
+  },
   hook: {
     outcomes: ["ok", "conflict"],
     bases: ["a", "-"],

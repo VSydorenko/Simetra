@@ -133,6 +133,17 @@ describe("the facts both families of journal judges share", () => {
       expect([base(c), base(c, "notes")]).toEqual([["z"], ["y"]])
     })
 
+    it("is handed over for every field or for none: one base of two differs", () => {
+      const { facts, join, refuse, base } = world()
+      const refused = { title: "b", notes: "y" }
+      const next = { title: "c", notes: "z" }
+      const a = join(refused, { title: "a", notes: "x" }, "pending")
+      const c = join(next, { title: "b", notes: "q" })
+      refuse(a)
+      expect([base(c), base(c, "notes")]).toEqual([["b"], ["q"]])
+      expect(facts.leftFor(a)).toBe(true)
+    })
+
     it("goes only to the nearest newer edit, not to a later one from the same value", () => {
       const { join, refuse, base } = world()
       const a = join(title("b"), title("a"), "pending")

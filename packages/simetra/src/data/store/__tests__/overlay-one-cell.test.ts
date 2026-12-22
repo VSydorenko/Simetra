@@ -223,6 +223,24 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
     expect(t.server().title).toBe("t1")
   })
 
+  it.each([
+    { base: { title: "b", notes: "q" }, differs: "notes" },
+    { base: { title: "q", notes: "y" }, differs: "title" },
+  ])(
+    "one base of two differs from the refused value ($differs): no base is handed over, conflict, the server intact",
+    async ({ base }) => {
+      const t = await open(beforeWrite)
+      t.edit({ title: "b", notes: "y" })
+      t.edit({ title: "c", notes: "z" }, base)
+      await t.answer(BUSY)
+      await t.drain()
+      expect(t.status(0).state).toBe("settled")
+      expect(t.outcomes()).toEqual(["busy", "conflict"])
+      expect(t.bases()).toEqual([SEEDED])
+      expect(t.server()).toMatchObject(SEEDED)
+    }
+  )
+
   it("only the nearest newer edit takes the base, not a later one over the same value", async () => {
     const t = await open(beforeWrite)
     for (const title of ["b", "x", "b", "c"]) t.edit({ title })

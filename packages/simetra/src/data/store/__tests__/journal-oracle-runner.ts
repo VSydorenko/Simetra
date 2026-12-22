@@ -562,13 +562,16 @@ export async function createJournalRun(options: JournalRunOptions) {
       : shownVersion(k)
 
   /** `update` with `baseValues` on several fields (not autosave: no field actions). */
-  const fields = (k: Key, values: Values) =>
+  const fields = (k: Key, values: Values, row?: Field) =>
     update(
       "fields",
       k,
       values,
       Object.fromEntries(
-        Object.keys(values).map((f) => [f, baseOf(k, f, "shown")])
+        Object.keys(values).map((f) => [
+          f,
+          baseOf(k, f, f === row ? "row" : "shown"),
+        ])
       ),
       baseVersion(k, Object.keys(values))
     )
@@ -906,7 +909,7 @@ export async function createJournalRun(options: JournalRunOptions) {
         break
       }
       case "fields":
-        fields(KEYS[s.k % KEYS.length]!, s.values)
+        fields(KEYS[s.k % KEYS.length]!, s.values, s.row)
         break
       case "command":
         command(KEYS[s.k % KEYS.length]!, s.values, s.version)
