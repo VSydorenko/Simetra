@@ -514,6 +514,65 @@ describe("useRows", () => {
     expect(caught.length).toBe(1)
   })
 
+  // Вигляд відмовляє раніше за мапер; індекс вузла ненульовий, щоб шлях без
+  // нього був видимий.
+  it.each<[string, Omit<Parameters<typeof useRows>[0], "object">, string]>([
+    [
+      "where",
+      {
+        where: {
+          and: [
+            { attribute: "title", op: "isNull" },
+            { attribute: "nope", op: "isNull" },
+          ],
+        },
+      },
+      "where.and.1.attribute",
+    ],
+    [
+      "orderBy",
+      {
+        orderBy: [
+          { attribute: "title", direction: "asc" },
+          { attribute: "nope", direction: "asc" },
+        ],
+      },
+      "orderBy.1.attribute",
+    ],
+  ])(
+    "throws command.invalid for an unknown name in %s, without a request",
+    (_, input, path) => {
+      const { fake, runtime } = makeRuntime()
+      const Bad = () => {
+        useRows({ object: TASK, ...input })
+        return null
+      }
+      const quiet = console.error
+      console.error = () => {}
+      try {
+        expect(() =>
+          render(
+            createElement(DataRuntimeProvider, {
+              holder: createRuntimeHolder(runtime),
+              children: createElement(Bad),
+            })
+          )
+        ).toThrow(
+          expect.objectContaining({
+            error: {
+              code: "command.invalid",
+              path,
+              pathKind: "structural",
+            },
+          })
+        )
+      } finally {
+        console.error = quiet
+      }
+      expect(fake.log).toHaveLength(0)
+    }
+  )
+
   it("throws data.unknown-object in render for an unknown object", () => {
     const { runtime } = makeRuntime()
     const Bad = () => {
