@@ -1,6 +1,7 @@
 import {
   createElement,
   useCallback,
+  useId,
   useMemo,
   useRef,
   type KeyboardEvent,
@@ -9,11 +10,19 @@ import {
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
 import type { CatalogEntry, CatalogIndex, OrderBy } from "simetra/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
-import { FieldView, headerColumns, type FieldColumn } from "../fields"
-import { consequenceText } from "simetra/ui/model"
+import {
+  FieldView,
+  headerColumns,
+  isNumeric,
+  type FieldColumn,
+} from "../fields"
+import type { MessageKey } from "simetra/ui/model"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
-import { LIST_HEIGHT, ROW_HEIGHT, STATE_CELL_WIDTH } from "./geometry"
+import { Button } from "../primitives/button"
+import { EmptyState } from "../primitives/empty-state"
+import { Skeleton } from "../primitives/skeleton"
+import { LIST_HEIGHT } from "./geometry"
 import { viewMarkers } from "../view-markers"
 import { SelectionPanel } from "./selection-panel"
 import { StateCell } from "./state-cell"
@@ -84,6 +93,7 @@ export interface ListRowProps {
   columns: readonly FieldColumn[]
   catalog: CatalogIndex
   onOpen(key: string): void
+  /** «Remove» of a `removed` row. */
   onRemove(): void
 }
 
@@ -92,13 +102,9 @@ export function ListRow(props: ListRowProps): ReactElement {
   const { row } = props
   const { message } = useTexts()
   const state = row.state
-  const rowStyle = {
-    display: "flex",
-    alignItems: "center",
-    height: "100%",
-  }
   // `removed` і `hidden` — той самий слот без жодного значення: `hidden` —
-  // сховування правами, тож значення рядка не потрапляють навіть у DOM.
+  // сховування правами, тож значення рядка не потрапляють навіть у DOM, а
+  // комірка стану не дістає й коду відмови.
   if (row.state === "removed" || row.state === "hidden") {
     const cancelRemoved =
       row.state === "removed" &&
@@ -106,53 +112,47 @@ export function ListRow(props: ListRowProps): ReactElement {
       "cancel" in row.mutation
         ? row.mutation.cancel
         : undefined
+    const action = (key: MessageKey, run: () => void) =>
+      createElement(
+        Button,
+        {
+          onClick: run,
+        },
+        message(key)
+      )
     return createElement(
       "div",
-      { role: "row", style: rowStyle },
-      createElement(StateCell, { state }),
+      {
+        role: "row",
+        className: "simetra-list__row simetra-list__row--closed",
+      },
       row.state === "removed"
         ? createElement(
-            "button",
-            { type: "button", onClick: props.onRemove },
-            message("action.remove")
+            "span",
+            { role: "gridcell", className: "simetra-list__actions" },
+            action("action.remove", props.onRemove),
+            // «Скасувати» на `removed` — дія мутації рядка (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»): без неї
+            // невідправлена правка зникла б разом зі слотом.
+            cancelRemoved === undefined
+              ? null
+              : action("action.cancel", cancelRemoved)
           )
         : null,
-      // «Скасувати» на `removed` — дія мутації рядка (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»): без неї
-      // невідправлена правка зникла б разом зі слотом.
-      cancelRemoved !== undefined
-        ? createElement(
-            "button",
-            { type: "button", onClick: cancelRemoved },
-            message("action.cancel")
-          )
-        : null
+      createElement(StateCell, { state })
     )
   }
   const open = () => props.onOpen(row.key)
-  // Відмова запису: текст наслідку — у підказці комірки, код — лише в
-  // `data-error` (`docs/architecture/page-hosts.md` «Стан → показ → дії»).
-  const refusal =
-    row.state === "failed" ? consequenceText(row.mutation.error) : undefined
   return createElement(
     "div",
     {
       role: "row",
       tabIndex: 0,
-      style: { ...rowStyle, cursor: "pointer" },
+      className: "simetra-list__row",
       onClick: open,
       onKeyDown: (event: KeyboardEvent) => {
         if (event.key === "Enter") open()
       },
     },
-    createElement(StateCell, {
-      state,
-      title:
-        refusal === undefined
-          ? undefined
-          : message(refusal.key, refusal.params),
-      errorCode: refusal?.params.code,
-      stale: row.stale,
-    }),
     ...props.columns.map((column) => {
       const ref = column.attribute.ref
       const entry =
@@ -161,7 +161,12 @@ export function ListRow(props: ListRowProps): ReactElement {
           : undefined
       return createElement(
         "span",
-        { key: column.name, role: "gridcell", style: { flex: 1, minWidth: 0 } },
+        {
+          key: column.name,
+          role: "gridcell",
+          className: "simetra-list__cell",
+          "data-numeric": isNumeric(column.attribute) ? "" : undefined,
+        },
         createElement(FieldView, {
           attribute: column.attribute,
           value: row.values[column.name],
@@ -171,14 +176,26 @@ export function ListRow(props: ListRowProps): ReactElement {
               : { row: row.refs?.[column.name] ?? null, entry },
         })
       )
+    }),
+    createElement(StateCell, {
+      state,
+      errorCode: row.state === "failed" ? row.mutation.error.code : undefined,
+      stale: row.stale,
     })
   )
 }
 
+const NO_ROWS: readonly RowView[] = []
+
+const isProblem = (row: RowView) =>
+  row.state === "failed" || row.state === "conflict"
+
 /**
- * The standard list of an object (P4-D spec §5.1): the eager header columns
- * of the catalog, a state cell per row and the selection panel. A click or
- * `Enter` on a row opens its card; `removed` and `hidden` rows open nothing.
+ * The standard list of an object (P4-D spec §5.1): the title of the object, the
+ * selection panel, the eager header columns of the catalog and a state cell
+ * that ends each row. A click or `Enter` on a row opens its card; `removed` and
+ * `hidden` rows open nothing. In a narrow container a row has two lines of text
+ * and the height of the theme for that.
  * Needs `CatalogProvider`, `NavigationProvider` and `DataRuntimeProvider`.
  */
 export function ListHost(props: ListHostProps): ReactElement {
@@ -187,6 +204,7 @@ export function ListHost(props: ListHostProps): ReactElement {
   const catalog = useCatalogIndex()
   const navigation = useNavigation()
   const { message, title } = useTexts()
+  const titleId = useId()
   const columns = useMemo(() => headerColumns(entry), [entry])
   const query = useMemo(
     () => listQuery(entry, { orderBy: props.orderBy, include: props.include }),
@@ -204,64 +222,108 @@ export function ListHost(props: ListHostProps): ReactElement {
     (key: string) => navigation.openCard(object, key),
     [navigation, object]
   )
-  const rows = view.rows
+  // Виняток безпеки закриває рядки сам, а не лише покладається на порожній
+  // знімок ядра.
+  const rows = view.status === "purged" ? NO_ROWS : view.rows
+
+  // Порожньо — лише коли вибірку прочитано й рядків у ній немає. Судить стан
+  // хука, а не `data-view-state`: той зводить помилку й виняток безпеки до
+  // `ready`.
+  const isEmpty =
+    (view.status === "ready" || view.status === "refreshing") &&
+    rows.length === 0 &&
+    view.atStart !== false &&
+    view.atEnd !== false
   const body =
     view.status === "loading" && rows.length === 0
       ? createElement(
           "div",
-          { "data-loading": "list", style: { height: LIST_HEIGHT } },
-          message("state.loading")
+          {
+            "data-loading": "list",
+            className: "simetra-list__loading",
+            style: { height: LIST_HEIGHT },
+          },
+          createElement(Skeleton, { lines: 8 })
         )
-      : createElement(VirtualList, {
-          rows,
-          atStart: view.atStart,
-          atEnd: view.atEnd,
-          chain: view.chain,
-          target: view.target,
-          setVisibleRange: onRange,
-          rowState: (row: RowView) => row.state,
-          height: LIST_HEIGHT,
-          renderRow: (row: RowView) =>
-            createElement(ListRow, {
-              row,
-              columns,
-              catalog,
-              onOpen: openCard,
-              onRemove: view.refresh,
-            }),
-        })
+      : isEmpty
+        ? // Сітка має лише рядки, тож і порожній стан — рядок з однією
+          // коміркою.
+          createElement(
+            "div",
+            { role: "row", style: { height: LIST_HEIGHT } },
+            createElement(
+              "div",
+              { role: "gridcell" },
+              createElement(EmptyState, { title: message("state.emptyList") })
+            )
+          )
+        : createElement(VirtualList, {
+            rows,
+            atStart: view.atStart,
+            atEnd: view.atEnd,
+            chain: view.chain,
+            target: view.target,
+            setVisibleRange: onRange,
+            rowState: (row: RowView) => row.state,
+            height: LIST_HEIGHT,
+            renderRow: (row: RowView) =>
+              createElement(ListRow, {
+                row,
+                columns,
+                catalog,
+                onOpen: openCard,
+                onRemove: view.refresh,
+              }),
+          })
   return createElement(
     "div",
     {
       "data-region": "list",
       "data-object": object,
-      role: "grid",
+      className: "simetra-list",
       ...viewMarkers(view.status, rows),
     },
-    createElement(SelectionPanel, { view }),
+    createElement(
+      "h1",
+      { id: titleId, className: "simetra-list__title" },
+      title(`catalog.${object}`, entry.title, entry.name)
+    ),
+    createElement(SelectionPanel, {
+      view,
+      problemRows: rows.filter(isProblem).length,
+    }),
     createElement(
       "div",
-      { role: "row", style: { display: "flex", height: ROW_HEIGHT } },
-      createElement("span", {
-        role: "columnheader",
-        style: { flex: "none", width: STATE_CELL_WIDTH },
-      }),
-      ...columns.map((column) =>
-        createElement(
-          "span",
-          {
-            key: column.name,
-            role: "columnheader",
-            style: { flex: 1, minWidth: 0 },
-          },
-          title(
-            `catalog.${object}.${column.name}`,
-            column.attribute.title,
-            column.name
+      {
+        role: "grid",
+        "aria-labelledby": titleId,
+        className: "simetra-list__grid",
+      },
+      createElement(
+        "div",
+        { role: "row", className: "simetra-list__head" },
+        ...columns.map((column) =>
+          createElement(
+            "span",
+            {
+              key: column.name,
+              role: "columnheader",
+              className: "simetra-list__cell",
+              "data-numeric": isNumeric(column.attribute) ? "" : undefined,
+            },
+            title(
+              `catalog.${object}.${column.name}`,
+              column.attribute.title,
+              column.name
+            )
           )
-        )
-      )
-    ),
-    body
+        ),
+        createElement("span", {
+          role: "columnheader",
+          className: "simetra-list__state",
+        })
+      ),
+      body
+    )
   )
 }

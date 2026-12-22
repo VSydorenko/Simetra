@@ -61,6 +61,12 @@ function fieldKind(a: CatalogEntryAttribute): FieldKind {
   }
 }
 
+/** Число стоїть праворуч: у полі вводу й у колонці списку. */
+export function isNumeric(attribute: CatalogEntryAttribute): boolean {
+  const kind = fieldKind(attribute)
+  return kind === "integer" || kind === "decimal"
+}
+
 /** Whether the slice can edit the attribute at all; the rest is read-only. */
 export function isEditableType(attribute: CatalogEntryAttribute): boolean {
   const kind = fieldKind(attribute)
@@ -237,7 +243,7 @@ export function FieldEditor({
     default:
       return createElement(TextInput, {
         ...common,
-        numeric: kind === "integer" || kind === "decimal",
+        numeric: isNumeric(attribute),
         type:
           kind === "date"
             ? "date"

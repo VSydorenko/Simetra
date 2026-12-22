@@ -23,13 +23,5 @@ export const DENSE_ROW_HEIGHT = 34
 /** Visible height of the list scroll area, px. */
 export const LIST_HEIGHT = 600
 
-/** Width of the state cell; override with `--simetra-state-cell-width`. */
-export const STATE_CELL_WIDTH = "var(--simetra-state-cell-width, 160px)"
-
-/** Height of the selection panel; override with `--simetra-selection-panel-height`. */
-export const SELECTION_PANEL_HEIGHT =
-  "var(--simetra-selection-panel-height, 32px)"
-
-/** Width of the reserved selection-count slot; override with `--simetra-selection-count-width`. */
-export const SELECTION_COUNT_WIDTH =
-  "var(--simetra-selection-count-width, 96px)"
+/** Height of the panel over the list, the same in every state. */
+export const PANEL_HEIGHT = "var(--spacing-panel, 46px)"

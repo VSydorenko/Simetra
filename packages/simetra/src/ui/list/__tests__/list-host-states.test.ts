@@ -1,0 +1,330 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
+import { createElement, Profiler } from "react"
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
+import type { RowView, UseRowsResult } from "simetra/data/react"
+import { DataRuntimeProvider } from "simetra/data/react"
+import { en } from "simetra/ui/model"
+import { createRuntimeHolder } from "../../../data/runtime/holder"
+import type { DataRuntime } from "../../../data/runtime/runtime"
+import {
+  OBJECTS,
+  ORG,
+  S,
+  TASK,
+  key,
+  seed,
+  settle,
+} from "../../../data/store/__tests__/core-support"
+import { createFakeSource } from "../../../data/store/testing/fake-source"
+import { serverEvents } from "../../../data/store/testing/server-events"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../../data/store/testing/test-runtime"
+import { catalogRights } from "../../../model/runtime/__tests__/entries"
+import { CatalogProvider } from "../../catalog"
+import { NavigationProvider } from "../../navigation"
+import { ListHost } from "../list-host"
+
+/*
+ * Інваріанти показу схованого: скелетон і порожній стан не стоять поруч зі
+ * значеннями попереднього вигляду, `purged` не лишає рядків, а комірка
+ * схованого рядка не має ні тексту відмови, ні її коду. Кадр — увесь
+ * `document.body` з атрибутами на кожен commit, і кожен доказ спершу показує
+ * секрет.
+ */
+
+// Стани, яких справжнє ядро не дає разом (виняток безпеки над живими рядками,
+// відмова на схованому), накладаються на справжню відповідь `useRows`.
+type Patch = Omit<Partial<UseRowsResult>, "rows"> & {
+  rows?: (rows: readonly RowView[]) => readonly RowView[]
+}
+const patch = vi.hoisted(() => ({ current: {} as Patch }))
+vi.mock("simetra/data/react", async (original) => {
+  const actual = await original<typeof import("simetra/data/react")>()
+  return {
+    ...actual,
+    useRows: (input: Parameters<typeof actual.useRows>[0]): UseRowsResult => {
+      const real = actual.useRows(input)
+      const { rows, ...rest } = patch.current
+      return { ...real, ...rest, rows: rows ? rows(real.rows) : real.rows }
+    },
+  }
+})
+
+// jsdom не має розкладки: без висоти області віртуалізатор не малює рядків.
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    get(this: Element) {
+      return Number.parseFloat(getComputedStyle(this).height) || 0
+    },
+  })
+})
+
+const runtimes: DataRuntime[] = []
+beforeEach(() => {
+  patch.current = {}
+})
+afterEach(() => {
+  cleanup()
+  for (const runtime of runtimes.splice(0)) runtime.dispose()
+})
+
+const flush = () => act(async () => void (await settle()))
+
+async function open(count = 3) {
+  const objects = OBJECTS.map((o) => ({ ...o, rights: catalogRights() }))
+  const fake = createFakeSource({ objects })
+  seed(fake, 1, count)
+  fake.insert(ORG, { ref: S })
+  const { runtime, catalog } = createTestRuntime({
+    fake,
+    catalog: testCatalog(objects),
+  })
+  runtimes.push(runtime)
+  const holder = createRuntimeHolder(runtime)
+  const nav = {
+    openCard: vi.fn(),
+    openList: vi.fn(),
+    useExitGuard: () => {},
+  }
+  const frames: string[] = []
+  const ui = (object: string) =>
+    createElement(
+      Profiler,
+      { id: "list", onRender: () => frames.push(document.body.innerHTML) },
+      createElement(
+        CatalogProvider,
+        { catalog },
+        createElement(
+          NavigationProvider,
+          { adapter: nav },
+          createElement(
+            DataRuntimeProvider,
+            { holder },
+            createElement(ListHost, { object })
+          )
+        )
+      )
+    )
+  const view = render(ui(TASK))
+  await flush()
+  const c = view.container
+  const slot = (n: number) =>
+    c.querySelector<HTMLElement>(`[data-row-key="${key(n)}"]`)
+  return {
+    c,
+    nav,
+    fake,
+    holder,
+    events: serverEvents(runtime),
+    /** Кадри після цієї миті: кожен commit і те, що стоїть зараз. */
+    record() {
+      const from = frames.length
+      return () => {
+        expect(frames.length).toBeGreaterThan(from)
+        return [...frames.slice(from), document.body.innerHTML]
+      }
+    },
+    show: (next: Patch, object = TASK) => {
+      patch.current = next
+      view.rerender(ui(object))
+    },
+    slot,
+    row: (n: number) => slot(n)!.querySelector<HTMLElement>("[role=row]")!,
+    press: (n: number, label: string) => {
+      const button = [...slot(n)!.querySelectorAll("button")].find(
+        (b) => b.textContent === label
+      )!
+      button.focus()
+      expect(document.activeElement).toBe(button)
+      fireEvent.click(button)
+    },
+    grid: c.querySelector<HTMLElement>("[role=grid]")!,
+    polite: c.querySelector("[data-status=status]")!,
+    hasEmpty: () => c.innerHTML.includes(en["state.emptyList"]),
+    hasSkeleton: () => c.querySelector("[data-loading=list]") !== null,
+    rowCount: () => c.querySelectorAll("[data-row-key]").length,
+  }
+}
+
+const withState = (n: number, state: string, more: object = {}) =>
+  ((rows) =>
+    rows.map((row) =>
+      row.key === key(n)
+        ? ({
+            ...row,
+            state,
+            mutation: { id: "m1", state, error: { code: "secret.code" } },
+            ...more,
+          } as unknown as RowView)
+        : row
+    )) satisfies Patch["rows"]
+
+describe("скелетон, порожньо й виняток безпеки", () => {
+  it.each([
+    ["loading", { status: "loading" }, "skeleton"],
+    ["ready", { status: "ready" }, "empty"],
+    ["refreshing", { status: "refreshing" }, "empty"],
+    ["ready, край не досягнуто", { status: "ready", atEnd: false }, "list"],
+    [
+      "error",
+      { status: "error", error: { code: "command.unavailable" } },
+      "list",
+    ],
+    ["purged", { status: "purged", reason: "signed-out" }, "list"],
+  ] as const)(
+    "без рядків, %s: стоїть лише належне",
+    async (_n, state, body) => {
+      const o = await open()
+      expect(document.body.innerHTML).toContain("t1")
+      const frames = o.record()
+      o.show({ ...state, rows: () => [] })
+      expect({
+        skeleton: o.hasSkeleton(),
+        empty: o.hasEmpty(),
+        list: o.c.querySelector("[data-scroll]") !== null,
+      }).toEqual({
+        skeleton: body === "skeleton",
+        empty: body === "empty",
+        list: body === "list",
+      })
+      // Значення попереднього вигляду зникли в тому самому кадрі.
+      for (const frame of frames()) expect(frame).not.toContain("t1")
+    }
+  )
+
+  it("purged над живими рядками не лишає жодного", async () => {
+    const o = await open()
+    expect(document.body.innerHTML).toContain("t1")
+    const frames = o.record()
+    o.show({ status: "purged", reason: "signed-out" })
+    expect(o.rowCount()).toBe(0)
+    for (const frame of frames()) expect(frame).not.toContain("t1")
+  })
+
+  it("інший об'єкт: під скелетоном немає значень попереднього", async () => {
+    const o = await open()
+    expect(document.body.innerHTML).toContain("t1")
+    o.fake.hold = () => true
+    const frames = o.record()
+    o.show({}, ORG)
+    await flush()
+    expect(o.hasSkeleton()).toBe(true)
+    for (const frame of frames()) expect(frame).not.toContain("t1")
+    o.fake.hold = undefined
+    act(() => o.fake.deliverAll())
+    await flush()
+    expect(o.hasSkeleton()).toBe(false)
+    expect(o.rowCount()).toBe(1)
+  })
+
+  it("останній рядок прибрано: порожній стан не застає рядків", async () => {
+    const o = await open(1)
+    await act(() => o.events.rowRemoved(TASK, key(1)))
+    expect(o.hasEmpty()).toBe(false)
+    const frames = o.record()
+    o.press(1, en["action.remove"])
+    await flush()
+    expect(o.hasEmpty()).toBe(true)
+    for (const frame of frames())
+      expect(
+        frame.includes(en["state.emptyList"]) && frame.includes("data-row-key")
+      ).toBe(false)
+  })
+
+  it("висота панелі та сама в кожному стані", async () => {
+    const o = await open()
+    const panel = o.c.querySelector<HTMLElement>("[data-region=panel]")!
+    for (const state of [
+      {},
+      { status: "loading" },
+      { status: "error", error: { code: "command.unavailable" } },
+      { status: "purged", reason: "signed-out" },
+      { needsRefresh: true, hasNewRows: true, isStale: true },
+    ] as const) {
+      o.show(state)
+      expect(panel.isConnected).toBe(true)
+      expect(panel.style.height).toBe("var(--spacing-panel, 46px)")
+    }
+  })
+})
+
+describe("схований рядок", () => {
+  it("комірка не має ні тексту відмови, ні data-error, хоч мутація лишилась", async () => {
+    const o = await open()
+    o.show({ rows: withState(1, "failed") })
+    expect(o.slot(1)!.innerHTML).toContain('data-error="secret.code"')
+    expect(o.slot(1)!.textContent).toContain(en["state.failed"])
+    expect(o.slot(1)!.textContent).toContain("t1")
+    const frames = o.record()
+    // Рядок навмисно несе і значення, і мутацію: показ їх не читає.
+    o.show({
+      rows: withState(1, "hidden", {
+        mutation: {
+          id: "m1",
+          state: "failed",
+          error: { code: "secret.code" },
+        },
+      }),
+    })
+    expect(o.slot(1)!.textContent).toBe(en["state.hidden"])
+    for (const frame of frames())
+      for (const secret of [
+        "t1",
+        "secret.code",
+        "data-error",
+        en["state.failed"],
+      ])
+        expect(frame).not.toContain(secret)
+  })
+})
+
+describe("ввічливий регіон", () => {
+  it("каже число рядків failed і conflict і мовчить, коли воно те саме", async () => {
+    const o = await open()
+    const label = en["state.problemRows"]
+    const changes: MutationRecord[] = []
+    const watcher = new MutationObserver((list) => changes.push(...list))
+    watcher.observe(o.polite, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    })
+    const said = () => {
+      const count = changes.length + watcher.takeRecords().length
+      changes.length = 0
+      return count
+    }
+    expect(o.polite.textContent).toBe("")
+    o.show({ rows: withState(1, "failed") })
+    expect(o.polite.textContent).toBe(`${label}: 1`)
+    expect(said()).toBeGreaterThan(0)
+    // Інший рядок і інший стан, число те саме.
+    o.show({ rows: withState(2, "conflict") })
+    expect(o.polite.textContent).toBe(`${label}: 1`)
+    o.show({ rows: withState(3, "failed") })
+    expect(said()).toBe(0)
+    o.show({
+      rows: (rows) => withState(1, "failed")(withState(2, "conflict")(rows)),
+    })
+    expect(o.polite.textContent).toBe(`${label}: 2`)
+    expect(said()).toBeGreaterThan(0)
+    // Сховані, вилучені й ті, що пишуться, — не проблема.
+    o.show({
+      rows: (rows) => withState(1, "pending")(withState(2, "hidden")(rows)),
+    })
+    expect(o.polite.textContent).toBe("")
+    watcher.disconnect()
+  })
+})

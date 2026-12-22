@@ -3,6 +3,7 @@ export {
   FieldEditor,
   FieldView,
   isEditableType,
+  isNumeric,
   labelBy,
   type FieldEditorProps,
   type FieldViewProps,

@@ -221,10 +221,18 @@
     --container-page: 1160px;
     --container-feed: 820px;
 
-    /* Слоти хостів; ті самі значення стоять запасними в `list/geometry.ts` */
-    --simetra-state-cell-width: 160px;
-    --simetra-selection-panel-height: 32px;
-    --simetra-selection-count-width: 96px;
+    /*
+     * Слоти списку. Вузький контейнер має рядок із двох ліній тексту: 13.5 і
+     * 12 px з висотою рядка 1.45 — це 37 px, у компактні 34 вони не вміщаються,
+     * тож його висота стала. Панель: смуга з двома лініями тексту, у вузькому
+     * контейнері дії стоять під текстом.
+     */
+    --spacing-row-narrow: 48px;
+    --spacing-panel: 46px;
+    --spacing-panel-narrow: 84px;
+    --spacing-table-head: 34px;
+    --spacing-state: 160px;
+    --spacing-state-narrow: 140px;
 
     /*
      * Рух (спека візуальної мови §5.6). Тривалості, масштаби й зсуви —
@@ -302,7 +310,7 @@
   @media (max-width: 760px) {
     :root,
     :root[data-density="compact"] {
-      --spacing-row: 48px;
+      --spacing-row: var(--spacing-row-narrow);
     }
   }
 
