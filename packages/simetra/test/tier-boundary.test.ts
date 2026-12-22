@@ -165,6 +165,8 @@ describe("tier zones", () => {
       expect(msgs, spec).toHaveLength(1)
       expect(msgs[0]).toContain("Framework boundary")
     }
+    // Лише ярусне правило: схожі назви воно не чіпає, а перелік T5
+    // (`t5.external-import`) відмовляє їм окремо.
     for (const spec of ["react", "react-dom/client", "next-themes"]) {
       expect(await restricted(importOf(spec), file), spec).toEqual([])
     }
