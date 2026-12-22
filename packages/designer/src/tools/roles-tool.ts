@@ -242,8 +242,8 @@ export async function runRoles(
 
 /**
  * Платформні ролі кластерні, тож у бажаному стані бази їх немає, і план їх
- * не створює (спека П4 §6.2, спека designer §3.2): їх створює окремий крок з правом
- * суперкористувача.
+ * не створює (`docs/architecture/cluster-roles.md` «Хто створює», спека
+ * designer §3.2): їх створює окремий крок з правом суперкористувача.
  */
 export const rolesTool = defineTool({
   name: "roles",

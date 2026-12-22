@@ -189,8 +189,11 @@ async function commandTransaction(
       // Носій версій пакета — на спробу: повтор починає з порожнього.
       const chain: Chain = new Map()
       const rows: (Record<string, unknown> | null)[] = []
+      const previousVersions: (number | null)[] = []
       for (const op of ops) {
-        rows.push(await runPhase(tx, op, fullTabularArrays, chain))
+        const phase = await runPhase(tx, op, fullTabularArrays, chain)
+        rows.push(phase.row)
+        previousVersions.push(phase.previousVersion)
       }
       if (attach !== undefined) {
         // Запис, який не забрав тригер вкладення, означає, що `create` не
@@ -235,6 +238,7 @@ async function commandTransaction(
           reconciliation: ops.map((op) =>
             op.action === "update" ? op.reconciliation : null
           ),
+          previousVersions,
         },
         afterCommit: tx.afterCommit,
       }

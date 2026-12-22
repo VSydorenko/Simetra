@@ -1868,7 +1868,8 @@ describe("reverseGenerate", () => {
   })
 
   // 50 байтів — довше за межу 41, з якої імена рядкових `BEFORE`-тригерів
-  // ідуть спільним префіксом із хешем (спека П4 §6.8)
+  // ідуть спільним префіксом із хешем (`docs/architecture/write-core.md`
+  // «Авторство й порядок `BEFORE`-тригерів»)
   const LONG_COMMENT = `task_comment_${"x".repeat(37)}`
   it.each([
     ["short names", "task_comment", {}],
@@ -1985,10 +1986,11 @@ describe("reverseGenerate", () => {
   })
 
   it("recognizes author triggers and the author function over the kept folder as platform", async () => {
-    // Тригери авторства (спека П4 §6.8) (і розділені на таблиці з копіями, і під
-    // іменем спільного префікса на 60-байтній таблиці) й `simetra.author()`
-    // — платформні, коли їх рендерить збережена тека. Одиниці — справжній
-    // вихід генератора
+    // Тригери авторства (`docs/architecture/write-core.md` «Авторство й порядок
+    // `BEFORE`-тригерів») (і розділені на таблиці з копіями, і під іменем
+    // спільного префікса на 60-байтній таблиці) й `simetra.author()` —
+    // платформні, коли їх рендерить збережена тека. Одиниці — справжній вихід
+    // генератора
     const kept = singleTenantRights({
       ...authorCarrier(),
       ...authorCarrier("long"),
@@ -2035,9 +2037,9 @@ describe("reverseGenerate", () => {
   })
 
   it("recognizes hierarchy triggers and the hierarchy function over the kept folder as platform", async () => {
-    // Тригери ієрархії (спека П4 §6.6) й функція ієрархії таблиці —
-    // платформні, коли їх рендерить збережена тека. Одиниці — справжній
-    // вихід генератора
+    // Тригери ієрархії (`docs/architecture/write-core.md` «Ієрархія») й функція
+    // ієрархії таблиці — платформні, коли їх рендерить збережена тека. Одиниці
+    // — справжній вихід генератора
     const kept = policyDomain(writeRoles(), commandCoreLayer())
     const compiled = await compile(kept)
     expectClean(compiled)

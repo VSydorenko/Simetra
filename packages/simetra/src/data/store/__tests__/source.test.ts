@@ -1241,6 +1241,7 @@ describe("CoreSource: run and version", () => {
         rows: [wireRow],
         changes: [wireChange],
         reconciliation: ["version"],
+        previousVersions: [3],
         epoch: E,
       })
     )
@@ -1282,6 +1283,7 @@ describe("CoreSource: run and version", () => {
         rows: [null],
         changes: [],
         reconciliation: [null],
+        previousVersions: [null],
         epoch: E,
       })
     )
@@ -1310,6 +1312,7 @@ describe("CoreSource: run and version", () => {
       Promise.resolve({
         changes: [wireChange],
         reconciliation: ["fields"],
+        previousVersions: [3],
         epoch: E,
       })
     )

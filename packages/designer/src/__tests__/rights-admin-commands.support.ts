@@ -523,7 +523,8 @@ export function commandsCases(
   })
 
   // Самопризначення T3 не відхиляє сам: відмову дає база відповіддю на
-  // `COMMIT`, уже після виклику ядра (спека П4 §6.12).
+  // `COMMIT`, уже після виклику ядра
+  // (`docs/architecture/rights-administration.md` «Запобіжники на COMMIT»).
   it("refuses self-assignment as escalation at COMMIT", async () => {
     const { rt, statements } = await runtime()
     const id = randomUUID()

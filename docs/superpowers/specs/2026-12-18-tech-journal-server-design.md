@@ -79,7 +79,7 @@ Parent: [Технологічний журнал, зріз А](2026-12-18-tech-j
 | Ім'я | Хто видає | Рівень | Обов'язково | Дозволено також | Причина для оператора |
 | --- | --- | --- | --- | --- | --- |
 | `runtime.call` | T3, Ж2 | `info`; `failed` — `error` | `callId`, `method`, `outcome`, `transaction`, `durationMs` | `requestId`, `traceId`, `spanId`; `attempt` (остання спроба; лише коли `transaction` ≠ `none`); `actor`; `code`, `reason`, `object`, `operation` при відмові; `counts` | — |
-| `runtime.database-error` | T3, #368 | `error` | `callId`, `database` | `code` (код відмови виклику, коли вона є), `requestId`, `traceId`, `spanId`, `attempt`, `object`, `operation`, `phase` | помилка бази чи виняток (аномалія відповіді) |
+| `runtime.database-error` | T3, #368 | `error` | `callId`, `database` | `code` (лише код причини аномалії з закритого переліку `AnomalyCode`), `requestId`, `traceId`, `spanId`, `attempt`, `object`, `operation`, `phase` | помилка бази чи виняток (аномалія відповіді) |
 | `runtime.internal-error` | T3, Ж2 | `error` | `callId` | `requestId`, `traceId`, `spanId`, `attempt` | виняток (кинуте значення, яке межа виклику не класифікувала як відмову) |
 | `runtime.hook-error` | T3, #368 | `error` | `callId`, `attempt`, `object`, `phase` | `requestId`, `traceId`, `spanId`, `operation` | виняток |
 | `runtime.late-action` | T3, #368 | `warn` | `callId` | `requestId`, `traceId`, `spanId`, `attempt` | — |
@@ -318,7 +318,7 @@ CommandRuntime` повертає вид того самого рантайму, 
   `COMMIT` — `not_applied`; між надсиланням `COMMIT` і його тегом виклик
   `in-doubt` — `unknown`; після тегу `COMMIT` чи після того, як метод
   повернув значення, — `applied`. `terminalOf` дає `command.unavailable` з
-  `fate: "unknown"` (П4 §6.5 «Утрата з'єднання»). `FileStoreError` — помилка
+  `fate: "unknown"` ([Транзакція сервера](../../architecture/server-transaction.md) «Вирок і власник кінця транзакції»). `FileStoreError` — помилка
   звірки й прив'язки сховища поза моделлю долі; якщо метод запису колись його
   кине, межа судить його як неоголошений виняток за станом виклику.
 - **Доля не слабшає до `not_applied`.** Модуль долі не замінює долі, яку
@@ -425,7 +425,7 @@ attributes? })` з іменем у просторі `app.`; подія йде в
 `callId`, `attempt`, `object` і `phase` хука й доставляється й після
 відкату. До 16 подій `app.*` на виклик; понад — подія не додається,
 `counts.dropped` події завершення росте. Поза своїм хуком — відмова, як
-інші методи `ctx` (П4 §6.9). Поле `attributes` — клас «поле виробника»:
+інші методи `ctx` ([Команда сервера](../../architecture/server-command.md) «Хуки»). Поле `attributes` — клас «поле виробника»:
 застосунок гарантує, що там лише ідентифікатори; платформа не фільтрує.
 
 ### 5.4 Ж3 Ідентифікатор у відповіді

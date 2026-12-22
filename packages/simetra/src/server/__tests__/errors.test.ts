@@ -359,8 +359,9 @@ describe("mapDatabaseError", () => {
     }
   )
 
-  // Спека П4 §6.10: `TABLE` і обмеження Postgres дає за таблицею, що посилається, — у
-  // видаленні це чужий об'єкт чи FK тієї самої таблиці (батько ієрархії).
+  // `docs/architecture/server-command.md` «Помилки»: `TABLE` і обмеження
+  // Postgres дає за таблицею, що посилається, — у видаленні це чужий об'єкт чи
+  // FK тієї самої таблиці (батько ієрархії).
   const deleting = (target: RuntimeObject): ErrorPhase => ({
     kind: "write",
     object: target,
@@ -387,7 +388,8 @@ describe("mapDatabaseError", () => {
     }
   )
 
-  // Відкладений FK — на `COMMIT`, без фази: спека П4 §6.10 за видаленнями транзакції.
+  // Відкладений FK — на `COMMIT`, без фази:
+  // `docs/architecture/server-command.md` «Помилки», за видаленнями транзакції.
   it.each([
     ["one deleted object", [mirror], { object: refOf(mirror) }],
     [
@@ -838,8 +840,9 @@ describe("mapDatabaseError on a compiled CHECK", () => {
     })
   })
 
-  // Спека П4 §6.10 (`command.constraint`): правило рядка називає реквізити, які читає, у порядку колонок
-  // таблиці (`num_nonnulls(amount, reading)` — `amount` раніше в таблиці).
+  // `docs/architecture/server-command.md` «Помилки» (`command.constraint`):
+  // правило рядка називає реквізити, які читає, у порядку колонок таблиці
+  // (`num_nonnulls(amount, reading)` — `amount` раніше в таблиці).
   it("23514 by a row rule names the attributes it reads in table order", () => {
     expect(onGauge({ code: "23514", constraint: "gauge_span" })).toEqual({
       code: "command.constraint",
@@ -890,8 +893,9 @@ describe("mapDatabaseError on a compiled CHECK", () => {
 })
 
 /**
- * Відмови рядка членства, який вставляє ядро кореня (спека П4 §6.13): шлях —
- * під `creatorMember.` за довідником членства фази, а не обмеження таблиці.
+ * Відмови рядка членства, який вставляє ядро кореня
+ * (`docs/architecture/server-command.md` «Помилки»): шлях — під
+ * `creatorMember.` за довідником членства фази, а не обмеження таблиці.
  */
 describe("mapDatabaseError in a scope root phase", () => {
   const ORGANIZATION = { kind: organization.kind, name: organization.name }

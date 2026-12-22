@@ -47,10 +47,11 @@ export interface CompiledScopeKind {
   setFunction: { schema: string; name: string }
   onRootDelete: "restrict" | "cascade"
   /**
-   * Вид з роллю `rootCreator` і коренем-об'єктом (спека П4 §6.13): id цієї
-   * ролі, довідника членства й «Призначень ролей» рівня виду. Відсутній — модель
-   * оператора: корінь створюється без творця. Похідний від контрактів, тож у
-   * хеш моделі не входить.
+   * Вид з роллю `rootCreator` і коренем-об'єктом
+   * (`docs/architecture/rights-administration.md` «Модель виду: творець чи
+   * оператор»): id цієї ролі, довідника членства й «Призначень ролей» рівня
+   * виду. Відсутній — модель оператора: корінь створюється без творця. Похідний
+   * від контрактів, тож у хеш моделі не входить.
    */
   rootCreator?: { role: string; membership: string; assignments: string }
   /**
@@ -225,6 +226,26 @@ export async function formPolicies(
 ): Promise<PolicyFunctions> {
   const { policies } = await sqlStageOf(files)
   return policies
+}
+
+/**
+ * Фізичний знімок теки (стадії 1–3) без суду SQL: імена, які дає таблицям і
+ * колонкам доповнена тека, доки її дослівні тіла ще називають старі
+ * (промоція переписує їх за цим знімком і лише тоді компілює). `undefined` —
+ * стадія 3 не побудована: причину назве компіляція.
+ */
+export async function physicalNames(
+  files: ReadonlyMap<string, string>
+): Promise<Pick<CompiledModel, "project" | "physical"> | undefined> {
+  const stage1 = readFiles(files)
+  const { stage3 } = sqlStage(
+    stage1,
+    await loadSqlParser(),
+    await loadPlpgsqlParser()
+  )
+  return stage3 === undefined || stage1.project === undefined
+    ? undefined
+    : { project: stage1.project, physical: stage3.physical }
 }
 
 async function sqlStageOf(files: ReadonlyMap<string, string>) {

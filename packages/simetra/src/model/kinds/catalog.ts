@@ -203,7 +203,8 @@ export function filePlatformColumns(): StandardColumnDef[] {
 
 /**
  * Ім'я предвизначеного елемента: його пише платформа з `predefinedItems`, а
- * не команда, тож грант ролі команд його оминає (спека П4 §6.2).
+ * не команда, тож грант ролі команд його оминає
+ * (`docs/architecture/write-core.md` «Предвизначене»).
  */
 export function predefinedNameColumn(): StandardColumnDef {
   return {

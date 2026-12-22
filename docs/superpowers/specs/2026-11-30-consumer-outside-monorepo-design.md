@@ -9,7 +9,7 @@ Issue: #501 — статус лише в GitHub (`track`), не в цьому ф
 Частини: спека [запрошень](2026-11-30-invitations-design.md), спека [прав контейнера](2026-11-30-container-rights-design.md), спека
 [тестового входу](2026-11-30-consumer-testing-design.md). Огляд тримає мету, блоки, інтерфейси й малі блоки Н1 і Г1.
 Уточнює спеку прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §2 (Рх21), §3, §4.1, §4.3, §4.6, §5.1,
-§5.2, §7, Додаток А, [спеку П4](2026-10-26-p4-runtime-design.md) §6.1, §6.3, §6.4, §6.6, §6.15,
+§5.2, §7, Додаток А, спеку П4 `13a014d4c:docs/superpowers/specs/2026-10-26-p4-runtime-design.md` §6.1, §6.3, §6.4, §6.6, §6.15,
 §6.16, спеку П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §9.1, [спеку
 системної схеми й користувачів](2026-10-07-system-schema-users-design.md) С6,
 §8, [спеку промоції](2026-10-06-promotion-design.md) §9.8, [спеку публічної

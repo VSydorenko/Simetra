@@ -868,8 +868,9 @@ async function readPhase(
     ...gated.map((l) => l.name),
   ].filter((name) => roles.has(name))
   // Брак обов'язкового членства наявної ролі входу не відмова: фаза запису
-  // доповнює його парою §6.2 (як `ensurePlatformRoles`); зайвий батько, інша
-  // форма членства й інші атрибути лишаються відмовою.
+  // доповнює його парою (`docs/architecture/cluster-roles.md` «Хто створює»,
+  // як `ensurePlatformRoles`); зайвий батько, інша форма членства й інші
+  // атрибути лишаються відмовою.
   refusal.push(
     ...platformRoleRefusals(
       platform,

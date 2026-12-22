@@ -362,6 +362,7 @@ describe("principal keys through the runtime", () => {
         changes: expect.any(Array),
         epoch: expect.any(String),
         reconciliation: [null, null, null, null],
+        previousVersions: [null, null, null, null],
       },
       serverHash: hidden(env.catalog.snapshotHash),
       requestId: expect.any(String),

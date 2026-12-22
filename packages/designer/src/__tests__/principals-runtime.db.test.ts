@@ -227,6 +227,7 @@ describe("principal provision through the runtime", () => {
                   changes: [],
                   epoch: expect.any(String),
                   reconciliation: [null],
+                  previousVersions: [null],
                 },
                 serverHash: catalog.snapshotHash,
                 requestId: expect.any(String),

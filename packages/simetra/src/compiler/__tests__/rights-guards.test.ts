@@ -1768,7 +1768,7 @@ describe("rights guards of membership and users outside commands", () => {
 
   it("finds the user kind by its styled name in a snake_case project", async () => {
     // Близнюк у snake_case: `origin.standard` несе ім'я в стилі
-    // проєкту (спека П4 §6.8), тож літерал `userKind` не знайшов би `user_kind`.
+    // проєкту, тож літерал `userKind` не знайшов би `user_kind`.
     const snake = await compileRights(snakeCaseTwin(policyDomain(writeRoles())))
     expectClean(snake)
     const sql = (model: CompiledModel) =>

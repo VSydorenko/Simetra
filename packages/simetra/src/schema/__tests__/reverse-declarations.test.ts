@@ -642,12 +642,6 @@ describe("the ACL of a definer function", () => {
     reason: RegExp
   }[] = [
     {
-      name: "a role of the application",
-      fact: { grants: ["app_reader"] },
-      role: "app_reader",
-      reason: /not a role of the provider profile/,
-    },
-    {
       name: "the signal consumer role",
       fact: { grants: [PLATFORM_ROLES.signalConsumer] },
       role: PLATFORM_ROLES.signalConsumer,
@@ -687,6 +681,138 @@ describe("the ACL of a definer function", () => {
       }
     }
   )
+})
+
+// ADR-0160: грант зовнішній ролі — дослівне оголошення. Функція без декларації
+// його несе, задекларована — лише з викликачем `user` і `check`; губитися з
+// рештою грантів задекларованої функції він не сміє.
+describe("EXECUTE of an external role on a declared function", () => {
+  it("a function open only to it gets no declaration, the grant stays and compiles", async () => {
+    const result = await reverseGenerate(
+      model(
+        [
+          rpc("rpc", "NULL;"),
+          "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;",
+          "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO app_bridge;",
+        ].join("\n")
+      ),
+      options(
+        FOLDER(),
+        facts(
+          fact("rpc", {
+            grants: ["app_bridge"],
+            identityArguments: "p_id uuid",
+          })
+        )
+      )
+    )
+    expect(errorsOf(result)).toEqual([])
+    expect(
+      [...result.files.keys()].filter((f) => f.endsWith(".functions.json"))
+    ).toEqual([])
+    expect([...result.files.values()].join("\n")).toContain(
+      "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO app_bridge"
+    )
+    expect(
+      (await compile(result.files)).diagnostics.filter(
+        (d) => d.severity === "error"
+      )
+    ).toEqual([])
+  })
+
+  // Витяг не пише оператора для привілею, рівного типовим привілеям схеми.
+  it("EXECUTE without a GRANT statement is an error, not a silent loss", async () => {
+    const result = await reverseGenerate(
+      model(
+        [
+          rpc("rpc", "NULL;"),
+          "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;",
+        ].join("\n")
+      ),
+      options(
+        FOLDER(),
+        facts(
+          fact("rpc", {
+            grants: ["app_bridge"],
+            identityArguments: "p_id uuid",
+          })
+        )
+      )
+    )
+    const found = result.diagnostics.filter(
+      (d) => d.code === "introspect.definer-foreign-grant"
+    )
+    expect(found.map((d) => d.params?.role)).toEqual(["app_bridge"])
+    expect(String(found[0]!.params?.reason)).toMatch(/default privileges/)
+    expect(result.changes).toEqual([])
+  })
+
+  it("a guarded function without the user caller cannot carry it: introspect.definer-foreign-grant", async () => {
+    const result = await reverseGenerate(
+      model(guarded("rpc")),
+      options(FOLDER(), facts(fact("rpc", { grants: ["app_bridge"] })))
+    )
+    expect(
+      result.diagnostics
+        .filter((d) => d.code === "introspect.definer-foreign-grant")
+        .map((d) => d.params?.role)
+    ).toEqual(["app_bridge"])
+    expect(result.changes).toEqual([])
+  })
+
+  it("the grant survives adoption and the folder compiles without a grant error", async () => {
+    const sql = [
+      guarded("rpc"),
+      "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;",
+      "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO simetra_user;",
+      "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO app_bridge;",
+    ].join("\n")
+    const result = await reverseGenerate(
+      model(sql),
+      options(
+        FOLDER(),
+        facts(
+          fact("rpc", {
+            grants: ["simetra_user", "app_bridge"],
+            identityArguments: "p_id uuid",
+          })
+        )
+      )
+    )
+    expect(errorsOf(result)).toEqual([])
+    const granted = [...result.files.values()].filter((t) =>
+      t.includes("GRANT EXECUTE ON FUNCTION public.rpc(uuid)")
+    )
+    expect(granted).toHaveLength(1)
+    expect(granted[0]).toContain("TO app_bridge")
+    expect(granted[0]).not.toContain("simetra_user")
+    expect(codes((await compile(result.files)).diagnostics)).not.toContain(
+      "sql.generated-grant"
+    )
+  })
+
+  // Витяг пише отримувача окремим оператором, але спільний теж не має губитися.
+  it("a statement shared with a role of the profile stays and the compile names it", async () => {
+    const result = await reverseGenerate(
+      model(
+        [
+          guarded("rpc"),
+          "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;",
+          "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO simetra_user, app_bridge;",
+        ].join("\n")
+      ),
+      options(
+        FOLDER(),
+        facts(
+          fact("rpc", {
+            grants: ["simetra_user", "app_bridge"],
+            identityArguments: "p_id uuid",
+          })
+        )
+      )
+    )
+    expect(codes(errorsOf(result))).toContain("sql.generated-grant")
+  })
 })
 
 describe("platform forms of the kept folder", () => {
@@ -869,7 +995,7 @@ describe("names that differ only in where the dot sits", () => {
     const sql = [
       dotted('"public.rpc".x'),
       dotted('public."rpc.x"'),
-      'GRANT EXECUTE ON FUNCTION public."rpc.x"(uuid) TO app_reader;',
+      'GRANT EXECUTE ON FUNCTION public."rpc.x"(uuid) TO simetra_signal_consumer;',
       'GRANT EXECUTE ON FUNCTION public."rpc.x"(uuid) TO simetra_user;',
     ].join("\n")
     const result = await reverseGenerate(
@@ -880,7 +1006,7 @@ describe("names that differ only in where the dot sits", () => {
           fact("x", { schema: "public.rpc", identityArguments: "p_id uuid" }),
           fact("rpc.x", {
             identityArguments: "p_id uuid",
-            grants: ["app_reader", "simetra_user"],
+            grants: [PLATFORM_ROLES.signalConsumer, "simetra_user"],
           })
         )
       )
@@ -889,7 +1015,7 @@ describe("names that differ only in where the dot sits", () => {
       result.diagnostics
         .filter((d) => d.code === "introspect.definer-foreign-grant")
         .map((d) => d.params?.role)
-    ).toEqual(["app_reader"])
+    ).toEqual([PLATFORM_ROLES.signalConsumer])
     expect(result.changes).toEqual([])
   })
 })
@@ -909,7 +1035,7 @@ describe("an overloaded definer function", () => {
         FOLDER(),
         facts(
           fact("rpc", first),
-          fact("rpc", { ...second, grants: ["app_reader"] })
+          fact("rpc", { ...second, grants: [PLATFORM_ROLES.signalConsumer] })
         )
       )
     )
@@ -917,7 +1043,9 @@ describe("an overloaded definer function", () => {
       result.diagnostics
         .filter((d) => d.code === "introspect.definer-foreign-grant")
         .map((d) => [d.params?.function, d.params?.role])
-    ).toEqual([["public.rpc(p_id uuid, p_other uuid)", "app_reader"]])
+    ).toEqual([
+      ["public.rpc(p_id uuid, p_other uuid)", PLATFORM_ROLES.signalConsumer],
+    ])
     expect(result.changes).toEqual([])
   })
 
@@ -1184,6 +1312,24 @@ describe("policy functions of debt", () => {
         )
         .map((u) => u.sql)
     ).toEqual(["GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;"])
+  })
+
+  it("EXECUTE of an external role in TO of the calling policy is derived, not verbatim", async () => {
+    const result = await adopt(
+      POLICY_FUNCTION() +
+        READ_POLICY("simetra_user, app_bridge") +
+        DOCS_GRANT() +
+        DOCS_GRANT("app_bridge") +
+        EXECUTE +
+        "\nGRANT EXECUTE ON FUNCTION public.f() TO app_bridge;",
+      { grants: ["simetra_user", "app_bridge"] }
+    )
+    expect(errorsOf(result)).toEqual([])
+    expect(functionGrants(result.files)).toEqual([])
+    const compiled = await compile(result.files)
+    expect(compiled.model!.sqlUnits.map((u) => u.sql)).toContain(
+      "GRANT EXECUTE ON FUNCTION public.f() TO app_bridge;"
+    )
   })
 
   // Перелік боргу підсумкова тека пише заново, а зламаний збережений закрив би

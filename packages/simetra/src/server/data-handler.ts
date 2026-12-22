@@ -547,12 +547,14 @@ export function createDataHandler(
         changes: changes.value,
         epoch: result.epoch,
         reconciliation: result.reconciliation,
+        previousVersions: result.previousVersions,
       },
       serverHash
     )
     // Рядок видачі й позиція без рядка — на позиціях своїх операцій: клієнт
     // розбирає результат тією самою схемою.
-    // `reconciliation` — теж за позиціями операцій, тож перевірка безумовна.
+    // `reconciliation` і `previousVersions` — теж за позиціями операцій, тож
+    // перевірка безумовна.
     if (!wireRunResultFor(operations).safeParse(value).success) {
       throw new Defect("run result does not match its operations")
     }

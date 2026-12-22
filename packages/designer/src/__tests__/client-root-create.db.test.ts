@@ -37,10 +37,11 @@ import {
 /**
  * `create` кореня скоупу з `creatorMember` через обробник даних
  * (`createDataHandler`, `docs/architecture/data-read.md` «Конверт і обробник»,
- * §6.13 П4) — вхід клієнта T4: форма передачі без `id`, `creatorMember`
- * фізичними колонками довідника членства. DB, бо мапінг обробника, ядро кореня
- * й грант творця судяться лише справжнім `COMMIT` над тінню рушія; `rt.run` без
- * конверта — `tenant-creation.db.test.ts`. Модель А: «кожен користувач» створює
+ * `docs/architecture/rights-administration.md` «Творець кореня») — вхід клієнта
+ * T4: форма передачі без `id`, `creatorMember` фізичними колонками довідника
+ * членства. DB, бо мапінг обробника, ядро кореня й грант творця судяться лише
+ * справжнім `COMMIT` над тінню рушія; `rt.run` без конверта —
+ * `tenant-creation.db.test.ts`. Модель А: «кожен користувач» створює
  * `Organization` з обов'язковим `title` учасника-творця, `TenantOperator`
  * створює `Branch` без творця.
  */
@@ -185,11 +186,12 @@ describe("root create with creatorMember through the data handler", () => {
   })
 
   const claim = PROVIDER_IDENTITY_SOURCES.anonymousClaim!
-  // Без дійсного користувача команди немає (Рт8 спеки П4): гість (claim
+  // Без дійсного користувача команди немає
+  // (`docs/architecture/server-command.md` «Сесія команди»): гість (claim
   // аноніма) і сесія, `sub` якої не зареєстрований, доходять до бази й там
   // судяться `current_user_id()` = `NULL`; запит без сесії відмовляє обробник.
   it.each<[string, () => SessionClaims]>([
-    // Гість і незареєстрований `sub` за Рт8 — один шлях (`current_user_id()` = NULL).
+    // Гість і незареєстрований `sub` — один шлях (`current_user_id()` = NULL).
     [
       "a guest (anonymous claim)",
       () => ({

@@ -771,7 +771,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     id: Key,
     version: number,
     operation: "create" | "update" | "markDeletion",
-    reconciliation: Reconciliation | null = null
+    reconciliation: Reconciliation | null,
+    previousVersion: number | null
   ) => {
     const entry = entryOf(object)
     const values = valueAt(tableOf(object).get(id)!, version)!
@@ -798,6 +799,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       ],
       // Спосіб звірки `update` — той самий суд, що й у `runWrite` (`byFields`).
       reconciliation: [reconciliation],
+      previousVersions: [previousVersion],
       epoch: fake.epoch,
     }
   }
@@ -821,7 +823,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     if (history !== undefined && valueAt(history, clock) !== null)
       throw new Error(`fake: row ${id} exists`)
     const version = write(op.object, id, { ...op.values })
-    return answerOf(op.object, id, version, "create")
+    return answerOf(op.object, id, version, "create", null, null)
   }
 
   /** Запис, як його виконав би сервер: `create` чи `update` зі звіркою версії. */
@@ -899,7 +901,14 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         ...current,
         deletionMark: op.mark,
       })
-      return answerOf(op.object, op.id, marked, "markDeletion")
+      return answerOf(
+        op.object,
+        op.id,
+        marked,
+        "markDeletion",
+        null,
+        currentVersion
+      )
     }
     const version = write(op.object, op.id, { ...current, ...op.values })
     // Масив ТЧ — повна заміна: рядок поза масивом зникає (`server-command.md` «Повні масиви ТЧ»). Наявний
@@ -925,7 +934,10 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       op.id,
       version,
       "update",
-      byFields ? "fields" : "version"
+      byFields ? "fields" : "version",
+      // Версія рядка до запису, а не `expectedVersion`: за полями вона могла
+      // піти вперед, і саме це сервер каже клієнту.
+      currentVersion
     )
   }
 

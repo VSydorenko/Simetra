@@ -152,13 +152,19 @@ function pathOf(table: Table, column: string): string | undefined {
 
 const MEMBER = E.invalid.creatorMember
 
-/** Основна таблиця довідника членства під шляхом `creatorMember.` (спека П4 §6.13). */
+/**
+ * Основна таблиця довідника членства під шляхом `creatorMember.`
+ * (`docs/architecture/server-command.md` «Помилки»).
+ */
 const memberTable = (membership: RuntimeObject): Table => ({
   ...tablesOf(membership)[0]!,
   prefix: `${MEMBER}.`,
 })
 
-/** Шлях за `DETAIL` `22023` ядра (спека П4 §6.10: від `DETAIL` до шляху помилки). */
+/**
+ * Шлях за `DETAIL` `22023` ядра (`docs/architecture/server-command.md`
+ * «Помилки»: від `DETAIL` до шляху помилки).
+ */
 function invalidOf(
   object: RuntimeObject,
   detail: string,
@@ -220,12 +226,13 @@ const isVersion = (text: string) =>
   VERSION_TEXT.test(text) && Number.isSafeInteger(Number(text))
 
 /**
- * Maps a database error to the error the outside sees (P4 spec §6.10).
- * `DETAIL` і `HINT` ідуть назовні лише як значення з переліку T0, колонка
- * каталогу чи безпечне ціле: SQL-обробник застосунку може кинути той самий
- * `MESSAGE` з даними рядка. Решта — `command.internal` без тексту;
- * повну помилку логує викликач. `deletes` — об'єкти фаз `delete` транзакції,
- * лише для помилки `COMMIT` (`phase` `undefined`).
+ * Maps a database error to the error the outside sees
+ * (`docs/architecture/server-command.md` «Помилки»). `DETAIL` і `HINT` ідуть
+ * назовні лише як значення з переліку T0, колонка каталогу чи безпечне ціле:
+ * SQL-обробник застосунку може кинути той самий `MESSAGE` з даними рядка. Решта
+ * — `command.internal` без тексту; повну помилку логує викликач. `deletes` —
+ * об'єкти фаз `delete` транзакції, лише для помилки `COMMIT` (`phase`
+ * `undefined`).
  */
 export function mapDatabaseError(
   error: DatabaseError,
@@ -374,7 +381,8 @@ export function mapDatabaseError(
           object: refOf(recorder),
         }
       }
-      // Видалення рядка, на який посилаються (спека П4 §6.10): `TABLE` і обмеження
+      // Видалення рядка, на який посилаються
+      // (`docs/architecture/server-command.md` «Помилки»): `TABLE` і обмеження
       // Postgres дає за таблицею, що посилається (`ri_ReportViolation`), —
       // чужий об'єкт і його реквізит назовні не йдуть, навіть коли це FK тієї
       // самої таблиці (батько ієрархії з дітьми).
@@ -417,7 +425,8 @@ export function mapDatabaseError(
         return requiredOnPostOf(catalog, phase, error)
       }
       // Обов'язковий реквізит рядка членства, який вставляє ядро кореня, —
-      // вада `creatorMember`, а не обмеження таблиці (спека П4 §6.13).
+      // вада `creatorMember`, а не обмеження таблиці
+      // (`docs/architecture/server-command.md` «Помилки»).
       const membership = phase?.kind === "write" ? phase.membership : undefined
       if (
         membership !== undefined &&
@@ -531,7 +540,10 @@ function requiredOnPostOf(
 
 const REFERENCED = "referenced"
 
-/** Видалення рядка, на який посилаються (спека П4 §6.10): об'єкт фази, без `path`. */
+/**
+ * Видалення рядка, на який посилаються (`docs/architecture/server-command.md`
+ * «Помилки»): об'єкт фази, без `path`.
+ */
 const referenced = (object: RuntimeObject): CommandError => ({
   code: "command.invalid",
   reason: REFERENCED,

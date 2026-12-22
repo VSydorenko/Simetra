@@ -128,7 +128,7 @@ describe("judgeCatalogCompatibility", () => {
     })
   })
 
-  // Одна несумісна пара на кожен рядок таблиці П4 §6.3 і кожне правило
+  // Одна несумісна пара на кожен рядок таблиці правил каталогу і кожне правило
   // об'єкта: правило «не судиться» на будь-якому з них робить рядок червоним.
   it.each<[string, RuntimeCatalog, RuntimeCatalog, CatalogCompatibility]>([
     [
@@ -243,7 +243,8 @@ describe("judgeCatalogCompatibility", () => {
       })),
       incompatible("registers", REGISTER_ID),
     ],
-    // Регістр судиться як об'єкт (спека П4 §6.3): ім'я — рівністю.
+    // Регістр судиться як об'єкт (`docs/architecture/registers.md` «Відомі
+    // обмеження»): ім'я — рівністю.
     [
       "a renamed register",
       base,

@@ -202,6 +202,16 @@ const stateOf = async (id: string) => ({
     )
   ).rows,
 })
+/** Версія шапки звіту в базі — читанням власника, повз рантайм. */
+const storedVersion = async (id: string): Promise<number> =>
+  Number(
+    (
+      await env.owner.query<{ v: string }>(
+        "SELECT version::text AS v FROM public.task_report WHERE id = $1",
+        [id]
+      )
+    ).rows[0]!.v
+  )
 const sumOf = async (table: string, region: string) =>
   (
     await env.owner.query<{ s: string }>(
@@ -360,6 +370,58 @@ describe("a batch of the document carries the version (К3-20, К3-21, К3-22, �
     expect((await stateOf(d.id)).lines.map((r) => r.id)).toEqual([
       d.lines[0]!.id,
     ])
+  })
+})
+
+// «До» — версія під замком першої фази операції (`docs/architecture/posting.md`
+// «Версія «до»»): замок, повторне відкриття й `save` змінюють рядок у базі,
+// тож версії фаз розрізняє лише Postgres.
+describe("previousVersions of a document", () => {
+  it("an update by fields of a draft after a foreign change of another field gives the foreign version", async () => {
+    const d = await draft([line("1", null)])
+    const commands = await rt()
+    const stale = await storedVersion(d.id)
+    const update = (rest: Record<string, unknown>) =>
+      ({
+        action: "update",
+        object: REPORT,
+        id: d.id,
+        expectedVersion: stale,
+        ...rest,
+      }) as Operation
+    await commands.run(
+      as("c"),
+      update({ values: { date: "2026-01-15T00:00:00.000Z" } })
+    )
+    const foreign = await storedVersion(d.id)
+    expect(foreign).not.toBe(stale)
+    expect((await stateOf(d.id)).header).toMatchObject({ posted: false })
+
+    // Застаріла версія проходить: ядро звіряє поля, а не її
+    const done = await commands.run(
+      as("w"),
+      update({ values: { text: "new" }, expectedValues: { text: null } })
+    )
+    expect(done.rows[0]).toMatchObject({ text: "new" })
+    expect(done.previousVersions).toEqual([foreign])
+  })
+
+  it("[update, post] of a posted document: the version before the reopen, then the version the update left", async () => {
+    const d = await posted([line("1", await region())])
+    // Непроведений документ повторного відкриття не має й фаз не розрізняє
+    expect((await stateOf(d.id)).header).toMatchObject({ posted: true })
+    const before = await storedVersion(d.id)
+    const done = await (
+      await rt()
+    ).run(as("c"), [
+      updateOp(d, [{ ...d.lines[0]!, spent: "2" }], before),
+      op("post", d),
+    ])
+    expect(done.changes.map((c) => c.operation)).toEqual(["update", "post"])
+    const [updated, reposted] = done.changes.map((c) => c.version)
+    expect(updated).not.toBe(before)
+    expect(updated).not.toBe(reposted)
+    expect(done.previousVersions).toEqual([before, updated])
   })
 })
 

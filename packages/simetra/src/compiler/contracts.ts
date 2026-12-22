@@ -433,9 +433,10 @@ export interface AccessContract {
   /** Контракт прав об'єкта таблиці — основної, ТЧ чи похідної. */
   rights?: { objectId: string }
   /**
-   * Запис ролі команд (спека П4 §6.2) — лише таблиць виду з
-   * `commandWrites`: фізичні колонки вставки й зміни в порядку таблиці і чи
-   * можна видаляти рядки. Немає — роль команд лише читає таблицю.
+   * Запис ролі команд (`docs/architecture/rights.md` «Політики запису й ядро
+   * команди») — лише таблиць виду з `commandWrites`: фізичні колонки вставки й
+   * зміни в порядку таблиці і чи можна видаляти рядки. Немає — роль команд лише
+   * читає таблицю.
    */
   command?: { insert: string[]; update: string[]; delete: boolean }
   /**
@@ -1120,9 +1121,10 @@ export function derivedFunctionLabels(
       }
     )
   }
-  // Функції ядра команд (спека П4 §6.6) — з надлишком, як функції ефектів:
-  // резервуються на кожен об'єкт виду з `commandWrites`, хоч би
-  // які дії й ролі він мав, — зайве резервування лише звужує простір імен.
+  // Функції ядра команд (`docs/architecture/write-core.md` «Функції ядра») — з
+  // надлишком, як функції ефектів: резервуються на кожен об'єкт виду з
+  // `commandWrites`, хоч би які дії й ролі він мав, — зайве резервування лише
+  // звужує простір імен.
   if (KIND_REGISTRY[object.kind].commandWrites === true) {
     labels.push(
       { label: CATALOG_COMMAND_LABELS.save, description: "command save" },
@@ -1130,8 +1132,9 @@ export function derivedFunctionLabels(
         label: CATALOG_COMMAND_LABELS.markDeletion,
         description: "command mark deletion",
       },
-      // Ядро `create` кореня (спека П4 §6.13) — лише на корені виду скоупу,
-      // але корінь тут невідомий: резерв на кожен об'єкт, як і решта.
+      // Ядро `create` кореня (`docs/architecture/write-core.md` «Функції ядра»)
+      // — лише на корені виду скоупу, але корінь тут невідомий: резерв на кожен
+      // об'єкт, як і решта.
       {
         label: CATALOG_COMMAND_LABELS.createRoot,
         description: "command create root",
@@ -1211,8 +1214,8 @@ export function derivedFunctions(
       `${CARRIER_FUNCTION_ROLES[role]} of ${table.schema}.${table.name}`
     )
   }
-  // Функції ієрархії (спека П4 §6.6) — згенеровані одиниці з іменами від таблиць,
-  // як функції носіїв.
+  // Функції ієрархії (`docs/architecture/write-core.md` «Ієрархія») —
+  // згенеровані одиниці з іменами від таблиць, як функції носіїв.
   for (const { table } of hierarchyTables(physical, objects, attributeCase)) {
     const object = byId.get(table.origin.objectId)
     if (object === undefined) continue
@@ -1312,8 +1315,10 @@ export function derivedFunctions(
         "/membership",
         { membership: true }
       )
-      // Перевірка рядка членства творця (спека П4 §6.13) — на кожному
-      // довіднику членства; її кличе ядро кореня й інструмент обслуговування.
+      // Перевірка рядка членства творця
+      // (`docs/architecture/rights-administration.md` «Id кореня й
+      // `creatorMember`») — на кожному довіднику членства; її кличе ядро кореня
+      // й інструмент обслуговування.
       if (KIND_REGISTRY[object.kind].commandWrites === true) {
         add(
           object,

@@ -70,6 +70,8 @@ import {
   setup,
   setupRoots,
   type Override,
+  coreRow,
+  fieldSave,
 } from "./harness"
 import { OTHER_DOC, STOCK, registerCatalog } from "./register-fixtures"
 
@@ -277,6 +279,64 @@ describe("hook order", () => {
         saveOf(JSON.stringify({ code: "A" }))
       )
     })
+  })
+
+  // Обгортка `{ row, previousVersion }` ядра — справа фази: `onWrite` і
+  // `ctx.run` хука отримують той самий рядок, що й без `expectedValues`.
+  it("gives onWrite and ctx.run the bare row of an update by fields", async () => {
+    const byFields = (id: string): HookOperation & Operation => ({
+      action: "update",
+      object: CLIENT,
+      id,
+      expectedVersion: 2,
+      values: { code: "B" },
+      expectedValues: { code: "A" },
+    })
+    const seen: unknown[] = []
+    const returned: unknown[] = []
+    let nested = false
+    const { db, runtime } = await withModules(
+      {
+        "Catalog.Client": {
+          async onWrite({ ctx, row }) {
+            seen.push(row)
+            if (nested) return
+            nested = true
+            returned.push(await ctx.run(byFields(OTHER)))
+          },
+        },
+      },
+      (text, params) =>
+        text.includes('"client_save"')
+          ? {
+              rows: [
+                {
+                  r: fieldSave(
+                    coreRow((JSON.parse(params[0]!) as { id: string }).id, 9),
+                    4
+                  ),
+                },
+              ],
+            }
+          : undefined
+    )
+    const result = await runtime.run(session, byFields(ID))
+    // Обидві фази справді йшли за полями.
+    const saves = db.calls.flatMap((c) =>
+      "text" in c && c.text.includes('"client_save"') ? [c.params[2]] : []
+    )
+    expect(saves).toEqual(Array(2).fill(JSON.stringify({ code: "A" })))
+    const rowOf = (id: string) => ({
+      ref: id,
+      version: 9,
+      code: "A",
+      company: COMPANY,
+    })
+    expect(seen).toEqual([rowOf(ID), rowOf(OTHER)])
+    expect(returned).toEqual([rowOf(OTHER)])
+    // Вкладена фаза позиції в результаті не має.
+    expect(result.previousVersions).toEqual([4])
+    expect(result.changes).toHaveLength(2)
   })
 
   it("does not call hooks on delete", async () => {

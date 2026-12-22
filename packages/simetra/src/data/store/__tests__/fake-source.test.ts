@@ -230,6 +230,41 @@ describe("fake server: ADR-0096", () => {
   })
 })
 
+// «До» — версія рядка перед записом, а не `expectedVersion` клієнта: чужу
+// зміну між читанням і записом фейк мусить показати, як і сервер.
+describe("fake server: previousVersions", () => {
+  it("an update by fields after a foreign change gives the foreign version", async () => {
+    const { fake, version, run } = setup()
+    const foreign = fake.edit(TASK, key(1), { notes: "other" })
+    expect(foreign).toBeGreaterThan(version)
+    expect(
+      await run({
+        expectedVersion: version,
+        values: { title: "new" },
+        expectedValues: { title: "t1" },
+      })
+    ).toMatchObject({
+      reconciliation: ["fields"],
+      previousVersions: [foreign],
+    })
+  })
+
+  it("an update by version and a markDeletion give the checked version", async () => {
+    const { fake, version, run } = setup()
+    expect(
+      await run({ expectedVersion: version, values: { title: "new" } })
+    ).toMatchObject({ previousVersions: [version] })
+    const current = fake.row(TASK, key(1))!.version
+    expect(
+      await run({
+        action: "markDeletion",
+        expectedVersion: current,
+        mark: true,
+      })
+    ).toMatchObject({ previousVersions: [current] })
+  })
+})
+
 describe("fake server: create (P4 spec §6.13)", () => {
   const rootIndex = catalogIndex(ROOT_OBJECTS)
   const kernels = Object.fromEntries(
@@ -244,6 +279,7 @@ describe("fake server: create (P4 spec §6.13)", () => {
     return fake.server.run({ operation: mapped.value, kernels }) as Promise<{
       rows: Record<string, unknown>[]
       changes: { id: string; version: number; operation: string }[]
+      previousVersions: (number | null)[]
     }>
   }
   const TASK_REF = { kind: "Catalog", name: "Task" }
@@ -265,6 +301,7 @@ describe("fake server: create (P4 spec §6.13)", () => {
         operation: "create",
       }),
     ])
+    expect(answer.previousVersions).toEqual([null])
     // Рядок `run` — без лінивої колонки.
     expect(answer.rows[0]).not.toHaveProperty("notes")
   })
