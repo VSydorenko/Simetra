@@ -105,23 +105,23 @@ export function formElements(
   return found
 }
 
-/** Листи дерева умов: pointer на рядок `attribute`. */
-function conditionAttributes(
+/** Leaves of a condition tree in document order, each with its JSON pointer under `pointer`. */
+export function conditionLeaves(
   tree: VisibleWhen,
   pointer: string
-): { name: string; pointer: string }[] {
+): { leaf: Extract<VisibleWhen, { attribute: string }>; pointer: string }[] {
   if ("and" in tree) {
     return tree.and.flatMap((child, i) =>
-      conditionAttributes(child, `${pointer}/and/${i}`)
+      conditionLeaves(child, `${pointer}/and/${i}`)
     )
   }
   if ("or" in tree) {
     return tree.or.flatMap((child, i) =>
-      conditionAttributes(child, `${pointer}/or/${i}`)
+      conditionLeaves(child, `${pointer}/or/${i}`)
     )
   }
-  if ("not" in tree) return conditionAttributes(tree.not, `${pointer}/not`)
-  return [{ name: tree.attribute, pointer: `${pointer}/attribute` }]
+  if ("not" in tree) return conditionLeaves(tree.not, `${pointer}/not`)
+  return [{ leaf: tree, pointer }]
 }
 
 /** Посилання подання на об'єкти: `relatedList` і `component` у формі й внесках. */
@@ -180,8 +180,8 @@ export function presentationElementReferences(
   }
   const condition = (tree: VisibleWhen | undefined, pointer: string) => {
     if (tree === undefined) return
-    for (const leaf of conditionAttributes(tree, pointer)) {
-      own(leaf.pointer, leaf.name, "presentation.visibleWhen")
+    for (const { leaf, pointer: at } of conditionLeaves(tree, pointer)) {
+      own(`${at}/attribute`, leaf.attribute, "presentation.visibleWhen")
     }
   }
 

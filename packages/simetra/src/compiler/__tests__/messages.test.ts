@@ -669,6 +669,97 @@ describe("messages catalog", () => {
           hint: ["строгі на будь-якій глибині", "перенесіть ключ", "приберіть"],
         },
       },
+      {
+        code: "interface.condition-operator",
+        params: {
+          ...{
+            kind: "Catalog",
+            object: "Gauge",
+            attribute: "amount",
+            type: "Numeric",
+          },
+          op: "contains",
+          reason: "text-only",
+          operators: "eq, ne",
+        },
+        en: {
+          message: ['"contains"', '"amount"'],
+          hint: ["only to String and Text", "eq, ne"],
+        },
+        uk: {
+          message: ['"contains"', '"amount"'],
+          hint: ["на String і Text", "eq, ne"],
+        },
+      },
+      {
+        code: "interface.condition-lazy",
+        params: {
+          ...{
+            kind: "Catalog",
+            object: "Gauge",
+            attribute: "amount",
+            type: "Numeric",
+          },
+        },
+        en: { message: ['lazy attribute "amount"'], hint: ['"load": "eager"'] },
+        uk: {
+          message: ['лінивий реквізит "amount"'],
+          hint: ['"load": "eager"'],
+        },
+      },
+      {
+        code: "interface.condition-value",
+        params: {
+          ...{
+            kind: "Catalog",
+            object: "Gauge",
+            attribute: "amount",
+            type: "Numeric",
+          },
+          form: "decimal",
+        },
+        en: { message: ["not of its type"], hint: ["written as a string"] },
+        uk: { message: ["не його типу"], hint: ["пишуть рядком"] },
+      },
+      {
+        code: "interface.sort-field",
+        params: {
+          ...{
+            kind: "Catalog",
+            object: "Gauge",
+            attribute: "amount",
+            type: "Numeric",
+          },
+          reason: "equality-only",
+        },
+        en: {
+          message: ['"amount"', "has no order"],
+          hint: ['remove this entry from "sort"'],
+        },
+        uk: {
+          message: ["порядку не має"],
+          hint: ['приберіть запис із "sort"'],
+        },
+      },
+      {
+        code: "interface.group-field",
+        params: {
+          ...{
+            kind: "Catalog",
+            object: "Gauge",
+            attribute: "amount",
+            type: "Numeric",
+          },
+        },
+        en: {
+          message: ['cannot be grouped by "amount"'],
+          hint: ['Remove "groupBy"'],
+        },
+        uk: {
+          message: ['не групується за "amount"'],
+          hint: ['Приберіть "groupBy"'],
+        },
+      },
     ]
     for (const row of rows) {
       const d = diagnostic(row.code, "a.meta.json", "/x", row.params)

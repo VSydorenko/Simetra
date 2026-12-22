@@ -2508,6 +2508,92 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Код застосунку називають лише оголошеними іменами (оголошені: ${p.declared || "немає"}). Додайте "${p.name}" в interface.${p.list} у project.meta.json або назвіть оголошене ім'я.`,
     },
   },
+  "interface.condition-operator": {
+    en: (p) =>
+      `The condition of ${p.kind} "${p.object}" applies "${p.op}" to attribute "${p.attribute}" (${p.type}), which does not take it`,
+    uk: (p) =>
+      `Умова ${p.kind} "${p.object}" застосовує "${p.op}" до реквізиту "${p.attribute}" (${p.type}), а він такого оператора не приймає`,
+    hint: {
+      en: (p) =>
+        `${p.reason === "only-isNull" ? `A ${p.type} value is only checked for presence: "isNull" takes no "value", wrap it in "not" for a filled one.` : p.reason === "text-only" ? `"contains" and "startsWith" apply only to String and Text.` : `A ${p.type} value has no order.`} Use one of: ${p.operators}; or name another attribute.`,
+      uk: (p) =>
+        `${p.reason === "only-isNull" ? `Значення ${p.type} перевіряють лише на наявність: "isNull" не бере "value", для заповненого загорніть у "not".` : p.reason === "text-only" ? `"contains" і "startsWith" діють лише на String і Text.` : `Значення ${p.type} порядку не має.`} Візьміть один з: ${p.operators}; або назвіть інший реквізит.`,
+    },
+  },
+  "interface.condition-lazy": {
+    en: (p) =>
+      `The condition of ${p.kind} "${p.object}" reads the lazy attribute "${p.attribute}", which a list and a form do not load`,
+    uk: (p) =>
+      `Умова ${p.kind} "${p.object}" читає лінивий реквізит "${p.attribute}", якого список і форма не завантажують`,
+    hint: {
+      en: (p) =>
+        `A condition reads only eagerly loaded attributes: set "load": "eager" on "${p.attribute}" (a Bytes or RichText value then takes only "isNull"), name another attribute, or remove the condition.`,
+      uk: (p) =>
+        `Умова читає лише реквізити, що завантажуються одразу: поставте "${p.attribute}" "load": "eager" (значення Bytes чи RichText тоді приймає лише "isNull"), назвіть інший реквізит або приберіть умову.`,
+    },
+  },
+  "interface.condition-value": {
+    en: (p) =>
+      `The condition of ${p.kind} "${p.object}" compares attribute "${p.attribute}" (${p.type}) with a value that is not of its type`,
+    uk: (p) =>
+      `Умова ${p.kind} "${p.object}" порівнює реквізит "${p.attribute}" (${p.type}) зі значенням не його типу`,
+    hint: {
+      en: (p) =>
+        p.form === "pair"
+          ? `A polymorphic reference compares with no literal: use "op": "isNull" without "value" (wrap it in "not" for a filled one).`
+          : p.form === "enum"
+            ? `Write the logical name of a value of the enumeration (${p.values}).`
+            : p.form === "decimal"
+              ? `${p.type} is written as a string, for example "10", within the limits of the attribute.`
+              : `Write a ${p.type} value within the limits of the attribute: a UUID as a string, a Date as "YYYY-MM-DD", a DateTime as ISO 8601 with a zone.`,
+      uk: (p) =>
+        p.form === "pair"
+          ? `Поліморфне посилання з літералом не порівнюється: візьміть "op": "isNull" без "value" (для заповненого загорніть у "not").`
+          : p.form === "enum"
+            ? `Напишіть логічне ім'я значення перерахування (${p.values}).`
+            : p.form === "decimal"
+              ? `${p.type} пишуть рядком, наприклад "10", у межах реквізиту.`
+              : `Напишіть значення ${p.type} в межах реквізиту: UUID — рядком, Date — "РРРР-ММ-ДД", DateTime — ISO 8601 з поясом.`,
+    },
+  },
+  "interface.sort-field": {
+    en: (p) =>
+      p.reason === "too-many"
+        ? `The sort of ${p.kind} "${p.object}" names more than ${p.max} attributes besides the key`
+        : p.reason === "key-not-last"
+          ? `The sort of ${p.kind} "${p.object}" names the key "${p.attribute}" before other attributes`
+          : `The sort of ${p.kind} "${p.object}" names attribute "${p.attribute}" (${p.type}), which ${p.reason === "lazy" ? "is lazy" : "has no order"}`,
+    uk: (p) =>
+      p.reason === "too-many"
+        ? `Сортування ${p.kind} "${p.object}" називає понад ${p.max} реквізити крім ключа`
+        : p.reason === "key-not-last"
+          ? `Сортування ${p.kind} "${p.object}" називає ключ "${p.attribute}" перед іншими реквізитами`
+          : `Сортування ${p.kind} "${p.object}" називає реквізит "${p.attribute}" (${p.type}), ${p.reason === "lazy" ? "а він лінивий" : "а він порядку не має"}`,
+    hint: {
+      en: (p) =>
+        p.reason === "too-many"
+          ? `A read orders by at most ${p.max} attributes and the key: remove the extra entries from "sort".`
+          : p.reason === "key-not-last"
+            ? `The key ends an order: move "${p.attribute}" to the end of "sort" or remove it.`
+            : `A list is sorted only by eagerly loaded attributes with an order: remove this entry from "sort" or name another attribute.`,
+      uk: (p) =>
+        p.reason === "too-many"
+          ? `Читання сортує щонайбільше за ${p.max} реквізитами й ключем: приберіть зайві записи з "sort".`
+          : p.reason === "key-not-last"
+            ? `Ключ завершує порядок: перенесіть "${p.attribute}" у кінець "sort" або приберіть.`
+            : `Список сортується лише за реквізитами з порядком, що завантажуються одразу: приберіть запис із "sort" або назвіть інший реквізит.`,
+    },
+  },
+  "interface.group-field": {
+    en: (p) =>
+      `The list of ${p.kind} "${p.object}" cannot be grouped by "${p.attribute}" (${p.type})`,
+    uk: (p) =>
+      `Список ${p.kind} "${p.object}" не групується за "${p.attribute}" (${p.type})`,
+    hint: {
+      en: `A list is grouped only by an eagerly loaded attribute that a condition compares with "eq"; the key and the version do not group. Remove "groupBy" or name another attribute.`,
+      uk: `Список групується лише за реквізитом, що завантажується одразу й порівнюється в умові через "eq"; ключ і версія не групуються. Приберіть "groupBy" або назвіть інший реквізит.`,
+    },
+  },
   "form.element-duplicate": {
     en: (p) =>
       p.element === "table"
