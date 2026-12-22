@@ -335,6 +335,12 @@ describe("fake server: register pages", () => {
       { name: "High", label: "high" },
     ],
   })
+  // Посилання `orderBy` не впорядковує, а в ключі джерела воно буває.
+  const org = catalogEntryAttribute({
+    name: "org",
+    column: "org_id",
+    type: "Ref",
+  })
   const stock = catalogEntryRegister({
     movements: {
       columns: [recorder, line, qty],
@@ -352,6 +358,12 @@ describe("fake server: register pages", () => {
         parameters: ["from", "to"],
         columns: [grade, qty],
         key: ["grade"],
+      },
+      {
+        kind: "balanceAndTurnovers",
+        parameters: ["from", "to"],
+        columns: [org, qty],
+        key: ["org_id"],
       },
     ],
   })
@@ -442,6 +454,25 @@ describe("fake server: register pages", () => {
       rows: [
         { grade: "Low", qty: "2" },
         { grade: "High", qty: "1" },
+      ],
+    })
+  })
+
+  it("orders a reference key column, which orderBy cannot name", async () => {
+    const fake = registerSetup()
+    fake.setRegisterRows(STOCK, "balanceAndTurnovers", [
+      { org: key(2), qty: "1" },
+      { org: key(1), qty: "2" },
+    ])
+    const source = {
+      virtualTable: "balanceAndTurnovers",
+      from: null,
+      to: null,
+    }
+    expect(await read(fake, page({ source }))).toStrictEqual({
+      rows: [
+        { org: key(1), qty: "2" },
+        { org: key(2), qty: "1" },
       ],
     })
   })
