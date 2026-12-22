@@ -16,6 +16,8 @@ Spec: `docs/superpowers/specs/2026-12-22-register-record-write-design.md` §5.4
 1. Незалежний регістр має дію `append`, природну для `INSERT`. `write` лишається
    природною для `UPDATE` і `DELETE` та вимагає `append`.
 2. `append` не вимагає `read`. Це факт дії в реєстрі, а не виняток за видом.
+3. Під самим `append` діє лише режим `keepExisting`, і його відповідь однакова
+   для вставленого й пропущеного запису. `merge` і `replace` вимагають `write`.
 
 ## Why
 
