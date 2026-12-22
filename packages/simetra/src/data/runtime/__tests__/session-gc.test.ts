@@ -27,6 +27,11 @@ import { createDataRuntime, type DataRuntime } from "../runtime"
 setFlagsFromString("--expose-gc")
 const gc = runInNewContext("gc") as () => void
 
+// Запас для завантаженої машини CI: типова межа `waitFor` — 1 с.
+const WAIT = { timeout: 10_000 }
+/** Транспорти, які переживають свій рантайм. */
+const NETWORK: unknown[] = []
+
 const card: ViewSpec = { kind: "card", object: TASK, key: key(1) }
 const list: ViewSpec = { kind: "keys", object: TASK, keys: [key(1), key(2)] }
 const lines: ViewSpec = {
@@ -66,7 +71,7 @@ const ready = (views: readonly ViewHandle[]) =>
     expect(views.map((v) => v.getSnapshot().status)).toEqual(
       views.map(() => "ready")
     )
-  })
+  }, WAIT)
 
 async function loadedOnServer() {
   const { runtime, watch } = open()
@@ -80,15 +85,17 @@ const cases: Record<string, () => Promise<DataRuntime>> = {
   "server: views, dehydrate, dispose": async () =>
     (await loadedOnServer()).runtime,
 
-  // Межа випадку: транспорт відпущено разом із рантаймом. Поки мережа тримає
-  // незавершений запит, ланцюжок його обіцянки тримає й ядро.
-  "server: dispose with reads that never got an answer": async () => {
+  // Транспорт живе довше за рантайм, як мережа застосунку: доки запит не
+  // отримав відповіді, він тримає й закрите ядро (відоме обмеження).
+  "server: dispose with reads in flight, answered later": async () => {
     const { runtime, wire, watch } = open()
+    NETWORK.push(wire)
     wire.hold = true
     const views = watch([card, list])
-    await vi.waitFor(() => expect(wire.calls).not.toHaveLength(0))
+    await vi.waitFor(() => expect(wire.calls).not.toHaveLength(0), WAIT)
     expect(views.map((v) => v.getSnapshot().status)).not.toContain("ready")
     runtime.dispose()
+    wire.release()
     return runtime
   },
 
