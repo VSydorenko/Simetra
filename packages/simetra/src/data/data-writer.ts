@@ -209,7 +209,8 @@ export interface DataWriter {
    * gives the value of each field of `values` when the edit began; no
    * earlier delta changes it. The bases are checked against the line in the confirmed
    * section: a difference settles `conflict` (reason `fields`), a line that
-   * is gone `conflict` (`line-missing`), both without the transport.
+   * is gone `conflict` (`line-missing`), both without the transport. A base is
+   * a plain value (JSON): anything else, at any depth, settles `conflict`.
    * `data.base-values-incomplete` also for `baseValues` that do not cover
    * every field, and `data.field-not-writable` for a field without `update`: stricter than the server on purpose, which
    * checks a line against the insert attributes only.
@@ -247,28 +248,46 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v)
 
 /**
- * Глибока копія значення поля: звичайні об'єкти й масиви, які приймає
- * кодування; решта йде як є — її відхилить воно ж. Копія лишає те, за чим воно
- * судить: дірку масиву, символьний ключ, власний `__proto__`. На місці циклу —
- * `undefined`: відмова та сама, а порівняння баз завершується.
+ * Глибока копія значення поля: звичайні об'єкти, масиви й примітиви; дірка
+ * масиву, символьний ключ і власний `__proto__` лишаються, бо кодування судить
+ * за ними. Решту (екземпляр класу, функцію, цикл, непрочитане) заступає НОВИЙ
+ * символ: кодування його відхиляє, а звірка бази не вважає рівним нічому —
+ * одна стала зробила б рівними два різні значення.
  */
-function deepCopy(value: unknown, ancestors: Set<unknown>): unknown {
-  if (!Array.isArray(value) && !isPlainObject(value)) return value
-  if (ancestors.has(value)) return undefined
-  ancestors.add(value)
-  const out: object = Array.isArray(value) ? new Array(value.length) : {}
-  for (const key of Reflect.ownKeys(value)) {
-    const enumerable = Object.prototype.propertyIsEnumerable.call(value, key)
-    if (typeof key === "string" && !enumerable) continue
-    Object.defineProperty(out, key, {
-      value: deepCopy((value as Record<PropertyKey, unknown>)[key], ancestors),
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    })
+function fieldCopy(field: unknown, record: object): unknown {
+  const ancestors = new Set<unknown>([record])
+  let unfit = false
+  const copy = (value: unknown): unknown => {
+    if (Object(value) !== value) return value
+    const plain = Array.isArray(value) || isPlainObject(value)
+    if (!plain || ancestors.has(value)) {
+      unfit = true
+      return Symbol("unfit")
+    }
+    ancestors.add(value)
+    const out: object = Array.isArray(value) ? new Array(value.length) : {}
+    for (const key of Reflect.ownKeys(value)) {
+      // Поле вже відхилено: далі не читаємо, тож геттер, що кидає, не міняє
+      // шляху відмови на пізніший чи загальніший.
+      if (unfit) break
+      const enumerable = Object.prototype.propertyIsEnumerable.call(value, key)
+      if (typeof key === "string" && !enumerable) continue
+      Object.defineProperty(out, key, {
+        value: copy((value as Record<PropertyKey, unknown>)[key]),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+    ancestors.delete(value)
+    return out
   }
-  ancestors.delete(value)
-  return out
+  try {
+    return copy(field)
+  } catch {
+    // Геттер, що кидає, чи вкладеність понад стек: відмова всього поля.
+    return Symbol("unfit")
+  }
 }
 
 /**
@@ -278,14 +297,7 @@ function deepCopy(value: unknown, ancestors: Set<unknown>): unknown {
 function valuesOf<T>(values: T): T {
   if (!isRecord(values)) return values
   const out: Record<string, unknown> = { ...values }
-  for (const name of Object.keys(out))
-    try {
-      out[name] = deepCopy(out[name], new Set([values]))
-    } catch {
-      // Геттер, що кидає, чи вкладеність понад стек: `undefined` дає ту саму
-      // відмову `command.invalid` поля, а не сирий виняток.
-      out[name] = undefined
-    }
+  for (const name of Object.keys(out)) out[name] = fieldCopy(out[name], values)
   return out as T
 }
 

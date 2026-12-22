@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { CatalogEntry } from "simetra/model"
 import { createWriter, writerOf } from "../data-writer"
 import type { CoreSession } from "../store/core"
@@ -360,6 +360,7 @@ describe("the copy keeps the verdict on a value", () => {
     // eslint-disable-next-line no-sparse-arrays
     ["a hole", () => [1, , 3], "title.1"],
     ["a getter that throws in an item", () => [1, throwing()], "title"],
+    ["a Date before it", () => [new Date(0), throwing()], "title.0"],
   ])("an array attribute: %s keeps its path", async (_, make, path) => {
     const h = await opened(withTitle({ type: "Json", array: true }))
     const mutation = h.writer.update(TASK, key(1), { title: make() } as never, {
@@ -369,6 +370,7 @@ describe("the copy keeps the verdict on a value", () => {
       ok: false,
       error: { code: "command.invalid", path },
     })
+    expect(h.sent()).toBe("[]")
   })
 
   it("an object without a prototype, a repeated object and an own __proto__ key are data", async () => {
@@ -385,6 +387,22 @@ describe("the copy keeps the verdict on a value", () => {
     expect(h.sent()).toContain(
       '[{"a":1},{"a":1},{"own":{"__proto__":{"b":[2]}}}]'
     )
+  })
+
+  it("creatorMember: an instance keeps its path and sends nothing", async () => {
+    const h = await opened(ROOT_OBJECTS)
+    const mutation = h.writer.create(ORG, {}, {
+      creatorMember: { user: new Point() },
+    } as never)
+    expect(await mutation.settled).toMatchObject({
+      ok: false,
+      error: {
+        code: "command.invalid",
+        path: "creatorMember.user",
+        pathKind: "creatorMember",
+      },
+    })
+    expect(h.sent()).toBe("[]")
   })
 
   it("an own __proto__ key of values is an unknown attribute", async () => {
@@ -459,5 +477,105 @@ describe("the copy keeps the verdict on a value", () => {
       seen(line![5]!.baseValues),
       seen(update![3]!.baseValues),
     ]).toEqual(Array(8).fill(1))
+  })
+})
+
+describe("a value the copy cannot carry is equal to nothing", () => {
+  class Point {
+    constructor(public x: number) {}
+  }
+  const L = key(901)
+  const JSON_COMMENT = OBJECTS.map((o) => ({
+    ...o,
+    tabularSections: o.tabularSections.map((s) => ({
+      ...s,
+      attributes: s.attributes.map((a) =>
+        a.name === "comment" ? { ...a, type: "Json" as const } : a
+      ),
+    })),
+  }))
+  const at = (x: number) => {
+    const point = new Point(x)
+    return { base: point as unknown, change: () => void (point.x = 2) }
+  }
+  const list = () => {
+    const base = [1]
+    return { base: base as unknown, change: () => void (base[0] = 2) }
+  }
+  const throwing = () => ({
+    base: Object.defineProperty({}, "a", {
+      enumerable: true,
+      get: () => {
+        throw new Error("getter")
+      },
+    }) as unknown,
+    change: () => {},
+  })
+
+  // База рядка ТЧ на дріт не йде, тож кодування її не судить: чуже значення
+  // береже лише звірка в ядрі.
+  it.each([
+    { name: "a getter that throws", make: throwing, foreign: null },
+    { name: "a changed instance", make: () => at(1), foreign: { x: 2 } },
+    { name: "a changed array", make: list, foreign: [2] },
+  ])(
+    "updateLine: $name in the base keeps the foreign value",
+    async ({ make, foreign }) => {
+      const h = await opened(JSON_COMMENT)
+      const line = (qty: number, comment: unknown) =>
+        h.fake.setLines(TASK, key(1), "lines", [
+          { ref: L, qty, comment } as never,
+        ])
+      line(1, [1])
+      const section = runtimeHandleOf(h.runtime).core.view({
+        kind: "section",
+        object: TASK,
+        owner: key(1),
+        section: "lines",
+      })
+      watch(section)
+      await vi.waitFor(() =>
+        expect(section.getSnapshot().section?.lines).toHaveLength(1)
+      )
+      h.wire.hold = true
+      const put = (values: object, baseValues: object) =>
+        h.writer.updateLine(TASK, key(1), "lines", L, values as never, {
+          baseValues: baseValues as never,
+        })
+      const first = put({ qty: 7 }, { qty: 1 })
+      await vi.waitFor(() => expect(h.sent()).not.toBe("[]"))
+      const { base, change } = make()
+      const second = put({ comment: "mine" }, { comment: base })
+      change()
+      line(5, foreign)
+      h.wire.release()
+      expect(await first.settled).toMatchObject({ ok: false })
+      expect(await second.settled).toMatchObject({
+        ok: false,
+        error: { code: "command.conflict", reason: "fields" },
+      })
+      expect(h.fake.linesOf(TASK, key(1), "lines")).toMatchObject([
+        { qty: 5, comment: foreign },
+      ])
+    }
+  )
+
+  it("two such values are not one: a refused edit hands no base over", async () => {
+    const h = await opened(JSON_TITLE)
+    const version = h.fake.edit(TASK, key(1), { title: ["a"] })
+    const put = (title: unknown, base: unknown) =>
+      h.writer.update(TASK, key(1), { title } as never, {
+        expectedVersion: version,
+        baseValues: { title: base } as never,
+      })
+    expect(await put(new Point(1), ["a"]).settled).toMatchObject({
+      ok: false,
+      error: { code: "command.invalid", path: "title" },
+    })
+    expect(await put(["c"], new Point(2)).settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict" },
+    })
+    expect(h.fake.row(TASK, key(1))!.values.title).toEqual(["a"])
   })
 })
