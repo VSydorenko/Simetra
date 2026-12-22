@@ -18,11 +18,13 @@ import {
   isKeys,
   isSection,
   key,
+  keysOf,
   seed,
   settle,
   setup,
   watch,
   type CoreHarness,
+  type FakeRead,
 } from "./core-support"
 import { collectCore } from "./oracles"
 import { TEST_FLIGHT, withSleep } from "../testing/fake-source"
@@ -881,6 +883,197 @@ describe("core: the epoch switch", () => {
     expect(h.handle.getSnapshot()).toMatchObject({ status: "ready" })
   })
 
+  /** Стан списку рядків 1 і 2 у `sync()`. */
+  const viewState = (h: Pick<CoreHarness, "inspect">) =>
+    h.inspect
+      .sync()
+      .find(
+        ({ target }) =>
+          target.kind === "view" &&
+          target.spec.kind === "keys" &&
+          target.spec.keys.join() === [key(1), key(2)].join()
+      )!
+
+  /** Перечитування списку рядків 1 і 2, а не одного ключа. */
+  const isWholeList = (read: FakeRead) => keysOf(read.query).length === 2
+
+  it("a discarded re-read stands as a requirement with the end of the pause as its deadline; a subscriber is told", async () => {
+    const h = await proven()
+    h.fake.epoch = EA
+    const seen = h.sub.seen.length
+    void h.core.revalidate(TASK, { visibleOnly: false })
+    await deliver(h)
+    const state = viewState(h)
+    expect(state).toMatchObject({
+      requirements: [{ kind: "composition-unconfirmed" }],
+      flights: [],
+      deferral: "paused",
+      due: Date.now() + DISCARD_PAUSE_MS,
+    })
+    // `retry` — лише пауза завантаження, чий політ ще стоїть.
+    expect(state.dueCause).toBeUndefined()
+    // Вимогу ставить `commit` осідання: знімок не змінюється мовчки.
+    expect(h.sub.seen.length).toBeGreaterThan(seen)
+    expect(h.sub.seen.at(-1)).toEqual(h.handle.getSnapshot())
+  })
+
+  // У5: база відповідає з покинутої епохи, а інтервал прострочено. Без паузи
+  // в строку такт читав би вигляд поспіль до межі відкинутих.
+  it.each(["a visible tab", "resume()"])(
+    "an overdue interval waits for the pause of discarded answers (%s): one request per pause, and a recovered server makes the view fresh without an error",
+    async (how) => {
+      const h = await proven()
+      h.sub.seen.length = 0
+      if (how === "resume()") h.core.suspend()
+      h.fake.epoch = EA
+      const from = h.fake.log.length
+      const reads = () => h.fake.log.slice(from).filter(isKeys).length
+      vi.advanceTimersByTime(INTERVAL + 1)
+      if (how === "resume()") h.core.resume()
+      await drain(h)
+      expect(reads()).toBe(1)
+      for (const [pass, pause] of [100, 200, 400, 800, 1_600].entries()) {
+        expect(h.inspect.versionEpochs().discards).toBe(pass + 1)
+        vi.advanceTimersByTime(pause - 1)
+        // Повернення в паузі її не скорочує.
+        h.core.resume()
+        await drain(h)
+        expect(reads()).toBe(pass + 1)
+        vi.advanceTimersByTime(1)
+        await drain(h)
+        expect(reads()).toBe(pass + 2)
+      }
+      h.fake.epoch = EB
+      vi.advanceTimersByTime(3_200)
+      await drain(h)
+      expect(reads()).toBe(7)
+      expect(h.inspect.versionEpochs().discards).toBe(0)
+      expect(h.handle.getSnapshot().status).toBe("ready")
+      expect(h.handle.getSnapshot().isStale).toBeUndefined()
+      expect(h.sub.seen.map((snap) => snap.status)).not.toContain("error")
+    }
+  )
+
+  // І2: вимога відкинутого перечитування має епоху його старту, тож старше
+  // читання, що осіло пізніше, її не знімає й схованого значення не повертає.
+  describe.each(["re-read", "load"] as const)(
+    "a value hidden while an older %s flies, the re-read of its holders discarded",
+    (older) => {
+      it.each([true, false])(
+        "comes back with the next read, not by the interval (visible: %s)",
+        async (visible) => {
+          const h = await proven()
+          if (!visible) h.core.setVisible(keysView(1, 2), false)
+          if (older === "load") h.handle.refresh()
+          else void h.core.revalidate(TASK, { visibleOnly: false })
+          await settle()
+          const first = h.fake.take(isKeys)
+          h.core.commit((w) => w.hide(TASK, [key(1)]), h.core.token())
+          await settle()
+          // Перечитування тримача (R10) і самого ключа (K3).
+          expect(h.fake.pending.filter(isWholeList)).toHaveLength(1)
+          expect(h.fake.pending).toHaveLength(2)
+          h.fake.epoch = EA
+          h.fake.deliverAll()
+          await settle()
+          expect(h.fake.pending).toHaveLength(0)
+          expect(h.inspect.versionEpochs().discards).toBe(1)
+          h.fake.epoch = EB
+          first.answer()
+          await settle()
+          expect(h.handle.getSnapshot().rows[0]!.state).toBe("hidden")
+          if (!visible) {
+            // Невидимий вигляд читається лише на переході у видимість.
+            vi.advanceTimersByTime(DISCARD_PAUSE_MS)
+            await settle()
+            expect(h.fake.pending).toHaveLength(0)
+            h.core.setVisible(keysView(1, 2), true)
+          }
+          await deliver(h)
+          vi.advanceTimersByTime(DISCARD_PAUSE_MS)
+          await deliver(h)
+          expect(h.handle.getSnapshot().rows[0]).toMatchObject({
+            state: "synced",
+            values: { title: "t1" },
+          })
+        }
+      )
+    }
+  )
+
+  // У6: пауза після першого з двох читань, що летять, дала б третє.
+  it("two re-reads of a view fly, the first is discarded: no pause, the second confirms the view, no extra read", async () => {
+    const h = await proven()
+    void h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    const first = h.fake.take(isKeys)
+    h.core.commit((w) => w.hide(TASK, [key(1)]), h.core.token())
+    await settle()
+    const second = h.fake.take(isWholeList)
+    // Перечитування самого ключа (K3) тут ні до чого.
+    h.fake.deliverAll()
+    await settle()
+    h.fake.epoch = EA
+    first.answer()
+    await settle()
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    expect(viewState(h)).toMatchObject({ flights: [{ kind: "reread" }] })
+    expect(viewState(h).due).toBeUndefined()
+    h.fake.epoch = EB
+    second.answer()
+    await settle()
+    expect(viewState(h).requirements).toEqual([])
+    vi.advanceTimersByTime(INTERVAL / 2)
+    await settle()
+    expect(h.fake.pending).toHaveLength(0)
+    expect(h.handle.getSnapshot().rows[0]!.state).toBe("synced")
+  })
+
+  // У7 (рядок 2 §5.14 спеки ядра).
+  it("an invisible view with a discarded answer is not read until it is visible, then once", async () => {
+    const h = await proven()
+    h.core.setVisible(keysView(1, 2), false)
+    h.fake.epoch = EA
+    void h.core.revalidate(TASK, { visibleOnly: false })
+    await deliver(h)
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    h.fake.epoch = EB
+    vi.advanceTimersByTime(10 * INTERVAL)
+    await settle()
+    expect(h.fake.pending).toHaveLength(0)
+    expect(viewState(h).due).toBeUndefined()
+    expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
+    const from = h.fake.log.length
+    h.core.setVisible(keysView(1, 2), true)
+    await drain(h)
+    expect(h.fake.log.slice(from).filter(isKeys)).toHaveLength(1)
+    expect(viewState(h).requirements).toEqual([])
+  })
+
+  // У8: поведінка завантаження не змінюється, кейс її закріплює.
+  it("a preload whose first load is discarded repeats the load itself, and its promise settles after the success", async () => {
+    const h = await proven()
+    seed(h.fake, 3, 3)
+    h.fake.epoch = EA
+    const sites: string[] = []
+    h.inspect.watchAttempts((event) => {
+      if (event.phase === "started") sites.push(event.site)
+    })
+    let done = false
+    void h.core.preload(keysView(3)).then(() => (done = true))
+    await deliver(h)
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    expect(done).toBe(false)
+    h.fake.epoch = EB
+    vi.advanceTimersByTime(DISCARD_PAUSE_MS)
+    await deliver(h)
+    expect(sites).toEqual(["M2", "M8"])
+    expect(done).toBe(true)
+    expect(h.core.view(keysView(3)).getSnapshot().rows).toMatchObject([
+      { state: "synced" },
+    ])
+  })
+
   /** Відповідає, доки обмежувач читань не випустить усі. */
   async function drain(h: CoreHarness) {
     await settle()
@@ -1068,11 +1261,8 @@ describe("core: the epoch switch", () => {
   it(`${DISCARDS_MAX} revalidate passes in a row with the pause: command.unavailable; a new session works`, async () => {
     const h = await proven()
     const handles = await manyViews(h)
-    // Паузи разом довші за інтервал такту: щоб такт не читав здорові вигляди
-    // між проходами, вигляди невидимі (строк повтору відкинутого їх не питає).
-    h.core.setVisible(keysView(1, 2), false)
-    for (let n = 3; n < DISCARDS_MAX + 4; n++)
-      h.core.setVisible(keysView(n), false)
+    // Паузи разом довші за інтервал: інтервал видимих виглядів чекає паузи
+    // відкинутих (рядок 26 §5.14 спеки ядра), тож прохід на паузу один.
     h.fake.epoch = EA
     void h.core.revalidate(TASK, { visibleOnly: false })
     await drain(h)
@@ -1251,7 +1441,11 @@ describe("core: the epoch switch", () => {
     h.fake.epoch = EA
     void h.core.revalidate(TASK, { visibleOnly: false })
     await deliver(h)
-    expect(h.inspect.serviceSizes().scheduledObjects).toBe(1)
+    expect(viewState(h)).toMatchObject({
+      requirements: [{ kind: "composition-unconfirmed" }],
+      deferral: "tab-hidden",
+    })
+    expect(viewState(h).due).toBeUndefined()
     const before = h.fake.log.length
     vi.advanceTimersByTime(10 * DISCARD_PAUSE_MS)
     await deliver(h)
@@ -1262,10 +1456,10 @@ describe("core: the epoch switch", () => {
     expect(h.fake.pending.filter(isKeys)).toHaveLength(1)
     await deliver(h)
     expect(h.handle.getSnapshot()).toMatchObject({ status: "ready" })
-    expect(h.inspect.serviceSizes().scheduledObjects).toBe(0)
+    expect(viewState(h).requirements).toEqual([])
   })
 
-  it("the switch time and the retry are due together on resume(): the view is read once now and once in the tail, not twice at once", async () => {
+  it("the switch time and the retry are due together on resume(): the view is read once", async () => {
     const h = await proven()
     h.core.suspend()
     // Перемикання на прихованій вкладці ставить цілий строк об'єкта.
@@ -1282,11 +1476,7 @@ describe("core: the epoch switch", () => {
     h.fake.epoch = EC
     h.core.resume()
     await settle()
-    // Повтор іде тим самим single-flight шляхом: вигляд у польоті не читається вдруге.
-    expect(h.fake.pending.filter(isKeys)).toHaveLength(1)
-    h.fake.deliverAll()
-    await settle()
-    // Один спільний хвіст після осідання.
+    // Читання за строком перемикання споживає й паузу відкинутих.
     expect(h.fake.pending.filter(isKeys)).toHaveLength(1)
     h.fake.deliverAll()
     await settle()

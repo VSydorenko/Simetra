@@ -173,7 +173,10 @@ export interface TargetState {
   /** Збої поспіль; успіх скидає. Відкинуте збоєм не є. */
   readonly failures: number
   readonly failedAt: number | undefined
-  /** Пробудження паузи відкинутих (облік `sync()`): політ тоді ще стоїть. */
+  /**
+   * Кінець паузи відкинутих. У завантаження політ тоді ще стоїть, і повтор
+   * будить сон ланцюга; після перечитування місце вільне, і це — строк вигляду.
+   */
   readonly retryAt: number | undefined
 
   // видимість
@@ -351,6 +354,9 @@ function startedFlight(state: TargetState, start: FlightStart): TargetState {
         // Відкладену перевірку перечитування не споживає, як на `main`: вона
         // чекає кінця завантаження в польоті (рішення архітекторки 27.11).
         rereadEpochs: [...state.rereadEpochs, start.epoch],
+        // Паузу після перечитування знімає старт наступного; пауза завантаження
+        // належить його польоту.
+        ...(state.flight === undefined ? { retryAt: undefined } : {}),
       }
     case "load":
     case "service":
@@ -670,7 +676,7 @@ export type SlotChange =
   | { readonly kind: "reread-ended"; readonly epoch: number }
   /** Остання спроба осіла: місце польоту стоїть, але відповіді вже не несе. */
   | { readonly kind: "answered" }
-  /** Відкинуте завантаження чекає повтору M8 до `retryAt` (облік `sync()`). */
+  /** Відкинуте читання чекає до `retryAt`: завантаження — повтору M8, перечитування — такту. */
   | { readonly kind: "paused"; readonly retryAt: number }
   /**
    * Пауза скінчилась: далі повтор, якщо його допустить шлюз. `dropsTrailing` —

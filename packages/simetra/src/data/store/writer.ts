@@ -136,15 +136,10 @@ export interface WriterContext extends ReaderHost {
   readonly hiddenKeys: Map<ObjectName, Set<Key>>
   /**
    * Sets the due time of the object in the scheduler (`now + delayMs`): the
-   * re-read of `views` (all visible views of the object when unset) waits for
-   * the tick, and on a hidden tab for `resume()` (`client-data.md` «Стан цілі»).
+   * re-read of its visible views waits for the tick, and on a hidden tab for
+   * `resume()` (`client-data.md` «Стан цілі»).
    */
-  schedule(
-    object: ObjectName,
-    delayMs: number,
-    cause: ReadCause,
-    views?: ReadonlySet<Subset>
-  ): void
+  schedule(object: ObjectName, delayMs: number, cause: ReadCause): void
   /**
    * The mutation journal: a purge erases the fields of the mutations it
    * touches in the same `commit`.
@@ -1732,8 +1727,10 @@ export async function revalidateViews(
         ? "discard"
         : "apply",
     // Відкинута відповідь: перечитування з паузою, а після межі відкинутих
-    // поспіль — `command.unavailable`.
-    discarded: ({ s, verdict }) => {
+    // поспіль — `command.unavailable`. Вимога має епоху старту цього читання:
+    // старше читання, що ще летить, її не доводить.
+    discarded: ({ s, flight, verdict }) => {
+      requireConfirmation(s, required(flight.epoch, "its start epoch"))
       if (session.versions.unavailable()) {
         s.status = "error"
         s.error = EPOCH_UNAVAILABLE
@@ -1795,7 +1792,7 @@ export async function revalidateViews(
   const discarded = answers.filter((e) => e.verdict.discarded)
   // Цей прохід вичерпав межу (лічильник рухається після commit): повтору
   // не буде, відкинуті вигляди — `command.unavailable`. Наслідок осідання за
-  // межею: «помилка чи строк повтору R3», не допуск.
+  // межею: «помилка чи пауза», не допуск.
   if (discarded.length > 0 && ctx.source.settledPastBound()) {
     session.commit(
       () => {
@@ -1815,15 +1812,16 @@ export async function revalidateViews(
   ) {
     const pause =
       DISCARD_PAUSE_MS * 2 ** Math.max(0, session.versions.discards() - 1)
-    // Не чекаємо паузи: `revalidate` завершується, а повтор — строк об'єкта в
-    // планувальнику (на прихованій вкладці чекає `resume()`); іде тим самим
-    // системним шляхом, склад не змінюється.
-    ctx.schedule(
-      o.name,
-      pause,
-      { reason: "retry" },
-      new Set(discarded.map(({ s }) => s))
-    )
+    // Не чекаємо паузи: `revalidate` завершується, а кінець паузи — строк
+    // вигляду для такту (перепланування вже замовив flush цього осідання).
+    // Паузу ставить лише останнє читання вигляду: інше, що летить, ще може
+    // його підтвердити.
+    for (const { s } of discarded)
+      if (!inFlight(s))
+        s.targetState = slotChanged(s.targetState, {
+          kind: "paused",
+          retryAt: ctx.now() + pause,
+        })
   }
   // Дефект самотесту «системне перечитування через завантаження».
   if (ctx.defects.has("system-reread-via-load")) {

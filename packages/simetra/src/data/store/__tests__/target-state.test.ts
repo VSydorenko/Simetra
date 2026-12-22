@@ -661,6 +661,20 @@ describe("TargetState: політ осів — доказ, строк, місц�
     }
   )
 
+  it("старт перечитування знімає паузу відкинутих вигляду, а паузу завантаження в польоті лишає", () => {
+    const reread = { kind: "reread", epoch: 3, cause } as const
+    const idle = slotChanged(createTargetState(), {
+      kind: "paused",
+      retryAt: 400,
+    })
+    expect(startFlight(idle, reread).retryAt).toBeUndefined()
+    const load = slotChanged(
+      startFlight(createTargetState(), { kind: "load", epoch: 1, cause }),
+      { kind: "paused", retryAt: 400 }
+    )
+    expect(startFlight(load, reread).retryAt).toBe(400)
+  })
+
   it("дефект самотесту знімає вимогу без доказу; робочий шлях — ні", () => {
     const s = withReqs(composition(5), behind(5))
     const dropped = dropRequirementForDefect(s, "composition-unconfirmed")

@@ -595,6 +595,92 @@ describe("the snapshot barrier", () => {
     expect(fake.log.filter(isSection)).toHaveLength(reads + 1)
   })
 
+  // Бар'єр читає всі змонтовані ТЧ власника (R12), і ту, чиє перше завантаження
+  // збійнуло. Системного перечитування за строком вона не має, тож після паузи
+  // відкинутих її читає те саме завантаження (M7).
+  it("a section whose first load failed and whose re-read behind the barrier is discarded is loaded after the pause", async () => {
+    const extras = {
+      ...taskR.tabularSections[0]!,
+      id: "00000000-0000-4000-8000-000000000198",
+      name: "extras",
+      table: { schema: "public", name: "task_extras" },
+    }
+    const { core, fake, inspect } = harness({
+      mode: "manual",
+      objects: [
+        { ...taskR, tabularSections: [...taskR.tabularSections, extras] },
+        org,
+      ],
+    })
+    const answerAll = async () => {
+      await settle()
+      fake.deliverAll()
+      await settle()
+    }
+    fake.epoch = EA
+    seed(fake, 1, 1)
+    fake.setLines(TASK, key(1), "lines", lines)
+    await firstSnapshot(core)
+    // Перемикання A → B: далі відповіді A відкидаються.
+    const header = core.view(card(1))
+    watch(header)
+    await answerAll()
+    fake.epoch = EB
+    header.refresh()
+    await answerAll()
+    expect(inspect.versionEpochs().current).toBe(EB)
+    // Сусідня ТЧ перечитується: старт — до зміни шапки й до нового знімка.
+    const sibling = core.view({ ...section(1), section: "extras" } as ViewSpec)
+    watch(sibling)
+    await answerAll()
+    sibling.refresh()
+    await settle()
+    const late = fake.take(isSection)
+    fake.edit(TASK, key(1), { title: "moved on" })
+    header.refresh()
+    await answerAll()
+    const owned = core.view(section(1))
+    watch(owned)
+    await settle()
+    fake.take(isSection).fail("command.internal")
+    await answerAll()
+    // Читання за зміною шапки (M4) теж збійнуло: далі його повторює лише нова
+    // зміна шапки, тож відповідь сусідньої ТЧ його не запускає.
+    fake.edit(TASK, key(1), { title: "moved on again" })
+    header.refresh()
+    await settle()
+    fake.take((read) => !isSection(read)).answer()
+    await settle()
+    fake.take(isSection).fail("command.internal")
+    await answerAll()
+    const target = coreInternals(core).registry.find(section(1))!
+    expect(target).toMatchObject({ loaded: false, status: "error" })
+    grant(fake, BOTH())
+    core.requestRights()
+    await settle()
+    const sites: string[] = []
+    inspect.watchAttempts((event) => {
+      if (event.phase === "started" && event.target.id === target.targetId)
+        sites.push(event.site)
+    })
+    late.answer(late.issuedAt)
+    await settle()
+    expect(sites).toEqual(["R12"])
+    fake.epoch = EA
+    await answerAll()
+    expect(inspect.versionEpochs().discards).toBe(1)
+    expect(target.loaded).toBe(false)
+    fake.epoch = EB
+    vi.advanceTimersByTime(99)
+    await settle()
+    expect(sites).toEqual(["R12"])
+    vi.advanceTimersByTime(1)
+    await answerAll()
+    expect(sites).toEqual(["R12", "M7"])
+    expect(owned.getSnapshot()).toMatchObject({ status: "ready" })
+    expect(owned.getSnapshot().section?.lines).toHaveLength(1)
+  })
+
   it("judges lines of another version epoch than the stored header as lines without a header", async () => {
     const { core, fake } = harness({ mode: "manual" })
     fake.epoch = "a".repeat(64)

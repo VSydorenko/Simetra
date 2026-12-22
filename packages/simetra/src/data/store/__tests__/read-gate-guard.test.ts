@@ -724,7 +724,7 @@ const INVENTORY: readonly Root[] = [
   [at("subsets.ts"), "makeHandle.refresh"], // M5
   [at("subsets.ts"), "makeHandle.showNew"], // M5
   [at("subsets.ts"), "loadMore"], // P1, P2, P3
-  [at("core.ts"), "runDue"], // R1, R3
+  [at("core.ts"), "runDue"], // R1
   [at("core.ts"), "reconcile"], // R2, R5, R6
   [at("writer.ts"), "revalidate"], // R2, R4, R8
   [at("core.ts"), "revalidate"], // R7
@@ -864,7 +864,7 @@ const PLACES: readonly Group[] = [
     inventory: true,
     atInventory: true,
     reason:
-      "Наслідок осідання за межею (`settledPastBound`): вибір «`EPOCH_UNAVAILABLE` чи повтор» після запису, строки R1/R3/R4 і зупинка збору сигналів приймача",
+      "Наслідок осідання за межею (`settledPastBound`): вибір «`EPOCH_UNAVAILABLE` чи повтор» після запису, строки R1/R4 і зупинка збору сигналів приймача",
     sites: [
       "core.ts::createCore.dropDeferredWhenUnavailable gate.settledPastBound",
       "receiver.ts::createReceiver.halted gate.settledPastBound via StoreSource.settledPastBound",

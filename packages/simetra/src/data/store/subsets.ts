@@ -295,7 +295,7 @@ export const failurePause = (failures: number, intervalMs: number): number =>
 
 /**
  * The due time of a loaded view (one function for the `revalidate` filter and
- * the scheduler): after failures — the end of the pause, else
+ * the scheduler): after a discarded answer or failures — the end of the pause, else
  * `refreshedAt + ageMs` (the interval by default). A view never read has no
  * due time: a card shown from the store freshens with the view that holds its
  * row, a hydrated view is read by the reconciliation of the hydration.
@@ -307,17 +307,18 @@ export const viewDueAt = (
   /** Лише дефект самотесту `scheduler-no-pause`: строк не бачить збоїв. */
   ignoreFailures = false
 ): number =>
-  !ignoreFailures && state.failures > 0 && state.failedAt !== undefined
+  state.retryAt ??
+  (!ignoreFailures && state.failures > 0 && state.failedAt !== undefined
     ? state.failedAt + failurePause(state.failures, intervalMs)
     : state.refreshedAt === undefined
       ? Number.POSITIVE_INFINITY
-      : state.refreshedAt + ageMs
+      : state.refreshedAt + ageMs)
 
 /**
  * The view requirement stands and waits for a read nobody else promises
  * (`docs/architecture/client-data.md` «Ціль і вимога»): the view is visible, no read of it started at the
  * requirement's epoch or later is in flight or queued after the current one
- * (a `revalidate` tail, a trailing load), it is not in the failure pause. The
+ * (a `revalidate` tail, a trailing load), it is in no pause (failures, discarded answers). The
  * hidden tab and the discard limit of the session are judged by the gate at
  * the read (sync kernel spec §5.3).
  */
@@ -347,9 +348,11 @@ export function requirementHold(
   // з e чи пізніше: вимогу знімуть вони, повтор був би другим читанням того
   // самого.
   if (promisedFrom(state, since)) return "promised"
-  // Збій читання повторює пауза збоїв (планувальник), не негайне коло.
+  // Збій і відкинуту відповідь повторює кінець паузи (планувальник), не негайне коло.
   // Межу відкинутих і вкладку судить шлюз у мить читання (M7, R13, R18).
-  return state.failures > 0 ? "paused" : undefined
+  return state.failures > 0 || state.retryAt !== undefined
+    ? "paused"
+    : undefined
 }
 
 /**

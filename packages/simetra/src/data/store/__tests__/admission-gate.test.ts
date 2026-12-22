@@ -66,7 +66,6 @@ const SITES: Record<SiteCode, { cause: ReadCause; target: ReadTarget }> = {
     target: VIEW,
   },
   R2: { cause: { reason: "interval" }, target: VIEW },
-  R3: { cause: { reason: "retry" }, target: VIEW },
   R4: {
     cause: req({ reason: "requirement", requirement: "channel-rejoin" }),
     target: VIEW,
@@ -318,7 +317,6 @@ const EFFECTIVE: Record<SiteCode, Record<JudgedCondition, Verdict>> = {
   P3: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": D },
   R1: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   R2: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
-  R3: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": D },
   R4: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   R5: { closed: R, "stale-object": R, "discard-bound": P, "tab-hidden": P },
   R6: { closed: R, "stale-object": R, "discard-bound": P, "tab-hidden": D },
@@ -489,7 +487,7 @@ describe("discard-bound: the discard limit of the session", () => {
   // Мутації самотесту сягають рішення шлюзу лише для кодів свого шляху:
   // прапорець, що відкрив би межу всім, ловився б чужою перевіркою.
   it.each([
-    ["scheduler-reads-unavailable", ["R1", "R2", "R3"]],
+    ["scheduler-reads-unavailable", ["R1", "R2"]],
     ["receiver-reads-unavailable", ["K1", "K2", "R8", "R9"]],
   ] as const)(
     "the defect %s admits only the codes of its path",
@@ -529,7 +527,7 @@ describe("tab-hidden: the tab state of the core", () => {
 
   // Мутація самотесту сягає рішення шлюзу лише для кодів, які читає такт.
   it("the defect scheduler-fires-hidden admits only the codes of the tick", () => {
-    const own: readonly SiteCode[] = ["R1", "R2", "R3", "R4"]
+    const own: readonly SiteCode[] = ["R1", "R2", "R4"]
     const gate = createGate({
       token: () => OPEN,
       tabHidden: () => true,
