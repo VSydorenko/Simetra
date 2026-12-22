@@ -4,22 +4,16 @@ import { classFixtures } from "./fixtures/round-trip-classes"
 
 /**
  * Спільні фікстури рушія з літералами провайдера:
- * без аргументу — `supabase`, з `"postgres"` — дані профілю `postgres`.
+ * без аргументу — дані профілю `postgres`.
  */
 describe("provider of the engine fixtures", () => {
-  it("scopeOf: supabase by default, postgres when asked", () => {
-    expect(scopeOf("app")).toEqual({ schemas: ["app"], provider: "supabase" })
-    expect(scopeOf()).toEqual({ schemas: [], provider: "supabase" })
-    expect(scopeOf("app", "postgres")).toEqual({
-      schemas: ["app"],
-      provider: "postgres",
-    })
+  it("scopeOf: postgres by default", () => {
+    expect(scopeOf("app")).toEqual({ schemas: ["app"], provider: "postgres" })
+    expect(scopeOf()).toEqual({ schemas: [], provider: "postgres" })
   })
 
   it("class fixtures of postgres carry no Supabase role, identity or owner", () => {
-    const text = JSON.stringify(
-      classFixtures("postgres").map((f) => [f.sql, f.expected])
-    )
+    const text = JSON.stringify(classFixtures().map((f) => [f.sql, f.expected]))
     // Ключі проєкції (`anon:`) — лише мітки, не ролі
     expect(text).not.toMatch(
       /\b(authenticated|anon|service_role)\b(?!":)|\bauth\.|\/postgres\b|"postgres"|ROLE postgres\b/
@@ -29,12 +23,12 @@ describe("provider of the engine fixtures", () => {
   })
 
   it("the Supabase preset classes exist only on supabase", () => {
-    const names = (p?: "postgres") => classFixtures(p).map((f) => f.name)
+    const names = (p?: "supabase") => classFixtures(p).map((f) => f.name)
     const preset = "public schema ACL differs from the provider preset"
-    expect(names()).toContain(preset)
-    expect(names("postgres")).not.toContain(preset)
-    expect(names("postgres")).toEqual(
-      names().filter(
+    expect(names("supabase")).toContain(preset)
+    expect(names()).not.toContain(preset)
+    expect(names()).toEqual(
+      names("supabase").filter(
         (n) =>
           n !== preset &&
           n !== "a preset grantee with one privilege swapped for another"

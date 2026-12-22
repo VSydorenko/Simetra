@@ -113,7 +113,7 @@ describe("simetra-metadata skill", TOOL_PIPELINE, () => {
     const projectOnly = new Map([
       [
         "project.meta.json",
-        JSON.stringify({ name: "Demo", database: { provider: "supabase" } }),
+        JSON.stringify({ name: "Demo", database: { provider: "postgres" } }),
       ],
     ])
     let files: Map<string, string> = projectOnly

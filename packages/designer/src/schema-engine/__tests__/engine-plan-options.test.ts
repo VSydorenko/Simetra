@@ -12,7 +12,7 @@ vi.mock("@supabase/pg-delta", async (importOriginal) => ({
 const { PgDeltaCatalog, createPgDeltaEngine, scopeKeyOf } =
   await import("../pg-delta/adapter")
 
-const scope: EngineScope = { schemas: ["app"], provider: "supabase" }
+const scope: EngineScope = { schemas: ["app"], provider: "postgres" }
 const noFacts = { facts: () => [] } as unknown as FactBase
 
 function catalog(tag: string, key = scopeKeyOf(scope)) {
@@ -70,7 +70,7 @@ describe("SchemaEngine.plan preamble", () => {
     planSpy.mockReset()
     planSpy.mockReturnValue({
       actions: [],
-      preamble: [{ name: "role", value: "postgres" }],
+      preamble: [{ name: "role", value: "simetra_owner" }],
       diagnostics: [],
     })
     const enginePlan = engine.plan(
@@ -78,11 +78,17 @@ describe("SchemaEngine.plan preamble", () => {
       catalog("target").catalog,
       scope
     )
-    expect(enginePlan.preamble).toEqual([{ name: "role", value: "postgres" }])
+    expect(enginePlan.preamble).toEqual([
+      { name: "role", value: "simetra_owner" },
+    ])
     expect(
       enginePlan.diagnostics.map((d) => [d.code, d.severity, d.params])
     ).toEqual([
-      ["engine.preamble-unknown", "error", { name: "role", value: "postgres" }],
+      [
+        "engine.preamble-unknown",
+        "error",
+        { name: "role", value: "simetra_owner" },
+      ],
     ])
   })
 })
