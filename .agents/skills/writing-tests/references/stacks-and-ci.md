@@ -69,7 +69,10 @@ ADR-0124. This file holds the operating details.
   also runs its `typecheck`, `lint` and `test`) write to the database, locally
   too; the packaging step of
   `.github/workflows/publish-packages.yml` starts it too, through the same
-  shared action `.github/actions/postgres-stack`). A PR that
+  shared action `.github/actions/postgres-stack`). Two more jobs:
+  `host-template` (template DB tests, the content and tarball build, security
+  e2e in Chromium) and `windows-init` (the designer `init` unit tests on
+  Windows). A PR that
   changes only documentation (every file under `docs/` or a Markdown file
   outside `packages/`) runs only the `Checks` job, and in it only the format check
   and the tests that read `docs/` — those live in `*.docs.test.ts` files and run
