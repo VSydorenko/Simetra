@@ -23,6 +23,7 @@ import {
 import {
   APPLY_STATE_FORMAT,
   FINGERPRINT_SECTIONS,
+  FINGERPRINT_VERSION,
   buildPlan,
   desiredForApply,
   identityTriggerLocks,
@@ -838,46 +839,40 @@ describe("buildPlan: a merged trigger replacement over a foreign trigger", () =>
     },
   ]
 
-  it.each([
-    { case: "plan", promotion: false },
-    { case: "plan with a promotion", promotion: true },
-  ])(
-    "requires the permission of the merged step ($case)",
-    async ({ promotion }) => {
-      const { before, desired, records } = promotion
-        ? await promotedTag()
-        : await samePolicyDomain()
-      const target = await fakeTarget(before, {
-        notCopies: [],
-        toBlindFunctions: true,
-      })
-      classified.length = 0
-      await expect(
-        buildPlan(
-          fakeEngine(pair(), live),
-          { reader: target.reader, scratch: emptyScratch },
-          desired,
-          { target: { url: "postgres://target" } },
-          records
-        )
-      ).rejects.toBeInstanceOf(ReachedBlindFunctions)
-      const steps = classified.find((c) =>
-        c.some((st) => /^CREATE OR REPLACE TRIGGER/i.test(st.sql))
-      )!
-      const merged = steps.filter((st) =>
-        /^CREATE OR REPLACE TRIGGER/i.test(st.sql)
+  // Лише звичайний план: чужий тригер — дрейф, а з ним промоція відмовляє
+  // раніше (`plan.promotion-drift`)
+  it("requires the permission of the merged step", async () => {
+    const { before, desired, records } = await samePolicyDomain()
+    const target = await fakeTarget(before, {
+      notCopies: [],
+      toBlindFunctions: true,
+    })
+    classified.length = 0
+    await expect(
+      buildPlan(
+        fakeEngine(pair(), live),
+        { reader: target.reader, scratch: emptyScratch },
+        desired,
+        { target: { url: "postgres://target" } },
+        records
       )
-      expect(merged).toHaveLength(1)
-      expect(steps.some((st) => /^DROP TRIGGER/i.test(st.sql))).toBe(false)
-      expect(
-        requiredPermissions({
-          steps: steps as PlanStep[],
-          drift: null,
-          promotion: null,
-        })
-      ).toEqual([merged[0]!.id])
-    }
-  )
+    ).rejects.toBeInstanceOf(ReachedBlindFunctions)
+    const steps = classified.find((c) =>
+      c.some((st) => /^CREATE OR REPLACE TRIGGER/i.test(st.sql))
+    )!
+    const merged = steps.filter((st) =>
+      /^CREATE OR REPLACE TRIGGER/i.test(st.sql)
+    )
+    expect(merged).toHaveLength(1)
+    expect(steps.some((st) => /^DROP TRIGGER/i.test(st.sql))).toBe(false)
+    expect(
+      requiredPermissions({
+        steps: steps as PlanStep[],
+        drift: null,
+        promotion: null,
+      })
+    ).toEqual([merged[0]!.id])
+  })
 })
 
 describe("identityTriggerLocks", () => {
@@ -1007,14 +1002,29 @@ describe("buildPlan: row version first", () => {
   }
 
   /** Двигун, чия жива ціль має `app.counterparties` з живою механікою. */
-  function engineWithMechanics(sequence: boolean): SchemaEngine {
+  function engineWithMechanics(sequence: boolean): {
+    engine: SchemaEngine
+    model: CatalogModel
+  } {
     const base = fakeEngine([])
     const table = {
       schema: "app",
       name: "counterparties",
-    } as CatalogModel["tables"][number]
+      columns: [],
+      uniques: [],
+      checks: [],
+      foreignKeys: [],
+      indexes: [],
+      rowLevelSecurity: "off",
+    } as unknown as CatalogModel["tables"][number]
     const unit = (identity: string, cls: string, sql: string) =>
-      ({ identity, class: cls, sql }) as CatalogModel["units"][number]
+      ({
+        class: cls,
+        identity,
+        schema: "app",
+        name: mechanicsTriggerName("counterparties"),
+        sql,
+      }) as CatalogModel["units"][number]
     const model: CatalogModel = {
       tables: [table],
       enumTypes: [],
@@ -1022,14 +1032,14 @@ describe("buildPlan: row version first", () => {
         unit(
           `trigger:app.counterparties.${mechanicsTriggerName("counterparties")}`,
           "trigger",
-          `CREATE TRIGGER x BEFORE INSERT OR UPDATE ON app.counterparties FOR EACH ROW EXECUTE FUNCTION ${MECHANICS_FUNCTION.schema}.${MECHANICS_FUNCTION.name}()`
+          `CREATE TRIGGER ${mechanicsTriggerName("counterparties")} BEFORE INSERT OR UPDATE ON app.counterparties FOR EACH ROW EXECUTE FUNCTION ${MECHANICS_FUNCTION.schema}.${MECHANICS_FUNCTION.name}()`
         ),
         ...(sequence
           ? [unit("sequence:simetra.row_version", "sequence", "")]
           : []),
       ],
     }
-    return new Proxy(base, {
+    const engine = new Proxy(base, {
       get: (target, name) =>
         name === "extract"
           ? () =>
@@ -1041,6 +1051,7 @@ describe("buildPlan: row version first", () => {
               })
           : target[name as keyof SchemaEngine],
     })
+    return { engine, model }
   }
 
   it.each([
@@ -1050,9 +1061,14 @@ describe("buildPlan: row version first", () => {
     "data steps on a live mechanics table (sequence present: $sequence)",
     async ({ sequence, refused }) => {
       const { before, desired, records } = await dataPromotion()
-      const target = await fakeTarget(before, { notCopies: [] })
+      const { engine, model } = engineWithMechanics(sequence)
+      // Механіка — у marker теж: дрейф зупинив би промоцію раніше
+      const target = await fakeTarget(before, {
+        notCopies: [],
+        catalog: model,
+      })
       const outcome = await buildPlan(
-        engineWithMechanics(sequence),
+        engine,
         { reader: target.reader, scratch: emptyScratch },
         desired,
         { target: { url: "postgres://target" } },
@@ -1149,6 +1165,8 @@ async function fakeTarget(
   model: CompiledModel,
   o: {
     notCopies: readonly string[]
+    /** Каталог marker; за замовчуванням порожній, як і в `fakeEngine`. */
+    catalog?: CatalogModel
     /** Атрибути ролі сесії для гейта власника; за замовчуванням є BYPASSRLS. */
     owner?: { bypassrls: boolean; superuser: boolean } | "none"
     /** Мова сортування бази цілі; за замовчуванням — типова мова проєкту. */
@@ -1200,11 +1218,11 @@ async function fakeTarget(
     snapshot_hash: model.hash,
     snapshot,
     scope: (await desiredForApply(model)).scope,
-    catalog: EMPTY_CATALOG,
+    catalog: o.catalog ?? EMPTY_CATALOG,
     engine_name: ENGINE.name,
     engine_version: ENGINE.version,
     fingerprint,
-    fingerprint_version: 1,
+    fingerprint_version: FINGERPRINT_VERSION,
     platform_version: "0",
     plan_hash: "p",
   }

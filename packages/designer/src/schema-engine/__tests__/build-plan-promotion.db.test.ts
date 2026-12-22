@@ -515,23 +515,41 @@ describe.concurrent("buildPlan", () => {
       }
     )
 
-    // Гранту, рівного типовим привілеям схеми, модель каталогу не показує: його
-    // бачить лише відбиток, тож самої рівності моделей замало
-    it("refuses a grant equal to the schema default privileges by the fingerprint alone", async () => {
+    // Витяг пише права відносно типових привілеїв схеми: доки гранту немає, це
+    // одиниця `REVOKE`, а з ним — жодної. Різниця видна, і роль названо
+    it("names a grant equal to the schema default privileges", async () => {
       const outcome = await planPromotion(await promoted(), {
         settled: `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT INSERT ON TABLES TO ${WRITERS}`,
         drift: `GRANT INSERT ON ${OLD} TO ${WRITERS}`,
       })
       expect(outcome.status).toBe("refused")
-      expect(params(outcome, "plan.promotion-drift")[0]).toEqual({
-        file: `plans/${COUNTERPARTY_ID}.promotion.json`,
-        cause: "drift",
-        sections: "acl",
-        objects: "",
-        omitted: 0,
-        roles: "",
-        elsewhere: "no",
+      expect(params(outcome, "plan.promotion-drift")).toEqual([
+        {
+          file: `plans/${COUNTERPARTY_ID}.promotion.json`,
+          cause: "drift",
+          sections: "acl",
+          objects: `units.grant:revoke:table:app.counterparties:${WRITERS}:insert`,
+          omitted: 0,
+          roles: WRITERS,
+          elsewhere: "no",
+        },
+      ])
+    })
+
+    // Власника модель каталогу не несе: його бачить лише відбиток, тож самої
+    // рівності моделей замало
+    it("refuses a difference that only the fingerprint sees", async () => {
+      const outcome = await planPromotion(await promoted(), {
+        superuser: true,
+        drift: `ALTER TABLE ${OLD} OWNER TO ${OWNER}`,
       })
+      expect(outcome.status).toBe("refused")
+      expect(params(outcome, "plan.promotion-drift")).toMatchObject([
+        { cause: "drift", objects: "", elsewhere: "no" },
+      ])
+      expect(
+        String(params(outcome, "plan.promotion-drift")[0]?.sections)
+      ).toContain("owner")
     })
 
     // Шлях, який радить підказка: застосувати попередній стан, далі — промоція
