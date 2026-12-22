@@ -36,9 +36,8 @@ import {
 } from "./rights-seed"
 
 /**
- * Модель і засів опису «rights functions with a scope kind», спільні для
- * `rights-functions` і `rights-functions.supabase` (кейс сервісної ролі
- * провайдера).
+ * Модель і засів опису «rights functions with a scope kind» файлу
+ * `rights-functions`.
  */
 
 export const TASK = objects(["Document", "Task"])

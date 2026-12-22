@@ -1,11 +1,6 @@
 import { createAction, deleteAction, readAction, updateAction } from "./actions"
 import { customTableSchema, type CustomTable } from "../schemas/custom-table"
 import {
-  presentationElementReferences,
-  presentationIdentifiedElements,
-  presentationReferences,
-} from "./presentation"
-import {
   ATTRIBUTE_ROLES,
   valueTypeReferences,
   keyOrderOf,
@@ -49,8 +44,7 @@ function references(obj: unknown): FoundReference[] {
       })
     }
   })
-  // Перелік подання не обмежений схемою: без розгортання в аргументи виклику.
-  return found.concat(presentationReferences(table))
+  return found
 }
 
 /**
@@ -111,8 +105,7 @@ function elementReferences(obj: unknown): FoundElementReference[] {
     })
     own(index.include, `/indexes/${i}/include`)
   })
-  // Перелік подання не обмежений схемою: без розгортання в аргументи виклику.
-  return found.concat(presentationElementReferences(table))
+  return found
 }
 
 /** Скалярна колонка типу uuid: логічного `UUID` або `Raw` з `pgType` uuid. */
@@ -164,8 +157,6 @@ export const customTableKind: KindDefinition = {
   declared: true,
   consumerData: true,
   saveMode: "explicit",
-  presentation: true,
-  identifiedElements: presentationIdentifiedElements,
   search: { defaultFields: () => [] },
   kindLabel: true,
   columnFields: ["columns"],

@@ -159,6 +159,7 @@ function Section(props: {
       Number(a.values[section.lineNumberName]) -
       Number(b.values[section.lineNumberName])
   )
+  const columns = cardFields(section)
   return createElement(
     "table",
     { "data-section": section.name },
@@ -168,9 +169,7 @@ function Section(props: {
       createElement(
         "tr",
         null,
-        ...section.attributes.map((a) =>
-          createElement("th", { key: a.name }, a.name)
-        )
+        ...columns.map((c) => createElement("th", { key: c.name }, c.title))
       )
     ),
     createElement(
@@ -180,13 +179,13 @@ function Section(props: {
         createElement(
           "tr",
           { key: line.key, "data-line-key": line.key },
-          ...section.attributes.map((a) =>
+          ...columns.map((c) =>
             createElement(
               "td",
-              { key: a.name },
+              { key: c.name },
               createElement(FieldView, {
-                attribute: a,
-                value: line.values[a.name],
+                attribute: c.attribute,
+                value: line.values[c.name],
               })
             )
           )

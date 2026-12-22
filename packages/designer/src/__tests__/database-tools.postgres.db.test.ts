@@ -21,8 +21,7 @@ import {
 import { withModelTarget } from "./support/db"
 
 /**
- * Напарник кейса `diff` з окремим сервером тіні
- * (`database-tools.supabase.db.test.ts`): профіль `postgres` будує тінь із
+ * `diff` з окремим сервером тіні: профіль `postgres` будує тінь із
  * шаблону бази цілі, тож `--shadow-url-env` відмовляється, а ціль лишається
  * недоторканою.
  */

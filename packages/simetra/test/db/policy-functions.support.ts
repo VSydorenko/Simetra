@@ -19,8 +19,8 @@ import { deploy, insert } from "./rights-seed"
 
 /**
  * Прямий виклик функції політики роллю запиту (спека декларацій функцій
- * §5.8) — спільне тіло файлів профілів
- * (`policy-functions.db.test.ts`, `policy-functions.supabase.db.test.ts`): функція — `SECURITY DEFINER`, тож RLS T її не
+ * §5.8) — тіло файлу
+ * `policy-functions.db.test.ts`: функція — `SECURITY DEFINER`, тож RLS T її не
  * обмежує, і RPC віддав би все, що вона вибирає. Тому вона мусить віддавати
  * лише ключі T, які актору дають політика-викликач і межі `RESTRICTIVE` T.
  * Оракул — сам Postgres: ключі, які актор бачить у T під RLS, проти ключів
@@ -33,10 +33,7 @@ const provider = testProvider()
 const USER_ROLE = PROVIDER_API_ROLES[provider].user
 
 /** Явна функція ідентичності провайдера чи платформи. */
-const ACTOR =
-  provider === "supabase"
-    ? "(SELECT auth.uid())"
-    : "(SELECT simetra.current_user_id())"
+const ACTOR = "(SELECT simetra.current_user_id())"
 
 export const BOUND = "status = 'open'"
 

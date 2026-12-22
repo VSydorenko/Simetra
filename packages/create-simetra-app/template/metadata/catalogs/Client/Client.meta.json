@@ -139,8 +139,7 @@
     },
     "commands": [
       {
-        "id": "6a313393-b47b-4b5a-878f-ebca18b8f4a0",
-        "action": "create",
+        "standard": "create",
         "placement": "bar",
         "title": {
           "en": "New client"

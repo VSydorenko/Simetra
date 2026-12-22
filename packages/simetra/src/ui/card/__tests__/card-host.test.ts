@@ -31,6 +31,7 @@ import {
 } from "../../../data/store/__tests__/core-support"
 import {
   catalogEntry,
+  catalogEntryAttribute,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import {
@@ -416,6 +417,54 @@ describe("CardHost — показ", () => {
     cleanup()
     const editable = await opened()
     expect(slot(editable.c, "status").querySelector("select")).not.toBeNull()
+  })
+
+  // ТЧ за формою `Client.contacts` шаблону: копія колонки прав серед реквізитів.
+  it("копії колонки прав немає ні в заголовках, ні в комірках ТЧ; решта — в порядку каталогу", async () => {
+    const [lines] = task.tabularSections
+    const [qty, comment] = lines!.attributes
+    const owner = key(77)
+    const contacts = {
+      ...task,
+      tabularSections: [
+        {
+          ...lines!,
+          attributes: [
+            qty!,
+            catalogEntryAttribute({
+              name: "owner_id",
+              column: "owner_id",
+              type: "Raw",
+              maxLength: undefined,
+              required: false,
+              insert: false,
+              update: false,
+              copy: true,
+              service: true,
+            }),
+            comment!,
+          ],
+        },
+      ],
+    }
+    const { c } = await opened({
+      objects: [contacts, ...OBJECTS.slice(1)],
+      lines: [
+        {
+          ref: key(11),
+          lineNumber: 1,
+          qty: 7,
+          owner_id: owner,
+          comment: "call",
+        },
+      ],
+    })
+    const table = c.querySelector('[data-section="lines"]')!
+    const texts = (selector: string) =>
+      [...table.querySelectorAll(selector)].map((cell) => cell.textContent)
+    expect(texts("thead th")).toEqual(["qty", "comment"])
+    expect(texts("tbody td")).toEqual(["7", "call"])
+    expect(table.textContent).not.toContain(owner)
   })
 
   it("editable = false (поле шапки застаріле) — поля лише для показу", async () => {

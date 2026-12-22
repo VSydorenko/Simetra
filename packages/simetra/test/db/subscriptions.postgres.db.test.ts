@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type pg from "pg"
 import { compile } from "simetra/compiler"
+import { PROVIDER_OWNER_ROLES } from "simetra/model"
 import { renderDesiredState } from "simetra/schema"
 import {
   attribute,
@@ -9,7 +10,8 @@ import {
   project,
   uuid,
 } from "../../src/compiler/__tests__/helpers"
-import { testSuperuserUrl, withRollback, restoreOwnerRole } from "./connection"
+import { signUp } from "./auth"
+import { withRollback } from "./connection"
 
 /**
  * Тригери підписок на справжньому Postgres (спека промоції §9.3): подія
@@ -18,16 +20,6 @@ import { testSuperuserUrl, withRollback, restoreOwnerRole } from "./connection"
  * Обробник лише перевіряє (спека прав §5.3), тож спрацювання доводить повідомлення
  * `RAISE NOTICE '<джерело>:<TG_OP>'`, а не запис у таблицю.
  */
-
-/**
- * Роль сервісу автентифікації локального стеку Supabase: від неї GoTrue
- * пише `auth.users`. Вставка від `postgres` нічого б не довела — у неї є
- * права на все.
- */
-const AUTH_SERVICE_ROLE = "supabase_auth_admin"
-
-/** Роль застосунку локального стеку: від неї застосовується схема. */
-const APP_ROLE = "postgres"
 
 const notice = (source: string) => `RAISE NOTICE '${source}:%', TG_OP;`
 
@@ -45,10 +37,12 @@ BEGIN
   RETURN OLD;
 END $$;`,
   // Роль автентифікації прав на схеми застосунку не має, тож обробник на
-  // таблиці провайдера — `SECURITY DEFINER` з порожнім шляхом.
+  // таблиці провайдера — `SECURITY DEFINER` з порожнім шляхом. Повідомлення
+  // несе `current_user`: без `DEFINER` тригер теж спрацював би, але від ролі
+  // автентифікації.
   `CREATE FUNCTION public.on_user() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
-  ${notice("user")}
+  RAISE NOTICE 'user:%:%', TG_OP, current_user;
   RETURN NEW;
 END $$;`,
 ].join("\n")
@@ -72,7 +66,7 @@ function subscription(
 async function deploy(client: pg.Client): Promise<void> {
   const result = await compile(
     metaFiles({
-      "project.meta.json": project(),
+      "project.meta.json": project({ database: { provider: "postgres" } }),
       "catalogs/Item/Item.meta.json": catalog("Item", {
         attributes: [
           attribute("name", { type: "String", length: 20 }),
@@ -95,7 +89,7 @@ async function deploy(client: pg.Client): Promise<void> {
         }),
         subscription(7213, "OnUser", {
           physicalName: "on_user",
-          sources: [{ providerTable: "auth.users" }],
+          sources: [{ providerTable: "better_auth.user" }],
           event: "onWrite",
           handler: { schema: "public", name: "on_user" },
         }),
@@ -174,27 +168,16 @@ describe("event subscription triggers in Postgres", () => {
     })
   })
 
-  it("onWrite on auth.users fires for an insert by the auth service role", async () => {
-    // Роль застосунку не є членом ролі автентифікації: перемкнутися на неї
-    // може лише суперкористувач стеку. Застосування — від ролі застосунку, як
-    // у споживача: обробник `SECURITY DEFINER` належить їй, а не
-    // суперкористувачу, тож тест доводить правило закритої оболонки.
+  it("onWrite on better_auth.user fires for an insert by the auth role and runs as the applying role", async () => {
     await withRollback(async (client) => {
-      await client.query(`SET LOCAL ROLE ${APP_ROLE}`)
       await deploy(client)
-      await restoreOwnerRole(client)
       const log = journal(client)
-      const owner = await client.query<{ owner: string }>(
-        "SELECT pg_get_userbyid(proowner) AS owner FROM pg_proc WHERE oid = 'public.on_user()'::regprocedure"
-      )
-      expect(owner.rows).toEqual([{ owner: APP_ROLE }])
-      await client.query(`SET LOCAL ROLE ${AUTH_SERVICE_ROLE}`)
-      await client.query(
-        "INSERT INTO auth.users (id, email) VALUES (gen_random_uuid(), $1)",
-        [`${uuid(7299)}@example.test`]
-      )
-      await restoreOwnerRole(client)
-      expect(log.entries()).toEqual(["user:INSERT"])
-    }, testSuperuserUrl())
+      // `signUp` вставляє від ролі входу Better Auth, а не від власника: у неї
+      // прав на схеми застосунку немає
+      await signUp(client)
+      expect(log.entries()).toEqual([
+        `user:INSERT:${PROVIDER_OWNER_ROLES.postgres}`,
+      ])
+    })
   })
 })

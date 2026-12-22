@@ -23,7 +23,6 @@ import { asSuperuser, query, withModelTarget } from "./support/db"
  * `payload`, штамп `id`, `NOTIFY` і гранти вирішує Postgres, тож DB-рівень.
  * Вставка — від власника таблиці: політики `INSERT` для ролі команд ще немає
  * (її дає генератор сигналу), і від ролі команд перевіряється лише відмова.
- * Спільне тіло для профілів `postgres` і `supabase`.
  */
 
 const TABLE = `${quoteIdent(SIGNAL_OUTBOX.schema)}.${quoteIdent(SIGNAL_OUTBOX.name)}`

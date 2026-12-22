@@ -103,12 +103,10 @@ pnpm test               # unit tests
 pnpm metadata:check     # compile every metadata directory in the repo
 ```
 
-Database tests run on the postgres-profile stack; the Supabase stack keeps the
-supabase-profile regression suites.
+Database tests run on the postgres stack.
 
 ```bash
-pnpm db:pg:start && pnpm test:db:pg && pnpm db:pg:stop # DB tests (default)
-pnpm db:start && pnpm test:db && pnpm db:stop          # supabase-profile regression
+pnpm db:pg:start && pnpm test:db:pg && pnpm db:pg:stop # DB tests
 ```
 
 ### Run the demo

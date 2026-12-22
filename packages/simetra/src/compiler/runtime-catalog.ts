@@ -7,6 +7,7 @@ import {
   effectiveMaxBytes,
   effectiveSaveMode,
   isObjectTable,
+  operationFactsOf,
   quoteIdent,
   type LocalizedString,
   type MetadataRef,
@@ -22,7 +23,6 @@ import {
   type RuntimeConstraint,
   type RuntimeObject,
   type RuntimeRegister,
-  type RuntimeOperationTarget,
   type RuntimeRootCreate,
   type RuntimeSection,
   type ObjectTable,
@@ -734,6 +734,7 @@ function runtimeObject(
     ...(operations.create?.root === undefined
       ? {}
       : { rootCreate: true as const }),
+    operationFacts: operationFactsOf(operations),
     kernelHash: kernelHashOf(operations),
     operations,
     constraints: constraints(table, facts, numbering),
@@ -874,10 +875,7 @@ function operationsOf(
   model: CompiledModel
 ): NonNullable<RuntimeObject["operations"]> {
   const { actions, functions } = contract
-  const target = (
-    fn: QualifiedName,
-    context: string
-  ): RuntimeOperationTarget => ({
+  const target = <C extends string>(fn: QualifiedName, context: C) => ({
     function: { schema: fn.schema, name: fn.name },
     context,
   })
@@ -1078,6 +1076,7 @@ function attributes(
     if (value?.type === "PgEnum") {
       throw new Error(`internal: catalog field ${field.name} is a PgEnum`)
     }
+    const copy = field.columns.some((c) => copies?.has(c) === true)
     const insert = field.columns.every((c) => keys.insert.has(c))
     const update = field.columns.every((c) => keys.update.has(c))
     const enumValues =
@@ -1116,6 +1115,7 @@ function attributes(
         ? refOf(table, column.name, facts)
         : undefined
     return {
+      ...(field.elementId === undefined ? {} : { id: field.elementId }),
       name: field.name,
       column: column.name,
       pgType: column.type,
@@ -1142,8 +1142,10 @@ function attributes(
       insert,
       update,
       ...(field.generated ? { generated: true as const } : {}),
-      ...(field.columns.some((c) => copies?.has(c) === true)
-        ? { copy: true as const }
+      ...(copy ? { copy: true as const } : {}),
+      // Носій скоупу й копію прав веде платформа: людині їх не показують.
+      ...(copy || field.scopeKindId !== undefined
+        ? { service: true as const }
         : {}),
       ...(enumValues === undefined ? {} : { enumValues }),
       ...(field.columns.length === 2

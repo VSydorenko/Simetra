@@ -71,40 +71,6 @@ function fullLog({
       },
     ],
     indexes: [{ keys: [{ column: "code" }], include: ["currency"] }],
-    // Подання: кожне місце логічного імені реквізиту в списку.
-    presentation: {
-      contributions: [
-        {
-          slot: "side",
-          element: { type: "field", attribute: "code", movable: true },
-        },
-        {
-          slot: "side",
-          element: {
-            type: "relatedList",
-            id: uuid(10),
-            object: { kind: "CustomTable", name: "Stock" },
-            attribute: "id",
-            movable: true,
-          },
-        },
-      ],
-      list: {
-        columns: ["code"],
-        filterFields: ["currency"],
-        sort: [{ attribute: "code", direction: "asc" }],
-        groupBy: "currency",
-        variants: [
-          {
-            id: uuid(9),
-            title: { en: "Variant" },
-            columns: ["code"],
-            sort: [{ attribute: "currency", direction: "desc" }],
-            groupBy: "code",
-          },
-        ],
-      },
-    },
     ...overrides,
   })
 }
@@ -324,18 +290,7 @@ describe("custom table column references", () => {
       // Імена самих колонок — оголошення, а не посилання.
       .filter((path) => path.join("/") !== "columns/*/name")
       .map((path) => `/${path.join("/")}`)
-    // Імена дій команди — слова словника виду: прийнята таблиця кастомних дій
-    // не має, тож у індекс вони не йдуть. Перелік названий і звіряється з
-    // повним; відсутність діагностики й запису в індексі стверджує окремий
-    // тест нижче.
-    const ACTION_WORDS = [
-      "/presentation/commands/*/action",
-      "/presentation/commands/*/requires",
-    ]
-    expect(all.filter((path) => path.includes("/commands/"))).toEqual(
-      ACTION_WORDS
-    )
-    const paths = all.filter((path) => !ACTION_WORDS.includes(path))
+    const paths = all
     expect(paths.length).toBeGreaterThan(0)
 
     // Індекс стадії 2 напряму: `scopeColumn` без виду скоупу — помилка
@@ -360,84 +315,31 @@ describe("custom table column references", () => {
   })
 })
 
-describe("custom table in the presentation", () => {
-  it("a command of a standard action gives no diagnostic and no index entry", async () => {
+describe("presentation of an accepted table", () => {
+  it("is refused as an unknown key (Р-UI2-10)", async () => {
     const result = await compile(
       files({
         [LOG]: customTable("Log", {
           id: LOG_ID,
           columns,
-          presentation: {
-            commands: [
-              {
-                id: uuid(11),
-                action: "update",
-                placement: "bar",
-                title: { en: "Save" },
-              },
-              {
-                id: uuid(12),
-                handler: "notify",
-                requires: "read",
-                placement: "menu",
-                title: { en: "Notify" },
-              },
-            ],
-          },
+          presentation: { openMode: "panel" },
         }),
       })
     )
-    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
-    expect(
-      result.model!.references.filter((r) =>
-        r.from.pointer.startsWith("/presentation/commands")
-      )
-    ).toEqual([])
-  })
-
-  it("a form table over a section a custom table cannot have is reported", async () => {
-    const result = await compile(
-      files({
-        [LOG]: customTable("Log", {
-          id: LOG_ID,
-          columns,
-          presentation: {
-            form: {
-              elements: [
-                {
-                  type: "table",
-                  section: "ghost",
-                  children: [{ type: "column", attribute: "zzz" }],
-                },
-              ],
-            },
-          },
-        }),
-      })
-    )
-    expect(
-      result.diagnostics.map((d) => [d.code, d.severity, d.file, d.pointer])
-    ).toEqual([
-      [
-        "reference.unresolved",
-        "error",
-        LOG,
-        "/presentation/form/elements/0/section",
-      ],
+    expect(result.diagnostics.map((d) => [d.code, d.file, d.pointer])).toEqual([
+      ["file.unknown-key", LOG, "/presentation"],
     ])
   })
 })
 
-describe("a large presentation list of a custom table", () => {
+describe("a large presentation list", () => {
   it("compiles without exceeding the call stack", async () => {
     // Розмір списку схема не обмежує: перелік посилань не можна розгортати в
     // аргументи виклику (`push(...)`), інакше плаский JSON переповнює стек.
     const size = 200_000
     const result = await compile(
       files({
-        [LOG]: customTable("Log", {
-          id: LOG_ID,
-          columns,
+        "catalogs/Big/Big.meta.json": catalog("Big", {
           presentation: {
             list: { columns: Array.from({ length: size }, () => "code") },
           },

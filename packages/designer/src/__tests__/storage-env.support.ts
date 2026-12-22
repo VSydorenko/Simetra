@@ -38,8 +38,7 @@ import {
 
 /**
  * Спільне середовище DB-тестів сховища файлів: модель, база з рантайм-логіном,
- * користувачі з правом і без, бакет `run-<тег>` прогону. Профіль визначає
- * стек: Garage на `postgres`, S3 Supabase на `supabase`.
+ * користувачі з правом і без, бакет `run-<тег>` прогону в Garage стека.
  */
 
 export interface Env {
@@ -95,10 +94,8 @@ export const heldStorageEnv = (...layers: Layer[]) =>
     const model = await storageModel(...layers)
     const stack = testStack()
     const bucket = `run-${runTag()}`
-    // Garage — через адмінку, Supabase — S3 `CreateBucket` (Р14)
-    if (stack.garageAdminUrl === null)
-      await s3Of(stack).createBucket({ Bucket: bucket })
-    else await createRunBucket(runTag(), stack, fetch)
+    // Бакет створює адмінка Garage (Р14)
+    await createRunBucket(runTag(), stack, fetch)
     let failure: { error: unknown } | undefined
     try {
       await withModelTarget(model, async (url) => {

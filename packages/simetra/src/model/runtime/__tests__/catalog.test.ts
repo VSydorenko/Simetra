@@ -260,6 +260,75 @@ describe("runtimeObjectSchema: creatorMembership and rootCreate", () => {
   })
 })
 
+describe("runtimeObjectSchema: operationFacts", () => {
+  const task = (name: string) => ({ schema: "public", name: `task_${name}` })
+  // Факти — літерали: `operationFactsOf` у фікстурі повторила б звірку.
+  const FACTS = {
+    create: { right: "create" },
+    update: { right: "administerRights" },
+    unpost: { right: "unpost", reopen: true },
+  }
+  const withFacts = (operationFacts: unknown, context = "create") => ({
+    ...runtimeObject(),
+    operations: {
+      create: { function: task("save"), context },
+      update: { function: task("save"), context: "administerRights" },
+      unpost: {
+        function: task("unpost"),
+        context: "unpost",
+        reopen: { function: task("reopen"), context: "unpost" },
+      },
+      // Платформна операція фактів не має, а її контекст — не дія прав.
+      issueInvitation: { function: task("issue"), context: "anything" },
+    },
+    operationFacts,
+  })
+  const pathsOf = (input: unknown) =>
+    runtimeObjectSchema.safeParse(input).error?.issues.map((i) => i.path) ?? []
+
+  it.each<[string, unknown]>([
+    ["no facts", undefined],
+    ["a missing operation", { create: FACTS.create, unpost: FACTS.unpost }],
+    [
+      "an operation the object does not execute",
+      { ...FACTS, delete: { right: "delete" } },
+    ],
+    ["another right", { ...FACTS, create: { right: "update" } }],
+    ["no reopen", { ...FACTS, unpost: { right: "unpost" } }],
+  ])("refuses facts that differ from operations: %s", (_, facts) => {
+    expect(pathsOf(withFacts(facts))).toEqual([["operationFacts"]])
+  })
+
+  it("accepts the facts of operations", () => {
+    expect(pathsOf(withFacts(FACTS))).toEqual([])
+  })
+
+  it("refuses reopen the object does not have and facts without operations", () => {
+    const entry = withFacts(FACTS)
+    const { create, update, unpost } = entry.operations
+    const closed = { function: unpost.function, context: unpost.context }
+    expect(
+      pathsOf({ ...entry, operations: { create, update, unpost: closed } })
+    ).toEqual([["operationFacts"]])
+    expect(pathsOf({ ...entry, operations: undefined })).toEqual([
+      ["operationFacts"],
+    ])
+  })
+
+  it("refuses a command context outside the standard actions", () => {
+    expect(
+      pathsOf(
+        withFacts({ ...FACTS, create: { right: "anything" } }, "anything")
+      )
+    ).toEqual(
+      expect.arrayContaining([
+        ["operations", "create", "context"],
+        ["operationFacts", "create", "right"],
+      ])
+    )
+  })
+})
+
 describe("runtimeCatalogSchema", () => {
   it("accepts an object without the operations field", () => {
     // Об'єкт без команд (лише читання) не мусить нести порожній запис.
@@ -688,6 +757,26 @@ describe("client catalog: the rules of a catalog the data runtime relies on", ()
     expect(
       paths(catalogOf({ ...task, scopeColumn: "nope" }, organization))
     ).toContainEqual(["objects", 0, "scopeColumn"])
+  })
+
+  // Умовне публічне читання — факт лише сервера (Р-D1-12): каталог отримує
+  // кожен користувач, тож зайвий факт відхиляє сама схема, а не лише проєкція.
+  it("refuses publicReadPublished, which only the runtime catalog has", () => {
+    const published = { publicReadPublished: "anon" as const }
+    expect(
+      clientCatalogSchema.safeParse(
+        catalogOf({ ...task, ...published }, organization)
+      ).error?.issues
+    ).toMatchObject([
+      {
+        code: "unrecognized_keys",
+        path: ["objects", 0],
+        keys: ["publicReadPublished"],
+      },
+    ])
+    expect(
+      runtimeObjectSchema.safeParse(runtimeObject(published)).success
+    ).toBe(true)
   })
 
   it("accepts the key as the scope column of a scope root", () => {

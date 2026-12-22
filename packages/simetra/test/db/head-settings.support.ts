@@ -4,12 +4,8 @@ import { PINNED_SESSION_SETTINGS } from "simetra/model"
 import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { asStackSuperuser, withRollback } from "./connection"
 
-/** Профіль стека, на якому видно налаштування групи; без нього — на обох. */
-type StackProfile = "postgres" | "supabase"
-
 interface ExclusionGroup {
   reason: string
-  profile?: StackProfile
   names: readonly string[]
 }
 
@@ -19,8 +15,7 @@ interface ExclusionGroup {
  * з причиною, чому від неї не залежить значення, яке голова, обробник чи
  * крок даних читає, обчислює чи повертає (спека декларацій функцій §5.8,
  * спека промоції §7.2). Налаштування, що змінює результат вбудованої чи
- * розбір тіла, сюди не йде — воно в набір. Група з `profile` — лише того
- * стека: там її імена мусять бути, на іншому — ні.
+ * розбір тіла, сюди не йде — воно в набір.
  */
 export const NOT_PINNED: readonly ExclusionGroup[] = [
   {
@@ -263,63 +258,7 @@ export const NOT_PINNED: readonly ExclusionGroup[] = [
   {
     reason:
       "only a superuser, or a role granted SET on the parameter, sets it: the platform grants that right to no API role, so a client session cannot change it",
-    profile: "postgres",
     names: ["composite_type_mismatch"],
-  },
-  {
-    reason:
-      "auditing, statement statistics or plan logging of the Supabase stack: it decides what is reported, not what a query returns; only a superuser sets it",
-    profile: "supabase",
-    names: [
-      "auto_explain.log_analyze",
-      "auto_explain.log_buffers",
-      "auto_explain.log_format",
-      "auto_explain.log_level",
-      "auto_explain.log_min_duration",
-      "auto_explain.log_nested_statements",
-      "auto_explain.log_parameter_max_length",
-      "auto_explain.log_settings",
-      "auto_explain.log_timing",
-      "auto_explain.log_triggers",
-      "auto_explain.log_verbose",
-      "auto_explain.log_wal",
-      "auto_explain.sample_rate",
-      "pg_stat_statements.track",
-      "pg_stat_statements.track_planning",
-      "pg_stat_statements.track_utility",
-      "pgaudit.log",
-      "pgaudit.log_catalog",
-      "pgaudit.log_client",
-      "pgaudit.log_level",
-      "pgaudit.log_parameter",
-      "pgaudit.log_parameter_max_size",
-      "pgaudit.log_relation",
-      "pgaudit.log_rows",
-      "pgaudit.log_statement",
-      "pgaudit.log_statement_once",
-      "pgaudit.role",
-      "supautils.log_skipped_evtrigs",
-    ],
-  },
-  {
-    reason:
-      "plan_filter refuses a statement over its cost limit with an error, it returns no other value; only a superuser sets it",
-    profile: "supabase",
-    names: [
-      "plan_filter.filter_select_only",
-      "plan_filter.statement_cost_limit",
-    ],
-  },
-  {
-    reason:
-      "which libraries the Supabase stack may load or which extension versions it allows: DDL and connection start only; only a superuser sets it",
-    profile: "supabase",
-    names: [
-      "dynamic_library_path",
-      "output_plugin_libraries",
-      "session_preload_libraries",
-      "supautils.restrict_extension_versions",
-    ],
   },
   {
     reason:
@@ -365,7 +304,6 @@ export const NOT_PINNED: readonly ExclusionGroup[] = [
   {
     reason:
       "plpgsql_check is a checker, profiler and tracer: its settings make a function fail louder or emit warnings, traces and statistics, never another value",
-    profile: "postgres",
     names: [
       "plpgsql_check.max_stats_size",
       "plpgsql_check.profiler_show_dynquery_query_id",
@@ -379,9 +317,8 @@ export const NOT_PINNED: readonly ExclusionGroup[] = [
  * Бібліотеки, що реєструють свої налаштування лише після завантаження:
  * plpgsql — блоком `DO` на тому самому з'єднанні, решта бібліотек
  * встановлених розширень — `LOAD` від суперкористувача стека. Бібліотека,
- * якої `LOAD` не дає (Supabase обмежує його), мусить бути серед
- * `shared_preload_libraries` чи `session_preload_libraries` — тоді її
- * налаштування вже зареєстровано — чи серед `NO_SETTINGS`.
+ * якої `LOAD` не дає, мусить бути серед `shared_preload_libraries` чи
+ * `session_preload_libraries` — тоді її налаштування вже зареєстровано.
  */
 async function loadModules(client: pg.Client): Promise<string[]> {
   await client.query("DO $$BEGIN END$$")
@@ -418,7 +355,7 @@ async function loadModules(client: pg.Client): Promise<string[]> {
         await client.query("RELEASE SAVEPOINT load_module")
       } catch {
         await client.query("ROLLBACK TO SAVEPOINT load_module")
-        if (!preloaded.has(name) && !NO_SETTINGS.includes(name)) {
+        if (!preloaded.has(name)) {
           unloaded.push(name)
         }
       }
@@ -428,18 +365,12 @@ async function loadModules(client: pg.Client): Promise<string[]> {
 }
 
 /**
- * Бібліотеки розширень Supabase, яких `LOAD` не дає і яких немає серед
- * попереднього завантаження: вони не реєструють жодного налаштування.
- */
-const NO_SETTINGS: readonly string[] = ["pgcrypto", "uuid-ossp"]
-
-/**
  * Набір закріплених налаштувань (`PINNED_SESSION_SETTINGS`) проти
  * `pg_settings` закріпленої версії Postgres профілю `profile` після
  * завантаження кожного модуля: налаштування, яке додав новий мажор чи
  * розширення, — червоний тест, а не мовчазна залежність результату від сесії.
  */
-export function describePinnedSessionSettings(profile: StackProfile): void {
+export function describePinnedSessionSettings(profile: "postgres"): void {
   describe(`pinned session settings (${profile})`, () => {
     it("cover every setting a session can set, or name the reason", async () => {
       const { live, unloaded } = await withRollback(async (client) => {
@@ -452,22 +383,15 @@ export function describePinnedSessionSettings(profile: StackProfile): void {
         return { live: rows.map((row) => row.name), unloaded }
       })
       const pinned = PINNED_SESSION_SETTINGS.map((s) => s.name)
-      const groups = NOT_PINNED.filter(
-        (g) => g.profile === undefined || g.profile === profile
-      )
-      const excluded = groups.flatMap((group) => group.names)
-      const foreign = NOT_PINNED.filter(
-        (g) => g.profile !== undefined && g.profile !== profile
-      ).flatMap((group) => group.names)
+      const excluded = NOT_PINNED.flatMap((group) => group.names)
       expect({
         unloaded,
         uncovered: live.filter(
           (n) => !pinned.includes(n) && !excluded.includes(n)
         ),
-        // Ім'я, якого немає в каталозі, — опечатка, налаштування, яке
-        // прибрав мажор, чи група іншого профілю.
+        // Ім'я, якого немає в каталозі, — опечатка чи налаштування, яке
+        // прибрав мажор.
         stale: [...pinned, ...excluded].filter((n) => !live.includes(n)),
-        foreign: foreign.filter((n) => live.includes(n)),
         both: pinned.filter((n) => excluded.includes(n)),
         duplicate: NOT_PINNED.flatMap((g) => g.names).filter(
           (n, i, all) => all.indexOf(n) !== i
@@ -476,7 +400,6 @@ export function describePinnedSessionSettings(profile: StackProfile): void {
         unloaded: [],
         uncovered: [],
         stale: [],
-        foreign: [],
         both: [],
         duplicate: [],
       })

@@ -16,12 +16,8 @@ type SignalSource = {
 
 export function withStackLock(
   path: string,
-  fn: () => Promise<void>,
-  name?: string
+  fn: () => Promise<void>
 ): Promise<void>
-
-/** Lock file of the Supabase stack: the same file the DB-run guard takes. */
-export const SUPABASE_LOCK_PATH: string
 
 /** Identity of the stack of the command: `SIMETRA_STACK` read at call time, 1 when unset; throws on an invalid value. */
 export function currentStack(): PostgresStack
@@ -50,9 +46,6 @@ export function stackUrl(
   password: string,
   database?: string
 ): string
-
-/** Input of `roles supabase`: `supabase/roles.sql`, then the dev password of `simetra_signals` by `\set`. */
-export function rolesSupabaseInput(): string
 
 /** Dev passwords of the Simetra login roles (`login-secrets.env`) by variable name. */
 export function loginSecrets(): Record<string, string>

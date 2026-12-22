@@ -6,7 +6,6 @@ import {
 } from "simetra/model"
 
 import type { RoleClient } from "./connection"
-import { testProvider } from "./profile"
 
 /** Поля облікового запису провайдера, які задає тест; решта — типові. */
 export interface Account {
@@ -14,31 +13,6 @@ export interface Account {
   phone?: string
   meta?: Record<string, unknown> | null
   anonymous?: boolean
-}
-
-/**
- * Реєстрація облікового запису так, як її робить сервіс автентифікації:
- * провізія створює рядок «Користувачів» з тим самим id. Таблиця й роль
- * сервісу — з даних профілю прогону.
- */
-export async function signUp(
-  client: RoleClient,
-  account: Account = {}
-): Promise<string> {
-  if (testProvider() === "postgres") return signUpBetterAuth(client, account)
-  const { rows } = await client.query<{ id: string }>(
-    `INSERT INTO auth.users (id, email, phone, raw_user_meta_data, is_anonymous)
-     VALUES (gen_random_uuid(), $1, $2, $3, $4) RETURNING id`,
-    [
-      account.email === undefined
-        ? `${randomUUID()}@example.test`
-        : account.email,
-      account.phone ?? null,
-      account.meta === undefined ? null : account.meta,
-      account.anonymous ?? false,
-    ]
-  )
-  return rows[0]!.id
 }
 
 /**
@@ -56,6 +30,9 @@ export function authLoginRole(): string {
 }
 
 /**
+ * Реєстрація облікового запису так, як її робить сервіс автентифікації:
+ * провізія створює рядок «Користувачів» з тим самим id.
+ *
  * Better Auth вставляє від своєї ролі входу, як у проді: тригер провізії
  * бачить `current_user` сервісу, а DML-гранту власнику на `better_auth` немає.
  * Тож вставка йде від суперкористувача входу (`SESSION AUTHORIZATION
@@ -65,9 +42,9 @@ export function authLoginRole(): string {
  * зсередини `asSessionLogin(власник)` інакше лишив би решту засіву
  * суперкористувачем.
  */
-async function signUpBetterAuth(
+export async function signUp(
   client: RoleClient,
-  account: Account
+  account: Account = {}
 ): Promise<string> {
   // Better Auth тримає `email` як `NOT NULL`, а аналога телефону й метаданих
   // не має: мовчки відкинуте поле дало б інший обліковий запис, ніж просив тест

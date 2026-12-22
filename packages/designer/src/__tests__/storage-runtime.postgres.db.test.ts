@@ -14,8 +14,7 @@ import { heldStorageEnv, type Env } from "./storage-env.support"
  * Сховище файлів через T3 на справжньому Postgres і Garage (ПГ-5, І3, І11 і
  * повний цикл): `checkUpload` → `put` → `attachFile` → `read`. Відмови вирішує
  * база, байти — бакет `run-<тег>` прогону. Тест лише для стека `postgres` (суфікс файла):
- * його Garage — єдиний, який піднімає цей проєкт; `supabase` проходить цикл у
- * `storage.supabase.db.test.ts`.
+ * його Garage — єдиний, який піднімає цей проєкт.
  */
 
 const ATTACHMENT = { kind: "Catalog" as const, name: "Attachment" }

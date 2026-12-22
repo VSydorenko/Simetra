@@ -16,5 +16,4 @@ vi.mock("../schema-engine/execute-facts", async (original) => {
   }
 })
 
-/** Профіль `postgres` (проєкт `db`); профіль supabase — `execute-facts.supabase.db.test.ts`. */
 describeExecuteFacts()

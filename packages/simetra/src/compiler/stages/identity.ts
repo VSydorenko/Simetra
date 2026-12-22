@@ -1136,6 +1136,17 @@ function resolveElementReferences(
           : tableOf(target)
     if (table === undefined) continue
     if (!table.has(name)) {
+      if (required === true && of === "customAction") {
+        diagnostics.push(
+          diagnostic("interface.command-action-unknown", object.file, pointer, {
+            name,
+            kind: target.kind,
+            object: target.name,
+            actions: [...table.keys()].join(", "),
+          })
+        )
+        continue
+      }
       if (required === true) {
         diagnostics.push(
           diagnostic("reference.unresolved", object.file, pointer, {
@@ -1150,8 +1161,8 @@ function resolveElementReferences(
         )
         continue
       }
-      // Ім'я дії — слово словника виду чи помилка імені: звітує UI-2, а не
-      // колонка прийнятої таблиці.
+      // Решта імен дій (`requires`) — слово словника виду чи помилка імені:
+      // звітує UI-2, а не колонка прийнятої таблиці.
       if (of === "customAction") continue
       // Прийнята таблиця описує фізику сама, тож невідома колонка — її
       // помилка тут; в інших видів ім'я звітує правило поля (`rights.*`).

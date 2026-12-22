@@ -11,9 +11,8 @@ import { claimsFor, queryAs, testRoleFor, withRollback } from "./connection"
 import { testProvider } from "./profile"
 
 /**
- * Спільний випадок «запис крізь подання» (спека прав §6.1) для обох
- * стеків: `view-write-path.db.test.ts` і
- * `view-write-path.supabase.db.test.ts`. Розгортання й подання живуть у
+ * Випадок «запис крізь подання» (спека прав §6.1) файлу
+ * `view-write-path.db.test.ts`. Розгортання й подання живуть у
  * транзакції `withRollback`, тож ні бази, ні ролей тест не створює й не
  * лишає: роль запиту — роль API профілю прогону.
  */

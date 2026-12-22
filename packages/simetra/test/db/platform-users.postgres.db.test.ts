@@ -17,7 +17,9 @@ import { identityGrantSql } from "../../src/schema/apply/postgres-cluster"
 import { migrateBetterAuth, testAuth, type TestAuth } from "./better-auth"
 import {
   commandAs,
+  claimsFor,
   loginUrl,
+  queryAs,
   testDatabaseName,
   testRoleName,
   testSuperuserUrl,
@@ -403,12 +405,46 @@ describe("platform users layer on Better Auth", () => {
       // Ключ claim — `sub` у нижньому регістрі
       // (`docs/architecture/host-template.md` «Сесія й claims»)
       upperCase: await current({ SUB: id, is_anonymous: false }),
+      // `sub` не uuid — `NULL`, а не помилка приведення на кожному запиті
+      notUuid: await current({ sub: "not-a-uuid", is_anonymous: false }),
     }).toEqual({
       user: { rows: [{ u: id }] },
       anonymous: { rows: [{ u: null }] },
       upperCase: { rows: [{ u: null }] },
+      notUuid: { rows: [{ u: null }] },
     })
   })
+
+  // `42501` дає й закрита схема, тож спершу та сама роль кличе функцію сесії з
+  // `simetra`: відмова далі — про саму таблицю. `count(*)` вимагає `SELECT` хоч
+  // на одну колонку, тож бачить і поколонковий грант
+  it.each(["user", "anonymous"] as const)(
+    "the %s request role cannot read simetra.identities",
+    async (purpose) => {
+      const id = await signUpEmail("Hidden")
+      expect(await identities(id)).toHaveLength(1)
+      const claims = claimsFor(purpose, ...(purpose === "user" ? [id] : []))
+      await withRollback(async (c) => {
+        expect({
+          session: await queryAs(
+            c,
+            purpose,
+            claims,
+            "SELECT simetra.current_user_id() AS u"
+          ),
+          identities: await queryAs(
+            c,
+            purpose,
+            claims,
+            "SELECT count(*) FROM simetra.identities"
+          ),
+        }).toEqual({
+          session: { rows: [{ u: purpose === "user" ? id : null }] },
+          identities: { code: "42501" },
+        })
+      }, ownerUrl())
+    }
+  )
 
   it("the columns of the event source of the preset exist in the migrated table", async () => {
     const source = PROVIDER_EVENT_SOURCES.postgres.find(

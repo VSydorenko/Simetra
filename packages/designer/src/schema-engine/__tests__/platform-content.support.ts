@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest"
 import {
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
-  PROVIDER_OWNER_ROLES,
   SIGNAL_OUTBOX,
   isObjectTable,
   type CatalogModel,
@@ -51,13 +50,6 @@ import {
 import { PUBLIC_DEFAULT_CLASSES } from "../../__tests__/support/platform-install"
 import { createApplyDatabase } from ".."
 import {
-  DOCS_GRANT,
-  POLICY_DEBT,
-  POLICY_FUNCTION,
-  READ_POLICY,
-  policyFiles,
-} from "../../../../simetra/src/compiler/__tests__/fixtures/policy-function"
-import {
   CATALOG_OUTBOX_TABLE,
   CATALOG_UNIT_FORMS,
 } from "../../../../simetra/src/compiler/__tests__/fixtures/platform-catalog-forms"
@@ -68,16 +60,13 @@ import {
   SHARED_PLATFORM_OBJECTS,
 } from "./fixtures/adoption-fate-literal"
 import {
-  deployedRoundTrip,
   engine,
   errors,
   expectRefusals,
   extractWithFacts,
   inTarget,
-  kindsOf,
   parser,
   schemaPath,
-  tableKeys,
   tableKeysOfFiles,
   withClient,
 } from "./round-trip.support"
@@ -87,9 +76,8 @@ import {
  * моделі: ціль — бажаний стан скомпільованої теки (установка й шар
  * платформи в `simetra`), за потреби змінений одним SQL, → `engine.extract`
  * з межею моделі (має `simetra`) → `reverseGenerate` з нуля. Тести
- * реєструються з файлу кожного профілю (`round-trip.db.test.ts`,
- * `round-trip.supabase.db.test.ts`), бо проєкт `db-supabase` читає лише свої
- * файли; хуки тіней — `useRoundTrip` того файлу.
+ * реєструються з `round-trip.db.test.ts`; хуки тіней — `useRoundTrip` того
+ * файлу.
  */
 
 /** Помилка прийому: код і файл теки, куди лягла одиниця. */
@@ -275,35 +263,7 @@ export function describeModelPathInvariants(): void {
   })
 }
 
-const OWNER = PROVIDER_OWNER_ROLES[testProvider()]
 const USER = PROVIDER_API_ROLES[testProvider()].user
-
-const POLICY_FUNCTION_FIXTURE =
-  "a policy function of debt called by a verbatim policy"
-
-/**
- * Фікстура з функцією політики (спека декларацій функцій §5.8): функцію
- * множини без параметрів кличе дослівна політика `SELECT` прийнятої таблиці,
- * і вона проходить форму — зворотна генерація не пише їй ні декларації, ні
- * дослівного гранту, а `EXECUTE` виводить платформа. Форма існує лише на
- * `supabase`: актор — `auth.uid()`. На `postgres` актор — лише
- * `simetra.current_user_id()`, яку дає шар «Користувачів»; сирий вираз над
- * `current_setting` — `actorUnbound`. Видів у ній немає, а предмет — форма
- * функції політики, не доля прийому: ціль — рендер бажаного стану (шлях 1).
- */
-const POLICY_FUNCTION_FIXTURES: [string, () => Map<string, string>][] =
-  testProvider() === "supabase"
-    ? [
-        [
-          POLICY_FUNCTION_FIXTURE,
-          () =>
-            policyFiles(
-              POLICY_FUNCTION() + READ_POLICY() + DOCS_GRANT(),
-              POLICY_DEBT()
-            ),
-        ],
-      ]
-    : []
 
 /**
  * Runs `fn` on a target where `model` is deployed by plan and apply, so the
@@ -658,8 +618,7 @@ async function observedFates(
 /**
  * Корпус прийому з нуля фікстур розгортання (спека П2 §9): кожна має
  * види, розгортається застосуванням (marker є) і без теки дає точну помилку
- * бази Simetra. Фікстура функції політики (лише `supabase`) видів не має:
- * вона йде повним ланцюжком §9 чужої бази.
+ * бази Simetra.
  */
 export function describeAdoptionFromScratch(): void {
   describe("adoption from scratch: a deployed fixture with kinds is refused as Simetra-managed", () => {
@@ -673,150 +632,74 @@ export function describeAdoptionFromScratch(): void {
 
   // Форма С9 (Р-980-1): каталог друкує політику як `( SELECT f() AS f)`, і
   // зворотна генерація пише саме цей текст; компіляція теки його приймає.
-  if (testProvider() === "postgres") {
-    describe("adoption from scratch: the catalog form of a wrapped current user", () => {
-      it("a verbatim policy over (SELECT simetra.current_user_id()) comes back aliased and compiles", async () => {
-        const column = (n: number, physicalName: string) => ({
-          id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
-          name: physicalName.replace(/_(.)/g, (_, c: string) =>
-            c.toUpperCase()
-          ),
-          physicalName,
-          type: "UUID",
-          notNull: true,
-        })
-        const debt = [
-          "policy:public.docs.docs_own",
-          `grant:grant:table:public.docs:${USER}:select`,
-        ].sort()
-        const files = metaFiles({
-          "project.meta.json": {
-            name: "PlatformContent",
-            database: { provider: "postgres" },
-          },
-          "catalogs/Users/Users.meta.json": catalog("Users", {
-            id: "00000000-0000-4000-8000-000000000070",
-            role: "users",
-            scope: "none",
-          }),
-          "custom-tables/Docs/Docs.meta.json": customTable("Docs", {
-            physicalName: "docs",
-            rowLevelSecurity: "enabled",
-            columns: [column(7001, "id"), column(7002, "owner_id")],
-            primaryKey: { name: "docs_pkey", columns: ["id"] },
-          }),
-          "sql/public/policies.sql": `CREATE POLICY docs_own ON public.docs FOR SELECT TO ${USER} USING (owner_id = (SELECT simetra.current_user_id()));\nGRANT SELECT ON TABLE public.docs TO ${USER};\n`,
-          "sql-debt.json": { units: debt },
-        })
-        // Шар «Користувачів» — вид: зворотна генерація відмовляє його об'єкти
-        // як платформні (помилки тут не предмет), тож повної теки не буде.
-        // Предмет — текст політики, який дає каталог цілі, і його компіляція.
-        const compiled = await compile(files)
-        expect(errors(compiled.diagnostics)).toEqual([])
-        const model = compiled.model!
-        const { scope } = await engineScope(model)
-        const printed = await inTarget(
-          renderDesiredState(model).sql,
-          scope,
-          async (target) => {
-            const extracted = await engine.extract(target, scope)
-            expect(errors(extracted.diagnostics)).toEqual([])
-            const reversed = await reverseGenerate(extracted.model, {
-              project: projectOf(model),
-              existing: new Map(),
-              newId: () => randomUUID(),
-              schemaPath,
-              parse: parser(),
-            })
-            return [...reversed.files]
-              .filter(([path]) => path.endsWith(".sql"))
-              .map(([, text]) => text)
-              .find((text) => text.includes("docs_own"))
-          }
-        )
-        expect(printed, "the reversed policy file").toBeDefined()
-        expect(printed).toMatch(
-          /SELECT simetra\.current_user_id\(\) AS current_user_id\)/
-        )
-        // Текст каталогу — та сама форма С9: компіляція без `sql.bare-current-user`
-        const again = await compile(
-          new Map(files).set("sql/public/policies.sql", printed!)
-        )
-        expect(errors(again.diagnostics)).toEqual([])
+  describe("adoption from scratch: the catalog form of a wrapped current user", () => {
+    it("a verbatim policy over (SELECT simetra.current_user_id()) comes back aliased and compiles", async () => {
+      const column = (n: number, physicalName: string) => ({
+        id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+        name: physicalName.replace(/_(.)/g, (_, c: string) => c.toUpperCase()),
+        physicalName,
+        type: "UUID",
+        notNull: true,
       })
+      const debt = [
+        "policy:public.docs.docs_own",
+        `grant:grant:table:public.docs:${USER}:select`,
+      ].sort()
+      const files = metaFiles({
+        "project.meta.json": {
+          name: "PlatformContent",
+          database: { provider: "postgres" },
+        },
+        "catalogs/Users/Users.meta.json": catalog("Users", {
+          id: "00000000-0000-4000-8000-000000000070",
+          role: "users",
+          scope: "none",
+        }),
+        "custom-tables/Docs/Docs.meta.json": customTable("Docs", {
+          physicalName: "docs",
+          rowLevelSecurity: "enabled",
+          columns: [column(7001, "id"), column(7002, "owner_id")],
+          primaryKey: { name: "docs_pkey", columns: ["id"] },
+        }),
+        "sql/public/policies.sql": `CREATE POLICY docs_own ON public.docs FOR SELECT TO ${USER} USING (owner_id = (SELECT simetra.current_user_id()));\nGRANT SELECT ON TABLE public.docs TO ${USER};\n`,
+        "sql-debt.json": { units: debt },
+      })
+      // Шар «Користувачів» — вид: зворотна генерація відмовляє його об'єкти
+      // як платформні (помилки тут не предмет), тож повної теки не буде.
+      // Предмет — текст політики, який дає каталог цілі, і його компіляція.
+      const compiled = await compile(files)
+      expect(errors(compiled.diagnostics)).toEqual([])
+      const model = compiled.model!
+      const { scope } = await engineScope(model)
+      const printed = await inTarget(
+        renderDesiredState(model).sql,
+        scope,
+        async (target) => {
+          const extracted = await engine.extract(target, scope)
+          expect(errors(extracted.diagnostics)).toEqual([])
+          const reversed = await reverseGenerate(extracted.model, {
+            project: projectOf(model),
+            existing: new Map(),
+            newId: () => randomUUID(),
+            schemaPath,
+            parse: parser(),
+          })
+          return [...reversed.files]
+            .filter(([path]) => path.endsWith(".sql"))
+            .map(([, text]) => text)
+            .find((text) => text.includes("docs_own"))
+        }
+      )
+      expect(printed, "the reversed policy file").toBeDefined()
+      expect(printed).toMatch(
+        /SELECT simetra\.current_user_id\(\) AS current_user_id\)/
+      )
+      // Текст каталогу — та сама форма С9: компіляція без `sql.bare-current-user`
+      const again = await compile(
+        new Map(files).set("sql/public/policies.sql", printed!)
+      )
+      expect(errors(again.diagnostics)).toEqual([])
     })
-  }
-
-  // Порожній `describe` vitest вважає помилкою файлу
-  if (POLICY_FUNCTION_FIXTURES.length === 0) return
-  describe("adoption from scratch: a policy function survives the round trip", () => {
-    for (const [name, fixture] of POLICY_FUNCTION_FIXTURES) {
-      it(name, async () => {
-        const { source, result } = await deployedRoundTrip(
-          fixture(),
-          new Map(),
-          true
-        )
-        const model = result!.model
-        // Таблиці повертаються як `CustomTable` з тими самими фізичними іменами
-        expect(tableKeys(model)).toEqual(tableKeys(source))
-        expect(
-          kindsOf(model).filter(
-            (kind) => kind !== "CustomTable" && kind !== "PgEnum"
-          )
-        ).toEqual([])
-        // Усі файли `.sql` повернутої теки, а не фільтр за шляхом: понад
-        // джерело тека має лише коментар схеми `public` з пресета Supabase
-        // (таблиці фікстури стоять у `public`, тож схема в межі прийому)
-        const verbatim = model.sqlUnits.filter((u) => u.file !== undefined)
-        expect(verbatim.map((u) => u.identity).sort()).toEqual(
-          [
-            ...source.sqlUnits
-              .filter((u) => u.file !== undefined)
-              .map((u) => u.identity),
-            "comment:schema:public",
-          ].sort()
-        )
-        expect(
-          verbatim
-            .filter((u) => u.schema === SIGNAL_OUTBOX.schema)
-            .map((u) => u.identity)
-        ).toEqual([])
-        // Функція політики після прийому — знову форма: без декларації й
-        // дослівних грантів `EXECUTE`, а виведений грант ціль і тінь мають
-        // однаковий — роль політики-викликача
-        expect(
-          [...result!.files.keys()].filter((path) =>
-            path.endsWith(".functions.json")
-          )
-        ).toEqual([])
-        expect(
-          verbatim
-            .filter(
-              (u) =>
-                u.class === "grant" &&
-                u.identity.includes("function:public.f()")
-            )
-            .map((u) => u.identity)
-        ).toEqual([])
-        expect(
-          model.sqlUnits
-            .filter(
-              (u) =>
-                u.generator === "functionExecute" && u.sql.startsWith("GRANT ")
-            )
-            .map((u) => u.sql)
-        ).toEqual([`GRANT EXECUTE ON FUNCTION public.f() TO ${USER};`])
-        for (const shape of [result!.target, result!.shadow])
-          expect(
-            shape.acls
-              .find((a) => a.object === "f:public.f()")
-              ?.acl.map((item) => item.split("=")[0])
-              .filter((role) => role !== "" && role !== OWNER)
-              .sort()
-          ).toEqual([USER])
-      })
-    }
   })
 }
 

@@ -55,17 +55,19 @@ const VARIANTS: { file: string; kind: MetadataKind; name: string }[] = [
   { file: ROLES, kind: "Catalog", name: "Roles" },
   { file: NOTE, kind: "Catalog", name: "Note" },
   { file: SALE, kind: "Document", name: "Sale" },
-  { file: LOG, kind: "CustomTable", name: "Log" },
 ]
 
 /**
  * Цілі без подання, які називають лише чужі позиції (`relatedList.attribute`,
  * `keyAttribute`): константа без скоупу й скоуплена — ключ-одинак у
  * стандартних колонках виду, але не поле сутності. Документ `Sale` тут без
- * «Користувачів», тож `postedBy` теж не стає полем.
+ * «Користувачів», тож `postedBy` теж не стає полем. Пов'язаним списком називають
+ * лише види з поданням, тож константи й прийнята таблиця `Log` — ціль лише
+ * `keyAttribute`.
  */
 const TARGETS: { file: string; kind: MetadataKind; name: string }[] = [
   ...VARIANTS,
+  { file: LOG, kind: "CustomTable", name: "Log" },
   { file: RATE, kind: "Constant", name: "Rate" },
   { file: LIMIT, kind: "Constant", name: "Limit" },
 ]
@@ -396,15 +398,17 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
       // Реквізит пов'язаного списку й ключ запиту читання — у чужому об'єкті.
       for (const [name, id] of names.header) {
         const object = { kind: variant.kind, name: variant.name }
-        expected.push(
-          `${HOST} /presentation/form/elements/${related.length}/attribute → ${id}`
-        )
-        related.push({
-          type: "relatedList",
-          id: uuid(9600 + related.length),
-          object,
-          attribute: name,
-        })
+        if (KIND_REGISTRY[variant.kind].presentation === true) {
+          expected.push(
+            `${HOST} /presentation/form/elements/${related.length}/attribute → ${id}`
+          )
+          related.push({
+            type: "relatedList",
+            id: uuid(9600 + related.length),
+            object,
+            attribute: name,
+          })
+        }
         expected.push(
           `${PANEL} /readQueries/${queries.length}/keyAttribute → ${id}`
         )

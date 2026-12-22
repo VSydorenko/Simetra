@@ -297,14 +297,15 @@ export async function dropRunDatabase(
 
 /**
  * Why the stack of profile `p` cannot be the stack reached at an address with
- * these facts, or `null` when it can. Only Supabase has `supabase_admin`.
+ * these facts, or `null` when it can. The `postgres` stack has no role
+ * `supabase_admin`.
  */
 export function stackMismatch(
   p: TestProvider,
   facts: { supabaseAdmin: boolean }
 ): string | null {
-  if (facts.supabaseAdmin === (p === "supabase")) return null
-  return `this is not the ${p} stack: role supabase_admin is ${facts.supabaseAdmin ? "present" : "missing"}. A SIMETRA_TEST_* variable likely points at another stack; a run there would not hold that stack's lock. Unset it or run against the matching stack.`
+  if (!facts.supabaseAdmin) return null
+  return `this is not the ${p} stack: role supabase_admin is present. A SIMETRA_TEST_* variable likely points at another stack; a run there would not hold that stack's lock. Unset it or run against the matching stack.`
 }
 
 /**
@@ -354,9 +355,7 @@ export async function assertStack(
     }
     const mismatch =
       stackMismatch(p, { supabaseAdmin }) ??
-      (p === "postgres"
-        ? stackIndexMismatch(stackIndex(process.env), reported)
-        : null)
+      stackIndexMismatch(stackIndex(process.env), reported)
     if (mismatch !== null) {
       // Без пароля: повідомлення йде в лог прогону
       const { username, host, pathname } = new URL(url)
@@ -498,7 +497,7 @@ async function tryDrop(
 async function cli(tag: string | undefined): Promise<number> {
   if (tag === undefined || !isRunTag(tag)) {
     process.stderr.write(
-      `Usage: ${PROVIDER_ENV}=<postgres|supabase> node --import tsx sweep.ts <run tag> (6 characters [0-9a-z]); got "${tag ?? ""}"\n`
+      `Usage: ${PROVIDER_ENV}=postgres node --import tsx sweep.ts <run tag> (6 characters [0-9a-z]); got "${tag ?? ""}"\n`
     )
     return 1
   }

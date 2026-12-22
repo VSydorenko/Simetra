@@ -277,6 +277,8 @@ describe("ListHost", () => {
           ...task.attributes[0]!,
           name: "owner",
           column: "owner_id",
+          // Копія опису колонки скоупу, але реквізит для людини.
+          service: undefined,
           ref: { object: ORGANIZATION_ID, constraint: "task_owner_id_fkey" },
         },
       ],
@@ -505,6 +507,8 @@ describe("ListRow — стани мутації", () => {
     ...task.attributes[0]!,
     name: "owner",
     column: "owner_id",
+    // Копія опису колонки скоупу, але реквізит для людини.
+    service: undefined,
     ref: { object: ORGANIZATION_ID, constraint: "task_owner_id_fkey" },
   }
   const withOwner = { ...task, attributes: [...task.attributes, owner] }
