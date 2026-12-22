@@ -39,7 +39,11 @@ import {
   type ApplyTransaction,
 } from "./port"
 
-/** One maintenance action of the `rights-maintenance` tool (P4 spec §6.12). */
+/**
+ * One maintenance action of the `rights-maintenance` tool
+ * (`docs/architecture/rights-administration.md` «Інструмент
+ * `rights-maintenance`»).
+ */
 export type RightsMaintenanceRequest =
   | { action: "firstGlobalAssignment"; user: string; role: string }
   | { action: "restoreGlobalFullAccess"; user: string; role?: string }
@@ -372,7 +376,11 @@ const found = async (
   params: readonly unknown[] = []
 ): Promise<boolean> => (await tx.query(sql, params)).length > 0
 
-/** Кроки 2–10: одна транзакція запису (інструмент — спека П4 §6.12). */
+/**
+ * Кроки 2–10: одна транзакція запису
+ * (`docs/architecture/rights-administration.md` «Інструмент
+ * `rights-maintenance`»).
+ */
 async function maintain(
   tx: ApplyTransaction,
   model: CompiledModel,
@@ -383,7 +391,8 @@ async function maintain(
   const style = model.project.naming.attributeCase
   // `runRightsMaintenance` — публічний експорт: обхід запрошення діє лише в
   // базі розробника, і ознаку судить сама база першим оператором — до замка
-  // й режиму обслуговування (спека П4 §6.12)
+  // й режиму обслуговування (`docs/architecture/rights-administration.md`
+  // «Інструмент `rights-maintenance`»)
   if (request.action === "member") {
     const [flag] = await tx.query<{ development: boolean }>(
       DEVELOPMENT_DATABASE_SQL,
@@ -423,10 +432,12 @@ async function maintain(
     )
     if (user === undefined)
       throw new Refusal(refusal("maintenance.unknown-user", { user: p.user }))
-    // Режим обслуговування службам недоступний (спека П4 §6.12): одна
-    // передперевірка перед гілками дій, бо кожна дія пише права `p.user`, а
-    // правила членства й рівня режим обслуговування знімає. Раніше за
-    // `not-effective`: недійсному службовому підказка «виправте рядок» хибна
+    // Режим обслуговування службам недоступний
+    // (`docs/architecture/rights-administration.md` «Інструмент
+    // `rights-maintenance`»): одна передперевірка перед гілками дій, бо кожна
+    // дія пише права `p.user`, а правила членства й рівня режим обслуговування
+    // знімає. Раніше за `not-effective`: недійсному службовому підказка
+    // «виправте рядок» хибна
     if (user.service)
       throw new Refusal(refusal("maintenance.service-user", { user: p.user }))
     if (user.invalid)
@@ -642,9 +653,10 @@ function databaseRefusal(
 
 /**
  * Runs one rights-maintenance action on the target in a single write
- * transaction under the apply advisory lock (P4 spec §6.12, "Outside
- * commands"). Every refusal is decided before the first write or rolls the
- * transaction back; only a connection lost after the transaction body
+ * transaction under the apply advisory lock
+ * (`docs/architecture/rights-administration.md` «Інструмент
+ * `rights-maintenance`»). Every refusal is decided before the first write or
+ * rolls the transaction back; only a connection lost after the transaction body
  * finished reports `maintenance.outcome-unknown`. Other database errors
  * propagate.
  */

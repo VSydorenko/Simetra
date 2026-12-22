@@ -21,8 +21,8 @@ import { catalog } from "./fixtures"
 
 /**
  * Оболонка транзакції сервера: правила, які шляхи рантайму самі не
- * показують. Оракул — спека П4 §6.5, §6.10 і інваріанти
- * `docs/architecture/server-transaction.md` «Інваріанти оболонки».
+ * показують. Оракул — `docs/architecture/server-transaction.md` «Рядок режиму»,
+ * «Інваріанти оболонки» і `docs/architecture/server-command.md` «Помилки».
  */
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["performance"] })
@@ -212,7 +212,8 @@ describe("modes read and snapshot", () => {
   })
 
   // Повтор і кадр команди — поля рядка лише `write` (рядок режиму): читання не
-  // повторюється (§6.11) і не є командою.
+  // повторюється (`docs/architecture/data-read.md` «Транзакція й пакет») і не є
+  // командою.
   it.each(["read", "snapshot"] as const)(
     "%s: a 40001 of an operator is command.internal after one attempt, not retried",
     async (mode) => {

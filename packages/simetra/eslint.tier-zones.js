@@ -29,7 +29,7 @@ const FRAMEWORK_MESSAGE =
   "Framework boundary: T5 ui imports only React, T4 contracts, the navigation adapter interface and the headless UI libraries the spec names (forms, virtualisation) — never routing, data fetching or the host framework (platform spec §3.1)."
 
 const SERVER_MESSAGE =
-  "Tier zone: src/data and src/ui must not import simetra/server; they depend on T4 contracts and T0 metadata only (P4 spec Рт15)."
+  "Tier zone: src/data and src/ui must not import simetra/server; they depend on T4 contracts and T0 metadata only (ADR-0065)."
 
 // Ярусний regex бачить лише `..` на початку шляху, тож `./a/../../server`
 // обходив би його. Нормалізований шлях — без `..` після звичайного сегмента.
@@ -282,7 +282,7 @@ export const purityConfigs = [
   {
     // Відносний `../model` вбудував би в dist/server другу копію T0, а
     // `pg`/`node:fs` зробили б рантайм залежним від I/O: порт бази приходить
-    // ззовні (спека П4 Рт15, Рт17). Дозволено `./…`, simetra/model, zod,
+    // ззовні (ADR-0065, ADR-0061). Дозволено `./…`, simetra/model, zod,
     // node:async_hooks.
     files: PURITY_FILES("server"),
     ignores: PURITY_IGNORES,
@@ -299,7 +299,7 @@ export const purityConfigs = [
               regex:
                 "^(?!\\./(?!(?:.*/)?\\.\\.(?:/|$))|zod(?:/|$)|simetra/model(?:/|$)|node:async_hooks$)",
               message:
-                "T3 purity: src/server imports only ./…, simetra/model, zod and node:async_hooks (P4 spec Рт17).",
+                "T3 purity: src/server imports only ./…, simetra/model, zod and node:async_hooks (ADR-0061).",
             },
           ],
         },

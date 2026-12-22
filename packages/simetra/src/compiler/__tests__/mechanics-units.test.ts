@@ -373,7 +373,8 @@ describe("buildMechanicsUnits", () => {
     expect(contentChangeCondition(report, "camelCase")).toBe(
       `(${changed(content)}) OR NOT (${changed([{ name: "task_id_assignee_id" }])})`
     )
-    // Авторство — механіка (спека П4 §6.8): поза змістом таблиці з `trackAuthor`.
+    // Авторство — механіка (`docs/architecture/rights.md` «Політики запису й
+    // ядро команди»): поза змістом таблиці з `trackAuthor`.
     const task = model.physical.tables.find((t) => t.name === "task")!
     expect(task.columns.map((c) => c.name)).toEqual(
       expect.arrayContaining(["created_by_id", "updated_by_id"])

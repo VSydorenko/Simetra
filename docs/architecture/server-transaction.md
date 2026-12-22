@@ -142,6 +142,11 @@
   з'єднання, помилка без SQLSTATE (`destroysConnection`,
   `packages/simetra/src/server/port.ts`), `25P03` чи `25P04`. Таке з'єднання
   знищується без `ROLLBACK`.
+- **Утрату з'єднання** називає порт (`normalizeError`): клас `08`,
+  `57P01`–`57P03`, а без SQLSTATE — лише код мережі Node, відмова `connect()` чи
+  подія клієнта. Решта помилок без SQLSTATE втратою не вважається.
+- **Іменованих prepared statements немає:** такий оператор живе на з'єднанні, а
+  пулер у режимі транзакцій міняє з'єднання між ними.
 - **Помилка без SQLSTATE** до надсилання `COMMIT` — `command.internal` із
   записом у журнал, якщо порт не назвав її втратою з'єднання. У `write` на
   `COMMIT` вона завжди `command.unavailable` з `fate: "unknown"`:

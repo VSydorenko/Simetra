@@ -350,7 +350,8 @@ describe("createCommandRuntime", () => {
   })
 
   // Старт судить каталог, а не хеш знімка: зміна, якої каталог хоста не
-  // бачить, хоста не зупиняє (П4 §6.3).
+  // бачить, хоста не зупиняє (`docs/architecture/server-command.md` «Старт
+  // рантайму»).
   it("starts against another snapshot hash with a compatible applied catalog", async () => {
     const { runtime } = create((text) =>
       text === APPLIED.text
@@ -523,7 +524,8 @@ describe("createCommandRuntime", () => {
     expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
-  // Спека П4 §6.10: без SQLSTATE і без утрати з'єднання — вада драйвера чи T3, не
+  // `docs/architecture/server-transaction.md` «Вирок і власник кінця
+  // транзакції»: без SQLSTATE і без утрати з'єднання — вада драйвера чи T3, не
   // недоступність; з'єднанню однаково не довіряють.
   it("destroys the connection on an error without SQLSTATE, maps it to command.internal and logs it", async () => {
     const raw = new TypeError("driver bug")

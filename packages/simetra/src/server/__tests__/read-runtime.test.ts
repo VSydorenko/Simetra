@@ -312,7 +312,7 @@ describe("CommandRuntime.read", () => {
       { path: "where.attribute", reason: "lazy" },
     ],
     [
-      "a P4-A query",
+      "a plain query",
       { object: RIGHTS, where: {}, after: ID, limit: 1 },
       { path: "where" },
     ],
@@ -476,7 +476,8 @@ describe("CommandRuntime.read", () => {
     expect(batchesOf(log)).toEqual([[databaseError(raw)]])
   })
 
-  // Спека П4 §6.10: без SQLSTATE і без утрати з'єднання — вада, не недоступність.
+  // `docs/architecture/server-transaction.md` «Вирок і власник кінця
+  // транзакції»: без SQLSTATE і без утрати з'єднання — вада, не недоступність.
   it("destroys the connection on a read error without SQLSTATE, maps it to command.internal and logs it", async () => {
     const raw = new TypeError("driver bug")
     const { db, runtime, log } = await setup((text) =>
@@ -747,7 +748,8 @@ describe("CommandRuntime.readParts", () => {
       [...text.matchAll(/set_config\('([^']+)'/g)].map((m) => m[1])
     ).toEqual([
       "request.jwt.claims",
-      // Закріплені налаштування — перелік T0 у його порядку (спека П4 §6.5 крок 2).
+      // Закріплені налаштування — перелік T0 у його порядку
+      // (`docs/architecture/server-transaction.md` «Рядок режиму»).
       ...PINNED_SESSION_SETTINGS.map((s) => s.name),
       "statement_timeout",
       "transaction_timeout",

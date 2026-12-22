@@ -271,7 +271,8 @@ describe("buildRuntimeCatalog", () => {
         context: "administerRights",
       },
     })
-    // «Користувачів» команда не створює й не позначає (спека П4 §6.6).
+    // «Користувачів» команда не створює й не позначає
+    // (`docs/architecture/write-core.md` «Функції ядра»).
     expect(Object.keys(objectOf("Users").operations ?? {})).toEqual(["update"])
   })
 
@@ -1141,7 +1142,8 @@ describe("buildRuntimeCatalog: maxBytes", () => {
 /**
  * Колонка CHECK — побічний результат компілятора за фактично
  * призначеним іменем, а не розбір імені обмеження: Postgres повертає лише ім'я,
- * і мапінг `23514` на реквізит (спека П4 §6.10) бере колонку звідси.
+ * і мапінг `23514` на реквізит (`docs/architecture/server-command.md`
+ * «Помилки») бере колонку звідси.
  */
 describe("buildRuntimeCatalog: CHECK columns", () => {
   const checksOf = async (files: Map<string, string>) => {
@@ -1155,7 +1157,8 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     }
   }
 
-  // Спека П4 §6.10 (`command.constraint`): правило рядка — колонки, які воно читає, у порядку колонок таблиці
+  // `command.constraint` (`docs/architecture/server-command.md` «Помилки»):
+  // правило рядка — колонки, які воно читає, у порядку колонок таблиці
   // (`num_nonnulls(amount, reading)`; порядок виразу тут збігається з таблицею,
   // тож порядок таблиці доводить наступний кейс).
   it("bounds, an enumeration label and a pair type name their column; a row rule names the columns it reads", async () => {
@@ -1299,8 +1302,10 @@ describe("buildRuntimeCatalog: copy", () => {
 })
 
 /**
- * Факти створення тенанта (спека П4 §6.3, §6.13): ядро кореня й довідник
- * членства, з яких T3 генерує id і перевіряє `creatorMember`.
+ * Факти створення тенанта (`docs/architecture/metadata-pipeline.md` «Каталог
+ * рантайму», `docs/architecture/rights-administration.md` «Id кореня й
+ * `creatorMember`»): ядро кореня й довідник членства, з яких T3 генерує id і
+ * перевіряє `creatorMember`.
  */
 describe("buildRuntimeCatalog: scope root creation", () => {
   let roots: RuntimeCatalog

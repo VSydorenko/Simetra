@@ -268,7 +268,8 @@ describe("platform layer", () => {
   it("generated SQL never manages the command role itself", async () => {
     // Роль кластерна (платформна спека §6.9): її створює `simetra roles`, а
     // згенерований SQL не створює, не змінює й не видає її. Таблиці їй
-    // відкриває лише генератор доступу (спека П4 §6.2) і лише DML-привілеями.
+    // відкриває лише генератор доступу (`docs/architecture/rights.md` «Політики
+    // запису й ядро команди») і лише DML-привілеями.
     const parse = await loadSqlParser()
     const models = [
       await compile(kitchenSink()),
