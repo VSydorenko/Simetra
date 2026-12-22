@@ -1879,7 +1879,12 @@ describe("signals of the rights channels", () => {
     await settle()
     // Строк перечитування на прихованій вкладці шлюз не допускає: його бере
     // `resume()`, а не такт знімка прав.
-    h.core.freshness.requestReread([TASK], { jitterMs: 0 })
+    const since = coreInternals(h.core).epochs.next()
+    h.core.commit(
+      (w) => w.markViews(TASK, { unconfirmedSince: since }),
+      h.core.token()
+    )
+    expect(h.handle.getSnapshot().staleComposition).toBe(true)
     vi.spyOn(Math, "random").mockReturnValue(0)
     const before = rightsReads(h)
     emit(h, { id: "t1" }, scopeRights)

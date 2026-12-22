@@ -136,6 +136,25 @@ function breakApply(h: CoreHarness, times: number) {
 
 const readsAt = (h: CoreHarness) => h.fake.log.length
 
+/** Ставить вимогу, якої жоден політ, що вже летить, не доводить. */
+const requireViews = (h: CoreHarness, objects: readonly string[] = [TASK]) => {
+  const since = coreInternals(h.core).epochs.next()
+  h.core.commit((w) => {
+    for (const object of objects)
+      w.markViews(object, { unconfirmedSince: since })
+  }, h.core.token())
+}
+
+/** Вигляди, на яких вимога складу стоїть. */
+const requiredViews = (h: CoreHarness) =>
+  h.inspect
+    .sync()
+    .filter(
+      (s) =>
+        s.target.kind === "view" &&
+        s.requirements.some((r) => r.kind === "composition-unconfirmed")
+    )
+
 describe("scheduler: one timer", () => {
   it("a visible view and a visible tab — exactly 1 timer; resume() five times — still 1; no targets — 0", async () => {
     const h = build()
@@ -623,69 +642,52 @@ describe("scheduler: the seam of the signal receiver", () => {
     return h
   }
 
-  it("requestReread with jitterMs 0 for three objects in one turn: 1 request after the microtask, no timer advanced", async () => {
+  it("a requirement of three objects in one turn: 1 request after the microtask, no timer advanced", async () => {
     const h = await threeObjects()
     const base = readsAt(h)
-    h.core.freshness.requestReread([TASK, ORG, THIRD_OBJ], { jitterMs: 0 })
-    h.core.freshness.requestReread([TASK], { jitterMs: 0 })
+    requireViews(h, [TASK, ORG, THIRD_OBJ])
+    requireViews(h)
     await settle()
     expect(readsAt(h) - base).toBe(3)
     expect(requestsSince(h, base)).toBe(1)
   })
 
-  it("requestReread on a hidden tab: 0 reads, the due time waits for resume()", async () => {
+  it("a requirement on a hidden tab: 0 reads, it waits for resume()", async () => {
     const h = await threeObjects()
     h.core.suspend()
     const base = readsAt(h)
-    h.core.freshness.requestReread([TASK, ORG], { jitterMs: 0 })
+    requireViews(h, [TASK, ORG])
     await settle()
     await advance(5_000)
     expect(readsAt(h)).toBe(base)
+    expect(requiredViews(h)).toHaveLength(2)
     h.core.resume()
     await settle()
     expect(readsAt(h) - base).toBeGreaterThanOrEqual(2)
   })
 
-  it("a hidden tab sets no timer for a due the admission table defers there: requestReread (a requirement) and the interval", async () => {
+  it("a hidden tab sets no timer for a due the admission table defers there: a requirement and the interval", async () => {
     const h = await threeObjects()
     h.core.suspend()
     await settle()
     expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
-    h.core.freshness.requestReread([TASK, ORG], { jitterMs: 1_000 })
+    requireViews(h, [TASK, ORG])
     await settle()
+    expect(requiredViews(h)).toHaveLength(2)
     expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
   })
 
-  it("requestReread spreads the due time over [0, jitterMs): nothing before it, 1 read at it", async () => {
-    const h = await threeObjects()
-    vi.spyOn(Math, "random").mockReturnValue(0.5)
-    const base = readsAt(h)
-    h.core.freshness.requestReread([TASK], { jitterMs: 10_000 })
-    await advance(4_999)
-    expect(readsAt(h)).toBe(base)
-    await advance(1)
-    expect(readsAt(h)).toBe(base + 1)
-  })
-
-  it("requestReread of a stale-client object sets no due time: 0 reads", async () => {
+  it("a requirement of a stale-client object: 0 reads and no moved lastTickAt", async () => {
     const h = await threeObjects()
     h.core.staleClient(TASK)
     await settle()
     const base = readsAt(h)
-    h.core.freshness.requestReread([TASK], { jitterMs: 0 })
+    requireViews(h)
     await settle()
-    expect(h.inspect.serviceSizes().scheduledObjects).toBe(0)
+    expect(requiredViews(h)).toHaveLength(1)
+    expect(requiredViews(h)[0]!.due).toBeUndefined()
     expect(readsAt(h)).toBe(base)
-  })
-
-  // Строк — таймер: несумісному об'єкту його не ставить запит умови шлюзу,
-  // а не відмова читання, коли строк настане.
-  it("requestReread of a stale-client object keeps no due time while the jitter runs", async () => {
-    const h = await threeObjects()
-    h.core.staleClient(TASK)
-    await settle()
-    h.core.freshness.requestReread([TASK, ORG], { jitterMs: 60_000 })
-    expect(h.inspect.serviceSizes().scheduledObjects).toBe(1)
+    expect(h.core.freshness.lastTickAt()).toBeUndefined()
   })
 
   it("lastTickAt: the start of the last tick that read; a tick without targets leaves it", async () => {
@@ -694,31 +696,25 @@ describe("scheduler: the seam of the signal receiver", () => {
     const startedAt = Date.now()
     await advance(I)
     expect(h.core.freshness.lastTickAt()).toBe(startedAt + I)
-    // Об'єкт без видимих виглядів: строк настав, а читати нічого.
+    // Вимога невидимого вигляду строку не має: такту з читанням немає.
     const h2 = build({ objects: THREE })
     watch(h2.core.view(taskKeys(1)))
+    watch(h2.core.view(orgKeys(1)))
     await settle()
+    h2.core.setVisible(orgKeys(1), false)
     await advance(I)
     const at = h2.core.freshness.lastTickAt()
     expect(at).toBeDefined()
     await advance(100)
-    h2.core.freshness.requestReread([ORG], { jitterMs: 0 })
+    requireViews(h2, [ORG])
     await settle()
+    expect(requiredViews(h2)).toHaveLength(1)
     expect(h2.core.freshness.lastTickAt()).toBe(at)
   })
 })
 
 // Вимога складу має строк «зараз»: її читає такт мікрозадачі, без таймера.
 describe("scheduler: the composition requirement", () => {
-  /** Ставить вимогу, якої жоден політ, що вже летить, не доводить. */
-  const requireViews = (h: CoreHarness) => {
-    const since = coreInternals(h.core).epochs.next()
-    h.core.commit(
-      (w) => w.markViews(TASK, { unconfirmedSince: since }),
-      h.core.token()
-    )
-  }
-
   it("the tick reads a standing requirement at once, one request for two views, and moves lastTickAt", async () => {
     const h = build()
     const one = await loadedTask(h)
@@ -803,7 +799,7 @@ describe("scheduler: the composition requirement", () => {
 })
 
 describe("scheduler: lastTickAt and a loading view", () => {
-  it("requestReread on an object whose only visible view is still loading: no read, lastTickAt unchanged", async () => {
+  it("a requirement on an object whose only visible view is still loading: no read, lastTickAt unchanged", async () => {
     const h = build({ mode: "manual" })
     watch(h.core.view(taskKeys(1, 2)))
     await settle()
@@ -811,8 +807,9 @@ describe("scheduler: lastTickAt and a loading view", () => {
     expect(h.fake.pending.length).toBeGreaterThan(0)
     const base = readsAt(h)
     const at = h.core.freshness.lastTickAt()
-    h.core.freshness.requestReread([TASK], { jitterMs: 0 })
+    requireViews(h)
     await settle()
+    expect(requiredViews(h)).toHaveLength(1)
     expect(readsAt(h)).toBe(base)
     expect(h.core.freshness.lastTickAt()).toBe(at)
     expect(at).toBeUndefined()
