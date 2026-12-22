@@ -47,9 +47,7 @@ import {
 /**
  * Конвеєр плану `buildPlan` на справжній базі — гейт дрейфу, план від живої цілі, класи, лінт і доказ на копії. Спільна
  * підготовка — `build-plan.support.ts`; конвеєр розділено на файли, щоб шарди
- * DB-джоби CI були рівними (один файл займав понад половину джоби). Сліпі
- * функції пресету, власники провайдера й базовий стан `public` —
- * `build-plan.supabase.db.test.ts`.
+ * DB-джоби CI були рівними (один файл займав понад половину джоби).
  */
 
 useBuildPlanRoles()
@@ -87,8 +85,7 @@ describe.concurrent("buildPlan", () => {
   it("carries the installed plpgsql_check mode of the target", async () => {
     // Ціль стека postgres народжується з шаблону, де розширення вже стоїть;
     // режим «transient» (поставити на час плану) профіль не має — перелік
-    // розширень, які роль застосування може поставити, порожній. Той самий
-    // кейс для Supabase — у `build-plan.supabase.db.test.ts`
+    // розширень, які роль застосування може поставити, порожній
     const model = await compiled({ [PARTY]: party() })
     await inTarget(EMPTY, async (url) => {
       const outcome = await plan(url, model)
@@ -250,8 +247,7 @@ describe.concurrent("buildPlan", () => {
     })
   })
 
-  // Грант, що відрізняється від бажаного лише опцією (#277); той самий
-  // випадок на стеку Supabase — `build-plan.supabase.db.test.ts`
+  // Грант, що відрізняється від бажаного лише опцією (#277)
   it("plans over drift of a grant option alone", expectGrantOptionDrift)
 
   it("sees an owner swap as drift", async () => {

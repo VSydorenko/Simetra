@@ -27,8 +27,7 @@ import { asSuperuser, dropRoles } from "./support/db"
  * входу з парою та налаштуванням `role`.
  * DB-рівень, бо рядки `pg_auth_members`, `pg_db_role_setting` і роль, яку
  * Postgres ставить новій сесії, вирішує Postgres. Імена — теговані: справжні
- * ролі кластерні. Спільне тіло для профілів `postgres` і `supabase`; файл
- * профілю лише його кличе.
+ * ролі кластерні.
  */
 
 const TARGET = [{ server: "target" as const, db: { url: testDatabaseUrl() } }]

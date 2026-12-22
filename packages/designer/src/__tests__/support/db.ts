@@ -22,7 +22,6 @@ import {
 } from "simetra/model"
 import {
   buildPlan,
-  desiredForApply,
   executePlan,
   PROVIDER_SHADOW_TEMPLATES,
   renderDesiredState,
@@ -45,12 +44,10 @@ import {
   testDatabaseName,
   testDatabaseUrl,
   testOwnerLoginUrl,
-  testPoolerUrl,
   testProvider,
   testRoleName,
   testSuperuserUrl,
   setLocalSetting,
-  trackPool,
 } from "../../../../simetra/test/support"
 import { identityGrantSql } from "../../../../simetra/src/schema/apply/postgres-cluster"
 
@@ -284,28 +281,14 @@ export async function applyOn(url: string, model: CompiledModel) {
 
 /**
  * Runs `fn` against a target that holds `model` and can take an identity
- * (`signUp`, `seedRuntimeActor`): on `postgres` a bare target gets the Better
- * Auth identity, then the plan and the apply of `model` as the owner login;
- * on a profile whose provider gives the identity, the target is
- * the engine shadow of the desired state. `model` must be compiled for the
- * profile of the run (`profileLayer`).
+ * (`signUp`, `seedRuntimeActor`): a bare target gets the Better Auth identity,
+ * then the plan and the apply of `model` as the owner login. `model` must be
+ * compiled for the profile of the run (`profileLayer`).
  */
 export async function withModelTarget<T>(
   model: CompiledModel,
   fn: (url: string) => Promise<T>
 ): Promise<T> {
-  if (testProvider() !== "postgres") {
-    const desired = await desiredForApply(model)
-    // Рядок епохи пише крок `versions` застосування, якого тінь рушія не
-    // проходить; без нього команда відкочується (`docs/architecture/client-write.md` «Версія рядка»).
-    return inTarget(desired.sql, desired.scope, async (url) => {
-      await query(
-        url,
-        "INSERT INTO simetra.version_epoch DEFAULT VALUES ON CONFLICT (singleton) DO NOTHING"
-      )
-      return fn(url)
-    })
-  }
   return withTemplateTarget(async (url) => {
     await withTargetIdentity(url)
     const applied = await applyOn(url, model)
@@ -318,19 +301,11 @@ export async function withModelTarget<T>(
 /**
  * Runs `fn` on an empty target that can take an identity before anything is
  * applied to it — for a test that deploys the model itself (`plan` and
- * `apply` tools): on `postgres` a bare target with the Better Auth identity;
- * on a profile whose provider gives the identity, the engine
- * shadow of an empty `public` state.
+ * `apply` tools): a bare target with the Better Auth identity.
  */
 export async function withIdentityTarget<T>(
   fn: (url: string) => Promise<T>
 ): Promise<T> {
-  if (testProvider() !== "postgres")
-    return inTarget(
-      "select 1;",
-      { schemas: ["public"], provider: testProvider() },
-      fn
-    )
   return withTemplateTarget(async (url) => {
     await withTargetIdentity(url)
     return fn(url)
@@ -399,9 +374,7 @@ export async function withRuntimeLogin<T>(
     withoutFiles?: boolean
   } = {}
 ): Promise<T> {
-  // Supavisor кешує секрет ролі за ім'ям: роль, перестворена з тим самим
-  // ім'ям і новим паролем, через пулер не входить (`28P01`), доки кеш не
-  // скинеться. Тож ім'я — нове на кожен виклик, а не одне на мітку й прогін
+  // Ім'я нове на кожен виклик, а не одне на мітку й прогін
   const name = testRoleName(`${label}_${randomBytes(4).toString("hex")}`)
   const password = randomBytes(12).toString("hex")
   const bypass = attributes.bypassRls === true ? " bypassrls" : ""
@@ -437,7 +410,7 @@ export async function withRuntimeLogin<T>(
       )
     return await fn(loginUrl(url, name, password))
   } finally {
-    // Пулер тримає серверні з'єднання ролі й після тесту: без завершення
+    // З'єднання ролі, не закрите тестом, живе й після нього: без завершення
     // бекендів тінь не видалилася б, а роль лишила б сесії сторожу
     await asStack(
       "select pg_terminate_backend(pid) from pg_stat_activity where usename = $1",
@@ -474,47 +447,6 @@ export async function withGroupRole<T>(
   } finally {
     await dropRoles(name)
   }
-}
-
-/**
- * The pooler URL (transaction mode) of the same login and database as
- * `loginUrl`. Supavisor names the tenant after the first dot of the user
- * (`<role>.<tenant>`); the tenant comes from `testPoolerUrl()` only — on a
- * hosted project it is the project ref.
- */
-export function throughPoolerAs(loginUrl: string): string {
-  const pooler = new URL(testPoolerUrl())
-  const user = decodeURIComponent(pooler.username)
-  const dot = user.indexOf(".")
-  if (dot < 0) throw new Error(`pooler user ${user} names no tenant`)
-  const login = new URL(loginUrl)
-  pooler.username = `${login.username}.${user.slice(dot + 1)}`
-  pooler.password = login.password
-  pooler.pathname = login.pathname
-  return pooler.toString()
-}
-
-/**
- * A pool of `loginUrl` through the pooler, or `null` when the caller does not
- * ask for it. Only the Supabase-bound halves of a test ask: a stack without a
- * pooler never resolves `testPoolerUrl()` for the other half. The pool is
- * checked for a role left on its clients (`trackPool`).
- */
-export function poolerPoolOf(
-  loginUrl: string,
-  viaPooler: boolean
-): pg.Pool | null {
-  if (!viaPooler) return null
-  const pool = new pg.Pool({ connectionString: throughPoolerAs(loginUrl) })
-  trackPool(pool)
-  return pool
-}
-
-/** The pooler pool of an environment built with it; a test bug otherwise. */
-export function pooledOf(pool: pg.Pool | null): pg.Pool {
-  if (pool === null)
-    throw new Error("the environment was built without the pooler")
-  return pool
 }
 
 /**
@@ -556,11 +488,9 @@ export async function markDevelopmentDatabase(url: string): Promise<void> {
  * інших баз (`roles.shared-cluster`). Кличеться до
  * першого плану чи застосування, що посилається на ідентичність: таблиця,
  * яку pg-delta створила б заглушкою від ролі рушія, — помилка налаштування
- * тесту, і хелпер її не перевласнює. На `supabase` ідентичність дає
- * провайдер — нічого не робить.
+ * тесту, і хелпер її не перевласнює.
  */
 export async function withTargetIdentity(url: string): Promise<void> {
-  if (testProvider() !== "postgres") return
   const auth = authLoginRole()
   const database = databaseOf(url)
   const { schema, name } = PROVIDER_IDENTITY_SOURCES.postgres.table

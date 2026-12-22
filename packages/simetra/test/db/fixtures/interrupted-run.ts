@@ -31,7 +31,7 @@ import {
   runContainerLabels,
 } from "../external"
 import { installInterruptCleanup } from "../interrupt"
-import { testProvider, testStack } from "../profile"
+import { testStack } from "../profile"
 import { s3Of } from "../s3"
 
 // Запобіжник, якщо тест не надішле сигналу (упав чи сам був убитий): фікстура
@@ -105,32 +105,30 @@ async function createObjects(): Promise<void> {
     await client.query(`CREATE DATABASE ${id(SHADOW_PREFIX + shadowSuffix())}`)
     await client.query(`CREATE ROLE ${id(testRoleName("interrupt_owner"))}`)
   })
-  // Бакет прогону з об'єктом є на обох стеках: прибиральник на сигналі має
-  // його лишити й назвати у звіті, а не спорожнити. Контейнер — лише на postgres
+  // Бакет прогону з об'єктом прибиральник на сигналі має лишити й назвати у
+  // звіті, а не спорожнити; контейнер — видалити
   const tag = runTag()
   const stack = testStack()
   const s3 = s3Of(stack)
-  if (testProvider() === "postgres") {
-    await nodeExec(
-      "docker",
-      [
-        "run",
-        "-d",
-        "--name",
-        interruptContainerName(tag),
-        ...runContainerLabels(tag, "postgres"),
-        // Образ локальний (його збирає `db:pg:start`): без нього прогін має
-        // впасти, а не тягнути щось із реєстру
-        "--pull",
-        "never",
-        stackPostgresImage(),
-        "sleep",
-        "infinity",
-      ],
-      { timeoutMs: 30_000 }
-    )
-    await createRunBucket(tag, stack, fetch)
-  } else await s3.createBucket({ Bucket: runBucketName(tag) })
+  await nodeExec(
+    "docker",
+    [
+      "run",
+      "-d",
+      "--name",
+      interruptContainerName(tag),
+      ...runContainerLabels(tag, "postgres"),
+      // Образ локальний (його збирає `db:pg:start`): без нього прогін має
+      // впасти, а не тягнути щось із реєстру
+      "--pull",
+      "never",
+      stackPostgresImage(),
+      "sleep",
+      "infinity",
+    ],
+    { timeoutMs: 30_000 }
+  )
+  await createRunBucket(tag, stack, fetch)
   await s3.putObject({
     Bucket: runBucketName(tag),
     Key: "o/interrupt/object",

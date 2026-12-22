@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest"
 import {
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
-  PROVIDER_OWNER_ROLES,
   type DatabaseProvider,
 } from "simetra/model"
 import {
@@ -26,11 +25,18 @@ import {
 } from "simetra/schema"
 import { createApplyDatabase } from ".."
 import { extractWithExecuteFacts } from "../pg-delta/adapter"
-import { withRoles } from "../../../../simetra/src/compiler/__tests__/fixtures/rights"
+import { uuid } from "../../../../simetra/src/compiler/__tests__/helpers"
+import {
+  catalog,
+  USERS_FILE,
+  withRoles,
+} from "../../../../simetra/src/compiler/__tests__/fixtures/rights"
 import {
   DOCS_GRANT,
-  POLICY_FUNCTION,
+  POLICY_SHELL,
+  POLICY_SQL,
   READ_POLICY,
+  policyFiles,
 } from "../../../../simetra/src/compiler/__tests__/fixtures/policy-function"
 import {
   superuserClient,
@@ -427,11 +433,7 @@ export function describeDefinerAdoption(): void {
         const adopted = await adopt(ctx, ctx.existing)
         expect(errors(adopted.diagnostics)).toEqual([])
         const [entry] = declarations(adopted, RPC_FILE(adopted))
-        expect(entry!.callers).toEqual(
-          testProvider() === "supabase"
-            ? ["user", "service", "command"]
-            : ["user", "command"]
-        )
+        expect(entry!.callers).toEqual(["user", "command"])
         expect(
           byCode(adopted, "introspect.execute-narrowed").map((d) => d.params)
         ).toEqual([
@@ -449,13 +451,7 @@ export function describeDefinerAdoption(): void {
           actions: [],
         })
         expect(await executeAcl(ctx.target.url, RPC)).toEqual(
-          [
-            API.user,
-            ...(testProvider() === "supabase" ? [API.service] : []),
-            PLATFORM_ROLES.command,
-          ]
-            .filter((r): r is string => typeof r === "string")
-            .sort()
+          [API.user, PLATFORM_ROLES.command].sort()
         )
       })
     })
@@ -483,121 +479,53 @@ export function describeDefinerAdoption(): void {
     })
   })
 
-  describe("EXECUTE of the default privileges and USAGE of the schema", () => {
-    // Типові привілеї провайдера на `public`, як на справжньому Supabase: тестова
-    // база їх не має, тож задаються тут, до створення функції
-    const ADP = `ALTER DEFAULT PRIVILEGES FOR ROLE "${PROVIDER_OWNER_ROLES[testProvider()]}" IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO ${[API.anonymous, API.user, API.service].map((r) => `"${r}"`).join(", ")};`
+  describe("EXECUTE of PUBLIC and USAGE of the schema", () => {
     const inApp = (body: string): string =>
       body.replace("public.rpc", "app.rpc")
 
-    it.skipIf(testProvider() !== "postgres")(
-      "PUBLIC EXECUTE without USAGE on the schema: the user role is no caller, after the apply it has neither EXECUTE nor USAGE",
-      async () => {
-        await inAdoptedTarget(
-          `${inApp(rpc(GUARD))}\n${profileRoles()
-            .map((r) => `REVOKE USAGE ON SCHEMA app FROM "${r}";`)
-            .join("\n")}`,
-          async (ctx) => {
-            const adopted = await adopt(ctx, ctx.existing)
-            expect(errors(adopted.diagnostics)).toEqual([])
-            const [entry] = declarations(adopted, RPC_FILE(adopted))
-            // `PUBLIC` має `EXECUTE`, а роль користувача не має `USAGE` на `app`
-            expect(entry).toMatchObject({
-              function: { schema: "app", name: "rpc" },
-            })
-            expect(entry!.callers).toEqual([])
-            const prepared = await compiledFolder(adopted.files)
-            expect(prepared.errors).toEqual([])
-            await apply(ctx.target, prepared.model!)
-            expect(await comparison(ctx.target, prepared.model!)).toMatchObject(
-              { empty: true, actions: [] }
-            )
-            // Не лише роль користувача: жодна роль профілю не отримує ні
-            // `EXECUTE`, ні `USAGE`
-            for (const role of profileRoles()) {
-              const [has] = await query<{ fn: boolean; usage: boolean }>(
-                ctx.target.url,
-                `select has_function_privilege($1, 'app.rpc(uuid)', 'EXECUTE') as fn,
+    it("PUBLIC EXECUTE without USAGE on the schema: the user role is no caller, after the apply it has neither EXECUTE nor USAGE", async () => {
+      await inAdoptedTarget(
+        `${inApp(rpc(GUARD))}\n${profileRoles()
+          .map((r) => `REVOKE USAGE ON SCHEMA app FROM "${r}";`)
+          .join("\n")}`,
+        async (ctx) => {
+          const adopted = await adopt(ctx, ctx.existing)
+          expect(errors(adopted.diagnostics)).toEqual([])
+          const [entry] = declarations(adopted, RPC_FILE(adopted))
+          // `PUBLIC` має `EXECUTE`, а роль користувача не має `USAGE` на `app`
+          expect(entry).toMatchObject({
+            function: { schema: "app", name: "rpc" },
+          })
+          expect(entry!.callers).toEqual([])
+          const prepared = await compiledFolder(adopted.files)
+          expect(prepared.errors).toEqual([])
+          await apply(ctx.target, prepared.model!)
+          expect(await comparison(ctx.target, prepared.model!)).toMatchObject({
+            empty: true,
+            actions: [],
+          })
+          // Не лише роль користувача: жодна роль профілю не отримує ні
+          // `EXECUTE`, ні `USAGE`
+          for (const role of profileRoles()) {
+            const [has] = await query<{ fn: boolean; usage: boolean }>(
+              ctx.target.url,
+              `select has_function_privilege($1, 'app.rpc(uuid)', 'EXECUTE') as fn,
                         has_schema_privilege($1, 'app', 'USAGE') as usage`,
-                [role]
-              )
-              expect({ role, ...has }).toEqual({
-                role,
-                fn: false,
-                usage: false,
-              })
-            }
-          },
-          folder({ appSchema: true })
-        )
-      }
-    )
-
-    // Типові привілеї провайдера на `public` дають EXECUTE ролям API навіть
-    // після `REVOKE … FROM PUBLIC`
-    it.skipIf(testProvider() !== "supabase")(
-      "provider default privileges on public: callers user and service, anonymous dropped; after the apply the ACL is the derived one",
-      async () => {
-        await inAdoptedTarget(
-          `${ADP}\n${rpc(GUARD)}\nREVOKE EXECUTE ON FUNCTION ${RPC} FROM PUBLIC;`,
-          async (ctx) => {
-            const adopted = await adopt(ctx, ctx.existing)
-            expect(errors(adopted.diagnostics)).toEqual([])
-            const [entry] = declarations(adopted, RPC_FILE(adopted))
-            expect(entry!.callers).toEqual(["user", "service"])
-            expect(
-              byCode(adopted, "introspect.execute-narrowed").map(
-                (d) => d.params
-              )
-            ).toEqual([
-              {
-                function: "public.rpc",
-                role: API.anonymous,
-                reason: "anonymous",
-              },
-            ])
-            const prepared = await compiledFolder(adopted.files)
-            expect(prepared.errors).toEqual([])
-            await apply(ctx.target, prepared.model!)
-            expect(await comparison(ctx.target, prepared.model!)).toMatchObject(
-              { empty: true, actions: [] }
+              [role]
             )
-            expect(await executeAcl(ctx.target.url, RPC)).toEqual(
-              [API.user, API.service].sort()
-            )
+            expect({ role, ...has }).toEqual({
+              role,
+              fn: false,
+              usage: false,
+            })
           }
-        )
-      }
-    )
-
-    it.skipIf(testProvider() !== "supabase")(
-      "the same function outside public has no default privileges: no declaration",
-      async () => {
-        await inAdoptedTarget(
-          // `USAGE` на схему ролям API дано: без декларації лишається одна
-          // причина — типових привілеїв поза `public` немає, тож `EXECUTE`
-          // ролям API не відкрито
-          `${ADP}\n${inApp(rpc("NULL;"))}\nGRANT USAGE ON SCHEMA app TO ${[API.anonymous, API.user, API.service].map((r) => `"${r}"`).join(", ")};\nREVOKE EXECUTE ON FUNCTION app.rpc(uuid) FROM PUBLIC;`,
-          async (ctx) => {
-            const adopted = await adopt(ctx, ctx.existing)
-            expect(
-              [...adopted.files.keys()].filter(
-                (p) => /\/rpc/.test(p) && p.endsWith(".functions.json")
-              )
-            ).toEqual([])
-            expect(byCode(adopted, "introspect.execute-narrowed")).toEqual([])
-          },
-          folder({ appSchema: true })
-        )
-      }
-    )
+        },
+        folder({ appSchema: true })
+      )
+    })
   })
 
-  // Функція політики (спека §5.8): `EXECUTE` виводять політики-викликачі, а
-  // прямий грант ролі команд поза призначеннями прийом прибирає з теки й
-  // називає звуженням. Що його справді відкликає план (ACL-різниця двигуна,
-  // а не `executeGrants`, який відкликає лише ролі API), — доводить живий ACL
-  // після застосування. Актор `auth.uid()` — лише профіль `supabase`.
+  // Функція політики (спека §5.8): `EXECUTE` виводять політики-викликачі
   describe("a policy function of debt", () => {
     // Тека без видів скоупу: прийняті таблиці не мусять оголошувати скоуп
     const onlyProject = () =>
@@ -610,121 +538,91 @@ export function describeDefinerAdoption(): void {
           }),
         ],
       ])
-    it.skipIf(testProvider() !== "supabase")(
-      "a direct grant to the command role: introspect.execute-narrowed, and the plan revokes it",
-      async () => {
-        const command = PLATFORM_ROLES.command
-        const sql = [
-          "CREATE TABLE public.docs (id uuid PRIMARY KEY, team_id uuid NOT NULL);",
-          "CREATE TABLE public.members (id uuid PRIMARY KEY, team_id uuid NOT NULL, user_id uuid NOT NULL);",
-          "ALTER TABLE public.docs ENABLE ROW LEVEL SECURITY;",
-          DOCS_GRANT(),
-          POLICY_FUNCTION(),
-          READ_POLICY(),
-          `REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC, "${API.anonymous}", "${API.service}";`,
-          `GRANT EXECUTE ON FUNCTION public.f() TO "${API.user}";`,
-          `GRANT EXECUTE ON FUNCTION public.f() TO "${command}";`,
-        ].join("\n")
-        await inAdoptedTarget(
-          sql,
-          async (ctx) => {
-            const adopted = await adopt(ctx, ctx.existing)
-            expect(errors(adopted.diagnostics)).toEqual([])
-            expect(
-              byCode(adopted, "introspect.execute-narrowed").map(
-                (d) => d.params
-              )
-            ).toEqual([
-              {
-                function: "public.f",
-                role: command,
-                reason: "outside-assignments",
-              },
-            ])
-            const prepared = await compiledFolder(adopted.files)
-            expect(prepared.errors).toEqual([])
-            expect(await executeAcl(ctx.target.url, "public.f()")).toEqual(
-              [API.user, command].sort()
-            )
-            await apply(ctx.target, prepared.model!)
-            expect(await executeAcl(ctx.target.url, "public.f()")).toEqual([
-              API.user,
-            ])
-          },
-          onlyProject()
-        )
-      }
-    )
 
-    // Функція політики (§5.8): грант функції політики — генерована одиниця, тож зникле
-    // призначення (видалено останню політику-викликача з роллю) прибирає з
-    // живої бази ACL-різниця двигуна, а не дослівний `REVOKE` теки
-    it.skipIf(testProvider() !== "supabase")(
-      "removing the last caller policy of a role: the plan revokes its EXECUTE",
-      async () => {
-        const service = API.service!
-        const sql = [
-          "CREATE TABLE public.docs (id uuid PRIMARY KEY, team_id uuid NOT NULL);",
-          "CREATE TABLE public.members (id uuid PRIMARY KEY, team_id uuid NOT NULL, user_id uuid NOT NULL);",
-          "ALTER TABLE public.docs ENABLE ROW LEVEL SECURITY;",
-          DOCS_GRANT(),
-          DOCS_GRANT(service),
-          POLICY_FUNCTION(),
-          READ_POLICY(),
-          READ_POLICY(service, { name: "docs_service_read" }),
-          `REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC, "${API.anonymous}";`,
-          `GRANT EXECUTE ON FUNCTION public.f() TO "${API.user}", "${service}";`,
-        ].join("\n")
-        await inAdoptedTarget(
-          sql,
-          async (ctx) => {
-            const adopted = await adopt(ctx, ctx.existing)
-            expect(errors(adopted.diagnostics)).toEqual([])
-            const kept = await compiledFolder(adopted.files)
-            expect(kept.errors).toEqual([])
-            expect((await comparison(ctx.target, kept.model!)).empty).toBe(true)
-            expect(await executeAcl(ctx.target.url, "public.f()")).toEqual(
-              [API.user, service].sort()
-            )
-            // З теки зникає політика сервісної ролі: її оператор і запис боргу
-            const policy = "policy:public.docs.docs_service_read"
-            const statement = /CREATE POLICY "?docs_service_read"?[^;]*;\n?/
-            const files = new Map(adopted.files)
-            const [file, text] = [...files].find(([, t]) => statement.test(t))!
-            files.set(file, text.replace(statement, ""))
-            expect(files.get(file)).not.toContain("docs_service_read")
-            const debt = JSON.parse(files.get("sql-debt.json")!) as {
-              units: string[]
-            }
-            expect(debt.units).toContain(policy)
-            files.set(
-              "sql-debt.json",
-              JSON.stringify({
-                ...debt,
-                units: debt.units.filter((u) => u !== policy),
-              })
-            )
-            const removed = await compiledFolder(files)
-            expect(removed.errors).toEqual([])
-            const { actions } = await comparison(ctx.target, removed.model!)
-            // План — рівно видалення політики й відкликання `EXECUTE` її ролі
-            expect([...actions].sort()).toEqual([
-              'DROP POLICY "docs_service_read" ON "public"."docs"',
-              `REVOKE ALL ON FUNCTION "public"."f"() FROM "${service}"`,
-            ])
-            // Видалення політики — руйнівний крок: дозвіл на нього, а
-            // відкликання дозволу не просить
-            await apply(ctx.target, removed.model!, [
-              'DROP POLICY "docs_service_read" ON "public"."docs"',
-            ])
-            expect(await executeAcl(ctx.target.url, "public.f()")).toEqual([
-              API.user,
-            ])
-          },
-          onlyProject()
-        )
-      }
-    )
+    // Актор — `simetra.current_user_id()`, яку дає шар «Користувачів», а друга
+    // роль політик — роль команд. `executeGrants`
+    // відкликає лише ролі API, тож її `EXECUTE` прибирає сама ACL-різниця
+    // двигуна. DB-рівень, бо предмет — живий ACL після застосування
+    it("adoption compiles with an empty plan; removing the last caller policy of the command role revokes its EXECUTE", async () => {
+      const command = PLATFORM_ROLES.command
+      const policyFunction = `CREATE FUNCTION public.f() RETURNS SETOF uuid LANGUAGE sql ${POLICY_SHELL} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE m.user_id = (SELECT simetra.current_user_id()) $$;`
+      const sql = [
+        DOCS_GRANT(API.user),
+        DOCS_GRANT(command),
+        policyFunction,
+        READ_POLICY(API.user),
+        READ_POLICY(command, { name: "docs_command_read" }),
+        "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
+        `GRANT EXECUTE ON FUNCTION public.f() TO "${API.user}", "${command}";`,
+      ].join("\n")
+      // Таблиці вже оголошено в теці: «Користувачі» — вид, тож база має
+      // подання міток `simetra.kind_labels`, і нова таблиця дописала б його —
+      // план після прийому не був би порожній. Приймаються функція, політики
+      // й гранти
+      const existing = new Map([
+        ...policyFiles(""),
+        ...onlyProject(),
+        [
+          USERS_FILE,
+          JSON.stringify(
+            catalog(uuid(6003), "Users", "users", {
+              role: "users",
+              scope: "none",
+            })
+          ),
+        ],
+      ])
+      existing.delete(POLICY_SQL)
+      await inAdoptedTarget(
+        sql,
+        async (ctx) => {
+          const adopted = await adopt(ctx, ctx.existing)
+          expect(errors(adopted.diagnostics)).toEqual([])
+          const kept = await compiledFolder(adopted.files)
+          expect(kept.errors).toEqual([])
+          expect(await comparison(ctx.target, kept.model!)).toMatchObject({
+            empty: true,
+            actions: [],
+          })
+          expect(await executeAcl(ctx.target.url, "public.f()")).toEqual(
+            [API.user, command].sort()
+          )
+          // З теки зникає політика ролі команд: її оператор і запис боргу
+          const policy = "policy:public.docs.docs_command_read"
+          const statement = /CREATE POLICY "?docs_command_read"?[^;]*;\n?/
+          const files = new Map(adopted.files)
+          const [file, text] = [...files].find(([, t]) => statement.test(t))!
+          files.set(file, text.replace(statement, ""))
+          const debt = JSON.parse(files.get("sql-debt.json")!) as {
+            units: string[]
+          }
+          expect(debt.units).toContain(policy)
+          files.set(
+            "sql-debt.json",
+            JSON.stringify({
+              ...debt,
+              units: debt.units.filter((u) => u !== policy),
+            })
+          )
+          const removed = await compiledFolder(files)
+          expect(removed.errors).toEqual([])
+          const { actions } = await comparison(ctx.target, removed.model!)
+          // Дозвіл просить лише видалення політики
+          await apply(ctx.target, removed.model!, [
+            'DROP POLICY "docs_command_read" ON "public"."docs"',
+          ])
+          expect(await executeAcl(ctx.target.url, "public.f()")).toEqual([
+            API.user,
+          ])
+          // Після живого ACL: інакше звірка тексту плану впала б першою
+          expect([...actions].sort()).toEqual([
+            'DROP POLICY "docs_command_read" ON "public"."docs"',
+            `REVOKE ALL ON FUNCTION "public"."f"() FROM "${command}"`,
+          ])
+        },
+        existing
+      )
+    })
   })
 
   // Грант, якого декларація не відтворює, не зникає мовчки — нічого не

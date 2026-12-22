@@ -44,7 +44,7 @@ const target = heldTarget(
   }
 )
 let url = ""
-const login = heldLogin(() => url, "document_runtime", false)
+const login = heldLogin(() => url, "document_runtime")
 let env: Env
 
 beforeAll(async () => {

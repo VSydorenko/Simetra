@@ -263,8 +263,7 @@ interface Card {
 
 /**
  * `rightsDelivery` — гейт доставки сигналів прав
- * (`docs/architecture/realtime.md` «Приймач»):
- * лише профіль postgres, профіль Supabase заморожено (ADR-0117).
+ * (`docs/architecture/realtime.md` «Приймач»).
  */
 export function describeSignalReceiver(
   options: { rightsDelivery?: boolean } = {}

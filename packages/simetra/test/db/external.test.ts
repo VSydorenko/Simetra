@@ -12,7 +12,6 @@ import {
   runContainers,
 } from "./external"
 import { garageAdminToken, PROVIDER_ENV, profileStack } from "./profile"
-import type { S3ClientLike } from "./s3"
 import { sweepRun } from "./sweep"
 
 // Підставна база: недосяжна на з'єднанні, із запитом, що ніколи не повертається,
@@ -143,51 +142,6 @@ function fakeGarage(
   return { fetch, requests, buckets: () => state }
 }
 
-/**
- * Підставний S3: бакети з ключами й журнал викликів із бакетом кожного.
- * Видалення об'єктів у нього немає навмисно: прибиральник їх не видаляє.
- */
-function fakeS3(
-  contents: Record<string, string[]>,
-  o: { hang?: boolean } = {}
-): {
-  s3: S3ClientLike
-  calls: { op: string; bucket: string }[]
-  contents: Record<string, string[]>
-} {
-  const calls: { op: string; bucket: string }[] = []
-  const noBucket = (): never => {
-    throw Object.assign(new Error("NoSuchBucket"), { name: "NoSuchBucket" })
-  }
-  const hang = (signal?: AbortSignal): Promise<never> =>
-    new Promise((_, reject) =>
-      signal?.addEventListener("abort", () => reject(signal.reason))
-    )
-  const client = {
-    listObjectsV2: (
-      a: { Bucket: string; MaxKeys?: number },
-      opts?: { abortSignal?: AbortSignal }
-    ) => {
-      calls.push({ op: "list", bucket: a.Bucket })
-      if (o.hang === true) return hang(opts?.abortSignal)
-      const keys = contents[a.Bucket] ?? noBucket()
-      return Promise.resolve({
-        Contents: keys.slice(0, a.MaxKeys ?? 1000).map((Key) => ({ Key })),
-      })
-    },
-    deleteBucket: (a: { Bucket: string }) => {
-      calls.push({ op: "deleteBucket", bucket: a.Bucket })
-      if ((contents[a.Bucket] ?? noBucket()).length > 0)
-        throw Object.assign(new Error("BucketNotEmpty"), {
-          name: "BucketNotEmpty",
-        })
-      delete contents[a.Bucket]
-      return Promise.resolve({})
-    },
-  }
-  return { s3: client as unknown as S3ClientLike, calls, contents }
-}
-
 afterEach(() => {
   vi.unstubAllEnvs()
   db.mode = "refuse"
@@ -211,10 +165,10 @@ describe("runContainers", () => {
   it("container of another stack is not a leak", async () => {
     const docker = fakeDocker([
       { name: "pg-run", tag: TAG, stack: "postgres" },
-      { name: "sb-run", tag: OTHER_TAG, stack: "supabase" },
+      { name: "second-run", tag: OTHER_TAG, stack: "postgres-2" },
     ])
-    expect(await runContainers("supabase", docker.exec)).toEqual([
-      { name: "sb-run", tag: OTHER_TAG },
+    expect(await runContainers("postgres", docker.exec)).toEqual([
+      { name: "pg-run", tag: TAG },
     ])
   })
 })
@@ -232,9 +186,6 @@ describe("stack key label (invariant 5)", () => {
     vi.stubEnv("SIMETRA_STACK", undefined)
     expect(runContainerLabels(TAG, "postgres")).toContain(
       "simetra-stack=postgres"
-    )
-    expect(runContainerLabels(TAG, "supabase")).toContain(
-      "simetra-stack=supabase"
     )
   })
 
@@ -309,14 +260,6 @@ describe("runBuckets", () => {
         `Bearer ${garageAdminToken()}`
       )
   })
-
-  it("returns nothing on a stack without Garage", async () => {
-    const garage = fakeGarage([{ id: "b1", alias: `run-${TAG}`, objects: 0 }])
-    expect(
-      await runBuckets(profileStack("supabase"), garage.fetch, 1_000)
-    ).toEqual([])
-    expect(garage.requests).toEqual([])
-  })
 })
 
 // Review Focus 5: порожній перелік через недоступний docker чи Garage сховав би витік
@@ -349,7 +292,7 @@ describe("removeRunResources", () => {
     const docker = fakeDocker([
       { name: "mine", tag: TAG, stack: "postgres" },
       { name: "other-run", tag: OTHER_TAG, stack: "postgres" },
-      { name: "other-stack", tag: TAG, stack: "supabase" },
+      { name: "other-stack", tag: TAG, stack: "postgres-2" },
     ])
     const garage = fakeGarage([
       { id: "mine", alias: `run-${TAG}`, objects: 0 },
@@ -358,7 +301,6 @@ describe("removeRunResources", () => {
     const result = await removeRunResources(TAG, "postgres", {
       exec: docker.exec,
       fetch: garage.fetch,
-      s3: fakeS3({ [`run-${TAG}`]: [] }).s3,
       deadlineMs: 5_000,
     })
     expect(result).toEqual({
@@ -373,12 +315,10 @@ describe("removeRunResources", () => {
 
   it("leaves a Garage bucket with objects and reports it: no object is deleted", async () => {
     const mine = `run-${TAG}`
-    const s3 = fakeS3({ [mine]: ["a", "b", "c", "d", "e"] })
     const garage = fakeGarage([{ id: "full", alias: mine, objects: 5 }])
     const result = await removeRunResources(TAG, "postgres", {
       exec: fakeDocker([]).exec,
       fetch: garage.fetch,
-      s3: s3.s3,
       deadlineMs: 5_000,
     })
     expect(result).toEqual({
@@ -390,8 +330,6 @@ describe("removeRunResources", () => {
     expect(garage.requests.some((r) => r.url.includes("DeleteBucket"))).toBe(
       false
     )
-    expect(s3.calls).toEqual([])
-    expect(s3.contents[mine]).toHaveLength(5)
   })
 
   // І13: прибиральник адресує рівно бакет свого тегу
@@ -411,70 +349,30 @@ describe("removeRunResources", () => {
     expect(garage.buckets().map((b) => b.id)).toEqual(["t", "d"])
   })
 
-  it("a Supabase bucket: empty is deleted over S3, one with objects is left and reported, an absent one is no leak", async () => {
+  it("an admin API failure is a report line, not a throw", async () => {
     const mine = `run-${TAG}`
-    const other = `run-${OTHER_TAG}`
-    const s3 = fakeS3({ [mine]: [], [other]: ["k"] })
-    const run = (tag: string) =>
-      removeRunResources(tag, "supabase", {
-        exec: fakeDocker([]).exec,
-        fetch: fakeGarage([]).fetch,
-        s3: s3.s3,
-        deadlineMs: 5_000,
-      })
-    expect(await run(TAG)).toEqual({
-      removed: [`bucket ${mine}`],
-      left: [],
-      cleanup: [],
+    const result = await removeRunResources(TAG, "postgres", {
+      exec: fakeDocker([]).exec,
+      fetch: fakeGarage([], { status: 500 }).fetch,
+      deadlineMs: 5_000,
     })
-    expect(await run(TAG)).toEqual({ removed: [], left: [], cleanup: [] })
-    expect(await run(OTHER_TAG)).toEqual({
-      removed: [],
-      left: [`bucket ${other} (has objects)`],
-      cleanup: [`bucket ${other}: empty and delete in Supabase Storage`],
-    })
-    expect(s3.contents).toEqual({ [other]: ["k"] })
-    expect(s3.calls.filter((c) => c.bucket === other)).toEqual([
-      { op: "list", bucket: other },
+    expect(result.left).toEqual([
+      expect.stringMatching(new RegExp(`^bucket ${mine} \\(.*500`)),
     ])
   })
 
-  it("an S3 failure is a report line, not a throw", async () => {
+  it("sweep keeps its deadline when every Garage call never answers", async () => {
     const mine = `run-${TAG}`
-    const s3 = {
-      listObjectsV2: () => Promise.reject(new Error("connect ECONNREFUSED")),
-    } as unknown as S3ClientLike
-    const result = await removeRunResources(TAG, "supabase", {
-      exec: fakeDocker([]).exec,
-      fetch: fakeGarage([]).fetch,
-      s3,
-      deadlineMs: 5_000,
-    })
-    expect(result.left).toEqual([`bucket ${mine} (connect ECONNREFUSED)`])
-  })
-
-  it.each([
-    ["every Garage call", { garage: () => true }],
-    ["every S3 call", { s3Hang: true }],
-  ])("sweep keeps its deadline when %s never answers", async (_, hang) => {
-    const mine = `run-${TAG}`
-    const docker = fakeDocker([])
     const garage = fakeGarage([{ id: "b1", alias: mine, objects: 1 }], {
-      hang: "garage" in hang ? hang.garage : () => false,
+      hang: () => true,
     })
-    const s3 = fakeS3({ [mine]: ["a"] }, { hang: "s3Hang" in hang })
     const deadlineMs = 500
     const started = Date.now()
-    const result = await removeRunResources(
-      TAG,
-      "s3Hang" in hang ? "supabase" : "postgres",
-      {
-        exec: docker.exec,
-        fetch: garage.fetch,
-        s3: s3.s3,
-        deadlineMs,
-      }
-    )
+    const result = await removeRunResources(TAG, "postgres", {
+      exec: fakeDocker([]).exec,
+      fetch: garage.fetch,
+      deadlineMs,
+    })
     expect(Date.now() - started).toBeLessThan(deadlineMs + 1_000)
     expect(result.left).toEqual([expect.stringContaining(`bucket ${mine}`)])
   })
@@ -497,7 +395,7 @@ describe("createRunBucket", () => {
 })
 
 describe("deleteRunBucket (a test's own teardown)", () => {
-  it("deletes the emptied bucket of its own tag on Garage and on Supabase", async () => {
+  it("deletes the emptied bucket of its own tag", async () => {
     const garage = fakeGarage([
       { id: "m", alias: `run-${TAG}`, objects: 0 },
       { id: "t", alias: `run-${OTHER_TAG}`, objects: 0 },
@@ -506,63 +404,51 @@ describe("deleteRunBucket (a test's own teardown)", () => {
       true
     )
     expect(garage.buckets().map((b) => b.id)).toEqual(["t"])
-    const s3 = fakeS3({ [`run-${TAG}`]: [], [`run-${OTHER_TAG}`]: [] })
-    expect(
-      await deleteRunBucket(TAG, profileStack("supabase"), {
-        fetch: garage.fetch,
-        s3: s3.s3,
-      })
-    ).toBe(true)
-    expect(Object.keys(s3.contents)).toEqual([`run-${OTHER_TAG}`])
   })
 
   it("is false for an absent bucket and refuses a non-empty one without deleting", async () => {
     expect(
       await deleteRunBucket(TAG, postgres, { fetch: fakeGarage([]).fetch })
     ).toBe(false)
-    const s3 = fakeS3({ [`run-${TAG}`]: ["left"] })
+    const garage = fakeGarage([{ id: "m", alias: `run-${TAG}`, objects: 1 }], {
+      nonEmpty: () => true,
+    })
     await expect(
-      deleteRunBucket(TAG, profileStack("supabase"), {
-        fetch: fakeGarage([]).fetch,
-        s3: s3.s3,
-      })
-    ).rejects.toThrow(/BucketNotEmpty/)
-    expect(s3.contents[`run-${TAG}`]).toEqual(["left"])
+      deleteRunBucket(TAG, postgres, { fetch: garage.fetch })
+    ).rejects.toThrow(/409/)
+    expect(garage.buckets().map((b) => b.id)).toEqual(["m"])
   })
 })
 
 describe("removeEmptyRunBucket", () => {
   it("is absent for a bucket that is not there", async () => {
-    const s3 = fakeS3({})
     expect(
-      await removeEmptyRunBucket(TAG, profileStack("supabase"), {
+      await removeEmptyRunBucket(TAG, postgres, {
         fetch: fakeGarage([]).fetch,
-        s3: s3.s3,
       })
     ).toEqual({ status: "absent" })
   })
 
-  // Тег перевіряється до першого виклику S3: на Supabase більше нічого не
-  // стримало б адресу `run-` чи `run-<будь-що>`
+  // Тег перевіряється до першого виклику Garage: інакше нічого не стримало б
+  // адресу `run-` чи `run-<будь-що>`
   it.each(["", "x", "ABC123", "abc/12"])(
-    "refuses the tag %j before any S3 call",
+    "refuses the tag %j before any Garage call",
     async (tag) => {
-      const s3 = fakeS3({ "run-": ["a"], [`run-${tag}`]: ["a"] })
+      const garage = fakeGarage([
+        { id: "bare", alias: "run-", objects: 0 },
+        { id: "bad", alias: `run-${tag}`, objects: 0 },
+      ])
       await expect(
-        removeEmptyRunBucket(tag, profileStack("supabase"), {
-          fetch: fakeGarage([]).fetch,
-          s3: s3.s3,
-        })
+        removeEmptyRunBucket(tag, postgres, { fetch: garage.fetch })
       ).rejects.toThrow(/not a run tag/)
       await expect(
-        removeRunResources(tag, "supabase", {
+        removeRunResources(tag, "postgres", {
           exec: fakeDocker([]).exec,
-          fetch: fakeGarage([]).fetch,
-          s3: s3.s3,
+          fetch: garage.fetch,
           deadlineMs: 1_000,
         })
       ).rejects.toThrow(/not a run tag/)
-      expect(s3.calls).toEqual([])
+      expect(garage.requests).toEqual([])
     }
   )
 
