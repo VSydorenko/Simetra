@@ -334,7 +334,7 @@ CREATE POLICY invoices_insert ON app.invoices FOR INSERT TO simetra_user
   judge two columns apart: a composite foreign key `(org_id, team_id)` onto
   `(org_id, id)` of the parent keeps the pair within one tenant.
 - **Keys handed on.** A policy gives its keys to every function it calls itself,
-  and you answer for that; the compiler does not judge it.
+  and you answer for that; a write check accepts only the atom (`checkOwnKey`).
 - **Author column.** `author_id IN (SELECT <my memberships>())` alone passes a
   row of tenant A whose author is the actor's membership in tenant B. Add a
   composite foreign key `(team_id, author_id)` onto `(team_id, id)` of the
@@ -361,8 +361,8 @@ closed schema. A function that others call too (a view, a trigger, a function of
 another schema) has two ways out: it lives in an open schema without policy
 functions (a `SECURITY DEFINER` one declared, with `callers: []` when only a
 trigger or the owner runs it), or the policy functions move to a schema of their
-own. If the policy function itself is what they call, move the logic they need
-into another function that no policy calls.
+own. If they call the policy function itself, or a function that calls one, first
+move the logic they need into another function that no policy calls.
 
 | Refusal | Fix |
 | --- | --- |
@@ -372,13 +372,14 @@ into another function that no policy calls.
 | the same, `dimension` | the policy calls a dimension values function: write a separate policy function |
 | the same, `policyRoles` | name in `TO` `simetra_user`, `simetra_command` or an external role, never `PUBLIC` or an anonymous role |
 | `sql.closed-function-call` | the two ways out above |
-| `sql.head-settings`, `sql.head-not-allowed` | pin the settings; the body is exactly one `SELECT` |
+| `sql.head-settings`, `sql.head-not-allowed` | pin the settings; the body is exactly one `SELECT`; for the rest follow the construct the message names |
 | `sql.generated-grant`, `sql.declaration-platform-form` | remove your `GRANT` or declaration: the platform derives `EXECUTE` |
 | `plan.policy-function-reachable` | a role reaches both `EXECUTE` on the function and `pg_read_all_data` or `pg_write_all_data`: run the `REVOKE` the hint prints |
 
 **The function may be wider than the row it points at.** An assignment onto a
 container of another tenant that is already in the data passes the atom. Look
-for such rows before you rely on the function:
+for such rows as `simetra_owner`, which bypasses RLS (a query role gets an empty
+result either way), before you rely on the function:
 
 ```sql
 SELECT m.id, m.org_id, t.org_id AS team_org_id
@@ -386,16 +387,18 @@ FROM app.members m JOIN app.teams t ON t.id = m.team_id
 WHERE m.org_id IS DISTINCT FROM t.org_id;
 ```
 
-Then look for **rows whose tenant is not mine**, as one user, through the
-policies. Connect as the runtime login `simetra_runtime`: the owner cannot
-`SET ROLE simetra_user`. The result must be empty:
+Then look for **rows whose tenant is not mine**, through the policies, as a user
+of exactly one tenant. Connect as the runtime login `simetra_runtime`: the owner
+cannot `SET ROLE simetra_user`. The last result must be empty, and the check
+counts only when `me` is not NULL and `visible` is above 0:
 
 ```sql
 BEGIN;
 SET LOCAL ROLE simetra_user;
 SELECT set_config('request.jwt.claims', '{"sub":"<user id>"}', true);
+SELECT simetra.current_user_id() AS me, count(*) AS visible FROM app.invoices;
 SELECT id, org_id FROM app.invoices
-WHERE org_id IS NULL OR org_id NOT IN ('<tenant ids of this user>');
+WHERE org_id IS DISTINCT FROM '<tenant id of this user>';
 ROLLBACK;
 ```
 
