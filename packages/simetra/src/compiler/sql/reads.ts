@@ -17,7 +17,8 @@ import type { VerbatimUnit } from "./units"
  * довіри коду, що виконується посеред команди, судить суддя голів
  * (`heads.ts`), тож тут немає ні класифікації викликів, ні недосудності:
  * кожна недосудна форма тіла (інша мова, нелітеральний `EXECUTE`,
- * непрочитаний текст) — помилка раннього блоку (спека прав §6.1).
+ * непрочитаний текст) — помилка раннього блоку
+ * (`docs/architecture/application-sql.md` «Дозволені оператори тіла»).
  */
 
 /** Класи простору `pg_proc`, у які розв'язується виклик. */
@@ -242,7 +243,8 @@ function analyzeBody(
   const statements: unknown[] = []
   const done = () => ({ refs, pathWrite, statements, complete })
   // Текст тіла, що виконується з `search_path` функції; нерозбірний текст
-  // уже відмовляє ранній блок (спека прав §6.1).
+  // уже відмовляє ранній блок (`docs/architecture/application-sql.md`
+  // «Дозволені оператори тіла»).
   const read = (text: string) => {
     const parsed = parse(text)
     if (!parsed.ok) {

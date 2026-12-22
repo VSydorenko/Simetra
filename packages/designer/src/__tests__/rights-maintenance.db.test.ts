@@ -713,9 +713,10 @@ describe("rights-maintenance tool over a real database", () => {
       expect(await orgRows(org)).toEqual({ members: 0, assignments: 0 })
     })
 
-    // Межа `maxHolders` (спека прав §7) діє й у режимі обслуговування: гейт
-    // `NOT maintenance` її не обгортає. Перший носій `OrgCapped` — рівно на
-    // межі, другий — понад: відмова рушія як є, нічого не записано.
+    // Межа `maxHolders` (`docs/architecture/rights-administration.md` «Носії»)
+    // діє й у режимі обслуговування: гейт `NOT maintenance` її не обгортає.
+    // Перший носій `OrgCapped` — рівно на межі, другий — понад: відмова рушія
+    // як є, нічого не записано.
     it("maxHolders: the first holder of a one-seat role passes, the second is refused and nothing is written", async () => {
       const [first, second] = await users(2)
       const { org } = await seedOrg()

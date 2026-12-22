@@ -654,7 +654,7 @@ describe("stage 4: integrity", () => {
       ])
     })
 
-    describe("fk action on a table of a kind (спека прав §4.7)", () => {
+    describe("fk action on a table of a kind", () => {
       // Каскад від таблиці виду до прийнятої таблиці виконував би посеред
       // команди вирази й борговий код прийнятої таблиці.
       const fkOn = (
@@ -745,7 +745,7 @@ describe("stage 4: integrity", () => {
       )
     })
 
-    describe("fk target on a table of a kind is its key (спека прав §4.7)", () => {
+    describe("fk target on a table of a kind is its key", () => {
       // Роль команд змінює унікальний реквізит таблиці виду, а перевірка FK
       // іде повз RLS: FK на нього блокував би команду й був би оракулом
       // наявності рядка в чужому тенанті. Ключ незмінний, тож ціль-вид
@@ -821,7 +821,7 @@ describe("stage 4: integrity", () => {
       })
     })
 
-    describe("metadata expressions of an adopted table (спека прав §5.3)", () => {
+    describe("metadata expressions of an adopted table", () => {
       // Postgres обчислює ці вирази на кожному записі в прийняту таблицю,
       // зокрема записі ролі API, тож їхні виклики — дозвільний перелік
       // виразів: запис сесії й виконання тексту SQL у нього не входять.

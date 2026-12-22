@@ -497,8 +497,9 @@ describe("buildAccessUnits", () => {
   })
 
   it("scoped table gets restrictive scope policies for every command", async () => {
-    // спека прав §5.2: межа тенанта — `RESTRICTIVE`, тож жодна `PERMISSIVE`-політика
-    // прав її не розширює; `simetra_anon` її не отримує.
+    // межа тенанта — `RESTRICTIVE` (`docs/architecture/rights.md`
+    // «Політики читання»), тож жодна `PERMISSIVE`-політика прав її не розширює;
+    // `simetra_anon` її не отримує.
     expect(policySql(await units([contract({ scope: ORG_SCOPE })]))).toEqual([
       `CREATE POLICY item_scope_delete ON public.item AS RESTRICTIVE FOR DELETE ${BOUNDED} USING (${ORG_BOUNDARY});`,
       `CREATE POLICY item_scope_insert ON public.item AS RESTRICTIVE FOR INSERT ${BOUNDED} WITH CHECK (${ORG_BOUNDARY});`,
@@ -509,7 +510,8 @@ describe("buildAccessUnits", () => {
 
   it("the scope root has no scope insert policy", async () => {
     // Скоуп нового кореня — його власний `id`: межу нового тенанта дасть
-    // право створення кореня (П4), а не множина моїх скоупів (спека прав §5.2).
+    // право створення кореня (П4), а не множина моїх скоупів
+    // (`docs/architecture/rights.md` «Політики запису й ядро команди»).
     const model = await compiled({
       "project.meta.json": scopedProject(),
       "catalogs/Organization/Organization.meta.json": organization({
@@ -609,9 +611,9 @@ describe("buildAccessUnits", () => {
   })
 
   it("policy names stay within 63 bytes and never collide", async () => {
-    // спека прав §5.2: довгі контейнер, вимір і колонка носія разом — мітка понад 40
-    // байтів стає префіксом із хешем, тож імена однієї таблиці не збігаються
-    // навіть тоді, коли від імені таблиці нічого не лишилось.
+    // довгі контейнер, вимір і колонка носія разом — мітка понад 40 байтів стає
+    // префіксом із хешем, тож імена однієї таблиці не збігаються навіть тоді,
+    // коли від імені таблиці нічого не лишилось.
     const table = { schema: "public", name: "t".repeat(60) }
     const names = accessPolicyNames(table)
     const container = "c".repeat(60)
@@ -878,8 +880,8 @@ describe("rights read and users visibility policies", () => {
   })
 
   it("rights read policies come from the predicate builder", () => {
-    // Кожна політика прав — рівно предикат будівника умов (`rightsPredicates`) (спека прав §5.2):
-    // власних форм умов тут немає.
+    // Кожна політика прав — рівно предикат будівника умов (`rightsPredicates`)
+    // (`docs/architecture/rights.md` «Суть»): власних форм умов тут немає.
     const expected = new Map<string, string>()
     for (const access of domain.contracts.access) {
       if (access.rights === undefined || access.publicRead.length > 0) continue
@@ -944,8 +946,8 @@ describe("rights read and users visibility policies", () => {
   })
 
   it("several ownership carriers are told apart by the carrier column", async () => {
-    // спека прав §5.2: без суфікса колонки носія обидві власні політики мали б одне
-    // ім'я — дубль ідентичності без діагностики.
+    // без суфікса колонки носія обидві власні політики мали б одне ім'я — дубль
+    // ідентичності без діагностики.
     const result = await compile(
       policyDomain({ [TASK_FILE]: { ownership: ["assignee", "createdBy"] } })
     )
@@ -977,7 +979,8 @@ describe("rights read and users visibility policies", () => {
   const region = `'${REGION_DIMENSION_ID}'::uuid`
 
   it.each<[string, string, string]>([
-    // ТЧ — копії носіїв власника й власна колонка скоупу (спека прав §5.2).
+    // ТЧ — копії носіїв власника й власна колонка скоупу
+    // (`docs/architecture/rights.md` «Копії носіїв»).
     [
       `${CHECKLIST_TABLE}_read_own`,
       CHECKLIST_TABLE,
@@ -1086,8 +1089,9 @@ describe("rights read and users visibility policies", () => {
   })
 
   it("public read keeps write scope policies and has no rights read", async () => {
-    // спека прав §5.2: `publicRead` свідомо відкриває всі рядки на читання, а межа
-    // запису від форми прав не залежить.
+    // `publicRead` свідомо відкриває всі рядки на читання
+    // (`docs/architecture/rights.md` «Політики читання»), а межа запису від
+    // форми прав не залежить.
     const result = await compile(
       policyDomain({ [TASK_FILE]: { publicRead: "authenticated" } })
     )
@@ -1127,7 +1131,7 @@ describe("rights read and users visibility policies", () => {
     // й політики, що їх кличуть; межа тенанта лишається. Без функцій прав
     // політик немає — це тримає таблиця предикатів (rights-functions).
     // Довідники прав `org` лишаються: рівень скоупу з ролями джерелом не
-    // покрито (спека прав §4.7).
+    // покрито (`docs/architecture/rights.md` «Джерела членства й призначень»).
     const result = await compile(
       withRoles(
         adoptedMembership(),
@@ -1210,9 +1214,10 @@ describe("rights write policies", () => {
   }
 
   /**
-   * Очікувані політики запису таблиці (спека прав §5.3): кореневий рядок — предикати
-   * дії контексту з умовою родини, решта — предикати природної дії за DML.
-   * Кожна умова — з будівника умов (`rightsPredicates`).
+   * Очікувані політики запису таблиці (`docs/architecture/rights.md`
+   * «Політики запису й ядро команди»): кореневий рядок — предикати дії
+   * контексту з умовою родини, решта — предикати природної дії за DML. Кожна
+   * умова — з будівника умов (`rightsPredicates`).
    */
   function expectedWrites(
     model: CompiledModel,
@@ -1313,8 +1318,9 @@ describe("rights write policies", () => {
     [...policiesOf(model, table).keys()].sort()
 
   it("guards every write command with the context", () => {
-    // спека прав §5.3: порожній чи відсутній контекст — відмова й там, де кореневої
-    // родини немає (регістр).
+    // `docs/architecture/rights.md` «Політики запису й ядро команди»: порожній
+    // чи відсутній контекст — відмова й там, де кореневої родини немає
+    // (регістр).
     for (const table of ["task", CHECKLIST_TABLE, REGION_NOTES_TABLE]) {
       const policies = policiesOf(domain, table)
       expect(policies.get(`${table}_command_insert`)).toBe(
@@ -1344,9 +1350,10 @@ describe("rights write policies", () => {
     )
   })
 
-  // спека прав §4.6: `administerRights` без `natural`, тож обидва системні довідники
-  // прав пишуть лише кореневий рядок команди — родина «решта» дала б команді
-  // дописувати чужі ролі й призначення поза її коренем
+  // `docs/architecture/rights-administration.md` «Що дає `administerRights`»:
+  // `administerRights` без `natural`, тож обидва системні довідники прав пишуть
+  // лише кореневий рядок команди — родина «решта» дала б команді дописувати
+  // чужі ролі й призначення поза її коренем
   it.each(["org_roles", "org_role_assignments"])(
     "rights catalog %s writes only the command root family",
     (table) => {
@@ -1369,8 +1376,9 @@ describe("rights write policies", () => {
   )
 
   it("a tabular section binds to its owner", () => {
-    // спека прав §5.3, §3: ключ родини — колонка власника з міткою власника;
-    // природна дія ТЧ на будь-який DML — `update` власника.
+    // `docs/architecture/rights.md` «Політики запису й ядро команди»: ключ
+    // родини — колонка власника з міткою власника; природна дія ТЧ на будь-який
+    // DML — `update` власника.
     const expected = expectedWrites(
       domain,
       CHECKLIST_TABLE,
@@ -1405,8 +1413,9 @@ describe("rights write policies", () => {
   })
 
   it("public read opens rows to the command role too", async () => {
-    // спека прав §5.2: роль команд діє від імені користувача, якому рядки й так
-    // відкриті; без цього запис з `WHERE` чи `RETURNING` не бачив би рядків.
+    // `docs/architecture/rights.md` «Політики читання»: роль команд діє від
+    // імені користувача, якому рядки й так відкриті; без цього запис з `WHERE`
+    // чи `RETURNING` не бачив би рядків.
     const policies = policiesOf(domain, BULLETIN_TABLE)
     expect(policies.get(`${BULLETIN_TABLE}_public_read`)).toBe(
       // `simetra_user` — лише дійсному користувачу (#318).
@@ -1446,9 +1455,11 @@ describe("rights write policies", () => {
   })
 
   it("a constant has no root family", async () => {
-    // спека прав §5.3: ключ константи — `singleton` чи колонка скоупу, а не `ref`,
-    // тож умови родини немає (`boolean = uuid` зламав би розгортання);
-    // спека прав §3: природна `update` константи покриває вставку й оновлення.
+    // `docs/architecture/rights.md` «Політики запису й ядро команди»: ключ
+    // константи — `singleton` чи колонка скоупу, а не `ref`, тож умови родини
+    // немає (`boolean = uuid` зламав би розгортання);
+    // `docs/architecture/rights.md` «Словник дій і граф вимог»: природна
+    // `update` константи покриває вставку й оновлення.
     const reference = await compile(readReferenceDomain())
     expectClean(reference)
     const currency = policiesOf(reference.model!, "default_currency")
@@ -1500,10 +1511,11 @@ describe("rights write policies", () => {
   })
 
   it("the scope root inserts only its own row by the boolean create right", async () => {
-    // спека прав §5.2: новий id не входить у множину моїх скоупів,
-    // тож колонкова форма й родина «решти рядків» `INSERT` кореня не
-    // пропустили б нічого або пропустили б зайве — лишається булева форма
-    // над `has_right('create', …)`, `own` — лише автор.
+    // `docs/architecture/rights.md` «Політики запису й ядро команди»: новий id
+    // не входить у множину моїх скоупів, тож колонкова форма й родина
+    // «решти рядків» `INSERT` кореня не пропустили б нічого або пропустили б
+    // зайве — лишається булева форма над `has_right('create', …)`, `own` — лише
+    // автор.
     const result = await compile(rootCreationDomain())
     expectClean(result)
     const model = result.model!

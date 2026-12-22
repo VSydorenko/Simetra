@@ -646,7 +646,8 @@ describe("checkDefinerReads: declared functions", () => {
   })
 
   // Складову агрегату Postgres виконує від власника агрегату, тож декларація
-  // складової його `EXECUTE` не обмежує (спека прав §5.3, одиниці-вирази).
+  // складової його `EXECUTE` не обмежує (`docs/architecture/application-sql.md`
+  // «Definer-функції»).
   it("refuses an aggregate over a declared definer state function", async () => {
     const result = await compiled({
       [RPC_FILE]:

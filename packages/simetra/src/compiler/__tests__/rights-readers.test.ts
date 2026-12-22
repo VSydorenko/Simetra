@@ -425,8 +425,9 @@ describe("rights readers: row role grammar", () => {
   })
 })
 
-// Іменовані форми `rights_tx_check` (спека прав §7): лише у своєму читачі
-// й відношенні `l`, лише дослівним деревом.
+// Іменовані форми `rights_tx_check`
+// (`docs/architecture/rights-administration.md` «Аналіз прав»): лише у своєму
+// читачі й відношенні `l`, лише дослівним деревом.
 describe("rights readers: named forms of rights_tx_check", () => {
   const MEMBER =
     "PERFORM 1 FROM public.org_role_assignments l WHERE l.id = ANY (ARRAY(SELECT a.id FROM public.org_role_assignments a WHERE a.subject = v_pending.key))"
@@ -509,9 +510,10 @@ const plpgsqlProbe = (
 ) =>
   `CREATE FUNCTION simetra.${name} RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$ ${head}DECLARE ${declare} BEGIN ${statement}; END $$`
 
-// Загальні відмови моделі загроз (спека прав §7): зовнішнє ім'я, яке
-// зв'язує запит, параметр sql без кваліфікації, `use_column`, перелік
-// колонок таблиці, з'єднання чи CTE. Контроль — та сама форма без відмови.
+// Загальні відмови моделі загроз (`docs/architecture/rights-administration.md`
+// «Аналіз прав»): зовнішнє ім'я, яке зв'язує запит, параметр sql без
+// кваліфікації, `use_column`, перелік колонок таблиці, з'єднання чи CTE.
+// Контроль — та сама форма без відмови.
 describe("rights readers: general refusals", () => {
   const BASE = "PERFORM 1 FROM public.org_role_assignments r"
   const KEY = `${ROW}=key`

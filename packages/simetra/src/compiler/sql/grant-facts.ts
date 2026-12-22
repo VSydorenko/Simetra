@@ -60,7 +60,7 @@ export function grantFacts(
 /**
  * Привілеї запису (`ALL` їх містить): грант будь-якого з них відкриває запис.
  * `trigger` — бо його власник створює тригер `BEFORE`, що змінює `NEW` чужого
- * запису (спека прав §6.1).
+ * запису (`docs/architecture/application-sql.md` «Привілеї й типові привілеї»).
  */
 export const WRITE_PRIVILEGES: ReadonlySet<string> = new Set([
   "insert",
@@ -92,9 +92,10 @@ export interface PrivilegeTarget {
  * надлишок безпечніший за пропуск. Відкликання лише на колонки чи лише права
  * передачі привілею не прибирає.
  *
- * Привілей `write` (спека прав §6.1): таблиці й подання, на відміну від
- * функцій, `PUBLIC` типових привілеїв не мають — `PUBLIC` і роль пишуть
- * лише явним грантом (грант перемагає відкликання). ADP запису читає `writers`.
+ * Привілей `write` (`docs/architecture/application-sql.md`
+ * «Привілеї й типові привілеї»): таблиці й подання, на відміну від функцій,
+ * `PUBLIC` типових привілеїв не мають — `PUBLIC` і роль пишуть лише явним
+ * грантом (грант перемагає відкликання). ADP запису читає `writers`.
  */
 export function privilegedRoles(
   target: PrivilegeTarget,

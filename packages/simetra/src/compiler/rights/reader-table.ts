@@ -3,8 +3,9 @@ import { PROMOTION_BUILDERS, type ReaderRow } from "./reader-types"
 // --- Таблиця класів ---------------------------------------------------------
 
 /**
- * Читачі прав і їхні вердикти (спека прав §7, «класифікація читачів»). Новий
- * читач додає рядок, інакше страж (`rights-readers.test.ts`) червоний.
+ * Читачі прав і їхні вердикти (`docs/architecture/rights-administration.md`
+ * «Аналіз прав»). Новий читач додає рядок, інакше страж
+ * (`rights-readers.test.ts`) червоний.
  */
 export const RIGHTS_READERS: readonly ReaderRow[] = [
   {

@@ -59,11 +59,11 @@ import {
 } from "./rights-seed"
 
 /**
- * Функції аналізу прав (спека прав §5.1) на живих
- * призначеннях, дельтах і рядках: що вони повернуть під роллю запиту
- * користувача і чи пояснення видимості збігається з тим, що пропускає
- * RLS, — вирішує Postgres; компілятор бачить лише текст. Одне розгортання на
- * опис; кейси, що пишуть, відкочують свою точку збереження.
+ * Функції аналізу прав (`docs/architecture/rights-administration.md`
+ * «Аналіз прав») на живих призначеннях, дельтах і рядках: що вони повернуть під
+ * роллю запиту користувача і чи пояснення видимості збігається з тим, що
+ * пропускає RLS, — вирішує Postgres; компілятор бачить лише текст. Одне
+ * розгортання на опис; кейси, що пишуть, відкочують свою точку збереження.
  */
 
 const ZERO = "00000000-0000-0000-0000-000000000000"
@@ -87,9 +87,9 @@ interface Explained {
 }
 
 /**
- * Правило видимості (спека прав §5.1): кожен `restrictive` рядок має `carrier_match`
- * (AND) і хоч один `permissive` — `has_right AND carrier_match` (OR).
- * Порожнє пояснення — «не видно».
+ * Правило видимості (`docs/architecture/rights.md` «Функції прав»): кожен
+ * `restrictive` рядок має `carrier_match` (AND) і хоч один `permissive` —
+ * `has_right AND carrier_match` (OR). Порожнє пояснення — «не видно».
  */
 const visible = (rows: readonly Explained[]) =>
   rows
@@ -139,18 +139,19 @@ const TASKS = [
 const TASKS_A = TASKS.filter(([, org]) => org === "A").map(([key]) => key)
 
 /**
- * Організації A і B, команда `T` з id організації A (спека прав §5.1). Учасники A:
- * admin (`RightsAdmin`), blind (`RightsOnlyAdmin` — адміністрування без
- * `read` на задачах), m1 і u8 (`OrgMember`), m2 (кастомна роль на
- * `OrgMember`: `deny read@any` і `allow update@own` на задачах — лише
- * власні), m3 (лише `deny read@any` і регіон r1 — власні й вимір), m4 (лише
- * `ProjectReader` на P1 — контейнер), m6 (без ролей в A, `OrgMember` у B),
- * g (без ролей в A, глобальна `GlobalAdmin`). Учасники B: bAdmin
- * (`RightsAdmin`), m5 (`OrgMember`). Команда: tAdmin (`TeamRightsAdmin`) і u8,
- * чий id учасника команди дорівнює id учасника A. u9 без членства. ab —
- * адміністратор прав A і водночас `OrgMember` у B: бачить рядки B, але
- * адмініструє лише A (гейт пояснення за скоупом рядка). Функцій
- * множини дослівно засів не має: `carrier_match` ніде не `NULL`.
+ * Організації A і B, команда `T` з id організації A
+ * (`docs/architecture/rights.md` «Функції прав»). Учасники A: admin
+ * (`RightsAdmin`), blind (`RightsOnlyAdmin` — адміністрування без `read` на
+ * задачах), m1 і u8 (`OrgMember`), m2 (кастомна роль на `OrgMember`: `deny
+ * read@any` і `allow update@own` на задачах — лише власні), m3 (лише `deny
+ * read@any` і регіон r1 — власні й вимір), m4 (лише `ProjectReader` на P1 —
+ * контейнер), m6 (без ролей в A, `OrgMember` у B), g (без ролей в A, глобальна
+ * `GlobalAdmin`). Учасники B: bAdmin (`RightsAdmin`), m5 (`OrgMember`).
+ * Команда: tAdmin (`TeamRightsAdmin`) і u8, чий id учасника команди дорівнює id
+ * учасника A. u9 без членства. ab — адміністратор прав A і водночас `OrgMember`
+ * у B: бачить рядки B, але адмініструє лише A (гейт пояснення за скоупом
+ * рядка). Функцій множини дослівно засів не має: `carrier_match` ніде не
+ * `NULL`.
  */
 async function seed(client: pg.Client): Promise<Seed> {
   const ids: Seed = {}
@@ -273,8 +274,9 @@ async function seed(client: pg.Client): Promise<Seed> {
     region_id: ids.r1,
   })
 
-  // Спека прав §5.1: корінь команди з id організації A, учасник команди u8 — з id
-  // учасника A: лише вид скоупу розрізняє запити.
+  // Корінь команди з id організації A, учасник команди u8 — з id
+  // учасника A: лише вид скоупу розрізняє запити (`docs/architecture/rights.md`
+  // «Функції прав»).
   await insert(client, "team", { id: ids.A })
   ids["u8@T"] = ids["u8@A"]!
   for (const user of ["tAdmin", "u8"])
@@ -354,10 +356,12 @@ function analysisQueries(
    * Еквівалентність пояснення й RLS: для кожного `u` з `users` і рядка
    * `rows`, який бачить `caller`, правило видимості над
    * `rights_explain(…, u)` ⇔ рядок видно `u` під роллю запиту; рядок, якого
-   * `caller` не бачить, пояснення не має (спека прав §5.1). Повертає кількість
-   * непорожніх пояснень. Межу дослівної функції множини пояснення знає лише
-   * для самого викликача (для іншого — `NULL`, спека прав §5.1), тож на
-   * дослівному виді `users` — лише `[caller]`.
+   * `caller` не бачить, пояснення не має
+   * (`docs/architecture/rights-administration.md` «Аналіз прав»). Повертає
+   * кількість непорожніх пояснень. Межу дослівної функції множини пояснення
+   * знає лише для самого викликача (для іншого — `NULL`,
+   * `docs/architecture/rights.md` «Відомі обмеження»), тож на дослівному виді
+   * `users` — лише `[caller]`.
    */
   const equivalence = async (
     caller: string,

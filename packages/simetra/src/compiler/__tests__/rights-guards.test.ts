@@ -490,8 +490,10 @@ describe("rights guard statement triggers", () => {
   })
 
   it("maintenance mode trusts only the owner login, never a provider login", () => {
-    // Вхід власника функцій прав поза входами провайдера (спека прав §7);
-    // перелік — літералом, а не сталою, з якої його бере генератор.
+    // Вхід власника функцій прав поза входами провайдера
+    // (`docs/architecture/rights-administration.md`
+    // «Обслуговування під мігратором»); перелік — літералом, а не сталою, з
+    // якої його бере генератор.
     const oracle = expr(
       `coalesce(current_setting('simetra.rights_maintenance', true) = 'on', false) AND session_user = current_user AND session_user::text <> ALL (ARRAY['simetra_auth']::text[])`
     )
@@ -1079,9 +1081,10 @@ describe("rights guard transaction check", () => {
     expect(funcNames(body)).toContain("rights_role_grants")
   })
 
-  // спека прав §7: права актора ростуть і без ключа ролі чи призначення
-  // (самоприйняття запрошеного рядка з призначеннями), тож ключ `actor`
-  // судить увесь приріст rights_mine() тим самим покриттям знімком.
+  // Права актора ростуть і без ключа ролі чи призначення (самоприйняття
+  // запрошеного рядка з призначеннями), тож ключ `actor` судить увесь приріст
+  // rights_mine() тим самим покриттям знімком
+  // (`docs/architecture/rights-administration.md` «Не більше, ніж маєш сам»).
   it("checks the actor's own increment on the actor key against the snapshot", () => {
     const body = bodyShape(unit(domain, CHECK).sql)
     const branch = body.findIndex(
@@ -1316,8 +1319,9 @@ describe("rights guard transaction check", () => {
     }
   })
 
-  // спека прав §7: зняття позначки — повний приріст. Без фільтра позначеного рядка
-  // «до» й «після» дали б ту саму множину, і порожній приріст пройшов би.
+  // Зняття позначки — повний приріст. Без фільтра позначеного рядка «до» й
+  // «після» дали б ту саму множину, і порожній приріст пройшов би
+  // (`docs/architecture/rights-administration.md` «Не більше, ніж маєш сам»).
   it("grant sets leave out a marked role, a marked assignment and its marked custom role", () => {
     const check = bodyTrees(unit(domain, CHECK).sql)
     // Набори «після» й «до» стоять в одному операторі `(after) EXCEPT (before)`:
@@ -1377,9 +1381,11 @@ describe("rights guard transaction check", () => {
     expect(kinds).toHaveLength(2)
   })
 
-  // спека прав §7: дельта поза доменом рівня архетипу мовчки не діє (для
-  // `deny` — більше прав, ніж задумано), тож COMMIT її відмовляє, зокрема в
-  // режимі обслуговування; судиться лише змінене в транзакції.
+  // Дельта поза доменом рівня архетипу мовчки не діє (для `deny` — більше прав,
+  // ніж задумано), тож COMMIT її відмовляє, зокрема в режимі обслуговування;
+  // судиться лише змінене в транзакції
+  // (`docs/architecture/rights-administration.md`
+  // «Ролі, дельти й рядки членства»).
   it("refuses at commit a role whose deltas leave the domain of its level", () => {
     const body = bodyShape(unit(domain, CHECK).sql)
     const raises = body.flatMap((s, i) =>
@@ -1505,7 +1511,9 @@ const holderCount = (
 ) => {
   const candidates = `SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL`
   // Фільтр виду — над кандидатами з архетипом (політика `nonService`), той
-  // самий фрагмент, що лічба плану розгортання (Рх20); роль — після нього.
+  // самий фрагмент, що лічба плану розгортання
+  // (`docs/architecture/rights-administration.md`
+  // «Розгортання: перевірки плану»); роль — після нього.
   const rows = service
     ? `SELECT h.scope, h.actor, h.archetype FROM (${candidates}) h WHERE NOT EXISTS (SELECT 1 FROM public.users su WHERE su.id = h.actor AND su.user_kind IN ('machine', 'system'))`
     : candidates

@@ -6,7 +6,8 @@ import { HEAD_BUILTINS, HEAD_REVIEWED_BUILTINS } from "../sql/head-builtins"
 const REGCLASS = new Set(REGCLASS_BUILTINS)
 
 // Перелік генерують над живим каталогом, а виключення правлять руками: тест
-// ловить зміну виключень без регенерації переліку (спека прав §5.3).
+// ловить зміну виключень без регенерації переліку
+// (`docs/architecture/application-sql.md` «Голови»).
 describe("builtin function allowlist", () => {
   it.each(BUILTIN_EXCLUSIONS.map((e) => [e.reason, e] as const))(
     "lists no name of the %s class",
@@ -49,8 +50,9 @@ describe("builtin function allowlist", () => {
   })
 })
 
-// Перелік голови — позитивний і ручний (спека прав §5.8): лише назви
-// загального переліку, кожна раз, без класів стану сесії й відношень текстом.
+// Перелік голови — позитивний і ручний (`docs/architecture/application-sql.md`
+// «Голови»): лише назви загального переліку, кожна раз, без класів стану сесії
+// й відношень текстом.
 describe("head builtin allowlist", () => {
   it("is a subset of BUILTIN_FUNCTIONS without duplicates", () => {
     const all = new Set(BUILTIN_FUNCTIONS)

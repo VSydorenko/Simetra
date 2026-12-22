@@ -212,10 +212,11 @@ export function describeSignalMerge(): void {
     // злиття зі своїм `invalidate`, а вже надісланий `invalidate` Ticket
     // лишається. Вивести писаря зі скоупу в межах транзакції команда не
     // може: множина скоупів під знімком актора зафіксована на транзакцію
-    // (спека прав §7), команди членства не мають `delete`, а користувача
-    // рядка членства не змінюють. Проба перед `COMMIT` це й показує: канал
-    // Ticket і далі дозволено для відправки. Порядок «на фазі, а не перед
-    // `COMMIT`» тримає unit-тест T3 (`signal-merge.test.ts`).
+    // (`docs/architecture/rights-administration.md` «Знімок прав актора»),
+    // команди членства не мають `delete`, а користувача рядка членства не
+    // змінюють. Проба перед `COMMIT` це й показує: канал Ticket і далі
+    // дозволено для відправки. Порядок «на фазі, а не перед `COMMIT`» тримає
+    // unit-тест T3 (`signal-merge.test.ts`).
     it("a later phase on the writer's membership is its own pair and loses no sent invalidate", async () => {
       const { rows } = await env.owner.query<{ version: number }>(
         "SELECT version::int AS version FROM public.org_member WHERE id = $1",

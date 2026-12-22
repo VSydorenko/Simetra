@@ -256,8 +256,9 @@ class References {
         found = null
         return
       }
-      // Ціль-вид FK називає ключем (спека прав §4.7): посиланням стає лише `ref`;
-      // `scopedRef` складений, тож сюди не доходить.
+      // Ціль-вид FK називає ключем (`docs/architecture/rights.md` «Обсяг:
+      // власність, контейнер, вимір»): посиланням стає лише `ref`; `scopedRef`
+      // складений, тож сюди не доходить.
       const target = this.ctx.model.objects.find(
         (o) =>
           o.kind === references.object.kind && o.name === references.object.name

@@ -141,14 +141,16 @@ describe("rights_container_held", () => {
   it("returns only the containers of the labelled kind and of the own tenant", async () => {
     expect.soft(await as("watcher", held("task"))).toEqual([])
     expect.soft(await as("foreign", held())).toEqual([])
-    // Позначка видалення контейнера прав не відкликає (спека прав §4.6).
+    // Позначка видалення контейнера прав не відкликає
+    // (`docs/architecture/rights-administration.md` «Системні об'єкти прав»).
     expect.soft(await as("u21", held())).toEqual([pair("P3", "A")])
   })
 
-  // Гілка знімка (спека прав §5.1, §7): після знімка функція відповідає
-  // призначеннями початку транзакції, а не живими таблицями. Позначка
-  // призначення після знімка контейнера не знімає, а нове призначення його не
-  // дає; без знімка — навпаки.
+  // Гілка знімка (`docs/architecture/rights-administration.md`
+  // «Знімок прав актора»): після знімка функція відповідає призначеннями
+  // початку транзакції, а не живими таблицями. Позначка призначення після
+  // знімка контейнера не знімає, а нове призначення його не дає; без знімка —
+  // навпаки.
   it("answers from the actor snapshot once it is taken", async () => {
     const client = tx.client()
     const snapshotThen = async (

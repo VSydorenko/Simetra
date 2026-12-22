@@ -385,9 +385,9 @@ describe("the scope pin in the tenant boundary", () => {
 describe("the closed wrapper in a project without a verbatim kind", () => {
   // Обгортка — поіменна функція платформи для SQL застосунку (Р-F1-10), тож у
   // проєкті з видами скоупу вона є й тоді, коли кожен вид бере множину з
-  // членства (спека прав §5.2): вид членства й невідомий id дають порожню
-  // множину, а не помилку відсутньої функції. DB-рівень — бо падіння
-  // проявилося б лише на застосуванні.
+  // членства (`docs/architecture/rights.md` «Політики читання»): вид членства й
+  // невідомий id дають порожню множину, а не помилку відсутньої функції.
+  // DB-рівень — бо падіння проявилося б лише на застосуванні.
   it("without any Role and only membership kinds: the wrapper exists and gives an empty set for the membership kind and an unknown id", async () => {
     await withRollback(async (client) => {
       await deployMembership(client)

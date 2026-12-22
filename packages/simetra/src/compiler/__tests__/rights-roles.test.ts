@@ -49,9 +49,10 @@ const SQUAD_FILE = "catalogs/Squad/Squad.meta.json"
 /**
  * Джерела призначень контейнерного (`grants`, над `RoleGrant`) і глобального
  * рівня (над окремою `GlobalGrant`: таблиця під двома джерелами вимагала б
- * несумісних умов `where`, спека прав §4.7). Глобальне
- * джерело покриває всі глобальні ролі, тож глобальних довідників прав немає
- * (спека прав Рх14); рівень `org` змішаний — його довідники лишаються.
+ * несумісних умов `where`, `docs/architecture/rights.md`
+ * «Джерела членства й призначень»). Глобальне джерело покриває всі глобальні
+ * ролі, тож глобальних довідників прав немає; рівень `org` змішаний — його
+ * довідники лишаються.
  */
 function withSources(overrides: Record<string, Record<string, unknown>> = {}) {
   return files(without(GLOBAL_ROLES_FILE, GLOBAL_ASSIGNMENTS_FILE), {
@@ -97,14 +98,16 @@ describe("roles and rights sets", () => {
       })
     )
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
-    // Межа відповідальності за запис у джерело (спека прав §4.7): попередження на кожне.
+    // Межа відповідальності за запис у джерело
+    // (`docs/architecture/rights-administration.md`
+    // «Прийняті джерела: що запобіжник не бачить»): попередження на кожне.
     expect(
       result.diagnostics.map(({ code, pointer }) => [code, pointer])
     ).toEqual([
       ["rights.adopted-source-writes", "/assignmentSources/0"],
       ["rights.adopted-source-writes", "/assignmentSources/1"],
       // Творець без `fullAccess` і без адміністрування прав рівня не дасть
-      // нікому ролі в новому тенанті (спека прав §4.1).
+      // нікому ролі в новому тенанті.
       ["rights.root-creator-no-admin", "/rootCreator"],
     ])
     const roles = result.model!.contracts.roles
@@ -213,7 +216,8 @@ describe("roles and rights sets", () => {
   }
 
   // Вид `team` без членства: довідників прав його рівня теж немає, тож роль
-  // рівня `team` отримує й `rights.system-catalog-missing` (спека прав §4.6).
+  // рівня `team` отримує й `rights.system-catalog-missing`
+  // (`docs/architecture/rights-administration.md` «Системні об'єкти прав»).
   const teamCatalogsMissing = (file: string) =>
     (["rightsRoles", "roleAssignments"] as const).map((missing) => ({
       code: "rights.system-catalog-missing",
@@ -281,7 +285,8 @@ describe("roles and rights sets", () => {
       before: teamCatalogsMissing(ROLE_FILE("TeamLead")),
     },
     {
-      // Контейнерне призначення дістається учаснику виду контейнера (спека прав §4.6).
+      // Контейнерне призначення дістається учаснику виду контейнера
+      // (`docs/architecture/rights.md` «Рівні призначення»).
       case: "is assigned on a container of a scope kind without membership",
       input: files({
         [PROJECT_FILE]: team,
@@ -445,7 +450,8 @@ describe("roles and rights sets", () => {
   it("needs no physical name and gets an id from fix", async () => {
     const declared = rightsFiles({
       // Рівень «кожного користувача» призначень не має, тож проєкт без
-      // системних довідників прав компілюється (спека прав §4.6).
+      // системних довідників прав компілюється (`docs/architecture/rights.md`
+      // «Рівні призначення»).
       [ROLE_FILE("Support")]: {
         kind: "Role",
         name: "Support",
@@ -496,8 +502,9 @@ describe("root creator rules", () => {
     pointer: "/grants/0/grant/extent",
     params: { object: "Organization" },
   })
-  // Правила творця кореня (спека прав §4.1, §4.6, П4 §6.13); інші діагностики
-  // тих самих проєктів — не предмет цих кейсів.
+  // Правила творця кореня (`docs/architecture/rights.md` «Рівні призначення»,
+  // спека П4 §6.13); інші діагностики тих самих проєктів — не предмет цих
+  // кейсів.
   async function rootRules(input: Map<string, string>) {
     const result = await compileRights(input)
     return result.diagnostics

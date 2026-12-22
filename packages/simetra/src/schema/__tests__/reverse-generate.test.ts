@@ -1307,8 +1307,9 @@ describe("reverseGenerate", () => {
     ).toBe(true)
   })
 
-  // FK на таблицю виду пишеться формою ключа (спека прав §4.7); пара колонок поза
-  // складеним ключем цілі (інший порядок, не ключ) — невиражена.
+  // FK на таблицю виду пишеться формою ключа (`docs/architecture/rights.md`
+  // «Обсяг: власність, контейнер, вимір»); пара колонок поза складеним ключем
+  // цілі (інший порядок, не ключ) — невиражена.
   it.each([
     [["org_id", "id"], { key: "scopedRef" }],
     [["id"], { key: "ref" }],
@@ -1451,7 +1452,8 @@ describe("reverseGenerate", () => {
   it("a trigger function also called from a kept file is shared", async () => {
     // Тригер довідника — підписка: модуль виду тригерів не приймає. Обробник
     // лежить у `sql/app/` попередньої генерації, тож теку можна скомпілювати.
-    // Обробник — з порожнім `search_path` (спека прав §5.3).
+    // Обробник — з порожнім `search_path`
+    // (`docs/architecture/application-sql.md` «Голови»).
     const touch = TOUCH.split("\n")[0]!.replace(
       "LANGUAGE plpgsql",
       "LANGUAGE plpgsql VOLATILE SET search_path = ''"
@@ -1497,7 +1499,8 @@ describe("reverseGenerate", () => {
   it("a subscription handler re-introspected from catalog text stays closed and is not debt", async () => {
     // Текст каталогу (`pg_get_functiondef`) типової VOLATILE не друкує;
     // волатильність — факт, тож обробник після introspect лишається закритим.
-    // Обробник — з порожнім `search_path` (спека прав §5.3).
+    // Обробник — з порожнім `search_path`
+    // (`docs/architecture/application-sql.md` «Голови»).
     const catalogText = TOUCH.split("\n")[0]!.replace(
       "LANGUAGE plpgsql",
       "LANGUAGE plpgsql SET search_path = ''"
@@ -1781,7 +1784,9 @@ describe("reverseGenerate", () => {
       options()
     )
     // Власний тригер пишеться дослівно, а виклик функції платформи, що не
-    // лише читає, — гучна помилка на ньому (спека прав §5.3), а не тихий пропуск.
+    // лише читає, — гучна помилка на ньому
+    // (`docs/architecture/application-sql.md` «Виклики функцій платформи»), а
+    // не тихий пропуск.
     expect(
       errors(result).map((d) => ({ code: d.code, params: d.params }))
     ).toEqual([
@@ -2178,9 +2183,10 @@ describe("reverseGenerate", () => {
   })
 
   it("recognizes key triggers and simetra.key_immutable as platform without a kept folder", async () => {
-    // Тригери незмінності (спека прав §7) ключа й їхня функція — шар, що не
-    // залежить від моделі: таблиця з колонкою ключа впізнає їх і без теки.
-    // Одиниці — справжній вихід генератора
+    // Тригери незмінності (`docs/architecture/rights-administration.md` «Ролі,
+    // дельти й рядки членства») ключа й їхня функція — шар, що не залежить від
+    // моделі: таблиця з колонкою ключа впізнає їх і без теки. Одиниці —
+    // справжній вихід генератора
     const compiled = await compile(
       metaFiles({
         "project.meta.json": project(),
@@ -2781,8 +2787,9 @@ describe("reverseGenerate", () => {
       }),
       options()
     )
-    // Розширення лише в схемі провайдера (спека прав §5.3): без SCHEMA воно було б
-    // помилкою `sql.debt-extension-schema`.
+    // Розширення лише в схемі провайдера
+    // (`docs/architecture/application-sql.md` «Розширення»): без SCHEMA воно
+    // було б помилкою `sql.debt-extension-schema`.
     expect(result.diagnostics).toEqual([])
     const compiled = await compile(result.files)
     expect(compiled.diagnostics).toEqual([])

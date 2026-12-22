@@ -177,8 +177,9 @@ describe("the builtin PUBLIC privilege beside a schema ADP", () => {
   })
 
   it("a schema ADP that grants to PUBLIC is read as a unit, and the compiler refuses it", async () => {
-    // Спека прав §6.1, абзац про ADP: ADP схеми називає лише ролі API, тож `PUBLIC`
-    // відмовлено. Одиниця є у витягу й у теці зворотної генерації, а
+    // Типові привілеї (`docs/architecture/application-sql.md`
+    // «Привілеї й типові привілеї»): ADP схеми називає лише ролі API, тож
+    // `PUBLIC` відмовлено. Одиниця є у витягу й у теці зворотної генерації, а
     // відмова — рівно одна, кодована, на цій одиниці
     const scope = scopeOf(["app"])
     await inTarget(

@@ -150,8 +150,8 @@ describe.concurrent("apply backfill", () => {
       event: "onWrite",
       handler: { schema: "app", name: "party_written" },
     },
-    // Обробник лише перевіряє рядок (спека прав §5.3): спрацювання на
-    // заповненому значенні видно відмовою
+    // Обробник лише перевіряє рядок (`docs/architecture/application-sql.md`
+    // «Голови»): спрацювання на заповненому значенні видно відмовою
     "sql/app/party.sql": `CREATE FUNCTION app.party_written() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN IF NEW.note = 'n/a' THEN RAISE EXCEPTION 'party_written: fired on %', NEW.note; END IF; RETURN NEW; END $$;`,
   }
 

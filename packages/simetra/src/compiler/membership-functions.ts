@@ -53,7 +53,7 @@ const MEMBER_SCOPES_LABEL = "member_scopes"
 /**
  * Ролі, яким відкрито виконання функцій членства (спека користувачів §8):
  * анонімна отримує помилку доступу. Роль команд читає членство у функціях прав
- * і командах (спека прав §5.1).
+ * і командах (`docs/architecture/rights.md` «Функції прав»).
  */
 const MEMBER_ROLES: readonly GrantPurpose[] = ["user", "command"]
 
@@ -153,8 +153,9 @@ export function membershipsOf(
  * політику, а порожній `search_path` не лишає простору для підміни імен.
  * Виконання — лише ролям `MEMBER_ROLES`: дефолт Postgres дає його `PUBLIC`, а
  * провайдер — своїм ролям типовими привілеями схеми (`executeGrants`).
- * Зі знімком актора (`snapshot`, спека прав §7) обидві функції читають
- * мої скоупи знімка транзакції, коли його знято, — факт `scopes`.
+ * Зі знімком актора (`snapshot`, `docs/architecture/rights-administration.md`
+ * «Знімок прав актора») обидві функції читають мої скоупи знімка транзакції,
+ * коли його знято, — факт `scopes`.
  */
 export function buildMembershipFunctions(
   objects: readonly ParsedObject[],
@@ -204,8 +205,9 @@ export function buildMembershipFunctions(
   // Без знімка функцій прав може не бути зовсім (жодної `Role`), а межа
   // дослівного виду й SQL застосунку (Р-F1-10) кличуть обгортку завжди: її дає
   // цей генератор у кожному проєкті з видами скоупу, і без дослівного виду —
-  // з порожньою множиною (спека прав §5.2), а не відсутньою функцією на
-  // застосуванні. Одиниця без власника — вона спільна для всіх видів.
+  // з порожньою множиною (`docs/architecture/rights.md` «Політики читання»), а
+  // не відсутньою функцією на застосуванні. Одиниця без власника — вона спільна
+  // для всіх видів.
   if (!snapshot && project.scopeKinds.length > 0) {
     const fn = VERBATIM_SCOPE_SET_FUNCTION
     const ownerless = (sql: string): SqlUnit => ({
@@ -269,8 +271,9 @@ function myMemberFunction(membership: Membership, snapshot: boolean): string {
     `  AND ${withinPin(`m.${quoteIdent(membership.scopeColumn)}`)}`,
   ].join("\n")
   const signature = `${qualified(myMember)}(p_scope uuid)`
-  // Під знімком — диспетчер гілок (спека прав §5.1): SQL-функцію з двома
-  // гілками Postgres планував би на кожен виклик цілою.
+  // Під знімком — диспетчер гілок (`docs/architecture/rights.md`
+  // «Функції прав»): SQL-функцію з двома гілками Postgres планував би на кожен
+  // виклик цілою.
   return snapshot
     ? dispatcherFunction(
         signature,
@@ -286,7 +289,8 @@ function myMemberFunction(membership: Membership, snapshot: boolean): string {
 }
 
 /**
- * Рядки моїх скоупів знімка з довідника членства виду (спека прав §7): лише
+ * Рядки моїх скоупів знімка з довідника членства виду
+ * (`docs/architecture/rights-administration.md` «Знімок прав актора»): лише
  * рядки довідника — функції членства не бачать прийнятих джерел. Довідник
  * членства один на вид, тож вид рядка називає й довідник.
  */
@@ -322,7 +326,8 @@ function memberScopesFunction(
 /**
  * Тіло функції множини членства для користувача `user` — одне для функції
  * поточного користувача й для її варіанта аналізу прав `rights_scope_set_of`
- * (спека прав §5.1): друга реалізація розійшлася б із політикою, яку пояснює.
+ * (`docs/architecture/rights.md` «Функції прав»): друга реалізація розійшлася б
+ * із політикою, яку пояснює.
  */
 export function memberScopesBody(
   membership: {
@@ -345,7 +350,7 @@ export function memberScopesBody(
  * Форма згенерованої sql-функції: `definer` — функція, яку кличе політика чи
  * команда (`STABLE SECURITY DEFINER`); `data` — стала платформи без читання
  * таблиць (`IMMUTABLE`, від імені того, хто кличе: її кличуть лише функції
- * `definer` від власника, спека прав §5.1).
+ * `definer` від власника, `docs/architecture/rights.md` «Функції прав»).
  */
 export type ClosedFunctionShape = "definer" | "data"
 

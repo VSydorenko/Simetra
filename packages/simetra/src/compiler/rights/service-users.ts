@@ -10,9 +10,11 @@ import {
 import { qualified, type QualifiedName, type UsersContract } from "../contracts"
 import { sqlLiteral } from "../stages/model"
 
-// Листовий модуль правил службових користувачів (спека М9 §5.2, спека прав
-// §7): один предикат на кожне правило, щоб читачі джерел, тригери ефектів і
-// функції прав не мали другої форми «службовий» чи «рівень провізії».
+// Листовий модуль правил службових користувачів (спека М9 §5.2,
+// `docs/architecture/rights-administration.md`
+// «Ролі, дельти й рядки членства»): один предикат на кожне правило, щоб читачі
+// джерел, тригери ефектів і функції прав не мали другої форми «службовий» чи
+// «рівень провізії».
 
 /**
  * Незмінний факт рівня провізії службового користувача (спека М9 §5.2): рядок
@@ -54,7 +56,8 @@ export function humanKindsSql(): string {
  * Рівень, на якому рядок дає членство чи призначення: скоуп виду (вид і
  * скоуп — SQL-вирази; `member` — ще й сам рядок, коли судить правило
  * членства) чи глобальний. Джерело нескоупленого контейнера — глобальний
- * рівень (спека прав §4.6).
+ * рівень (`docs/architecture/rights-administration.md`
+ * «Системні об'єкти прав»).
  */
 export type ServiceLevel =
   { scopeKindId: string; scope: string; member?: string } | { global: true }
@@ -84,8 +87,9 @@ export function isServiceUserSql(
 
 /**
  * Whether `user` (an SQL expression) is a machine principal of the Users
- * catalog — the predicate of the holder policy `keyIssuer` (rights spec §7,
- * principal keys spec §5.3).
+ * catalog — the predicate of the holder policy `keyIssuer`
+ * (`docs/architecture/rights-administration.md` «Носії», principal keys spec
+ * §5.3).
  */
 export function isMachineUserSql(
   users: Pick<UsersContract, "table" | "keyColumn" | "kindColumn">,

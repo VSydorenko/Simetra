@@ -58,9 +58,10 @@ async function identities(sql: string): Promise<string[]> {
 }
 
 describe("sql units", () => {
-  // Інваріант І11: класи одиниць закриті. Кожна форма — окремий рядок і
-  // окремий файл-вхід, тож відмову форми не маскує сусідня. `params` — що
-  // діагностика додає до імені вузла (деталь, ознака).
+  // Класи одиниць закриті (`docs/architecture/application-sql.md`
+  // «Хто судить і коли»). Кожна форма — окремий рядок і окремий файл-вхід, тож
+  // відмову форми не маскує сусідня. `params` — що діагностика додає до імені
+  // вузла (деталь, ознака).
   const CLOSED_FORMS: Array<{
     form: string
     sql: string
@@ -962,7 +963,9 @@ describe("sql units", () => {
       ].join("\n")
     )
     // Розширення в схемі провайдера, а тригер кличе функцію моделі: фікстура
-    // проходить правила виразів і розширень (спека прав §5.3).
+    // проходить правила виразів і розширень
+    // (`docs/architecture/application-sql.md` «Виклики функцій платформи»,
+    // «Розширення»).
     expect(result.diagnostics).toEqual([])
     expect(
       withoutMechanics(result.model!.sqlUnits).map((u) => u.identity)

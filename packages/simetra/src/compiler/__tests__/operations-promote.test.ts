@@ -1912,7 +1912,7 @@ describe("promoteObject: cascade through subscriptions and scope kinds", () => {
     })
   })
 
-  describe("a foreign key on (scope, key) of the promoted table (спека прав §4.7)", () => {
+  describe("a foreign key on (scope, key) of the promoted table", () => {
     const PAYMENT = "custom-tables/Payment/Payment.meta.json"
     /** Скоуплена `Counterparty` і прийнята `Payment` з одним FK на неї. */
     const files = (local: string[], target: string[]) => {
@@ -3251,7 +3251,8 @@ describe("promoteObject: tabular sections, documents, registers, data steps", ()
 
   it("records a restrict foreign key changed to the kind's noAction", async () => {
     // Каскад контактів на `Counterparty` перша промоція переводить у
-    // `restrict` (спека прав §4.7): власного каскаду на таблицю виду не буває.
+    // `restrict` (`docs/architecture/rights.md` «Обсяг: власність, контейнер,
+    // вимір»): власного каскаду на таблицю виду не буває.
     const files = promotionProject(WITH_CONTACTS)
     const first = await promoted(files, counterpartyMapping(PARTS))
     expect(errors(first.result)).toEqual([])
@@ -3312,7 +3313,7 @@ describe("promoteObject: tabular sections, documents, registers, data steps", ()
     ])
   })
 
-  describe("incoming cascade from a table that stays CustomTable (спека прав §4.7)", () => {
+  describe("incoming cascade from a table that stays CustomTable", () => {
     // Каскад від таблиці виду до прийнятої таблиці заборонено, тож промоція
     // сама переводить вхідний FK у `restrict` окремим кроком з дозволом.
     const cascadeSteps = (

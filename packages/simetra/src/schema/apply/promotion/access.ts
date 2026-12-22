@@ -269,7 +269,11 @@ export async function readAccessDependents(
  *   кожна ремонтована колонка з виразом. Конверсія, розщеплення й
  *   дозаповнення наявних значень не змінюють, тож дозволу не просять.
  */
-/** Наслідок вхідного FK, переведеного в `restrict` (спека прав §4.7), за подією. */
+/**
+ * Наслідок вхідного FK, переведеного в `restrict`
+ * (`docs/architecture/rights.md` «Обсяг: власність, контейнер, вимір»), за
+ * подією.
+ */
 const RESTRICTED = {
   delete:
     ": deleting a row of the promoted object that has child rows is refused",

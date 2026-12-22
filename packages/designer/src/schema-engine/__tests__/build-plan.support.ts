@@ -305,9 +305,10 @@ export const readerWithoutPlpgsqlCheck: ApplyDatabase = {
 
 /**
  * Прийнята таблиця `app.notes` з рядковою колонкою `note`. Дослівні тригер і
- * політика — лише на `CustomTable`, як прийнятий борг (спека прав §6.1): на таблиці
- * виду це помилка `sql.kind-table-verbatim`. Тести, чий предмет — дослівний
- * тригер чи політика, ставлять їх сюди.
+ * політика — лише на `CustomTable`, як прийнятий борг
+ * (`docs/architecture/application-sql.md` «Шляхи запису»): на таблиці виду це
+ * помилка `sql.kind-table-verbatim`. Тести, чий предмет — дослівний тригер чи
+ * політика, ставлять їх сюди.
  */
 export const NOTES = "custom-tables/Notes/Notes.meta.json"
 export const notes = (

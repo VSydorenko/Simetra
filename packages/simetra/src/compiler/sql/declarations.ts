@@ -442,7 +442,8 @@ function checkFormReason(
   const create = action.action === "create"
   if (create && check.row !== undefined) return "createOnRow"
   // Рядка створення ще немає, а `INSERT` кореня виду скоупу судить окрема
-  // булева форма (спека прав Рх9): названа перевірка йому не відповідає.
+  // булева форма (`docs/architecture/rights.md`
+  // «Політики запису й ядро команди»): названа перевірка йому не відповідає.
   if (create && contract.root === true) return "createOnRoot"
   // Предикати дії читають носія рядка (скоуп, власність, вимір, прив'язку до
   // контейнера; сам контейнер власного рядка не читає), а дія над наявним

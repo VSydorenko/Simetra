@@ -542,9 +542,10 @@ class SnapshotBuilder {
     table: PendingTable
   }[] = []
   /**
-   * FK прийнятих таблиць з ціллю-ключем виду (спека прав §4.7): колонки цілі — у
-   * `finish`, коли таблицю цілі вже побудовано, бо колонку скоупу впізнають
-   * за походженням (`origin.scopeKindId`), а не за іменем.
+   * FK прийнятих таблиць з ціллю-ключем виду (`docs/architecture/rights.md`
+   * «Обсяг: власність, контейнер, вимір»): колонки цілі — у `finish`, коли
+   * таблицю цілі вже побудовано, бо колонку скоупу впізнають за походженням
+   * (`origin.scopeKindId`), а не за іменем.
    */
   private readonly keyTargets: {
     table: PendingTable
@@ -844,8 +845,9 @@ class SnapshotBuilder {
       })
       sectionTables.push(built)
     }
-    // Регістр копій не має (спека прав §5.2): носій `access` — лише його вимір, а
-    // похідні таблиці несуть той самий вимір власною колонкою.
+    // Регістр копій не має (`docs/architecture/rights.md` «Копії носіїв»):
+    // носій `access` — лише його вимір, а похідні таблиці несуть той самий
+    // вимір власною колонкою.
     if (def.rightsExtents.length > 0 && registerKeys === undefined) {
       this.carrierHosts.push({ object, main, scope, sections: sectionTables })
     }
@@ -1243,13 +1245,14 @@ class SnapshotBuilder {
   // --- Копії носіїв прав ---------------------------------------------------
 
   /**
-   * Денормалізовані копії носіїв прав (спека прав §5.2, Рх21): шлях
-   * дає копію кінцевого значення в основній таблиці, а кожна ТЧ — копію
-   * кінцевого значення кожного носія власника (прямого — його колонки,
+   * Денормалізовані копії носіїв прав (`docs/architecture/rights.md` «Копії
+   * носіїв»): шлях дає копію кінцевого значення в основній таблиці, а кожна ТЧ
+   * — копію кінцевого значення кожного носія власника (прямого — його колонки,
    * шляху — копії шляху). Політики ТЧ і шляху тоді — ті самі некорельовані
    * форми, що й власника, без підзапиту до іншої таблиці. Носій-ключ копії не
    * має: його значення в ТЧ — сам `parent_id`. Крок, якого стадія 3 не може
-   * резолвити, чи шлях через прийняту таблицю копії не дає — їх звітує стадія 4.
+   * резолвити, чи шлях через прийняту таблицю копії не дає — їх звітує
+   * стадія 4.
    */
   private addCarrierCopies(host: CarrierHost): void {
     const { object, main } = host
@@ -1273,7 +1276,8 @@ class SnapshotBuilder {
         continue
       }
       const found = this.refTarget(main, head.name)
-      // Тригер поширення лежав би на прийнятій таблиці (спека прав Рх21).
+      // Тригер поширення лежав би на прийнятій таблиці
+      // (`docs/architecture/rights.md` «Обсяг: власність, контейнер, вимір»).
       if (found === undefined) continue
       const { table: target, object: targetObject } = found
       const tail = this.carrierColumn(
@@ -1373,7 +1377,8 @@ class SnapshotBuilder {
 
   /**
    * Ціль FK колонки на основну таблицю об'єкта виду. Прийнята таблиця цілі
-   * не дає: тригер поширення лежав би на ній (спека прав Рх21).
+   * не дає: тригер поширення лежав би на ній (`docs/architecture/rights.md`
+   * «Обсяг: власність, контейнер, вимір»).
    */
   private refTarget(
     table: PendingTable,
@@ -2101,7 +2106,8 @@ class SnapshotBuilder {
         // Ціль без таблиці звітує стадія 4 (`reference.not-referenceable`);
         // колонок у неї немає, тож і FK будувати нема на що.
         if (KIND_REGISTRY[object.kind].materializes !== "table") return
-        // Ціль-вид називає ключ, ціль `CustomTable` — колонки (спека прав §4.7);
+        // Ціль-вид називає ключ, ціль `CustomTable` — колонки
+        // (`docs/architecture/rights.md` «Обсяг: власність, контейнер, вимір»);
         // іншу форму звітує стадія 4 (`customTable.fk-target-not-key`).
         const declared = KIND_REGISTRY[object.kind].declared
         if (declared !== "columns" in references) return
@@ -2554,8 +2560,9 @@ function physicalColumnsById(object: ParsedObject): [string, string][] {
 
 /**
  * Прийнята таблиця оголошує `UNIQUE` рівно над `(колонка скоупу, єдиний uuid-ключ)`
- * у будь-якому порядку: лише тоді складений FK у межах скоупу можливий (спека
- * прав §4.5). Імена колонок у метаданих логічні, тож порівняння — за ними.
+ * у будь-якому порядку: лише тоді складений FK у межах скоупу можливий
+ * (`docs/architecture/rights.md` «Обсяг: власність, контейнер, вимір»). Імена
+ * колонок у метаданих логічні, тож порівняння — за ними.
  */
 export function hasScopeKeyUnique(table: CustomTable): boolean {
   const key = singleUuidKeyColumn(table)
@@ -2571,7 +2578,10 @@ export function hasScopeKeyUnique(table: CustomTable): boolean {
   )
 }
 
-/** Форма ключа цілі FK на таблицю виду (спека прав §4.7). */
+/**
+ * Форма ключа цілі FK на таблицю виду (`docs/architecture/rights.md` «Обсяг:
+ * власність, контейнер, вимір»).
+ */
 export type KindKey = Extract<
   CustomTable["foreignKeys"][number]["references"],
   { key: unknown }
@@ -2592,12 +2602,13 @@ export function mainTableIn<T extends { origin: PhysicalOrigin }>(
 }
 
 /**
- * Фізичні колонки цілі FK на таблицю виду за формою ключа (спека прав §4.7): `ref` —
+ * Фізичні колонки цілі FK на таблицю виду за формою ключа
+ * (`docs/architecture/rights.md` «Обсяг: власність, контейнер, вимір»): `ref` —
  * uuid-ключ виду; `scopedRef` — власна колонка скоупу (за походженням
- * `origin.scopeKindId`, не за іменем) і ключ, у порядку складеного
- * `UNIQUE (<скоуп>, <ключ>)`, який стадія дає таблиці зі скоупом. Корінь
- * власної колонки скоупу не має (носій — сам ключ), тож для нього, як і для
- * виду без скоупу чи без uuid-ключа, — `undefined`.
+ * `origin.scopeKindId`, не за іменем) і ключ, у порядку складеного `UNIQUE
+ * (<скоуп>, <ключ>)`, який стадія дає таблиці зі скоупом. Корінь власної
+ * колонки скоупу не має (носій — сам ключ), тож для нього, як і для виду без
+ * скоупу чи без uuid-ключа, — `undefined`.
  */
 export function kindKeyColumns(
   object: ParsedObject,

@@ -32,7 +32,10 @@ function keyTriggers(model: CompiledModel, schema: string, table: string) {
   )
 }
 
-/** Оракул — оператори за спекою прав §7, а не вихід генератора. */
+/**
+ * Оракул — оператори за `docs/architecture/rights-administration.md` «Ролі,
+ * дельти й рядки членства», а не вихід генератора.
+ */
 const expected = (schema: string, table: string, key = "id") => {
   const names = keyTriggerNames(table)
   return [

@@ -124,8 +124,9 @@ describe("concurrent last fullAccess carrier", () => {
                 [carrier.first]
               )
               await first.query("SET CONSTRAINTS ALL IMMEDIATE")
-              // Замок рядка версії скоупу — перший крок оператора (спека прав §7):
-              // сесія 2 стає в чергу вже на своєму UPDATE, а не на COMMIT
+              // Замок рядка версії скоупу — перший крок оператора
+              // (`docs/architecture/rights-administration.md` «Носії»): сесія 2
+              // стає в чергу вже на своєму UPDATE, а не на COMMIT
               const pending = (async () => {
                 try {
                   await second.query(

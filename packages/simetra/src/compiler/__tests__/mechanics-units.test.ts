@@ -282,9 +282,9 @@ describe("buildMechanicsUnits", () => {
   })
 
   it("a copy-only update does not touch the row", async () => {
-    // Поширення копій носіїв пише лише копії (спека прав §5.2): умова оновлення —
-    // зміст (без механіки, копій і генерованих колонок) змінився, або копії
-    // не змінилися.
+    // Поширення копій носіїв пише лише копії (`docs/architecture/rights.md`
+    // «Копії носіїв»): умова оновлення — зміст (без механіки, копій і
+    // генерованих колонок) змінився, або копії не змінилися.
     const model = (await compileRights(policyDomain())).model!
     // Генератор `mechanics` дає й тригери авторства — тут лише механіка.
     const trees = (table: string) =>
@@ -349,8 +349,8 @@ describe("buildMechanicsUnits", () => {
   })
 
   it("content columns are one list for the condition and the effects", async () => {
-    // спека прав §5.3: умову механіки й порівняння тригера ефектів дає один
-    // перелік — без механіки, копій і генерованих колонок.
+    // Умову механіки й порівняння тригера ефектів дає один перелік — без
+    // механіки, копій і генерованих колонок.
     const model = (await compileRights(policyDomain())).model!
     const report = model.physical.tables.find((t) => t.name === "task_report")!
     const content = contentColumns(report, "camelCase")

@@ -182,8 +182,9 @@ describe("createTestRuntime and addMember", () => {
     })
   })
 
-  // Межа `maxHolders` (спека прав §7) діє в режимі обслуговування, яким
-  // `addMember` пише: код відмови рушія іде як є, учасника не записано.
+  // Межа `maxHolders` (`docs/architecture/rights-administration.md` «Носії»)
+  // діє в режимі обслуговування, яким `addMember` пише: код відмови рушія іде
+  // як є, учасника не записано.
   it("maxHolders: the second holder of a one-seat role is refused and not added", async () => {
     await withRunDatabase(async (db) => {
       const a = await user(db, "a@example.test")

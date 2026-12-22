@@ -239,15 +239,17 @@ describe("checkHeads: Rule 3 — query functions", () => {
     },
     {
       // Ім'я послідовності без схеми відмовляє ранній блок (Правило 1, форма
-      // `sequence`, спека прав §6.1 І20): до голови справа не доходить.
+      // `sequence`, `docs/architecture/application-sql.md` «Послідовності»): до
+      // голови справа не доходить.
       name: "builtin-excluded nextval('s')",
       sql: selectWhere("nextval('s') IS NOT NULL"),
       expected: [["sql.kind-table-verbatim"]],
     },
     {
       // У тілі функції виклик, що виконує текст SQL, відмовляє ранній блок
-      // скрізь, борг включно (`dynamicText`, спека прав §5.3): до голови справа не
-      // доходить.
+      // скрізь, борг включно (`dynamicText`,
+      // `docs/architecture/application-sql.md` «`search_path` і динамічний
+      // текст»): до голови справа не доходить.
       name: "builtin-excluded query_to_xml in a function link",
       sql:
         setFunction("SELECT public.helper()") +
@@ -260,7 +262,8 @@ describe("checkHeads: Rule 3 — query functions", () => {
     },
     {
       // Виклик подання, борг включно, судить ранній дозвільний перелік
-      // виразів (спека прав §5.3): до голови справа не доходить.
+      // виразів (`docs/architecture/application-sql.md` «Виклики функцій
+      // платформи»): до голови справа не доходить.
       name: "builtin-excluded query_to_xml in a debt view link",
       sql:
         setFunction("SELECT v.id FROM public.helper v") +
@@ -279,7 +282,8 @@ describe("checkHeads: Rule 3 — query functions", () => {
     })),
     {
       // Функція схеми провайдера поза позитивним переліком — виконання тексту
-      // (спека прав §5.3): її судить перелік тіла раніше за голову.
+      // (`docs/architecture/application-sql.md` «`search_path` і динамічний
+      // текст»): її судить перелік тіла раніше за голову.
       name: "provider better_auth.other",
       sql: selectWhere("better_auth.other() IS NOT NULL"),
       expected: [["sql.function-body-statement"]],
@@ -1044,9 +1048,9 @@ describe("sql.head-settings: a root head pins the session settings", () => {
 
 describe("checkHeads: generated functions", () => {
   // Голова кличе лише згенеровані функції, що читають: оболонку проведення
-  // й обгортку рухів — ні (спека прав §5.3); функцію пошуку предвизначеного — так.
-  // Діагностика одна — суддя голів; `sql.platform-function-call` — лише для
-  // вільного SQL.
+  // й обгортку рухів — ні (`docs/architecture/application-sql.md` «Голови»);
+  // функцію пошуку предвизначеного — так. Діагностика одна — суддя голів;
+  // `sql.platform-function-call` — лише для вільного SQL.
   const handlerFiles = (call: string) =>
     metaFiles({
       "project.meta.json": project(),
@@ -1289,7 +1293,8 @@ describe("judgeHandler: Rule 2 — a handler only checks", () => {
       body: "INSERT INTO public.task_notes (id) VALUES (NEW.id);",
       expected: [statement("InsertStmt")],
     },
-    // спека прав §5.3: тригери платформи переносять рядок провайдера в «Користувачі».
+    // `docs/architecture/application-sql.md` «Голови»: тригери платформи
+    // переносять рядок провайдера в «Користувачі».
     {
       name: "provider-assign",
       event: "beforeWrite",
@@ -1438,7 +1443,7 @@ describe("judgeHandler: Rule 2 — a handler only checks", () => {
   })
 })
 
-describe("checkDomainChecks: CHECK of a domain (спека прав §5.3)", () => {
+describe("checkDomainChecks: CHECK of a domain", () => {
   // Голова виконує CHECK домену, коли приводить до нього значення, тож CHECK
   // судиться як вираз Правила 3 у контексті зв'язування під час створення.
   const TASK_NOTE_MODULE = TASK_NOTE_FILE.replace(".meta.json", ".sql")

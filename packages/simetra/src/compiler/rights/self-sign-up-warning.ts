@@ -43,7 +43,8 @@ export function selfSignUpWarnings(
 ): Diagnostic[] {
   const names = new Map(objects.map(({ id, name }) => [id, name]))
   const nameOf = (objectId: string) => names.get(objectId) ?? objectId
-  // Кастомна дія в проєкції — UUID (Рх18); людина бачить і приймає її ім'я.
+  // Кастомна дія в проєкції — UUID (`docs/architecture/rights.md`
+  // «Словник дій і граф вимог»); людина бачить і приймає її ім'я.
   const actionNames = new Map(
     objects.flatMap((o) => customActionsOf(o).map((a) => [a.id, a.name]))
   )

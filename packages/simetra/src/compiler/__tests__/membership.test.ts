@@ -163,7 +163,8 @@ describe("membership", () => {
     // `PUBLIC` — дефолт Postgres; `simetra_anon` могла дістати `EXECUTE`
     // типовими привілеями бази: `REVOKE … FROM PUBLIC` його не знімає.
     // Обгортка `rights_scope_set` — теж цього генератора в кожному проєкті з
-    // видами скоупу (спека прав §5.2), тож її гранти тут же.
+    // видами скоупу (`docs/architecture/rights.md` «Політики читання»), тож її
+    // гранти тут же.
     expect(grants.sort()).toEqual([
       `GRANT EXECUTE ON FUNCTION app.org_member_member_scopes() TO ${PLATFORM_ROLES.command};`,
       "GRANT EXECUTE ON FUNCTION app.org_member_member_scopes() TO simetra_user;",
@@ -196,8 +197,9 @@ describe("membership", () => {
   })
 
   it("grants EXECUTE of membership functions to the command role", async () => {
-    // Функції прав і команди читають членство від ролі команд (спека прав
-    // §5.1): без гранту виклик дав би помилку доступу, а не множину.
+    // Функції прав і команди читають членство від ролі команд
+    // (`docs/architecture/rights.md` «Функції прав»): без гранту виклик дав би
+    // помилку доступу, а не множину.
     const model = await compileOk(files())
     const grants = model.sqlUnits
       .filter((u) => u.class === "grant" && u.generator === "membership")
@@ -454,8 +456,9 @@ describe("membership", () => {
 
 describe("membership functions with an actor snapshot", () => {
   // Зі знімком актора (довідники прав є) функції членства читають мої
-  // скоупи знімка — лише рядки довідника членства свого виду (спека прав §7);
-  // форма — диспетчер plpgsql, як у решти функцій фактів (§5.1).
+  // скоупи знімка — лише рядки довідника членства свого виду
+  // (`docs/architecture/rights.md` «Функції прав»); форма — диспетчер plpgsql,
+  // як у решти функцій фактів.
   it("dispatches the membership functions between the snapshot and the live branch", async () => {
     await loadShapeParsers()
     const result = await compiledPolicyDomain({})
@@ -591,7 +594,8 @@ describe("scope pin in the tenant boundary (Р-F1-3, Р-F1-4)", () => {
 
   // SQL застосунку кличе обгортку з будь-яким id виду (Р-F1-10), тож у
   // проєкті з видами скоупу вона є завжди: без дослівного виду — порожня
-  // множина (спека прав §5.2), а не помилка застосування.
+  // множина (`docs/architecture/rights.md` «Політики читання»), а не помилка
+  // застосування.
   it("has a closed wrapper with an empty set when every scope kind takes its set from membership", async () => {
     const model = await compileOk(files())
     expect(model.contracts.roles).toEqual([])

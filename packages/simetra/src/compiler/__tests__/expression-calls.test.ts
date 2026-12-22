@@ -4,9 +4,10 @@ import { policyDomain, promotableTaskNote } from "./fixtures/rights"
 import { acceptDebt } from "./helpers"
 
 /*
- * Дозвільний перелік викликів одиниць-виразів (спека прав §5.3): подання й вирази
- * дослівних політик кличуть лише вбудовані з переліку, функції моделі й
- * поіменні функції провайдера — у будь-якому файлі, борг включно.
+ * Дозвільний перелік викликів одиниць-виразів
+ * (`docs/architecture/application-sql.md` «Виклики функцій платформи»): подання
+ * й вирази дослівних політик кличуть лише вбудовані з переліку, функції моделі
+ * й поіменні функції провайдера — у будь-якому файлі, борг включно.
  */
 
 const SHARED = "sql/public/extra.sql"
@@ -38,7 +39,7 @@ async function refusedCalls(file: string, sql: string) {
   }
 }
 
-describe("expression units call only allowlisted functions (спека прав §5.3)", () => {
+describe("expression units call only allowlisted functions", () => {
   const SET_CLAIMS = "pg_catalog.set_config('request.jwt.claims', '{}', false)"
   it.each([
     {
@@ -98,7 +99,7 @@ describe("expression units call only allowlisted functions (спека прав 
       sql: view("pg_catalog.lower('X') || gen_random_uuid()::text"),
       expected: [],
     },
-    // Складові агрегату (І7, І9): їх виконує роль, що кличе агрегат.
+    // Складові агрегату: їх виконує роль, що кличе агрегат.
     {
       name: "aggregate whose SFUNC is set_config",
       sql: aggregate("SFUNC = pg_catalog.set_config"),
@@ -121,7 +122,7 @@ describe("expression units call only allowlisted functions (спека прав 
         aggregate("SFUNC = int4pl, FINALFUNC = public.can_read"),
       expected: [],
     },
-    // Тригер (І8, І9): `EXECUTE FUNCTION` і `WHEN`.
+    // Тригер: `EXECUTE FUNCTION` і `WHEN`.
     {
       name: "trigger executing a provider function outside the list",
       sql: trigger("extensions.whatever", "true"),
@@ -163,13 +164,13 @@ describe("expression units call only allowlisted functions (спека прав 
         trigger("public.on_note", "simetra.current_user_id() IS NOT NULL"),
       expected: [],
     },
-    // Домен (І8): лише `DEFAULT`; `CHECK` судить правило голів.
+    // Домен: лише `DEFAULT`; `CHECK` судить правило голів.
     {
       name: "domain DEFAULT calling a provider function outside the list",
       sql: "CREATE DOMAIN public.d AS text DEFAULT extensions.whatever()::text;\n",
       expected: ["extensions.whatever"],
     },
-    // Збіг з функцією моделі рятує лише в схемі застосунку (І21).
+    // Збіг з функцією моделі рятує лише в схемі застосунку.
     {
       name: "view calling a provider function that shares its name with a model function",
       sql:
