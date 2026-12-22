@@ -112,8 +112,8 @@ export interface UpdateOptions {
   /** The confirmed version of the key the edit is based on. */
   readonly expectedVersion: number
   /**
-   * The value of each field of `values` when the edit began (its base
-   * cell, in the main language); a field without one is `DataError`
+   * The value the user saw in each field of `values` when the edit began
+   * (its base cell, in the main language); a field without one is `DataError`
    * `data.base-values-incomplete`. Every given field is sent, even one equal to its base: only the
    * server's answer to the attempt's own `run` settles it `ok` (`client-write.md` «`update`: база — клітинки й версія»). The
    * cells are checked

@@ -38,12 +38,21 @@ export interface DataWriter {
    * attempt settles; an update of a key with a `failed`, `conflict` or
    * `unknown` mutation replaces the ones whose fields it covers.
    *
+   * Send only the changed fields, with `baseValues` or without: a refused
+   * edit gives way only to a newer one that covers its fields. An edit with
+   * `baseValues` that was refused without being written leaves the journal
+   * once a newer edit with `baseValues` covers its fields — its `settled`
+   * keeps the refusal — and the newer one, made from the refused values, is
+   * checked against the bases of the refused one. Every other refusal stays
+   * with its actions.
+   *
    * With `baseValues` — the value of each field of `values` when the edit
    * began — their bases go as `expectedValues` (a concurrent change of
    * another field is kept). Every given field is sent, even one equal to
    * its base, and the update settles `{ ok: true }` only from the server's
-   * answer to its own `run`; an earlier queued update of the key gives the
-   * base of the fields it carries. The bases are checked before the attempt against
+   * answer to its own `run`. A base is the value the user saw in the field:
+   * over an own edit still in flight, the value of that edit
+   * (`RowView.fields`). The bases are checked before the attempt against
    * the confirmed row; when the stored row is not confirmed — missing,
    * removed, hidden, marked stale by a version epoch switch or a newer known
    * version, of another epoch, or no current epoch is known yet (after
@@ -52,10 +61,9 @@ export interface DataWriter {
    * match settles `conflict` without the transport; a re-read that gives no
    * row settles `failed` (`command.unavailable`) without the transport,
    * with `retry` unless the row is hidden or removed. A version refusal gets one retry over a re-read row whose
-   * bases still match. Without `baseValues` every given field is sent too;
-   * the row version goes only when every sent field has a base inherited
-   * from an earlier queued update of the key and checked against the row,
-   * otherwise `expectedVersion`.
+   * bases still match. Without `baseValues` every given field is sent too,
+   * with `expectedVersion`; an own write of the key that settles `ok` over
+   * this very version while the update waits moves it to the version it left.
    *
    * The confirmed row of the own write (its `run` answer or the
    * confirmation re-read) is judged by the filter of every live `full` and
@@ -197,9 +205,8 @@ export interface DataWriter {
   ): Mutation
   /**
    * Changes the given fields of one line, as {@link addLine}. `baseValues`
-   * gives the value of each field of `values` when the edit began; an
-   * earlier queued delta of the same line gives the base of the fields it
-   * carries. The bases are checked against the line in the confirmed
+   * gives the value of each field of `values` when the edit began; no
+   * earlier delta changes it. The bases are checked against the line in the confirmed
    * section: a difference settles `conflict` (reason `fields`), a line that
    * is gone `conflict` (`line-missing`), both without the transport.
    * `data.base-values-incomplete` also for `baseValues` that do not cover
