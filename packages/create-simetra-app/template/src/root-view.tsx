@@ -7,8 +7,8 @@ import {
 import { useEffect, useMemo, useSyncExternalStore } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { routerNavigation } from "simetra/shell"
-import { NavigationProvider } from "simetra/ui"
-import { consequenceText, errorCodeOf, resolveText } from "simetra/ui/model"
+import { CopyCodeButton, NavigationProvider, RefusalText } from "simetra/ui"
+import { errorCodeOf } from "simetra/ui/model"
 import { app } from "./app"
 import { NAV_LINKS } from "./demo-config"
 import { errorCode } from "./host-errors"
@@ -17,35 +17,18 @@ import { signOut } from "./session-actions"
 import { startClient } from "./visibility"
 
 /**
- * «Скопіювати код» для підтримки: самого коду на сторінці немає. Мова — `en`,
- * як увесь шаблон.
- */
-export function CopyCodeButton({ code }: { code: string }) {
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        // У небезпечному контексті `clipboard` немає: дія мовчки нічого не
-        // робить, як і відмова браузера
-        void navigator.clipboard?.writeText(code).catch(() => {})
-      }}
-    >
-      {resolveText("action.copyCode", { locale: "en" })}
-    </button>
-  )
-}
-
-/**
  * `errorComponent` кореня: текст наслідку коду, ніколи `message`
  * (`docs/architecture/host-template.md` «Server Function даних»). Стоїть поза
- * провайдерами й малюється на сервері, тож текст бере з `simetra/ui/model`.
+ * провайдерами й малюється на сервері: частини відмови `simetra/ui` їх не
+ * потребують, мова тоді — `en`.
  */
 export function RootError({ error }: ErrorComponentProps) {
   const code = errorCode(error)
-  const { key, params } = consequenceText({ code: errorCodeOf(code) })
   return (
     <main role="alert" data-simetra-error={code}>
-      <p>{resolveText(key, { locale: "en" }, params)}</p>
+      <p>
+        <RefusalText error={{ code: errorCodeOf(code) }} />
+      </p>
       <CopyCodeButton code={code} />
     </main>
   )

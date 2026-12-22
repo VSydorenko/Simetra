@@ -1,23 +1,32 @@
 import { createElement } from "react"
-import type { CommandError } from "simetra/model"
-import type { DataError } from "simetra/data"
 import { consequenceText } from "simetra/ui/model"
 import { useTexts } from "./messages"
 
-/** A refusal a host shows: of a command or of the data runtime. */
-type Refused = CommandError | DataError
-
-/** Текст наслідку помилки мовою піддерева замість її коду (UI-3а). */
-export function RefusalText(props: { error: Refused }) {
+/**
+ * The text of an error for a person, in the language of `MessagesProvider`
+ * (`en` without it), never its code. Needs no session and no data runtime.
+ * The properties are the public contract, not the markup: the interface
+ * primitives will replace the look (#492).
+ */
+export function RefusalText(props: {
+  /** A refusal of a command or of the data runtime; `fate` of a write decides before the code. */
+  error: Parameters<typeof consequenceText>[0]
+}) {
   const { key, params } = consequenceText(props.error)
   return useTexts().message(key, params)
 }
 
 /**
- * «Скопіювати код» для підтримки: самого коду на сторінці немає (UI-3а,
- * Р-475а-11).
+ * A button that copies the error code for support: the page itself does not
+ * show it. Its label is in the language of `MessagesProvider` (`en` without
+ * it). Needs no session and no data runtime. The properties are the public
+ * contract, not the markup: the interface primitives will replace the look
+ * (#492).
  */
-export function CopyCodeButton(props: { code: string }) {
+export function CopyCodeButton(props: {
+  /** The code as it came, also one the platform does not know. */
+  code: string
+}) {
   const { message } = useTexts()
   return createElement(
     "button",

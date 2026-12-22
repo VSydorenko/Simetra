@@ -1,6 +1,7 @@
 import { createElement, type ReactElement } from "react"
 import { renderToString } from "react-dom/server"
 import type { WriteFate } from "simetra/model"
+import { CopyCodeButton } from "simetra/ui"
 import { en, type MessageKey } from "simetra/ui/model"
 import { describe, expect, it, vi } from "vitest"
 
@@ -18,7 +19,6 @@ import {
   AcceptInvitationView,
   InvitationRefusal,
 } from "../src/accept-invitation-view"
-import { CopyCodeButton } from "../src/root-view"
 import { expectNoRawCode } from "./visible-text"
 
 const SECRET = "s3cr3t-token"

@@ -1,9 +1,10 @@
-import { describe, expect, it, vi, afterEach } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { renderToString } from "react-dom/server"
-import { en } from "simetra/ui/model"
+import { CopyCodeButton, MessagesProvider, RefusalText } from "simetra/ui"
+import { en, uk } from "simetra/ui/model"
 import { createElement, type ReactElement } from "react"
 import { codedError, errorCode, sanitizeMatchErrors } from "../src/host-errors"
-import { CopyCodeButton, RootError } from "../src/root-view"
+import { RootError } from "../src/root-view"
 import { expectNoRawCode } from "./visible-text"
 
 const SECRET = 'connection to "db.internal.example" role simetra_runtime failed'
@@ -99,24 +100,34 @@ describe("RootError", () => {
   })
 })
 
+// Екрани входу й помилки кореня малюються до сеансу й рантайму даних
+describe("refusal parts of simetra/ui without a session or a data runtime", () => {
+  const parts = () =>
+    createElement(
+      "div",
+      null,
+      createElement(RefusalText, { error: { code: "command.forbidden" } }),
+      createElement(CopyCodeButton, { code: "command.forbidden" })
+    )
+
+  it("need only MessagesProvider for the language", () => {
+    const html = renderToString(
+      createElement(MessagesProvider, { locale: "uk" }, parts())
+    )
+    expect(html).toContain(uk["outcome.forbidden"])
+    expect(html).toContain(uk["action.copyCode"])
+    expectNoRawCode(html)
+  })
+
+  it("are English without any provider", () => {
+    const html = renderToString(parts())
+    expect(html).toContain(en["outcome.forbidden"])
+    expect(html).toContain(en["action.copyCode"])
+    expectNoRawCode(html)
+  })
+})
+
 describe("CopyCodeButton", () => {
-  afterEach(() => vi.unstubAllGlobals())
-
-  const click = (code: string) =>
-    (CopyCodeButton({ code }).props as { onClick: () => void }).onClick()
-
-  it("copies the code", () => {
-    const writeText = vi.fn(() => Promise.resolve())
-    vi.stubGlobal("navigator", { clipboard: { writeText } })
-    click("command.made-up")
-    expect(writeText).toHaveBeenCalledWith("command.made-up")
-  })
-
-  it("does nothing without a clipboard (insecure context)", () => {
-    vi.stubGlobal("navigator", {})
-    expect(() => click("command.internal")).not.toThrow()
-  })
-
   it("is what RootError offers, with the code of the attribute", () => {
     const element = RootError({
       error: new Error("command.made-up"),

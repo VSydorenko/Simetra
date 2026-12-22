@@ -1,7 +1,7 @@
 import { useState } from "react"
-import { consequenceText, errorCodeOf, resolveText } from "simetra/ui/model"
+import { CopyCodeButton, RefusalText } from "simetra/ui"
+import { errorCodeOf } from "simetra/ui/model"
 import { acceptFromFragment, type AcceptResult } from "./accept-invitation"
-import { CopyCodeButton } from "./root-view"
 import { acceptInvitationFn } from "./server/invitation-fn"
 
 /**
@@ -13,14 +13,13 @@ export function InvitationRefusal({
 }: {
   refusal: Pick<Extract<AcceptResult, { ok: false }>, "code" | "fate">
 }) {
-  const { key, params } = consequenceText({
-    code: errorCodeOf(refusal.code),
-    fate: refusal.fate,
-  })
+  const { code, fate } = refusal
   return (
     <>
-      <p role="alert">{resolveText(key, { locale: "en" }, params)}</p>
-      <CopyCodeButton code={refusal.code} />
+      <p role="alert">
+        <RefusalText error={{ code: errorCodeOf(code), fate }} />
+      </p>
+      <CopyCodeButton code={code} />
     </>
   )
 }
