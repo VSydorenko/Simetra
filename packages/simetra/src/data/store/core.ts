@@ -2167,9 +2167,6 @@ export function createCore(options: {
   // він виконає.
   const scheduled = new Map<ObjectName, { at: number; cause: ReadCause }>()
   function schedule(object: ObjectName, delayMs: number, cause: ReadCause) {
-    // Несумісний об'єкт не читається (ядро даних «Звірка сумісності й контракт
-    // сесії»): строк йому не ставимо — запит умови шлюзу для таймера.
-    if (gate.staleObject(object)) return
     scheduled.set(object, { at: now() + delayMs, cause })
     scheduler.request()
   }

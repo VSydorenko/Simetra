@@ -801,7 +801,6 @@ const PLACES: readonly Group[] = [
       "core.ts::createCore.joinWave gate.closed",
       "core.ts::createCore.joinWave gate.staleObject",
       "core.ts::createCore.onSwitch gate.staleObject",
-      "core.ts::createCore.schedule gate.staleObject",
     ],
   },
   {
