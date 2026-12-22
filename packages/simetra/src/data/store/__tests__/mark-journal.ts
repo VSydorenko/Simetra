@@ -85,8 +85,11 @@ export function journalOf(
   // Кожне порушення раз; журнал не кидає — `commit` ковтнув би виняток.
   const violations: Violation[] = []
   const reported = new Set<string>()
-  /** What was judged: a run without values proves nothing. */
-  const counts = { values: 0, lines: 0 }
+  /**
+   * What was judged: a run without values proves nothing. `met` — a value and a
+   * mark that covers its key or pair, whichever of the two is newer.
+   */
+  const counts = { values: 0, lines: 0, met: 0 }
   // Джерела тримає сам об'єкт значень і масив рядків ТЧ: перемикання епохи й
   // зміна запису ТЧ їх лишають, а чужа заміна приносить нові — без джерела.
   const sourcesOf = new WeakMap<Values, Map<string, Source>>()
@@ -155,7 +158,10 @@ export function journalOf(
     }
     if (source === undefined) return report()
     for (const mark of marks)
-      if (mark.at > source.at && covers(mark, o, at.key, source)) report(mark)
+      if (covers(mark, o, at.key, source)) {
+        counts.met++
+        if (mark.at > source.at) report(mark)
+      }
   }
 
   /** Judges the state now; a harness without a core calls it after a write. */

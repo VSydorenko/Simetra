@@ -99,6 +99,7 @@ describe("a visible value and the marks that cover its row", () => {
     expect(() => expectClean(on.journal)).toThrow("no value was judged")
     on.put()
     expectClean(on.journal)
+    expect(on.journal.counts.met).toBeGreaterThan(0)
   })
 
   it("a mark of something else does not cover it", () => {
@@ -110,6 +111,7 @@ describe("a visible value and the marks that cover its row", () => {
     // А.3: мітка власника ТЧ адресована рядкам ТЧ.
     on.epochs.hide(keyId(OBJECT, K1))
     expectClean(on.journal)
+    expect(on.journal.counts.met).toBe(0)
   })
 
   it("a rejected answer does not renew the source", () => {
