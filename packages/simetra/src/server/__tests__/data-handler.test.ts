@@ -1822,6 +1822,7 @@ describe("createDataHandler: a register read (регістри «Серверн�
         registerPart({
           source: {
             virtualTable: "balance",
+            at: "2026-03-01T10:00:00Z",
             recorder: { object: doc.id, id: ID },
           },
           where: { attribute: "item_id", op: "eq", value: ID },
@@ -1836,7 +1837,14 @@ describe("createDataHandler: a register read (регістри «Серверн�
     const call = db.calls.find(
       (c) => "text" in c && c.text.includes(BALANCE)
     ) as { text: string; params: unknown[] } | undefined
-    expect(call?.params).toEqual([null, "doc", ID, null, ID, "10"])
+    expect(call?.params).toEqual([
+      "2026-03-01T10:00:00Z",
+      "doc",
+      ID,
+      null,
+      ID,
+      "10",
+    ])
     expect(call?.text).toContain(
       `WHERE t."item_id" = $5::uuid ORDER BY t."qty" DESC, t."org_id", t."item_id"`
     )
@@ -1850,6 +1858,7 @@ describe("createDataHandler: a register read (регістри «Серверн�
         registerPart({
           source: {
             virtualTable: "balance",
+            at: "2026-03-01T10:00:00Z",
             recorder: { object: otherDoc.id, id: ID },
           },
         }),
@@ -1883,6 +1892,7 @@ describe("createDataHandler: a register read (регістри «Серверн�
         registerPart({
           source: {
             virtualTable: "balance",
+            at: "2026-03-01T10:00:00Z",
             recorder: { object: UNKNOWN, id: ID },
           },
         }),

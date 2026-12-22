@@ -10,6 +10,11 @@ import {
   createObject,
   createObjectInput,
 } from "simetra/compiler"
+import {
+  metadataRefSchema,
+  readQuerySchema,
+  registerSourceSchema,
+} from "simetra/model"
 import { mcpInputSchema } from "../mcp/tools"
 import { TOOLS, toolByName } from "../tools/catalog"
 import { addAdoptedTag, project, run, useTmpProjects } from "./helpers/catalog"
@@ -60,6 +65,41 @@ describe.each([
       }
     }
   })
+})
+
+// Перелік форм і джерел — зі схеми, а не зі списку тут: нова гілка без прикладу
+// червонить тест сама. Форми суворі, тож приклад розбирає рівно одна.
+describe("data-read examples of the simetra-metadata skill", () => {
+  const queries = [
+    ...read("simetra-metadata", "references/agents-over-mcp.md").matchAll(
+      /```json simetra:data-read\n([\s\S]*?)```/g
+    ),
+  ].map(([, body]) => (JSON.parse(body!) as { query: object }).query)
+  const forms = readQuerySchema.out.options
+  const sources = registerSourceSchema(metadataRefSchema).out.options
+
+  it("judges the forms and the sources of the schema, not an empty list", () => {
+    expect(forms.length).toBeGreaterThan(0)
+    expect(sources.length).toBeGreaterThan(0)
+  })
+
+  it.each(forms.map((form) => [Object.keys(form.shape).join(", "), form]))(
+    "cover the form { %s }",
+    (_keys, form) => {
+      expect(queries.some((query) => form.safeParse(query).success)).toBe(true)
+    }
+  )
+
+  it.each(sources.map((source) => [source.description, source] as const))(
+    "cover the register source: %s",
+    (_description, source) => {
+      expect(
+        queries.some(
+          (query) => "source" in query && source.safeParse(query.source).success
+        )
+      ).toBe(true)
+    }
+  )
 })
 
 describe("simetra-adoption skill", () => {
