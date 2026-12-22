@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-27
 Decided by: owner
-Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт16), §6.13; [спека прав](../superpowers/specs/2026-10-17-rights-design.md) §2 (Рх7, Рх9, Рх19)
+Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт16), §6.13; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §2 (Рх7, Рх9, Рх19)
 
 ## Context
 

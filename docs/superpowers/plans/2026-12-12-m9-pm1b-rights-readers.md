@@ -54,7 +54,7 @@
 
 ## Спека
 
-- Права `docs/superpowers/specs/2026-10-17-rights-design.md`: §4.4 (вимір звужує), §4.7 (прийняті джерела, `rights.source-table`), §7 (запобіжники, предикат не службових носіїв).
+- Права `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md`: §4.4 (вимір звужує), §4.7 (прийняті джерела, `rights.source-table`), §7 (запобіжники, предикат не службових носіїв).
 - М9 `docs/superpowers/specs/2026-12-11-m9-principals-design.md`: §5.2, відомі обмеження.
 - Ключі `docs/superpowers/specs/2026-12-11-m9-principal-keys-design.md` §5.3 (розріз видавця).
 - Ревізія лежить поза git: /home/vsydorenko/Simetra/.agents/briefs/707-pm1-service-users/mechanism-review-2026-12-12.md. Задача 0 переносить її в `docs/research/reviews/` (новий файл).

@@ -29,7 +29,7 @@ PostgREST, і профіль `supabase` не може віддати функц�
 
 - Відкрити `simetra` у PostgREST означало б зробити HTTP-ендпоінтом кожну
   функцію з `EXECUTE` для `authenticated` (Рд11, П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §2).
-- Контракт опирається на спеку прав ([права](../superpowers/specs/2026-10-17-rights-design.md)
+- Контракт опирається на спеку прав (права `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md`
   §6.3) і системну схему: знімок «про себе» не розкриває прав інших.
 - `unknown` відрізняє «не знаю» від «заборонено» і не веде до прихованої
   дії, яку база дозволила б.

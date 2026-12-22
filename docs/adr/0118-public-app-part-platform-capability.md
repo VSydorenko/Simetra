@@ -6,7 +6,7 @@ Spec: [публічна частина застосунку](../superpowers/spec
 
 ## Context
 
-Застосунок на Simetra сьогодні має лише адмінку для своїх користувачів. Шаблон пускає гостя тільки на `/` і `/login`, решту веде на вхід (`PUBLIC_PATHS` у `packages/create-simetra-app/template/src/routes/__root.tsx`); кожна HTML-відповідь — `private, no-store` (`decorate` у `template/src/server.ts`). `publicRead` відкриває всі рядки об'єкта без умови (спека прав §5.2). Вхід — лише email з паролем, реєстрацію вимкнено (`authOptions` у `template/src/server/auth.ts`). Файли не мають публічного доступу (ADR-0060). Застосунку з порталом — вітриною, каталогом, кабінетом клієнта застосунку — бракує кількох механізмів одночасно, і межа безпеки гостя проходить через усі.
+Застосунок на Simetra сьогодні має лише адмінку для своїх користувачів. Шаблон пускає гостя тільки на `/` і `/login`, решту веде на вхід (`PUBLIC_PATHS` у `packages/create-simetra-app/template/src/routes/__root.tsx`); кожна HTML-відповідь — `private, no-store` (`decorate` у `template/src/server.ts`). `publicRead` відкриває всі рядки об'єкта без умови (спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §5.2). Вхід — лише email з паролем, реєстрацію вимкнено (`authOptions` у `template/src/server/auth.ts`). Файли не мають публічного доступу (ADR-0060). Застосунку з порталом — вітриною, каталогом, кабінетом клієнта застосунку — бракує кількох механізмів одночасно, і межа безпеки гостя проходить через усі.
 
 ## Decision
 

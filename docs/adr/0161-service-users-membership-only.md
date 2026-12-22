@@ -2,7 +2,7 @@
 
 Status: accepted 2026-12-22
 Decided by: architect (головна архітекторка, Р-11; зона прав — m4-sk-architect)
-Spec: [спека принципалів](../superpowers/specs/2026-12-11-m9-principals-design.md) §5.1, §5.2; [спека системної схеми](../superpowers/specs/2026-10-07-system-schema-users-design.md) §4; [спека прав](../superpowers/specs/2026-10-17-rights-design.md) §7
+Spec: [спека принципалів](../superpowers/specs/2026-12-11-m9-principals-design.md) §5.1, §5.2; [спека системної схеми](../superpowers/specs/2026-10-07-system-schema-users-design.md) §4; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §7
 
 ## Context
 
