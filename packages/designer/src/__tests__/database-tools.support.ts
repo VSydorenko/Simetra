@@ -235,9 +235,8 @@ const noteInput = {
 /**
  * Тригер механіки на таблиці
  * застосунку платформний лише за вмістом. Схему `simetra` `introspect` не
- * читає, тож тут — лише тригер у схемі застосунку. Реєструється з файлу
- * кожного профілю (`database-tools.db.test.ts`,
- * `database-tools.supabase.db.test.ts`).
+ * читає, тож тут — лише тригер у схемі застосунку. Реєструється з
+ * `database-tools.db.test.ts`.
  */
 export function describeToolPathInvariants(): void {
   describe("introspect judges a mechanics trigger by its content", () => {

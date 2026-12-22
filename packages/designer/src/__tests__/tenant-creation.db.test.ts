@@ -25,13 +25,12 @@ import {
  * транзакція опису simetra DB цього не дають. Дві моделі: А — самообслуговування
  * з обов'язковим реквізитом учасника й модель оператора на `Branch`; Б —
  * `Organization` створює лише `GlobalFounder`, `TenantOwner` без `fullAccess`
- * (хук членства призначає роль у межах прав творця). Кейси — прямим портом; ті
- * самі кейси через пулер — `tenant-creation.supabase.db.test.ts`, спільна
- * підготовка — `tenant-creation.support.ts`.
+ * (хук членства призначає роль у межах прав творця). Кейси — прямим портом;
+ * спільна підготовка — `tenant-creation.support.ts`.
  */
 
 describe("tenant creation through runtime.run", () => {
-  const target = heldTargets(false, true)
+  const target = heldTargets(true)
 
   describe.each([DIRECT_PORT])("through %s", (_, port) => {
     throughCases(target, port)

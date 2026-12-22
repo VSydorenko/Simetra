@@ -99,9 +99,6 @@ export const WRITERS = testRoleName("build_plan_writers")
 export const COPIER = testRoleName("build_plan_copier")
 export const COPIER_PASSWORD = "simetra_build_plan_copier"
 
-/** Службова роль провайдера, членом якої роль сесії застосування не є. */
-export const SERVICE_ROLE = "supabase_auth_admin"
-
 /**
  * Ролі файлу створюються до його тестів і прибираються після: кожен файл
  * конвеєра кличе це на верхньому рівні, бо хуки в модулі підтримки без
@@ -213,28 +210,11 @@ export const codes = (outcome: PlanOutcome): string[] =>
 export const errors = (outcome: PlanOutcome): string[] =>
   outcome.diagnostics.filter((d) => d.severity === "error").map((d) => d.code)
 
-/**
- * Попередження про сліпі функції, яке дає застосування чи репетиція: тригерна
- * plpgsql-функція без тригера сліпа для `plpgsql_check` (спека промоції
- * §7.2). Немає — порожньо.
- */
-export const blindDiagnostics = (functions: readonly string[]) =>
-  functions.length === 0
-    ? []
-    : [
-        expect.objectContaining({
-          code: "apply.function-check-blind",
-          severity: "warning",
-          params: { count: functions.length, functions: functions.join(", ") },
-        }),
-      ]
-
 /** Застосовує артефакт так само, як інструмент `apply`. */
 export async function applyArtifact(
   url: string,
   artifact: PlanArtifact,
-  model: CompiledModel,
-  blind: readonly string[] = []
+  model: CompiledModel
 ): Promise<void> {
   const outcome = await executePlan(writer, { url }, artifact, {
     mode: "apply",
@@ -243,20 +223,16 @@ export async function applyArtifact(
     snapshot: canonicalSnapshot(model),
     runtimeCatalog: buildRuntimeCatalog(model),
   })
-  expect(outcome.diagnostics).toEqual(blindDiagnostics(blind))
+  expect(outcome.diagnostics).toEqual([])
   expect(outcome.status).toBe("committed")
 }
 
-/**
- * План і застосування моделі на цілі; `blind` — сліпі функції, про які
- * застосування попереджає.
- */
+/** План і застосування моделі на цілі. */
 export async function establish(
   url: string,
-  model: CompiledModel,
-  blind: readonly string[] = []
+  model: CompiledModel
 ): Promise<void> {
-  await applyArtifact(url, planned(await plan(url, model)), model, blind)
+  await applyArtifact(url, planned(await plan(url, model)), model)
 }
 
 export const stepMatching = (artifact: PlanArtifact, pattern: RegExp) =>
@@ -336,23 +312,6 @@ export const readerWithoutPlpgsqlCheck: ApplyDatabase = {
       })
     ),
 }
-
-/**
- * Сліпі функції поза межею (сесією суперкористувача): застосунку
- * (`other.fh()`), провайдера з переліку пресету (`pgbouncer.get_auth(text)`:
- * її вже має засів тіні, але з власником `postgres`) і провайдера поза ним.
- * Власник — роль, членом якої сесія не є, без `EXECUTE` для всіх, як у
- * `pgbouncer.get_auth` справжнього стеку.
- */
-export const BLIND_SETUP = `create schema other;
-  create function other.fh() returns int language sql as $$ select 1 $$;
-  create function pgbouncer.other_auth(p_usename text) returns text language plpgsql as $$ begin return p_usename; end $$;
-  alter function other.fh() owner to ${STRANGER};
-  revoke execute on function other.fh() from public;
-  alter function pgbouncer.get_auth(text) owner to ${STRANGER};
-  revoke execute on function pgbouncer.get_auth(text) from public;
-  alter function pgbouncer.other_auth(text) owner to ${STRANGER};
-  revoke execute on function pgbouncer.other_auth(text) from public;`
 
 /**
  * Прийнята таблиця `app.notes` з рядковою колонкою `note`. Дослівні тригер і

@@ -88,8 +88,7 @@ import {
  * бажаного стану читаються з реальних баз, план складається вручну. Тести з
  * блокуваннями й обривом синхронізуються зі станом бази (`pg_locks`,
  * `pg_stat_activity`), а не з паузами. Спільна підготовка —
- * `execute-plan.support.ts`; перелік замків supautils —
- * `execute-plan.supabase.db.test.ts`.
+ * `execute-plan.support.ts`.
  */
 
 useExecutePlanSetup()

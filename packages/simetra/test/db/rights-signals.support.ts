@@ -176,14 +176,7 @@ async function compiled(files: Map<string, string>): Promise<CompiledModel> {
   return result.model!
 }
 
-/**
- * `platformRoles` — чи може з'єднання тестів стати роллю команд: на
- * Supabase вхід тестів (`postgres`) `SET ROLE simetra_command` не має, тож
- * там оператори пише власник із контекстом команди.
- */
-export function defineRightsSignalCases(options: {
-  platformRoles: boolean
-}): void {
+export function defineRightsSignalCases(): void {
   describe("rights signals of the facts tables", () => {
     const { tx, key, sql } = deployed(
       () =>
@@ -331,45 +324,43 @@ export function defineRightsSignalCases(options: {
       expect(await channelsAfter(client, after)).toEqual([])
     })
 
-    if (options.platformRoles) {
-      // Тригер — definer від власника: роль команд політикою outbox у канал
-      // прав не пройшла б, а рядок пише власник.
-      it("an admin assigns a role as the command role", async () => {
-        const id = randomUUID()
-        expect(
-          await signals(
-            `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ('${id}', {A}, {target@A}, '${TASK_VIEWER_ID}')`,
-            { asCommand: asAdmin("org_role_assignments", id) }
-          )
-        ).toEqual(sorted(user("target")))
-      })
-
-      it("an admin changes a delta of a custom role as the command role", async () => {
-        expect(
-          await signals(
-            `INSERT INTO public.org_roles_delta (id, org_id, parent_id, line_number, object, action, extent, effect) VALUES (gen_random_uuid(), {A}, {unusedCustom}, 1, 'task', 'read', 'any', 'allow')`,
-            { asCommand: asAdmin("org_roles", key("unusedCustom")) }
-          )
-        ).toEqual(sorted(scope("A")))
-      })
-
-      // Прямий рядок каналу прав від ролі команд судить політика outbox
-      // (реалтайм «Авторизація каналу»).
-      it.each([
-        ["a scope rights channel", () => scope("A")],
-        ["the global rights channel", () => GLOBAL],
-        ["a user channel", () => user("admin")],
-      ])("the command role cannot insert a row of %s", async (_, channel) => {
-        const outcome = await signals(
-          `INSERT INTO ${OUTBOX} (method, payload) VALUES ('publish', jsonb_build_object('channel', '${channel()}', 'data', jsonb_build_object('op', 'rights')))`,
-          { asCommand: asAdmin("org_role_assignments", randomUUID()) }
+    // Тригер — definer від власника: роль команд політикою outbox у канал
+    // прав не пройшла б, а рядок пише власник.
+    it("an admin assigns a role as the command role", async () => {
+      const id = randomUUID()
+      expect(
+        await signals(
+          `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ('${id}', {A}, {target@A}, '${TASK_VIEWER_ID}')`,
+          { asCommand: asAdmin("org_role_assignments", id) }
         )
-        expect(outcome).toEqual({
-          code: "42501",
-          message: `new row violates row-level security policy for table "${SIGNAL_OUTBOX.name}"`,
-        })
+      ).toEqual(sorted(user("target")))
+    })
+
+    it("an admin changes a delta of a custom role as the command role", async () => {
+      expect(
+        await signals(
+          `INSERT INTO public.org_roles_delta (id, org_id, parent_id, line_number, object, action, extent, effect) VALUES (gen_random_uuid(), {A}, {unusedCustom}, 1, 'task', 'read', 'any', 'allow')`,
+          { asCommand: asAdmin("org_roles", key("unusedCustom")) }
+        )
+      ).toEqual(sorted(scope("A")))
+    })
+
+    // Прямий рядок каналу прав від ролі команд судить політика outbox
+    // (реалтайм «Авторизація каналу»).
+    it.each([
+      ["a scope rights channel", () => scope("A")],
+      ["the global rights channel", () => GLOBAL],
+      ["a user channel", () => user("admin")],
+    ])("the command role cannot insert a row of %s", async (_, channel) => {
+      const outcome = await signals(
+        `INSERT INTO ${OUTBOX} (method, payload) VALUES ('publish', jsonb_build_object('channel', '${channel()}', 'data', jsonb_build_object('op', 'rights')))`,
+        { asCommand: asAdmin("org_role_assignments", randomUUID()) }
+      )
+      expect(outcome).toEqual({
+        code: "42501",
+        message: `new row violates row-level security policy for table "${SIGNAL_OUTBOX.name}"`,
       })
-    }
+    })
 
     // Функції сигналів прав не кличе жодна роль, крім власника (реалтайм
     // «Сигнали прав»).

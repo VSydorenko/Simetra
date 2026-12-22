@@ -52,14 +52,7 @@ interface Exception {
   reason: string
 }
 
-const EXCEPTIONS: Exception[] = [
-  {
-    file: "packages/simetra/test/db/pgtap.db.test.ts",
-    hits: ["skip: it.skip"],
-    reason:
-      "it.skip names on the supabase stack that `supabase test db` checks its base state: the runner has no suite there",
-  },
-]
+const EXCEPTIONS: Exception[] = []
 
 interface Hit {
   file: string

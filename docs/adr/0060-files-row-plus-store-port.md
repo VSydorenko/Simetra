@@ -1,6 +1,6 @@
 # ADR-0060: Файл — рядок під RLS, байти за портом FileStore; у postgres — S3 (Garage), ключ від сервера, без підписаних посилань
 
-Status: accepted 2026-10-23
+Status: accepted 2026-10-23; Storage-API профілю `supabase` для прийнятих баз замінює [ADR-0184](0184-single-provider-postgres.md)
 Decided by: owner
 Spec: [спека профілів провайдера](../superpowers/specs/2026-10-23-provider-profiles-design.md) §2 (ПП4); [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р32); [спека профілю postgres](../superpowers/specs/2026-11-08-postgres-profile-design.md) §2 (ПГ11), §8
 

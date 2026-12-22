@@ -6,8 +6,7 @@ import { scopeOf } from "./fixtures/engine-boundary"
 /**
  * Порт `SchemaEngine` на живому стеку: extract у межі,
  * чистий plan і тінь бажаного стану з межею керування §6.9. Ціль — база
- * стеку, яку тести лише читають; пише порт тільки в тінь. Межа з поверхнями
- * провайдера й базовий стан тіні — `engine-scope.supabase.db.test.ts`.
+ * стеку, яку тести лише читають; пише порт тільки в тінь.
  */
 
 const engine = createPgDeltaEngine()

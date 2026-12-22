@@ -632,17 +632,8 @@ async function compiledTrip(
   return { extracted, files, model, scope, comparison, ...oracle.value }
 }
 
-/**
- * Класи профілю `supabase` без тих, що є й на `postgres`, — ті читають пресет
- * провайдера: їх веде `round-trip.supabase.db.test.ts`, решту — файл на даних
- * профілю прогону.
- */
-const portableNames = (): Set<string> =>
-  new Set(classFixtures("postgres").map((f) => f.name))
-export const presetClassFixtures = (): ClassFixture[] =>
-  classFixtures("supabase").filter((f) => !portableNames().has(f.name))
 export const portableClassFixtures = (): ClassFixture[] =>
-  classFixtures(testProvider()).filter((f) => portableNames().has(f.name))
+  classFixtures(testProvider())
 
 export const scopeOf = (schemas: string[]): EngineScope => ({
   schemas,
@@ -1069,7 +1060,7 @@ export async function extractDiagnostics(
  * Прийом над наявною текою еталонного домену: еталон теки — форма каталогу
  * її тіні (`folderReference`), тож згенеровані одиниці теки (політики,
  * функції команд, подання) — платформні. Реєструється з файлу кожного
- * профілю (`round-trip.db.test.ts`, `round-trip.supabase.db.test.ts`).
+ * профілю (`round-trip.db.test.ts`).
  */
 export function describeReferenceDomain(): void {
   describe("over existing metadata: the reference domain survives the round trip", () => {

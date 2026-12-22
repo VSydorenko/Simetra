@@ -199,16 +199,14 @@ Stacks, the DB-run guard, run tags and what CI runs:
 - 🔴 **No `--` before a vitest pattern** with `pnpm --filter`: the pattern is
   silently ignored and the whole suite runs.
 - **Stacks are shared** by every session on the machine. Start a stack only
-  through its `pnpm db:*` command, never a global `supabase` or `docker
-  compose`; never stop a stack you did not start; never
+  through its `pnpm db:*` command, never a global `docker compose`;
+  never stop a stack you did not start; never
   drop stack objects your run did not create — report an orphan to the architect.
   Only an architect drops it, and only objects with that run's tag, after
   checking that no live connection or process carries the tag. A DB test
   leaves nothing behind and names its objects through the run-tag helpers.
 - **Generated SQL** is verified by the generator's tests and fixtures, never by
   applying it to a live database from an agent.
-- **The `supabase` profile is frozen** (ADR-0117): new mechanisms only on
-  `postgres`, with no `supabase` adapter; no new `*.supabase.db.test.ts`.
 - `tsc` is TypeScript 7; the `typescript` package is aliased to 6 for
   typescript-eslint — don't "fix" the aliases. Formatting belongs to Prettier.
   Strict TypeScript, no `any` — use `unknown` or a concrete type. Names: `camelCase`, `PascalCase` types,

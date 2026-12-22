@@ -53,14 +53,12 @@ import {
 } from "./command-runtime.support"
 /**
  * Рантайм команд (`simetra/server`) над тінню рушія: справжній `pg.Pool`
- * тегованої ролі входу (форма `simetra_runtime`: членства лише з `SET`) і
- * пулер Supavisor у режимі транзакцій. Видимість рядків (RLS), замки, права
+ * тегованої ролі входу (форма `simetra_runtime`: членства лише з `SET`). Видимість рядків (RLS), замки, права
  * ядра й стан сесії між транзакціями вирішує Postgres — порт-фейк unit-тестів
  * T3 цього не доводить. Засів закомічений: кожна команда — окрема транзакція
  * окремого з'єднання пулу. Ціль — одна на файл (одне розгортання), кейси йдуть
  * послідовно й беруть свіжі рядки. Спільна підготовка —
- * `command-runtime.support.ts`; кейси пулера Supavisor —
- * `command-runtime.supabase.db.test.ts`.
+ * `command-runtime.support.ts`.
  */
 
 describe("command runtime over the engine target", () => {
@@ -892,4 +890,88 @@ describe("command runtime over the engine target", () => {
   it("login gate: the simetra_runtime form of the login role creates the runtime", async () => {
     await expect(runtime(fromPgPool(env.direct))).resolves.toHaveProperty("run")
   })
+
+  // Роль і claims команди — `SET LOCAL` і `set_config(…, true)`: після `COMMIT`
+  // з'єднання пулу не несе їх у чужу транзакцію (інваріант 7). `max: 1` дає
+  // наступній транзакції те саме з'єднання, а `pid` це доводить. DB-рівень, бо
+  // межу дії налаштування вирішує Postgres.
+  it("the next transaction on the same backend sees neither the role nor the claims", async () => {
+    const pool = new pg.Pool({ connectionString: env.login, max: 1 })
+    try {
+      const pids: string[] = []
+      const rt = await runtime(withBackendPid(fromPgPool(pool), pids))
+      pids.length = 0
+      await rt.run(env.me.session, createGauge(randomUUID()))
+      expect(pids).toHaveLength(1)
+      const state = await nextTransaction(pool)
+      expect(state.pid).toBe(pids[0])
+      expect(state.user).toBe(new URL(env.login).username)
+      // Раз поставлений у сесії GUC лишається визначеним: після `COMMIT` це
+      // `''`, а не `NULL`.
+      expect([null, ""]).toContain(state.claims)
+      expect(state.currentUserId).toBeNull()
+    } finally {
+      await pool.end()
+    }
+  })
 })
+
+/** Порт, що перед `COMMIT` записує бекенд транзакції. */
+function withBackendPid(
+  database: CommandDatabase,
+  pids: string[]
+): CommandDatabase {
+  return {
+    async connect() {
+      const client = await database.connect()
+      return {
+        async query(text, params) {
+          if (text === "COMMIT") {
+            const { rows } = await client.query(
+              "SELECT pg_backend_pid()::text AS pid",
+              []
+            )
+            pids.push(rows[0]!.pid as string)
+          }
+          return client.query(text, params)
+        },
+        release: (destroy) => client.release(destroy),
+      }
+    },
+  }
+}
+
+/**
+ * Стан сесії в наступній транзакції пулу: бекенд, роль, claims і користувач
+ * платформи (функцію виконує роль команд — `SET LOCAL ROLE` не змінює claims).
+ */
+async function nextTransaction(pool: pg.Pool): Promise<{
+  pid: string
+  user: string
+  claims: string | null
+  currentUserId: string | null
+}> {
+  const client = await pool.connect()
+  try {
+    await client.query("BEGIN")
+    const { rows } = await client.query<{
+      pid: string
+      user: string
+      claims: string | null
+    }>(
+      "SELECT pg_backend_pid()::text AS pid, current_user AS user, current_setting($1, true) AS claims",
+      [SESSION_CLAIMS_SETTING]
+    )
+    await client.query(`SET LOCAL ROLE ${PLATFORM_ROLES.command}`)
+    const { rows: users } = await client.query<{ id: string | null }>(
+      "SELECT simetra.current_user_id() AS id"
+    )
+    await client.query("COMMIT")
+    return { ...rows[0]!, currentUserId: users[0]!.id }
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
+  }
+}
