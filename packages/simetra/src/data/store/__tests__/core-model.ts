@@ -6027,7 +6027,7 @@ export function runsFromEnv(
 export const RUNS = runsFromEnv(
   "CORE_MODEL_RUNS",
   process.env.CORE_MODEL_RUNS,
-  150
+  1500
 )
 // Профіль запису — менше прогонів за замовчуванням (умова архітекторки
 // 06.12: нові властивості не подовжують файлу); `CORE_MODEL_RUNS` задає
@@ -6035,7 +6035,7 @@ export const RUNS = runsFromEnv(
 export const WRITE_RUNS = runsFromEnv(
   "CORE_MODEL_RUNS",
   process.env.CORE_MODEL_RUNS,
-  60
+  500
 )
 // Самотест зупиняється на першому червоному прогоні, тож число — лише стеля:
 // найдальший контрприклад закріплених сидів — прогін 1573 (дефект
@@ -6189,7 +6189,8 @@ export const PINNED_SEEDS = {
   write: 2,
   wide: 1,
 } as const
-export const searchOracles = process.env.CORE_MODEL_SEED === "random"
+export const searchOracles =
+  (process.env.CORE_MODEL_SEED ?? "random") === "random"
 /**
  * Оракул розміщення судив, а не мовчав: вимогливе судження умови 1, кожне
  * джерело розміщення профілю й кожен виняток старого коду, який закріплений
