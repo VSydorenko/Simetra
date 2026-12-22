@@ -70,7 +70,7 @@ CompiledModel: логічна модель з UUID, фізичний знімо�
   `@simetrajs/designer` (`packages/designer/src/schema-engine/`) і передаються
   в порт ззовні: застосунок двигуна не тягне.
 - **Звірка** (`compareWithDesired`) розгортає бажаний стан у тінь і порівнює
-  extract тіні з extract бази; межа керування — профіль провайдера
+  extract тіні з extract бази; межа керування — пресет провайдера
   (`schema/engine/provider/`).
 
 ## 5. Зворотна генерація (T2)
