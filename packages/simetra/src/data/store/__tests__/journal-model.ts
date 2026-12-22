@@ -254,7 +254,7 @@ export const writeCounters = {
   versionMoved: 0,
   /** The same over two own writes or more. */
   versionChained: 0,
-  /** A `run` judged at the caller's version beside an own write, by the cause it stayed. */
+  /** A `run` judged at the version the last own write beside it did not move, by the cause. */
   versionKept: { foreign: 0, older: 0, refused: 0 },
   /** Calls on a key the model could not tell free or busy (free or busy key). */
   unsureFree: 0,
