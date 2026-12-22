@@ -5,7 +5,12 @@ import { assertEvaluated } from "./o2"
 import { assertEvaluated as assertO3Evaluated, o3Judged, o3Skipped } from "./o3"
 import { placementCounters, resetPlacementCounters } from "./placement-oracle"
 import { resetWriteCounters, writeCounters } from "./journal-model"
-import { REVALIDATE_MS, type Profile, type Step } from "./core-model-steps"
+import {
+  grewAtEdge,
+  REVALIDATE_MS,
+  type Profile,
+  type Step,
+} from "./core-model-steps"
 import { runState, runModel, property, BUDGET_MS } from "./core-model"
 
 beforeEach(() => {
@@ -1166,4 +1171,138 @@ describe("core model regressions", () => {
       }
     }
   )
+
+  // #1067: рядок сторінки `loadAfter` відкинув новіший доказ відсутності; ядро
+  // перечитало ту саму сторінку й поставило її на місце попередньої
+  // (`writePage`, `instead`), тож рядок ліг у межах крайньої сторінки, а не за
+  // самим краєм.
+  it("accepts a re-read of the edge page of a window that lands in the place of the page (#1067)", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 11 },
+      { t: "sub", v: 3 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "page", w: 0, dir: "after" },
+      { t: "hideSection", state: "mounted", then: "none", evict: false },
+      { t: "hideSection", state: "mounted", then: "none", evict: false },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "unsub", v: 3, release: false },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "move", k: 0 },
+      { t: "epoch", which: 0 },
+      { t: "time", ms: 500 },
+      { t: "answer", pick: 0, how: "missing", at: 1 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "edit", k: 0, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "sub", v: 0 },
+      { t: "unsub", v: 0, release: true },
+    ]
+    await modelRun(runModel(steps, false, "full", [], true))
+  })
+
+  // Межа дозволу вище: сторінка по два рядки, у польоті одна.
+  it.each([
+    { why: "a page after the end", now: "abcdef", grew: true },
+    { why: "a page before the start", now: "efabcd", grew: true },
+    { why: "a row inside the last page", now: "abced", grew: true },
+    { why: "a row inside the first page", now: "aebcd", grew: true },
+    { why: "a row between the edge pages", now: "abecd", grew: false },
+    { why: "old keys in another order", now: "abdce", grew: false },
+    { why: "an old key lost", now: "abcefg", grew: false },
+    { why: "more rows than one page", now: "abcdefg", grew: false },
+  ])("a window page in flight: $why → $grew (#1067)", ({ now, grew }) => {
+    expect(grewAtEdge([..."abcd"], [...now], 1, 2)).toBe(grew)
+    expect(grewAtEdge([..."abcd"], [...now], 0, 2)).toBe(false)
+  })
+
+  // #887: назву ключа 3 до запису змінила чужа правка, тож підтвердження
+  // власної правки `notes` приносить рядок поза фільтром вигляду 6, і той
+  // виходить зі складу («Суд власного запису — одна точка»). Старий профіль
+  // черги запису не веде, але суд цей має знати.
+  it("lets the own write of an old profile leave a view whose filter refuses its confirmed row (#887)", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 6 },
+      { t: "answer", pick: 0, how: "missing", at: 4 },
+      { t: "edit", k: 2, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 0, how: "unavailable", at: 0 },
+      { t: "update", k: 2, lazy: true, base: 1 },
+      { t: "move", k: 0 },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "return", minAge: 1000 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "sub", v: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "sub", v: 0 },
+    ]
+    await modelRun(runModel(steps, false, "full"))
+  })
+
+  // Виправдання вище діє лише на кроці свого підтвердження: рядок, який
+  // користувач повернув оновленням, системне перечитування прибрати не сміє.
+  it("excuses the leave of an own write only at the step that confirms it (#887)", async () => {
+    const ok: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const steps: Step[] = [
+      { t: "sub", v: 6 },
+      ok,
+      { t: "edit", k: 2, title: 0 },
+      { t: "update", k: 2, lazy: true, base: 1 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      ok,
+      ok,
+      { t: "edit", k: 2, title: 3 },
+      { t: "refresh", v: 6, showNew: false },
+      ok,
+      ok,
+      { t: "edit", k: 2, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      ok,
+      ok,
+    ]
+    await expect(
+      modelRun(runModel(steps, false, "full", ["reread-changes-layout"], true))
+    ).rejects.toThrow(/view 6 composition/)
+    // Контроль: без дефекту той самий прогін зелений.
+    await modelRun(runModel(steps, false, "full", [], true))
+  })
+
+  // #1089: `purgeKey` зсуває горизонт витіснення власника ТЧ, і вигляд 4
+  // дістає вимогу «ціль відстала від шапки». Її читає перший `commit`, що
+  // зачепив вигляд, — тут він на `resume`, і вік вигляду його не стримує.
+  it("lets `resume` read a young section whose header requirement stands (#1089)", async () => {
+    const steps: Step[] = [
+      { t: "hideSection", state: "mounted", then: "none", evict: false },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "gap", k: 0, remove: false },
+      { t: "rights", what: "lose", object: 0, scope: 0 },
+      { t: "answer", pick: 0, how: "forbidden", at: 0 },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "resume" },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "page", w: 0, dir: "after" },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "rights", what: "lose", object: 0, scope: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "run", pick: 0, how: "conflict", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "markStale", k: 0, plus: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+    ]
+    await modelRun(
+      runModel(
+        steps,
+        false,
+        "scroll",
+        [],
+        true,
+        true,
+        false,
+        REVALIDATE_MS,
+        false
+      )
+    )
+  })
 })

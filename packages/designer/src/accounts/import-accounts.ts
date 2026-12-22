@@ -193,7 +193,7 @@ export async function importAccounts(input: {
   if (missing.length > 0)
     throw new AccountsError(
       "accounts.provisioning-missing",
-      `Refused: ${USER_RELATION} has no enabled platform trigger ${missing.map((n) => `\`${n}\``).join(", ")}, so imported accounts would get no identity and no Users row, or a \`deleted\` row would leave its Users row valid. Apply the platform layer first (step 4 of the route order), then run again. Nothing changed.`
+      `Refused: ${USER_RELATION} has no enabled platform trigger ${missing.map((n) => `\`${n}\``).join(", ")}, so imported accounts would get no identity and no Users row, or a \`deleted\` row would leave its Users row valid. The import needs the platform triggers, which exist only together with the "Users" catalog. Run \`simetra plan\` and \`simetra apply\` with metadata that has this catalog, then run the import again. Nothing changed.`
     )
 
   const existing = await pool.query(

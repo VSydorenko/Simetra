@@ -34,7 +34,7 @@ marker `runtime_catalog`. `PLATFORM_VERSION` переходить у T0 і ст�
 `platformVersion` каталогу рантайму.
 
 **Спека.** М2p `docs/superpowers/specs/2026-12-11-m2p-host-compatibility-design.md`
-§3 (рядок Б1), §4, §5.1, §6; П4 `2026-10-26-p4-runtime-design.md` §6.3 (суд,
+§3 (рядок Б1), §4, §5.1, §6; П4 `13a014d4c:docs/superpowers/specs/2026-10-26-p4-runtime-design.md` §6.3 (суд,
 таблиця правил, причини), §6.10, §6.15; П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md`
 Рд12, §10; системна схема `2026-10-07-system-schema-users-design.md` §3;
 платформна §6.1, §7; ADR-0159 (частково замінює ADR-0066).

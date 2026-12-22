@@ -4,6 +4,7 @@ import { PLATFORM_ROLES } from "simetra/model"
 import type { QualifiedName } from "../contracts"
 import {
   buildFunctionExecuteUnits,
+  generatedGrantConflicts,
   type FunctionExecuteSources,
 } from "../function-execute"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
@@ -295,8 +296,9 @@ describe("sql.generated-grant", () => {
   })
 
   it("a verbatim column grant on a kind table is an error", async () => {
-    // Колонкові гранти таблиці виду теж належать платформі (Рт10): інакше
-    // дослівний `UPDATE (x)` розширив би колонки зміни ролі команд.
+    // Колонкові гранти таблиці виду теж належать платформі
+    // (`docs/architecture/application-sql.md` «Привілеї й типові привілеї»):
+    // інакше дослівний `UPDATE (x)` розширив би колонки зміни ролі команд.
     const diagnostics = await grantDiagnostics(
       scopeEntries(),
       `GRANT UPDATE (description) ON TABLE public.item TO ${PLATFORM_ROLES.command};`
@@ -609,6 +611,132 @@ describe("sql.generated-grant on declared, dimension and module functions", () =
         .map((d) => d.params?.object)
     ).toEqual(["public.region_ids()"])
   })
+})
+
+// ADR-0160: права на об'єкт платформи зовнішній ролі виводить генератор.
+describe("EXECUTE of an external role in TO of a policy", () => {
+  const BRIDGE = "app_bridge"
+  const grantsTo = async (sql: string, debt: readonly string[]) => {
+    const { diagnostics, model } = await compile(policyFiles(sql, debt))
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    return model!.sqlUnits
+      .filter((u) => u.file === undefined && u.sql.includes(BRIDGE))
+      .map((u) => u.sql)
+      .sort()
+  }
+
+  it("a policy function: EXECUTE, and nothing in the platform schema", async () => {
+    expect(
+      await grantsTo(
+        POLICY_FUNCTION() +
+          READ_POLICY(`simetra_user, ${BRIDGE}`) +
+          DOCS_GRANT() +
+          DOCS_GRANT(BRIDGE),
+        POLICY_DEBT()
+      )
+    ).toEqual([`GRANT EXECUTE ON FUNCTION public.f() TO ${BRIDGE};`])
+  })
+
+  it("a policy that calls simetra.current_user_id() itself: USAGE and EXECUTE on it alone", async () => {
+    expect(
+      await grantsTo(
+        `CREATE POLICY own ON public.docs FOR SELECT TO ${BRIDGE} USING (team_id = (SELECT simetra.current_user_id()));\n` +
+          DOCS_GRANT(BRIDGE),
+        ["policy:public.docs.own"]
+      )
+    ).toEqual([
+      `GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO ${BRIDGE};`,
+      `GRANT USAGE ON SCHEMA simetra TO ${BRIDGE};`,
+    ])
+  })
+
+  it("a verbatim grant on the policy function stays sql.generated-grant", async () => {
+    const { diagnostics } = await compile(
+      policyFiles(
+        POLICY_FUNCTION() +
+          READ_POLICY() +
+          DOCS_GRANT() +
+          `GRANT EXECUTE ON FUNCTION public.f() TO ${BRIDGE};\n`,
+        POLICY_DEBT()
+      )
+    )
+    expect(diagnostics.map((d) => d.code)).toContain("sql.generated-grant")
+  })
+})
+
+describe("a verbatim grant to an external role on a declared function", () => {
+  const check = {
+    action: "read",
+    object: { kind: "Catalog", name: "Item" },
+    row: "p_id",
+  }
+  /** Чи суперечить грант зовнішній ролі правам генератора. */
+  const conflicts = async (callers: string[], checked: boolean) => {
+    const units = [
+      ...readSqlUnits(
+        [
+          {
+            file: GRANTS_FILE,
+            text: "GRANT EXECUTE ON FUNCTION public.svc(uuid) TO app_bridge;",
+            schema: "public",
+          },
+        ],
+        parse,
+        []
+      ).units,
+    ]
+    const [fn] = readSqlUnits(
+      [
+        {
+          file: "sql/public/fns.sql",
+          text: closedFn("public.svc", "p_id uuid", true),
+          schema: "public",
+        },
+      ],
+      parse,
+      []
+    ).units
+    const declared = [
+      {
+        declaration: {
+          function: { name: "svc" },
+          callers,
+          ...(checked ? { check } : {}),
+        },
+        file: "sql/public/fns.functions.json",
+        pointer: "/functions/0",
+        unit: fn!,
+        key: { schema: "public", name: "svc" },
+      },
+    ] as unknown as FunctionExecuteSources["declared"]
+    const generated = buildFunctionExecuteUnits(
+      { forms: [], declared, units: [fn!], moduleOwners: new Set() },
+      "m",
+      parse
+    )
+    return generatedGrantConflicts(
+      [...units.map((u) => ({ ...u, module: "m" })), ...generated] as never,
+      declared,
+      parse
+    ).diagnostics.map((d) => d.code)
+  }
+
+  it.each([
+    { callers: ["user"], checked: true, expected: [] },
+    { callers: ["user", "command"], checked: true, expected: [] },
+    { callers: ["user"], checked: false, expected: ["sql.generated-grant"] },
+    { callers: ["command"], checked: true, expected: ["sql.generated-grant"] },
+    {
+      callers: ["anonymous"],
+      checked: false,
+      expected: ["sql.generated-grant"],
+    },
+  ])(
+    "callers $callers, check $checked: $expected",
+    async ({ callers, checked, expected }) => {
+      expect(await conflicts(callers, checked)).toEqual(expected)
+    }
+  )
 })
 
 describe("EXECUTE of functions with quoted identifier parts", () => {

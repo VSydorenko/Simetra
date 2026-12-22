@@ -111,8 +111,8 @@ describe("buildEffectsUnits", () => {
     const t = "task"
     // Колонки порівняння — змістові без ключа (тригери ключа) і скоупу
     // (окрема умова, `docs/architecture/rights.md`
-    // «Політики запису й ядро команди»). Авторство — механіка (спека П4 §6.8):
-    // поза змістом, а автор рядка — серед незмінних (спека П4 §6.8).
+    // «Політики запису й ядро команди»). Авторство — механіка: поза змістом, а
+    // автор рядка — серед незмінних.
     const content = contentColumns(tableOf(domain, t), "camelCase")
       .map((c) => c.name)
       .filter((c) => c !== "id" && c !== "org_id")
@@ -586,8 +586,8 @@ describe("buildEffectsUnits", () => {
 
   it("a snake_case project finds the platform user fields and the author by its styled names", async () => {
     // Близнюк у snake_case: `origin.standard` несе ім'я в стилі
-    // проєкту, тож порівняння з літералом `userKind` пропустило б `user_kind`
-    // (спека П4 §6.8), і тригер ефектів розійшовся б з camelCase.
+    // проєкту, тож порівняння з літералом `userKind` пропустило б `user_kind`,
+    // і тригер ефектів розійшовся б з camelCase.
     const snake = await compileRights(
       snakeCaseTwin(policyDomain(writeRoles(), writableRegister()))
     )

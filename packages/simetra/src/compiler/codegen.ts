@@ -39,7 +39,8 @@ const TS_OF_LOGICAL: Record<LogicalType, string> = {
   Integer: "number",
   SmallInt: "number",
   // Не вміщуються в number без втрати точності: `BigInt` рантайм віддає
-  // JS `bigint`, `Numeric` — десятковим рядком (спека П4 §6.4).
+  // JS `bigint`, `Numeric` — десятковим рядком
+  // (`docs/architecture/data-read.md` «Кодек»).
   BigInt: "bigint",
   Numeric: "string",
   Boolean: "boolean",

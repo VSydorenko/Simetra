@@ -735,8 +735,10 @@ describe("runRightsMaintenance: refusals inside the transaction", () => {
   })
 })
 
-// Дія `member` — лише для тестового входу designer (спека П4 §6.12): ознака бази
-// першим оператором, без умови «нема носія», кожна названа роль рівня виду.
+// Дія `member` — лише для тестового входу designer
+// (`docs/architecture/rights-administration.md` «Інструмент
+// `rights-maintenance`»): ознака бази першим оператором, без умови «нема
+// носія», кожна названа роль рівня виду.
 describe("runRightsMaintenance: the member action", () => {
   const member = (
     over: Partial<Extract<RightsMaintenanceRequest, { action: "member" }>> = {}
@@ -891,10 +893,12 @@ describe("runRightsMaintenance: the member action", () => {
   })
 })
 
-// І15: режим обслуговування службам недоступний (спека П4 §6.12) — кожна дія,
-// зокрема глобальні й `member`, відмовляє службовому `p.user` до режиму й
-// запису. Код — саме `maintenance.service-user`: без передперевірки інші
-// відмови (`not-effective`, `member-exists`) сховали б її відсутність.
+// І15: режим обслуговування службам недоступний
+// (`docs/architecture/rights-administration.md` «Інструмент
+// `rights-maintenance`») — кожна дія, зокрема глобальні й `member`, відмовляє
+// службовому `p.user` до режиму й запису. Код — саме
+// `maintenance.service-user`: без передперевірки інші відмови (`not-effective`,
+// `member-exists`) сховали б її відсутність.
 describe("runRightsMaintenance: a service user (І15)", () => {
   const SERVICE = { invalid: false, service: true }
   const isUserRead = (s: Sent) => aliasOf(s.sql) === "invalid"

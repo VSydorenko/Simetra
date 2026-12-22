@@ -138,12 +138,12 @@ function rightsDeclarationsOf(
 }
 
 /**
- * Каталог рантайму (спека П4 §6.3) — проєкція скомпільованої моделі: лише
- * довідники з контрактом ядра команд (`CompiledModel.catalogCommands`), у
- * порядку `model.objects`. Поля — тим самим обходом `entityFields`, що й тип
- * сутності кодогену, тож рядок рантайму й тип `defineObjectModule<Entity>`
- * не розходяться; прапорці `insert`/`update` — з ключів `p_item` контракту,
- * тобто з гранту ролі команд.
+ * Каталог рантайму (`docs/architecture/metadata-pipeline.md` «Каталог
+ * рантайму») — проєкція скомпільованої моделі: лише об'єкти з контрактом ядра
+ * команд (`CompiledModel.catalogCommands`), у порядку `model.objects`. Поля —
+ * тим самим обходом `entityFields`, що й тип сутності кодогену, тож рядок
+ * рантайму й тип `defineObjectModule<Entity>` не розходяться; прапорці
+ * `insert`/`update` — з ключів `p_item` контракту, тобто з гранту ролі команд.
  */
 export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
   const contracts = new Map(model.catalogCommands.map((c) => [c.objectId, c]))
@@ -744,7 +744,9 @@ function runtimeObject(
       }
     }),
     ...(creatorMembership === undefined ? {} : { creatorMembership }),
-    // Корінь з власним ядром створення: клієнт не дає йому id (§6.13 П4).
+    // Корінь з власним ядром створення: клієнт не дає йому id
+    // (`docs/architecture/rights-administration.md` «Id кореня й
+    // `creatorMember`»).
     ...(operations.create?.root === undefined
       ? {}
       : { rootCreate: true as const }),
@@ -892,8 +894,9 @@ function operationsOf(
     ...(actions.create === undefined
       ? {}
       : { create: target(functions.save, actions.create) }),
-    // Корінь виду скоупу створює окреме ядро (спека П4 §6.13); `save`
-    // кореня гілки створення не має, тож обидві форми не збігаються.
+    // Корінь виду скоупу створює окреме ядро (`docs/architecture/write-core.md`
+    // «Функції ядра»); `save` кореня гілки створення не має, тож обидві форми
+    // не збігаються.
     ...(functions.createRoot === undefined || actions.createRoot === undefined
       ? {}
       : {

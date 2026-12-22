@@ -141,7 +141,8 @@ export const catalogEntryAttributeSchema = z.strictObject({
 export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
   /**
    * Опис з метаданих, усі мови як є. Лише в рантаймі — для каталогу
-   * інструментів агента (П4 §6.3); `title` — у спільній частині.
+   * інструментів агента (`docs/architecture/metadata-pipeline.md` «Каталог
+   * рантайму»); `title` — у спільній частині.
    */
   description: localizedStringSchema.optional(),
   /**
@@ -456,7 +457,8 @@ export function registerIssues(
 }
 
 /**
- * `create` кореня виду скоупу (спека П4 §6.13): T3 генерує id і відхиляє `id` і
+ * `create` кореня виду скоупу (`docs/architecture/rights-administration.md` «Id
+ * кореня й `creatorMember`»): T3 генерує id і відхиляє `id` і
  * `tabularSections`; `membership` — id довідника членства каталогу, коли вид
  * має роль з `rootCreator`: тоді `creatorMember` дозволений.
  */
@@ -648,10 +650,11 @@ export const catalogEntrySchema = z.strictObject({
    */
   creatorMembership: z.guid().optional(),
   /**
-   * The object is a scope kind root created by its own create core (P4 spec
-   * §6.13): its `create` takes no client id — T3 generates it. Equals the
-   * presence of `operations.create.root`; a root the platform provisions
-   * (Users) has none.
+   * The object is a scope kind root created by its own create core
+   * (`docs/architecture/rights-administration.md` «Id кореня й
+   * `creatorMember`»): its `create` takes no client id — T3 generates it.
+   * Equals the presence of `operations.create.root`; a root the platform
+   * provisions (Users) has none.
    */
   rootCreate: z.literal(true).optional(),
   /**
@@ -718,7 +721,9 @@ export const runtimeObjectSchema = catalogEntrySchema
     publicReadPublished: z.enum(["anon", "authenticated"]).optional(),
     /**
      * Лише на довіднику членства: колонка користувача, яку разом із ключем і
-     * скоупом примушує платформа (`creatorMember`, спека П4 §6.13).
+     * скоупом примушує платформа (`creatorMember`,
+     * `docs/architecture/rights-administration.md` «Id кореня й
+     * `creatorMember`»).
      */
     membership: z.strictObject({ userColumn: z.string() }).optional(),
     /**
@@ -822,7 +827,10 @@ export const catalogRightsSetSchema = z.strictObject({
   title: localizedStringSchema.optional(),
 })
 
-/** The runtime catalog: a projection of the compiled model (P4 spec §6.3). */
+/**
+ * The runtime catalog: a projection of the compiled model
+ * (`docs/architecture/metadata-pipeline.md` «Каталог рантайму»).
+ */
 export const runtimeCatalogSchema = z
   .strictObject({
     format: z.literal(1),

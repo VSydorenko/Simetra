@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-30; пункт «Ключа черги `COMMIT` для цього немає» — superseded by ADR-0163
 Decided by: owner (запрошення з секретом), architect (форма механізму)
-Spec: [Адміністрування прав](../architecture/rights-administration.md) «Запрошення й суд видавця»; [спека запрошень](../superpowers/specs/2026-11-30-invitations-design.md); спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §7; [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §6.16
+Spec: [Адміністрування прав](../architecture/rights-administration.md) «Запрошення й суд видавця»; [спека запрошень](../superpowers/specs/2026-11-30-invitations-design.md); спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §7
 
 ## Context
 
@@ -35,7 +35,7 @@ Spec: [Адміністрування прав](../architecture/rights-administr
 
 ## Consequences
 
-- Правило «створення тенанта — єдиний виняток із ⊆» стає «два названі винятки»; інваріант 12 П4 §6.16 переписано.
+- Правило «створення тенанта — єдиний виняток із ⊆» стає «два названі винятки»; інваріант 12 спеки П4 `13a014d4c:docs/superpowers/specs/2026-10-26-p4-runtime-design.md` §6.16 переписано.
 - SQL-підписка на `UPDATE` довідника членства виду з запрошеннями — помилка компілятора: прийняття пише від власника.
 - Генератори суду видачі параметризуються суб'єктом, виразом скоупу й джерелом покриття; SQL наявних одиниць не змінюється.
 - Хука «учасник прийняв» немає; подію несе журнал.

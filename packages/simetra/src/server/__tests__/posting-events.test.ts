@@ -135,7 +135,7 @@ const docCatalog = runtimeCatalogSchema.parse({
 })
 
 // Рядок так, як його дає проєкція джерела регістра: `jsonb_build_object`
-// колонок із `numeric`/`bigint` текстом (Рт1); `timestamptz` — у форматі
+// колонок із `numeric`/`bigint` текстом (ADR-0065); `timestamptz` — у форматі
 // `jsonb` сесії.
 const BALANCE_ROW = JSON.stringify({
   org_id: ORG,

@@ -370,9 +370,10 @@ describe("buildCarrierUnits", () => {
 
   it("carrier and effects function names of long tables with a common start do not collide", async () => {
     // Функція виведення носіїв бере ім'я тригера `derive`, а він іде спільним
-    // префіксом рядкових `BEFORE`-тригерів з хешем повної назви (спека П4 §6.8), як
-    // функції ефектів: у довгої основної таблиці й її ТЧ імена
-    // різні, тож компілятор не має колізії.
+    // префіксом рядкових `BEFORE`-тригерів з хешем повної назви
+    // (`docs/architecture/write-core.md` «Авторство й порядок
+    // `BEFORE`-тригерів»), як функції ефектів: у довгої основної таблиці й її
+    // ТЧ імена різні, тож компілятор не має колізії.
     const long = "c".repeat(60)
     const result = await compileRights(
       policyDomain({
@@ -403,7 +404,10 @@ const reads = (createFunction: string) =>
     .filter((s) => s.type === "execsql")
     .map(({ type, target, expressions }) => ({ type, target, expressions }))
 
-/** Дерево без `FOR SHARE`: ядро читає джерело без замка (спека П4 §6.7). */
+/**
+ * Дерево без `FOR SHARE`: ядро читає джерело без замка
+ * (`docs/architecture/write-core.md` «Право в ядрі»).
+ */
 function withoutLock<T>(value: T): T {
   return JSON.parse(
     JSON.stringify(value, (key, v: unknown) =>
@@ -434,7 +438,8 @@ describe("carrierCopyRead", () => {
           expectedFunction(
             "public.core",
             [
-              // `v_new` ядра — змінна `record` (ядро команд, спека П4 §6.7).
+              // `v_new` ядра — змінна `record` (ядро команд,
+              // `docs/architecture/write-core.md` «Право в ядрі»).
               "DECLARE",
               "  v_new record;",
               "BEGIN",

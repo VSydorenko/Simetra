@@ -643,7 +643,7 @@ const INCOMING_EVENTS = [
  * її долею. Id виду скоупу дає знімок «до»: колонка `scopeColumn` несе його
  * разом з id елемента.
  */
-function unitMapping(
+export function unitMapping(
   before: CompiledModel,
   objectId: string,
   tables: readonly RecordedTable[]

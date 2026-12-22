@@ -148,7 +148,10 @@ Centrifugo (рушій у пам'яті).
 
 Токени з'єднання й каналу видає лише host через порт `SignalTokens` за
 грантом `runtime.authorizeChannels`; строки — `SIGNAL_TOKEN_TTLS`
-(`packages/simetra/src/server/signals/tokens.ts`). Host кличе
+(`packages/simetra/src/server/signals/tokens.ts`). До бази `authorizeChannels`
+відмовляє `command.invalid`: каналів більше за `AUTHORIZE_CHANNELS_MAX` —
+`batch-too-large`, назва довша за `CENTRIFUGO_CHANNEL_MAX` байтів — `too-large` з
+індексом каналу в `path`. Host кличе
 `authorizeChannels` заново на кожне поновлення. Відкликане право перестає
 тримати підписку щонайпізніше через строк токена каналу плюс затримки
 закриття Centrifugo; сигнал прав користувача змушує клієнт перепідписатись

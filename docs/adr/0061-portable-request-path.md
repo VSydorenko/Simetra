@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-23
 Decided by: owner
-Spec: [спека профілів провайдера](../superpowers/specs/2026-10-23-provider-profiles-design.md) §2 (ПП7); [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р33); [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт17); [звіт спайку П0 (а)](../research/runtime/p0-a-host-spike-2026-11.md)
+Spec: [спека профілів провайдера](../superpowers/specs/2026-10-23-provider-profiles-design.md) §2 (ПП7); [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р33); [Команда сервера](../architecture/server-command.md) «Старт рантайму», «Після COMMIT»; [Транзакція сервера](../architecture/server-transaction.md) «Відомі обмеження»; [звіт спайку П0 (а)](../research/runtime/p0-a-host-spike-2026-11.md)
 
 ## Context
 
@@ -10,7 +10,7 @@ Spec: [спека профілів провайдера](../superpowers/specs/20
 
 ## Decision
 
-- Обов'язкові цілі host-а — контейнер (nitro `node-server`, еталонна ціль) і Vercel (Fluid compute). Cloudflare Workers — пізніша ціль, яку контракт T3 не закриває (Р33, ПП7, Рт17).
+- Обов'язкові цілі host-а — контейнер (nitro `node-server`, еталонна ціль) і Vercel (Fluid compute). Cloudflare Workers — пізніша ціль, яку контракт T3 не закриває (Р33, ПП7).
 - T3 не виконує I/O під час завантаження модуля, не читає файлів і змінних середовища. Каталог рантайму host передає об'єктом; `createCommandRuntime` можна викликати в обробнику запиту.
 - Порт `CommandDatabase` не припускає пулу на рівні модуля, тож адаптер «з'єднання на команду» додається без зміни порту.
 - Дії `afterCommit` T3 передає функції `defer`, яку дає host (`waitUntil` платформи); без `defer` `run` повертає результат після цих дій.
@@ -18,8 +18,8 @@ Spec: [спека профілів провайдера](../superpowers/specs/20
 
 ## Why
 
-- Непередана дія після відповіді губиться, коли платформа зупиняє інстанс (Рт17, ПП7).
-- Vercel повторно використовує інстанс, тож пул на рівні модуля там штатний (Рт17).
+- Непередана дія після відповіді губиться, коли платформа зупиняє інстанс (ПП7).
+- Vercel повторно використовує інстанс, тож пул на рівні модуля там штатний.
 - Спайк П0 (а): транзакція команди пройшла на `node-server` і на виході пресета Vercel, напряму й через пулер; у preview Vercel `waitUntil` виконав дію після відповіді (звіт спайку, таблиця критеріїв).
 
 ## Rejected

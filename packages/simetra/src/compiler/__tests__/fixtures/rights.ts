@@ -1402,7 +1402,9 @@ export const MEMBER_FOCUS = "focus"
 /**
  * `requiredMemberAttribute()` плюс масив `Ref` на скоуплений `Region` і
  * поліморфна пара `Region`/`Users` в `OrgMember`: посилання нового учасника,
- * для яких скоуп цілі звіряє перевірка рядка членства (спека П4 §6.6, §6.12),
+ * для яких скоуп цілі звіряє перевірка рядка членства
+ * (`docs/architecture/write-core.md` «Посилання»,
+ * `docs/architecture/rights-administration.md` «Id кореня й `creatorMember`»),
  * — одиничний не-масив тримає складений FK. Реквізити повторено цілком:
  * `withRoles` зливає файли лише на верхньому рівні ключів.
  */
@@ -1516,15 +1518,16 @@ function ticketAttributes(): Record<string, unknown>[] {
 }
 
 /**
- * Довідник ядра команд (спека П4 §6.6) поверх `policyDomain()`: `Task` домену —
- * документ, і його ядро команд теж генерується. `Ticket` — ієрархічний,
- * з автором, з носієм власності `assignee`, виміром `region`, прив'язкою до
- * контейнера `project`, поліморфним `subject` і масивом `watchers`; ТЧ
- * `checklist` посилається на `Region`, на сам `Ticket` (невидима ціль рядка
- * ТЧ під `TicketOwnWriter`) і поліморфно — `subject` (часткова зміна пари). Ролі запису мають `read` на тому самому обсязі,
- * що й запис: `read@any` змінив би видимість під замком рядка. Цілі посилань
- * відкриває окрема роль `TicketTargetsReader`. `TaskCommentOwnWriter` — носій
- * за шляхом `task.assignee`.
+ * Довідник ядра команд (`docs/architecture/write-core.md` «Функції ядра»)
+ * поверх `policyDomain()`: `Task` домену — документ, і його ядро команд теж
+ * генерується. `Ticket` — ієрархічний, з автором, з носієм власності
+ * `assignee`, виміром `region`, прив'язкою до контейнера `project`, поліморфним
+ * `subject` і масивом `watchers`; ТЧ `checklist` посилається на `Region`, на
+ * сам `Ticket` (невидима ціль рядка ТЧ під `TicketOwnWriter`) і поліморфно —
+ * `subject` (часткова зміна пари). Ролі запису мають `read` на тому самому
+ * обсязі, що й запис: `read@any` змінив би видимість під замком рядка. Цілі
+ * посилань відкриває окрема роль `TicketTargetsReader`. `TaskCommentOwnWriter`
+ * — носій за шляхом `task.assignee`.
  */
 export function commandCoreLayer(): Layer {
   const ticket = objects(["Catalog", "Ticket"])
@@ -1696,8 +1699,9 @@ export function ticketNoticeHandler(): HandlerFixture {
 
 /**
  * Підписка `beforeWrite` на `Ticket` з тілом обробника `body`: чи присвоює
- * тіло `parent_id`, вирішує `lockAlways` замка ієрархії (спека П4 §6.6). За
- * замовчуванням тіло присвоює батька.
+ * тіло `parent_id`, вирішує `lockAlways` замка ієрархії
+ * (`docs/architecture/write-core.md` «Ієрархія»). За замовчуванням тіло
+ * присвоює батька.
  */
 export function ticketParentHandler(
   body = "NEW.parent_id := NULL;"
@@ -1713,7 +1717,8 @@ export function ticketParentHandler(
 /**
  * Реквізит `moveTo` → `Ticket` і обробник `beforeWrite`, що переносить рядок
  * під `move_to` (присвоює `NEW.parent_id`), коли значення задане й інше:
- * зміна батька без ключа `parent_id` у команді (спека П4 §6.6).
+ * зміна батька без ключа `parent_id` у команді
+ * (`docs/architecture/write-core.md` «Ієрархія»).
  */
 export function ticketMoveToHandler(): HandlerFixture {
   return {
@@ -1935,9 +1940,9 @@ export function gaugeRichTextLayer(
 
 /**
  * `runtimeValuesLayer()` з реквізитами шапки `Gauge` для рівності CAS за
- * полями (спека П4 §6.6): `ratio` (`Integer`) і `raw` (`Json`) тест переводить
- * у `double precision` і `json` — типи прийнятої таблиці, яких логічні типи не
- * дають; `at` і `day` — дата й момент.
+ * полями (`docs/architecture/write-core.md` «Зміна шапки»): `ratio` (`Integer`)
+ * і `raw` (`Json`) тест переводить у `double precision` і `json` — типи
+ * прийнятої таблиці, яких логічні типи не дають; `at` і `day` — дата й момент.
  */
 export function gaugeCasLayer(): Layer {
   const layer = runtimeValuesLayer()
@@ -2122,15 +2127,16 @@ export const NOTE_LONG_WRITER_ID = uuid(6820)
 export const NOTE_LONG = "note_" + "a".repeat(55)
 
 /**
- * Довідник з носієм прав за автором (спека П4 §6.8) поверх `singleTenantRights`:
+ * Довідник з носієм прав за автором (`docs/architecture/write-core.md`
+ * «Авторство й порядок `BEFORE`-тригерів») поверх `singleTenantRights`:
  * «Користувачі» отримують реквізит `mentor`, а `Note` (`trackAuthor`, ТЧ
  * `lines`) — копію носія власності за шляхом `createdBy.mentor`, тож копія
  * виводиться з примушеного автора. Шлях через автора можливий лише в проєкті
  * без видів скоупу: «Користувачі» не скоуплені, а крок носія в проєкті зі
- * скоупом мусить лишатися в тенанті (`rights.carrier-cross-tenant`).
- * `long` — окремий файл і ідентичності з 60-байтною назвою таблиці: шари
- * зливаються за шляхом файлу. Глобальна роль `NoteWriter` — `read`,
- * `create`, `update` `@any`.
+ * скоупом мусить лишатися в тенанті (`rights.carrier-cross-tenant`). `long` —
+ * окремий файл і ідентичності з 60-байтною назвою таблиці: шари зливаються за
+ * шляхом файлу. Глобальна роль `NoteWriter` — `read`, `create`, `update`
+ * `@any`.
  */
 export function authorCarrier(
   variant: "short" | "long" = "short"
@@ -2194,8 +2200,9 @@ export const NOTE_OWN_CREATOR_ID = uuid(6830)
 /**
  * Глобальна роль `NoteOwnCreator` — `read` і `create` `@own` на `Note`
  * (носій `createdBy.mentor`), без права на «Користувачів»: копія носія під
- * командою береться з функції джерел авторства (спека П4 §6.7). Перевизначення
- * для `singleTenantRights` поряд з `authorCarrier()`.
+ * командою береться з функції джерел авторства (`docs/architecture/rights.md`
+ * «Копії носіїв»). Перевизначення для `singleTenantRights` поряд з
+ * `authorCarrier()`.
  */
 export function noteOwnCreator(): Record<string, Record<string, unknown>> {
   return {
@@ -3366,23 +3373,23 @@ export const COUNTRY_FILE = "catalogs/Country/Country.meta.json"
 export const COUNTRY_ID = uuid(8210)
 
 /**
- * Самообслуговування тенантів (спека П4 §6.13) поверх `withRoles`/`policyDomain`:
- * `Organization` з авторством і власністю `createdBy`; «кожен користувач»
- * `TenantFounder` створює корінь (`create@own`) і бачить власний профіль у
- * «Користувачах» — видима ціль `Ref` для кейсів перевірки посилань.
- * `TenantOwner` — творець кореня виду `org`; без `fullAccess` має рівно запис
- * кореня й учасників та адміністрування призначень. `TenantAuditor` має
- * `markDeletion` кореня, якого `TenantOwner` без `fullAccess` не має;
- * `TenantAdmin` лише адмініструє призначення, `TenantReader` лише читає корінь
- * (обидва ⊆ `TenantOwner`). `OrgMember` отримує поліморфний `Ref` і масив
- * `Ref` на нескоуплені цілі (`Users`, `Country`); `requiredMember` додає
- * обов'язковий `title` поруч із ними — композиція з `requiredMemberAttribute()`
- * перезаписала б реквізити `OrgMember` (шари зливаються поверхнево).
- * `memberRead: false` (лише разом із `fullAccess: false`) знімає з `TenantOwner`
- * грант на `OrgMember`: рядок членства творця невидимий йому й після гранту.
- * `memberRegions` додає `OrgMember` масив `Ref` і поліморфну пару на
- * скоуплений `Region`: цілі, чий скоуп звіряє перевірка рядка членства у
- * функції гранту.
+ * Самообслуговування тенантів (`docs/architecture/rights-administration.md`
+ * «Творець кореня») поверх `withRoles`/`policyDomain`: `Organization` з
+ * авторством і власністю `createdBy`; «кожен користувач» `TenantFounder`
+ * створює корінь (`create@own`) і бачить власний профіль у «Користувачах» —
+ * видима ціль `Ref` для кейсів перевірки посилань. `TenantOwner` — творець
+ * кореня виду `org`; без `fullAccess` має рівно запис кореня й учасників та
+ * адміністрування призначень. `TenantAuditor` має `markDeletion` кореня, якого
+ * `TenantOwner` без `fullAccess` не має; `TenantAdmin` лише адмініструє
+ * призначення, `TenantReader` лише читає корінь (обидва ⊆ `TenantOwner`).
+ * `OrgMember` отримує поліморфний `Ref` і масив `Ref` на нескоуплені цілі
+ * (`Users`, `Country`); `requiredMember` додає обов'язковий `title` поруч із
+ * ними — композиція з `requiredMemberAttribute()` перезаписала б реквізити
+ * `OrgMember` (шари зливаються поверхнево). `memberRead: false` (лише разом із
+ * `fullAccess: false`) знімає з `TenantOwner` грант на `OrgMember`: рядок
+ * членства творця невидимий йому й після гранту. `memberRegions` додає
+ * `OrgMember` масив `Ref` і поліморфну пару на скоуплений `Region`: цілі, чий
+ * скоуп звіряє перевірка рядка членства у функції гранту.
  */
 export function tenantSelfService(
   options: {
@@ -3515,9 +3522,10 @@ export function tenantSelfService(
 }
 
 /**
- * Вид `org` з коренем «Користувачі» і творцем кореня `TenantOwner` (спека П4
- * §6.13): рядок кореня створює провізія, а не команда, тож роль `rootCreator`
- * недосяжна — валідна модель без створення тенанта.
+ * Вид `org` з коренем «Користувачі» і творцем кореня `TenantOwner`
+ * (`docs/architecture/rights-administration.md` «Модель виду: творець чи
+ * оператор»): рядок кореня створює провізія, а не команда, тож роль
+ * `rootCreator` недосяжна — валідна модель без створення тенанта.
  */
 export function usersRootCreator(): Layer {
   return {
@@ -3547,14 +3555,15 @@ export const GLOBAL_FOUNDER_ID = uuid(8231)
 export const GLOBAL_FULL_ID = uuid(8232)
 
 /**
- * Модель оператора (спека П4 §6.13): другий вид скоупу `branch` без
- * `rootCreator` — корінь `Branch`, учасники `BranchMember`, власні довідники
- * прав і роль `BranchAdmin` з `fullAccess`. Глобальні ролі: `TenantOperator`
- * створює `Branch`, `GlobalFounder` — `Organization` (вид з творцем: творця
- * отримує й глобальний актор), `GlobalFull` має `fullAccess` без явного
- * гранту на корені, `GlobalAdmin` адмініструє глобальні призначення.
- * `GlobalAdmin` — той самий файл, що в `adminRoles()`: `fullAccess: false`
- * явно, тож шар поверх `adminRoles()` дає саме цю роль.
+ * Модель оператора (`docs/architecture/rights-administration.md` «Модель виду:
+ * творець чи оператор»): другий вид скоупу `branch` без `rootCreator` — корінь
+ * `Branch`, учасники `BranchMember`, власні довідники прав і роль `BranchAdmin`
+ * з `fullAccess`. Глобальні ролі: `TenantOperator` створює `Branch`,
+ * `GlobalFounder` — `Organization` (вид з творцем: творця отримує й глобальний
+ * актор), `GlobalFull` має `fullAccess` без явного гранту на корені,
+ * `GlobalAdmin` адмініструє глобальні призначення. `GlobalAdmin` — той самий
+ * файл, що в `adminRoles()`: `fullAccess: false` явно, тож шар поверх
+ * `adminRoles()` дає саме цю роль.
  */
 export function tenantOperator(): Layer {
   const branchKind = {
