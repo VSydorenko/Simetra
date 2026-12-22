@@ -85,6 +85,11 @@ caller: declare it in `<name>.functions.json` with the caller `user` and a
 `sql.definer-caller-unchecked`; on a function declared only for `command` or
 `anonymous` it is `sql.generated-grant`.
 
+A `check` names an object that has a rights contract, and a `CustomTable` has
+none. Make a function over adopted tables `SECURITY INVOKER`: the grants and
+policies of the login then apply. Or promote the table first. Do not name an
+unrelated object in `check`: it checks nothing.
+
 ### What the platform derives
 
 Do not write these grants: name the login in `TO` of the policy, and the
@@ -106,7 +111,7 @@ cluster-level objects belong to the operator.
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `plan.role-missing`              | A role that the desired SQL names does not exist on the target.  Run `simetra roles` for a provider API role; the operator script creates any other login. |
 | `sql.debt-grows`                 | The grant is outside the declared form: name the object with its schema, one of the objects and privileges in "What the project declares".           |
-| `sql.definer-caller-unchecked`   | The login may execute a `SECURITY DEFINER` function that names no check of its caller. Declare the function with the caller `user` and a `check`.   |
+| `sql.definer-caller-unchecked`   | The login may execute a `SECURITY DEFINER` function that names no check of its caller. Declare it with the caller `user` and a `check`; over a `CustomTable` make it `SECURITY INVOKER`. |
 | `sql.policy-helper-correlated`   | Reason `policyRoles`: the login is in `TO` of a policy but does not read the table of the policy function itself.                                  |
 | `sql.statement-not-allowed`      | `GRANT`/`REVOKE`/`COMMENT` on a database or another cluster-level object in a `.sql` file (detail `clusterObject`). Move `GRANT CONNECT` into the operator script. |
 | `engine.shadow-load-failed`      | No longer expected for a missing role: `plan.role-missing` comes before the shadow.                                                                 |
