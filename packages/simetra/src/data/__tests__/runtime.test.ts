@@ -1799,6 +1799,12 @@ describe("the stale mark of a register (client-command-batch §5.5)", () => {
     expect(h.onStaleClient.mock.calls).toEqual([[STOCK], [TASK], [HOURS]])
   })
 
+  it("a whole read refused with a UUID outside the catalog judges its parts", async () => {
+    const h = overRegisters()
+    await refuseWhole(h, [wirePage(stock.id), wireCard(task.id)], ID)
+    expect(h.onStaleClient.mock.calls).toEqual([[STOCK], [TASK]])
+  })
+
   it("a refused part with a UUID outside the catalog marks nothing", async () => {
     const h = overRegisters()
     await refuseParts(h, ID)
