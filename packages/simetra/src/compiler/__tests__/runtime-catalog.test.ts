@@ -374,7 +374,7 @@ describe("buildRuntimeCatalog", () => {
 
   // Заголовок показує інтерфейс, опис лишається каталогу інструментів агента.
   it("the client catalog carries the titles and no description", () => {
-    const client = buildClientCatalog(catalog)
+    const client = buildClientCatalog(catalog, model)
     const bulletin = client.objects.find((o) => o.name === "Bulletin")!
     const header = (name: string) =>
       bulletin.attributes.find((a) => a.name === name)!
@@ -447,7 +447,7 @@ describe("buildRuntimeCatalog", () => {
   })
 
   it("defaultValue: a literal and empty reach both catalogs; fill and no default stay out", () => {
-    const clientOf = buildClientCatalog(catalog)
+    const clientOf = buildClientCatalog(catalog, model)
     const clientAttribute = (name: string) =>
       clientOf.objects
         .find((o) => o.name === "Bulletin")!
@@ -602,7 +602,7 @@ describe("roles and rights sets of the catalog", () => {
     // й до появи поля (`kernelHash` об'єктів і розділи каталогу не залежать)
     expect(titled.model.hash).not.toBe(plain.model.hash)
     expect(plain.model.hash).toBe(plain.runtime.snapshotHash)
-    const client = buildClientCatalog(titled.runtime)
+    const client = buildClientCatalog(titled.runtime, titled.model)
     expect(client.roles).toEqual(titled.runtime.roles)
     expect(client.rightsSets).toEqual(titled.runtime.rightsSets)
     expect(runtimeCatalogSchema.parse(titled.runtime)).toBeDefined()
@@ -630,7 +630,9 @@ describe("roles and rights sets of the catalog", () => {
     const runtime = buildRuntimeCatalog(result.model!)
     expect(runtime.roles).toBeUndefined()
     expect(runtime.rightsSets).toBeUndefined()
-    expect(buildClientCatalog(runtime)).not.toHaveProperty("roles")
+    expect(buildClientCatalog(runtime, result.model!)).not.toHaveProperty(
+      "roles"
+    )
   })
 })
 
@@ -1269,11 +1271,11 @@ describe("buildRuntimeCatalog: copy", () => {
 
   it("a header and a tabular section copy carry copy: true in the runtime and client catalogs", () => {
     expect(copies(catalog)).toEqual(expected)
-    expect(copies(buildClientCatalog(catalog))).toEqual(expected)
+    expect(copies(buildClientCatalog(catalog, model))).toEqual(expected)
   })
 
   it("an ordinary attribute has no copy field", () => {
-    const client = buildClientCatalog(catalog)
+    const client = buildClientCatalog(catalog, model)
     const ordinary = [catalog, client]
       .flatMap((c) => [...headerAttributes(c), ...sectionAttributes(c)])
       .filter(([name]) => !expected.includes(name))
@@ -1847,16 +1849,19 @@ describe("buildRuntimeCatalog: rights contract", () => {
 // Сховище файлів довідника (ПГ-5 Р9): межа й типи доходять до обох каталогів.
 describe("buildRuntimeCatalog: storage", () => {
   const storage = { maxBytes: 2048, mediaTypes: ["application/pdf"] }
-  const withRegion = async (layer: Layer) => {
+  const modelWithRegion = async (layer: Layer) => {
     const { model: m, diagnostics } = await compileRights(
       policyDomain(writeRoles(), adminRoles(), commandCoreLayer(), layer)
     )
     expect(diagnostics).toEqual([])
-    return buildRuntimeCatalog(m!)
+    return m!
   }
+  const withRegion = async (layer: Layer) =>
+    buildRuntimeCatalog(await modelWithRegion(layer))
 
   it("is carried by the entry that declares it, in both catalogs, and only there", async () => {
-    const stored = await withRegion({ [REGION_FILE]: { storage } })
+    const storedModel = await modelWithRegion({ [REGION_FILE]: { storage } })
+    const stored = buildRuntimeCatalog(storedModel)
     const region = stored.objects.find((o) => o.name === "Region")
     expect(region?.storage).toEqual(storage)
     expect(runtimeCatalogSchema.safeParse(stored).success).toBe(true)
@@ -1864,8 +1869,9 @@ describe("buildRuntimeCatalog: storage", () => {
       expect(o, o.name).not.toHaveProperty("storage")
     }
     expect(
-      buildClientCatalog(stored).objects.find((o) => o.name === "Region")
-        ?.storage
+      buildClientCatalog(stored, storedModel).objects.find(
+        (o) => o.name === "Region"
+      )?.storage
     ).toEqual(storage)
   })
 
@@ -1960,7 +1966,7 @@ describe("buildRuntimeCatalog: conditional publicRead", () => {
   })
 
   it("the client catalog opens no conditional object", () => {
-    const client = buildClientCatalog(sink)
+    const client = buildClientCatalog(sink, sinkModel)
     for (const name of ["Partner", "Item"]) {
       const o = client.objects.find((c) => c.name === name)
       expect(o, name).toBeDefined()

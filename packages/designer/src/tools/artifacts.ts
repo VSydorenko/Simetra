@@ -27,7 +27,7 @@ export function compileArtifacts(model: CompiledModel): FileChange[] {
     },
     {
       path: "client-catalog.json",
-      content: `${JSON.stringify(buildClientCatalog(runtime), null, 2)}\n`,
+      content: `${JSON.stringify(buildClientCatalog(runtime, model), null, 2)}\n`,
     },
   ]
 }

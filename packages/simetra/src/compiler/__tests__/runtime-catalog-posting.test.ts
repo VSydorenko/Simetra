@@ -291,7 +291,7 @@ describe("розділ registers", () => {
   })
 
   it("клієнтський каталог несе спільну частину регістрів без імен функцій і без операцій проведення", () => {
-    const client = buildClientCatalog(catalog)
+    const client = buildClientCatalog(catalog, model)
     expect(clientCatalogSchema.safeParse(client).success).toBe(true)
     expect(client.registers?.map((r) => r.id)).toEqual([HOURS, TURNOVER])
     const json = JSON.stringify(client)

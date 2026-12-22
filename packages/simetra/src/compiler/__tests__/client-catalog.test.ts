@@ -58,21 +58,26 @@ async function compiled(
   return result.model!
 }
 
+const clientOf = (model: CompiledModel) =>
+  buildClientCatalog(buildRuntimeCatalog(model), model)
+
+let models: CompiledModel[]
 let runtimes: RuntimeCatalog[]
 let clients: ClientCatalog[]
 beforeAll(async () => {
-  runtimes = await Promise.all(
-    Object.entries(domains).map(async ([name, files]) =>
-      buildRuntimeCatalog(
-        await compiled(
-          files(),
-          // Фікстура проведення має вид скоупу без читача прав.
-          name === "registers" ? { allow: ["rights.scope-kind-unread"] } : {}
-        )
+  models = await Promise.all(
+    Object.entries(domains).map(([name, files]) =>
+      compiled(
+        files(),
+        // Фікстура проведення має вид скоупу без читача прав.
+        name === "registers" ? { allow: ["rights.scope-kind-unread"] } : {}
       )
     )
   )
-  clients = runtimes.map(buildClientCatalog)
+  runtimes = models.map(buildRuntimeCatalog)
+  clients = runtimes.map((runtime, i) =>
+    buildClientCatalog(runtime, models[i]!)
+  )
 })
 
 // Ключі, яких клієнт не бачить: їх знає лише ядро T3.
@@ -124,9 +129,7 @@ describe("buildClientCatalog", () => {
   })
 
   it("is deterministic across compilations", async () => {
-    const again = buildClientCatalog(
-      buildRuntimeCatalog(await compiled(domains.core()))
-    )
+    const again = clientOf(await compiled(domains.core()))
     expect(JSON.stringify(again)).toBe(JSON.stringify(clients[0]))
   })
 
@@ -135,10 +138,10 @@ describe("buildClientCatalog", () => {
     clients.forEach((client, index) => {
       expect(client.rightsSnapshot).toBe(runtimes[index]!.rightsSnapshot)
     })
-    const bare = buildClientCatalog({
-      ...runtimes[0]!,
-      rightsSnapshot: undefined,
-    })
+    const bare = buildClientCatalog(
+      { ...runtimes[0]!, rightsSnapshot: undefined },
+      models[0]!
+    )
     expect(bare).not.toHaveProperty("rightsSnapshot")
     expect(clientCatalogSchema.parse(bare)).toEqual(bare)
   })
@@ -265,9 +268,7 @@ describe("presentation of a client entry", () => {
       // Типове основне — найменування, а його немає: представлення немає.
       [MEMBER_FILE]: { numbering: { numberLength: 5 }, descriptionLength: 0 },
     })
-    const client = buildClientCatalog(
-      buildRuntimeCatalog(await compiled(files))
-    )
+    const client = clientOf(await compiled(files))
     const byName = (name: string) =>
       client.objects.find((o) => o.name === name)!
     expect(byName("Project").attributes.map((a) => a.name)).toContain(
@@ -316,8 +317,9 @@ describe("operationFacts of a client entry", () => {
         principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
       },
     })
-    const runtime = buildRuntimeCatalog(await compiled(files))
-    const client = buildClientCatalog(runtime)
+    const model = await compiled(files)
+    const runtime = buildRuntimeCatalog(model)
+    const client = buildClientCatalog(runtime, model)
     const platform = [
       "issueInvitation",
       "provisionPrincipal",

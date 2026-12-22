@@ -1,5 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import { buildClientCatalog, buildRuntimeCatalog } from "simetra/compiler"
+import {
+  buildClientCatalog,
+  buildRuntimeCatalog,
+  type CompiledModel,
+} from "simetra/compiler"
 import {
   catalogIndex,
   errorFromWire,
@@ -60,9 +64,10 @@ const HTTP: RequestOrigin = {
 // Хук будує каталог однією компіляцією домену політик із шаром проведення.
 const COMPILE_TIMEOUT = 60_000
 
+let model: CompiledModel
 let catalog: RuntimeCatalog
 beforeAll(async () => {
-  const { model, diagnostics } = await compileRights(
+  const { model: compiled, diagnostics } = await compileRights(
     policyDomain(
       writeRoles(),
       commandCoreLayer(),
@@ -71,7 +76,8 @@ beforeAll(async () => {
     )
   )
   expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
-  catalog = buildRuntimeCatalog(model!)
+  model = compiled!
+  catalog = buildRuntimeCatalog(model)
 }, COMPILE_TIMEOUT)
 
 const shortage = {
@@ -140,7 +146,7 @@ describe("shortage through the data handler", () => {
         key: { org_id: ORG, region_id: REGION, grade: "1.5" },
       },
     })
-    const client = buildClientCatalog(catalog)
+    const client = buildClientCatalog(catalog, model)
     expect(
       errorFromWire(
         catalogIndex(client.objects, client.registers),
@@ -194,9 +200,10 @@ describe("shortage of a register with a pair dimension", () => {
     key: { ...shortage.key, place: { type: "Document.Task", id: PLACE } },
   }
 
+  let pairModel: CompiledModel
   let pairCatalog: RuntimeCatalog
   beforeAll(async () => {
-    const { model, diagnostics } = await compileRights(
+    const { model: compiled, diagnostics } = await compileRights(
       policyDomain(
         writeRoles(),
         commandCoreLayer(),
@@ -205,7 +212,8 @@ describe("shortage of a register with a pair dimension", () => {
       )
     )
     expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
-    pairCatalog = buildRuntimeCatalog(model!)
+    pairModel = compiled!
+    pairCatalog = buildRuntimeCatalog(pairModel)
   }, COMPILE_TIMEOUT)
 
   it("accepts the full logical key, puts both pair columns on the wire, and the client index maps them back", async () => {
@@ -227,7 +235,7 @@ describe("shortage of a register with a pair dimension", () => {
         },
       },
     })
-    const client = buildClientCatalog(pairCatalog)
+    const client = buildClientCatalog(pairCatalog, pairModel)
     expect(
       errorFromWire(
         catalogIndex(client.objects, client.registers),

@@ -424,7 +424,7 @@ export function describeSignalReceiver(
       const journal: DataLogEntry[] = []
       let transport: SignalTransport | undefined
       const data = createDataRuntime({
-        catalog: buildClientCatalog(env.catalog),
+        catalog: buildClientCatalog(env.catalog, env.model),
         subject: person.session.sub,
         limits: LIMITS,
         log: (entry) => journal.push(entry),

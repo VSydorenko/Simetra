@@ -446,7 +446,7 @@ export function defineRightsPredicateCases(): void {
       ids = await seedSignals(client)
       await seedPredicates(client, ids)
       entries = documentEntries(
-        buildClientCatalog(buildRuntimeCatalog(model)).objects
+        buildClientCatalog(buildRuntimeCatalog(model), model).objects
       )
       snapshots.set(GUEST, GUEST_SNAPSHOT)
       for (const user of [...USERS, null]) {

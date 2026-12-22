@@ -52,8 +52,9 @@ async function indices(files: Map<string, string>) {
   const runtimeCatalog = buildRuntimeCatalog(model!)
   return {
     catalog: runtimeCatalog,
+    model: model!,
     runtime: catalogIndex(runtimeCatalog.objects),
-    client: catalogIndex(buildClientCatalog(runtimeCatalog).objects),
+    client: catalogIndex(buildClientCatalog(runtimeCatalog, model!).objects),
   }
 }
 
@@ -70,7 +71,7 @@ beforeAll(async () => {
       o.attributes.some((a) => a.pair !== undefined)
   )!
   expect(runtime).toBeDefined()
-  client = buildClientCatalog(runtimeCatalog).objects.find(
+  client = buildClientCatalog(runtimeCatalog, built.model).objects.find(
     (o) => o.id === runtime.id
   )!
 })

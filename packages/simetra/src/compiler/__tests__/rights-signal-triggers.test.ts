@@ -613,7 +613,10 @@ describe("adoptedFacts in the runtime and client catalogs", () => {
   // відхиляє, `include` на таке поле дає `data.include-not-ref` (T4).
   it("keeps a Ref whose target is not an object of the catalog", async () => {
     const result = await compileRights(adoptedSourcesDomain())
-    const client = buildClientCatalog(buildRuntimeCatalog(result.model!))
+    const client = buildClientCatalog(
+      buildRuntimeCatalog(result.model!),
+      result.model!
+    )
     const ids = new Set(client.objects.map((o) => o.id))
     const task = client.objects.find((o) => o.name === "Task")!
     const assignee = task.attributes.find((a) => a.name === "assignee")!
@@ -633,7 +636,7 @@ describe("adoptedFacts in the runtime and client catalogs", () => {
       membershipKinds: [ORG_KIND_ID],
       assignments: true,
     })
-    expect(buildClientCatalog(runtime).adoptedFacts).toEqual(
+    expect(buildClientCatalog(runtime, result.model!).adoptedFacts).toEqual(
       runtime.adoptedFacts
     )
   })
@@ -644,7 +647,7 @@ describe("adoptedFacts in the runtime and client catalogs", () => {
     const result = await compileRights(adoptedSourcesDomain())
     expectClean(result, { allow: ["rights.adopted-source-writes"] })
     const runtime = buildRuntimeCatalog(result.model!)
-    const client = buildClientCatalog(runtime)
+    const client = buildClientCatalog(runtime, result.model!)
     expect(runtimeCatalogSchema.parse(runtime).adoptedFacts).toEqual(
       runtime.adoptedFacts
     )

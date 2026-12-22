@@ -31,7 +31,7 @@ beforeAll(async () => {
   const { model, diagnostics } = await compileRights(files)
   expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
   runtime = buildRuntimeCatalog(model!)
-  client = buildClientCatalog(runtime)
+  client = buildClientCatalog(runtime, model!)
 })
 
 const modeOf = (c: RuntimeCatalog | ClientCatalog, name: string) =>

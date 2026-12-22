@@ -284,7 +284,7 @@ describe("the service mark", () => {
   })
 
   it("reaches the client catalog", () => {
-    const client = attributesByPath(buildClientCatalog(catalog))
+    const client = attributesByPath(buildClientCatalog(catalog, model))
     const services = [...attributesByPath(catalog)].filter(([, a]) => a.service)
     expect(services.length).toBeGreaterThan(0)
     for (const [path] of services) {
@@ -303,7 +303,7 @@ describe("the attribute id", () => {
         )
     )
     expect(standard.length).toBeGreaterThan(0)
-    for (const from of [catalog, buildClientCatalog(catalog)]) {
+    for (const from of [catalog, buildClientCatalog(catalog, model)]) {
       const all = [...attributesByPath(from)]
       const paths = (list: typeof all) => list.map(([path]) => path)
       const without = all.filter(([, a]) => a.id === undefined)
@@ -315,7 +315,7 @@ describe("the attribute id", () => {
   })
 
   it("is the same in the client catalog", () => {
-    const client = attributesByPath(buildClientCatalog(catalog))
+    const client = attributesByPath(buildClientCatalog(catalog, model))
     for (const [path, { id }] of attributesByPath(catalog)) {
       expect(client.get(path)?.id, path).toBe(id)
     }

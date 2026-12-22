@@ -433,7 +433,7 @@ describe("tool catalog", TOOL_PIPELINE, () => {
       changes.find((c) => c.path === "runtime-catalog.json")?.content
     ).toBe(`${JSON.stringify(runtime, null, 2)}\n`)
     expect(changes.find((c) => c.path === "client-catalog.json")?.content).toBe(
-      `${JSON.stringify(buildClientCatalog(runtime), null, 2)}\n`
+      `${JSON.stringify(buildClientCatalog(runtime, model!), null, 2)}\n`
     )
     expect(changes.every((c) => typeof c.content === "string")).toBe(true)
   })
