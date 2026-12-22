@@ -81,6 +81,7 @@ export {
   PUBLIC,
   defaultPrivilegeFacts,
   grantFacts,
+  granteeNames,
   type GrantFact,
 } from "./sql/grant-facts"
 export { guardArgsOf, type GuardArgs } from "./sql/guard-of"

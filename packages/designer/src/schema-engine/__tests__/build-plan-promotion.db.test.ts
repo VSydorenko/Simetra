@@ -523,10 +523,13 @@ describe.concurrent("buildPlan", () => {
         drift: `GRANT INSERT ON ${OLD} TO ${WRITERS}`,
       })
       expect(outcome.status).toBe("refused")
-      expect(params(outcome, "plan.promotion-drift")[0]).toMatchObject({
+      expect(params(outcome, "plan.promotion-drift")[0]).toEqual({
+        file: `plans/${COUNTERPARTY_ID}.promotion.json`,
         cause: "drift",
         sections: "acl",
         objects: "",
+        omitted: 0,
+        roles: "",
         elsewhere: "no",
       })
     })

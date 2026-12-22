@@ -37,7 +37,6 @@ import {
   project as projectFile,
   uuid,
 } from "../../../simetra/test/support"
-import { introspectInput } from "./database-tools.support"
 import { asSuperuser, inTarget, query } from "./support/db"
 
 /**
@@ -403,7 +402,8 @@ describe.concurrent("promotion lifecycle", () => {
       const dir = await projectWith({})
       const adopted = await call(
         "introspect",
-        introspectInput,
+        // Тека вже має файл проєкту: прийом його не переписує
+        { schemas: ["app"] },
         options(dir, migrator)
       )
       expect(errors(adopted), JSON.stringify(adopted.diagnostics)).toEqual([])

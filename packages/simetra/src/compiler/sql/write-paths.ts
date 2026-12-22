@@ -125,12 +125,26 @@ export function writePaths(
       grants,
       [...new Set([...apiRoles, ...named])]
     )
+    // Динамічний отримувач — інша роль, як і в прямому гранті (`grantPath`)
+    const dynamic = grants
+      .filter(
+        (f) =>
+          f.grant &&
+          f.keys.includes(key) &&
+          (f.privileges.length === 0 ||
+            f.privileges.some(
+              (p) => p.name === "all" || WRITE_PRIVILEGES.has(p.name)
+            ))
+      )
+      .flatMap((f) => f.dynamic)
     // ADP схеми ставить рушій перед вузлами схеми, тож порядок операторів не
     // має значення (`defaultPrivilegeEdges`).
     const fromAdp = adp.flatMap((f) =>
       f.write && f.schemas.includes(view.schema) ? f.grantees : []
     )
-    return [...new Set([...direct, ...fromAdp])].filter((r) => r !== owner)
+    return [...new Set([...direct, ...dynamic, ...fromAdp])].filter(
+      (r) => r !== owner
+    )
   }
   return units.flatMap((unit): WritePath[] => {
     switch (unit.class) {

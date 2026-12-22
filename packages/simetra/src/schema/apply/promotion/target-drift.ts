@@ -1,11 +1,17 @@
 import {
+  PUBLIC,
   defaultPrivilegeFacts,
-  grantFacts,
+  granteeNames,
   readSqlUnits,
   unitTargets,
+  type Node,
   type SqlParser,
 } from "simetra/compiler"
-import type { CatalogDifference, CatalogModel } from "simetra/model"
+import {
+  quoteIdent,
+  type CatalogDifference,
+  type CatalogModel,
+} from "simetra/model"
 import type { EngineDiagnostic } from "../../engine"
 import { applyDiagnostic } from "../diagnostic"
 import type { DriftVerdict } from "../drift"
@@ -53,35 +59,54 @@ export function promotionDriftRefusal(p: {
   const units = new Map(
     [...(p.applied?.units ?? []), ...p.live.units].map((u) => [u.identity, u])
   )
-  const own = (d: CatalogDifference): boolean =>
-    p.tables.some(({ schema, name }) => {
+  const statement = (path: string) => {
+    const unit = path.startsWith(UNIT)
+      ? units.get(path.slice(UNIT.length))
+      : undefined
+    if (unit === undefined) return undefined
+    const [read] = readSqlUnits(
+      [{ file: unit.identity, text: unit.sql, schema: "" }],
+      parse,
+      []
+    ).units
+    return { unit, read }
+  }
+  const own = (d: CatalogDifference): boolean => {
+    const found = statement(d.path)
+    // Типові привілеї схеми на `TABLES` діють і на таблиці одиниці в ній
+    const schemas =
+      found?.read === undefined
+        ? []
+        : defaultPrivilegeFacts([found.read])
+            .filter((f) => f.objtype === "OBJECT_TABLE")
+            .flatMap((f) => f.schemas)
+    return p.tables.some(({ schema, name }) => {
       const table = `tables.${schema}.${name}`
       if (d.path === table || d.path.startsWith(`${table}.`)) return true
-      const unit = d.path.startsWith(UNIT)
-        ? units.get(d.path.slice(UNIT.length))
-        : undefined
+      if (found === undefined) return false
+      const { unit } = found
       return (
-        unit !== undefined &&
+        schemas.includes(schema) ||
+        (unit.class === "replicaIdentity" &&
+          unit.schema === schema &&
+          unit.name === name) ||
         unitTargets(unit, parse).some(
-          // Типові привілеї схеми діють і на таблиці одиниці в ній
-          (t) =>
-            t.schema === schema && (t.object === name || t.kind === "schema")
+          (t) => t.kind === "table" && t.schema === schema && t.object === name
         )
       )
     })
+  }
   const roles = new Set(
     paths.filter(isGrant).flatMap((path) => {
-      const unit = units.get(path.slice(UNIT.length))
-      if (unit === undefined) return []
-      const read = readSqlUnits(
-        [{ file: unit.identity, text: unit.sql, schema: "" }],
-        parse,
-        []
-      ).units
-      return [
-        ...grantFacts(read, parse).flatMap((f) => [...f.roles]),
-        ...defaultPrivilegeFacts(read).flatMap((f) => [...f.grantees]),
-      ]
+      const tree = statement(path)?.read?.tree as
+        | {
+            GrantStmt?: { grantees?: Node[] }
+            AlterDefaultPrivilegesStmt?: { action?: { grantees?: Node[] } }
+          }
+        | undefined
+      return granteeNames(
+        (tree?.GrantStmt ?? tree?.AlterDefaultPrivilegesStmt?.action)?.grantees
+      ).map((role) => (role === PUBLIC ? role : quoteIdent(role)))
     })
   )
   return applyDiagnostic("plan.promotion-drift", "error", {

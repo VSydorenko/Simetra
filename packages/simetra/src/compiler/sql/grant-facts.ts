@@ -13,6 +13,8 @@ export interface GrantFact {
   optionOnly: boolean
   /** Отримувачі: `PUBLIC` чи ім'я ролі. */
   roles: ReadonlySet<string>
+  /** Динамічні отримувачі (`SESSION_USER`…): хто це, з файлів не видно. */
+  dynamic: readonly string[]
   /** Привілеї; порожньо — `ALL`. `columns` — лише на колонки. */
   privileges: readonly { name: string; columns: boolean }[]
 }
@@ -47,6 +49,13 @@ export function grantFacts(
                 ? [spec.rolename]
                 : []
           )
+        ),
+        dynamic: (stmt.grantees ?? []).flatMap(({ RoleSpec: spec }) =>
+          spec?.roletype === undefined ||
+          spec.roletype === "ROLESPEC_PUBLIC" ||
+          spec.roletype === "ROLESPEC_CSTRING"
+            ? []
+            : [spec.roletype.replace("ROLESPEC_", "")]
         ),
         privileges: (stmt.privileges ?? []).map(({ AccessPriv: priv }) => ({
           name: priv?.priv_name ?? "all",

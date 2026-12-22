@@ -512,6 +512,11 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO simetra_us
       "GRANT INSERT ON app.counterparties TO simetra_user;",
       "simetra_user",
     ],
+    [
+      "a view of the owner granted to the session role",
+      "CREATE VIEW app.cp_v AS SELECT id, name FROM app.counterparties;\nGRANT UPDATE ON TABLE app.cp_v TO SESSION_USER;",
+      "SESSION_USER",
+    ],
     // `FOR ROLE` умовою не є: застосовувати може й інший мігратор, а його
     // привілеї витяг явним грантом таблиці не пише (ADR-0193)
     [

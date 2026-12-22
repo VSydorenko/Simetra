@@ -87,4 +87,77 @@ describe("promotionDriftRefusal", () => {
       elsewhere: "no",
     })
   })
+
+  const unit = (
+    cls: CatalogModel["units"][number]["class"],
+    identity: string,
+    sql: string,
+    name = ""
+  ) => ({ class: cls, identity, schema: name === "" ? "" : "app", name, sql })
+
+  // Відмова не сміє казати неправду: чия різниця і які ролі названо
+  it.each([
+    {
+      name: "a function that shares the name of the table",
+      unit: unit(
+        "grant",
+        "grant:grant:function:app.t1():reader:execute",
+        "GRANT EXECUTE ON FUNCTION app.t1() TO reader;"
+      ),
+      expected: { elsewhere: "yes", roles: "reader" },
+    },
+    {
+      name: "default privileges on sequences",
+      unit: unit(
+        "defaultPrivileges",
+        "defaultPrivileges:x",
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT USAGE ON SEQUENCES TO reader;"
+      ),
+      expected: { elsewhere: "yes", roles: "reader" },
+    },
+    {
+      name: "default privileges on tables",
+      unit: unit(
+        "defaultPrivileges",
+        "defaultPrivileges:y",
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT INSERT ON TABLES TO writer;"
+      ),
+      expected: { elsewhere: "no", roles: "writer" },
+    },
+    {
+      name: "a grant on a schema",
+      unit: unit(
+        "grant",
+        "grant:grant:schema:app:reader:usage",
+        "GRANT USAGE ON SCHEMA app TO reader;"
+      ),
+      expected: { elsewhere: "yes", roles: "reader" },
+    },
+    {
+      name: "a role whose name holds a comma",
+      unit: unit(
+        "grant",
+        'grant:grant:table:app.t1:"batch, etl":insert',
+        'GRANT INSERT ON TABLE app.t1 TO "batch, etl";'
+      ),
+      expected: { elsewhere: "no", roles: '"batch, etl"' },
+    },
+    {
+      name: "the replica identity of the table",
+      unit: unit(
+        "replicaIdentity",
+        "replicaIdentity:app.t1",
+        "ALTER TABLE app.t1 REPLICA IDENTITY FULL;",
+        "t1"
+      ),
+      expected: { elsewhere: "no", roles: "" },
+    },
+  ])("says the truth about $name", ({ unit: u, expected }) => {
+    expect(
+      refusal(
+        { differences: [difference(`units.${u.identity}`)] },
+        { ...EMPTY, units: [u] }
+      )!.params
+    ).toMatchObject(expected)
+  })
 })
