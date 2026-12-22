@@ -172,13 +172,13 @@ describe("interface command target", () => {
     expect(commandIssues({ standard: oneWay.name })).toEqual([])
   })
 
-  it("rejects a handler that is not a code name (Б7)", () => {
+  it("rejects a handler that is not a code name", () => {
     for (const handler of ["../x", "a/b", "a.b", "https://x", "Upper"]) {
       expect(commandIssues(command({ handler })), handler).not.toEqual([])
     }
   })
 
-  it("rejects an icon that is not an identifier (Б4)", () => {
+  it("rejects an icon that is not an identifier", () => {
     for (const icon of [
       "javascript:alert(1)",
       "https://x/i.svg",
@@ -259,7 +259,7 @@ describe("standard command mark", () => {
   })
 })
 
-describe("no rights of its own on a command (Б5)", () => {
+describe("no rights of its own on a command", () => {
   it("reports roles, allow and grant as unrecognized keys", () => {
     for (const key of ["roles", "allow", "grant"]) {
       const found = commandIssues(command({ action: "a", [key]: ["admin"] }))
