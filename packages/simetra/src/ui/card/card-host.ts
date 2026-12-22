@@ -18,7 +18,7 @@ import {
 import { useMessage, type MessageKey } from "../messages"
 import { useNavigation } from "../navigation"
 import { viewMarkers } from "../view-markers"
-import { stateMessageKey } from "../list/state-cell"
+import { stateMessageKey, UpdateRequiredLabel } from "../list/state-cell"
 import {
   useCardDraft,
   type CardDraft,
@@ -210,16 +210,14 @@ const ITEMS = {
     }),
   // Несумісний клієнт (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): запис не пройде, тож замість дії —
   // вимога оновити застосунок.
-  save: function Save({ card, draft }: ItemProps) {
-    const updateRequired = useMessage("app.updateRequired")
-    return card.isStale
-      ? createElement("span", { "data-app": "update-required" }, updateRequired)
+  save: ({ card, draft }: ItemProps) =>
+    card.isStale
+      ? createElement(UpdateRequiredLabel)
       : createElement(Button, {
           messageKey: "action.save",
           onClick: draft.save,
           disabled: !draft.canSave,
-        })
-  },
+        }),
   // Відмова без місця біля поля (`DataError` стану запису чи відмова без
   // `path`) — біля «Зберегти».
   saveError: ({ draft }: ItemProps) =>
