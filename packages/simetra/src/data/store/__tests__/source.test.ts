@@ -1983,4 +1983,58 @@ describe("CoreSource: the result part of a register page", () => {
       server.mock.calls.map(([wires]) => wires.map((wire) => wire.type))
     ).toEqual([["version"]])
   })
+
+  it("refuses a register marked while its part waits for the limiter, and sends the part of another register", async () => {
+    const hours = catalogEntryRegister({
+      id: "00000000-0000-4000-8000-0000000001a8",
+      name: "Hours",
+      kindLabel: "hours",
+    })
+    let release = () => {}
+    const busy = new Promise<void>((resolve) => (release = resolve))
+    const server = vi.fn(async (wires: readonly WireReadPart[]) => {
+      if (server.mock.calls.length === 1) await busy
+      return { epoch: EPOCH_A, items: wires.map(byType) }
+    })
+    const source = createCoreSource(
+      () => READS_ONLY_ADAPTER,
+      catalogIndex(OBJECTS, [stock, hours]),
+      createReadLimiter(1),
+      { run: READS_ONLY.run, read: server }
+    )
+    const stale = new Set<string>()
+    const options = {
+      sleep: () => Promise.resolve(),
+      staleObject: (name: string) => stale.has(name),
+    }
+    const first = source.read([{ type: "version" }], options)
+    const queued = source.read(
+      [
+        page,
+        {
+          type: "result",
+          query: { ...page.query, register: { ...STOCK, name: "Hours" } },
+        },
+      ],
+      options
+    )
+    await settle()
+    // Стан досягнуто: єдине місце зайняте, частини регістрів ще в черзі.
+    expect(server).toHaveBeenCalledTimes(1)
+    stale.add("AccumulationRegister.Stock")
+    release()
+    await first
+    const { items } = await queued
+    expect(items[0]).toStrictEqual({
+      ok: false,
+      error: { code: "command.stale-client", object: STOCK },
+    })
+    expect(items[1]).toMatchObject({ ok: true })
+    expect(
+      server.mock.calls
+        .slice(1)
+        .flatMap(([wires]) => wires)
+        .map((wire) => wire.type === "query" && wire.query)
+    ).toMatchObject([{ register: hours.id }])
+  })
 })

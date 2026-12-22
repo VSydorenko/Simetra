@@ -8,6 +8,7 @@ import {
   fieldInfoOf,
   filterCollator,
   type SignalTransport,
+  type VersionValue,
 } from "simetra/model"
 import type { DefectFlag } from "./defects"
 import { keyId, pairId, type Epochs, type PairBarrier } from "./epoch"
@@ -423,8 +424,9 @@ export interface CoreSession {
    * сумісності й контракт сесії»), whatever the cause of the refusal. On the
    * transition only: hides every row of the object and of its owners' sections
    * (`Writer.hide`), makes its views `isStale`, stops its reads, calls
-   * `onStaleClient(object)` once and asks for the version. A mark already set,
-   * or a closed core, does nothing.
+   * `onStaleClient(object)` once and asks for the version. A register is marked
+   * by its name in the same way; the store holds no rows of it to hide. A mark
+   * already set, a name outside the catalog or a closed core does nothing.
    */
   staleClient(object: ObjectName): void
   /**
@@ -821,7 +823,7 @@ export function createCore(options: {
   sortLanguage: string
   /** The `snapshotHash` of the client catalog: the first hash to compare with. */
   snapshotHash?: string
-  /** Host callback: once per object, on its transition to stale-client. */
+  /** Host callback: once per object or register, on its transition to stale-client. */
   onStaleClient?: (object: ObjectName) => void
   /** Initial `visible` (default `true`). */
   visible?: boolean
@@ -890,7 +892,7 @@ export function createCore(options: {
     overlay.mutationOf(object, key, e)
   )
   const dirtySections = new Map<ObjectName, Set<Key>>()
-  // Липка позначка «застарілий» об'єкта (ядро даних «Звірка сумісності й
+  // Липка позначка «застарілий» об'єкта чи регістра (ядро даних «Звірка сумісності й
   // контракт сесії»): її ставить кожна відмова `stale-client` і відповідь
   // `version`, знімає лише перезавантаження; `dirtyObjects` — об'єкти, чия
   // позначка змінилась у цьому commit.
@@ -956,7 +958,7 @@ export function createCore(options: {
       }
     },
     onVersion(version) {
-      if (session.token().valid) applyVersion(version.objects)
+      if (session.token().valid) applyVersion(version)
     },
     onRights: (item) => {
       const outcome = acceptRights(item)
@@ -2852,40 +2854,46 @@ export function createCore(options: {
   // читання чи запису. Позначка не знімається до перезавантаження: клієнт не
   // може перевірити права несумісного об'єкта, тож закриває його, а не показує.
   // Значення рядків і ТЧ їхніх власників ховає наявний `Writer.hide`; повернути
-  // їх може лише читання, а читань об'єкта більше немає (`source` вище).
-  const markStale = (scope: Scope, o: ObjectState): boolean => {
-    if (staleObjects.has(o.name)) return false
-    staleObjects.add(o.name)
-    dirtyObjects.add(o.name)
+  // їх може лише читання, а читань об'єкта більше немає (`source` вище). Рядків
+  // регістра сховище не тримає, тож ховати за його позначкою нічого.
+  const markStale = (scope: Scope, name: ObjectName): boolean => {
+    if (staleObjects.has(name)) return false
+    staleObjects.add(name)
+    dirtyObjects.add(name)
     // Строк перемикання епохи не перечитає несумісний об'єкт: `revalidate` у
     // ньому перевів би вигляди в `error` замість `isStale`.
-    scheduled.delete(o.name)
+    scheduled.delete(name)
     // Частини, що вже стоять у черзі збирача й обмежувача, не підуть: їх
     // відмовляє той самий предикат шлюзу на скиданні й на старті задачі.
     // Власник із рядками ТЧ може не мати шапки в сховищі (`disown`).
-    createWriter(writerContext, scope).hide(o.name, [
-      ...new Set([...o.rows.keys(), ...o.sections.owners()]),
-    ])
+    const o = objects.get(name)
+    if (o !== undefined)
+      createWriter(writerContext, scope).hide(name, [
+        ...new Set([...o.rows.keys(), ...o.sections.owners()]),
+      ])
     return true
   }
 
-  // Позначки за відповіддю `version`: об'єкт, якого сервер не знає, чи з
-  // іншим kernelHash, — застарілий; збіг хеша позначку НЕ знімає.
-  function applyVersion(objectsOfServer: Readonly<Record<string, string>>) {
+  // Позначки за відповіддю `version`: ціль каталогу (об'єкт чи регістр), якої
+  // сервер не знає, чи з іншим хешем, — застаріла; збіг хеша позначку НЕ знімає.
+  function applyVersion(version: VersionValue) {
     const token = session.token()
     const turned: ObjectName[] = []
     session.commit(
       (scope) => {
         try {
-          for (const o of objects.values()) {
-            const stale = objectsOfServer[o.entry.id] !== o.entry.kernelHash
-            if (stale && markStale(scope, o)) turned.push(o.name)
+          for (const target of index.targetById.values()) {
+            const hashes = version[target.section]
+            // Значення без розділу про його цілі нічого не каже.
+            if (hashes === undefined) continue
+            const stale = hashes[target.id] !== target.versionHash
+            if (stale && markStale(scope, target.name)) turned.push(target.name)
             else if (
               !stale &&
               defects.has("stale-mark-lifts") &&
-              staleObjects.delete(o.name)
+              staleObjects.delete(target.name)
             )
-              dirtyObjects.add(o.name)
+              dirtyObjects.add(target.name)
           }
         } finally {
           ops.sweep(scope)
@@ -3153,14 +3161,13 @@ export function createCore(options: {
       }
     },
     staleClient(object) {
-      const o = objects.get(object)
-      if (o === undefined || gate.closed()) return
+      if (!index.targetByName.has(object) || gate.closed()) return
       const token = session.token()
       let turned = false
       session.commit(
         (scope) => {
           try {
-            turned = markStale(scope, o)
+            turned = markStale(scope, object)
           } finally {
             ops.sweep(scope)
           }
