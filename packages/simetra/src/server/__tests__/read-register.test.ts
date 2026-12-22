@@ -429,7 +429,7 @@ describe("groups of a register", () => {
         ` count(*) AS n, jsonb_build_object('qty', sum(t."qty")::text,` +
         ` 'line_number', sum(t."line_number")::text)::text AS sum` +
         ` ${MOVEMENTS} WHERE t."item_id" = $1::uuid` +
-        ` GROUP BY t."recorder_type", t."recorder_id", t."item_id" LIMIT $2`,
+        ` GROUP BY t."recorder_id", t."recorder_type", t."item_id" LIMIT $2`,
       params: [OTHER, "1001"],
       result: "groups",
     })

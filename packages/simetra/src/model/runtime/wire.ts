@@ -3,6 +3,7 @@ import type {
   CatalogEntryAttribute,
   CatalogEntrySection,
 } from "./catalog"
+import { columnsOf } from "./columns"
 import type { WireReadResult } from "./envelope"
 import type { ReadGroups } from "./read"
 import { isWithinType, normalDateTime } from "../schemas/value-type"
@@ -409,6 +410,36 @@ export function decodeRow(
   return Object.fromEntries(out)
 }
 
+// Набір колонок дорівнює запиту: група без однієї колонки ключа злилась би з
+// сусідньою, а зайва колонка означає, що сторони групують по-різному.
+function exactColumns(
+  raw: unknown,
+  columns: readonly string[],
+  name: string
+): Record<string, unknown> {
+  if (!isPlainObject(raw)) throw new WireDecodeError(name)
+  const wrong =
+    columns.find((c) => !own(raw, c)) ??
+    Object.keys(raw).find((c) => !columns.includes(c))
+  if (wrong !== undefined) throw new WireDecodeError(wrong)
+  return raw
+}
+
+/**
+ * Decodes a key: a record whose physical columns equal those of `attributes`.
+ * Unlike {@link decodeValues} it refuses a missing or extra column and an
+ * enumeration label or pair target the catalog does not know. Throws
+ * {@link WireDecodeError}.
+ */
+export function decodeKey(
+  attributes: readonly CatalogEntryAttribute[],
+  raw: unknown
+): LogicalRow {
+  const key = exactColumns(raw, attributes.flatMap(columnsOf), "key")
+  // Суворо з обох боків: два ключі з новими мітками без поля стали б однаковими.
+  return decodeValues(attributes, key, { strict: true })
+}
+
 // ---------------------------------------------------------------- groups
 
 /** One group of {@link ReadGroups} by logical names. */
@@ -491,21 +522,6 @@ export function encodeGroup(
   return out
 }
 
-// Набір колонок дорівнює запиту: група без однієї колонки ключа злилась би з
-// сусідньою, а зайва колонка означає, що сторони групують по-різному.
-function exactColumns(
-  raw: unknown,
-  columns: readonly string[],
-  name: string
-): Record<string, unknown> {
-  if (!isPlainObject(raw)) throw new WireDecodeError(name)
-  const wrong =
-    columns.find((c) => !own(raw, c)) ??
-    Object.keys(raw).find((c) => !columns.includes(c))
-  if (wrong !== undefined) throw new WireDecodeError(wrong)
-  return raw
-}
-
 /**
  * Decodes one wire group into logical names, for a client response and a
  * database row alike. The physical columns of the key and of the sums equal
@@ -520,14 +536,8 @@ export function decodeGroup(
 ): ReadGroup {
   if (!isPlainObject(wire)) throw new WireDecodeError("groups")
   if (!isNonNegativeInteger(wire.count)) throw new WireDecodeError("count")
-  const columns = keys.flatMap((a) =>
-    a.pair === undefined ? [a.column] : [a.pair.typeColumn, a.column]
-  )
-  // Суворо з обох боків: дві групи з новими мітками без поля стали б однаковими.
   const out: ReadGroup = {
-    key: decodeValues(keys, exactColumns(wire.key, columns, "key"), {
-      strict: true,
-    }),
+    key: decodeKey(keys, wire.key),
     count: wire.count,
   }
   if (sums.length === 0) {

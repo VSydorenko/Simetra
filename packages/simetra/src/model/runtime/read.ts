@@ -247,10 +247,12 @@ const refineUnique = (
   ctx: z.RefinementCtx,
   at: (index: number) => (number | string)[]
 ): void => {
+  const seen = new Set<string>()
   names.forEach((name, i) => {
-    if (names.indexOf(name) !== i) {
+    if (seen.has(name)) {
       ctx.addIssue({ code: "custom", path: at(i), message: "repeated name" })
     }
+    seen.add(name)
   })
 }
 

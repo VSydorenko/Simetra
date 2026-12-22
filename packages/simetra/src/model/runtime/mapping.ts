@@ -41,6 +41,7 @@ import {
   WireDecodeError,
   WireEncodeError,
   decodeGroup,
+  decodeKey,
   decodeRow,
   decodeValues,
   encodeColumns,
@@ -732,23 +733,11 @@ function shortageFromWire(
   if (register === undefined || key === undefined || resource === undefined) {
     return undefined
   }
-  // Нестрогий декодер мовчки пропустив би зайву, відсутню чи невідому
-  // колонку: набір колонок ключа звіряється тут, значення — суворо.
-  const columns = key.flatMap((a) =>
-    a.pair === undefined ? [a.column] : [a.pair.typeColumn, a.column]
-  )
-  const names = Object.keys(wire.key)
-  if (
-    names.length !== columns.length ||
-    !columns.every((c) => Object.hasOwn(wire.key, c))
-  ) {
-    return undefined
-  }
   try {
     return {
       register: { kind: register.kind, name: register.name },
       resource: resource.name,
-      key: decodeValues(key, wire.key, { strict: true }),
+      key: decodeKey(key, wire.key),
     }
   } catch (error) {
     if (error instanceof WireDecodeError) return undefined

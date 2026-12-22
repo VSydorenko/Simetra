@@ -10,6 +10,7 @@ import {
   TABULAR_LINES_MAX,
   attributeGroupable,
   attributeSummable,
+  columnsOf,
   isPlainObject,
   jsonbBuildObject,
   rowWithoutSearch,
@@ -606,9 +607,7 @@ function groupsPlan(
             ({ column }) => `${literal(column)}, sum(t.${ident(column)})::text`
           )
         )}::text AS sum`
-  const grouped = keys.flatMap(({ column, pair }) =>
-    pair === undefined ? [column] : [pair.typeColumn, column]
-  )
+  const grouped = keys.flatMap(columnsOf)
   // Без `GROUP BY` порожня вибірка дає один рядок підсумку, а не жодного.
   const groupBy =
     grouped.length === 0

@@ -240,11 +240,10 @@ describe("fitParts, одна частина: без обрізання", () => {
   })
 })
 
-// Форми `groupBy` у схемі запиту ще немає, тож запит — приведенням.
-const groupsQuery = {
+const groupsQuery: WireReadQuery = {
   object: link.id,
   groupBy: [{ attribute: "code" }],
-} as unknown as WireReadQuery
+}
 const groupsOf = (bytes: number, n = 1): WireReadResult => ({
   groups: Array.from({ length: n }, (_, i) => ({
     key: { code: `${i}${"x".repeat(bytes)}` },

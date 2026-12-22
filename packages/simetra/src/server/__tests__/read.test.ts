@@ -1406,7 +1406,7 @@ describe("groups of an object", () => {
         ` count(*) AS n, jsonb_build_object('big_col', sum(t."big_col")::text,` +
         ` 'amount_col', sum(t."amount_col")::text)::text AS sum` +
         ` ${FROM_GROUPED} WHERE t."code_col" = $1::text` +
-        ` GROUP BY t."amount_col", t."subject_type", t."subject_col" LIMIT $2`,
+        ` GROUP BY t."amount_col", t."subject_col", t."subject_type" LIMIT $2`,
       params: ["A", "1001"],
     })
   })
