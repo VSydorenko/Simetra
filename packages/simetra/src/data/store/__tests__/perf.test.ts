@@ -17,9 +17,10 @@ import { OBJECTS, S, TASK, key, rankedTask, setup, watch } from "./core-support"
  * src/data/store/__tests__/perf` — без змінної файл пропускається: час
  * залежить від машини. Метод часу — `performance.now` навколо операції, 30
  * прогрівань, далі N повторів; звіт — медіана, p95 і максимум. Пам'ять —
- * сума `jsonBytes` рядків сховища (звіт спайку ядра §5) і збір сесії GC
- * (звіт спайку 4 §5): `--expose-gc` через `v8.setFlagsFromString` лише в
- * процесі цього файлу, без зміни конфігурації vitest для інших тестів.
+ * сума `jsonBytes` рядків сховища (звіт спайку ядра §5) і купа після GC;
+ * збирання закритої сесії перевіряє `runtime/__tests__/session-gc.test.ts`.
+ * `--expose-gc` — через `v8.setFlagsFromString` лише в процесі цього файлу,
+ * без зміни конфігурації vitest для інших тестів.
  */
 
 const PERF = process.env.CORE_PERF === "1"
@@ -152,7 +153,7 @@ describe.runIf(PERF)("core perf", () => {
     expect(result.p95).toBeLessThan(2)
   })
 
-  it("holds full 1 000 + keys 200 + 50 sections of 20 in bounded bytes, frees them all and is collected after close", async () => {
+  it("holds full 1 000 + keys 200 + 50 sections of 20 in bounded bytes and frees them all", async () => {
     setFlagsFromString("--expose-gc")
     const gc = runInNewContext("gc") as () => void
     // Кілька макрозадач: завершені ланцюжки обіцянок відпускають посилання.
@@ -182,10 +183,8 @@ describe.runIf(PERF)("core perf", () => {
     }
 
     const base = await heap()
-    let ref: WeakRef<CoreSession> | undefined
     const report = await (async () => {
       const { core, fake } = setup({ limits: { releaseDelayMs: 1 } })
-      ref = new WeakRef(core)
       for (let i = 0; i < 1_000; i++) fake.insert(TASK, values(i))
       for (let i = 0; i < 50; i++) {
         fake.setLines(
@@ -249,9 +248,5 @@ describe.runIf(PERF)("core perf", () => {
       lines: 0,
     })
     expect(report.violations).toEqual([])
-    expect(
-      ref?.deref(),
-      "the session is collected after close()"
-    ).toBeUndefined()
   }, 60_000)
 })
