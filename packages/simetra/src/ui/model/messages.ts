@@ -54,7 +54,7 @@ export const en = {
     "Something went wrong on the server. Try again later or contact support.",
   "outcome.invitationInvalid":
     "This invitation is not valid. Ask for a new one.",
-  "outcome.alreadyMember": "This person is already a member.",
+  "outcome.alreadyMember": "This account is already a member.",
   "outcome.rateLimited": "Too many attempts. Wait a little and try again.",
   "outcome.invitationClosed":
     "This invitation is no longer open. Refresh to see its current state.",
@@ -124,7 +124,7 @@ export const uk: Record<MessageKey, string> = {
   "outcome.serverFault":
     "На сервері щось пішло не так. Спробуйте пізніше або зверніться до підтримки.",
   "outcome.invitationInvalid": "Запрошення недійсне. Попросіть нове.",
-  "outcome.alreadyMember": "Ця людина вже є учасником.",
+  "outcome.alreadyMember": "Цей обліковий запис уже є учасником.",
   "outcome.rateLimited": "Забагато спроб. Зачекайте трохи й спробуйте ще раз.",
   "outcome.invitationClosed":
     "Запрошення вже не чинне. Оновіть, щоб побачити його стан.",
