@@ -55,6 +55,7 @@ import {
   type NavigationAdapter,
 } from "../../navigation"
 import { pressEscape, stubDialog } from "../../__tests__/dialog-stub"
+import { installStyles } from "../../__tests__/stylesheet"
 import { CardHost } from "../card-host"
 import {
   useCardDraft,
@@ -270,6 +271,9 @@ const status = (c: HTMLElement) =>
 const storeAhead = (c: HTMLElement) =>
   c.querySelector('[data-status="status"] [data-hint="store-ahead"]')
     ?.textContent ?? null
+/** The refusal without a field: the band says it instead of the state name. */
+const reason = (c: HTMLElement) =>
+  c.querySelector('[data-status="security"] [data-save-error]')?.textContent
 const draftState = (c: HTMLElement) => card(c).getAttribute("data-draft")
 const versionOf = (o: Opened) => o.fake.row(TASK, K)!.version
 
@@ -396,6 +400,38 @@ const BLOCKERS: [string, (o: Opened) => Promise<void>][] = [
 const WRITES: MessageKey[] = ["action.save", "action.overwrite", "action.retry"]
 const enabledWrites = (c: HTMLElement) =>
   WRITES.filter((k) => button(c, k)?.disabled === false)
+
+/** A card whose tabular section is over the limit. */
+const tooLarge = (
+  at:
+    | { path: string; pathKind: "attribute" | "structural" }
+    | { path?: undefined; pathKind?: undefined },
+  values: Record<string, unknown> = {}
+) =>
+  opened({
+    before: async (_, fake) => void fake.edit(TASK, K, values),
+    adapter: (fake) => ({
+      capabilities: fake.adapter.capabilities,
+      async read(items) {
+        const answer = await fake.adapter.read(items)
+        return {
+          ...answer,
+          items: answer.items.map((item, i) =>
+            "tabularSection" in (items[i]!.query as object)
+              ? {
+                  ok: false as const,
+                  error: {
+                    code: "command.invalid" as const,
+                    reason: "tabular-too-large",
+                    ...at,
+                  },
+                }
+              : item
+          ),
+        }
+      },
+    }),
+  })
 
 describe("CardHost — показ", () => {
   // Маркери стану подання (спека «Споживач поза монорепо» §5.5)
@@ -586,8 +622,7 @@ describe("CardHost — показ", () => {
     // На місці значення — скелетон у слоті того самого розміру, що й редактор.
     const place = () =>
       slot(o.c, "notes").querySelector(".simetra-card__value")!
-    const sized =
-      "simetra-card__value simetra-card__value--long simetra-card__value--fixed"
+    const sized = "simetra-card__value simetra-card__value--long"
     expect(place().className).toBe(sized)
     expect(place().querySelector(".simetra-skeleton")).not.toBeNull()
     expect(slot(o.c, "notes").querySelector("[data-field]")).toBeNull()
@@ -682,35 +717,6 @@ describe("CardHost — показ", () => {
 
   // Вид шляху задає продюсер: ТЧ називає лише шлях `attribute`;
   // однойменний структурний шлях і чужа ТЧ таблицю не замінюють.
-  const tooLarge = (
-    at:
-      | { path: string; pathKind: "attribute" | "structural" }
-      | { path?: undefined; pathKind?: undefined }
-  ) =>
-    opened({
-      adapter: (fake) => ({
-        capabilities: fake.adapter.capabilities,
-        async read(items) {
-          const answer = await fake.adapter.read(items)
-          return {
-            ...answer,
-            items: answer.items.map((item, i) =>
-              "tabularSection" in (items[i]!.query as object)
-                ? {
-                    ok: false as const,
-                    error: {
-                      code: "command.invalid" as const,
-                      reason: "tabular-too-large",
-                      ...at,
-                    },
-                  }
-                : item
-            ),
-          }
-        },
-      }),
-    })
-
   it.each([
     ["шлях цієї ТЧ", { path: "lines", pathKind: "attribute" }],
     ["без шляху", {}],
@@ -830,7 +836,8 @@ describe("useCardDraft — запис", () => {
     expect(
       slot(o.c, "title").querySelector('[data-server="title"]')?.textContent
     ).toBe("theirs")
-    expect(status(o.c)).toBe(text("state.conflict"))
+    expect(status(o.c)).toBe("")
+    expect(reason(o.c)).toBe(text("outcome.conflict"))
     expect(button(o.c, "action.takeServer")).toBeDefined()
     // «Перезаписати» — нова база з поточного серверного рядка.
     click(o.c, "action.overwrite")
@@ -1087,7 +1094,8 @@ describe("useCardDraft — одна охорона запису: save, overwrite
     expect(
       slot(o.c, "title").querySelector('[data-server="title"]')?.textContent
     ).toBe("theirs")
-    expect(status(o.c)).toBe(text("state.conflict"))
+    expect(status(o.c)).toBe("")
+    expect(reason(o.c)).toBe(text("outcome.conflict"))
     expect(button(o.c, "action.overwrite")?.disabled).toBe(false)
     expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
     click(o.c, "action.overwrite")
@@ -1550,7 +1558,8 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
     const refusal = () => {
       expect(draftState(o.c)).toBe("conflict")
       // Чекати перечитування нічого: правок і бази в чернетки немає.
-      expect(status(o.c)).toBe(text("state.conflict"))
+      expect(status(o.c)).toBe("")
+      expect(reason(o.c)).toBe(text("outcome.conflict"))
       expect(button(o.c, "action.refreshCard")).toBeUndefined()
       expect(button(o.c, "action.overwrite")?.disabled).toBe(true)
       expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
@@ -1808,6 +1817,102 @@ describe("CardHost — стан, дії й фокус", () => {
         ?.textContent
     ).toBe(text("outcome.forbidden"))
     expect(document.activeElement).toBe(save)
+    // Причину вже каже смуга: «Не збережено» поруч її повторило б.
+    expect(status(o.c)).toBe("")
+  })
+
+  it("застарілість рядка видно й тоді, коли причину каже смуга", async () => {
+    const o = await opened()
+    await reach(o, "failed", "host")
+    await act(() => o.events.rowStale(TASK, K))
+    await flush()
+    expect(reason(o.c)).toBe(text("outcome.tryAgain"))
+    expect(status(o.c)).toBe(text("state.stale"))
+  })
+
+  it.each<[string, MessageKey, (o: Opened) => Promise<void>]>([
+    [
+      "hidden",
+      "state.hidden",
+      (o) => act(() => o.events.rightsNarrowed({ hold: true })),
+    ],
+    [
+      "removed",
+      "state.removed",
+      (o) => act(() => o.events.rowRemoved(TASK, K)),
+    ],
+    // Конфлікт запису поза карткою: власної відмови, а з нею й смуги, немає.
+    [
+      "conflict без власної відмови",
+      "state.conflict",
+      async (o) => {
+        seed(o.fake, 2, 2)
+        await reach(o, "conflict", "host")
+        o.reopen(key(2))
+        await flush()
+        o.reopen(K)
+        await flush()
+        type(o.c, "notes", "later")
+      },
+    ],
+  ])("%s — назва стану смугою", async (_, name, event) => {
+    const o = await opened()
+    expect(band(o.c)).toBeNull()
+    await event(o)
+    expect(status(o.c)).toBe(text(name))
+    expect(reason(o.c)).toBeUndefined()
+    expect(band(o.c)).toBe("warning")
+  })
+
+  it("картка лише для читання показує довге значення цілком", async () => {
+    const remove = installStyles("simetra-card__value")
+    try {
+      const title = "Довга назва ".repeat(8).trim()
+      const o = await tooLarge({}, { title })
+      const view = slot(o.c, "title").querySelector<HTMLElement>(
+        '[data-field="title"]'
+      )!
+      expect(input(o.c, "title")).toBeNull()
+      expect(view.textContent).toBe(title)
+      for (const node of [view, view.parentElement!]) {
+        // Значення переноситься, а не обрізається.
+        const { overflow, whiteSpace } = getComputedStyle(node)
+        expect(overflow).not.toBe("hidden")
+        expect(whiteSpace).not.toBe("nowrap")
+      }
+    } finally {
+      remove()
+    }
+  })
+
+  it("«Зараз на сервері» над лінивим полем — скелетон, доки значення не прийшло", async () => {
+    const o = await opened({
+      objects: [{ ...task, tabularSections: [] }, ...OBJECTS.slice(1)],
+    })
+    type(o.c, "notes", "mine")
+    o.wire.hold = true
+    click(o.c, "action.save")
+    await flush()
+    // Сигнал дочитує шапку без лінивого поля, а читання картки сервер тримає.
+    await act(() =>
+      o.events.fieldStale(TASK, K, { title: "theirs", notes: "their notes" })
+    )
+    act(() => o.wire.release())
+    await flush()
+    const place = () =>
+      slot(o.c, "notes").querySelector(".simetra-card__server")
+    // Шапку вже перечитано, ліниве поле ще ні.
+    expect(input(o.c, "title")?.value).toBe("theirs")
+    expect(draftState(o.c)).toBe("conflict")
+    expect(place()?.textContent).toContain(text("state.onServer"))
+    expect(place()?.querySelector(".simetra-skeleton")).not.toBeNull()
+    expect(o.c.querySelector('[data-server="notes"]')).toBeNull()
+    expect(o.c.innerHTML).not.toContain("body 1")
+    await act(() => o.events.release())
+    await flush()
+    expect(o.c.querySelector('[data-server="notes"]')?.textContent).toBe(
+      "their notes"
+    )
   })
 
   // Шлях може назвати реквізит, якого в картці немає: мовчати про відмову не

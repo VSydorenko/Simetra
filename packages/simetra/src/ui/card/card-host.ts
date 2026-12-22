@@ -92,9 +92,9 @@ function Field(props: {
   // Ліниве поле без ключа ще не прочитане: порожній редактор показав би
   // значення, якого ніхто не бачив (#1157). Прочитане `null` — значення.
   const unread = attribute.load === "lazy" && !Object.hasOwn(draft.values, name)
-  // Слот однієї висоти для контрола, показу й скелетона: зміна редагованості
-  // чи дочитування не рухає сусідів. Лише поле, яке редагованим не стане
-  // ніколи, показує довге значення цілком.
+  // Найменша висота слота однакова для контрола, показу й скелетона: зміна
+  // редагованості чи дочитування не рухає сусідів. Довге значення в показі
+  // переноситься: інакше картку лише для читання не прочитати до кінця.
   const box = (content: ReactElement) =>
     createElement(
       "div",
@@ -103,9 +103,6 @@ function Field(props: {
           "simetra-card__value",
           long ? "simetra-card__value--long" : "",
           editable || unread ? "" : "simetra-card__value--view",
-          attribute.update && isEditableType(attribute)
-            ? "simetra-card__value--fixed"
-            : "",
         ]
           .filter(Boolean)
           .join(" "),
@@ -170,11 +167,18 @@ function Field(props: {
             createElement(Text, { messageKey: "state.onServer" })
           ),
           " ",
-          createElement(
-            "span",
-            { "data-server": name },
-            createElement(FieldView, { attribute, value: shown.values[name] })
-          )
+          // Ліниве поле приходить пізніше за шапку: до того сховище тримає
+          // старе значення або нічого, а підпис обіцяє поточне.
+          shown.staleFields.includes(name) || !Object.hasOwn(shown.values, name)
+            ? createElement(Skeleton, { lines: 1 })
+            : createElement(
+                "span",
+                { "data-server": name },
+                createElement(FieldView, {
+                  attribute,
+                  value: shown.values[name],
+                })
+              )
         )
       : null
   )
@@ -405,6 +409,10 @@ function Status(
     row === undefined
       ? undefined
       : (unreadKey ?? stateMessageKey(state.label ?? row.state))
+  // Причину каже смуга відмови: назва стану поруч повторила б її.
+  const told =
+    refusal !== undefined &&
+    (key === "state.conflict" || key === "state.failed")
   // Смуга — для того, що чекає рішення людини чи замінило собою поля. Плинний
   // стан (збереження, застарілість, перечитування конфлікту) стоїть рядком
   // поруч із діями: смуга на мить зсунула б форму. Про конфлікт власного запису
@@ -445,7 +453,7 @@ function Status(
     note: createElement(
       Fragment,
       null,
-      key === undefined
+      key === undefined || told
         ? null
         : createElement("span", null, createElement(Text, { messageKey: key })),
       // Стан мутації старший за `stale` у назві, але факт застарілості рядка
@@ -530,7 +538,8 @@ function writerNumber(writer: DataWriter): number {
  * in a wide container. Leaving it with unsaved work asks the user. A `hidden` card shows no value
  * of the row or the draft; a purged or `removed` one drops the draft. Another
  * runtime, object or key is another card with a clean draft. Needs
- * `CatalogProvider`, `NavigationProvider` and `DataRuntimeProvider`.
+ * `CatalogProvider`, `NavigationProvider`, `DataRuntimeProvider` and the
+ * stylesheet `simetra/ui/styles.css`, the only owner of the sizes.
  */
 export function CardHost(props: CardHostProps): ReactElement {
   const { object, id } = props
