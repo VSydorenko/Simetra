@@ -12,6 +12,7 @@ export const en = {
   "state.stale": "May be out of date",
   "state.storeAhead":
     "The row has changed since you started editing. Saving will show a conflict.",
+  "state.onServer": "On the server now:",
   "state.hidden": "Access changed — values hidden, checking",
   "state.removed": "Row unavailable",
   "state.loading": "Loading…",
@@ -96,6 +97,7 @@ export const uk: Record<MessageKey, string> = {
   "state.stale": "Може бути застарілим",
   "state.storeAhead":
     "Рядок змінився, відколи почалась правка. Збереження покаже конфлікт.",
+  "state.onServer": "Зараз на сервері:",
   "state.hidden": "Доступ змінився — значення приховано, перевіряємо",
   "state.removed": "Рядок недоступний",
   "state.loading": "Завантаження…",

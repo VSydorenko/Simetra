@@ -67,6 +67,11 @@ export function isNumeric(attribute: CatalogEntryAttribute): boolean {
   return kind === "integer" || kind === "decimal"
 }
 
+/** Багаторядковий текст займає всю ширину картки. */
+export function isLongText(attribute: CatalogEntryAttribute): boolean {
+  return fieldKind(attribute) === "longText"
+}
+
 /** Whether the slice can edit the attribute at all; the rest is read-only. */
 export function isEditableType(attribute: CatalogEntryAttribute): boolean {
   const kind = fieldKind(attribute)

@@ -1,4 +1,13 @@
-import { createElement, Fragment, useMemo, type ReactElement } from "react"
+import {
+  createElement,
+  Fragment,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type ReactElement,
+  type RefObject,
+} from "react"
 import {
   useRow,
   useWriter,
@@ -13,23 +22,23 @@ import {
   FieldView,
   cardFields,
   isEditableType,
+  isLongText,
+  isNumeric,
   labelBy,
+  refPresentation,
   type FieldColumn,
 } from "../fields"
-import {
-  isTabularTooLarge,
-  offersReadRetry,
-  type MessageKey,
-} from "simetra/ui/model"
+import { isTabularTooLarge, type MessageKey } from "simetra/ui/model"
 import { useTexts } from "../messages"
+import { Button, type ButtonProps } from "../primitives/button"
 import { Field as FieldFrame } from "../primitives/field"
+import { HostStatus } from "../primitives/host-status"
+import { Notice } from "../primitives/notice"
+import { Skeleton } from "../primitives/skeleton"
 import { CopyCodeButton, RefusalText } from "../refusal"
+import { useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
-import {
-  stateMessageKey,
-  UpdateRequiredLabel,
-  type DisplayState,
-} from "../list/state-cell"
+import { stateMessageKey, type DisplayState } from "../list/state-cell"
 import {
   useCardDraft,
   type CardDraft,
@@ -60,38 +69,6 @@ function Text(props: { messageKey: MessageKey }) {
   return useTexts().message(props.messageKey)
 }
 
-function Button(props: {
-  messageKey: MessageKey
-  onClick(): void
-  disabled?: boolean
-}) {
-  return createElement(
-    "button",
-    { type: "button", onClick: props.onClick, disabled: props.disabled },
-    createElement(Text, { messageKey: props.messageKey })
-  )
-}
-
-/** The message of a state whose server row is still being read. */
-function unreadKey(draft: CardDraft): MessageKey | undefined {
-  const state: CardStateEntry = CARD_STATES[draft.state]
-  return draft.serverRead ? undefined : state.unreadKey
-}
-
-/** The status line of the card: which message the header state shows. */
-function statusKey(
-  card: UseRowResult,
-  draft: CardDraft
-): MessageKey | undefined {
-  if (card.status === "purged") return "state.purged"
-  const row = card.row
-  if (row === undefined)
-    return card.status === "loading" ? "state.loading" : undefined
-  const state: CardStateEntry = CARD_STATES[draft.state]
-  // Серверний рядок конфлікту ще читається: показуємо читання, не стару базу.
-  return unreadKey(draft) ?? stateMessageKey(state.label ?? row.state)
-}
-
 function Field(props: {
   object: string
   column: FieldColumn
@@ -111,9 +88,39 @@ function Field(props: {
     isEditableType(attribute)
   const value = draft.values[name]
   const error = draft.fieldErrors[name]
+  const long = isLongText(attribute)
+  // Ліниве поле без ключа ще не прочитане: порожній редактор показав би
+  // значення, якого ніхто не бачив (#1157). Прочитане `null` — значення.
+  const unread = attribute.load === "lazy" && !Object.hasOwn(draft.values, name)
+  // Слот однієї висоти для контрола, показу й скелетона: зміна редагованості
+  // чи дочитування не рухає сусідів. Лише поле, яке редагованим не стане
+  // ніколи, показує довге значення цілком.
+  const box = (content: ReactElement) =>
+    createElement(
+      "div",
+      {
+        className: [
+          "simetra-card__value",
+          long ? "simetra-card__value--long" : "",
+          editable || unread ? "" : "simetra-card__value--view",
+          attribute.update && isEditableType(attribute)
+            ? "simetra-card__value--fixed"
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        "data-numeric": isNumeric(attribute) ? "" : undefined,
+      },
+      content
+    )
   return createElement(
     "div",
-    { "data-field-slot": name },
+    {
+      "data-field-slot": name,
+      className: long
+        ? "simetra-card__field simetra-card__field--wide"
+        : "simetra-card__field",
+    },
     createElement(FieldFrame, {
       label: title(`catalog.${object}.${name}`, attribute.title, name),
       labelBy: labelBy(attribute),
@@ -123,18 +130,22 @@ function Field(props: {
           ? undefined
           : createElement(
               "span",
-              { role: "alert", "data-field-error": error.code },
+              { "data-field-error": error.code },
               createElement(RefusalText, { error })
             ),
-      children: editable
-        ? (control) =>
-            createElement(FieldEditor, {
-              ...control,
-              attribute,
-              value,
-              onChange: (next, codec) => draft.setValue(name, next, codec),
-            })
-        : createElement(FieldView, { attribute, value }),
+      children: unread
+        ? box(createElement(Skeleton, { lines: long ? 3 : 1 }))
+        : editable
+          ? (control) =>
+              box(
+                createElement(FieldEditor, {
+                  ...control,
+                  attribute,
+                  value,
+                  onChange: (next, codec) => draft.setValue(name, next, codec),
+                })
+              )
+          : box(createElement(FieldView, { attribute, value })),
     }),
     // Код — лише відмови запису: відмова кодека вводу на сервері не була.
     error !== undefined && error === draft.error
@@ -143,7 +154,7 @@ function Field(props: {
     shown.staleFields.includes(name)
       ? createElement(
           "span",
-          { "data-hint": "stale" },
+          { "data-hint": "stale", className: "simetra-card__hint" },
           createElement(Text, { messageKey: "state.stale" })
         )
       : null,
@@ -151,11 +162,38 @@ function Field(props: {
     // перечитаний, бо до того сховище показує базу користувача.
     draft.serverRead && draft.edited.has(name)
       ? createElement(
-          "span",
-          { "data-server": name },
-          createElement(FieldView, { attribute, value: shown.values[name] })
+          "div",
+          { className: "simetra-card__server" },
+          createElement(
+            "span",
+            { className: "simetra-card__server-label" },
+            createElement(Text, { messageKey: "state.onServer" })
+          ),
+          " ",
+          createElement(
+            "span",
+            { "data-server": name },
+            createElement(FieldView, { attribute, value: shown.values[name] })
+          )
         )
       : null
+  )
+}
+
+/**
+ * Whether the read error is about this section: over `TABULAR_LINES_MAX` the
+ * server does not cut the lines but refuses (P4-D spec §5.2).
+ */
+function isTooLarge(
+  error: UseRowResult["error"],
+  section: CatalogEntrySection
+): error is NonNullable<UseRowResult["error"]> & { reason?: string } {
+  return (
+    error !== undefined &&
+    isTabularTooLarge(error) &&
+    "path" in error &&
+    (error.path === undefined ||
+      (error.pathKind === "attribute" && error.path === section.name))
   )
 }
 
@@ -167,21 +205,29 @@ function Section(props: {
 }): ReactElement {
   const { object, section, data, card } = props
   const { title } = useTexts()
+  const headingId = useId()
+  const path = `catalog.${object}.${section.name}`
+  const heading = createElement(
+    "h2",
+    { id: headingId, className: "simetra-card__section-title" },
+    title(path, section.title, section.name)
+  )
   const error = card.error
-  // Понад `TABULAR_LINES_MAX` сервер не обрізає, а відмовляє (П4-D §5.2):
-  // таблиця показує причину, а не неповні рядки.
-  if (
-    error !== undefined &&
-    "reason" in error &&
-    isTabularTooLarge(error) &&
-    (error.path === undefined ||
-      (error.pathKind === "attribute" && error.path === section.name))
-  ) {
+  // Таблиця показує причину, а не неповні рядки.
+  if (isTooLarge(error, section)) {
     return createElement(
       "div",
-      { "data-section": section.name, "data-section-state": error.reason },
-      createElement(RefusalText, { error }),
-      createElement(CopyCodeButton, { code: error.code })
+      { className: "simetra-card__section" },
+      heading,
+      createElement(
+        "div",
+        { "data-section": section.name, "data-section-state": error.reason },
+        createElement(
+          Notice,
+          { tone: "warning", code: error.code },
+          createElement(RefusalText, { error })
+        )
+      )
     )
   }
   const lines = [...(data?.lines ?? [])].sort(
@@ -190,43 +236,57 @@ function Section(props: {
       Number(b.values[section.lineNumberName])
   )
   const columns = cardFields(section)
+  const cell = (column: FieldColumn) => ({
+    key: column.name,
+    "data-numeric": isNumeric(column.attribute) ? "" : undefined,
+  })
   return createElement(
-    "table",
-    { "data-section": section.name },
+    "div",
+    { className: "simetra-card__section" },
+    heading,
+    // Широка таблиця прокручується у своїй рамці, а не разом зі сторінкою.
     createElement(
-      "thead",
-      null,
+      "div",
+      { className: "simetra-card__table-box" },
       createElement(
-        "tr",
-        null,
-        ...columns.map((c) =>
+        "table",
+        {
+          "data-section": section.name,
+          "aria-labelledby": headingId,
+          className: "simetra-card__table",
+        },
+        createElement(
+          "thead",
+          null,
           createElement(
-            "th",
-            { key: c.name },
-            title(
-              `catalog.${object}.${section.name}.${c.name}`,
-              c.attribute.title,
-              c.name
+            "tr",
+            null,
+            ...columns.map((c) =>
+              createElement(
+                "th",
+                { ...cell(c), scope: "col" },
+                title(`${path}.${c.name}`, c.attribute.title, c.name)
+              )
             )
           )
-        )
-      )
-    ),
-    createElement(
-      "tbody",
-      null,
-      ...lines.map((line) =>
+        ),
         createElement(
-          "tr",
-          { key: line.key, "data-line-key": line.key },
-          ...columns.map((c) =>
+          "tbody",
+          null,
+          ...lines.map((line) =>
             createElement(
-              "td",
-              { key: c.name },
-              createElement(FieldView, {
-                attribute: c.attribute,
-                value: line.values[c.name],
-              })
+              "tr",
+              { key: line.key, "data-line-key": line.key },
+              ...columns.map((c) =>
+                createElement(
+                  "td",
+                  cell(c),
+                  createElement(FieldView, {
+                    attribute: c.attribute,
+                    value: line.values[c.name],
+                  })
+                )
+              )
             )
           )
         )
@@ -240,85 +300,42 @@ interface ItemProps {
   draft: CardDraft
 }
 
-// Пункти картки. Умови поза станом чернетки (`isStale`, `needsRefresh`,
-// `serverRead`, `canX`) — тут; який стан що показує, каже `CARD_STATES`.
+const item = (messageKey: MessageKey, props: ButtonProps) =>
+  createElement(Button, props, createElement(Text, { messageKey }))
+
+// Дії картки. Умови поза станом чернетки (`isStale`, `canX`) — тут; який стан
+// що показує, каже `CARD_STATES`.
 const ITEMS = {
-  reload: () =>
-    createElement(Button, {
-      messageKey: "action.reloadPage",
-      // Виняток безпеки скидає стан сторінки цілком (як і в списку).
-      onClick: () => window.location.reload(),
-    }),
-  // Несумісний клієнт (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): запис не пройде, тож замість дії —
-  // вимога оновити застосунок.
+  // Несумісний клієнт (`docs/architecture/client-data.md` «Звірка сумісності й
+  // контракт сесії») не пише: вимогу оновити застосунок каже стан хоста.
   save: ({ card, draft }: ItemProps) =>
     card.isStale
-      ? createElement(UpdateRequiredLabel)
-      : createElement(Button, {
-          messageKey: "action.save",
+      ? null
+      : item("action.save", {
+          variant: "primary",
+          busy: draft.state === "saving",
           onClick: draft.save,
           disabled: !draft.canSave,
         }),
-  // Відмова без місця біля поля (`DataError` стану запису чи відмова без
-  // `path`) — біля «Зберегти».
-  saveError: ({ draft }: ItemProps) =>
-    draft.error === undefined ||
-    Object.values(draft.fieldErrors).some((e) => e === draft.error)
-      ? null
-      : createElement(
-          Fragment,
-          null,
-          createElement(
-            "span",
-            { role: "alert", "data-save-error": draft.error.code },
-            createElement(RefusalText, { error: draft.error })
-          ),
-          createElement(CopyCodeButton, { code: draft.error.code })
-        ),
-  // Перечитування — не запис, тож охорона запису його не вимикає: так
-  // картка виходить і з `needsRefresh`, і з конфлікту, чиє перечитування
-  // не дійшло (П4-D §5.4).
-  refresh: ({ card, draft }: ItemProps) =>
-    card.needsRefresh || unreadKey(draft) !== undefined
-      ? createElement(Button, {
-          messageKey: "action.refreshCard",
-          onClick: card.refresh,
-        })
-      : null,
   // «Повторити» — лише `retry` ядра, без власних умов (ЗП-1).
   retry: ({ draft }: ItemProps) =>
-    draft.canRetry
-      ? createElement(Button, {
-          messageKey: "action.retry",
-          onClick: draft.retry,
-        })
-      : null,
+    draft.canRetry ? item("action.retry", { onClick: draft.retry }) : null,
   cancel: ({ draft }: ItemProps) =>
     draft.canCancel
-      ? createElement(Button, {
-          messageKey: "action.cancel",
-          onClick: draft.cancel,
-        })
+      ? item("action.cancel", { variant: "ghost", onClick: draft.cancel })
       : null,
   // «Взяти серверне» — те саме скидання чернетки й мутації, що й
   // «Скасувати»: поля повертаються до серверного рядка. Перечитування не
   // чекає: доти поля на мить показують стару базу.
   takeServer: ({ draft }: ItemProps) =>
-    createElement(Button, {
-      messageKey: "action.takeServer",
-      onClick: draft.cancel,
-    }),
+    item("action.takeServer", { onClick: draft.cancel }),
   overwrite: ({ draft }: ItemProps) =>
-    createElement(Button, {
-      messageKey: "action.overwrite",
+    item("action.overwrite", {
       onClick: draft.overwrite,
       disabled: !draft.canOverwrite,
     }),
   dismiss: ({ draft }: ItemProps) =>
-    createElement(Button, {
-      messageKey: "action.dismiss",
-      onClick: draft.dismiss,
-    }),
+    item("action.dismiss", { onClick: draft.dismiss }),
 }
 
 interface CardStateEntry {
@@ -330,46 +347,167 @@ interface CardStateEntry {
   readonly label?: DisplayState
   /** The status text while the server row of the state is still being read. */
   readonly unreadKey?: MessageKey
-  /**
-   * The items stand on their own, outside the card actions, even without a
-   * row.
-   */
-  readonly bare?: true
-  /** The items of the state, in DOM order. */
+  /** The actions of the state, in DOM order. */
   readonly items: readonly (keyof typeof ITEMS)[]
 }
 
 /** What a card shows in each draft state: a new state needs its row here. */
 export const CARD_STATES = {
-  idle: { items: ["save", "refresh", "cancel"] },
+  idle: { items: ["save", "cancel"] },
   // `label` називає картку й тоді, коли рядок показує іншу мутацію: відмова
   // запису поза карткою старша за власну спробу чернетки.
-  saving: { label: "pending", items: ["save", "refresh"] },
-  failed: {
-    label: "failed",
-    items: ["save", "saveError", "refresh", "retry", "cancel"],
-  },
+  saving: { label: "pending", items: ["save"] },
+  failed: { label: "failed", items: ["save", "retry", "cancel"] },
   conflict: {
     unreadKey: "state.refreshing",
-    items: ["save", "saveError", "refresh", "takeServer", "overwrite"],
+    items: ["save", "takeServer", "overwrite"],
   },
-  unknown: {
-    label: "unknown",
-    items: ["save", "saveError", "refresh", "dismiss"],
-  },
-  purged: { bare: true, items: ["reload"] },
-  hidden: { items: ["save", "refresh", "cancel"] },
+  unknown: { label: "unknown", items: ["save", "dismiss"] },
+  purged: { items: [] },
+  hidden: { items: ["save", "cancel"] },
 } satisfies Record<CardDraftState, CardStateEntry>
 
-function Actions({ card, draft }: ItemProps) {
-  const state: CardStateEntry = CARD_STATES[draft.state]
-  if (state.bare !== true && card.row === undefined) return null
-  const items = state.items.map((name) =>
-    createElement(ITEMS[name], { key: name, card, draft })
+function Actions(
+  props: ItemProps & { actionsRef: RefObject<HTMLDivElement | null> }
+) {
+  const { card, draft, actionsRef } = props
+  const { items }: CardStateEntry = CARD_STATES[draft.state]
+  if (card.row === undefined || items.length === 0) return null
+  return createElement(
+    "div",
+    {
+      ref: actionsRef,
+      "data-region": "card-actions",
+      className: "simetra-card__actions",
+    },
+    items.map((name) => createElement(ITEMS[name], { key: name, card, draft }))
   )
-  return state.bare === true
-    ? createElement(Fragment, null, items)
-    : createElement("div", { "data-region": "card-actions" }, items)
+}
+
+/**
+ * The read state of the card and the state of its draft: one component with
+ * the list, so the card passes only its own text, refresh and refusal.
+ */
+function Status(
+  props: ItemProps & {
+    entry: CatalogEntry
+    /** The refusal of the write that no field shows. */
+    refusal: CardDraft["error"]
+  }
+): ReactElement {
+  const { card, draft, entry, refusal } = props
+  const { row } = card
+  const { shown } = draft
+  const state: CardStateEntry = CARD_STATES[draft.state]
+  // Серверний рядок конфлікту ще читається: картка каже читання, не стару базу.
+  const unreadKey = draft.serverRead ? undefined : state.unreadKey
+  const key =
+    row === undefined
+      ? undefined
+      : (unreadKey ?? stateMessageKey(state.label ?? row.state))
+  // Смуга — для того, що чекає рішення людини чи замінило собою поля. Плинний
+  // стан (збереження, застарілість, перечитування конфлікту) стоїть рядком
+  // поруч із діями: смуга на мить зсунула б форму. Про конфлікт власного запису
+  // каже смуга його відмови.
+  const band =
+    card.needsRefresh ||
+    draft.storeAhead ||
+    row?.state === "hidden" ||
+    row?.state === "removed" ||
+    (key === "state.conflict" && refusal === undefined)
+  // Про завелику ТЧ каже сама таблиця, а про перечитування — текст: схований
+  // рядок і непрочитаний конфлікт уже кажуть, що дані перевіряються.
+  const view = {
+    ...card,
+    error: entry.tabularSections.some((s) => isTooLarge(card.error, s))
+      ? undefined
+      : card.error,
+    status:
+      card.status === "refreshing" &&
+      (row?.state === "hidden" || unreadKey !== undefined)
+        ? "ready"
+        : card.status,
+  } as const
+  const hint = (name: string, messageKey: MessageKey) =>
+    createElement(
+      "span",
+      { "data-hint": name },
+      createElement(Text, { messageKey })
+    )
+  return createElement(HostStatus, {
+    view,
+    refusal,
+    tone: band ? "warning" : undefined,
+    // Перечитування конфлікту, що впало, від того, що йде, ядро не відрізняє.
+    dataRefresh:
+      card.needsRefresh || unreadKey !== undefined
+        ? { label: "action.refreshCard", onClick: card.refresh }
+        : undefined,
+    note: createElement(
+      Fragment,
+      null,
+      key === undefined
+        ? null
+        : createElement("span", null, createElement(Text, { messageKey: key })),
+      // Стан мутації старший за `stale` у назві, але факт застарілості рядка
+      // показується підказкою поруч (`docs/architecture/page-hosts.md` «Стан →
+      // показ → дії»).
+      shown?.stale === true && key !== undefined && key !== "state.stale"
+        ? hint("stale", "state.stale")
+        : null,
+      // Рядок новіший за базу правки: база не рухається, тож збереження дасть
+      // `conflict`.
+      draft.storeAhead ? hint("store-ahead", "state.storeAhead") : null
+    ),
+  })
+}
+
+/**
+ * Puts the focus on the first field with a refusal after a refused save
+ * (visual language spec §5.10). Returns the draft whose writes the user starts.
+ */
+function useRefusalFocus(
+  draft: CardDraft,
+  root: RefObject<HTMLElement | null>,
+  actions: RefObject<HTMLElement | null>,
+  /** The first field with a refusal, when the write was refused by a field. */
+  refused: string | undefined
+): CardDraft {
+  // Лише запис, який почала людина в цій картці: відмова з журналу чи запису
+  // поза карткою фокуса не рухає.
+  const asked = useRef(false)
+  useLayoutEffect(() => {
+    if (!asked.current || draft.state === "saving") return
+    asked.current = false
+    if (refused === undefined) return
+    // Хто вже пише деінде, місця не втрачає. Сама картка — теж «фокус упав»:
+    // на неї він вертається, коли зникла натиснута дія.
+    const active = document.activeElement
+    if (
+      active !== null &&
+      active !== document.body &&
+      active !== root.current &&
+      actions.current?.contains(active) !== true
+    )
+      return
+    ;[
+      ...(root.current?.querySelectorAll<HTMLElement>("[data-field-slot]") ??
+        []),
+    ]
+      .find((slot) => slot.dataset.fieldSlot === refused)
+      ?.querySelector<HTMLElement>("[data-field]")
+      ?.focus()
+  })
+  const ask = (write: () => void) => () => {
+    asked.current = true
+    write()
+  }
+  return {
+    ...draft,
+    save: ask(draft.save),
+    overwrite: ask(draft.overwrite),
+    retry: ask(draft.retry),
+  }
 }
 
 // Номер рантайму для ключа картки: writer — один на рантайм, а WeakMap не
@@ -387,9 +525,10 @@ function writerNumber(writer: DataWriter): number {
 }
 
 /**
- * The standard card of an object (P4-D spec §5.2): the header fields in
- * catalog order with the card draft, and every tabular section
- * read-only. Leaving it with unsaved work asks the user. A `hidden` card shows no value
+ * The standard card of an object (P4-D spec §5.2): the title of the object with
+ * the presentation of the row, the header fields in catalog order with the card
+ * draft, and every tabular section read-only. The fields stand in two columns
+ * in a wide container. Leaving it with unsaved work asks the user. A `hidden` card shows no value
  * of the row or the draft; a purged or `removed` one drops the draft. Another
  * runtime, object or key is another card with a clean draft. Needs
  * `CatalogProvider`, `NavigationProvider` and `DataRuntimeProvider`.
@@ -411,23 +550,37 @@ function CardBody(props: CardHostProps): ReactElement {
   const card = useRow({ object, id, ...query })
   const draft = useCardDraft({ object, id, card })
   const exitQuestion = useExitQuestion(draft.atRisk, card.status === "purged")
-  const key = statusKey(card, draft)
+  const { title } = useTexts()
+  const headingId = useId()
   const row = card.row
   const shown = draft.shown
-  // Стан мутації старший за `stale` у назві, але факт застарілості рядка
-  // показується підказкою поруч (`docs/architecture/page-hosts.md` «Стан → показ → дії»).
-  // Понад межу рядків говорить сама таблиця, а не статус.
-  const readError =
-    card.status === "error" &&
-    card.error !== undefined &&
-    !isTabularTooLarge(card.error)
-      ? card.error
+  const { error, fieldErrors } = draft
+  const atField =
+    error !== undefined &&
+    fields.some(({ name }) => fieldErrors[name] === error)
+
+  const root = useRef<HTMLDivElement | null>(null)
+  const actions = useRef<HTMLDivElement | null>(null)
+  // Дія чи відкритий вибір зникли — фокус лишається в картці.
+  const onFocus = useReturnFocus(() => () => [root.current])
+  const written = useRefusalFocus(
+    draft,
+    root,
+    actions,
+    atField
+      ? fields.find(({ name }) => fieldErrors[name] !== undefined)?.name
       : undefined
-  const staleHint =
-    shown?.stale === true && key !== undefined && key !== "state.stale"
+  )
   return createElement(
     "div",
     {
+      ref: root,
+      role: "group",
+      "aria-labelledby": headingId,
+      // Остання ціль фокусу, чий елемент зник.
+      tabIndex: -1,
+      className: "simetra-card",
+      onFocus,
       "data-region": "card",
       "data-object": object,
       "data-key": id,
@@ -436,71 +589,45 @@ function CardBody(props: CardHostProps): ReactElement {
       ...viewMarkers(card.status, row === undefined ? [] : [row]),
     },
     createElement(
-      "div",
-      { "data-region": "card-status" },
-      // Живі регіони стоять у DOM завжди (як і в панелі списку).
+      "h1",
+      { id: headingId, className: "simetra-card__heading" },
       createElement(
         "span",
-        { "aria-live": "polite", "data-card": "status" },
-        key === undefined || key === "state.purged"
-          ? null
-          : createElement(Text, { messageKey: key }),
-        staleHint
-          ? createElement(
-              "span",
-              { "data-hint": "stale" },
-              createElement(Text, { messageKey: "state.stale" })
-            )
-          : null,
-        // Рядок новіший за базу правки: база не рухається, тож збереження
-        // дасть `conflict`.
-        draft.storeAhead
-          ? createElement(
-              "span",
-              { "data-hint": "store-ahead" },
-              createElement(Text, { messageKey: "state.storeAhead" })
-            )
-          : null,
-        readError !== undefined
-          ? createElement(
-              "span",
-              { "data-error": readError.code },
-              createElement(RefusalText, { error: readError })
-            )
-          : null
+        { className: "simetra-card__object" },
+        title(`catalog.${object}`, entry.title, entry.name)
       ),
-      // Кнопка стоїть поза живим регіоном: оголошується лише текст.
-      readError !== undefined
-        ? createElement(CopyCodeButton, { code: readError.code })
-        : null,
-      // Помилка першого завантаження не має рядка, тож `Actions` порожні:
-      // повтор стоїть у статусі, як у панелі списку.
-      // Несумісний клієнт нічого не читає (stale-object): повтор був би
-      // мертвою кнопкою.
-      offersReadRetry(card)
-        ? createElement(Button, {
-            messageKey: "action.retry",
-            onClick: card.refresh,
-          })
-        : null,
+      " ",
+      // Представлення — значення рядка, тож лише з `shown`: `refPresentation`
+      // схованого рядка дала б його ключ, а закритого вигляду — значення.
       createElement(
         "span",
-        {
-          "aria-live": "assertive",
-          "data-card": "security",
-          "data-reason": card.status === "purged" ? card.reason : undefined,
-        },
-        key === "state.purged" ? createElement(Text, { messageKey: key }) : null
+        { className: "simetra-card__name" },
+        shown === undefined ? null : refPresentation(shown, entry)
       )
     ),
+    createElement(
+      "div",
+      { "data-region": "card-status", className: "simetra-card__bar" },
+      createElement(Status, {
+        card,
+        draft,
+        entry,
+        refusal: atField ? undefined : error,
+      }),
+      createElement(Actions, { card, draft: written, actionsRef: actions })
+    ),
     row === undefined && card.status === "loading"
-      ? createElement("div", { "data-loading": "card" })
+      ? createElement(
+          "div",
+          { "data-loading": "card", className: "simetra-card__loading" },
+          createElement(Skeleton, { lines: 6 })
+        )
       : null,
     shown === undefined
       ? null
       : createElement(
           "div",
-          { "data-region": "card-header" },
+          { "data-region": "card-header", className: "simetra-card__fields" },
           ...fields.map((column) =>
             createElement(Field, {
               key: column.name,
@@ -512,7 +639,6 @@ function CardBody(props: CardHostProps): ReactElement {
             })
           )
         ),
-    createElement(Actions, { card, draft }),
     shown === undefined
       ? null
       : entry.tabularSections.map((section) =>

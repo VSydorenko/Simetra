@@ -251,12 +251,24 @@ const input = (c: HTMLElement, name: string) =>
   slot(c, name)?.querySelector<HTMLInputElement>(
     `input[data-field="${name}"], textarea[data-field="${name}"]`
   ) ?? null
-const button = (c: HTMLElement, k: MessageKey) =>
-  [...c.querySelectorAll("button")].find((b) => b.textContent === text(k))
+// Вимкнена кнопка лишається у фокусі (Р-492-11): `disabled` читається з
+// `aria-disabled`.
+const button = (c: HTMLElement, k: MessageKey) => {
+  const found = [...c.querySelectorAll("button")].find(
+    (b) => b.textContent === text(k)
+  )
+  return (
+    found &&
+    Object.defineProperty(found, "disabled", {
+      configurable: true,
+      get: () => found.getAttribute("aria-disabled") === "true",
+    })
+  )
+}
 const status = (c: HTMLElement) =>
-  c.querySelector('[data-card="status"]')?.textContent
+  c.querySelector('[data-status="status"]')?.textContent
 const storeAhead = (c: HTMLElement) =>
-  c.querySelector('[data-card="status"] [data-hint="store-ahead"]')
+  c.querySelector('[data-status="status"] [data-hint="store-ahead"]')
     ?.textContent ?? null
 const draftState = (c: HTMLElement) => card(c).getAttribute("data-draft")
 const versionOf = (o: Opened) => o.fake.row(TASK, K)!.version
@@ -571,7 +583,18 @@ describe("CardHost — показ", () => {
     expect(input(o.c, "title")?.value).toBe("t1")
     expect(slot(o.c, "notes")).not.toBeNull()
     expect(input(o.c, "notes")).toBeNull()
+    // На місці значення — скелетон у слоті того самого розміру, що й редактор.
+    const place = () =>
+      slot(o.c, "notes").querySelector(".simetra-card__value")!
+    const sized =
+      "simetra-card__value simetra-card__value--long simetra-card__value--fixed"
+    expect(place().className).toBe(sized)
+    expect(place().querySelector(".simetra-skeleton")).not.toBeNull()
+    expect(slot(o.c, "notes").querySelector("[data-field]")).toBeNull()
+    expect(o.c.querySelectorAll(".simetra-skeleton")).toHaveLength(1)
     await o.read()
+    expect(place().className).toBe(sized)
+    expect(o.c.querySelector(".simetra-skeleton")).toBeNull()
     expect(input(o.c, "notes")?.value).toBe("body 1")
     type(o.c, "notes", "mine")
     click(o.c, "action.save")
@@ -587,6 +610,15 @@ describe("CardHost — показ", () => {
     expect(input(o.c, "title")).toBeNull()
     type(o.c, "notes", "mine too")
     expect(input(o.c, "notes")?.value).toBe("mine too")
+  })
+
+  it("прочитане `null` лінивого поля — значення: редактор, а не скелетон", async () => {
+    const o = await openedFromList()
+    o.fake.edit(TASK, K, { notes: null })
+    expect(input(o.c, "notes")).toBeNull()
+    await o.read()
+    expect(input(o.c, "notes")?.value).toBe("")
+    expect(o.c.querySelector(".simetra-skeleton")).toBeNull()
   })
 
   it("застаріле поле закрите, свіже поле того самого рядка редаговане; «Зберегти» чекає дочитування", async () => {
@@ -684,6 +716,9 @@ describe("CardHost — показ", () => {
       text("outcome.tabularTooLarge") + text("action.copyCode")
     )
     expect(section.querySelector("tr")).toBeNull()
+    // Причину каже лише таблиця: у стані картки її немає вдруге.
+    expect(o.c.querySelector("[data-error]")).toBeNull()
+    expect(status(o.c)).toBe("")
   })
 
   it.each([
@@ -1092,7 +1127,7 @@ describe("useCardDraft — перечитування і відмова стан
   })
 
   // Відмова до журналу (`refused`): новий запис робить «Зберегти», «Повторити» немає.
-  it("журнал повний — код data.journal-full біля «Зберегти», правки лишаються; «Зберегти» шле ще раз, з відмовою кодека вимкнена", async () => {
+  it("журнал повний — код data.journal-full у наполегливому регіоні, правки лишаються; «Зберегти» шле ще раз, з відмовою кодека вимкнена", async () => {
     const o = await opened()
     type(o.c, "title", "mine")
     fillJournal(o)
@@ -1101,9 +1136,9 @@ describe("useCardDraft — перечитування і відмова стан
     await flush()
     expect(runs(o)).toHaveLength(sent)
     expect(draftState(o.c)).toBe("failed")
-    const actions = o.c.querySelector('[data-region="card-actions"]')!
+    const assertive = o.c.querySelector('[data-status="security"]')!
     expect(
-      actions
+      assertive
         .querySelector("[data-save-error]")
         ?.getAttribute("data-save-error")
     ).toBe("data.journal-full")
@@ -1160,7 +1195,7 @@ describe("useCardDraft — закриття, сховування, несумі�
     // Перший кадр після закриття — без значень чернетки й без блокування.
     expect(o.frames.slice(before).every((f) => !f.includes("mine"))).toBe(true)
     expect(o.blocks[blocked]).toBe(false)
-    const security = o.c.querySelector('[data-card="security"]')!
+    const security = o.c.querySelector('[data-status="security"]')!
     expect(security.textContent).toBe(text("state.purged"))
     expect(security.getAttribute("data-reason")).toBe("signed-out")
     expect(button(o.c, "action.reloadPage")).toBeDefined()
@@ -1607,6 +1642,210 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
   })
 })
 
+describe("CardHost — стан, дії й фокус", () => {
+  const primary = (c: HTMLElement) =>
+    [...c.querySelectorAll('[data-variant="primary"]')].map(
+      (b) => b.textContent
+    )
+  /** The tone of the band the polite region stands in; `null` — no band. */
+  const band = (c: HTMLElement) =>
+    c
+      .querySelector('[data-status="status"]')!
+      .closest(".simetra-notice")!
+      .getAttribute("data-tone")
+
+  const invalid = (path: string) =>
+    failedWrite({
+      code: "command.invalid",
+      path,
+      pathKind: "attribute",
+      fate: "not_applied",
+    })
+  /** A press of «Save» with the focus on it; the answer waits for `answer`. */
+  async function pressed(o: Opened) {
+    type(o.c, "title", "mine")
+    o.wire.hold = true
+    const save = button(o.c, "action.save")!
+    save.focus()
+    click(o.c, "action.save")
+    await flush()
+    expect(draftState(o.c)).toBe("saving")
+    expect(document.activeElement).toBe(save)
+    return {
+      save,
+      async answer(reply: ReturnType<typeof failedWrite>) {
+        o.wire.replies.push(reply)
+        act(() => o.wire.release())
+        await flush()
+        expect(draftState(o.c)).toBe("failed")
+      },
+    }
+  }
+
+  it("одна первинна дія — «Зберегти»; у роботі вона зайнята, а форма не зсунута смугою", async () => {
+    const o = await opened()
+    const { save } = await pressed(o)
+    expect(primary(o.c)).toEqual([text("action.save")])
+    expect(save.getAttribute("aria-busy")).toBe("true")
+    expect(status(o.c)).toBe(text("state.pending"))
+    expect(band(o.c)).toBeNull()
+    act(() => o.wire.release())
+    await flush()
+    expect(save.getAttribute("aria-busy")).toBeNull()
+  })
+
+  it("новіший рядок під час правки — смуга", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    expect(band(o.c)).toBeNull()
+    await foreignChange(o, { title: "theirs" })
+    expect(storeAhead(o.c)).toBe(text("state.storeAhead"))
+    expect(band(o.c)).toBe("warning")
+  })
+
+  it("помилка читання над зміненими даними — одна дія «Повторити», без «оновити»", async () => {
+    const { gate, adapter } = gated()
+    const o = await opened({ adapter })
+    await act(() => o.events.refreshNeeded(TASK, K))
+    expect(button(o.c, "action.refreshCard")).toBeDefined()
+    gate.failing = true
+    click(o.c, "action.refreshCard")
+    await flush()
+    expect(o.c.querySelector("[data-error]")).not.toBeNull()
+    expect(button(o.c, "action.retry")).toBeDefined()
+    expect(button(o.c, "action.refreshCard")).toBeUndefined()
+  })
+
+  it("«Повторити» запису не ховає «оновити»: це різні дії", async () => {
+    const o = await opened()
+    await reach(o, "failed", "host")
+    await act(() => o.events.refreshNeeded(TASK, K))
+    expect(button(o.c, "action.retry")).toBeDefined()
+    expect(button(o.c, "action.refreshCard")).toBeDefined()
+  })
+
+  it.each([
+    ["title", "input"],
+    // У вибору це кнопка, а не прихований input форми.
+    ["status", "[role=combobox]"],
+    ["notes", "textarea"],
+  ])(
+    "відмова поля %s — фокус на ньому, опис каже причину; власних регіонів поле не має",
+    async (name, control) => {
+      const o = await opened()
+      await (await pressed(o)).answer(invalid(name))
+      const field = slot(o.c, name).querySelector(control)!
+      expect(document.activeElement).toBe(field)
+      expect(field.getAttribute("aria-invalid")).toBe("true")
+      expect(field.getAttribute("aria-expanded")).not.toBe("true")
+      expect(
+        document.getElementById(field.getAttribute("aria-describedby")!)
+          ?.textContent
+      ).toBe(text("outcome.invalid"))
+      expect(o.c.querySelector("[data-save-error]")).toBeNull()
+      expect(o.c.querySelector("[role=alert]")).toBeNull()
+      expect(slot(o.c, name).querySelector("[aria-live]")).toBeNull()
+    }
+  )
+
+  it("фокус впав на body — теж на поле з відмовою", async () => {
+    const o = await opened()
+    const { save, answer } = await pressed(o)
+    save.blur()
+    expect(document.activeElement).toBe(document.body)
+    await answer(invalid("title"))
+    expect(document.activeElement).toBe(input(o.c, "title"))
+  })
+
+  it("відмов кілька — фокус на першому полі в порядку картки", async () => {
+    const o = await opened()
+    const { answer } = await pressed(o)
+    type(o.c, "title", "x".repeat(101))
+    await answer(invalid("notes"))
+    expect(document.activeElement).toBe(input(o.c, "title"))
+  })
+
+  it("фокус деінде — в іншому полі картки чи поза нею — лишається", async () => {
+    const outside = document.body.appendChild(document.createElement("input"))
+    try {
+      for (const elsewhere of [
+        (o: Opened) => input(o.c, "notes")!,
+        () => outside,
+      ]) {
+        const o = await opened()
+        const { answer } = await pressed(o)
+        elsewhere(o).focus()
+        await answer(invalid("title"))
+        expect(document.activeElement).toBe(elsewhere(o))
+        cleanup()
+      }
+    } finally {
+      outside.remove()
+    }
+  })
+
+  it("відмова без поля — у наполегливому регіоні, фокус лишається на «Зберегти»", async () => {
+    const o = await opened()
+    const { save, answer } = await pressed(o)
+    await answer(
+      failedWrite({ code: "command.forbidden", fate: "not_applied" })
+    )
+    expect(
+      o.c.querySelector('[data-status="security"] [data-save-error]')
+        ?.textContent
+    ).toBe(text("outcome.forbidden"))
+    expect(document.activeElement).toBe(save)
+  })
+
+  // Шлях може назвати реквізит, якого в картці немає: мовчати про відмову не
+  // можна.
+  it("відмова реквізиту, якого картка не показує, — у наполегливому регіоні", async () => {
+    const o = await opened()
+    await (await pressed(o)).answer(invalid("org"))
+    expect(
+      o.c.querySelector('[data-status="security"] [data-save-error]')
+    ).not.toBeNull()
+  })
+
+  it("відмова запису поза карткою фокуса не рухає", async () => {
+    const o = await opened()
+    o.wire.replies.push(invalid("title"))
+    act(
+      () =>
+        void writerOf(o.runtime).update(
+          TASK,
+          K,
+          { title: "other" },
+          { expectedVersion: versionOf(o) }
+        )
+    )
+    await flush()
+    expect(
+      slot(o.c, "title").querySelector("[data-field-error]")
+    ).not.toBeNull()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it("натиснута дія зникла — фокус на картці, а відмова поля веде його далі", async () => {
+    const o = await opened()
+    await reach(o, "failed", "host")
+    button(o.c, "action.retry")!.focus()
+    o.wire.hold = true
+    click(o.c, "action.retry")
+    await flush()
+    expect(button(o.c, "action.retry")).toBeUndefined()
+    expect(document.activeElement).toBe(card(o.c))
+    o.wire.replies.push(invalid("title"))
+    act(() => o.wire.release())
+    await flush()
+    expect(document.activeElement).toBe(input(o.c, "title"))
+    button(o.c, "action.cancel")!.focus()
+    click(o.c, "action.cancel")
+    expect(button(o.c, "action.cancel")).toBeUndefined()
+    expect(document.activeElement).toBe(card(o.c))
+  })
+})
+
 /** The code is nowhere a person reads: text, `title`, `aria-label`. */
 function expectNoCode(root: HTMLElement, code: string) {
   expect(root.textContent).not.toContain(code)
@@ -1797,11 +2036,17 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expect(label(own, "title")).toBe("Назва")
     expect(label(own, "notes")).toBe("notes")
     expect(headers(own)).toContain("Quantity")
+    const names = (o: Opened) =>
+      [...o.c.querySelectorAll("h1, h2")].map((h) => h.textContent)
+    // Представлення в записі каталогу немає, тож рядок називає його ключ.
+    expect(names(own)).toEqual([`Task ${K}`, "lines"])
     expect(button(own.c, "action.save")).toBeUndefined()
     expect(own.c.textContent).toContain(uk["action.save"])
     cleanup()
     const keys: Record<string, string> = {
+      [`catalog.${TASK}`]: "Задача",
       [`catalog.${TASK}.title`]: "Тема",
+      [`catalog.${TASK}.lines`]: "Рядки",
       [`catalog.${TASK}.lines.qty`]: "Штук",
     }
     const app = await opened({
@@ -1811,6 +2056,7 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expect(label(app, "title")).toBe("Тема")
     expect(label(app, "notes")).toBe("notes")
     expect(headers(app)).toContain("Штук")
+    expect(names(app)).toEqual([`Задача ${K}`, "Рядки"])
   })
 })
 

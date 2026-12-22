@@ -61,6 +61,7 @@ const objects = [
   {
     ...task,
     rights: catalogRights(),
+    presentation: { attribute: "title" },
     attributes: task.attributes.map((a) =>
       a.name === "status"
         ? {
@@ -75,6 +76,8 @@ const objects = [
   },
   ...OBJECTS.slice(1),
 ]
+/** The presentation of the row, which the heading shows. */
+const TITLE = "SecretTitle"
 /** What the select shows of the row: the value, its label and the item marked chosen. */
 const SECRETS = ["SecretName", "label-secret", 'aria-selected="true"']
 
@@ -118,7 +121,7 @@ const outside = (container: HTMLElement) =>
 async function opened() {
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
   seed(fake, 1, 1)
-  fake.edit(TASK, K, { status: "SecretName" })
+  fake.edit(TASK, K, { status: "SecretName", title: TITLE })
   const { runtime, catalog } = createTestRuntime({
     fake,
     catalog: testCatalog(objects),
@@ -167,6 +170,29 @@ type Opened = Awaited<ReturnType<typeof opened>>
 const state = (o: Opened) =>
   o.container.querySelector('[data-region="card"]')!.getAttribute("data-state")
 
+/** How a row leaves the card: the name, `data-state` after it, the event. */
+const ENDS: [string, string | null, (o: Opened) => Promise<void>][] = [
+  [
+    "hidden",
+    "hidden",
+    (o) => act(() => o.events.rightsNarrowed({ hold: true })),
+  ],
+  ["removed", "removed", (o) => act(() => o.events.rowRemoved(TASK, K))],
+  [
+    "purged",
+    null,
+    (o) => act(async () => o.holder.replace(undefined, "signed-out")),
+  ],
+  [
+    "purged над рядком synced",
+    "synced",
+    async (o) => {
+      patch.current = { status: "purged", reason: "signed-out" }
+      act(() => o.rerender())
+    },
+  ],
+]
+
 describe("CardHost — відкритий список вибору зникає разом із рядком", () => {
   // Контроль заглушки: звичайне закриття лишає список у документі.
   it("без події рядка список, що закривається, ще стоїть у body", async () => {
@@ -183,27 +209,7 @@ describe("CardHost — відкритий список вибору зникає
       expect(outside(o.container)).toContain(secret)
   })
 
-  it.each<[string, string | null, (o: Opened) => Promise<void>]>([
-    [
-      "hidden",
-      "hidden",
-      (o) => act(() => o.events.rightsNarrowed({ hold: true })),
-    ],
-    ["removed", "removed", (o) => act(() => o.events.rowRemoved(TASK, K))],
-    [
-      "purged",
-      null,
-      (o) => act(async () => o.holder.replace(undefined, "signed-out")),
-    ],
-    [
-      "purged над рядком synced",
-      "synced",
-      async (o) => {
-        patch.current = { status: "purged", reason: "signed-out" }
-        act(() => o.rerender())
-      },
-    ],
-  ])("%s — у жодному кадрі документа", async (_, row, event) => {
+  it.each(ENDS)("%s — у жодному кадрі документа", async (_, row, event) => {
     const o = await opened()
     expect(state(o)).toBe("synced")
     // Позитивний контроль: значення видно й поза хостом, і в прихованому input.
@@ -220,10 +226,53 @@ describe("CardHost — відкритий список вибору зникає
     for (const frame of frames) {
       for (const secret of SECRETS) expect(frame).not.toContain(secret)
       expect(frame).not.toContain('role="listbox"')
-      expect(frame).not.toContain("status=")
+      // Поле форми знімка: `data-status` розмітки — інше.
+      expect(frame).not.toMatch(/^status=/m)
     }
     expect(state(o)).toBe(row)
     // Список замикав прокрутку сторінки: без нього вона знову вільна.
     await waitFor(() => expect(document.body.style.overflow).toBe(""))
   })
+})
+
+describe("CardHost — заголовок не називає схованого рядка (І2)", () => {
+  const heading = (o: Opened) => o.container.querySelector("h1")!.textContent
+
+  it.each(ENDS)("%s — у жодному кадрі", async (_, row, event) => {
+    const o = await opened()
+    expect(heading(o)).toBe(`Task ${TITLE}`)
+    const before = o.frames.length
+    await event(o)
+    const frames = [...o.frames.slice(before), snapshot()]
+    expect(frames.length).toBeGreaterThan(1)
+    for (const frame of frames) {
+      expect(frame).not.toContain(TITLE)
+      const [h1] = /<h1.*?<\/h1>/s.exec(frame)!
+      // Ключ — запасний текст представлення, але схований рядок не має й його.
+      expect(h1).not.toContain(K)
+    }
+    expect(heading(o)).toBe("Task ")
+    expect(state(o)).toBe(row)
+  })
+})
+
+describe("CardHost — фокус відкритого списку, що зник із рядком", () => {
+  // Заміна рантайму дає нову картку: повертати фокус у ній нема кому.
+  it.each(ENDS.filter(([name]) => name !== "purged"))(
+    "%s — фокус на картці",
+    async (_, row, event) => {
+      const o = await opened()
+      // Base UI переводить фокус у список уже після відкриття.
+      await waitFor(() =>
+        expect(document.activeElement!.closest("[role=listbox]")).not.toBeNull()
+      )
+      const focused = document.activeElement!
+      await event(o)
+      expect(focused.isConnected).toBe(false)
+      expect(document.activeElement).toBe(
+        o.container.querySelector('[data-region="card"]')
+      )
+      expect(state(o)).toBe(row)
+    }
+  )
 })
