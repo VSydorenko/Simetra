@@ -120,7 +120,7 @@ function freshId(): string {
 export function project(overrides: Record<string, unknown> = {}) {
   return {
     name: "TestApp",
-    database: { provider: "supabase" },
+    database: { provider: "postgres" },
     ...overrides,
   }
 }
@@ -134,7 +134,7 @@ export const STUB_RUNTIME_CATALOG: RuntimeCatalog = {
   platformVersion: PLATFORM_VERSION,
   snapshotHash: "stub",
   scopeKinds: false,
-  provider: "supabase",
+  provider: "postgres",
   objects: [],
 }
 

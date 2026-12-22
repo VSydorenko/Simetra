@@ -205,7 +205,7 @@ export function kitchenSink(): Map<string, string> {
     // Основна мова даних (Р-B2-6) — не мова інтерфейсу `defaultLocale`.
     primaryDataLanguage: "uk",
     defaultSchema: "public",
-    database: { provider: "supabase" },
+    database: { provider: "postgres" },
     naming: { attributeCase: "camelCase" },
     timezone: "Europe/Kyiv",
     selfSignUp: true,
@@ -944,7 +944,7 @@ export function kitchenSink(): Map<string, string> {
   }
   const userDeleted = {
     ...subscriptionHeader("UserDeleted", "user_deleted"),
-    sources: [{ providerTable: "auth.users" }],
+    sources: [{ providerTable: "better_auth.user" }],
     event: "onDelete",
     handler: { name: "on_user_deleted" },
   }
