@@ -22,7 +22,6 @@ import {
   withRollback,
 } from "./connection"
 import { type PlanNode, planNodes } from "./explain-plan"
-import { testProvider } from "./profile"
 import {
   type Row,
   deploy,
@@ -349,7 +348,7 @@ describe("register virtual tables: EXECUTE", () => {
   // лише в одній (`sales_turnovers`).
   it("readers of the register tables execute the functions; PUBLIC and a role without read do not", async () => {
     await withRollback(async (client) => {
-      const model = await deploy(client, registersK4(testProvider()))
+      const model = await deploy(client, registersK4())
       const functions = virtualTableSignatures(model)
       expect(functions).toEqual(
         expect.arrayContaining([
@@ -358,7 +357,7 @@ describe("register virtual tables: EXECUTE", () => {
           "public.sales_turnovers(timestamp with time zone, timestamp with time zone)",
         ])
       )
-      const roles = PROVIDER_API_ROLES[testProvider()]
+      const roles = PROVIDER_API_ROLES
       const expected = [
         [roles.user, true],
         [PLATFORM_ROLES.command, true],
@@ -537,7 +536,7 @@ describe("register virtual tables: the functions are inlined", () => {
   // Мутація: `STRICT` у функції віртуальної таблиці.
   it("a plan over each virtual table has no Function Scan", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       for (const sql of [
         "SELECT * FROM public.stock_balance('2026-02-10T12:00:00Z', 'sale', 'a0000000-0000-4000-8000-000000000005', true)",
         "SELECT * FROM public.stock_balance_and_turnovers('2026-02-01', '2026-03-15')",
@@ -566,7 +565,7 @@ describe("register virtual tables: the functions are inlined", () => {
  * фікстуру не змінює.
  */
 function registersTypmod(): Map<string, string> {
-  const files = registersK4(testProvider())
+  const files = registersK4()
   const path = "accumulation-registers/Stock/Stock.meta.json"
   const stock = JSON.parse(files.get(path)!) as { dimensions: unknown[] }
   stock.dimensions.push(

@@ -42,7 +42,6 @@ import {
   testRoleName,
   withRollback,
 } from "./connection"
-import { testProvider } from "./profile"
 import { signUp } from "./auth"
 import {
   GUARDED_FILES,
@@ -79,7 +78,7 @@ async function deployed(
 const compiled = (entries: Record<string, unknown>) =>
   compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: testProvider() } }),
+      "project.meta.json": project(),
       "catalogs/Item/Item.meta.json": catalog("Item", { scope: "none" }),
       ...entries,
     })
@@ -93,7 +92,7 @@ const declaredF = (callers: string[]) =>
     }),
   })
 
-/** Ролі API стека: сервісної ролі на ньому немає. */
+/** Призначення ролей API. */
 const API_PURPOSES = ["user", "anonymous"] as const
 
 /** Код відмови чи `ok` виклику `sql` від ролі API призначення `purpose`. */
@@ -193,7 +192,7 @@ describe("EXECUTE of the call guard functions in Postgres", () => {
         client,
         await compiledPolicyDomain(GUARDED_FILES, [profileLayer()])
       )
-      await expectNoGuardExecute(client, testProvider())
+      await expectNoGuardExecute(client)
     })
   })
 })

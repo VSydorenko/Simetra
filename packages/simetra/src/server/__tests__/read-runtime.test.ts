@@ -51,15 +51,6 @@ import {
 } from "./harness"
 import { STOCK as REGISTER_STOCK, registerCatalog } from "./register-fixtures"
 
-// Профіль без ролі запиту: таблиця T0 підмінна, щоб правило §6.11
-// перевірялося без гілки за іменем провайдера.
-const purposes = vi.hoisted(() => ({
-  postgres: ["user", "anonymous"] as string[],
-}))
-vi.mock("simetra/model", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("simetra/model")>()),
-  LOGIN_ROLE_REQUEST_PURPOSES: purposes,
-}))
 // Часу немає, доки тест його не просуне: `statement_timeout` оператора
 // налаштування — від залишку бюджету, а відлік іде ще до `connect()`, тож
 // будь-яка пауза машини інакше міняла б параметр у точному переліку операторів.
@@ -67,11 +58,10 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["performance"] })
 })
 afterEach(() => {
-  purposes.postgres = ["user", "anonymous"]
   vi.useRealTimers()
 })
 
-// Роль запиту профілю postgres; запасний шлях — роль команд (`readSetup`).
+// Роль запиту; запасний шлях — роль команд (`readSetup`).
 const REQUEST_ROLE = "simetra_user"
 const ANONYMOUS_ROLE = "simetra_anon"
 const COMMIT = { text: "COMMIT", params: [] }
@@ -167,7 +157,7 @@ function revoked(): object {
 }
 
 describe("CommandRuntime.read", () => {
-  it("reads under the request role of the profile and decodes the rows", async () => {
+  it("reads under the request role and decodes the rows", async () => {
     const { db, runtime } = await setup(rows)
     expect(await runtime.read(session, page)).toEqual({
       rows: [
@@ -220,13 +210,6 @@ describe("CommandRuntime.read", () => {
     expect(db.calls).toEqual(read(byId))
   })
 
-  it("reads through the fallback path for a profile without a request role", async () => {
-    purposes.postgres = []
-    const { db, runtime } = await setup(rows)
-    await runtime.read(session, { object: RIGHTS, id: OTHER })
-    expect(db.calls).toEqual(read(byId))
-  })
-
   it.each([true, "true"])(
     "reads an anonymous session (claim %j) under the anonymous role",
     async (claim) => {
@@ -260,27 +243,7 @@ describe("CommandRuntime.read", () => {
     )
   })
 
-  it.each([
-    ["the user role", ["user"]],
-    ["any request role", []],
-  ])(
-    "refuses an anonymous session of a profile with only %s as command.unauthenticated before the database",
-    async (_, list) => {
-      purposes.postgres = list
-      const { db, runtime } = await setup(rows)
-      expect(
-        await failureOf(
-          runtime.read(
-            { ...session, is_anonymous: true },
-            { object: RIGHTS, id: OTHER }
-          )
-        )
-      ).toEqual({ code: "command.unauthenticated" })
-      expect(db.calls).toEqual([])
-    }
-  )
-
-  it("refuses a profile with the anonymous role but without its membership at creation, readFallback or not", async () => {
+  it("refuses a login role without the anonymous membership at creation, readFallback or not", async () => {
     for (const readFallback of [false, true]) {
       const failure = await failureOf(
         setup(

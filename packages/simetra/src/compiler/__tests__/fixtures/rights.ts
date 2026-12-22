@@ -6,7 +6,6 @@ import {
   type CompileResult,
   type PromoteInput,
 } from "simetra/compiler"
-import type { DatabaseProvider } from "simetra/model"
 import { SCOPE_FUNCTIONS_FILE, acceptDebt, metaFiles, uuid } from "../helpers"
 import { pinnedSettingsClause } from "../../sql/head-settings"
 
@@ -110,13 +109,10 @@ export const ORG_SCOPE_KIND = {
   setFunction: "membership",
 }
 
-function defaults(
-  provider: DatabaseProvider
-): Record<string, Record<string, unknown>> {
+function defaults(): Record<string, Record<string, unknown>> {
   return {
     "project.meta.json": {
       name: "RightsApp",
-      database: { provider },
       scopeKinds: [ORG_SCOPE_KIND],
     },
     [ORGANIZATION_FILE]: catalog(uuid(6002), "Organization", "organization"),
@@ -574,17 +570,14 @@ export function globalGrantsSource(overrides: Record<string, unknown> = {}) {
  * `Project`, задача з прив'язкою до нього, контейнерна роль `ProjectLead` з
  * `read@any` на задачі й глобальні системні довідники — контейнерні
  * призначення без виду скоупу лежать у глобальному довіднику (спека прав §4.6).
- * Перевизначення зливається з файлом за шляхом, як у `rightsFiles`;
- * `provider` — як у `rightsFiles`.
+ * Перевизначення зливається з файлом за шляхом, як у `rightsFiles`.
  */
 export function singleTenantRights(
-  overrides: Record<string, Record<string, unknown>> = {},
-  provider: DatabaseProvider = "postgres"
+  overrides: Record<string, Record<string, unknown>> = {}
 ): Map<string, string> {
   const files: Record<string, Record<string, unknown>> = {
     "project.meta.json": {
       name: "SingleTenantRights",
-      database: { provider },
     },
     [USERS_FILE]: catalog(uuid(6003), "Users", "users", {
       role: "users",
@@ -626,29 +619,24 @@ export function singleTenantRights(
  * читач закріплення є. Прив'язку до контейнера прав і грант контейнерної
  * ролі прибрано: з видом скоупу вони вимагали б скоупленого носія.
  */
-export function externalScopeKindOnly(
-  provider: DatabaseProvider = "postgres"
-): Map<string, string> {
-  return singleTenantRights(
-    {
-      [PROJECT_FILE]: {
-        scopeKinds: [
-          {
-            id: TEAM_KIND_ID,
-            name: "team",
-            physicalName: "team_id",
-            root: {
-              external: { schema: "public", table: "teams", column: "id" },
-            },
-            setFunction: { schema: "public", name: "team_ids" },
+export function externalScopeKindOnly(): Map<string, string> {
+  return singleTenantRights({
+    [PROJECT_FILE]: {
+      scopeKinds: [
+        {
+          id: TEAM_KIND_ID,
+          name: "team",
+          physicalName: "team_id",
+          root: {
+            external: { schema: "public", table: "teams", column: "id" },
           },
-        ],
-      },
-      [TASK_FILE]: { containerBinding: undefined },
-      [ROLE_FILE("ProjectLead")]: { grants: [] },
+          setFunction: { schema: "public", name: "team_ids" },
+        },
+      ],
     },
-    provider
-  )
+    [TASK_FILE]: { containerBinding: undefined },
+    [ROLE_FILE("ProjectLead")]: { grants: [] },
+  })
 }
 
 /**
@@ -730,53 +718,43 @@ export const USER_REGION_FILE =
  * Однотенантний `Task` з виміром `region`: значення користувача — рядки
  * зв'язку `UserRegion` на «Користувачів».
  */
-export function unscopedDimension(
-  provider: DatabaseProvider = "postgres"
-): Map<string, string> {
-  return singleTenantRights(
-    {
-      [PROJECT_FILE]: {
-        accessDimensions: [
-          {
-            ...regionDimension(),
-            values: {
-              relation: {
-                object: ref("InformationRegister", "UserRegion"),
-                subject: "user",
-                value: "region",
-              },
+export function unscopedDimension(): Map<string, string> {
+  return singleTenantRights({
+    [PROJECT_FILE]: {
+      accessDimensions: [
+        {
+          ...regionDimension(),
+          values: {
+            relation: {
+              object: ref("InformationRegister", "UserRegion"),
+              subject: "user",
+              value: "region",
             },
           },
-        ],
-      },
-      [REGION_FILE]: catalog(uuid(6040), "Region", "region", { scope: "none" }),
-      [USER_REGION_FILE]: {
-        id: uuid(6070),
-        kind: "InformationRegister",
-        name: "UserRegion",
-        physicalName: "user_region",
-        kindLabel: "user_region",
-        scope: "none",
-        dimensions: [
-          refAttribute(6071, "user", "user_id", ref("Catalog", "Users")),
-          refAttribute(6072, "region", "region_id", ref("Catalog", "Region")),
-        ],
-      },
-      [TASK_FILE]: {
-        attributes: [
-          refAttribute(
-            6012,
-            "project",
-            "project_id",
-            ref("Catalog", "Project")
-          ),
-          refAttribute(6013, "region", "region_id", ref("Catalog", "Region")),
-        ],
-        access: [{ attribute: "region", dimension: "region" }],
-      },
+        },
+      ],
     },
-    provider
-  )
+    [REGION_FILE]: catalog(uuid(6040), "Region", "region", { scope: "none" }),
+    [USER_REGION_FILE]: {
+      id: uuid(6070),
+      kind: "InformationRegister",
+      name: "UserRegion",
+      physicalName: "user_region",
+      kindLabel: "user_region",
+      scope: "none",
+      dimensions: [
+        refAttribute(6071, "user", "user_id", ref("Catalog", "Users")),
+        refAttribute(6072, "region", "region_id", ref("Catalog", "Region")),
+      ],
+    },
+    [TASK_FILE]: {
+      attributes: [
+        refAttribute(6012, "project", "project_id", ref("Catalog", "Project")),
+        refAttribute(6013, "region", "region_id", ref("Catalog", "Region")),
+      ],
+      access: [{ attribute: "region", dimension: "region" }],
+    },
+  })
 }
 
 export const TASK_HOURS_FILE =
@@ -2399,14 +2377,12 @@ export const deny = (
 /**
  * Файли проєкту прав. Перевизначення зливається з типовим файлом за шляхом
  * на верхньому рівні ключів: тест додає поле прав, не повторюючи решти файлу.
- * Шлях без типового файлу додає новий файл. `provider` — профіль бази
- * проєкту: DB-тест передає профіль прогону, unit-тести лишаються на типовому.
+ * Шлях без типового файлу додає новий файл.
  */
 export function rightsFiles(
-  overrides: Record<string, Record<string, unknown>> = {},
-  provider: DatabaseProvider = "postgres"
+  overrides: Record<string, Record<string, unknown>> = {}
 ): Map<string, string> {
-  const files = defaults(provider)
+  const files = defaults()
   for (const [path, fields] of Object.entries(overrides)) {
     files[path] = { ...files[path], ...fields }
   }
@@ -3723,7 +3699,6 @@ function signalTopicLayer(): Layer {
 
 const PRINCIPALS: Layer = {
   [PROJECT_FILE]: {
-    database: { provider: "postgres" },
     principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
   },
 }

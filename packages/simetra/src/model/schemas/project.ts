@@ -13,13 +13,6 @@ import {
   membershipSourceSchema,
 } from "./rights"
 
-/**
- * Пресети провайдера бази (платформна спека §6.9). Проєкт вибирає пресет
- * ключем, а його вміст — факти образу провайдера — лишається кодом платформи.
- */
-export const DATABASE_PROVIDERS = ["supabase", "postgres"] as const
-export type DatabaseProvider = (typeof DATABASE_PROVIDERS)[number]
-
 /** Таблиця провайдера, на яку можна підписатися подією, з її колонками. */
 export interface ProviderEventSource {
   schema: string
@@ -28,164 +21,85 @@ export interface ProviderEventSource {
   columns: readonly string[]
 }
 
+// Колонки — справжня міграція Better Auth закріпленої версії у порядку
+// `ordinal_position`; імена в camelCase, бо вбудований адаптер створює
+// колонки з іменами полів.
 /**
  * Таблиці провайдера, які застосунок може слухати підпискою (спека промоції
- * §9.3): запис у них команд платформи не проходить (реєстрація користувача,
- * завантаження файлу). Колонки — факт образу провайдера; розходження з
+ * §9.3): запис у них команд платформи не проходить (реєстрація
+ * користувача). Колонки — факт образу провайдера; розходження з
  * локальним стеком ловить DB-тест, а лежання на поверхні тригерів пресету
  * схеми — тест T2 (T0 його не імпортує).
  */
-export const PROVIDER_EVENT_SOURCES: Readonly<
-  Record<DatabaseProvider, readonly ProviderEventSource[]>
-> = {
-  supabase: [
-    {
-      schema: "auth",
-      table: "users",
-      columns: [
-        "instance_id",
-        "id",
-        "aud",
-        "role",
-        "email",
-        "encrypted_password",
-        "email_confirmed_at",
-        "invited_at",
-        "confirmation_token",
-        "confirmation_sent_at",
-        "recovery_token",
-        "recovery_sent_at",
-        "email_change_token_new",
-        "email_change",
-        "email_change_sent_at",
-        "last_sign_in_at",
-        "raw_app_meta_data",
-        "raw_user_meta_data",
-        "is_super_admin",
-        "created_at",
-        "updated_at",
-        "phone",
-        "phone_confirmed_at",
-        "phone_change",
-        "phone_change_token",
-        "phone_change_sent_at",
-        "confirmed_at",
-        "email_change_token_current",
-        "email_change_confirm_status",
-        "banned_until",
-        "reauthentication_token",
-        "reauthentication_sent_at",
-        "is_sso_user",
-        "deleted_at",
-        "is_anonymous",
-      ],
-    },
-    {
-      schema: "storage",
-      table: "objects",
-      columns: [
-        "id",
-        "bucket_id",
-        "name",
-        "owner",
-        "created_at",
-        "updated_at",
-        "last_accessed_at",
-        "metadata",
-        "path_tokens",
-        "version",
-        "owner_id",
-        "user_metadata",
-        "archived_at",
-        "is_delete_marker",
-        "is_versioned",
-      ],
-    },
-  ],
-  // Колонки — справжня міграція Better Auth закріпленої версії у порядку
-  // `ordinal_position`; імена в camelCase, бо вбудований адаптер створює
-  // колонки з іменами полів. Джерела `storage.objects` у профілю немає.
-  postgres: [
-    {
-      schema: "better_auth",
-      table: "user",
-      columns: [
-        "id",
-        "name",
-        "email",
-        "emailVerified",
-        "image",
-        "createdAt",
-        "updatedAt",
-        "isAnonymous",
-      ],
-    },
-  ],
-}
+export const PROVIDER_EVENT_SOURCES: readonly ProviderEventSource[] = [
+  {
+    schema: "better_auth",
+    table: "user",
+    columns: [
+      "id",
+      "name",
+      "email",
+      "emailVerified",
+      "image",
+      "createdAt",
+      "updatedAt",
+      "isAnonymous",
+    ],
+  },
+]
 
 /**
  * Ролі API провайдера за призначенням (платформна спека §6.7, спека
- * користувачів §3): від них виконуються запити API — із сесією користувача,
- * без сесії й із сервісним ключем. Імена ролей генератори беруть лише звідси,
- * за `project.database.provider`, і обирають роль за призначенням: гранти
- * таблиць застосунку — лише ролям запиту (`RequestRolePurpose`), увесь запис
- * перебирає тільки відкликання від кожної неназваної ролі. Типовими
- * привілеями своїх схем провайдер дає
- * кожній із них `EXECUTE` на кожну нову функцію (на Supabase — `ALTER DEFAULT
- * PRIVILEGES … IN SCHEMA public`); `REVOKE … FROM PUBLIC` такий грант не
- * знімає, тож функція з обмеженим `EXECUTE` відкликає його в кожної
- * неназваної ролі поштучно. Збіг зі стеком перевіряє DB-тест членства.
+ * користувачів §3): від них виконуються запити API — із сесією користувача й
+ * без сесії. Імена ролей генератори беруть лише звідси й обирають роль за
+ * призначенням. Функція з обмеженим `EXECUTE` відкликає його в кожної
+ * неназваної ролі поштучно: `REVOKE … FROM PUBLIC` не знімає гранту, який
+ * роль дістала типовими привілеями схеми.
  */
 export interface ProviderApiRoles {
   /** Запит із сесією користувача. */
   user: string
   /** Запит без сесії. */
   anonymous: string
-  /**
-   * Сервісний ключ: сесії немає, RLS обходиться. `null` — профіль без
-   * сервісної ролі (її просто немає в кластері, відкликати нічого).
-   */
-  service: string | null
 }
 export type ApiRolePurpose = keyof ProviderApiRoles
 /**
  * Призначення ролей запиту: лише їм відкриваються таблиці й віртуальні
- * таблиці застосунку. Сервісний ключ обходить RLS, тож грант таблиці йому
- * означав би доступ повз модель прав.
+ * таблиці застосунку.
  */
-export type RequestRolePurpose = Exclude<ApiRolePurpose, "service">
+export type RequestRolePurpose = ApiRolePurpose
 
-export const PROVIDER_API_ROLES: Readonly<
-  Record<DatabaseProvider, ProviderApiRoles>
-> = {
-  supabase: {
-    user: "authenticated",
-    anonymous: "anon",
-    service: "service_role",
-  },
-  // Сервісної ролі в чистому Postgres немає: ключа в обхід RLS профіль не має.
-  postgres: {
-    user: "simetra_user",
-    anonymous: "simetra_anon",
-    service: null,
-  },
+export const PROVIDER_API_ROLES: Readonly<ProviderApiRoles> = {
+  user: "simetra_user",
+  anonymous: "simetra_anon",
 }
 
 /**
  * Login roles of the provider other than its owner role: rights maintenance
  * mode is never enabled for them, even when one owns the rights functions,
- * and plan and apply refuse to run under them. Every session of Auth,
- * Storage and Realtime connects as one of them (Realtime as
- * `supabase_admin`); PostgREST connects as `authenticator`. The pooler
- * (Supavisor) and the migrator share the owner role `postgres`, which is not
- * listed (postgres profile spec §3.3). The list is exhaustive for the pinned
- * image: a test fails on any other LOGIN role of the stack that is neither
- * listed nor excluded with a reason.
+ * and plan and apply refuse to run under them (postgres profile spec §3.3).
+ * The list is exhaustive for the pinned image: a test fails on any other
+ * LOGIN role of the stack that is neither listed nor excluded with a reason.
  */
-export const PROVIDER_LOGIN_ROLES: Readonly<
-  Record<DatabaseProvider, readonly string[]>
-> = {
-  supabase: [
+export const PROVIDER_LOGIN_ROLES: readonly string[] = ["simetra_auth"]
+
+/**
+ * Роль, від якої застосовується схема на цілі (спека профілю postgres §3.1).
+ * Рантайм host-а її DSN не має.
+ */
+export const PROVIDER_OWNER_ROLES: string = "simetra_owner"
+
+/**
+ * Імена Supabase, від яких залежать правила межі: факт маршруту прийому
+ * (ADR-0179) — SQL бази, яку приймають, ще називає їх, хоч платформа на
+ * Supabase не працює.
+ */
+export const SUPABASE_NAMES = {
+  /** Функції сесії, як `schema.name`. */
+  sessionFunctions: ["auth.uid", "auth.jwt", "auth.role"],
+  apiRoles: ["authenticated", "anon", "service_role"],
+  /** Ролі входу, крім ролі-власника. */
+  loginRoles: [
     "authenticator",
     "pgbouncer",
     "supabase_admin",
@@ -196,18 +110,8 @@ export const PROVIDER_LOGIN_ROLES: Readonly<
     "supabase_replication_admin",
     "supabase_storage_admin",
   ],
-  postgres: ["simetra_auth"],
-}
-
-/**
- * Роль, від якої застосовується схема на цілі (спека профілю postgres §3.1):
- * очікувана роль застосування профілю. Рантайм host-а її DSN не має.
- */
-export const PROVIDER_OWNER_ROLES: Readonly<Record<DatabaseProvider, string>> =
-  {
-    supabase: "postgres",
-    postgres: "simetra_owner",
-  }
+  ownerRole: "postgres",
+} as const
 
 /**
  * Схеми, які створює й наповнює провайдер (платформна спека §6.9): застосунок
@@ -216,35 +120,12 @@ export const PROVIDER_OWNER_ROLES: Readonly<Record<DatabaseProvider, string>> =
  * designer — один перелік замість копії по ярусах. Порядок зберігається:
  * його читає й `PROVIDER_SURFACES`.
  */
-export const PROVIDER_SCHEMAS: Readonly<
-  Record<DatabaseProvider, readonly string[]>
-> = {
-  supabase: [
-    "_analytics",
-    "_realtime",
-    "_supavisor",
-    "auth",
-    "cron",
-    "etl",
-    "extensions",
-    "graphql",
-    "graphql_public",
-    "information_schema",
-    "net",
-    "pgbouncer",
-    "pgmq",
-    "pgmq_public",
-    "pgsodium",
-    "pgsodium_masks",
-    "pgtle",
-    "realtime",
-    "storage",
-    "supabase_functions",
-    "supabase_migrations",
-    "vault",
-  ],
-  postgres: ["agent_oauth", "better_auth", "extensions", "information_schema"],
-}
+export const PROVIDER_SCHEMAS: readonly string[] = [
+  "agent_oauth",
+  "better_auth",
+  "extensions",
+  "information_schema",
+]
 
 // Довіри до цілої схеми провайдера немає (спека прав §5.3): голова кличе лише
 // поіменні функції, що читають; нова — поповнення переліку з рев'ю. Виклик
@@ -254,12 +135,7 @@ export const PROVIDER_SCHEMAS: Readonly<
  * module functions, subscription handlers, set and dimension functions,
  * movement query blocks) may call, as `schema.name`.
  */
-export const PROVIDER_FUNCTIONS: Readonly<
-  Record<DatabaseProvider, readonly string[]>
-> = {
-  supabase: ["auth.uid", "auth.jwt", "auth.role"],
-  postgres: [],
-}
+export const PROVIDER_FUNCTIONS: readonly string[] = []
 
 // Вирази прийнятих таблиць, подання й політики кличуть функції провайдера
 // поіменно (спека прав §5.3): цей перелік доповнює `PROVIDER_FUNCTIONS` лише для них,
@@ -276,30 +152,20 @@ export interface ProviderExpressionFunction {
   readonly extension: string
 }
 
-export const PROVIDER_EXPRESSION_FUNCTIONS: Readonly<
-  Record<DatabaseProvider, readonly ProviderExpressionFunction[]>
-> = {
-  supabase: [
-    { name: "extensions.gen_random_bytes", extension: "pgcrypto" },
-    { name: "extensions.uuid_generate_v4", extension: "uuid-ossp" },
-    // Чисті функції розширень, які кличуть тригери й умови `WHEN` прийнятого
-    // SQL: рядок змінюють лише через `NEW`, побічної дії поза ним немає.
-    // `triggered_change_notification` (tcn) сюди не входить: вона шле
-    // `NOTIFY` поза рядком.
+// Чисті функції розширень, які кличуть тригери й умови `WHEN` прийнятого
+// SQL: рядок змінюють лише через `NEW`, побічної дії поза ним немає.
+// `triggered_change_notification` (tcn) сюди не входить: вона шле `NOTIFY`
+// поза рядком. `gen_random_uuid()` — ядро Postgres, дозволу не потребує.
+export const PROVIDER_EXPRESSION_FUNCTIONS: readonly ProviderExpressionFunction[] =
+  [
     { name: "extensions.moddatetime", extension: "moddatetime" },
     { name: "extensions.soundex", extension: "fuzzystrmatch" },
-  ],
-  // `gen_random_uuid()` — ядро Postgres, поіменного дозволу не потребує.
-  postgres: [
-    { name: "extensions.moddatetime", extension: "moddatetime" },
-    { name: "extensions.soundex", extension: "fuzzystrmatch" },
-  ],
-}
+  ]
 
 /**
  * Ролі платформи за призначенням (платформна спека §6.7, спека прав §5.1):
  * на відміну від ролей API їх не дає провайдер — на базі споживача їх
- * створює designer (`simetra roles`), тож ім'я одне для всіх провайдерів.
+ * створює designer (`simetra roles`).
  * Роль кластерна: її немає в бажаному SQL, і згенерований SQL нею не
  * керує — лише дає їй `EXECUTE` функцій і `USAGE` схеми.
  */
@@ -322,15 +188,15 @@ export const PLATFORM_LOGIN_ROLES = {
 } as const
 
 /**
- * Ролі запиту, членом яких стає роль входу рантайму, за провайдером: профіль
- * вирішує членство даними, а не гілкою за іменем провайдера. Новий провайдер
- * додає свій рядок разом зі своїми ролями запиту.
+ * Ролі запиту, членом яких стає роль входу рантайму: членство вирішують
+ * дані, а не перелік у кожного споживача.
  */
-export const LOGIN_ROLE_REQUEST_PURPOSES: Readonly<
-  Record<DatabaseProvider, readonly RequestRolePurpose[]>
-> = { supabase: ["user", "anonymous"], postgres: ["user", "anonymous"] }
+export const LOGIN_ROLE_REQUEST_PURPOSES: readonly RequestRolePurpose[] = [
+  "user",
+  "anonymous",
+]
 
-// Ім'я одне для всіх провайдерів, тож літерала поза T0 немає (спека прав §5.3).
+// Ім'я живе лише тут: літерала поза T0 немає (спека прав §5.3).
 /**
  * The session setting through which `runCommand` passes the command context;
  * its value is a JSON `CommandContext`.
@@ -408,7 +274,7 @@ export const HEAD_READABLE_SETTINGS: readonly string[] = [
 // (T2 `DATA_SETTINGS`, спека промоції §7.2). Обидва мусять читати й писати
 // значення однаково незалежно від сесії клієнта, тож і набір, і значення
 // спільні; повноту проти `pg_settings` тримає DB-тест
-// обох профілів поруч із `packages/simetra/test/db/head-settings.support.ts`.
+// поруч із `packages/simetra/test/db/head-settings.support.ts`.
 // Налаштувань-заглушок модулів (`plpgsql.*`) тут немає: у `SET` функції їх
 // приймає лише суперкористувач, поки модуль не завантажено. `search_path` сюди не
 // входить: його кожен споживач ставить своїм правилом.
@@ -506,8 +372,6 @@ export interface IdentitySource {
   nameSources: readonly IdentityNameSource[]
   /** Ознака анонімного входу: такі облікові записи не провізуються. */
   anonymousColumn?: string
-  /** М'яке видалення облікового запису: ненульове значення — недійсність. */
-  deletedAtColumn?: string
   /** Значення `simetra.identities.provider` для цього провайдера. */
   providerKey: string
   /**
@@ -517,14 +381,13 @@ export interface IdentitySource {
    */
   subjectIsUserId: boolean
   /**
-   * Claim анонімної сесії провайдера (значення `true`); `null` — анонімних
-   * сесій у провайдера немає. Без «Користувачів» провізії, що відкидає
-   * анонімний вхід за `anonymousColumn`, немає, тож такий вхід відкидає сама
-   * функція поточного користувача за цим claim. Факт обов'язковий: пропущений
-   * claim тихо дав би анонімній сесії права `everyUser` (fail-open), тож новий
-   * провайдер мусить відповісти на це явно.
+   * Claim анонімної сесії провайдера (значення `true`). Без «Користувачів»
+   * провізії, що відкидає анонімний вхід за `anonymousColumn`, немає, тож
+   * такий вхід відкидає сама функція поточного користувача за цим claim.
+   * Факт обов'язковий: пропущений claim тихо дав би анонімній сесії права
+   * `everyUser` (fail-open).
    */
-  anonymousClaim: string | null
+  anonymousClaim: string
 }
 
 /**
@@ -543,34 +406,16 @@ export interface IdentitySource {
  *   `simetra.provision_user`, `simetra_provision_user` тощо) — у генераторі
  *   T1, не в даних провайдера.
  */
-export const PROVIDER_IDENTITY_SOURCES: Readonly<
-  Record<DatabaseProvider, IdentitySource>
-> = {
-  supabase: {
-    table: { schema: "auth", name: "users" },
-    keyColumn: "id",
-    nameSources: [
-      { json: "raw_user_meta_data", key: "full_name" },
-      { json: "raw_user_meta_data", key: "name" },
-      { column: "email" },
-    ],
-    anonymousColumn: "is_anonymous",
-    deletedAtColumn: "deleted_at",
-    providerKey: "supabase",
-    subjectIsUserId: true,
-    anonymousClaim: "is_anonymous",
-  },
-  // Better Auth видаляє обліковий запис фізично, тож `deletedAtColumn` немає;
-  // колонка `isAnonymous` — від плагіна `anonymous` (спека профілю §4.1).
-  postgres: {
-    table: { schema: "better_auth", name: "user" },
-    keyColumn: "id",
-    nameSources: [{ column: "name" }, { column: "email" }],
-    anonymousColumn: "isAnonymous",
-    providerKey: "better-auth",
-    subjectIsUserId: true,
-    anonymousClaim: "is_anonymous",
-  },
+// Better Auth видаляє обліковий запис фізично; колонка `isAnonymous` — від
+// плагіна `anonymous` (спека профілю §4.1).
+export const PROVIDER_IDENTITY_SOURCES: IdentitySource = {
+  table: { schema: "better_auth", name: "user" },
+  keyColumn: "id",
+  nameSources: [{ column: "name" }, { column: "email" }],
+  anonymousColumn: "isAnonymous",
+  providerKey: "better-auth",
+  subjectIsUserId: true,
+  anonymousClaim: "is_anonymous",
 }
 
 /** Призначення ролі входу платформи (ключ `PLATFORM_LOGIN_ROLES`). */
@@ -602,17 +447,16 @@ export const LOGIN_ROLE_SETTINGS: Readonly<
   Partial<Record<PlatformLoginPurpose, Readonly<{ role: string }>>>
 > = { signals: { role: PLATFORM_ROLES.signalConsumer } }
 
-/** Імена ролей-батьків ролі входу для профілю: за `LOGIN_ROLE_PARENTS`. */
+/** Імена ролей-батьків ролі входу: за `LOGIN_ROLE_PARENTS`. */
 export function loginRoleParentNames(
-  purpose: PlatformLoginPurpose,
-  provider: DatabaseProvider
+  purpose: PlatformLoginPurpose
 ): readonly string[] {
   return LOGIN_ROLE_PARENTS[purpose].flatMap((parent) => {
     if (parent === "command") return [PLATFORM_ROLES.command]
     if (parent === "signalConsumer") return [PLATFORM_ROLES.signalConsumer]
     if (parent === "files") return [PLATFORM_ROLES.files]
-    return LOGIN_ROLE_REQUEST_PURPOSES[provider].map(
-      (request) => PROVIDER_API_ROLES[provider][request]
+    return LOGIN_ROLE_REQUEST_PURPOSES.map(
+      (request) => PROVIDER_API_ROLES[request]
     )
   })
 }
@@ -695,16 +539,6 @@ export const projectSchema = z
     defaultSchema: appSchemaNameSchema.default("public").meta({
       description: "PostgreSQL schema for objects that declare none.",
     }),
-    // Без дефолту Zod: тихий дефолт сховав би від застосунку рішення, на якому
-    // стоїть межа керування базою. Дефолт існує лише на межі `introspect`.
-    database: z
-      .strictObject({
-        provider: z.enum(DATABASE_PROVIDERS).meta({
-          description:
-            "Database provider preset that defines the management boundary.",
-        }),
-      })
-      .meta({ description: "Database of the application." }),
     naming: z
       .strictObject({
         attributeCase: z.enum(ATTRIBUTE_CASES).default("camelCase").meta({
@@ -835,7 +669,7 @@ export const projectSchema = z
       description:
         "Access dimensions of the application: value catalogs that grants may restrict rows by.",
     }),
-    // Джерела припускають С8 (id користувача = sub): провайдер поки один — Supabase; другий провайдер введе факт пресету й перевірку.
+    // Джерела припускають С8 (id користувача = sub), тобто `subjectIsUserId`.
     membershipSources: z.array(membershipSourceSchema).default([]).meta({
       description:
         "Adopted tables that hold the membership of a scope kind instead of a membership catalog.",

@@ -259,7 +259,7 @@ describe("platform layer", () => {
     expect(grants).not.toContain(
       `REVOKE EXECUTE ON FUNCTION simetra.current_user_id() FROM ${command};`
     )
-    expect(platformSchemaGrants("postgres")).toContain(
+    expect(platformSchemaGrants()).toContain(
       `GRANT USAGE ON SCHEMA simetra TO ${command};`
     )
   })
@@ -351,7 +351,6 @@ describe("platform layer", () => {
     const result = await compileRights(
       withRoles({
         "project.meta.json": {
-          database: { provider: "postgres" },
           principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
         },
       })
@@ -470,7 +469,7 @@ describe("platform layer", () => {
         project: model.project,
       },
       parse,
-      PROVIDER_IDENTITY_SOURCES.postgres
+      PROVIDER_IDENTITY_SOURCES
     )
     const view = units.find((u) => u.identity === "view:simetra.kind_labels")!
     expect(view.sql).toContain('NULL::text COLLATE "C"')
@@ -534,7 +533,7 @@ describe("platform layer", () => {
       nameSources: [{ json: "profile", key: "nick" }, { column: "nickname" }],
       providerKey: "other-idp",
       subjectIsUserId: true,
-      anonymousClaim: null,
+      anonymousClaim: "guest_session",
     }
     const units = buildPlatformUnits(
       {
@@ -593,7 +592,7 @@ describe("platform layer", () => {
         anonymousColumn: "guest",
         providerKey: "other-idp",
         subjectIsUserId: true,
-        anonymousClaim: null,
+        anonymousClaim: "guest_session",
       }
     )
     expect(
@@ -779,24 +778,6 @@ describe("platform layer without users", () => {
     expect(subjectFunction().sql).not.toContain("principal_keys")
   })
 
-  it("a provider without anonymous sessions has no anonymous check", async () => {
-    const parse = await loadSqlParser()
-    const units = buildPlatformUnits(
-      {
-        objects: model.objects,
-        physical: model.physical,
-        contracts: model.contracts,
-        project: model.project,
-      },
-      parse,
-      { ...PROVIDER_IDENTITY_SOURCES.postgres, anonymousClaim: null }
-    )
-    const fn = units.find((u) => u.identity === CURRENT_USER)!
-    // Лишаються охорона службових ключів і перевірка форми `sub`.
-    expect(bodyShape(fn.sql).filter((s) => s.type === "if")).toHaveLength(2)
-    expect(fn.sql).not.toContain("is_anonymous")
-  })
-
   it("without users and without a membership source there is no session user", async () => {
     const parse = await loadSqlParser()
     const units = buildPlatformUnits(
@@ -807,7 +788,7 @@ describe("platform layer without users", () => {
         project: model.project,
       },
       parse,
-      PROVIDER_IDENTITY_SOURCES.postgres
+      PROVIDER_IDENTITY_SOURCES
     )
     // Лишаються outbox сигналів, функція порожності `RichText` і читач
     // закріплення виду скоупу `org` (Р-F1-2) — вони не залежать від сесії.

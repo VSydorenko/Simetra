@@ -20,7 +20,6 @@ export const FUNCTIONS_FILE_SUFFIX = ".functions.json"
 export const SQL_FUNCTION_CALLERS = [
   "user",
   "anonymous",
-  "service",
   "command",
 ] as const satisfies readonly GrantPurpose[]
 

@@ -9,7 +9,6 @@ import {
 import { PROVIDER_OWNER_ROLES } from "simetra/model"
 import { createApplyDatabase } from ".."
 import {
-  testProvider,
   testRoleFor,
   testRoleName,
   testSuperuserUrl,
@@ -28,10 +27,10 @@ import {
  * прибирає суперкористувач стеку.
  */
 
-export const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+export const scope: EngineScope = { schemas: ["app"] }
 export const ROLE = testRoleName("fingerprint_owner")
 /** Ролі профілю в SQL відбитка: власник цілі й ролі API (user, anonymous). */
-export const OWNER = PROVIDER_OWNER_ROLES[testProvider()]
+export const OWNER = PROVIDER_OWNER_ROLES
 export const USER = testRoleFor("user")
 export const ANON = testRoleFor("anonymous")
 

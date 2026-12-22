@@ -34,7 +34,6 @@ import {
   catalog,
   metaFiles,
   project as projectFile,
-  testProvider,
   uuid,
 } from "../../../simetra/test/support"
 import { inTarget, query } from "./support/db"
@@ -51,9 +50,9 @@ import { inTarget, query } from "./support/db"
 
 const SIMETRA = resolve(__dirname, "../../../simetra")
 const ENV = "SIMETRA_DATABASE_URL"
-const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+const scope: EngineScope = { schemas: ["app"] }
 /** Роль користувача профілю: її читання через API промоція знімає й видає знову. */
-const USER = PROVIDER_API_ROLES[testProvider()].user
+const USER = PROVIDER_API_ROLES.user
 
 // Теки проєктів прибираються після файлу, а не після тесту: тести йдуть
 // конкурентно, і `afterEach` одного стер би теку сусіда посеред його роботи
@@ -261,7 +260,6 @@ async function projectWith(entries: Record<string, unknown>): Promise<string> {
     metaFiles({
       "project.meta.json": projectFile({
         defaultSchema: "app",
-        database: { provider: testProvider() },
       }),
       ...entries,
     })

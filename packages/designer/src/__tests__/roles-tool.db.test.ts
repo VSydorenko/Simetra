@@ -15,7 +15,6 @@ import { describe, expect, it } from "vitest"
 import {
   rollbackDatabase,
   testDatabaseUrl,
-  testProvider,
   testRoleName,
   withRollback,
   asStackSuperuser,
@@ -30,8 +29,8 @@ import {
 const TARGET = [{ server: "target" as const, db: { url: testDatabaseUrl() } }]
 
 /** Роль сесії тестів: власник профілю. Він може не мати `CREATEROLE`. */
-const SESSION_OWNER = PROVIDER_OWNER_ROLES[testProvider()]
-const USER_ROLE = PROVIDER_API_ROLES[testProvider()].user
+const SESSION_OWNER = PROVIDER_OWNER_ROLES
+const USER_ROLE = PROVIDER_API_ROLES.user
 
 /**
  * Оператор від суперкористувача стека в точці збереження транзакції тесту:
@@ -181,32 +180,11 @@ describe("roles", () => {
             platformRoleGate(
               tx,
               [PLATFORM_ROLES.command],
-              platformRoleSet(testProvider()).login,
+              platformRoleSet().login,
               "target"
             )
         )
       ).toEqual([])
-    })
-  })
-
-  // Наявну пару лише звіряють: у підсумку її немає, відмови теж
-  it("without a project file an existing login pair is checked, not refused or created", async () => {
-    await withRollback(async (client) => {
-      // Локальний стек після `roles`: пари runtime → command і signals →
-      // група споживача, обидві SET-only; ролі грантів уже є
-      expect(
-        await ensurePlatformRoles(
-          rollbackDatabase(client),
-          TARGET,
-          platformRoleSet(undefined)
-        )
-      ).toEqual({
-        created: Object.values(PLATFORM_ROLES).map((name) => ({
-          server: "target",
-          name,
-          outcome: "present",
-        })),
-      })
     })
   })
 })
@@ -482,10 +460,7 @@ describe("roles: the login role", () => {
       const { request } = await requestPath(client)
       const x = testRoleName("x")
       await asStack(client, `CREATE ROLE ${x} NOLOGIN`)
-      // На Supabase сесія — не суперкористувач: вона входить як роль запиту, а
-      // з неї — `SET ROLE` на посередника, тож ланцюг потрібен. На postgres
-      // сесія — суперкористувач, і цей грант там не обов'язковий, але
-      // нешкідливий: ланцюг лишається спільним для обох профілів.
+      // Сесія входить як роль запиту, а з неї — `SET ROLE` на посередника
       await asStack(
         client,
         `GRANT ${request} TO ${SESSION_OWNER} WITH SET TRUE`

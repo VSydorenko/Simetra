@@ -9,7 +9,6 @@ import {
   project,
   uuid,
 } from "../../src/compiler/__tests__/helpers"
-import { testProvider } from "./profile"
 
 /**
  * Спільна модель членства DB-тестів `membership` обох стеків: вид скоупу
@@ -20,7 +19,6 @@ export async function deployMembership(client: pg.Client): Promise<void> {
   const result = await compile(
     metaFiles({
       "project.meta.json": project({
-        database: { provider: testProvider() },
         scopeKinds: [
           {
             id: uuid(80),

@@ -1,4 +1,4 @@
-import { PROVIDER_LOGIN_ROLES, type DatabaseProvider } from "simetra/model"
+import { PROVIDER_LOGIN_ROLES } from "simetra/model"
 import type { EngineDiagnostic } from "../engine"
 import { applyDiagnostic } from "./diagnostic"
 import type { ApplyTransaction } from "./port"
@@ -20,10 +20,9 @@ export interface OwnerAttributes {
  * disagree.
  */
 export function ownerRefusal(
-  row: OwnerAttributes | undefined,
-  provider: DatabaseProvider
+  row: OwnerAttributes | undefined
 ): EngineDiagnostic | undefined {
-  if (row !== undefined && PROVIDER_LOGIN_ROLES[provider].includes(row.role))
+  if (row !== undefined && PROVIDER_LOGIN_ROLES.includes(row.role))
     return applyDiagnostic("plan.owner-provider-login", "error", {
       role: row.role,
     })
@@ -39,8 +38,7 @@ export function ownerRefusal(
  * one as their owner.
  */
 export async function checkOwnerAttributes(
-  tx: ApplyTransaction,
-  provider: DatabaseProvider
+  tx: ApplyTransaction
 ): Promise<EngineDiagnostic | undefined> {
   const [row] = await tx.query<{
     role: string
@@ -49,5 +47,5 @@ export async function checkOwnerAttributes(
   }>(
     "SELECT rolname AS role, rolbypassrls AS bypassrls, rolsuper AS superuser FROM pg_catalog.pg_roles WHERE rolname = current_user"
   )
-  return ownerRefusal(row, provider)
+  return ownerRefusal(row)
 }

@@ -465,12 +465,6 @@ describe("callers of a declared SECURITY DEFINER function", () => {
       ],
     },
     {
-      // Сервісна роль не діє від імені користувача.
-      name: "service alone compiles without a check",
-      callers: ["service"],
-      expected: [],
-    },
-    {
       name: "no callers compile without a check",
       callers: [],
       expected: [],
@@ -481,12 +475,44 @@ describe("callers of a declared SECURITY DEFINER function", () => {
     )
   })
 
+  // `rights_require` судить читання `publicRead` без предикатів, бо викликачі
+  // пари — лише user і command: решту зупиняють саме ці дві помилки.
+  it.each([
+    [
+      "sql.declaration-anonymous-definer",
+      declaration({ name: "f" }, ["anonymous"]),
+      definer("public.f"),
+    ],
+    [
+      "sql.declaration-check-form",
+      {
+        ...declaration({ name: "f" }, ["anonymous"]),
+        check: { action: "read", object: { kind: "Catalog", name: "Nope" } },
+      } as SqlFunctionDeclaration,
+      fn("public.f"),
+    ],
+  ])("%s is an error and gives no SQL", async (code, entry, sql) => {
+    const files = metaFiles({
+      "project.meta.json": project(),
+      [SQL]: sql,
+      [FUNCTIONS]: functionsFile(entry),
+    })
+    const { diagnostics, model } = await compile(files)
+    expect(diagnostics.map((d) => [d.code, d.severity])).toContainEqual([
+      code,
+      "error",
+    ])
+    expect(model).toBeUndefined()
+    // Режим ремонту пропускає лише свій клас помилок, а цих двох у ньому немає.
+    expect((await compile(files, { repair: true })).model).toBeUndefined()
+  })
+
   it("an invoker function with every caller compiles clean", async () => {
     const files = metaFiles({
       "project.meta.json": project(),
       [SQL]: fn("public.f"),
       [FUNCTIONS]: functionsFile(
-        declaration({ name: "f" }, ["user", "anonymous", "service", "command"])
+        declaration({ name: "f" }, ["user", "anonymous", "command"])
       ),
     })
     expect((await compile(files)).diagnostics).toEqual([])
@@ -581,10 +607,10 @@ describe("sql.default-privileges-execute", () => {
 
   it.each<{ name: string; entries: Record<string, string> }>([
     {
-      name: "beside a declared service-only definer function",
+      name: "beside a declared definer function without callers",
       entries: {
         [SQL]: definer("public.f"),
-        [FUNCTIONS]: functionsFile(declaration({ name: "f" }, ["service"])),
+        [FUNCTIONS]: functionsFile(declaration({ name: "f" }, [])),
       },
     },
     {
@@ -622,7 +648,7 @@ describe("sql.default-privileges-execute", () => {
     expect(await adp({ [ADP_FILE]: `${statement}\n` })).toHaveLength(1)
   })
 
-  // Керованої схеми провайдера профіль `postgres` не має: виняток для ролі
+  // Керованої схеми провайдера немає: виняток для ролі
   // застосування в `public` віддав би `EXECUTE` кожній майбутній функції.
   it.each([
     "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA public GRANT ALL ON FUNCTIONS TO simetra_owner, simetra_anon, simetra_user;",
@@ -632,43 +658,6 @@ describe("sql.default-privileges-execute", () => {
   ])("an ADP in public is refused: %s", async (statement) => {
     expect(await adp({ [SQL]: `${statement}\n` })).toHaveLength(1)
   })
-
-  // Виняток пресету Supabase: зникає разом із профілем (#1003, частина В).
-  const SUPABASE = JSON.stringify(
-    project({ database: { provider: "supabase" } })
-  )
-  it.each([
-    // ADP пресету Supabase у керованій `public`: не SQL застосунку.
-    "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS TO postgres, anon, authenticated, service_role;",
-    "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon;",
-  ])(
-    "the provider owner's ADP in public is not judged: %s",
-    async (statement) => {
-      expect(
-        await adp({
-          "project.meta.json": SUPABASE,
-          [SQL]: `${statement}\n`,
-        })
-      ).toEqual([])
-    }
-  )
-
-  it.each([
-    // Роль команд не має типових привілеїв, які рахувало б `checkDefinerReads`.
-    "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO simetra_command;",
-    // ADP іншої ролі — не ADP провайдера.
-    "ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon;",
-  ])(
-    "an ADP in public outside the provider preset is refused: %s",
-    async (statement) => {
-      expect(
-        await adp({
-          "project.meta.json": SUPABASE,
-          [SQL]: `${statement}\n`,
-        })
-      ).toHaveLength(1)
-    }
-  )
 
   it.each([
     "ALTER DEFAULT PRIVILEGES IN SCHEMA app REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;",

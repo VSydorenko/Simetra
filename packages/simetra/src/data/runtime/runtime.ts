@@ -573,7 +573,6 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   const source = createCoreSource(
     (object) =>
       selectSource({
-        profile: catalog.provider,
         override: adapters.get(`${object.kind}.${object.name}`),
         serverFunction,
       }),

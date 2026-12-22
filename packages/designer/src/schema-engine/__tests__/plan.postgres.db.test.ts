@@ -106,11 +106,6 @@ afterAll(() => dropTaggedCluster(set))
 
 async function modelOf() {
   const files = readReferenceDomain()
-  const project = JSON.parse(files.get("project.meta.json")!) as {
-    database: { provider: string }
-  }
-  project.database.provider = "postgres"
-  files.set("project.meta.json", JSON.stringify(project))
   const compiled = await compile(files)
   expect(compiled.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   return compiled.model!
@@ -175,8 +170,7 @@ describe("plan and apply on the postgres profile", () => {
       // Гейт бачить у чужих схемах лише тригери провізії, і то лише з
       // функцією в схемі межі: без схем межі чужого в ній немає, а з межею
       // плану тригерів рівно стільки, скільки на таблицях межі й провізії
-      const census = (schemas: readonly string[]) =>
-        readCensus(c, { schemas, provider: "postgres" })
+      const census = (schemas: readonly string[]) => readCensus(c, { schemas })
       expect(await census([])).toEqual([])
       const own = await c.query(
         `select 1 from pg_trigger t join pg_class r on r.oid = t.tgrelid
@@ -217,7 +211,7 @@ describe("plan and apply on the postgres profile", () => {
       artifact.scope,
       async (db) => ({
         mode: await dbs.reader.transaction(db, "rollback", (tx) =>
-          readPlpgsqlCheckMode(tx, PROVIDER_INSTALLABLE_EXTENSIONS.postgres)
+          readPlpgsqlCheckMode(tx, PROVIDER_INSTALLABLE_EXTENSIONS)
         ),
         users: await admin(
           withDatabaseName(superuserUrl, new URL(db.url).pathname.slice(1)),
@@ -240,11 +234,6 @@ describe("pre-shadow role check on the postgres profile", () => {
     // Роль із тегом прогону, якої ніхто не створює
     const ghost = testRoleName("planpg_ghost")
     const files = readReferenceDomain()
-    const project = JSON.parse(files.get("project.meta.json")!) as {
-      database: { provider: string }
-    }
-    project.database.provider = "postgres"
-    files.set("project.meta.json", JSON.stringify(project))
     files.set(
       "sql/public/ghost.sql",
       `GRANT SELECT ON TABLE app.user_settings TO ${quoteIdent(ghost)};\n`
@@ -414,7 +403,7 @@ describe("identity trigger lock on the postgres profile", () => {
   async function smallModel(users: boolean): Promise<CompiledModel> {
     const compiled = await compile(
       metaFiles({
-        "project.meta.json": project({ database: { provider: "postgres" } }),
+        "project.meta.json": project(),
         ...(users
           ? {
               "catalogs/Users/Users.meta.json": catalog("Users", {
@@ -521,7 +510,7 @@ describe("identity trigger lock on the postgres profile", () => {
       [...applied.keys()].sort().map((trigger) => ({
         trigger,
         table,
-        login: PROVIDER_LOGIN_ROLES.postgres[0],
+        login: PROVIDER_LOGIN_ROLES[0],
         reason: "removed",
       }))
     )
@@ -554,7 +543,7 @@ describe("identity trigger lock on the postgres profile", () => {
         {
           trigger: provision,
           table,
-          login: PROVIDER_LOGIN_ROLES.postgres[0],
+          login: PROVIDER_LOGIN_ROLES[0],
           reason: "disabled",
         },
       ],

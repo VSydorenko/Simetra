@@ -563,13 +563,11 @@ describe("projectSchema", () => {
     expect(
       projectSchema.parse({
         name: "Demo",
-        database: { provider: "postgres" },
       })
     ).toEqual({
       name: "Demo",
       defaultLocale: "uk",
       defaultSchema: "public",
-      database: { provider: "postgres" },
       naming: { attributeCase: "camelCase" },
       timezone: "UTC",
       scopeKinds: [],
@@ -582,7 +580,6 @@ describe("projectSchema", () => {
   it("refuses the removed storageBuckets field of a project file", () => {
     const result = projectSchema.safeParse({
       name: "Demo",
-      database: { provider: "postgres" },
       storageBuckets: [{ bucket: "files", scopeKind: "org" }],
     })
     expect(result.success).toBe(false)
@@ -596,7 +593,6 @@ describe("projectSchema", () => {
       title: { en: "Demo" },
       defaultLocale: "en",
       defaultSchema: "app",
-      database: { provider: "postgres" },
       naming: { attributeCase: "snake_case" },
     })
     expect(r.naming.attributeCase).toBe("snake_case")
@@ -606,14 +602,12 @@ describe("projectSchema", () => {
     expect(() =>
       projectSchema.parse({
         name: "D",
-        database: { provider: "postgres" },
         defaultLocale: "de",
       })
     ).toThrow()
     expect(() =>
       projectSchema.parse({
         name: "D",
-        database: { provider: "postgres" },
         naming: { attributeCase: "kebab" },
       })
     ).toThrow()
@@ -624,18 +618,6 @@ describe("projectSchema", () => {
       expect(projectSchema.shape).not.toHaveProperty(key)
     }
     expect(projectSchema.shape).not.toHaveProperty("schemaVersion")
-  })
-
-  it("database holds the provider only, never deployment identifiers", () => {
-    expect(Object.keys(projectSchema.shape.database.shape)).toEqual([
-      "provider",
-    ])
-    expect(
-      projectSchema.safeParse({
-        name: "D",
-        database: { provider: "postgres", url: "x" },
-      }).success
-    ).toBe(false)
   })
 })
 
@@ -786,10 +768,7 @@ describe("strict metadata schemas", () => {
       indexed: false,
       unique: false,
     })
-    expect(
-      projectSchema.parse({ name: "A", database: { provider: "postgres" } })
-        .naming
-    ).toEqual({
+    expect(projectSchema.parse({ name: "A" }).naming).toEqual({
       attributeCase: "camelCase",
     })
   })
@@ -803,7 +782,6 @@ describe("strict metadata schemas", () => {
       projectSchema.safeParse({
         $schema: "x",
         name: "A",
-        database: { provider: "postgres" },
       }).success
     ).toBe(true)
     expect(
@@ -889,13 +867,10 @@ describe("kindLabel", () => {
 })
 
 describe("publicRead", () => {
-  it("every publicRead value maps to a request role, never to the service role", () => {
+  it("every publicRead value maps to a request role", () => {
     for (const value of PUBLIC_READ_ROLES) {
-      const purpose = PUBLIC_READ_PURPOSES[value]
-      expect(purpose, value).not.toBe("service")
-      for (const roles of Object.values(PROVIDER_API_ROLES)) {
-        expect(roles[purpose], value).not.toBe(roles.service)
-      }
+      const role = PROVIDER_API_ROLES[PUBLIC_READ_PURPOSES[value]]
+      expect(["simetra_user", "simetra_anon"], value).toContain(role)
     }
   })
 

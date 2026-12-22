@@ -8,7 +8,6 @@ import {
   singletonColumn,
   standardLogicalName,
   type AttributeCase,
-  type DatabaseProvider,
   type ObjectTable,
   type PhysicalColumn,
   type PhysicalSnapshot,
@@ -91,7 +90,6 @@ export function buildPostingUnits(
   physical: PhysicalSnapshot,
   objects: readonly ParsedObject[],
   attributeCase: AttributeCase,
-  provider: DatabaseProvider,
   rightsFunctions: boolean,
   module: string,
   parse: SqlParser
@@ -154,9 +152,7 @@ export function buildPostingUnits(
     const execute = `FOR EACH ROW EXECUTE FUNCTION ${relation(names.fn)}();`
     units.push(
       unit(definerTrigger(names.fn, body, { rowSecurity: "off" }), requires),
-      ...executeGrants(`${relation(names.fn)}()`, [], provider).map((sql) =>
-        unit(sql)
-      ),
+      ...executeGrants(`${relation(names.fn)}()`, []).map((sql) => unit(sql)),
       ...(role === "movements"
         ? []
         : [
@@ -414,7 +410,6 @@ export interface MovementFunctionsInput {
   movementQueries: readonly MovementQueryUnit[]
   physical: PhysicalSnapshot
   attributeCase: AttributeCase
-  provider: DatabaseProvider
   module: string
   /** Одиниці, на які тіло може спиратися (функції прав, сигналу, обгортки). */
   units: readonly SqlUnit[]
@@ -537,11 +532,9 @@ export function buildMovementFunctionUnits(
       )
       units.push(
         unit(sql, [...requires.values()]),
-        ...executeGrants(
-          `${qualified(fn)}(uuid)`,
-          ["command"],
-          input.provider
-        ).map((grant) => unit(grant))
+        ...executeGrants(`${qualified(fn)}(uuid)`, ["command"]).map((grant) =>
+          unit(grant)
+        )
       )
     }
     for (const register of registers) {
@@ -560,8 +553,7 @@ export function buildMovementFunctionUnits(
         unit(check.sql, [...requires.values()]),
         ...executeGrants(
           `${qualified(check.fn)}(uuid, text, timestamp with time zone)`,
-          ["command"],
-          input.provider
+          ["command"]
         ).map((grant) => unit(grant))
       )
     }

@@ -6,7 +6,6 @@ import {
   makeObjectName,
   quoteIdent,
   type AttributeCase,
-  type DatabaseProvider,
   type ObjectTable,
   type PhysicalSnapshot,
   type RoleLanguageState,
@@ -130,7 +129,6 @@ export function buildLanguageStateUnits(
   physical: PhysicalSnapshot,
   objects: readonly ParsedObject[],
   attributeCase: AttributeCase,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
@@ -151,9 +149,7 @@ export function buildLanguageStateUnits(
           rowSecurity: "off",
         })
       ),
-      ...executeGrants(`${relation(names.fn)}()`, [], provider).map((sql) =>
-        unit(sql)
-      ),
+      ...executeGrants(`${relation(names.fn)}()`, []).map((sql) => unit(sql)),
       unit(
         `CREATE TRIGGER ${q(names.row)} BEFORE INSERT OR UPDATE OR DELETE ON ${relation(table)} FOR EACH ROW ${execute}`
       ),

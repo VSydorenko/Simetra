@@ -26,7 +26,6 @@ import { createPgDeltaEngine } from ".."
 import {
   FIXTURES,
   superuserClient,
-  testProvider,
   testRoleFor,
 } from "../../../../simetra/test/support"
 import { inTarget } from "../../__tests__/support/db"
@@ -41,9 +40,9 @@ import { scopeProfile } from "../pg-delta/policy"
  */
 
 const engine = createPgDeltaEngine()
-const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+const scope: EngineScope = { schemas: ["app"] }
 // Ролі профілю в SQL корпусу: власник, що створює типові привілеї, і анонімна роль API
-const OWNER = PROVIDER_OWNER_ROLES[testProvider()]
+const OWNER = PROVIDER_OWNER_ROLES
 const ANON = testRoleFor("anonymous")
 
 async function withPool<T>(
@@ -96,10 +95,6 @@ function errorsOf(extracted: Extracted, code: string) {
 }
 
 /**
- * Членство таблиці в публікації `supabase_realtime` — частина пресета Supabase;
- * публікація застосунку була б ще одним видом факту, якого перепис не рахує, тож
- * цей клас тут не покрито.
- *
  * Об'єкти класів поза моделлю двигуна (casts, text search, statistics —
  * `unmodeled_kind` двигуна; conversion — без жодного сигналу двигуна) поряд
  * із класами, які він моделює.
@@ -355,7 +350,6 @@ describe("class census inside the managed boundary", () => {
       expect(
         await readCensus(client, {
           schemas: ["census_shell"],
-          provider: testProvider(),
         })
       ).toEqual([{ class: "type.shell", count: 1 }])
     } finally {
@@ -428,7 +422,7 @@ async function fixtureCase(
   const result = await compile(files)
   expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   const model = result.model!
-  const provider = new Set(PROVIDER_SCHEMAS[testProvider()])
+  const provider = new Set(PROVIDER_SCHEMAS)
   const schemas = [
     ...new Set([
       ...model.physical.tables.map((t) => t.schema),
@@ -436,7 +430,7 @@ async function fixtureCase(
       ...model.sqlUnits.map((u) => u.schema),
     ]),
   ].filter((s) => s !== "" && !provider.has(s))
-  return [renderDesiredState(model).sql, { schemas, provider: testProvider() }]
+  return [renderDesiredState(model).sql, { schemas }]
 }
 
 /** Керовані факти виду двигуна в тіні, перепис і extract порту тієї ж тіні. */
@@ -496,7 +490,7 @@ describe("covered classes match the pinned engine", () => {
     ...FIXTURES.map(
       ([name, fixture]): [string, () => Promise<[string, EngineScope]>] => [
         name,
-        () => fixtureCase(fixture(testProvider())),
+        () => fixtureCase(fixture()),
       ]
     ),
     ["objects of every creatable class", async () => [BROAD_SQL, scope]],

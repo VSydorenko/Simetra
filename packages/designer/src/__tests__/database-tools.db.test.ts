@@ -31,7 +31,6 @@ import {
   metaFiles,
   project as projectFile,
   testDatabaseUrl,
-  testProvider,
   testRoleName,
   testSuperuserUrl,
   loginUrl,
@@ -129,7 +128,7 @@ describe("introspect", () => {
     })
   })
 
-  it("introspect into an empty directory writes the default provider explicitly", async () => {
+  it("introspect into an empty directory writes a project file without a database key", async () => {
     await inTarget(SHOP, ["app"], async (url) => {
       const dir = await freshProject()
       const r = await call(
@@ -141,7 +140,7 @@ describe("introspect", () => {
       const written = JSON.parse(
         await readFile(join(dir, "project.meta.json"), "utf8")
       ) as { database?: unknown }
-      expect(written.database).toEqual({ provider: "supabase" })
+      expect(written).not.toHaveProperty("database")
     })
   })
 
@@ -473,7 +472,7 @@ describe("diff", () => {
       expect(r.exitCode).toBe(1)
       expect(r.stdout).toContain("engine.owner-not-member")
       expect(r.stdout).toContain(
-        `relation app.stray (owner ${STRANGER}, whose privileges ${PROVIDER_OWNER_ROLES[testProvider()]} does not have)`
+        `relation app.stray (owner ${STRANGER}, whose privileges ${PROVIDER_OWNER_ROLES} does not have)`
       )
       expect(r.stdout).toContain("ALTER … OWNER TO <role>")
       expect(`${r.stdout}${r.stderr}`).not.toMatch(/\n\s+at /)
@@ -609,9 +608,7 @@ const diffData = async (
 async function usersProject(): Promise<{ dir: string; model: CompiledModel }> {
   const dir = await freshProject()
   const files = metaFiles({
-    "project.meta.json": projectFile({
-      database: { provider: testProvider() },
-    }),
+    "project.meta.json": projectFile({}),
     "catalogs/Users/Users.meta.json": catalog("Users", {
       role: "users",
       scope: "none",
@@ -925,7 +922,7 @@ describe("pools", () => {
       // Відмова до бази: схема провайдера не читається
       const failed = await call(
         "introspect",
-        { schemas: [PROVIDER_IDENTITY_SOURCES[testProvider()].table.schema] },
+        { schemas: [PROVIDER_IDENTITY_SOURCES.table.schema] },
         options(dir, env)
       )
       expect(failed.refusal).toBeDefined()

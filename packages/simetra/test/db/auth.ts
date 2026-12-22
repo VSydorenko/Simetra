@@ -17,11 +17,11 @@ export interface Account {
 
 /**
  * Роль входу Better Auth профілю `postgres` — єдиний елемент
- * `PROVIDER_LOGIN_ROLES.postgres`: інший склад переліку робив би вибір ролі
+ * `PROVIDER_LOGIN_ROLES`: інший склад переліку робив би вибір ролі
  * вгадуванням.
  */
 export function authLoginRole(): string {
-  const logins = PROVIDER_LOGIN_ROLES.postgres
+  const logins = PROVIDER_LOGIN_ROLES
   if (logins.length !== 1)
     throw new Error(
       `the postgres profile must name one auth login role, it names ${logins.length}`
@@ -56,7 +56,7 @@ export async function signUp(
         `signUp: ${field} has no Better Auth analogue on the postgres profile`
       )
   const auth = quoteIdent(authLoginRole())
-  const { schema, name } = PROVIDER_IDENTITY_SOURCES.postgres.table
+  const { schema, name } = PROVIDER_IDENTITY_SOURCES.table
   const email = account.email ?? `${randomUUID()}@example.test`
   await client.query("SAVEPOINT sign_up")
   const { rows } = await client.query<{ session: string; role: string }>(

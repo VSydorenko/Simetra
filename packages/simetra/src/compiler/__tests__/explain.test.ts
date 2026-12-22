@@ -207,7 +207,7 @@ describe("explainFunction", () => {
             {
               id: uuid(7902),
               function: { name: "f" },
-              callers: ["user", "service"],
+              callers: ["user"],
               check: {
                 action: "read",
                 object: { kind: "Document", name: "Task" },
@@ -226,18 +226,12 @@ describe("explainFunction", () => {
       name,
     })
 
-  it("a declared function with the guard: callers, roles per provider, the check in words, applied", async () => {
+  it("a declared function with the guard: callers, their roles, the check in words, applied", async () => {
     const e = await explain(files(GUARDED))
     expect(e).toEqual({
       function: { schema: "public", name: "f" },
-      callers: ["user", "service"],
-      roles: {
-        supabase: [
-          { caller: "user", role: "authenticated" },
-          { caller: "service", role: "service_role" },
-        ],
-        postgres: [{ caller: "user", role: "simetra_user" }],
-      },
+      callers: ["user"],
+      roles: [{ caller: "user", role: "simetra_user" }],
       check: "action `read` of Document `Task` on row `p_row`",
       state: "applied",
     })
@@ -274,7 +268,7 @@ describe("explainFunction", () => {
           {
             id: uuid(7903),
             function: { name: "region_ids" },
-            callers: ["service", "user"],
+            callers: ["user"],
           },
         ],
       })
@@ -284,8 +278,8 @@ describe("explainFunction", () => {
       { schema: "public", name: "region_ids" }
     )
     // Форма перемагає декларацію: генератор грантів відкликає в усіх.
-    expect(e?.callers).toEqual(["service", "user"])
-    expect(e?.roles).toEqual({ supabase: [], postgres: [] })
+    expect(e?.callers).toEqual(["user"])
+    expect(e?.roles).toEqual([])
   })
 
   it("an invoker function with a declared check is none", async () => {
@@ -317,9 +311,8 @@ describe("explainFunction", () => {
       .map((u) => /TO "?([\w]+)"?;/.exec(u.sql)![1])
       .sort()
     expect(granted.length).toBeGreaterThan(0)
-    expect(e!.roles!.postgres.map((r) => r.role).sort()).toEqual(granted)
-    // Профіль postgres не має ролі для `service`.
-    expect(e!.roles!.postgres.map((r) => r.caller)).toEqual(["user", "command"])
+    expect(e!.roles!.map((r) => r.role).sort()).toEqual(granted)
+    expect(e!.roles!.map((r) => r.caller)).toEqual(["user", "command"])
   })
 
   it("an unknown function is undefined", async () => {

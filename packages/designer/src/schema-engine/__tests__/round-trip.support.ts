@@ -52,7 +52,6 @@ import {
   shadowAgeMinutes,
   shadowDatabaseNames,
   testDatabaseUrl,
-  testProvider,
 } from "../../../../simetra/test/support"
 import {
   inTarget as loadTarget,
@@ -256,7 +255,6 @@ interface Project {
   name?: string
   defaultSchema: string
   attributeCase: CompiledModel["project"]["naming"]["attributeCase"]
-  databaseProvider: CompiledModel["project"]["database"]["provider"]
 }
 
 /**
@@ -391,7 +389,6 @@ export async function emptyOfProfile(): Promise<CompiledModel> {
         "project.meta.json",
         JSON.stringify({
           name: "Outbox",
-          database: { provider: testProvider() },
         }),
       ],
     ])
@@ -632,12 +629,10 @@ async function compiledTrip(
   return { extracted, files, model, scope, comparison, ...oracle.value }
 }
 
-export const portableClassFixtures = (): ClassFixture[] =>
-  classFixtures(testProvider())
+export const portableClassFixtures = (): ClassFixture[] => classFixtures()
 
 export const scopeOf = (schemas: string[]): EngineScope => ({
   schemas,
-  provider: testProvider(),
 })
 
 /** Ключ таблиці моделі: схема й фізичне ім'я. */
@@ -784,7 +779,7 @@ export async function classProperty(
   fixture: ClassFixture,
   shape: OracleShape
 ): Promise<unknown> {
-  const install = await platformInstall(testProvider())
+  const install = await platformInstall()
   const relations = new Set([
     ...install.tables.flatMap((t) => [
       `${t.schema}.${t.name}`,
@@ -991,7 +986,6 @@ export async function deployedRoundTrip(
     name: source.project.name,
     defaultSchema: source.project.defaultSchema,
     attributeCase: source.project.naming.attributeCase,
-    databaseProvider: source.project.database.provider,
   }
   const result = await inTarget(
     renderDesiredState(source).sql,
@@ -1065,7 +1059,7 @@ export async function extractDiagnostics(
 export function describeReferenceDomain(): void {
   describe("over existing metadata: the reference domain survives the round trip", () => {
     it("reference domain", async () => {
-      const files = readReferenceDomain(testProvider())
+      const files = readReferenceDomain()
       const { source, result: trip } = await deployedRoundTrip(
         files,
         files,
@@ -1085,7 +1079,7 @@ export function describeReferenceDomain(): void {
       // вміст розгорнутої бази (рядок подання `simetra.kind_labels`), тож
       // зсунута вона робить теку іншою за базу, і прийом за вмістом це
       // називає, а не ховає
-      const files = readReferenceDomain(testProvider())
+      const files = readReferenceDomain()
       const original = await compile(files)
       expect(errors(original.diagnostics)).toEqual([])
       const source = original.model!
@@ -1109,7 +1103,6 @@ export function describeReferenceDomain(): void {
               name: source.project.name,
               defaultSchema: source.project.defaultSchema,
               attributeCase: source.project.naming.attributeCase,
-              databaseProvider: source.project.database.provider,
             },
             existing: shifted,
             newId: () => randomUUID(),
@@ -1140,7 +1133,7 @@ export function describeReferenceDomain(): void {
 export function describeRecorderInvariant(): void {
   describe("the recorder invariant of the snapshot is what the extract returns", () => {
     it("guard columns, their CHECK, deferred composite FK and partial index, and the header UNIQUE", async () => {
-      const original = await compile(readReferenceDomain(testProvider()))
+      const original = await compile(readReferenceDomain())
       expect(errors(original.diagnostics)).toEqual([])
       const model = original.model!
       const { scope } = await engineScope(model)

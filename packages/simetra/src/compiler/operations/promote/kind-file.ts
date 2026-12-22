@@ -245,7 +245,7 @@ class References {
       }
       if (!("object" in references)) {
         // FK на користувачів провайдера судить гейт (`promote.provider-user-reference`).
-        if (referencesProviderUsers(this.ctx.model, references)) {
+        if (referencesProviderUsers(references)) {
           found = null
           return
         }

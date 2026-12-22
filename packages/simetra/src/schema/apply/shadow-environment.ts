@@ -65,10 +65,10 @@ export async function readShadowEnvironment(
                            AND x.objid = p.oid AND x.deptype = 'e')
       ORDER BY 1, 2`,
     [
-      [...PROVIDER_SCHEMAS[scope.provider]],
+      [...PROVIDER_SCHEMAS],
       [...scope.schemas],
-      [...PROVIDER_ASSUMED_SCHEMAS[scope.provider], ...AMBIENT_SCHEMAS],
-      [...PROVIDER_ASSUMED_SCHEMAS[scope.provider]],
+      [...PROVIDER_ASSUMED_SCHEMAS, ...AMBIENT_SCHEMAS],
+      [...PROVIDER_ASSUMED_SCHEMAS],
     ]
   )
   const refusals = rows

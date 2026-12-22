@@ -74,10 +74,9 @@ export interface RuntimeState {
   readBudgetMs: number
   /**
    * The request roles of reads by session kind: `user` `undefined` — the
-   * fallback path (§6.11); `anonymous` `undefined` — the profile reads no
-   * anonymous session.
+   * fallback path (§6.11).
    */
-  readRoles: { user?: string; anonymous?: string }
+  readRoles: { user?: string; anonymous: string }
   /** Time budget of one `run` call with its retries, ms (`docs/architecture/server-command.md` «Час»). */
   budgetMs: number
   /** `lock_timeout` of a command transaction, ms. */

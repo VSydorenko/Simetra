@@ -36,7 +36,6 @@ import {
   promotionProject,
   project,
   testDatabaseUrl,
-  testProvider,
   testRoleFor,
   testRoleName,
   testSuperuserUrl,
@@ -66,21 +65,13 @@ export const dbs = {
 export const writer = createApplyDatabase({ readOnly: false })
 export const targetScope: EngineScope = {
   schemas: ["app"],
-  provider: testProvider(),
-}
-
-function requiredRole(purpose: "user" | "anonymous"): string {
-  const role = testRoleFor(purpose)
-  if (role === null)
-    throw new Error(`no ${purpose} role in the ${testProvider()} profile`)
-  return role
 }
 
 /** Роль плану: власник профілю, від якого сесія застосування. */
-export const SESSION_OWNER = PROVIDER_OWNER_ROLES[testProvider()]
+export const SESSION_OWNER = PROVIDER_OWNER_ROLES
 /** Ролі API профілю — гранти й політики тестів ідуть їм. */
-export const USER = requiredRole("user")
-export const ANON = requiredRole("anonymous")
+export const USER = testRoleFor("user")
+export const ANON = testRoleFor("anonymous")
 
 /** Роль, якій за спиною платформи передають таблицю цілі. */
 export const OWNER = testRoleName("build_plan_owner")
@@ -137,7 +128,6 @@ async function compileEntries(entries: Record<string, unknown>) {
       metaFiles({
         "project.meta.json": project({
           defaultSchema: "app",
-          database: { provider: testProvider() },
         }),
         ...entries,
       })
@@ -352,7 +342,6 @@ export function contactsProject(): Map<string, string> {
     module: false,
     contacts: true,
     invoice: false,
-    provider: testProvider(),
   })
   const party = JSON.parse(files.get(COUNTERPARTY_FILE)!) as Json
   ;(party.columns as Json[])[2]!.comment = "Taxpayer number"
@@ -375,7 +364,6 @@ export function contactsMapping(): PromoteInput {
     counterpartyMapping({
       module: false,
       fill: false,
-      provider: testProvider(),
     })
   )
   mapping.tabularSections = [

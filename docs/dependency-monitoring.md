@@ -86,11 +86,8 @@ issue закрили.
   `fingerprint-coverage.ts`) — новий вид факту чи ребра ламає typecheck або
   DB-тест на багатому каталозі; невідомий `SET` у преамбулі —
   `engine.preamble-unknown` (`ENGINE_PREAMBLE_ALLOWED`, `port.ts`); переліки
-  ролей, схем і розширень провайдера (`schema/engine/provider/postgres.ts`)
-  тримає контрактний тест адаптера.
-- **Тінь.** Лише тієї самої мажорної версії сервера
-  (`ShadowServerMismatchError`): двигун читає каталог версійно залежними
-  запитами.
+  схем і розширень провайдера (`PROVIDER_SCHEMAS` у T0,
+  `schema/engine/provider/presets.ts`) тримають тести адаптера.
 
 ### Під наглядом
 
@@ -129,7 +126,7 @@ issue закрили.
 і `packages/designer/eslint.zones.js`) і тарболи не оголошують (гейт пакування).
 Міграція йде без `schemaName`: з ним Better Auth шле `CREATE SCHEMA IF NOT EXISTS`,
 а Postgres перевіряє `CREATE` на базі раніше за `IF NOT EXISTS`. На оновленні —
-звірити `getMigrations`, порядок колонок `user` з `PROVIDER_EVENT_SOURCES.postgres`,
+звірити `getMigrations`, порядок колонок `user` з `PROVIDER_EVENT_SOURCES`,
 поведінку `search_path` і перелік дій `ValidateUserInfoAction`: охоронець прив'язки
 шаблону (`server/auth.ts`) судить їх поіменно, а невідому відмовляє; нова дія
 дає помилку типу.

@@ -2,6 +2,4 @@
 // DB-проєктах vitest, бере вільний (замок, перевірка диска, тег прогону в env
 // воркерів, звірка стека наприкінці).
 // Playwright бере повернену функцію як teardown.
-import { setupFor } from "../../simetra/test/db/stack-guard"
-
-export default setupFor("postgres")
+export { setup as default } from "../../simetra/test/db/stack-guard"

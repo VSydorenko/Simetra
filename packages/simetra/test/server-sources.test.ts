@@ -22,9 +22,9 @@ import {
   sessionDefects,
 } from "../src/server/session-rules"
 import {
-  DATABASE_PROVIDERS,
   PROVIDER_API_ROLES,
   PROVIDER_LOGIN_ROLES,
+  SUPABASE_NAMES,
 } from "simetra/model"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -46,11 +46,15 @@ function collect(dir: string): string[] {
 const files = collect("")
 
 // Заборонені значення виводяться з T0, а не переписуються: нове значення
-// провайдера потрапляє під заборону без правки тесту.
+// провайдера потрапляє під заборону без правки тесту. `supabase` — назва
+// прибраного профілю: гілка за нею у T3 не повертається.
 const FORBIDDEN = new Set<string>([
-  ...DATABASE_PROVIDERS,
-  ...Object.values(PROVIDER_API_ROLES).flatMap((r) => Object.values(r)),
-  ...Object.values(PROVIDER_LOGIN_ROLES).flat(),
+  "supabase",
+  ...Object.values(PROVIDER_API_ROLES),
+  ...PROVIDER_LOGIN_ROLES,
+  ...SUPABASE_NAMES.apiRoles,
+  ...SUPABASE_NAMES.loginRoles,
+  SUPABASE_NAMES.ownerRole,
 ])
 
 function parse(file: string): ts.SourceFile {
@@ -76,8 +80,7 @@ describe("src/server sources", () => {
     expect(FORBIDDEN.size).toBeGreaterThan(0)
   })
 
-  // Ідентифікатор — теж назва: `.supabase`, ключ `{ supabase: … }`; перелік
-  // провайдерів T3 не читає взагалі — гілка за провайдером належить T2.
+  // Ідентифікатор — теж назва: `.supabase`, ключ `{ supabase: … }`.
   it("names no provider or provider role in literals or identifiers", () => {
     const hits: string[] = []
     for (const f of files) {
@@ -90,8 +93,6 @@ describe("src/server sources", () => {
           FORBIDDEN.has(n.text)
         )
           hits.push(`${f}: ${n.text}`)
-        if (ts.isIdentifier(n) && n.text === "DATABASE_PROVIDERS")
-          hits.push(`${f}: DATABASE_PROVIDERS`)
       })
     }
     expect(hits).toEqual([])

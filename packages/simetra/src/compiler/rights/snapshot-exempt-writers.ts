@@ -1,4 +1,4 @@
-import { PLATFORM_ROLES, type DatabaseProvider } from "simetra/model"
+import { PLATFORM_ROLES } from "simetra/model"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import {
   executableBy,
@@ -51,8 +51,7 @@ export function snapshotExemptWriters(
   sources: Pick<SnapshotSources, "exempt">,
   units: readonly VerbatimUnit[],
   parse: SqlParser,
-  plpgsql: PlpgsqlParser,
-  provider: DatabaseProvider | undefined
+  plpgsql: PlpgsqlParser
 ): Diagnostic[] {
   const tables = sources.exempt
     .filter((e) => e.reason !== "materializedView")
@@ -73,7 +72,7 @@ export function snapshotExemptWriters(
     )
 
   // (а), (б) Гранти запису, типові привілеї схеми й подання.
-  const paths = writePaths(units, { kind: exempt, provider, parse, plpgsql })
+  const paths = writePaths(units, { kind: exempt, parse, plpgsql })
   for (const path of paths) {
     const hit = path.roles.filter((r) => roles.has(r))
     if (hit.length === 0) continue

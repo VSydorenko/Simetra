@@ -6,7 +6,6 @@ import {
   keyColumn,
   quoteIdent,
   type AttributeCase,
-  type DatabaseProvider,
   type ObjectTable,
   type PhysicalSnapshot,
   type PhysicalTable,
@@ -48,7 +47,6 @@ export interface RightsSignalInput {
   objects: readonly Pick<ParsedObject, "id" | "kind">[]
   sources: Pick<SnapshotSources, "sources">
   attributeCase: AttributeCase
-  provider: DatabaseProvider
   module: string
   parse: SqlParser
 }
@@ -467,8 +465,7 @@ export function buildRightsSignalUnits(
       },
       ...reads.map((t) => ({ type: "table" as const, ...t })),
     ])
-    for (const sql of executeGrants(`${qualified(fn)}()`, [], input.provider))
-      add(sql, owner)
+    for (const sql of executeGrants(`${qualified(fn)}()`, [])) add(sql, owner)
     const names = rightsSignalTriggerNames(table)
     for (const { operation } of operations) {
       const trigger = names.find((n) => n.operation === operation)!.trigger

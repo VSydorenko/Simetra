@@ -3,11 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { compile } from "simetra/compiler"
 import { PLATFORM_LOGIN_ROLES, PLATFORM_ROLES } from "simetra/model"
-import {
-  platformRoleSet,
-  postgresClusterSet,
-  type ApplyDatabase,
-} from "simetra/schema"
+import { postgresClusterSet, type ApplyDatabase } from "simetra/schema"
 import { describe, expect, it } from "vitest"
 import { renderResult } from "../cli/render"
 import { toolByName } from "../tools/catalog"
@@ -15,16 +11,16 @@ import {
   clusterRoles,
   DEV_PASSWORD_VARIABLES,
   devPasswordsFrom,
-  projectRoleSet,
+  projectRefusal,
+  rolesTool,
   runRoles,
   type RolesData,
 } from "../tools/roles-tool"
-import { project, useTmpProjects } from "./helpers/catalog"
+import { useTmpProjects } from "./helpers/catalog"
 
 useTmpProjects()
 
 const RUNTIME = PLATFORM_LOGIN_ROLES.runtime
-const SIGNALS = PLATFORM_LOGIN_ROLES.signals
 
 async function emptyDir(): Promise<{ dir: string; dispose(): Promise<void> }> {
   const dir = await mkdtemp(join(tmpdir(), "simetra-roles-"))
@@ -32,84 +28,72 @@ async function emptyDir(): Promise<{ dir: string; dispose(): Promise<void> }> {
 }
 
 describe("roles: the project file", () => {
-  it("skips the login role, out loud, without a project file", async () => {
+  // Відмова — до ресурсу бази: `connect`, який падає, доводить, що кластер не
+  // зачеплено жодним оператором
+  it("refuses a folder without project.meta.json and never opens the database", async () => {
     const empty = await emptyDir()
     try {
-      const set = await projectRoleSet(empty.dir)
-      expect(set).toEqual({
-        ok: true,
-        roles: {
-          names: Object.values(PLATFORM_ROLES),
-          login: [],
-          // Роль входу не створюють, але наявну звіряють за батьками всіх профілів
-          checkLogin: [
-            {
-              name: RUNTIME,
-              memberOf: [
-                "anon",
-                "authenticated",
-                "simetra_anon",
-                PLATFORM_ROLES.command,
-                PLATFORM_ROLES.files,
-                "simetra_user",
-              ],
-              checkOnly: true,
-            },
-            {
-              name: SIGNALS,
-              memberOf: [PLATFORM_ROLES.signalConsumer],
-              settings: { role: PLATFORM_ROLES.signalConsumer },
-              checkOnly: true,
-            },
-          ],
-        },
-        skipped: [
-          { name: RUNTIME, reason: "no-project-file" },
-          { name: SIGNALS, reason: "no-project-file" },
-        ],
-      })
-      const data: RolesData = {
-        roles: [
+      for (const dir of [empty.dir, join(empty.dir, "absent")]) {
+        let connected = 0
+        const outcome = await rolesTool.run(
           {
-            server: "target",
-            name: PLATFORM_ROLES.command,
-            outcome: "created",
+            dir,
+            root: dir,
+            database: {
+              describe: "host:5432/app",
+              connect: () => {
+                connected++
+                return Promise.reject(new Error("no connection expected"))
+              },
+            },
           },
-        ],
-        skipped: set.ok ? set.skipped : [],
+          {}
+        )
+        expect(outcome.ok).toBe(false)
+        expect(outcome.data).toBeUndefined()
+        expect(outcome.diagnostics.map((d) => [d.code, d.file])).toEqual([
+          ["project.missing", "project.meta.json"],
+        ])
+        expect(connected).toBe(0)
       }
-      const text = renderResult(
-        toolByName("roles")!,
-        { ok: true, changes: [], diagnostics: [], data, written: false },
-        { dir: empty.dir, locale: "en", format: "text" }
-      ).stdout
-      expect(text.split("\n")).toEqual([
-        `target: ${PLATFORM_ROLES.command} created`,
-        ...[RUNTIME, SIGNALS].map((name) =>
-          expect.stringMatching(
-            new RegExp(
-              `^target: ${name} skipped: .*project\\.meta\\.json.*database\\.provider`
-            )
-          )
-        ),
-      ])
-      const json = JSON.parse(
-        renderResult(
-          toolByName("roles")!,
-          { ok: true, changes: [], diagnostics: [], data, written: false },
-          { dir: empty.dir, locale: "en", format: "json" }
-        ).stdout
-      ) as { skipped: unknown }
-      expect(json.skipped).toEqual([
-        { name: RUNTIME, reason: "no-project-file" },
-        { name: SIGNALS, reason: "no-project-file" },
-      ])
     } finally {
       await empty.dispose()
     }
   })
 
-  it("names a missing identity table with its own line, not the project file", () => {
+  // Маршрут прийому (ADR-0179) кличе `roles` першим кроком: у теці є лише
+  // файл проєкту, решту напише `introspect`
+  it("a folder with only project.meta.json reaches the database", async () => {
+    const only = await emptyDir()
+    try {
+      await writeFile(
+        join(only.dir, "project.meta.json"),
+        JSON.stringify({ name: "App", title: { en: "App" } })
+      )
+      expect(await projectRefusal(only.dir)).toEqual([])
+      let connected = 0
+      const run = rolesTool.run(
+        {
+          dir: only.dir,
+          root: only.dir,
+          database: {
+            describe: "host:5432/app",
+            connect: () => {
+              connected++
+              return Promise.reject(new TypeError("reached"))
+            },
+          },
+        },
+        {}
+      )
+      await expect(run).rejects.toThrow("reached")
+      expect(connected).toBe(1)
+    } finally {
+      await only.dispose()
+    }
+  })
+
+  it("names a missing identity table with its own line", () => {
     const data: RolesData = {
       roles: [],
       skipped: [
@@ -178,58 +162,32 @@ describe("roles: the project file", () => {
     ])
   })
 
-  it("adds the login role with the provider's request role from the project file", async () => {
-    expect(await projectRoleSet(await project())).toEqual({
-      ok: true,
-      provider: "postgres",
-      roles: {
-        names: Object.values(PLATFORM_ROLES),
-        login: [
-          {
-            name: RUNTIME,
-            memberOf: [
-              PLATFORM_ROLES.command,
-              PLATFORM_ROLES.files,
-              "simetra_user",
-              "simetra_anon",
-            ],
-          },
-          {
-            name: SIGNALS,
-            memberOf: [PLATFORM_ROLES.signalConsumer],
-            settings: { role: PLATFORM_ROLES.signalConsumer },
-          },
-        ],
-        checkLogin: [],
-      },
-      skipped: [],
-    })
-  })
-
   it("refuses a broken project file with the diagnostics of compile", async () => {
     const empty = await emptyDir()
     try {
-      const text = JSON.stringify({ name: "App" })
+      const text = JSON.stringify({
+        name: "App",
+        database: { provider: "postgres" },
+      })
       await writeFile(join(empty.dir, "project.meta.json"), text)
-      const set = await projectRoleSet(empty.dir)
-      expect(set.ok).toBe(false)
+      const refusal = await projectRefusal(empty.dir)
       const compiled = await compile(new Map([["project.meta.json", text]]))
       const codes = (ds: readonly { code: string }[]) => ds.map((d) => d.code)
-      expect(set.ok ? [] : codes(set.diagnostics)).toEqual(
+      expect(codes(refusal)).toEqual(
         codes(
           compiled.diagnostics.filter((d) => d.file === "project.meta.json")
         )
       )
-      expect(set.ok ? [] : set.diagnostics).not.toEqual([])
+      expect(refusal).not.toEqual([])
     } finally {
       await empty.dispose()
     }
   })
 })
 
-// Гілка інструмента за провайдером проєкту: підставний порт бачить, куди й що
+// Підготовка кластера: підставний порт бачить, куди й що
 // йшло, без жодної бази
-describe("roles: the branch by provider", () => {
+describe("roles: the cluster", () => {
   function recordingPort(answers: Record<string, unknown>[] = []) {
     const calls: { kind: string; url: string; sql: string[] }[] = []
     const dbs: ApplyDatabase = {
@@ -258,42 +216,13 @@ describe("roles: the branch by provider", () => {
   it("prepares the cluster of the postgres profile through the maintenance database", async () => {
     // Сесія не суперкористувач: відмова фази читання, нічого не записано
     const { dbs, calls } = recordingPort([{ ok: false, database: "postgres" }])
-    const ran = await runRoles(dbs, target, {
-      provider: "postgres",
-      roles: platformRoleSet("postgres"),
-    })
+    const ran = await runRoles(dbs, target)
     expect(ran.roles).toEqual([])
     expect(ran.diagnostics.map((d) => d.code)).toEqual([
       "roles.superuser-required",
     ])
     expect(calls).toHaveLength(1)
     expect(calls[0]!.url).toBe("postgres://su:pw@host:5432/postgres")
-  })
-
-  it("refuses a separate shadow server for the postgres profile before any connection", async () => {
-    const { dbs, calls } = recordingPort()
-    const ran = await runRoles(
-      dbs,
-      { ...target, shadowBase: { url: "postgres://su:pw@other:5432/x" } },
-      { provider: "postgres", roles: platformRoleSet("postgres") }
-    )
-    expect(ran.diagnostics.map((d) => d.code)).toEqual([
-      "plan.shadow-base-unsupported",
-    ])
-    expect(calls).toEqual([])
-  })
-
-  it("takes the existing path for supabase and for a project without a file", async () => {
-    for (const provider of ["supabase", undefined] as const) {
-      const { dbs, calls } = recordingPort([{ allowed: false }])
-      await runRoles(dbs, target, {
-        provider,
-        roles: platformRoleSet(provider),
-      })
-      // Ролі на цілі за наявним шляхом: звірка права ролі сесії, а не кластер
-      expect(calls[0]!.url).toBe(target.target.url)
-      expect(calls[0]!.sql[0]).toContain("rolcreaterole")
-    }
   })
 })
 
@@ -393,26 +322,6 @@ describe("roles: dev passwords", () => {
     return { dbs, calls }
   }
 
-  it.each([["supabase"], [undefined]] as const)(
-    "refuses devPasswords for the provider %s before any connection",
-    async (provider) => {
-      const { dbs, calls } = noPort()
-      const ran = await runRoles(
-        dbs,
-        { target: { url: local }, describe: "127.0.0.1:5432/app" },
-        { provider, roles: platformRoleSet(provider) },
-        { devPasswords: env }
-      )
-      expect(ran.diagnostics.map((d) => [d.code, d.params])).toEqual([
-        [
-          "roles.dev-passwords-unsupported",
-          provider === undefined ? undefined : { provider },
-        ],
-      ])
-      expect(calls).toEqual([])
-    }
-  )
-
   it("refuses a remote postgres target before any connection", async () => {
     const { dbs, calls } = noPort()
     const ran = await runRoles(
@@ -421,7 +330,6 @@ describe("roles: dev passwords", () => {
         target: { url: "postgres://su:pw@db.example.com/app" },
         describe: "db.example.com:5432/app",
       },
-      { provider: "postgres", roles: platformRoleSet("postgres") },
       { devPasswords: env }
     )
     expect(ran.diagnostics.map((d) => d.code)).toEqual([

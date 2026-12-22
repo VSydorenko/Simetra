@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import type { DatabaseProvider, PhysicalTable } from "simetra/model"
+import type { PhysicalTable } from "simetra/model"
 import { isRepairError, repairKeys } from "../diagnostics"
 import type { PlatformFormSource } from "../sql/closed-forms"
 import { HEAD_BUILTINS } from "../sql/head-builtins"
@@ -147,10 +147,7 @@ const POLICY = policy()
 
 function input(
   sql: string,
-  {
-    provider = "postgres",
-    forms = [],
-  }: { provider?: DatabaseProvider; forms?: PlatformFormSource[] } = {}
+  { forms = [] }: { forms?: PlatformFormSource[] } = {}
 ): PolicyFunctionsInput {
   const read = readSqlUnits(
     [{ file: "sql/public/debt.sql", text: sql, schema: "public" }],
@@ -161,7 +158,6 @@ function input(
   return {
     units: read.units,
     tables: TABLES,
-    provider,
     forms,
     membershipFunctions: new Set(),
     parse,
@@ -1510,7 +1506,7 @@ describe("checkPolicyFunctionHeads", () => {
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
       expressions: new Map(),
       trusted: new Set(["simetra.current_user_id"]),
-      foreign: new Map(),
+      foreign: new Set<string>(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
       scopeSets: new Map(),
@@ -1540,7 +1536,7 @@ describe("checkPolicyFunctionHeads", () => {
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
       expressions: new Map(),
       trusted: new Set(["simetra.current_user_id"]),
-      foreign: new Map(),
+      foreign: new Set<string>(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
       scopeSets: new Map(),
@@ -1575,7 +1571,7 @@ describe("checkPolicyFunctionHeads", () => {
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
       expressions: new Map(),
       trusted: new Set(["simetra.current_user_id"]),
-      foreign: new Map(),
+      foreign: new Set<string>(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
       scopeSets: new Map(),

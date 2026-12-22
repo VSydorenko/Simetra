@@ -14,7 +14,7 @@ import { promisify } from "node:util"
 import pg from "pg"
 import { stackUrl } from "../../../../scripts/db-stack.mjs"
 import { runObjectPatterns, runTag } from "../../../simetra/test/db/connection"
-import { setupFor } from "../../../simetra/test/db/stack-guard"
+import { setup } from "../../../simetra/test/db/stack-guard"
 
 export const exec = promisify(execFile)
 
@@ -318,7 +318,7 @@ export async function runDatabases(): Promise<string[]> {
  * прибирання, — а чужі лишки називає звірка сторожа.
  */
 export async function guardStack(): Promise<() => Promise<void>> {
-  const release = await setupFor("postgres")()
+  const release = await setup()
   return async () => {
     try {
       for (const name of await runDatabases()) {

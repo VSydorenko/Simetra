@@ -41,7 +41,6 @@ import {
   queryAs,
   setLocalSetting,
 } from "./connection"
-import { testProvider } from "./profile"
 import {
   type Assignment,
   type Seed,
@@ -729,14 +728,11 @@ export function defineSignalTopicCases(): void {
 
     beforeAll(async () => {
       const result = await compileRights(
-        singleTenantRights(
-          {
-            [ROLE_FILE("Support")]: role(SUPPORT_ID, "Support", "global", {
-              grants: [grant(objects(["Document", "Task"]), ["read"], "any")],
-            }),
-          },
-          testProvider()
-        )
+        singleTenantRights({
+          [ROLE_FILE("Support")]: role(SUPPORT_ID, "Support", "global", {
+            grants: [grant(objects(["Document", "Task"]), ["read"], "any")],
+          }),
+        })
       )
       expect(result.diagnostics).toEqual([])
       const client = await tx.open()

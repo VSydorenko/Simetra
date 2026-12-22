@@ -25,7 +25,6 @@ import {
   type AttributeCase,
   type CatalogModel,
   type CatalogUnit,
-  type DatabaseProvider,
   type MetadataKind,
   type PhysicalSnapshot,
 } from "simetra/model"
@@ -203,8 +202,7 @@ const REPLACEMENT_SHAPES = {
    * (копія й тінь), де грант записано відносно типових прав, тож порівняння
    * йде в одній формі. Пари, рівної типовим правам цілі (ADP схеми, пресет),
    * на копії немає, і ця форма її не перевіряє. Втрату справжнього доступу
-   * від такої пари показує інше місце плану (спека промоції §8, «Сервісна роль»):
-   * сервісної ролі — `plan.service-role-access-lost`, запису ролей API —
+   * від такої пари показує інше місце плану (спека промоції §8): запису ролей API —
    * гейт шляху запису (`plan.write-path`), читання — рядок політики чи RLS
    * плану.
    */
@@ -332,7 +330,6 @@ export function platformReplacements(p: {
   /** Модель копії після наміру: прийняті гранти й політики цілі. */
   clone: CatalogModel
   valueElementColumns: readonly ColumnName[]
-  provider: DatabaseProvider
   /** Таблиці бажаної моделі: копії носіїв дають умову змісту тригерів. */
   physical: Pick<PhysicalSnapshot, "tables">
   attributeCase: AttributeCase
@@ -343,7 +340,7 @@ export function platformReplacements(p: {
     ...triggerContext(p),
     shadow: p.shadowEquivalence,
     labels: p.valueElementColumns,
-    userRole: PROVIDER_API_ROLES[p.provider].user,
+    userRole: PROVIDER_API_ROLES.user,
   }
   const subject = (o: PromotionObject): Subject | undefined => {
     if (o.kind === "unit") return { of: "unit", key: o }

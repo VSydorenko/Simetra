@@ -22,7 +22,6 @@ import {
   testSuperuserUrl,
 } from "./connection"
 import { nodeExec, runBucketName, runContainers } from "./external"
-import { testProvider } from "./profile"
 import { s3Of } from "./s3"
 import { stopRunBackends, sweepRun } from "./sweep"
 
@@ -106,7 +105,7 @@ describe("an interrupted DB run", () => {
         // уміститися в таймаут тесту
         // Свій об'єкт тест прибирає сам: прибиральник видаляє лише порожній бакет
         await cleanup(() =>
-          s3Of(testProvider())
+          s3Of()
             .deleteObject({ Bucket: runBucketName(tag), Key: FIXTURE_OBJECT })
             .then(() => undefined)
         )
@@ -324,12 +323,12 @@ async function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
 async function runResources(
   tag: string
 ): Promise<{ containers: number; objects: number | null }> {
-  const containers = await runContainers(testProvider(), nodeExec)
+  const containers = await runContainers(nodeExec)
   let objects: number | null
   try {
     objects =
       (
-        await s3Of(testProvider()).listObjectsV2({
+        await s3Of().listObjectsV2({
           Bucket: runBucketName(tag),
         })
       ).KeyCount ?? 0

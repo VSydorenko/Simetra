@@ -21,12 +21,9 @@ import {
   footprintTables,
   planFootprint,
   planLocks,
-  readProviderLocks,
   readSessionSearchPath,
-  PROVIDER_LOCKS,
   tableKey,
   type PlanStep,
-  type ProviderLockSet,
   type RehearsalProof,
   type TableLock,
 } from "simetra/schema"
@@ -39,7 +36,6 @@ import {
   metaFiles,
   project,
   testDatabaseUrl,
-  testProvider,
   testRoleName,
   testSuperuserUrl,
   loginUrl,
@@ -61,7 +57,7 @@ export const stack = { url: testDatabaseUrl() }
 export const apply = createApplyDatabase({ readOnly: false })
 
 /** Роль плану: власник профілю, від якого сесія застосування. */
-export const PLAN_ROLE = PROVIDER_OWNER_ROLES[testProvider()]
+export const PLAN_ROLE = PROVIDER_OWNER_ROLES
 
 /** Роль-власник для підміни власника на цілі. */
 export const OWNER = testRoleName("execute_owner")
@@ -120,7 +116,6 @@ export function useExecutePlanSetup(): void {
       metaFiles({
         "project.meta.json": project({
           defaultSchema: "app",
-          database: { provider: testProvider() },
         }),
         "catalogs/Party/Party.meta.json": catalog("Party"),
       })
@@ -246,28 +241,12 @@ export function locksOf(
     newToOld,
     columnsNewToOld: new Map(),
     live: [],
-    providerStatements: new Map(),
-    providerLocks: [],
   })
   const rights = new Map(
     footprintTables(footprint).map((t) => [tableKey(t.schema, t.name), true])
   )
   return planLocks({ footprint, rights }).locks
 }
-
-/**
- * Перелік провайдера цілі для ролі плану — як його записав би план: ключ
- * переліку — роль плану.
- */
-export const providerList = (
-  url: string,
-  role = PLAN_ROLE
-): Promise<ProviderLockSet[]> =>
-  createApplyDatabase({ readOnly: true }).transaction(
-    { url },
-    "rollback",
-    (tx) => readProviderLocks(tx, role, PROVIDER_LOCKS[testProvider()])
-  )
 
 /** Шлях пошуку сесії цілі — як його записав би план для ревалідації. */
 export const sessionPath = (url: string): Promise<string> =>
@@ -322,8 +301,6 @@ export async function planFor(
     resultCatalog: { tables: [], enumTypes: [], units: [] },
     ...(await identityOf(url)),
     ...over,
-    providerLocks:
-      over.providerLocks ?? (await providerList(url, over.role ?? PLAN_ROLE)),
     revalidationSearchPath:
       over.revalidationSearchPath ?? (await sessionPath(url)),
     targetFingerprint: over.targetFingerprint ?? (await read(url)),
@@ -372,7 +349,6 @@ export async function establish(url: string, hash: string): Promise<void> {
       ...(await identityOf(url)),
       locks: [],
       implicitLocks: [],
-      providerLocks: await providerList(url),
       foreignKeys: { subjects: [], live: [] },
       preamble: [],
       revalidationSearchPath: await sessionPath(url),

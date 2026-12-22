@@ -187,8 +187,8 @@ export interface CallSpec {
   method: string
   /** Клас методу для долі запису (спека журналу «Сервер» §5.3): лише `write*` несуть `fate`. */
   fate: MethodFate
-  /** Claim анонімності провайдера каталогу (`null` — без анонімних сесій): за ним `actor` бачить гостя. */
-  anonymousClaim?: string | null
+  /** Claim анонімності провайдера: за ним `actor` бачить гостя. */
+  anonymousClaim?: string
   request?: CallRequest
   /** Лічильники результату; кидок чи недійсне значення відкидають їх, виклик не змінюється. */
   countsOf?: (value: unknown) => Counts | undefined
@@ -617,7 +617,7 @@ export function noteSentClaims(sent: unknown): void {
 // Р-Ж4-17: єдиний будівник `actor` — MCP-вхід і шаблон не тримають копій.
 export function diagnosticActorOf(
   claims: SessionClaims,
-  anonymousClaim?: string | null
+  anonymousClaim?: string
 ): DiagnosticEvent["actor"] {
   const raw = claims as Record<string, unknown>
   const has = (key: string) => Object.hasOwn(raw, key) && raw[key] !== undefined
@@ -627,8 +627,7 @@ export function diagnosticActorOf(
       ? "machine"
       : has("act")
         ? "agent"
-        : anonymousClaim !== null &&
-            anonymousClaim !== undefined &&
+        : anonymousClaim !== undefined &&
             has(anonymousClaim) &&
             isAnonymousClaimValue(raw[anonymousClaim])
           ? "anonymous"

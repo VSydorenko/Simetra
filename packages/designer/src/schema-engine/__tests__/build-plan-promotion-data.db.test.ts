@@ -23,7 +23,6 @@ import {
   CONTACT_FILE,
   metaFiles,
   project,
-  testProvider,
   uuid,
 } from "../../../../simetra/test/support"
 import {
@@ -116,9 +115,7 @@ describe.concurrent("buildPlan", () => {
       ): Promise<Map<string, string>> =>
         acceptDebt(
           metaFiles({
-            "project.meta.json": project({
-              database: { provider: testProvider() },
-            }),
+            "project.meta.json": project({}),
             [ITEM_FILE]: item(o.extra),
             ...o.sql,
           })
@@ -1048,7 +1045,6 @@ describe.concurrent("buildPlan", () => {
                 name: "Adopted",
                 defaultSchema: "app",
                 attributeCase: "camelCase",
-                databaseProvider: testProvider(),
               },
               existing: new Map(),
               newId: () => randomUUID(),

@@ -13,7 +13,6 @@ import {
   customTable,
   metaFiles,
   project,
-  testProvider,
 } from "../../../../simetra/test/support"
 import { leftoverShadows } from "../../__tests__/support/shadows"
 import { scopeOf } from "./fixtures/engine-boundary"
@@ -33,7 +32,7 @@ describe("compareWithDesired", () => {
       engine,
       { target: stack },
       "create schema app; create table app.t (id int primary key);",
-      scopeOf("app", testProvider()),
+      scopeOf("app"),
       []
     )
     expect(ok.status).toBe("compared")
@@ -43,7 +42,7 @@ describe("compareWithDesired", () => {
       engine,
       { target: stack },
       "create table app.nowhere (id int);",
-      scopeOf("app", testProvider()),
+      scopeOf("app"),
       []
     )
     expect(failed.status).toBe("shadow-failed")
@@ -55,7 +54,7 @@ describe("compareWithDesired", () => {
       engine,
       { target: stack },
       "create schema app; create table app.t (id int references app.missing (id));",
-      scopeOf("app", testProvider()),
+      scopeOf("app"),
       []
     )
     expect(result.status).toBe("shadow-failed")
@@ -78,7 +77,6 @@ describe("compareWithDesired", () => {
       metaFiles({
         "project.meta.json": project({
           defaultSchema: "app",
-          database: { provider: testProvider() },
         }),
         "catalogs/Party/Party.meta.json": catalog("Party", {
           schema: "app",
@@ -124,9 +122,7 @@ describe("compareWithDesired", () => {
     // послідовність версій рядків видається завжди й лежить у `simetra`
     const compiled = await compile(
       metaFiles({
-        "project.meta.json": project({
-          database: { provider: testProvider() },
-        }),
+        "project.meta.json": project({}),
         "custom-tables/Party/Party.meta.json": customTable("Party"),
       })
     )
@@ -141,7 +137,7 @@ describe("compareWithDesired", () => {
       engine,
       { target: stack },
       "select 1;",
-      scopeOf("app", testProvider()),
+      scopeOf("app"),
       []
     )
     expect(result.status).toBe("compared")
@@ -157,7 +153,7 @@ describe("compareWithDesired", () => {
       `create schema app;
        create type app.pair as (a int, b int);
        create cast (app.pair as text) with inout;`,
-      scopeOf("app", testProvider()),
+      scopeOf("app"),
       []
     )
     expect(result.status).toBe("compared")

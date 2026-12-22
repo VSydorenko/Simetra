@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
   CommandFailure,
-  DATABASE_PROVIDERS,
   type SourceAdapter,
   type WireQueryPart,
 } from "simetra/model"
@@ -147,16 +146,13 @@ describe("selectSource", () => {
     capabilities: { include: false },
   }
 
-  it.each(DATABASE_PROVIDERS)("%s: Server Function by default", (profile) => {
-    expect(selectSource({ profile, serverFunction })).toBe(serverFunction)
+  it("Server Function by default", () => {
+    expect(selectSource({ serverFunction })).toBe(serverFunction)
   })
 
-  it.each(DATABASE_PROVIDERS)(
-    "%s: the application override wins",
-    (profile) => {
-      expect(selectSource({ profile, override, serverFunction })).toBe(override)
-    }
-  )
+  it("the application override wins", () => {
+    expect(selectSource({ override, serverFunction })).toBe(override)
+  })
 })
 
 describe("DataError", () => {

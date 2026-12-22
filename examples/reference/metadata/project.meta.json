@@ -6,9 +6,6 @@
   },
   "primaryDataLanguage": "uk",
   "defaultSchema": "app",
-  "database": {
-    "provider": "postgres"
-  },
   "naming": {
     "attributeCase": "camelCase"
   },

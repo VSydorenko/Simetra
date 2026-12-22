@@ -43,7 +43,6 @@ async function build(
   const result = await compile(
     metaFiles({
       "project.meta.json": project({
-        database: { provider: "postgres" },
         timezone: tz,
       }),
       ...entries,
@@ -267,8 +266,6 @@ describe("numberingSteps: comparison with the marker", () => {
       newToOld: new Map(),
       columnsNewToOld: new Map(),
       live: [],
-      providerStatements: new Map(),
-      providerLocks: [],
     })
     const rights = new Map(
       footprintTables(footprint).map((t) => [tableKey(t.schema, t.name), true])

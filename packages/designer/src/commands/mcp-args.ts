@@ -28,11 +28,6 @@ export const mcpArgs = {
     description:
       "Environment variable with the connection string of the target database",
   },
-  "shadow-url-env": {
-    type: "string",
-    description:
-      "Environment variable with a connection string to another server of the same PostgreSQL major version for the shadow database",
-  },
   // Без типового значення: доступ до даних від імені користувача — явне
   // рішення людини, а не тиха змінна середовища
   "data-url-env": {

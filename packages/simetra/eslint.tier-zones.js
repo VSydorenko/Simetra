@@ -156,8 +156,8 @@ const MCP_SDK_PATTERN = {
 // simetra/model, zod і react; `@tanstack/*` не дозволено ніде в `src/data`
 // (власне ядро даних, без бібліотек рушія). Ядро в `src/data/store` ще й без
 // `react`: його читає і React-міст, і Node-тести. Відносні імпорти пропущено
-// allow-list-ом (`\\.`), а вихід з ярусу й `supabase/…` ловлять окремі
-// патерни: `../x` з `src/data/runtime` — легальний шлях усередині T4, тож
+// allow-list-ом (`\\.`), а вихід з ярусу ловить окремий
+// патерн: `../x` з `src/data/runtime` — легальний шлях усередині T4, тож
 // заборона йде за іменем яруса, а не за самим `..`.
 // `kind`: "store" — ядро без react; "data" — решта `src/data`; "centrifugo" —
 // єдина тека, що імпортує SDK `centrifuge` (необов'язкова peer). Блок
@@ -211,13 +211,6 @@ function dataPurity(kind) {
                       "T4 purity: only src/data/centrifugo imports its own folder; a relative centrifugo/… elsewhere pulls centrifuge into simetra/data (`docs/architecture/realtime.md` «Порт каналу (T0)»).",
                   },
                 ]),
-            {
-              // Прямі форми й обхід через ярус: `../data/supabase`, `../../src/data/supabase`.
-              regex:
-                "^(?:(?:\\./(?:\\.\\./)*|(?:\\.\\./)+)(?:(?:src/)?data/)?supabase(?:/|$))",
-              message:
-                "T4 purity: only src/data/supabase imports its own folder; a relative supabase/… elsewhere pulls @supabase/realtime-js into simetra/data (`docs/architecture/client-data.md` «Шари»).",
-            },
           ],
         },
       ],

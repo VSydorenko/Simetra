@@ -497,11 +497,11 @@ describe("function check scope", () => {
         : []
     })
     await readValidatorErrors(tx)
-    await readBlindFunctions(tx, "available", [], [])
+    await readBlindFunctions(tx, "available", [])
     await readPlpgsqlErrors(tx, "transient", [])
     const queries = [
       log.find((l) => l.sql.startsWith("DO "))!,
-      log.find((l) => l.sql.includes("AS expected"))!,
+      log.find((l) => l.sql.includes("l.lanname NOT IN"))!,
       log.find((l) => l.sql.includes("plpgsql_check_function_tb(p.oid"))!,
     ]
     for (const q of queries) expect(q.sql).toContain(FUNCTION_SCOPE_SQL)
@@ -515,38 +515,29 @@ describe("platform functions", () => {
         ? [facts({ available: true })]
         : []
     )
-    await readBlindFunctions(tx, "available", [], ["simetra.touch()"])
+    await readBlindFunctions(tx, "available", ["simetra.touch()"])
     await readPlpgsqlErrors(tx, "transient", ["simetra.touch()"])
-    const blind = log.find((l) => l.sql.includes("AS expected"))!
+    const blind = log.find((l) => l.sql.includes("l.lanname NOT IN"))!
     const check = log.find((l) =>
       l.sql.includes("plpgsql_check_function_tb(p.oid")
     )!
     expect(blind.sql).toContain("to_regprocedure")
-    expect(blind.params).toEqual([true, [], ["simetra.touch()"]])
+    expect(blind.params).toEqual([true, ["simetra.touch()"]])
     expect(check.sql).toContain("to_regprocedure")
     expect(check.params).toEqual([["simetra.touch()"]])
   })
 })
 
 describe("readBlindFunctions", () => {
-  it("separates the functions the provider preset expects", async () => {
-    const { tx, log } = fakeTx(() => [
-      { signature: "pgbouncer.get_auth(text)", expected: true },
-      { signature: "pgbouncer.other(text)", expected: false },
-      { signature: "app.fh()", expected: false },
+  it("lists the signatures in code unit order", async () => {
+    const { tx } = fakeTx(() => [
+      { signature: "pgbouncer.other(text)" },
+      { signature: "app.fh()" },
     ])
-    expect(
-      await readBlindFunctions(
-        tx,
-        "available",
-        ["pgbouncer.get_auth(text)"],
-        []
-      )
-    ).toEqual({
-      blind: ["app.fh()", "pgbouncer.other(text)"],
-      expected: ["pgbouncer.get_auth(text)"],
-    })
-    expect(log[0]!.params).toEqual([true, ["pgbouncer.get_auth(text)"], []])
+    expect(await readBlindFunctions(tx, "available", [])).toEqual([
+      "app.fh()",
+      "pgbouncer.other(text)",
+    ])
   })
 })
 
@@ -592,10 +583,10 @@ describe("plan.plpgsql-check-unavailable hint", () => {
         },
         locale
       ).hint
-    expect(hint("copy", "en")).toContain("shadowBase")
-    expect(hint("copy", "uk")).toContain("shadowBase")
+    expect(hint("copy", "en")).toContain("proof copies")
+    expect(hint("copy", "uk")).toContain("копій доказу")
     expect(hint("target", "en")).toContain("on the database")
-    expect(hint("target", "en")).not.toContain("shadowBase")
-    expect(hint("target", "uk")).not.toContain("shadowBase")
+    expect(hint("target", "en")).not.toContain("proof copies")
+    expect(hint("target", "uk")).not.toContain("копій доказу")
   })
 })

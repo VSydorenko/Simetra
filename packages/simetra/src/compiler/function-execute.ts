@@ -1,4 +1,4 @@
-import { type DatabaseProvider, type GrantPurpose } from "simetra/model"
+import { type GrantPurpose } from "simetra/model"
 import { compareStrings, diagnostic, type Diagnostic } from "./diagnostics"
 import type { PlatformFormSource } from "./sql/closed-forms"
 import {
@@ -46,7 +46,6 @@ export interface FunctionExecuteSources {
  */
 export function buildFunctionExecuteUnits(
   sources: FunctionExecuteSources,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
@@ -56,7 +55,7 @@ export function buildFunctionExecuteUnits(
       // його помилку названо `checkExecuteTypeReferences`, гранту немає.
       .filter(({ unit }) => typeReferenceArgument(unit) === undefined)
       .flatMap(({ unit, purposes }) =>
-        executeGrants(functionSignatureSql(unit), purposes, provider).map(
+        executeGrants(functionSignatureSql(unit), purposes).map(
           (sql): SqlUnit => ({
             ...generatedUnit(sql, unit.schema, parse),
             module,

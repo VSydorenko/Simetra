@@ -43,7 +43,6 @@ import {
   profileLayer,
   seedCommandCore,
 } from "./rights-seed"
-import { testProvider } from "./profile"
 
 /**
  * Ядро довідника `<t>_save` / `<t>_mark_deletion` на справжньому Postgres
@@ -1007,14 +1006,11 @@ describe("catalog command core: unscoped Note", () => {
 
   beforeAll(async () => {
     const result = await compileRights(
-      singleTenantRights(
-        {
-          ...authorCarrier(),
-          ...authorCarrier("long"),
-          ...noteOwnCreator(),
-        },
-        testProvider()
-      )
+      singleTenantRights({
+        ...authorCarrier(),
+        ...authorCarrier("long"),
+        ...noteOwnCreator(),
+      })
     )
     expect(result.diagnostics).toEqual([])
     const client = await tx.open()
@@ -1151,9 +1147,7 @@ describe("catalog command core: own carrier on Users", () => {
   let ids: Seed = {}
 
   beforeAll(async () => {
-    const result = await compileRights(
-      singleTenantRights(clientOwner(), testProvider())
-    )
+    const result = await compileRights(singleTenantRights(clientOwner()))
     expect(result.diagnostics).toEqual([])
     const client = await tx.open()
     await deploy(client, result.model!)

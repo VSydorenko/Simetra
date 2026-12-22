@@ -38,7 +38,7 @@ import {
  * транзакції тесту закомічені, тож відкат не прибрав би їх.
  */
 
-const SOURCE = PROVIDER_IDENTITY_SOURCES.postgres
+const SOURCE = PROVIDER_IDENTITY_SOURCES
 const PROVIDER = SOURCE.providerKey
 const IDENTITY = `${quoteIdent(SOURCE.table.schema)}.${quoteIdent(SOURCE.table.name)}`
 const PASSWORD = "platform-users-login"
@@ -77,7 +77,7 @@ async function withClient<T>(
 async function desiredSql(): Promise<string> {
   const result = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: "postgres" } }),
+      "project.meta.json": project(),
       "catalogs/Users/Users.meta.json": catalog("Users", {
         role: "users",
         scope: "none",
@@ -447,7 +447,7 @@ describe("platform users layer on Better Auth", () => {
   )
 
   it("the columns of the event source of the preset exist in the migrated table", async () => {
-    const source = PROVIDER_EVENT_SOURCES.postgres.find(
+    const source = PROVIDER_EVENT_SOURCES.find(
       (s) => s.schema === SOURCE.table.schema && s.table === SOURCE.table.name
     )
     expect(source).toBeDefined()

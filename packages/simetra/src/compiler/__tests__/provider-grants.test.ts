@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import { PROVIDER_API_ROLES, type GrantPurpose } from "simetra/model"
+import { type GrantPurpose } from "simetra/model"
 import { compile } from "../compile"
 import {
   callersOfRole,
@@ -19,33 +19,22 @@ async function compileReference() {
 
 const isGrant = (sql: string) => /^\s*(GRANT|REVOKE)\b/i.test(sql)
 
-describe("grant generators on a profile without the service role", () => {
-  it("has no service role", () => {
-    expect(PROVIDER_API_ROLES.postgres.service).toBeNull()
-    expect(grantRole("service", "postgres")).toBeNull()
-  })
-
+describe("grant generators", () => {
   it.each([
-    [
-      "executeGrants",
-      () =>
-        executeGrants("app.f()", ["user", "service", "command"], "postgres"),
-    ],
+    ["executeGrants", () => executeGrants("app.f()", ["user", "command"])],
     [
       "tableGrants",
       () =>
         tableGrants(
           { schema: "app", name: "t" },
-          ["user", "anonymous", "service", "command"],
-          "postgres",
+          ["user", "anonymous", "command"],
           { insert: ["a"], update: ["b"], delete: true }
         ),
     ],
-    ["platformSchemaGrants", () => platformSchemaGrants("postgres")],
+    ["platformSchemaGrants", () => platformSchemaGrants()],
     [
       "sequenceRevokes",
-      () =>
-        sequenceRevokes({ schema: "simetra", name: "row_version" }, "postgres"),
+      () => sequenceRevokes({ schema: "simetra", name: "row_version" }),
     ],
   ])("%s: no statement for the service role, no null", (_, generate) => {
     const sql = generate().join("\n")
@@ -55,7 +44,7 @@ describe("grant generators on a profile without the service role", () => {
   })
 
   it("executeGrants revokes the request roles that are not named", () => {
-    expect(executeGrants("app.f()", ["command"], "postgres")).toEqual([
+    expect(executeGrants("app.f()", ["command"])).toEqual([
       "REVOKE EXECUTE ON FUNCTION app.f() FROM PUBLIC;",
       "REVOKE EXECUTE ON FUNCTION app.f() FROM simetra_user;",
       "REVOKE EXECUTE ON FUNCTION app.f() FROM simetra_anon;",
@@ -63,27 +52,7 @@ describe("grant generators on a profile without the service role", () => {
     ])
   })
 
-  // Відсутній ключ мапи ролей під час виконання (`undefined`) має бути
-  // пропущений так само, як `null`, а не надрукований як роль "undefined"
-  it("executeGrants skips a role that is undefined at runtime", () => {
-    const roles = PROVIDER_API_ROLES.postgres as { anonymous?: string | null }
-    const saved = roles.anonymous
-    delete roles.anonymous
-    try {
-      expect(grantRole("anonymous", "postgres")).toBeNull()
-      const sql = executeGrants(
-        "app.f()",
-        ["user", "anonymous"],
-        "postgres"
-      ).join("\n")
-      expect(sql).not.toMatch(/undefined/)
-      expect(sql).toContain("simetra_user")
-    } finally {
-      roles.anonymous = saved
-    }
-  })
-
-  describe("the whole reference domain compiled for postgres", () => {
+  describe("the whole reference domain", () => {
     let units: {
       sql: string
       class: string
@@ -166,35 +135,28 @@ describe("grant generators on a profile without the service role", () => {
 })
 
 describe("callersOfRole: the inverse of grantRole", () => {
-  const PURPOSES: GrantPurpose[] = ["user", "anonymous", "service", "command"]
+  const PURPOSES: GrantPurpose[] = ["user", "anonymous", "command"]
 
-  // Кожна пара `grantRole` — туди й назад; призначення без ролі в профілі
-  // (`service` у postgres) пари не має
+  // Кожна пара `grantRole` — туди й назад
   it.each(PURPOSES)("%s: role maps back to the purpose", (purpose) => {
-    const role = grantRole(purpose, "postgres")
-    if (role === null) return
-    expect(callersOfRole(role, "postgres")).toEqual([purpose])
+    const role = grantRole(purpose)
+    expect(callersOfRole(role)).toEqual([purpose])
   })
 
-  it("PUBLIC gives every purpose that has a role in the profile", () => {
-    // postgres без сервісної ролі: `service` не потрапляє
-    expect(callersOfRole("PUBLIC", "postgres")).toEqual([
-      "user",
-      "anonymous",
-      "command",
-    ])
+  it("PUBLIC gives every purpose", () => {
+    expect(callersOfRole("PUBLIC")).toEqual(["user", "anonymous", "command"])
   })
 
   it("the role without a session maps to anonymous", () => {
-    expect(callersOfRole("simetra_anon", "postgres")).toEqual(["anonymous"])
+    expect(callersOfRole("simetra_anon")).toEqual(["anonymous"])
   })
 
   it.each([
-    ["signalConsumer", "simetra_signal_consumer", "postgres"],
-    ["an application role", "app_reader", "postgres"],
-    ["another provider's role", "authenticated", "postgres"],
-    ["a role absent in the profile", "service_role", "postgres"],
-  ] as const)("%s (%s) on %s has no caller", (_, role, provider) => {
-    expect(callersOfRole(role, provider)).toBeUndefined()
+    ["signalConsumer", "simetra_signal_consumer"],
+    ["an application role", "app_reader"],
+    ["a Supabase request role", "authenticated"],
+    ["the Supabase service role", "service_role"],
+  ] as const)("%s (%s) has no caller", (_, role) => {
+    expect(callersOfRole(role)).toBeUndefined()
   })
 })

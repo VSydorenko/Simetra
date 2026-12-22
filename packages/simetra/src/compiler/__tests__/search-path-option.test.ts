@@ -21,7 +21,7 @@ function hits(option: string, owner?: string) {
     sql,
     parse,
     plpgsql,
-    providerCalls(undefined, []),
+    providerCalls([]),
     owner
   ).map((hit) => [hit.form, hit.setting])
 }
@@ -73,7 +73,7 @@ describe("the search_path function option and the platform schema", () => {
         sql,
         parse,
         plpgsql,
-        providerCalls(undefined, [])
+        providerCalls([])
       ).map((hit) => hit.form)
     ).toEqual(["functionOption"])
   })
@@ -88,7 +88,7 @@ describe("the search_path function option and the platform schema", () => {
         sql,
         parse,
         plpgsql,
-        providerCalls(undefined, [])
+        providerCalls([])
       ).map((hit) => hit.form)
     ).toEqual(["functionOption"])
   })

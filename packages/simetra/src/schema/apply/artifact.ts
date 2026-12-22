@@ -10,7 +10,6 @@ import {
   type PromotionRecord,
 } from "simetra/compiler"
 import {
-  DATABASE_PROVIDERS,
   runtimeCatalogSchema,
   type CatalogCompatibility,
   type CatalogModel,
@@ -19,7 +18,6 @@ import {
   ENGINE_ACTION_VERBS,
   ENGINE_PREAMBLE_ALLOWED,
   ENGINE_TRANSACTIONALITIES,
-  PROVIDER_LOCK_STATEMENTS,
   type EngineDiagnostic,
   type EngineIdentity,
   type EngineScope,
@@ -37,7 +35,6 @@ import {
   TABLE_LOCK_MODES,
   type ImplicitLock,
   type LiveForeignKey,
-  type ProviderLockSet,
   type TableLock,
 } from "./locks"
 import { DATA_TRIGGER_MODES, type DataTable } from "./promotion/data"
@@ -59,9 +56,10 @@ import { STEP_CLASSES, type PermissionItem, type PlanStep } from "./steps"
  * (`origin: "backfill"`) з кількістю `NULL` на плані й показаними тригерами
  * та колонки `notNull` кроків, що роблять колонку `NOT NULL` без заповнення,
  * з тим, що рахує сторож (`count`): раннер старішого формату не знав би
- * їхніх блоків.
+ * їхніх блоків. Межа — лише схеми, переліку замків провайдера немає: файл
+ * із ними — старіший формат, а не зіпсований.
  */
-export const PLAN_FORMAT = 11
+export const PLAN_FORMAT = 12
 
 /**
  * Таблиця одиниці, чиї дані план зберігає (спека промоції §7.2): імена до й
@@ -206,14 +204,6 @@ export interface PlanArtifact {
    * їх показує — не мовчки. Порядок — схема, потім ім'я.
    */
   implicitLocks: ImplicitLock[]
-  /**
-   * Перелік таблиць провайдерських замків, прочитаний з цілі для `role`
-   * (спека промоції §7.2): з нього слід кроків узяв замки політик і тригерів.
-   * Під хешем, щоб підміна переліку в файлі була помітна; раннер перед
-   * блокуваннями читає перелік на цілі знову, і інший перелік —
-   * `apply.target-changed`.
-   */
-  providerLocks: ProviderLockSet[]
   /**
    * FK живої цілі, з яких слід кроків узяв замки таблиць поза моделями
    * каталогу (спека промоції §7.2): `subjects` — таблиці сліду у вихідних
@@ -460,10 +450,7 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
   fingerprintVersion: z.number().int(),
   fromHash: z.string().nullable(),
   toHash: z.string(),
-  scope: z.strictObject({
-    schemas: z.array(z.string()),
-    provider: z.enum(DATABASE_PROVIDERS),
-  }),
+  scope: z.strictObject({ schemas: z.array(z.string()) }),
   targetFingerprint: fingerprintSchema,
   desiredFingerprint: fingerprintSchema,
   steps: z.array(stepSchema),
@@ -491,13 +478,6 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
       name: z.string(),
       mode: z.enum(TABLE_LOCK_MODES),
       step: z.string(),
-    })
-  ),
-  providerLocks: z.array(
-    z.strictObject({
-      setting: z.string(),
-      statements: z.array(z.enum(PROVIDER_LOCK_STATEMENTS)),
-      tables: z.array(z.strictObject({ schema: z.string(), name: z.string() })),
     })
   ),
   foreignKeys: z.strictObject({

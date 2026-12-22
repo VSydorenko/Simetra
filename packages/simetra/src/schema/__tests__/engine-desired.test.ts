@@ -32,17 +32,12 @@ async function scopeOf(
 }
 
 describe("engineScope", () => {
-  it("takes the provider from the project database", async () => {
-    const scope = await scopeOf("")
-    expect(scope.scope.provider).toBe("postgres")
-  })
-
   it("takes the default schema and the schemas of tables and units", async () => {
     const scope = await scopeOf(
       "CREATE VIEW reports.note_view AS SELECT id FROM app.note;\n"
     )
     expect(scope).toEqual({
-      scope: { schemas: ["app", "reports", "simetra"], provider: "postgres" },
+      scope: { schemas: ["app", "reports", "simetra"] },
       diagnostics: [],
     })
   })
@@ -60,7 +55,7 @@ describe("engineScope", () => {
     )
     // Тригер на таблиці провайдера — поверхня пресету, у межі
     expect(scope).toEqual({
-      scope: { schemas: ["app", "simetra"], provider: "postgres" },
+      scope: { schemas: ["app", "simetra"] },
       diagnostics: [],
     })
   })

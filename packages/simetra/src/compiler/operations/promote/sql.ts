@@ -408,7 +408,7 @@ export function renameMap(
   record: Pick<PromotionRecord, "tables" | "columns">
 ): RenameMap {
   const knownTables = new Map<string, readonly string[]>()
-  for (const t of PROVIDER_EVENT_SOURCES[before.project.database.provider]) {
+  for (const t of PROVIDER_EVENT_SOURCES) {
     knownTables.set(key(t.schema, t.table), t.columns)
   }
   for (const t of before.physical.tables) {

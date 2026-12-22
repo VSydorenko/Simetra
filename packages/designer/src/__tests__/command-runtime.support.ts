@@ -28,7 +28,6 @@ import {
   profileLayer,
   runtimeValuesLayer,
   type Layer,
-  testProvider,
   testRoleFor,
 } from "../../../simetra/test/support"
 import {
@@ -48,7 +47,7 @@ import {
 export const GAUGE: MetadataRef = { kind: "Catalog", name: "Gauge" }
 export const GAUGE_LOG: MetadataRef = { kind: "Catalog", name: "GaugeLog" }
 export const MODULE_KEY = "Catalog.Gauge"
-export const REQUEST_ROLE = readRoleOf(testProvider())!
+export const REQUEST_ROLE = readRoleOf()!
 
 /** Більше за 2^53: `number` такого цілого не втримав би. */
 export const BIG = 2n ** 53n + 1n

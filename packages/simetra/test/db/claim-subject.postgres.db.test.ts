@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest"
 import { claimSubject } from "../../src/schema/__tests__/fixtures/e1-fixtures"
 import { setLocalSetting, testDatabaseUrl, withRollback } from "./connection"
 
-const SUBJECT = claimSubject("postgres")
+const SUBJECT = claimSubject()
 const SUB = "00000000-0000-4000-8000-000000000001"
 
 describe("the claim subject of postgres fixtures", () => {

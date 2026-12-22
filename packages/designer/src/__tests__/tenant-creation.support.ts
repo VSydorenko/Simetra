@@ -38,7 +38,6 @@ import {
   profileLayer,
   tenantOperator,
   tenantSelfService,
-  testProvider,
   type Layer,
 } from "../../../simetra/test/support"
 import {
@@ -83,7 +82,7 @@ const plainRoot: Layer = {
   },
 }
 
-export const REQUEST_ROLE = readRoleOf(testProvider())!
+export const REQUEST_ROLE = readRoleOf()!
 
 export interface Env {
   /** Тека метаданих моделі — для інструмента `data-command`. */

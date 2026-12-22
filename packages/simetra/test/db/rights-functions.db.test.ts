@@ -39,7 +39,6 @@ import {
   roleGrantsEquivalence,
 } from "./closure-oracle"
 import { queryAs, claimsFor } from "./connection"
-import { testProvider } from "./profile"
 import { TASK, scopeKindModel, seedScopeKind } from "./rights-functions.support"
 import {
   type Delta,
@@ -599,16 +598,13 @@ describe("dimension value function of a service user", () => {
  */
 async function singleTenantModel(): Promise<CompiledModel> {
   const result = await compileRights(
-    singleTenantRights(
-      {
-        [PROJECT_FILE]: { assignmentSources: [globalGrantsSource()] },
-        [GRANT_FILE]: grantTable(),
-        [ROLE_FILE("Support")]: role(SUPPORT_ID, "Support", "global", {
-          grants: [grant(TASK, ["read"], "any")],
-        }),
-      },
-      testProvider()
-    )
+    singleTenantRights({
+      [PROJECT_FILE]: { assignmentSources: [globalGrantsSource()] },
+      [GRANT_FILE]: grantTable(),
+      [ROLE_FILE("Support")]: role(SUPPORT_ID, "Support", "global", {
+        grants: [grant(TASK, ["read"], "any")],
+      }),
+    })
   )
   expect(result.diagnostics.map((d) => [d.severity, d.code])).toEqual([
     ["warning", "rights.adopted-source-writes"],

@@ -170,12 +170,12 @@ function stubData(
     describe: "localhost:54322/app",
     as: AS,
     ...(o.agent === undefined ? {} : { agent: o.agent }),
-    async open(provider) {
+    async open() {
       counts.open++
       if (o.open !== undefined) return o.open()
       return {
         database: fake.database as CommandDatabase,
-        session: dataSession(provider, {
+        session: dataSession({
           as: AS,
           ...(o.agent === undefined ? {} : { agent: o.agent }),
         }),
@@ -729,7 +729,7 @@ describe("data tools", TOOL_PIPELINE, () => {
     const refusal = new DataGuardRefusal("login-refused")
     const stub = stubData({ open: () => Promise.reject(refusal) })
     await expect(
-      withData(stub.resource, "postgres", () => Promise.resolve(1))
+      withData(stub.resource, () => Promise.resolve(1))
     ).rejects.toBe(refusal)
   })
 
@@ -744,7 +744,7 @@ describe("data tools", TOOL_PIPELINE, () => {
         Promise.resolve({
           database: fakeDatabase({ query: (t) => answer(t) })
             .database as CommandDatabase,
-          session: dataSession("postgres", { as: AS }),
+          session: dataSession({ as: AS }),
           close: () => Promise.reject(closing),
         }),
     }
@@ -752,7 +752,7 @@ describe("data tools", TOOL_PIPELINE, () => {
     it("returns the result of fn and logs the failure without its text", async () => {
       const write = vi.spyOn(process.stderr, "write").mockReturnValue(true)
       await expect(
-        withData(failingClose, "postgres", () => Promise.resolve(42))
+        withData(failingClose, () => Promise.resolve(42))
       ).resolves.toBe(42)
       const out = write.mock.calls.map((c) => String(c[0])).join("")
       expect(out).toContain("closing the data session failed")
@@ -763,7 +763,7 @@ describe("data tools", TOOL_PIPELINE, () => {
       vi.spyOn(process.stderr, "write").mockReturnValue(true)
       const refusal = new DataGuardRefusal("not-development")
       await expect(
-        withData(failingClose, "postgres", () => Promise.reject(refusal))
+        withData(failingClose, () => Promise.reject(refusal))
       ).rejects.toBe(refusal)
     })
   })
@@ -864,9 +864,7 @@ describe("data tools", TOOL_PIPELINE, () => {
         { APP_DATA: "postgresql://u:p@127.0.0.1:54322/app" },
         { urlEnv: "APP_DATA", as: AS }
       )!
-      const error: unknown = await resource
-        .open("postgres")
-        .catch((e: unknown) => e)
+      const error: unknown = await resource.open().catch((e: unknown) => e)
       expect((error as DataGuardRefusal).detail).toBe(detail)
       // Клієнт звільнено до закриття пулу, а відмова — після обох
       expect(events).toEqual(["release", "end"])
@@ -883,11 +881,9 @@ describe("data tools", TOOL_PIPELINE, () => {
       { APP_DATA: "postgresql://u:p@127.0.0.1:54322/app" },
       { urlEnv: "APP_DATA", as: AS }
     )!
-    const first = await resource.open("postgres")
+    const first = await resource.open()
     await first.close()
-    const error: unknown = await resource
-      .open("postgres")
-      .catch((e: unknown) => e)
+    const error: unknown = await resource.open().catch((e: unknown) => e)
     expect(error).toBeInstanceOf(DataGuardRefusal)
     expect((error as DataGuardRefusal).detail).toBe("not-development")
     expect(vi.mocked(pg.Pool)).toHaveBeenCalledTimes(2)

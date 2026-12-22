@@ -37,7 +37,6 @@ import {
   setLocalSetting,
   type Refusal,
 } from "./connection"
-import { testProvider } from "./profile"
 import {
   deploy,
   describeTransaction,
@@ -369,9 +368,7 @@ export function defineRightsSignalCases(): void {
         PLATFORM_ROLES.command,
         PLATFORM_ROLES.signalConsumer,
         ...Object.values(PLATFORM_LOGIN_ROLES),
-        ...Object.values(PROVIDER_API_ROLES[testProvider()]).filter(
-          (r): r is string => typeof r === "string"
-        ),
+        ...Object.values(PROVIDER_API_ROLES),
       ]
       const { rows } = await tx
         .client()
@@ -465,16 +462,9 @@ export function defineRightsSignalCases(): void {
     const { tx, key, sql } = deployed(
       () =>
         compiled(
-          rightsFiles(
-            {
-              [ROLE_FILE("Everyone")]: role(
-                EVERYONE_ID,
-                "Everyone",
-                "everyUser"
-              ),
-            },
-            testProvider()
-          )
+          rightsFiles({
+            [ROLE_FILE("Everyone")]: role(EVERYONE_ID, "Everyone", "everyUser"),
+          })
         ),
       async (client) => {
         const ids: Seed = { A: randomUUID(), u: await signUp(client) }
@@ -497,7 +487,7 @@ export function defineRightsSignalCases(): void {
   // Зв'язок без скоупу: канал суб'єкта, не глобальний.
   describe("rights signals of an unscoped relation", () => {
     const { tx, key, sql } = deployed(
-      () => compiled(unscopedDimension(testProvider())),
+      () => compiled(unscopedDimension()),
       async (client) => {
         const ids: Seed = { R: randomUUID(), u: await signUp(client) }
         await insert(client, "region", { id: ids.R })

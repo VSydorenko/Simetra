@@ -30,7 +30,6 @@ import {
   queryAs,
   type Refusal,
 } from "./connection"
-import { testProvider } from "./profile"
 import {
   assignmentRow,
   deploy,
@@ -549,10 +548,8 @@ describe("invitations: membership rules of the effects trigger", () => {
   // гранти); журнал читає лише функція аналізу, тригерна функція —
   // нікому.
   it("application roles have no grants on the invitation tables", async () => {
-    const api = PROVIDER_API_ROLES[testProvider()]
-    const roles = [api.user, api.anonymous, api.service, PLATFORM_ROLES.command]
-      .filter((role): role is string => typeof role === "string")
-      .sort()
+    const api = PROVIDER_API_ROLES
+    const roles = [api.user, api.anonymous, PLATFORM_ROLES.command].sort()
     const privileges = await rows(
       `SELECT r.role, t.name,
               has_table_privilege(r.role, t.name, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AS tables
@@ -1058,12 +1055,10 @@ describe("invitations: membership rules of the effects trigger", () => {
   })
 
   // Спека запрошень §4, кроки 2–3: видачу виконує лише роль команд — ядро й функцію запису; роль
-  // запиту й сервісна до них не дістаються навіть прямим SQL.
+  // запиту до них не дістаються навіть прямим SQL.
   it("gives the issue functions to the command role only", async () => {
-    const api = PROVIDER_API_ROLES[testProvider()]
-    const roles = [api.user, api.anonymous, api.service, PLATFORM_ROLES.command]
-      .filter((role): role is string => typeof role === "string")
-      .sort()
+    const api = PROVIDER_API_ROLES
+    const roles = [api.user, api.anonymous, PLATFORM_ROLES.command].sort()
     expect(
       await rows(
         `SELECT r.role,

@@ -41,12 +41,7 @@ const domains = {
     ),
   roots: rootCreationDomain,
   registers: () =>
-    policyDomain(
-      { [PROJECT_FILE]: { database: { provider: "postgres" } } },
-      writeRoles(),
-      commandCoreLayer(),
-      postingK3Layer()
-    ),
+    policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer()),
 }
 
 async function compiled(
@@ -115,10 +110,9 @@ const withoutServerOnly = (value: unknown): unknown =>
       : value
 
 describe("buildClientCatalog", () => {
-  it("passes the T0 schema and keeps the runtime provider and hash", () => {
+  it("passes the T0 schema and keeps the runtime hash", () => {
     clients.forEach((client, index) => {
       expect(clientCatalogSchema.parse(client)).toEqual(client)
-      expect(client.provider).toBe(runtimes[index]!.provider)
       expect(client.snapshotHash).toBe(runtimes[index]!.snapshotHash)
     })
   })
@@ -200,7 +194,6 @@ describe("buildClientCatalog", () => {
   it("each register equals its runtime register without the server-only keys", () => {
     const registers = runtimes.flatMap((r) => r.registers ?? [])
     expect(registers.length).toBeGreaterThan(0)
-    expect(runtimes.at(-1)!.provider).toBe("postgres")
     expect(
       registers.some((r) => r.virtualTables.length > 0 && r.fields.length > 0)
     ).toBe(true)
@@ -312,7 +305,6 @@ describe("operationFacts of a client entry", () => {
   it("platform operations give no facts", async () => {
     const files = policyDomain(writeRoles(), adminRoles(), INVITATIONS, {
       [PROJECT_FILE]: {
-        database: { provider: "postgres" },
         principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
       },
     })

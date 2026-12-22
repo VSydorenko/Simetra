@@ -73,7 +73,7 @@ export function identityPool(url: string): pg.Pool {
   // `ERR_INVALID_URL` несе весь рядок з паролем; `pg` свою помилку редагує
   const pool = new pg.Pool({
     ...parseIntoClientConfig(url),
-    options: `-c search_path=${PROVIDER_IDENTITY_SOURCES.postgres.table.schema}`,
+    options: `-c search_path=${PROVIDER_IDENTITY_SOURCES.table.schema}`,
     max: 2,
   })
   // Обрив простого клієнта не має валити процес тестів: причина дійде запитом

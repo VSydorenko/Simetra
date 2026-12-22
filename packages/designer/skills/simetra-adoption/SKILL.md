@@ -28,26 +28,23 @@ are served by `simetra mcp` with the same input.
 - Without the variable the call is refused with its name (exit 2).
 - The target is only read, in short read-only transactions that leave no
   session state behind.
-- `diff` builds the shadow database on the target's server by default, so the
-  connecting role needs `CREATEDB`. Otherwise name a variable with
-  `--shadow-url-env <NAME>` pointing at another server of the **same
-  PostgreSQL major version**; a different major version is refused.
+- `diff` builds the shadow database on the target's server, as a copy of the
+  template `simetra_template` that `simetra roles` creates, so the connecting
+  role needs `CREATEDB`. `roles` needs `metadata/project.meta.json` and a
+  superuser; it refuses a database that `simetra_owner` does not own.
+  `introspect` keeps that file, so write its `name`, `defaultSchema` and
+  `naming.attributeCase` as the project will have them.
 - Roles are cluster infrastructure: they are not described in metadata, and
-  grants to them are. A role the database grants to is assumed to exist; a
-  shadow on another server must have the same roles, or the metadata does not
-  load there.
+  grants to them are. A role the database grants to is assumed to exist.
 
 ## Steps
 
 1. **Choose the scope.** A directory without `project.meta.json` needs
    `--schemas` (MCP: `schemas`); the first schema becomes the project's default
    schema. In an existing project the scope is the schemas of its metadata plus
-   any named with `--schemas`. Provider schemas (`auth`, `storage`, …) are not
-   introspected, and naming the platform's own schema `simetra` is refused. The project file is never rewritten: a `--project-name` or
+   any named with `--schemas`. Provider schemas (`better_auth`, `agent_oauth`,
+   `extensions`) are not introspected, and naming the platform's own schema `simetra` is refused. The project file is never rewritten: a `--project-name` or
    `--attribute-case` that differs from it is an error, not a silent override.
-   A new project records its database provider explicitly (MCP:
-   `project.database.provider`, CLI: `--database-provider`; the default is
-   `supabase`); an existing project keeps the one in its file.
 2. **Preview.** Run `introspect` with `--dry-run` (MCP: `dryRun: true`) and read
    the diagnostics.
 3. **Unrepresentable objects are reported, not worked around.** When anything
@@ -108,7 +105,7 @@ pnpm exec simetra introspect --schemas app --project-name Shop --dry-run
 pnpm exec simetra introspect --schemas app --project-name Shop
 pnpm exec simetra diff
 pnpm exec simetra diff --tables app.orders,app.order_lines --format json
-pnpm exec simetra diff --database-url-env STAGING_DATABASE_URL --shadow-url-env SHADOW_DATABASE_URL
+pnpm exec simetra diff --database-url-env STAGING_DATABASE_URL
 ```
 
 ## SQL debt
@@ -201,7 +198,7 @@ class `platform` only when the kind replaces it, and `plan` refuses
   the permission and accept that the number is no longer filled.
 - Anything else — another `WHEN`, other events, trigger arguments, another
   function — has no replacement either.
-- A foreign trigger on a provider table (`auth.users`) that holds the name of
+- A foreign trigger on a provider table (`better_auth.user`) that holds the name of
   a generated one → `plan` refuses with `plan.provider-trigger-taken`, or with
   `engine.shadow-load-failed` "trigger … already exists" when the trigger's
   function lives in the provider schema. Rename or drop the existing trigger;
@@ -231,12 +228,12 @@ class `platform` only when the kind replaces it, and `plan` refuses
 
 ## Adopting a Supabase database on `postgres`
 
-A Supabase application moves to the `postgres` provider in a fixed order.
-Steps 1–3 are the `postgres` profile setup (`pnpm db:setup` of the template
+A Supabase application moves to `postgres` in a fixed order.
+Steps 1–3 are the database setup (`pnpm db:setup` of the template
 does them for a development database); a surface outside the table below is
 refused by the compiler or `introspect`, not worked around.
 
-1. `simetra roles`, as a superuser.
+1. Write `metadata/project.meta.json`, then `simetra roles`, as a superuser.
 2. The Better Auth migration, as `simetra_auth`.
 3. `simetra roles` again (grants of the owner on `better_auth."user"`).
 4. `plan` → `apply` of the metadata with only `project.meta.json` and the
@@ -311,8 +308,8 @@ key `(team_id, author_id)` onto `(team_id, id)` of the membership table. It
 needs a `UNIQUE (team_id, id)` there and `NOT NULL` on `team_id`: a `NULL`
 column switches the check off.
 
-A provider session function of another profile in an expression, a function
-head or a function body (`auth.uid()` on `postgres`) fails `compile` with
+A Supabase session function (such as `auth.uid()`) in an expression, a function
+head or a function body fails `compile` with
 `sql.provider-function-foreign`: use `current_user_id()` as in the table.
 
 Deleting an account (`auth.admin.deleteUser`) becomes deleting the Better Auth

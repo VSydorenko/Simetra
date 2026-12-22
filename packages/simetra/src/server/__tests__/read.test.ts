@@ -130,7 +130,6 @@ const catalog = runtimeCatalogSchema.parse({
   platformVersion: "0.0.0-test",
   scopeKinds: false,
   snapshotHash: "hash-1",
-  provider: "postgres",
   objects: [
     object,
     lazyObject,
@@ -897,7 +896,6 @@ describe("ORDER BY names table columns, not output columns", () => {
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
-    provider: "postgres",
     objects: [shadowing],
   })
   const textOf = (query: unknown) => {
@@ -1053,7 +1051,6 @@ describe("conditional read with known", () => {
       platformVersion: "0.0.0-test",
       scopeKinds: false,
       snapshotHash: "hash-1",
-      provider: "postgres",
       objects: [clash],
     })
     const prepare = (withKnown: unknown) => {
@@ -1197,7 +1194,6 @@ describe("conditional read with known", () => {
         platformVersion: "0.0.0-test",
         scopeKinds: false,
         snapshotHash: "hash-1",
-        provider: "postgres",
         objects: [withRef, region],
       })
       const prepared = prepareRead(
@@ -1318,7 +1314,6 @@ describe("prepareRead: the normalized search column", () => {
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
-    provider: "postgres",
     objects: [
       runtimeObjectSchema.parse({
         ...sample,

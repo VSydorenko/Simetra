@@ -5,7 +5,6 @@ import {
   PROVIDER_FUNCTIONS,
   isObjectOrigin,
   type CustomTable,
-  type DatabaseProvider,
   type PhysicalSnapshot,
   type PhysicalTable,
   HEAD_READABLE_SETTINGS,
@@ -40,7 +39,7 @@ import {
   type ReferencedName,
 } from "./dependencies"
 import { routineBody } from "./function-body"
-import { foreignProviderFunctions } from "./provider-foreign"
+import { FOREIGN_SESSION_FUNCTIONS } from "./provider-foreign"
 import { relationNameText, type SqlParser } from "./parse"
 import {
   directScopeSetCall,
@@ -82,8 +81,8 @@ export interface HeadFinding {
 }
 
 /**
- * Діагностика знахідки голови: виклик функції сесії іншого профілю —
- * `sql.provider-function-foreign` з правилом профілю, решта —
+ * Діагностика знахідки голови: виклик функції сесії Supabase —
+ * `sql.provider-function-foreign`, решта —
  * `sql.head-not-allowed` (спека маршруту §5.5).
  */
 export function headDiagnostic(
@@ -91,17 +90,14 @@ export function headDiagnostic(
   head: string,
   line: number,
   finding: HeadFinding,
-  foreign: ReadonlyMap<string, DatabaseProvider>
+  foreign: ReadonlySet<string>
 ): Diagnostic {
-  const profile =
-    finding.construct === "call" && finding.detail !== undefined
-      ? foreign.get(finding.detail)
-      : undefined
-  return profile !== undefined
+  return finding.construct === "call" &&
+    finding.detail !== undefined &&
+    foreign.has(finding.detail)
     ? diagnostic("sql.provider-function-foreign", file, "", {
         unit: head,
-        function: finding.detail!,
-        profile,
+        function: finding.detail,
         chain: finding.chain.join(ARROW),
         line,
       })
@@ -148,8 +144,8 @@ export interface HeadScope {
   readable: ReadonlyMap<string, PhysicalTable>
   expressions: ReadonlyMap<string, readonly DeclaredExpression[]>
   trusted: ReadonlySet<string>
-  /** Функції сесії іншого профілю з їхнім профілем (`foreignProviderFunctions`). */
-  foreign: ReadonlyMap<string, DatabaseProvider>
+  /** Функції сесії Supabase (`FOREIGN_SESSION_FUNCTIONS`). */
+  foreign: ReadonlySet<string>
   scopeSets: ScopeSetFunctions
   builtins: ReadonlySet<string>
   wrappers: ReadonlyMap<string, string>
@@ -229,9 +225,9 @@ export function headScope(
       ...derived
         .filter((f) => f.reads === true)
         .map((f) => `${f.schema}.${f.name}`),
-      ...PROVIDER_FUNCTIONS[project.database.provider],
+      ...PROVIDER_FUNCTIONS,
     ]),
-    foreign: foreignProviderFunctions(project.database.provider),
+    foreign: FOREIGN_SESSION_FUNCTIONS,
     scopeSets: verbatimScopeSetFunctions(project),
     // Позитивний перелік, а не «загальний мінус виключення»: нова
     // вбудована загального переліку не стає дозволеною в голові сама.

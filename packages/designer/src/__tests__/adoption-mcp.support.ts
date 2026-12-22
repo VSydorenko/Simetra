@@ -8,7 +8,6 @@ import {
   PROVIDER_OWNER_ROLES,
 } from "simetra/model"
 import { databaseResource } from "../io/database"
-import { testProvider } from "../../../simetra/test/support"
 import { query } from "./support/db"
 import {
   connectMcpClient,
@@ -22,11 +21,10 @@ import {
  * Прийом з нуля через каталог інструментів MCP (спека декларацій функцій §3 рядок Д4, §5.5):
  * `introspect` → `add` виду скоупу → `declare-function` із `check` → `fix` →
  * `compile` → `plan` → `apply` → порожній наступний `plan`. Агент не пише
- * жодного файлу сам; запобіжник у тілі RPC вставляє `fix`. Спільне для файлів
- * обох профілів: ролі профілю різні, а ланцюжок однаковий.
+ * жодного файлу сам; запобіжник у тілі RPC вставляє `fix`.
  */
 
-const ROLES = PROVIDER_API_ROLES[testProvider()]
+const ROLES = PROVIDER_API_ROLES
 /** Ролі API, що мають `EXECUTE` на RPC у джерелі: користувач. */
 const RPC_ROLES = [ROLES.user]
 
@@ -111,7 +109,6 @@ export function describeAdoptionThroughMcp(): void {
           project: {
             name: "Adopted",
             attributeCase: "snake_case",
-            database: { provider: testProvider() },
           },
         })
         expect(read.written).toBe(true)
@@ -204,7 +201,7 @@ export function describeAdoptionThroughMcp(): void {
 
         // ACL RPC у цілі — буквальний перелік: власник і ролі викликачів;
         // ні `PUBLIC`, ні анонімної ролі
-        const owner = PROVIDER_OWNER_ROLES[testProvider()]
+        const owner = PROVIDER_OWNER_ROLES
         const owners = await query<{ owner: string }>(
           url,
           "select proowner::regrole::text as owner from pg_proc where oid = 'app.rpc_post(uuid)'::regprocedure"

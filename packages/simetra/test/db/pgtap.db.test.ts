@@ -6,17 +6,15 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { testRoleFor, testSuperuserUrl } from "./connection"
 import { runPgTap, suiteOptions } from "./pgtap"
-import { testProvider } from "./profile"
 
-const provider = testProvider()
-const dir = fileURLToPath(new URL(`./pgtap/${provider}/`, import.meta.url))
+const dir = fileURLToPath(new URL("./pgtap/postgres/", import.meta.url))
 const suites = existsSync(dir)
   ? readdirSync(dir)
       .filter((file) => file.endsWith(".pgtap.sql"))
       .sort()
   : []
 
-describe(`pgTAP suites of the ${provider} stack`, () => {
+describe("pgTAP suites of the postgres stack", () => {
   // Видалений чи перейменований набір інакше мовчки дав би зелений прогін
   it("include the stack base state", () => {
     expect(suites).toContain("stack-base-state.pgtap.sql")

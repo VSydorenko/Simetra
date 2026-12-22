@@ -57,7 +57,7 @@ describe("USAGE on the application schema", () => {
   })
 
   it("is generated for a schema that holds only functions the platform grants", async () => {
-    // Функцію множини скоупу виконують ролі запиту, сервісна й команд: без
+    // Функцію множини скоупу виконують ролі запиту й команд: без
     // `USAGE` на її схему політика від імені запиту її не викличе
     const model = await compiled({
       "project.meta.json": project({

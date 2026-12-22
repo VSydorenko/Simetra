@@ -11,7 +11,6 @@ import {
   member,
   organization,
 } from "./membership.support"
-import { testProvider } from "./profile"
 
 /**
  * Членство на справжньому Postgres (спека користувачів §8): унікальність
@@ -108,12 +107,9 @@ describe("membership in Postgres", () => {
       expect(functions.map((f) => f.fn)).toContain(
         "public.org_member_my_member"
       )
-      const provider = testProvider()
       const allowed = [
-        PROVIDER_OWNER_ROLES[provider],
-        ...Object.values(PROVIDER_API_ROLES[provider]).filter(
-          (role): role is string => role !== null
-        ),
+        PROVIDER_OWNER_ROLES,
+        ...Object.values(PROVIDER_API_ROLES),
         ...Object.values(PLATFORM_ROLES),
       ]
       // Без ACL функція має типовий: `EXECUTE` для `PUBLIC`

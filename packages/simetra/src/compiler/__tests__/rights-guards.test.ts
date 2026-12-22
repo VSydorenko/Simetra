@@ -495,10 +495,10 @@ describe("rights guard statement triggers", () => {
     const oracle = expr(
       `coalesce(current_setting('simetra.rights_maintenance', true) = 'on', false) AND session_user = current_user AND session_user::text <> ALL (ARRAY['simetra_auth']::text[])`
     )
-    expect(expr(maintenanceSql("postgres"))).toEqual(oracle)
+    expect(expr(maintenanceSql())).toEqual(oracle)
     // Рантайм не власник функцій прав, тож у переліку виразу його немає.
     const names = nodes(
-      nodes(expr(maintenanceSql("postgres")), "A_ArrayExpr"),
+      nodes(expr(maintenanceSql()), "A_ArrayExpr"),
       "sval"
     ).filter((v) => typeof v === "string")
     expect(names).not.toContain(PLATFORM_LOGIN_ROLES.runtime)
@@ -734,7 +734,7 @@ describe("rights guard transaction check", () => {
       const context = body.findIndex((st) =>
         isDeepStrictEqual(
           st.expressions[0]?.tree,
-          tree(`SELECT v_action IS NULL OR (${maintenanceSql("postgres")})`)
+          tree(`SELECT v_action IS NULL OR (${maintenanceSql()})`)
         )
       )
       expect(context, table).toBeGreaterThanOrEqual(0)
@@ -1555,7 +1555,6 @@ async function guardsOver(
     physical,
     [],
     attributeCase,
-    "postgres",
     unit(model, CHECK).module,
     await loadSqlParser(),
     { sources: [], exempt: [], unknown: [] },

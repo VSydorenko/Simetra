@@ -39,11 +39,10 @@ const PARAMETER_SETTING_FILES = [
 ]
 
 // Цілі `SET LOCAL ROLE ${…}`, дозволені без винятку в тестах і помічниках:
-// роль платформи, роль запиту профілю (індекс — профіль, не літеральний
-// ключ), власник профілю прогону чи тегована роль прогону. Ні власник чужого
-// профілю (на Supabase `postgres`), ні роль входу ціллю не бувають
+// роль платформи, роль запиту, власник чи тегована роль прогону. Ні роль
+// Supabase, ні роль входу ціллю не бувають
 const ALLOWED_TARGET =
-  /^(PLATFORM_ROLES\.|testRoleFor\(|PROVIDER_API_ROLES\[(?!["'`])[^\]]+\]|PROVIDER_OWNER_ROLES\[testProvider\(\)\]|readRoleOf\(|testRoleName\()/
+  /^(PLATFORM_ROLES\.|testRoleFor\(|PROVIDER_API_ROLES\.(?:user|anonymous)\b|PROVIDER_API_ROLES\[(?!["'`])[^\]]+\]|PROVIDER_OWNER_ROLES(?![.[\w])|readRoleOf\(|testRoleName\()/
 
 interface Exception {
   file: string
@@ -180,8 +179,8 @@ const ROLE_SWITCH_EXCEPTIONS: Exception[] = [
   },
 ]
 
-// Літерал ролі `postgres` у SQL файлів `db`: ім'я — дані профілю
-// (`PROVIDER_OWNER_ROLES[testProvider()]`). Тимчасові — до задачі-власника
+// Літерал ролі `postgres` у SQL файлів `db`: ім'я — дані T0
+// (`PROVIDER_OWNER_ROLES`). Тимчасові — до задачі-власника
 const POSTGRES_LITERAL_EXCEPTIONS: Exception[] = []
 
 // `options` адреси тестів дописує лише `withSessionOptions`, DSN ролі входу
@@ -262,13 +261,9 @@ function isTestSource(file: string): boolean {
   )
 }
 
-/** Файли проєкту `db`: без `.supabase.` і `.postgres.` у назві. */
+/** Файли проєкту `db`: без `.postgres.` у назві. */
 function isDbFile(file: string): boolean {
-  return (
-    file.endsWith(".db.test.ts") &&
-    !file.includes(".supabase.") &&
-    !file.includes(".postgres.")
-  )
+  return file.endsWith(".db.test.ts") && !file.includes(".postgres.")
 }
 
 interface Hit {
@@ -654,8 +649,8 @@ describe("the checker", () => {
 })
 
 describe("allowed SET LOCAL ROLE targets", () => {
-  // Синтетичний DB-тест: ціль — роль профілю за індексом профілю, а не
-  // літеральним ключем, і ніколи — власник чужого профілю чи роль входу
+  // Синтетичний DB-тест: ціль — роль з даних T0, і ніколи — роль
+  // Supabase чи роль входу
   const sample = (target: string): Source =>
     parse(
       "packages/simetra/test/db/sample.db.test.ts",
@@ -663,20 +658,20 @@ describe("allowed SET LOCAL ROLE targets", () => {
     )
 
   it.each([
-    "PROVIDER_OWNER_ROLES.supabase",
-    "PROVIDER_OWNER_ROLES[provider]",
-    "PROVIDER_LOGIN_ROLES[provider][0]",
-    "PROVIDER_API_ROLES.supabase.service",
-    'PROVIDER_API_ROLES["postgres"].user',
+    "SUPABASE_NAMES.ownerRole",
+    "PROVIDER_LOGIN_ROLES[0]",
+    "SUPABASE_NAMES.apiRoles[2]",
+    'PROVIDER_API_ROLES["user"]',
   ])("rejects %s", (target) => {
     expect(roleSwitchHitsOf(sample(target))).toHaveLength(1)
   })
 
   it.each([
     "PLATFORM_ROLES.command",
-    "PROVIDER_API_ROLES[testProvider()].user",
-    "PROVIDER_API_ROLES[provider].anonymous",
-    "PROVIDER_OWNER_ROLES[testProvider()]",
+    "PROVIDER_API_ROLES.user",
+    "PROVIDER_API_ROLES.anonymous",
+    "PROVIDER_API_ROLES[purpose]",
+    "PROVIDER_OWNER_ROLES",
     'testRoleName("x")',
   ])("allows %s", (target) => {
     expect(roleSwitchHitsOf(sample(target))).toEqual([])
@@ -686,9 +681,9 @@ describe("allowed SET LOCAL ROLE targets", () => {
     const helper = parse(
       "packages/simetra/test/db/sample.support.ts",
       [
-        "export const OWNER = PROVIDER_OWNER_ROLES.supabase",
-        "export const LOGIN = PROVIDER_LOGIN_ROLES[provider][0]",
-        "export const USER = PROVIDER_API_ROLES[testProvider()].user",
+        "export const OWNER = SUPABASE_NAMES.ownerRole",
+        "export const LOGIN = PROVIDER_LOGIN_ROLES[0]",
+        "export const USER = PROVIDER_API_ROLES.user",
       ].join("\n")
     )
     expect(helperConstantsOf(helper)).toEqual(["USER"])

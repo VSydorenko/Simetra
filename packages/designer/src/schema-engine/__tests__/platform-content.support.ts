@@ -31,7 +31,6 @@ import {
   FIXTURES,
   metaFiles,
   superuserClient,
-  testProvider,
   testRoleName,
 } from "../../../../simetra/test/support"
 import {
@@ -107,7 +106,6 @@ async function adoptedFromScratch(
         name: model.project.name,
         defaultSchema: model.project.defaultSchema,
         attributeCase: model.project.naming.attributeCase,
-        databaseProvider: model.project.database.provider,
       },
       existing: new Map(),
       newId: () => randomUUID(),
@@ -127,7 +125,6 @@ const emptyProject = () =>
     "project.meta.json": {
       name: "PlatformContent",
       defaultSchema: "app",
-      database: { provider: testProvider() },
     },
   })
 
@@ -137,7 +134,6 @@ const projectWithKind = () =>
     "project.meta.json": {
       name: "PlatformContent",
       defaultSchema: "app",
-      database: { provider: testProvider() },
     },
     "catalogs/Item/Item.meta.json": catalog("Item"),
   })
@@ -263,7 +259,7 @@ export function describeModelPathInvariants(): void {
   })
 }
 
-const USER = PROVIDER_API_ROLES[testProvider()].user
+const USER = PROVIDER_API_ROLES.user
 
 /**
  * Runs `fn` on a target where `model` is deployed by plan and apply, so the
@@ -313,7 +309,6 @@ const projectOf = (model: CompiledModel) => ({
   name: model.project.name,
   defaultSchema: model.project.defaultSchema,
   attributeCase: model.project.naming.attributeCase,
-  databaseProvider: model.project.database.provider,
 })
 
 async function compiledSource(
@@ -438,7 +433,7 @@ const KINDLESS_APPLY_STATE: ReadonlySet<string> = new Set([
 async function expectedFates(
   source: CompiledModel
 ): Promise<Record<string, string>> {
-  const install = await platformInstall(source.project.database.provider)
+  const install = await platformInstall()
   const installUnits = new Set(install.units.map(unitKey))
   const installTables = new Set(install.tables.map(tableKey))
   const shared = (u: SqlUnit) =>
@@ -623,11 +618,7 @@ async function observedFates(
 export function describeAdoptionFromScratch(): void {
   describe("adoption from scratch: a deployed fixture with kinds is refused as Simetra-managed", () => {
     for (const [name, fixture] of FIXTURES)
-      it(
-        name,
-        () => expectSimetraManaged(name, fixture(testProvider())),
-        300_000
-      )
+      it(name, () => expectSimetraManaged(name, fixture()), 300_000)
   })
 
   // Форма С9 (Р-980-1): каталог друкує політику як `( SELECT f() AS f)`, і
@@ -648,7 +639,6 @@ export function describeAdoptionFromScratch(): void {
       const files = metaFiles({
         "project.meta.json": {
           name: "PlatformContent",
-          database: { provider: "postgres" },
         },
         "catalogs/Users/Users.meta.json": catalog("Users", {
           id: "00000000-0000-4000-8000-000000000070",

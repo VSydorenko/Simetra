@@ -31,7 +31,6 @@ import {
   project as projectFile,
   runTag,
   superuserClient,
-  testProvider,
   testRoleName,
 } from "../../../simetra/test/support"
 import { dropRoles, inTarget as loadTarget, query } from "./support/db"
@@ -82,7 +81,6 @@ export async function freshProject(): Promise<string> {
 
 export const scopeOf = (schemas: string[]): EngineScope => ({
   schemas,
-  provider: testProvider(),
 })
 
 /**
@@ -137,7 +135,7 @@ export async function expectOnlyPlatformInstall(
   const compiled = await compile(await readMetadataDir(dir))
   expect(compiled.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   const expected = installObjects(
-    await platformInstall(testProvider()),
+    await platformInstall(),
     applyStateOwnership(compiled.model!).owns
   )
   expect(data.diagnostics.filter((d) => d.severity === "error")).toEqual([])
@@ -170,7 +168,6 @@ export const introspectInput = {
   project: {
     name: "Shop",
     attributeCase: "snake_case",
-    database: { provider: testProvider() },
   },
 }
 
@@ -200,17 +197,13 @@ async function layerTarget(edit: (trigger: string) => string): Promise<{
 }> {
   const parse = await loadSqlParser()
   const table = { schema: "app", name: "note" }
-  const trigger = renderModelIndependentLayer(
-    table,
-    testProvider(),
-    parse
-  ).find(
+  const trigger = renderModelIndependentLayer(table, parse).find(
     (u) =>
       u.class === "trigger" &&
       u.identity === "trigger:app.note.note_simetra_touch"
   )
   expect(trigger).toBeDefined()
-  const functions = renderSharedTriggerFunctions(testProvider(), parse)
+  const functions = renderSharedTriggerFunctions(parse)
   return {
     sql: [
       "CREATE SCHEMA simetra;",
@@ -228,7 +221,6 @@ const noteInput = {
   project: {
     name: "Notes",
     attributeCase: "snake_case",
-    database: { provider: testProvider() },
   },
 }
 
@@ -301,7 +293,6 @@ export function describeToolPathInvariants(): void {
           name: "Shop",
           defaultSchema: "app",
           naming: { attributeCase: "snake_case" },
-          database: { provider: testProvider() },
         }),
         "catalogs/Currency/Currency.meta.json": catalog("Currency", {
           schema: "app",
@@ -443,7 +434,7 @@ export function describeToolPathInvariants(): void {
       // судить за вмістом (їх описує тека): розбіжність тіла мусить
       // показати `diff`, рядок на кожну, а не тиша
       const files = await acceptDebt(
-        new Map([...movementQuery(testProvider()), [OWN_FILE, OWN_SQL]])
+        new Map([...movementQuery(), [OWN_FILE, OWN_SQL]])
       )
       await applied(files, async (dir, url, model) => {
         const env = { [ENV]: url }
@@ -514,7 +505,7 @@ export function describeToolPathInvariants(): void {
       // Другий прохід іде шляхом наявної теки з тінню: файли теки, обгортку
       // запиту рухів і згенеровані одиниці еталон теки впізнає, тож прохід
       // нічого не пише й не додає діагностик до діагностик самої теки
-      await applied(movementQuery(testProvider()), async (dir, url) => {
+      await applied(movementQuery(), async (dir, url) => {
         const env = { [ENV]: url }
         const first = await call("introspect", {}, options(dir, env))
         expect(errors(first)).toEqual([])
@@ -542,31 +533,28 @@ export function describeToolPathInvariants(): void {
         await client.end()
       }
       try {
-        await applied(
-          movementQuery(testProvider()),
-          async (dir, url, model) => {
-            expect(
-              model.sqlUnits.some(
-                (u) =>
-                  u.class === "grant" &&
-                  u.identity.startsWith("grant:grant:table:app.item:")
-              )
-            ).toBe(true)
-            await query(url, `GRANT SELECT ON TABLE app.item TO ${role}`)
-            const before = await snapshotOf(dir)
-            const r = await call("introspect", {}, options(dir, { [ENV]: url }))
-            expect(r.written).toBe(false)
-            expect(
-              errors(r).map((d) => ({ code: d.code, file: d.file }))
-            ).toEqual([
-              {
-                code: "sql.generated-grant",
-                file: `sql/app/grant__table__app_item__${role}__select.sql`,
-              },
-            ])
-            expect(await snapshotOf(dir)).toEqual(before)
-          }
-        )
+        await applied(movementQuery(), async (dir, url, model) => {
+          expect(
+            model.sqlUnits.some(
+              (u) =>
+                u.class === "grant" &&
+                u.identity.startsWith("grant:grant:table:app.item:")
+            )
+          ).toBe(true)
+          await query(url, `GRANT SELECT ON TABLE app.item TO ${role}`)
+          const before = await snapshotOf(dir)
+          const r = await call("introspect", {}, options(dir, { [ENV]: url }))
+          expect(r.written).toBe(false)
+          expect(
+            errors(r).map((d) => ({ code: d.code, file: d.file }))
+          ).toEqual([
+            {
+              code: "sql.generated-grant",
+              file: `sql/app/grant__table__app_item__${role}__select.sql`,
+            },
+          ])
+          expect(await snapshotOf(dir)).toEqual(before)
+        })
       } finally {
         await dropRoles(role)
       }

@@ -675,16 +675,6 @@ describe("tier zones", () => {
     expect(msgs[0]).toContain("normalized relative path")
   })
 
-  it.each([
-    ["src/data/runtime/__fixture.ts", "./../supabase/x"],
-    ["src/data/__fixture.ts", "../data/supabase/x"],
-    ["src/data/runtime/__fixture.ts", "../../data/supabase/x"],
-    ["src/data/__fixture.ts", "../../src/data/supabase/x"],
-  ])("%s: supabase detour %s is refused", async (file, spec) => {
-    const msgs = await purity(importOf(spec), file)
-    expect(msgs, spec).toHaveLength(1)
-  })
-
   it("plain ./x and ../x stay allowed in src/data/runtime", async () => {
     for (const spec of ["./x", "../x"]) {
       expect(
@@ -749,8 +739,6 @@ describe("tier zones", () => {
       ["src/data/__fixture.ts", "../model"],
       ["src/data/__fixture.ts", "./../model"],
       ["src/data/nested/__fixture.ts", "../../model"],
-      ["src/data/__fixture.ts", "./supabase/x"],
-      ["src/data/runtime/__fixture.ts", "../supabase/x"],
       ["src/data/__fixture.ts", "@supabase/realtime-js"],
       ["src/data/store/__fixture.ts", "react"],
       ["src/data/store/__fixture.ts", "simetra/server"],
@@ -923,10 +911,8 @@ describe("tier zones", () => {
     })
   })
 
-  it("ui does not import simetra/data/supabase or relative data", async () => {
+  it("ui does not import relative data", async () => {
     for (const spec of [
-      "simetra/data/supabase",
-      "../data/supabase",
       "./../data/x",
       "../data",
       "../data/x",

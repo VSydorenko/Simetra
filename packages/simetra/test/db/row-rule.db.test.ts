@@ -11,7 +11,6 @@ import {
 import { readCatalog } from "./catalog"
 import { expectCatalogMatchesSnapshot, inSchemas } from "./compare"
 import { withRollback } from "./connection"
-import { testProvider } from "./profile"
 
 /**
  * Правило рядка модуля виду на справжньому Postgres: канонічний текст
@@ -21,7 +20,7 @@ import { testProvider } from "./profile"
  */
 
 const ROW_RULE_FILES = {
-  "project.meta.json": project({ database: { provider: testProvider() } }),
+  "project.meta.json": project(),
   "catalogs/Party/Party.meta.json": catalog("Party", {
     attributes: [
       attribute("person", { type: "String", length: 20 }),

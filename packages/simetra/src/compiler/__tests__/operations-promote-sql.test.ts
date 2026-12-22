@@ -831,7 +831,7 @@ describe("promoteObject: function declarations follow their functions", () => {
   const RPC = {
     id: uuid(951_002),
     function: { schema: "app", name: "counterparty_rpc" },
-    callers: ["service"],
+    callers: [],
   }
 
   /** Записи `.functions.json` теки: ключ — пара `(schema, name)`. */

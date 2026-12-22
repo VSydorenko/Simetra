@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import {
-  PLATFORM_ROLES,
-  PROVIDER_API_ROLES,
-  type DatabaseProvider,
-} from "simetra/model"
+import { PLATFORM_ROLES, PROVIDER_API_ROLES } from "simetra/model"
 import {
   buildRuntimeCatalog,
   canonicalSnapshot,
@@ -40,7 +36,6 @@ import {
 } from "../../../../simetra/src/compiler/__tests__/fixtures/policy-function"
 import {
   superuserClient,
-  testProvider,
   testRoleFor,
   testRoleName,
   testSuperuserUrl,
@@ -70,21 +65,18 @@ import {
  * §3 рядок Д3, §5.5): ціль — бажаний стан теки
  * прав плюс функція, створена окремим SQL; факти `EXECUTE` і extract — одним
  * знімком, як в `introspect`; далі зворотна генерація над наявною текою,
- * компіляція, звірка з тінню й застосування. Спільне для файлів обох профілів:
- * ролі профілю різні, а вимоги однакові.
+ * компіляція, звірка з тінню й застосування.
  */
 
 const reader = createApplyDatabase({ readOnly: true })
 const writer = createApplyDatabase({ readOnly: false })
 
-const API = PROVIDER_API_ROLES[testProvider()]
-const OWNERS_ROLE = (p: DatabaseProvider): string[] =>
-  [...Object.values(PROVIDER_API_ROLES[p]), PLATFORM_ROLES.command].filter(
-    (r): r is string => typeof r === "string"
-  )
-
-/** Ролі профілю прогону, що мають сесію чи значення (без `null`). */
-const profileRoles = (): string[] => OWNERS_ROLE(testProvider())
+const API = PROVIDER_API_ROLES
+/** Ролі, що мають сесію чи значення: ролі запиту й роль команд. */
+const profileRoles = (): string[] => [
+  ...Object.values(PROVIDER_API_ROLES),
+  PLATFORM_ROLES.command,
+]
 
 const RPC = "public.rpc(uuid)"
 const GUARD = "PERFORM simetra.rights_require('read', 'task', p_id);"
@@ -123,7 +115,6 @@ function folder(o: { appSchema?: boolean } = {}): Map<string, string> {
     "project.meta.json",
     JSON.stringify({
       ...JSON.parse(files.get("project.meta.json")!),
-      database: { provider: testProvider() },
     })
   )
   // Функції запобіжника компілятор породжує з перевірок, які теки вже
@@ -186,7 +177,6 @@ const projectOf = (model: CompiledModel) => ({
   name: model.project.name,
   defaultSchema: model.project.defaultSchema,
   attributeCase: model.project.naming.attributeCase,
-  databaseProvider: model.project.database.provider,
 })
 
 /**
@@ -534,7 +524,6 @@ export function describeDefinerAdoption(): void {
           "project.meta.json",
           JSON.stringify({
             name: "TestApp",
-            database: { provider: testProvider() },
           }),
         ],
       ])

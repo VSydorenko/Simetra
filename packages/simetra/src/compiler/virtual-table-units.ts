@@ -3,7 +3,6 @@ import {
   qualifiedPeriodFrom,
   quoteIdent,
   type AttributeCase,
-  type DatabaseProvider,
   type PhysicalSnapshot,
   type PhysicalTable,
 } from "simetra/model"
@@ -530,7 +529,6 @@ export interface VirtualTableInput {
   access: readonly Pick<AccessContract, "table" | "publicRead">[]
   physical: PhysicalSnapshot
   attributeCase: AttributeCase
-  provider: DatabaseProvider
   module: string
   parse: SqlParser
 }
@@ -585,8 +583,7 @@ export function buildVirtualTableUnits(input: VirtualTableInput): SqlUnit[] {
         requires,
       })
       const signature = `${qualified(table.function)}(${table.parameters.map((p) => p.type).join(", ")})`
-      for (const sql of executeGrants(signature, readers, input.provider))
-        add(sql)
+      for (const sql of executeGrants(signature, readers)) add(sql)
     }
   }
   return units.sort((a, b) => compareStrings(a.identity, b.identity))
