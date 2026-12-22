@@ -1173,7 +1173,9 @@ describe("promoteObject: the promotion record", () => {
     expect(() => promotionRecordSchema.parse({ ...record, extra: 1 })).toThrow()
     // Запис формату 1 зробив `promote`, чий гейт знав лише ролі API (ADR-0193):
     // цілі без дрейфу він би письменника не назвав
-    expect(() => promotionRecordSchema.parse({ ...record, format: 1 })).toThrow()
+    expect(() =>
+      promotionRecordSchema.parse({ ...record, format: 1 })
+    ).toThrow()
     expect(() =>
       promotionRecordSchema.parse({
         ...record,
