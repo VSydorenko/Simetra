@@ -16,7 +16,8 @@ import { customActionsOf } from "../rights/facts"
 import { objectCommands, standardCommands } from "./commands"
 import { conditionDiagnostics } from "./condition-checks"
 import { interfaceDeclarationsOf } from "./declarations"
-import { formDiagnostics } from "./form-checks"
+import { formDiagnostics, relatedListDiagnostics } from "./form-checks"
+import { incomingReferences } from "./related-lists"
 
 // Перевірки оголошень подання, які видно лише з каталогу рантайму: перелік
 // стандартних команд виводить компілятор. Читач подання (`objectCommands`)
@@ -206,12 +207,14 @@ export function interfaceDiagnostics(
   runtime: RuntimeCatalog
 ): Diagnostic[] {
   const entries = new Map(runtime.objects.map((o) => [o.id, o]))
+  const incoming = incomingReferences(model, runtime.objects)
   return [
     ...model.objects.flatMap((object) => {
       const entry = entries.get(object.id)
       return [
         ...objectDiagnostics(model.project, object, entry),
         ...formDiagnostics(model, object, entry),
+        ...relatedListDiagnostics(model, object, entry, incoming),
         ...conditionDiagnostics(object, entry),
       ]
     }),

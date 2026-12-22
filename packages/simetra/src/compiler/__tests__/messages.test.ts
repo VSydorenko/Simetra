@@ -431,6 +431,38 @@ describe("messages catalog", () => {
         },
       },
       {
+        code: "form.related-list-target",
+        params: {
+          kind: "Catalog",
+          object: "Card",
+          sourceKind: "Catalog",
+          source: "Link",
+          attribute: "note",
+          attributes: "owner, card",
+        },
+        en: {
+          message: ['"note" of Catalog "Link"', 'Catalog "Card"'],
+          hint: ["Name one of: owner, card", "remove the element"],
+        },
+        uk: {
+          message: ['"note" Catalog "Link"', 'Catalog "Card"'],
+          hint: ["Назвіть один з: owner, card", "приберіть елемент"],
+        },
+      },
+      {
+        code: "form.related-list-target",
+        params: {
+          kind: "Catalog",
+          object: "Card",
+          sourceKind: "Catalog",
+          source: "Link",
+          attribute: "note",
+          attributes: "",
+        },
+        en: { message: ['"note"'], hint: ["has none: remove the element"] },
+        uk: { message: ['"note"'], hint: ["немає: приберіть елемент"] },
+      },
+      {
         code: "form.slot-duplicate",
         params: { key: "side", first: "/a" },
         en: {

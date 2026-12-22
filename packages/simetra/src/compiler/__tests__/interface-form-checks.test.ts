@@ -268,6 +268,89 @@ describe("component params", () => {
   })
 })
 
+describe("related lists of a form", () => {
+  const CARD = "catalogs/Card/Card.meta.json"
+  const refTo = (name: string) => ({
+    type: "Ref",
+    ref: { kind: "Catalog", name },
+  })
+  /** `Link` посилається на `Card`; `hidden` — без пропозиції користувачу. */
+  const domain = (attributeName: string, contributed = false) => {
+    const element = {
+      type: "relatedList",
+      id: uuid(50),
+      object: { kind: "Catalog", name: "Link" },
+      attribute: attributeName,
+    }
+    return policyDomain(
+      {
+        [PROJECT_FILE]: { database: { provider: "postgres" } },
+        [CARD]: catalog("Card", {
+          id: uuid(51),
+          scope: "none",
+          hierarchyType: "FoldersAndItems",
+          presentation: contributed
+            ? {
+                ...form([slot(52, "side")]),
+                contributions: [{ slot: "side", element }],
+              }
+            : form([element]),
+        }),
+        "catalogs/Link/Link.meta.json": catalog("Link", {
+          id: uuid(53),
+          scope: "none",
+          trackAuthor: true,
+          owners: [{ kind: "Catalog", name: "Card" }],
+          attributes: [
+            attribute("card", { id: uuid(54), ...refTo("Card") }),
+            attribute("hidden", {
+              id: uuid(55),
+              ...refTo("Card"),
+              offerToUser: false,
+            }),
+            attribute("foreign", { id: uuid(56), ...refTo("Users") }),
+            attribute("cards", { id: uuid(57), ...refTo("Card"), array: true }),
+            attribute("note", { id: uuid(58) }),
+          ],
+        }),
+      },
+      writeRoles(),
+      commandCoreLayer()
+    )
+  }
+
+  it.each(["card", "hidden", "owner"])(
+    "accepts a reference to the object (%s)",
+    async (name) => {
+      expect(found(await compileRights(domain(name)))).toEqual([])
+    }
+  )
+
+  it.each(["foreign", "cards", "note", "createdBy"])(
+    "refuses %s and names the attributes that reference the object",
+    async (name) => {
+      const refused = errors(await compileRights(domain(name)))
+      expect(refused.map((d) => `${d.code} ${d.file} ${d.pointer}`)).toEqual([
+        `form.related-list-target ${CARD} ${AT}/0/attribute`,
+      ])
+      expect(refused[0]!.params).toEqual({
+        kind: "Catalog",
+        object: "Card",
+        sourceKind: "Catalog",
+        source: "Link",
+        attribute: name,
+        attributes: "owner, card, hidden",
+      })
+    }
+  )
+
+  it("judges a contribution", async () => {
+    expect(found(await compileRights(domain("foreign", true)))).toEqual([
+      `form.related-list-target ${CARD} /presentation/contributions/0/element/attribute`,
+    ])
+  })
+})
+
 describe("required attributes of a declared form", () => {
   const CARD = "catalogs/Card/Card.meta.json"
   const SCAN = "catalogs/Scan/Scan.meta.json"

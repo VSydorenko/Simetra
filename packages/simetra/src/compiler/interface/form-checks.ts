@@ -14,6 +14,7 @@ import type { CompiledModel, SourceObject } from "../compile"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { objectEntity } from "../entity-fields"
 import { objectTarget } from "../reference-targets"
+import type { IncomingReference } from "./related-lists"
 
 // Перевірки форми (спека UI-1 §5.2). Модель тут уже без помилок: посилання
 // розв'язала стадія 2, і імена вдруге ніхто не шукає.
@@ -168,6 +169,58 @@ function enumValuesOf(
   return (object.data as { values: { name: string }[] }).values.map(
     (v) => v.name
   )
+}
+
+/**
+ * `relatedList` форми й внесків, чий реквізит на об'єкт форми не посилається.
+ * Судиться тим самим виведенням, що дає списки типовій формі, але
+ * `offerToUser: false` лише не пропонує списку, а оголосити його можна.
+ */
+export function relatedListDiagnostics(
+  model: CompiledModel,
+  object: SourceObject,
+  entry: RuntimeObject | undefined,
+  incoming: ReadonlyMap<string, readonly IncomingReference[]>
+): Diagnostic[] {
+  const presentation = (object.data as { presentation?: Presentation })
+    .presentation
+  // Без запису каталогу посилань не вивести: об'єкт не йде до клієнта.
+  if (presentation === undefined || entry === undefined) return []
+  return formElements(presentation).flatMap(({ element, pointer }) => {
+    if (element.type !== "relatedList") return []
+    const target = (key: "object" | "attribute") =>
+      objectTarget(
+        object,
+        `${pointer}/${key}`,
+        key === "object"
+          ? "presentation.relatedObject"
+          : "presentation.relatedAttribute",
+        model.references
+      )
+    const source = target("object")
+    const attribute = target("attribute")
+    const fitting = (incoming.get(object.id) ?? []).filter(
+      (reference) => reference.object === source
+    )
+    if (fitting.some((reference) => reference.attribute === attribute)) {
+      return []
+    }
+    return [
+      diagnostic(
+        "form.related-list-target",
+        object.file,
+        `${pointer}/attribute`,
+        {
+          kind: object.kind,
+          object: object.name,
+          sourceKind: element.object.kind,
+          source: element.object.name,
+          attribute: element.attribute,
+          attributes: fitting.map(({ name }) => name).join(", "),
+        }
+      ),
+    ]
+  })
 }
 
 /** Діагностики форми й внесків одного об'єкта. */

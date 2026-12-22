@@ -2638,6 +2638,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Додайте { "type": "field", "attribute": "${p.attribute}" } у presentation.form.elements${p.builtIn === "yes" ? "" : ` або поставте реквізиту "filledByCode": true, якщо його заповнює команда чи хук`}.`,
     },
   },
+  "form.related-list-target": {
+    en: (p) =>
+      `The related list names attribute "${p.attribute}" of ${p.sourceKind} "${p.source}", which gives no list for ${p.kind} "${p.object}"`,
+    uk: (p) =>
+      `Пов'язаний список називає реквізит "${p.attribute}" ${p.sourceKind} "${p.source}", а він не дає списку для ${p.kind} "${p.object}"`,
+    hint: {
+      en: (p) =>
+        `A related list goes through a declared Ref attribute of the header (not an array) that references the object of the form, or through the owner field. ${p.attributes ? `Name one of: ${p.attributes}; or remove the element.` : `${p.sourceKind} "${p.source}" has none: remove the element.`}`,
+      uk: (p) =>
+        `Пов'язаний список іде за оголошеним реквізитом Ref шапки (не масивом), що посилається на об'єкт форми, або за полем власника. ${p.attributes ? `Назвіть один з: ${p.attributes}; або приберіть елемент.` : `У ${p.sourceKind} "${p.source}" таких немає: приберіть елемент.`}`,
+    },
+  },
   "form.slot-duplicate": {
     en: (p) => `Slot key "${p.key}" repeats in the form (first at ${p.first})`,
     uk: (p) =>

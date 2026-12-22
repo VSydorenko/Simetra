@@ -9,20 +9,28 @@ import { objectEntity } from "../entity-fields"
 
 const refKey = (ref: MetadataRef) => `${ref.kind}.${ref.name}`
 
+/** Реквізит, за яким об'єкт `object` посилається на ціль. */
+export interface IncomingReference extends CatalogRelatedList {
+  /** Ім'я реквізиту — для тексту діагностики. */
+  name: string
+  /** `false` — реквізит має `offerToUser: false`. */
+  offered: boolean
+}
+
 /**
- * Пов'язані списки за id об'єкта-цілі, по всій моделі за один обхід; порядок —
- * `model.objects`, далі реквізити запису. Джерело й ціль — записи `entries`.
- * Список дає оголошений `Ref` шапки з `offerToUser` або стандартне поле
- * власника; авторство й `parent` відпадають тим, що вони не власник. Посилання
- * з рядків табличної частини списку не дають.
+ * Посилання, за якими можливий пов'язаний список, за id об'єкта-цілі, по всій
+ * моделі за один обхід; порядок — `model.objects`, далі реквізити запису.
+ * Джерело й ціль — записи `entries`. Посилання дає оголошений `Ref` шапки або
+ * стандартне поле власника; авторство й `parent` відпадають тим, що вони не
+ * власник. Посилання з рядків табличної частини списку не дають.
  */
-export function relatedLists(
+export function incomingReferences(
   model: CompiledModel,
   entries: readonly Pick<CatalogEntry, "id" | "attributes">[]
-): ReadonlyMap<string, readonly CatalogRelatedList[]> {
+): ReadonlyMap<string, readonly IncomingReference[]> {
   const entryById = new Map(entries.map((entry) => [entry.id, entry]))
   const idByRef = new Map(model.objects.map((o) => [refKey(o), o.id]))
-  const lists = new Map<string, CatalogRelatedList[]>()
+  const lists = new Map<string, IncomingReference[]>()
 
   const addObject = (object: SourceObject) => {
     const entry = entryById.get(object.id)
@@ -39,7 +47,6 @@ export function relatedLists(
         if (entity.standard.get(name)?.ref !== "owners") continue
         targets = owners.map((owner) => idByRef.get(refKey(owner)))
       } else {
-        if (entity.elements.get(id)?.offerToUser === false) continue
         // Масив і перерахування не мають ні `ref`, ні `pair`.
         targets =
           pair === undefined
@@ -50,7 +57,12 @@ export function relatedLists(
       for (const target of new Set(targets)) {
         if (target === undefined || !entryById.has(target)) continue
         const list = lists.get(target) ?? []
-        list.push({ object: object.id, attribute: id })
+        list.push({
+          object: object.id,
+          attribute: id,
+          name,
+          offered: entity.elements.get(id)?.offerToUser !== false,
+        })
         lists.set(target, list)
       }
     }
@@ -58,4 +70,19 @@ export function relatedLists(
 
   model.objects.forEach(addObject)
   return lists
+}
+
+/** Списки, які пропонує інтерфейс: посилання без `offerToUser: false`. */
+export function relatedLists(
+  model: CompiledModel,
+  entries: readonly Pick<CatalogEntry, "id" | "attributes">[]
+): ReadonlyMap<string, readonly CatalogRelatedList[]> {
+  return new Map(
+    [...incomingReferences(model, entries)].map(([target, references]) => [
+      target,
+      references
+        .filter((reference) => reference.offered)
+        .map(({ object, attribute }) => ({ object, attribute })),
+    ])
+  )
 }

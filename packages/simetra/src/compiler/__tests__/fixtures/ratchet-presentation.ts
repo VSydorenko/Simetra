@@ -234,10 +234,20 @@ export function graftPresentation(stage1: FilesStageResult): void {
     })
   }
 
+  // Пов'язаний список мусить посилатися на об'єкт форми, а на `Sale` у
+  // kitchen sink не посилається ніхто.
+  const saleAttributes = sale.attributes as Json[]
+  saleAttributes.push({
+    ...unshared(saleAttributes.find((a) => a.name === "saleItem")!),
+    id: id(),
+    name: "saleBase",
+    physicalName: "sale_base_id",
+    ref: ref("Document", "Sale"),
+  })
   sale.presentation = unshared(
     presentationFor(
       "sale",
-      { object: ref("Catalog", "Item"), attribute: "owner" },
+      { object: ref("Document", "Sale"), attribute: "saleBase" },
       [],
       sale.presentation as Json
     )
