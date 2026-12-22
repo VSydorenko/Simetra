@@ -1075,6 +1075,21 @@ describe("expectsKindLabel", () => {
   })
 })
 
+describe("interface declarations", () => {
+  it("are the component and the subsystem, without a presentation", () => {
+    const declared = METADATA_KINDS.flatMap((kind) => {
+      const { interfaceDeclaration, presentation } = KIND_REGISTRY[kind]
+      return interfaceDeclaration === undefined
+        ? []
+        : [[kind, interfaceDeclaration, presentation]]
+    })
+    expect(declared).toEqual([
+      ["InterfaceComponent", "component", undefined],
+      ["Subsystem", "subsystem", undefined],
+    ])
+  })
+})
+
 describe("rights declarations", () => {
   it("are storage-less kinds without a physical name", () => {
     for (const [kind, dir] of [

@@ -4,6 +4,7 @@ import {
   buildRuntimeCatalog,
   deleteElement,
   renameElement,
+  type CompiledModel,
   type OperationResult,
 } from "simetra/compiler"
 import type { RuntimeCatalog } from "simetra/model"
@@ -65,10 +66,10 @@ function withAdded(files: Files): Files {
   return new Map(files).set(ISSUE_FILE, JSON.stringify(meta))
 }
 
-async function catalogOf(files: Files): Promise<RuntimeCatalog> {
+async function modelOf(files: Files): Promise<CompiledModel> {
   const { model, diagnostics } = await compileRights(files)
   expect(diagnostics).toEqual([])
-  return buildRuntimeCatalog(model!)
+  return model!
 }
 
 /** Ліміт хука `beforeAll`, що викликає {@link evolvedCatalogs} (замір ~8,5 с локально). */
@@ -84,6 +85,8 @@ export const EVOLUTION_HOOK_TIMEOUT = 30_000
  */
 export async function evolvedCatalogs(): Promise<{
   a: RuntimeCatalog
+  /** Модель `a`: клієнтський каталог будує з неї розділ `interface`. */
+  model: CompiledModel
   aPrime: RuntimeCatalog
 }> {
   const files = policyDomain(writeRoles(), adminRoles(), commandCoreLayer())
@@ -127,8 +130,10 @@ export async function evolvedCatalogs(): Promise<{
       target: { kind: "Catalog", name: object.to, element: [removed] },
     })
   )
+  const model = await modelOf(files)
   return {
-    a: await catalogOf(files),
-    aPrime: await catalogOf(withAdded(next)),
+    a: buildRuntimeCatalog(model),
+    model,
+    aPrime: buildRuntimeCatalog(await modelOf(withAdded(next))),
   }
 }

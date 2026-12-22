@@ -15,20 +15,23 @@ import { INVITATIONS, compileRights, withRoles } from "./fixtures/rights"
 // видалення — лише на довіднику членства виду із запрошеннями; ядра решти
 // записів не змінюються, тож `kernelHash` їхніх клієнтів лишається.
 
-async function catalogOf(...layers: Parameters<typeof withRoles>) {
+async function modelOf(...layers: Parameters<typeof withRoles>) {
   const result = await compileRights(withRoles(...layers))
   expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
-  const model: CompiledModel = result.model!
-  return buildRuntimeCatalog(model)
+  return result.model!
 }
 
 describe("runtime catalog of a project with invitations", () => {
+  let onModel: CompiledModel
+  let offModel: CompiledModel
   let on: RuntimeCatalog
   let off: RuntimeCatalog
 
   beforeAll(async () => {
-    on = await catalogOf(INVITATIONS)
-    off = await catalogOf()
+    onModel = await modelOf(INVITATIONS)
+    offModel = await modelOf()
+    on = buildRuntimeCatalog(onModel)
+    off = buildRuntimeCatalog(offModel)
   })
 
   const operationsOf = (catalog: RuntimeCatalog, name: string) =>
@@ -83,10 +86,10 @@ describe("runtime catalog of a project with invitations", () => {
   })
 
   it("carries the flag to the client catalog, without the operations", () => {
-    const client = buildClientCatalog(on)
+    const client = buildClientCatalog(on, onModel)
     expect(client.invitations).toBe(true)
     expect(clientCatalogSchema.safeParse(client).success).toBe(true)
     expect(JSON.stringify(client)).not.toContain("invitation_issue")
-    expect(buildClientCatalog(off)).not.toHaveProperty("invitations")
+    expect(buildClientCatalog(off, offModel)).not.toHaveProperty("invitations")
   })
 })

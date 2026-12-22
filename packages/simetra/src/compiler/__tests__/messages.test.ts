@@ -359,6 +359,338 @@ describe("messages catalog", () => {
       },
       {
         code: "file.unknown-key",
+        params: { key: "bogus", kind: "EventSubscription" },
+        en: {
+          message: ['Unknown key "bogus" in an EventSubscription file'],
+          hint: ["remove it"],
+        },
+        uk: {
+          message: ['Невідомий ключ "bogus" у файлі виду EventSubscription'],
+          hint: ["приберіть"],
+        },
+      },
+      {
+        code: "interface.target-kind",
+        params: {
+          role: "subsystem.object",
+          kind: "InformationRegister",
+          name: "Rates",
+        },
+        en: {
+          message: ["a subsystem shows only a kind with presentation"],
+          hint: ["a catalog or a document"],
+        },
+        uk: {
+          message: ["підсистема показує лише вид із поданням"],
+          hint: ["довідник або документ"],
+        },
+      },
+      {
+        code: "form.required-missing",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          attribute: "title",
+          requiredOn: "create",
+        },
+        en: {
+          message: ['required attribute "title"', "required on create"],
+          hint: ['"attribute": "title"', '"filledByCode": true'],
+        },
+        uk: {
+          message: ['реквізиту "title"'],
+          hint: ['"attribute": "title"', '"filledByCode": true'],
+        },
+      },
+      {
+        code: "form.required-missing",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          attribute: "date",
+          builtIn: "yes",
+        },
+        en: { message: ['"date"'], hint: ['"attribute": "date"'] },
+        uk: { message: ['"date"'], hint: ['"attribute": "date"'] },
+      },
+      {
+        code: "form.required-missing",
+        params: {
+          kind: "Document",
+          object: "Order",
+          attribute: "reason",
+          requiredOn: "posting",
+        },
+        en: {
+          message: ["required on posting", "cannot post"],
+          hint: ['"attribute": "reason"', '"filledByCode": true'],
+        },
+        uk: {
+          message: ["при проведенні"],
+          hint: ['"attribute": "reason"', '"filledByCode": true'],
+        },
+      },
+      {
+        code: "form.related-list-target",
+        params: {
+          kind: "Catalog",
+          object: "Card",
+          sourceKind: "Catalog",
+          source: "Link",
+          attribute: "note",
+          attributes: "owner, card",
+        },
+        en: {
+          message: ['"note" of Catalog "Link"', 'Catalog "Card"'],
+          hint: ["Name one of: owner, card", "remove the element"],
+        },
+        uk: {
+          message: ['"note" Catalog "Link"', 'Catalog "Card"'],
+          hint: ["Назвіть один з: owner, card", "приберіть елемент"],
+        },
+      },
+      {
+        code: "form.related-list-target",
+        params: {
+          kind: "Catalog",
+          object: "Card",
+          sourceKind: "Catalog",
+          source: "Link",
+          attribute: "note",
+          attributes: "",
+        },
+        en: { message: ['"note"'], hint: ["has none: remove the element"] },
+        uk: { message: ['"note"'], hint: ["немає: приберіть елемент"] },
+      },
+      {
+        code: "form.slot-duplicate",
+        params: { key: "side", first: "/a" },
+        en: {
+          message: ['"side" repeats', "/a"],
+          hint: ["rename the key", "remove the element"],
+        },
+        uk: { message: ['"side" повторюється'], hint: ["перейменуйте ключ"] },
+      },
+      {
+        code: "form.contribution-slot-unknown",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          slot: "foot",
+          slots: "side",
+        },
+        en: {
+          message: ['slot "foot"', 'Catalog "Item"'],
+          hint: ["(side)", "remove the contribution"],
+        },
+        uk: { message: ['слот "foot"'], hint: ["(side)", "приберіть внесок"] },
+      },
+      {
+        code: "form.contribution-slot-unknown",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          slot: "foot",
+          declared: "no-form",
+        },
+        en: {
+          message: ['slot "foot"'],
+          hint: ["declare presentation.form", '"key": "foot"'],
+        },
+        uk: {
+          message: ['слот "foot"'],
+          hint: ["оголосіть presentation.form", '"key": "foot"'],
+        },
+      },
+      {
+        code: "form.pinned-conditional",
+        params: {},
+        en: {
+          message: ["pinned: true and visibleWhen"],
+          hint: ['remove "pinned" or "visibleWhen"'],
+        },
+        uk: { message: ["pinned: true"], hint: ['"pinned" або "visibleWhen"'] },
+      },
+      {
+        code: "form.component-param-unknown",
+        params: { component: "Panel", param: "tone", declared: "size" },
+        en: {
+          message: ['no parameter "tone"'],
+          hint: ["(declared: size)", 'remove "tone"'],
+        },
+        uk: {
+          message: ['параметра "tone"'],
+          hint: ["(оголошені: size)", 'приберіть "tone"'],
+        },
+      },
+      {
+        code: "form.component-param-missing",
+        params: { component: "Panel", param: "tone", type: "Integer" },
+        en: {
+          message: ['required parameter "tone"'],
+          hint: ['Add "tone"', '"defaultValue"', '"required": false'],
+        },
+        uk: {
+          message: ['параметру "tone"'],
+          hint: ['"tone"', '"defaultValue"', '"required": false'],
+        },
+      },
+      {
+        code: "form.component-param-missing",
+        params: {
+          component: "Panel",
+          param: "tone",
+          type: "Bytes",
+          literal: "none",
+        },
+        en: {
+          message: ['"tone"'],
+          hint: ["takes no literal", '"required": false'],
+        },
+        uk: {
+          message: ['"tone"'],
+          hint: ["літерала не приймає", '"required": false'],
+        },
+      },
+      {
+        code: "form.component-param-invalid",
+        params: {
+          component: "Panel",
+          param: "tone",
+          type: "Ref",
+          values: "Red",
+        },
+        en: {
+          message: ["does not fit its type Ref"],
+          hint: ["enumeration (Red)"],
+        },
+        uk: { message: ["тип Ref"], hint: ["(Red)"] },
+      },
+      {
+        code: "form.component-param-invalid",
+        params: {
+          component: "Panel",
+          param: "tone",
+          type: "Json",
+          literal: "none",
+        },
+        en: {
+          message: ["type Json"],
+          hint: ["takes no literal", 'remove "tone"'],
+        },
+        uk: { message: ["тип Json"], hint: ['приберіть "tone"'] },
+      },
+      {
+        code: "form.component-param-invalid",
+        params: { component: "Panel", param: "tone", type: "Date" },
+        en: { message: ["type Date"], hint: ["a value of type Date"] },
+        uk: { message: ["тип Date"], hint: ["значення типу Date"] },
+      },
+      {
+        code: "interface.command-action-unknown",
+        params: {
+          name: "markDeletion",
+          kind: "Catalog",
+          object: "Item",
+          actions: "",
+          replacement: "two-way",
+        },
+        en: {
+          message: ['"markDeletion"', 'Catalog "Item"'],
+          hint: [
+            '"standard": "markDeletion"',
+            '"mark": true',
+            'remove the "id" key',
+          ],
+        },
+        uk: {
+          message: ['"markDeletion"'],
+          hint: ['"standard": "markDeletion"', '"mark": true', 'ключ "id"'],
+        },
+      },
+      {
+        code: "interface.command-requires-unknown",
+        params: {
+          name: "post",
+          kind: "Catalog",
+          object: "Item",
+          actions: "read, create",
+        },
+        en: {
+          message: ['requires names "post"', 'Catalog "Item"'],
+          hint: ["read, create", "customActions", 'remove "requires"'],
+        },
+        uk: {
+          message: ['requires називає "post"'],
+          hint: ["read, create", "customActions", 'приберіть "requires"'],
+        },
+      },
+      {
+        code: "interface.standard-command-unknown",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          command: '"standard": "post"',
+          commands: '"standard": "create"',
+        },
+        en: {
+          message: ['no standard command "standard": "post"'],
+          hint: ["Remove this entry", '"standard": "create"'],
+        },
+        uk: {
+          message: ['стандартної команди "standard": "post"'],
+          hint: ["Приберіть запис", '"standard": "create"'],
+        },
+      },
+      {
+        code: "interface.standard-command-duplicate",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          command: '"standard": "update"',
+          first: "/presentation/commands/0",
+        },
+        en: {
+          message: ["declared twice"],
+          hint: ["/presentation/commands/0", "remove this entry"],
+        },
+        uk: {
+          message: ["оголошено двічі"],
+          hint: ["/presentation/commands/0", "приберіть цей запис"],
+        },
+      },
+      {
+        code: "interface.subsystem-command-unknown",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          command: "abc",
+          reason: "removed",
+          commands: "def",
+        },
+        en: {
+          message: ['"abc"', "is removed", "show nothing"],
+          hint: ['"removed"', "remove the item", "def"],
+        },
+        uk: {
+          message: ['"abc"', "прибрано", "нічого не показав би"],
+          hint: ['"removed"', "приберіть пункт", "def"],
+        },
+      },
+      {
+        code: "interface.code-name-undeclared",
+        params: { list: "pages", name: "stats", declared: "home" },
+        en: {
+          message: ['"stats"', "project.interface.pages"],
+          hint: ["declared: home", "interface.pages in project.meta.json"],
+        },
+        uk: {
+          message: ['"stats"', "project.interface.pages"],
+          hint: ["оголошені: home", "interface.pages у project.meta.json"],
+        },
+      },
+      {
+        code: "file.unknown-key",
         params: { key: "bogus" },
         en: {
           message: ['Unknown key "bogus"'],
@@ -368,6 +700,220 @@ describe("messages catalog", () => {
           message: ['Невідомий ключ "bogus"'],
           hint: ["строгі на будь-якій глибині", "перенесіть ключ", "приберіть"],
         },
+      },
+      {
+        code: "interface.condition-operator",
+        params: {
+          ...{
+            kind: "Catalog",
+            object: "Gauge",
+            attribute: "amount",
+            type: "Numeric",
+          },
+          op: "contains",
+          reason: "text-only",
+          operators: "eq, ne",
+        },
+        en: {
+          message: ['"contains"', '"amount"'],
+          hint: ["only to String and Text", "eq, ne"],
+        },
+        uk: {
+          message: ['"contains"', '"amount"'],
+          hint: ["на String і Text", "eq, ne"],
+        },
+      },
+      {
+        code: "interface.condition-lazy",
+        params: {
+          ...{
+            kind: "Catalog",
+            object: "Gauge",
+            attribute: "amount",
+            type: "Numeric",
+          },
+        },
+        en: { message: ['lazy attribute "amount"'], hint: ['"load": "eager"'] },
+        uk: {
+          message: ['лінивий реквізит "amount"'],
+          hint: ['"load": "eager"'],
+        },
+      },
+      {
+        code: "interface.condition-value",
+        params: {
+          kind: "Catalog",
+          object: "Gauge",
+          attribute: "amount",
+          type: "Numeric",
+        },
+        en: {
+          message: ["not of its type"],
+          hint: ["Numeric and BigInt as a string"],
+        },
+        uk: { message: ["не його типу"], hint: ["Numeric і BigInt — рядком"] },
+      },
+      {
+        code: "interface.condition-value",
+        params: {
+          kind: "Catalog",
+          object: "Gauge",
+          attribute: "amount",
+          type: "Ref",
+          form: "enum",
+          values: "Low, High",
+        },
+        en: { message: ["not of its type"], hint: ["(Low, High)"] },
+        uk: { message: ["не його типу"], hint: ["(Low, High)"] },
+      },
+      {
+        code: "interface.condition-value",
+        params: {
+          kind: "Catalog",
+          object: "Gauge",
+          attribute: "amount",
+          type: "Ref",
+          form: "pair",
+        },
+        en: { message: ["not of its type"], hint: ['"op": "isNull"'] },
+        uk: { message: ["не його типу"], hint: ['"op": "isNull"'] },
+      },
+      {
+        code: "interface.query-key-attribute",
+        params: {
+          kind: "Catalog",
+          object: "Deal",
+          attribute: "note",
+          type: "Text",
+          attributes: "owner, party",
+        },
+        en: {
+          message: ['"note" (Text) of Catalog "Deal"', "holds no record key"],
+          hint: ["Name one of: owner, party"],
+        },
+        uk: {
+          message: ['"note" (Text) Catalog "Deal"', "ключа запису не несе"],
+          hint: ["Назвіть один з: owner, party"],
+        },
+      },
+      {
+        code: "interface.query-key-attribute",
+        params: {
+          kind: "Catalog",
+          object: "Deal",
+          attribute: "note",
+          type: "Text",
+          attributes: "",
+        },
+        en: { message: ['"note"'], hint: ["has none: remove the query"] },
+        uk: { message: ['"note"'], hint: ["немає: приберіть запит"] },
+      },
+      {
+        code: "interface.sort-field",
+        params: {
+          ...{
+            kind: "Catalog",
+            object: "Gauge",
+            attribute: "amount",
+            type: "Numeric",
+          },
+          reason: "equality-only",
+        },
+        en: {
+          message: ['"amount"', "has no order"],
+          hint: ['remove this entry from "sort"'],
+        },
+        uk: {
+          message: ["порядку не має"],
+          hint: ['приберіть запис із "sort"'],
+        },
+      },
+      {
+        code: "interface.group-field",
+        params: {
+          ...{
+            kind: "Catalog",
+            object: "Gauge",
+            attribute: "amount",
+            type: "Numeric",
+          },
+        },
+        en: {
+          message: ['cannot be grouped by "amount"'],
+          hint: ['Remove "groupBy"'],
+        },
+        uk: {
+          message: ['не групується за "amount"'],
+          hint: ['Приберіть "groupBy"'],
+        },
+      },
+      {
+        code: "interface.condition-operator",
+        params: {
+          kind: "Catalog",
+          object: "Gauge",
+          attribute: "amount",
+          type: "Json",
+          op: "eq",
+          reason: "only-isNull",
+          operators: "isNull",
+        },
+        en: { message: ['"eq"'], hint: ["only checked for presence"] },
+        uk: { message: ['"eq"'], hint: ["лише на наявність"] },
+      },
+      {
+        code: "interface.condition-operator",
+        params: {
+          kind: "Catalog",
+          object: "Gauge",
+          attribute: "amount",
+          type: "Ref",
+          op: "lt",
+          reason: "equality-only",
+          operators: "eq, ne",
+        },
+        en: { message: ['"lt"'], hint: ["has no order"] },
+        uk: { message: ['"lt"'], hint: ["порядку не має"] },
+      },
+      {
+        code: "interface.sort-field",
+        params: {
+          kind: "Catalog",
+          object: "Gauge",
+          attribute: "amount",
+          type: "Text",
+          reason: "lazy",
+        },
+        en: { message: ["is lazy"], hint: ['remove this entry from "sort"'] },
+        uk: { message: ["лінивий"], hint: ['приберіть запис із "sort"'] },
+      },
+      {
+        code: "interface.sort-field",
+        params: {
+          kind: "Catalog",
+          object: "Gauge",
+          attribute: "amount",
+          type: "Key",
+          reason: "key-not-last",
+        },
+        en: {
+          message: ['names the key "amount"'],
+          hint: ['to the end of "sort"'],
+        },
+        uk: { message: ['називає ключ "amount"'], hint: ['у кінець "sort"'] },
+      },
+      {
+        code: "interface.sort-field",
+        params: {
+          kind: "Catalog",
+          object: "Gauge",
+          attribute: "amount",
+          type: "Key",
+          reason: "too-many",
+          max: "4",
+        },
+        en: { message: ["more than 4"], hint: ["remove the extra entries"] },
+        uk: { message: ["понад 4"], hint: ["приберіть зайві записи"] },
       },
     ]
     for (const row of rows) {

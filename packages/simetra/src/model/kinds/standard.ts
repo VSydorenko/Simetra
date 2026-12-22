@@ -515,6 +515,11 @@ export interface KindDefinition {
    */
   rightsDeclaration?: "set" | "role"
   /**
+   * The object declares a part of the interface that is not the presentation
+   * of an object: an interface component or a subsystem.
+   */
+  interfaceDeclaration?: "component" | "subsystem"
+  /**
    * Об'єкти виду пише роль команд (спека П4 §6.2, Рт10): таблиці отримують
    * поколонкові `INSERT`/`UPDATE` і `DELETE` рядків ТЧ. Немає — роль команд
    * лише читає: документи й регістри пише ядро команд через функції (A2+).

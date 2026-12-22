@@ -39,9 +39,13 @@ export const subsystemItemSchema = z.discriminatedUnion("type", [
 
 /** Підсистема — вид без сховища (спека UI-1 §5.1): назва, іконка, елементи. */
 export const subsystemSchema = z.strictObject({
-  ...z
-    .object(objectHeaderShape)
-    .omit({ schema: true, scope: true, physicalName: true }).shape,
+  ...z.object(objectHeaderShape).omit({
+    schema: true,
+    scope: true,
+    physicalName: true,
+    // Опис цих видів не читає ніхто: розділ каталогу й кодоген його не беруть.
+    description: true,
+  }).shape,
   kind: z
     .literal("Subsystem")
     .meta({ description: "Metadata kind; always Subsystem." }),

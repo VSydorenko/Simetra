@@ -25,7 +25,7 @@ import {
   writeRoles,
 } from "./fixtures/rights"
 import { postingK3Layer } from "./fixtures/posting-k3"
-import { LEDGER_ID, registersK4 } from "./fixtures/registers-k4"
+import { LEDGER_ID, registersK4WithRoles } from "./fixtures/registers-k4"
 import { uuid } from "./helpers"
 
 // Запис регістра й операції проведення в серверному каталозі рантайму
@@ -291,7 +291,7 @@ describe("розділ registers", () => {
   })
 
   it("клієнтський каталог несе спільну частину регістрів без імен функцій і без операцій проведення", () => {
-    const client = buildClientCatalog(catalog)
+    const client = buildClientCatalog(catalog, model)
     expect(clientCatalogSchema.safeParse(client).success).toBe(true)
     expect(client.registers?.map((r) => r.id)).toEqual([HOURS, TURNOVER])
     const json = JSON.stringify(client)
@@ -453,17 +453,12 @@ describe("сумісність регістра над скомпільован�
 // двічі й `ctx.reject` відмовив би кожній нестачі такого регістра.
 describe("пара серед колонок віртуальної таблиці", () => {
   it("вимір-пара — один реквізит у порядку колонок; ключ лишає обидві фізичні колонки", async () => {
-    const { model: k4, diagnostics } = await compile(registersK4())
+    const { model: k4, diagnostics } = await compile(registersK4WithRoles())
     expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
     const built = buildRuntimeCatalog(k4!)
     // Інваріант схеми «колонка — одного реквізиту» (регістри «Каталог рантайму»)
-    // скомпільований каталог із виміром-парою проходить. Фікстура K4 не має
-    // документа-реєстратора, тож інші відмови схеми тут очікувані й не
-    // перевіряються.
-    const columnIssues = (
-      runtimeCatalogSchema.safeParse(built).error?.issues ?? []
-    ).filter((i) => i.path.at(-1) === "columns")
-    expect(columnIssues).toEqual([])
+    // скомпільований каталог із виміром-парою проходить.
+    expect(runtimeCatalogSchema.safeParse(built).error).toBeUndefined()
     const ledger = built.registers!.find((r) => r.id === LEDGER_ID)!
     const balance = ledger.virtualTables.find((t) => t.kind === "balance")!
     expect(balance.columns.map((c) => c.name)).toEqual([

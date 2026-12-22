@@ -463,7 +463,9 @@ function readObject(
 
   const parsed = def.schema.safeParse(json.value)
   if (!parsed.success) {
-    result.diagnostics.push(...zodDiagnostics(file, def.schema, json.value))
+    result.diagnostics.push(
+      ...zodDiagnostics(file, def.schema, json.value, def.kind)
+    )
     broken(raw?.name)
     return
   }
@@ -556,7 +558,9 @@ const UK_LOCALE = z.locales.uk()
 function zodDiagnostics(
   file: string,
   schema: ZodType,
-  value: unknown
+  value: unknown,
+  /** Вид файлу об'єкта; файли проєкту виду не мають. */
+  kind?: MetadataKind
 ): Diagnostic[] {
   // Другий розбір з українською локаллю лише для тексту: завершені issue вже
   // без `input`, тож локаль не може відтворити «отримано …» з них. Локаль
@@ -573,6 +577,7 @@ function zodDiagnostics(
       return issue.keys.map((key) =>
         diagnostic("file.unknown-key", file, toPointer([...issue.path, key]), {
           key,
+          ...(kind === undefined ? {} : { kind }),
         })
       )
     }

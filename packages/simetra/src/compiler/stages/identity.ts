@@ -1,5 +1,8 @@
 import {
+  isStandardCommandOperation,
   KIND_REGISTRY,
+  OBJECT_OPERATIONS,
+  TWO_WAY_ACTIONS,
   NO_SCOPE,
   expectsKindLabel,
   matchesAttributeCase,
@@ -1143,6 +1146,7 @@ function resolveElementReferences(
             kind: target.kind,
             object: target.name,
             actions: [...table.keys()].join(", "),
+            ...standardReplacement(target, name),
           })
         )
         continue
@@ -1284,6 +1288,26 @@ function modelNames(
     names.rows.set(String(namespace.section.name), row)
   }
   return names
+}
+
+/**
+ * Що радити, коли `action` називає стандартну дію виду: заміну на `standard`,
+ * а для дії без команди (`read`) — прибрати запис: `standard` такої команди не
+ * знайшов би, а кастомну дію з цим іменем відхиляють права.
+ */
+function standardReplacement(
+  object: ParsedObject,
+  name: string
+): { replacement?: "one-way" | "two-way" | "none" } {
+  const standard = KIND_REGISTRY[object.kind]
+    .actions(object.data)
+    .some((action) => action.name === name)
+  if (!standard) return {}
+  const isCommand = OBJECT_OPERATIONS.filter(isStandardCommandOperation).some(
+    (operation) => operation === name
+  )
+  if (!isCommand) return { replacement: "none" }
+  return { replacement: TWO_WAY_ACTIONS.has(name) ? "two-way" : "one-way" }
 }
 
 /** Кастомні дії об'єкта за іменем — тим самим читачем, що й права. */
