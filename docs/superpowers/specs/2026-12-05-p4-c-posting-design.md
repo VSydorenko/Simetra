@@ -1,9 +1,9 @@
 # П4-C — документ із проведенням: нумерація, ядро документа, оболонка проведення, регістри
 
 Issue: #143 (також #144, #181, #485, #486) — статус лише в GitHub
-Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) · ADR: [ADR-0154](../../adr/0154-balance-control-is-application-policy.md), [ADR-0155](../../adr/0155-privileged-posting-bounded-by-document.md), [ADR-0156](../../adr/0156-numerator-kind-counter-manual-numbers.md), [ADR-0157](../../adr/0157-document-composite-operations.md); чинні [ADR-0017](../../adr/0017-posting-shell-numbering-first-save-and-post.md), [ADR-0023](../../adr/0023-register-reads-view-contract-monthly-turnovers.md), [ADR-0026](../../adr/0026-invariants-in-db-behavior-in-ts.md) · Parent: [спека П4](2026-10-26-p4-runtime-design.md) §2 (П4-C)
+Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) · ADR: [ADR-0154](../../adr/0154-balance-control-is-application-policy.md), [ADR-0155](../../adr/0155-privileged-posting-bounded-by-document.md), [ADR-0156](../../adr/0156-numerator-kind-counter-manual-numbers.md), [ADR-0157](../../adr/0157-document-composite-operations.md); чинні [ADR-0017](../../adr/0017-posting-shell-numbering-first-save-and-post.md), [ADR-0023](../../adr/0023-register-reads-view-contract-monthly-turnovers.md), [ADR-0026](../../adr/0026-invariants-in-db-behavior-in-ts.md) · Parent: [ROADMAP](../../ROADMAP.md), М6 (П4-C)
 
-> **Уточнює:** [спеку П4](2026-10-26-p4-runtime-design.md) §1–§4, §6.3,
+> **Уточнює:** спеку П4 `13a014d4c:docs/superpowers/specs/2026-10-26-p4-runtime-design.md` §1–§4, §6.3,
 > §6.9, §6.10; [спеку П2](2026-09-28-p2-metamodel-compiler-design.md) §2
 > (М21, М22), §5 «Нумерація», §7; [«Платформу в
 > Postgres»](2026-10-01-platform-in-postgres-design.md) §2 (Р25), §5, §6, §9;

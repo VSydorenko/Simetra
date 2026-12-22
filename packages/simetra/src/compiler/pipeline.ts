@@ -157,6 +157,7 @@ import { providerCalls } from "./sql/command-context"
 import { kindTables } from "./sql/kind-tables"
 import { loadSqlParser, type SqlParser } from "./sql/parse"
 import { copyColumns } from "./copy-columns"
+import { buildExternalSessionUnits } from "./external-session-units"
 import { buildSchemaUsageUnits } from "./schema-usage"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "./sql/plpgsql"
 import { policyFunctions, type PolicyFunctions } from "./sql/policy-functions"
@@ -509,9 +510,10 @@ export async function runStages(
   }
   // Вид скоупу, об'єктів якого не читає жодна роль
   // (`docs/architecture/rights.md` «Політики читання»), творця кореня без
-  // адміністрування прав рівня (спека П4 §6.13) і видавця запрошень з `update`
-  // лише через вимір-функцію (спека запрошень §8) видно лише на проєкції ролей
-  // — тож попередження йдуть після неї й не зупиняють компіляції.
+  // адміністрування прав рівня (`docs/architecture/rights-administration.md`
+  // «Модель виду: творець чи оператор») і видавця запрошень з `update` лише
+  // через вимір-функцію (спека запрошень §8) видно лише на проєкції ролей — тож
+  // попередження йдуть після неї й не зупиняють компіляції.
   let diagnostics = sortDiagnostics([
     ...staged,
     ...scopeKindUnreadWarnings(
@@ -901,6 +903,7 @@ export async function runStages(
       parse
     ),
     ...buildFunctionExecuteUnits(executeSources, module, parse),
+    ...buildExternalSessionUnits(sql.units, module, parse),
     ...buildMechanicsUnits(
       physical,
       stage1.project.naming.attributeCase,
@@ -1119,9 +1122,10 @@ export async function runStages(
   )
   // Ядро команд довідника — над рештою одиниць: функції, які кличе його
   // тіло (функції прав, множин, джерел копій), — ребра `requires`, а
-  // обробники `beforeWrite` вирішують замок ієрархії (спека П4 §6.6).
-  // Контракти ядра — рівно той набір, з якого генерується SQL: без функцій
-  // прав ядра немає, тож і каталог рантайму не обіцяє жодної команди.
+  // обробники `beforeWrite` вирішують замок ієрархії
+  // (`docs/architecture/write-core.md` «Ієрархія»). Контракти ядра — рівно той
+  // набір, з якого генерується SQL: без функцій прав ядра немає, тож і каталог
+  // рантайму не обіцяє жодної команди.
   const catalogCommands = rightsFunctions
     ? catalogCommandContracts({
         access,
@@ -1383,7 +1387,7 @@ export async function runStages(
   )
   // Дослівний грант на об'єкт платформи вже названо своєю помилкою: як
   // тотожна копія згенерованого він не звітується вдруге дублікатом.
-  const grants = generatedGrantConflicts(sqlUnits, parse)
+  const grants = generatedGrantConflicts(sqlUnits, declared, parse)
   const collisions = namespaceConflicts(
     physical,
     sqlUnits.filter((unit) => !grants.flagged.has(unit)),

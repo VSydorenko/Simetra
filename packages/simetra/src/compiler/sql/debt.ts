@@ -1,24 +1,26 @@
-import type { Node } from "libpg-query"
+import type { GrantStmt, Node } from "libpg-query"
 import {
   KIND_REGISTRY,
-  PLATFORM_LOGIN_ROLES,
-  PLATFORM_ROLES,
-  PROVIDER_API_ROLES,
-  PROVIDER_LOGIN_ROLES,
-  PROVIDER_OWNER_ROLES,
-  SUPABASE_NAMES,
+  PROVIDER_SCHEMAS,
   SQL_DEBT_FILE,
+  type CustomTable,
   type Project,
 } from "simetra/model"
 import { compareStrings, diagnostic, type Diagnostic } from "../diagnostics"
+import { grantTargetKeys } from "../function-execute"
 import type { ParsedObject } from "../stages/files"
+import { isDeclaredTable } from "../stages/model"
 import { closedShellProblem, ruledFunctions } from "./closed-forms"
 import type { ProviderCalls } from "./command-context"
+import { declaredExpressions } from "./custom-table-sql"
+import { defaultSequences } from "./expression-calls"
+import { externalGrant } from "./external-roles"
 import {
   bodyStatementProblem,
   modelViews,
   type ModelView,
 } from "./function-body"
+import { identityKey } from "./identity"
 import type { KindTables } from "./kind-tables"
 import type { SqlParser } from "./parse"
 import type { DeclaredFunction } from "./declarations"
@@ -47,8 +49,8 @@ import { writePaths } from "./write-paths"
  * `functionBody`) чи виконує оператор поза дозвільним переліком
  * (`sql.function-body-statement`). Задекларована функція (`declared`) боргом не
  * буває теж (спека декларацій функцій §5.3): поза закритою оболонкою вона —
- * `sql.closed-shell`, а не запис ратчета. Грант таблиці `CustomTable` зовнішній
- * ролі (`declaredGrant`, рішення Р-20) — оголошення, не борг.
+ * `sql.closed-shell`, а не запис ратчета. Поіменний грант зовнішній ролі на
+ * об'єкт застосунку (`declaredGrant`, ADR-0160) — оголошення, не борг.
  */
 export function debtUnits(
   units: readonly VerbatimUnit[],
@@ -104,6 +106,7 @@ export function debtPredicate(
   )
   const ruled = ruledFunctions(objects, project, policies)
   const declaredUnits = new Set(declared.map((d) => d.unit))
+  const grantable = grantTargets(objects, project, kindTables, units, parse)
   // Одиниця з помилкою Правила 1 — будь-якого шляху запису — боргом не є.
   const writing = new Set(
     writePaths(units, {
@@ -116,7 +119,7 @@ export function debtPredicate(
     (unit.ownerFile === undefined || debtOwners.has(unit.ownerFile)) &&
     !(unit.class === "function" && ruled.has(unit.identity)) &&
     !declaredUnits.has(unit) &&
-    !declaredGrant(unit, kindTables) &&
+    !declaredGrant(unit, grantable, parse) &&
     !writing.has(unit) &&
     bodyStatementProblem(unit, parse, plpgsql, views, calls) === undefined &&
     !(
@@ -128,72 +131,140 @@ export function debtPredicate(
     )
 }
 
-/**
- * Ролі платформи, провайдера й Supabase: їх грант на таблицю — не оголошення.
- * Гранти ролям Supabase несе прийнятий SQL, і вони лишаються боргом.
- */
-const NON_EXTERNAL_ROLES: ReadonlySet<string> = new Set<string>([
-  ...Object.values(PLATFORM_ROLES),
-  ...Object.values(PLATFORM_LOGIN_ROLES),
-  ...Object.values(PROVIDER_API_ROLES),
-  ...PROVIDER_LOGIN_ROLES,
-  PROVIDER_OWNER_ROLES,
-  ...SUPABASE_NAMES.apiRoles,
-  ...SUPABASE_NAMES.loginRoles,
-  SUPABASE_NAMES.ownerRole,
-])
+/** Об'єкти застосунку, права на які оголошує застосунок, за класом цілі. */
+interface GrantTargets {
+  /** Таблиці прийнятих об'єктів і подання моделі: `схема.ім'я`. */
+  relations: ReadonlySet<string>
+  /** Функції моделі: ключ `function|<сигнатура>` (`grantTargetKeys`). */
+  functions: ReadonlySet<string>
+  /** Послідовності з `nextval` у `DEFAULT` колонки прийнятої таблиці. */
+  sequences: ReadonlySet<string>
+  schemas: ReadonlySet<string>
+}
+
+function grantTargets(
+  objects: readonly ParsedObject[],
+  project: Project | undefined,
+  tables: KindTables,
+  units: readonly VerbatimUnit[],
+  parse: SqlParser
+): GrantTargets {
+  const owned = units.filter(
+    (u) => u.class === "function" || u.class === "view"
+  )
+  const relations = new Set([
+    ...(tables.declaredTables ?? []),
+    ...owned
+      .filter((u) => u.class === "view")
+      .map((u) => `${u.schema}.${u.name}`),
+  ])
+  const provider: ReadonlySet<string> = new Set(PROVIDER_SCHEMAS)
+  return {
+    relations,
+    functions: new Set(
+      owned
+        .filter((u) => u.class === "function")
+        .map((u) => `function|${identityKey(u.identity)}`)
+    ),
+    sequences: new Set(
+      objects.filter(isDeclaredTable).flatMap((o) =>
+        declaredExpressions(o.data as CustomTable).flatMap((e) => {
+          if (e.column !== true) return []
+          const parsed = parse(`SELECT (${e.text})`)
+          return parsed.ok
+            ? defaultSequences(
+                parsed.statements.map((s) => s.stmt),
+                parse
+              ).flatMap((s) => s ?? [])
+            : []
+        })
+      )
+    ),
+    schemas: new Set(
+      [
+        ...(project === undefined ? [] : [project.defaultSchema]),
+        ...(tables.declaredSchemas ?? []),
+        ...owned.map((u) => u.schema),
+      ].filter((schema) => !provider.has(schema))
+    ),
+  }
+}
+
+/** Чи кожен привілей оператора — з `allowed`; `ALL` — лише коли його названо. */
+function onlyPrivileges(grant: GrantStmt, allowed: readonly string[]): boolean {
+  const names = (grant.privileges ?? []).map((node) =>
+    "AccessPriv" in node ? (node.AccessPriv.priv_name ?? "all") : "all"
+  )
+  return (names.length === 0 ? ["all"] : names).every((n) =>
+    allowed.includes(n)
+  )
+}
 
 /**
- * Грант зовнішній ролі на таблицю `CustomTable` — оголошення, а не борг (Р-20;
- * прецедент — оголошені функції): таблицю описано файлом, її читач поза
- * платформою — факт застосунку, який у борг не годиться, бо той лише
- * зменшується. Закрита форма: `GRANT <привілеї>[ (колонки)] ON TABLE
- * <схема.таблиця> TO <роль>[, …]`, кожна ціль — таблиця прийнятого об'єкта,
- * кожен отримувач — іменована роль поза платформою й API провайдера. Поза
- * формою: `REVOKE`, `WITH GRANT OPTION`, `GRANTED BY`, `ALL … IN SCHEMA`,
- * інший об'єкт, таблиця виду (Правило 1), `PUBLIC` і `CURRENT_USER`,
- * некваліфіковане ім'я (рендер `search_path` не задає, тож ціль неоднозначна).
- * Усе це лишається боргом чи відмовою, як і було.
+ * Права на об'єкт застосунку оголошує застосунок, на об'єкт платформи —
+ * виводить платформа (ADR-0160). Тож поіменний грант зовнішній ролі
+ * (`externalGrant`) — оголошення, а не борг, коли кожна ціль — об'єкт
+ * застосунку, названий зі схемою:
+ *
+ * - прийнята таблиця (зокрема колонки) чи подання моделі — будь-які привілеї;
+ * - функція моделі з сигнатурою — `EXECUTE`;
+ * - послідовність колонки прийнятої таблиці — `USAGE`, `SELECT` (`UPDATE` дав
+ *   би `setval`);
+ * - схема застосунку — лише `USAGE`: `CREATE` дав би чужі об'єкти в межі плану.
+ *
+ * Решта лишається боргом чи відмовою. Чи сміє зовнішня роль виконати саме цю
+ * функцію, судять `sql.definer-caller-unchecked` і `sql.generated-grant`, запис
+ * у таблицю виду — Правило 1.
  */
-function declaredGrant(unit: VerbatimUnit, tables: KindTables): boolean {
-  if (unit.class !== "grant" || tables.declaredTables === undefined)
-    return false
-  const stmt = unit.tree as Node
-  if (!("GrantStmt" in stmt)) return false
-  const grant = stmt.GrantStmt
-  if (
-    grant.is_grant !== true ||
-    grant.objtype !== "OBJECT_TABLE" ||
-    grant.targtype !== "ACL_TARGET_OBJECT" ||
-    grant.grant_option === true ||
-    grant.grantor !== undefined
-  )
-    return false
+function declaredGrant(
+  unit: VerbatimUnit,
+  targets: GrantTargets,
+  parse: SqlParser
+): boolean {
+  const grant = externalGrant(unit)
+  if (grant === undefined) return false
   const objects = grant.objects ?? []
-  const grantees = grant.grantees ?? []
-  return (
-    objects.length > 0 &&
-    grantees.length > 0 &&
+  const relations = (allowed: ReadonlySet<string>) =>
     objects.every((o) => {
       const rv = "RangeVar" in o ? o.RangeVar : undefined
       return (
         rv?.schemaname !== undefined &&
         rv.catalogname === undefined &&
-        tables.declaredTables!.has(`${rv.schemaname}.${rv.relname}`)
-      )
-    }) &&
-    grantees.every((g) => {
-      const spec = "RoleSpec" in g ? g.RoleSpec : undefined
-      return (
-        spec?.roletype === "ROLESPEC_CSTRING" &&
-        spec.rolename !== undefined &&
-        !NON_EXTERNAL_ROLES.has(spec.rolename) &&
-        // Передвизначені ролі Postgres (`pg_*`) — не зовнішні: імена з цим
-        // префіксом сервер резервує
-        !spec.rolename.startsWith("pg_")
+        allowed.has(`${rv.schemaname}.${rv.relname}`)
       )
     })
-  )
+  switch (grant.objtype) {
+    case "OBJECT_TABLE":
+      return relations(targets.relations)
+    case "OBJECT_SEQUENCE":
+      return (
+        onlyPrivileges(grant, ["usage", "select"]) &&
+        relations(targets.sequences)
+      )
+    case "OBJECT_FUNCTION": {
+      const keys = grantTargetKeys(unit, parse)
+      return (
+        onlyPrivileges(grant, ["execute", "all"]) &&
+        keys.length === objects.length &&
+        objects.every(
+          (o) =>
+            "ObjectWithArgs" in o &&
+            (o.ObjectWithArgs.objname ?? []).length === 2 &&
+            o.ObjectWithArgs.args_unspecified !== true
+        ) &&
+        keys.every((key) => targets.functions.has(key))
+      )
+    }
+    case "OBJECT_SCHEMA":
+      return (
+        onlyPrivileges(grant, ["usage"]) &&
+        objects.every(
+          (o) => "String" in o && targets.schemas.has(o.String.sval ?? "")
+        )
+      )
+    default:
+      return false
+  }
 }
 
 /**

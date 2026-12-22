@@ -135,7 +135,8 @@ export function rowRuleExpression(expr: Node): string {
  * лише над її колонками; ім'я не може повторити обмеження таблиці, бо Postgres
  * тримає імена обмежень таблиці в одному просторі. `checkColumns` — колонки,
  * які читає кожне вкладене правило, у порядку колонок таблиці: за ними
- * каталог рантайму мапить `23514` на реквізити (спека П4 §6.10).
+ * каталог рантайму мапить `23514` на реквізити
+ * (`docs/architecture/server-command.md` «Помилки»).
  */
 export function embedRowRules(
   physical: PhysicalSnapshot,

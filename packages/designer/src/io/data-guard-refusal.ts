@@ -5,8 +5,8 @@ export type DataGuardDetail = "not-local" | "not-development" | "login-refused"
 
 /**
  * Тексти не називають ні рядка підключення, ні ролі входу: відмова йде
- * агентові й у журнали клієнта. Пізніша версія — П4-F (спека П4 §6.14);
- * назву віхи споживачеві не показуємо.
+ * агентові й у журнали клієнта. Пізніша версія — П4-F; назву віхи споживачеві
+ * не показуємо.
  */
 const MESSAGES: Readonly<Record<DataGuardDetail, string>> = {
   "not-local":
@@ -21,7 +21,8 @@ const MESSAGES: Readonly<Record<DataGuardDetail, string>> = {
  * Відмова запобіжника бази розробника. Окремий легкий модуль: його
  * імпортує `invoke.ts`, і він не мусить тягнути `pg` чи ярус сервера.
  * Запобіжники ловлять випадковий запуск, а не межа безпеки: межа —
- * облікові дані ролі входу рантайму (спека П4 §6.14).
+ * облікові дані ролі входу рантайму
+ * (`docs/architecture/designer.md` «Правила безпеки»).
  */
 export class DataGuardRefusal extends UsageError {
   override name = "DataGuardRefusal"

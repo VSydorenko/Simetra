@@ -87,8 +87,8 @@ export function serviceClaimsRefusal(
 export const PRINCIPAL_KEY_HASH_PATTERN = "^[0-9a-f]{64}$"
 
 /**
- * Claims of the verified session (P4 spec Рт19). Решта claims іде в базу як
- * є, тож схема їх не відкидає.
+ * Claims of the verified session (`docs/architecture/server-command.md` «Сесія
+ * команди»). Решта claims іде в базу як є, тож схема їх не відкидає.
  */
 export const sessionClaimsSchema = z
   .looseObject({

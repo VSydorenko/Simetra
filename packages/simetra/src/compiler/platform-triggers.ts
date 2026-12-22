@@ -150,7 +150,8 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
       mechanicsUpdateTriggerName(table.name),
       true
     ),
-    // Авторство (спека П4 §6.8) — з тією самою умовою оновлення, що в механіки
+    // Авторство (`docs/architecture/write-core.md` «Авторство й порядок
+    // `BEFORE`-тригерів») — з тією самою умовою оновлення, що в механіки
     entry(
       "author",
       "mechanics",
@@ -180,7 +181,8 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     ),
     // Переприв'язування (спека прав контейнера §2): своя функція таблиці-джерела ланцюжка
     entry("carriers", "carriers", carrierFns.rebind, carriers.rebind),
-    // Ієрархія (спека П4 §6.6): обидва тригери кличуть одну функцію таблиці
+    // Ієрархія (`docs/architecture/write-core.md` «Ієрархія»): обидва тригери
+    // кличуть одну функцію таблиці
     entry("hierarchy", "mechanics", hierarchy.fn, hierarchy.insert),
     entry("hierarchy", "mechanics", hierarchy.fn, hierarchy.update),
     // Стан мови (Р-B2-4): рядковий тригер і запобіжник `TRUNCATE` кличуть одну

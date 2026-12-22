@@ -43,7 +43,8 @@ interface Terminal {
   code?: string
 }
 
-// Серіалізація й взаємне блокування: повтор усієї транзакції (§6.5).
+// Серіалізація й взаємне блокування: повтор усієї транзакції
+// (`docs/architecture/server-transaction.md` «Рядок режиму»).
 const RETRY_CODES = new Set(["40001", "40P01"])
 // Запобіжники простою (`idle_in_transaction_session_timeout`) і транзакції
 // (`transaction_timeout`): сервер уже закрив сесію `FATAL`-ом.
@@ -80,11 +81,12 @@ const timeoutMs = (remaining: number) => Math.max(1, Math.ceil(remaining))
 const COMMIT = statement("COMMIT")
 const ROLLBACK = statement("ROLLBACK")
 
-// Claims і кожне закріплене налаштування T0 — одним оператором (спека П4 §6.5 крок 2): текст
-// значень у рядку ядра (момент, `bytea`, `real`/`double precision`, дати)
-// і рівність CAS за полями не залежать від налаштувань ролі входу чи бази
-// (`extra_float_digits` < 1 округлював би число). Перелік — лише з T0:
-// друга копія розійшлась би з оболонкою голови.
+// Claims і кожне закріплене налаштування T0 — одним оператором
+// (`docs/architecture/server-transaction.md` «Рядок режиму»): текст значень у
+// рядку ядра (момент, `bytea`, `real`/`double precision`, дати) і рівність CAS
+// за полями не залежать від налаштувань ролі входу чи бази
+// (`extra_float_digits` < 1 округлював би число). Перелік — лише з T0: друга
+// копія розійшлась би з оболонкою голови.
 const CLAIMS_TEXT =
   `SELECT pg_catalog.set_config(${literal(SESSION_CLAIMS_SETTING)}, $1, true), ` +
   PINNED_SESSION_SETTINGS.map(
@@ -151,7 +153,8 @@ const entryOf = (
  * Помилка порту як відмова спроби. Кожен `command.internal` мапінгу йде в
  * журнал з повною помилкою: назовні — лише код. `commitSent` — помилка
  * прийшла на `COMMIT`, уже надісланий базі; `deletes` — об'єкти фаз
- * `delete` спроби, для відкладеного `23503` на `COMMIT` (спека П4 §6.10).
+ * `delete` спроби, для відкладеного `23503` на `COMMIT`
+ * (`docs/architecture/server-command.md` «Помилки»).
  */
 function terminalOf(
   raw: unknown,
@@ -212,8 +215,8 @@ function terminalOf(
 /**
  * Відмова бази в транзакції читання (читання даних «Транзакція й пакет»).
  * Сесію, закриту запобіжником (`25P03`, `25P04`), — `command.timeout` і
- * знищення з'єднання: `ROLLBACK` слати нікуди. Повтору читання немає (§6.11
- * П4), тож `40001` — за мапінгом, `command.internal`.
+ * знищення з'єднання: `ROLLBACK` слати нікуди. Повтору читання немає, тож
+ * `40001` — за мапінгом, `command.internal`.
  */
 function readRefusal(
   raw: unknown,
@@ -320,9 +323,10 @@ async function endFailed(
 }
 
 /**
- * Звільняє з'єднання після тегу `COMMIT` (спека П4 §6.5): доля транзакції
- * вже вирішена базою, тож виняток звільнення — лише журнал, а не відмова,
- * яку клієнт повторив би.
+ * Звільняє з'єднання після тегу `COMMIT`
+ * (`docs/architecture/server-transaction.md` «Інваріанти оболонки»): доля
+ * транзакції вже вирішена базою, тож виняток звільнення — лише журнал, а не
+ * відмова, яку клієнт повторив би.
  */
 function releaseCommitted(
   client: DatabaseClient,
@@ -338,7 +342,7 @@ function releaseCommitted(
 /**
  * Обіцянка методу ручки вже з обробником: забутий `await` не дає
  * `unhandledRejection`, а `await` викликача відмову бачить
- * (спека П4 §6.9 «Час життя `ctx`»).
+ * (`docs/architecture/server-transaction.md` «Інваріанти оболонки»).
  */
 function handled<T>(promise: Promise<T>): Promise<T> {
   promise.catch(() => undefined)
@@ -404,10 +408,11 @@ async function runAttempts<T>(
 // --- Оболонка транзакції ------------------------------------------------------
 
 /**
- * Режими оболонки (спека П4 §6.5): закрита таблиця, ключ — об'єднання
- * літералів. `write` — команда й короткі записи; `read` — читання поза
- * знімком; `snapshot` — де кілька операторів мусять бачити один знімок
- * (§6.11); `start` — створення рантайму, до якого стану рантайму ще немає.
+ * Режими оболонки (`docs/architecture/server-transaction.md` «Рядок режиму»):
+ * закрита таблиця, ключ — об'єднання літералів. `write` — команда й короткі
+ * записи; `read` — читання поза знімком; `snapshot` — де кілька операторів
+ * мусять бачити один знімок; `start` — створення рантайму, до якого стану
+ * рантайму ще немає.
  */
 export type TransactionMode = "write" | "read" | "snapshot" | "start"
 
@@ -548,9 +553,10 @@ type BodyOutcome<T> =
 type Sum<T> = { value: T } | { terminal: Terminal; exit: Exit }
 
 /**
- * Бюджет часу режиму (спека П4 §6.5): `command` — межа команди перед кожним
- * оператором і перед `COMMIT`, бюджет `budgetMs`; `read` — {@link ReadBudget}
- * без прелюдії перед `COMMIT`, бюджет `readBudgetMs`; `none` — без межі.
+ * Бюджет часу режиму (`docs/architecture/server-transaction.md` «Рядок
+ * режиму»): `command` — межа команди перед кожним оператором і перед `COMMIT`,
+ * бюджет `budgetMs`; `read` — {@link ReadBudget} без прелюдії перед `COMMIT`,
+ * бюджет `readBudgetMs`; `none` — без межі.
  */
 type Budget = "command" | "read" | "none"
 
@@ -571,7 +577,10 @@ interface ModeRow<C> {
   /** Мапер режиму; `state` — `undefined` лише в режимі `start`. */
   map(state: RuntimeState | undefined): Mapper
   budget: Budget
-  /** Повтор усієї транзакції на `40001`/`40P01` (§6.5); інакше — мапер. */
+  /**
+   * Повтор усієї транзакції на `40001`/`40P01`
+   * (`docs/architecture/server-transaction.md` «Рядок режиму»); інакше — мапер.
+   */
   retry: boolean
   /** Кадр команди `inCommand` на проміжок `BEGIN`…доля з'єднання. */
   frame: boolean
@@ -665,7 +674,11 @@ class Transaction implements TransactionHandle {
    * передає далі.
    */
   readonly #requested = new WeakSet<CommandFailure>()
-  /** Запис пізньої дії вже є: щонайбільше один на чергу (спека П4 §6.9). */
+  /**
+   * Запис пізньої дії вже є: щонайбільше один на чергу
+   * (`docs/architecture/server-transaction.md` «Вирок і власник кінця
+   * транзакції»).
+   */
   #lateRecorded = false
   /**
    * Доля з'єднання вже вирішена (`ROLLBACK` і звільнення чи знищення):
@@ -683,7 +696,10 @@ class Transaction implements TransactionHandle {
   #leftWork = false
   readonly changes: Change[] = []
   readonly afterCommit: (() => unknown)[] = []
-  /** The current user of the attempt (step 4 of §6.5). */
+  /**
+   * The current user of the attempt (step 3 of
+   * `docs/architecture/server-command.md` «Кроки команди»).
+   */
   user = ""
   act: { sub: string } | undefined
   /**
@@ -705,7 +721,8 @@ class Transaction implements TransactionHandle {
   private readonly invalidated = new Set<string>()
   /**
    * Об'єкти фаз `delete` спроби: відкладений `23503` приходить на `COMMIT`
-   * без фази, а відмова `referenced` мусить діяти й там (спека П4 §6.10).
+   * без фази, а відмова `referenced` мусить діяти й там
+   * (`docs/architecture/server-command.md` «Помилки»).
    */
   private readonly deletes = new Set<RuntimeObject>()
   private tail: Promise<unknown> = Promise.resolve()
@@ -1290,8 +1307,8 @@ const READ_ROW = {
 } satisfies Omit<ModeRow<ReadConfig>, "begin">
 
 /**
- * Режими оболонки (спека П4 §6.5): закрита таблиця, ключ — об'єднання
- * літералів, рядок — усі відмінності режиму.
+ * Режими оболонки (`docs/architecture/server-transaction.md` «Рядок режиму»):
+ * закрита таблиця, ключ — об'єднання літералів, рядок — усі відмінності режиму.
  */
 const MODES: { [M in TransactionMode]: ModeRow<ModeConfig[M]> } = {
   write: {
@@ -1402,7 +1419,9 @@ async function attempt<C, T>(
       () => body(row.handle(queue))
     )
   // Кадр команди — на весь проміжок `BEGIN`…`COMMIT` і кінець транзакції:
-  // виклик рантайму з нього (хук) — `command.nested` (спека П4 §6.5).
+  // виклик рантайму з нього (хук) — `command.nested`
+  // (`docs/architecture/server-transaction.md` «Кадр команди від `BEGIN` до
+  // долі з'єднання»).
   return row.frame ? inCommand({ command, tx: queue, depth: 0 }, run) : run()
 }
 
@@ -1479,10 +1498,12 @@ export function valueOrThrow<T>(sum: Sum<T>): T {
 }
 
 /**
- * Створення рантайму (спека П4 §6.5): транзакція `READ ONLY` без
- * налаштувань. Тіло першим оператором шле гейт фактів ролі входу, роль
- * перемикає лише через `asRole` після нього. Результат — сума, як у режимах
- * читання (спека П4 §6.10).
+ * Створення рантайму (`docs/architecture/server-transaction.md` «Рядок
+ * режиму»): транзакція `READ ONLY` без налаштувань. Тіло першим оператором шле
+ * гейт фактів ролі входу, роль перемикає лише через `asRole` після нього.
+ * Результат — сума, як у режимах читання
+ * (`docs/architecture/server-transaction.md` «Одна оболонка, режим — рядок
+ * таблиці»).
  */
 export function inStartTransaction<T>(
   source: ShellSource,

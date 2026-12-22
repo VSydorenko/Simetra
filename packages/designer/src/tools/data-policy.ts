@@ -35,7 +35,8 @@ export function dataModuleRefusal(
     if (hasModule(object)) return moduleRefusal(op.object)
     // Ядро кореня з творцем (`rootCreator`) вставляє й рядок членства творця:
     // хуки довідника членства без модуля так само не спрацювали б. Довідник
-    // називає `create` об'єкта в каталозі рантайму (спека П4 §6.14)
+    // називає `create` об'єкта в каталозі рантайму
+    // (`docs/architecture/designer.md` «Правила безпеки»)
     const membershipId =
       op.action === "create"
         ? catalog.objects.find((x) => x.id === object.id)?.operations?.create

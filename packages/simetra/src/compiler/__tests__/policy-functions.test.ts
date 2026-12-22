@@ -180,6 +180,9 @@ function judged(sql: string, options?: Parameters<typeof input>[1]) {
       table: `${f.table.schema}.${f.table.name}`,
       callers: f.callers.map((c) => c.identity),
       purposes: f.purposes,
+      ...(f.externalRoles.length === 0
+        ? {}
+        : { externalRoles: f.externalRoles }),
     })),
   }
 }
@@ -1384,6 +1387,47 @@ describe("policyFunctions: proof by inclusion", () => {
           GRANT
       )
     ).toEqual(["public.f policyRoles"])
+  })
+})
+
+// ADR-0160: зовнішня роль у `TO` дозволена, але `EXECUTE` дістає лише з тими
+// самими доказами, що й роль запиту: інакше прямий виклик віддав би їй ключі
+// рядків, яких вона не читає.
+describe("policyFunctions: an external role in TO", () => {
+  const BOTH = policy(undefined, { to: "simetra_user, app_bridge" })
+  const READS = "GRANT SELECT ON TABLE public.docs TO app_bridge;\n"
+
+  it("derives EXECUTE for it beside the query role", () => {
+    const { diagnostics, functions } = judged(fn() + BOTH + GRANT + READS)
+    expect(diagnostics).toEqual([])
+    expect(functions).toEqual([
+      expect.objectContaining({
+        purposes: ["user"],
+        externalRoles: ["app_bridge"],
+      }),
+    ])
+  })
+
+  it.each([
+    ["without SELECT on T", fn() + BOTH + GRANT],
+    [
+      "that only a policy over a narrower condition lets read T",
+      fn() +
+        POLICY +
+        policy(undefined, { name: "w", cmd: "DELETE", to: "app_bridge" }) +
+        policy("status = 'open'", { name: "r", to: "app_bridge" }) +
+        GRANT +
+        READS,
+    ],
+    [
+      "that is a predefined pg_ role",
+      fn() +
+        policy(undefined, { to: "simetra_user, pg_monitor" }) +
+        GRANT +
+        "GRANT SELECT ON TABLE public.docs TO pg_monitor;\n",
+    ],
+  ])("refuses a role %s", (_case, sql) => {
+    expect(judged(sql)).toEqual(refused("policyRoles"))
   })
 })
 
