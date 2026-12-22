@@ -201,8 +201,8 @@ READ ONLY — [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design
 Результат `run` бюджет міряє так само, як читання (`fitRunResult`,
 `packages/simetra/src/server/response-budget.ts`). Рядки `run` ідуть без
 лінивих колонок і без ТЧ; понад бюджет результат іде без `rows`, і ядро
-перечитує за ключем ([client-write.md](client-write.md) «Спроба й write-back»). `changes`, `epoch` і
-`reconciliation` бюджет не урізає. Виняток — пакет з операцією видачі
+перечитує за ключем ([client-write.md](client-write.md) «Спроба й write-back»). `changes`, `epoch`,
+`reconciliation` і `previousVersions` бюджет не урізає. Виняток — пакет з операцією видачі
 (`ISSUE_ROW_SCHEMAS`: `issueInvitation`, `issuePrincipalKey`): секрет чи ключ
 не повторити, тож `rows` лишаються на позиціях операцій — рядок видачі
 цілий, рядок каталогу лише з ключем і версією (неповний рядок, ядро перечитує
@@ -215,9 +215,19 @@ READ ONLY — [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design
 перекодовує, а T4 віддає її викликачу як `null`, не `undefined`.
 `reconciliation` — масив за позиціями операцій: на позиції `update` —
 `"fields"` чи `"version"` (як сервер судив операцію), на позиції іншої дії —
-`null`. Обробник перевіряє готовий результат схемою `wireRunResultFor`
-(довжина `reconciliation`, позиції `null`, рядки видачі) і на невідповідності
-відповідає `command.internal`; ту саму схему застосовує клієнт.
+`null`.
+
+`previousVersions` — теж масив за позиціями операцій: версія, яку рядок мав до
+операції (що саме є «до» — [posting.md](posting.md) «Версія в пакеті»). `null`
+стоїть лише на діях закритого переліку T0
+(`packages/simetra/src/model/runtime/envelope.ts`), на решті — ціле число. Поле
+є лише в результаті: у `changes`, сигнали, журнал платформи й аргументи хуків
+воно не йде. Опис поля — JSDoc `CommandResult`.
+
+Обробник перевіряє готовий результат схемою `wireRunResultFor` (довжини
+`reconciliation` і `previousVersions`, позиції `null` в `rows` і
+`previousVersions`, рядки видачі) і на невідповідності відповідає
+`command.internal`; ту саму схему застосовує клієнт.
 
 Невідомий тип запиту — `command.stale-client`: стара вкладка дізнається про
 нове розгортання. Невідомий тип частини — `command.invalid` лише їй: новіший
