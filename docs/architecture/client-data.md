@@ -546,8 +546,9 @@ keyset-сторінками до `fullLimit`; понад межу з `strict` �
 
 ## Клієнтський каталог
 
-Клієнтський каталог (`client-catalog.json`) — проєкція каталогу рантайму:
-її будує T1 (`buildClientCatalog`, `compiler/client-catalog.ts`), а пише
+Клієнтський каталог (`client-catalog.json`) — проєкція каталогу рантайму й
+розділ `interface` з даних подання метаданих. Проєкцію будує T1
+(`buildClientCatalog`, `compiler/client-catalog.ts`), а пише
 поряд із `runtime-catalog.json` designer (`compileArtifacts`,
 `packages/designer/src/tools/artifacts.ts`). Схема — `clientCatalogSchema`
 (`model/runtime/client-catalog.ts`); каталог поза нею `createDataRuntime`
@@ -572,11 +573,17 @@ keyset-сторінками до `fullLimit`; понад межу з `strict` �
   повторне відкриття. Факти мають лише стандартні команди
   (`STANDARD_COMMAND_OPERATIONS`, `model/runtime/operation.ts`); платформні
   операції (видача запрошення, провізія, ключі принципала) — ні. Виводить
-  факти одна функція, `operationFactsOf`; імен функцій, обмежень і FK вона
-  не бере. Фізичні імена проєкція не ховає: їх несе форма передачі
+  факти одна функція, `operationFactsOf`.
+  Імен функцій, обмежень і FK із `operations` вона не бере. Фізичні імена проєкція не ховає: їх несе форма передачі
   ([Читання даних](data-read.md) «Дві форми»), а каталог іде кожному
   користувачу без фільтра за правами
   ([ADR-0110](../adr/0110-metadata-not-protected-by-rights.md)).
+- **Розділ `interface`** (браузерний каталог) — дані подання для інтерфейсу:
+  назви, форми, команди, підсистеми, компоненти інтерфейсу; склад — [модель
+  інтерфейсу](../superpowers/specs/2026-11-26-ui-model-design.md) §5.2. Ядро
+  T4 його не читає, у звірці сумісності він не судиться, проєкт без даних
+  подання його не має. Назви форм, команд і підсистем бачить кожен, хто
+  вантажить застосунок, тож секретів у них не тримають.
 - **Запис лише для читання.** `runtimeObjectSchema` приймає об'єкт без
   `operations`; операція з дією, якої в `operations` об'єкта немає, —
   `command.invalid` з `path` `action` до бази (`server/phase.ts`).
