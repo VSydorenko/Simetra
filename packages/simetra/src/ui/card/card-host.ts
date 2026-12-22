@@ -1,4 +1,4 @@
-import { createElement, useMemo, type ReactElement } from "react"
+import { createElement, Fragment, useMemo, type ReactElement } from "react"
 import {
   useRow,
   useWriter,
@@ -19,7 +19,12 @@ import { useMessage, type MessageKey } from "../messages"
 import { useNavigation } from "../navigation"
 import { viewMarkers } from "../view-markers"
 import { stateMessageKey } from "../list/state-cell"
-import { useCardDraft, type CardDraft, type ShownRow } from "./use-card-draft"
+import {
+  useCardDraft,
+  type CardDraft,
+  type CardDraftState,
+  type ShownRow,
+} from "./use-card-draft"
 
 export interface CardHostProps {
   /** Logical object name `"<kind>.<name>"`. */
@@ -37,13 +42,6 @@ export function cardQuery(entry: CatalogEntry): {
   tabularSections: readonly string[]
 } {
   return { tabularSections: entry.tabularSections.map((s) => s.name) }
-}
-
-const DRAFT_KEYS: Partial<Record<CardDraft["state"], MessageKey>> = {
-  saving: "state.pending",
-  failed: "state.failed",
-  conflict: "state.conflict",
-  unknown: "state.unknown",
 }
 
 function Text(props: { messageKey: MessageKey }) {
@@ -74,9 +72,10 @@ function statusKey(
   // `hidden` і `removed` старші за стан чернетки: значень немає.
   const shown = row.state
   if (shown === "hidden" || shown === "removed") return stateMessageKey(shown)
+  const state: CardStateEntry = CARD_STATES[draft.state]
   // Серверний рядок конфлікту ще читається: показуємо читання, не стару базу.
-  if (draft.state === "conflict" && !draft.serverRead) return "state.refreshing"
-  return DRAFT_KEYS[draft.state] ?? stateMessageKey(shown)
+  if (state.unreadKey !== undefined && !draft.serverRead) return state.unreadKey
+  return state.key ?? stateMessageKey(shown)
 }
 
 function Field(props: {
@@ -195,53 +194,58 @@ function Section(props: {
   )
 }
 
-function Actions(props: { card: UseRowResult; draft: CardDraft }) {
-  const { card, draft } = props
-  const updateRequired = useMessage("app.updateRequired")
-  // Відмова без місця біля поля (`DataError` стану запису чи відмова без
-  // `path`) — біля «Зберегти».
-  const saveError =
-    draft.error !== undefined &&
-    !Object.values(draft.fieldErrors).some((e) => e === draft.error)
-      ? draft.error
-      : undefined
-  if (draft.state === "purged") {
-    return createElement(Button, {
+interface ItemProps {
+  card: UseRowResult
+  draft: CardDraft
+}
+
+// Пункти картки. Умови поза станом чернетки (`isStale`, `needsRefresh`,
+// `serverRead`, `canX`) — тут; який стан що показує, каже `CARD_STATES`.
+const ITEMS = {
+  reload: () =>
+    createElement(Button, {
       messageKey: "action.reloadPage",
       // Виняток безпеки скидає стан сторінки цілком (як і в списку).
       onClick: () => window.location.reload(),
-    })
-  }
-  if (card.row === undefined || card.row.state === "removed") return null
-  return createElement(
-    "div",
-    { "data-region": "card-actions" },
-    // Несумісний клієнт (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): запис не пройде, тож замість дії —
-    // вимога оновити застосунок.
-    card.isStale
+    }),
+  // Несумісний клієнт (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): запис не пройде, тож замість дії —
+  // вимога оновити застосунок.
+  save: function Save({ card, draft }: ItemProps) {
+    const updateRequired = useMessage("app.updateRequired")
+    return card.isStale
       ? createElement("span", { "data-app": "update-required" }, updateRequired)
       : createElement(Button, {
           messageKey: "action.save",
           onClick: draft.save,
           disabled: !draft.canSave,
-        }),
-    saveError === undefined
+        })
+  },
+  // Відмова без місця біля поля (`DataError` стану запису чи відмова без
+  // `path`) — біля «Зберегти».
+  saveError: ({ draft }: ItemProps) =>
+    draft.error === undefined ||
+    Object.values(draft.fieldErrors).some((e) => e === draft.error)
       ? null
       : createElement(
           "span",
-          { role: "alert", "data-save-error": saveError.code },
-          saveError.code
+          { role: "alert", "data-save-error": draft.error.code },
+          draft.error.code
         ),
-    // Перечитування — не запис, тож охорона запису його не вимикає: так
-    // картка виходить і з `needsRefresh`, і з конфлікту, чиє перечитування
-    // не дійшло (П4-D §5.4).
-    card.needsRefresh || (draft.state === "conflict" && !draft.serverRead)
+  // Перечитування — не запис, тож охорона запису його не вимикає: так
+  // картка виходить і з `needsRefresh`, і з конфлікту, чиє перечитування
+  // не дійшло (П4-D §5.4).
+  refresh: ({ card, draft }: ItemProps) => {
+    const state: CardStateEntry = CARD_STATES[draft.state]
+    return card.needsRefresh ||
+      (state.unreadKey !== undefined && !draft.serverRead)
       ? createElement(Button, {
           messageKey: "action.refreshCard",
           onClick: card.refresh,
         })
-      : null,
-    // «Повторити» — лише коли мутація її дає (ЗП-1); охорона запису вимикає.
+      : null
+  },
+  // «Повторити» — лише коли мутація її дає (ЗП-1); охорона запису вимикає.
+  retry: ({ draft }: ItemProps) =>
     draft.offersRetry
       ? createElement(Button, {
           messageKey: "action.retry",
@@ -249,36 +253,81 @@ function Actions(props: { card: UseRowResult; draft: CardDraft }) {
           disabled: !draft.canRetry,
         })
       : null,
-    draft.state === "failed"
-      ? createElement(Button, {
-          messageKey: "action.cancel",
-          onClick: draft.cancel,
-        })
-      : null,
-    // «Взяти серверне» — те саме скидання чернетки й мутації, що й
-    // «Скасувати»: поля повертаються до серверного рядка.
-    draft.state === "conflict"
-      ? createElement(Button, {
-          messageKey: "action.takeServer",
-          onClick: draft.cancel,
-          // До перечитування сховище тримає базу, а не серверний рядок.
-          disabled: !draft.serverRead,
-        })
-      : null,
-    draft.state === "conflict"
-      ? createElement(Button, {
-          messageKey: "action.overwrite",
-          onClick: draft.overwrite,
-          disabled: !draft.canOverwrite,
-        })
-      : null,
-    draft.state === "unknown"
-      ? createElement(Button, {
-          messageKey: "action.dismiss",
-          onClick: draft.dismiss,
-        })
-      : null
+  cancel: ({ draft }: ItemProps) =>
+    createElement(Button, {
+      messageKey: "action.cancel",
+      onClick: draft.cancel,
+    }),
+  // «Взяти серверне» — те саме скидання чернетки й мутації, що й
+  // «Скасувати»: поля повертаються до серверного рядка.
+  takeServer: ({ draft }: ItemProps) =>
+    createElement(Button, {
+      messageKey: "action.takeServer",
+      onClick: draft.cancel,
+      // До перечитування сховище тримає базу, а не серверний рядок.
+      disabled: !draft.serverRead,
+    }),
+  overwrite: ({ draft }: ItemProps) =>
+    createElement(Button, {
+      messageKey: "action.overwrite",
+      onClick: draft.overwrite,
+      disabled: !draft.canOverwrite,
+    }),
+  dismiss: ({ draft }: ItemProps) =>
+    createElement(Button, {
+      messageKey: "action.dismiss",
+      onClick: draft.dismiss,
+    }),
+}
+
+interface CardStateEntry {
+  /** The status text of the state; without it the row state names the card. */
+  readonly key?: MessageKey
+  /** The status text while the server row of the state is still being read. */
+  readonly unreadKey?: MessageKey
+  /**
+   * The items stand on their own, outside the card actions, even without a
+   * row.
+   */
+  readonly bare?: true
+  /** The items of the state, in DOM order. */
+  readonly items: readonly (keyof typeof ITEMS)[]
+}
+
+/** What a card shows in each draft state: a new state needs its row here. */
+export const CARD_STATES = {
+  idle: { items: ["save", "saveError", "refresh"] },
+  saving: { key: "state.pending", items: ["save", "saveError", "refresh"] },
+  failed: {
+    key: "state.failed",
+    items: ["save", "saveError", "refresh", "retry", "cancel"],
+  },
+  conflict: {
+    key: "state.conflict",
+    unreadKey: "state.refreshing",
+    items: ["save", "saveError", "refresh", "takeServer", "overwrite"],
+  },
+  unknown: {
+    key: "state.unknown",
+    items: ["save", "saveError", "refresh", "dismiss"],
+  },
+  purged: { bare: true, items: ["reload"] },
+  hidden: { items: ["save", "saveError", "refresh"] },
+} satisfies Record<CardDraftState, CardStateEntry>
+
+function Actions({ card, draft }: ItemProps) {
+  const state: CardStateEntry = CARD_STATES[draft.state]
+  if (
+    state.bare !== true &&
+    (card.row === undefined || card.row.state === "removed")
   )
+    return null
+  const items = state.items.map((name) =>
+    createElement(ITEMS[name], { key: name, card, draft })
+  )
+  return state.bare === true
+    ? createElement(Fragment, null, items)
+    : createElement("div", { "data-region": "card-actions" }, items)
 }
 
 // Номер рантайму для ключа картки: writer — один на рантайм, а WeakMap не
