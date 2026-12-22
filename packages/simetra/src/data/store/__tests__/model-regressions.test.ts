@@ -5,6 +5,7 @@ import { assertEvaluated } from "./o2"
 import { assertEvaluated as assertO3Evaluated, o3Judged, o3Skipped } from "./o3"
 import { placementCounters, resetPlacementCounters } from "./placement-oracle"
 import { resetWriteCounters, writeCounters } from "./journal-model"
+import { DISCARD_PAUSE_MS } from "../session"
 import {
   grewAtEdge,
   REVALIDATE_MS,
@@ -1304,5 +1305,38 @@ describe("core model regressions", () => {
         false
       )
     )
+  })
+
+  // #942 Б0: пауза відкинутих росте з кожним відкинутим проходом. Два
+  // перечитування поспіль відповідають покинутою епохою (A → B → A); після
+  // другого такт читає не раніше ніж через подвоєну паузу.
+  it("does not let the tick read inside the doubled pause after two discarded re-reads (#942)", async () => {
+    const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const reread: Step = { t: "revalidate", org: false, visibleOnly: false }
+    const pause: Step = { t: "time", ms: DISCARD_PAUSE_MS }
+    const steps: Step[] = [
+      { t: "sub", v: 0 },
+      answer,
+      { t: "epoch", which: 1 },
+      reread,
+      answer,
+      { t: "epoch", which: 2 },
+      reread,
+      answer,
+      { t: "epoch", which: 1 },
+      reread,
+      answer,
+      pause,
+      answer,
+      pause,
+      answer,
+    ]
+    // Розкид строку перемикання епохи не має потрапити в межі паузи.
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    try {
+      await modelRun(runModel(steps, false, "full"))
+    } finally {
+      vi.mocked(Math.random).mockRestore()
+    }
   })
 })
