@@ -99,6 +99,29 @@ describe("provisionTemplateShadow", () => {
     expect(await exists(shadow.name)).toBe(false)
   })
 
+  // Права на чужий бекенд і очікування з'єднань вирішує сервер. Автовакуум,
+  // якого `DROP` стосується так само, тут не потрібен: його довелося б чекати
+  it("drops the shadow as the owner while a superuser's backend is still leaving it", async () => {
+    const shadow = await provisionTemplateShadow(ownerUrl(), set.template)
+    const lingering = new pg.Client({
+      connectionString: withDatabaseName(superuserUrl, shadow.name),
+    })
+    await lingering.connect()
+    let closed = false
+    const closing = new Promise<void>((r) => setTimeout(r, 1000))
+      .then(() => lingering.end())
+      .then(() => {
+        closed = true
+      })
+    try {
+      expect(await shadow.cleanup()).toBeUndefined()
+      expect(closed).toBe(true)
+      expect(await exists(shadow.name)).toBe(false)
+    } finally {
+      await closing
+    }
+  })
+
   it.each([
     {
       case: "a database that is not marked as a template",
