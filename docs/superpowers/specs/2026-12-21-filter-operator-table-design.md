@@ -33,7 +33,7 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 
 | Інтерфейс | Вид | Власник | Споживачі | Визначено |
 | --- | --- | --- | --- | --- |
-| `filterOperatorAllowed(field, op)`, `fieldOrderable(field)`, тип `FilterFieldType`; `filterOperatorRefusal(field, op)` і сталі `OPERATOR_REASONS` | API | Б1 | T3, T0, UI-2, #589, К6b (групується поле, якому дозволено `eq`) | §5.1 |
+| `filterOperatorAllowed(field, op)`, `fieldOrderable(field)`; причини — `filterOperatorRefusal(field, op)`, `fieldOrderRefusal(field)`, сталі `OPERATOR_REASONS`; типи `FilterFieldType`, `FilterField` | API | Б1 | T3, T0, UI-2, #589, К6b (групується поле, якому дозволено `eq`) | §5.1 |
 | `compileFilter(filter, info, collator)`, `fieldInfoOf(entry)`, `filterCollator()`, типи `FieldInfo`, `FieldDescriptor` | API | Б1 | T4, UI-3 | §5.3, §5.4 |
 | `compareRows(orderBy, info, keyName, collator)`, `nullableOf(info)`, `nullsFirstOf(entry)` — місце `NULL` у члені `orderBy` | API | Б1 | T4 | §5.3 |
 
@@ -63,7 +63,7 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 | --- | --- | --- |
 | `only-isNull` | група «наявність» | лише `isNull` |
 | `equality-only` | група «рівність», порядок чи сортування | посилання: сортувати за реквізитом представлення, якщо він є; перерахування: `in` замість порівняння |
-| `text-only` | `contains`, `startsWith` поза групою «текст» | рівність або порядок |
+| `text-only` | `contains`, `startsWith` поза групами «текст» і «наявність» | рівність або порядок |
 
 ### 5.2 Що знято
 
@@ -84,7 +84,7 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 ### 5.3 Обчислювач T0
 
 - `compileFilter` перевіряє форму й межі (`filterSchema`), поле, лінивість, оператор, значення — у порядку будівника T3. Кожна відмова — `CommandFailure` `command.invalid` з тим самим `path` і `reason`, що й у T3. Мемоїзації немає: скомпільовану умову тримає викликач.
-- Рівність `Ref` порівнює логічні значення рядка: ім'я значення перерахування, ціль і id пари. Мітки бази обчислювач не читає; значення фільтра перевіряє `encodeItemValue`.
+- Рівність `Ref` порівнює логічні значення рядка: ім'я значення перерахування, ціль і id пари. Мітки бази обчислювач не читає; значення фільтра перевіряє кодування T0, те саме, що в T3.
 - Рядки порівнює колатор локалі бази, на нічиїй — байти UTF-8, у фільтрі й у `compareRows` однаково.
 - Літерал локалі `en-US` на клієнті є лише в `filterCollator()`: #1024 зробить його налаштуванням проєкту.
 - T0 лишається без залежностей: `Intl` і `TextEncoder` — глобалі стандарту.
