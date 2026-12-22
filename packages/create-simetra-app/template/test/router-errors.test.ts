@@ -32,6 +32,7 @@ import { attachRouterServerSsrUtils } from "@tanstack/react-start/server"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { RootError } from "../src/root-view"
+import { expectNoRawCode } from "./visible-text"
 import { getRouter } from "../src/router"
 
 /** Як Start: історія запиту задається після створення роутера. */
@@ -118,14 +119,15 @@ describe("the server router", () => {
     serverSsr.cleanup()
   })
 
-  it("errorComponent of the root shows the code, never the message", () => {
+  it("errorComponent of the root keeps the code in the attribute, never shows the message", () => {
     const html = renderToStaticMarkup(
       createElement(RootError, {
         error: new Error(SECRET),
         reset: () => undefined,
       })
     )
-    expect(html).toContain("command.internal")
+    expect(html).toContain('data-simetra-error="command.internal"')
+    expectNoRawCode(html)
     expect(html).not.toContain(MARKER)
     expect(html).not.toContain("db.internal")
   })

@@ -1,0 +1,157 @@
+// Ключі — `<група>.<назва>`; `en` — типова мова (Дх13). Ключі `outcome.*` —
+// тексти наслідків (`outcomes.ts`): без коду й без вини.
+/**
+ * Platform UI texts in English, the fallback language. An application overrides
+ * any key with `translate` of `resolveText`.
+ */
+export const en = {
+  "state.pending": "Saving…",
+  "state.unknown": "Checking the result…",
+  "state.failed": "Not saved",
+  "state.conflict": "Changed by someone else",
+  "state.stale": "May be out of date",
+  "state.storeAhead":
+    "The row has changed since you started editing. Saving will show a conflict.",
+  "state.hidden": "Access changed — values hidden, checking",
+  "state.removed": "Row unavailable",
+  "state.loading": "Loading…",
+  "state.refreshing": "Updating…",
+  "state.purged": "Access changed — data hidden",
+  "action.open": "Open",
+  "action.save": "Save",
+  "action.dismiss": "Dismiss",
+  "action.retry": "Retry",
+  "action.cancel": "Cancel",
+  "action.takeServer": "Take server version",
+  "action.overwrite": "Overwrite",
+  "action.remove": "Remove",
+  "action.showNew": "New rows — show",
+  "action.refreshList": "The list changed — refresh",
+  "action.refreshCard": "The card changed — refresh",
+  "action.reloadPage": "Reload the page",
+  "action.copyCode": "Copy code",
+  "exit.title": "Leave without saving?",
+  "exit.text":
+    "The changes are not saved yet. If you leave now, they may be lost.",
+  "exit.stay": "Stay",
+  "exit.leave": "Leave",
+  "value.yes": "Yes",
+  "value.no": "No",
+  "value.notInSlice": "Not shown in this slice",
+  "app.updateRequired": "An app update is required",
+  "outcome.fateUnknown":
+    "It is not known whether the changes were saved. Check the data before you repeat this.",
+  "outcome.fateApplied":
+    "The changes were saved but could not be shown. Refresh the data and do not repeat this.",
+  "outcome.forbidden": "You do not have permission to do this.",
+  "outcome.unauthenticated": "Your session has ended. Sign in again.",
+  "outcome.conflict":
+    "Someone else changed this. Check the current values and try again.",
+  "outcome.invalid":
+    "Some values are not accepted. Correct them and try again.",
+  "outcome.tabularTooLarge":
+    "This table has too many lines to be handled here.",
+  "outcome.dataTooLarge": "This data is too large to be shown here.",
+  "outcome.constraint":
+    "The values break a data rule, such as a duplicate or a missing value. Correct them and try again.",
+  "outcome.rejected":
+    "A business rule refused the action. Check the data and try again.",
+  "outcome.tryAgain": "The server could not do this right now. Try again.",
+  "outcome.staleClient": "The app is out of date. Reload the page.",
+  "outcome.serverFault":
+    "Something went wrong on the server. Try again later or contact support.",
+  "outcome.invitationInvalid":
+    "This invitation is not valid. Ask for a new one.",
+  "outcome.alreadyMember": "This account is already a member.",
+  "outcome.rateLimited": "Too many attempts. Wait a little and try again.",
+  "outcome.invitationClosed":
+    "This invitation is no longer open. Refresh to see its current state.",
+  "outcome.memberNotPending":
+    "This account is already set up. Refresh to see its current state.",
+  "outcome.accessKey":
+    "The access key cannot be used or changed this way. Check the key and its owner.",
+  "outcome.tooMuchData":
+    "There is too much data to show at once. Narrow the filter.",
+  "outcome.journalFull":
+    "Too many changes are waiting. Finish or cancel them, then try again.",
+  "outcome.erased":
+    "The change was dropped before it was sent. Enter the values again.",
+  "outcome.appFault":
+    "The app made a mistake. Reload the page; if it happens again, contact support.",
+} as const
+
+/** A key of the platform texts. */
+export type MessageKey = keyof typeof en
+
+/** Platform UI texts in Ukrainian. */
+export const uk: Record<MessageKey, string> = {
+  "state.pending": "Зберігається…",
+  "state.unknown": "Перевіряємо результат…",
+  "state.failed": "Не збережено",
+  "state.conflict": "Змінено іншим",
+  "state.stale": "Може бути застарілим",
+  "state.storeAhead":
+    "Рядок змінився, відколи почалась правка. Збереження покаже конфлікт.",
+  "state.hidden": "Доступ змінився — значення приховано, перевіряємо",
+  "state.removed": "Рядок недоступний",
+  "state.loading": "Завантаження…",
+  "state.refreshing": "Оновлення…",
+  "state.purged": "Доступ змінився — дані приховано",
+  "action.open": "Відкрити",
+  "action.save": "Зберегти",
+  "action.dismiss": "Скасувати показ",
+  "action.retry": "Повторити",
+  "action.cancel": "Скасувати",
+  "action.takeServer": "Взяти серверне",
+  "action.overwrite": "Перезаписати",
+  "action.remove": "Прибрати",
+  "action.showNew": "Є нові рядки — показати",
+  "action.refreshList": "Список змінився — оновити",
+  "action.refreshCard": "Картка змінилась — оновити",
+  "action.reloadPage": "Оновити сторінку",
+  "action.copyCode": "Скопіювати код",
+  "exit.title": "Вийти без збереження?",
+  "exit.text": "Зміни ще не збережено. Якщо вийти зараз, їх можна втратити.",
+  "exit.stay": "Лишитися",
+  "exit.leave": "Вийти",
+  "value.yes": "Так",
+  "value.no": "Ні",
+  "value.notInSlice": "Не показується в зрізі",
+  "app.updateRequired": "Потрібне оновлення застосунку",
+  "outcome.fateUnknown":
+    "Невідомо, чи збережено зміни. Перевірте дані, перш ніж повторювати.",
+  "outcome.fateApplied":
+    "Зміни збережено, але показати їх не вдалося. Оновіть дані, не повторюйте.",
+  "outcome.forbidden": "У вас немає права на цю дію.",
+  "outcome.unauthenticated": "Сеанс завершився. Увійдіть знову.",
+  "outcome.conflict":
+    "Дані змінив хтось інший. Перегляньте поточні значення й спробуйте ще раз.",
+  "outcome.invalid":
+    "Деякі значення не приймаються. Виправте їх і спробуйте ще раз.",
+  "outcome.tabularTooLarge": "У цій таблиці забагато рядків для обробки.",
+  "outcome.dataTooLarge": "Ці дані завеликі, щоб показати їх тут.",
+  "outcome.constraint":
+    "Значення порушують правило даних: наприклад, повтор або пропущене значення. Виправте їх і спробуйте ще раз.",
+  "outcome.rejected":
+    "Дію відхилено за бізнес-правилом. Перевірте дані й спробуйте ще раз.",
+  "outcome.tryAgain": "Сервер зараз не зміг це виконати. Спробуйте ще раз.",
+  "outcome.staleClient": "Застосунок застарів. Оновіть сторінку.",
+  "outcome.serverFault":
+    "На сервері щось пішло не так. Спробуйте пізніше або зверніться до підтримки.",
+  "outcome.invitationInvalid": "Запрошення недійсне. Попросіть нове.",
+  "outcome.alreadyMember": "Цей обліковий запис уже є учасником.",
+  "outcome.rateLimited": "Забагато спроб. Зачекайте трохи й спробуйте ще раз.",
+  "outcome.invitationClosed":
+    "Запрошення вже не чинне. Оновіть, щоб побачити його стан.",
+  "outcome.memberNotPending":
+    "Обліковий запис уже налаштовано. Оновіть, щоб побачити його стан.",
+  "outcome.accessKey":
+    "Ключ доступу не можна так використати чи змінити. Перевірте ключ і його власника.",
+  "outcome.tooMuchData":
+    "Даних забагато, щоб показати їх разом. Звузьте фільтр.",
+  "outcome.journalFull":
+    "Забагато змін чекають. Завершіть або скасуйте їх і спробуйте ще раз.",
+  "outcome.erased": "Зміну відкинуто до відправлення. Введіть значення знову.",
+  "outcome.appFault":
+    "Застосунок припустився помилки. Оновіть сторінку; якщо повториться, зверніться до підтримки.",
+}

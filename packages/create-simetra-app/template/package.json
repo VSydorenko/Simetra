@@ -33,7 +33,6 @@
   "dependencies": {
     "@aws-sdk/client-s3": "3.1175.0",
     "@modelcontextprotocol/server": "2.4.0",
-    "@tanstack/react-form": "1.33.5",
     "@tanstack/react-router": "1.170.46",
     "@tanstack/react-start": "1.169.5",
     "@tanstack/react-virtual": "3.14.26",

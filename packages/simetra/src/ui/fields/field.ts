@@ -11,7 +11,7 @@ import {
   type CatalogEntryAttribute,
   type CommandError,
 } from "simetra/model"
-import { useMessage } from "../messages"
+import { useTexts } from "../messages"
 import { refPresentation } from "./ref-presentation"
 
 /** How a logical type is shown and edited in the slice (P4-D spec §5.3). */
@@ -77,14 +77,13 @@ export function FieldView({
   value,
   target,
 }: FieldViewProps): ReactElement {
-  const yes = useMessage("value.yes")
-  const no = useMessage("value.no")
-  const notInSlice = useMessage("value.notInSlice")
+  const { message } = useTexts()
   const kind = fieldKind(attribute)
   let text: string
-  if (kind === "unsupported") text = notInSlice
+  if (kind === "unsupported") text = message("value.notInSlice")
   else if (value === null || value === undefined) text = ""
-  else if (kind === "boolean") text = value === true ? yes : no
+  else if (kind === "boolean")
+    text = message(value === true ? "value.yes" : "value.no")
   else if (kind === "enum") {
     text =
       attribute.enumValues?.find((v) => v.name === value)?.label ??

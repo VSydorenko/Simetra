@@ -15,7 +15,6 @@
         "react-dom",
         "@tanstack/react-virtual",
         "@tanstack/react-router",
-        "@tanstack/react-form",
         "centrifuge"
       ],
       "policy": "sameRange"
