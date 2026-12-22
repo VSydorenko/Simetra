@@ -694,6 +694,49 @@ describe("set atoms over a reference carrier in Postgres", () => {
     })
   })
 
+  // Суддя бачить лише definer-функцію, яку політика називає прямо (спека
+  // §5.8). `BEGIN ATOMIC` зв'язує ім'я під час створення, тож обгортка працює й
+  // без `USAGE`; рядкове тіло роль запиту не виконає.
+  it.each<{ name: string; body: string; moved: number | string }>([
+    {
+      name: "BEGIN ATOMIC hides the key atom and the row moves under a foreign parent (known limitation, not wanted)",
+      body: "BEGIN ATOMIC SELECT sets.g(); END",
+      moved: 1,
+    },
+    {
+      name: "a text body fails on the schema",
+      body: "AS $$ SELECT sets.g() $$",
+      moved: "42501",
+    },
+  ])("an invoker wrapper of a policy function: $name", async (row) => {
+    const atom = "id IN (SELECT sets.w())"
+    const result = await compile(
+      await selfFiles(
+        NODES_READ +
+          `CREATE FUNCTION sets.w() RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = '' ${row.body};\n` +
+          policy(
+            "nodes_upd",
+            "nodes",
+            "UPDATE",
+            `USING (${atom}) WITH CHECK (${atom})`
+          )
+      )
+    )
+    expect(refusals(result)).toEqual([])
+    await withRollback(async (client) => {
+      await deploy(client, result.model!)
+      const ids = await seedSelf(client)
+      expect(
+        await writeAs(
+          client,
+          ids.member,
+          "UPDATE public.nodes SET parent_id = $1 WHERE id = $2",
+          [ids.foreign, ids.child]
+        )
+      ).toEqual(row.moved)
+    })
+  })
+
   // Варіанти, які суддя відмовляє. Відмова звіряється повністю (з `detail`):
   // друга причина лишила б варіант відмовленим під мутацією першої, і
   // мутація хибно «вижила б». Під мутацією судді варіант розгортається, і
