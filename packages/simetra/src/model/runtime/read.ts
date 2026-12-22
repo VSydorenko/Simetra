@@ -231,18 +231,36 @@ export const INCLUDE_MAX = 16
  * the read is refused with `tabular-too-large`, never truncated.
  */
 export const TABULAR_LINES_MAX = 5_000
+/** Upper bound of `groupBy` attributes in one read. */
+export const GROUP_BY_MAX = 4
+/** Upper bound of `sum` attributes in one read. */
+export const SUM_MAX = 16
+/**
+ * Upper bound of groups a read returns; past it the read is refused with
+ * `too-many-groups`, never truncated.
+ */
+export const READ_GROUPS_MAX = 1_000
 
-/** Непорожній перелік імен, кожне — один раз (шлях відмови — на дублі). */
+/** Кожне ім'я — один раз: відмова на кожному дублі, за шляхом `at(i)`. */
+const refineUnique = (
+  names: readonly string[],
+  ctx: z.RefinementCtx,
+  at: (index: number) => (number | string)[]
+): void => {
+  const seen = new Set<string>()
+  names.forEach((name, i) => {
+    if (seen.has(name)) {
+      ctx.addIssue({ code: "custom", path: at(i), message: "repeated name" })
+    }
+    seen.add(name)
+  })
+}
+
+/** Непорожній перелік імен, кожне — один раз. */
 const uniqueNames = (max?: number) => {
   const names = z.array(z.string()).min(1)
-  return (max === undefined ? names : names.max(max)).superRefine(
-    (list, ctx) => {
-      list.forEach((name, i) => {
-        if (list.indexOf(name) !== i) {
-          ctx.addIssue({ code: "custom", path: [i], message: "repeated name" })
-        }
-      })
-    }
+  return (max === undefined ? names : names.max(max)).superRefine((list, ctx) =>
+    refineUnique(list, ctx, (i) => [i])
   )
 }
 
@@ -251,6 +269,18 @@ const uniqueNames = (max?: number) => {
  * each named once.
  */
 export const includeSchema = uniqueNames(INCLUDE_MAX)
+
+// Порожній перелік дозволено: це підсумок усієї вибірки одним рядком.
+const groupBySchema = z
+  .array(z.strictObject({ attribute: z.string() }))
+  .max(GROUP_BY_MAX)
+  .superRefine((list, ctx) =>
+    refineUnique(
+      list.map((item) => item.attribute),
+      ctx,
+      (i) => [i, "attribute"]
+    )
+  )
 
 const cardQuerySchema = z.strictObject({
   object: metadataRefSchema,
@@ -271,6 +301,12 @@ const countQuerySchema = z.strictObject({
   object: metadataRefSchema,
   where: filterSchema.optional(),
   count: z.literal(true),
+})
+const groupsQuerySchema = z.strictObject({
+  object: metadataRefSchema,
+  where: filterSchema.optional(),
+  groupBy: groupBySchema,
+  sum: uniqueNames(SUM_MAX).optional(),
 })
 
 const ownerLinesQuerySchema = z.strictObject({
@@ -396,8 +432,15 @@ const registerCountQuerySchema = z.strictObject({
   where: filterSchema.optional(),
   count: z.literal(true),
 })
+const registerGroupsQuerySchema = z.strictObject({
+  register: metadataRefSchema,
+  source: registerSourceSchema(metadataRefSchema),
+  where: filterSchema.optional(),
+  groupBy: groupBySchema,
+  sum: uniqueNames(SUM_MAX).optional(),
+})
 
-/** The eight forms of a read, in the order {@link queryFormSchema} expects. */
+/** The forms of a read, in the order {@link queryFormSchema} expects. */
 export type QueryForms = readonly [
   card: z.ZodType,
   list: z.ZodType,
@@ -407,19 +450,27 @@ export type QueryForms = readonly [
   sectionCount: z.ZodType,
   registerPage: z.ZodType,
   registerCount: z.ZodType,
+  groups: z.ZodType,
+  registerGroups: z.ZodType,
 ]
 
 /**
- * Форму обирає наявний ключ: `register` — форми регістра (`count` —
- * лічильник, інакше сторінка); `tabularSection` — форми ТЧ (`owner` — «ТЧ
- * власника», `count` — лічильник, інакше сторінка); `id` — картка, `count` —
+ * Форму обирає наявний ключ: `register` — форми регістра (`groupBy` — групи,
+ * `count` — лічильник, інакше сторінка); `groupBy` — групи об'єкта;
+ * `tabularSection` — форми ТЧ (`owner` — «ТЧ власника», `count` — лічильник,
+ * інакше сторінка); `id` — картка, `count` —
  * лічильник, інакше список. `register` перевіряється першим: `{ register, id }`
- * не картка, а форма регістра з зайвим ключем. Індекс — у порядку
- * {@link QueryForms}.
+ * не картка, а форма регістра з зайвим ключем. `groupBy` перемагає решту
+ * ключів: відмова тоді називає зайвим чужий ключ, а не відсутній
+ * `limit`. Індекс — у порядку {@link QueryForms}.
  */
-function formIndex(value: unknown): 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 {
+function formIndex(value: unknown): 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 {
   const query = objectAt(value) ?? {}
-  if ("register" in query) return "count" in query ? 7 : 6
+  if ("register" in query) {
+    if ("groupBy" in query) return 9
+    return "count" in query ? 7 : 6
+  }
+  if ("groupBy" in query) return 8
   if ("tabularSection" in query) {
     if ("owner" in query) return 3
     return "count" in query ? 5 : 4
@@ -429,7 +480,7 @@ function formIndex(value: unknown): 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 {
 }
 
 /**
- * A read query schema over its eight forms: the form is picked by its keys
+ * A read query schema over its forms: the form is picked by its keys
  * before parsing, so a refusal keeps its path. Shared by the logical and the
  * wire form of a read, so both pick a form by one rule.
  */
@@ -454,9 +505,14 @@ export function queryFormSchema<const F extends QueryForms>(forms: F) {
 
 /**
  * A server read (`docs/architecture/data-read.md` «Запит читання»): a card by
- * id (with its tabular sections), a page by filter tree, or a capped count; a
- * card and a page may include the rows of `Ref` targets. A tabular section is
- * read as the lines of one owner, a page or a count.
+ * id (with its tabular sections), a page by filter tree, a capped count, or
+ * groups with exact counts and sums; a card and a page may include the rows of
+ * `Ref` targets. A tabular section is read as the lines of one owner, a page or
+ * a count. Groups cover every row the user may see, in all their tenants: for
+ * one tenant `where` names the scope attribute, for a total per tenant
+ * `groupBy` does. Sums over register `movements` add the columns as they are,
+ * without the sign of the movement kind or `active`; a balance or a turnover
+ * comes from the virtual table.
  */
 export const readQuerySchema = queryFormSchema([
   cardQuerySchema,
@@ -467,6 +523,8 @@ export const readQuerySchema = queryFormSchema([
   sectionCountQuerySchema,
   registerPageQuerySchema,
   registerCountQuerySchema,
+  groupsQuerySchema,
+  registerGroupsQuerySchema,
 ])
 
 /** Every read form the server accepts: object forms and register forms. */
@@ -502,10 +560,31 @@ export interface ReadCount {
   capped?: true
 }
 
-export type ReadResult = ReadRows | ReadCount
+/**
+ * The groups of a read: one entry per distinct key of the grouped attributes,
+ * with the exact row count and the requested sums. The key is complete: an
+ * empty value is `null` and a group of its own. A sum of an `Integer`,
+ * `SmallInt` or `BigInt` attribute is a `bigint` (although an `Integer` value
+ * in a row is a `number`), a sum of a `Numeric` is a string, and a group
+ * without any non-empty value sums to `null`, not to zero. The server promises
+ * no order of the groups: the set is complete and the consumer sorts it.
+ */
+export interface ReadGroups {
+  groups: {
+    key: Record<string, unknown>
+    count: number
+    sum?: Record<string, bigint | string | null>
+  }[]
+}
 
-/** The result shape of a query: a count query counts, any other reads rows. */
-export type ReadResultOf<Q> = Q extends { count: true } ? ReadCount : ReadRows
+export type ReadResult = ReadRows | ReadCount | ReadGroups
+
+/** The result shape of a query: groups, a count, or rows for any other form. */
+export type ReadResultOf<Q> = Q extends { groupBy: unknown }
+  ? ReadGroups
+  : Q extends { count: true }
+    ? ReadCount
+    : ReadRows
 
 /**
  * Upper bound of parts in one `read` request (`docs/architecture/data-read.md`
@@ -571,16 +650,22 @@ export type KnownVersions = z.infer<typeof knownSchema>
 
 /**
  * Whether a read query form may carry `known`: a list or a card, without
- * `tabularSections`; `include` is allowed. A register form never carries it. Any other form is refused with
+ * `tabularSections`; `include` is allowed. A register form and a groups form
+ * never carry it. Any other form is refused with
  * `reason: "known-form"`.
  */
-// Маркер заміняє рядок шапки за ключем; ТЧ і лічильник ключа рядка не мають.
+// Маркер заміняє рядок шапки за ключем; ТЧ, лічильник і групи ключа рядка не
+// мають.
 // З `include` маркер несе колонки посилань, тож id цілей відомі. Форму
 // визначають ключі, як і `formIndex`.
 export function knownFormAllowed(query: object): boolean {
-  return !["tabularSection", "count", "tabularSections", "register"].some(
-    (key) => Object.hasOwn(query, key)
-  )
+  return ![
+    "tabularSection",
+    "count",
+    "tabularSections",
+    "register",
+    "groupBy",
+  ].some((key) => Object.hasOwn(query, key))
 }
 
 /**
@@ -621,9 +706,10 @@ export interface KnownMarker {
   copies?: Record<string, unknown>
 }
 
-/** The value of a query part: a count, or rows among which may be markers. */
+/** The value of a query part: a count, groups, or rows among which may be markers. */
 export type ReadQueryValue =
   | ReadCount
+  | ReadGroups
   | (Omit<ReadRows, "rows"> & {
       rows: Array<Record<string, unknown> | KnownMarker>
     })

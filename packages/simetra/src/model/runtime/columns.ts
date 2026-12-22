@@ -28,8 +28,11 @@ export interface ObjectColumns extends ColumnLists {
   tabularSections: ReadonlyMap<string, SectionColumnLists>
 }
 
-// Пара займає дві колонки: значення й тип цілі.
-const columnsOf = (attribute: CatalogEntryAttribute): string[] =>
+/**
+ * The physical columns of an attribute: a polymorphic pair takes two, its id
+ * column first and its type column after it.
+ */
+export const columnsOf = (attribute: CatalogEntryAttribute): string[] =>
   attribute.pair === undefined
     ? [attribute.column]
     : [attribute.column, attribute.pair.typeColumn]

@@ -628,7 +628,8 @@ export interface ValueCheckProps {
   minLength?: number
 }
 
-const NUMERIC_BOUND_TYPES: readonly LogicalType[] = [
+// Один перелік на межі значення й суму групи: там і там потрібна арифметика.
+export const NUMERIC_TYPES: readonly LogicalType[] = [
   "Integer",
   "SmallInt",
   "BigInt",
@@ -722,7 +723,7 @@ export function refineValueChecks(
       params: { rule },
     })
   const scalar = value.array !== true
-  const numeric = scalar && NUMERIC_BOUND_TYPES.includes(value.type)
+  const numeric = scalar && NUMERIC_TYPES.includes(value.type)
   const textual = scalar && (value.type === "String" || value.type === "Text")
 
   for (const key of [
@@ -832,7 +833,7 @@ export function defaultViolatesValueChecks(
   }
   if (
     value.array !== true &&
-    NUMERIC_BOUND_TYPES.includes(value.type) &&
+    NUMERIC_TYPES.includes(value.type) &&
     typeof defaultValue !== "boolean"
   ) {
     const below = (bound: number | string) =>

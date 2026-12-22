@@ -554,6 +554,13 @@ describe("fake server: register pages", () => {
     expect(await read(fake, page(over))).toMatchObject(tooLarge)
   })
 
+  it("refuses the groups of a register", async () => {
+    const groups: Query = { register: STOCK, source: "movements", groupBy: [] }
+    await expect(send(registerSetup(), groups)).rejects.toThrow(
+      "groups are not served"
+    )
+  })
+
   it("holds a register read and answers it at an earlier moment", async () => {
     const fake = registerSetup()
     fake.hold = (r) => r.register !== undefined
@@ -582,5 +589,23 @@ describe("fake server: register pages", () => {
     expect(await version()).toMatchObject({
       value: { registers: { [stock.id]: "changed" } },
     })
+  })
+})
+
+describe("fake server: groups of an object", () => {
+  it("are refused, as a count is", async () => {
+    const fake = createFakeSource({ objects: OBJECTS })
+    const send = (query: ServerReadQuery) => {
+      const mapped = readPartToWire(fake.index, { type: "query", query })
+      if (!mapped.ok) throw new Error("fixture: query does not map")
+      return fake.server.read([mapped.value])
+    }
+    const object = { kind: "Catalog", name: "Task" } as const
+    await expect(send({ object, groupBy: [] })).rejects.toThrow(
+      "groups are not served"
+    )
+    await expect(send({ object, count: true })).rejects.toThrow(
+      "counts are not served"
+    )
   })
 })

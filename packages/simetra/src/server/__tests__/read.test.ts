@@ -1348,3 +1348,190 @@ describe("prepareRead: the normalized search column", () => {
     expect(read({ object: SEARCHED, limit: 10 })).not.toContain("code_search")
   })
 })
+
+describe("groups of an object", () => {
+  const GROUPED = { kind: "Catalog" as const, name: "Grouped" }
+  const grouped = runtimeObjectSchema.parse({
+    ...sample,
+    id: "00000000-0000-4000-8000-000000000018",
+    name: "Grouped",
+    table: { schema: "public", name: "grouped" },
+    attributes: [
+      attributeOf("code"),
+      attributeOf("status"),
+      attributeOf("amount"),
+      attributeOf("big"),
+      { ...attributeOf("count"), pgType: "integer", castType: "integer" },
+      attributeOf("small"),
+      attributeOf("payload"),
+      attributeOf("bigs"),
+      SUBJECT,
+      lazy({ ...attributeOf("count"), name: "body", column: "body_col" }),
+    ],
+  })
+  const groupedCatalog = runtimeCatalogSchema.parse({
+    ...catalog,
+    objects: [grouped],
+  })
+  const FROM_GROUPED = `FROM "public"."grouped" t`
+  const by = (...names: string[]) => names.map((attribute) => ({ attribute }))
+  const prepare = (query: object, known?: unknown) =>
+    prepareRead(groupedCatalog, { object: GROUPED, ...query }, known)
+  const refusal = (path: string, reason?: string) => ({
+    error: {
+      code: "command.invalid",
+      path,
+      pathKind: "structural",
+      ...(reason === undefined ? {} : { reason }),
+      object: GROUPED,
+    },
+  })
+  const statement = (query: object) => {
+    const prepared = prepare(query)
+    if ("error" in prepared) return prepared
+    return prepared.plan.statement
+  }
+
+  it("groups by the raw columns, a pair by both, sums as text, one group past the limit", () => {
+    expect(
+      statement({
+        where,
+        groupBy: by("amount", "subject"),
+        sum: ["big", "amount"],
+      })
+    ).toEqual({
+      text:
+        `SELECT jsonb_build_object('amount_col', t."amount_col"::text,` +
+        ` 'subject_type', t."subject_type", 'subject_col', t."subject_col")::text AS key,` +
+        ` count(*) AS n, jsonb_build_object('big_col', sum(t."big_col")::text,` +
+        ` 'amount_col', sum(t."amount_col")::text)::text AS sum` +
+        ` ${FROM_GROUPED} WHERE t."code_col" = $1::text` +
+        ` GROUP BY t."amount_col", t."subject_col", t."subject_type" LIMIT $2`,
+      params: ["A", "1001"],
+    })
+  })
+
+  it("an empty groupBy is one total row: no GROUP BY, its key a literal", () => {
+    expect(statement({ groupBy: [] })).toEqual({
+      text: `SELECT '{}' AS key, count(*) AS n ${FROM_GROUPED} LIMIT $1`,
+      params: ["1001"],
+    })
+  })
+
+  it.each<[string, object, string, string?]>([
+    [
+      "a lazy attribute",
+      { groupBy: by("body") },
+      "groupBy.0.attribute",
+      "lazy",
+    ],
+    ["a Json attribute", { groupBy: by("payload") }, "groupBy.0.attribute"],
+    ["an array", { groupBy: by("code", "bigs") }, "groupBy.1.attribute"],
+    ["the key", { groupBy: by("ref") }, "groupBy.0.attribute"],
+    ["the version", { groupBy: by("version") }, "groupBy.0.attribute"],
+    ["an unknown name", { groupBy: by("nope") }, "groupBy.0.attribute"],
+    ["a lazy sum", { groupBy: [], sum: ["body"] }, "sum.0", "lazy"],
+    ["a sum of a String", { groupBy: [], sum: ["count", "code"] }, "sum.1"],
+    ["a sum of an array", { groupBy: [], sum: ["bigs"] }, "sum.0"],
+    ["a sum of the version", { groupBy: [], sum: ["version"] }, "sum.0"],
+    ["a sum of an unknown name", { groupBy: [], sum: ["nope"] }, "sum.0"],
+  ])("refuses %s before the database", (_, query, path, reason) => {
+    expect(prepare(query)).toEqual(refusal(path, reason))
+  })
+
+  it("refuses known with known-form", () => {
+    expect(
+      prepare(
+        { groupBy: [] },
+        { epoch: "a".repeat(64), keys: [], versions: [] }
+      )
+    ).toEqual(refusal("known", "known-form"))
+  })
+
+  const answer = (query: object, rows: Record<string, unknown>[]) => {
+    const prepared = prepare(query)
+    if ("error" in prepared) throw new Error(prepared.error.code)
+    return executeRead(
+      prepared.object,
+      prepared.plan,
+      () => Promise.resolve(rows),
+      null
+    )
+  }
+  const byStatus = { groupBy: by("status"), sum: ["big", "amount"] }
+  const group = (key: object, n: unknown, sum: object) => ({
+    key: JSON.stringify(key),
+    n,
+    sum: JSON.stringify(sum),
+  })
+
+  it("decodes keys and sums; the count of a group is not capped", async () => {
+    expect(
+      await answer(byStatus, [
+        group({ status_col: "open" }, "10001", {
+          big_col: "18446744073709551617",
+          amount_col: "1.50",
+        }),
+        group({ status_col: null }, "1", { big_col: null, amount_col: null }),
+      ])
+    ).toEqual({
+      groups: [
+        {
+          key: { status: "Open" },
+          count: 10_001,
+          sum: { big: 18446744073709551617n, amount: "1.50" },
+        },
+        {
+          key: { status: null },
+          count: 1,
+          sum: { big: null, amount: null },
+        },
+      ],
+    })
+  })
+
+  it("decodes the total of an empty set without sums", async () => {
+    expect(await answer({ groupBy: [] }, [{ key: "{}", n: "0" }])).toEqual({
+      groups: [{ key: {}, count: 0 }],
+    })
+  })
+
+  it.each<[string, Record<string, unknown>, string]>([
+    [
+      "an unknown enumeration label",
+      group({ status_col: "archived" }, "1", { big_col: "1", amount_col: "1" }),
+      "malformed wire value in status_col",
+    ],
+    [
+      "a NaN sum",
+      group({ status_col: "open" }, "1", { big_col: "1", amount_col: "NaN" }),
+      "malformed wire value in amount_col",
+    ],
+    [
+      "a count that is not an integer",
+      group({ status_col: "open" }, null, { big_col: "1", amount_col: "1" }),
+      "command.internal",
+    ],
+    [
+      "a missing key column",
+      group({}, "1", { big_col: "1", amount_col: "1" }),
+      "malformed wire value in status_col",
+    ],
+  ])("throws on %s", async (_, row, message) => {
+    await expect(answer(byStatus, [row])).rejects.toThrow(message)
+  })
+
+  it("1 000 groups pass whole, one more is too-many-groups", async () => {
+    const rows = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        key: JSON.stringify({ code_col: `c${i}` }),
+        n: "1",
+      }))
+    const query = { groupBy: by("code") }
+    const full = (await answer(query, rows(1000))) as { groups: unknown[] }
+    expect(full.groups).toHaveLength(1000)
+    expect(await answer(query, rows(1001))).toEqual(
+      refusal("groupBy", "too-many-groups")
+    )
+  })
+})
