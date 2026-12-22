@@ -1009,6 +1009,7 @@ export function scopeRootCarrier(): Layer {
 const REGION_NOTES_FILE =
   "information-registers/RegionNotes/RegionNotes.meta.json"
 export const REGION_NOTES_TABLE = "region_notes"
+export const REGION_NOTES_ID = uuid(6730)
 export const REGION_WRITER_ID = uuid(6733)
 export const RATE_TABLE = "rate"
 
@@ -1021,7 +1022,7 @@ export const RATE_TABLE = "rate"
 export function writableRegister(): Layer {
   return {
     [REGION_NOTES_FILE]: {
-      id: uuid(6730),
+      id: REGION_NOTES_ID,
       kind: "InformationRegister",
       name: "RegionNotes",
       physicalName: REGION_NOTES_TABLE,

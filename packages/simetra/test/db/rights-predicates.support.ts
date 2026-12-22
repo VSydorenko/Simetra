@@ -17,6 +17,7 @@ import {
   ORG_MEMBER_ROLE_ID,
   PROJECT_LEAD_ID,
   REGION_DIMENSION_ID,
+  REGION_NOTES_ID,
   REGION_NOTES_TABLE,
   REGION_WRITER_ID,
   ROLE_FILE,
@@ -66,7 +67,6 @@ const HOURS_REGION_READER_ID = uuid(9713)
 const SHARED_STOCK_READER_ID = uuid(9714)
 const STOCKTAKE_ID = uuid(9730)
 const SHARED_STOCK_ID = uuid(9731)
-const REGION_NOTES_ID = uuid(6730)
 
 const HOURS_REF = { kind: "AccumulationRegister", name: "TaskHours" }
 const SHARED_STOCK_REF = { kind: "AccumulationRegister", name: "SharedStock" }
