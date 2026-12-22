@@ -10,6 +10,7 @@ import {
   isMovementQuery,
   kindKeyColumns,
   loadPlpgsqlParser,
+  type PolicyFunction,
   metadataRights,
   sortDiagnostics,
   platformInstall,
@@ -55,6 +56,7 @@ import {
 } from "./identity"
 import {
   declareFunctions,
+  lostExecute,
   type DeclareInput,
   kindsByLabel,
   type KindsByLabel,
@@ -807,13 +809,25 @@ export async function reverseGenerate(
   // зламаний, сюди не йде — він закрив би стадію 3, і з нею розпізнавання.
   // Стадію SQL чернетки рахує лише перша definer-функція і лише коли в теці є
   // політика: без неї функції політики немає
+  const policyEntry = (
+    identity: string,
+    {
+      purposes,
+      externalRoles,
+    }: Pick<PolicyFunction, "purposes" | "externalRoles">,
+    refused = false
+  ) => [identity, { purposes, externalRoles, refused }] as const
   let policies: ReturnType<DeclareInput["policyFunctions"]> | undefined
   const policyFunctions = () =>
     (policies ??= appUnits.some((u) => u.class === "policy")
       ? formPolicies(
           new Map([...draft().files].filter(([path]) => path !== SQL_DEBT_FILE))
         ).then(
-          (found) => new Map(found.functions.map((p) => [p.unit.identity, p]))
+          (found) =>
+            new Map([
+              ...found.functions.map((p) => policyEntry(p.unit.identity, p)),
+              ...found.refused.map((p) => policyEntry(p.identity, p, true)),
+            ])
         )
       : Promise.resolve(new Map()))
   const declared = await declareFunctions({
@@ -853,6 +867,13 @@ export async function reverseGenerate(
   diagnostics.push(...completed.diagnostics, ...compiled.diagnostics)
   if (compiled.model !== undefined)
     diagnostics.push(
+      ...lostExecute({
+        facts: o.executeFacts,
+        units: appUnits,
+        compiled: compiled.model.sqlUnits,
+        pending: declared.pending,
+        parse: o.parse,
+      }),
       ...sequenceDiagnostics(
         compiled.model,
         tables.filter((t) => tableNames.has(qualified(t.schema, t.name)))

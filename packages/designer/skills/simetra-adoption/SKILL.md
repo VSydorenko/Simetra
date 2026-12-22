@@ -133,6 +133,11 @@ not express through metadata (CustomTable and PgEnum modules, shared
   of the policy. The login and `CONNECT` are an operator step. The forms and the
   trust level of such a login: the external-writer document in the `docs` folder
   of the app.
+- Grant such a login from `sql/`, never by a script after `apply`: a grant the
+  files do not declare is drift, the next apply revokes it, and a promotion
+  refuses until the database equals the files (`plan.promotion-drift`). Before
+  you `promote` a table, move its direct writers to commands: a declared write
+  grant stops `promote` with `promote.write-path`.
 - Debt is not a free pass. A function with DDL, a non-literal `EXECUTE`
   (partition maintenance, statistics through `EXECUTE format(…)`), a call of
   a function that executes SQL text, or a body in another language fails

@@ -741,7 +741,7 @@ describe.concurrent("executePlan", () => {
             ]),
       ]
       const record: PromotionRecord = {
-        format: 1,
+        format: 2,
         base: "0".repeat(64),
         result: "1".repeat(64),
         objectId: OBJECT_ID,
@@ -2618,7 +2618,7 @@ describe.concurrent("executePlan", () => {
       insert into app.pt values (1, 'a', 10), (2, null, 20), (3, 'n', 30);`
 
     const RECORD: PromotionRecord = {
-      format: 1,
+      format: 2,
       base: "0".repeat(64),
       result: "1".repeat(64),
       objectId: OBJECT_ID,

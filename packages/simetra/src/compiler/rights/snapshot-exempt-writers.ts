@@ -93,7 +93,7 @@ export function snapshotExemptWriters(
   }
   for (const { unit, table, detail } of defaultPrivilegeTables(
     defaultPrivilegeFacts(units),
-    roles,
+    (role) => roles.has(role),
     tables
   ))
     report(unit, {

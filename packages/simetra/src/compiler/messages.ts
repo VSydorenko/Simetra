@@ -2053,8 +2053,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Функція ${p.function} у рядку ${p.line} — SECURITY DEFINER, і ${p.roles} може її виконати, але перевірки викликача ніщо не називає`,
     hint: {
-      en: "A SECURITY DEFINER function runs as its owner, who bypasses row level security, so a role of the API that can execute it acts past the rights. Such a function is refused in any .sql file, SQL debt included, until it takes a platform form or names the check of its caller: link it to a scope kind as its set function (or to an access dimension as its values function), or declare its signature in the .functions.json next to its .sql, with the caller user and a check. A check names an object with a rights contract, and a CustomTable has none: make a function over adopted tables SECURITY INVOKER where the grants and policies of the caller are enough, or promote the table first. Otherwise make it SECURITY INVOKER, revoke EXECUTE from PUBLIC, from each API role and from the command role (a named grant to an external role alone is allowed, with a warning), or write the operation as a command or a TypeScript hook.",
-      uk: "Функція SECURITY DEFINER виконується від свого власника, який обходить захист рядків, тож роль API, що може її виконати, діє повз права. Така функція відхиляється в будь-якому файлі .sql, борг включно, доки не набуде форми платформи чи не назве перевірку викликача: зв'яжіть її з видом скоупу як функцію множини (чи з виміром доступу як функцію значень) або задекларуйте її сигнатуру в .functions.json поруч із .sql, з викликачем user і check. Перевірка називає об'єкт із контрактом прав, а CustomTable його не має: функцію над прийнятими таблицями зробіть SECURITY INVOKER, де вистачає грантів і політик викликача, або спершу промотуйте таблицю. Інакше зробіть її SECURITY INVOKER, відкличте EXECUTE від PUBLIC, від кожної ролі API і від ролі команд (поіменний грант лише зовнішній ролі дозволено, з попередженням) або запишіть операцію командою чи TypeScript-хуком.",
+      en: "A SECURITY DEFINER function runs as its owner, who bypasses row level security, so a role of the API that can execute it acts past the rights. Such a function is refused in any .sql file, SQL debt included, until it takes a platform form or names the check of its caller: link it to a scope kind as its set function (or to an access dimension as its values function), or declare its signature in the .functions.json next to its .sql, with the caller user and a check. A check names an object with a rights contract, and a CustomTable has none: make a function over adopted tables SECURITY INVOKER where the grants and policies of the caller are enough, or promote the table first. Otherwise make it SECURITY INVOKER, revoke EXECUTE from PUBLIC, from each API role, from the command role and from any other platform, provider or predefined role the grant names (a named grant to an external role alone is allowed, with a warning), or write the operation as a command or a TypeScript hook.",
+      uk: "Функція SECURITY DEFINER виконується від свого власника, який обходить захист рядків, тож роль API, що може її виконати, діє повз права. Така функція відхиляється в будь-якому файлі .sql, борг включно, доки не набуде форми платформи чи не назве перевірку викликача: зв'яжіть її з видом скоупу як функцію множини (чи з виміром доступу як функцію значень) або задекларуйте її сигнатуру в .functions.json поруч із .sql, з викликачем user і check. Перевірка називає об'єкт із контрактом прав, а CustomTable його не має: функцію над прийнятими таблицями зробіть SECURITY INVOKER, де вистачає грантів і політик викликача, або спершу промотуйте таблицю. Інакше зробіть її SECURITY INVOKER, відкличте EXECUTE від PUBLIC, від кожної ролі API, від ролі команд і від кожної іншої ролі платформи, провайдера чи передвизначеної ролі, яку називає грант (поіменний грант лише зовнішній ролі дозволено, з попередженням) або запишіть операцію командою чи TypeScript-хуком.",
     },
   },
   "sql.policy-helper-correlated": {
@@ -5039,12 +5039,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "promote.write-path": {
     en: (p) =>
-      `${p.table} is writable through the API (${p.detail}), and the write path after promotion is an open question`,
+      `${p.writers} can write ${p.table} directly (${p.detail}; ${p.identity} at line ${p.line}), and the promotion would take that away`,
     uk: (p) =>
-      `${p.table} доступна на запис через API (${p.detail}), а шлях запису після промоції — відкрите питання`,
+      `${p.writers} може писати ${p.table} напряму (${p.detail}; ${p.identity} у рядку ${p.line}), а промоція це право забрала б`,
     hint: {
-      en: 'Revoke the write privilege or drop the write policy before promoting; see the open question "Write path after promotion" in the promotion spec.',
-      uk: "Відкличте привілей запису чи зніміть політику запису перед промоцією; див. відкрите питання «Шлях запису після промоції» у спеці промоції.",
+      en: "Only commands write a table of a kind. Move the writer to commands of the object first, then remove the privilege from the named statement and promote (for ALTER DEFAULT PRIVILEGES remove the statement or narrow it to SELECT, whatever role FOR ROLE names); or keep the table a CustomTable while something writes it directly. Reading does not stop the promotion.",
+      uk: "Таблицю виду пишуть лише команди. Спершу переведіть письменника на команди об'єкта, потім приберіть привілей із названого оператора й промотуйте (ALTER DEFAULT PRIVILEGES приберіть чи звузьте до SELECT, хоч би яку роль називав FOR ROLE); або лишіть таблицю CustomTable, доки хтось пише її напряму. Читання промоції не зупиняє.",
     },
   },
   "promote.debt-writes-table": {
@@ -6291,8 +6291,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `The promotion record ${p.file} is not valid: ${p.detail}`,
     uk: (p) => `Запис промоції ${p.file} невалідний: ${p.detail}`,
     hint: {
-      en: "No plan was written. A record is never repaired by guessing; restore the file written by promote, or promote again on the state before the promotion.",
-      uk: "План не записано. Запис ніколи не виправляється вгадуванням; відновіть файл, записаний promote, або повторіть промоцію на стані до неї.",
+      en: "No plan was written. A record is never repaired by guessing; restore the file written by promote. A record of an older format: when that promotion is already applied on every target, delete the file, because the database keeps the applied promotions; otherwise promote again on the state before the promotion.",
+      uk: "План не записано. Запис ніколи не виправляється вгадуванням; відновіть файл, записаний promote. Запис старого формату: якщо цю промоцію вже застосовано на кожній цілі, видаліть файл, бо застосовані промоції пам'ятає база; інакше повторіть promote на стані до промоції.",
     },
   },
   "plan.promotion-base": {
@@ -6303,6 +6303,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "No plan was written. A promotion is applied exactly on the state it was made from: apply the commit before the promotion first, then plan the promotion.",
       uk: "План не записано. Промоція застосовується рівно на стані, з якого її зроблено: спершу застосуйте коміт до промоції, потім сплануйте промоцію.",
+    },
+  },
+  "plan.promotion-drift": {
+    en: (p) =>
+      p.cause === "unverified"
+        ? `The promotion ${p.file} needs a target equal to the state recorded at the last apply, and this platform version cannot compare the two catalog fingerprints`
+        : `The promotion ${p.file} needs a target equal to the state recorded at the last apply, and the target differs${p.objects === "" ? "" : `: ${p.objects}${Number(p.omitted) > 0 ? ` and ${p.omitted} more (grants are listed first)` : ""}`}${p.sections === "" ? "" : `; catalog fingerprint sections: ${p.sections}`}${p.roles === "" ? "" : `; the differing grants name ${p.roles}`}${p.elsewhere === "yes" ? "; none of these objects belongs to the promoted tables: the whole database must match, not only them" : ""}`,
+    uk: (p) =>
+      p.cause === "unverified"
+        ? `Промоція ${p.file} вимагає цілі, рівної стану останнього застосування, а ця версія платформи не може порівняти два відбитки каталогу`
+        : `Промоція ${p.file} вимагає цілі, рівної стану останнього застосування, а ціль відрізняється${p.objects === "" ? "" : `: ${p.objects}${Number(p.omitted) > 0 ? ` і ще ${p.omitted} (гранти названо першими)` : ""}`}${p.sections === "" ? "" : `; секції відбитка каталогу: ${p.sections}`}${p.roles === "" ? "" : `; гранти, що розійшлися, називають ${p.roles}`}${p.elsewhere === "yes" ? "; жоден із цих об'єктів не належить до таблиць промоції: збігатися має вся база, а не лише вони" : ""}`,
+    hint: {
+      en: (p) =>
+        p.cause === "unverified"
+          ? "No plan was written. Apply the commit before the promotion with this platform version first, then plan the promotion."
+          : "No plan was written. The promotion judges who writes a table from the files, so the database must equal them; no permission opens it. Apply the commit before the promotion first. That apply REVOKES every grant the files do not declare, so move its writer to commands before it. To keep a grant, declare it in sql/ and apply that; a write grant on a promoted table then stops promote with the role, the file and the line.",
+      uk: (p) =>
+        p.cause === "unverified"
+          ? "План не записано. Спершу застосуйте цією версією платформи коміт до промоції, потім сплануйте промоцію."
+          : "План не записано. Промоція судить письменника таблиці за файлами, тож база мусить їм дорівнювати; жоден дозвіл її не відкриває. Спершу застосуйте коміт до промоції. Це застосування ВІДКЛИЧЕ кожен грант, якого немає у файлах, тож до нього переведіть письменника на команди. Щоб зберегти грант, оголосіть його в sql/ і застосуйте; грант запису на таблицю промоції тоді зупинить promote з роллю, файлом і рядком.",
     },
   },
   "plan.promotion-record-mismatch": {
@@ -6359,23 +6379,25 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? `The promotion record ${p.file} translates kind labels, which plans do not support yet`
           : p.reason === "sequenceSchema"
             ? `Column ${p.column} of ${p.table} in the promotion ${p.file} depends on the sequence ${p.sequence} outside the table's schema, so the plan would recreate the sequence and reset its counter`
-            : p.reason === "dataStepTable"
-              ? p.detail === "rule"
-                ? `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has an UPDATE rewrite rule, which would run other statements beside or instead of the update of the data steps, so the write could not prove the rows it wrote`
-                : `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has inheritance children or is partitioned, so one update and its preservation measure would cover different rows`
-              : p.reason === "dataStepType"
-                ? p.detail === "oldType"
-                  ? `Data step ${p.step} in the promotion ${p.file} fills ${p.column} of ${p.table}, whose type also changes, and the old type ${p.type} is not an unbounded string type, so the value written before the change could be rounded silently`
-                  : p.detail === "cast"
-                    ? `The value of data step ${p.step} in the promotion ${p.file} cannot be cast to ${p.type}, the type of ${p.column} of ${p.table} at the write`
-                    : p.detail === "unparsed"
-                      ? `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which the plan cannot name as a schema and a type, so it cannot check that the type exists on the target`
-                      : `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which ${p.detail === "changed" ? `step ${p.by} of the plan creates, changes or drops` : p.detail === "unproven" ? `step ${p.by} of the plan uses in a statement whose object the plan cannot determine, so the plan cannot prove it unchanged` : "does not exist on the target before the plan"}, while the data steps run before the engine steps`
-                : p.reason === "dataStepKey"
-                  ? `Data step ${p.step} in the promotion ${p.file} addresses rows of ${p.table} by ${p.key}, which ${p.detail === "notPrimaryKey" ? "is not the single-column primary key of the table" : p.detail === "retired" ? "is retired" : p.detail === "fillTarget" ? "is itself a fill target" : "changes its type"}`
-                  : p.reason === "dataStepReferenced"
-                    ? `Data step ${p.step} in the promotion ${p.file} changes ${p.column} of ${p.table}, which a foreign key references with ON UPDATE CASCADE, SET NULL or SET DEFAULT, so rows of other tables would change outside the preservation proof`
-                    : `Table ${p.table} of the promotion ${p.file} has no primary key, so the plan cannot prove that rows keep their values`,
+            : p.reason === "descendants"
+              ? `Table ${p.table} of the promotion ${p.file} ${p.children === "" ? "is partitioned" : `has inheritance children or partitions (${p.children})`}, so reading the table of the kind would return rows that commands do not write`
+              : p.reason === "dataStepTable"
+                ? p.detail === "rule"
+                  ? `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has an UPDATE rewrite rule, which would run other statements beside or instead of the update of the data steps, so the write could not prove the rows it wrote`
+                  : `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has inheritance children or is partitioned, so one update and its preservation measure would cover different rows`
+                : p.reason === "dataStepType"
+                  ? p.detail === "oldType"
+                    ? `Data step ${p.step} in the promotion ${p.file} fills ${p.column} of ${p.table}, whose type also changes, and the old type ${p.type} is not an unbounded string type, so the value written before the change could be rounded silently`
+                    : p.detail === "cast"
+                      ? `The value of data step ${p.step} in the promotion ${p.file} cannot be cast to ${p.type}, the type of ${p.column} of ${p.table} at the write`
+                      : p.detail === "unparsed"
+                        ? `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which the plan cannot name as a schema and a type, so it cannot check that the type exists on the target`
+                        : `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which ${p.detail === "changed" ? `step ${p.by} of the plan creates, changes or drops` : p.detail === "unproven" ? `step ${p.by} of the plan uses in a statement whose object the plan cannot determine, so the plan cannot prove it unchanged` : "does not exist on the target before the plan"}, while the data steps run before the engine steps`
+                  : p.reason === "dataStepKey"
+                    ? `Data step ${p.step} in the promotion ${p.file} addresses rows of ${p.table} by ${p.key}, which ${p.detail === "notPrimaryKey" ? "is not the single-column primary key of the table" : p.detail === "retired" ? "is retired" : p.detail === "fillTarget" ? "is itself a fill target" : "changes its type"}`
+                    : p.reason === "dataStepReferenced"
+                      ? `Data step ${p.step} in the promotion ${p.file} changes ${p.column} of ${p.table}, which a foreign key references with ON UPDATE CASCADE, SET NULL or SET DEFAULT, so rows of other tables would change outside the preservation proof`
+                      : `Table ${p.table} of the promotion ${p.file} has no primary key, so the plan cannot prove that rows keep their values`,
     uk: (p) =>
       p.write === "backfill"
         ? p.reason === "dataStepTable"
@@ -6387,23 +6409,25 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? `Запис промоції ${p.file} перекладає мітки виду, а план їх ще не підтримує`
           : p.reason === "sequenceSchema"
             ? `Колонка ${p.column} таблиці ${p.table} промоції ${p.file} залежить від послідовності ${p.sequence} поза схемою таблиці, тож план перестворив би послідовність і скинув би її лічильник`
-            : p.reason === "dataStepTable"
-              ? p.detail === "rule"
-                ? `Таблиця ${p.table} кроку даних ${p.step} промоції ${p.file} має правило перезапису UPDATE, яке виконало б інші оператори поряд з оновленням кроків даних чи замість нього, тож запис не довів би записані рядки`
-                : `Таблиця ${p.table} кроку даних ${p.step} промоції ${p.file} має нащадків за успадкуванням чи партиціонована, тож один запис і його замір збереження охопили б різні рядки`
-              : p.reason === "dataStepType"
-                ? p.detail === "oldType"
-                  ? `Крок даних ${p.step} промоції ${p.file} заповнює ${p.column} таблиці ${p.table}, тип якої теж змінюється, а старий тип ${p.type} — не рядковий тип без межі, тож значення, записане до зміни, могло б мовчки округлитися`
-                  : p.detail === "cast"
-                    ? `Значення кроку даних ${p.step} промоції ${p.file} не приводиться до ${p.type} — типу ${p.column} таблиці ${p.table} на момент запису`
-                    : p.detail === "unparsed"
-                      ? `Крок даних ${p.step} промоції ${p.file} пише ${p.column} таблиці ${p.table} у типі ${p.type}, якого план не називає схемою й типом, тож не перевірить, що тип є на цілі`
-                      : `Крок даних ${p.step} промоції ${p.file} пише ${p.column} таблиці ${p.table} у типі ${p.type}, який ${p.detail === "changed" ? `крок плану ${p.by} створює, змінює чи знищує` : p.detail === "unproven" ? `крок плану ${p.by} вживає в операторі, предмета якого план не визначає, тож план не доведе, що тип не зміниться` : "відсутній на цілі до плану"}, а кроки даних ідуть до кроків двигуна`
-                : p.reason === "dataStepKey"
-                  ? `Крок даних ${p.step} промоції ${p.file} адресує рядки ${p.table} за ${p.key}, який ${p.detail === "notPrimaryKey" ? "не є одноколонковим первинним ключем таблиці" : p.detail === "retired" ? "виводиться з ужитку" : p.detail === "fillTarget" ? "сам є ціллю fill" : "змінює тип"}`
-                  : p.reason === "dataStepReferenced"
-                    ? `Крок даних ${p.step} промоції ${p.file} змінює ${p.column} таблиці ${p.table}, на яку посилається зовнішній ключ з ON UPDATE CASCADE, SET NULL чи SET DEFAULT, тож рядки інших таблиць змінилися б поза доказом збереження`
-                    : `Таблиця ${p.table} промоції ${p.file} не має первинного ключа, тож план не доведе, що рядки зберегли значення`,
+            : p.reason === "descendants"
+              ? `Таблиця ${p.table} промоції ${p.file} ${p.children === "" ? "партиціонована" : `має нащадків за успадкуванням чи партиції (${p.children})`}, тож читання таблиці виду повертало б рядки, яких команди не пишуть`
+              : p.reason === "dataStepTable"
+                ? p.detail === "rule"
+                  ? `Таблиця ${p.table} кроку даних ${p.step} промоції ${p.file} має правило перезапису UPDATE, яке виконало б інші оператори поряд з оновленням кроків даних чи замість нього, тож запис не довів би записані рядки`
+                  : `Таблиця ${p.table} кроку даних ${p.step} промоції ${p.file} має нащадків за успадкуванням чи партиціонована, тож один запис і його замір збереження охопили б різні рядки`
+                : p.reason === "dataStepType"
+                  ? p.detail === "oldType"
+                    ? `Крок даних ${p.step} промоції ${p.file} заповнює ${p.column} таблиці ${p.table}, тип якої теж змінюється, а старий тип ${p.type} — не рядковий тип без межі, тож значення, записане до зміни, могло б мовчки округлитися`
+                    : p.detail === "cast"
+                      ? `Значення кроку даних ${p.step} промоції ${p.file} не приводиться до ${p.type} — типу ${p.column} таблиці ${p.table} на момент запису`
+                      : p.detail === "unparsed"
+                        ? `Крок даних ${p.step} промоції ${p.file} пише ${p.column} таблиці ${p.table} у типі ${p.type}, якого план не називає схемою й типом, тож не перевірить, що тип є на цілі`
+                        : `Крок даних ${p.step} промоції ${p.file} пише ${p.column} таблиці ${p.table} у типі ${p.type}, який ${p.detail === "changed" ? `крок плану ${p.by} створює, змінює чи знищує` : p.detail === "unproven" ? `крок плану ${p.by} вживає в операторі, предмета якого план не визначає, тож план не доведе, що тип не зміниться` : "відсутній на цілі до плану"}, а кроки даних ідуть до кроків двигуна`
+                  : p.reason === "dataStepKey"
+                    ? `Крок даних ${p.step} промоції ${p.file} адресує рядки ${p.table} за ${p.key}, який ${p.detail === "notPrimaryKey" ? "не є одноколонковим первинним ключем таблиці" : p.detail === "retired" ? "виводиться з ужитку" : p.detail === "fillTarget" ? "сам є ціллю fill" : "змінює тип"}`
+                    : p.reason === "dataStepReferenced"
+                      ? `Крок даних ${p.step} промоції ${p.file} змінює ${p.column} таблиці ${p.table}, на яку посилається зовнішній ключ з ON UPDATE CASCADE, SET NULL чи SET DEFAULT, тож рядки інших таблиць змінилися б поза доказом збереження`
+                      : `Таблиця ${p.table} промоції ${p.file} не має первинного ключа, тож план не доведе, що рядки зберегли значення`,
     hint: {
       en: (p) =>
         p.write === "backfill"
@@ -6414,21 +6438,23 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             : "No plan was written. Drop the cascading update of the referencing foreign key, or fill the NULL values before applying."
           : p.reason === "sequenceSchema"
             ? "No plan was written. Move the sequence into the schema of the table or remove the dependency before promoting."
-            : p.reason === "dataStepTable"
-              ? p.detail === "rule"
-                ? "No plan was written. Drop the UPDATE rule of the table before promoting, or promote this table without data steps."
-                : "No plan was written. Promote this table without data steps."
-              : p.reason === "dataStepType"
-                ? p.detail === "cast"
-                  ? "No plan was written. Cast the fill expression explicitly to the type of the column."
-                  : p.detail === "unparsed"
-                    ? "No plan was written. Give the column a type the plan can name: a type name, optionally qualified with its schema, with modifiers or array bounds if needed; or promote without a data step on this column."
-                    : "No plan was written. Apply the change of the type first (a plan of its own), then promote."
-                : p.reason === "dataStepKey"
-                  ? "No plan was written. A data step addresses rows by the single-column primary key of the table, which keeps its name meaning and type through the promotion."
-                  : p.reason === "dataStepReferenced"
-                    ? "No plan was written. Drop the cascading update of the referencing foreign key, or promote without a step on this column."
-                    : "No plan was written. Promote without this part, or wait for the platform version that supports it; a table needs a primary key before it is promoted.",
+            : p.reason === "descendants"
+              ? "No plan was written. A table of a kind stands alone. As the owner of each child run ALTER TABLE <child> NO INHERIT <table> (ALTER TABLE <table> DETACH PARTITION <child> for a partition), or keep the table a CustomTable; a partitioned table cannot be promoted."
+              : p.reason === "dataStepTable"
+                ? p.detail === "rule"
+                  ? "No plan was written. Drop the UPDATE rule of the table before promoting, or promote this table without data steps."
+                  : "No plan was written. Promote this table without data steps."
+                : p.reason === "dataStepType"
+                  ? p.detail === "cast"
+                    ? "No plan was written. Cast the fill expression explicitly to the type of the column."
+                    : p.detail === "unparsed"
+                      ? "No plan was written. Give the column a type the plan can name: a type name, optionally qualified with its schema, with modifiers or array bounds if needed; or promote without a data step on this column."
+                      : "No plan was written. Apply the change of the type first (a plan of its own), then promote."
+                  : p.reason === "dataStepKey"
+                    ? "No plan was written. A data step addresses rows by the single-column primary key of the table, which keeps its name meaning and type through the promotion."
+                    : p.reason === "dataStepReferenced"
+                      ? "No plan was written. Drop the cascading update of the referencing foreign key, or promote without a step on this column."
+                      : "No plan was written. Promote without this part, or wait for the platform version that supports it; a table needs a primary key before it is promoted.",
       uk: (p) =>
         p.write === "backfill"
           ? p.reason === "dataStepTable"
@@ -6438,21 +6464,23 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             : "План не записано. Зніміть каскадне оновлення зовнішнього ключа, що посилається, або заповніть значення NULL до застосування."
           : p.reason === "sequenceSchema"
             ? "План не записано. Перенесіть послідовність у схему таблиці або зніміть залежність перед промоцією."
-            : p.reason === "dataStepTable"
-              ? p.detail === "rule"
-                ? "План не записано. Зніміть правило UPDATE таблиці перед промоцією або промотуйте цю таблицю без кроків даних."
-                : "План не записано. Промотуйте цю таблицю без кроків даних."
-              : p.reason === "dataStepType"
-                ? p.detail === "cast"
-                  ? "План не записано. Приведіть вираз fill явно до типу колонки."
-                  : p.detail === "unparsed"
-                    ? "План не записано. Дайте колонці тип, який план може назвати: ім'я типу, за потреби кваліфіковане схемою, з модифікаторами чи межами масиву, коли треба; або промотуйте без кроку даних на цю колонку."
-                    : "План не записано. Спершу застосуйте зміну типу окремим планом, потім промотуйте."
-                : p.reason === "dataStepKey"
-                  ? "План не записано. Крок даних адресує рядки одноколонковим первинним ключем таблиці, який зберігає зміст і тип через промоцію."
-                  : p.reason === "dataStepReferenced"
-                    ? "План не записано. Зніміть каскадне оновлення зовнішнього ключа, що посилається, або промотуйте без кроку на цю колонку."
-                    : "План не записано. Промотуйте без цієї частини або дочекайтеся версії платформи, що її підтримує; таблиці потрібен первинний ключ до промоції.",
+            : p.reason === "descendants"
+              ? "План не записано. Таблиця виду стоїть сама. Від власника кожного нащадка виконайте ALTER TABLE <нащадок> NO INHERIT <таблиця> (для партиції — ALTER TABLE <таблиця> DETACH PARTITION <партиція>) або лишіть таблицю CustomTable; партиціоновану таблицю промотувати не можна."
+              : p.reason === "dataStepTable"
+                ? p.detail === "rule"
+                  ? "План не записано. Зніміть правило UPDATE таблиці перед промоцією або промотуйте цю таблицю без кроків даних."
+                  : "План не записано. Промотуйте цю таблицю без кроків даних."
+                : p.reason === "dataStepType"
+                  ? p.detail === "cast"
+                    ? "План не записано. Приведіть вираз fill явно до типу колонки."
+                    : p.detail === "unparsed"
+                      ? "План не записано. Дайте колонці тип, який план може назвати: ім'я типу, за потреби кваліфіковане схемою, з модифікаторами чи межами масиву, коли треба; або промотуйте без кроку даних на цю колонку."
+                      : "План не записано. Спершу застосуйте зміну типу окремим планом, потім промотуйте."
+                  : p.reason === "dataStepKey"
+                    ? "План не записано. Крок даних адресує рядки одноколонковим первинним ключем таблиці, який зберігає зміст і тип через промоцію."
+                    : p.reason === "dataStepReferenced"
+                      ? "План не записано. Зніміть каскадне оновлення зовнішнього ключа, що посилається, або промотуйте без кроку на цю колонку."
+                      : "План не записано. Промотуйте без цієї частини або дочекайтеся версії платформи, що її підтримує; таблиці потрібен первинний ключ до промоції.",
     },
   },
   "plan.promotion-applied": {
@@ -6513,16 +6541,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "No plan was written. The class property means the kind recreates the adopted element equivalently on the same table: the same columns, expression, predicate, NULLS NOT DISTINCT and deferrability. The record, a later metadata change or a hand edit broke that. Give the element the class removed in promote (it then needs the remove: permission) or make the kind recreate it equivalently.",
       uk: "План не записано. Клас property означає, що вид відтворює прийнятий елемент еквівалентно на тій самій таблиці: ті самі колонки, вираз, предикат, NULLS NOT DISTINCT і відкладеність. Запис, пізніша зміна метаданих чи ручна правка це порушили. Дайте елементу клас removed у promote (тоді потрібен дозвіл remove:) або зробіть так, щоб вид відтворював його еквівалентно.",
-    },
-  },
-  "plan.write-path": {
-    en: (p) =>
-      `The adopted tables ${p.table} of the promotion are writable through the API on the target (${p.detail}), and the write path after promotion is an open question`,
-    uk: (p) =>
-      `Прийняті таблиці ${p.table} промоції доступні на запис через API на цілі (${p.detail}), а шлях запису після промоції — відкрите питання`,
-    hint: {
-      en: 'No plan was written. Revoke the write privileges, default privileges or write policies on the target and plan again; see the open question "Write path after promotion" in the promotion spec.',
-      uk: "План не записано. Відкличте привілеї запису, типові привілеї чи політики запису на цілі й побудуйте план знову; див. відкрите питання «Шлях запису після промоції» у спеці промоції.",
     },
   },
   "plan.provider-trigger-taken": {
@@ -7159,12 +7177,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "introspect.definer-foreign-grant": {
     en: (p) =>
-      `${p.function}: EXECUTE for ${p.role} cannot be a caller (${p.reason})`,
+      `${p.function}: the folder does not reproduce EXECUTE of ${p.role} (${p.reason})`,
     uk: (p) =>
-      `${p.function}: EXECUTE для ${p.role} не може бути викликачем (${p.reason})`,
+      `${p.function}: тека не відтворює EXECUTE ролі ${p.role} (${p.reason})`,
     hint: {
-      en: "The ACL of a declared function belongs to the platform, and membership of such a role in an API role would bypass the caller check. Revoke the grant in the database, or describe the access through callers.",
-      uk: "ACL задекларованої функції належить платформі, а членство такої ролі в ролі API обійшло б перевірку викликачів. Приберіть грант у базі або опишіть доступ викликачами.",
+      en: "Introspection writes nothing while the folder would silently take a privilege away. If the privilege comes from ALTER DEFAULT PRIVILEGES, revoke that default as the role that set it and introspect again: existing functions keep their EXECUTE, and the folder then names it with a GRANT. If the grant has WITH GRANT OPTION or another grantor, revoke it and grant EXECUTE as the owner without the option. If the role does not need the function, REVOKE EXECUTE ON FUNCTION … FROM the role.",
+      uk: "Прийом нічого не пише, доки тека мовчки забирала б право. Якщо право дали ALTER DEFAULT PRIVILEGES, відкличте це типове право від ролі, що його задала, і повторіть прийом: наявні функції свій EXECUTE збережуть, а тека назве його оператором GRANT. Якщо грант має WITH GRANT OPTION чи іншого грантора, відкличте його й видайте EXECUTE від власника без опції. Якщо роль функції не потребує — REVOKE EXECUTE ON FUNCTION … FROM цієї ролі.",
     },
   },
   "introspect.definer-callers-drift": {
