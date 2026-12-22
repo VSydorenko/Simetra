@@ -7,7 +7,11 @@ import {
   type MetadataRef,
   type PhysicalTable,
 } from "simetra/model"
-import type { CompiledModel, SourceObject } from "../../compile"
+import {
+  physicalNames,
+  type CompiledModel,
+  type SourceObject,
+} from "../../compile"
 import {
   compareStrings,
   diagnostic,
@@ -20,7 +24,8 @@ import { loadSqlParser, type SqlParser } from "../../sql/parse"
 import { loadPlpgsqlParser } from "../../sql/plpgsql"
 import { applyChanges } from "../changes"
 import {
-  completeNarrowAndCompile,
+  completeFiles,
+  narrowAndCompile,
   sqlDebtText,
   type CompletionOptions,
 } from "../fix"
@@ -47,7 +52,9 @@ import {
 } from "./mapping"
 import { propertyRefusals } from "./property"
 import {
+  derivePromotionFacts,
   promotionRecord,
+  unitMapping,
   type PlannedStep,
   type PlannedTarget,
   type PromoteResult,
@@ -635,32 +642,16 @@ export async function promoteObject(
   for (const file of deleted) after.delete(file)
   after.set(path, JSON.stringify(built.raw))
   for (const [file, text] of cascade.files) after.set(file, text)
-  // SQL: класифіковане вирізано, функції модуля переїхали — ще в старих
-  // іменах: нові фізичні імена дає лише доповнення нижче. Функція-запит
-  // поки лежить у спільному файлі (`staged`): у модулі виду її старі імена
-  // судив би суддя голів.
-  const moved = sqlFileTexts(files, sql, new Map(), deleted, parse, [], true)
-  if (moved.problems.length > 0) return refused(files, moved.problems)
-  setTexts(after, moved.files)
-  // Декларації функцій ідуть за функціями — на проміжну компіляцію теж:
-  // інакше функція без своєї декларації отримала б інші права й помилки.
-  const declarationsAt = (staged: boolean) =>
-    declarationTexts(
-      files,
-      sql,
-      deleted,
-      model.project.defaultSchema,
-      o.schemaPath,
-      staged
-    )
-  setTexts(after, declarationsAt(true))
 
-  // 7–8. Доповнення (канонічні фізичні імена, спека промоції Пр18), звуження боргу й
-  // компіляція результату.
+  // 7. Доповнення: канонічні фізичні імена (спека промоції Пр18). Дослівні
+  // тіла ще називають старі, тож тека тут не компілюється: суддя голів і
+  // функцій політик відмовив би справній функції за ім'я, яке виправляє крок 8.
   const only = new Set([path, ...cascade.files.keys()])
-  let completed = await completeNarrowAndCompile(files, after, o, only)
-  if (!completed.result.ok || completed.model === undefined) {
-    return completed.result
+  const completed = completeFiles(after, o, only)
+  const names = await physicalNames(completed.files)
+  // Без знімка переписувати нема за чим: причину називає компіляція.
+  if (names === undefined) {
+    return (await narrowAndCompile(files, completed, o)).result
   }
   const objects = new Map(subjects.map((s) => [s.subject, s.objects]))
   // Запис несе і класи входу, і ті, що `promote` записав сам
@@ -675,49 +666,27 @@ export async function promoteObject(
       ),
     },
   }
-  const record = (m: NonNullable<typeof completed.model>) =>
-    promotionRecord(
-      classified,
-      model,
-      m,
-      main,
-      objects,
-      tables.flatMap((t) =>
-        t.section === undefined
-          ? []
-          : [{ promoted: t.promoted, section: t.promoted.object.id }]
-      ),
-      planned.steps
-    )
+  const recorded = tables.flatMap((t) =>
+    t.section === undefined
+      ? []
+      : [{ promoted: t.promoted, section: t.promoted.object.id }]
+  )
 
-  // 8a. Переписування функцій в обсязі (спека промоції §6) — над іменами, які
-  // дала модель результату. Будь-яка відмова переписувача — нічого не пишеться.
-  const early = record(completed.model)
-  // Клас `property` чесний лише за еквівалентного відтворення видом; перевірка
-  // до першого запису, тож відмова лишає файли як були.
-  const property = propertyRefusals({
-    before: model.physical,
-    after: completed.model.physical,
-    conversions: subjects.flatMap((s) => {
-      const cls = classified.conversions[s.subject]
-      return cls === undefined ? [] : [{ ...s, class: cls }]
-    }),
-    tablesOldToNew: new Map(
-      early.tables.map((t) => [`${t.schema}.${t.from}`, t.to])
-    ),
-    columnsOldToNew: new Map(
-      early.columns.flatMap((c) => {
-        const was = early.tables.find(
-          (t) => t.schema === c.schema && t.to === c.table
-        )
-        return was === undefined
-          ? []
-          : [[`${c.schema}.${was.from}.${c.from}`, c.to] as const]
-      })
-    ),
-  })
-  if (property.length > 0) return refused(files, property)
-  const map = renameMap(model, completed.model, early)
+  // 8. Переписування функцій в обсязі (спека промоції §6) — над іменами, які
+  // дав знімок доповненої теки. Будь-яка відмова переписувача — нічого не
+  // пишеться.
+  const derived = derivePromotionFacts(
+    model.physical,
+    {
+      physical: names.physical,
+      attributeCase: names.project.naming.attributeCase,
+    },
+    unitMapping(model, main.object.id, [{ promoted: main }, ...recorded])
+  )
+  // Обидва знімки — власні: розбіжність тут — помилка самої операції.
+  if (!derived.ok) throw new Error(`promotion facts: ${derived.detail}`)
+  const { facts } = derived
+  const map = renameMap(model, names, facts)
   const rewrite = rewriteCandidates(
     sql,
     map,
@@ -746,22 +715,63 @@ export async function promoteObject(
     ...sql.unscoped.map((u) => u.unit),
   ])
   if (final.problems.length > 0) return refused(files, final.problems)
-  // Фінальна компіляція судить і переписані тексти, і функції-запити вже в
-  // модулі виду — як голови (спека промоції §9.4): порушення Правила 3 там —
-  // відмова промоції.
-  if (changed.length > 0 || sql.moved.some((m) => m.staged !== undefined)) {
-    const next = applyChanges(files, completed.result.changes)
-    setTexts(next, final.files)
-    setTexts(next, declarationsAt(false))
-    renameDebt(next, sql, changed, rewrite.texts, parse, completed.model, o)
-    completed = await completeNarrowAndCompile(files, next, o, new Set())
-    if (!completed.result.ok || completed.model === undefined) {
-      return completed.result
-    }
+  setTexts(completed.files, final.files)
+  // Декларації функцій ідуть за функціями: інакше функція без своєї
+  // декларації отримала б інші права й помилки.
+  setTexts(
+    completed.files,
+    declarationTexts(
+      files,
+      sql,
+      deleted,
+      model.project.defaultSchema,
+      o.schemaPath
+    )
+  )
+  renameDebt(completed.files, sql, changed, rewrite.texts, parse, names, o)
+
+  // 8a. Звуження боргу й єдина компіляція: вона судить переписані тексти, і
+  // функції-запити в модулі виду — як голови (спека промоції §9.4). Порушення
+  // Правила 3 там — відмова промоції.
+  const compiled = await narrowAndCompile(files, completed, o)
+  if (!compiled.result.ok || compiled.model === undefined) {
+    return compiled.result
   }
+  // Клас `property` чесний лише за еквівалентного відтворення видом; перевірка
+  // до першого запису, тож відмова лишає файли як були.
+  const property = propertyRefusals({
+    before: model.physical,
+    after: compiled.model.physical,
+    conversions: subjects.flatMap((s) => {
+      const cls = classified.conversions[s.subject]
+      return cls === undefined ? [] : [{ ...s, class: cls }]
+    }),
+    tablesOldToNew: new Map(
+      facts.tables.map((t) => [`${t.schema}.${t.from}`, t.to])
+    ),
+    columnsOldToNew: new Map(
+      facts.columns.flatMap((c) => {
+        const was = facts.tables.find(
+          (t) => t.schema === c.schema && t.to === c.table
+        )
+        return was === undefined
+          ? []
+          : [[`${c.schema}.${was.from}.${c.from}`, c.to] as const]
+      })
+    ),
+  })
+  if (property.length > 0) return refused(files, property)
 
   // 9. Запис — з моделі результату; SQL-частину дає план одиниць.
-  const result = record(completed.model)
+  const result = promotionRecord(
+    classified,
+    model,
+    compiled.model,
+    main,
+    objects,
+    recorded,
+    planned.steps
+  )
   const placed = (unit: FileUnit) =>
     final.placements.get(unit.identity) ?? { file: unit.file, line: unit.line }
   result.movedUnits = sql.moved.map(({ unit, to }) => ({
@@ -834,14 +844,14 @@ export async function promoteObject(
     result.labelTranslation = {
       from: [...input.consumerLabels],
       to: result.kindLabel,
-      columns: labelConsumers(completed.model, becomes),
+      columns: labelConsumers(compiled.model, becomes),
     }
   }
-  const finalFiles = applyChanges(files, completed.result.changes)
+  const finalFiles = applyChanges(files, compiled.result.changes)
   return {
-    ...completed.result,
+    ...compiled.result,
     diagnostics: sortDiagnostics([
-      ...completed.result.diagnostics,
+      ...compiled.result.diagnostics,
       ...withRanges(warnings, finalFiles),
     ]),
     record: result,
