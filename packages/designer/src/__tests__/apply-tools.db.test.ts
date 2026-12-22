@@ -414,7 +414,7 @@ describe.concurrent("plan with promotion records", () => {
   /** Найменший запис, що проходить строгу схему. */
   const recordOf = (objectId: string): PromotionRecord =>
     promotionRecordSchema.parse({
-      format: 1,
+      format: 2,
       base: "a".repeat(64),
       result: "b".repeat(64),
       objectId,

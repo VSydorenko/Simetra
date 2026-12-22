@@ -33,7 +33,7 @@ export {
   readAccessDependents,
   type AccessChange,
 } from "./access"
-export { readWritePath, type WritePath } from "./write-path"
+export { promotionDriftRefusal } from "./target-drift"
 export { readReservedNames } from "./reserved-names"
 export {
   platformReplacements,
@@ -56,6 +56,7 @@ export {
   dataWriteSql,
   functionChangeRefusals,
   readDataFacts,
+  readDescendants,
   readTypePresence,
   readUserTriggers,
   readWriteFacts,

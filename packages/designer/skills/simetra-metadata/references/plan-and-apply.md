@@ -40,6 +40,15 @@ If the environment changes before the apply, it is refused
 refused too: rebuild it with `plan`. After a data-only restore or a
 logical-replication move, reset the row version epoch (the row-version-epoch reference).
 
+A promotion is planned only on a target that equals the state of the last apply.
+Any difference, even on a table outside the promotion, refuses with
+`plan.promotion-drift`, and `drift` in `allow` does not open it. Apply the commit
+before the promotion first. **That apply revokes every grant the files do not
+declare**, so move the writer to commands before it, or declare the grant in
+`sql/` to keep it. `promote` itself refuses (`promote.write-path`) while any role
+but the applying one can write the table: it names the role, the file and the
+line. A table with inheritance children or partitions is refused too.
+
 A promotion plan's `allow` also takes its listed `access:<table>`, `remove:<t>`,
 `repair:<t>`, `delete:<t>.<constraint>` and `update:<t>.<constraint>` items; a
 repair rewrites existing values with the fill expression shown.
