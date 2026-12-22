@@ -380,11 +380,10 @@ describe("stage 4: integrity", () => {
         owners: [{ kind: "Document", name: "Invoice" }],
       }),
     })
-    // Правила ролі «Мови» судять ту саму колонку власника — тут важать лише
-    // перевірки довідникової власності.
-    const codes = result.diagnostics.map((d) => d.code)
-    expect(codes.filter((code) => code.startsWith("catalog."))).toEqual([
+    // Друга — від ролі «Мови»: фікстурний проєкт без основної мови даних.
+    expect(result.diagnostics.map((d) => d.code)).toEqual([
       "catalog.owner-kind",
+      "languages.primary-missing",
     ])
   })
 

@@ -373,7 +373,9 @@ describe("стадія 4: скоуп", () => {
         owners: [{ kind: "Catalog", name: "Organization" }],
       }),
     })
+    // Власник самого себе — ще й цикл `owners` (спека поширення позначки §5.1).
     expect(scopeDiagnostics(result)).toEqual([
+      ["catalog.owner-cycle", "error", ORG, "/owners/0"],
       ["scope.root-self-reference", "error", ORG, "/owners/0"],
     ])
   })
