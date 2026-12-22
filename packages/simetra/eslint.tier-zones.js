@@ -26,7 +26,7 @@ const FRAMEWORK_PATTERN =
   "^(?:@tanstack/(?:react-)?(?:router|start|db|query)(?:[-/].*)?|react-router(?:[-/].*)?|next(?:/.*)?|@supabase/.*)$"
 
 const FRAMEWORK_MESSAGE =
-  "Framework boundary: T5 ui imports only React, T4 contracts, the navigation adapter interface and the headless UI libraries the spec names (forms, virtualisation) — never routing, data fetching or the host framework (platform spec §3.1)."
+  "t5.framework-import: this module is a router, a data-fetching library or the host framework. Rule (Framework boundary, platform spec §3.1): T5 ui imports only React, T4 contracts, the navigation adapter interface and the headless UI libraries the spec names (virtualisation). Fix: navigate through useNavigation of src/ui, read and write through simetra/data/react; code that needs the framework belongs to T6 src/shell or the host."
 
 const SERVER_MESSAGE =
   "Tier zone: src/data and src/ui must not import simetra/server; they depend on T4 contracts and T0 metadata only (ADR-0065)."
@@ -255,8 +255,6 @@ const T5_IMPORTS = [
   "simetra/ui/model",
 ]
 
-// Патерни T5 — один перелік на два блоки: зона `src/ui/model` мусить повторити
-// їх усі, бо пізніший блок flat config замінює опції правила цілком.
 const T5_PATTERNS = [
   {
     regex: `^(?!\\.|(?:${T5_IMPORTS.join("|")})$)`,
@@ -279,7 +277,10 @@ const T5_PATTERNS = [
 ]
 
 // Вхід `simetra/ui/model` — модулі форми без React і без записувача
-// (UI-3а, Р-475а-1).
+// (UI-3а, Р-475а-1). Перелік дозвільний: з усього, що веде за теку моделі, він
+// пускає лише T0 і `simetra/data`, тож заборони решти T5 тут не повторено —
+// вони дали б друге повідомлення на той самий імпорт. `./model` чи `./mcp` тут
+// — власні файли моделі, а не інша тека.
 const UI_MODEL_IMPORT_PATTERN = {
   // `./` — лише без сегмента `..`, як у T3.
   regex: "^(?!\\./(?!(?:.*/)?\\.\\.(?:/|$))|(?:simetra/model|simetra/data)$)",
@@ -396,7 +397,7 @@ export const purityConfigs = [
         "error",
         {
           paths: [UI_MODEL_WRITER_PATH],
-          patterns: [...T5_PATTERNS, UI_MODEL_IMPORT_PATTERN],
+          patterns: [UI_MODEL_IMPORT_PATTERN],
         },
       ],
     },

@@ -55,6 +55,29 @@ async function ruleIds(code: string, file: string): Promise<string[]> {
 const importOf = (s: string) =>
   `import { probe } from "${s}"\nexport const used = probe\n`
 
+/** Пакети й входи, яких немає в переліку T5: зона моделі відмовляє їм теж. */
+const T5_REFUSED = [
+  "next-themes",
+  "clsx",
+  "@tanstack/react-router",
+  "@tanstack/react-form",
+  "@tanstack/react-virtual-core",
+  "react-dom/client",
+  "zod",
+  "pg",
+  "centrifuge",
+  "simetra/compiler",
+  "simetra/schema",
+  "simetra/server",
+  "simetra/shell",
+  "simetra/data/supabase",
+  "simetra/data/centrifugo",
+  "simetra/data/react/x",
+  "simetra/model/x",
+  "simetra/ui",
+  "simetra/ui/model/x",
+]
+
 describe("tier zones", () => {
   it("rejects every higher tier, bare form", async () => {
     for (let i = 0; i < TIERS.length; i++) {
@@ -937,32 +960,15 @@ describe("tier zones", () => {
       expect(await restricted(importOf(spec), file)).toEqual([])
     })
 
-    it.each([
-      "next-themes",
-      "clsx",
-      "@tanstack/react-router",
-      "@tanstack/react-form",
-      "@tanstack/react-virtual-core",
-      "react-dom/client",
-      "zod",
-      "pg",
-      "centrifuge",
-      "simetra/compiler",
-      "simetra/schema",
-      "simetra/server",
-      "simetra/shell",
-      "simetra/data/supabase",
-      "simetra/data/centrifugo",
-      "simetra/data/react/x",
-      "simetra/model/x",
-      "simetra/ui",
-      "simetra/ui/model/x",
-    ])("refuses %s with one message that carries the fix", async (spec) => {
-      const msgs = await purity(importOf(spec), file)
-      expect(msgs).toHaveLength(1)
-      for (const part of [`'${spec}'`, "t5.external-import", "§9"])
-        expect(msgs[0]).toContain(part)
-    })
+    it.each(T5_REFUSED)(
+      "refuses %s with one message that carries the fix",
+      async (spec) => {
+        const msgs = await purity(importOf(spec), file)
+        expect(msgs).toHaveLength(1)
+        for (const part of [`'${spec}'`, "t5.external-import", "§9"])
+          expect(msgs[0]).toContain(part)
+      }
+    )
 
     // `./mcp` не веде в інший ярус, а перелік пропускає відносні шляхи: тут
     // відмовляє лише власний рядок блоку T5.
@@ -1096,22 +1102,40 @@ describe("tier zones", () => {
       }
     )
 
-    // Вихід із моделі відносним шляхом — друга копія модуля в `dist/ui/model`
+    // Зона моделі не повторює заборон решти T5 (пізніший блок flat config
+    // замінює опції правила), тож кожну мусить покривати її власний перелік.
+    // Відносні шляхи йдуть за теку моделі: `./model` чи `./mcp` — її файли.
     it.each([
-      "../messages",
-      "./../card/x",
-      "./a/../../x",
-      "../data/x",
+      ...T5_REFUSED,
+      "../data",
+      "../../data/x",
+      "../model",
       "../../model",
-      "simetra/ui/model",
-      "simetra/model/x",
-      "simetra/ui",
-      "clsx",
-      "@tanstack/react-form",
-    ])("refuses %s", async (spec) => {
-      const msgs = await purity(importOf(spec), inside)
-      expect(msgs.some((m) => m.includes("t5.model-import"))).toBe(true)
+      "./../model/x",
+      "../../ui/model",
+      "../mcp",
+      "../../shell/mcp",
+    ])("refuses %s, as T5 does, with one own message", async (spec) => {
+      expect(
+        await purity(importOf(spec), "src/ui/card/__fixture.ts")
+      ).toHaveLength(1)
+      for (const file of [inside, nested]) {
+        const msgs = await purity(importOf(spec), file)
+        expect(msgs, file).toHaveLength(1)
+        expect(msgs[0]).toContain("t5.model-import")
+      }
     })
+
+    // Решті T5 це дозволено, моделі — ні: вихід відносним шляхом дав би другу
+    // копію модуля в `dist/ui/model`.
+    it.each(["../messages", "./../card/x", "./a/../../x", "simetra/ui/model"])(
+      "refuses %s, which the rest of T5 may import",
+      async (spec) => {
+        const msgs = await purity(importOf(spec), inside)
+        expect(msgs).toHaveLength(1)
+        expect(msgs[0]).toContain("t5.model-import")
+      }
+    )
 
     it.each([
       ["writerOf", `import { writerOf } from "simetra/data"\nwriterOf()\n`],
@@ -1155,26 +1179,6 @@ describe("tier zones", () => {
           await purity(importOf(spec), "src/ui/model/__tests__/__fixture.ts"),
           spec
         ).toEqual([])
-    })
-
-    // Пізніший блок flat config замінює опції правила цілком: кожен патерн
-    // решти T5 мусить лишитися й на файлі моделі.
-    it("the model file keeps every T5 pattern", async () => {
-      const patterns = async (file: string) => {
-        const config = (await eslint.calculateConfigForFile(
-          join(PKG, file)
-        )) as {
-          rules: Record<string, [number, { patterns: { regex: string }[] }]>
-        }
-        return config.rules[
-          "@typescript-eslint/no-restricted-imports"
-        ]![1].patterns.map((p) => p.regex)
-      }
-      const rest = await patterns("src/ui/__fixture.ts")
-      const model = await patterns(inside)
-      // Перелік, відносні data, model і mcp — без цього підмножина порожня
-      expect(rest).toHaveLength(4)
-      expect(model).toEqual(expect.arrayContaining(rest))
     })
   })
 
