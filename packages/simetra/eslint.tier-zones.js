@@ -100,19 +100,46 @@ const interfaceConfigs = simetraInterface({
   list: "src/ui/list/**",
 })
 
+// Версії рядків у T5 порівнює лише модуль чернетки (Р-475а-6): друге місце
+// рознесло б правило бази, і чужу зміну перезаписало б мовчки. Операнд —
+// `x.version`, `x?.version`, `x.version!`, `x["version"]` чи змінна `version`;
+// перевірка на `undefined` і `null` — не порівняння версій. Межа гарантії:
+// версії під іншим ім'ям (`const v = row.version`) правило не бачить.
+const DRAFT_MODULE = "src/ui/model/draft.ts"
+const VERSION_OPERANDS = ["left", "right"].flatMap((side) =>
+  ["", "expression.", "expression.expression."].flatMap((wrap) =>
+    ["name", "property.name", "property.value"].map(
+      (key) => `[${side}.${wrap}${key}='version']`
+    )
+  )
+)
+// `type` — бо esquery порівнює рядками: у вузла без `name` шлях дає `undefined`.
+const NO_VALUE = ["left", "right"].flatMap((side) => [
+  `:not([${side}.type='Identifier'][${side}.name='undefined'])`,
+  `:not([${side}.raw='null'])`,
+])
+const ROW_VERSION_SELECTOR = {
+  selector: `BinaryExpression[operator=/^(?:[<>]=?|[!=]==?)$/]${NO_VALUE.join("")}:matches(${VERSION_OPERANDS.join(", ")})`,
+  message: `t5.row-version: a row version is compared outside the draft module. Rule: in src/ui only ${DRAFT_MODULE} compares row versions, so one place decides when the store is ahead of an edit. Fix: read storeAhead, serverRead or canOverwrite of the draft view (DraftView of simetra/ui/model).`,
+}
+
 // `src/ui` виключено з блоків стандартних колонок та ідентичності, тож їхні
 // селектори T5 бере тут одними опціями `no-restricted-syntax`.
-const uiSyntaxConfig = {
-  files: UI_FILES,
-  ignores: UI_IGNORES,
-  rules: {
-    "no-restricted-syntax": [
-      "error",
-      ...STANDARD_COLUMN_SELECTORS,
-      ...IDENTITY_SELECTORS,
-    ],
+const UI_SYNTAX = [...STANDARD_COLUMN_SELECTORS, ...IDENTITY_SELECTORS]
+const uiSyntaxConfigs = [
+  {
+    files: UI_FILES,
+    ignores: UI_IGNORES,
+    rules: {
+      "no-restricted-syntax": ["error", ...UI_SYNTAX, ROW_VERSION_SELECTOR],
+    },
   },
-}
+  {
+    // Пізніший блок замінює опції цілком: решту селекторів повторено.
+    files: [DRAFT_MODULE],
+    rules: { "no-restricted-syntax": ["error", ...UI_SYNTAX] },
+  },
+]
 
 // Межі чистоти ярусів T0, T1, T3, T4, T5 і заборона рушія бази в усьому `src`.
 // Окреме правило `@typescript-eslint/no-restricted-imports`, а не
@@ -451,7 +478,7 @@ export const tierZoneConfigs = [
   noConsoleConfig,
   ...tierConfigs,
   ...interfaceConfigs,
-  uiSyntaxConfig,
+  ...uiSyntaxConfigs,
   ...purityConfigs,
   dataErrorConfig,
 ]

@@ -985,6 +985,74 @@ describe("tier zones", () => {
     })
   })
 
+  // Версії рядків у T5 порівнює лише модуль чернетки (Р-475а-6).
+  describe("T5 row versions", () => {
+    const DRAFT = "src/ui/model/draft.ts"
+    const versions = async (code: string, file: string) =>
+      (await byRule("no-restricted-syntax", code, file)).filter((m) =>
+        m.includes("t5.row-version")
+      )
+    const compare = (expression: string) =>
+      `export const f = (a: any, b: any, version: number) => ${expression}\n`
+
+    it.each([
+      "a.version > b",
+      "b < a.version",
+      "a.version >= b.version",
+      "a?.version !== b",
+      "b === a?.version",
+      "a.version! <= b",
+      "a?.version! == b",
+      'a["version"] != b',
+      "version > b",
+    ])("refuses %s", async (expression) => {
+      for (const file of [
+        "src/ui/__fixture.ts",
+        "src/ui/card/__fixture.tsx",
+        "src/ui/model/__fixture.ts",
+      ]) {
+        const msgs = await versions(compare(expression), file)
+        expect(msgs, file).toHaveLength(1)
+        for (const part of ["Rule: ", "Fix: ", "storeAhead"])
+          expect(msgs[0]).toContain(part)
+      }
+      expect(await versions(compare(expression), DRAFT)).toEqual([])
+      expect(
+        await versions(compare(expression), "src/ui/__tests__/__fixture.ts")
+      ).toEqual([])
+    })
+
+    it.each([
+      "a.version",
+      "a.version === undefined",
+      "a?.version != null",
+      "a.version + b",
+      "a.revision > b.revision",
+    ])("allows %s", async (expression) => {
+      expect(
+        await versions(compare(expression), "src/ui/__fixture.ts")
+      ).toEqual([])
+    })
+
+    // Виняток знімає лише це правило: пізніший блок замінює опції цілком.
+    it("the draft module keeps the other syntax rules", async () => {
+      const selectors = async (file: string) => {
+        const config = (await eslint.calculateConfigForFile(
+          join(PKG, file)
+        )) as {
+          rules: Record<string, [number, ...{ selector: string }[]]>
+        }
+        const [, ...options] = config.rules["no-restricted-syntax"]!
+        return options.map((o) => o.selector)
+      }
+      const rest = await selectors("src/ui/__fixture.ts")
+      const draft = await selectors(DRAFT)
+      expect(draft.length).toBeGreaterThan(0)
+      expect(rest.filter((s) => !draft.includes(s))).toHaveLength(1)
+      expect(draft.filter((s) => !rest.includes(s))).toEqual([])
+    })
+  })
+
   // Вхід `simetra/ui/model` — модулі форми без React: хости беруть його лише
   // пакетним шляхом, а з T4 він не дістає записувача.
   describe("T5 model zone", () => {
