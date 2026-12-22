@@ -1,7 +1,7 @@
 # План #1061 Б1: поширення позначки видалення
 
-**Статус:** прийнято `chief-architect` 22.12 (6a9d0ac89), усі розвилки — «так». До злиття #813-А2 дозволено: задача 2 і частина А задачі 3. Решта коду — за рядком `chief-architect`.
-**Приймання:** рев'ю задач 1, 3 і 4 — Opus; права всього PR — `chief-architect`. План іде одним PR із кодом.
+**Статус:** прийнято `chief-architect` 22.12 (6a9d0ac89), усі розвилки — «так». До злиття #813-А2 дозволено: задачі 2 і 3a. Решта коду — за рядком `chief-architect`.
+**Приймання:** рев'ю задач 1, 3a, 3b і 4 — Opus; права всього PR — `chief-architect`. План іде одним PR із кодом.
 **Якорі:** `main` aa0fab7ae. Позначка «після А2» — місця, які змінює #813: `phase.ts`, `batch-version.ts`, `transaction.ts`, `response-budget.ts`, `data-handler.ts` у `packages/simetra/src/server/`, `packages/simetra/src/compiler/catalog-command/units.ts`, `envelope.ts` і `result.ts` у `packages/simetra/src/model/runtime/`.
 **Готова форма:** definer-функція тригера ієрархії (`hierarchy-units.ts`), умова рядка `rowBranch` (`rights/require-units.ts`), обгортка `{ row, previousVersion }` ядра `save` (#813-А1).
 **Перевірки:** локально — цільові `run-tests` з `--filter`; кожен прогін `db`, `--changed`, `--mutate`, `typecheck` і `lint` — через чергу машини (правило — у брифі виконавиці), по одному. Повні рівні — лише CI. Чужих стеків не зупиняти.
@@ -85,14 +85,17 @@
 Модуль замикання (Р-1061-1) у `packages/simetra/src/compiler/stages/`, перевірки в `stages/integrity.ts`, тексти в `messages.ts` і `diagnostics.ts` за формою «що не так, правило, виправлення, код». `catalog.owner-cycle` називає весь цикл. `catalog.subordinate-unmarkable` — три причини §5.1. Обидві — після перевірок посилань, щоб хибний `owners` не дав двох помилок.
 Готово: unit-випадки — цикл з двох і трьох, власник самого себе, «Користувачі», «Мови», системний довідник прав з `owners` і з ієрархією; цикл відмовляє і в проєкті без функцій прав; І-13; `pnpm metadata:check` чистий. Перевірка: `run-tests unit --filter stage-integrity`. Вага: стандартна.
 
-### Задача 3. Функція переліку й ядро (після 2)
+### Задача 3a. Умова рядка й генератор функції (після 2; до А2)
 
-Дві частини. **А — до #813-А2:** `rights/require-units.ts` (Р-1061-2) і генератор `<t>_mark_targets` з unit-тестами форми SQL, ще не під'єднаний до конвеєра. **Б — після А2:** решта файлів і прогони на базі.
+`rights/require-units.ts` (Р-1061-2) і новий генератор `<t>_mark_targets` у `packages/simetra/src/compiler/catalog-command/`. До конвеєра генератор не під'єднано: його кличуть лише unit-тести.
+Готово: unit-тести форми SQL — порядок кроків §5.2, порядок цілей §5.3, очікувана умова рядка літералом; кожну з мутацій «прибрати перевірку цілей до замка», «після замка», «межу тенанта», «замок до права», «кроки 4 і 5 місцями», «перетин обходів», «ізоляцію», «контекст» ловить тест форми; `rights_require` байт у байт за оракулом «Загальних обмежень»; функція розбирається наявним парсером plpgsql. Перевірка: `run-tests unit --filter require-units`, `--filter mark-targets`. Вага: ризикова (права, SQL; питання 1).
 
-`rights/require-units.ts` (Р-1061-2), новий генератор функції, `catalog-command/units.ts` (замки замикання, Р-1061-3), `contracts.ts` (Р-1061-6), `runtime-catalog.ts` і `model/runtime/catalog.ts` (`targets`), `core.ts` і `errors.ts` (дві причини).
-Готово: unit-тести форми SQL — порядок кроків §5.2, замків і цілей §5.3; байт у байт за оракулом «Загальних обмежень»; функція проходить `plpgsql_check`; прямим викликом на базі — І-1, І-1а, І-2…І-5а. Перевірка: `run-tests unit --filter catalog-command-mark`, `--filter runtime-catalog`; `run-tests db --filter catalog-command.db`, `--filter command-grants`. Вага: ризикова (права, SQL; питання 1).
+### Задача 3b. Під'єднання функції й ядра (після 3a; після А2)
 
-### Задача 4. Фази цілей у T3 (після 1 і 3; після А2)
+`catalog-command/units.ts` (замки замикання, Р-1061-3), `contracts.ts` (Р-1061-6), `runtime-catalog.ts` і `model/runtime/catalog.ts` (`targets`), `core.ts` і `errors.ts` (дві причини), під'єднання генератора 3a.
+Готово: unit — порядок advisory-замків §5.3 і форма ядра; байт у байт за оракулом «Загальних обмежень»; функція проходить `plpgsql_check`; прямим викликом на базі — І-1, І-1а, І-2…І-5а. Перевірка: `run-tests unit --filter catalog-command-mark`, `--filter runtime-catalog`; `run-tests db --filter catalog-command.db`, `--filter command-grants`. Вага: ризикова (права, SQL; питання 1).
+
+### Задача 4. Фази цілей у T3 (після 1 і 3b; після А2)
 
 `phase.ts`: перелік після фази кореня разом з її `onWrite`, фази цілей, «до» і «після» в носій, `changes` і сигнал. Помилки — Р-1061-5 у `errors.ts` і `hook-context.ts`. Доказ `fitRunResult` не змінюється.
 Готово: unit на фейковому порту — порядок операторів, `ctx.run(markDeletion)` поширює, ціль не поширює вдруге, невідома хосту ціль відмовляє без фаз (Р-1061-7), І-6, І-8, І-9. Перевірка: `run-tests unit --filter hooks`, `--filter signal-merge`, `--filter response-budget`. Вага: ризикова (дані, права; питання 1 і 7).
