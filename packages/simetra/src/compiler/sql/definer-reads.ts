@@ -15,11 +15,14 @@ import {
 import type { DeclaredFunction } from "./declarations"
 import { AGGREGATE_COMPONENTS } from "./dependencies"
 import { grantRole } from "./execute-grants"
+import { isExternalRole } from "./external-roles"
 import {
   PUBLIC,
   defaultPrivilegeFacts,
   grantFacts,
   privilegedRoles,
+  type DefaultPrivilegeFact,
+  type GrantFact,
   type PrivilegeTarget,
 } from "./grant-facts"
 import type { SqlParser } from "./parse"
@@ -69,6 +72,9 @@ export type DefinerReadsForm = "function" | "view" | "materializedView"
  * `sql.definer-caller-unchecked` незалежно від того, що вона читає. Роль
  * команд діє від імені користувача, тож рахується теж, за тим самим правилом
  * `privilegedRoles`, що й ролі API: через `PUBLIC` чи явний грант.
+ * Зовнішня роль помилки не дає (ADR-0160): claims вона ставить сама, тож
+ * перевірка викликача її не зупиняє, а поіменний грант і є оголошенням
+ * застосунку. Функція, відкрита лише їй, — попередження Р30.
  * Недекларовану функцію модуля виду правило не судить: її `EXECUTE` виводить
  * платформа з порожніми призначеннями. Агрегат над definer-складовою судиться
  * завжди: його `EXECUTE` декларація складової не обмежує. Задекларовану
@@ -109,7 +115,10 @@ export function checkDefinerReads(
     let privileged: string[]
     if (declaration !== undefined) {
       if (!declaration.callers.some((c) => ON_BEHALF_OF_USER.has(c))) continue
-      privileged = declaration.callers.map(grantRole)
+      privileged = [
+        ...declaration.callers.map(grantRole),
+        ...externalGrantees(targetOf(unit), "execute", grants, adp),
+      ]
     } else {
       if (
         unit.class === "function" &&
@@ -117,17 +126,23 @@ export function checkDefinerReads(
         modules.has(unit.ownerFile)
       )
         continue
+      const privilege = form === "function" ? "execute" : "select"
       privileged = privilegedRoles(
         targetOf(unit),
-        form === "function" ? "execute" : "select",
+        privilege,
         grants,
-        form === "function" && commandRole !== null
-          ? [...apiRoles, commandRole]
-          : apiRoles,
+        [
+          ...apiRoles,
+          ...(form === "function" && commandRole !== null ? [commandRole] : []),
+        ],
         adp
       )
-      if (!privileged.some((role) => role !== PUBLIC)) continue
-      if (form === "function") {
+      const unchecked = privileged.some((role) => role !== PUBLIC)
+      const external = externalGrantees(targetOf(unit), privilege, grants, adp)
+      if (!unchecked && external.length === 0) continue
+      if (form !== "function" || !unchecked)
+        privileged = [...privileged, ...external]
+      else {
         // Функцію, яку кличе дослівна політика не у формі функції політики,
         // ремонтує `sql.policy-helper-correlated`: виправлення його знімає й
         // цю помилку (форма виводить `EXECUTE`, декларація без політики-
@@ -175,6 +190,29 @@ export function checkDefinerReads(
     )
   }
   return found
+}
+
+/**
+ * Зовнішні ролі, яких на цю ціль називає дослівний грант чи, для `SELECT`,
+ * типові привілеї: кандидати, право яких судить `privilegedRoles`.
+ */
+function externalGrantees(
+  target: PrivilegeTarget,
+  privilege: "execute" | "select",
+  grants: readonly GrantFact[],
+  adp: readonly DefaultPrivilegeFact[]
+): string[] {
+  const named = [
+    ...grants
+      .filter((f) => f.grant && f.keys.some(target.matches))
+      .flatMap((f) => [...f.roles]),
+    ...(privilege === "select"
+      ? adp
+          .filter((f) => f.select && f.schemas.includes(target.schema))
+          .flatMap((f) => f.grantees)
+      : []),
+  ]
+  return [...new Set(named)].filter(isExternalRole).sort(compareStrings)
 }
 
 /**

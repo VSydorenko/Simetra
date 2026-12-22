@@ -1608,14 +1608,14 @@ describe("messages catalog", () => {
       "Privileges on public.my_orgs() are generated from the metadata; this statement contradicts them"
     )
     expect(d.hint).toBe(
-      "Remove the statement; simetra fix removes it when every target belongs to the platform — a statement that also names other objects is split by hand."
+      "Remove the statement; simetra fix removes it when every target belongs to the platform — a statement that also names other objects is split by hand. An external role gets EXECUTE on a policy function from TO of the calling policy, and may be granted a declared function only when its declaration has the caller user and a check."
     )
     const uk = localize(d, "uk")
     expect(uk.message).toBe(
       "Права на public.my_orgs() генеруються з метаданих; цей оператор їм суперечить"
     )
     expect(uk.hint).toBe(
-      "Приберіть оператор; simetra fix прибирає його, коли всі цілі належать платформі, — оператор, що називає й чужі об'єкти, ділять вручну."
+      "Приберіть оператор; simetra fix прибирає його, коли всі цілі належать платформі, — оператор, що називає й чужі об'єкти, ділять вручну. Зовнішня роль дістає EXECUTE на функцію політики з TO політики-викликача, а грант на задекларовану функцію — лише коли декларація має викликача user і check."
     )
   })
 

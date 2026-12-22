@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
+import { readdir, readFile } from "node:fs/promises"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { PLATFORM_ROLES, PROVIDER_API_ROLES } from "simetra/model"
 import {
@@ -656,28 +658,68 @@ export function describeDefinerAdoption(): void {
       return found
     }
 
-    it.each([
-      ["a closed shell", FN],
-      ["a function outside the closed shell", OPEN_SHELL],
-    ])("a role outside the profile with EXECUTE: %s", async (_name, sql) => {
+    const withRole = async (run: () => Promise<void>) => {
       await dropRoles(own)
       await query(testSuperuserUrl(), `create role "${own}" nologin`)
       try {
-        const found = await refused(sql, (url) =>
-          query(url, `GRANT EXECUTE ON FUNCTION app.rpc() TO "${own}"`).then(
-            () => {}
-          )
+        await run()
+      } finally {
+        await dropRoles(own)
+      }
+    }
+
+    // ADR-0160: поіменний грант зовнішній ролі — оголошення, тека його несе
+    it.each([
+      ["a closed shell", FN],
+      ["a function outside the closed shell", OPEN_SHELL],
+    ])(
+      "a named grant to an external role is carried verbatim, not refused: %s",
+      async (_name, sql) => {
+        await withRole(() =>
+          appTarget(sql, ["app"], async (url) => {
+            await query(url, `GRANT EXECUTE ON FUNCTION app.rpc() TO "${own}"`)
+            const dir = await freshProject()
+            const r = await call(
+              "introspect",
+              introspectInput,
+              toolOptions(dir, { [ENV]: url })
+            )
+            expect(toolErrors(r)).toEqual([])
+            expect(r.written).toBe(true)
+            const texts = await Promise.all(
+              (await readdir(dir, { recursive: true }))
+                .filter((f) => f.endsWith(".sql"))
+                .map((f) => readFile(join(dir, f), "utf8"))
+            )
+            const grants = texts.filter(
+              (t) => t.includes("GRANT") && t.includes(own)
+            )
+            expect(grants).toHaveLength(1)
+          })
+        )
+      }
+    )
+
+    // Привілей, рівний типовим привілеям схеми, витяг оператором не пише:
+    // без відмови роль мовчки втратила б `EXECUTE` на першому застосуванні
+    it("EXECUTE of an external role from the default privileges of the schema", async () => {
+      await withRole(async () => {
+        const found = await refused(
+          FN.replace(
+            "CREATE TABLE app.note",
+            `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO "${own}";
+      CREATE TABLE app.note`
+          ),
+          async () => {}
         )
         expect(found).toEqual([
           {
             code: "introspect.definer-foreign-grant",
             role: own,
-            reason: "the role is not a role of the provider profile",
+            reason: expect.stringMatching(/default privileges of the schema$/),
           },
         ])
-      } finally {
-        await dropRoles(own)
-      }
+      })
     })
 
     it("WITH GRANT OPTION to a role of the profile", async () => {

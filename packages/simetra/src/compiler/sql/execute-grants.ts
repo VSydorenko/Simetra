@@ -16,14 +16,16 @@ import type { QualifiedName } from "../contracts"
  * не має, тож її неназвану нічого відкликати: `REVOKE` — лише ролям API.
  * Кожен оператор — на одного отримувача: у тій самій формі гранти читає
  * extract, і зворотна генерація впізнає їх як описані. `signature` —
- * `схема.ім'я(типи)`, як у `ON FUNCTION`.
+ * `схема.ім'я(типи)`, як у `ON FUNCTION`. `external` — зовнішні ролі з `TO`
+ * політик-викликачів (ADR-0160): призначення вони не мають, лише ім'я.
  */
 export function executeGrants(
   signature: string,
-  purposes: readonly GrantPurpose[]
+  purposes: readonly GrantPurpose[],
+  external: readonly string[] = []
 ): string[] {
   const apiRoles = PROVIDER_API_ROLES
-  const roles = purposes.map(grantRole)
+  const roles = [...purposes.map(grantRole), ...external]
   const revoked = Object.values(apiRoles).filter(
     (role) => !roles.includes(role)
   )
