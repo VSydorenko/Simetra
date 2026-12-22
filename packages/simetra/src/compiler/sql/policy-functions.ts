@@ -274,27 +274,30 @@ function setAtom(expr: unknown): { column: Fields; fn: string } | undefined {
  * Чи колонка називає сам рядок таблиці, а не рядок, на який він посилається:
  * атом над нею в перевірці бачить старий рядок і пропускає його перенесення.
  * Порядок кроків — частина правила (§5.8): єдина колонка первинного ключа
- * лишається ключем, хоч вона й зовнішній ключ, а частина складеного з
- * зовнішнім ключем — посилання. Без первинного ключа рядок називає невідомо
+ * лишається ключем, хоч вона й зовнішній ключ, а частина складеного з власним
+ * одноколонковим зовнішнім ключем — посилання. Складений зовнішній ключ
+ * частину ключа чи унікальності посиланням не робить: батько з тим самим `id`
+ * буває в двох командах, а з `NULL` у парі Postgres його не перевіряє, тож
+ * перенесення рядка пройшло б. Без первинного ключа рядок називає невідомо
  * що, тож ключем є кожна колонка, крім посилань. Тип колонки не питаємо: той
  * самий `uuid` каталог пише доменом чи іншим іменем.
  */
 function isOwnKey(table: PhysicalTable, column: string): boolean {
   const key = table.primaryKey?.columns
   if (key?.length === 1 && key[0] === column) return true
-  if (table.foreignKeys.some((fk) => fk.columns.includes(column))) return false
-  if (key === undefined || key.includes(column)) return true
-  return (
-    table.uniques.some(
-      (u) => u.columns.length === 1 && u.columns[0] === column
-    ) ||
-    table.indexes.some(({ unique, where, keys: [only, ...rest] }) => {
-      const full = unique && where === undefined && rest.length === 0
-      return (
-        full && only !== undefined && "column" in only && only.column === column
-      )
-    })
+  const references = table.foreignKeys.filter((fk) =>
+    fk.columns.includes(column)
   )
+  if (references.some((fk) => fk.columns.length === 1)) return false
+  if (key?.includes(column)) return true
+  const uniqueness = [
+    ...table.uniques.map((u) => u.columns),
+    ...table.indexes
+      .filter((i) => i.unique && i.where === undefined)
+      .map((i) => i.keys.map((k) => ("column" in k ? k.column : undefined))),
+  ].filter((columns) => columns.includes(column))
+  if (references.length > 0) return uniqueness.length > 0
+  return key === undefined || uniqueness.some((columns) => columns.length === 1)
 }
 
 /**

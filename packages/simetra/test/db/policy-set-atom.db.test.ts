@@ -203,11 +203,45 @@ const cardFiles = (callers: string) =>
       `GRANT SELECT, UPDATE ON TABLE public.cards TO ${USER_ROLE};\n`
   )
 
+/**
+ * Таблиця 1:1 зі складеним ключем і складеним FK на батька `cards`. Ключ
+ * батька — пара, тож той самий `id` буває в двох командах, і FK перенесення
+ * рядка тоді не зупиняє.
+ */
+const DETAILS = customTable("Details", {
+  physicalName: "details",
+  rowLevelSecurity: "enabled",
+  columns: [column(7271, "team_id"), column(7272, "id")],
+  primaryKey: { name: "details_pkey", columns: ["teamId", "id"] },
+  foreignKeys: [
+    {
+      ...foreignKey("details_card_fk", "id", "Cards"),
+      columns: ["teamId", "id"],
+      references: {
+        object: { kind: "CustomTable", name: "Cards" },
+        columns: ["teamId", "id"],
+      },
+    },
+  ],
+})
+
+const detailFiles = (callers: string) =>
+  files(
+    {
+      "custom-tables/Cards/Cards.meta.json": CARDS,
+      "custom-tables/Details/Details.meta.json": DETAILS,
+    },
+    G.replace("public.nodes", "public.cards") +
+      callers +
+      `GRANT SELECT, UPDATE ON TABLE public.details TO ${USER_ROLE};\n`
+  )
+
 /** Картка актора в його команді; `foreign` — команда, де його немає. */
 async function seedCards(client: pg.Client) {
   const team = randomUUID()
   const ids = {
     member: await signUp(client),
+    team,
     card: randomUUID(),
     foreign: randomUUID(),
   }
@@ -519,7 +553,7 @@ describe("set atoms over a reference carrier in Postgres", () => {
   // мутація хибно «вижила б». Під мутацією судді варіант розгортається, і
   // перенесення під чужий корінь проходить: атом над ключем бачить той самий
   // ключ на знімку оператора.
-  it.each<{ name: string; callers: string; cards?: true }>([
+  it.each<{ name: string; callers: string; on?: "cards" | "details" }>([
     {
       name: "a key atom beside a self-carrier atom in WITH CHECK",
       callers:
@@ -553,7 +587,7 @@ describe("set atoms over a reference carrier in Postgres", () => {
     },
     {
       name: "an atom over a part of a composite key",
-      cards: true,
+      on: "cards",
       callers:
         policy(
           "cards_read",
@@ -568,12 +602,31 @@ describe("set atoms over a reference carrier in Postgres", () => {
           "USING (id IN (SELECT sets.g())) WITH CHECK (id IN (SELECT sets.g()))"
         ),
     },
+    {
+      name: "an atom over the id of a 1:1 table with a composite reference",
+      on: "details",
+      callers:
+        policy(
+          "details_read",
+          "details",
+          "SELECT",
+          "USING (id IN (SELECT sets.g()))"
+        ) +
+        policy(
+          "details_upd",
+          "details",
+          "UPDATE",
+          "USING (id IN (SELECT sets.g())) WITH CHECK (id IN (SELECT sets.g()))"
+        ),
+    },
   ])(
     "$name: refused, or Postgres keeps the write within what the actor sees",
-    async ({ callers, cards }) => {
-      const result = await compile(
-        await (cards === true ? cardFiles : selfFiles)(callers)
-      )
+    async ({ callers, on }) => {
+      const filesOf =
+        on === undefined
+          ? selfFiles
+          : { cards: cardFiles, details: detailFiles }[on]
+      const result = await compile(await filesOf(callers))
       const errors = refusals(result)
       if (errors.length > 0) {
         expect(errors).toEqual([
@@ -583,13 +636,21 @@ describe("set atoms over a reference carrier in Postgres", () => {
       }
       await withRollback(async (client) => {
         await deploy(client, result.model!)
-        if (cards === true) {
+        if (on !== undefined) {
           const ids = await seedCards(client)
+          if (on === "details") {
+            // Батько з тим самим `id` у чужій команді: FK рядок пропускає.
+            await insert(client, "cards", {
+              team_id: ids.foreign,
+              id: ids.card,
+            })
+            await insert(client, "details", { team_id: ids.team, id: ids.card })
+          }
           expect(
             await keysAs(
               client,
               ids.member,
-              "UPDATE public.cards SET team_id = $1 WHERE id = $2 RETURNING id",
+              `UPDATE public.${on} SET team_id = $1 WHERE id = $2 RETURNING id`,
               [ids.foreign, ids.card]
             )
           ).toEqual("42501")
