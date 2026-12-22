@@ -119,14 +119,15 @@ async function open(input: Input): Promise<Stage> {
     return { epochs, rows: store, sections, journal, write, accept }
   }
 
-  // Без знімка прав ядро журналу не судить пар; відповідь `run` чекає позначок.
+  // Без знімка прав ядро журналу не судить пар, тож його дає лише DP;
+  // відповідь `run` чекає позначок.
   let release = () => {}
   const held = new Promise<void>((resolve) => (release = resolve))
   const unordered = input.epoch?.startsWith("null") === true
   const h = setup({
     epoch: unordered ? E0 : E,
     limits,
-    ...(kind === "journal"
+    ...(kind === "journal" && !denies
       ? {}
       : { rightsSnapshot: true, objects: [taskR, orgRoot] }),
     server: ({ server }) => ({
@@ -797,7 +798,15 @@ export const CELLS: readonly Cell[] = [
   ...of("journal", "none", [
     [[], "given", GIVEN],
     ...each(KEY, "skipped marked", NOTHING),
-    ...each(["P:T", "HZ:T"], "skipped marked", NOTHING, { divergence: 12 }),
+    // Скоуп старту невідомий: позначка будь-якої пари об'єкта, новіша за старт,
+    // забороняє рядок, а старший знімок — лише рядок забороненої пари.
+    ...each(["P:T", "HZ:T", "DP"], "skipped marked", NOTHING, {
+      divergence: 12,
+    }),
+    [["DP<R"], "given", GIVEN],
+    [[], "given", GIVEN, moved],
+    [["DP"], "skipped denied", NOTHING, moved],
+    [["DP<R"], "skipped denied", NOTHING, { ...moved, divergence: 24 }],
   ]),
   ...of("journal", "live", [
     [[], "given", GIVEN],

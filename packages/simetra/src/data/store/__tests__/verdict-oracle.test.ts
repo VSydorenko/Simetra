@@ -209,7 +209,7 @@ describe("the data of the table", () => {
       /read|marker|write-back|absence|section/,
       /EH<R/,
       ["P:S"],
-      "unreachable: `purgeScope` drops the row, `hideNarrowed` hides it after `buryNarrowed`",
+      "unreachable: `purgeScope` and the pass of a new barrier (`core.ts::replaceRights`) drop the row; the pass that places `buryNarrowed` or `buryObject` raises EH over R (`hideNarrowed`)",
     ],
     [
       /read|marker|write-back|absence|section/,
@@ -261,9 +261,9 @@ describe("the data of the table", () => {
     [/journal/, /EH|RS/, ALL, "`overlay.ts::marked` does not read the row"],
     [
       /journal/,
-      /none|live/,
+      /live/,
       ["DP", "DP<R"],
-      "`markedSince` asks the barrier through the same `barred` as the write-back",
+      "the scope of the start is known: `markedSince` asks its pair through the same `barred` as the write-back",
     ],
     [
       /absence/,
