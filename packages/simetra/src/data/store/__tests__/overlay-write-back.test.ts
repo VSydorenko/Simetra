@@ -708,6 +708,45 @@ describe("mutation actions", () => {
     expect(h.port.runs).toBe(2)
   })
 
+  // Замикання переживає свій вигляд: чи воно ще дія, `retry` перевіряє сам.
+  it("a retry kept from an earlier refusal does nothing after the next one", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    await first.settled
+    await settle()
+    const stale = mutationOf(shown(rowOf(card)))!.retry!
+    const again = stale()!
+    await again.settled
+    await settle()
+    expect(stale()).toBeUndefined()
+    expect(h.port.runs).toBe(2)
+  })
+
+  it("a retry kept from a shown row does nothing once the row is hidden", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    holdReads(h.fake)
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    await m.settled
+    const kept = mutationOf(shown(rowOf(card)))!.retry!
+    h.core.commit((w) => w.hide(TASK, [K]), h.core.token())
+    expect(kept()).toBeUndefined()
+    expect(h.port.runs).toBe(1)
+  })
+
   it("conflict offers only cancel; cancel returns to the confirmed row in one notification", async () => {
     const h = harness()
     const { card, seen, version } = await mounted(h)

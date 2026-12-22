@@ -546,6 +546,27 @@ interface JournalEntry {
 }
 
 /**
+ * What a new mutation brings to its entry; every other field of the entry
+ * starts the same for all of them (`admitNew`).
+ */
+type EntrySpec = Pick<
+  JournalEntry,
+  "object" | "key" | "action" | "root" | "values" | "expectedVersion"
+> &
+  Partial<
+    Pick<
+      JournalEntry,
+      | "mark"
+      | "delta"
+      | "creatorMember"
+      | "baseValues"
+      | "based"
+      | "before"
+      | "cells"
+    >
+  >
+
+/**
  * The facts of the store row that change the actions of a journal state:
  * `removed` for `queued` and `pending` (`cancel`),
  * values shown for `failed` and `conflict` (`retry`, `overwrite`), none for
@@ -1113,27 +1134,38 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The shell of a new `update` or `markDeletion` (`client-write.md`, «Допуск»): a refusal of the
-   * judgement is the result; otherwise the entry is placed and begins, or —
-   * the key busy — waits in its queue, not merged with the previous one.
+   * The one way a new mutation enters the journal (`client-write.md`,
+   * «Допуск»): a refusal of the judgement is the result; otherwise the entry
+   * is placed and begins, or — the key busy — waits in its queue, not merged
+   * with the previous one.
    */
-  function admitNew(
-    admitted: WriteAnswer,
-    shape: Pick<JournalEntry, "object" | "key" | "action" | "root" | "values">,
-    entryOf: (
-      attempt: Attempt,
-      state: Extract<JournalEntry["state"], "queued" | "pending">
-    ) => JournalEntry
-  ): Mutation {
-    const refusal = refusedNew(
-      admitted,
-      ident(shape.action),
-      ident(shape.object)
-    )
+  function admitNew(admitted: WriteAnswer, spec: EntrySpec): Mutation {
+    const refusal = refusedNew(admitted, ident(spec.action), ident(spec.object))
     if (refusal !== undefined) return refusal
     const queued = admitted.answer === "queue"
-    const attempt = newAttempt(shape)
-    const entry = entryOf(attempt, queued ? "queued" : "pending")
+    const attempt = newAttempt(spec)
+    const entry: JournalEntry = {
+      mark: undefined,
+      delta: undefined,
+      creatorMember: undefined,
+      baseValues: undefined,
+      based: false,
+      before: [],
+      cells: new Map(),
+      ...spec,
+      policy: "await",
+      writtenVersion: undefined,
+      provedBase: undefined,
+      reconciliation: undefined,
+      link: undefined,
+      left: undefined,
+      state: queued ? "queued" : "pending",
+      error: undefined,
+      attempt,
+      views: new Map(),
+      carried: new Map(),
+      statuses: new Map(),
+    }
     attempt.entry = entry
     commit(() => {
       if (!queued) {
@@ -2811,16 +2843,15 @@ export function createOverlay(deps: {
   function retry(entry: JournalEntry, attempt: Attempt): Mutation | undefined {
     const e = objectOf(entry.object).rows.get(entry.key)
     const admitted = judge(entry.object, entry.key, {})
-    if (
-      !held(entry, attempt) ||
-      entry.state !== "failed" ||
-      entry.values === undefined ||
-      !isRetryable(judged(entry.error!)) ||
-      e?.stale.hidden !== undefined ||
-      e?.removed !== undefined ||
-      admitted.answer === "refuse"
+    if (!held(entry, attempt) || admitted.answer === "refuse") return undefined
+    // Замикання могло пережити свій стан і варіант рядка: чи повтор ще дія,
+    // каже лише таблиця дій на нинішньому рядку.
+    const actions = actionsOf(
+      entry,
+      e?.removed !== undefined,
+      e?.stale.hidden !== undefined
     )
-      return undefined
+    if (!("retry" in actions) || actions.retry === undefined) return undefined
     const next = newAttempt(entry)
     next.entry = entry
     commit(() => {
@@ -3010,32 +3041,17 @@ export function createOverlay(deps: {
       delta,
     }
     const cells = cellsOf({ ...base, values: sent })
-    const shape = { object, key: owner, action, root: false, values: sent }
-    return admitNew(
-      judge(object, owner, { fresh: sent, action, delta }),
-      shape,
-      (attempt, state) => ({
-        ...shape,
-        mark: undefined,
-        creatorMember: undefined,
-        policy: "await",
-        ...base,
-        // Версію дельти дає `ownerVersion` підтвердженої ТЧ на старті.
-        expectedVersion: 0,
-        cells,
-        writtenVersion: undefined,
-        provedBase: undefined,
-        reconciliation: undefined,
-        link: undefined,
-        left: undefined,
-        state,
-        error: undefined,
-        attempt,
-        views: new Map(),
-        carried: new Map(),
-        statuses: new Map(),
-      })
-    )
+    return admitNew(judge(object, owner, { fresh: sent, action, delta }), {
+      object,
+      key: owner,
+      action,
+      root: false,
+      values: sent,
+      ...base,
+      // Версію дельти дає `ownerVersion` підтвердженої ТЧ на старті.
+      expectedVersion: 0,
+      cells,
+    })
   }
 
   return {
@@ -3094,37 +3110,16 @@ export function createOverlay(deps: {
       const cells = cellsOf({ ...base, values: sent })
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
       // сервера (`settled` з `failed`), без журналу й транспорту.
-      const shape = {
+      return admitNew(judge(object, key, { fresh: sent }), {
         object,
         key,
-        action: "update" as const,
+        action: "update",
         root: false,
         values: sent,
-      }
-      return admitNew(
-        judge(object, key, { fresh: sent }),
-        shape,
-        (attempt, state) => ({
-          ...shape,
-          mark: undefined,
-          creatorMember: undefined,
-          policy: "await",
-          ...base,
-          expectedVersion,
-          cells,
-          writtenVersion: undefined,
-          provedBase: undefined,
-          reconciliation: undefined,
-          link: undefined,
-          left: undefined,
-          state,
-          error: undefined,
-          attempt,
-          views: new Map(),
-          carried: new Map(),
-          statuses: new Map(),
-        })
-      )
+        ...base,
+        expectedVersion,
+        cells,
+      })
     },
 
     create(object, values, options) {
@@ -3179,50 +3174,20 @@ export function createOverlay(deps: {
           "creatorMember"
         )
       const sent = Object.freeze({ ...values })
-      const admitted = judge(object, key, { fresh: sent })
-      const refusal = refusedNew(admitted, ident("create"), on)
-      if (refusal !== undefined) return refusal
-      const shape = {
+      // Ключ щойно згенерований, тож допуск його в чергу не ставить.
+      return admitNew(judge(object, key, { fresh: sent }), {
         object,
         key,
-        action: "create" as const,
-        mark: undefined,
+        action: "create",
         root,
         values: sent,
-      }
-      const attempt = newAttempt(shape)
-      const entry: JournalEntry = {
-        ...shape,
         creatorMember:
           creatorMember === undefined
             ? undefined
             : Object.freeze({ ...creatorMember }),
-        policy: "await",
-        delta: undefined,
-        baseValues: undefined,
-        based: false,
-        before: [],
         // Версії в рядка ще немає: `create` її не шле.
         expectedVersion: 0,
-        cells: new Map(),
-        writtenVersion: undefined,
-        provedBase: undefined,
-        reconciliation: undefined,
-        link: undefined,
-        left: undefined,
-        state: "pending",
-        error: undefined,
-        attempt,
-        views: new Map(),
-        carried: new Map(),
-        statuses: new Map(),
-      }
-      attempt.entry = entry
-      commit(() => {
-        place(entry)
-        begin(entry, attempt)
-      }, session.token())
-      return mutationOfAttempt(attempt)
+      })
     },
 
     markDeletion(object, key, mark, options) {
@@ -3252,40 +3217,19 @@ export function createOverlay(deps: {
         throw new Error("unreachable: markDeletion carries no field names")
       // Позначка не несе полів: клітинок і бази немає, лише версія.
       const sent = Object.freeze({})
-      const shape = {
-        object,
-        key,
-        action: "markDeletion" as const,
-        root: false,
-        values: sent,
-      }
       return admitNew(
         judge(object, key, { fresh: sent, action: "markDeletion" }),
-        shape,
-        (attempt, state) => ({
-          ...shape,
+        {
+          object,
+          key,
+          action: "markDeletion",
+          root: false,
+          values: sent,
           mark,
-          creatorMember: undefined,
-          policy: "await",
-          delta: undefined,
-          baseValues: undefined,
-          based: false,
           // Позначка клітинок не дає, але версію успадковує.
           before: liveBefore(object, key),
           expectedVersion,
-          cells: new Map(),
-          writtenVersion: undefined,
-          provedBase: undefined,
-          reconciliation: undefined,
-          link: undefined,
-          left: undefined,
-          state,
-          error: undefined,
-          attempt,
-          views: new Map(),
-          carried: new Map(),
-          statuses: new Map(),
-        })
+        }
       )
     },
 
