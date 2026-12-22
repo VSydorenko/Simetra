@@ -14,10 +14,10 @@ import { checkHeadSettings } from "./function-settings-shell"
 import { PUBLIC } from "./grant-facts"
 import {
   attributeNames,
+  callableAsAttribute,
   headDiagnostic,
   judgeQueryFunction,
   scopeSetDiagnostics,
-  singleArgument,
   type HeadScope,
 } from "./heads"
 import { functionIdentity } from "./identity"
@@ -196,7 +196,7 @@ function expressions(policy: Policy): unknown[] {
 /**
  * Функції моделі, які вираз кличе прямо: виклик за `схема.ім'я`
  * (некваліфікований — у будь-якій схемі: вираз політики зв'язано за шляхом
- * сесії) і запис `x.f` — виклик функції з одним аргументом.
+ * сесії) і запис `x.f` — виклик функції, що має параметр.
  */
 function calledFunctions(
   expr: unknown,
@@ -212,7 +212,7 @@ function calledFunctions(
         (c) =>
           c.name === u.name && (c.schema === undefined || c.schema === u.schema)
       ) ||
-        (attributes.has(u.name) && singleArgument(u)))
+        (attributes.has(u.name) && callableAsAttribute(u)))
   )
 }
 

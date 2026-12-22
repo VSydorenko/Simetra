@@ -348,6 +348,20 @@ describe("checkHeads: Rule 3 — query functions", () => {
       ],
     },
     {
+      name: "attribute-call inside a chain, with a DEFAULT parameter",
+      sql:
+        setFunction("SELECT v.id FROM public.v v") +
+        "CREATE VIEW public.v WITH (security_invoker = true) AS SELECT n.id, (n).evil[1] FROM public.task_notes n;\n" +
+        plpgsqlFunction(
+          "public.evil",
+          "n public.task_notes, k int DEFAULT 1",
+          "uuid[]"
+        ),
+      expected: [
+        found("language", undefined, SET_FUNCTION, "public.v", "public.evil"),
+      ],
+    },
+    {
       name: "policy-permissive",
       sql:
         READ_NOTES +

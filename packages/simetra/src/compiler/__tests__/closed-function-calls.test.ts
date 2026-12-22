@@ -261,8 +261,8 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
     ).toEqual([["aggregate:public.a(uuid)", "sets.now"]])
   })
 
-  // Прийнята функція параметрів не має, тож записом `x.f` кличуть лише
-  // відхилену функцію з одним аргументом.
+  // Записом `x.f` кличуть функцію, що має параметр: відхилену функцію політики
+  // (прийнята параметрів не має) чи допоміжну функцію закритої схеми.
   const ONE_ARGUMENT =
     `CREATE FUNCTION sets.g(d public.docs) RETURNS SETOF uuid LANGUAGE sql ${POLICY_SHELL} AS $$ SELECT d.id $$;\n` +
     "CREATE POLICY g_read ON public.docs FOR SELECT TO simetra_user USING (id IN (SELECT sets.g(docs)));\n"
@@ -281,6 +281,70 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
       ["view:public.v", "sets.g"],
       ["function:public.open()", "sets.g"],
     ])
+  })
+
+  /**
+   * Допоміжна функція закритої схеми, яку політика не кличе: діагностику дає
+   * лише суддя викликів. `row` і `keys` — складений тип і масив, після яких
+   * запис має ще ланку.
+   */
+  const helper = (args: string, returns = "uuid") =>
+    `CREATE FUNCTION sets.g(${args}) RETURNS ${returns} LANGUAGE sql STABLE ${EMPTY_PATH} AS $$ SELECT NULL $$;\n`
+  const KEYS = helper("d public.docs", "uuid[]")
+  const ROW = helper("d public.docs", "public.docs")
+  const viewOf = (target: string) =>
+    `CREATE VIEW public.v AS SELECT ${target} FROM public.docs d;`
+  const V = "view:public.v"
+  const ON_SETS = "SECURITY DEFINER SET search_path = sets"
+  const trigger = (body: string) =>
+    `CREATE FUNCTION public.w() RETURNS trigger LANGUAGE plpgsql ${ON_SETS} AS $$ BEGIN ${body} RETURN NEW; END $$;`
+
+  // Кожну форму Postgres виконує як виклик `g(d)` (проба на PG 17): після
+  // імені функції в ланцюжку може стояти ще індекс, поле чи зірочка, а решту
+  // параметрів доповнюють `DEFAULT` і `VARIADIC`.
+  it.each<{ name: string; sql: string; caller?: string }>([
+    { name: "(d).g[1]", sql: KEYS + viewOf("(d).g[1]"), caller: V },
+    { name: "d.g[1]", sql: KEYS + viewOf("d.g[1]"), caller: V },
+    { name: "(d).g.id", sql: ROW + viewOf("(d).g.id"), caller: V },
+    { name: "(d).g.*", sql: ROW + viewOf("(d).g.*"), caller: V },
+    {
+      name: "(NEW).g[1] in a definer trigger function",
+      sql: KEYS + trigger("NEW.id := (NEW).g[1];"),
+    },
+    {
+      name: "p.g.* over a parameter",
+      sql: `${ROW}CREATE FUNCTION public.w(p public.docs) RETURNS uuid LANGUAGE sql ${ON_SETS} AS $$ SELECT x.id FROM (SELECT p.g.*) x $$;`,
+      caller: "function:public.w(public.docs)",
+    },
+    {
+      name: "d.g with a DEFAULT for the second parameter",
+      sql: helper("d public.docs, n int DEFAULT 1") + viewOf("d.g"),
+      caller: V,
+    },
+    {
+      name: "d.g of a VARIADIC parameter",
+      sql: helper("VARIADIC d public.docs[]") + viewOf("d.g"),
+      caller: V,
+    },
+    {
+      name: "d.g of an aggregate",
+      sql:
+        "CREATE AGGREGATE sets.g(public.docs) (SFUNC = sets.s, STYPE = uuid);\n" +
+        viewOf("d.g"),
+      caller: V,
+    },
+  ])("refuses $name", ({ sql, caller = W }) => {
+    expect(calls(BASE + sql)).toEqual([[caller, "sets.g"]])
+  })
+
+  it("lets a chain share its names with a function without parameters", () => {
+    expect(
+      calls(
+        BASE +
+          helper("OUT a uuid, OUT b uuid", "record") +
+          viewOf("d.g, (d).g[1], (d).g.id, (d).g.*")
+      )
+    ).toEqual([])
   })
 
   // Функції без параметрів записом `x.f` не викликати: `d.f` — колонка.

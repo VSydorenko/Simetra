@@ -275,6 +275,21 @@ describe("policyFunctions: the form", () => {
         policy("id IN (SELECT sets.f(team_id))"),
       reason: "parameters",
     },
+    // Запис атрибута — виклик `f(docs)`: пропущена функція лишилася б без суду.
+    {
+      name: "a call written as an attribute",
+      sql:
+        fn(undefined, { args: "d public.docs" }) +
+        policy("EXISTS (SELECT 1 WHERE docs.f IS NOT NULL)"),
+      reason: "parameters",
+    },
+    {
+      name: "a call inside a chain of attributes, with a DEFAULT parameter",
+      sql:
+        fn(undefined, { args: "d public.docs, n int DEFAULT 1" }) +
+        policy("(docs).f[1] IS NOT NULL"),
+      reason: "parameters",
+    },
     {
       name: "plpgsql",
       sql:

@@ -9,7 +9,7 @@ import { declaredExpressions } from "./custom-table-sql"
 import { unitCalls } from "./dependencies"
 import { isExpressionUnit } from "./expression-calls"
 import { routineBody } from "./function-body"
-import { attributeNames, singleArgument } from "./heads"
+import { attributeNames, callableAsAttribute } from "./heads"
 import { qualifiedName } from "./identity"
 import type { SqlParser } from "./parse"
 import type { PlpgsqlParser } from "./plpgsql"
@@ -206,7 +206,8 @@ export function checkClosedFunctionCalls(
       }
       if (unqualified === "none") continue
       for (const name of attributeNames(tree))
-        for (const fn of byName.get(name) ?? []) if (singleArgument(fn)) add(fn)
+        for (const fn of byName.get(name) ?? [])
+          if (callableAsAttribute(fn)) add(fn)
     }
     return found.values()
   }
