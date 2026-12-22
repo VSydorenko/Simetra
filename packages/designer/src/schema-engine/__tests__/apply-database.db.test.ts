@@ -175,11 +175,8 @@ describe("ApplyDatabase (pg)", () => {
             asSuperuser(url),
             `select pg_terminate_backend(${String(pid)})`
           )
-          // `pg_terminate_backend` лише сигналить: бекенд виходить асинхронно.
-          // Доки він живий, `DROP DATABASE … WITH (FORCE)` тіні, яку двигун
-          // робить після тесту, може наштовхнутися на нього під навантаженням
-          // (збій прибирання двигун ковтає, тінь лишається сиротою). Тож
-          // чекаємо, поки бекенда справді нема
+          // `pg_terminate_backend` лише сигналить, бекенд виходить асинхронно:
+          // без очікування запит нижче міг би ще пройти на живому з'єднанні
           const observer = new pg.Client({
             connectionString: asSuperuser(url),
           })
