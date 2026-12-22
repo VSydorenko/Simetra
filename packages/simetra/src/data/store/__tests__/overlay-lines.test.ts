@@ -1105,6 +1105,36 @@ describe("the queue actions act on a delta like on any entry", () => {
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 
+  it("cancel of a delta with its run in flight: the key is held until the answer, whose ok is the outcome", async () => {
+    const h = await owner({ card: true })
+    let atCancel: { busy: boolean; state: string } | undefined
+    const m = h.core.removeLine(TASK, K, "lines", L1)
+    // Запит уже в сервера, відповіді ще немає.
+    h.port.before = () => {
+      h.core.commit(
+        (w) =>
+          w.apply(
+            TASK,
+            { rows: [], absent: [K] },
+            coreInternals(h.core).epochs.next(),
+            EPOCH
+          ),
+        h.core.token()
+      )
+      const status: AnyMutationStatus = mutationStatus(m)
+      status.cancel!()
+      atCancel = {
+        busy: h.inspect.keyBusy(TASK, K),
+        state: mutationStatus(m).state,
+      }
+    }
+    await pump()
+    expect(atCancel).toEqual({ busy: true, state: "pending" })
+    expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
+    expect(linesOf(h)).toEqual([line(L2, 2, "b")])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
   it("cancel of a delta waiting for the re-read after its run: ok, the key free in the same commit", async () => {
     const h = await owner({ card: true })
     // Перечитування ТЧ після `run` висить.

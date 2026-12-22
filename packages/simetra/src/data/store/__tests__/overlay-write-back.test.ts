@@ -996,7 +996,11 @@ describe("mutation actions", () => {
   it("a refusal that comes after the cancel in flight settles the mutation with that refusal, not as erased", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    const refusal: CommandError = { code: "command.busy", fate: "not_applied" }
+    // Живу спробу ця відмова веде на перечитування ключа, скасовану — ні.
+    const refusal: CommandError = {
+      code: "command.internal",
+      fate: "not_applied",
+    }
     h.port.hold = true
     const m = h.core.update(
       TASK,
@@ -1010,10 +1014,41 @@ describe("mutation actions", () => {
     await settle()
     mutationOf(rowOf(card))!.cancel!()
     expect(mutationStatus(m).state).toBe("pending")
+    const reads = keyReads(h.fake).length
     h.port.refuse = refusal
     h.port.release()
     expect(await m.settled).toEqual({ ok: false, error: refusal })
+    await settle()
+    expect(keyReads(h.fake).length).toBe(reads)
     expect(h.inspect.mutations()).toEqual([])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
+  it("a mutation started on a removed row and cancelled during its confirmation re-read settles ok without the row the re-read brings", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.fake.setVisibleScopes([])
+    card.refresh()
+    await settle()
+    expect(rowOf(card).state).toBe("removed")
+    h.port.transform = withoutRows
+    holdReads(h.fake)
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "new" },
+      { expectedVersion: version }
+    )
+    await settle()
+    expect(h.port.runs).toBe(1)
+    mutationOf(rowOf(card))!.cancel!()
+    expect(mutationStatus(m).state).toBe("pending")
+    // Рядок знову видно: перечитування приносить його з записаним значенням.
+    h.fake.setVisibleScopes(undefined)
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
+    await settle()
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 
