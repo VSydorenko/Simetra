@@ -5,7 +5,7 @@
 // Суб'єкт у браузері — B (рядки за правом `own`); зміну «другого автора» робить
 // інший сеанс того самого суб'єкта через `app.runtimeB`.
 import type { Page } from "@playwright/test"
-import { contextWithCookie, watchDataFn } from "./browser"
+import { contextWithCookie, freshSession, watchDataFn } from "./browser"
 import { decodeResponse, encodePayload } from "./serialization"
 import { test, expect, type App } from "./fixtures"
 
@@ -361,6 +361,125 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
         OLD,
         id,
       ])
+    }
+  })
+})
+
+// Сторож виходу (спека моделі інтерфейсу §5.3). Порядок `popstate`, відкоту
+// зупиненого «Назад» і відповіді сервера доводить лише справжній браузер.
+test.describe("exit guard of the card", () => {
+  const ROW = "B-only 2"
+
+  /** Картка, відкрита зі списку: «Назад» — перехід у межах застосунку. */
+  async function cardFromList(app: App, page: Page, id: string) {
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+    await page.locator(`[data-row-key="${id}"]`).click()
+    await expect(page).toHaveURL(`${app.origin}/clients/${id}`)
+    await expect(editor(page, "description")).toHaveValue(ROW)
+  }
+
+  /** «Назад» без очікування навігації: зупинений перехід її не завершує. */
+  const goBack = (page: Page) => page.evaluate(() => window.history.back())
+  const question = (page: Page) => page.getByRole("dialog")
+  const draft = (page: Page, state: string) =>
+    expect(page.locator("[data-region=card]")).toHaveAttribute(
+      "data-draft",
+      state
+    )
+
+  test("save, Back, the answer lands before the rollback ends, a new edit, Back — asks", async ({
+    app,
+    browser,
+  }) => {
+    const { id } = await rowOfB(app, ROW)
+    const context = await contextWithCookie(browser, app, app.users.b.cookie)
+    const page = await context.newPage()
+    // Відповіді `dataFn` після `__hold()` чекають першого `popstate` — самого
+    // «Назад»: успіх приходить, поки браузер ще відкочує перехід. Тіло вже
+    // прочитано, тож після `popstate` мережі не чекаємо.
+    await page.addInitScript(
+      (path) => {
+        const send = window.fetch
+        let gate: Promise<void> | undefined
+        ;(window as unknown as { __hold(): void }).__hold = () => {
+          gate = new Promise((open) =>
+            window.addEventListener("popstate", () => open(), { once: true })
+          )
+        }
+        window.fetch = async (input, init) => {
+          const url = input instanceof Request ? input.url : String(input)
+          const response = await send(input, init)
+          if (gate === undefined || !url.includes(path)) return response
+          const body = await response.arrayBuffer()
+          await gate
+          return new Response(body, response)
+        }
+      },
+      `/_serverFn/${app.functionId("dataFn")}`
+    )
+    try {
+      await cardFromList(app, page, id)
+      await editor(page, "description").fill(`${ROW} saved`)
+      await page.evaluate(() =>
+        (window as unknown as { __hold(): void }).__hold()
+      )
+      await page.getByRole("button", { name: SAVE }).click()
+      await draft(page, "saving")
+      await goBack(page)
+      // Збережено, а «Назад» сам не повторився
+      await draft(page, "idle")
+      await expect(page).toHaveURL(`${app.origin}/clients/${id}`)
+      await expect(question(page)).toHaveCount(0)
+
+      await editor(page, "description").fill(`${ROW} newer`)
+      await goBack(page)
+      await expect(question(page)).toBeVisible()
+      await expect(page).toHaveURL(`${app.origin}/clients/${id}`)
+
+      // `Esc` — «Лишитися»: правка й фокус на місці
+      await page.keyboard.press("Escape")
+      await expect(question(page)).toHaveCount(0)
+      await expect(editor(page, "description")).toBeFocused()
+      await expect(editor(page, "description")).toHaveValue(`${ROW} newer`)
+
+      await goBack(page)
+      await question(page)
+        .getByRole("button", { name: /Leave|Вийти/ })
+        .click()
+      await expect(page).toHaveURL(`${app.origin}/clients`)
+      await expect(page.locator("[data-region=list]")).toBeVisible()
+    } finally {
+      await context.close()
+      await app.query("UPDATE app.client SET description = $1 WHERE id = $2", [
+        ROW,
+        id,
+      ])
+    }
+  })
+
+  test("sign-out while the question after Back is open ends on the login", async ({
+    app,
+    browser,
+  }) => {
+    const { id } = await rowOfB(app, ROW)
+    const cookie = await freshSession(app, app.users.b)
+    const context = await contextWithCookie(browser, app, cookie)
+    const page = await context.newPage()
+    try {
+      await cardFromList(app, page, id)
+      await editor(page, "description").fill(`${ROW} unsaved`)
+      await goBack(page)
+      await expect(question(page)).toBeVisible()
+      await expect(page).toHaveURL(`${app.origin}/clients/${id}`)
+      // Сторінка під питанням неактивна для миші, тож подія йде напряму: так
+      // само вихід почався б до появи питання й завершився вже під ним
+      await page.locator('[data-action="sign-out"]').dispatchEvent("click")
+      await expect(page).toHaveURL(/\/login$/)
+      await expect(page.locator("[data-region=login]")).toBeVisible()
+      await expect(question(page)).toHaveCount(0)
+    } finally {
+      await context.close()
     }
   })
 })
