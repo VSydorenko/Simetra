@@ -59,7 +59,9 @@ ORDER BY 1
   },
 })
 
-const session = postingSession("closed_schema", [helperBlock()])
+const session = postingSession("closed_schema", [helperBlock()], {
+  debt: true,
+})
 const { key } = session
 
 let tx: pg.Client
