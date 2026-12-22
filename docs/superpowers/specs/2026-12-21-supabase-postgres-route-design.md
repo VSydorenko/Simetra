@@ -51,7 +51,8 @@ Supabase. Після роботи оператор має порядок кро�
 | --- | --- | --- | --- | --- |
 | `writeAccount` (внутрішній модуль designer) | API | М1 | `createTestUser`, `importAccounts` | §5.2 |
 | перевірка id облікового запису (функція модуля ядра) | API | М1 | `importAccounts` (передперевірка) | §5.2 |
-| `importAccounts`, `parseAccountsFile`, `ImportedAccount`, `AccountImportReport` | API (`@simetrajs/designer/accounts`) | М2 | скрипт шаблону, тести | §5.3 |
+| `importAccounts`, `parseAccountsFile`, `ImportedAccount`, `AccountImportReport` | внутрішній модуль designer | М2 | команда `accounts-import`, тести | §5.3 |
+| `simetra accounts-import --file --auth` | CLI designer | М2 | скрипт шаблону, оператор | §5.3 |
 | файл облікових записів (JSON Lines, схема `ImportedAccount`) | формат файлу | М2 | оператор, запит вибірки скілу | §5.3 |
 | `import-accounts.mjs` у `packages/create-simetra-app/template/scripts` | CLI шаблону | М2 | оператор | §5.3 |
 | коди `accounts.id-not-accepted`, `accounts.id-not-kept` | повідомлення | М1 | `importAccounts`, `createTestUser`, оператор | §5.2 |
@@ -193,8 +194,11 @@ Auth застосунку на пулі `simetra_auth` (як фабрика те
 (`name` у Better Auth обов'язкове, `NOT NULL`); тригер провізії тоді
 називає користувача за email (`nameSources`). Скрипт шаблону
 `scripts/import-accounts.mjs --file <шлях>` бере DSN `simetra_auth` з
-`SIMETRA_AUTH_DATABASE_URL` (та сама змінна, що в host-а), будує екземпляр
-з `authSchemaOptions` (як `dev-user.mjs`, без реєстрації) і друкує звіт.
+`SIMETRA_AUTH_DATABASE_URL` (та сама змінна, що в host-а) і кличе команду
+`simetra accounts-import --file <шлях> --auth scripts/account-auth.mjs`. Модуль
+`--auth` віддає екземпляр з `authSchemaOptions` (як `dev-user.mjs`, без
+реєстрації) функцією `openAccountAuth(databaseUrl)` → `{ auth, close }`; команда
+друкує ціль (хост і базу) до запису, а після — звіт.
 
 **Передперевірка — усе або нічого, до першого запису:**
 

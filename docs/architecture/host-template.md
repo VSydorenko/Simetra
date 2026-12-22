@@ -425,6 +425,12 @@ production задайте обидві змінні.
 - `inProcess` — лише `ssr-transport.ts`, його імпортує лише `router.tsx`, і
   обидва не вживають `createServerFn`; `#instrument` — лише точки з `allow`
   свого рядка;
+- `child_process` у `scripts/` і `src/` — лише
+  `packages/create-simetra-app/template/scripts/run-process.mjs`: один
+  вигляд збою (команда, причина, хвости виводу); `test/` поза правилом;
+- `simetra`, `simetra/*` і `@simetrajs/*` у `scripts/**/*.mjs` — заборонені:
+  скрипти звертаються до платформи лише через CLI `simetra`, один вхід і в
+  монорепо, і у встановленому застосунку;
 - `createRequire`, `import()` з нелітеральним аргументом, імпорт `scripts/` і
   тестового входу designer у `src/` — помилка; пакет оракула заборонений
   всьому шаблону;

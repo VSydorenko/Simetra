@@ -70,9 +70,9 @@ describe("dev stack environment", () => {
     expect(JSON.parse(quoted.slice(1, -1))).toHaveLength(1)
   })
 
-  it("marks postgres as the development database after the stack is up", () => {
+  it("marks postgres as the development database after the stack is up", async () => {
     const calls: { args: string[]; input?: string }[] = []
-    startStack(
+    await startStack(
       (args: string[], o: { input?: string } = {}) => {
         calls.push({
           args,
