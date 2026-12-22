@@ -6,6 +6,7 @@ import {
   ApplyDbError,
   ensurePlatformRoles,
   platformRoleRefusals,
+  readPlatformRoles,
   platformRoleSet,
   checkRoles,
   requiredRoles,
@@ -244,6 +245,45 @@ describe("platformRoleRefusals", () => {
         d.params?.violation,
       ])
     ).toEqual([["plan.platform-role-shape", COMMAND, violation]])
+  })
+
+  // Типовий перелік ролей запиту — без нього ADMIN-керівник з CREATEROLE
+  // проходить як творець ролі. Імена Supabase в ньому — факт маршруту
+  // прийому (ADR-0179): у прийнятому кластері ці ролі є.
+  const REQUEST_NAMES = [
+    "simetra_user",
+    "simetra_anon",
+    "authenticated",
+    "anon",
+    "service_role",
+  ]
+
+  it.each(REQUEST_NAMES)(
+    "refuses %s as a manager of the command role by the default names",
+    (role) => {
+      expect(
+        platformRoleRefusals(
+          [COMMAND],
+          [row({ members: [member(), member({ role })] })],
+          "target",
+          LOGINS
+        ).map((d) => d.params?.violation)
+      ).toEqual([`request-role:${role}`])
+    }
+  )
+
+  it("walks the request paths from exactly the default names", async () => {
+    let walked: unknown
+    await readPlatformRoles(
+      {
+        query: (_sql: string, params?: readonly unknown[]) => {
+          walked = params?.[1]
+          return Promise.resolve([])
+        },
+      } as unknown as Parameters<typeof readPlatformRoles>[0],
+      [COMMAND]
+    )
+    expect([...(walked as string[])].sort()).toEqual([...REQUEST_NAMES].sort())
   })
 
   it("refuses a request role that manages the login role", () => {
