@@ -68,6 +68,11 @@ type Unqualified = "none" | "builtin" | "any"
 interface Source {
   tree: unknown
   unqualified: Unqualified
+  /**
+   * Текст тіла: ім'я розв'язується під час виконання з правами викликача, тож
+   * схема потребує `USAGE`. Решту зв'язано під час створення.
+   */
+  late?: true
 }
 
 interface FunctionTree {
@@ -135,8 +140,7 @@ function routineSources(
     return [shell, { tree: atomic, unqualified: empty ? "any" : "builtin" }]
   const body = routineBody(unit.tree as Node, unit.sql, parse, plpgsql)
   const unqualified: Unqualified = empty ? "none" : "builtin"
-  return [
-    shell,
+  const statements = [
     ...body.statements.map(({ stmt }) => ({ tree: stmt, unqualified })),
     ...textSources(
       body.values.map((v) => v.text),
@@ -144,6 +148,7 @@ function routineSources(
       unqualified
     ),
   ]
+  return [shell, ...statements.map((s) => ({ ...s, late: true as const }))]
 }
 
 /** Розібрані тексти; нерозбірний уже відмовив його власний суддя. */
@@ -185,8 +190,11 @@ export interface ClosedFunctionCallsInput {
  * - Функцію політики, прийняту чи відхилену, кличе не політика й не інша
  *   функція політики. Відхилену теж: інакше автор спершу лагодив би форму, а
  *   тоді діставав другу хвилю помилок.
- * - Функція з правами викликача поза закритою схемою кличе будь-яку функцію
- *   цієї схеми: без `USAGE` вона впала б лише під час виконання.
+ * - Текст тіла функції з правами викликача поза закритою схемою кличе
+ *   будь-яку функцію цієї схеми: без `USAGE` вона впала б лише під час
+ *   виконання. `BEGIN ATOMIC` і значення параметрів за замовчуванням `USAGE` не
+ *   потребують; definer-функцію, відкриту там за `EXECUTE`, відмовляє
+ *   `sql.definer-caller-unchecked`.
  *
  * Запит рухів друге правило не судить. Його обгортка — функція з правами
  * викликача, і `EXECUTE` на неї має `PUBLIC` за типовим правилом Postgres, але
@@ -234,7 +242,7 @@ export function checkClosedFunctionCalls(
         builtin: builtin || found.get(key)?.builtin === true,
       })
     }
-    for (const { tree, unqualified } of sources) {
+    for (const { tree, unqualified, late } of sources) {
       for (const call of unitCalls({ tree }, parse)) {
         if (
           call.schema === undefined &&
@@ -249,6 +257,7 @@ export function checkClosedFunctionCalls(
         for (const fn of functions) add(fn, "policy", builtin)
         const helper =
           functions.length > 0 ||
+          late !== true ||
           outside === undefined ||
           call.schema === undefined ||
           call.schema === outside

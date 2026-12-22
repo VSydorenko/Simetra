@@ -89,7 +89,7 @@
 | інша функція `simetra` чи згенерована | `sql.platform-function-call` |
 | дослівна функція множини напряму, а не через `rights_scope_set`: закріплення додає обгортка (без видів скоупу її немає, і виклик відмовить застосування плану) | `sql.scope-set-direct-call` |
 | те саме в боргу поза досяжним агентом; у досяжному винятку немає | попередження `sql.debt-scope-set-call` |
-| функція політики — не з дослівної політики й не з іншої функції політики; функція закритої схеми — з функції з правами викликача поза цією схемою ([спека декларацій](../superpowers/specs/2026-11-18-sql-function-declarations-design.md) §5.8) | `sql.closed-function-call` |
+| функція політики — не з дослівної політики й не з іншої функції політики; функція закритої схеми — з тексту тіла функції з правами викликача поза цією схемою ([спека декларацій](../superpowers/specs/2026-11-18-sql-function-declarations-design.md) §5.8) | `sql.closed-function-call` |
 | вираз (подання, політика, агрегат, тригер, `DEFAULT` домену, вираз прийнятої таблиці) кличе не вбудовану з переліку, не функцію моделі за `схема.ім'я` і не `PROVIDER_EXPRESSION_FUNCTIONS`; сюди ж `set_config` і `SFUNC = f` без схеми | `sql.expression-call-not-allowed` |
 | функція сесії Supabase (`auth.uid`, `auth.jwt`, `auth.role`) | `sql.provider-function-foreign` |
 | політика кличе `current_user_id()` не підзапитом `(select …)` | `sql.bare-current-user` |

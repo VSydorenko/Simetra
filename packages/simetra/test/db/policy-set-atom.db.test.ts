@@ -548,6 +548,41 @@ describe("set atoms over a reference carrier in Postgres", () => {
     })
   })
 
+  // Межа правила про викликача без `USAGE` (спека §5.8) стоїть на поведінці
+  // Postgres: `USAGE` він звіряє, лише коли розв'язує ім'я, а `EXECUTE` —
+  // щоразу.
+  it("a helper of the closed schema: a name bound at creation needs EXECUTE, a text body also USAGE", async () => {
+    const result = await compile(
+      await selfFiles(
+        NODES_READ +
+          "CREATE FUNCTION sets.h() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT 1 $$;\n" +
+          "CREATE FUNCTION public.w_atomic() RETURNS int LANGUAGE sql STABLE SET search_path = '' BEGIN ATOMIC SELECT sets.h(); END;\n" +
+          "CREATE FUNCTION public.w_default(p int DEFAULT sets.h()) RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT p $$;\n"
+      )
+    )
+    expect(refusals(result)).toEqual([])
+    await withRollback(async (client) => {
+      await deploy(client, result.model!)
+      // Рядкове тіло суддя відмовляє, тож його створює сам тест.
+      await client.query(
+        "CREATE FUNCTION public.w_text() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT sets.h() $$"
+      )
+      const actor = await signUp(client)
+      const seen = async () => ({
+        atomic: await keysAs(client, actor, "SELECT public.w_atomic() AS id"),
+        default: await keysAs(client, actor, "SELECT public.w_default() AS id"),
+        text: await keysAs(client, actor, "SELECT public.w_text() AS id"),
+      })
+      expect(await seen()).toEqual({ atomic: [1], default: [1], text: "42501" })
+      await client.query("REVOKE EXECUTE ON FUNCTION sets.h() FROM PUBLIC")
+      expect(await seen()).toEqual({
+        atomic: "42501",
+        default: "42501",
+        text: "42501",
+      })
+    })
+  })
+
   // Варіанти, які суддя відмовляє. Відмова звіряється повністю (з `detail`):
   // друга причина лишила б варіант відмовленим під мутацією першої, і
   // мутація хибно «вижила б». Під мутацією судді варіант розгортається, і

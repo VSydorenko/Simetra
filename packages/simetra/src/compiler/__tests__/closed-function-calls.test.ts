@@ -450,6 +450,15 @@ describe("checkClosedFunctionCalls: a caller without USAGE", () => {
       sql: routine(CALL, { name: "sets.w" }),
     },
     { name: "a view", sql: `CREATE VIEW public.v AS ${CALL} AS id;` },
+    // Ім'я зв'язано під час створення: схеми викликач уже не називає.
+    {
+      name: "BEGIN ATOMIC of an invoker function",
+      sql: `CREATE FUNCTION public.w() RETURNS uuid LANGUAGE sql ${EMPTY_PATH} BEGIN ATOMIC ${CALL}; END;`,
+    },
+    {
+      name: "the default of a parameter of an invoker function",
+      sql: `CREATE FUNCTION public.w(p uuid DEFAULT sets.h()) RETURNS uuid LANGUAGE sql ${EMPTY_PATH} AS $$ SELECT p $$;`,
+    },
   ])("lets $name call a helper", ({ sql }) => {
     expect(calls(BASE + HELPER + sql)).toEqual([])
   })
@@ -634,6 +643,70 @@ describe("closed function calls in a compile", () => {
     expect(
       errors(diagnostics).map((d) => [d.code, d.file, d.params?.line])
     ).toEqual([["sql.closed-function-call", "documents/Sale/Sale.sql", 1]])
+  })
+
+  // Зв'язане ім'я схема вже не захищає: подання чи тригер виконує допоміжну
+  // definer-функцію й для ролі без `USAGE`. Її тримає суддя definer-функцій,
+  // який винятку для закритої схеми не робить.
+  const DEFINER_HELPER = routine("SELECT d.id FROM public.docs d LIMIT 1", {
+    name: "sets.h",
+    returns: "uuid",
+    options: `STABLE SECURITY DEFINER ${EMPTY_PATH}`,
+  })
+  const DOCS_CHECK = { checks: [{ name: "c", expression: "sets.h() <> id" }] }
+  it.each<{ name: string; sql?: string; field?: Record<string, unknown> }>([
+    { name: "called by nothing" },
+    {
+      name: "called by a view",
+      sql: "CREATE VIEW public.v WITH (security_invoker = true) AS SELECT sets.h() AS id;\n",
+    },
+    {
+      name: "called by a trigger",
+      sql:
+        routine("BEGIN RETURN NEW; END", {
+          name: "public.t",
+          language: "plpgsql",
+          returns: "trigger",
+          options: `VOLATILE ${EMPTY_PATH}`,
+        }) +
+        "CREATE TRIGGER t BEFORE INSERT ON public.docs FOR EACH ROW WHEN (NEW.id = sets.h()) EXECUTE FUNCTION public.t();\n",
+    },
+    { name: "called by CHECK of an adopted table", field: DOCS_CHECK },
+    // Роль запиту кличе функцію зі своїми правами, а та — допоміжну.
+    {
+      name: "called by BEGIN ATOMIC of an invoker function",
+      sql: `CREATE FUNCTION public.w() RETURNS uuid LANGUAGE sql STABLE ${EMPTY_PATH} BEGIN ATOMIC SELECT sets.h(); END;\n`,
+    },
+    {
+      name: "called by the default of a parameter of an invoker function",
+      sql: `CREATE FUNCTION public.w(p uuid DEFAULT sets.h()) RETURNS uuid LANGUAGE sql STABLE ${EMPTY_PATH} AS $$ SELECT p $$;\n`,
+    },
+  ])(
+    "refuses a definer helper of the closed schema that PUBLIC may execute, $name",
+    async ({ sql = "", field = {} }) => {
+      const { diagnostics } = await compiled(
+        DEFINER_HELPER + sql,
+        editDocs((table) => Object.assign(table, field))
+      )
+      expect(
+        errors(diagnostics).map((d) => [d.code, d.params?.function])
+      ).toEqual([["sql.definer-caller-unchecked", "sets.h"]])
+    }
+  )
+
+  it("warns of a view that reads past row level security through a helper of the closed schema", async () => {
+    const { diagnostics } = await compiled(
+      DEFINER_HELPER +
+        "REVOKE EXECUTE ON FUNCTION sets.h() FROM PUBLIC;\n" +
+        "CREATE VIEW public.v AS SELECT sets.h() AS id;\n" +
+        "GRANT SELECT ON TABLE public.v TO simetra_user;\n"
+    )
+    expect(errors(diagnostics)).toEqual([])
+    expect(
+      diagnostics
+        .filter((d) => d.code === "sql.definer-reads-rls")
+        .map((d) => [d.params?.object, d.params?.tables])
+    ).toEqual([["public.v", "public.docs"]])
   })
 
   // Одна причина — одна діагностика: виклик без схеми й текст, зібраний з

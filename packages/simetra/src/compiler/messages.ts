@@ -2080,7 +2080,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
                 ? ""
                 : `This name has no schema: write pg_catalog.${p.builtin} if you mean the builtin. `
             }A policy function reads past row level security, and only a closed schema keeps a role from naming it; any other caller would run it for a role that must not name it. Move the logic both need into a separate helper function that no policy calls, and call the helper from here and from the policy function; making the caller SECURITY DEFINER does not help.`
-          : "No role but the owner has USAGE on a closed schema, so this call fails when the function runs. Make the calling function SECURITY DEFINER, with its own check of the caller, or move the helper function to a schema that its callers can use.",
+          : "Postgres resolves the names in the text of a function body when the function runs, with the rights of its caller, and no role but the owner has USAGE on a closed schema, so this call fails. Make the calling function SECURITY DEFINER, with its own check of the caller, or move the helper function to a schema that its callers can use.",
       uk: (p) =>
         p.target === "policy"
           ? `${
@@ -2088,7 +2088,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
                 ? ""
                 : `Ім'я тут без схеми: напишіть pg_catalog.${p.builtin}, якщо йдеться про вбудовану. `
             }Функція політики читає повз захист рядків, і назвати її не дає ролі лише закрита схема; будь-який інший викликач виконав би її для ролі, яка називати її не мусить. Винесіть спільну логіку в окрему допоміжну функцію, якої не кличе жодна політика, і кличте її звідси й з функції політики; SECURITY DEFINER викликача тут не допоможе.`
-          : "USAGE на закриту схему не має жодна роль, крім власника, тож цей виклик упаде під час виконання функції. Зробіть викликача SECURITY DEFINER із власною перевіркою того, хто кличе, або перенесіть допоміжну функцію в схему, доступну її викликачам.",
+          : "Імена в тексті тіла функції Postgres розв'язує під час виконання, з правами викликача, а USAGE на закриту схему не має жодна роль, крім власника, тож цей виклик упаде. Зробіть викликача SECURITY DEFINER із власною перевіркою того, хто кличе, або перенесіть допоміжну функцію в схему, доступну її викликачам.",
     },
   },
   "sql.declaration-target-missing": {
