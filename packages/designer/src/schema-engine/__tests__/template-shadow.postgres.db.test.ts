@@ -107,6 +107,7 @@ describe("provisionTemplateShadow", () => {
       connectionString: withDatabaseName(superuserUrl, shadow.name),
     })
     await lingering.connect()
+    lingering.on("error", () => {})
     let closed = false
     const closing = new Promise<void>((r) => setTimeout(r, 1000))
       .then(() => lingering.end())
@@ -119,8 +120,28 @@ describe("provisionTemplateShadow", () => {
       expect(await exists(shadow.name)).toBe(false)
     } finally {
       await closing
+      // Після збою вище: інакше роль-власник тіні пережила б прибирання файлу
+      await shadow.cleanup()
     }
   })
+
+  // Збій однієї гілки `Promise.all` над тінню лишає з'єднання власника, яке
+  // ще виконує оператор: сервер чекає 5 с, далі його зупиняє `FORCE`
+  it("drops the shadow while the owner's own backend is still busy in it", async () => {
+    const shadow = await provisionTemplateShadow(ownerUrl(), set.template)
+    const busy = new pg.Client({ connectionString: shadow.url })
+    busy.on("error", () => {})
+    await busy.connect()
+    const running = busy.query("select pg_sleep(20)").catch((e: unknown) => e)
+    try {
+      expect(await shadow.cleanup()).toBeUndefined()
+      expect(await exists(shadow.name)).toBe(false)
+      expect(await running).toBeInstanceOf(Error)
+    } finally {
+      await busy.end().catch(() => {})
+      await shadow.cleanup()
+    }
+  }, 40_000)
 
   it.each([
     {

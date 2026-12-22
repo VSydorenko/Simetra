@@ -85,12 +85,17 @@ export async function provisionTemplateShadow(
       if (opts.keep === true) return undefined
       const m = pool(baseUrl)
       try {
-        // Без `FORCE`: з ним сервер спершу звіряє права власника на кожен
+        const drop = `DROP DATABASE IF EXISTS ${quoteIdent(name)}`
+        // Спершу без `FORCE`: з ним сервер звіряє права власника на кожен
         // процес у базі й відмовляє `42501`, коли там автовакуум (процес без
         // ролі) чи бекенд суперкористувача. Звичайний `DROP` сам зупиняє
-        // автовакуум і до 5 с чекає, доки решта піде; власні пули адаптер
-        // закриває до прибирання
-        await m.query(`DROP DATABASE IF EXISTS ${quoteIdent(name)}`)
+        // автовакуум і до 5 с чекає, доки решта піде. `FORCE` — лише коли не
+        // пішла (`55006`): збій однієї гілки `Promise.all` над тінню чи обрив
+        // мережі лишають бекенд власника, який ще виконує оператор
+        await m.query(drop).catch((error: unknown) => {
+          if ((error as { code?: unknown }).code !== "55006") throw error
+          return m.query(`${drop} WITH (FORCE)`)
+        })
         return undefined
       } catch (error) {
         // Прибирання не маскує результат викликача, але й не мовчить:
