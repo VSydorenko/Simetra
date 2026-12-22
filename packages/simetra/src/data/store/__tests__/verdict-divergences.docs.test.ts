@@ -141,8 +141,8 @@ describe("the rules of the report", () => {
 
 describe("the direction is computed from the two literals", () => {
   const kept = seen({ values: { title: 9 } })
-  const hid = { ...kept, hidden: true }
   const fresh = seen({ values: { title: 5 } })
+  const hid = { ...fresh, hidden: true }
   const gone = seen({ removed: true })
   const answered = { ...kept, answered: true }
   const owned = { ...kept, owned: true }
@@ -153,7 +153,7 @@ describe("the direction is computed from the two literals", () => {
 
   it.each<[string, Observation, Observation, ReturnType<typeof directionOf>]>([
     ["rejects the answer", fresh, tail(kept), "посилює"],
-    ["shows a hidden row", hid, kept, "послаблює"],
+    ["shows a hidden row", hid, fresh, "послаблює"],
     ["says «hidden» for `removed`", gone, hid, "послаблює"],
     ["gives up the owner", owned, kept, "живучість"],
     ["no tail, updated", tail(fresh), fresh, "живучість"],
