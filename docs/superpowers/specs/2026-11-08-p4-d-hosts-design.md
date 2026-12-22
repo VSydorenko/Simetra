@@ -68,7 +68,7 @@ chromium/webkit × production/dev і стиснення відповідей (§
 | Дх2 | **Шаблон host-а — пакет `packages/create-simetra-app`**, поки приватний. Усередині `template/` — працездатний застосунок TanStack Start, окремий пакет воркспейсу (`create-simetra-app-template`, глоб у `pnpm-workspace.yaml`), який збирається й тестується у воркспейсі. Копіювальник CLI й публікація — мінімальна доставка (#215). Тестовий host B3-6 (`packages/test-host`) лишається полігоном оракула з фейковим рантаймом; код застосунку шаблону від нього не залежить | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | платформна спека §3.2 (Додаток А) |
 | Дх3 | **Профіль зрізу — лише `postgres`, сесія — Better Auth** (Р40). Адаптер `verifySession` над Better Auth пишеться в зрізі, у шаблоні. Зріз залежить від ПГ-2a, ПГ-2b і ПГ-3 | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | немає |
 | Дх4 | **Dev-сесія — та сама справжня сесія Better Auth.** Реєстрація паролем вимкнена завжди (`emailAndPassword.disableSignUp: true`); реєстрація в застосунку — лише за налаштуванням `signUp` (кодом з email чи OAuth, [спека публічної частини](2026-11-25-public-app-part-design.md) §5.5), паролем ніколи. Скрипт `dev:user` поза `src/` має власний екземпляр Better Auth з дозволеною реєстрацією (`signUpEmail`), той самий конфіг бази, і заводить користувача на стеку розробки; записи скрипта — з `emailVerified: true` (`signUpEmail` пише `false`, тож скрипт ставить позначку сам); вхід — звичайна форма email і пароль. Другого адаптера `verifySession`, dev-маршруту чи dev-cookie немає. Production-збірка не містить скрипта — це тест (§8.3) | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | немає |
-| Дх5 | **Редагування в картці — лише атрибути шапки**, через чернетку форми на TanStack Form у T5 за контрактом [хостів сторінки](../../architecture/page-hosts.md) «Чернетка картки» (база, ревізії, `conflict`, «Скасувати», `purged`). Політику дії (`await` чи `predict`) бере `DataWriter` з каталогу. ТЧ у зрізі лише для читання | B3-4 і B3-5 стоять до B3-6, тож контракт чернетки й квитанції до зрізу вже є; редагування ТЧ — окремий механізм з власними станами, і без візуальної мови його розмітку довелося б переробити двічі | немає |
+| Дх5 | **Редагування в картці — лише атрибути шапки**, через чернетку форми в T5 (сховище — модель `simetra/ui/model`, [ADR-0187](../../adr/0187-own-draft-store.md)) за контрактом [хостів сторінки](../../architecture/page-hosts.md) «Чернетка картки» (база, ревізії, `conflict`, «Скасувати», `purged`). Політику дії (`await` чи `predict`) бере `DataWriter` з каталогу. ТЧ у зрізі лише для читання | B3-4 і B3-5 стоять до B3-6, тож контракт чернетки й квитанції до зрізу вже є; редагування ТЧ — окремий механізм з власними станами, і без візуальної мови його розмітку довелося б переробити двічі | немає |
 | Дх6 | **Підписи — логічні імена; колонки списку — не ліниві атрибути шапки в порядку каталогу.** Нового поля метаданих (представлення, колонки, `title` у клієнтському каталозі, `residency`) зріз не вводить. Стратегію списку задають налаштування рантайму даних (Рд19) | `title` і переклади — одна робота з локаллю; поле колонок — частина декларації хостів сторінок решти П4-D | немає |
 | Дх7 | **Два шляхи транспорту, розділені будовою.** Клієнтський рантайм шле конверт через одну Server Function даних (`dataFn`); вона завжди передає обробнику факти HTTP-запиту. Серверний рантайм під час SSR кличе обробник з `{ inProcess: true }` через серверну функцію `ssrTransport` у `src/server/ssr-transport.ts`, обгорнуту `createServerOnlyFn` (виклик на клієнті кидає виняток), а не `createServerFn`. Літерал `inProcess` і `createServerFn` поруч з ним лінт дозволяє лише там, де названо (§4.7) | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | закриває вимогу «правильність розрізнення — тест шаблону» спеки П4-B (`23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §4.5) |
 | Дх8 | **Межу тіла й заголовки ставить серверний entry шаблону.** `src/server.ts` обгортає обробник Start: кожне тіло не-`GET`/`HEAD` запиту понад межу відмовлено до розбору (за `Content-Length`, а без нього — потоком-лічильником); `Content-Encoding` тіла, відмінний від `identity`, — відмова; кожна неасетна відповідь — `Cache-Control: no-store`, HTML — `private, no-store` і `Vary: Cookie` | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | закриває рядок «Як host обмежує тіло Server Function» спеки П4-B (`23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §14.3) для `node-server` |
@@ -83,21 +83,20 @@ chromium/webkit × production/dev і стиснення відповідей (§
 
 | Місце | Ярус | Що там | Імпортує |
 | --- | --- | --- | --- |
-| `packages/simetra/src/ui` (`simetra/ui`) | T5 | `VirtualList` (B3-3), `ListHost`, `CardHost`, поля, комірка стану, панель вибірки, каталог повідомлень, інтерфейс навігації `NavigationAdapter` і провайдер | `react`, `simetra/model`, `simetra/data/react`, `@tanstack/react-virtual`, `@tanstack/react-form` |
+| `packages/simetra/src/ui` (`simetra/ui`) | T5 | `VirtualList` (B3-3), `ListHost`, `CardHost`, поля, комірка стану, панель вибірки, каталог повідомлень, інтерфейс навігації `NavigationAdapter` і провайдер | `react`, `simetra/model`, `simetra/data/react`, `@tanstack/react-virtual` |
 | `packages/simetra/src/shell` (`simetra/shell`) | T6 | `entityListRoute`, `entityCardRoute`, адаптер навігації `routerNavigation` | T5, `@tanstack/react-router` |
 | `packages/simetra/src/server` | T3 | експорт `checkRequestOrigin` (§4.2) | — |
 | `packages/create-simetra-app/template` | застосунок | маршрути, фабрика роутера, серверний entry, Server Function даних, SSR-транспорт, сесія Better Auth, зв'язування рантайму, метадані `Client` і `Country`, скрипти, лінт споживача, порожній `src/instrument.ts` | `simetra/*`, TanStack Start, `better-auth`, `pg` |
 | `packages/create-simetra-app/e2e` | тести шаблону | сценарії оракула, бюджети, безпекові кейси, e2e-конфіг Vite з аліасом `#instrument` (з B3-10, #210), фікстури бази | `@playwright/test`, `pg`; з блоку якості клієнта ([спека якості клієнта](2026-12-20-client-quality-design.md), #210) — `test-host/oracle`, `simetra/data/testing` |
 
 - Нові залежності T5 і T6 — необов'язкові peer входів `./ui` і `./shell` з
-  точним dev-піном (як `@tanstack/react-virtual` у B3-3). `@tanstack/react-form`
-  — сімейство, яке Р35 лишає; версію й ліцензію план перевіряє за
-  `CONTRIBUTING.md`. Пін Better Auth: тест-залежність закріплює ПГ-2a; рантайм-залежність шаблону — `better-auth` `1.7.12` — додає зріз (D2) тим самим точним піном.
+  точним dev-піном (як `@tanstack/react-virtual` у B3-3); версію й ліцензію
+  план перевіряє за `CONTRIBUTING.md`. Пін Better Auth: тест-залежність закріплює ПГ-2a; рантайм-залежність шаблону — `better-auth` `1.7.12` — додає зріз (D2) тим самим точним піном.
 - Вхід `./ui` у `tsdown` і `publishConfig.exports` дає B3-3; зріз додає
   `./shell` і оновлює перевірку необов'язкових peer у тесті пакування.
 - Лінт-зона ярусів не змінюється: `FRAMEWORK_PATTERN` уже забороняє T5
-  роутер, Start і бібліотеки рушія даних, а `@tanstack/react-form` і
-  `@tanstack/react-virtual` під заборону не потрапляють. Межа фреймворку
+  роутер, Start і бібліотеки рушія даних, а `@tanstack/react-virtual` під
+  заборону не потрапляє. Межа фреймворку
   (`AGENTS.md`: TanStack Start — лише в шаблоні host-а й студії) потребує
   лише того, щоб зона дозволяла Start саме в
   `packages/create-simetra-app/template/**`; негативний тест — імпорт Start у
@@ -268,7 +267,7 @@ Server Function даних, без endpoint-ів.
     редагування (правило — `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §7.1); редактор, його
     стан і поведінку на виходах будує задача редактора (#409, блок B8
     [мультимовних даних](2026-11-24-multilingual-data-design.md)).
-- **Чернетка** (режим `explicit`) — внутрішній хук T5 `useCardDraft` над TanStack Form за [хостами сторінки](../../architecture/page-hosts.md) «Чернетка картки»; поза `simetra/ui` не експортується: власника чернетки (рантайм, об'єкт, id) тримає ключ, з яким `CardHost` монтує тіло картки, тож заміна рантайму чи рядка дає чисту чернетку:
+- **Чернетка** (режим `explicit`) — внутрішній хук T5 `useCardDraft` над сховищем чернетки `simetra/ui/model` ([ADR-0187](../../adr/0187-own-draft-store.md)) за [хостами сторінки](../../architecture/page-hosts.md) «Чернетка картки»; поза `simetra/ui` не експортується: власника чернетки (рантайм, об'єкт, id) тримає ключ, з яким `CardHost` монтує тіло картки, тож заміна рантайму чи рядка дає чисту чернетку:
   - база — підтверджений рядок і `version`; кожна правка підвищує ревізію;
   - «Зберегти» шле `writer.perform(object, "update", { key: id,
     expectedVersion: base }, { values: changed })` лише зміненими атрибутами
