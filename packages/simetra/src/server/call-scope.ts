@@ -50,6 +50,16 @@ export const CALL_DETAILS_MAX = CALL_RECORDS_MAX - 2
 type DatabaseFields = NonNullable<DiagnosticEvent["database"]>
 
 /**
+ * Код аномалії: `save` у базі відповів формою іншої збірки `simetra`. Текст
+ * винятку типовий приймач не пише (ADR-0173), тож причину оператор бачить за
+ * кодом.
+ */
+export const SAVE_SHAPE_MISMATCH = "runtime.save-shape-mismatch"
+
+/** Закритий перелік кодів аномалій: довільний рядок міг би занести в журнал значення. */
+export type AnomalyCode = typeof SAVE_SHAPE_MISMATCH
+
+/**
  * Подробиця виклику: ім'я події, її власні поля й кинуте значення, з якого
  * будується причина для оператора. Поля виклику (`callId`) і подію будує
  * область, тож запис не кидає й не несе значень поза причиною.
@@ -58,6 +68,7 @@ export type Detail =
   | {
       name: "runtime.database-error"
       attempt?: number
+      code?: AnomalyCode
       database: DatabaseFields
       error: unknown
     }
@@ -138,9 +149,16 @@ export function databaseOf(raw: unknown): DatabaseFields {
   return fields
 }
 
-/** Кинуте значення (помилка бази чи виняток): ідентифікатори — з нього ж. */
-export const thrownDetail = (error: unknown): AttemptDetail => ({
+/**
+ * Кинуте значення (помилка бази чи виняток): ідентифікатори — з нього ж;
+ * `code` — лише від місця, що назвало причину аномалії.
+ */
+export const thrownDetail = (
+  error: unknown,
+  code?: AnomalyCode
+): AttemptDetail => ({
   name: "runtime.database-error",
+  ...(code === undefined ? {} : { code }),
   database: databaseOf(error),
   error,
 })

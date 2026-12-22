@@ -152,6 +152,13 @@ export const SAVE = "$1::jsonb, $2::bigint, $3::jsonb"
 export const coreRow = (id = ID, version = 1) =>
   JSON.stringify({ id, version, code: "A", company_id: COMPANY })
 
+/** Відповідь `save` за полями: рядок ядра й версія під його замком. */
+export const fieldSave = (row: string, previousVersion: number) =>
+  JSON.stringify({
+    row: JSON.parse(row) as unknown,
+    previousVersion: String(previousVersion),
+  })
+
 export type Override = (
   text: string,
   params: readonly (string | null)[]
@@ -182,7 +189,11 @@ export const appliedCatalogAnswer = (applied: RuntimeCatalog): Answer => ({
  * Відповіді бази за замовчуванням; `override` — лише те, про що кейс.
  * `applied` — застосований каталог: за замовчуванням каталог фікстури.
  */
-export function answer(text: string, applied = catalog): Answer {
+export function answer(
+  text: string,
+  applied = catalog,
+  params: readonly (string | null)[] = []
+): Answer {
   if (text.includes("current_user_id")) return { rows: [{ user_id: USER }] }
   if (text.includes("applied_runtime_catalog"))
     return appliedCatalogAnswer(applied)
@@ -198,6 +209,10 @@ export function answer(text: string, applied = catalog): Answer {
     return { rows: [{ epoch: HARNESS_EPOCH }] }
   if (text.includes("rights_role_")) {
     return { rows: [{ r: JSON.stringify({ id: ID, version: 1, code: "R" }) }] }
+  }
+  // Форму відповіді `save` визначає лише `p_expected_values` (`write-core.md` «Зміна шапки»).
+  if (text.includes('_save"(') && params[2] != null) {
+    return { rows: [{ r: fieldSave(coreRow(), 7) }] }
   }
   if (text.endsWith("AS r")) return { rows: [{ r: coreRow() }] }
   return {}
@@ -341,7 +356,11 @@ export async function setup(
     // База застосована з каталогом, з яким кейс створює рантайм.
     query: (text, params) =>
       override(text, params) ??
-      answer(text, (options.catalog as RuntimeCatalog | undefined) ?? catalog),
+      answer(
+        text,
+        (options.catalog as RuntimeCatalog | undefined) ?? catalog,
+        params
+      ),
     // Перше з'єднання — створення рантайму.
     connect: () =>
       connectError !== undefined && connects++ > 0
