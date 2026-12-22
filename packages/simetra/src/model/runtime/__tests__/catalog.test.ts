@@ -260,6 +260,75 @@ describe("runtimeObjectSchema: creatorMembership and rootCreate", () => {
   })
 })
 
+describe("runtimeObjectSchema: operationFacts", () => {
+  const task = (name: string) => ({ schema: "public", name: `task_${name}` })
+  // Факти — літерали: `operationFactsOf` у фікстурі повторила б звірку.
+  const FACTS = {
+    create: { right: "create" },
+    update: { right: "administerRights" },
+    unpost: { right: "unpost", reopen: true },
+  }
+  const withFacts = (operationFacts: unknown, context = "create") => ({
+    ...runtimeObject(),
+    operations: {
+      create: { function: task("save"), context },
+      update: { function: task("save"), context: "administerRights" },
+      unpost: {
+        function: task("unpost"),
+        context: "unpost",
+        reopen: { function: task("reopen"), context: "unpost" },
+      },
+      // Платформна операція фактів не має, а її контекст — не дія прав.
+      issueInvitation: { function: task("issue"), context: "anything" },
+    },
+    operationFacts,
+  })
+  const pathsOf = (input: unknown) =>
+    runtimeObjectSchema.safeParse(input).error?.issues.map((i) => i.path) ?? []
+
+  it.each<[string, unknown]>([
+    ["no facts", undefined],
+    ["a missing operation", { create: FACTS.create, unpost: FACTS.unpost }],
+    [
+      "an operation the object does not execute",
+      { ...FACTS, delete: { right: "delete" } },
+    ],
+    ["another right", { ...FACTS, create: { right: "update" } }],
+    ["no reopen", { ...FACTS, unpost: { right: "unpost" } }],
+  ])("refuses facts that differ from operations: %s", (_, facts) => {
+    expect(pathsOf(withFacts(facts))).toEqual([["operationFacts"]])
+  })
+
+  it("accepts the facts of operations", () => {
+    expect(pathsOf(withFacts(FACTS))).toEqual([])
+  })
+
+  it("refuses reopen the object does not have and facts without operations", () => {
+    const entry = withFacts(FACTS)
+    const { create, update, unpost } = entry.operations
+    const closed = { function: unpost.function, context: unpost.context }
+    expect(
+      pathsOf({ ...entry, operations: { create, update, unpost: closed } })
+    ).toEqual([["operationFacts"]])
+    expect(pathsOf({ ...entry, operations: undefined })).toEqual([
+      ["operationFacts"],
+    ])
+  })
+
+  it("refuses a command context outside the standard actions", () => {
+    expect(
+      pathsOf(
+        withFacts({ ...FACTS, create: { right: "anything" } }, "anything")
+      )
+    ).toEqual(
+      expect.arrayContaining([
+        ["operations", "create", "context"],
+        ["operationFacts", "create", "right"],
+      ])
+    )
+  })
+})
+
 describe("runtimeCatalogSchema", () => {
   it("accepts an object without the operations field", () => {
     // Об'єкт без команд (лише читання) не мусить нести порожній запис.

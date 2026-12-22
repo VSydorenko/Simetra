@@ -14,6 +14,7 @@ import {
   type StandardCommandOperation,
 } from "./operation"
 import { VIRTUAL_TABLE_KINDS } from "./read"
+import { sameValue } from "./same-value"
 
 /**
  * Base types a bound parameter is cast to. Без `character`: `$n::character`
@@ -654,6 +655,7 @@ export const catalogEntrySchema = z.strictObject({
   /**
    * The facts of the standard commands the object executes. Derived from
    * `operations` (`operationFactsOf`); absent when the object has none.
+   * The runtime catalog schema refuses facts that differ from it.
    */
   operationFacts: catalogOperationFactsSchema.optional(),
   /**
@@ -751,6 +753,17 @@ export const runtimeObjectSchema = catalogEntrySchema
         code: "custom",
         path: ["rootCreate"],
         message: "rootCreate differs from operations.create.root",
+      })
+    }
+    // Клієнт судить про команди за фактами, а ядро — за `operations`.
+    if (
+      !sameValue(object.operationFacts, operationFactsOf(object.operations))
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["operationFacts"],
+        message:
+          "operationFacts differs from operations: derive it with operationFactsOf",
       })
     }
     if (

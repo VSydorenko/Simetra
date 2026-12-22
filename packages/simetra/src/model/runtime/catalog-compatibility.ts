@@ -8,6 +8,7 @@ import {
   type RuntimeSection,
 } from "./catalog"
 import { objectColumns } from "./columns"
+import { sameValue } from "./same-value"
 
 /**
  * The verdict of the catalog compatibility judgement (P4 spec §6.3): the first
@@ -25,33 +26,6 @@ interface Mismatch {
 
 /** A rule of one top-level field: host value against applied value. */
 export type CatalogFieldRule<T> = (host: T, applied: T) => Mismatch | undefined
-
-// Обидва боки — розібраний JSON: порядок ключів не важить (застосований
-// приходить із jsonb), порядок масивів важить, відсутній ключ дорівнює
-// `undefined`.
-function sameValue(left: unknown, right: unknown): boolean {
-  if (left === right) return true
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return (
-      Array.isArray(left) &&
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((item, i) => sameValue(item, right[i]))
-    )
-  }
-  if (
-    typeof left !== "object" ||
-    typeof right !== "object" ||
-    left === null ||
-    right === null
-  ) {
-    return false
-  }
-  const l = left as Record<string, unknown>
-  const r = right as Record<string, unknown>
-  const keys = new Set([...Object.keys(l), ...Object.keys(r)])
-  return [...keys].every((key) => sameValue(l[key], r[key]))
-}
 
 const equal = <T>(host: T, applied: T): Mismatch | undefined =>
   sameValue(host, applied) ? undefined : {}
