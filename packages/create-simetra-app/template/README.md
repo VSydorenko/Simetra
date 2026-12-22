@@ -50,6 +50,10 @@ theme tokens; the [`simetra` README](https://www.npmjs.com/package/simetra)
 describes the tokens, the `<html>` attributes, the row height, Tailwind and the
 supported browsers.
 
+Supported browsers: Chrome 123, Safari 17.5 and Firefox 128 or newer. Older
+ones are not fully supported: colours may be inexact, and the screens stay
+usable.
+
 ## Development database
 
 `pnpm dev` starts the dev server with `.env.dev` loaded, the file `pnpm db:dev up` writes; `pnpm dev-user`, `pnpm seed`, `pnpm accounts:import` and `pnpm test:db` read it the same way. A variable already set in the environment wins over the file.

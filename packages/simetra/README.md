@@ -89,12 +89,9 @@ platform classes:
 ### Browsers
 
 The supported browsers are Chrome 123, Safari 17.5 and Firefox 128 or newer: the
-theme is written with `light-dark()`. Older browsers are not fully supported.
-What a person sees there depends on your bundler. A bundler that lowers
-`light-dark()` for its CSS targets (Vite does by default) still paints the
-theme, possibly not exactly. Without lowering the theme colours are missing:
-text, field and button borders and actions keep working in the text colour, but
-popups and the exit dialog have no background of their own.
+theme is written with `light-dark()`. Older browsers are not fully supported:
+theme colours there may be inexact or missing, while text, borders and actions
+stay visible.
 
 ## License
 
