@@ -297,14 +297,15 @@ function analyze(
           checker.getTypeAtLocation(n.parent).getProperty(name.text)
         )
     } else if (
-      ts.isPropertyAssignment(n) &&
+      (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) &&
       ts.isIdentifier(n.name) &&
       n.name.text === "entries"
     ) {
       // Літерал черги: нова черга порожня; готовий масив — заміна чи друге
-      // посилання на живий.
+      // посилання на живий. Скорочений запис завжди несе готовий масив.
       const queue = checker.getContextualType(n.parent)
       const isEmpty =
+        ts.isPropertyAssignment(n) &&
         ts.isArrayLiteralExpression(n.initializer) &&
         n.initializer.elements.length === 0
       if (
@@ -459,6 +460,11 @@ describe("journal exit guard self-test", () => {
     [
       "a queue rebuilt without the entry",
       "const next: WriteQueue = { ...queue, entries: queue.entries.filter((e) => e !== entry) }",
+      ["exit replaced"],
+    ],
+    [
+      "a queue rebuilt in shorthand",
+      "const entries = queue.entries.filter((e) => e !== entry); const next: WriteQueue = { ...queue, entries }",
       ["exit replaced"],
     ],
     [
