@@ -255,7 +255,7 @@ describe("TWO_WAY_ACTIONS", () => {
     { values: ["a"] },
     { assignedOn: "global" },
     {
-      sources: [{ providerTable: "auth.users" }],
+      sources: [{ providerTable: "better_auth.user" }],
       event: "onWrite",
       handler: { name: "h" },
     },

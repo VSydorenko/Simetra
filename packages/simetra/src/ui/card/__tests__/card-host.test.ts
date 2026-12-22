@@ -11,7 +11,11 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog, SourceAdapter } from "simetra/model"
 import { writerOf } from "simetra/data"
-import { DataRuntimeProvider, useRow } from "simetra/data/react"
+import {
+  DataRuntimeProvider,
+  useRow,
+  type UseRowResult,
+} from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
@@ -43,7 +47,11 @@ import { CatalogProvider } from "../../catalog"
 import { MESSAGES, type MessageKey } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { CardHost } from "../card-host"
-import { useCardDraft, type CardDraft } from "../use-card-draft"
+import {
+  useCardDraft,
+  type CardDraft,
+  type CardDraftState,
+} from "../use-card-draft"
 
 // Картка тестується над справжнім рантаймом T4: читання — адаптером
 // фейкового сервера, запис — справжнім `useWriter` через транспорт до того
@@ -118,9 +126,21 @@ async function opened(
   const frames: string[] = []
   const box = { current: null as HTMLDivElement | null }
   const draft = { current: undefined as unknown as CardDraft }
+  // Кожен рендер хука: ефект скидання чистить останній кадр, тож витік видно
+  // лише в проміжних.
+  const drafts: CardDraft[] = []
+  const read = { current: undefined as unknown as UseRowResult }
+  // Підміна відповіді `useRow` для стану, якого сервер фейка не дає.
+  const patch = { current: {} as Partial<UseRowResult> }
   function Probe(props: { id: string }) {
     const row = useRow({ object: TASK, id: props.id })
-    draft.current = useCardDraft({ object: TASK, id: props.id, card: row })
+    read.current = row
+    draft.current = useCardDraft({
+      object: TASK,
+      id: props.id,
+      card: { ...row, ...patch.current },
+    })
+    drafts.push(draft.current)
     return null
   }
   // Сусід картки, що на ключі `suspendOn` не дочитується ніколи: перехід на
@@ -184,6 +204,9 @@ async function opened(
     frames,
     c,
     draft,
+    drafts,
+    read,
+    patch,
     reopen,
     navigate,
   }
@@ -284,6 +307,19 @@ async function reach(
     )
   await save()
   expect(o.draft.current?.state ?? draftState(o.c)).toBe(state)
+}
+
+/** Fills the journal with writes of other keys that wait for an answer. */
+function fillJournal(o: Opened) {
+  seed(o.fake, 2, JOURNAL_MAX + 1)
+  o.wire.hold = true
+  for (let n = 2; n <= JOURNAL_MAX + 1; n++)
+    writerOf(o.runtime).update(
+      TASK,
+      key(n),
+      { title: "x" },
+      { expectedVersion: o.fake.row(TASK, key(n))!.version }
+    )
 }
 
 /** What takes the write away from the card (П4-D §5.2, §5.4, `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»). */
@@ -753,8 +789,13 @@ describe("useCardDraft — запис", () => {
 
 describe("useCardDraft — одна охорона запису: save, overwrite, retry", () => {
   describe.each(["conflict", "failed"] as const)("%s", (state) => {
+    // ЗП-1: повтор мутації журналу охорони запису не питає; несумісний
+    // клієнт ховає рядок, тож і його в нього немає.
+    const repeats = (blocker: string) =>
+      state === "failed" && !blocker.startsWith("isStale")
+
     it.each(BLOCKERS)(
-      "%s — жодної ввімкненої дії запису в картці",
+      "%s — з дій запису ввімкнена лише «Повторити» для failed (ЗП-1)",
       async (name, block) => {
         const o = await opened()
         await reach(o, state, "host")
@@ -765,13 +806,20 @@ describe("useCardDraft — одна охорона запису: save, overwrite
         expect(draftState(o.c)).toBe(
           name.startsWith("isStale") ? "hidden" : state
         )
-        expect(enabledWrites(o.c)).toEqual([])
+        expect(enabledWrites(o.c)).toEqual(
+          repeats(name) ? ["action.retry"] : []
+        )
+        if (!repeats(name)) return
+        const sent = runs(o).length
+        click(o.c, "action.retry")
+        await flush()
+        expect(runs(o)).toHaveLength(sent + 1)
       }
     )
 
     it.each(BLOCKERS)(
-      "%s — save(), overwrite() і retry() хука нічого не шлють",
-      async (_, block) => {
+      "%s — save() і overwrite() хука нічого не шлють; retry() — лише повтор журналу (ЗП-1)",
+      async (name, block) => {
         const o = await opened({ probe: true })
         await reach(o, state, "probe")
         await block(o)
@@ -780,10 +828,12 @@ describe("useCardDraft — одна охорона запису: save, overwrite
         act(() => {
           o.draft.current.save()
           o.draft.current.overwrite()
-          o.draft.current.retry()
         })
         await flush()
         expect(runs(o)).toHaveLength(sent)
+        act(() => o.draft.current.retry())
+        await flush()
+        expect(runs(o)).toHaveLength(sent + (repeats(name) ? 1 : 0))
       }
     )
 
@@ -800,6 +850,24 @@ describe("useCardDraft — одна охорона запису: save, overwrite
       await flush()
       expect(runs(o)).toHaveLength(sent + 1)
     })
+  })
+
+  // Повтор журналу шле старі значення, тож відмова кодека поточної чернетки
+  // його не стосується.
+  it("ЗП-1: відмова кодека не вимикає повтор мутації журналу — ідуть старі значення", async () => {
+    const o = await opened()
+    await reach(o, "failed", "host")
+    type(o.c, "title", "x".repeat(101))
+    expect(
+      slot(o.c, "title").querySelector("[data-field-error]")
+    ).not.toBeNull()
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
+    expect(button(o.c, "action.retry")?.disabled).toBe(false)
+    click(o.c, "action.retry")
+    await flush()
+    expect(runs(o)).toHaveLength(2)
+    expect(runs(o)[1]!.values).toEqual(runs(o)[0]!.values)
+    expect(runs(o)[1]!.expectedVersion).toBe(runs(o)[0]!.expectedVersion)
   })
 
   it("conflict до перечитування — без серверного значення й «Перезаписати»; після — обидва з новою версією", async () => {
@@ -874,19 +942,10 @@ describe("useCardDraft — перечитування і відмова стан
   })
 
   // ЗП-1: відмова до журналу (`refused`) — «Повторити» активна й шле нову спробу.
-  it("журнал повний — код data.journal-full біля «Зберегти», правки лишаються; «Повторити» шле знову", async () => {
+  it("ЗП-1: журнал повний — код data.journal-full біля «Зберегти», правки лишаються; «Повторити» шле знову, з відмовою кодека вимкнена", async () => {
     const o = await opened()
-    seed(o.fake, 2, JOURNAL_MAX + 1)
     type(o.c, "title", "mine")
-    // Журнал заповнюють записи інших ключів, що чекають на відповідь.
-    o.wire.hold = true
-    for (let n = 2; n <= JOURNAL_MAX + 1; n++)
-      writerOf(o.runtime).update(
-        TASK,
-        key(n),
-        { title: "x" },
-        { expectedVersion: o.fake.row(TASK, key(n))!.version }
-      )
+    fillJournal(o)
     const sent = runs(o).length
     click(o.c, "action.save")
     await flush()
@@ -902,6 +961,11 @@ describe("useCardDraft — перечитування і відмова стан
     expect(input(o.c, "title")?.value).toBe("mine")
     expect(o.blocks.at(-1)).toBe(true)
     expect(button(o.c, "action.retry")?.disabled).toBe(false)
+    // ЗП-1: нова спроба шле поточні правки, тож відмова кодека її вимикає.
+    type(o.c, "title", "x".repeat(101))
+    expect(button(o.c, "action.retry")?.disabled).toBe(true)
+    type(o.c, "title", "mine")
+    expect(button(o.c, "action.retry")?.disabled).toBe(false)
     // Журнал звільнився: «Повторити» шле ту саму чернетку.
     act(() => o.wire.release())
     await flush()
@@ -910,6 +974,23 @@ describe("useCardDraft — перечитування і відмова стан
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
     expect(draftState(o.c)).toBe("idle")
     expect(o.c.querySelector("[data-save-error]")).toBeNull()
+  })
+
+  // Нова спроба після `refused` — новий запис, тож бере охорону «Зберегти».
+  it("ЗП-1: refused на застарілому рядку — «Повторити» вимкнено, як і «Зберегти»", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    fillJournal(o)
+    click(o.c, "action.save")
+    await flush()
+    expect(draftState(o.c)).toBe("failed")
+    expect(button(o.c, "action.retry")?.disabled).toBe(false)
+    await act(() => o.events.rowStale(TASK, K))
+    await flush()
+    expect(status(o.c)).toContain(text("state.stale"))
+    expect(draftState(o.c)).toBe("failed")
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
+    expect(button(o.c, "action.retry")?.disabled).toBe(true)
   })
 })
 
@@ -967,6 +1048,143 @@ describe("useCardDraft — закриття, сховування, несумі�
     await flush()
     expect(draftState(o.c)).toBe("idle")
     expect(input(o.c, "title")?.value).toBe("secret-draft")
+  })
+
+  // Довша за межу `title`: правка, яку відхиляє кодек.
+  const SECRET = "secret-draft".repeat(10)
+
+  // Інваріант показу: у жодному кадрі після події немає ні правок, ні значень
+  // рядка й ТЧ, ні відмов. DOM хоста й значення хука — окремо: шапки на
+  // `hidden` немає, тож обхід у самому хуку DOM не видає. DOM-випадок
+  // `purged` доводить не `shown`, а перемонтування: `holder.replace` міняє
+  // ключ власника картки. Умову `purged` у `shown` перевіряє окремий тест хука.
+  describe.each<
+    [string, CardDraftState, (o: Opened) => Promise<void>, boolean]
+  >([
+    [
+      "схований правами рядок",
+      "hidden",
+      (o) => act(() => o.events.rightsNarrowed({ hold: true })),
+      true,
+    ],
+    [
+      "removed",
+      "purged",
+      (o) => act(() => o.events.rowRemoved(TASK, K)),
+      false,
+    ],
+    [
+      "purged",
+      "purged",
+      async (o) => act(() => o.holder.replace(undefined, "signed-out")),
+      false,
+    ],
+  ])("%s — брудна чернетка з відмовами", (_, state, event, kept) => {
+    // Відмова запису й відмова кодека живуть у різних місцях хука (журнал
+    // і сама чернетка), тож потрібні обидві: одна не видала б обходу другої.
+    async function refused(via: "host" | "probe") {
+      const o = await opened({
+        probe: via === "probe",
+        lines: [{ ref: key(11), lineNumber: 1, qty: 7341 }],
+      })
+      o.wire.replies.push(
+        failedWrite({
+          code: "command.invalid",
+          path: "title",
+          pathKind: "attribute",
+          fate: "not_applied",
+        })
+      )
+      await (
+        await editAndSave(o, via, "first")
+      )()
+      if (via === "host") type(o.c, "title", SECRET)
+      else
+        act(() =>
+          o.draft.current.setValue("title", SECRET, {
+            code: "command.invalid",
+            path: "title",
+            pathKind: "attribute",
+          })
+        )
+      return o
+    }
+
+    it("DOM хоста — жодного значення й відмови в кожному кадрі", async () => {
+      const o = await refused("host")
+      const secrets = [
+        SECRET,
+        "body 1",
+        "7341",
+        "data-field-error",
+        "data-save-error",
+      ]
+      // Позитивний контроль: до події картка все це показує.
+      for (const secret of secrets) expect(o.frames.at(-1)).toContain(secret)
+      const before = o.frames.length
+      await event(o)
+      const frames = o.frames.slice(before)
+      expect(frames.length).toBeGreaterThan(0)
+      for (const frame of frames)
+        for (const secret of [...secrets, "t1"])
+          expect(frame).not.toContain(secret)
+      expect(draftState(o.c)).toBe(state)
+      expect(o.blocks.at(-1)).toBe(kept)
+    })
+
+    it("хук — values, fieldErrors, error і base порожні в кожному кадрі", async () => {
+      const o = await refused("probe")
+      expect(o.draft.current.values).toMatchObject({ title: SECRET })
+      expect(o.draft.current.fieldErrors).toHaveProperty("title")
+      expect(o.draft.current.error?.code).toBe("command.invalid")
+      expect(o.draft.current.base).toBe(versionOf(o))
+      const before = o.drafts.length
+      await event(o)
+      const drafts = o.drafts.slice(before)
+      expect(drafts.length).toBeGreaterThan(0)
+      for (const { values, fieldErrors, error, base } of drafts)
+        expect({ values, fieldErrors, error, base }).toEqual({
+          values: {},
+          fieldErrors: {},
+          error: undefined,
+          base: undefined,
+        })
+      expect(o.draft.current.state).toBe(state)
+      expect(o.draft.current.dirty).toBe(kept)
+    })
+  })
+
+  // `dirty` під `removed` хибне й без скидання, тож скидання видно лише на
+  // рядку, що повернувся.
+  it("removed скидає чернетку: рядок, що повернувся, не має старої правки", async () => {
+    const o = await opened({ probe: true })
+    act(() => o.draft.current.setValue("title", "old-draft"))
+    expect(o.draft.current.dirty).toBe(true)
+    await act(() => o.events.rowRemoved(TASK, K))
+    expect(o.read.current.row?.state).toBe("removed")
+    await act(async () => {
+      await o.events.rowInserted(TASK, taskValues(1, { title: "back" }))
+      o.read.current.refresh()
+      await settle()
+    })
+    expect(o.read.current.row?.state).toBe("synced")
+    expect(o.draft.current.values).toMatchObject({ title: "back" })
+    expect(o.draft.current.dirty).toBe(false)
+  })
+
+  it("purged над живим рядком — хук не показує нічого", async () => {
+    const o = await opened({ probe: true })
+    act(() => o.draft.current.setValue("title", "mine"))
+    expect(o.draft.current.values).toMatchObject({ title: "mine" })
+    const before = o.drafts.length
+    o.patch.current = { status: "purged" }
+    o.reopen(K)
+    // Позитивний контроль: рядок зі значеннями на місці, ховає лише статус.
+    expect(o.read.current.row?.state).toBe("synced")
+    const drafts = o.drafts.slice(before)
+    expect(drafts.length).toBeGreaterThan(0)
+    for (const { shown, values } of drafts)
+      expect({ shown, values }).toEqual({ shown: undefined, values: {} })
   })
 
   it("isStale (несумісний клієнт) — «Потрібне оновлення застосунку» замість «Зберегти», ні значень рядка, ні чернетки в DOM", async () => {

@@ -205,7 +205,7 @@ export function kitchenSink(): Map<string, string> {
     // Основна мова даних (Р-B2-6) — не мова інтерфейсу `defaultLocale`.
     primaryDataLanguage: "uk",
     defaultSchema: "public",
-    database: { provider: "supabase" },
+    database: { provider: "postgres" },
     naming: { attributeCase: "camelCase" },
     timezone: "Europe/Kyiv",
     selfSignUp: true,
@@ -256,7 +256,9 @@ export function kitchenSink(): Map<string, string> {
         name: "user",
         physicalName: "user_id",
         title: text("user"),
-        root: { external: { schema: "auth", table: "users", column: "id" } },
+        root: {
+          external: { schema: "better_auth", table: "user", column: "id" },
+        },
         setFunction: { schema: "public", name: "user_ids" },
         onRootDelete: "restrict",
       },
@@ -835,7 +837,7 @@ export function kitchenSink(): Map<string, string> {
         name: "ledger_user_fk",
         columns: ["userId"],
         references: {
-          external: { schema: "auth", table: "users", columns: ["id"] },
+          external: { schema: "better_auth", table: "user", columns: ["id"] },
         },
         onDelete: "setNull",
         onUpdate: "noAction",
@@ -946,7 +948,7 @@ export function kitchenSink(): Map<string, string> {
   }
   const userDeleted = {
     ...subscriptionHeader("UserDeleted", "user_deleted"),
-    sources: [{ providerTable: "auth.users" }],
+    sources: [{ providerTable: "better_auth.user" }],
     event: "onDelete",
     handler: { name: "on_user_deleted" },
   }
@@ -1011,7 +1013,7 @@ export function kitchenSink(): Map<string, string> {
         name: "crew_user_root_fk",
         columns: ["userRoot"],
         references: {
-          external: { schema: "auth", table: "users", columns: ["id"] },
+          external: { schema: "better_auth", table: "user", columns: ["id"] },
         },
       },
     ],

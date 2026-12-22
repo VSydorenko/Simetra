@@ -1,9 +1,4 @@
-import {
-  createElement,
-  useMemo,
-  type ReactElement,
-  type ReactNode,
-} from "react"
+import { createElement, Fragment, useMemo, type ReactElement } from "react"
 import {
   useRow,
   useWriter,
@@ -23,8 +18,13 @@ import {
 import { useMessage, type MessageKey } from "../messages"
 import { useNavigation } from "../navigation"
 import { viewMarkers } from "../view-markers"
-import { stateMessageKey } from "../list/state-cell"
-import { useCardDraft, type CardDraft } from "./use-card-draft"
+import { stateMessageKey, UpdateRequiredLabel } from "../list/state-cell"
+import {
+  useCardDraft,
+  type CardDraft,
+  type CardDraftState,
+  type ShownRow,
+} from "./use-card-draft"
 
 export interface CardHostProps {
   /** Logical object name `"<kind>.<name>"`. */
@@ -44,13 +44,6 @@ export function cardQuery(entry: CatalogEntry): {
   return { tabularSections: entry.tabularSections.map((s) => s.name) }
 }
 
-const DRAFT_KEYS: Partial<Record<CardDraft["state"], MessageKey>> = {
-  saving: "state.pending",
-  failed: "state.failed",
-  conflict: "state.conflict",
-  unknown: "state.unknown",
-}
-
 function Text(props: { messageKey: MessageKey }) {
   return useMessage(props.messageKey)
 }
@@ -67,6 +60,12 @@ function Button(props: {
   )
 }
 
+/** The message of a state whose server row is still being read. */
+function unreadKey(draft: CardDraft): MessageKey | undefined {
+  const state: CardStateEntry = CARD_STATES[draft.state]
+  return draft.serverRead ? undefined : state.unreadKey
+}
+
 /** The status line of the card: which message the header state shows. */
 function statusKey(
   card: UseRowResult,
@@ -76,58 +75,45 @@ function statusKey(
   const row = card.row
   if (row === undefined)
     return card.status === "loading" ? "state.loading" : undefined
-  // `hidden` і `removed` старші за стан чернетки: значень немає.
-  const shown = row.state
-  if (shown === "hidden" || shown === "removed") return stateMessageKey(shown)
+  const state: CardStateEntry = CARD_STATES[draft.state]
   // Серверний рядок конфлікту ще читається: показуємо читання, не стару базу.
-  if (draft.state === "conflict" && !draft.serverRead) return "state.refreshing"
-  return DRAFT_KEYS[draft.state] ?? stateMessageKey(shown)
+  return unreadKey(draft) ?? state.key ?? stateMessageKey(row.state)
 }
 
 function Field(props: {
   column: FieldColumn
+  shown: ShownRow
   card: UseRowResult
   draft: CardDraft
 }): ReactElement {
-  const { column, card, draft } = props
+  const { column, shown, card, draft } = props
   const { attribute, name } = column
-  const row = card.row
-  const live =
-    row !== undefined && row.state !== "removed" && row.state !== "hidden"
-      ? row
-      : undefined
-  const showValues = draft.state !== "hidden" && draft.state !== "purged"
   // Поле редаговане лише за правом атрибута, цілою шапкою й сумісним
   // клієнтом (§5.2); тип, якого зріз не редагує, — показ.
   const editable =
-    showValues && attribute.update && card.editable && isEditableType(attribute)
+    attribute.update && card.editable && isEditableType(attribute)
   const value = draft.values[name]
   const error = draft.fieldErrors[name]
-  const staleField = live?.staleFields.includes(name) === true
-  let body: ReactNode = null
-  if (showValues && live !== undefined) {
-    body = editable
+  return createElement(
+    "div",
+    { "data-field-slot": name },
+    createElement("label", null, column.title),
+    editable
       ? createElement(FieldEditor, {
           attribute,
           value,
           onChange: (next, codec) => draft.setValue(name, next, codec),
         })
-      : createElement(FieldView, { attribute, value })
-  }
-  return createElement(
-    "div",
-    { "data-field-slot": name },
-    createElement("label", null, column.title),
-    body,
+      : createElement(FieldView, { attribute, value }),
     // Біля поля — його відмова: кодек T0 чи `command.invalid` з `path`.
-    error !== undefined && showValues
+    error !== undefined
       ? createElement(
           "span",
           { role: "alert", "data-field-error": error.code },
           error.code
         )
       : null,
-    staleField && showValues
+    shown.staleFields.includes(name)
       ? createElement(
           "span",
           { "data-hint": "stale" },
@@ -136,11 +122,11 @@ function Field(props: {
       : null,
     // `conflict`: поточний серверний рядок поруч із правкою — лише
     // перечитаний, бо до того сховище показує базу користувача.
-    draft.serverRead && draft.edited.has(name) && live !== undefined
+    draft.serverRead && draft.edited.has(name)
       ? createElement(
           "span",
           { "data-server": name },
-          createElement(FieldView, { attribute, value: live.values[name] })
+          createElement(FieldView, { attribute, value: shown.values[name] })
         )
       : null
   )
@@ -168,14 +154,11 @@ function Section(props: {
       error.reason
     )
   }
-  const lines =
-    data === undefined || data.ownerState === "removed"
-      ? []
-      : [...data.lines].sort(
-          (a, b) =>
-            Number(a.values[section.lineNumberName]) -
-            Number(b.values[section.lineNumberName])
-        )
+  const lines = [...(data?.lines ?? [])].sort(
+    (a, b) =>
+      Number(a.values[section.lineNumberName]) -
+      Number(b.values[section.lineNumberName])
+  )
   const columns = cardFields(section)
   return createElement(
     "table",
@@ -212,53 +195,54 @@ function Section(props: {
   )
 }
 
-function Actions(props: { card: UseRowResult; draft: CardDraft }) {
-  const { card, draft } = props
-  const updateRequired = useMessage("app.updateRequired")
-  // Відмова без місця біля поля (`DataError` стану запису чи відмова без
-  // `path`) — біля «Зберегти».
-  const saveError =
-    draft.error !== undefined &&
-    !Object.values(draft.fieldErrors).some((e) => e === draft.error)
-      ? draft.error
-      : undefined
-  if (draft.state === "purged") {
-    return createElement(Button, {
+interface ItemProps {
+  card: UseRowResult
+  draft: CardDraft
+}
+
+// Пункти картки. Умови поза станом чернетки (`isStale`, `needsRefresh`,
+// `serverRead`, `canX`) — тут; який стан що показує, каже `CARD_STATES`.
+const ITEMS = {
+  reload: () =>
+    createElement(Button, {
       messageKey: "action.reloadPage",
       // Виняток безпеки скидає стан сторінки цілком (як і в списку).
       onClick: () => window.location.reload(),
-    })
-  }
-  if (card.row === undefined || card.row.state === "removed") return null
-  return createElement(
-    "div",
-    { "data-region": "card-actions" },
-    // Несумісний клієнт (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): запис не пройде, тож замість дії —
-    // вимога оновити застосунок.
+    }),
+  // Несумісний клієнт (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): запис не пройде, тож замість дії —
+  // вимога оновити застосунок.
+  save: ({ card, draft }: ItemProps) =>
     card.isStale
-      ? createElement("span", { "data-app": "update-required" }, updateRequired)
+      ? createElement(UpdateRequiredLabel)
       : createElement(Button, {
           messageKey: "action.save",
           onClick: draft.save,
           disabled: !draft.canSave,
         }),
-    saveError === undefined
+  // Відмова без місця біля поля (`DataError` стану запису чи відмова без
+  // `path`) — біля «Зберегти».
+  saveError: ({ draft }: ItemProps) =>
+    draft.error === undefined ||
+    Object.values(draft.fieldErrors).some((e) => e === draft.error)
       ? null
       : createElement(
           "span",
-          { role: "alert", "data-save-error": saveError.code },
-          saveError.code
+          { role: "alert", "data-save-error": draft.error.code },
+          draft.error.code
         ),
-    // Перечитування — не запис, тож охорона запису його не вимикає: так
-    // картка виходить і з `needsRefresh`, і з конфлікту, чиє перечитування
-    // не дійшло (П4-D §5.4).
-    card.needsRefresh || (draft.state === "conflict" && !draft.serverRead)
+  // Перечитування — не запис, тож охорона запису його не вимикає: так
+  // картка виходить і з `needsRefresh`, і з конфлікту, чиє перечитування
+  // не дійшло (П4-D §5.4).
+  refresh: ({ card, draft }: ItemProps) =>
+    card.needsRefresh || unreadKey(draft) !== undefined
       ? createElement(Button, {
           messageKey: "action.refreshCard",
           onClick: card.refresh,
         })
       : null,
-    // «Повторити» — лише коли мутація її дає (ЗП-1); охорона запису вимикає.
+  // «Повторити» — лише коли мутація її дає; чи ввімкнена, каже `canRetry`
+  // (ЗП-1).
+  retry: ({ draft }: ItemProps) =>
     draft.offersRetry
       ? createElement(Button, {
           messageKey: "action.retry",
@@ -266,36 +250,77 @@ function Actions(props: { card: UseRowResult; draft: CardDraft }) {
           disabled: !draft.canRetry,
         })
       : null,
-    draft.state === "failed"
-      ? createElement(Button, {
-          messageKey: "action.cancel",
-          onClick: draft.cancel,
-        })
-      : null,
-    // «Взяти серверне» — те саме скидання чернетки й мутації, що й
-    // «Скасувати»: поля повертаються до серверного рядка.
-    draft.state === "conflict"
-      ? createElement(Button, {
-          messageKey: "action.takeServer",
-          onClick: draft.cancel,
-          // До перечитування сховище тримає базу, а не серверний рядок.
-          disabled: !draft.serverRead,
-        })
-      : null,
-    draft.state === "conflict"
-      ? createElement(Button, {
-          messageKey: "action.overwrite",
-          onClick: draft.overwrite,
-          disabled: !draft.canOverwrite,
-        })
-      : null,
-    draft.state === "unknown"
-      ? createElement(Button, {
-          messageKey: "action.dismiss",
-          onClick: draft.dismiss,
-        })
-      : null
+  cancel: ({ draft }: ItemProps) =>
+    createElement(Button, {
+      messageKey: "action.cancel",
+      onClick: draft.cancel,
+    }),
+  // «Взяти серверне» — те саме скидання чернетки й мутації, що й
+  // «Скасувати»: поля повертаються до серверного рядка.
+  takeServer: ({ draft }: ItemProps) =>
+    createElement(Button, {
+      messageKey: "action.takeServer",
+      onClick: draft.cancel,
+      // До перечитування сховище тримає базу, а не серверний рядок.
+      disabled: !draft.serverRead,
+    }),
+  overwrite: ({ draft }: ItemProps) =>
+    createElement(Button, {
+      messageKey: "action.overwrite",
+      onClick: draft.overwrite,
+      disabled: !draft.canOverwrite,
+    }),
+  dismiss: ({ draft }: ItemProps) =>
+    createElement(Button, {
+      messageKey: "action.dismiss",
+      onClick: draft.dismiss,
+    }),
+}
+
+interface CardStateEntry {
+  /** The status text of the state; without it the row state names the card. */
+  readonly key?: MessageKey
+  /** The status text while the server row of the state is still being read. */
+  readonly unreadKey?: MessageKey
+  /**
+   * The items stand on their own, outside the card actions, even without a
+   * row.
+   */
+  readonly bare?: true
+  /** The items of the state, in DOM order. */
+  readonly items: readonly (keyof typeof ITEMS)[]
+}
+
+/** What a card shows in each draft state: a new state needs its row here. */
+export const CARD_STATES = {
+  idle: { items: ["save", "saveError", "refresh"] },
+  saving: { key: "state.pending", items: ["save", "saveError", "refresh"] },
+  failed: {
+    key: "state.failed",
+    items: ["save", "saveError", "refresh", "retry", "cancel"],
+  },
+  conflict: {
+    key: "state.conflict",
+    unreadKey: "state.refreshing",
+    items: ["save", "saveError", "refresh", "takeServer", "overwrite"],
+  },
+  unknown: {
+    key: "state.unknown",
+    items: ["save", "saveError", "refresh", "dismiss"],
+  },
+  purged: { bare: true, items: ["reload"] },
+  hidden: { items: ["save", "saveError", "refresh"] },
+} satisfies Record<CardDraftState, CardStateEntry>
+
+function Actions({ card, draft }: ItemProps) {
+  const state: CardStateEntry = CARD_STATES[draft.state]
+  if (state.bare !== true && card.row === undefined) return null
+  const items = state.items.map((name) =>
+    createElement(ITEMS[name], { key: name, card, draft })
   )
+  return state.bare === true
+    ? createElement(Fragment, null, items)
+    : createElement("div", { "data-region": "card-actions" }, items)
 }
 
 // Номер рантайму для ключа картки: writer — один на рантайм, а WeakMap не
@@ -339,16 +364,11 @@ function CardBody(props: CardHostProps): ReactElement {
   useNavigation().useBlockWhile(draft.dirty)
   const key = statusKey(card, draft)
   const row = card.row
-  const live =
-    row !== undefined && row.state !== "removed" && row.state !== "hidden"
-      ? row
-      : undefined
-  const showValues =
-    live !== undefined && draft.state !== "hidden" && draft.state !== "purged"
+  const shown = draft.shown
   // Стан мутації старший за `stale` у назві, але факт застарілості рядка
   // показується підказкою поруч (`docs/architecture/page-hosts.md` «Стан → показ → дії»).
   const staleHint =
-    showValues && live.stale && key !== undefined && key !== "state.stale"
+    shown?.stale === true && key !== undefined && key !== "state.stale"
   return createElement(
     "div",
     {
@@ -412,18 +432,25 @@ function CardBody(props: CardHostProps): ReactElement {
     row === undefined && card.status === "loading"
       ? createElement("div", { "data-loading": "card" })
       : null,
-    live === undefined || draft.state === "purged"
+    shown === undefined
       ? null
       : createElement(
           "div",
           { "data-region": "card-header" },
           ...fields.map((column) =>
-            createElement(Field, { key: column.name, column, card, draft })
+            createElement(Field, {
+              key: column.name,
+              column,
+              shown,
+              card,
+              draft,
+            })
           )
         ),
     createElement(Actions, { card, draft }),
-    showValues
-      ? entry.tabularSections.map((section) =>
+    shown === undefined
+      ? null
+      : entry.tabularSections.map((section) =>
           createElement(Section, {
             key: section.name,
             section,
@@ -431,6 +458,5 @@ function CardBody(props: CardHostProps): ReactElement {
             card,
           })
         )
-      : null
   )
 }

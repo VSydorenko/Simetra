@@ -7,7 +7,7 @@
   "primaryDataLanguage": "uk",
   "defaultSchema": "app",
   "database": {
-    "provider": "supabase"
+    "provider": "postgres"
   },
   "naming": {
     "attributeCase": "camelCase"

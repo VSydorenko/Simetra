@@ -579,7 +579,7 @@ export function globalGrantsSource(overrides: Record<string, unknown> = {}) {
  */
 export function singleTenantRights(
   overrides: Record<string, Record<string, unknown>> = {},
-  provider: DatabaseProvider = "supabase"
+  provider: DatabaseProvider = "postgres"
 ): Map<string, string> {
   const files: Record<string, Record<string, unknown>> = {
     "project.meta.json": {
@@ -731,7 +731,7 @@ export const USER_REGION_FILE =
  * зв'язку `UserRegion` на «Користувачів».
  */
 export function unscopedDimension(
-  provider: DatabaseProvider = "supabase"
+  provider: DatabaseProvider = "postgres"
 ): Map<string, string> {
   return singleTenantRights(
     {
@@ -2404,7 +2404,7 @@ export const deny = (
  */
 export function rightsFiles(
   overrides: Record<string, Record<string, unknown>> = {},
-  provider: DatabaseProvider = "supabase"
+  provider: DatabaseProvider = "postgres"
 ): Map<string, string> {
   const files = defaults(provider)
   for (const [path, fields] of Object.entries(overrides)) {

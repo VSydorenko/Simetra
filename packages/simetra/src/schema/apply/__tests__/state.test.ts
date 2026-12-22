@@ -56,21 +56,22 @@ const withUsers = () =>
     }),
   })
 
-const usage = Object.values(PROVIDER_API_ROLES.supabase).map(
-  (role) => `GRANT USAGE ON SCHEMA simetra TO ${quoteIdent(role)};`
-)
+const usage = [
+  PROVIDER_API_ROLES.postgres.user,
+  PROVIDER_API_ROLES.postgres.anonymous,
+].map((role) => `GRANT USAGE ON SCHEMA simetra TO ${quoteIdent(role)};`)
 
 // Хеш знімка читають лише власник і адмін; каталог рантайму — лише роль
 // команд (спека П4 §6.3)
 const snapshotHashGrants = executeGrants(
   "simetra.applied_snapshot_hash()",
   [],
-  "supabase"
+  "postgres"
 )
 const runtimeCatalogGrants = executeGrants(
   "simetra.applied_runtime_catalog()",
   ["command"],
-  "supabase"
+  "postgres"
 )
 
 // Читають епоху команди й обидві ролі запиту (гостьова сесія теж); скидання
@@ -78,12 +79,12 @@ const runtimeCatalogGrants = executeGrants(
 const epochGrants = executeGrants(
   "simetra.row_version_epoch()",
   ["command", "user", "anonymous"],
-  "supabase"
+  "postgres"
 )
 const resetGrants = executeGrants(
   "simetra.reset_row_version_epoch()",
   [],
-  "supabase"
+  "postgres"
 )
 const stateGrants = [
   ...snapshotHashGrants,
@@ -117,7 +118,7 @@ describe("renderApplyState", () => {
   it("secures the schema itself when the platform layer is absent", async () => {
     const sql = renderApplyState(await withoutUsers())
     expect(sql).toContain("REVOKE ALL ON SCHEMA simetra FROM PUBLIC;")
-    expect(usage).toHaveLength(3)
+    expect(usage).toHaveLength(2)
     for (const grant of usage) expect(sql).toContain(grant)
   })
 
@@ -186,7 +187,7 @@ describe("renderApplyState", () => {
   it("grants nothing on the state tables", async () => {
     // Поза гранти схеми — лише EXECUTE функцій стану
     for (const [m, schema] of [
-      [await withoutUsers(), platformSchemaGrants("supabase")],
+      [await withoutUsers(), platformSchemaGrants("postgres")],
       [await withUsers(), []],
     ] as const) {
       const lines = renderApplyState(m).split("\n")
@@ -285,15 +286,17 @@ describe("renderApplyState: epoch of row versions", () => {
     const lines = renderApplyState(await withoutUsers()).split("\n")
     for (const role of [
       PLATFORM_ROLES.command,
-      PROVIDER_API_ROLES.supabase.user,
-      PROVIDER_API_ROLES.supabase.anonymous,
+      PROVIDER_API_ROLES.postgres.user,
+      PROVIDER_API_ROLES.postgres.anonymous,
     ])
       expect(lines).toContain(
         `GRANT EXECUTE ON FUNCTION simetra.row_version_epoch() TO ${quoteIdent(role)};`
       )
-    expect(lines).not.toContain(
-      `GRANT EXECUTE ON FUNCTION simetra.row_version_epoch() TO ${quoteIdent(PROVIDER_API_ROLES.supabase.service ?? "service_role")};`
-    )
+    expect(
+      lines.filter((l) =>
+        l.startsWith("GRANT EXECUTE ON FUNCTION simetra.row_version_epoch()")
+      )
+    ).toHaveLength(3)
     expect(
       lines.filter((l) =>
         l.startsWith(
@@ -403,7 +406,7 @@ describe("applyStateOf", () => {
       for (const id of [
         FN,
         `acl:(${FN}).simetra_command`,
-        `acl:(${FN}).anon`,
+        `acl:(${FN}).simetra_anon`,
         "grant:grant:function:simetra.applied_snapshot_hash():simetra_command:execute",
         "grant:revoke:function:simetra.applied_snapshot_hash():public:execute",
         "function:simetra.applied_runtime_catalog()",
@@ -414,8 +417,8 @@ describe("applyStateOf", () => {
       expect(state.ownsPath(`units.${FN}`)).toBe(true)
       for (const id of [
         "function:simetra.current_user_id()",
-        "acl:(function:simetra.current_user_id()).authenticated",
-        "grant:grant:function:simetra.current_user_id():authenticated:execute",
+        "acl:(function:simetra.current_user_id()).simetra_user",
+        "grant:grant:function:simetra.current_user_id():simetra_user:execute",
         "function:simetra.applied_snapshot_hash_x()",
       ])
         expect(state.owns(id), id).toBe(false)
@@ -431,12 +434,12 @@ describe("applyStateOf", () => {
       const state = applyStateOf(target([]), plan([]), m)
       for (const id of [
         SEQ,
-        `acl:(${SEQ}).anon`,
+        `acl:(${SEQ}).simetra_anon`,
         "grant:revoke:sequence:simetra.row_version:public:all",
-        "grant:revoke:sequence:simetra.row_version:authenticated:all",
+        "grant:revoke:sequence:simetra.row_version:simetra_user:all",
         EPOCH_FN,
         RESET_FN,
-        "grant:grant:function:simetra.row_version_epoch():anon:execute",
+        "grant:grant:function:simetra.row_version_epoch():simetra_anon:execute",
         "grant:revoke:function:simetra.reset_row_version_epoch():public:execute",
         "table:simetra.version_epoch",
       ])
@@ -487,7 +490,7 @@ const RUNTIME_CATALOG: RuntimeCatalog = {
   platformVersion: PLATFORM_VERSION,
   snapshotHash: "t",
   scopeKinds: false,
-  provider: "supabase",
+  provider: "postgres",
   objects: [],
 }
 
@@ -507,7 +510,7 @@ describe("writeApplyStateStatements", () => {
         toHash: "t",
         snapshot: {},
         runtimeCatalog: RUNTIME_CATALOG,
-        scope: { schemas: ["app"], provider: "supabase" },
+        scope: { schemas: ["app"], provider: "postgres" },
         catalog: { tables: [], enumTypes: [], units: [] },
         engine: { name: "e", version: "1" },
         targetFingerprint: fingerprint(1),
@@ -534,7 +537,7 @@ describe("writeApplyStateStatements", () => {
       toHash: "t",
       snapshot: {},
       runtimeCatalog: RUNTIME_CATALOG,
-      scope: { schemas: ["app"], provider: "supabase" },
+      scope: { schemas: ["app"], provider: "postgres" },
       catalog: { tables: [], enumTypes: [], units: [] },
       engine: { name: "e", version: "1" },
       targetFingerprint: fingerprint(1),
@@ -562,7 +565,7 @@ describe("writeApplyStateStatements", () => {
       toHash: "t",
       snapshot: {},
       runtimeCatalog: RUNTIME_CATALOG,
-      scope: { schemas: ["app"], provider: "supabase" },
+      scope: { schemas: ["app"], provider: "postgres" },
       catalog: { tables: [], enumTypes: [], units: [] },
       engine: { name: "e", version: "1" },
       targetFingerprint: fingerprint(1),
@@ -661,7 +664,7 @@ describe("readApplyState", () => {
     format: 1,
     snapshot_hash: "t",
     snapshot: {},
-    scope: { schemas: ["app"], provider: "supabase" },
+    scope: { schemas: ["app"], provider: "postgres" },
     catalog: { tables: [], enumTypes: [], units: [] },
     engine_name: "e",
     engine_version: "1",

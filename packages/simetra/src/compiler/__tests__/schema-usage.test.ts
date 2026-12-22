@@ -44,8 +44,8 @@ describe("USAGE on the application schema", () => {
     })
     expect(schemaUsage(model, "app")).toEqual(
       [
-        { sql: "GRANT USAGE ON SCHEMA app TO anon;", verbatim: false },
-        { sql: "GRANT USAGE ON SCHEMA app TO authenticated;", verbatim: false },
+        { sql: "GRANT USAGE ON SCHEMA app TO simetra_anon;", verbatim: false },
+        { sql: "GRANT USAGE ON SCHEMA app TO simetra_user;", verbatim: false },
         { sql: `GRANT USAGE ON SCHEMA app TO ${COMMAND};`, verbatim: false },
       ].sort((a, b) => a.sql.localeCompare(b.sql))
     )
@@ -77,8 +77,7 @@ describe("USAGE on the application schema", () => {
     })
     expect(schemaUsage(model, "scopes").map((g) => g.sql)).toEqual(
       [
-        "GRANT USAGE ON SCHEMA scopes TO authenticated;",
-        "GRANT USAGE ON SCHEMA scopes TO service_role;",
+        "GRANT USAGE ON SCHEMA scopes TO simetra_user;",
         `GRANT USAGE ON SCHEMA scopes TO ${COMMAND};`,
       ].sort()
     )
@@ -112,10 +111,10 @@ describe("USAGE on the application schema", () => {
   })
 
   it.each([
-    ["an identical copy", "GRANT USAGE ON SCHEMA app TO authenticated;"],
+    ["an identical copy", "GRANT USAGE ON SCHEMA app TO simetra_user;"],
     [
       "a copy with GRANT OPTION",
-      "GRANT USAGE ON SCHEMA app TO authenticated WITH GRANT OPTION;",
+      "GRANT USAGE ON SCHEMA app TO simetra_user WITH GRANT OPTION;",
     ],
   ])(
     "keeps %s of the generated grant as the application's single unit",
@@ -126,7 +125,7 @@ describe("USAGE on the application schema", () => {
         [USAGE_FILE]: `${sql}\n`,
       })
       const units = model.sqlUnits.filter((u) =>
-        u.identity.startsWith("grant:grant:schema:app:authenticated:usage")
+        u.identity.startsWith("grant:grant:schema:app:simetra_user:usage")
       )
       expect(units.map((u) => [u.file, `${u.sql.trim()};`])).toEqual([
         [USAGE_FILE, sql],
@@ -144,7 +143,7 @@ describe("USAGE on the application schema", () => {
     const generated = await compiled(entries)
     const verbatim = await compiled({
       ...entries,
-      [USAGE_FILE]: `GRANT USAGE ON SCHEMA app TO authenticated;\nGRANT USAGE ON SCHEMA app TO ${COMMAND};\n`,
+      [USAGE_FILE]: `GRANT USAGE ON SCHEMA app TO simetra_user;\nGRANT USAGE ON SCHEMA app TO ${COMMAND};\n`,
     })
     expect(
       verbatim.sqlUnits.filter((u) => u.generator === "schemaUsage")

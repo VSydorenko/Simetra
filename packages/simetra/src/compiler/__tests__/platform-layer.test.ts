@@ -97,14 +97,13 @@ const FUNCTIONS = [CURRENT_USER, PROVISION, ON_CREATED, ON_REMOVED]
 const RICH_TEXT_IS_EMPTY = "function:simetra.rich_text_is_empty(jsonb)"
 
 /**
- * Одиниці функції порожності `RichText` на `supabase` (Р-B7-8): вона є в
+ * Одиниці функції порожності `RichText` (Р-B7-8): вона є в
  * кожному проєкті, з «Користувачами» й без них.
  */
 const RICH_TEXT_UNITS = [
   RICH_TEXT_IS_EMPTY,
-  "grant:grant:function:simetra.rich_text_is_empty(jsonb):anon:execute",
-  "grant:grant:function:simetra.rich_text_is_empty(jsonb):authenticated:execute",
-  "grant:grant:function:simetra.rich_text_is_empty(jsonb):service_role:execute",
+  "grant:grant:function:simetra.rich_text_is_empty(jsonb):simetra_anon:execute",
+  "grant:grant:function:simetra.rich_text_is_empty(jsonb):simetra_user:execute",
   `grant:grant:function:simetra.rich_text_is_empty(jsonb):${PLATFORM_ROLES.command}:execute`,
   "grant:revoke:function:simetra.rich_text_is_empty(jsonb):public:execute",
 ].sort()
@@ -115,14 +114,13 @@ const identities = (units: readonly SqlUnit[]) =>
 const CURRENT_PIN = "function:simetra.current_pin()"
 
 /**
- * Одиниці читача закріплення на `supabase` (Р-F1-2): він є лише в проєкті з
+ * Одиниці читача закріплення (Р-F1-2): він є лише в проєкті з
  * видами скоупу — з «Користувачами» й без них.
  */
 const PIN_UNITS = [
   CURRENT_PIN,
-  "grant:grant:function:simetra.current_pin():anon:execute",
-  "grant:grant:function:simetra.current_pin():authenticated:execute",
-  "grant:grant:function:simetra.current_pin():service_role:execute",
+  "grant:grant:function:simetra.current_pin():simetra_anon:execute",
+  "grant:grant:function:simetra.current_pin():simetra_user:execute",
   `grant:grant:function:simetra.current_pin():${PLATFORM_ROLES.command}:execute`,
   "grant:revoke:function:simetra.current_pin():public:execute",
 ].sort()
@@ -186,10 +184,9 @@ describe("platform layer", () => {
       .map((u) => u.sql)
       .sort()
     expect(schemaGrants).toEqual([
-      "GRANT USAGE ON SCHEMA simetra TO anon;",
-      "GRANT USAGE ON SCHEMA simetra TO authenticated;",
-      "GRANT USAGE ON SCHEMA simetra TO service_role;",
+      "GRANT USAGE ON SCHEMA simetra TO simetra_anon;",
       `GRANT USAGE ON SCHEMA simetra TO ${PLATFORM_ROLES.command};`,
+      "GRANT USAGE ON SCHEMA simetra TO simetra_user;",
       "REVOKE ALL ON SCHEMA simetra FROM PUBLIC;",
     ])
   })
@@ -223,13 +220,12 @@ describe("platform layer", () => {
       .map((u) => u.sql)
       .sort()
     expect(executable).toEqual([
-      "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO anon;",
-      "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO authenticated;",
-      "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO service_role;",
+      "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO simetra_anon;",
       `GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO ${PLATFORM_ROLES.command};`,
+      "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO simetra_user;",
     ])
     // Типові привілеї провайдера теж відкликано: провізію не виконує жодна
-    // роль API, функцію сесії — кожна роль API (сервісна отримує `NULL`).
+    // роль API, функцію сесії — кожна роль API.
     const revokedFrom = (identity: string) =>
       platformUnits(model)
         .filter(
@@ -244,9 +240,8 @@ describe("platform layer", () => {
         .sort()
     expect(revokedFrom(PROVISION)).toEqual([
       "PUBLIC",
-      "anon",
-      "authenticated",
-      "service_role",
+      "simetra_anon",
+      "simetra_user",
     ])
     expect(revokedFrom(CURRENT_USER)).toEqual(["PUBLIC"])
   })
@@ -264,7 +259,7 @@ describe("platform layer", () => {
     expect(grants).not.toContain(
       `REVOKE EXECUTE ON FUNCTION simetra.current_user_id() FROM ${command};`
     )
-    expect(platformSchemaGrants("supabase")).toContain(
+    expect(platformSchemaGrants("postgres")).toContain(
       `GRANT USAGE ON SCHEMA simetra TO ${command};`
     )
   })
@@ -338,7 +333,7 @@ describe("platform layer", () => {
     SELECT i.user_id
     FROM simetra.identities i
     JOIN app.users u ON u.id = i.user_id
-    WHERE i.provider = 'supabase'
+    WHERE i.provider = 'better-auth'
       AND i.subject = v_subject
       AND NOT u.invalid
       AND u.user_kind IN ('human', 'agent')
@@ -475,7 +470,7 @@ describe("platform layer", () => {
         project: model.project,
       },
       parse,
-      PROVIDER_IDENTITY_SOURCES.supabase
+      PROVIDER_IDENTITY_SOURCES.postgres
     )
     const view = units.find((u) => u.identity === "view:simetra.kind_labels")!
     expect(view.sql).toContain('NULL::text COLLATE "C"')
@@ -508,13 +503,8 @@ describe("platform layer", () => {
       provision.indexOf("ERRCODE = 'SF002'")
     )
     const created = unit(model, ON_CREATED).sql
-    expect(created).toContain("NEW.is_anonymous IS TRUE")
-    expect(created).toContain(
-      "nullif(btrim(NEW.raw_user_meta_data ->> 'full_name'), '')"
-    )
-    expect(created).toContain(
-      "nullif(btrim(NEW.raw_user_meta_data ->> 'name'), '')"
-    )
+    expect(created).toContain('NEW."isAnonymous" IS TRUE')
+    expect(created).toContain("nullif(btrim(NEW.name::text), '')")
     expect(created).toContain("nullif(btrim(NEW.email::text), '')")
     expect(created).toContain("'user ' || left(NEW.id::text, 8)")
     const removed = unit(model, ON_REMOVED).sql
@@ -522,17 +512,16 @@ describe("platform layer", () => {
     expect(removed).toContain("SET invalid = true")
   })
 
-  it("triggers on the account table: signup, anonymous conversion, delete and soft delete", async () => {
+  it("triggers on the account table: signup, anonymous conversion, and delete", async () => {
     const model = await withUsers()
     const triggers = platformUnits(model)
       .filter((u) => u.class === "trigger")
       .map((u) => u.sql)
       .sort()
     expect(triggers).toEqual([
-      "CREATE TRIGGER simetra_invalidate_user AFTER DELETE ON auth.users FOR EACH ROW EXECUTE FUNCTION simetra.on_auth_user_removed();",
-      "CREATE TRIGGER simetra_invalidate_user_soft_delete AFTER UPDATE OF deleted_at ON auth.users FOR EACH ROW WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION simetra.on_auth_user_removed();",
-      "CREATE TRIGGER simetra_provision_converted_user AFTER UPDATE OF is_anonymous ON auth.users FOR EACH ROW WHEN (OLD.is_anonymous IS TRUE AND NEW.is_anonymous IS NOT TRUE) EXECUTE FUNCTION simetra.on_auth_user_created();",
-      "CREATE TRIGGER simetra_provision_user AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION simetra.on_auth_user_created();",
+      'CREATE TRIGGER simetra_invalidate_user AFTER DELETE ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION simetra.on_auth_user_removed();',
+      'CREATE TRIGGER simetra_provision_converted_user AFTER UPDATE OF "isAnonymous" ON better_auth."user" FOR EACH ROW WHEN (OLD."isAnonymous" IS TRUE AND NEW."isAnonymous" IS NOT TRUE) EXECUTE FUNCTION simetra.on_auth_user_created();',
+      'CREATE TRIGGER simetra_provision_user AFTER INSERT ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION simetra.on_auth_user_created();',
     ])
   })
 
@@ -542,7 +531,7 @@ describe("platform layer", () => {
     const source: IdentitySource = {
       table: { schema: "idp", name: "accounts" },
       keyColumn: "account_id",
-      nameSources: [{ column: "nickname" }],
+      nameSources: [{ json: "profile", key: "nick" }, { column: "nickname" }],
       providerKey: "other-idp",
       subjectIsUserId: true,
       anonymousClaim: null,
@@ -565,19 +554,20 @@ describe("platform layer", () => {
     // три місця беруть підставлену колонку.
     expect(sqlOf(ON_CREATED).match(/NEW\.account_id\b/g)).toHaveLength(3)
     expect(sqlOf(ON_REMOVED)).toContain("OLD.account_id::text")
+    expect(text).toContain("nullif(btrim(NEW.profile ->> 'nick'), '')")
     expect(text).toContain("nullif(btrim(NEW.nickname::text), '')")
     expect(text).toContain("'other-idp'")
-    for (const supabase of [
-      "auth.users",
-      "raw_user_meta_data",
+    for (const fact of [
+      "better_auth",
+      "NEW.name",
       "email",
+      "isAnonymous",
       "is_anonymous",
-      "deleted_at",
-      "'supabase'",
+      "'better-auth'",
     ]) {
-      expect(text, supabase).not.toContain(supabase)
+      expect(text, fact).not.toContain(fact)
     }
-    // Без ознак анонімності й м'якого видалення — немає ні перевірки, ні тригера.
+    // Без ознаки анонімності немає ні перевірки, ні тригера.
     expect(
       withoutMechanics(units).filter((u) => u.class === "trigger")
     ).toHaveLength(2)
@@ -624,7 +614,7 @@ describe("platform layer", () => {
       expect.arrayContaining([
         CURRENT_USER,
         "view:simetra.kind_labels",
-        "trigger:auth.users.simetra_provision_user",
+        'trigger:better_auth."user".simetra_provision_user',
       ])
     )
   })
@@ -642,7 +632,7 @@ describe("platform layer", () => {
           "custom-tables/Note/Note.meta.json": customTable("Note"),
           "sql/app/units.sql":
             "CREATE FUNCTION app.f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;\n" +
-            "CREATE TRIGGER simetra_provision_user AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION app.f();\n",
+            'CREATE TRIGGER simetra_provision_user AFTER INSERT ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION app.f();\n',
         })
       )
     )
@@ -650,7 +640,7 @@ describe("platform layer", () => {
       (d) => d.code === "sql.unit-duplicate"
     )
     expect(duplicate?.params).toMatchObject({
-      identity: "trigger:auth.users.simetra_provision_user",
+      identity: 'trigger:better_auth."user".simetra_provision_user',
       first: "the platform layer of Users",
     })
   })
@@ -747,18 +737,15 @@ describe("platform layer without users", () => {
       .map((u) => u.sql)
       .sort()
     expect(grants).toEqual([
-      "GRANT EXECUTE ON FUNCTION simetra.current_pin() TO anon;",
-      "GRANT EXECUTE ON FUNCTION simetra.current_pin() TO authenticated;",
-      "GRANT EXECUTE ON FUNCTION simetra.current_pin() TO service_role;",
+      "GRANT EXECUTE ON FUNCTION simetra.current_pin() TO simetra_anon;",
       `GRANT EXECUTE ON FUNCTION simetra.current_pin() TO ${PLATFORM_ROLES.command};`,
-      "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO anon;",
-      "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO authenticated;",
-      "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO service_role;",
+      "GRANT EXECUTE ON FUNCTION simetra.current_pin() TO simetra_user;",
+      "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO simetra_anon;",
       `GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO ${PLATFORM_ROLES.command};`,
-      "GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO anon;",
-      "GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO authenticated;",
-      "GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO service_role;",
+      "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO simetra_user;",
+      "GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO simetra_anon;",
       `GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO ${PLATFORM_ROLES.command};`,
+      "GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO simetra_user;",
       "REVOKE EXECUTE ON FUNCTION simetra.current_pin() FROM PUBLIC;",
       "REVOKE EXECUTE ON FUNCTION simetra.current_user_id() FROM PUBLIC;",
       "REVOKE EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) FROM PUBLIC;",
@@ -802,7 +789,7 @@ describe("platform layer without users", () => {
         project: model.project,
       },
       parse,
-      { ...PROVIDER_IDENTITY_SOURCES.supabase, anonymousClaim: null }
+      { ...PROVIDER_IDENTITY_SOURCES.postgres, anonymousClaim: null }
     )
     const fn = units.find((u) => u.identity === CURRENT_USER)!
     // Лишаються охорона службових ключів і перевірка форми `sub`.
@@ -820,7 +807,7 @@ describe("platform layer without users", () => {
         project: model.project,
       },
       parse,
-      PROVIDER_IDENTITY_SOURCES.supabase
+      PROVIDER_IDENTITY_SOURCES.postgres
     )
     // Лишаються outbox сигналів, функція порожності `RichText` і читач
     // закріплення виду скоупу `org` (Р-F1-2) — вони не залежать від сесії.
@@ -890,26 +877,6 @@ describe("platform layer: rich_text_is_empty", () => {
         .map((u) => u.sql)
         .sort()
     expect(grants(await plain())).toEqual([
-      "GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO anon;",
-      "GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO authenticated;",
-      "GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO service_role;",
-      `GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO ${PLATFORM_ROLES.command};`,
-      "REVOKE EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) FROM PUBLIC;",
-    ])
-    const postgres = await compile(
-      metaFiles({
-        "project.meta.json": project({
-          defaultSchema: "app",
-          database: { provider: "postgres" },
-        }),
-        "catalogs/Currency/Currency.meta.json": catalog("Currency"),
-      })
-    )
-    expect(postgres.diagnostics.filter((d) => d.severity === "error")).toEqual(
-      []
-    )
-    // Сервісної ролі профіль `postgres` не має: її гранту немає.
-    expect(grants(postgres.model!)).toEqual([
       "GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO simetra_anon;",
       `GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO ${PLATFORM_ROLES.command};`,
       "GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO simetra_user;",

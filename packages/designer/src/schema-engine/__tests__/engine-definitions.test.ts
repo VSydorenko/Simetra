@@ -73,14 +73,14 @@ describe("parseConstraintDefinition", () => {
         parse,
         table,
         "profile_id_fkey",
-        "FOREIGN KEY (id) REFERENCES auth.users(id) ON DELETE CASCADE"
+        'FOREIGN KEY (id) REFERENCES better_auth."user"(id) ON DELETE CASCADE'
       )
     ).toEqual({
       type: "foreignKey",
       value: {
         name: "profile_id_fkey",
         columns: ["id"],
-        references: { schema: "auth", table: "users", columns: ["id"] },
+        references: { schema: "better_auth", table: "user", columns: ["id"] },
         onDelete: "cascade",
         onUpdate: "noAction",
         deferrable: "no",
@@ -91,7 +91,7 @@ describe("parseConstraintDefinition", () => {
         parse,
         table,
         "child_user_id_fkey",
-        "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON UPDATE RESTRICT ON DELETE SET NULL DEFERRABLE"
+        'FOREIGN KEY (user_id) REFERENCES better_auth."user"(id) ON UPDATE RESTRICT ON DELETE SET NULL DEFERRABLE'
       )
     ).toMatchObject({
       type: "foreignKey",

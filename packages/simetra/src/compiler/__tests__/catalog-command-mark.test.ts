@@ -321,7 +321,7 @@ describe("<t>_delete", () => {
       executeGrants(
         "public.org_role_assignments_delete(uuid, bigint)",
         ["command"],
-        "supabase"
+        "postgres"
       )
         .map((sql) => JSON.stringify(tree(sql)))
         .sort()

@@ -27,9 +27,9 @@ import {
 
 const FN = "public.languages_simetra_language"
 
-/** Профіль `supabase`, camelCase, з функціями прав (домен політик). */
+/** camelCase, з функціями прав (домен політик). */
 let camel: CompiledModel
-/** Профіль `postgres`, `snake_case`, без ролей — отже без функцій прав. */
+/** `snake_case`, без ролей — отже без функцій прав. */
 let snake: CompiledModel
 beforeAll(async () => {
   await loadShapeParsers()
@@ -53,9 +53,9 @@ beforeAll(async () => {
   snake = plain.model!
 })
 
-const MODELS: [string, () => CompiledModel, "supabase" | "postgres"][] = [
-  ["supabase camelCase with rights", () => camel, "supabase"],
-  ["postgres snake_case without rights", () => snake, "postgres"],
+const MODELS: [string, () => CompiledModel][] = [
+  ["camelCase with rights", () => camel],
+  ["snake_case without rights", () => snake],
 ]
 
 const languageUnits = (model: CompiledModel) =>
@@ -108,7 +108,7 @@ const BODY = [
 ].join("\n")
 
 describe("buildLanguageStateUnits (Р-B2-4)", () => {
-  describe.each(MODELS)("%s", (_, model, provider) => {
+  describe.each(MODELS)("%s", (_, model) => {
     const fn = () =>
       model().sqlUnits.find((u) => u.identity === `function:${FN}()`)!
 
@@ -153,7 +153,7 @@ describe("buildLanguageStateUnits (Р-B2-4)", () => {
           .filter((u) => u.class === "grant")
           .map((u) => u.sql)
           .sort()
-      ).toEqual(executeGrants(`${FN}()`, [], provider).sort())
+      ).toEqual(executeGrants(`${FN}()`, [], "postgres").sort())
     })
 
     it("one row BEFORE trigger on every write and a statement guard of TRUNCATE call the one function", () => {

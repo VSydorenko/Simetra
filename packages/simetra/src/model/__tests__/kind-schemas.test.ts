@@ -563,13 +563,13 @@ describe("projectSchema", () => {
     expect(
       projectSchema.parse({
         name: "Demo",
-        database: { provider: "supabase" },
+        database: { provider: "postgres" },
       })
     ).toEqual({
       name: "Demo",
       defaultLocale: "uk",
       defaultSchema: "public",
-      database: { provider: "supabase" },
+      database: { provider: "postgres" },
       naming: { attributeCase: "camelCase" },
       timezone: "UTC",
       scopeKinds: [],
@@ -582,7 +582,7 @@ describe("projectSchema", () => {
   it("refuses the removed storageBuckets field of a project file", () => {
     const result = projectSchema.safeParse({
       name: "Demo",
-      database: { provider: "supabase" },
+      database: { provider: "postgres" },
       storageBuckets: [{ bucket: "files", scopeKind: "org" }],
     })
     expect(result.success).toBe(false)
@@ -596,7 +596,7 @@ describe("projectSchema", () => {
       title: { en: "Demo" },
       defaultLocale: "en",
       defaultSchema: "app",
-      database: { provider: "supabase" },
+      database: { provider: "postgres" },
       naming: { attributeCase: "snake_case" },
     })
     expect(r.naming.attributeCase).toBe("snake_case")
@@ -606,14 +606,14 @@ describe("projectSchema", () => {
     expect(() =>
       projectSchema.parse({
         name: "D",
-        database: { provider: "supabase" },
+        database: { provider: "postgres" },
         defaultLocale: "de",
       })
     ).toThrow()
     expect(() =>
       projectSchema.parse({
         name: "D",
-        database: { provider: "supabase" },
+        database: { provider: "postgres" },
         naming: { attributeCase: "kebab" },
       })
     ).toThrow()
@@ -633,7 +633,7 @@ describe("projectSchema", () => {
     expect(
       projectSchema.safeParse({
         name: "D",
-        database: { provider: "supabase", url: "x" },
+        database: { provider: "postgres", url: "x" },
       }).success
     ).toBe(false)
   })
@@ -787,7 +787,7 @@ describe("strict metadata schemas", () => {
       unique: false,
     })
     expect(
-      projectSchema.parse({ name: "A", database: { provider: "supabase" } })
+      projectSchema.parse({ name: "A", database: { provider: "postgres" } })
         .naming
     ).toEqual({
       attributeCase: "camelCase",
@@ -803,7 +803,7 @@ describe("strict metadata schemas", () => {
       projectSchema.safeParse({
         $schema: "x",
         name: "A",
-        database: { provider: "supabase" },
+        database: { provider: "postgres" },
       }).success
     ).toBe(true)
     expect(

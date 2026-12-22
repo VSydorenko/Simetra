@@ -1230,7 +1230,7 @@ describe("conditionalToPlain", () => {
         identity: "policy:app.items.items_public_read",
         schema: "app",
         name: "items_public_read",
-        sql: `CREATE POLICY items_public_read ON app.items AS PERMISSIVE FOR SELECT TO anon USING (${using});`,
+        sql: `CREATE POLICY items_public_read ON app.items AS PERMISSIVE FOR SELECT TO simetra_anon USING (${using});`,
       },
     ],
   })
@@ -1255,7 +1255,7 @@ describe("conditionalToPlain", () => {
 
   it("flags a re-created policy (drop and create) and numbers through the offset", () => {
     const create = action(
-      "CREATE POLICY items_public_read ON app.items AS PERMISSIVE FOR SELECT TO anon USING (true);",
+      "CREATE POLICY items_public_read ON app.items AS PERMISSIVE FOR SELECT TO simetra_anon USING (true);",
       {
         verb: "create",
         produces: ["policy:app.items.items_public_read"],

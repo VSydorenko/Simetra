@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { compile, loadSqlParser, type CompiledModel } from "simetra/compiler"
-import { type CatalogModel } from "simetra/model"
+import { quoteIdent, type CatalogModel } from "simetra/model"
 import {
   appliedCatalog,
   providerTriggerConflicts,
@@ -47,13 +47,13 @@ const subscription = (n: number, name: string, data: object) => ({
   },
 })
 
-/** Підписка `on_user` на `auth.users` і підписка `on_item` на довідник. */
+/** Підписка `on_user` на `better_auth."user"` і підписка `on_item` на довідник. */
 const withSubscriptions = () =>
   compiled({
     "catalogs/Item/Item.meta.json": catalog("Item"),
     ...subscription(7301, "OnUser", {
       physicalName: "on_user",
-      sources: [{ providerTable: "auth.users" }],
+      sources: [{ providerTable: "better_auth.user" }],
       event: "onWrite",
       handler: { schema: "public", name: "on_user" },
     }),
@@ -68,7 +68,7 @@ const withSubscriptions = () =>
 
 const trigger = (schema: string, table: string, name: string, sql: string) => ({
   class: "trigger" as const,
-  identity: `trigger:${schema}.${table}.${name}`,
+  identity: `trigger:${schema}.${quoteIdent(table)}.${name}`,
   schema,
   name,
   sql,
@@ -88,10 +88,10 @@ const appliedOf = (units: CatalogModel["units"]) =>
 
 /** Чужий тригер з ім'ям згенерованого: інша функція. */
 const FOREIGN_ON_USER = trigger(
-  "auth",
-  "users",
+  "better_auth",
+  "user",
   "on_user",
-  "CREATE TRIGGER on_user AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION public.foreign_fn()"
+  'CREATE TRIGGER on_user AFTER INSERT ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION public.foreign_fn()'
 )
 
 describe("providerTriggerConflicts", () => {
@@ -109,7 +109,7 @@ describe("providerTriggerConflicts", () => {
       expect.objectContaining({
         code: "plan.provider-trigger-taken",
         severity: "error",
-        params: { trigger: "on_user", table: "auth.users" },
+        params: { trigger: "on_user", table: "better_auth.user" },
       }),
     ])
   })
@@ -134,10 +134,10 @@ describe("providerTriggerConflicts", () => {
       desired: model.sqlUnits,
       live: catalogOf([
         trigger(
-          "auth",
-          "users",
+          "better_auth",
+          "user",
           "on_user",
-          "CREATE TRIGGER on_user AFTER INSERT OR UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION public.on_user()"
+          'CREATE TRIGGER on_user AFTER INSERT OR UPDATE ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION public.on_user()'
         ),
       ]),
       applied: undefined,
@@ -177,10 +177,10 @@ describe("providerTriggerConflicts", () => {
       desired: model.sqlUnits,
       live: catalogOf([
         trigger(
-          "auth",
-          "users",
+          "better_auth",
+          "user",
           "on_user",
-          "CREATE TRIGGER on_user AFTER INSERT OR UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION on_user()"
+          'CREATE TRIGGER on_user AFTER INSERT OR UPDATE ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION on_user()'
         ),
       ]),
       applied: undefined,
@@ -198,7 +198,7 @@ describe("providerTriggerConflicts", () => {
       compiled({
         ...subscription(7303, "OnUser", {
           physicalName: "on_user",
-          sources: [{ providerTable: "auth.users" }],
+          sources: [{ providerTable: "better_auth.user" }],
           event: "onWrite",
           whenChanged,
           handler: { schema: "public", name: "on_user" },
@@ -210,10 +210,10 @@ describe("providerTriggerConflicts", () => {
         desired: (await withColumns(whenChanged)).sqlUnits,
         live: catalogOf([
           trigger(
-            "auth",
-            "users",
+            "better_auth",
+            "user",
             "on_user",
-            `CREATE TRIGGER on_user AFTER UPDATE ON auth.users FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION public.on_user()`
+            `CREATE TRIGGER on_user AFTER UPDATE ON better_auth."user" FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION public.on_user()`
           ),
         ]),
         applied: undefined,
@@ -232,9 +232,7 @@ describe("providerTriggerConflicts", () => {
 
     it("still refuses a trigger that differs in something else", async () => {
       expect(
-        await conflicts(
-          "((old.phone)::text IS DISTINCT FROM (new.phone)::text)"
-        )
+        await conflicts("((old.name)::text IS DISTINCT FROM (new.name)::text)")
       ).toEqual(["plan.provider-trigger-taken"])
       expect(
         await conflicts(
@@ -246,8 +244,8 @@ describe("providerTriggerConflicts", () => {
     it("takes the live ::text form of several columns joined by OR", async () => {
       expect(
         await conflicts(
-          "(((old.email)::text IS DISTINCT FROM (new.email)::text) OR ((old.phone)::text IS DISTINCT FROM (new.phone)::text))",
-          ["email", "phone"]
+          "(((old.email)::text IS DISTINCT FROM (new.email)::text) OR ((old.name)::text IS DISTINCT FROM (new.name)::text))",
+          ["email", "name"]
         )
       ).toEqual([])
     })
@@ -256,7 +254,7 @@ describe("providerTriggerConflicts", () => {
       expect(
         await conflicts(
           "(((old.email)::text IS DISTINCT FROM (new.email)::text) OR ((old.role)::text IS DISTINCT FROM (new.role)::text))",
-          ["email", "phone"]
+          ["email", "name"]
         )
       ).toEqual(["plan.provider-trigger-taken"])
     })
@@ -282,12 +280,15 @@ describe("providerTriggerConflicts", () => {
     it("refuses a generated name the catalog holds on the same table", async () => {
       expect(
         await conflicts([
-          providerTriggerKey({ schema: "auth", name: "users" }, "on_user"),
+          providerTriggerKey(
+            { schema: "better_auth", name: "user" },
+            "on_user"
+          ),
         ])
       ).toEqual([
         expect.objectContaining({
           code: "plan.provider-trigger-taken",
-          params: { trigger: "on_user", table: "auth.users" },
+          params: { trigger: "on_user", table: "better_auth.user" },
         }),
       ])
     })
@@ -295,7 +296,10 @@ describe("providerTriggerConflicts", () => {
     it("lets the name pass on another table", async () => {
       expect(
         await conflicts([
-          providerTriggerKey({ schema: "auth", name: "identities" }, "on_user"),
+          providerTriggerKey(
+            { schema: "better_auth", name: "account" },
+            "on_user"
+          ),
         ])
       ).toEqual([])
     })
@@ -380,7 +384,7 @@ describe("providerTriggerConflicts", () => {
     const found = providerTriggerConflicts({
       desired: model.sqlUnits,
       live: catalogOf([
-        trigger("auth", "users", "on_user", "CREATE TRIGGER on_user ???"),
+        trigger("better_auth", "user", "on_user", "CREATE TRIGGER on_user ???"),
       ]),
       applied: undefined,
       appSchemas: ["public", "simetra"],
@@ -390,7 +394,7 @@ describe("providerTriggerConflicts", () => {
     expect(found).toEqual([
       expect.objectContaining({
         code: "plan.provider-trigger-taken",
-        params: { trigger: "on_user", table: "auth.users" },
+        params: { trigger: "on_user", table: "better_auth.user" },
       }),
     ])
   })

@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest"
-import { loadSqlParser } from "simetra/compiler"
 import type { CatalogModel, CatalogTable } from "simetra/model"
 import {
   coversMode,
@@ -11,14 +10,10 @@ import {
   lockRightsSql,
   planFootprint,
   planLocks,
-  providerStatement,
-  providerStatements,
-  providerTableNames,
   stepFootprint,
   tableKey,
   type FootprintModels,
   type PlanStep,
-  type ProviderLockSet,
 } from "simetra/schema"
 
 /**
@@ -295,7 +290,7 @@ describe("environment steps", () => {
   // план у тій самій транзакції, тож крок нікого на цілі не блокує
   const environment = engineStep("s3", "accessExclusive", [t("app", "new")], {
     origin: "environment",
-    sql: 'REVOKE ALL ON TABLE "app"."new" FROM "anon"',
+    sql: 'REVOKE ALL ON TABLE "app"."new" FROM "simetra_anon"',
     consumed: [{ kind: "table", schema: "app", name: "new" }],
     produced: [
       { kind: "constraint", schema: "app", table: "new", name: "new_p_fk" },
@@ -399,7 +394,7 @@ describe("live foreign keys", () => {
       schema: "app",
       table: "p",
       columns: ["owner"],
-      references: { schema: "auth", table: "users", columns: ["id"] },
+      references: { schema: "better_auth", table: "user", columns: ["id"] },
     }
     const names = stepFootprint(step, models({ live: [outside, back] })).map(
       (x) => `${x.schema}.${x.name}:${x.mode}`
@@ -407,7 +402,7 @@ describe("live foreign keys", () => {
     expect(names).toEqual(
       expect.arrayContaining([
         "ext.r:accessExclusive",
-        "auth.users:accessExclusive",
+        "better_auth.user:accessExclusive",
       ])
     )
   })
@@ -431,150 +426,6 @@ describe("live foreign keys", () => {
     })
     // Таблиця зміни типу — у старому імені; власна таблиця запасного правила
     expect(subjects).toEqual([t("app", "p"), t("app", "c")])
-  })
-})
-
-describe("provider locks", () => {
-  /** Перелік, як його прочитав би план з цілі. */
-  const providerLocks: ProviderLockSet[] = [
-    {
-      setting: "supautils.policy_grants",
-      statements: [
-        "createPolicy",
-        "alterPolicy",
-        "dropPolicy",
-        "commentPolicy",
-      ],
-      tables: [t("auth", "users"), t("storage", "objects")],
-    },
-    {
-      setting: "supautils.drop_trigger_grants",
-      statements: ["dropTrigger"],
-      tables: [t("auth", "users"), t("realtime", "messages")],
-    },
-  ]
-
-  it.each([
-    ["CREATE POLICY p ON app.t USING (true)", "createPolicy"],
-    ["ALTER POLICY p ON app.t USING (false)", "alterPolicy"],
-    ["DROP POLICY p ON app.t", "dropPolicy"],
-    ["COMMENT ON POLICY p ON app.t IS 'x'", "commentPolicy"],
-    ["DROP TRIGGER tr ON app.t", "dropTrigger"],
-    [
-      "CREATE TRIGGER tr BEFORE INSERT ON app.t FOR EACH ROW EXECUTE FUNCTION app.f()",
-      undefined,
-    ],
-    ["ALTER POLICY p ON app.t RENAME TO q", undefined],
-    ["DROP TABLE app.t", undefined],
-    ["COMMENT ON TABLE app.t IS 'x'", undefined],
-  ])("classifies %s from the parse tree", async (sql, expected) => {
-    const parse = await loadSqlParser()
-    const result = parse(sql)
-    if (!result.ok) throw new Error(result.message)
-    expect(providerStatement(result.statements[0]!.stmt)).toBe(expected)
-  })
-
-  it("maps steps to their provider statements and skips the rest", async () => {
-    const steps = [
-      engineStep("s1", "accessExclusive", [t("app", "t")], {
-        sql: "CREATE POLICY p ON app.t USING (true)",
-      }),
-      engineStep("s2", "accessExclusive", [t("app", "t")], {
-        sql: "ALTER TABLE app.t ADD COLUMN x int",
-      }),
-    ]
-    expect(providerStatements(steps, await loadSqlParser())).toEqual(
-      new Map([["s1", ["createPolicy"]]])
-    )
-  })
-
-  it("takes ACCESS EXCLUSIVE on the tables of the matching source only", () => {
-    const m = models({
-      providerLocks,
-      providerStatements: new Map([
-        ["s1", ["createPolicy"]],
-        ["s2", ["dropTrigger"]],
-      ]),
-    })
-    const own = t("app", "c")
-    expect(
-      stepFootprint(engineStep("s1", "accessExclusive", [own]), m)
-    ).toEqual([
-      { ...own, mode: "accessExclusive" },
-      { schema: "auth", name: "users", mode: "accessExclusive" },
-      { schema: "storage", name: "objects", mode: "accessExclusive" },
-    ])
-    expect(
-      stepFootprint(engineStep("s2", "accessExclusive", [own]), m)
-    ).toEqual([
-      { ...own, mode: "accessExclusive" },
-      { schema: "auth", name: "users", mode: "accessExclusive" },
-      { schema: "realtime", name: "messages", mode: "accessExclusive" },
-    ])
-    // Крок без провайдерського оператора (створення тригера) — лише своє
-    expect(
-      stepFootprint(engineStep("s3", "shareRowExclusive", [own]), m)
-    ).toEqual([{ ...own, mode: "shareRowExclusive" }])
-  })
-
-  it("reads the tables of the plan role from the setting", () => {
-    const raw = JSON.stringify({
-      postgres: ["auth.users", "storage.objects"],
-      other: ["auth.sessions"],
-    })
-    expect(providerTableNames(raw, "postgres")).toEqual([
-      { schema: "auth", name: "users" },
-      { schema: "storage", name: "objects" },
-    ])
-  })
-
-  it.each([
-    ["no setting", null, "postgres"],
-    ["an empty setting", "", "postgres"],
-    ["broken JSON", '{"postgres": ["auth.users"', "postgres"],
-    ["a JSON array", '["auth.users"]', "postgres"],
-    ["no key for the role", '{"other": ["auth.users"]}', "postgres"],
-    [
-      "a role entry that is not a list",
-      '{"postgres": "auth.users"}',
-      "postgres",
-    ],
-    // Ключ ролі — лише власний, не з ланцюжка прототипів
-    ["an inherited key", "{}", "toString"],
-    // JSON-примітив як усе значення налаштування
-    ["a JSON number", "5", "postgres"],
-    ["a JSON boolean", "true", "postgres"],
-    ["a JSON null", "null", "postgres"],
-    ["a JSON string", '"auth.users"', "postgres"],
-  ])("gives no tables for %s", (_, raw, role) => {
-    expect(providerTableNames(raw, role)).toEqual([])
-  })
-
-  it("parses names into parts and drops what the catalog lookup cannot take", () => {
-    const raw = JSON.stringify({
-      postgres: [
-        "auth.users",
-        1,
-        // Кваліфіковане базою ім'я — не з переліку провайдера
-        "postgres.auth.users",
-        "x..y",
-        '"',
-        "Auth.Users",
-        '"Auth"."Users"',
-        // Некваліфіковане — шукається в current_schemas(true)
-        "users",
-        // NUL параметр запиту не передасть
-        "auth.us\u0000ers",
-        // Одинокий сурогат json_to_recordset відкинув би з 22P02
-        "auth.us\ud800ers",
-      ],
-    })
-    expect(providerTableNames(raw, "postgres")).toEqual([
-      { schema: "auth", name: "users" },
-      { schema: "auth", name: "users" },
-      { schema: "Auth", name: "Users" },
-      { name: "users" },
-    ])
   })
 })
 
@@ -643,17 +494,25 @@ describe("planLocks", () => {
     const footprint = planFootprint(
       [
         engineStep("s1", "accessExclusive", [t("app", "new")]),
-        engineStep("s2", "shareRowExclusive", [t("auth", "users")]),
-        engineStep("s3", "accessExclusive", [t("auth", "users")]),
+        engineStep("s2", "shareRowExclusive", [t("better_auth", "user")]),
+        engineStep("s3", "accessExclusive", [t("better_auth", "user")]),
       ],
       models()
     )
     expect(
-      planLocks({ footprint, rights: all([tableKey("auth", "users")], false) })
+      planLocks({
+        footprint,
+        rights: all([tableKey("better_auth", "user")], false),
+      })
     ).toEqual({
       locks: [],
       implicitLocks: [
-        { schema: "auth", name: "users", mode: "accessExclusive", step: "s3" },
+        {
+          schema: "better_auth",
+          name: "user",
+          mode: "accessExclusive",
+          step: "s3",
+        },
       ],
     })
   })

@@ -337,7 +337,7 @@ describe("rights signal triggers: units", () => {
     )!
 
   it("each function is SECURITY DEFINER with row_security off and an empty search_path, with EXECUTE for nobody", () => {
-    const roles = PROVIDER_API_ROLES.supabase
+    const roles = PROVIDER_API_ROLES.postgres
     for (const table of triggeredTables(policy)) {
       const name = table.split(".")[1]!
       const unit = fn(policy, name)
@@ -355,7 +355,6 @@ describe("rights signal triggers: units", () => {
           `REVOKE EXECUTE ON FUNCTION ${signature} FROM PUBLIC;`,
           `REVOKE EXECUTE ON FUNCTION ${signature} FROM ${roles.anonymous};`,
           `REVOKE EXECUTE ON FUNCTION ${signature} FROM ${roles.user};`,
-          `REVOKE EXECUTE ON FUNCTION ${signature} FROM ${roles.service};`,
         ].sort()
       )
     }

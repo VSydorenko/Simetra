@@ -69,7 +69,7 @@ const storageCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   platformVersion: "0.0.0-test",
   scopeKinds: false,
   snapshotHash: "hash-1",
-  provider: "supabase",
+  provider: "postgres",
   objects: [document()],
 })
 
@@ -467,7 +467,7 @@ describe("checkUpload", () => {
       { connect: true },
       { text: "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY", params: [] },
       expect.objectContaining({
-        params: expect.arrayContaining(["authenticated"]),
+        params: expect.arrayContaining(["simetra_user"]),
       }),
       {
         text: 'SELECT "simetra"."storage_headroom"($1::uuid, $2::uuid) AS ok',
@@ -618,7 +618,7 @@ describe("attachFile input", () => {
   it("refuses an invalid session with a CommandFailure, without the database", async () => {
     const { db, runtime } = await make()
     const error = await failureOf(
-      runtime.attachFile({ role: "authenticated" } as never, input)
+      runtime.attachFile({ role: "simetra_user" } as never, input)
     )
     expect(error.error.fate).toBe("not_applied")
     expect(db.calls).toEqual([])

@@ -203,15 +203,18 @@ describe("checkHeads: Rule 3 — query functions", () => {
     {
       name: "relation named by a regclass cast",
       sql: selectWhere(
-        "pg_catalog.obj_description('auth.users'::regclass, 'pg_class') IS NULL"
+        "pg_catalog.obj_description('better_auth.user'::regclass, 'pg_class') IS NULL"
       ),
       expected: [
         found("call", "pg_catalog.obj_description", SET_FUNCTION),
-        found("relation", "auth.users", SET_FUNCTION),
+        found("relation", "better_auth.user", SET_FUNCTION),
       ],
     },
     ...[
-      ["has_table_privilege('auth.users', 'select')", "has_table_privilege"],
+      [
+        "has_table_privilege('better_auth.user', 'select')",
+        "has_table_privilege",
+      ],
       ["pg_catalog.to_regclass('x.y') IS NULL", "pg_catalog.to_regclass"],
     ].map(([condition, call]) => ({
       name: `text-named relation ${call}`,
@@ -265,11 +268,11 @@ describe("checkHeads: Rule 3 — query functions", () => {
       expected: [["sql.expression-call-not-allowed"]],
     },
     {
-      name: "provider auth.uid",
-      sql: selectWhere("t.id = auth.uid()"),
+      name: "current user of the platform",
+      sql: selectWhere("t.id = simetra.current_user_id()"),
       expected: [],
     },
-    ...["extensions.gen_random_bytes(16)"].map((call) => ({
+    ...["extensions.soundex('a')"].map((call) => ({
       name: `provider ${call}`,
       sql: selectWhere(`${call} IS NOT NULL`),
       expected: [found("call", call.slice(0, call.indexOf("(")), SET_FUNCTION)],
@@ -277,8 +280,8 @@ describe("checkHeads: Rule 3 — query functions", () => {
     {
       // Функція схеми провайдера поза позитивним переліком — виконання тексту
       // (спека прав §5.3): її судить перелік тіла раніше за голову.
-      name: "provider auth.other",
-      sql: selectWhere("auth.other() IS NOT NULL"),
+      name: "provider better_auth.other",
+      sql: selectWhere("better_auth.other() IS NOT NULL"),
       expected: [["sql.function-body-statement"]],
     },
     {
@@ -294,7 +297,7 @@ describe("checkHeads: Rule 3 — query functions", () => {
         ) + "CREATE AGGREGATE public.agg(int) (SFUNC = int4pl, STYPE = int);\n",
       expected: [found("call", "public.agg", SET_FUNCTION)],
     },
-    ...["simetra.identities", "pg_catalog.pg_class", "auth.users"].map(
+    ...["simetra.identities", "pg_catalog.pg_class", "better_auth.user"].map(
       (relation) => ({
         name: `relation ${relation}`,
         sql: setFunction(`SELECT r.id FROM ${relation} r`),
@@ -326,10 +329,8 @@ describe("checkHeads: Rule 3 — query functions", () => {
       name: "view calling a function outside the allowlist",
       sql:
         setFunction("SELECT v.id FROM public.v v") +
-        "CREATE VIEW public.v WITH (security_invoker = true) AS SELECT t.id FROM public.task t WHERE extensions.gen_random_bytes(16) IS NOT NULL;\n",
-      expected: [
-        found("call", "extensions.gen_random_bytes", SET_FUNCTION, "public.v"),
-      ],
+        "CREATE VIEW public.v WITH (security_invoker = true) AS SELECT t.id FROM public.task t WHERE extensions.soundex('a') IS NOT NULL;\n",
+      expected: [found("call", "extensions.soundex", SET_FUNCTION, "public.v")],
     },
     {
       // `n.evil` у поданні — виклик `evil(n)`.
@@ -632,7 +633,7 @@ describe("checkHeads: head builtin allowlist and session state", () => {
       "pg_catalog.to_regclass",
     ],
     [
-      "pg_catalog.pg_get_viewdef('auth.v') IS NULL",
+      "pg_catalog.pg_get_viewdef('better_auth.v') IS NULL",
       "call",
       "pg_catalog.pg_get_viewdef",
     ],
@@ -1292,7 +1293,7 @@ describe("judgeHandler: Rule 2 — a handler only checks", () => {
     {
       name: "provider-assign",
       event: "beforeWrite",
-      body: "NEW.raw_app_meta_data := '{}';",
+      body: "NEW.name := 'x';",
       expected: [statement("assign")],
     },
     {
@@ -1304,7 +1305,7 @@ describe("judgeHandler: Rule 2 — a handler only checks", () => {
   ])("$name", async ({ event, body, expected }) => {
     const layer: Layer = {
       [COUNT_COMMENT_FILE]: {
-        sources: [{ providerTable: "auth.users" }],
+        sources: [{ providerTable: "better_auth.user" }],
         event,
       },
     }
@@ -1314,7 +1315,7 @@ describe("judgeHandler: Rule 2 — a handler only checks", () => {
   it.each([
     {
       name: "provider RETURN OLD",
-      source: { providerTable: "auth.users" },
+      source: { providerTable: "better_auth.user" },
       body: "RETURN OLD;",
       expected: [["subscription.handler-assigns-mechanics"]],
     },

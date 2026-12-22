@@ -46,7 +46,7 @@ const ref = (kind: string, name: string) => ({
 })
 
 export function scopedCatalog(
-  provider: DatabaseProvider = "supabase"
+  provider: DatabaseProvider = "postgres"
 ): Map<string, string> {
   return domain(provider, {
     "catalogs/Partner/Partner.meta.json": catalog("Partner", {
@@ -76,7 +76,7 @@ export function scopedCatalog(
 const SALE_FILE = "documents/Sale/Sale.meta.json"
 
 export function saleDocument(
-  provider: DatabaseProvider = "supabase"
+  provider: DatabaseProvider = "postgres"
 ): Map<string, string> {
   return domain(provider, {
     "catalogs/Item/Item.meta.json": catalog("Item", { scope: "org" }),
@@ -132,7 +132,7 @@ function goods(n: number): Record<string, unknown> {
 const STOCK_FILE = "accumulation-registers/Stock/Stock.meta.json"
 
 export function accumulationRegisters(
-  provider: DatabaseProvider = "supabase"
+  provider: DatabaseProvider = "postgres"
 ): Map<string, string> {
   const register = (
     name: string,
@@ -186,7 +186,7 @@ export function accumulationRegisters(
 }
 
 export function informationRegisters(
-  provider: DatabaseProvider = "supabase"
+  provider: DatabaseProvider = "postgres"
 ): Map<string, string> {
   const dimensions = () => [
     attribute("item", { ...ref("Catalog", "Item"), physicalName: "item_id" }),
@@ -252,7 +252,7 @@ export function informationRegisters(
 }
 
 export function constants(
-  provider: DatabaseProvider = "supabase"
+  provider: DatabaseProvider = "postgres"
 ): Map<string, string> {
   const constant = (
     n: number,
@@ -283,7 +283,7 @@ export function constants(
 }
 
 export function customTables(
-  provider: DatabaseProvider = "supabase"
+  provider: DatabaseProvider = "postgres"
 ): Map<string, string> {
   const column = (
     n: number,
@@ -421,7 +421,7 @@ export function customTables(
 }
 
 export function enumerations(
-  provider: DatabaseProvider = "supabase"
+  provider: DatabaseProvider = "postgres"
 ): Map<string, string> {
   return domain(provider, {
     "enumerations/Color/Color.meta.json": {
@@ -501,7 +501,7 @@ const currentSubject = (provider: DatabaseProvider): string =>
   claimSubject(provider).sql
 
 export function movementQuery(
-  provider: DatabaseProvider = "supabase"
+  provider: DatabaseProvider = "postgres"
 ): Map<string, string> {
   return domain(provider, {
     "catalogs/Item/Item.meta.json": catalog("Item", { scope: "org" }),

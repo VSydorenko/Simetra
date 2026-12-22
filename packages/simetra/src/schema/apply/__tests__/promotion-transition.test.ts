@@ -141,7 +141,7 @@ function applied(model: CompiledModel): ApplyState {
       format: 1,
       snapshotHash: model.hash,
       snapshot: JSON.parse(JSON.stringify(canonicalSnapshot(model))),
-      scope: { schemas: ["app", "simetra"], provider: "supabase" },
+      scope: { schemas: ["app", "simetra"], provider: "postgres" },
       catalog: { tables: [], enumTypes: [], units: [] },
       engine: { name: "pg-delta", version: "test" },
       fingerprint: {

@@ -222,7 +222,7 @@ describe("stage 1: files", () => {
     ["a view", "CREATE VIEW simetra.v AS SELECT 1 AS x;"],
     [
       "a grant on a platform object",
-      "GRANT SELECT ON simetra.identities TO authenticated;",
+      "GRANT SELECT ON simetra.identities TO simetra_user;",
     ],
     [
       "a comment on a platform function",
@@ -688,7 +688,12 @@ describe("stage 1: strict schemas", () => {
     scoped.scopeKinds[1] = {
       ...scoped.scopeKinds[1],
       root: {
-        external: { schema: "auth", table: "users", column: "id", key: "id" },
+        external: {
+          schema: "better_auth",
+          table: "user",
+          column: "id",
+          key: "id",
+        },
       },
     }
     const result = await compile(metaFiles({ "project.meta.json": scoped }))

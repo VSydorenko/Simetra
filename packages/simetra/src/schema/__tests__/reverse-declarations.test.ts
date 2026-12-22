@@ -159,7 +159,6 @@ function profile(provider: DatabaseProvider) {
 }
 
 interface FactOptions {
-  provider?: DatabaseProvider
   /** Отримувачі в ACL (ім'я ролі чи `PUBLIC`); власник є завжди. */
   grants?: string[]
   /** Ролі профілю з дієвим `EXECUTE`; типово — ті, що названі в `grants`. */
@@ -173,7 +172,7 @@ interface FactOptions {
 }
 
 function fact(name: string, o: FactOptions = {}): FunctionExecuteFact {
-  const p = profile(o.provider ?? "supabase")
+  const p = profile("postgres")
   const grants = o.grants ?? []
   const via = (role: string) =>
     grants.includes("PUBLIC") || grants.includes(role)
@@ -230,42 +229,25 @@ const warning = (result: ReverseResult, code: string) =>
   result.diagnostics.filter((d) => d.code === code)
 
 describe("declarations of definer functions", () => {
-  it.each(["supabase", "postgres"] as const)(
-    "%s: PUBLIC gives the roles with a session, drops the role without one with a warning",
-    async (provider) => {
-      const existing = withRoles()
-      // Профіль провайдера задає проєкт теки
-      const files = new Map(existing)
-      files.set(
-        "project.meta.json",
-        JSON.stringify({
-          ...JSON.parse(existing.get("project.meta.json")!),
-          database: { provider },
-        })
-      )
-      const result = await reverseGenerate(
-        model(guarded("rpc")),
-        options(files, facts(fact("rpc", { provider, grants: ["PUBLIC"] })))
-      )
-      expect(errorsOf(result).filter((d) => d.severity === "error")).toEqual([])
-      const [entry] = declarationsOf(result, RPC_FUNCTIONS)
-      // Роль без сесії викликачем не стає; сервісної ролі профіль `postgres` не має
-      expect(entry!.callers).toEqual(
-        provider === "supabase"
-          ? ["user", "service", "command"]
-          : ["user", "command"]
-      )
-      expect(
-        warning(result, "introspect.execute-narrowed").map((d) => d.params)
-      ).toEqual([
-        {
-          function: "public.rpc",
-          role: PROVIDER_API_ROLES[provider].anonymous,
-          reason: "anonymous",
-        },
-      ])
-    }
-  )
+  it("PUBLIC gives the roles with a session, drops the role without one with a warning", async () => {
+    const result = await reverseGenerate(
+      model(guarded("rpc")),
+      options(FOLDER(), facts(fact("rpc", { grants: ["PUBLIC"] })))
+    )
+    expect(errorsOf(result).filter((d) => d.severity === "error")).toEqual([])
+    const [entry] = declarationsOf(result, RPC_FUNCTIONS)
+    // Роль без сесії викликачем не стає
+    expect(entry!.callers).toEqual(["user", "command"])
+    expect(
+      warning(result, "introspect.execute-narrowed").map((d) => d.params)
+    ).toEqual([
+      {
+        function: "public.rpc",
+        role: "simetra_anon",
+        reason: "anonymous",
+      },
+    ])
+  })
 
   // Каталог не друкує типову VOLATILE, а закрита оболонка вимагає її явно:
   // без дописаного слова definer-функція лишалася без декларації мовчки.
@@ -283,7 +265,7 @@ describe("declarations of definer functions", () => {
       options(FOLDER(), facts(fact("rpc", { grants: ["PUBLIC"] })))
     )
     const [entry] = declarationsOf(result, RPC_FUNCTIONS)
-    expect(entry!.callers).toEqual(["user", "service", "command"])
+    expect(entry!.callers).toEqual(["user", "command"])
     // Файл функції несе то саме явне слово, тож тека компілюється з закритою оболонкою
     expect(result.files.get("sql/public/rpc__uuid.sql")).toContain("VOLATILE")
   })
@@ -291,7 +273,7 @@ describe("declarations of definer functions", () => {
   it("only the owner can execute: no declaration", async () => {
     const result = await reverseGenerate(
       model(
-        `${rpc("rpc", "NULL;")}\nREVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC, authenticated, anon, service_role;`
+        `${rpc("rpc", "NULL;")}\nREVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC, simetra_user, simetra_anon;`
       ),
       options(FOLDER(), facts(fact("rpc")))
     )
@@ -301,79 +283,69 @@ describe("declarations of definer functions", () => {
     expect(errorsOf(result)).toEqual([])
   })
 
-  it.each(["supabase", "postgres"] as const)(
-    "%s: EXECUTE only for the anonymous role without a guard: a declaration without callers, the grant is revoked",
-    async (provider) => {
-      const anonymous = PROVIDER_API_ROLES[provider].anonymous!
-      const existing = withRoles()
-      const files = new Map(existing)
-      files.set(
-        "project.meta.json",
-        JSON.stringify({
-          ...JSON.parse(existing.get("project.meta.json")!),
-          database: { provider },
-        })
-      )
-      const result = await reverseGenerate(
-        model(
-          [
-            rpc("rpc", "NULL;"),
-            "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;",
-            `GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO ${anonymous};`,
-          ].join("\n")
-        ),
-        options(files, facts(fact("rpc", { provider, grants: [anonymous] })))
-      )
-      expect(errorsOf(result)).toEqual([])
-      expect(
-        warning(result, "introspect.execute-narrowed").map((d) => d.params)
-      ).toEqual([
-        { function: "public.rpc", role: anonymous, reason: "anonymous" },
-      ])
-      const [entry] = declarationsOf(result, RPC_FUNCTIONS)
-      expect(entry).toMatchObject({ callers: [] })
-      expect(entry).not.toHaveProperty("check")
-      // Дослівного гранту немає ніде: його відтворює генератор
-      expect(
-        [...result.files.keys()].filter((p) => p.includes("grant__"))
-      ).toEqual([])
-      const compiled = await compile(result.files)
-      const execute = compiled
-        .model!.sqlUnits.filter((u) => u.generator === "functionExecute")
-        .map((u) => u.sql)
-      expect(execute).toContain(
-        `REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM ${anonymous};`
-      )
-      expect(execute).toContain(
-        "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;"
-      )
-      expect(execute.filter((sql) => sql.startsWith("GRANT"))).toEqual([])
-    }
-  )
+  it("EXECUTE only for the anonymous role without a guard: a declaration without callers, the grant is revoked", async () => {
+    const anonymous = "simetra_anon"
+    const result = await reverseGenerate(
+      model(
+        [
+          rpc("rpc", "NULL;"),
+          "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;",
+          `GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO ${anonymous};`,
+        ].join("\n")
+      ),
+      options(FOLDER(), facts(fact("rpc", { grants: [anonymous] })))
+    )
+    expect(errorsOf(result)).toEqual([])
+    expect(
+      warning(result, "introspect.execute-narrowed").map((d) => d.params)
+    ).toEqual([
+      { function: "public.rpc", role: anonymous, reason: "anonymous" },
+    ])
+    const [entry] = declarationsOf(result, RPC_FUNCTIONS)
+    expect(entry).toMatchObject({ callers: [] })
+    expect(entry).not.toHaveProperty("check")
+    // Дослівного гранту немає ніде: його відтворює генератор
+    expect(
+      [...result.files.keys()].filter((p) => p.includes("grant__"))
+    ).toEqual([])
+    const compiled = await compile(result.files)
+    const execute = compiled
+      .model!.sqlUnits.filter((u) => u.generator === "functionExecute")
+      .map((u) => u.sql)
+    expect(execute).toContain(
+      `REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM ${anonymous};`
+    )
+    expect(execute).toContain(
+      "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;"
+    )
+    expect(execute.filter((sql) => sql.startsWith("GRANT"))).toEqual([])
+  })
 
   // Типові привілеї провайдера дають `EXECUTE` у ACL без одиниці гранту:
   // звуження те саме, що з одиницею (попередній тест).
   // Мутація: порівнювати лише одиниці грантів
-  it("EXECUTE of anon from default privileges, without a grant unit: the same introspect.execute-narrowed", async () => {
+  it("EXECUTE of simetra_anon from default privileges, without a grant unit: the same introspect.execute-narrowed", async () => {
     const result = await reverseGenerate(
       model(
-        `${guarded("rpc")}\nGRANT EXECUTE ON FUNCTION public.rpc(uuid) TO authenticated;`
+        `${guarded("rpc")}\nGRANT EXECUTE ON FUNCTION public.rpc(uuid) TO simetra_user;`
       ),
       options(
         FOLDER(),
-        facts(fact("rpc", { grants: ["authenticated", "anon"] }))
+        facts(fact("rpc", { grants: ["simetra_user", "simetra_anon"] }))
       )
     )
     expect(declarationsOf(result, RPC_FUNCTIONS)[0]!.callers).toEqual(["user"])
     expect(
       warning(result, "introspect.execute-narrowed").map((d) => d.params)
-    ).toEqual([{ function: "public.rpc", role: "anon", reason: "anonymous" }])
+    ).toEqual([
+      { function: "public.rpc", role: "simetra_anon", reason: "anonymous" },
+    ])
   })
 
   it("only the user role: callers [user], the id is generated", async () => {
     const result = await reverseGenerate(
       model(guarded("rpc")),
-      options(FOLDER(), facts(fact("rpc", { grants: ["authenticated"] })))
+      options(FOLDER(), facts(fact("rpc", { grants: ["simetra_user"] })))
     )
     const [entry] = declarationsOf(result, RPC_FUNCTIONS)
     expect(entry).toMatchObject({
@@ -392,14 +364,14 @@ describe("declarations of definer functions", () => {
         FOLDER(),
         facts(
           fact("rpc", {
-            grants: ["authenticated", "service_role"],
-            noUsage: ["authenticated"],
+            grants: ["simetra_user", "simetra_command"],
+            noUsage: ["simetra_user"],
           })
         )
       )
     )
     expect(declarationsOf(result, RPC_FUNCTIONS)[0]!.callers).toEqual([
-      "service",
+      "command",
     ])
   })
 
@@ -409,13 +381,13 @@ describe("declarations of definer functions", () => {
         [
           guarded("rpc"),
           "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;",
-          "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO authenticated;",
-          "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO service_role;",
+          "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO simetra_user;",
+          "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO simetra_command;",
         ].join("\n")
       ),
       options(
         FOLDER(),
-        facts(fact("rpc", { grants: ["authenticated", "service_role"] }))
+        facts(fact("rpc", { grants: ["simetra_user", "simetra_command"] }))
       )
     )
     expect(
@@ -431,9 +403,9 @@ describe("declarations of definer functions", () => {
     const open = rpc("rpc", "NULL;").replace(" SET search_path = ''", "")
     const result = await reverseGenerate(
       model(
-        `${open}\nGRANT EXECUTE ON FUNCTION public.rpc(uuid) TO authenticated;`
+        `${open}\nGRANT EXECUTE ON FUNCTION public.rpc(uuid) TO simetra_user;`
       ),
-      options(FOLDER(), facts(fact("rpc", { grants: ["authenticated"] })))
+      options(FOLDER(), facts(fact("rpc", { grants: ["simetra_user"] })))
     )
     expect(
       [...result.files.keys()].filter((p) => p.endsWith(".functions.json"))
@@ -451,14 +423,14 @@ describe("declarations of definer functions", () => {
         [
           rpc("rpc", "NULL;"),
           rpc("rpc", "NULL;", "p_id uuid, p_other uuid"),
-          "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO authenticated;",
+          "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO simetra_user;",
         ].join("\n")
       ),
       options(
         FOLDER(),
         facts(
           fact("rpc", {
-            grants: ["authenticated"],
+            grants: ["simetra_user"],
             identityArguments: "p_id uuid",
           }),
           fact("rpc", { identityArguments: "p_id uuid, p_other uuid" })
@@ -479,7 +451,7 @@ describe("the check of a declaration", () => {
   it("a guard on a row gives check.row, the compile proves it", async () => {
     const result = await reverseGenerate(
       model(guarded("rpc")),
-      options(FOLDER(), facts(fact("rpc", { grants: ["authenticated"] })))
+      options(FOLDER(), facts(fact("rpc", { grants: ["simetra_user"] })))
     )
     expect(ROW_OK(result).check).toEqual({
       action: "read",
@@ -500,7 +472,7 @@ describe("the check of a declaration", () => {
           `PERFORM simetra.rights_require_scope('create', 'task', ${ROW});`
         )
       ),
-      options(FOLDER(), facts(fact("rpc", { grants: ["authenticated"] })))
+      options(FOLDER(), facts(fact("rpc", { grants: ["simetra_user"] })))
     )
     expect(ROW_OK(result).check).toEqual({
       action: "create",
@@ -515,7 +487,7 @@ describe("the check of a declaration", () => {
   it("a body without a guard: no check, a warning, the compile asks for it", async () => {
     const result = await reverseGenerate(
       model(rpc("rpc", "NULL;")),
-      options(FOLDER(), facts(fact("rpc", { grants: ["authenticated"] })))
+      options(FOLDER(), facts(fact("rpc", { grants: ["simetra_user"] })))
     )
     expect(ROW_OK(result).check).toBeUndefined()
     expect(
@@ -532,7 +504,7 @@ describe("the check of a declaration", () => {
   it("a kind label that is no object of the folder: no check, the reason names the label", async () => {
     const result = await reverseGenerate(
       model(guarded("rpc", `'read', 'ghost', ${ROW}`)),
-      options(FOLDER(), facts(fact("rpc", { grants: ["authenticated"] })))
+      options(FOLDER(), facts(fact("rpc", { grants: ["simetra_user"] })))
     )
     expect(ROW_OK(result).check).toBeUndefined()
     expect(
@@ -545,7 +517,7 @@ describe("the check of a declaration", () => {
   it("an action that is no action of the object: no check", async () => {
     const result = await reverseGenerate(
       model(guarded("rpc", `'${ACTION_ID}', 'task', ${ROW}`)),
-      options(FOLDER(), facts(fact("rpc", { grants: ["authenticated"] })))
+      options(FOLDER(), facts(fact("rpc", { grants: ["simetra_user"] })))
     )
     expect(ROW_OK(result).check).toBeUndefined()
     expect(
@@ -560,7 +532,7 @@ describe("the check of a declaration", () => {
     // (поза класом ремонту): помилка названа, а не підмінена іншою
     const result = await reverseGenerate(
       model(guarded("rpc", `'read', 'task', NULL`)),
-      options(FOLDER(), facts(fact("rpc", { grants: ["authenticated"] })))
+      options(FOLDER(), facts(fact("rpc", { grants: ["simetra_user"] })))
     )
     expect(
       result.diagnostics
@@ -580,7 +552,7 @@ describe("the check of a declaration", () => {
           "CREATE FUNCTION public.caller() RETURNS void LANGUAGE sql VOLATILE SET search_path = '' AS $$ SELECT public.rpc(gen_random_uuid()) $$;",
         ].join("\n")
       ),
-      options(FOLDER(), facts(fact("rpc", { grants: ["authenticated"] })))
+      options(FOLDER(), facts(fact("rpc", { grants: ["simetra_user"] })))
     )
     expect(ROW_OK(result).check).toMatchObject({ action: "read", row: ROW })
     expect(warning(result, "introspect.definer-check-unknown")).toEqual([])
@@ -589,7 +561,7 @@ describe("the check of a declaration", () => {
   it("only the owner with a guard in the body: a declaration without callers and with the check", async () => {
     const result = await reverseGenerate(
       model(
-        `${guarded("rpc")}\nREVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC, authenticated, anon, service_role;`
+        `${guarded("rpc")}\nREVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC, simetra_user, simetra_anon;`
       ),
       options(FOLDER(), facts(fact("rpc")))
     )
@@ -643,7 +615,7 @@ describe("the check of a declaration", () => {
           FOLDER(),
           facts(
             fact("rpc", {
-              grants: ["authenticated"],
+              grants: ["simetra_user"],
               identityArguments: "p_id uuid",
             }),
             ...(c.name === "an overload"
@@ -661,22 +633,12 @@ describe("the check of a declaration", () => {
     }
   )
 
-  it("a service-only function needs no check and no warning", async () => {
-    const result = await reverseGenerate(
-      model(rpc("rpc", "NULL;")),
-      options(FOLDER(), facts(fact("rpc", { grants: ["service_role"] })))
-    )
-    expect(ROW_OK(result).callers).toEqual(["service"])
-    expect(warning(result, "introspect.definer-check-unknown")).toEqual([])
-    expect(errorsOf(result)).toEqual([])
-  })
-
   it("no arguments and SETOF uuid: a platform form candidate", async () => {
     const result = await reverseGenerate(
       model(
         `CREATE FUNCTION public.org_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT gen_random_uuid() $$;`
       ),
-      options(FOLDER(), facts(fact("org_ids", { grants: ["authenticated"] })))
+      options(FOLDER(), facts(fact("org_ids", { grants: ["simetra_user"] })))
     )
     expect(
       warning(result, "introspect.definer-platform-form-candidate").map(
@@ -707,14 +669,14 @@ describe("the ACL of a definer function", () => {
     },
     {
       name: "a grant option of a profile role",
-      fact: { grants: ["authenticated"], grantable: true },
-      role: "authenticated",
+      fact: { grants: ["simetra_user"], grantable: true },
+      role: "simetra_user",
       reason: /grant option/,
     },
     {
       name: "another grantor",
-      fact: { grants: ["authenticated"], grantor: "somebody" },
-      role: "authenticated",
+      fact: { grants: ["simetra_user"], grantor: "somebody" },
+      role: "simetra_user",
       reason: /granted by somebody/,
     },
   ]
@@ -786,10 +748,10 @@ describe("platform forms of the kept folder", () => {
     expect(
       warning(result, "introspect.execute-narrowed").map((d) => d.params)
     ).toEqual(
-      ["anon", "service_role", PLATFORM_ROLES.command].map((role) => ({
+      ["simetra_anon", PLATFORM_ROLES.command].map((role) => ({
         function: "public.rpc",
         role,
-        reason: role === "anon" ? "anonymous" : "outside-assignments",
+        reason: role === "simetra_anon" ? "anonymous" : "outside-assignments",
       }))
     )
   })
@@ -814,7 +776,7 @@ describe("platform forms of the kept folder", () => {
   })
 
   // Форма метаданих фактів не вимагає, але за наявним фактом звуження
-  // називає те саме правило: `anon` поза призначеннями функції множини.
+  // називає те саме правило: `simetra_anon` поза призначеннями функції множини.
   // Мутація: форма метаданих пропускається до звірки з фактом
   it("the live EXECUTE of the set function beyond its assignments: introspect.execute-narrowed", async () => {
     const result = await reverseGenerate(
@@ -829,7 +791,11 @@ describe("platform forms of the kept folder", () => {
     expect(
       warning(result, "introspect.execute-narrowed").map((d) => d.params)
     ).toEqual([
-      { function: "public.team_ids", role: "anon", reason: "anonymous" },
+      {
+        function: "public.team_ids",
+        role: "simetra_anon",
+        reason: "anonymous",
+      },
     ])
   })
 
@@ -840,7 +806,7 @@ describe("platform forms of the kept folder", () => {
     },
     {
       name: "a grant with the grant option",
-      sql: "GRANT EXECUTE ON FUNCTION public.team_ids() TO authenticated WITH GRANT OPTION;",
+      sql: "GRANT EXECUTE ON FUNCTION public.team_ids() TO simetra_user WITH GRANT OPTION;",
     },
   ]
   it.each(scopeGrants)(
@@ -918,7 +884,7 @@ describe("names that differ only in where the dot sits", () => {
       dotted('"public.rpc".x'),
       dotted('public."rpc.x"'),
       'GRANT EXECUTE ON FUNCTION public."rpc.x"(uuid) TO app_reader;',
-      'GRANT EXECUTE ON FUNCTION public."rpc.x"(uuid) TO authenticated;',
+      'GRANT EXECUTE ON FUNCTION public."rpc.x"(uuid) TO simetra_user;',
     ].join("\n")
     const result = await reverseGenerate(
       model(sql),
@@ -928,7 +894,7 @@ describe("names that differ only in where the dot sits", () => {
           fact("x", { schema: "public.rpc", identityArguments: "p_id uuid" }),
           fact("rpc.x", {
             identityArguments: "p_id uuid",
-            grants: ["app_reader", "authenticated"],
+            grants: ["app_reader", "simetra_user"],
           })
         )
       )
@@ -1000,7 +966,7 @@ describe("facts are required for a definer function", () => {
   it("facts of another function: an error", async () => {
     const result = await reverseGenerate(
       model(guarded("rpc")),
-      options(FOLDER(), facts(fact("other", { grants: ["authenticated"] })))
+      options(FOLDER(), facts(fact("other", { grants: ["simetra_user"] })))
     )
     expect(codes(errorsOf(result))).toContain("introspect.definer-acl-changed")
     expect(result.changes).toEqual([])
@@ -1023,17 +989,17 @@ describe("repeated adoption", () => {
       model(guarded("rpc")),
       options(
         FOLDER(),
-        facts(fact("rpc", { grants: ["authenticated", "service_role"] }))
+        facts(fact("rpc", { grants: ["simetra_user", "simetra_command"] }))
       )
     )
     const [before] = declarationsOf(first, RPC_FUNCTIONS)
-    expect(before!.callers).toEqual(["user", "service"])
+    expect(before!.callers).toEqual(["user", "command"])
     const second = await reverseGenerate(
       model(guarded("rpc")),
       // Інший початок лічильника: збіг `id` не може бути випадковим
       options(
         first.files,
-        facts(fact("rpc", { grants: ["authenticated"] })),
+        facts(fact("rpc", { grants: ["simetra_user"] })),
         800_000
       )
     )
@@ -1046,7 +1012,7 @@ describe("repeated adoption", () => {
   it("a function that lost every caller loses its declaration file", async () => {
     const first = await reverseGenerate(
       model(rpc("rpc", "NULL;")),
-      options(FOLDER(), facts(fact("rpc", { grants: ["service_role"] })))
+      options(FOLDER(), facts(fact("rpc", { grants: ["simetra_command"] })))
     )
     const second = await reverseGenerate(
       model(rpc("rpc", "NULL;")),
@@ -1100,23 +1066,27 @@ describe("repeated adoption", () => {
       )
 
     it("callers equal to the database: no drift, the file is not rewritten", async () => {
-      const result = await run(["service"], ["service_role"])
+      const result = await run(["command"], ["simetra_command"])
       expect(codes(errorsOf(result))).not.toContain(
         "introspect.definer-callers-drift"
       )
       expect(result.files.get(KEPT_FUNCTIONS)).toBe(
-        kept(["service"]).get(KEPT_FUNCTIONS)
+        kept(["command"]).get(KEPT_FUNCTIONS)
       )
     })
 
     it("a role without a session in the database of a kept declaration: a warning, no drift", async () => {
-      const result = await run(["service"], ["service_role", "anon"])
+      const result = await run(["command"], ["simetra_command", "simetra_anon"])
       expect(
         result.diagnostics
           .filter((d) => d.code === "introspect.execute-narrowed")
           .map((d) => d.params)
       ).toEqual([
-        { function: "public.item_rpc", role: "anon", reason: "anonymous" },
+        {
+          function: "public.item_rpc",
+          role: "simetra_anon",
+          reason: "anonymous",
+        },
       ])
       expect(codes(errorsOf(result))).not.toContain(
         "introspect.definer-callers-drift"
@@ -1125,7 +1095,7 @@ describe("repeated adoption", () => {
 
     it("callers wider than the database: introspect.definer-callers-drift", async () => {
       // Відкликане в базі право не повертає застосування збереженої декларації
-      const result = await run(["service", "user"], ["service_role"])
+      const result = await run(["command", "user"], ["simetra_command"])
       expect(
         result.diagnostics
           .filter((d) => d.code === "introspect.definer-callers-drift")
@@ -1135,8 +1105,8 @@ describe("repeated adoption", () => {
           KEPT_FUNCTIONS,
           {
             function: "public.item_rpc",
-            declared: "service, user",
-            actual: "service",
+            declared: "command, user",
+            actual: "command",
           },
         ],
       ])
@@ -1146,19 +1116,28 @@ describe("repeated adoption", () => {
 })
 
 describe("policy functions of debt", () => {
-  // Таблиці фікстури функції політики — з фізичного знімка її теки; тека
-  // зворотної генерації — прийом з нуля: лише проєкт
+  // Прийняті таблиці фікстури функції політики — з фізичного знімка її теки, без
+  // таблиць платформи: база до першого застосування їх не має. Тека зворотної
+  // генерації — лише проєкт і «Користувачі»: без них `simetra.current_user_id()`
+  // у тілі функції політики не існує
   const FOLDER_OF_POLICY = () =>
     policyFiles(POLICY_FUNCTION() + READ_POLICY() + DOCS_GRANT(), POLICY_DEBT())
   const policyTables = async () => {
     const physical = await compile(FOLDER_OF_POLICY())
     expect(physical.model, "the fixture folder compiles").toBeDefined()
-    return catalogFromSnapshot(physical.model!.physical).tables
+    const tables = catalogFromSnapshot(physical.model!.physical).tables.filter(
+      (t) => t.name === "docs" || t.name === "members"
+    )
+    expect(tables).toHaveLength(2)
+    return tables
   }
   const policyProject = () =>
-    new Map([
-      ["project.meta.json", FOLDER_OF_POLICY().get("project.meta.json")!],
-    ])
+    new Map(
+      [...FOLDER_OF_POLICY()].filter(
+        ([path]) =>
+          path === "project.meta.json" || path.startsWith("catalogs/Users/")
+      )
+    )
   const adopt = async (
     sql: string,
     executes: FactOptions,
@@ -1180,7 +1159,7 @@ describe("policy functions of debt", () => {
   }
   const EXECUTE = [
     "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-    "GRANT EXECUTE ON FUNCTION public.f() TO authenticated;",
+    "GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;",
   ].join("\n")
   const functionGrants = (files: ReadonlyMap<string, string>) =>
     [...files.values()].filter((text) =>
@@ -1194,7 +1173,7 @@ describe("policy functions of debt", () => {
   it("a policy function gets no declaration and no verbatim grant; the compile recognizes it the same", async () => {
     const result = await adopt(
       POLICY_FUNCTION() + READ_POLICY() + DOCS_GRANT() + EXECUTE,
-      { grants: ["authenticated"] }
+      { grants: ["simetra_user"] }
     )
     expect(errorsOf(result)).toEqual([])
     expect(codes(result.diagnostics)).not.toContain(
@@ -1218,7 +1197,7 @@ describe("policy functions of debt", () => {
           (u) => u.generator === "functionExecute" && u.sql.startsWith("GRANT")
         )
         .map((u) => u.sql)
-    ).toEqual(["GRANT EXECUTE ON FUNCTION public.f() TO authenticated;"])
+    ).toEqual(["GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;"])
   })
 
   // Перелік боргу підсумкова тека пише заново, а зламаний збережений закрив би
@@ -1228,7 +1207,7 @@ describe("policy functions of debt", () => {
   it("a broken kept debt list does not hide the policy function", async () => {
     const result = await adopt(
       POLICY_FUNCTION() + READ_POLICY() + DOCS_GRANT() + EXECUTE,
-      { grants: ["authenticated"] },
+      { grants: ["simetra_user"] },
       { "sql-debt.json": "{ broken" }
     )
     expect(functionFiles(result.files)).toEqual([])
@@ -1242,7 +1221,7 @@ describe("policy functions of debt", () => {
     const result = await adopt(
       volatile + READ_POLICY() + DOCS_GRANT() + EXECUTE,
       {
-        grants: ["authenticated"],
+        grants: ["simetra_user"],
       }
     )
     expect(functionFiles(result.files)).toHaveLength(1)
@@ -1261,7 +1240,7 @@ describe("policy functions of debt", () => {
   // називає себе, а не зникає мовчки.
   // Мутації: прибирати кожен грант функції політики; рахувати роллю профілю
   // грант, де частина отримувачів не названа
-  it.each(["CURRENT_USER", "authenticated, CURRENT_USER"])(
+  it.each(["CURRENT_USER", "simetra_user, CURRENT_USER"])(
     "a grant to %s stays verbatim: sql.generated-grant",
     async (role) => {
       const result = await adopt(
@@ -1270,7 +1249,7 @@ describe("policy functions of debt", () => {
           DOCS_GRANT() +
           EXECUTE +
           `\nGRANT EXECUTE ON FUNCTION public.f() TO ${role};`,
-        { grants: ["authenticated"] }
+        { grants: ["simetra_user"] }
       )
       expect(functionFiles(result.files)).toEqual([])
       expect(functionGrants(result.files)).toEqual([
@@ -1279,7 +1258,7 @@ describe("policy functions of debt", () => {
         ),
       ])
       expect(
-        functionGrants(result.files)[0]!.includes("TO authenticated;")
+        functionGrants(result.files)[0]!.includes("TO simetra_user;")
       ).toBe(false)
       expect(codes(errorsOf(result))).toEqual(["sql.generated-grant"])
       expect(result.changes).toEqual([])
@@ -1294,13 +1273,8 @@ describe("policy functions of debt", () => {
   const narrowedOf = (result: ReverseResult) =>
     warning(result, "introspect.execute-narrowed").map((d) => d.params)
   const ALL_OUTSIDE = [
-    { function: "public.f", role: "anon", reason: "anonymous" },
-    // `service_role` не читає T (немає `SELECT`), тож призначень не має
-    {
-      function: "public.f",
-      role: "service_role",
-      reason: "outside-assignments",
-    },
+    { function: "public.f", role: "simetra_anon", reason: "anonymous" },
+    // Роль команд не читає T (немає `SELECT`), тож призначень не має
     {
       function: "public.f",
       role: PLATFORM_ROLES.command,
@@ -1309,15 +1283,15 @@ describe("policy functions of debt", () => {
   ]
   it.each([
     {
-      path: "a grant unit to anon",
-      sql: `${EXECUTE}\nGRANT EXECUTE ON FUNCTION public.f() TO anon;`,
-      grants: ["authenticated", "anon"],
+      path: "a grant unit to simetra_anon",
+      sql: `${EXECUTE}\nGRANT EXECUTE ON FUNCTION public.f() TO simetra_anon;`,
+      grants: ["simetra_user", "simetra_anon"],
       narrowed: [ALL_OUTSIDE[0]],
     },
     {
-      path: "default privileges of anon (an ACL entry without a unit)",
+      path: "default privileges of simetra_anon (an ACL entry without a unit)",
       sql: EXECUTE,
-      grants: ["authenticated", "anon"],
+      grants: ["simetra_user", "simetra_anon"],
       narrowed: [ALL_OUTSIDE[0]],
     },
     {
@@ -1352,7 +1326,7 @@ describe("policy functions of debt", () => {
   it("a role with EXECUTE but without USAGE on the schema is not narrowed", async () => {
     const result = await adopt(
       POLICY_FUNCTION() + READ_POLICY() + DOCS_GRANT() + EXECUTE,
-      { grants: ["authenticated", "anon"], noUsage: ["anon"] }
+      { grants: ["simetra_user", "simetra_anon"], noUsage: ["simetra_anon"] }
     )
     expect(narrowedOf(result)).toEqual([])
   })
@@ -1387,7 +1361,7 @@ describe("policy functions of debt", () => {
   it("only the derived role executes: nothing is narrowed", async () => {
     const result = await adopt(
       POLICY_FUNCTION() + READ_POLICY() + DOCS_GRANT() + EXECUTE,
-      { grants: ["authenticated"] }
+      { grants: ["simetra_user"] }
     )
     expect(narrowedOf(result)).toEqual([])
   })
@@ -1403,7 +1377,7 @@ describe("policy functions of debt", () => {
     it("no policy unit: no run", async () => {
       await reverseGenerate(
         model(guarded("rpc")),
-        options(FOLDER(), facts(fact("rpc", { grants: ["authenticated"] })))
+        options(FOLDER(), facts(fact("rpc", { grants: ["simetra_user"] })))
       )
       expect(policyRuns.count).toBe(0)
     })
@@ -1417,7 +1391,7 @@ describe("policy functions of debt", () => {
           POLICY_FUNCTION({ name: "g" }) +
           READ_POLICY() +
           DOCS_GRANT(),
-        { grants: ["authenticated"] },
+        { grants: ["simetra_user"] },
         {},
         ["g"]
       )
@@ -1433,19 +1407,19 @@ describe("policy functions of debt", () => {
     const first = async () => {
       const result = await adopt(
         POLICY_FUNCTION() + READ_POLICY() + DOCS_GRANT() + EXECUTE,
-        { grants: ["authenticated"] }
+        { grants: ["simetra_user"] }
       )
       expect(errorsOf(result)).toEqual([])
       return Object.fromEntries(result.files)
     }
 
-    it("a live grant to anon: dropped and narrowed, as on a fresh adoption", async () => {
+    it("a live grant to simetra_anon: dropped and narrowed, as on a fresh adoption", async () => {
       const sql =
         POLICY_FUNCTION() +
         READ_POLICY() +
         DOCS_GRANT() +
-        `${EXECUTE}\nGRANT EXECUTE ON FUNCTION public.f() TO anon;`
-      const executes = { grants: ["authenticated", "anon"] }
+        `${EXECUTE}\nGRANT EXECUTE ON FUNCTION public.f() TO simetra_anon;`
+      const executes = { grants: ["simetra_user", "simetra_anon"] }
       const fresh = await adopt(sql, executes)
       const repeated = await adopt(sql, executes, await first())
       for (const result of [fresh, repeated]) {
@@ -1455,23 +1429,23 @@ describe("policy functions of debt", () => {
       }
     })
 
-    it("the caller policy moved to service_role: authenticated is narrowed, service_role is derived", async () => {
+    it("the caller policy moved to simetra_command: simetra_user is narrowed, simetra_command is derived", async () => {
       const result = await adopt(
         POLICY_FUNCTION() +
-          READ_POLICY("service_role") +
-          DOCS_GRANT("service_role") +
+          READ_POLICY("simetra_command") +
+          DOCS_GRANT("simetra_command") +
           [
             "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-            "GRANT EXECUTE ON FUNCTION public.f() TO authenticated;",
+            "GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;",
           ].join("\n"),
-        { grants: ["authenticated"] },
+        { grants: ["simetra_user"] },
         await first()
       )
       expect(errorsOf(result)).toEqual([])
       expect(narrowedOf(result)).toEqual([
         {
           function: "public.f",
-          role: "authenticated",
+          role: "simetra_user",
           reason: "outside-assignments",
         },
       ])
@@ -1483,7 +1457,7 @@ describe("policy functions of debt", () => {
               u.generator === "functionExecute" && u.sql.startsWith("GRANT")
           )
           .map((u) => u.sql)
-      ).toEqual(["GRANT EXECUTE ON FUNCTION public.f() TO service_role;"])
+      ).toEqual(["GRANT EXECUTE ON FUNCTION public.f() TO simetra_command;"])
     })
   })
 
@@ -1496,7 +1470,7 @@ describe("policy functions of debt", () => {
         DOCS_GRANT() +
         EXECUTE +
         "\nGRANT EXECUTE ON FUNCTION public.f() TO app_reader;",
-      { grants: ["authenticated", "app_reader"] }
+      { grants: ["simetra_user", "app_reader"] }
     )
     expect(
       result.diagnostics

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
 import { verbatimUnits } from "../../compiler/compile"
+import type { DatabaseProvider } from "simetra/model"
 import { engineScope } from "simetra/schema"
 import {
   acceptDebt,
@@ -79,12 +80,21 @@ describe("the boundary follows the provider of the project", () => {
   )
 })
 
+// Поверхню політик має лише пресет Supabase: у `postgres` політик на таблицях
+// провайдера немає, тож кейси політики на поверхні лишаються на ньому.
+const SUPABASE = {
+  "project.meta.json": project({
+    defaultSchema: "app",
+    database: { provider: "supabase" },
+  }),
+}
+
 describe("the boundary takes the target of a unit", () => {
   it("grant target schema joins the scope", async () => {
     // Без цілі гранту `reports` не потрапляла в межу, і фільтр двигуна мовчки
     // виключав грант з обох боків звірки
     const { scope, diagnostics } = await scopeOf(
-      "GRANT SELECT ON reports.t TO authenticated;\n"
+      "GRANT SELECT ON reports.t TO simetra_user;\n"
     )
     expect(diagnostics).toEqual([])
     expect(scope.schemas).toEqual(["app", "reports", "simetra"])
@@ -92,7 +102,8 @@ describe("the boundary takes the target of a unit", () => {
 
   it("policy on storage.objects is in scope", async () => {
     const { scope, diagnostics } = await scopeOf(
-      "CREATE POLICY app_read ON storage.objects FOR SELECT TO authenticated USING (true);\n"
+      "CREATE POLICY app_read ON storage.objects FOR SELECT TO authenticated USING (true);\n",
+      SUPABASE
     )
     expect(diagnostics).toEqual([])
     expect(scope.schemas).toEqual(["app", "simetra"])
@@ -107,7 +118,8 @@ describe("the boundary takes the target of a unit", () => {
           "CREATE POLICY app_read ON storage.objects FOR SELECT TO authenticated USING (true);",
           "COMMENT ON POLICY app_read ON storage.objects IS 'Read own files';",
           "",
-        ].join("\n")
+        ].join("\n"),
+        SUPABASE
       )
     ).toEqual([])
   })
@@ -115,7 +127,7 @@ describe("the boundary takes the target of a unit", () => {
   it("ADP IN SCHEMA app gives no diagnostic", async () => {
     expect(
       await outOfScope(
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO anon;\n"
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO simetra_anon;\n"
       )
     ).toEqual([])
   })
@@ -124,49 +136,35 @@ describe("the boundary takes the target of a unit", () => {
 describe("engine.out-of-scope", () => {
   it("grant on a provider table is out of scope", async () => {
     expect(
-      await outOfScope("GRANT SELECT ON auth.users TO authenticated;\n")
+      await outOfScope('GRANT SELECT ON better_auth."user" TO simetra_user;\n')
     ).toEqual([
-      `grant:grant:table:auth.users:authenticated:select ${OUTSIDE}: schema auth belongs to the provider`,
+      `grant:grant:table:better_auth."user":simetra_user:select ${OUTSIDE}: schema better_auth belongs to the provider`,
     ])
   })
 
-  it("comment on auth.users is out of scope", async () => {
+  it("comment on the identity table is out of scope", async () => {
     expect(
-      await outOfScope("COMMENT ON TABLE auth.users IS 'Users';\n")
+      await outOfScope(`COMMENT ON TABLE better_auth."user" IS 'Users';\n`)
     ).toEqual([
-      `comment:table:auth.users ${OUTSIDE}: schema auth belongs to the provider`,
+      `comment:table:better_auth."user" ${OUTSIDE}: schema better_auth belongs to the provider`,
     ])
   })
 
   it("comment on a column of a provider table is out of scope", async () => {
     expect(
-      await outOfScope("COMMENT ON COLUMN storage.objects.name IS 'Name';\n")
+      await outOfScope(`COMMENT ON COLUMN better_auth."user".name IS 'Name';\n`)
     ).toEqual([
-      `comment:column:storage.objects.name ${OUTSIDE}: schema storage belongs to the provider`,
+      `comment:column:better_auth."user".name ${OUTSIDE}: schema better_auth belongs to the provider`,
     ])
   })
 
-  it("policy on storage.migrations is out of scope", async () => {
+  it("policy on better_auth.session is out of scope", async () => {
     expect(
       await outOfScope(
-        "CREATE POLICY app_read ON storage.migrations FOR SELECT USING (true);\n"
+        "CREATE POLICY app_read ON better_auth.session FOR SELECT USING (true);\n"
       )
     ).toEqual([
-      `policy:storage.migrations.app_read ${OUTSIDE}: the provider lets the application own policies only on its surface tables, and storage.migrations is not one of them`,
-    ])
-  })
-
-  it("trigger on auth.users with a function in extensions is out of scope", async () => {
-    expect(
-      await outOfScope(
-        [
-          "CREATE TRIGGER app_on_user AFTER INSERT ON auth.users",
-          "  FOR EACH ROW EXECUTE FUNCTION extensions.uuid_generate_v4();",
-          "",
-        ].join("\n")
-      )
-    ).toEqual([
-      `trigger:auth.users.app_on_user ${OUTSIDE}: the trigger calls a function in the provider schema extensions, so it is an external trigger outside the boundary`,
+      `policy:better_auth.session.app_read ${OUTSIDE}: the provider lets the application own policies only on its surface tables, and better_auth.session is not one of them`,
     ])
   })
 
@@ -180,21 +178,21 @@ describe("engine.out-of-scope", () => {
     ])
   })
 
-  it("a table in auth", async () => {
+  it("a table in better_auth", async () => {
     expect(
       await outOfScope("", {
         "custom-tables/Profile/Profile.meta.json": customTable("Profile", {
-          schema: "auth",
+          schema: "better_auth",
         }),
       })
     ).toEqual([
-      `table:auth.profile ${OUTSIDE}: schema auth belongs to the provider`,
+      `table:better_auth.profile ${OUTSIDE}: schema better_auth belongs to the provider`,
     ])
   })
 
   it("global default privileges", async () => {
     const [message, ...rest] = await outOfScope(
-      "ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM anon;\n"
+      "ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM simetra_anon;\n"
     )
     expect(rest).toEqual([])
     expect(message).toMatch(/^defaultPrivileges:/)
@@ -206,10 +204,10 @@ describe("engine.out-of-scope", () => {
   it("a provider extension", async () => {
     expect(
       await outOfScope(
-        "CREATE EXTENSION IF NOT EXISTS pg_graphql SCHEMA graphql;\n"
+        "CREATE EXTENSION IF NOT EXISTS plpgsql_check SCHEMA extensions;\n"
       )
     ).toEqual([
-      `extension:pg_graphql ${OUTSIDE}: the provider installs this extension itself`,
+      `extension:plpgsql_check ${OUTSIDE}: the provider installs this extension itself`,
     ])
   })
 })
@@ -228,7 +226,7 @@ describe("the platform layer joins the boundary by its own schemas", () => {
 
   it("a model with users has simetra in scope and no out-of-scope object", async () => {
     // Межа бачить `simetra` зі схем таблиці й одиниць шару, а тригери на
-    // `auth.users` лежать на поверхні пресету — окремої логіки шару немає.
+    // `better_auth."user"` лежать на поверхні пресету — окремої логіки шару немає.
     const { scope, diagnostics } = await scopeWith({
       "catalogs/Users/Users.meta.json": catalog("Users", {
         role: "users",
@@ -265,10 +263,16 @@ const EXT_MODDATETIME =
 describe("the engine boundary judges a trigger on the identity source on its own", () => {
   // Компілятор ці форми відмовляє (спека прав §6.1 І17, §5.3), тож одиниці подаються межі двигуна
   // без нього: `engine.out-of-scope` — власна межа, а не наслідок відмови.
-  async function triggerOutOfScope(trigger: string): Promise<string[]> {
+  async function triggerOutOfScope(
+    trigger: string,
+    provider: DatabaseProvider = "postgres"
+  ): Promise<string[]> {
     const files = (sql: string) =>
       metaFiles({
-        "project.meta.json": project({ defaultSchema: "app" }),
+        "project.meta.json": project({
+          defaultSchema: "app",
+          database: { provider },
+        }),
         "custom-tables/Note/Note.meta.json": customTable("Note"),
         "sql/app/units.sql": sql,
       })
@@ -288,33 +292,40 @@ describe("the engine boundary judges a trigger on the identity source on its own
   it.each([
     {
       name: "a function of the provider schema in EXECUTE FUNCTION",
-      sql: "CREATE TRIGGER probe AFTER UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION auth.probe_on_user();\n",
-      expected: ["engine.out-of-scope trigger:auth.users.probe"],
+      sql: 'CREATE TRIGGER probe AFTER UPDATE ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION better_auth.probe_on_user();\n',
+      expected: ['engine.out-of-scope trigger:better_auth."user".probe'],
     },
     {
       name: "a function of the provider schema in WHEN",
-      sql: "CREATE TRIGGER probe AFTER UPDATE ON auth.users FOR EACH ROW WHEN (auth.probe_ok(new.email)) EXECUTE FUNCTION app.on_user();\n",
-      expected: ["engine.out-of-scope trigger:auth.users.probe"],
+      sql: 'CREATE TRIGGER probe AFTER UPDATE ON better_auth."user" FOR EACH ROW WHEN (better_auth.probe_ok(new.email)) EXECUTE FUNCTION app.on_user();\n',
+      expected: ['engine.out-of-scope trigger:better_auth."user".probe'],
     },
     {
       name: "a BEFORE trigger on a builtin function stays inside the boundary",
-      sql: "CREATE TRIGGER probe BEFORE UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger();\n",
-      expected: [],
-    },
-    {
-      name: "a function of a declared extension in WHEN is a member, inside the boundary",
-      sql: `${EXT}CREATE TRIGGER probe AFTER UPDATE ON auth.users FOR EACH ROW WHEN (extensions.soundex(new.email) <> '') EXECUTE FUNCTION app.on_user();\n`,
+      sql: 'CREATE TRIGGER probe BEFORE UPDATE ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger();\n',
       expected: [],
     },
     {
       name: "a function of a declared extension in EXECUTE FUNCTION is a member, inside the boundary",
-      sql: `${EXT_MODDATETIME}CREATE TRIGGER probe BEFORE UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION extensions.moddatetime('updated_at');\n`,
+      sql: `${EXT_MODDATETIME}CREATE TRIGGER probe BEFORE UPDATE ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION extensions.moddatetime('updated_at');\n`,
       expected: [],
     },
     {
       name: "a function of ANOTHER declared extension in the same schema is outside",
-      sql: `${EXT}CREATE TRIGGER probe BEFORE UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION extensions.moddatetime('updated_at');\n`,
-      expected: ["engine.out-of-scope trigger:auth.users.probe"],
+      sql: `${EXT}CREATE TRIGGER probe BEFORE UPDATE ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION extensions.moddatetime('updated_at');\n`,
+      expected: ['engine.out-of-scope trigger:better_auth."user".probe'],
+    },
+  ])("$name", async ({ sql, expected }) => {
+    expect(await triggerOutOfScope(sql)).toEqual(expected)
+  })
+
+  // `extensions` — власна схема лише провайдера Supabase: на `postgres` функція
+  // `WHEN` у ній межі не порушує, тож членство в розширенні доводить лише він
+  it.each([
+    {
+      name: "a function of a declared extension in WHEN is a member, inside the boundary",
+      sql: `${EXT}CREATE TRIGGER probe AFTER UPDATE ON auth.users FOR EACH ROW WHEN (extensions.soundex(new.email) <> '') EXECUTE FUNCTION app.on_user();\n`,
+      expected: [],
     },
     {
       name: "the same schema, a function that is no extension member, is outside",
@@ -326,7 +337,7 @@ describe("the engine boundary judges a trigger on the identity source on its own
       sql: "CREATE TRIGGER probe AFTER UPDATE ON auth.users FOR EACH ROW WHEN (extensions.soundex(new.email) <> '') EXECUTE FUNCTION app.on_user();\n",
       expected: ["engine.out-of-scope trigger:auth.users.probe"],
     },
-  ])("$name", async ({ sql, expected }) => {
-    expect(await triggerOutOfScope(sql)).toEqual(expected)
+  ])("supabase: $name", async ({ sql, expected }) => {
+    expect(await triggerOutOfScope(sql, "supabase")).toEqual(expected)
   })
 })
