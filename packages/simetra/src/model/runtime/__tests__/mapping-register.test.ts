@@ -387,7 +387,7 @@ describe("register read result: readResultToWire / readResultFromWire", () => {
   const groups = {
     register: STOCK,
     source: "movements",
-    groupBy: ["recorder"],
+    groupBy: [{ attribute: "recorder" }],
     sum: ["hours", "count"],
   } as unknown as ServerReadQuery
   const wireGroup = (sum: Record<string, string | null>) => ({

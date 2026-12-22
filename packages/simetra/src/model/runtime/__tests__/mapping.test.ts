@@ -1494,12 +1494,13 @@ describe("readResultToWire / readResultFromWire: known markers", () => {
 // Форми `groupBy` і `sum` у схемі запиту ще немає, тож запит — приведенням.
 const grouped = (fields: object) =>
   ({ object: TASK, ...fields }) as unknown as ServerReadQuery
+const by = (...names: string[]) => names.map((attribute) => ({ attribute }))
 
 describe("group read result: readResultToWire / readResultFromWire", () => {
   // Понад 2^63: сума ширша за тип реквізиту.
   const HUGE = 18446744073709551617n
   const query = grouped({
-    groupBy: ["status", "subject", "title"],
+    groupBy: by("status", "subject", "title"),
     sum: ["amount"],
   })
   const key = { status: "status", type: "subject_type", id: "subject_id" }
@@ -1560,22 +1561,6 @@ describe("group read result: readResultToWire / readResultFromWire", () => {
     expect(readResultFromWire(index, total, value)).toStrictEqual(value)
   })
 
-  it("takes the attributes of a tabular section", () => {
-    const lines = grouped({
-      tabularSection: "lines",
-      groupBy: ["comment"],
-      sum: ["qty"],
-    })
-    const logical: ReadQueryValue = {
-      groups: [{ key: { comment: "x" }, count: 2, sum: { qty: 3n } }],
-    }
-    const encoded: WireReadResult = {
-      groups: [{ key: { comment: "x" }, count: 2, sum: { qty_col: "3" } }],
-    }
-    expect(readResultToWire(index, lines, logical)).toStrictEqual(encoded)
-    expect(readResultFromWire(index, lines, encoded)).toStrictEqual(logical)
-  })
-
   it.each<[string, object]>([
     [
       "an unknown enumeration label",
@@ -1608,7 +1593,7 @@ describe("group read result: readResultToWire / readResultFromWire", () => {
   })
 
   it("refuses a sum the query did not ask for", () => {
-    const counted = grouped({ groupBy: ["status", "subject", "title"] })
+    const counted = grouped({ groupBy: by("status", "subject", "title") })
     expect(() => readResultFromWire(index, counted, wire())).toThrow(
       WireDecodeError
     )
@@ -1631,7 +1616,7 @@ describe("group read result: readResultToWire / readResultFromWire", () => {
   })
 
   it("throws for a name the target has not", () => {
-    const lost = grouped({ groupBy: ["nope"] })
+    const lost = grouped({ groupBy: by("nope") })
     expect(() =>
       readResultToWire(index, lost, { groups: [{ key: {}, count: 0 }] })
     ).toThrow(WireEncodeError)

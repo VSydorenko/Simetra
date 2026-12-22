@@ -1288,12 +1288,12 @@ function queryTarget(
 
 /** Імена реквізитів груп у запиті, яких форми запиту ще не несуть у типі. */
 type GroupsShape = {
-  groupBy?: readonly string[]
+  groupBy?: readonly { attribute: string }[]
   sum?: readonly string[]
 }
 
 /**
- * Реквізити ключа й сум запиту за логічними іменами цілі (шапка, ТЧ чи
+ * Реквізити ключа й сум запиту за логічними іменами цілі (шапка об'єкта чи
  * джерело регістра); одні для обох напрямків кодека.
  */
 function groupAttributes(
@@ -1304,13 +1304,11 @@ function groupAttributes(
   keys: readonly CatalogEntryAttribute[]
   sums: readonly CatalogEntryAttribute[]
 } {
+  // Форма груп не приймає `tabularSection`, тож ціль об'єкта — лише шапка.
   const attributes =
     "register" in query
       ? registerRowColumns(index, query, fail)
-      : (() => {
-          const { entry, section } = queryTarget(index, query, fail)
-          return (section ?? entry).attributes
-        })()
+      : queryTarget(index, query, fail).entry.attributes
   const { groupBy = [], sum = [] } = query as GroupsShape
   const named = (field: string, names: readonly string[]) =>
     names.map((name) => {
@@ -1318,7 +1316,13 @@ function groupAttributes(
       if (attribute === undefined) throw fail(`${field}.${name}`)
       return attribute
     })
-  return { keys: named("groupBy", groupBy), sums: named("sum", sum) }
+  return {
+    keys: named(
+      "groupBy",
+      groupBy.map((g) => g.attribute)
+    ),
+    sums: named("sum", sum),
+  }
 }
 
 // Позиція маркера — ціле ≥ 0: від'ємне чи дробове сервер не шле, а клієнт
