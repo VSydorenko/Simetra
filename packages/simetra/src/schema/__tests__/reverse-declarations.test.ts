@@ -645,7 +645,7 @@ describe("the ACL of a definer function", () => {
       name: "the signal consumer role",
       fact: { grants: [PLATFORM_ROLES.signalConsumer] },
       role: PLATFORM_ROLES.signalConsumer,
-      reason: /not a role of the provider profile/,
+      reason: /default privileges of the schema/,
     },
     {
       name: "a grant option of a profile role",
@@ -991,7 +991,7 @@ describe("names that differ only in where the dot sits", () => {
   const dotted = (qualified: string) =>
     guarded("rpc").replace("public.rpc(", `${qualified}(`)
 
-  it("a foreign grant on the second of colliding names is an error", async () => {
+  it("a platform-role grant on the second of colliding names stays and the compile refuses it", async () => {
     const sql = [
       dotted('"public.rpc".x'),
       dotted('public."rpc.x"'),
@@ -1012,10 +1012,8 @@ describe("names that differ only in where the dot sits", () => {
       )
     )
     expect(
-      result.diagnostics
-        .filter((d) => d.code === "introspect.definer-foreign-grant")
-        .map((d) => d.params?.role)
-    ).toEqual([PLATFORM_ROLES.signalConsumer])
+      errorsOf(result).map((d) => [d.code, String(d.params?.object)])
+    ).toEqual([["sql.generated-grant", expect.stringContaining('"rpc.x"')]])
     expect(result.changes).toEqual([])
   })
 })
@@ -1346,7 +1344,8 @@ describe("policy functions of debt", () => {
     expect(errorsOf(result)).toEqual([])
   })
 
-  it("a function outside the form gets a declaration, the compile names sql.policy-helper-correlated", async () => {
+  // Декларація на неї стала б помилкою, щойно автор виправить форму
+  it("a function outside the form gets no declaration, the compile names only sql.policy-helper-correlated", async () => {
     const volatile = POLICY_FUNCTION({
       shell: POLICY_SHELL.replace("STABLE", "VOLATILE"),
     })
@@ -1356,13 +1355,8 @@ describe("policy functions of debt", () => {
         grants: ["simetra_user"],
       }
     )
-    expect(functionFiles(result.files)).toHaveLength(1)
-    // Декларація — як у будь-якої definer-функції: без запобіжника в тілі
-    // `check` немає, і компіляція просить його поруч із причиною форми
-    expect(codes(errorsOf(result))).toEqual([
-      "sql.declaration-check-missing",
-      "sql.policy-helper-correlated",
-    ])
+    expect(functionFiles(result.files)).toEqual([])
+    expect(codes(errorsOf(result))).toEqual(["sql.policy-helper-correlated"])
     expect((await formPolicies(result.files)).functions).toEqual([])
   })
 
@@ -1593,9 +1587,9 @@ describe("policy functions of debt", () => {
     })
   })
 
-  // Мутація: пропускати функцію політики до перевірки чужих ACL — грант ролі
-  // застосунку мовчки губиться разом із пропуском
-  it("a grant to a role outside the profile is introspect.definer-foreign-grant", async () => {
+  // Мутація: викидати кожен грант функції політики — грант ролі застосунку
+  // мовчки губиться
+  it("a grant to a role outside TO stays and the compile refuses it: sql.generated-grant", async () => {
     const result = await adopt(
       POLICY_FUNCTION() +
         READ_POLICY() +
@@ -1604,11 +1598,7 @@ describe("policy functions of debt", () => {
         "\nGRANT EXECUTE ON FUNCTION public.f() TO app_reader;",
       { grants: ["simetra_user", "app_reader"] }
     )
-    expect(
-      result.diagnostics
-        .filter((d) => d.code === "introspect.definer-foreign-grant")
-        .map((d) => d.params?.role)
-    ).toEqual(["app_reader"])
+    expect(codes(errorsOf(result))).toEqual(["sql.generated-grant"])
     expect(functionFiles(result.files)).toEqual([])
     expect(result.changes).toEqual([])
   })
