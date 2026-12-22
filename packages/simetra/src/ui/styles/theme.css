@@ -67,9 +67,11 @@
 
     /* Акцент */
     --color-accent: light-dark(oklch(53% 0.188 273), oklch(71.4% 0.13 277));
-    --color-accent-hover: light-dark(
-      oklch(49.5% 0.168 273),
-      oklch(74% 0.113 277)
+    /* Від акценту: хто міняє лише `--color-accent`, дістає і його hover */
+    --color-accent-hover: color-mix(
+      in oklab,
+      var(--color-accent) 92%,
+      light-dark(black, white)
     );
     --color-accent-fg: light-dark(oklch(100% 0 0), oklch(19% 0.018 280));
     --color-accent-soft: color-mix(
@@ -227,20 +229,10 @@
      */
     --duration: 140ms;
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-    --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-    --ease-panel: cubic-bezier(0.32, 0.72, 0, 1);
     --duration-popover-enter: 160ms;
     --duration-popover-exit: 100ms;
     --duration-modal-enter: 260ms;
-    --duration-modal-exit: 200ms;
     --duration-overlay-enter: 180ms;
-    --duration-overlay-exit: 200ms;
-    --duration-panel-enter: 200ms;
-    --duration-panel-exit: 160ms;
-    --duration-toast-enter: 200ms;
-    --duration-toast-exit: 160ms;
-    --duration-tooltip-enter: 120ms;
-    --delay-tooltip: 350ms;
     --duration-skeleton: 1.3s;
     /* Мерехтіння не довше 5 s, далі скелетон стоїть */
     --iterations-skeleton: 3;
@@ -248,8 +240,6 @@
     --scale-popover: 0.96;
     --scale-modal: 0.97;
     --shift-modal: 8px;
-    --shift-toast: 14px;
-    --shift-panel: 100%;
 
     /*
      * Псевдоніми shadcn для компонентів застосунку (ADR-0125). `accent` у
@@ -313,8 +303,8 @@
   }
 
   /*
-   * Акцентні варіанти тенанта міняють лише `--color-accent`: `-soft` і `-line`
-   * обчислюються від нього в `:root`, hover — нижче.
+   * Акцентні варіанти тенанта міняють лише `--color-accent`: похідні
+   * обчислюються від нього в `:root`.
    */
   :root[data-accent="blue"] {
     --color-accent: light-dark(oklch(54.9% 0.172 260), oklch(72.3% 0.12 257));
@@ -336,24 +326,9 @@
     --color-accent: light-dark(oklch(32.1% 0.007 95), oklch(87.6% 0.01 87));
   }
 
-  /* У базового індиго hover — заміряна пара, у варіантів — від акценту */
-  :root:where(
-    [data-accent="blue"],
-    [data-accent="violet"],
-    [data-accent="teal"],
-    [data-accent="rose"],
-    [data-accent="graphite"]
-  ) {
-    --color-accent-hover: color-mix(
-      in oklab,
-      var(--color-accent) 92%,
-      light-dark(black, white)
-    );
-  }
-
   /*
-   * «Менше руху»: оверлеї й тост лише проявляються за 120 ms, натиск не
-   * масштабує, скелетон нерухомий. Два блоки з однаковими токенами — вхід
+   * «Менше руху»: оверлеї лише проявляються за 120 ms, натиск не масштабує,
+   * скелетон нерухомий. Два блоки з однаковими токенами — вхід
    * системи й вхід користувача.
    */
   @media (prefers-reduced-motion: reduce) {
@@ -361,20 +336,12 @@
       --duration-popover-enter: 120ms;
       --duration-popover-exit: 120ms;
       --duration-modal-enter: 120ms;
-      --duration-modal-exit: 120ms;
       --duration-overlay-enter: 120ms;
-      --duration-overlay-exit: 120ms;
-      --duration-panel-enter: 120ms;
-      --duration-panel-exit: 120ms;
-      --duration-toast-enter: 120ms;
-      --duration-toast-exit: 120ms;
       --iterations-skeleton: 0;
       --scale-press: 1;
       --scale-popover: 1;
       --scale-modal: 1;
       --shift-modal: 0px;
-      --shift-toast: 0px;
-      --shift-panel: 0px;
     }
   }
 
@@ -382,19 +349,11 @@
     --duration-popover-enter: 120ms;
     --duration-popover-exit: 120ms;
     --duration-modal-enter: 120ms;
-    --duration-modal-exit: 120ms;
     --duration-overlay-enter: 120ms;
-    --duration-overlay-exit: 120ms;
-    --duration-panel-enter: 120ms;
-    --duration-panel-exit: 120ms;
-    --duration-toast-enter: 120ms;
-    --duration-toast-exit: 120ms;
     --iterations-skeleton: 0;
     --scale-press: 1;
     --scale-popover: 1;
     --scale-modal: 1;
     --shift-modal: 0px;
-    --shift-toast: 0px;
-    --shift-panel: 0px;
   }
 }

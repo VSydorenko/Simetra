@@ -56,6 +56,17 @@ describe("лінт CSS", () => {
     ["t5.css-size", rule("font-size: 13px")],
     ["t5.css-size", rule("font-size: 90%")],
     ["t5.css-size", rule("min-height: calc(var(--spacing) + 2rem)")],
+    ["t5.css-size", rule("font-size: large")],
+    ["t5.css-size", rule("font-size: xx-small")],
+    ["t5.css-size", rule("font-size: smaller")],
+    ["t5.css-size", rule("font: medium serif")],
+    ["t5.css-size", rule("font-size: 2vw")],
+    ["t5.css-size", rule("font-size: calc(var(--text-base) + 1cqi)")],
+    ["t5.css-size", rule("font: 90% serif")],
+    [
+      "t5.css-theme-media",
+      "@media (prefers-color-scheme: dark) {\n  .simetra-x {\n    margin: 0;\n  }\n}\n",
+    ],
     ["t5.css-radius", rule("border-top-left-radius: 4px")],
     ["t5.css-radius", rule("border-radius: 50%")],
     ["t5.css-duration", rule("transition: opacity 120ms var(--ease-out)")],
@@ -73,13 +84,19 @@ describe("лінт CSS", () => {
       "t5.css-selector",
       "@layer simetra {\n  .simetra-x,\n  button {\n    margin: 0;\n  }\n}\n",
     ],
+    ["t5.css-selector", "& .simetra-x {\n  margin: 0;\n}\n"],
+    ["t5.css-selector", "> .simetra-x {\n  margin: 0;\n}\n"],
+    ["t5.css-selector", ":root button {\n  margin: 0;\n}\n"],
+    ["t5.css-selector", ":root > .simetra-x {\n  margin: 0;\n}\n"],
+    ["t5.css-selector", ":root {\n  & button {\n    margin: 0;\n  }\n}\n"],
+    ["t5.css-selector", ":root {\n  > button {\n    margin: 0;\n  }\n}\n"],
   ])("%s: %s", async (code, source) => {
     expect(await codes(source)).toEqual([code])
   })
 
   it("пускає токени, вкладені правила, кадри й :root", async () => {
     const source = `@layer simetra {
-  :root {
+  :root[data-theme="dark"]:where([data-density]) {
     --simetra-row: var(--spacing-row, var(--spacing-card));
   }
   .simetra-x[data-state="saving"]:not(.simetra-y) span {
@@ -91,6 +108,12 @@ describe("лінт CSS", () => {
     transition: color var(--duration) ease;
     &:hover {
       background: transparent;
+    }
+    > span {
+      margin: 0;
+    }
+    + .simetra-y {
+      margin: 0;
     }
   }
   @keyframes simetra-pulse {
@@ -127,6 +150,7 @@ describe("лінт CSS", () => {
       "t5.css-radius",
       "t5.css-selector",
       "t5.css-size",
+      "t5.css-theme-media",
       "t5.css-var-fallback",
     ])
     expect(await banned(THEME)).toEqual(["t5.css-selector"])

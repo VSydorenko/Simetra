@@ -1,6 +1,7 @@
 // Правила форми CSS ярусу T5 (ADR-0196): компонент бере колір, радіус, розмір і
 // тривалість лише з токена, а селектор правила починається з нашого класу або
-// `:root`. Літерали оголошує тільки `theme.css`, тож там діє лише селектор.
+// `:root`. Літерали й медіазапити теми має тільки `theme.css`, тож там діє лише
+// селектор.
 //
 // Межа механізму: перевіряється текст оголошень. Значення власної змінної й
 // запасне значення `var()` парсер віддає нерозібраним рядком, тому там
@@ -43,11 +44,25 @@ const RULE =
 const literal = (code, what, fix) =>
   `${code}: ${what}. ${RULE} Fix: ${fix}; a missing token is declared in src/ui/styles/theme.css.`
 
-const SELECTOR_BAN = {
+const selectorBan = (selector) => ({
+  selector,
+  message: `t5.css-selector: a selector does not start with a platform class. Rule (ADR-0196): every selector starts with a .${CLASS_PREFIX}* class or :root, :root carries only attributes and pseudo-classes, and & or a leading combinator stands only inside a rule of a platform class — the package ships no global reset and no bare data-* selector. Fix: put a .${CLASS_PREFIX}* class first, e.g. .${CLASS_PREFIX}row[data-state].`,
+})
+
+const SELECTOR = "Rule > SelectorList > Selector"
+
+// Вузол комбінатора-пробілу не має позиції, тож відмова стає на `Selector`,
+// а не на сам комбінатор: інакше ESLint падає
+const SELECTOR_BANS = [
   // Кроки `@keyframes` (`from`, `50%`) — не селектори елементів
-  selector: `Rule > SelectorList > Selector > :first-child:not(ClassSelector[name=/^${CLASS_PREFIX}/], PseudoClassSelector[name="root"], NestingSelector, Atrule[name=/keyframes$/] *)`,
-  message: `t5.css-selector: a selector does not start with a platform class. Rule (ADR-0196): every selector starts with a .${CLASS_PREFIX}* class or :root — the package ships no global reset and no bare data-* selector. Fix: put a .${CLASS_PREFIX}* class first, e.g. .${CLASS_PREFIX}row[data-state].`,
-}
+  `${SELECTOR} > :first-child:not(ClassSelector[name=/^${CLASS_PREFIX}/], PseudoClassSelector[name="root"], NestingSelector, Combinator, Atrule[name=/keyframes$/] *)`,
+  // `&` і провідний комбінатор поза вкладеним правилом
+  `${SELECTOR} > :first-child:matches(NestingSelector, Combinator):not(Rule ${SELECTOR} > *)`,
+  // `:root button` — те саме глобальне скидання, лише довше написане
+  `${SELECTOR}:has(> PseudoClassSelector[name="root"]):has(> :not(PseudoClassSelector, AttributeSelector))`,
+  // Воно ж вкладенням: `:root { & button {} }`
+  `Rule:has(PseudoClassSelector[name="root"]) ${SELECTOR} > :first-child:matches(NestingSelector, Combinator)`,
+].map(selectorBan)
 
 const LITERAL_BANS = [
   {
@@ -86,8 +101,19 @@ const LITERAL_BANS = [
     ),
   },
   {
-    selector: "Declaration[property=/^font-size$/i] > Value > Percentage",
-    message: literal("t5.css-size", "a literal font size", "use var(--text-…)"),
+    // Відсоток і одиниці вікна чи контейнера для кегля — теж власна шкала
+    selector:
+      "Declaration[property=/^(font|font-size)$/i] :matches(Percentage, Dimension[unit=/^([sld]?v|cq)(w|h|i|b|min|max)$/i])",
+    message: literal(
+      "t5.css-size",
+      "a relative font size",
+      "use var(--text-…)"
+    ),
+  },
+  {
+    selector:
+      "Declaration[property=/^(font|font-size)$/i] Identifier[name=/^((xx?-)?(small|large)|xxx-large|medium|smaller|larger)$/i]",
+    message: literal("t5.css-size", "a font size keyword", "use var(--text-…)"),
   },
   {
     selector:
@@ -105,6 +131,11 @@ const LITERAL_BANS = [
       "a literal duration",
       "use var(--duration…) or var(--delay-…)"
     ),
+  },
+  {
+    selector: "Feature[name=/^prefers-color-scheme$/i]",
+    message:
+      "t5.css-theme-media: a theme media query in component CSS. Rule (ADR-0196): light and dark differ only in theme.css, the component reads tokens. Fix: remove the query and use var(--color-…); a value that differs between themes is a light-dark() token in src/ui/styles/theme.css.",
   },
   {
     selector: String.raw`Declaration Function[name="var"] > Raw:not([value=/^(\s|,|\)|var\(\s*--[\w-]+)*$/])`,
@@ -132,7 +163,7 @@ const cssConfig = (files, bans) => ({
 })
 
 export const cssConfigs = [
-  cssConfig(["src/**/*.css"], [...LITERAL_BANS, SELECTOR_BAN]),
+  cssConfig(["src/**/*.css"], [...LITERAL_BANS, ...SELECTOR_BANS]),
   // Блок пізніший: опції правила flat config замінює цілком
-  cssConfig(["src/ui/styles/theme.css"], [SELECTOR_BAN]),
+  cssConfig(["src/ui/styles/theme.css"], SELECTOR_BANS),
 ]

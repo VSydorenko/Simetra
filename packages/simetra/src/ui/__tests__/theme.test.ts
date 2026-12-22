@@ -43,7 +43,9 @@ describe("тема", () => {
           name: m[1]!,
         }))
       )
-    expect(uses.length).toBeGreaterThan(0)
+    // Сама тема теж читає свої змінні, тож непорожність доводить відомий
+    // читач із TypeScript
+    expect(uses.map((u) => u.file)).toContain("list/geometry.ts")
     expect(
       uses.filter(
         (u) => !declared.has(u.name) && !SET_BY_BASE_UI.includes(u.name)
