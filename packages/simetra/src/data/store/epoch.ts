@@ -148,8 +148,9 @@ export interface Epochs {
  */
 export interface PairBarrier {
   /**
-   * `epochs.next()` when the snapshot was applied, or when a `known`
-   * confirmation of the same snapshot lifted root-create exceptions.
+   * The epoch the current barrier acts from: it judges the reads that started
+   * before it. `epochs.next()` when the snapshot was applied, or when a
+   * `known` confirmation of it lifted a root-create exception.
    */
   readonly appliedEpoch: number
   /** The snapshot denies reading the pair (scope, object). */
