@@ -35,7 +35,8 @@ const FILE_PREFIX = "o/"
 export interface FileStore {
   /**
    * Reads the body, counts the bytes itself and aborts past `maxBytes`
-   * (nothing is written then). `instance` is the database binding string
+   * (nothing is written then). `maxBytes` is the limit of this attempt,
+   * `0..STORAGE_MAX_BYTES`: 0 accepts only an empty body. `instance` is the database binding string
    * (`parseBinding`): the bucket must carry the same marker. `put` never
    * writes the marker: an unbound empty bucket is `no-binding`, a bucket with
    * objects but no marker or another database's marker is `foreign-bucket`.
@@ -269,12 +270,12 @@ export function fromS3Client(client: S3ClientLike, bucket: string): FileStore {
       assertKey(key)
       if (
         !Number.isInteger(maxBytes) ||
-        maxBytes < 1 ||
+        maxBytes < 0 ||
         maxBytes > STORAGE_MAX_BYTES
       )
         throw new FileStoreError(
           "bad-limit",
-          `maxBytes must be an integer in 1..${STORAGE_MAX_BYTES}`
+          `put got maxBytes ${maxBytes}: the limit of one attempt is an integer in 0..${STORAGE_MAX_BYTES}. Pass the declared Content-Length or the maxBytes of the object storage`
         )
       // Буферизуємо весь файл до першого запису: `ContentLength` відомий
       // наперед, а перевищення обриває потік, коли в бакеті ще нічого немає.

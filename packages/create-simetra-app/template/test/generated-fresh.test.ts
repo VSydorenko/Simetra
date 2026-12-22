@@ -16,8 +16,8 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 describe("generated catalogs", () => {
   // Каталоги комітяться: застарілий файл дав би рантайму іншу модель, ніж у
   // метаданих, і лишився б непоміченим до першого запиту.
-  it("match a fresh compile of the metadata", () => {
-    generateCatalogs(scratch)
+  it("match a fresh compile of the metadata", async () => {
+    await generateCatalogs(scratch)
     for (const file of CATALOG_FILES) {
       expect(
         readFileSync(join(scratch, file), "utf8"),

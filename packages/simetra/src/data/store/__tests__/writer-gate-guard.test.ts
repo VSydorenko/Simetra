@@ -1,7 +1,7 @@
-import { readdirSync } from "node:fs"
 import { join, relative } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
+import { DATA, dataProgram, inlineProgram } from "./guard-program"
 
 /*
  * Відповідь приймача пишеться лише через `Writer.apply` — після шлюзу епохи
@@ -13,20 +13,8 @@ import { describe, expect, it } from "vitest"
  * що її повертає) гард не ловить.
  */
 
-const DATA = join(import.meta.dirname, "..", "..")
 const WRITER = "store/writer.ts"
 const INTERNAL = new Set(["patchRows", "removeKeys"])
-
-const BASE_OPTIONS: ts.CompilerOptions = {
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.ESNext,
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
-  allowImportingTsExtensions: true,
-  strict: true,
-  noEmit: true,
-  skipLibCheck: true,
-  types: [],
-}
 
 /** Uses of the internal writer functions outside `writerFile`: `file:line name`. */
 function outsideUses(
@@ -168,25 +156,6 @@ function reexportedInternals(
   return out
 }
 
-function inlineProgram(sources: Record<string, string>) {
-  const options = { ...BASE_OPTIONS, noLib: true }
-  const host = ts.createCompilerHost(options, true)
-  const files = new Map(
-    Object.entries(sources).map(([name, text]) => [
-      name,
-      ts.createSourceFile(name, text, ts.ScriptTarget.ES2022, true),
-    ])
-  )
-  const original = host.getSourceFile.bind(host)
-  host.getSourceFile = (file, ...rest) =>
-    files.get(file) ?? original(file, ...rest)
-  host.fileExists = (file) => files.has(file)
-  host.readFile = (file) => sources[file]
-  host.directoryExists = (dir) => dir === "/v" || dir === "/"
-  host.realpath = (path) => path
-  return ts.createProgram([...files.keys()], options, host)
-}
-
 function inline(sources: Record<string, string>) {
   return outsideUses(
     inlineProgram(sources),
@@ -264,15 +233,10 @@ describe("write-back guard self-test", () => {
 
 describe("receiver writes go through Writer.apply", () => {
   it("no file of src/data uses the internal patch/remove of writer.ts", () => {
-    const files = readdirSync(DATA, { recursive: true, withFileTypes: true })
-      .filter((e) => e.isFile() && e.name.endsWith(".ts"))
-      .map((e) => join(e.parentPath, e.name))
+    // Тести теж: запис у сховище повз шлюз і в них — обхід.
+    const { program, files } = dataProgram({ tests: true })
     const writerFile = join(DATA, WRITER)
     expect(files).toContain(writerFile)
-    const program = ts.createProgram(files, {
-      ...BASE_OPTIONS,
-      lib: ["lib.es2022.d.ts"],
-    })
     // Внутрішні функції існують у writer.ts: інакше гард нічого не доводить.
     const own = program
       .getSourceFile(writerFile)!

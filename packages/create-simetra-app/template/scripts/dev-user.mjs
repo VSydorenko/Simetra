@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url"
 import { betterAuth } from "better-auth"
 import pg from "pg"
 import { authSchemaOptions, withAuthOptions } from "./auth-options.mjs"
-import { runSimetra } from "./db-setup-steps.mjs"
+import { runSimetra } from "./run-process.mjs"
 
 /**
  * Маркер для тесту складу: рядкова стала, яку скрипт використовує (типове

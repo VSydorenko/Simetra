@@ -91,6 +91,23 @@ a count stops at 10000 and then comes `capped`.
   `lt`, `lte`, `gt`, `gte`, `in` (up to 200 values), `isNull` (no value),
   `contains` and `startsWith` (strings, case-insensitive). `eq` or `ne` with
   `null` is refused (reason `use-isNull`): use `isNull`.
+- The type decides which operators apply and whether a field sorts:
+  - `String`, `Text`: every operator; sortable.
+  - `Integer`, `SmallInt`, `BigInt`, `Numeric`, `Boolean`, `Date`,
+    `DateTime`, the key and the line number: `eq`, `ne`, `in`, `lt`, `lte`,
+    `gt`, `gte`, `isNull`; sortable.
+  - `Ref` (polymorphic and enumeration too), `UUID`, the version and
+    `parent`: `eq`, `ne`, `in`, `isNull`; not sortable.
+  - `Bytes`, `Json`, `RichText`, `Raw` and arrays: `isNull` only; not
+    sortable.
+- A refused operator or `orderBy` field is `command.invalid` with `path` and a
+  `reason`:
+  - `only-isNull`: the field takes `isNull` only.
+  - `equality-only`: the type has no order; compare with `eq`, `ne`, `in`. To
+    sort by a reference, sort by its presentation attribute if it has one; for
+    an enumeration use `in` instead of a comparison.
+  - `text-only`: `contains` and `startsWith` apply to `String` and `Text`; use
+    equality or order.
 - An attribute is a logical name, the key name or the version name. A
   polymorphic reference takes `{ "type": "<Kind>.<Name>", "id" }`.
 - `orderBy` takes up to 4 attributes; the key goes only last, and without it

@@ -1,11 +1,13 @@
 import {
   UUID_TEXT,
   encodePair,
+  filterOperatorRefusal,
   isWithinType,
   searchNormalization,
   searchPrefixNormalization,
   type CommandError,
   type Filter,
+  type FilterFieldType,
   type FilterCondition,
   type FilterOperator,
   type RuntimeAttribute,
@@ -27,10 +29,9 @@ export interface FilterColumn {
   name: string
   column: string
   castType: string
-  type: RuntimeAttribute["type"] | "Key" | "Version" | "Parent" | "LineNumber"
+  type: FilterFieldType
   /** The catalog attribute; absent for the key, version, parent and line number. */
   attribute?: RuntimeAttribute
-  lazy: boolean
 }
 
 // Колонка — з аліасом таблиці читання `t`: умовне читання приєднує
@@ -64,43 +65,6 @@ const refuse = (path: string, reason?: string): never => {
     pathKind: "structural",
     ...(reason === undefined ? {} : { reason }),
   })
-}
-
-/** Чи оператор має сенс для типу колонки (читання даних «Запит читання»). */
-function allows(column: FilterColumn, op: FilterOperator): boolean {
-  const attribute = column.attribute
-  const pair = attribute?.pair !== undefined
-  const array = attribute?.array === true
-  switch (op) {
-    case "isNull":
-      return true
-    case "contains":
-    case "startsWith":
-      return (column.type === "String" || column.type === "Text") && !array
-    case "eq":
-    case "ne":
-    case "in":
-      // Json, RichText і масив рівністю не порівнюються; `Raw` пише лише
-      // платформа.
-      return (
-        !array &&
-        column.type !== "Json" &&
-        column.type !== "RichText" &&
-        column.type !== "Raw"
-      )
-    case "lt":
-    case "lte":
-    case "gt":
-    case "gte":
-      return (
-        !array &&
-        !pair &&
-        column.type !== "Json" &&
-        column.type !== "RichText" &&
-        column.type !== "Bytes" &&
-        column.type !== "Raw"
-      )
-  }
 }
 
 /** Одне не-`null` скалярне значення як текст параметра. */
@@ -160,9 +124,13 @@ function condition(
   const column = columns.get(node.attribute)
   if (column === undefined) return refuse(`${path}.attribute`)
   // Списочна форма лінивої колонки не має: фільтр за нею — відмова.
-  if (column.lazy) return refuse(`${path}.attribute`, "lazy")
+  if (column.attribute?.load === "lazy") {
+    return refuse(`${path}.attribute`, "lazy")
+  }
   const { op, value } = node
-  if (!allows(column, op)) return refuse(`${path}.op`)
+  // Реквізит несе й ознаку масиву; платформна колонка — лише тип.
+  const refusal = filterOperatorRefusal(column.attribute ?? column, op)
+  if (refusal !== undefined) return refuse(`${path}.op`, refusal)
   const name = qualified(column.column)
   const pairColumn = column.attribute?.pair
   const valuePath = `${path}.value`

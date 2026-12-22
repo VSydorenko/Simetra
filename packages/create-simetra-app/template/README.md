@@ -44,7 +44,7 @@ The files in `test/` name the demo objects: delete or adapt them in your copy.
 
 ## Development database
 
-`pnpm dev` starts the dev server with `.env.dev` loaded, the file `pnpm db:dev up` writes; `pnpm dev-user` and `pnpm test:db` read it the same way.
+`pnpm dev` starts the dev server with `.env.dev` loaded, the file `pnpm db:dev up` writes; `pnpm dev-user`, `pnpm seed`, `pnpm accounts:import` and `pnpm test:db` read it the same way. A variable already set in the environment wins over the file.
 
 The quickest way is the development stack: `pnpm db:dev up`, then `pnpm db:setup`
 (see `docs/dev-stack.md`; what a cluster must offer is in
@@ -107,6 +107,7 @@ own text. An exception thrown from a hook is not a refusal: the client gets
 Accounts imported with `pnpm accounts:import --file <path>`, with
 `SIMETRA_AUTH_DATABASE_URL` set (the
 route from Supabase is in the `simetra-adoption` skill) have no password.
+The command prints the target host and database before it writes.
 The user signs in in one of two ways:
 
 - **Google, with implicit linking.** The first Google sign-in links to the

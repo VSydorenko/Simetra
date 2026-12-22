@@ -7,7 +7,6 @@
 //
 //   pnpm db:dev up [--signals] [--files]
 //   pnpm db:dev down [--volumes]
-import { spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import {
   appendFileSync,
@@ -16,14 +15,13 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { filesEnvironment, initGarage } from "./garage-init.mjs"
-import { simetraBin } from "./simetra-bin.mjs"
+import { ROOT, runProcess, runSimetra } from "./run-process.mjs"
 import { generateSignalsKeys } from "./signals-keys.mjs"
 import config from "../simetra.config.ts"
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const COMPOSE = join(ROOT, "docker/compose.yaml")
 export const ENV_FILE = join(ROOT, ".env.dev")
 const CENTRIFUGO_CONFIG = join(ROOT, "docker/centrifugo/config.json")
@@ -103,8 +101,12 @@ export function composeProject() {
     .replace(/[^a-z0-9]+/g, "-")}`
 }
 
-function compose(args, { signals = false, files = false, input } = {}) {
-  const result = spawnSync(
+/**
+ * `docker compose` проєкту. Без `input` вивід іде в термінал; з `input` (SQL у
+ * stdin `psql`, а не в argv) повертається stdout.
+ */
+async function compose(args, { signals = false, files = false, input } = {}) {
+  const result = await runProcess(
     "docker",
     [
       "compose",
@@ -119,18 +121,14 @@ function compose(args, { signals = false, files = false, input } = {}) {
       ...args,
     ],
     {
-      // SQL — у stdin `psql`, а не в argv
-      ...(input === undefined ? { stdio: "inherit" } : { input }),
-      encoding: "utf8",
-      cwd: ROOT,
+      label: "docker compose",
+      ...(input === undefined ? { output: "inherit" } : { input }),
     }
   )
-  if (result.status !== 0) {
-    if (input !== undefined)
-      process.stderr.write(`${result.stdout ?? ""}${result.stderr ?? ""}`)
-    process.exit(result.status ?? 1)
-  }
-  return result.stdout ?? ""
+  if (input !== undefined) return result
+  // Причину docker уже надрукував у термінал
+  if (result !== 0) process.exit(result)
+  return ""
 }
 
 /**
@@ -162,36 +160,29 @@ export const POSTGRES_PSQL_ARGS = [
  * першому: том міг пережити образ. Образ ознаки не несе: його можуть
  * перевикористати поза розробкою, а `initdb` бачить лише порожній том.
  */
-export function startStack(run, { signals = false, files = false } = {}) {
-  run(["up", "-d", "--build", "--wait"], { signals, files })
-  run(POSTGRES_PSQL_ARGS, { input: DEVELOPMENT_FLAG_SQL })
+export async function startStack(run, { signals = false, files = false } = {}) {
+  await run(["up", "-d", "--build", "--wait"], { signals, files })
+  await run(POSTGRES_PSQL_ARGS, { input: DEVELOPMENT_FLAG_SQL })
 }
 
 /** Конфіг Centrifugo: ним `simetra signals-config` (без секретів). */
-function writeCentrifugoConfig(env) {
+async function writeCentrifugoConfig(env) {
   const origin = env.SIMETRA_APP_ORIGIN
   const input = JSON.stringify({
     origin,
     issuer: origin,
     jwksUrl: `http://127.0.0.1:${APP_PORT}/simetra/signals/jwks`,
   })
-  const result = spawnSync(
-    process.execPath,
-    [
-      simetraBin(),
-      "signals-config",
-      input,
-      join(ROOT, config.metadataDir),
-      "--format=json",
-    ],
-    { encoding: "utf8", cwd: ROOT }
-  )
-  if (result.status !== 0)
-    throw new Error(`signals-config failed:\n${result.stdout}${result.stderr}`)
+  const stdout = await runSimetra([
+    "signals-config",
+    input,
+    join(ROOT, config.metadataDir),
+    "--format=json",
+  ])
   mkdirSync(dirname(CENTRIFUGO_CONFIG), { recursive: true })
   writeFileSync(
     CENTRIFUGO_CONFIG,
-    `${JSON.stringify(JSON.parse(result.stdout).config, null, 2)}\n`
+    `${JSON.stringify(JSON.parse(stdout).config, null, 2)}\n`
   )
 }
 
@@ -241,13 +232,16 @@ async function main(argv) {
         }
       )
     const signals = flags.includes("--signals")
-    if (signals) writeCentrifugoConfig(readEnvFile())
+    if (signals) await writeCentrifugoConfig(readEnvFile())
     const files = flags.includes("--files")
     if (files) ensureFilesEnvironment()
-    startStack(compose, { signals, files })
+    await startStack(compose, { signals, files })
     if (files) {
       // Одним `up` Garage піднятий, але без layout S3 не відповідає
-      initGarage((args) => compose(args, { files, input: "" }), readEnvFile())
+      await initGarage(
+        (args) => compose(args, { files, input: "" }),
+        readEnvFile()
+      )
     }
     const parts = [
       "Postgres",
@@ -264,7 +258,7 @@ async function main(argv) {
       console.log("db:dev: nothing to stop (no .env.dev)")
       return
     }
-    compose([
+    await compose([
       "--profile",
       "signals",
       "--profile",
@@ -281,4 +275,9 @@ async function main(argv) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url))
-  await main(process.argv.slice(2))
+  try {
+    await main(process.argv.slice(2))
+  } catch (error) {
+    console.error(`db:dev: ${error instanceof Error ? error.message : error}`)
+    process.exit(1)
+  }

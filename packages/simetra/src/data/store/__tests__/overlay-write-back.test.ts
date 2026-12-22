@@ -224,33 +224,6 @@ describe("write-back without a full row", () => {
     expect(h.inspect.serviceSizes().journal).toBe(0)
   })
 
-  // Р-ПМ1-9: `null` — операції без рядка, видимого клієнту; осідає без
-  // write-back і без перечитування навіть на ключі з власником. Журнал таких
-  // операцій не будує, тож `null` підставляє обгортка джерела.
-  it("a null row settles with rows [undefined], no write-back and no read, even on an owned key", async () => {
-    const h = harness(undefined, {}, (result) =>
-      result.ok ? { ...result, rows: [null] } : result
-    )
-    const { card, version } = await mounted(h)
-    const reads = h.fake.log.length
-    const m = h.core.update(
-      TASK,
-      K,
-      { title: "new" },
-      { expectedVersion: version }
-    )
-    expect(await m.settled).toEqual({ ok: true, key: K, rows: [undefined] })
-    await settle()
-    expect(h.fake.log.length).toBe(reads)
-    // Без write-back: рядок сховища лишається тим, що було до запису.
-    expect(shown(rowOf(card))).toMatchObject({
-      version,
-      values: { title: "t1" },
-    })
-    expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
-    expect(h.inspect.serviceSizes().journal).toBe(0)
-  })
-
   it("a failed re-read settles with rows [undefined] and leaves the row stale", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
@@ -733,6 +706,45 @@ describe("mutation actions", () => {
     expect(await again.settled).toMatchObject({ ok: true })
     expect(await first.settled).toMatchObject({ ok: false })
     expect(h.port.runs).toBe(2)
+  })
+
+  // Замикання переживає свій вигляд: чи воно ще дія, `retry` перевіряє сам.
+  it("a retry kept from an earlier refusal does nothing after the next one", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    await first.settled
+    await settle()
+    const stale = mutationOf(shown(rowOf(card)))!.retry!
+    const again = stale()!
+    await again.settled
+    await settle()
+    expect(stale()).toBeUndefined()
+    expect(h.port.runs).toBe(2)
+  })
+
+  it("a retry kept from a shown row does nothing once the row is hidden", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    holdReads(h.fake)
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    await m.settled
+    const kept = mutationOf(shown(rowOf(card)))!.retry!
+    h.core.commit((w) => w.hide(TASK, [K]), h.core.token())
+    expect(kept()).toBeUndefined()
+    expect(h.port.runs).toBe(1)
   })
 
   it("conflict offers only cancel; cancel returns to the confirmed row in one notification", async () => {
@@ -1391,6 +1403,14 @@ describe("the table of refusals of a write (client-write.md «Помилки»)"
     expect(keyReads(h.fake).length).toBe(reads)
     expect(h.port.versions).toBe(0)
     expect(h.onStaleClient).not.toHaveBeenCalled()
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: m.id, state: "pending" },
+    ])
+    // Запис лишається `pending` і тримає ключ: за ним наступник не стартує.
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    // Ключа ніхто не звільняє, тож оренду запису знімає лише саме осідання:
+    // інакше записи відпущених каналів об'єкта не забувались би ніколи.
+    expect(coreInternals(h.core).pendingWrites(TASK)).toBe(0)
   })
 
   // `session-changed` закриває сесію за будь-якої долі: перевірка йде до

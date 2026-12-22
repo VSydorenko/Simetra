@@ -149,7 +149,10 @@ email провайдера перевірений і локальний `emailVe
 `providerId`: код `oauth_provider_already_linked` і подія
 `host.oauth-link-refused` без значень. Він відмовляє також створенню й прив'язці,
 коли `emailVerified` провайдера не строго `true` (`email_not_verified`): бібліотека
-перевіряє на прив'язці лише істинність, і рядок `"false"` пройшов би.
+перевіряє на прив'язці лише істинність, і рядок `"false"` пройшов би. Перелік дій
+закритий: `sign-in` охоронець пропускає явно, дію, якої не знає, —
+відмовляє (`auth_action_unknown`); так само прив'язку без провайдера
+(`link_provider_missing`) чи без користувача (`link_user_missing`).
 
 **Розробка** (`packages/create-simetra-app/template/scripts/`). Сесія
 розробника — та сама сесія Better Auth; користувача заводить `dev-user.mjs`
@@ -425,6 +428,12 @@ production задайте обидві змінні.
 - `inProcess` — лише `ssr-transport.ts`, його імпортує лише `router.tsx`, і
   обидва не вживають `createServerFn`; `#instrument` — лише точки з `allow`
   свого рядка;
+- `child_process` у `scripts/` і `src/` — лише
+  `packages/create-simetra-app/template/scripts/run-process.mjs`: один
+  вигляд збою (команда, причина, хвости виводу); `test/` поза правилом;
+- `simetra`, `simetra/*` і `@simetrajs/*` у `scripts/**/*.mjs` — заборонені:
+  скрипти звертаються до платформи лише через CLI `simetra`, один вхід і в
+  монорепо, і у встановленому застосунку;
 - `createRequire`, `import()` з нелітеральним аргументом, імпорт `scripts/` і
   тестового входу designer у `src/` — помилка; пакет оракула заборонений
   всьому шаблону;

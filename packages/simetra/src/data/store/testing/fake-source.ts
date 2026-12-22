@@ -26,13 +26,11 @@ import {
   type WireReadParts,
   type WireReadResult,
   type WireRowsQuery,
-} from "simetra/model"
-import {
   compareRows,
-  evaluateFilter,
+  compileFilter,
   fieldInfoOf,
   filterCollator,
-} from "../filter"
+} from "simetra/model"
 import { scopeOf } from "../object-store"
 import type { ServerFunctionAdapter } from "../../adapter"
 import type {
@@ -519,7 +517,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     const where = query.where
     let rows = rowsAt(entry, at, false)
     if (where !== undefined) {
-      rows = rows.filter((row) => evaluateFilter(where, row, info, collator))
+      rows = rows.filter(compileFilter(where, info, collator))
     }
     rows.sort(compareRows(query.orderBy ?? [], info, entry.keyName, collator))
     rows = rows.slice(query.offset ?? 0, (query.offset ?? 0) + query.limit)

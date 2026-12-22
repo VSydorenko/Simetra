@@ -9,7 +9,7 @@ import {
   type ImportedAccount,
   importAccounts,
   parseAccountsFile,
-} from "../accounts"
+} from "../accounts/import-accounts"
 import { identityPool } from "../testing/auth-pool"
 import {
   createRunDatabase,

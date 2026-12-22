@@ -12,7 +12,7 @@ import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import runtimeCatalog from "../generated/runtime-catalog.json" with { type: "json" }
 import { withAuthOptions } from "../scripts/auth-options.mjs"
-import { importAccountsFile } from "../scripts/import-accounts.mjs"
+import { importAccountsFile } from "./import-accounts-script"
 import { authOptions } from "../src/server/auth"
 import type { MailTransport } from "../src/server/mail"
 import { asAdmin, openRunDatabase } from "./run-database"

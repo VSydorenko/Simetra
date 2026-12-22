@@ -7,7 +7,6 @@ import {
   type SourceAdapter,
   type WireReadParts,
 } from "simetra/model"
-import { DataError, what } from "../../errors"
 import { createBatcher } from "../batcher"
 import {
   createCoreSource,
@@ -442,7 +441,11 @@ describe("watchReads at the batcher: origins follow the slots", () => {
         seen.push(options.origins)
         if (parts.length > 1)
           return Promise.reject(
-            new DataError("data.unsupported-predicate", what`A test predicate`)
+            new CommandFailure({
+              code: "command.invalid",
+              path: "where.attribute",
+              pathKind: "structural",
+            })
           )
         return Promise.resolve({
           items: [{ ok: true, rows: { rows: [] }, epoch: null }],

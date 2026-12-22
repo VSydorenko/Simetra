@@ -11,7 +11,6 @@ import {
   type Unsubscribe,
 } from "simetra/model"
 import { differentEpochs, keyId, pairId } from "./epoch"
-import { evaluateFilter, fieldInfoOf } from "./filter"
 import type { ObjectState } from "./forms"
 import { scopeOf, visibleRow, type RowEntry } from "./object-store"
 import { canSubscribe } from "./rights"
@@ -23,8 +22,6 @@ import type {
   ObjectName,
   RightsState,
   ServerRow,
-  Values,
-  ViewSpec,
   Writer,
 } from "./types"
 import { required, settleTarget, type Subset } from "./subsets"
@@ -86,8 +83,6 @@ export interface ReceiverContext {
    * reads settle through `settleAfter` with `createWriter` over the session.
    */
   commit(fn: (writer: Writer) => void, token: GenerationToken): boolean
-  /** The collator of the runtime's filter tests (one per runtime). */
-  readonly filterCollator: Intl.Collator
   /**
    * A channel joined (with or without `recovered`): its object joins the
    * rejoin wave. A rights channel joins it without an object, and only on
@@ -426,7 +421,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // епохи (`acceptEpochs`, `buriedSince`). Запис іде токеном сесії: під час
   // закриття (`closing`) він уже недійсний.
   const token = session.token()
-  const collator = ctx.filterCollator
   // Після межі відкинутих (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій») кожна відповідь до нової сесії відкидається,
   // тож читання за сигналом — запит без шансу, як і такт планувальника. Одна
   // перевірка для всіх шляхів читання приймача: сигнали не збираються, а
@@ -871,20 +865,12 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     )
       return
     for (const view of activeViews(writer, object)) {
-      const spec = view.spec
-      if (spec.kind !== "full" && spec.kind !== "window") continue
-      if (!admits(o, spec, row.values)) continue
-      w.markViews(object, { hasNewRows: true }, spec)
+      const { kind } = view.spec
+      if (kind !== "full" && kind !== "window") continue
+      if (!view.form.test(row.values)) continue
+      w.markViews(object, { hasNewRows: true }, view)
     }
   }
-
-  const admits = (
-    o: ObjectState,
-    spec: Extract<ViewSpec, { kind: "full" | "window" }>,
-    values: Values
-  ) =>
-    spec.where === undefined ||
-    evaluateFilter(spec.where, values, fieldInfoOf(o.entry), collator)
 
   // `at` і `attempt` — лише облік для діагностики (`sync()`): час пробудження
   // паузи й спроба, яку вона зробить; поведінки вони не змінюють.

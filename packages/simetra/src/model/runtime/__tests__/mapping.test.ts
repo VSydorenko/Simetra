@@ -993,11 +993,17 @@ describe("readQueryToWire / readQueryFromWire", () => {
     expect(readQueryFromWire(readIndex, wire)).toEqual({ ok: false, unknown })
   })
 
-  it.each<[string, ReadQuery, object]>([
+  // Невідоме ім'я — та сама відмова зі шляхом вузла, що й у T3; індекс вузла
+  // ненульовий, щоб шлях без нього був видимий.
+  const title = { attribute: "title", op: "isNull" } as const
+  const nope = { attribute: "nope", op: "isNull" } as const
+  const byTitle = { attribute: "title", direction: "asc" } as const
+  const byNope = { attribute: "nope", direction: "asc" } as const
+  it.each<[string, ReadQuery, string]>([
     [
       "an unknown object",
       { object: { kind: "Catalog", name: "Nope" }, limit: 1 },
-      { object: "Catalog.Nope" },
+      "object",
     ],
     [
       "a filter by a physical column",
@@ -1006,30 +1012,52 @@ describe("readQueryToWire / readQueryFromWire", () => {
         where: { attribute: "title_col", op: "isNull" },
         limit: 1,
       },
-      { object: OBJECT_ID, name: "title_col" },
+      "where.attribute",
+    ],
+    [
+      "a nested filter leaf",
+      {
+        object: TASK,
+        where: { and: [title, { or: [title, { not: nope }] }] },
+        limit: 1,
+      },
+      "where.and.1.or.1.not.attribute",
+    ],
+    [
+      "a sort attribute",
+      { object: TASK, orderBy: [byTitle, byNope], limit: 1 },
+      "orderBy.1.attribute",
+    ],
+    [
+      "an include name",
+      { object: TASK, id: ID, include: ["title", "nope"] },
+      "include.1",
     ],
     [
       "an unknown section",
       { object: TASK, tabularSection: "nope", owner: ID },
-      { object: OBJECT_ID, name: "nope" },
+      "tabularSection",
     ],
     [
       "an unknown section of a card",
-      { object: TASK, id: ID, tabularSections: ["nope"] },
-      { object: OBJECT_ID, name: "nope" },
+      { object: TASK, id: ID, tabularSections: ["lines", "nope"] },
+      "tabularSections.1",
     ],
     [
       "a header attribute in a section filter",
       {
         object: TASK,
         tabularSection: "lines",
-        where: { attribute: "title", op: "isNull" },
+        where: title,
         limit: 1,
       },
-      { object: OBJECT_ID, section: SECTION_ID, name: "title" },
+      "where.attribute",
     ],
-  ])("readQueryToWire: %s is unknown", (_, query, unknown) => {
-    expect(readQueryToWire(readIndex, query)).toEqual({ ok: false, unknown })
+  ])("readQueryToWire: %s is invalid at its path", (_, query, path) => {
+    expect(readQueryToWire(readIndex, query)).toEqual({
+      ok: false,
+      invalid: { code: "command.invalid", path, pathKind: "structural" },
+    })
   })
 
   const listWhere = (where: unknown) =>
@@ -1338,14 +1366,21 @@ describe("readPartToWire / readPartFromWire", () => {
     })
   })
 
-  it("refuses an unknown object both ways", () => {
+  it("refuses an unknown object both ways: invalid to wire, unknown from wire", () => {
     expect(
       readPartToWire(readIndex, {
         type: "query",
         query: { object: { kind: "Catalog", name: "Nope" }, limit: 1 },
         known: KNOWN,
       })
-    ).toEqual({ ok: false, unknown: { object: "Catalog.Nope" } })
+    ).toEqual({
+      ok: false,
+      invalid: {
+        code: "command.invalid",
+        path: "object",
+        pathKind: "structural",
+      },
+    })
     expect(
       readPartFromWire(readIndex, {
         type: "query",
