@@ -10,7 +10,12 @@ import { DISCARDS_MAX } from "../session"
 import { statusSourceOf } from "../mutation-status"
 import { createCoreSource, createReadLimiter } from "../source"
 import { createFakeSource, type FakeSource } from "../testing/fake-source"
-import { DEFAULT_CORE_LIMITS, type CoreSnapshot, type RowView } from "../types"
+import {
+  DEFAULT_CORE_LIMITS,
+  type CoreSnapshot,
+  type RowView,
+  type ViewHandle,
+} from "../types"
 import {
   OBJECTS,
   TASK,
@@ -608,6 +613,58 @@ describe("the one retry of the version path (client-write.md «Конфлікт�
     })
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
     expect(h.port.runs).toBe(1)
+  })
+
+  /**
+   * The host takes the mutation out in the notification of the `commit` that
+   * queued its next step, before the step leaves: `at` names that frame.
+   */
+  function cancelInFrame(h: Harness, card: ViewHandle, at: () => boolean) {
+    const seen = { runs: -1 }
+    card.subscribe(() => {
+      if (seen.runs >= 0 || rowOf(card).state === "removed" || !at()) return
+      seen.runs = h.port.runs
+      h.core.commit(
+        (w) =>
+          w.apply(
+            TASK,
+            { rows: [], absent: [K] },
+            coreInternals(h.core).epochs.next(),
+            EPOCH
+          ),
+        h.core.token()
+      )
+      mutationOf(rowOf(card))!.cancel!()
+    })
+    return seen
+  }
+
+  it("a cancel between the retry re-read and the second run settles the refusal of the first and frees the key", async () => {
+    const h = beforeWrite()
+    const { card, version } = await mounted(h)
+    const theirs = h.fake.edit(TASK, K, { notes: "theirs" })
+    // Кадр перечитування повтору: рядок чужої версії, база звірена.
+    const seen = cancelInFrame(
+      h,
+      card,
+      () => shown(rowOf(card)).version === theirs
+    )
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { ...versionRefusal, fate: "not_applied" },
+    })
+    await settle()
+    // Стану досягнуто: перший `run` відмовлено, другий ще не пішов.
+    expect(seen.runs).toBe(1)
+    expect(h.port.runs).toBe(1)
+    expect(h.inspect.mutations()).toEqual([])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 
   it("values erased during the retry re-read: conflict, no second run", async () => {
