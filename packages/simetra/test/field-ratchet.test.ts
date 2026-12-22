@@ -98,28 +98,28 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
       ])
     ),
   // `load` — подання (`docs/architecture/data-read.md` «Запит читання»): реквізит ТЧ лінивим не буває, а
-  // реквізит регістра `load` не задає зовсім — регістр у каталозі рантайму
-  // лише читається, лінивих колонок не має (`docs/architecture/registers.md`
-  // «Каталог рантайму»). Обидва тримає схема (до шва); виняток регістрів
-  // знімуть разом із правилом `attribute.load-not-allowed`.
+  // реквізит регістра `load` не задає зовсім: рядок регістра завжди читається
+  // повністю. Обидва тримає схема (до шва).
   ...["Catalog", "Document"].map((kind) => [
     `${kind}.tabularSections.attributes.load`,
     "a tabular section attribute is always eager",
   ]),
   // Регістр накопичення читається серверним читанням, але лишається
-  // лише читаним: запису й `load`/`maxBytes` атрибута каталог не несе. Регістр
+  // лише читаним: рухи пише лише проведення, а не вхід команди. Регістр
   // відомостей у каталог не входить (зрізи — поза М6), причина лишається старою.
   ...[
-    ["AccumulationRegister", "a register in the catalog is read-only"],
+    ["AccumulationRegister", "a register row is always read whole"],
     [
       "InformationRegister",
       "a register attribute cannot set load: registers are not in the runtime catalog yet",
     ],
   ].map(([kind, reason]) => [`${kind}.attributes.load`, reason]),
-  // `maxBytes` — той самий випадок, що `load` регістра: правило
-  // `attribute.max-bytes-not-allowed` знімуть разом із цим винятком.
+  // `maxBytes` обмежує вхід команди, а рухи регістра з нього не пишуться.
   ...[
-    ["AccumulationRegister", "a register in the catalog is read-only"],
+    [
+      "AccumulationRegister",
+      "movements are written only by posting, not by command input",
+    ],
     [
       "InformationRegister",
       "a register attribute cannot set maxBytes: registers are not in the runtime catalog yet",
