@@ -24,7 +24,11 @@ import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { CopyCodeButton, RefusalText } from "../refusal"
 import { viewMarkers } from "../view-markers"
-import { stateMessageKey, UpdateRequiredLabel } from "../list/state-cell"
+import {
+  stateMessageKey,
+  UpdateRequiredLabel,
+  type DisplayState,
+} from "../list/state-cell"
 import {
   useCardDraft,
   type CardDraft,
@@ -83,7 +87,7 @@ function statusKey(
     return card.status === "loading" ? "state.loading" : undefined
   const state: CardStateEntry = CARD_STATES[draft.state]
   // Серверний рядок конфлікту ще читається: показуємо читання, не стару базу.
-  return unreadKey(draft) ?? state.key ?? stateMessageKey(row.state)
+  return unreadKey(draft) ?? stateMessageKey(state.label ?? row.state)
 }
 
 function Field(props: {
@@ -312,8 +316,12 @@ const ITEMS = {
 }
 
 interface CardStateEntry {
-  /** The status text of the state; without it the row state names the card. */
-  readonly key?: MessageKey
+  /**
+   * The row state whose text names the card, also when the row does not show
+   * the mutation (`refused`, `dropped`); without it the row state names the
+   * card.
+   */
+  readonly label?: DisplayState
   /** The status text while the server row of the state is still being read. */
   readonly unreadKey?: MessageKey
   /**
@@ -328,18 +336,18 @@ interface CardStateEntry {
 /** What a card shows in each draft state: a new state needs its row here. */
 export const CARD_STATES = {
   idle: { items: ["save", "refresh"] },
-  saving: { key: "state.pending", items: ["save", "refresh"] },
+  saving: { label: "pending", items: ["save", "refresh"] },
   failed: {
-    key: "state.failed",
+    label: "failed",
     items: ["save", "saveError", "refresh", "retry", "cancel"],
   },
   conflict: {
-    key: "state.conflict",
+    label: "conflict",
     unreadKey: "state.refreshing",
     items: ["save", "saveError", "refresh", "takeServer", "overwrite"],
   },
   unknown: {
-    key: "state.unknown",
+    label: "unknown",
     items: ["save", "saveError", "refresh", "dismiss"],
   },
   purged: { bare: true, items: ["reload"] },
