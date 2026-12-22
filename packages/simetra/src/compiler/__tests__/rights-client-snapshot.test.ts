@@ -64,7 +64,7 @@ describe("rights_client_snapshot", () => {
   })
 
   it("grants EXECUTE only to the user and command roles and revokes the rest", () => {
-    const roles = PROVIDER_API_ROLES.postgres
+    const roles = PROVIDER_API_ROLES
     expect(
       snapshotUnits(model)
         .filter((u) => u.class === "grant")

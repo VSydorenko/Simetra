@@ -39,13 +39,13 @@ const FUNCTIONS = "sql/public/fns.functions.json"
 
 interface Spec {
   check: Check
-  /** Викликачі декларації; за замовчуванням `service`. */
+  /** Викликачі декларації; за замовчуванням порожні. */
   callers?: SqlFunctionDeclaration["callers"]
 }
 
 /**
  * Definer-функція. Запобіжник виклику судить кожну декларацію з `check`
- * (спека §5.2), зокрема лише з викликачем `service`, тож тіло завжди з
+ * (спека §5.2), зокрема без викликачів, тож тіло завжди з
  * доказовим запобіжником першим оператором.
  */
 function definer({ check }: Spec, index: number, withCheck: boolean): string {
@@ -79,7 +79,7 @@ function declare(all: Map<string, string>, specs: Spec[], withCheck: boolean) {
       functions: specs.map(({ check, callers }, index) => ({
         id: uuid(7800 + index),
         function: { name: `f${index}` },
-        callers: callers ?? ["service"],
+        callers: callers ?? [],
         ...(withCheck ? { check } : {}),
       })),
     })
@@ -103,7 +103,9 @@ const units = (specs: Spec[], ...layers: Layer[]) =>
  */
 async function unitsPatched(
   specs: Spec[],
-  patch: (access: AccessContract) => AccessContract,
+  patch: {
+    access?: (access: AccessContract) => AccessContract
+  },
   ...layers: Layer[]
 ) {
   const result = await compile(declare(withRoles(...layers), specs, true))
@@ -133,7 +135,7 @@ async function unitsPatched(
       ]
     }
   )
-  const rebuild = async (access: (a: AccessContract) => AccessContract) =>
+  const rebuild = async ({ access = (a) => a }: typeof patch) =>
     buildRequireUnits({
       declared,
       objects: model.objects,
@@ -142,14 +144,13 @@ async function unitsPatched(
         access: model.contracts.access.map(access),
       },
       physical: model.physical,
-      provider: model.project.database.provider,
       module: model.project.name,
       units: model.sqlUnits.filter((u) => u.generator !== "rightsRequire"),
       parse: await loadSqlParser(),
       plpgsql: await loadPlpgsqlParser(),
     })
   // Перебудова без зміни дає рівно одиниці компіляції: оснастка вірна.
-  expect((await rebuild((a) => a)).map((u) => u.sql)).toEqual(
+  expect((await rebuild({})).map((u) => u.sql)).toEqual(
     model.sqlUnits
       .filter((u) => u.generator === "rightsRequire")
       .map((u) => u.sql)
@@ -424,10 +425,9 @@ describe("rights_require / rights_require_scope generator", () => {
       ).not.toContain("rights_visible_users")
     })
 
-    // Пара лише з викликачами user/command: обидві ролі входять до ролей
+    // Викликачами бувають лише user і command: обидві ролі входять до ролей
     // політики `publicRead`, тож гілка — RLS (умова політики), без предикатів.
-    // Мутація: брати цю гілку й для пари з `service`.
-    it("publicRead read of a user-only pair is the RLS condition, with a service caller it is the predicates", async () => {
+    it("publicRead read is the RLS condition", async () => {
       const publicRead = { [TASK_FILE]: { publicRead: "authenticated" } }
       const userOnly = await units(
         [
@@ -445,25 +445,11 @@ describe("rights_require / rights_require_scope generator", () => {
       ).toBe(
         "EXISTS (SELECT 1 FROM public.task r WHERE r.id = p_row AND ((SELECT simetra.current_user_id()) IS NOT NULL))"
       )
-      // Один `service` у парі: предикати для всієї пари, і user-декларації.
-      const mixed = await units(
-        [
-          { ...task("read"), callers: ["user"] },
-          { ...task("read"), callers: ["service"] },
-        ],
-        publicRead
-      )
-      expect(
-        branches(functionOf(mixed, "rights_require")).get("task/read")
-      ).toBe(
-        "EXISTS (SELECT 1 FROM public.task r WHERE r.id = p_row AND ((r.org_id = ANY (ARRAY(SELECT simetra.rights_any('read', 'task'))))))"
-      )
     })
 
-    // Р-D1-5: умовний `publicRead` — RLS пари user/command: опублікований
-    // рядок (умова `<t>_public_read`) OR межа тенанта з правом `read`; пара з
-    // `service` — лише права з межею, як об'єкт без `publicRead`.
-    it("conditional publicRead read of a user-only pair is the published row or the tenant boundary with the rights", async () => {
+    // Р-D1-5: умовний `publicRead` — RLS: опублікований рядок (умова
+    // `<t>_public_read`) OR межа тенанта з правом `read`.
+    it("conditional publicRead read is the published row or the tenant boundary with the rights", async () => {
       const plain = await units([task("read")])
       const rightsBranch = branches(functionOf(plain, "rights_require")).get(
         "task/read"
@@ -477,7 +463,7 @@ describe("rights_require / rights_require_scope generator", () => {
           { ...task("read"), callers: ["user", "command"] },
           { ...task("update"), callers: ["user"] },
         ],
-        publishedTask,
+        { access: publishedTask },
         publicRead
       )
       expect(
@@ -489,14 +475,6 @@ describe("rights_require / rights_require_scope generator", () => {
       expect(
         branches(functionOf(userOnly, "rights_require")).get("task/update")
       ).toContain(`AND ${TENANT_ROW} AND (`)
-      const service = await unitsPatched(
-        [task("read")],
-        publishedTask,
-        publicRead
-      )
-      expect(
-        branches(functionOf(service, "rights_require")).get("task/read")
-      ).toBe(rightsBranch)
     })
 
     // Межі тенанта читання `publicRead` не має (політики `scope_read` нема), а

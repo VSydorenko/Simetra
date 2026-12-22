@@ -487,7 +487,6 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
       scopeKinds: domain.scopeKinds,
       physical: domain.physical,
       attributeCase: domain.project.naming.attributeCase,
-      provider: domain.project.database.provider,
       pinReader: hasPinReader(domain.project),
       module: "test",
       units: domain.sqlUnits.filter((u) => u.generator !== "catalogCommand"),
@@ -917,7 +916,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
         "public.ticket_save(jsonb, bigint, jsonb)",
         "public.ticket_mark_deletion(uuid, bigint, boolean)",
       ]
-        .flatMap((fn) => executeGrants(fn, ["command"], "postgres"))
+        .flatMap((fn) => executeGrants(fn, ["command"]))
         .map((sql) => JSON.stringify(tree(sql)))
         .sort()
     )
@@ -1356,11 +1355,9 @@ describe("<membership>_simetra_member_check", () => {
           .map((u) => JSON.stringify(u.tree))
           .sort()
       ).toEqual(
-        executeGrants(
-          `public.${table}_simetra_member_check(jsonb, uuid)`,
-          ["command"],
-          "postgres"
-        )
+        executeGrants(`public.${table}_simetra_member_check(jsonb, uuid)`, [
+          "command",
+        ])
           .map((sql) => JSON.stringify(tree(sql)))
           .sort()
       )

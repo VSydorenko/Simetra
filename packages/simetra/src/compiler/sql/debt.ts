@@ -6,6 +6,7 @@ import {
   PROVIDER_API_ROLES,
   PROVIDER_LOGIN_ROLES,
   PROVIDER_OWNER_ROLES,
+  SUPABASE_NAMES,
   SQL_DEBT_FILE,
   type Project,
 } from "simetra/model"
@@ -106,7 +107,6 @@ export function debtPredicate(
   const writing = new Set(
     writePaths(units, {
       kind: kindTables,
-      provider: project?.database.provider,
       parse,
       plpgsql,
     }).map((path) => path.unit)
@@ -127,15 +127,19 @@ export function debtPredicate(
     )
 }
 
-/** Ролі платформи й провайдера: їх грант на таблицю — не оголошення. */
-const NON_EXTERNAL_ROLES: ReadonlySet<string> = new Set([
+/**
+ * Ролі платформи, провайдера й Supabase: їх грант на таблицю — не оголошення.
+ * Гранти ролям Supabase несе прийнятий SQL, і вони лишаються боргом.
+ */
+const NON_EXTERNAL_ROLES: ReadonlySet<string> = new Set<string>([
   ...Object.values(PLATFORM_ROLES),
   ...Object.values(PLATFORM_LOGIN_ROLES),
-  ...Object.values(PROVIDER_API_ROLES).flatMap((roles) =>
-    Object.values(roles).filter((name) => name !== null)
-  ),
-  ...Object.values(PROVIDER_LOGIN_ROLES).flat(),
-  ...Object.values(PROVIDER_OWNER_ROLES),
+  ...Object.values(PROVIDER_API_ROLES),
+  ...PROVIDER_LOGIN_ROLES,
+  PROVIDER_OWNER_ROLES,
+  ...SUPABASE_NAMES.apiRoles,
+  ...SUPABASE_NAMES.loginRoles,
+  SUPABASE_NAMES.ownerRole,
 ])
 
 /**

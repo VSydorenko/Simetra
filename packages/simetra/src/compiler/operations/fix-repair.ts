@@ -1,18 +1,13 @@
 import {
   PROVIDER_API_ROLES,
-  PROVIDER_OWNER_ROLES,
   formatSqlFunctionsFile,
   quoteIdent,
   sqlFunctionsFileSchema,
-  type DatabaseProvider,
 } from "simetra/model"
 import { verbatimUnits } from "../compile"
 import { metadataRights, readFiles } from "../pipeline"
 import type { Diagnostic } from "../diagnostics"
-import {
-  PROVIDER_DEFAULT_PRIVILEGE_SCHEMAS,
-  checkedContract,
-} from "../sql/declarations"
+import { checkedContract } from "../sql/declarations"
 import { guardFunctionOf, guardInsertionPoint } from "../sql/guard-of"
 import { qualifiedName } from "../sql/identity"
 import { loadSqlParser } from "../sql/parse"
@@ -245,28 +240,20 @@ interface AdpItem {
 
 /**
  * (д) Вирізає цілу інструкцію `ALTER DEFAULT PRIVILEGES … ON FUNCTIONS`,
- * яку позначив `sql.default-privileges-execute` (§5.6 (д)). Лишає: інструкцію
- * власника провайдера в керованій схемі з пресетом серед отримувачів (її
- * вирізання зняло б і пресет) та глобальну, що має отримувача поза `PUBLIC` і
- * ролями API: плану її не відкликати, тож вирізання лишило б право в базі.
+ * яку позначив `sql.default-privileges-execute` (§5.6 (д)). Лишає
+ * глобальну, що має отримувача поза `PUBLIC` і ролями API: плану її не
+ * відкликати, тож вирізання лишило б право в базі.
  */
 export async function cutDefaultPrivileges(
   files: Map<string, string>,
-  flagged: readonly Diagnostic[],
-  provider: DatabaseProvider
+  flagged: readonly Diagnostic[]
 ): Promise<Map<string, string>> {
   const targets = flagged.filter(
     (d) => d.code === "sql.default-privileges-execute"
   )
   if (targets.length === 0) return files
   const units = await verbatimUnits(files)
-  const owner = PROVIDER_OWNER_ROLES[provider]
-  const api = new Set(
-    Object.values(PROVIDER_API_ROLES[provider]).filter(
-      (r): r is string => typeof r === "string"
-    )
-  )
-  const managed = PROVIDER_DEFAULT_PRIVILEGE_SCHEMAS[provider]
+  const api = new Set<string>(Object.values(PROVIDER_API_ROLES))
   const edits = new Map<string, TextEdit[]>()
   for (const d of targets) {
     const unit = units.find(
@@ -285,25 +272,7 @@ export async function cutDefaultPrivileges(
         e?.defname === name ? (e.arg?.List?.items ?? []) : []
       )
     const schemas = items("schemas").map((i) => i.String?.sval ?? "")
-    const roles = items("roles").map((i) =>
-      i.RoleSpec?.roletype === "ROLESPEC_CSTRING"
-        ? (i.RoleSpec.rolename ?? "")
-        : ""
-    )
     const grantees = stmt.action?.grantees ?? []
-    const isPreset = (spec: { roletype?: string; rolename?: string }) =>
-      spec.roletype === "ROLESPEC_CSTRING" &&
-      (spec.rolename === owner || api.has(spec.rolename ?? ""))
-    if (
-      schemas.length > 0 &&
-      schemas.some((s) => managed.includes(s)) &&
-      roles.every((r) => r === owner) &&
-      grantees.some(
-        ({ RoleSpec: spec }) => spec !== undefined && isPreset(spec)
-      )
-    ) {
-      continue
-    }
     if (
       schemas.length === 0 &&
       !grantees.every(

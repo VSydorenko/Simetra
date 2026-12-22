@@ -2,7 +2,6 @@ import {
   PLATFORM_SCHEMA,
   RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME,
   RIGHTS_DIMENSION_VALUES_MAX,
-  type DatabaseProvider,
   type PhysicalSnapshot,
 } from "simetra/model"
 import { scopeKindSets } from "../access-units"
@@ -24,7 +23,6 @@ export interface ClientSnapshotInput {
     "access" | "rights" | "roles" | "users" | "membershipSources"
   >
   physical: PhysicalSnapshot
-  provider: DatabaseProvider
   module: string
   /** Одиниці інших генераторів: функції, які кличе тіло, — ребра `requires`. */
   units: readonly Pick<SqlUnit, "class" | "identity">[]
@@ -59,8 +57,8 @@ const RIGHTS_FIELDS = [
 export function buildClientSnapshotUnits(
   input: ClientSnapshotInput
 ): SqlUnit[] {
-  const { contracts, provider } = input
-  if (!hasRightsFunctions(contracts, provider)) return []
+  const { contracts } = input
+  if (!hasRightsFunctions(contracts)) return []
   const unit = (sql: string, requires?: SqlUnit["requires"]): SqlUnit => ({
     ...generatedUnit(sql, PLATFORM_SCHEMA, input.parse),
     module: input.module,
@@ -73,7 +71,7 @@ export function buildClientSnapshotUnits(
     unit(sql, bodyRequires(sql, input)),
     // `PUBLIC` дав би будь-якій ролі з `USAGE` на `simetra` факти прав
     // викликача; `EXECUTE` — роль запиту користувача й роль команд.
-    ...executeGrants(signature, ["user", "command"], provider).map((grant) =>
+    ...executeGrants(signature, ["user", "command"]).map((grant) =>
       unit(grant)
     ),
   ].sort((a, b) => compareStrings(a.identity, b.identity))

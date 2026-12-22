@@ -50,7 +50,6 @@ function locatedUnits(model: CompiledModel): VerbatimUnit[] {
  * `CustomTable`, тож «таблиці виду» для нього — самі вони.
  */
 function promotedPaths(
-  model: CompiledModel,
   units: readonly VerbatimUnit[],
   tables: readonly QualifiedTable[],
   parse: SqlParser,
@@ -58,7 +57,6 @@ function promotedPaths(
 ): WritePath[] {
   return writePaths(units, {
     kind: qualifiedKindTables(tables),
-    provider: model.project.database.provider,
     parse,
     plpgsql,
   })
@@ -83,14 +81,9 @@ export function writePathProblems(
   plpgsql: PlpgsqlParser
 ): Diagnostic[] {
   const unit = new Set(tables.map((t) => key(t.schema, t.name)))
-  const roles = new Set([
-    PUBLIC,
-    ...Object.values(
-      PROVIDER_API_ROLES[model.project.database.provider]
-    ).filter((role): role is string => role !== null),
-  ])
+  const roles = new Set([PUBLIC, ...Object.values(PROVIDER_API_ROLES)])
   const located = locatedUnits(model)
-  const paths = promotedPaths(model, located, tables, parse, plpgsql)
+  const paths = promotedPaths(located, tables, parse, plpgsql)
   const adp = defaultPrivilegeTables(
     defaultPrivilegeFacts(located),
     roles,
@@ -164,24 +157,18 @@ export function debtWritesProblems(
 ): Diagnostic[] {
   const unit = new Set(tables.map((t) => key(t.schema, t.name)))
   const located = locatedUnits(model)
-  return promotedPaths(model, located, tables, parse, plpgsql).flatMap(
-    (path) =>
-      path.form === "functionBody" && unit.has(path.target)
-        ? [
-            diagnostic("promote.debt-writes-table", path.unit.file, "", {
-              identity: path.unit.identity,
-              table: path.target,
-              statement: path.statement ?? "",
-              line: path.unit.line,
-            }),
-          ]
-        : []
+  return promotedPaths(located, tables, parse, plpgsql).flatMap((path) =>
+    path.form === "functionBody" && unit.has(path.target)
+      ? [
+          diagnostic("promote.debt-writes-table", path.unit.file, "", {
+            identity: path.unit.identity,
+            table: path.target,
+            statement: path.statement ?? "",
+            line: path.unit.line,
+          }),
+        ]
+      : []
   )
-}
-
-/** Таблиця користувачів провайдера бази проєкту (§9.10). */
-export function providerUsersTable(model: CompiledModel): QualifiedTable {
-  return PROVIDER_IDENTITY_SOURCES[model.project.database.provider].table
 }
 
 /**
@@ -195,7 +182,7 @@ export function providerUserProblems(
   model: CompiledModel,
   promoted: readonly PromotedTable[]
 ): Diagnostic[] {
-  const users = providerUsersTable(model)
+  const users = PROVIDER_IDENTITY_SOURCES.table
   const problems: Diagnostic[] = []
   for (const { object, table, columns } of promoted) {
     const scopeKind = model.project.scopeKinds.find(
@@ -232,11 +219,10 @@ export function providerUserProblems(
 
 /** FK на таблицю користувачів провайдера: його судить гейт, а не файл виду. */
 export function referencesProviderUsers(
-  model: CompiledModel,
   references: { external: { schema: string; table: string } } | MetadataRef
 ): boolean {
   if (!("external" in references)) return false
-  const users = providerUsersTable(model)
+  const users = PROVIDER_IDENTITY_SOURCES.table
   return (
     references.external.schema === users.schema &&
     references.external.table === users.name

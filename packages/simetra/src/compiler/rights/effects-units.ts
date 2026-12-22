@@ -6,7 +6,6 @@ import {
   standardLogicalName,
   userPlatformColumns,
   type AttributeCase,
-  type DatabaseProvider,
   type Dml,
   type PhysicalSnapshot,
   type PhysicalTable,
@@ -94,11 +93,10 @@ export function buildEffectsUnits(
   >[],
   physical: PhysicalSnapshot,
   attributeCase: AttributeCase,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
-  if (!hasRightsFunctions(contracts, provider)) return []
+  if (!hasRightsFunctions(contracts)) return []
   const rightsById = new Map(contracts.rights.map((c) => [c.objectId, c]))
   const current: CreationNode = {
     type: "unit",
@@ -124,7 +122,7 @@ export function buildEffectsUnits(
       : {
           users: contracts.users,
           factTable: hasServiceUsersTable(physical),
-          maintenance: maintenanceSql(provider),
+          maintenance: maintenanceSql(),
         }
   const globalAssignments = new Set(
     contracts.rightsCatalogs
@@ -231,9 +229,7 @@ export function buildEffectsUnits(
     // гучну помилку замість тихого «власника немає».
     units.push(
       unit(definerTrigger(fn, body, { rowSecurity: "off" }), requires),
-      ...executeGrants(`${relation(fn)}()`, [], provider).map((sql) =>
-        unit(sql)
-      ),
+      ...executeGrants(`${relation(fn)}()`, []).map((sql) => unit(sql)),
       ...(content === undefined
         ? [
             unit(

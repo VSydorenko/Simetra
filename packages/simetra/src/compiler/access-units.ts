@@ -13,7 +13,6 @@ import {
   tabularParentColumn,
   toSnakeCase,
   type AttributeCase,
-  type DatabaseProvider,
   type Dml,
   type GrantPurpose,
   type ObjectTable,
@@ -528,26 +527,23 @@ export function tableReaders(
 export function tableGrants(
   table: QualifiedName,
   readers: readonly GrantPurpose[],
-  provider: DatabaseProvider,
   command?: AccessContract["command"],
   guestColumns?: readonly string[]
 ): string[] {
-  const apiRoles = PROVIDER_API_ROLES[provider]
+  const apiRoles = PROVIDER_API_ROLES
   const target = `TABLE ${qualified(table)}`
   const commandRole = quoteIdent(PLATFORM_ROLES.command)
   const columns = (names: readonly string[]) =>
     names.map((name) => quoteIdent(name)).join(", ")
   return [
     `REVOKE ALL ON ${target} FROM PUBLIC;`,
-    ...Object.values(apiRoles)
-      .filter((role): role is string => role !== null)
-      .map((role) => `REVOKE ALL ON ${target} FROM ${quoteIdent(role)};`),
-    ...readers.flatMap((purpose) => {
-      const role = grantRole(purpose, provider)
-      return role === null
-        ? []
-        : [`GRANT SELECT ON ${target} TO ${quoteIdent(role)};`]
-    }),
+    ...Object.values(apiRoles).map(
+      (role) => `REVOKE ALL ON ${target} FROM ${quoteIdent(role)};`
+    ),
+    ...readers.map(
+      (purpose) =>
+        `GRANT SELECT ON ${target} TO ${quoteIdent(grantRole(purpose))};`
+    ),
     ...(guestColumns === undefined
       ? []
       : [
@@ -622,9 +618,6 @@ export function isSignalObject(
       Contracts,
       "access" | "roles" | "users" | "membership" | "membershipSources"
     >
-    project: {
-      database: Pick<CompiledModel["project"]["database"], "provider">
-    }
   },
   objectId: string
 ): boolean {
@@ -647,10 +640,7 @@ export function isSignalObject(
     main.columns.find((c) => c.name === key[0])?.type === "uuid"
   return signalObject(
     keyIsSingleUuid,
-    readBoundaries(
-      contract,
-      hasVisibleUsers(model.contracts, model.project.database.provider)
-    )
+    readBoundaries(contract, hasVisibleUsers(model.contracts))
   )
 }
 
@@ -695,8 +685,7 @@ export type AccessPolicyContracts = Pick<
 /**
  * Гранти й політики кожної таблиці виду — згенеровані одиниці без файлу, як
  * функції членства. Користувач читає таблицю завжди (рядки обмежують
- * політики), гість — лише з `publicRead: anon`; сервісна роль гранту не
- * отримує (спека промоції §8 «Сервісна роль»).
+ * політики), гість — лише з `publicRead: anon`.
  *
  * Політики (спека прав §5.2): межа тенанта — `RESTRICTIVE` на читання й
  * кожну команду запису; межа «Користувачів» — `RESTRICTIVE` на читання;
@@ -712,15 +701,14 @@ export function buildAccessUnits(
   access: readonly AccessContract[],
   contracts: AccessPolicyContracts,
   physical: PhysicalSnapshot,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
-  const apiRoles = PROVIDER_API_ROLES[provider]
+  const apiRoles = PROVIDER_API_ROLES
   const bounded = [apiRoles.user, PLATFORM_ROLES.command]
-  const rightsOn = hasRightsFunctions(contracts, provider)
-  const visibleUsers = hasVisibleUsers(contracts, provider)
-  const sessionUser = hasSessionUser(contracts, provider)
+  const rightsOn = hasRightsFunctions(contracts)
+  const visibleUsers = hasVisibleUsers(contracts)
+  const sessionUser = hasSessionUser(contracts)
   const rightsById = new Map(contracts.rights.map((c) => [c.objectId, c]))
   const policyLabel = rightsPolicyLabel(contracts)
   return access
@@ -876,7 +864,6 @@ export function buildAccessUnits(
         ...tableGrants(
           table,
           readers,
-          provider,
           contract.command,
           contract.publishedRead?.guestColumns
         ),

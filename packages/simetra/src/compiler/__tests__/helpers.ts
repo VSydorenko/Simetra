@@ -120,7 +120,6 @@ function freshId(): string {
 export function project(overrides: Record<string, unknown> = {}) {
   return {
     name: "TestApp",
-    database: { provider: "postgres" },
     ...overrides,
   }
 }
@@ -134,7 +133,6 @@ export const STUB_RUNTIME_CATALOG: RuntimeCatalog = {
   platformVersion: PLATFORM_VERSION,
   snapshotHash: "stub",
   scopeKinds: false,
-  provider: "postgres",
   objects: [],
 }
 
@@ -392,7 +390,6 @@ function scopeCarrierForeignKey(scope: string, column: string) {
  */
 export function scopedProject(): {
   name: string
-  database: { provider: string }
   scopeKinds: Record<string, unknown>[]
 } {
   return project({
@@ -416,7 +413,6 @@ export function scopedProject(): {
     ],
   }) as {
     name: string
-    database: { provider: string }
     scopeKinds: Record<string, unknown>[]
   }
 }

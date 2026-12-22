@@ -2,7 +2,6 @@ import {
   PLATFORM_SCHEMA,
   acceptInvitationAction,
   quoteIdent,
-  type DatabaseProvider,
 } from "simetra/model"
 import { qualified, type Contracts } from "../contracts"
 import type { CompiledScopeKind } from "../compile"
@@ -43,13 +42,12 @@ export function buildInvitationUnits(
     "membership" | "rights" | "roles" | "users" | "membershipSources"
   >,
   scopeKinds: readonly Pick<CompiledScopeKind, "id" | "invitations">[],
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
   // Без функцій прав немає ні контексту команди, ні поточного користувача,
   // на які спирається тіло, — як у тригера ефектів.
-  if (!hasRightsFunctions(contracts, provider)) return []
+  if (!hasRightsFunctions(contracts)) return []
   const units: SqlUnit[] = []
   for (const kind of scopeKinds) {
     if (kind.invitations === undefined) continue
@@ -120,9 +118,7 @@ export function buildInvitationUnits(
     const execute = `FOR EACH ROW EXECUTE FUNCTION ${qualified(fn)}();`
     units.push(
       unit(definerTrigger(fn, body), requires),
-      ...executeGrants(`${qualified(fn)}()`, [], provider).map((sql) =>
-        unit(sql)
-      ),
+      ...executeGrants(`${qualified(fn)}()`, []).map((sql) => unit(sql)),
       unit(
         `CREATE TRIGGER ${q(names.delete)} AFTER DELETE ON ${qualified(table)} ${execute}`
       ),

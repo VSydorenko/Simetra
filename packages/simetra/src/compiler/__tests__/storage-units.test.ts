@@ -310,7 +310,7 @@ describe("application SQL leaves the storage alone (invariant 7)", () => {
   })
 
   it("simetra_files is no grant purpose: nobody calls it, a verbatim grant on a storage function is refused", async () => {
-    expect(callersOfRole("simetra_files", "postgres")).toBeUndefined()
+    expect(callersOfRole("simetra_files")).toBeUndefined()
     for (const role of ["simetra_files", "simetra_command"]) {
       const result = await compiledWith(
         `GRANT EXECUTE ON FUNCTION simetra.file_attach(uuid, uuid, bigint, text) TO ${role};`

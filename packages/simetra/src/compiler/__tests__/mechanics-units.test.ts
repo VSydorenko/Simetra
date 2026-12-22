@@ -104,7 +104,7 @@ describe("buildMechanicsUnits", () => {
         .filter((u) => u.class === "grant" && u.sql.includes("FUNCTION"))
         .map((u) => u.sql)
         .sort()
-    ).toEqual(executeGrants("simetra.touch()", [], "postgres").sort())
+    ).toEqual(executeGrants("simetra.touch()", []).sort())
     const triggers = units.filter((u) => u.class === "trigger")
     expect(triggers.map((u) => u.identity)).toEqual([
       "trigger:public.item.item_simetra_touch",
@@ -163,35 +163,26 @@ describe("buildMechanicsUnits", () => {
   })
 
   it("without mechanics tables only the sequence and its revokes remain", () => {
-    const units = buildMechanicsUnits(
-      snapshot([]),
-      "camelCase",
-      "postgres",
-      "app",
-      parse
-    )
+    const units = buildMechanicsUnits(snapshot([]), "camelCase", "app", parse)
     const sequence = units.find((u) => u.class === "sequence")!
     expect(sequence.identity).toBe("sequence:simetra.row_version")
     expect(sequence.sql).toBe(
       "CREATE SEQUENCE simetra.row_version AS bigint MINVALUE 1 NO CYCLE CACHE 1;"
     )
     expect(units.filter((u) => u.class === "grant").map((u) => u.sql)).toEqual(
-      expect.arrayContaining(sequenceRevokes(ROW_VERSION_SEQUENCE, "postgres"))
+      expect.arrayContaining(sequenceRevokes(ROW_VERSION_SEQUENCE))
     )
-    expect(units).toHaveLength(
-      1 + sequenceRevokes(ROW_VERSION_SEQUENCE, "postgres").length
-    )
+    expect(units).toHaveLength(1 + sequenceRevokes(ROW_VERSION_SEQUENCE).length)
     for (const unit of units) expect(unit.generator).toBe("mechanics")
   })
 
   it("the sequence revokes cover PUBLIC and every API role", () => {
-    const revokes = sequenceRevokes(ROW_VERSION_SEQUENCE, "postgres")
+    const revokes = sequenceRevokes(ROW_VERSION_SEQUENCE)
     expect(revokes[0]).toBe(
       "REVOKE ALL ON SEQUENCE simetra.row_version FROM PUBLIC;"
     )
-    // Профіль без ролі за призначенням (`null`) нічого не відкликає
     expect(revokes.some((sql) => /\bFROM null;/.test(sql))).toBe(false)
-    for (const role of Object.values(PROVIDER_API_ROLES.postgres))
+    for (const role of Object.values(PROVIDER_API_ROLES))
       if (typeof role === "string")
         expect(revokes).toContain(
           `REVOKE ALL ON SEQUENCE simetra.row_version FROM "${role}";`.replace(
@@ -228,7 +219,6 @@ describe("buildMechanicsUnits", () => {
       buildMechanicsUnits(
         snapshot([table("item", ["updatedAt"])]),
         "camelCase",
-        "postgres",
         "app",
         parse
       )
@@ -243,7 +233,6 @@ describe("buildMechanicsUnits", () => {
     const units = buildMechanicsUnits(
       snapshot([table(name, ["updatedAt", "version"])]),
       "camelCase",
-      "postgres",
       "app",
       parse
     )

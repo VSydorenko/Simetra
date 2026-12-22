@@ -644,7 +644,7 @@ describe("fixFiles: sql.generated-grant", () => {
             {
               id: uuid(9311),
               function: { name: "svc" },
-              callers: ["service"],
+              callers: [],
             },
           ],
         }),
@@ -1033,7 +1033,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
     }
 
     it("removes the declaration the forms cover with the same callers", async () => {
-      const files = teamFiles(["user", "command", "service"])
+      const files = teamFiles(["user", "command"])
       expect(errorCodes(await compile(files, { repair: true }))).toContain(
         "sql.declaration-platform-form"
       )
@@ -1045,7 +1045,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
     })
 
     it("does not write a form wider than the declaration and reports the warning", async () => {
-      const files = teamFiles(["service"])
+      const files = teamFiles([])
       const result = await fixFiles(files, options())
       expect(result.changes.map((c) => c.path)).not.toContain(TEAM_FUNCTIONS)
       expect(errorCodes(result)).toContain("sql.declaration-platform-form")
@@ -1130,12 +1130,12 @@ describe("fixFiles: function declarations (repair mode)", () => {
             {
               id: uuid(9413),
               function: { name: "team_ids" },
-              callers: ["service"],
+              callers: [],
             },
             {
               id: uuid(9414),
               function: { name: "org_ids" },
-              callers: ["user", "command", "service"],
+              callers: ["user", "command"],
             },
           ],
         }),
@@ -1165,10 +1165,10 @@ describe("fixFiles: function declarations (repair mode)", () => {
   describe("(д) ALTER DEFAULT PRIVILEGES", () => {
     const ADP_FILE = "sql/app/adp.sql"
     const FNS = "sql/public/fns.sql"
-    const base = (adp: string, own = project()) =>
+    const base = (adp: string) =>
       acceptDebt(
         metaFiles({
-          "project.meta.json": own,
+          "project.meta.json": project(),
           "catalogs/Item/Item.meta.json": catalog("Item"),
           // Недекларована definer-функція лишає помилку класу, тож результат
           // пишеться як ремонт, а не як чистий.
@@ -1177,8 +1177,8 @@ describe("fixFiles: function declarations (repair mode)", () => {
           [ADP_FILE]: adp,
         })
       )
-    const run = async (adp: string, own = project()) => {
-      const files = await base(adp, own)
+    const run = async (adp: string) => {
+      const files = await base(adp)
       const result = await fixFiles(files, options())
       return { files, result, after: applyChanges(files, result.changes) }
     }
@@ -1217,34 +1217,6 @@ describe("fixFiles: function declarations (repair mode)", () => {
       expect(adpErrors(await compile(files, { repair: true }))).toHaveLength(1)
       expect(adpErrors(result)).toEqual([])
       expect(after.has(ADP_FILE)).toBe(false)
-    })
-
-    // Виняток пресету Supabase: зникає разом із профілем (#1003, частина В).
-    const SUPABASE = project({ database: { provider: "supabase" } })
-
-    it("leaves the provider owner's statement in the managed schema with the preset", async () => {
-      const preset =
-        "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, PUBLIC;\n"
-      const { result, after } = await run(preset, SUPABASE)
-      // Змішаний отримувач (PUBLIC) — помилка лишається людині, текст без змін.
-      expect(adpErrors(result)).toHaveLength(1)
-      expect(after.get(ADP_FILE)).toBe(preset)
-    })
-
-    it("leaves the provider owner's statement over several schemas when one is managed", async () => {
-      const multi =
-        "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public, app GRANT EXECUTE ON FUNCTIONS TO anon, PUBLIC;\n"
-      const { result, after } = await run(multi, SUPABASE)
-      expect(adpErrors(result)).toHaveLength(1)
-      expect(after.get(ADP_FILE)).toBe(multi)
-    })
-
-    it("leaves the provider owner's statement in public with API-role grantees only", async () => {
-      const preset =
-        "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;\n"
-      const { result, after } = await run(preset, SUPABASE)
-      expect(adpErrors(result)).toEqual([])
-      expect(after.get(ADP_FILE)).toBe(preset)
     })
 
     it("cuts an ADP of a CRLF file next to a table ADP", async () => {

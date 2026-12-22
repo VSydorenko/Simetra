@@ -256,7 +256,6 @@ describe("rights ownership", () => {
     const files = metaFiles({
       "project.meta.json": {
         name: "Single",
-        database: { provider: "postgres" },
       },
       [USERS_FILE]: {
         id: uuid(6101),

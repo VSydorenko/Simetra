@@ -98,7 +98,7 @@ describe("publicRead grantees", () => {
     })
     const result = await compile(metaFiles(entries))
     expectClean(result, { allow: ["rights.scope-kind-unread"] })
-    const roles = PROVIDER_API_ROLES.postgres
+    const roles = PROVIDER_API_ROLES
     const grantees = [
       ...new Set(
         result.model!.contracts.access.flatMap(({ publicRead }) =>

@@ -662,7 +662,7 @@ describe("promotion and verbatim policies", () => {
 // запису й посилання на функції»): подання, гранти, типові привілеї, тригер і
 // політика на джерелі ідентичностей, зміна послідовності платформи. Кожен
 // рядок — один шлях перелічувача `writePaths`.
-const API = PROVIDER_API_ROLES.postgres
+const API = PROVIDER_API_ROLES
 const COMMAND = PLATFORM_ROLES.command
 const FROM_API = `${API.user}, ${API.anonymous}`
 const IDENTITY = "better_auth.user"
@@ -960,7 +960,7 @@ describe("sql.kind-table-verbatim: a grant of the write (І6, І19)", () => {
     { name: "a REVOKE", sql: `REVOKE INSERT ON ${IDENTITY} FROM ${COMMAND};` },
     {
       name: "the owner of the provider",
-      sql: `GRANT INSERT ON ${IDENTITY} TO ${PROVIDER_OWNER_ROLES.postgres};`,
+      sql: `GRANT INSERT ON ${IDENTITY} TO ${PROVIDER_OWNER_ROLES};`,
     },
     {
       name: "a table that is not a kind table",
@@ -1009,7 +1009,7 @@ describe("sql.kind-table-verbatim: a grant of the write (І6, І19)", () => {
 })
 
 describe("sql.kind-table-verbatim: default privileges of the application (І15–І16)", () => {
-  const OWNER = PROVIDER_OWNER_ROLES.postgres
+  const OWNER = PROVIDER_OWNER_ROLES
   it.each([
     {
       name: "global, TABLES, an API role",
@@ -1356,18 +1356,17 @@ describe("the derived ACL leaves an API role only what the generator lists (І22
     )
 
   it("table of a kind", () => {
-    const sql = tableGrants(
-      { schema: "public", name: "t" },
-      ["user", "command"],
-      "postgres"
-    )
+    const sql = tableGrants({ schema: "public", name: "t" }, [
+      "user",
+      "command",
+    ])
     expect(
       revokes(sql, "TABLE public.t", roles).every((s) => s !== undefined)
     ).toBe(true)
   })
 
   it("generated function without callers", () => {
-    const sql = executeGrants("public.f()", [], "postgres")
+    const sql = executeGrants("public.f()", [])
     expect(
       revokes(sql, "FUNCTION public.f()", roles).every((s) => s !== undefined)
     ).toBe(true)
@@ -1376,7 +1375,7 @@ describe("the derived ACL leaves an API role only what the generator lists (І22
 
   it("generated function with a caller keeps only that role", () => {
     const user = API.user
-    const sql = executeGrants("public.f()", ["user"], "postgres")
+    const sql = executeGrants("public.f()", ["user"])
     expect(sql.filter((s) => s.startsWith("GRANT"))).toEqual([
       `GRANT EXECUTE ON FUNCTION public.f() TO ${quoteIdent(user)};`,
     ])
@@ -1384,7 +1383,7 @@ describe("the derived ACL leaves an API role only what the generator lists (І22
   })
 
   it("sequence of the platform", () => {
-    const sql = sequenceRevokes(ROW_VERSION_SEQUENCE, "postgres")
+    const sql = sequenceRevokes(ROW_VERSION_SEQUENCE)
     expect(
       revokes(sql, "SEQUENCE simetra.row_version", roles).every(
         (s) => s !== undefined

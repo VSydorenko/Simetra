@@ -18,7 +18,6 @@ const PRINCIPALS = { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 }
 
 const project = (withPrincipals: boolean): Layer => ({
   [PROJECT_FILE]: {
-    database: { provider: "postgres" },
     ...(withPrincipals ? { principals: PRINCIPALS } : {}),
   },
 })

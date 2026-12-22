@@ -6,7 +6,6 @@ import {
   SIGNAL_PAYLOAD_MAX_BYTES,
   makeObjectName,
   quoteIdent,
-  type DatabaseProvider,
   type PhysicalTable,
 } from "simetra/model"
 import { qualified, type QualifiedName } from "../contracts"
@@ -154,11 +153,7 @@ export function signalOutboxTable(): PhysicalTable {
  * — без `EXECUTE` для `PUBLIC` і ролей API: тригер спрацьовує без права
  * виконання, а `prune` кличе власник.
  */
-export function outboxUnits(
-  module: string,
-  provider: DatabaseProvider,
-  parse: SqlParser
-): SqlUnit[] {
+export function outboxUnits(module: string, parse: SqlParser): SqlUnit[] {
   const unit = (sql: string, requires?: SqlUnit["requires"]): SqlUnit => ({
     ...generatedUnit(sql, SIGNAL_OUTBOX.schema, parse),
     module,
@@ -168,9 +163,7 @@ export function outboxUnits(
   const table = `TABLE ${TABLE}`
   const command = quoteIdent(PLATFORM_ROLES.command)
   const consumer = quoteIdent(PLATFORM_ROLES.signalConsumer)
-  const apiRoles = Object.values(PROVIDER_API_ROLES[provider]).filter(
-    (role): role is string => typeof role === "string"
-  )
+  const apiRoles = Object.values(PROVIDER_API_ROLES)
   const functions = [
     {
       signature: `${qualified(STAMP)}()`,
@@ -221,7 +214,7 @@ export function outboxUnits(
   const units: SqlUnit[] = [
     ...functions.flatMap(({ signature, sql, requires }) => [
       unit(sql, requires),
-      ...executeGrants(signature, [], provider).map((grant) => unit(grant)),
+      ...executeGrants(signature, []).map((grant) => unit(grant)),
     ]),
     unit(
       `CREATE TRIGGER ${SIGNAL_OUTBOX_TRIGGERS.stamp} BEFORE INSERT ON ${TABLE} ` +
@@ -235,9 +228,7 @@ export function outboxUnits(
     ...apiRoles.map((role) =>
       unit(`REVOKE ALL ON ${table} FROM ${quoteIdent(role)};`)
     ),
-    ...sequenceRevokes(SIGNAL_OUTBOX_SEQUENCE, provider).map((sql) =>
-      unit(sql)
-    ),
+    ...sequenceRevokes(SIGNAL_OUTBOX_SEQUENCE).map((sql) => unit(sql)),
     unit(`GRANT INSERT (method, payload) ON ${table} TO ${command};`),
     unit(
       `GRANT USAGE ON SCHEMA ${quoteIdent(SIGNAL_OUTBOX.schema)} TO ${consumer};`

@@ -154,8 +154,8 @@ const MCP_SDK_PATTERN = {
 // simetra/model, zod і react; `@tanstack/*` не дозволено ніде в `src/data`
 // (власне ядро даних, без бібліотек рушія). Ядро в `src/data/store` ще й без
 // `react`: його читає і React-міст, і Node-тести. Відносні імпорти пропущено
-// allow-list-ом (`\\.`), а вихід з ярусу й `supabase/…` ловлять окремі
-// патерни: `../x` з `src/data/runtime` — легальний шлях усередині T4, тож
+// allow-list-ом (`\\.`), а вихід з ярусу ловить окремий
+// патерн: `../x` з `src/data/runtime` — легальний шлях усередині T4, тож
 // заборона йде за іменем яруса, а не за самим `..`.
 // `kind`: "store" — ядро без react; "data" — решта `src/data`; "centrifugo" —
 // єдина тека, що імпортує SDK `centrifuge` (необов'язкова peer). Блок
@@ -209,13 +209,6 @@ function dataPurity(kind) {
                       "T4 purity: only src/data/centrifugo imports its own folder; a relative centrifugo/… elsewhere pulls centrifuge into simetra/data (`docs/architecture/realtime.md` «Порт каналу (T0)»).",
                   },
                 ]),
-            {
-              // Прямі форми й обхід через ярус: `../data/supabase`, `../../src/data/supabase`.
-              regex:
-                "^(?:(?:\\./(?:\\.\\./)*|(?:\\.\\./)+)(?:(?:src/)?data/)?supabase(?:/|$))",
-              message:
-                "T4 purity: only src/data/supabase imports its own folder; a relative supabase/… elsewhere pulls @supabase/realtime-js into simetra/data (`docs/architecture/client-data.md` «Шари»).",
-            },
           ],
         },
       ],
@@ -303,7 +296,7 @@ export const purityConfigs = [
   dataPurity("store"),
   dataPurity("centrifugo"),
   {
-    // T4 — контракт, а не реалізація: `simetra/data/supabase` підключає host
+    // T4 — контракт, а не реалізація: `simetra/data/centrifugo` підключає host
     // чи T6, а відносний `../data` вбудував би другу копію T4 в `dist/ui`.
     files: PURITY_FILES("ui"),
     ignores: PURITY_IGNORES,
@@ -317,9 +310,9 @@ export const purityConfigs = [
             MCP_SDK_PATTERN,
             {
               regex:
-                "^(?:centrifuge(?:/|$)|simetra/data/(?:supabase|centrifugo)(?:/|$)|(?:\\./)?(?:\\.\\./)+(?:src/)?data(?:/|$))",
+                "^(?:centrifuge(?:/|$)|simetra/data/centrifugo(?:/|$)|(?:\\./)?(?:\\.\\./)+(?:src/)?data(?:/|$))",
               message:
-                "T5 purity: src/ui does not import simetra/data/supabase, simetra/data/centrifugo, centrifuge or a relative ../data; the transport is wired by the host or T6 (`docs/architecture/client-data.md` «Шари»).",
+                "T5 purity: src/ui does not import simetra/data/centrifugo, centrifuge or a relative ../data; the transport is wired by the host or T6 (`docs/architecture/client-data.md` «Шари»).",
             },
           ],
         },

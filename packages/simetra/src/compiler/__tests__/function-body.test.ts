@@ -1275,27 +1275,25 @@ describe("sql.platform-function-call: guard functions", () => {
       name: "a second target",
       sql: fn(`BEGIN PERFORM ${GUARD}, 1; END`),
     },
-  ])("service-only: $name is not the proven form → error", async ({ sql }) => {
-    const found = calls(
-      (await compiled(sql, { callers: ["service"] })).diagnostics
-    )
+  ])("no callers: $name is not the proven form → error", async ({ sql }) => {
+    const found = calls((await compiled(sql, { callers: [] })).diagnostics)
     expect(found.map((d) => d.params)).toMatchObject([
       { function: "simetra.rights_require" },
     ])
   })
 
-  it("service-only: the exact PERFORM form is allowed", async () => {
+  it("no callers: the exact PERFORM form is allowed", async () => {
     const found = calls(
       (
         await compiled(fn(`BEGIN PERFORM ${GUARD}; END`), {
-          callers: ["service"],
+          callers: [],
         })
       ).diagnostics
     )
     expect(found).toEqual([])
   })
 
-  it("service-only: the scope guard form of a scope check is allowed, the row guard is not", async () => {
+  it("no callers: the scope guard form of a scope check is allowed, the row guard is not", async () => {
     const all = withRoles()
     all.set(
       SQL,
@@ -1308,7 +1306,7 @@ describe("sql.platform-function-call: guard functions", () => {
           {
             id: uuid(7902),
             function: { name: "f" },
-            callers: ["service"],
+            callers: [],
             check: {
               action: "read",
               object: { kind: "Document", name: "Task" },

@@ -12,7 +12,6 @@ import {
   isObjectOrigin,
   isObjectTable,
   type Attribute,
-  type DatabaseProvider,
   type Dml,
   type LocalizedString,
   type NumberPeriodicity,
@@ -1350,7 +1349,7 @@ export function buildContracts(
   elementChecks: ModelStageResult["elementChecks"],
   project: Pick<
     Project,
-    "scopeKinds" | "defaultSchema" | "database" | "primaryDataLanguage"
+    "scopeKinds" | "defaultSchema" | "primaryDataLanguage"
   >,
   access: readonly AccessContract[],
   eventSubscriptions: readonly EventSubscriptionContract[],
@@ -1604,8 +1603,7 @@ function columnsByLogicalName(
 export function subscriptionSourceTables(
   subscription: ParsedObject,
   objects: readonly ParsedObject[],
-  physical: PhysicalSnapshot,
-  provider: DatabaseProvider
+  physical: PhysicalSnapshot
 ): Map<string, SubscriptionSourceTable | undefined> {
   const spec = KIND_REGISTRY[subscription.kind].subscription?.(
     subscription.data
@@ -1615,7 +1613,7 @@ export function subscriptionSourceTables(
   for (const source of spec?.sources ?? []) {
     if ("providerTable" in source) {
       const { schema, table } = source.providerTable
-      const preset = PROVIDER_EVENT_SOURCES[provider].find(
+      const preset = PROVIDER_EVENT_SOURCES.find(
         (s) => s.schema === schema && s.table === table
       )
       result.set(
@@ -1654,7 +1652,7 @@ export function subscriptionSourceTables(
 export function eventSubscriptionContracts(
   objects: readonly ParsedObject[],
   physical: PhysicalSnapshot,
-  project: Pick<Project, "defaultSchema" | "database">
+  project: Pick<Project, "defaultSchema">
 ): EventSubscriptionContract[] {
   return objects
     .flatMap((object): EventSubscriptionContract[] => {
@@ -1663,12 +1661,7 @@ export function eventSubscriptionContracts(
       // Модель без помилок: кожне джерело — таблиця, і кожне ім'я
       // `whenChanged` є в кожному джерелі (стадія 4).
       const tables = [
-        ...subscriptionSourceTables(
-          object,
-          objects,
-          physical,
-          project.database.provider
-        ).values(),
+        ...subscriptionSourceTables(object, objects, physical).values(),
       ].map(must)
       const data = object.data as {
         physicalName?: string

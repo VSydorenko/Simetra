@@ -152,7 +152,7 @@ describe("invitation storage", () => {
 
   it("gives the journal function to the analysis roles, as the rights journal", async () => {
     const model = await compiled(INVITATIONS)
-    const api = PROVIDER_API_ROLES[model.project.database.provider]
+    const api = PROVIDER_API_ROLES
     const grants = model.sqlUnits
       .filter(
         (u) => u.class === "grant" && u.sql.includes("invitation_journal_of")

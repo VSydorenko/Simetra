@@ -119,11 +119,9 @@ describe("функції рухів: форма одиниць", () => {
       const grants = model.sqlUnits
         .filter((u) => u.class === "grant")
         .map((u) => u.sql.trim())
-      for (const grant of executeGrants(
-        `public.task_report_${name}(uuid)`,
-        ["command"],
-        model.project.database.provider
-      )) {
+      for (const grant of executeGrants(`public.task_report_${name}(uuid)`, [
+        "command",
+      ])) {
         expect(grants).toContain(grant.trim())
       }
     }
@@ -520,7 +518,6 @@ describe("функції рухів: invalidate регістра", () => {
       movementQueries: model.sqlUnits.filter(isMovementQuery),
       physical: model.physical,
       attributeCase: model.project.naming.attributeCase,
-      provider: model.project.database.provider,
       module: "test",
       units: model.sqlUnits,
       parse: await loadSqlParser(),

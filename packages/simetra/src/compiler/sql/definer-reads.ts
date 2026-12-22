@@ -96,10 +96,9 @@ export function checkDefinerReads(
   const modules = closedModuleOwners(objects)
   const declarations = new Map(declared.map((d) => [d.unit, d.declaration]))
   const grants = grantFacts(units, parse)
-  const provider = project.database.provider
-  const roles = PROVIDER_API_ROLES[provider]
+  const roles = PROVIDER_API_ROLES
   const apiRoles = [roles.user, roles.anonymous]
-  const commandRole = grantRole("command", provider)
+  const commandRole = grantRole("command")
   const adp = defaultPrivilegeFacts(units)
   const found: Diagnostic[] = []
   for (const unit of units) {
@@ -109,9 +108,7 @@ export function checkDefinerReads(
     let privileged: string[]
     if (declaration !== undefined) {
       if (!declaration.callers.some((c) => ON_BEHALF_OF_USER.has(c))) continue
-      privileged = declaration.callers
-        .map((caller) => grantRole(caller, provider))
-        .filter((role): role is string => role !== null)
+      privileged = declaration.callers.map(grantRole)
     } else {
       if (
         unit.class === "function" &&

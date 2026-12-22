@@ -1,5 +1,5 @@
 import type { FuncCall } from "libpg-query"
-import { PLATFORM_SCHEMA, type DatabaseProvider } from "simetra/model"
+import { PLATFORM_SCHEMA } from "simetra/model"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import { BUILTIN_FUNCTIONS } from "./builtin-functions"
 import { literalText, providerCalls } from "./command-context"
@@ -35,8 +35,8 @@ export interface ExpressionScope {
   sequences: ReadonlySet<string>
   providerSchemas: ReadonlySet<string>
   providerFunctions: ReadonlySet<string>
-  /** Функції сесії іншого профілю з їхнім профілем (`sql.provider-function-foreign`). */
-  foreign: ReadonlyMap<string, DatabaseProvider>
+  /** Функції сесії Supabase (`sql.provider-function-foreign`). */
+  foreign: ReadonlySet<string>
   /**
    * Згенеровані функції, яких це правило не судить: їх судить
    * `sql.platform-function-call` (спека прав §5.3), тож друга діагностика була б
@@ -49,11 +49,10 @@ export interface ExpressionScope {
 
 export function expressionScope(
   units: readonly VerbatimUnit[],
-  provider: DatabaseProvider,
   generated: ReadonlySet<string>,
   scopeSets: ScopeSetFunctions
 ): ExpressionScope {
-  const calls = providerCalls(provider, units, generated)
+  const calls = providerCalls(units, generated)
   return {
     builtins: new Set(BUILTIN_FUNCTIONS),
     models: calls.models,
@@ -77,8 +76,8 @@ export function expressionScope(
 export interface ExpressionCallProblem {
   call: string
   kind?: string
-  /** Профіль, якому належить функція (`sql.provider-function-foreign`). */
-  profile?: string
+  /** Функція сесії Supabase (`sql.provider-function-foreign`). */
+  foreign?: true
 }
 
 /**
@@ -103,8 +102,7 @@ export function expressionCallProblem(
   const kind = directScopeSetCall(call, scope.scopeSets)
   if (kind !== undefined) return { call: qualified, kind }
   if (scope.models.has(qualified)) return undefined
-  const profile = scope.foreign.get(qualified)
-  if (profile !== undefined) return { call: qualified, profile }
+  if (scope.foreign.has(qualified)) return { call: qualified, foreign: true }
   if (scope.providerSchemas.has(schema))
     return scope.providerFunctions.has(qualified)
       ? undefined
@@ -126,11 +124,10 @@ export function expressionCallDiagnostic(
   debt = false
 ): Diagnostic {
   const at: { line?: number } = line === undefined ? {} : { line }
-  if (problem.profile !== undefined)
+  if (problem.foreign === true)
     return diagnostic("sql.provider-function-foreign", file, pointer, {
       unit,
       function: problem.call,
-      profile: problem.profile,
       ...at,
     })
   return problem.kind === undefined
