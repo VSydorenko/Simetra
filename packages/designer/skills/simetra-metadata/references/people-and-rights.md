@@ -838,6 +838,17 @@ proof copies are built from. The runtime login role `simetra_runtime`
 the declared state and creates nothing: an existing role is only checked, with
 one change — a missing membership of a login role in one of its parents is
 added and named in the output, so run `roles` again after upgrading Simetra.
+
+**Sort language.** `"sortLanguage": "uk"` in `project.meta.json` is the language
+(BCP 47, `en-US` when absent) by which the database and the client sort and
+compare text. `roles` creates the database and the template with it, so set it
+before the first `roles`: the collation of a database cannot be altered. A
+browser that has no collation for the language compares by its own one: the
+order of fully loaded sets and `lt`/`gt` on the client may then differ from the
+database, while `contains`, `startsWith`, rights and windowed lists (sorted by
+the server) do not. Check the target browser in its console:
+`Intl.Collator.supportedLocalesOf("uk")` returns an empty array when it has none.
+
 The operator sets the login role's password; the platform keeps no secrets (the
 one exception, a database on your machine, is `--dev-passwords` below).
 
@@ -876,8 +887,12 @@ otherwise:
 - `roles.database-owner` — the database belongs to another role than
   `simetra_owner`; fix the owner by hand or use a database `roles` creates.
 - `roles.database-locale` — the database or `simetra_template` has another
-  collation than ICU `en-US`; `roles` never drops a database: dump, drop and
-  restore it by hand around a new `roles` run (the template is only dropped).
+  collation than `sortLanguage` of the project; `roles` never drops a database:
+  set `sortLanguage` to the language of the database, or dump, drop and restore
+  it by hand around a new `roles` run (the template is only dropped).
+- `roles.sort-language-unavailable` — the server has no ICU collation of
+  exactly this `sortLanguage`; pick one from `pg_collation`
+  (`collprovider = 'i'`), often the code without its region.
 - `roles.shared-cluster` — a Simetra login role has an explicit `CONNECT` on
   other databases; one cluster serves one application.
 - `roles.extension-unavailable` — the server does not offer `plpgsql_check`
@@ -889,6 +904,9 @@ otherwise:
 - `plan.owner-not-bypassrls` — the role of `plan`, `apply` or `rehearse` has
   neither `BYPASSRLS` nor superuser; run `ALTER ROLE <role> BYPASSRLS` as a
   superuser.
+- `plan.database-locale` — the database sorts by another language than
+  `sortLanguage` of the project; set the field back, or move the data into a
+  database that `roles` creates with the new language.
 - `plan.identity-table-missing` — the model needs provision triggers on the
   account table of the identity provider and the connected role cannot place
   them: reason `table` means the table does not exist yet (run the provider's

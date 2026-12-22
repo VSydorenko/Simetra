@@ -278,7 +278,7 @@ T3 валідує каталог схемою при створенні рант
 `packages/simetra/src/model/runtime/catalog.ts`):
 
 ```text
-{ format: 1, snapshotHash, platformVersion, provider,
+{ format: 1, snapshotHash, platformVersion, sortLanguage,
   objects: [{ …, attributes: [...], tabularSections: [...],
     operations?: { ... }, constraints: [...] }] }
 ```
@@ -390,7 +390,7 @@ marker; `unchanged` — лише за їх канонічної рівності
 | `format` | — | рівність; застосований каталог рантайму, який не розбирає схема хоста, — несумісний за цим розділом |
 | `snapshotHash` | — | не судиться: хеш знімка рухає будь-яка зміна моделі, зокрема поза каталогом рантайму |
 | `platformVersion` | — | рівність (платформна складова контракту); за рівної версії генератор SQL той самий, а залежне від моделі судять інші розділи |
-| `provider` | — | рівність |
+| `sortLanguage` | — | рівність: нею створено базу й порівнює рядки клієнт |
 | `rightsSnapshot`, `selfSignUp`, `invitations`, `scopeKinds` | — | рівність (наявність прапорця теж) |
 | `adoptedFacts` | — | рівність |
 | `roles`, `rightsSets` | `id` | кожен запис хоста є в застосованому з рівним записом без мітки `title` (у SQL не йде, старий хост лише покаже стару мітку); нові записи застосованого допустимі |
