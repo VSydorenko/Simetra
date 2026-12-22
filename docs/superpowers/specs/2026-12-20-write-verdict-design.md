@@ -207,7 +207,7 @@ what `main` does now»). Оракул еквівалентності закрі�
 
 1. `put` і `insert` — вид `read`, для всіх викликачів `ops.put` (Р1–Р5);
 2. `markerPut` — передумови копії, далі `read`;
-3. `writeBack` усіх гілок і `overlay.ts::marked` — види `write-back*` (Р6–Р8);
+3. `writeBack` усіх гілок і `overlay.ts::marked` — види `write-back*` (Р6, Р8);
 4. `section-store.ts::stale` — вид `section` (Р9);
 5. приймач: `Writer.apply` повертає результати `put` за ключами;
    `settleJob` зупиняється лише на reject `buried` замість власного суду
