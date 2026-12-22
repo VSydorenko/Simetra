@@ -1,8 +1,13 @@
 import { createContext, createElement, useContext, type ReactNode } from "react"
 
-import { MESSAGES, type Locale, type MessageKey } from "simetra/ui/model"
+import { en, uk } from "simetra/ui/model"
 
-export { MESSAGES, type Locale, type MessageKey }
+export type MessageKey = keyof typeof en
+
+export type Locale = "en" | "uk"
+
+/** UI texts per locale; `en` is the default. */
+export const MESSAGES: Record<Locale, Record<MessageKey, string>> = { en, uk }
 
 // Без провайдера — типова локаль: компонент працює й у тесті без обгортки.
 const LocaleContext = createContext<Locale>("en")

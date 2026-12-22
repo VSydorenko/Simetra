@@ -1,5 +1,5 @@
 /** Тексти — значення ключів локалі; `en` — типова (Дх13). Ключі — `<група>.<назва>`. */
-const en = {
+export const en = {
   "state.pending": "Saving…",
   "state.unknown": "Checking the result…",
   "state.failed": "Not saved",
@@ -28,9 +28,9 @@ const en = {
   "app.updateRequired": "An app update is required",
 } as const
 
-export type MessageKey = keyof typeof en
+type MessageKey = keyof typeof en
 
-const uk: Record<MessageKey, string> = {
+export const uk: Record<MessageKey, string> = {
   "state.pending": "Зберігається…",
   "state.unknown": "Перевіряємо результат…",
   "state.failed": "Не збережено",
@@ -58,8 +58,3 @@ const uk: Record<MessageKey, string> = {
   "value.notInSlice": "Не показується в зрізі",
   "app.updateRequired": "Потрібне оновлення застосунку",
 }
-
-export type Locale = "en" | "uk"
-
-/** UI texts per locale; `en` is the default. */
-export const MESSAGES: Record<Locale, Record<MessageKey, string>> = { en, uk }
