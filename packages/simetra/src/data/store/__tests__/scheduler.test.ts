@@ -3,12 +3,13 @@ import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import type { CommandErrorCode } from "simetra/model"
 import { coreInternals } from "../core"
 import { createScheduler } from "../scheduler"
-import { DISCARDS_MAX } from "../session"
-import type { CoreLimits, ViewSpec } from "../types"
+import { DISCARDS_MAX, DISCARD_PAUSE_MS } from "../session"
+import type { CoreLimits, RowView, ViewSpec } from "../types"
 import {
   ORG,
   OBJECTS,
   TASK,
+  isValued,
   key,
   org,
   seed,
@@ -133,6 +134,8 @@ function breakApply(h: CoreHarness, times: number) {
     return put(...args)
   })
 }
+
+const titleOf = (row: RowView) => (isValued(row) ? row.values.title : undefined)
 
 const readsAt = (h: CoreHarness) => h.fake.log.length
 
@@ -765,6 +768,103 @@ describe("scheduler: the composition requirement", () => {
     await settle()
     expect(requestsSince(h, base)).toBe(1)
     expect(view.getSnapshot().staleComposition).toBeUndefined()
+  })
+
+  /**
+   * Вікно з двох рядків, сторінка 2 (рядки 3–4) летить; рядок 3 змінився після
+   * її старту, і вимога стоїть. Відповідь сторінки, взята на мить старту,
+   * несе старий рядок.
+   */
+  async function pageOverRequirement(
+    options: { ageMs?: number; epochs?: boolean } = {}
+  ) {
+    const h = build({ limits: { windowPage: 2 } })
+    if (options.epochs === true) h.fake.epoch = EA
+    const { view } = await loadedTask(h, { kind: "window", object: TASK })
+    if (options.epochs === true) {
+      vi.spyOn(Math, "random").mockReturnValue(0.99)
+      h.fake.epoch = EB
+      view.refresh()
+      await settle()
+    }
+    await advance(options.ageMs ?? 0)
+    h.fake.hold = () => true
+    view.loadAfter()
+    await settle()
+    const page = h.fake.take()
+    h.fake.hold = undefined
+    const base = readsAt(h)
+    h.fake.edit(TASK, key(3), { title: "new" })
+    const title = () => view.getSnapshot().rows.map(titleOf)[2]
+    return { h, view, page, base, title }
+  }
+
+  for (const [age, ageMs] of [
+    ["read a moment ago", 0],
+    ["older than resumeMinIntervalMs", 20_000],
+  ] as const)
+    it(`resume() while a page flies, the view ${age}: nothing is read before the page settles, then the view at once`, async () => {
+      const { h, page, base, title } = await pageOverRequirement({ ageMs })
+      h.core.suspend()
+      requireViews(h)
+      h.core.resume()
+      await settle()
+      expect(readsAt(h)).toBe(base)
+      expect(requiredViews(h)).toMatchObject([{ deferral: "page-in-flight" }])
+      page.answer(page.issuedAt)
+      await settle()
+      expect(requestsSince(h, base)).toBe(1)
+      expect(title()).toBe("new")
+      expect(requiredViews(h)).toEqual([])
+    })
+
+  it("the interval does not read a view whose requirement waits for a page; without a requirement it does", async () => {
+    const { h, page, base, title } = await pageOverRequirement()
+    requireViews(h)
+    await advance(2 * I)
+    expect(readsAt(h)).toBe(base)
+    page.answer(page.issuedAt)
+    await settle()
+    expect(requestsSince(h, base)).toBe(1)
+    expect(title()).toBe("new")
+
+    const free = await pageOverRequirement()
+    await advance(I)
+    expect(readsAt(free.h) - free.base).toBe(1)
+  })
+
+  it("a page that failed lets the requirement go: the view is read without an outer cause", async () => {
+    const { h, view, page, base } = await pageOverRequirement()
+    requireViews(h)
+    await settle()
+    expect(readsAt(h)).toBe(base)
+    page.fail("command.internal")
+    await settle()
+    expect(requestsSince(h, base)).toBe(1)
+    expect(requiredViews(h)).toEqual([])
+    expect(view.getSnapshot().status).toBe("ready")
+  })
+
+  it("a page discarded by the epoch holds the requirement through its pause and its repeat, then the view is read at once", async () => {
+    const { h, page, base, title } = await pageOverRequirement({ epochs: true })
+    requireViews(h)
+    h.fake.epoch = EA
+    page.answer(page.issuedAt)
+    await settle()
+    h.fake.epoch = EB
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    expect(readsAt(h)).toBe(base)
+    h.fake.hold = () => true
+    await advance(DISCARD_PAUSE_MS)
+    const repeat = h.fake.take()
+    h.fake.hold = undefined
+    // Летить лише повтор сторінки: вигляд іще не читали.
+    expect(readsAt(h) - base).toBe(1)
+    repeat.answer(repeat.issuedAt)
+    await settle()
+    expect(requestsSince(h, base)).toBe(2)
+    expect(title()).toBe("new")
+    expect(requiredViews(h)).toEqual([])
   })
 
   // Хвіст поставила вимога, а вигляд сховали, поки політ летів.

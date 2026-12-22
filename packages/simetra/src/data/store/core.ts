@@ -526,10 +526,13 @@ export interface SyncQueued {
 }
 
 /** A condition that defers the reads of the target's requirements. */
-export type SyncDeferral = Extract<
-  AdmissionCondition,
-  "tab-hidden" | "target-invisible" | "promised" | "paused" | "hydrating"
->
+export type SyncDeferral =
+  | Extract<
+      AdmissionCondition,
+      "tab-hidden" | "target-invisible" | "promised" | "paused" | "hydrating"
+    >
+  /** A page of the view is in flight: it lifts no requirement, so it is not `promised`. */
+  | "page-in-flight"
 /** A condition under which `main` reads nothing of the target. */
 export type SyncRefusal = Extract<
   AdmissionCondition,
@@ -1892,7 +1895,6 @@ export function createCore(options: {
     now,
     attempts: attemptLog.attempts,
     becameVisible: (s) => becameVisible(s),
-    readRequirement: (s) => readRequirement(s),
     touchSchedule: () => scheduler.request(),
     touchSubscriptions: () => receiver?.touch(),
   })
@@ -3230,13 +3232,9 @@ export function createCore(options: {
       // незалежно від `minAgeMs`: рядки вже `stale`, а свіжість тут не міра.
       runDue()
       // Хвиля, що чекала на прихованій вкладці, іде перед вимогами: вона їх
-      // ставить, а читає цикл нижче. Вікно `REJOIN_JITTER_MS` після попередньої хвилі тут не
+      // ставить, а читає такт замовленого вище перепланування. Вікно `REJOIN_JITTER_MS` після попередньої хвилі тут не
       // діє: воно береже від шквалу подій, а `resume()` — одна подія вкладки.
       fireWave()
-      // Вимога, що лишилась на прихованій вкладці (`needsRefresh` замість
-      // повтору, `client-data.md` «Ціль і вимога»), — читання на `resume()`, після строків і хвилі:
-      // вигляд, який вони вже читають з епохи вимоги, вдруге не читається.
-      for (const s of registry.subsets()) readRequirement(s)
       // Злиття: подвійний сигнал повернення (focus + visibilitychange) — одна
       // звірка; відлік іде від останнього прийнятого, а не від кожного виклику.
       const at = now()

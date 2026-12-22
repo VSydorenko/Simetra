@@ -50,6 +50,7 @@ import {
 import {
   EPOCH_UNAVAILABLE,
   required,
+  requirementHold,
   requirementPending,
   settleTarget,
   viewDueAt,
@@ -1280,13 +1281,17 @@ const unavailable = (s: Subset) =>
 const inFlight = (s: Subset) => targetInFlight(s.targetState)
 
 // Строк вигляду; дефект самотесту «без паузи» не бачить збоїв вигляду.
+// Вимога чекає сторінки, що летить, — чекає й інтервал: його читання теж зняло б
+// вимогу. Без вимоги сторінка інтервалу не тримає.
 const dueOf = (ctx: WriterContext, s: Subset, ageMs?: number) =>
-  viewDueAt(
-    s.targetState,
-    ctx.limits.revalidateIntervalMs,
-    ageMs,
-    ctx.defects.has("scheduler-no-pause")
-  )
+  requirementHold(s) === "page-in-flight"
+    ? Number.POSITIVE_INFINITY
+    : viewDueAt(
+        s.targetState,
+        ctx.limits.revalidateIntervalMs,
+        ageMs,
+        ctx.defects.has("scheduler-no-pause")
+      )
 
 function eligible(ctx: WriterContext, s: Subset, options: Eligibility) {
   const { minAgeMs } = options
@@ -1375,11 +1380,10 @@ export function viewDue(ctx: WriterContext, s: Subset): number | undefined {
     (unavailable(s) && !ctx.defects.has("scheduler-reads-unavailable"))
   )
     return undefined
-  // Вимога складу, якої ніхто не обіцяв прочитати, має строк «зараз». Поки
-  // летить сторінка, вимогу читає її осідання.
-  if (s.paging.size === 0 && requirementPending(s)) return ctx.now()
+  // Вимога складу, якої ніхто не обіцяв прочитати, має строк «зараз».
+  if (requirementPending(s)) return ctx.now()
   const at = dueOf(ctx, s)
-  // Вигляд, що ще не читався, строку не має.
+  // Вигляд, що ще не читався чи чия вимога чекає сторінки, строку не має.
   return Number.isFinite(at) ? at : undefined
 }
 
@@ -1680,8 +1684,6 @@ export async function revalidateViews(
       epoch: promised,
     })
   }
-  // Вигляди, чию відповідь пропущено, бо їхнє завантаження осіло раніше.
-  const skipped: Subset[] = []
   const entryOf = new Map(answers.map((e) => [e.flight, e] as const))
   const purgedSince = (flight: Flight, name: ObjectName) =>
     (ctx.purges.get(name) ?? 0) !==
@@ -1701,10 +1703,8 @@ export async function revalidateViews(
       if (
         atStart.gen !== s.targetState.gen ||
         atStart.flight !== s.targetState.flight
-      ) {
-        skipped.push(s)
+      )
         return "evicted"
-      }
       return undefined
     },
     // purge після старту: відповідь могла нести рядки й рядки ТЧ, яких на мить
@@ -1787,10 +1787,6 @@ export async function revalidateViews(
       for (const resolve of waiters) resolve()
     }
   }
-  // Пропущена відповідь — теж точка осідання (`client-data.md` «Ціль і вимога»): завантаження, що
-  // осіло раніше, не повторилось, бо бачило цей прохід у польоті; вимогу, яку
-  // тепер ніхто не прочитає, читає те саме правило, що й після сторінки.
-  for (const s of skipped) ctx.readRequirement(s)
   const discarded = answers.filter((e) => e.verdict.discarded)
   // Цей прохід вичерпав межу (лічильник рухається після commit): повтору
   // не буде, відкинуті вигляди — `command.unavailable`. Наслідок осідання за

@@ -142,12 +142,6 @@ export interface RegistryContext {
    * confirmed (`unconfirmedSince`, `client-data.md` «Ціль і вимога»).
    */
   becameVisible(s: Subset): void
-  /**
-   * Reads the view when its requirement «composition not confirmed» is
-   * pending (`requirementPending`, `docs/architecture/client-data.md` «Ціль і вимога»): the system
-   * re-read that lifts it.
-   */
-  readRequirement(s: Subset): void
   /** The set of visible views changed: the scheduler re-plans its timer. */
   touchSchedule(): void
   /** A subset was created: the signal receiver re-plans its channels. */
@@ -318,7 +312,8 @@ export const viewDueAt = (
  * The view requirement stands and waits for a read nobody else promises
  * (`docs/architecture/client-data.md` «Ціль і вимога»): the view is visible, no read of it started at the
  * requirement's epoch or later is in flight or queued after the current one
- * (a `revalidate` tail, a trailing load), it is in no pause (failures, discarded answers). The
+ * (a `revalidate` tail, a trailing load), no page of it is in flight, it is in
+ * no pause (failures, discarded answers). The
  * hidden tab and the discard limit of the session are judged by the gate at
  * the read (sync kernel spec §5.3).
  */
@@ -330,13 +325,15 @@ export function requirementPending(s: Subset): boolean {
  * Why the view requirement «composition not confirmed» is not read now — the
  * one decision of `requirementPending` and of the settle point, named by the
  * condition of the gate (sync kernel spec §5.3); `undefined` — it is pending: read it now.
- * `"absent"` — no requirement. Test diagnostics (`sync()`) combine it with the
+ * `"absent"` — no requirement; `"page-in-flight"` — a page flies: not a promise, a page lifts no
+ * requirement. Test diagnostics (`sync()`) combine it with the
  * gate's `tab-hidden`.
  */
 export function requirementHold(
   s: Subset
 ):
   | "absent"
+  | "page-in-flight"
   | Extract<AdmissionCondition, "target-invisible" | "promised" | "paused">
   | undefined {
   const state = s.targetState
@@ -348,6 +345,9 @@ export function requirementHold(
   // з e чи пізніше: вимогу знімуть вони, повтор був би другим читанням того
   // самого.
   if (promisedFrom(state, since)) return "promised"
+  // Читання зараз зняло б вимогу, а сторінка, що стартувала раніше, принесла б
+  // після нього старий рядок, якого читання не бачило.
+  if (s.paging.size > 0) return "page-in-flight"
   // Збій і відкинуту відповідь повторює кінець паузи (планувальник), не негайне коло.
   // Межу відкинутих і вкладку судить шлюз у мить читання (M7, R13, R18).
   return state.failures > 0 || state.retryAt !== undefined
@@ -1030,17 +1030,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
             release()
             return
           }
-          // Сторінка вимоги не знімає (вона підтверджує лише себе), тож та сама
-          // умова, що й після завантаження (`client-data.md` «Ціль і вимога»): вимога стоїть, і її
-          // ніхто інший не прочитає — сторінка кличе системне перечитування
-          // вигляду; склад змінює лише воно, як для завантаження. Токен
-          // сторінки тут уже недійсний (позначку знято в `commit`): живість
-          // вигляду й сесії перевіряє саме перечитування.
-          if (!verdict.discarded) {
-            ctx.readRequirement(s)
-            return
-          }
-          if (!token.valid) return
+          // Сторінка вимоги не знімає (вона підтверджує лише себе): вимогу, що
+          // чекала сторінки, читає строк вигляду — його переплановує `commit`
+          // осідання.
+          if (!verdict.discarded || !token.valid) return
           if (rulesOf(flight).discardedAnswer !== "pause-then-retry") return
           const pause =
             DISCARD_PAUSE_MS * 2 ** Math.max(0, session.versions.discards() - 1)
