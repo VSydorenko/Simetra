@@ -46,7 +46,8 @@ export function relatedLists(
             ? [ref?.object]
             : pair.targets.map((t) => idByRef.get(refKey(t.object)))
       }
-      for (const target of targets) {
+      // Схема не забороняє повтору цілі, а пара від нього одна.
+      for (const target of new Set(targets)) {
         if (target === undefined || !entryById.has(target)) continue
         const list = lists.get(target) ?? []
         list.push({ object: object.id, attribute: id })

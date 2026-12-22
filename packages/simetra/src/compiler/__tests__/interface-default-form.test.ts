@@ -19,7 +19,7 @@ import {
   refAttribute,
   writeRoles,
 } from "./fixtures/rights"
-import { expectClean, uuid } from "./helpers"
+import { attribute, expectClean, uuid } from "./helpers"
 
 const ref = (name: string) => ({ kind: "Catalog", name })
 const FOLDER = uuid(9950)
@@ -52,6 +52,17 @@ const files = () =>
       ),
       "catalogs/Note/Note.meta.json": catalog(uuid(9970), "Note", "note", {
         owners: [ref("Project"), ref("Region")],
+      }),
+      // Схема повтору цілі не забороняє.
+      "catalogs/Twice/Twice.meta.json": catalog(uuid(9980), "Twice", "twice", {
+        owners: [ref("Region"), ref("Region")],
+        attributes: [
+          attribute("about", {
+            id: uuid(9981),
+            type: "Ref",
+            allowedTypes: [ref("Project"), ref("Region"), ref("Project")],
+          }),
+        ],
       }),
     }
   )
@@ -112,13 +123,21 @@ describe("relatedLists", () => {
         "Note.owner",
         "Ticket.project",
         "Ticket.subject",
+        "Twice.about",
         "Task.project",
       ],
     ],
     // `Folder.hidden` має `offerToUser: false`.
     [
       "Region",
-      ["Note.owner", "Ticket.region", "Ticket.subject", "Task.region"],
+      [
+        "Note.owner",
+        "Ticket.region",
+        "Ticket.subject",
+        "Twice.owner",
+        "Twice.about",
+        "Task.region",
+      ],
     ],
     // Самопосилання — пара; `parent` — ні.
     ["Folder", ["Folder.related"]],
