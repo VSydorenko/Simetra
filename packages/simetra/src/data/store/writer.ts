@@ -1349,8 +1349,9 @@ export function dueFirstLoads(
 /**
  * The earliest due time of the object's views the interval tick would read
  * (`docs/architecture/client-data.md` «Стан цілі»): visible, loaded, not in flight, not out of the discard
- * limit — the same filter `revalidate` applies with `minAgeMs`, so the timer
- * never fires for a view the tick then skips.
+ * limit. A due time of «now» is a standing requirement, which the tick reads by
+ * itself ({@link requirementDue}, R13); a later one is the filter `revalidate`
+ * applies with `minAgeMs`. So the timer never fires for a view the tick then skips.
  */
 export function nextViewDue(
   ctx: WriterContext,

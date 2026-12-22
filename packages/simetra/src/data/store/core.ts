@@ -2167,12 +2167,11 @@ export function createCore(options: {
   // епохи (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»)
   // перечитує всі видимі вигляди об'єкта. Таймера на об'єкт немає: строк
   // виконує такт, а на прихованій вкладці — `resume()`. Пауза відкинутих — не
-  // тут, а у стані вигляду (`retryAt`). `cause` строку — причина читання, яке
-  // він виконає.
-  const scheduled = new Map<ObjectName, { at: number; cause: ReadCause }>()
-  function schedule(object: ObjectName, delayMs: number, cause: ReadCause) {
-    scheduled.set(object, { at: now() + delayMs, cause })
-    scheduler.request()
+  // тут, а у стані вигляду (`retryAt`).
+  const scheduled = new Map<ObjectName, number>()
+  const EPOCH_SWITCHED: ReadCause = {
+    reason: "requirement",
+    requirement: "version-epoch-switched",
   }
 
   // Хвиля приєднання (`docs/architecture/realtime.md` «Свіжість після розриву»): об'єкти каналів, що (пере)підписались,
@@ -2279,10 +2278,10 @@ export function createCore(options: {
   function runDue(): boolean {
     let ran = false
     dropDeferredWhenUnavailable()
-    for (const [name, held] of [...scheduled]) {
+    for (const [name, at] of [...scheduled]) {
       // Строк, якого шлюз зараз не допускає (прихована вкладка), лишається
       // до `resume()`: такт його не споживає.
-      if (held.at > now() || !timerReads(held.cause, keysOf(name), "R1"))
+      if (at > now() || !timerReads(EPOCH_SWITCHED, keysOf(name), "R1"))
         continue
       scheduled.delete(name)
       // Строк об'єкта без видимих виглядів нічого не читає: такту з читанням
@@ -2291,7 +2290,7 @@ export function createCore(options: {
       if (hasDueViews(writerContext, name)) ran = true
       revalidate(writerContext, name, {
         visibleOnly: true,
-        why: { ...held.cause, site: "R1" },
+        why: { ...EPOCH_SWITCHED, site: "R1" },
       }).catch((error: unknown) => log({ kind: "listener-failed", error }))
     }
     return ran
@@ -2309,11 +2308,11 @@ export function createCore(options: {
       if (gate.staleObject(o.name)) continue
       if (scheduled.has(o.name)) continue
       if (!activeViews(writerContext, o.name).some((v) => v.visible)) continue
-      schedule(
+      scheduled.set(
         o.name,
-        Math.floor(Math.random() * limits.revalidateIntervalMs),
-        { reason: "requirement", requirement: "version-epoch-switched" }
+        now() + Math.floor(Math.random() * limits.revalidateIntervalMs)
       )
+      scheduler.request()
     }
   })
 
@@ -2465,8 +2464,8 @@ export function createCore(options: {
     // строку таймера немає (запит шлюзу для таймера).
     if (gate.discardBound() && !defects.has("scheduler-reads-unavailable"))
       return undefined
-    for (const [name, held] of scheduled)
-      if (timerReads(held.cause, keysOf(name), "R1")) take(held.at)
+    for (const [name, at] of scheduled)
+      if (timerReads(EPOCH_SWITCHED, keysOf(name), "R1")) take(at)
     for (const o of objects.values()) {
       // Строк виглядів несумісного об'єкта — запит шлюзу для таймера.
       if (gate.staleObject(o.name)) continue
@@ -3514,7 +3513,7 @@ export function createCore(options: {
     }).includes(s)
     return earliest(
       viewDue(writerContext, s),
-      byTick ? scheduled.get(object)?.at : undefined,
+      byTick ? scheduled.get(object) : undefined,
       byTick && wave?.objects.has(object) === true ? wave.at : undefined
     )
   }
@@ -3844,8 +3843,7 @@ export function createCore(options: {
     ownPending: (object, key) => overlay.ownPending(object, key),
     schedulerPlans: () => scheduler.plans(),
     schedulerDueAt: schedulerDue,
-    scheduledDue: () =>
-      new Map([...scheduled].map(([name, held]) => [name, held.at] as const)),
+    scheduledDue: () => new Map(scheduled),
     versionEpochs: () => ({
       current: session.versions.current(),
       previous: session.versions.previous(),
