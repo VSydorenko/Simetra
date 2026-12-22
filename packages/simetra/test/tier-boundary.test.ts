@@ -1026,6 +1026,7 @@ describe("tier zones", () => {
       "simetra/model/x",
       "simetra/ui",
       "clsx",
+      "@tanstack/react-form",
     ])("refuses %s", async (spec) => {
       const msgs = await purity(importOf(spec), inside)
       expect(msgs.some((m) => m.includes("t5.model-import"))).toBe(true)

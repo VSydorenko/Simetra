@@ -133,7 +133,7 @@ const CASES: Record<string, Case> = {
       'export const a = (el: Element) => el.addEventListener("scroll", () => 1)',
     ],
     allowed: [
-      'import { x } from "simetra/data/react"\nexport const a = x',
+      'import { x } from "@tanstack/react-router"\nexport const a = x',
       "export const a = <div onClick={() => 1} />",
       'export const a = (el: Element) => el.addEventListener("click", () => 1)',
     ],
