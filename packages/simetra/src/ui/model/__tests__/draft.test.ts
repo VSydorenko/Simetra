@@ -3,12 +3,10 @@ import { describe, expect, it } from "vitest"
 import type { CommandError } from "simetra/model"
 import {
   createDraftStore,
-  draftValues,
-  draftView,
   type DraftFacts,
   type DraftStore,
   type ShownRow,
-} from "simetra/ui/model"
+} from "../draft"
 
 // Правила чернетки без React і без рантайму: рядок і стан мутації — літерали.
 // Проводку до журналу й DOM тримають тести картки.
@@ -66,14 +64,13 @@ const edit = (
   value: unknown,
   version: number | undefined,
   error?: CommandError
-) => store.dispatch({ type: "edit", field, value, version, error })
+) => store.edit({ field, value, version, error })
 
 /** Sends the draft; the returned function answers this attempt with success. */
 function send(store: DraftStore) {
-  store.dispatch({ type: "sent" })
-  const { generation, sent } = store.getState()
-  return (version: number | undefined) =>
-    store.dispatch({ type: "confirmed", generation, sent, version })
+  store.sent()
+  const attempt = store.attempt()
+  return (version: number | undefined) => store.confirmed(attempt, version)
 }
 
 /** A draft with an edit that the codec refused, over version 5. */
@@ -102,10 +99,7 @@ describe("вигляд чернетки — єдина перевірка пок
   it("контроль: над показаним рядком вигляд дає правки, базу й обидві відмови", () => {
     const row = rowAt(5)
     expect(
-      draftView(
-        refusedDraft().getState(),
-        factsOver(row, { own: failedAt("title") })
-      )
+      refusedDraft().view(factsOver(row, { own: failedAt("title") }))
     ).toMatchObject({
       state: "failed",
       dirty: true,
@@ -119,8 +113,7 @@ describe("вигляд чернетки — єдина перевірка пок
 
   it("hidden — чернетка жива, а вигляд порожній", () => {
     const store = refusedDraft()
-    const view = draftView(
-      store.getState(),
+    const view = store.view(
       factsOver({ key: KEY, state: "hidden" }, { own: failedAt("title") })
     )
     expect(view).toEqual({
@@ -128,9 +121,10 @@ describe("вигляд чернетки — єдина перевірка пок
       state: "hidden",
       dirty: true,
       edited: new Set(["title", "notes"]),
+      actions: { cancel: noop },
     })
     // Рядок знову видно — правки, база й відмова кодека на місці.
-    expect(draftView(store.getState(), factsOver(rowAt(5)))).toMatchObject({
+    expect(store.view(factsOver(rowAt(5)))).toMatchObject({
       values: { title: "secret", notes: "secret too long" },
       base: 5,
       fieldErrors: { notes: invalid("notes") },
@@ -147,11 +141,12 @@ describe("вигляд чернетки — єдина перевірка пок
       factsOver(rowAt(5), { purged: true, own: failedAt("title") }),
     ],
   ])("%s — вигляд порожній і без правок ще до скидання", (_, facts) => {
-    expect(draftView(refusedDraft().getState(), facts)).toEqual({
+    expect(refusedDraft().view(facts)).toEqual({
       ...NOTHING,
       state: "purged",
       dirty: false,
       edited: new Set(),
+      actions: { cancel: noop },
     })
   })
 
@@ -159,13 +154,12 @@ describe("вигляд чернетки — єдина перевірка пок
   it("conflict без рядка — серверне не прочитане", () => {
     const store = createDraftStore()
     edit(store, "title", "mine", 5)
-    expect(
-      draftView(store.getState(), factsOver(undefined, { own: conflict }))
-    ).toEqual({
+    expect(store.view(factsOver(undefined, { own: conflict }))).toEqual({
       ...NOTHING,
       state: "conflict",
       dirty: true,
       edited: new Set(["title"]),
+      actions: { cancel: noop },
     })
   })
 })
@@ -178,19 +172,26 @@ describe("переходи чернетки", () => {
     const answer = send(store)
     edit(store, "title", "B", 5)
     answer(6)
-    expect(draftValues(store.getState())).toEqual({ title: "B" })
-    expect(store.getState().base).toBe(6)
+    expect(store.view(factsOver(rowAt(6)))).toMatchObject({
+      values: { title: "B" },
+      edited: new Set(["title"]),
+      base: 6,
+    })
   })
 
   it("успіх без пізніших правок — чиста чернетка без бази", () => {
     const store = createDraftStore()
     edit(store, "title", "A", 5)
     send(store)(6)
-    expect(draftValues(store.getState())).toEqual({})
-    expect(store.getState().base).toBeUndefined()
+    const row = rowAt(6)
+    expect(store.view(factsOver(row))).toMatchObject({
+      values: row.values,
+      edited: new Set(),
+      base: undefined,
+    })
     // Наступна чернетка починається з версії, яку користувач бачить.
     edit(store, "title", "B", 7)
-    expect(store.getState().base).toBe(7)
+    expect(store.view(factsOver(rowAt(7))).base).toBe(7)
   })
 
   it.each<[string, DraftFacts]>([
@@ -199,10 +200,9 @@ describe("переходи чернетки", () => {
   ])("%s скидає чернетку: рядок, що повернувся, правок не має", (_, gone) => {
     const store = refusedDraft()
     // Хост скидає чернетку за цим станом (`useCardDraft`).
-    if (draftView(store.getState(), gone).state === "purged")
-      store.dispatch({ type: "reset" })
+    if (store.view(gone).state === "purged") store.reset()
     const row = rowAt(8)
-    expect(draftView(store.getState(), factsOver(row))).toMatchObject({
+    expect(store.view(factsOver(row))).toMatchObject({
       state: "idle",
       dirty: false,
       values: row.values,
@@ -215,7 +215,7 @@ describe("переходи чернетки", () => {
     const store = createDraftStore()
     edit(store, "title", "old", 5)
     const answer = send(store)
-    store.dispatch({ type: "reset" })
+    store.reset()
     let calls = 0
     const unsubscribe = store.subscribe(() => calls++)
     const before = store.getState()
@@ -333,15 +333,8 @@ describe("властивості чернетки над випадковими 
           case "resend": {
             // «Повторити» журналу: нова спроба зі старими правками.
             if (last === undefined || last.of !== oracle) break
-            const { generation, sent } = store.getState()
-            attempt(last.carries, (v) =>
-              store.dispatch({
-                type: "confirmed",
-                generation,
-                sent,
-                version: v,
-              })
-            )
+            const mark = store.attempt()
+            attempt(last.carries, (v) => store.confirmed(mark, v))
             break
           }
           case "answer": {
@@ -377,20 +370,20 @@ describe("властивості чернетки над випадковими 
           case "rebase":
             // «Перезаписати»: нова база й одразу нова спроба.
             if (!writable) break
-            store.dispatch({ type: "rebase", version })
+            store.rebase(version)
             oracle.base = version
             rebased = true
             attempt([...oracle.edits], send(store))
             break
           case "reset":
-            store.dispatch({ type: "reset" })
+            store.reset()
             oracle = { edits: [], base: undefined }
             rebased = false
         }
 
         const expected = [...held().values()]
         const row = rowAt(version)
-        const view = draftView(store.getState(), factsOver(row))
+        const view = store.view(factsOver(row))
         expect({
           values: view.values,
           edited: view.edited,

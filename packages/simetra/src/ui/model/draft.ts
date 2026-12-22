@@ -1,4 +1,5 @@
 import type {
+  Mutation,
   MutationResult,
   MutationStatus,
   RowMutation,
@@ -129,31 +130,80 @@ export function draftValues(draft: Draft): Record<string, unknown> {
   )
 }
 
-/** Holds one {@link Draft}; the snapshot is stable between transitions. */
+/** An edit of one field. */
+export interface DraftEdit {
+  readonly field: string
+  readonly value: unknown
+  /** The confirmed row version the user sees: the base of a new draft. */
+  readonly version: number | undefined
+  /** The codec refusal of the input, if any. */
+  readonly error?: CommandError
+}
+
+/** What an attempt of a draft writes. */
+export interface DraftWrite {
+  /** Every edited field. */
+  readonly values: Readonly<Record<string, unknown>>
+  readonly expectedVersion: number
+}
+
+/** A mark of a sent attempt for {@link DraftStore.confirmed}: which edits it carries. */
+export type DraftAttempt = Pick<Draft, "generation" | "sent">
+
+/** Holds the edits of one draft; a transition is applied at once: the next call sees it. */
 export interface DraftStore {
-  getState(): Draft
+  /** An opaque snapshot, stable between transitions; read the draft through {@link view}. */
+  getState(): object
   /** Calls `listener` after a change; returns the unsubscribe function. */
   subscribe(listener: () => void): () => void
-  /** Applies a transition at once: the next `getState` sees it. */
-  dispatch(event: DraftEvent): void
+  /** What a host may show and do now, over `facts`. */
+  view(facts: DraftFacts): DraftView
+  /** Records an edit. */
+  edit(edit: DraftEdit): void
+  /** An attempt leaves with every edit made so far; `undefined` — the draft has no base, nothing leaves. */
+  sent(): DraftWrite | undefined
+  /** The mark of the last attempt; a `retry` of the core carries the same edits, so it takes the same mark. */
+  attempt(): DraftAttempt
+  /**
+   * An attempt succeeded: drops the edits it carried. `version` is the one of
+   * the confirmed row, when the answer carried it.
+   */
+  confirmed(attempt: DraftAttempt, version: number | undefined): void
+  /** «Overwrite»: the user accepted the shown server row as the new base. */
+  rebase(version: number): void
+  /** Drops every edit; an answer to an older attempt is ignored from now on. */
+  reset(): void
 }
 
 /** A store with an empty draft. */
 export function createDraftStore(): DraftStore {
   let draft = freshDraft(0)
   const listeners = new Set<() => void>()
+  const apply = (event: DraftEvent) => {
+    const next = reduceDraft(draft, event)
+    if (next === draft) return
+    draft = next
+    for (const listener of [...listeners]) listener()
+  }
   return {
     getState: () => draft,
     subscribe(listener) {
       listeners.add(listener)
       return () => void listeners.delete(listener)
     },
-    dispatch(event) {
-      const next = reduceDraft(draft, event)
-      if (next === draft) return
-      draft = next
-      for (const listener of [...listeners]) listener()
+    view: (facts) => draftView(draft, facts),
+    edit: (edit) => apply({ type: "edit", ...edit }),
+    sent() {
+      const { base } = draft
+      if (base === undefined) return undefined
+      apply({ type: "sent" })
+      return { values: draftValues(draft), expectedVersion: base }
     },
+    attempt: () => ({ generation: draft.generation, sent: draft.sent }),
+    confirmed: ({ generation, sent }, version) =>
+      apply({ type: "confirmed", generation, sent, version }),
+    rebase: (version) => apply({ type: "rebase", version }),
+    reset: () => apply({ type: "reset" }),
   }
 }
 
@@ -188,6 +238,19 @@ export interface DraftFacts {
   readonly editable: boolean
   /** The status of the draft's own mutation, while it holds one. */
   readonly own: MutationStatus | undefined
+}
+
+/** The actions the core gives on the mutation a draft shows; no values of the row. */
+export interface DraftActions {
+  readonly retry: (() => Mutation | undefined) | undefined
+  readonly cancel: (() => void) | undefined
+  readonly dismiss: (() => void) | undefined
+}
+
+const NO_ACTIONS: DraftActions = {
+  retry: undefined,
+  cancel: undefined,
+  dismiss: undefined,
 }
 
 /** What a card may show and do now, by its draft and {@link DraftFacts}. */
@@ -245,6 +308,8 @@ export interface DraftView {
    * `retry` sends the old values and needs nothing more.
    */
   readonly canRetry: boolean
+  /** The core actions behind «Retry», «Cancel» and «Dismiss». */
+  readonly actions: DraftActions
 }
 
 /*
@@ -278,6 +343,15 @@ function mutationOffersRetry(status: ShownMutation | undefined): boolean {
   if (status === undefined) return false
   if ("retry" in status) return status.retry !== undefined
   return status.state === "refused" || status.state === "dropped"
+}
+
+function mutationActions(mutation: ShownMutation | undefined): DraftActions {
+  if (mutation === undefined) return NO_ACTIONS
+  return {
+    retry: "retry" in mutation ? mutation.retry : undefined,
+    cancel: "cancel" in mutation ? mutation.cancel : undefined,
+    dismiss: "dismiss" in mutation ? mutation.dismiss : undefined,
+  }
 }
 
 /** The view of `draft` over `facts`; every value it gives comes through {@link DraftView.shown}. */
@@ -350,5 +424,6 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
     canOverwrite: serverRead && canWrite && dirty,
     offersRetry,
     canRetry: offersRetry && (resends || canWrite),
+    actions: mutationActions(mutation),
   }
 }

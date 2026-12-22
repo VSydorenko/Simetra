@@ -18,18 +18,14 @@ export {
 } from "./text"
 export {
   createDraftStore,
-  draftValues,
-  draftView,
-  reduceDraft,
-  shownMutation,
   type CardDraftState,
   type CardWriteError,
-  type Draft,
-  type DraftEvent,
+  type DraftActions,
+  type DraftAttempt,
+  type DraftEdit,
   type DraftFacts,
-  type DraftField,
   type DraftStore,
   type DraftView,
-  type ShownMutation,
+  type DraftWrite,
   type ShownRow,
 } from "./draft"

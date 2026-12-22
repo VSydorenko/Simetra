@@ -14,14 +14,7 @@ import {
   type UseRowResult,
 } from "simetra/data/react"
 import type { CommandError } from "simetra/model"
-import {
-  createDraftStore,
-  draftValues,
-  draftView,
-  shownMutation,
-  type DraftView,
-  type ShownMutation,
-} from "simetra/ui/model"
+import { createDraftStore, type DraftView } from "simetra/ui/model"
 
 export type { CardDraftState, CardWriteError, ShownRow } from "simetra/ui/model"
 
@@ -65,7 +58,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const { object, id, card } = input
   const writer = useWriter()
   const [store] = useState(createDraftStore)
-  const draft = useSyncExternalStore(
+  const snapshot = useSyncExternalStore(
     store.subscribe,
     store.getState,
     store.getState
@@ -77,16 +70,17 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const { row, editable } = card
   const purged = card.status === "purged"
   const view = useMemo(
-    () => draftView(draft, { row, purged, editable, own }),
-    [draft, row, purged, editable, own]
+    () => store.view({ row, purged, editable, own }),
+    // Знімок — не аргумент: він каже, що вигляд сховища змінився.
+    [store, snapshot, row, purged, editable, own]
   )
-  // Останній кадр: що в ньому дозволено і яку мутацію показано. Значення,
+  // Останній кадр: що в ньому дозволено і які дії дає ядро. Значення,
   // базу й ревізії дії беруть зі сховища, тож правка тієї самої події вже там.
-  const latest = useRef({ card, view, held: shownMutation(own, row) })
-  latest.current = { card, view, held: shownMutation(own, row) }
+  const latest = useRef({ card, view })
+  latest.current = { card, view }
 
   const reset = useCallback(() => {
-    store.dispatch({ type: "reset" })
+    store.reset()
     setMutation(undefined)
   }, [store])
 
@@ -99,18 +93,13 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
 
   const track = useCallback(
     (m: Mutation) => {
-      const { generation, sent } = store.getState()
+      const attempt = store.attempt()
       setMutation(m)
       void m.settled.then((result: MutationResult) => {
         // Відмову з її діями показує стан мутації з журналу; успіх ревізії —
         // бухгалтерія самої чернетки, після якої посилання вже не потрібне.
         if (!result.ok) return
-        store.dispatch({
-          type: "confirmed",
-          generation,
-          sent,
-          version: result.rows[0]?.version,
-        })
+        store.confirmed(attempt, result.rows[0]?.version)
         setMutation((held) => (held === m ? undefined : held))
       })
     },
@@ -118,20 +107,15 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   )
 
   const send = useCallback(() => {
-    const { base } = store.getState()
-    if (base === undefined) return
-    store.dispatch({ type: "sent" })
-    track(
-      writer.update(object, id, draftValues(store.getState()), {
-        expectedVersion: base,
-      })
-    )
+    const write = store.sent()
+    if (write === undefined) return
+    const { values, expectedVersion } = write
+    track(writer.update(object, id, values, { expectedVersion }))
   }, [store, writer, object, id, track])
 
   const setValue = useCallback(
     (field: string, value: unknown, error?: CommandError) =>
-      store.dispatch({
-        type: "edit",
+      store.edit({
         field,
         value,
         error,
@@ -149,18 +133,16 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     if (!canOverwrite || shown === undefined) return
     // «Перезаписати» — свідома згода з поточним серверним рядком: він і є
     // новою базою.
-    store.dispatch({ type: "rebase", version: shown.version })
+    store.rebase(shown.version)
     send()
   }, [store, send])
 
   const retry = useCallback(() => {
-    const { view: shownView, held } = latest.current
-    if (!shownView.canRetry) return
-    const retried =
-      held !== undefined && "retry" in held ? held.retry : undefined
-    if (retried !== undefined) {
+    const { canRetry, actions } = latest.current.view
+    if (!canRetry) return
+    if (actions.retry !== undefined) {
       // Повтор несе старі значення, тож і послана ревізія лишається старою.
-      const next = retried()
+      const next = actions.retry()
       if (next !== undefined) track(next)
       return
     }
@@ -170,16 +152,13 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   }, [track, send])
 
   const cancel = useCallback(() => {
-    const held: ShownMutation | undefined = latest.current.held
-    const cancelled =
-      held !== undefined && "cancel" in held ? held.cancel : undefined
+    const { actions } = latest.current.view
     reset()
-    cancelled?.()
+    actions.cancel?.()
   }, [reset])
 
   const dismiss = useCallback(() => {
-    const { held } = latest.current
-    if (held !== undefined && "dismiss" in held) held.dismiss()
+    latest.current.view.actions.dismiss?.()
   }, [])
 
   return {
