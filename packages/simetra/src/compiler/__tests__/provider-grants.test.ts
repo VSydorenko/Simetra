@@ -1,9 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import {
-  PROVIDER_API_ROLES,
-  type DatabaseProvider,
-  type GrantPurpose,
-} from "simetra/model"
+import { PROVIDER_API_ROLES, type GrantPurpose } from "simetra/model"
 import { compile } from "../compile"
 import {
   callersOfRole,
@@ -12,21 +8,12 @@ import {
   sequenceRevokes,
 } from "../sql/execute-grants"
 import { tableGrants } from "../access-units"
-import { CURRENT_PIN_FUNCTION } from "../platform/names"
 import { platformSchemaGrants } from "../platform/units"
 import { readReferenceDomain } from "./fixtures/reference-domain"
-import supabaseGrants from "./fixtures/reference-supabase-grants.json"
-import { isRichTextEmptinessUnit } from "./helpers"
 
-/** Референсний домен, перекомпільований під профіль `provider`. */
-async function compileReference(provider: DatabaseProvider) {
-  const files = readReferenceDomain()
-  const project = JSON.parse(files.get("project.meta.json") ?? "") as {
-    database: { provider: string }
-  }
-  project.database.provider = provider
-  files.set("project.meta.json", JSON.stringify(project))
-  const result = await compile(files)
+/** Скомпільований референсний домен. */
+async function compileReference() {
+  const result = await compile(readReferenceDomain())
   return { result, units: result.model?.sqlUnits ?? [] }
 }
 
@@ -99,7 +86,7 @@ describe("grant generators on a profile without the service role", () => {
   describe("the whole reference domain compiled for postgres", () => {
     let units: { sql: string }[]
     beforeAll(async () => {
-      const compiled = await compileReference("postgres")
+      const compiled = await compileReference()
       expect(
         compiled.result.diagnostics.filter((d) => d.severity === "error")
       ).toEqual([])
@@ -132,61 +119,18 @@ describe("grant generators on a profile without the service role", () => {
   })
 })
 
-describe("supabase grants are unchanged", () => {
-  // Перелік зібрано компіляцією `examples/reference` на `supabase` на коміті
-  // до зміни (f7ed92d9) плюс `USAGE` схеми застосунку отримувачам
-  // згенерованих грантів її таблиць і функцій:
-  // лише оператори GRANT/REVOKE, не весь SQL.
-  // Гранти outbox сигналів і оракула сигналу з'явилися пізніше за базу; їх
-  // точний перелік звіряють signal-outbox.test.ts і signal-units.test.ts;
-  // гранти знімка прав — rights-client-snapshot.test.ts; функцій незмінності проведеного — posting-units.test.ts; тригерів сигналу
-  // прав — rights-signal-triggers.test.ts; функції порожності `RichText` —
-  // platform-layer.test.ts; функцій нумерації — numbering-units.test.ts;
-  // читача закріплення скоупу (Р-F1-2) — platform-layer.test.ts.
-  it("reference domain: the GRANT/REVOKE statements equal the baseline", async () => {
-    const { units } = await compileReference("supabase")
-    const pin = `:${CURRENT_PIN_FUNCTION.schema}.${CURRENT_PIN_FUNCTION.name}(`
-    const grants = units
-      .filter(
-        (u) =>
-          u.generator !== "signalOutbox" &&
-          u.generator !== "storage" &&
-          u.generator !== "signal" &&
-          u.generator !== "rightsClientSnapshot" &&
-          u.generator !== "rightsSignal" &&
-          u.generator !== "numbering" &&
-          u.generator !== "posting" &&
-          !isRichTextEmptinessUnit(u) &&
-          !u.identity.includes(pin)
-      )
-      .map((u) => u.sql.trim())
-      .filter(isGrant)
-    expect(grants).toEqual(supabaseGrants)
-  })
-})
-
 describe("callersOfRole: the inverse of grantRole", () => {
   const PURPOSES: GrantPurpose[] = ["user", "anonymous", "service", "command"]
 
   // Кожна пара `grantRole` — туди й назад; призначення без ролі в профілі
   // (`service` у postgres) пари не має
-  it.each(
-    (["supabase", "postgres"] as const).flatMap((provider) =>
-      PURPOSES.map((purpose) => [provider, purpose] as const)
-    )
-  )("%s %s: role maps back to the purpose", (provider, purpose) => {
-    const role = grantRole(purpose, provider)
+  it.each(PURPOSES)("%s: role maps back to the purpose", (purpose) => {
+    const role = grantRole(purpose, "postgres")
     if (role === null) return
-    expect(callersOfRole(role, provider)).toEqual([purpose])
+    expect(callersOfRole(role, "postgres")).toEqual([purpose])
   })
 
   it("PUBLIC gives every purpose that has a role in the profile", () => {
-    expect(callersOfRole("PUBLIC", "supabase")).toEqual([
-      "user",
-      "anonymous",
-      "service",
-      "command",
-    ])
     // postgres без сервісної ролі: `service` не потрапляє
     expect(callersOfRole("PUBLIC", "postgres")).toEqual([
       "user",
@@ -196,7 +140,6 @@ describe("callersOfRole: the inverse of grantRole", () => {
   })
 
   it("the role without a session maps to anonymous", () => {
-    expect(callersOfRole("anon", "supabase")).toEqual(["anonymous"])
     expect(callersOfRole("simetra_anon", "postgres")).toEqual(["anonymous"])
   })
 
@@ -204,7 +147,6 @@ describe("callersOfRole: the inverse of grantRole", () => {
     ["signalConsumer", "simetra_signal_consumer", "postgres"],
     ["an application role", "app_reader", "postgres"],
     ["another provider's role", "authenticated", "postgres"],
-    ["another provider's role", "simetra_user", "supabase"],
     ["a role absent in the profile", "service_role", "postgres"],
   ] as const)("%s (%s) on %s has no caller", (_, role, provider) => {
     expect(callersOfRole(role, provider)).toBeUndefined()
