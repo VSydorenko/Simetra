@@ -11,7 +11,11 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog, SourceAdapter } from "simetra/model"
 import { writerOf } from "simetra/data"
-import { DataRuntimeProvider, useRow } from "simetra/data/react"
+import {
+  DataRuntimeProvider,
+  useRow,
+  type UseRowResult,
+} from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
@@ -124,9 +128,17 @@ async function opened(
   // Кожен рендер хука: ефект скидання чистить останній кадр, тож витік видно
   // лише в проміжних.
   const drafts: CardDraft[] = []
+  const read = { current: undefined as unknown as UseRowResult }
+  // Підміна відповіді `useRow` для стану, якого сервер фейка не дає.
+  const patch = { current: {} as Partial<UseRowResult> }
   function Probe(props: { id: string }) {
     const row = useRow({ object: TASK, id: props.id })
-    draft.current = useCardDraft({ object: TASK, id: props.id, card: row })
+    read.current = row
+    draft.current = useCardDraft({
+      object: TASK,
+      id: props.id,
+      card: { ...row, ...patch.current },
+    })
     drafts.push(draft.current)
     return null
   }
@@ -192,6 +204,8 @@ async function opened(
     c,
     draft,
     drafts,
+    read,
+    patch,
     reopen,
     navigate,
   }
@@ -934,7 +948,9 @@ describe("useCardDraft — закриття, сховування, несумі�
 
   // Інваріант показу: у жодному кадрі після події немає ні правок, ні значень
   // рядка й ТЧ, ні відмов. DOM хоста й значення хука — окремо: шапки на
-  // `hidden` немає, тож обхід у самому хуку DOM не видає.
+  // `hidden` немає, тож обхід у самому хуку DOM не видає. DOM-випадок
+  // `purged` доводить не `shown`, а перемонтування: `holder.replace` міняє
+  // ключ власника картки. Умову `purged` у `shown` перевіряє окремий тест хука.
   describe.each<
     [string, CardDraftState, (o: Opened) => Promise<void>, boolean]
   >([
@@ -1009,24 +1025,59 @@ describe("useCardDraft — закриття, сховування, несумі�
       expect(o.blocks.at(-1)).toBe(kept)
     })
 
-    it("хук — values, fieldErrors і error порожні в кожному кадрі", async () => {
+    it("хук — values, fieldErrors, error і base порожні в кожному кадрі", async () => {
       const o = await refused("probe")
       expect(o.draft.current.values).toMatchObject({ title: SECRET })
       expect(o.draft.current.fieldErrors).toHaveProperty("title")
       expect(o.draft.current.error?.code).toBe("command.invalid")
+      expect(o.draft.current.base).toBe(versionOf(o))
       const before = o.drafts.length
       await event(o)
       const drafts = o.drafts.slice(before)
       expect(drafts.length).toBeGreaterThan(0)
-      for (const { values, fieldErrors, error } of drafts)
-        expect({ values, fieldErrors, error }).toEqual({
+      for (const { values, fieldErrors, error, base } of drafts)
+        expect({ values, fieldErrors, error, base }).toEqual({
           values: {},
           fieldErrors: {},
           error: undefined,
+          base: undefined,
         })
       expect(o.draft.current.state).toBe(state)
       expect(o.draft.current.dirty).toBe(kept)
     })
+  })
+
+  // `dirty` під `removed` хибне й без скидання, тож скидання видно лише на
+  // рядку, що повернувся.
+  it("removed скидає чернетку: рядок, що повернувся, не має старої правки", async () => {
+    const o = await opened({ probe: true })
+    act(() => o.draft.current.setValue("title", "old-draft"))
+    expect(o.draft.current.dirty).toBe(true)
+    await act(() => o.events.rowRemoved(TASK, K))
+    expect(o.read.current.row?.state).toBe("removed")
+    await act(async () => {
+      await o.events.rowInserted(TASK, taskValues(1, { title: "back" }))
+      o.read.current.refresh()
+      await settle()
+    })
+    expect(o.read.current.row?.state).toBe("synced")
+    expect(o.draft.current.values).toMatchObject({ title: "back" })
+    expect(o.draft.current.dirty).toBe(false)
+  })
+
+  it("purged над живим рядком — хук не показує нічого", async () => {
+    const o = await opened({ probe: true })
+    act(() => o.draft.current.setValue("title", "mine"))
+    expect(o.draft.current.values).toMatchObject({ title: "mine" })
+    const before = o.drafts.length
+    o.patch.current = { status: "purged" }
+    o.reopen(K)
+    // Позитивний контроль: рядок зі значеннями на місці, ховає лише статус.
+    expect(o.read.current.row?.state).toBe("synced")
+    const drafts = o.drafts.slice(before)
+    expect(drafts.length).toBeGreaterThan(0)
+    for (const { shown, values } of drafts)
+      expect({ shown, values }).toEqual({ shown: undefined, values: {} })
   })
 
   it("isStale (несумісний клієнт) — «Потрібне оновлення застосунку» замість «Зберегти», ні значень рядка, ні чернетки в DOM", async () => {

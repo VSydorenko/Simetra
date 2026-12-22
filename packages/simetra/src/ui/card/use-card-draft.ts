@@ -58,7 +58,8 @@ export interface CardDraft {
   /**
    * The confirmed version the draft is based on: the row version when the
    * draft started. `expectedVersion` of a save; it moves only with an own
-   * success or «Overwrite», never with a newer store version.
+   * success or «Overwrite», never with a newer store version. `undefined`
+   * without {@link shown}; the draft keeps its base for the write.
    */
   readonly base: number | undefined
   /**
@@ -416,7 +417,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   return {
     state,
     dirty,
-    base: purged ? undefined : meta.current.base,
+    base: shown === undefined ? undefined : base,
     shown,
     values,
     edited: purged ? new Set() : edited,
