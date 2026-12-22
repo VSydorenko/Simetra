@@ -3683,7 +3683,7 @@ export async function runModelOn(
       if (clock > Math.max(since, modelDue(dueOf(sub))))
         fail(
           label,
-          `a view was not re-read within its ${tracker.failures(sub.targetId) > 0 ? "failure pause" : "interval"}: ${sub.form.object.name} ${sub.form.spec.kind}`
+          `a view was not re-read within its ${dueOf(sub).pausedUntil !== undefined || tracker.failures(sub.targetId) > 0 ? pauseOf(dueOf(sub)) : "interval"}: ${sub.form.object.name} ${sub.form.spec.kind}`
         )
     }
     for (const [sub, watch] of tailWatch) {
@@ -3934,7 +3934,7 @@ export async function runModelOn(
     // Вигляди з молодою відміткою й їхні лічильники перечитувань на старті.
     const youngViews = new Map<Subset, number>()
     // З них — у паузі після збою.
-    const pausedViews = new Set<Subset>()
+    const pausedViews = new Map<Subset, string>()
     // Вигляди зі старою (чи без) відміткою: звірка мусить їх перечитати.
     const agedViews = new Map<Subset, number>()
     let purgedScope: { object: ObjectName; scope: string } | undefined
@@ -4802,7 +4802,7 @@ export async function runModelOn(
         const youngNow = (sub: Subset) =>
           young(sub, at, s.minAge) && !byTick(sub)
         for (const sub of readers) {
-          if (inPause(sub, at)) pausedViews.add(sub)
+          if (inPause(sub, at)) pausedViews.set(sub, pauseOf(dueOf(sub)))
           if (youngNow(sub)) youngViews.set(sub, tracker.rereads(sub.targetId))
           else if (
             !young(sub, at, s.minAge) &&
@@ -4972,7 +4972,7 @@ export async function runModelOn(
         const youngNow = (sub: Subset) =>
           !byResume(sub) && !byTick(sub) && !byRequirement(sub)
         for (const sub of readers) {
-          if (inPause(sub, at)) pausedViews.add(sub)
+          if (inPause(sub, at)) pausedViews.set(sub, pauseOf(dueOf(sub)))
           if (youngNow(sub)) youngViews.set(sub, tracker.rereads(sub.targetId))
           else if (byResume(sub) && !staled.has(sub.form.object.name))
             agedViews.set(sub, tracker.rereads(sub.targetId))
@@ -5442,7 +5442,7 @@ export async function runModelOn(
       if (tracker.rereads(sub.targetId) !== rereads)
         fail(
           label,
-          `a view younger than the limit was re-read${pausedViews.has(sub) ? " (inside its failure pause)" : ""}`
+          `a view younger than the limit was re-read${pausedViews.has(sub) ? ` (inside its ${pausedViews.get(sub)})` : ""}`
         )
     }
     for (const [sub, rereads] of agedViews) {
