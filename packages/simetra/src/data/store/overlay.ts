@@ -1859,8 +1859,12 @@ export function createOverlay(deps: {
       }
       if (form === undefined) return
     }
-    const version =
-      row?.version ?? attempt.written?.after ?? attempt.version + 1
+    // unreachable: сюди доходять лише `update` і `markDeletion`, а `null`
+    // «після» дріт (`wireRunResultFor`) приймає лише для дій
+    // `ACTIONS_WITHOUT_WRITTEN_VERSION`.
+    const version = row?.version ?? result.writtenVersions[0] ?? null
+    if (version === null)
+      throw new Error("unreachable: the run left no written version")
     reread(entry, attempt, form, { version, epoch: result.epoch }, prior)
   }
 
