@@ -198,8 +198,9 @@ T0 ділить ролі за тим, що з ними можна робити:
 Виправляє людина: `ALTER ROLE`, `REVOKE` чи
 `GRANT … WITH INHERIT FALSE, SET TRUE`; підказка коду
 (`packages/simetra/src/compiler/messages.ts`) дає форми для зайвого атрибута й
-членства. Бракуючий атрибут повертає `ALTER ROLE <роль> <атрибут>`, налаштування
-— `ALTER ROLE <роль> SET role = '<група>'` чи `RESET role`, а `request-path` —
+членства, а бракуючий атрибут теж радить зняти (#1119). Бракуючий атрибут
+повертає `ALTER ROLE <роль> <атрибут>`, налаштування —
+`ALTER ROLE <роль> SET role = '<група>'` чи `RESET role`, а `request-path` —
 `REVOKE` ланки ланцюга.
 
 ## Інваріанти безпеки
