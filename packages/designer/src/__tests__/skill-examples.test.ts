@@ -78,6 +78,11 @@ describe("data-read examples of the simetra-metadata skill", () => {
   const forms = readQuerySchema.out.options
   const sources = registerSourceSchema(metadataRefSchema).out.options
 
+  it("judges the forms and the sources of the schema, not an empty list", () => {
+    expect(forms.length).toBeGreaterThan(0)
+    expect(sources.length).toBeGreaterThan(0)
+  })
+
   it.each(forms.map((form) => [Object.keys(form.shape).join(", "), form]))(
     "cover the form { %s }",
     (_keys, form) => {

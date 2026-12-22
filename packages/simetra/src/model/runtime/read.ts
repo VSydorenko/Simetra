@@ -360,7 +360,8 @@ const sectionCountQuerySchema = z
     count: z.literal(true),
   })
   .meta({
-    description: "A count of lines of a tabular section over all owners.",
+    description:
+      "A count of lines of a tabular section over all owners, capped like a count of rows.",
   })
 
 // Момент параметра — той самий строгий розбирач, що й `ctx.balances`
@@ -403,7 +404,7 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
     })
     .meta({
       description:
-        "The balance of a balance register: current, or up to and including the moment `at`. With `recorder` the bound is that document at `at`, and `inclusive: true` counts its movements too.",
+        "The balance of a balance register: current, or up to and including the moment `at`. With `at`, `recorder` narrows the bound to that document, and `inclusive: true` counts its movements too; without `at` both have no effect.",
     })
   // `from` і `to` обов'язкові: `null` — відкрита межа, відсутній ключ — помилка.
   const turnoverRange = <const K extends "balanceAndTurnovers" | "turnovers">(

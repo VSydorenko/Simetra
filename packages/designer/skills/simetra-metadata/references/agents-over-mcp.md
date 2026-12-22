@@ -77,8 +77,8 @@ pnpm exec simetra data-read '{"query":{"object":{"kind":"Catalog","name":"Curren
   under `tabularSections.<name>`, not at the top level of the row.
 
 The input schema of `data-read` lists every form of a query with its keys and
-its meaning; an example of each is at the end of this section. A form is
-picked by its keys, and a key of another form is refused. `register` is
+its meaning; an example of each follows the rules below. A form is picked by
+its keys, and a key of another form is refused. `register` is
 `{ kind, name }`; moments are ISO with a time zone.
 
 The result is `{ rows, included?, ownerVersion? }`, `{ count, capped? }` or
@@ -280,7 +280,30 @@ Read the balances at a moment:
 }
 ```
 
-Count the keys that had a balance or a turnover in a period:
+Read the balances right after one document. `recorder` and `inclusive` act only
+together with `at`, the moment of that document; without `inclusive: true` its
+own movements are left out:
+
+```json simetra:data-read
+{
+  "query": {
+    "register": { "kind": "AccumulationRegister", "name": "Stock" },
+    "source": {
+      "virtualTable": "balance",
+      "at": "2026-12-15T10:00:00Z",
+      "recorder": {
+        "object": { "kind": "Document", "name": "Invoice" },
+        "id": "0b9d4c5e-8f1a-4c3b-9e2d-6a7f8b9c0d1e"
+      },
+      "inclusive": true
+    },
+    "limit": 200
+  }
+}
+```
+
+Count the keys that had a balance or a turnover in a period. `from` and `to`
+are both required and included; `null` is an open bound:
 
 ```json simetra:data-read
 {

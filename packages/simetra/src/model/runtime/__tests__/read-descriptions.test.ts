@@ -19,6 +19,12 @@ const branches = [
 ]
 
 describe("descriptions of the read query", () => {
+  it("judges the forms and the sources of the schema, not an empty list", () => {
+    const names = branches.map((b) => b.name)
+    expect(names.some((name) => name.startsWith("form"))).toBe(true)
+    expect(names.some((name) => name.startsWith("register source"))).toBe(true)
+  })
+
   it.each(branches)(
     "the input schema of a tool explains the $name",
     ({ description }) => {
