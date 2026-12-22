@@ -665,12 +665,13 @@ describe("set atoms over a reference carrier in Postgres", () => {
     await withRollback(async (client) => {
       await deploy(client, result.model!)
       const ids = await seedSelf(client)
-      await writeAs(
-        client,
-        ids.member,
+      await asRole(client, "user", claimsFor("user", ids.member))
+      const written = await client.query(
         "UPDATE public.nodes SET parent_id = $1",
         [ids.root]
       )
+      await restoreOwnerRole(client)
+      expect(written.rowCount).toBe(1)
       const { rows } = await client.query(
         "SELECT c.team_id = p.team_id AS stays FROM public.nodes c JOIN public.nodes p ON p.id = $1 WHERE c.id = $2",
         [ids.root, ids.child]
