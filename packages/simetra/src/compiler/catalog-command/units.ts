@@ -1006,10 +1006,12 @@ export interface ReferenceRow {
 /**
  * Умова «значення посилання порушене» для одного рядка (спека П4 §6.6):
  * нове чи змінене значення має бути видимим рядком цілі під командою.
- * Одиничний не-масив `single` скоупу не звіряє — його тримає складений FK;
- * масив (FK немає) і пара — звіряють скоуп цілі того самого виду, крім
- * `crossScope`. Ціль — корінь того самого виду: колонка скоупу цілі — сам її
- * ключ, тож умова та сама.
+ * Скоуп цілі звіряє ядро — крім `crossScope` і випадку, коли складений FK
+ * тримає його (`scopedByForeignKey`): масив (FK немає), пара й одиничний без
+ * складеного FK. Плоский FK скоуп не тримає, тож без звірки ядра одиничне
+ * посилання на `CustomTable` без `UNIQUE (scope, key)` перетинало б тенанти.
+ * Ціль — корінь того самого виду: колонка скоупу цілі — сам її ключ, тож умова
+ * та сама.
  */
 export function referenceViolations(
   reference: CommandReference,
@@ -1060,7 +1062,7 @@ export function referenceViolations(
       return [
         {
           column: reference.column,
-          condition: `${value} IS NOT NULL${old === undefined ? "" : ` AND ${value} IS DISTINCT FROM ${old}`} AND NOT ${target(value, false)}`,
+          condition: `${value} IS NOT NULL${old === undefined ? "" : ` AND ${value} IS DISTINCT FROM ${old}`} AND NOT ${target(value, reference.scopedByForeignKey !== true)}`,
         },
       ]
     }

@@ -161,6 +161,12 @@ export type CommandReference =
       /** Свідомо між тенантами: ядро не звіряє скоуп цілі. */
       crossScope?: true
       /**
+       * Складений FK таблиці тримає скоуп цілі разом із колонкою посилання:
+       * тоді ядро скоуп не звіряє. Без нього FK плоский, і скоуп тримає лише
+       * ядро.
+       */
+      scopedByForeignKey?: true
+      /**
        * Ціль — довідник «Користувачі» (роль реєстру `users`): значення, що
        * дорівнює `current_user_id()`, видиме без права на них (спека П4 §6.6).
        */
@@ -608,17 +614,27 @@ export function referenceResolver(
           attribute.crossScope === true ? { crossScope: true as const } : {}
         if (attribute.ref !== undefined) {
           const target = single(attribute.ref)
-          return target === undefined
-            ? []
-            : [
-                {
-                  form: "single",
-                  column: must(columns[0]),
-                  ...target,
-                  array,
-                  ...cross,
-                },
-              ]
+          if (target === undefined) return []
+          const column = must(columns[0])
+          // Складений FK — той, що містить колонку посилання й веде на цільову
+          // таблицю: його колонки скоупу тримає сама таблиця джерела.
+          const scoped = table.foreignKeys.some(
+            (fk) =>
+              fk.columns.length > 1 &&
+              fk.columns.includes(column) &&
+              fk.references.schema === target.target.schema &&
+              fk.references.table === target.target.name
+          )
+          return [
+            {
+              form: "single",
+              column,
+              ...target,
+              array,
+              ...cross,
+              ...(scoped ? { scopedByForeignKey: true as const } : {}),
+            },
+          ]
         }
         const targets = pair(attribute.allowedTypes ?? [])
         return targets.length === 0

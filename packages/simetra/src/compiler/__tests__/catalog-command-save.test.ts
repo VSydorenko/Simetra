@@ -26,6 +26,7 @@ import {
   compileRights,
   compiledPolicyDomain,
   grant,
+  membershipTable,
   objects,
   policyDomain,
   role,
@@ -1298,6 +1299,64 @@ describe("обидва стилі: ключі p_item у дереві", () => {
       ],
     ])
     expect(ifAt(bodyShape(sql), "p_item ? 'parent_id'")).toBeGreaterThan(0)
+  })
+})
+
+describe("одиничне посилання на таблицю без складеного FK", () => {
+  const LEDGER_FILE = "custom-tables/Ledger/Ledger.meta.json"
+  const NOTE_FILE = "catalogs/Note/Note.meta.json"
+  const NOTE_WRITER_FILE = "roles/NoteWriter/NoteWriter.meta.json"
+  // Без `UNIQUE (scope, id)` складеного FK немає: плоский FK скоуп не тримає,
+  // тож ядро звіряє його сам. Попередження компілятора лишається.
+  const layer: Layer = {
+    [LEDGER_FILE]: membershipTable({
+      id: uuid(6970),
+      name: "Ledger",
+      physicalName: "ledger",
+      kindLabel: "ledger",
+      uniques: [],
+    }),
+    [NOTE_FILE]: catalog(uuid(6971), "Note", "note", {
+      attributes: [
+        {
+          id: uuid(6972),
+          name: "ledger",
+          physicalName: "ledger_id",
+          type: "Ref",
+          ref: { kind: "CustomTable", name: "Ledger" },
+        },
+      ],
+    }),
+    [NOTE_WRITER_FILE]: role(
+      uuid(6973),
+      "NoteWriter",
+      { scopeKind: "org" },
+      {
+        grants: [
+          grant(
+            objects(["Catalog", "Note"]),
+            ["read", "create", "update"],
+            "any"
+          ),
+        ],
+      }
+    ),
+  }
+
+  it("checks the scope of a single reference without a composite foreign key", async () => {
+    const { model, diagnostics } = await compileRights(
+      policyDomain(writeRoles(), commandCoreLayer(), layer)
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect(diagnostics.map((d) => d.code)).toContain(
+      "scope.custom-table-cross-tenant"
+    )
+    expect(
+      ifAt(
+        bodyShape(saveSql(model!, "note")),
+        "v_new.ledger_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.ledger g WHERE g.id = v_new.ledger_id AND g.org_id = v_new.org_id)"
+      )
+    ).toBeGreaterThan(0)
   })
 })
 
