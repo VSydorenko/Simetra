@@ -84,7 +84,13 @@ describe("grant generators on a profile without the service role", () => {
   })
 
   describe("the whole reference domain compiled for postgres", () => {
-    let units: { sql: string }[]
+    let units: {
+      sql: string
+      class: string
+      schema: string
+      name: string
+      identity: string
+    }[]
     beforeAll(async () => {
       const compiled = await compileReference()
       expect(
@@ -110,6 +116,46 @@ describe("grant generators on a profile without the service role", () => {
       ])
       expect(grants.some((sql) => sql.includes("simetra_user"))).toBe(true)
     })
+
+    // Postgres дає `EXECUTE` кожній новій функції для `PUBLIC`: генератор, що
+    // забув відкликання, відкрив би її гостю. Тому судиться кожна функція
+    // домену, а не вибрані класи. Функції рухів — запит автора від ролі
+    // викликача (`SECURITY INVOKER`), відкликань для них платформа не пише.
+    it.each([
+      ["PUBLIC", []],
+      [
+        "simetra_anon",
+        [
+          "simetra.current_pin()",
+          "simetra.current_user_id()",
+          "simetra.rich_text_is_empty(jsonb)",
+        ],
+      ],
+    ] as const)(
+      "every function revokes EXECUTE from %s unless granted by name",
+      (role, granted) => {
+        const signatures = (verb: string) =>
+          units.flatMap(
+            ({ sql }) =>
+              new RegExp(
+                `^${verb} EXECUTE ON FUNCTION (.+) (?:FROM|TO) ${role};$`
+              ).exec(sql)?.[1] ?? []
+          )
+        expect(signatures("GRANT").sort()).toEqual(granted)
+        const closed = [...signatures("REVOKE"), ...granted].map((signature) =>
+          signature.replaceAll('"', "").replace(/\(.*/s, "")
+        )
+        const functions = units.filter(
+          (u) => u.class === "function" && /^CREATE /i.test(u.sql)
+        )
+        expect(functions.length).toBeGreaterThan(100)
+        expect(
+          functions
+            .filter((f) => !closed.includes(`${f.schema}.${f.name}`))
+            .map((f) => f.identity)
+        ).toEqual([])
+      }
+    )
 
     it("provisioning SQL quotes the mixed-case Better Auth columns", () => {
       const sql = units.map((u) => u.sql).join("\n")
