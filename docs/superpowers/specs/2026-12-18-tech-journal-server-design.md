@@ -79,7 +79,7 @@ Parent: [Технологічний журнал, зріз А](2026-12-18-tech-j
 | Ім'я | Хто видає | Рівень | Обов'язково | Дозволено також | Причина для оператора |
 | --- | --- | --- | --- | --- | --- |
 | `runtime.call` | T3, Ж2 | `info`; `failed` — `error` | `callId`, `method`, `outcome`, `transaction`, `durationMs` | `requestId`, `traceId`, `spanId`; `attempt` (остання спроба; лише коли `transaction` ≠ `none`); `actor`; `code`, `reason`, `object`, `operation` при відмові; `counts` | — |
-| `runtime.database-error` | T3, #368 | `error` | `callId`, `database` | `code` (код відмови виклику, коли вона є), `requestId`, `traceId`, `spanId`, `attempt`, `object`, `operation`, `phase` | помилка бази чи виняток (аномалія відповіді) |
+| `runtime.database-error` | T3, #368 | `error` | `callId`, `database` | `code` (лише код причини аномалії з закритого переліку `AnomalyCode`), `requestId`, `traceId`, `spanId`, `attempt`, `object`, `operation`, `phase` | помилка бази чи виняток (аномалія відповіді) |
 | `runtime.internal-error` | T3, Ж2 | `error` | `callId` | `requestId`, `traceId`, `spanId`, `attempt` | виняток (кинуте значення, яке межа виклику не класифікувала як відмову) |
 | `runtime.hook-error` | T3, #368 | `error` | `callId`, `attempt`, `object`, `phase` | `requestId`, `traceId`, `spanId`, `operation` | виняток |
 | `runtime.late-action` | T3, #368 | `warn` | `callId` | `requestId`, `traceId`, `spanId`, `attempt` | — |

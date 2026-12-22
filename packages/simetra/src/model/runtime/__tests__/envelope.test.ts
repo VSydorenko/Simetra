@@ -29,6 +29,7 @@ import {
   type WireWriteError,
 } from "../envelope"
 import type { CommandError } from "../errors"
+import { OBJECT_OPERATIONS, type ObjectOperation } from "../operation"
 import { rightsValueSchema } from "../rights-snapshot"
 import { READ_BATCH_MAX, type KnownVersions } from "../read"
 import type { Change } from "../result"
@@ -42,6 +43,27 @@ const KNOWN = { epoch: EPOCH, keys: [ID], versions: ["3"] }
 // Вид звірки за позиціями операцій: `update` — `version`, решта — `null`.
 const reconciliationOf = (operations: readonly { action: string }[]) =>
   operations.map((op) => (op.action === "update" ? "version" : null))
+
+// Р-813а-4 буквально: чи має дія версію рядка до операції. Не похідна від
+// переліку T0 — інакше зміна переліку змінила б і очікуване.
+const HAS_PREVIOUS: Record<ObjectOperation, boolean> = {
+  create: false,
+  update: true,
+  markDeletion: true,
+  delete: true,
+  publish: true,
+  unpublish: true,
+  issueInvitation: false,
+  post: true,
+  unpost: true,
+  provisionPrincipal: false,
+  issuePrincipalKey: false,
+  revokePrincipalKey: false,
+}
+const previousVersionsOf = (operations: readonly { action: string }[]) =>
+  operations.map((op) =>
+    HAS_PREVIOUS[op.action as ObjectOperation] === false ? null : 1
+  )
 
 describe("wire schemas", () => {
   // Помилка й зміна — інтерфейси, не схеми: поле, додане до логічної форми
@@ -412,6 +434,7 @@ describe("wire schemas", () => {
       ...(rows === undefined ? {} : { rows }),
       changes: [],
       reconciliation: reconciliationOf(ops),
+      previousVersions: previousVersionsOf(ops),
       epoch: EPOCH,
     })
     const ok = (rows?: unknown[], operations = ops) =>
@@ -450,7 +473,11 @@ describe("wire schemas", () => {
     })
 
     it("leaves a result without an issueInvitation as the plain schema", () => {
-      const plain = { ...result([catalogRow]), reconciliation: ["version"] }
+      const plain = {
+        ...result([catalogRow]),
+        reconciliation: ["version"],
+        previousVersions: [1],
+      }
       expect(
         wireRunResultFor([{ action: "update" }]).safeParse(plain).success
       ).toBe(true)
@@ -478,6 +505,7 @@ describe("wire schemas", () => {
       changes: [],
       epoch: EPOCH,
       reconciliation: reconciliationOf(operations),
+      previousVersions: previousVersionsOf(operations),
     })
     const ok = (operations: { action: string }[], rows?: unknown[]) =>
       wireRunResultFor(operations).safeParse(result(operations, rows)).success
@@ -531,6 +559,7 @@ describe("wire schemas", () => {
         ...(rows === undefined ? {} : { rows }),
         changes: [],
         reconciliation: reconciliationOf(operations),
+        previousVersions: previousVersionsOf(operations),
         epoch: EPOCH,
       }).success
 
@@ -584,6 +613,7 @@ describe("wire schemas", () => {
           rows: [null],
           changes: [],
           reconciliation: [null],
+          previousVersions: [null],
           epoch: EPOCH,
         }).success
       ).toBe(true)
@@ -603,6 +633,7 @@ describe("wire schemas", () => {
       wireRunResultFor(operations).safeParse({
         changes: [],
         ...(reconciliation === undefined ? {} : { reconciliation }),
+        previousVersions: previousVersionsOf(operations),
         epoch: EPOCH,
       }).success
 
@@ -631,6 +662,63 @@ describe("wire schemas", () => {
 
     it("refuses an unknown judgement", () => {
       expect(ok(["fields", null, "other"])).toBe(false)
+    })
+  })
+
+  describe("wireRunResultFor: the previousVersions position", () => {
+    const ok = (actions: string[], previousVersions?: unknown) => {
+      const operations = actions.map((action) => ({ action }))
+      return wireRunResultFor(operations).safeParse({
+        changes: [],
+        reconciliation: reconciliationOf(operations),
+        ...(previousVersions === undefined ? {} : { previousVersions }),
+        epoch: EPOCH,
+      }).success
+    }
+    // Дії видачі без `rows` не проходять з іншої причини — їхні рядки даємо.
+    const issued: Record<string, unknown> = {
+      issueInvitation: {
+        secret: "A".repeat(43),
+        expiresAt: "2026-12-07T10:00:00+00:00",
+      },
+      issuePrincipalKey: {
+        keyId: ID,
+        key: `smk_${"A".repeat(43)}`,
+        kind: "entry",
+        expiresAt: "2026-12-07T10:00:00+00:00",
+      },
+    }
+    const okAt = (action: string, previous: unknown) =>
+      wireRunResultFor([{ action }]).safeParse({
+        ...(issued[action] === undefined ? {} : { rows: [issued[action]] }),
+        changes: [],
+        reconciliation: reconciliationOf([{ action }]),
+        previousVersions: [previous],
+        epoch: EPOCH,
+      }).success
+
+    it.each(OBJECT_OPERATIONS)(
+      "%s: a version or null, never both",
+      (action) => {
+        expect([okAt(action, 5), okAt(action, null)]).toEqual(
+          HAS_PREVIOUS[action] ? [true, false] : [false, true]
+        )
+      }
+    )
+
+    it("judges each position by its own operation", () => {
+      expect(ok(["update", "create"], [5, null])).toBe(true)
+      expect(ok(["update", "create"], [null, 5])).toBe(false)
+    })
+
+    it.each<[string, unknown]>([
+      ["a short array", [5]],
+      ["a long array", [5, null, 6]],
+      ["a missing field", undefined],
+      ["a version as text", ["5", null]],
+      ["a fractional version", [5.5, null]],
+    ])("refuses %s", (_, value) => {
+      expect(ok(["update", "create"], value)).toBe(false)
     })
   })
 

@@ -48,6 +48,7 @@ import {
   watch,
   type AnyMutationStatus,
 } from "./core-support"
+import { keyReads } from "./overlay-harness"
 
 /*
  * Власне створення (`docs/architecture/client-write.md`, абзац «`create`»; `docs/architecture/client-data.md` «Стани рядка й правило
@@ -640,6 +641,47 @@ describe("create with a client id (client-write.md «create»)", () => {
     expect(byKey).toHaveLength(1)
     expect(h.inspect.mutations()).toMatchObject([{ state: "unknown" }])
     expect(rowsOf(h.core).get(id)).toBeUndefined()
+  })
+
+  it("a retry refused with exists re-reads the client id, sends nothing by itself and offers only cancel (client-write.md «Помилки»)", async () => {
+    const h = harness()
+    await opened(h, [full()])
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await value(m)
+    await settle()
+    const status: AnyMutationStatus = statusSourceOf(m)!.status()
+    expect(status.state).toBe("failed")
+    expect(status.retry).toBeTypeOf("function")
+    const id = (h.port.requests[0]!.operation as { id: string }).id
+    // Рядок із цим ключем уже є й видимий: тоді ядро відповідає `exists`.
+    h.fake.insert(TASK, taskValues(9, { ref: id }))
+    h.port.refuse = {
+      code: "command.conflict",
+      reason: "exists",
+      fate: "not_applied",
+    }
+    const reads = keyReads(h.fake).length
+    const again = status.retry!()!
+    const result = await value(again)
+    await settle()
+    expect(result.ok).toBe(false)
+    expect(
+      h.port.requests.map((r) => (r.operation as { id: string }).id)
+    ).toEqual([id, id])
+    const reread = keyReads(h.fake).slice(reads)
+    expect(reread).toHaveLength(1)
+    expect(keysOf(reread[0]!.query)).toEqual([id])
+    expect(h.inspect.mutations()).toMatchObject([{ state: "conflict" }])
+    expect(statusSourceOf(again)!.status()).toEqual({
+      id: again.id,
+      state: "conflict",
+      error: expect.objectContaining({
+        code: "command.conflict",
+        reason: "exists",
+      }),
+      cancel: expect.any(Function),
+    })
   })
 
   it("throws data.creator-member-not-taken for creatorMember on an object that is not a root with a creator", () => {
