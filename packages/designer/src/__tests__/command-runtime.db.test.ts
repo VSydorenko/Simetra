@@ -53,14 +53,12 @@ import {
 } from "./command-runtime.support"
 /**
  * Рантайм команд (`simetra/server`) над тінню рушія: справжній `pg.Pool`
- * тегованої ролі входу (форма `simetra_runtime`: членства лише з `SET`) і
- * пулер Supavisor у режимі транзакцій. Видимість рядків (RLS), замки, права
+ * тегованої ролі входу (форма `simetra_runtime`: членства лише з `SET`). Видимість рядків (RLS), замки, права
  * ядра й стан сесії між транзакціями вирішує Postgres — порт-фейк unit-тестів
  * T3 цього не доводить. Засів закомічений: кожна команда — окрема транзакція
  * окремого з'єднання пулу. Ціль — одна на файл (одне розгортання), кейси йдуть
  * послідовно й беруть свіжі рядки. Спільна підготовка —
- * `command-runtime.support.ts`; кейси пулера Supavisor —
- * `command-runtime.supabase.db.test.ts`.
+ * `command-runtime.support.ts`.
  */
 
 describe("command runtime over the engine target", () => {
