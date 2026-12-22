@@ -2275,7 +2275,7 @@ export function createOverlay(deps: {
     commit(() => {
       // Скасовано після наслідку (вимоги вже не було що знімати): осідання
       // й ключ — тут. Закриття сюди не доходить: токен сесії недійсний.
-      if (!attempt.live || !held(entry, attempt)) {
+      if (!attempt.live) {
         withdraw(entry, attempt)
         return
       }
