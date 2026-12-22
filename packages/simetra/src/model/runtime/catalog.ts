@@ -51,6 +51,8 @@ export const qualifiedNameSchema = z.strictObject({
  */
 export const catalogEntryAttributeSchema = z.strictObject({
   name: z.string(),
+  /** Заголовок з метаданих, усі мови як є; без нього споживач показує `name`. */
+  title: localizedStringSchema.optional(),
   column: z.string(),
   type: z.enum([...LOGICAL_TYPES, "Raw"]),
   array: z.literal(true).optional(),
@@ -119,14 +121,13 @@ export const catalogEntryAttributeSchema = z.strictObject({
 /** A runtime attribute: the shared part plus the database types of T3. */
 export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
   /**
-   * Людські мітки з метаданих, обидві мови як є. Лише в рантаймі: клієнтський
-   * каталог їх не несе (П4 §6.3), тож `kernelHash` і браузер не змінюються.
+   * Опис з метаданих, усі мови як є. Лише в рантаймі — для каталогу
+   * інструментів агента (П4 §6.3); `title` — у спільній частині.
    */
-  title: localizedStringSchema.optional(),
   description: localizedStringSchema.optional(),
   /**
    * Реквізит документа, обов'язковий при проведенні (шапка чи рядок ТЧ):
-   * чернетка може його не мати. Лише в рантаймі, як `title`.
+   * чернетка може його не мати. Лише в рантаймі, як `description`.
    */
   requiredOnPost: z.literal(true).optional(),
   /** Лише для `type` і декодування; у SQL не йде. */
@@ -166,6 +167,8 @@ export const catalogEntrySectionSchema = z.strictObject({
   // Id, а не ім'я: ім'я змінюється перейменуванням, форма передачі — ні.
   id: elementIdSchema,
   name: z.string(),
+  /** Заголовок ТЧ з метаданих; опису в ТЧ немає. */
+  title: localizedStringSchema.optional(),
   table: qualifiedNameSchema,
   key: z.string(),
   keyName: z.string(),
@@ -181,8 +184,6 @@ export const catalogEntrySectionSchema = z.strictObject({
 /** A runtime tabular section: the shared part plus its constraints. */
 export const runtimeSectionSchema = catalogEntrySectionSchema
   .extend({
-    /** Мітка ТЧ з метаданих; опису в ТЧ немає. */
-    title: localizedStringSchema.optional(),
     attributes: z.array(runtimeAttributeSchema),
     constraints: z.array(runtimeConstraintSchema),
   })
@@ -515,6 +516,8 @@ export const catalogRightsSchema = z.strictObject({
 export const catalogEntrySchema = z.strictObject({
   id: z.guid(),
   name: z.string(),
+  /** Заголовок об'єкта з метаданих, усі мови як є. */
+  title: localizedStringSchema.optional(),
   kind: metadataKindSchema,
   kindLabel: z.string(),
   table: qualifiedNameSchema,
@@ -603,7 +606,6 @@ export const runtimeObjectSchema = catalogEntrySchema
      * ефективного нумератора, а клієнтського каталогу поля не має.
      */
     numbering: z.strictObject({ attribute: z.string() }).optional(),
-    title: localizedStringSchema.optional(),
     description: localizedStringSchema.optional(),
     attributes: z.array(runtimeAttributeSchema),
     tabularSections: z.array(runtimeSectionSchema),

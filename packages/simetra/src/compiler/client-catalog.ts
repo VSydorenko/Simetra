@@ -24,6 +24,7 @@ const present = <K extends string, V>(
 // (`docs/architecture/data-read.md` «Дві форми»).
 const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
   name: a.name,
+  ...present("title", a.title),
   column: a.column,
   type: a.type,
   ...present("array", a.array),
@@ -47,6 +48,7 @@ const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
 const sectionOf = (s: RuntimeSection): CatalogEntrySection => ({
   id: s.id,
   name: s.name,
+  ...present("title", s.title),
   table: s.table,
   key: s.key,
   keyName: s.keyName,
@@ -61,6 +63,7 @@ const sectionOf = (s: RuntimeSection): CatalogEntrySection => ({
 const entryOf = (o: RuntimeObject): CatalogEntry => ({
   id: o.id,
   name: o.name,
+  ...present("title", o.title),
   kind: o.kind,
   kindLabel: o.kindLabel,
   table: o.table,
