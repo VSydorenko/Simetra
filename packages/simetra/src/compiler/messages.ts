@@ -1087,16 +1087,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: () => "A register attribute cannot set load",
     uk: () => "Реквізит регістра не може задавати load",
     hint: {
-      en: "Remove load: the runtime does not read registers yet, so the field would have no effect.",
-      uk: "Приберіть load: рантайм ще не читає регістрів, тож поле нічого б не робило.",
+      en: "Remove load: a register row is always read whole, so the field would have no effect.",
+      uk: "Приберіть load: рядок регістра завжди читається повністю, тож поле нічого б не робило.",
     },
   },
   "attribute.max-bytes-not-allowed": {
     en: () => "A register attribute cannot set maxBytes",
     uk: () => "Реквізит регістра не може задавати maxBytes",
     hint: {
-      en: "Remove maxBytes: the runtime does not read registers yet, so the field would have no effect.",
-      uk: "Приберіть maxBytes: рантайм ще не читає регістрів, тож поле нічого б не робило.",
+      en: "Remove maxBytes: movements are written only by posting, not by command input, so the field would have no effect.",
+      uk: "Приберіть maxBytes: рухи пише лише проведення, а не вхід команди, тож поле нічого б не робило.",
     },
   },
   "storage.incompatible": {

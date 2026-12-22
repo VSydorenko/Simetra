@@ -12,6 +12,7 @@ import { coreInternals } from "../core"
 import { createRowViews } from "../snapshot"
 import { DEFAULT_CORE_LIMITS, type ViewSpec } from "../types"
 import {
+  bigTask,
   ORG,
   TASK,
   S,
@@ -65,6 +66,50 @@ afterEach(() => {
 })
 
 describe("view registry and holds", () => {
+  it("gives a bigint operand the form of its integer text", () => {
+    const { core } = setup({ objects: [bigTask] })
+    const form = (one: unknown, two: unknown) =>
+      core.view({
+        kind: "full",
+        object: TASK,
+        where: {
+          and: [
+            { attribute: "big", op: "eq", value: one },
+            {
+              or: [{ not: { attribute: "big", op: "in", value: [two] } }],
+            },
+          ],
+        },
+      })
+    expect(form(9007199254740993n, 7n)).toBe(form("9007199254740993", "7"))
+  })
+
+  const cyclic: Record<string, unknown> = {}
+  cyclic.self = cyclic
+  const throwing = {
+    get x(): never {
+      throw new Error("getter of an operand")
+    },
+  }
+  it.each([
+    ["a cyclic operand", "eq", cyclic, "where.value"],
+    ["a throwing getter", "eq", throwing, "where.value"],
+    ["a cyclic item of in", "in", [cyclic], "where.value.0"],
+  ] as const)("refuses %s at its path", (_, op, value, path) => {
+    const { core } = setup()
+    expect(() =>
+      core.view({
+        kind: "full",
+        object: TASK,
+        where: { attribute: "title", op, value },
+      })
+    ).toThrow(
+      expect.objectContaining({
+        error: { code: "command.invalid", path, pathKind: "structural" },
+      }) as unknown as Error
+    )
+  })
+
   it("returns the same handle for equal forms", () => {
     const { core } = setup()
     const a = core.view(keys(1, 2))
@@ -351,15 +396,22 @@ describe("view registry and holds", () => {
     expect(handle.getSnapshot()).toBe(before)
   })
 
-  it("refuses an unknown predicate in full with data.unsupported-predicate and no request", () => {
+  it("refuses an unknown attribute in full at its node and no request", () => {
     const { core, fake } = setup()
     const spec: ViewSpec = {
       kind: "full",
       object: TASK,
       where: { attribute: "nope", op: "eq", value: 1 },
     }
-    expect(codeOf(() => core.view(spec))).toBe("data.unsupported-predicate")
-    expect(codeOf(() => core.preload(spec))).toBe("data.unsupported-predicate")
+    const refusal = expect.objectContaining({
+      error: {
+        code: "command.invalid",
+        path: "where.attribute",
+        pathKind: "structural",
+      },
+    }) as unknown as Error
+    expect(() => core.view(spec)).toThrow(refusal)
+    expect(() => core.preload(spec)).toThrow(refusal)
     expect(fake.log).toHaveLength(0)
   })
 

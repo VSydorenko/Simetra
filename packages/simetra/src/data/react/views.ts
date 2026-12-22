@@ -75,7 +75,8 @@ function combine(handles: readonly ViewHandle[]): ViewsStore {
 
 /**
  * Reads the views `specs` of the core as one snapshot array. A synchronous
- * refusal of a spec (a caller-error `DataError`) is thrown while rendering, to
+ * refusal of a spec (a caller-error `DataError`; for a refused filter or order,
+ * `CommandFailure` `command.invalid`) is thrown while rendering, to
  * the error boundary (`docs/architecture/client-data.md` «Публічний API читання»).
  */
 export function useViews(

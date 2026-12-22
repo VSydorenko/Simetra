@@ -16,6 +16,7 @@ import {
   readQuerySchema,
   registerSource,
   decodeValues,
+  fieldOrderRefusal,
   type BaseCastType,
   type CommandError,
   type ErrorPathKind,
@@ -335,7 +336,6 @@ const platformColumn = (
   column,
   castType: PLATFORM_CAST[type],
   type,
-  lazy: false,
 })
 
 function attributeColumns(
@@ -350,20 +350,10 @@ function attributeColumns(
         castType: attribute.castType,
         type: attribute.type,
         attribute,
-        lazy: attribute.load === "lazy",
       },
     ])
   )
 }
-
-/** Чи колонка сортується: скаляр з порядком (читання даних «Запит читання»). */
-const sortable = (column: FilterColumn) =>
-  column.attribute?.array !== true &&
-  column.attribute?.pair === undefined &&
-  column.type !== "Json" &&
-  column.type !== "RichText" &&
-  column.type !== "Bytes" &&
-  column.type !== "Raw"
 
 const invalid = (
   path: string,
@@ -431,8 +421,11 @@ function orderTerm(
   const path = `orderBy.${i}.attribute`
   if (column === undefined) return invalid(path, "structural")
   // Списочна форма лінивої колонки не має.
-  if (column.lazy) return invalid(path, "structural", "lazy")
-  if (!sortable(column)) return invalid(path, "structural")
+  if (column.attribute?.load === "lazy") {
+    return invalid(path, "structural", "lazy")
+  }
+  const refusal = fieldOrderRefusal(column.attribute ?? column)
+  if (refusal !== undefined) return invalid(path, "structural", refusal)
   const direction = entry.direction === "desc" ? " DESC" : ""
   const nulls =
     entry.nulls === undefined ? "" : ` NULLS ${entry.nulls.toUpperCase()}`
@@ -811,18 +804,6 @@ export function sourceRowProjection(
   return `${jsonbBuildObject(attributePairs(columns, "t", true))}::text`
 }
 
-/**
- * Колонки джерела регістра як цілі фільтра й порядку. `load` регістра не має
- * змісту (регістр у каталозі лише читається): лінивих колонок джерело не має.
- */
-function sourceColumns(
-  columns: readonly RuntimeAttribute[]
-): Map<string, FilterColumn> {
-  const out = attributeColumns(columns)
-  for (const column of out.values()) column.lazy = false
-  return out
-}
-
 type RegisterSource = RegisterReadQuery["source"]
 type VirtualTable = RuntimeRegister["virtualTables"][number]
 
@@ -923,7 +904,7 @@ function buildRegisterPlan(
     columns = table.columns
     key = table.key
   }
-  const filterColumns = sourceColumns(columns)
+  const filterColumns = attributeColumns(columns)
   let where = ""
   if (query.where !== undefined) {
     const rendered = renderFilter(query.where, filterColumns, bind, "where")
