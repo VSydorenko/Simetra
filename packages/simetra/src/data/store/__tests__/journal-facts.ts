@@ -56,6 +56,7 @@ export const and = (...ts: Tri[]): Tri =>
   ts.includes(false) ? false : (ts.find(isUnknown) ?? true)
 export const or = (...ts: Tri[]): Tri =>
   ts.includes(true) ? true : (ts.find(isUnknown) ?? false)
+export const not = (t: Tri): Tri => (isUnknown(t) ? t : !t)
 
 /**
  * Whether the fields of a call were erased (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): `erased` at the step of
