@@ -199,6 +199,14 @@ function filterColumns(filter: Filter, out: string[]): string[] {
   return out
 }
 
+/** Колонки, які запит називає за ціллю: спільні для об'єкта й регістра. */
+function namedColumns(query: Pick<QueryShape, "where" | "orderBy">): string[] {
+  return [
+    ...(query.where === undefined ? [] : filterColumns(query.where, [])),
+    ...(query.orderBy ?? []).map((item) => item.attribute),
+  ]
+}
+
 function checkRead(
   index: CatalogIndex,
   wire: WireServerReadQuery
@@ -225,11 +233,9 @@ function checkRead(
   ) {
     return stale(object)
   }
-  const named = [
-    ...(query.where === undefined ? [] : filterColumns(query.where, [])),
-    ...(query.orderBy ?? []).map((item) => item.attribute),
-  ]
-  if (!named.every((column) => target.has(column))) return stale(object)
+  if (!namedColumns(query).every((column) => target.has(column))) {
+    return stale(object)
+  }
   // `include` є лише в картці й списку об'єкта: ціль — шапка.
   if (!(query.include ?? []).every((column) => header.has(column))) {
     return stale(object)
@@ -264,13 +270,7 @@ function checkRegisterRead(
     return stale(wire.register)
   }
   const addressable = new Set(columns.map((c) => c.column))
-  const named = [
-    ...(wire.where === undefined ? [] : filterColumns(wire.where, [])),
-    ...("orderBy" in wire ? (wire.orderBy ?? []) : []).map(
-      (item) => item.attribute
-    ),
-  ]
-  return named.every((column) => addressable.has(column))
+  return namedColumns(wire).every((column) => addressable.has(column))
     ? undefined
     : stale(wire.register)
 }
