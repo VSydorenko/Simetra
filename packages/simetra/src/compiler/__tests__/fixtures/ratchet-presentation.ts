@@ -1,0 +1,279 @@
+import type { FilesStageResult } from "../../stages/files"
+import { uuid } from "../helpers"
+
+/**
+ * Прищеплення ратчета «поле без споживача»: кожне поле подання на кожній
+ * глибині форми, яку дають шляхи схеми (рекурсія обходиться по разу на
+ * предка), на кожному виді з фактом `presentation` з kitchen sink — `Sale` і
+ * `Item`. Прищеплюється після читання файлів, тож інші тести kitchen sink і
+ * його зафіксовані хеші не змінюються.
+ */
+
+const text = (name: string) => ({ uk: `${name} (uk)`, en: `${name} (en)` })
+const ref = (kind: string, name: string) => ({ kind, name })
+
+/** Глибина таблиці: її колонки — на рівень глибше, це найдальший шлях схеми. */
+const DEPTHS = [0, 1, 2, 3]
+
+type Json = Record<string, unknown>
+
+/** Пласке ім'я кожного вузла дерева умов: `and`, `or`, `not`, лист зі значенням. */
+function conditions(attribute: string) {
+  const leaf = { attribute, op: "eq", value: 3 }
+  return [{ and: [leaf] }, { or: [leaf] }, { not: leaf }, leaf]
+}
+
+let next = 0
+const id = () => uuid(6000 + ++next)
+
+/** Колонки таблиці: по одній на вузол умови й одна прикріплена. */
+const CELLS = [0, 1, 2, 3, 4]
+
+const section = (depth: number) => `ratchetRows${depth}`
+
+function rowSections(owner: string) {
+  return DEPTHS.map((depth) => ({
+    id: id(),
+    name: section(depth),
+    physicalName: `${owner}_ratchet_rows_${depth}`,
+    indexes: [],
+    attributes: CELLS.map((column) => ({
+      id: id(),
+      name: `cell${column}`,
+      physicalName: `cell_${column}`,
+      type: "Integer",
+    })),
+  }))
+}
+
+/** Вміст одного рівня вкладеності: кожен тип елемента з кожним його полем. */
+function level(
+  depth: number,
+  names: { fields: readonly string[]; condition: string },
+  related: Json
+): Json[] {
+  const [and, or, not, leaf] = conditions(names.condition)
+  // `pinned` і `visibleWhen` на одному елементі — `form.pinned-conditional`,
+  // тож прикріплений елемент на рівні свій.
+  const common = (visibleWhen: unknown) => ({ movable: true, visibleWhen })
+  const pinned = { movable: true, pinned: true }
+  const inner =
+    depth + 1 < DEPTHS.length ? level(depth + 1, names, related) : []
+  return [
+    {
+      type: "field",
+      attribute: names.fields[depth],
+      editor: { wide: true },
+      ...common(and),
+    },
+    { type: "relatedList", id: id(), ...related, ...common(or) },
+    { type: "slot", id: id(), key: `slot${depth}`, ...common(not) },
+    {
+      type: "component",
+      id: id(),
+      component: "ItemPanel",
+      params: { limit: 5 },
+      ...common(leaf),
+    },
+    { type: "text", id: id(), text: text("note"), ...pinned },
+    {
+      type: "table",
+      section: section(depth),
+      ...common(or),
+      children: [...conditions(names.condition).map(common), pinned].map(
+        (props, column) => ({
+          type: "column",
+          attribute: `cell${column}`,
+          ...props,
+        })
+      ),
+    },
+    {
+      type: "tabs",
+      id: id(),
+      ...common(not),
+      children: [
+        {
+          type: "tab",
+          id: id(),
+          title: text("tab"),
+          ...common(leaf),
+          children: [],
+        },
+      ],
+    },
+    {
+      type: "group",
+      id: id(),
+      collapsible: true,
+      ...common(and),
+      children: inner,
+    },
+  ]
+}
+
+function presentationFor(
+  prefix: string,
+  related: Json,
+  root: readonly Json[],
+  base: Json
+): Json {
+  // Реквізити з поля кожного рівня й внеску: один реквізит — одне `field`.
+  const fields = ["Sku", "Amount", "Active", "Rating"].map(
+    (n) => `${prefix}${n}`
+  )
+  const names = { fields, condition: `${prefix}Rating` }
+  const [and, or, not, leaf] = conditions(names.condition)
+  const list = (base.list ?? {}) as Json
+  const form = (base.form ?? {}) as { elements?: Json[] }
+  return {
+    ...base,
+    form: {
+      arrangement: "tabs",
+      threshold: 5,
+      customizable: false,
+      elements: [
+        ...(form.elements ?? []),
+        ...root,
+        ...level(0, names, related),
+      ],
+    },
+    contributions: [
+      {
+        type: "field",
+        attribute: `${prefix}Seen`,
+        editor: { wide: true },
+        visibleWhen: and,
+      },
+      { type: "relatedList", id: id(), ...related, visibleWhen: or },
+      {
+        type: "component",
+        id: id(),
+        component: "ItemPanel",
+        params: { limit: 1 },
+        visibleWhen: not,
+      },
+      { type: "text", id: id(), text: text("leaf"), visibleWhen: leaf },
+      { type: "text", id: id(), text: text("pinned"), pinned: true },
+    ].map((element) => ({
+      slot: "slot0",
+      element: { movable: true, ...element },
+    })),
+    list: {
+      ...list,
+      groupBy: `${prefix}Rating`,
+      views: ["board"],
+      variants: conditions(names.condition).map((filter) => ({
+        id: id(),
+        title: text("filtered"),
+        columns: [`${prefix}Rating`],
+        sort: [{ attribute: `${prefix}Rating`, direction: "asc" }],
+        groupBy: `${prefix}Rating`,
+        filter,
+        view: "board",
+      })),
+    },
+    commands: [
+      ...((base.commands ?? []) as Json[]),
+      {
+        standard: "update",
+        placement: "bar",
+        title: text("update"),
+        icon: "check",
+        shortcut: "Ctrl+S",
+        confirm: text("sure"),
+      },
+      {
+        standard: "markDeletion",
+        mark: false,
+        removed: { reason: text("support only") },
+      },
+      {
+        id: id(),
+        handler: "openCard",
+        requires: "archive",
+        writes: true,
+        placement: "menu",
+        title: text("open"),
+      },
+    ],
+    openMode: "window",
+  }
+}
+
+/**
+ * Кожне входження — свій об'єкт: запис читань кешує обгортку за об'єктом, і
+ * вузол, спільний для двох місць, записав би читання лише під першим.
+ */
+const unshared = (value: Json): Json =>
+  JSON.parse(JSON.stringify(value)) as Json
+
+export function graftPresentation(stage1: FilesStageResult): void {
+  next = 0
+  const find = (kind: string, name: string) =>
+    stage1.objects.find((o) => o.kind === kind && o.name === name)!.data as Json
+  const sale = find("Document", "Sale")
+  const item = find("Catalog", "Item")
+  for (const [data, prefix] of [
+    [sale, "sale"],
+    [item, "item"],
+  ] as const) {
+    data.tabularSections = [
+      ...(data.tabularSections as Json[]),
+      ...rowSections(prefix),
+    ]
+    // `filledByCode` читають лише для обов'язкового реквізиту без поля у
+    // формі й без типового значення.
+    const flags = (data.attributes as Json[]).find(
+      (a) => a.name === `${prefix}Org`
+    )!
+    Object.assign(flags, {
+      required: true,
+      offerToUser: true,
+      filledByCode: true,
+    })
+  }
+
+  sale.presentation = unshared(
+    presentationFor(
+      "sale",
+      { object: ref("Catalog", "Item"), attribute: "owner" },
+      [],
+      sale.presentation as Json
+    )
+  )
+  // `Item` власного подання в kitchen sink не має: команда дії — та сама
+  // форма, що в `Sale`.
+  item.presentation = unshared(
+    presentationFor(
+      "item",
+      { object: ref("Document", "Sale"), attribute: "saleItem" },
+      [
+        { type: "field", attribute: "code", movable: true },
+        { type: "field", attribute: "description", movable: true },
+      ],
+      {
+        commands: [
+          {
+            id: id(),
+            action: "approve",
+            placement: "bar",
+            title: text("approve"),
+          },
+        ],
+        list: {
+          columns: ["code"],
+          filterFields: ["itemRating"],
+          sort: [{ attribute: "itemRating", direction: "desc" }],
+        },
+      }
+    )
+  )
+
+  // Параметри з межами: у kitchen sink їх немає.
+  const panel = find("InterfaceComponent", "ItemPanel")
+  Object.assign(panel.parameters as Json, {
+    label: { type: "String", length: 20, required: false },
+    total: { type: "Numeric", precision: 10, scale: 2, required: false },
+  })
+}

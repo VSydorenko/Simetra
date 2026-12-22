@@ -15,9 +15,11 @@ import {
   projectSchema,
 } from "simetra/model"
 import {
+  buildClientCatalog,
   buildRuntimeCatalog,
   canonicalSnapshot,
   emitEntityTypes,
+  emitInterfaceNames,
   localize,
 } from "simetra/compiler"
 import { engineScope } from "simetra/schema"
@@ -25,6 +27,7 @@ import { engineScope } from "simetra/schema"
 import { readFiles, runStages } from "../src/compiler/pipeline"
 import type { FilesStageResult } from "../src/compiler/stages/files"
 import { kitchenSink } from "../src/compiler/__tests__/fixtures/kitchen-sink"
+import { graftPresentation } from "../src/compiler/__tests__/fixtures/ratchet-presentation"
 
 /**
  * Хеш — не споживач значення: канонічний знімок копіює `data` і `project`
@@ -127,117 +130,18 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
   ].map(([kind, reason]) => [`${kind}.attributes.maxBytes`, reason]),
   // `principals` (спека М9 §5.2): kitchen sink налаштування не оголошує, а
   // другої фікстури ратчет не має. Строки ключів читають функції ключів.
+  // Причина зняття команди — примітка розробникові (ADR-0129): каталог несе
+  // лише позначку. Види — з реєстру, як і саме поле `presentation`.
+  ...Object.values(KIND_REGISTRY)
+    .filter(({ presentation }) => presentation === true)
+    .map(({ kind }) => [
+      `${kind}.presentation.commands.removed.reason`,
+      "a note for the developer (ADR-0129); the catalog carries only the mark",
+    ]),
   ["project.principals", "the kitchen sink declares no principals"],
   ["project.principals.keyExpiresInDays", "read by principal keys"],
   ["project.principals.entryKeyExpiresInHours", "read by principal keys"],
 ])
-
-/** Причина винятку подання й підсистем: споживач — UI-2 (спека UI-1 Р-UI1-1). */
-const UI2_REASON = "consumer: UI-2 #474 (§5.2)"
-
-/**
- * Шляхи подання (від `presentation`), які вже читає стадія 2 UI-1 (id вкладених
- * елементів, посилання за іменем і на об'єкти, повтор `field`): з винятку вони
- * виходять на кожному виді з фактом `presentation`, тож перестане читач на
- * будь-якому — ратчет почервоніє. Подання, якого фікстура виду не має,
- * прищеплює `graftPresentation`. `*` — ключ запису.
- */
-const PRESENTATION_READ: readonly string[] = [
-  "",
-  ".commands",
-  ".commands.action",
-  ".commands.id",
-  ".form",
-  ".form.elements",
-  ".form.elements.attribute",
-  ".form.elements.component",
-  ".form.elements.id",
-  ".form.elements.type",
-  ".form.elements.visibleWhen",
-  ".form.elements.visibleWhen.attribute",
-  ".list",
-  ".list.columns",
-  ".list.filterFields",
-  ".list.groupBy",
-  ".list.sort",
-  ".list.sort.attribute",
-  ".list.variants",
-  ".list.variants.columns",
-  ".list.variants.filter",
-  ".list.variants.filter.attribute",
-  ".list.variants.id",
-]
-/** Те саме для елементів, що живуть лише в об'єкта з табличними частинами. */
-const PRESENTATION_READ_TABULAR: readonly string[] = [
-  ".form.elements.children",
-  ".form.elements.children.attribute",
-  ".form.elements.children.type",
-  ".form.elements.section",
-]
-const STAGE2_READ: readonly string[] = [
-  ...Object.values(KIND_REGISTRY)
-    .filter(({ presentation }) => presentation === true)
-    // Шляхи ТЧ читає стадія 2 у видів з ТЧ — за фактом реєстру, не за іменем виду.
-    .flatMap(({ kind, tabularSectionColumns }) =>
-      [
-        ...PRESENTATION_READ,
-        ...(tabularSectionColumns !== undefined
-          ? PRESENTATION_READ_TABULAR
-          : []),
-      ].map((suffix) => `${kind}.presentation${suffix}`)
-    ),
-  "InterfaceComponent.parameters",
-  "InterfaceComponent.parameters.*",
-  "InterfaceComponent.parameters.*.ref",
-  "InterfaceComponent.parameters.*.ref.kind",
-  "InterfaceComponent.parameters.*.ref.name",
-  "InterfaceComponent.readQueries",
-  "InterfaceComponent.readQueries.keyAttribute",
-  "InterfaceComponent.readQueries.object",
-  "InterfaceComponent.readQueries.object.kind",
-  "InterfaceComponent.readQueries.object.name",
-  "Subsystem.items",
-  "Subsystem.items.object",
-  "Subsystem.items.object.kind",
-  "Subsystem.items.object.name",
-  "Subsystem.items.subsystem",
-  "Subsystem.items.subsystem.kind",
-  "Subsystem.items.subsystem.name",
-  "Subsystem.items.type",
-]
-
-/** Префікси шляхів, чий споживач — UI-2: з реєстру видів, не вручну. */
-const UI2_PREFIXES: readonly string[] = [
-  ...Object.values(KIND_REGISTRY)
-    .filter(({ presentation }) => presentation === true)
-    .map(({ kind }) => `${kind}.presentation`),
-  "project.interface",
-  "InterfaceComponent",
-  "Subsystem",
-]
-
-/** Ознаки реквізиту, які UI-2 читає каталогом елементів (Р-UI1-3). */
-const UI2_ATTRIBUTE_FLAGS: readonly string[] = [
-  ...Object.values(KIND_REGISTRY)
-    .filter(({ presentation }) => presentation === true)
-    .flatMap(({ kind, columnFields }) =>
-      columnFields.map((field) => `${kind}.${field}`)
-    ),
-].flatMap((base) => [`${base}.offerToUser`, `${base}.filledByCode`])
-
-/**
- * Виняток Р-UI1-1, виведений зі схем за префіксом: поле, додане пізніше під
- * префіксом, потрапляє під виняток саме, а не лишається непоміченим. Шлях,
- * який читає стадія 2, виняток не покриває.
- */
-function ui2Exception(path: string): string | undefined {
-  if (UI2_ATTRIBUTE_FLAGS.includes(path)) return UI2_REASON
-  const underPrefix = UI2_PREFIXES.some(
-    (prefix) => path === prefix || path.startsWith(`${prefix}.`)
-  )
-  if (!underPrefix) return undefined
-  return STAGE2_READ.some((read) => covers(read, path)) ? undefined : UI2_REASON
-}
 
 /**
  * Усі шляхи полів схеми з її Zod-форми: ключі об'єктів на кожній глибині,
@@ -249,14 +153,23 @@ function ui2Exception(path: string): string | undefined {
 function schemaPaths(
   schema: z.core.$ZodType,
   prefix: string,
-  ancestors: ReadonlySet<z.core.$ZodType> = new Set()
+  ancestors: ReadonlyMap<z.core.$ZodType, string> = new Map(),
+  recursions: Map<string, string> = new Map()
 ): string[] {
   if (schema === localizedStringSchema) return []
   // Рекурсивна схема (геттер у формі, `z.lazy`) повертається до себе: охорона
   // за предками обходить кожну гілку скінченно, глибші шляхи читає той самий
   // шлях без повторного входу.
-  if (ancestors.has(schema)) return []
-  const seen = new Set(ancestors).add(schema)
+  const ancestor = ancestors.get(schema)
+  if (ancestor !== undefined) {
+    // Місце повернення запам'ятовується: за ним приманка знаходить шляхи
+    // полів глибшого вузла (`foldRecursion`).
+    if (ancestor !== prefix) recursions.set(prefix, ancestor)
+    return []
+  }
+  const seen = new Map(ancestors).set(schema, prefix)
+  const walk = (child: z.core.$ZodType, at = prefix) =>
+    schemaPaths(child, at, seen, recursions)
   const def = schema._zod.def as unknown as {
     type: string
     shape?: Record<string, z.core.$ZodType>
@@ -272,49 +185,64 @@ function schemaPaths(
     case "object":
       return Object.entries(def.shape ?? {}).flatMap(([key, child]) => {
         const path = `${prefix}.${key}`
-        return [path, ...schemaPaths(child, path, seen)]
+        return [path, ...walk(child, path)]
       })
     case "optional":
     case "default":
     case "nullable":
     case "readonly":
     case "prefault":
-      return schemaPaths(def.innerType!, prefix, seen)
+      return walk(def.innerType!)
     case "array":
-      return schemaPaths(def.element!, prefix, seen)
+      return walk(def.element!)
     case "record": {
       const path = `${prefix}.${ANY_KEY}`
-      return [path, ...schemaPaths(def.valueType!, path, seen)]
+      return [path, ...walk(def.valueType!, path)]
     }
     case "union":
-      return def.options!.flatMap((option) => schemaPaths(option, prefix, seen))
+      return def.options!.flatMap((option) => walk(option))
     // `z.preprocess` — труба з перетворенням на вході: поля несе вихід.
     case "pipe":
-      return [
-        ...schemaPaths(def.in!, prefix, seen),
-        ...schemaPaths(def.out!, prefix, seen),
-      ]
+      return [...walk(def.in!), ...walk(def.out!)]
     case "lazy":
-      return schemaPaths(def.getter!(), prefix, seen)
+      return walk(def.getter!())
     default:
       return []
   }
 }
 
-function allSchemaPaths(): string[] {
+function allSchemaPaths(recursions?: Map<string, string>): string[] {
+  const walk = (schema: z.core.$ZodType, root: string) =>
+    schemaPaths(schema, root, new Map(), recursions)
   return [
     ...new Set([
-      ...schemaPaths(projectSchema, "project"),
+      ...walk(projectSchema, "project"),
       ...METADATA_KINDS.flatMap((kind) =>
-        schemaPaths(KIND_REGISTRY[kind].schema, kind)
+        walk(KIND_REGISTRY[kind].schema, kind)
       ),
     ]),
   ]
 }
 
+/**
+ * Шлях даних глибше за один обхід рекурсії (`visibleWhen.and`, п'ятий рівень
+ * `children`) зводиться до шляху схеми, з якого та сама форма вже описана.
+ */
+function foldRecursion(
+  path: string,
+  recursions: ReadonlyMap<string, string>
+): string {
+  for (const [from, to] of recursions) {
+    if (path === from || path.startsWith(`${from}.`)) {
+      return foldRecursion(to + path.slice(from.length), recursions)
+    }
+  }
+  return path
+}
+
 function requiredPaths(): string[] {
   return allSchemaPaths()
-    .filter((path) => !(path in EXCEPTIONS) && ui2Exception(path) === undefined)
+    .filter((path) => !(path in EXCEPTIONS))
     .sort()
 }
 
@@ -328,12 +256,17 @@ const BAIT = "zzUnread"
  * ручного переліку: нова вкладена форма в kitchen-sink потрапляє сюди сама.
  * Запис (`z.record`) — не позиція, але його значення-об'єкти — так; ключ
  * запису в шляху схеми — `*`. Локалізований рядок підшляхів не має — лист.
+ * Рекурсивний вузол (умова в умові, дитина форми) — теж позиція: її форму
+ * названо шляхом першого входу (`foldRecursion`).
  */
 function injectBaitEverywhere(stage1: FilesStageResult): string[] {
-  const known = allSchemaPaths()
-  const isRecord = (path: string) => known.includes(`${path}.${ANY_KEY}`)
+  const recursions = new Map<string, string>()
+  const known = allSchemaPaths(recursions)
+  const isRecord = (path: string) =>
+    known.includes(`${foldRecursion(path, recursions)}.${ANY_KEY}`)
   const hasFields = (path: string) =>
-    !isRecord(path) && known.some((k) => k.startsWith(`${path}.`))
+    !isRecord(path) &&
+    known.some((k) => k.startsWith(`${foldRecursion(path, recursions)}.`))
   const injected = new Set<string>()
   const visit = (value: unknown, path: string) => {
     if (Array.isArray(value)) {
@@ -399,49 +332,13 @@ function covers(schemaPath: string, readPath: string): boolean {
   )
 }
 
-/**
- * Фікстура має подання лише в `Document`; щоб читачі стадії 2 вправлялися на
- * кожному виді з фактом `presentation`, копія подання документа прищеплюється
- * довіднику `Item` (імена реквізитів і ТЧ — з їхніх даних).
- */
-const hasPresentation = (data: unknown) =>
-  typeof data === "object" && data !== null && "presentation" in data
-
-function graftPresentation(stage1: FilesStageResult): void {
-  const sale = stage1.objects.find(
-    (o) => o.kind === "Document" && hasPresentation(o.data)
-  )!
-  const source = JSON.stringify(
-    (sale.data as { presentation: unknown }).presentation
+const refusesOnlyBait = (error: unknown) =>
+  error instanceof z.ZodError &&
+  error.issues.every(
+    (issue) =>
+      issue.code === "unrecognized_keys" &&
+      issue.keys.every((key) => key === BAIT)
   )
-  const graft = (
-    kind: string,
-    name: string,
-    group: string,
-    replacements: Record<string, string>
-  ) => {
-    let text = source
-    for (const [from, to] of Object.entries(replacements)) {
-      text = text.replaceAll(`"${from}"`, `"${to}"`)
-    }
-    // Id вкладених елементів — один глобальний простір: копія бере свій.
-    text = text.replace(/"([0-9a-f]{8})(-[0-9a-f-]{27})"/g, `"${group}$2"`)
-    const target = stage1.objects.find(
-      (o) => o.kind === kind && o.name === name
-    )!
-    ;(target.data as Record<string, unknown>).presentation = JSON.parse(text)
-  }
-  graft("Catalog", "Item", "c0000001", {
-    saleItem: "itemItem",
-    saleNote: "itemNote",
-    saleAmount: "itemAmount",
-    goods: "barcodes",
-    item: "barcodeSku",
-    qty: "barcodeNote",
-    number: "code",
-    date: "description",
-  })
-}
 
 /**
  * Прогін компілятора й кодогену під записом. `tamper` змінює розібрані дані
@@ -475,9 +372,18 @@ async function unreadPaths(
   ).toEqual([])
   const model = result.model!
   emitEntityTypes(model)
+  emitInterfaceNames(model)
   // Каталог рантайму — проєкція моделі для T3 і клієнта: поле подання, яке
   // читає лише він (`maxBytes`), має споживача саме тут.
-  buildRuntimeCatalog(model)
+  // Клієнтський каталог — читач подання, підсистем і компонентів.
+  try {
+    buildClientCatalog(buildRuntimeCatalog(model), model)
+  } catch (error) {
+    // Значення, скопійоване цілим, приманку несе у вихід, і строга схема
+    // відмовляє (Б1). Розбір іде останнім і обходить увесь вихід, тож
+    // читання вже записано; будь-яка інша відмова — провал.
+    if (!refusesOnlyBait(error)) throw error
+  }
   await engineScope(model)
   recording.paused = true
   try {
@@ -543,22 +449,6 @@ describe("field ratchet", () => {
     expect(schemaPaths(build(true), "T")).toContain("T.root.added")
   })
 
-  it("the UI-2 exception covers a later field under its prefix, but not a path stage 2 reads", () => {
-    expect(ui2Exception("Catalog.presentation.zzLater")).toBe(UI2_REASON)
-    expect(ui2Exception("Subsystem.zzLater")).toBe(UI2_REASON)
-    expect(ui2Exception("project.interface.zzLater")).toBe(UI2_REASON)
-    expect(ui2Exception("Document.attributes.offerToUser")).toBe(UI2_REASON)
-    expect(ui2Exception("Document.presentation.form.elements.id")).toBe(
-      undefined
-    )
-    expect(ui2Exception("Catalog.presentation.list.columns")).toBe(undefined)
-    expect(ui2Exception("CustomTable.presentation.commands.action")).toBe(
-      undefined
-    )
-    expect(ui2Exception("Subsystem.items.type")).toBe(undefined)
-    expect(ui2Exception("Document.attributes.name")).toBe(undefined)
-  })
-
   it("every metamodel field is read by the compiler stages or codegen", async () => {
     expect(await baselinePaths()).toEqual([])
   })
@@ -591,6 +481,15 @@ describe("field ratchet", () => {
         `Document.presentation.${BAIT}`,
         `Document.presentation.form.elements.${BAIT}`,
         `Subsystem.items.${BAIT}`,
+        // Вузли глибше за один вхід рекурсії: умова в умові, дитина форми.
+        `Document.presentation.form.elements.visibleWhen.and.${BAIT}`,
+        `Document.presentation.form.elements.visibleWhen.or.${BAIT}`,
+        `Document.presentation.form.elements.visibleWhen.not.${BAIT}`,
+        `Document.presentation.list.variants.filter.and.${BAIT}`,
+        `Document.presentation.form.elements.children.${BAIT}`,
+        `Document.presentation.form.elements.children.children.children.children.${BAIT}`,
+        `Document.presentation.form.elements.children.children.children.children.visibleWhen.not.${BAIT}`,
+        `Catalog.presentation.form.elements.children.visibleWhen.and.${BAIT}`,
       ])
     )
   })
