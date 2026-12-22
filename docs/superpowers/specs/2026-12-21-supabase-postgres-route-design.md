@@ -42,7 +42,7 @@ Supabase. Після роботи оператор має порядок кро�
 | М1 Ядро запису облікового запису | модуль ядра в `@simetrajs/designer` (§5.2); `createTestUser` переходить на нього | `createTestUser` пише лише через ядро; тест-сторож: рядок `better_auth."user"` у `packages/designer/src` створює лише ядро; unit і DB-тести ядра §5.2 зелені | — |
 | М2 Імпорт облікових записів | відмова `provision_user` для недійсного користувача (генератор `packages/simetra/src/compiler/platform/units.ts`); `importAccounts` (§5.3), вхід `@simetrajs/designer/accounts`, скрипт шаблону `import-accounts.mjs` у `packages/create-simetra-app/template/scripts` | DB-тести §5.3 зелені на стеку `postgres` з таблицею справжньої міграції Better Auth | М1 (`writeAccount`, перевірка id) |
 | М3 Охоронець прив'язки | `user.validateUserInfo` шаблону відмовляє прив'язці другого облікового запису провайдера (§5.4) | DB-тести §5.4 зелені, зокрема через `/sign-in/social` для імпортованого користувача | М2 (імпортований рядок у тестах) |
-| М4 Діагностика функції сесії іншого профілю | компілятор: виклик функції провайдера, якої профіль не має, — власний код із заміною (§5.5) | unit-тести §5.5 зелені; мутація перевірки — червоний тест | — |
+| М4 Діагностика функції сесії Supabase | компілятор: виклик функції сесії Supabase — власний код із заміною (§5.5) | unit-тести §5.5 зелені; мутація перевірки — червоний тест | — |
 | М5 Документи маршруту | скіл `simetra-adoption` (розділ маршруту, запит вибірки облікових записів), документ шаблону про перший вхід, [Шаблон host-а](../../architecture/host-template.md) «Сесія й claims» | `doc anchors` і `doc lint` чисті; запит вибірки скілу називає лише поля `ImportedAccount` | М2, М3, М4 |
 
 ## 4. Інтерфейси
@@ -85,7 +85,9 @@ Supabase. Після роботи оператор має порядок кро�
    завершено.
 
 **Правила поверхонь Supabase** (закриті: поверхня поза таблицею — відмова
-компілятора чи `introspect`, а не новий виняток):
+компілятора чи `introspect`, а не новий виняток). Імена Supabase, від яких
+залежить правило `postgres` (функції сесії, ролі API, ролі входу й
+роль-власник), — один закритий перелік T0 `SUPABASE_NAMES`:
 
 | Поверхня | Правило |
 | --- | --- |
@@ -330,34 +332,28 @@ Auth застосунку на пулі `simetra_auth` (як фабрика те
 5. Імпортований користувач з `emailVerified: false` і Google з перевіреним
    email → відмова (локальна адреса неперевірена).
 
-### 5.5 М4 Діагностика функції сесії іншого профілю
+### 5.5 М4 Діагностика функції сесії Supabase
 
-Виклик функції з `PROVIDER_FUNCTIONS` іншого профілю, якої профіль проєкту
-не має (на `postgres` — `auth.uid()`, `auth.jwt()`, `auth.role()`), у
-будь-якому SQL застосунку — виразі, голові, тілі функції — дає один код
-`sql.provider-function-foreign` замість загальних
+Виклик функції сесії Supabase (`auth.uid()`, `auth.jwt()`, `auth.role()` —
+`SUPABASE_NAMES.sessionFunctions`) у будь-якому SQL застосунку — виразі, голові,
+тілі функції — дає один код `sql.provider-function-foreign` замість загальних
 `sql.expression-call-not-allowed` (вираз), `sql.head-not-allowed`
 (конструкція `call` голови, `compiler/sql/heads.ts`) і
 `sql.function-body-statement` (гілка `dynamicText` тіла:
 `bodyStatementProblem` у `compiler/sql/function-body.ts`, предикат виклику
 — `compiler/sql/command-context.ts`).
-Повідомлення називає функцію й профіль; підказка — правило рядка
-таблиці §5.1: для `auth.uid()` — `(select simetra.current_user_id())`;
-для `auth.role()` — розбір за значенням, і `'service_role'` не заміняється
-перевіркою на `NULL`; для `auth.jwt()` — claims профілю лише `sub` і
-`is_anonymous`, власні claims — у дані застосунку. Перелік береться з `PROVIDER_FUNCTIONS`, а не з імен у коді
-перевірки. Підказки `sql.expression-call-not-allowed` і `sql.head-not-allowed`
-перестають наводити `auth.uid()` (`auth.jwt()`, `auth.role()`) прикладом
-дозволеної функції без застереження про профіль.
+Повідомлення називає функцію; підказка — правило рядка таблиці §5.1: для
+`auth.uid()` — `(select simetra.current_user_id())`; для `auth.role()` —
+розбір за значенням, і `'service_role'` не заміняється
+перевіркою на `NULL`; для `auth.jwt()` — claims лише `sub` і
+`is_anonymous`, власні claims — у дані застосунку. Перелік береться з
+`SUPABASE_NAMES`, а не з імен у коді перевірки. Підказки
+`sql.expression-call-not-allowed` і `sql.head-not-allowed` не наводять функцій
+Supabase прикладом дозволеної функції.
 
 **Тести** (unit): `auth.uid()` у політиці, у голові функції політики й у
-тілі plpgsql на `postgres` — `sql.provider-function-foreign` з підказкою;
-підказка для `auth.role()` називає випадок `'service_role'`; тексти
-підказок `sql.expression-call-not-allowed` і `sql.head-not-allowed` не
-наводять функцій `PROVIDER_FUNCTIONS` без застереження про профіль (підказка
-`sql.function-body-statement` їх не називає й не змінюється);
-той самий SQL на `supabase` — без цієї діагностики; функція з
-`PROVIDER_FUNCTIONS` поза переліком іншого профілю — загальний код.
+тілі plpgsql — `sql.provider-function-foreign` з підказкою; підказка для
+`auth.role()` називає випадок `'service_role'`.
 
 ### 5.6 М5 Документи маршруту
 
