@@ -14,10 +14,10 @@ import { writerOf } from "simetra/data"
 import {
   DataRuntimeProvider,
   useRow,
+  useRows,
   type UseRowResult,
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
-import { runtimeHandleOf } from "../../../data/runtime/handle"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import { JOURNAL_MAX } from "../../../data/store/types"
@@ -510,8 +510,18 @@ describe("CardHost — показ", () => {
     const o = await opened({
       objects: withoutSections,
       before: async (runtime, fake) => {
-        const { core } = runtimeHandleOf(runtime)
-        core.view({ kind: "full", object: TASK }).subscribe(() => {})
+        // Окремий відкритий список того самого рантайму.
+        const List = () => {
+          useRows({ object: TASK })
+          return null
+        }
+        render(
+          createElement(
+            DataRuntimeProvider,
+            { holder: createRuntimeHolder(runtime) },
+            createElement(List)
+          )
+        )
         await flush()
         fake.hold = isCard
       },

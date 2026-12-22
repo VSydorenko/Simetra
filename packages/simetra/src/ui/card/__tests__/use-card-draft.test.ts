@@ -3,14 +3,13 @@ import { act, cleanup, renderHook } from "@testing-library/react"
 import { createElement, type ReactNode } from "react"
 import { afterEach, describe, expect, it } from "vitest"
 import { writerOf, type DataWriter } from "simetra/data"
-import type { SourceAdapter } from "simetra/model"
 import {
   DataRuntimeProvider,
   useRow,
+  useRows,
   type UseRowResult,
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
-import { runtimeHandleOf } from "../../../data/runtime/handle"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import {
@@ -25,6 +24,7 @@ import {
   createFakeSource,
   type FakeSource,
 } from "../../../data/store/testing/fake-source"
+import { serverEvents } from "../../../data/store/testing/server-events"
 import {
   createTestRuntime,
   testCatalog,
@@ -42,7 +42,6 @@ afterEach(() => {
 })
 
 async function opened(
-  adapter?: (fake: FakeSource) => SourceAdapter,
   /** Runs over the live runtime before the card is mounted. */
   before?: (runtime: DataRuntime, fake: FakeSource) => Promise<void>
 ) {
@@ -51,7 +50,6 @@ async function opened(
   const made = createTestRuntime({
     fake,
     catalog: testCatalog(OBJECTS),
-    ...(adapter === undefined ? {} : { adapter }),
   })
   runtime = made.runtime
   await before?.(made.runtime, fake)
@@ -262,58 +260,31 @@ describe("useCardDraft — сховище чернетки", () => {
   // Рядок уже нової версії, а ліниве поле ще старе: база такої правки
   // затерла б збережене без `conflict` (#1156).
   describe("правка поля, показаного старішим за рядок", () => {
-    /** The store takes a row version without the lazy field; its read waits for `read()`. */
-    async function stale(write: (o: Hook) => void | Promise<void>) {
-      const waiting: (() => void)[] = []
-      let held = false
-      const o = await opened((fake) => ({
-        capabilities: fake.adapter.capabilities,
-        async read(items) {
-          if (held) await new Promise<void>((go) => void waiting.push(go))
-          return fake.adapter.read(items)
-        },
-      }))
+    /** `write` brings a new row version without the lazy field; the read of the card waits for `read()`. */
+    async function stale(write: (o: Hook) => Promise<void>) {
+      const o = await opened()
       expect(o.draft.current.shown?.values).toMatchObject({ notes: "body 1" })
-      held = true
+      o.fake.hold = isCard
       await write(o)
-      const fresh = o.fake.row(TASK, K)!
-      const values = { ...fresh.values }
-      delete values.notes
-      const { core } = runtimeHandleOf(runtime!)
-      await acted(() =>
-        core.commit(
-          (w) =>
-            w.apply(
-              TASK,
-              { rows: [{ ...fresh, values }], absent: [] },
-              core.readEpoch(),
-              null
-            ),
-          core.token()
-        )
-      )
       expect(o.draft.current.shown).toMatchObject({
-        version: fresh.version,
+        version: o.fake.row(TASK, K)!.version,
         staleFields: ["notes"],
         values: { notes: "body 1" },
       })
-      const read = () =>
-        acted(() => {
-          held = false
-          for (const go of waiting.splice(0)) go()
-        })
+      const read = () => act(() => serverEvents(runtime!).release())
       return { ...o, read }
     }
     type Hook = Awaited<ReturnType<typeof opened>>
-    const foreign = (o: Hook) => void o.fake.edit(TASK, K, { notes: "saved" })
+    const foreign = (values: Record<string, unknown> = { notes: "saved" }) =>
+      act(() => serverEvents(runtime!).foreignChange(TASK, K, values))
     const notes = (o: Hook) => o.fake.row(TASK, K)!.values.notes
 
-    it.each<[string, (o: Hook) => void | Promise<void>]>([
-      ["чужа зміна", foreign],
+    it.each<[string, (o: Hook) => Promise<void>]>([
+      ["чужа зміна", () => foreign()],
       [
-        "власний запис поза чернеткою, ще не дочитаний",
-        (o) =>
-          acted(
+        "власний запис поза чернеткою, а за ним чужа зміна іншого поля",
+        async (o) => {
+          await acted(
             () =>
               void writerOf(runtime!).update(
                 TASK,
@@ -321,7 +292,9 @@ describe("useCardDraft — сховище чернетки", () => {
                 { notes: "saved" },
                 { expectedVersion: o.draft.current.shown!.version }
               )
-          ),
+          )
+          await foreign({ title: "theirs" })
+        },
       ],
     ])("%s: правку не прийнято, збережене ціле", async (_, write) => {
       const o = await stale(write)
@@ -342,9 +315,9 @@ describe("useCardDraft — сховище чернетки", () => {
     })
 
     it("поле вже в чернетці: правка приймається, збереження дає conflict", async () => {
-      const o = await stale((o) => {
+      const o = await stale(async (o) => {
         act(() => void o.draft.current.setValue("notes", "first"))
-        foreign(o)
+        await foreign()
       })
       act(() => expect(o.draft.current.setValue("notes", "mine")).toBe("ok"))
       await o.read()
@@ -355,10 +328,16 @@ describe("useCardDraft — сховище чернетки", () => {
   })
 
   it("#1157: ліниве поле ще не прочитане — правку не прийнято, збережене ціле", async () => {
-    const o = await opened(undefined, async (runtime, fake) => {
-      const { core } = runtimeHandleOf(runtime)
-      core.view({ kind: "full", object: TASK }).subscribe(() => {})
-      await settle()
+    const o = await opened(async (runtime, fake) => {
+      renderHook(() => useRows({ object: TASK }), {
+        wrapper: (props: { children: ReactNode }) =>
+          createElement(
+            DataRuntimeProvider,
+            { holder: createRuntimeHolder(runtime) },
+            props.children
+          ),
+      })
+      await act(async () => void (await settle()))
       fake.hold = isCard
     })
     expect(o.draft.current.shown?.values).toMatchObject({ title: "t1" })
