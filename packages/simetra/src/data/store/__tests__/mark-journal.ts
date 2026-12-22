@@ -105,6 +105,8 @@ export function journalOf(
   // зміна запису ТЧ їх лишають, а чужа заміна приносить нові — без джерела.
   const sourcesOf = new WeakMap<Values, Map<string, Source>>()
   const linesFrom = new WeakMap<readonly SectionLine[], Source>()
+  /** The write that brought a header into the pair it has now (its `seq`). */
+  const arrived = new WeakMap<RowEntry, number>()
   let author: MarkAuthor | undefined
 
   // Вікна винятку кореня: бар'єр читає їхній реєстр наживо, а позначку судить
@@ -148,11 +150,15 @@ export function journalOf(
 
   const coversLines: Covers = (mark, o, key, source) => {
     if (mark.id === keyId(o.name, key)) return true
+    if (coversPair(mark, o, source.scope, source)) return true
     const header = o.rows.get(key)
-    return (
-      coversPair(mark, o, source.scope, source) ||
-      (header !== undefined && coversPair(mark, o, header.scope, source))
-    )
+    if (header === undefined) return false
+    // Право на нову пару довела новіша за позначку шапка, тож рядки, збережені
+    // до її переїзду, позначки до нього не покривають (Р-953-11). Відповідь,
+    // що прийшла після переїзду, судить і пара чинної шапки.
+    const came = arrived.get(header) ?? -1
+    const kept = mark.seq < came && source.seq < came
+    return !kept && coversPair(mark, o, header.scope, source)
   }
 
   function judge(
@@ -263,6 +269,7 @@ export function journalOf(
 
       const { scope } = now
       const base = { seq: event(scope), at, by, scope, before }
+      if (from !== scope) arrived.set(now, base.seq)
       const under = marks
         .filter((mark) => mark.at > at && coversValue(mark, o, key, base))
         .map((mark) => {

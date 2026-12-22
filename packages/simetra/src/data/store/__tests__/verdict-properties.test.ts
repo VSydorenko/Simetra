@@ -14,6 +14,7 @@ import {
   TASK,
   interruptWithin,
   isCard,
+  isSection,
   isValued,
   modelRun,
   seededRandom,
@@ -614,6 +615,65 @@ describe("the lines of a tabular section", () => {
       w.close()
     }
   )
+})
+
+describe("the stored lines of a header that moved", () => {
+  it.each<[string, OwnerScope, boolean]>([
+    ["of a known pair stay until the new pair is lost", S, true],
+    ["of an unknown pair go with any pair", "unknown", false],
+  ])("%s", async (_, scope, stays) => {
+    const w = await world(scopes(S))
+    w.put(w.start(), "old")
+    const at = w.start()
+    w.lines(at, scope)
+    await purge({ scope: T })(w)
+    w.put(w.start(), "new", { org: T })
+    const kept = stays ? at : undefined
+    expect([w.shown(), w.linesAt(), w.fired()]).toEqual(["new", kept, []])
+    await purge({ scope: T })(w)
+    expect([w.shown(), w.linesAt(), w.fired()]).toEqual([
+      ...[undefined, undefined],
+      [],
+    ])
+    w.close()
+  })
+
+  // Старша версія власника робить їх застарілими: вимогу ставить
+  // `subsets.ts::placeBehindHeader`, а не хвіст чи дія людини.
+  it("are read again by the section view, with no new event", async () => {
+    const w = await world(BOTH)
+    w.fake.hold = ({ log }) => isSection(log)
+    w.fake.insert(TASK, taskValues(1, { ref: K1 }))
+    w.fake.setLines(TASK, K1, "lines", [{ ref: S, qty: 1, lineNumber: 1 }])
+    const spec = { kind: "section", object: TASK, section: "lines" } as const
+    const view = w.core.view({ ...spec, owner: K1 })
+    watch(view)
+    await settle()
+    const deliver = async () => {
+      w.fake.hold = undefined
+      w.fake.deliverAll()
+      await settle()
+    }
+    await deliver()
+    const qty = () => view.getSnapshot().section?.lines.map((l) => l.values.qty)
+    expect(qty()).toEqual([1])
+    await purge({ scope: T })(w)
+    await settle()
+    w.fake.edit(TASK, K1, { org: T })
+    w.fake.setLines(TASK, K1, "lines", [{ ref: S, qty: 2, lineNumber: 1 }])
+    const before = w.fake.log.filter(isSection).length
+    w.fake.hold = ({ log }) => isSection(log)
+    // Шапку приносить лише новий список; вигляду ТЧ ніхто не просить.
+    watch(w.core.view({ kind: "full", object: TASK }))
+    await settle()
+    expect([w.rows.get(K1)!.scope, qty(), w.fired()]).toEqual([T, [1], []])
+    expect(w.fake.log.filter(isSection)).toHaveLength(before + 1)
+    await deliver()
+    expect([qty(), w.fired()]).toEqual([[2], []])
+    // Перечитано раз: далі рядки чинні.
+    expect(w.fake.log.filter(isSection)).toHaveLength(before + 1)
+    w.close()
+  })
 })
 
 // Знімає `hide` читання списку: ліниве значення лишилось від старшого.

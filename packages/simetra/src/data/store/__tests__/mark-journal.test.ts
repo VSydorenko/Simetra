@@ -50,9 +50,9 @@ function leaky(tombstonesMax = 1000) {
         store.own(scope, K1)
         return store.writeBack(scope, answer({}), at)
       }),
-    section: (stored: OwnerScope) =>
+    section: (stored: OwnerScope, at = now()) =>
       write((scope) => {
-        const version = [1, V, now(), stored] as const
+        const version = [1, V, at, stored] as const
         sections.put(scope, K1, "lines", [], ...version, "owner-section")
       }),
     /** Marks the key; the row stays shown unless it is `hidden`. */
@@ -284,6 +284,23 @@ describe("the lines of a tabular section", () => {
     on.put({ org: T }, 100)
     mark()
     expect(found(on.journal)).toEqual([`lines<${by}`])
+  })
+
+  it.each<[string, OwnerScope, boolean, string[]]>([
+    ["stored before it are not covered", S, false, []],
+    ["that came after it are", S, true, ["lines<purgeScope"]],
+    ["with unknown scope are", "unknown", false, ["lines<purgeScope"]],
+  ])("a mark before the header moved: lines %s", (_, scope, late, marks) => {
+    on.put()
+    const read = on.now()
+    if (!late) on.section(scope)
+    on.purge(T)
+    on.put({ org: T })
+    if (late) on.section(scope, read)
+    expect(found(on.journal)).toEqual(marks)
+    // Втрата пари після переїзду покриває рядки за будь-якого порядку.
+    on.purge(T)
+    expect(found(on.journal)).toContain("lines<purgeScope")
   })
 
   it("with unknown scope are not covered by marks of other objects", () => {
