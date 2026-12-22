@@ -5,6 +5,7 @@ import { coreInternals } from "../core"
 import { JOURNAL_MAX, type Mutation, type RowView } from "../types"
 import { TASK, key, S, seed, settle, watch, mutationOf } from "./core-support"
 import {
+  EPOCH,
   K,
   harness,
   type Harness,
@@ -671,6 +672,50 @@ describe("the key queue (client-write.md «Черга ключа запису й
     await settle()
     expect(await first.settled).toEqual({ ok: true, key: K, rows: [undefined] })
     expect(h.port.runs).toBe(2)
+  })
+
+  it("an attempt cancelled during its confirmation re-read frees the key with the answer of the re-read", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.transform = withoutRows
+    holdReads(h.fake)
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    await settle()
+    // Рядок власника `removed`, поки читання утримано: `run` уже відповів,
+    // тож ключ тримає саме перечитування підтвердження.
+    h.core.commit(
+      (w) =>
+        w.apply(
+          TASK,
+          { rows: [], absent: [K] },
+          coreInternals(h.core).epochs.next(),
+          EPOCH
+        ),
+      h.core.token()
+    )
+    mutationOf(rowOf(card))!.cancel!()
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version }
+    )
+    expect(h.port.runs).toBe(1)
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: second.id, state: "queued" },
+    ])
+    h.port.transform = undefined
+    h.fake.hold = undefined
+    while (h.fake.pending.length > 0) h.fake.take(0).answer()
+    await settle()
+    expect(await first.settled).toMatchObject({ ok: true, key: K })
+    expect(h.port.runs).toBe(2)
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 
   it("two quick edits of one field pass without conflict: the successor's base is the predecessor's value", async () => {

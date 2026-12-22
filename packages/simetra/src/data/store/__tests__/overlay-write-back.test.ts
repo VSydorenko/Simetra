@@ -1367,6 +1367,8 @@ describe("the table of refusals of a write (client-write.md «Помилки»)"
     expect(h.inspect.mutations()).toMatchObject([
       { id: m.id, state: "pending" },
     ])
+    // Запис лишається `pending` і тримає ключ: за ним наступник не стартує.
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
     // Ключа ніхто не звільняє, тож оренду запису знімає лише саме осідання:
     // інакше записи відпущених каналів об'єкта не забувались би ніколи.
     expect(coreInternals(h.core).pendingWrites(TASK)).toBe(0)
