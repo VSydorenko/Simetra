@@ -19,7 +19,7 @@ import {
   type DefectFlag,
   type SyncState,
 } from "../core"
-import { compareRows, fieldInfoOf, filterCollator } from "../filter"
+import { compareRows, fieldInfoOf, filterCollator } from "simetra/model"
 import { visibleRow } from "../object-store"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { EPOCH_UNAVAILABLE, type Subset } from "../subsets"

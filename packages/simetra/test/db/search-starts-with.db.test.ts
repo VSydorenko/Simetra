@@ -34,7 +34,7 @@ import {
   compileFilter,
   fieldInfoOf,
   filterCollator,
-} from "../../src/data/store/filter"
+} from "../../src/model/runtime/filter-evaluator"
 import { executeRead, prepareRead, renderKnown } from "../../src/server/read"
 import { signUp } from "./auth"
 import { claimsFor, queryAs, withRollback } from "./connection"

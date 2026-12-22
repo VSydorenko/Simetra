@@ -8,7 +8,7 @@ import {
   compileFilter,
   fieldInfoOf,
   filterCollator,
-} from "../filter"
+} from "simetra/model"
 import type { ServerRow, Values } from "../types"
 import { OBJECTS, S, TASK, key, rankedTask, setup, watch } from "./core-support"
 
@@ -83,7 +83,7 @@ describe.runIf(PERF)("core perf", () => {
   it("recomputes a full of 5 000 rows (gte + contains, String and Number order) with p95 < 16 ms", async () => {
     const info = fieldInfoOf(rankedTask)
     const test = compileFilter(WHERE, info, filterCollator())
-    const compare = compareRows(ORDER, info, "ref", new Intl.Collator())
+    const compare = compareRows(ORDER, info, "ref", filterCollator())
     const rows = Array.from({ length: 5_000 }, (_, i) => values(i))
     const recompute = measure(200, () => {
       rows.filter(test).sort(compare)

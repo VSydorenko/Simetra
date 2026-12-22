@@ -21,7 +21,10 @@ import {
   role,
   type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
-import { fieldInfoOf, nullableOf } from "../../src/data/store/filter"
+import {
+  fieldInfoOf,
+  nullableOf,
+} from "../../src/model/runtime/filter-evaluator"
 import { buildRuntimeCatalog } from "../../src/compiler/runtime-catalog"
 import { prepareRead, renderKnown } from "../../src/server/read"
 import { signUp } from "./auth"

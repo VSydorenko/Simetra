@@ -1,16 +1,16 @@
 import {
+  CommandFailure,
+  compareRows,
+  compileFilter,
+  filterWithinLimits,
   keysetNodesMax,
   type CatalogEntry,
   type CatalogIndex,
+  type Filter,
+  type FieldInfo,
   type MetadataRef,
 } from "simetra/model"
 import { DataError, ident, namesOf, what } from "../errors"
-import {
-  checkFilterBudget,
-  compareRows,
-  compileFilter,
-  type FieldInfo,
-} from "./filter"
 import { includeSteps, type IncludeStep } from "./include"
 import type { ObjectStore } from "./object-store"
 import type { SectionStore } from "./section-store"
@@ -54,7 +54,6 @@ export interface Form {
 export interface FormContext {
   readonly index: CatalogIndex
   readonly filterCollator: Intl.Collator
-  readonly userCollator: Intl.Collator
   objectOf(name: ObjectName): ObjectState
 }
 
@@ -144,7 +143,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         orderBy,
         object.info,
         entry.keyName,
-        ctx.userCollator
+        ctx.filterCollator
       )
       // Бюджет — за найгіршою keyset-умовою порядку (`client-data.md` «Публічний API читання», «Вікно `useRows`»), а не за курсором
       // першої сторінки: інакше сторінка з іншим курсором відмовила б на
@@ -155,7 +154,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
           orderBy.at(-1)?.attribute === entry.keyName
             ? orderBy.slice(0, -1)
             : orderBy
-        checkFilterBudget({
+        const combined: Filter = {
           and: [
             spec.where,
             {
@@ -165,7 +164,14 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
               })),
             },
           ],
-        })
+        }
+        if (!filterWithinLimits(combined)) {
+          throw new CommandFailure({
+            code: "command.invalid",
+            path: "where",
+            pathKind: "structural",
+          })
+        }
       }
       const include = includeSteps(entry, ctx.index, spec.include)
       return {

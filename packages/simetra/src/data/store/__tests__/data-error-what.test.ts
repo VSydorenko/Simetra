@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
-import { compileFilter, fieldInfoOf, filterCollator } from "../filter"
 import { commandPackage } from "../command-package"
 import { mutationStatus, onMutationStatus } from "../mutation-status"
 import { bound, createCoreSource, createReadLimiter, readOne } from "../source"
@@ -11,7 +10,6 @@ import {
 } from "../testing/fake-source"
 import type { Mutation, ViewSpec } from "../types"
 import { OBJECTS, TASK, key, seed, settle, setup, watch } from "./core-support"
-import { filterObject } from "./filter-fixture"
 import { K, harness, mounted, rowOf } from "./overlay-harness"
 import type { MetadataRef } from "simetra/model"
 
@@ -219,18 +217,6 @@ describe("data.views-limit", () => {
 })
 
 describe("data.unsupported-predicate", () => {
-  it("the evaluator: the operand of an unknown attribute is not in the text", () => {
-    const error = thrown(() =>
-      compileFilter(
-        { attribute: "nope", op: "eq", value: GUARD },
-        fieldInfoOf(filterObject),
-        filterCollator()
-      )
-    )
-    expect(error).toMatchObject({ code: "data.unsupported-predicate" })
-    clean(error)
-  })
-
   it("the wire: the operand of an unknown attribute is not in the text", async () => {
     const fake = createFakeSource({ objects: OBJECTS })
     const source = bound(

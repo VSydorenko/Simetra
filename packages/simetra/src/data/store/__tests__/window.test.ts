@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { keysetFilter, type ReadQuery } from "simetra/model"
+import {
+  fieldInfoOf,
+  filterWithinLimits,
+  keysetFilter,
+  nullableOf,
+  type ReadQuery,
+} from "simetra/model"
 import { coreInternals } from "../core"
-import { checkFilterBudget, fieldInfoOf, nullableOf } from "../filter"
 import { shareSnapshot } from "../snapshot"
 import { createCoreSource, createReadLimiter } from "../source"
 import { createCore, inspectCore } from "../core"
@@ -301,10 +306,8 @@ describe("window", () => {
     await settle()
     expect(keysIn(handle.getSnapshot())).toEqual(range(1, 150))
     const [, second] = pageReads(fake)
-    const where = (second!.query as { where?: unknown }).where as Parameters<
-      typeof checkFilterBudget
-    >[0]
-    expect(() => checkFilterBudget(where)).not.toThrow()
+    const where = (second!.query as { where?: unknown }).where
+    expect(filterWithinLimits(where)).toBe(true)
     const info = fieldInfoOf(rankedTask)
     expect(JSON.stringify(where)).toContain(
       JSON.stringify(

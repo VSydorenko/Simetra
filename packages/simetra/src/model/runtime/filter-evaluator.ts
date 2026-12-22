@@ -1,89 +1,54 @@
+import { UUID_TEXT, normalDateTime } from "../schemas/value-type"
+import type { CatalogEntry, CatalogEntryAttribute } from "./catalog"
+import { CommandFailure, type CommandError } from "./errors"
+import { filterOperatorRefusal, type FilterFieldType } from "./filter-operators"
+import { nullsFirstOf } from "./keyset"
 import {
-  CommandFailure,
-  FILTER_OPERATORS,
   ORDER_BY_MAX,
-  UUID_TEXT,
-  encodeItemValue,
-  encodePair,
   filterSchema,
-  filterWithinLimits,
-  normalDateTime,
-  type CatalogEntry,
-  type CatalogEntryAttribute,
-  type CommandError,
   type Filter,
   type FilterCondition,
-  type FilterOperator,
   type OrderBy,
-} from "simetra/model"
-import { DataError, what } from "../errors"
-import type { Values } from "./types"
+} from "./read"
+import { encodeItemValue, encodePair } from "./values"
 
 /*
- * Обчислювач фільтра T0 у ядрі (`docs/architecture/client-data.md` «Сесія й рантайм»,
- * «Предикати»): та сама множина, що в будівника T3
- * (`server/read-filter.ts`), — ті самі перевірки в тому самому порядку, те
- * саме кодування значення T0 і тризначна логіка SQL. Служить вигляду `full` і
- * перевірці предиката за сигналом; вікно фільтр локально не обчислює.
+ * Обчислювач фільтра в JS (`docs/architecture/client-data.md` «Сесія й рантайм»,
+ * «Предикати»): та сама множина, що в будівника T3 (`server/read-filter.ts`), —
+ * ті самі перевірки в тому самому порядку, те саме кодування значення й
+ * тризначна логіка SQL. Чиста функція T0: її тримають ядро даних і модель
+ * інтерфейсу.
  */
-
-/** Logical type of a field the evaluator knows: an attribute, the key or the version. */
-export type FieldType = CatalogEntryAttribute["type"] | "Key" | "Version"
 
 /** What the evaluator knows of one field. */
 export interface FieldDescriptor {
-  readonly type: FieldType
+  readonly type: FilterFieldType
   /** The catalog attribute; absent for the key and the version. */
   readonly attribute?: CatalogEntryAttribute
-  /** Enumeration: logical value name → database label. */
-  readonly labels?: ReadonlyMap<string, string>
-  /** Polymorphic pair: target `"<kind>.<name>"` → database label. */
-  readonly targets?: ReadonlyMap<string, string>
 }
 
 /** Fields of one catalog entry by logical name. */
 export type FieldInfo = ReadonlyMap<string, FieldDescriptor>
 
-const infos = new WeakMap<CatalogEntry, FieldInfo>()
+type Row = Readonly<Record<string, unknown>>
 
 /**
  * The fields of a catalog entry the evaluator and the comparator read: the
- * attributes, the key and the version, with enumeration and pair labels.
+ * attributes, the key and the version. Not memoized: the caller keeps it.
  */
 export function fieldInfoOf(entry: CatalogEntry): FieldInfo {
-  const known = infos.get(entry)
-  if (known !== undefined) return known
   const fields = new Map<string, FieldDescriptor>()
   for (const attribute of entry.attributes) {
-    fields.set(attribute.name, {
-      type: attribute.type,
-      attribute,
-      ...(attribute.enumValues === undefined
-        ? {}
-        : {
-            labels: new Map(attribute.enumValues.map((v) => [v.name, v.label])),
-          }),
-      ...(attribute.pair === undefined
-        ? {}
-        : {
-            targets: new Map(
-              attribute.pair.targets.map((t) => [
-                `${t.object.kind}.${t.object.name}`,
-                t.label,
-              ])
-            ),
-          }),
-    })
+    fields.set(attribute.name, { type: attribute.type, attribute })
   }
   fields.set(entry.keyName, { type: "Key" })
   fields.set(entry.versionName, { type: "Version" })
-  infos.set(entry, fields)
   return fields
 }
 
 /**
- * The collator of filter comparisons: the database collation locale
- * (`docs/architecture/data-read.md` «Запит читання»). One per data runtime.
+ * The collator of string comparisons, in filters and in `compareRows`: the
+ * database collation locale (`docs/architecture/data-read.md` «Запит читання»).
  */
 export function filterCollator(): Intl.Collator {
   return new Intl.Collator("en-US")
@@ -94,18 +59,18 @@ export function filterCollator(): Intl.Collator {
 /** Як порівнюються значення поля. */
 type Kind =
   | "text"
-  | "label"
+  | "name"
   | "number"
   | "bigint"
   | "decimal"
   | "boolean"
+  | "moment"
   | "lexical"
   | "pair"
-  | "none"
 
 function kindOf(field: FieldDescriptor): Kind {
-  if (field.labels !== undefined) return "label"
-  if (field.targets !== undefined) return "pair"
+  if (field.attribute?.enumValues !== undefined) return "name"
+  if (field.attribute?.pair !== undefined) return "pair"
   switch (field.type) {
     case "String":
     case "Text":
@@ -120,48 +85,39 @@ function kindOf(field: FieldDescriptor): Kind {
       return "decimal"
     case "Boolean":
       return "boolean"
-    case "Json":
-    case "RichText":
-    case "Raw":
-      return "none"
+    case "DateTime":
+      return "moment"
     default:
-      // `UUID`, `Ref`, ключ, `Date`, `DateTime`, `Bytes`: фіксована форма, де
-      // порядок кодових одиниць — порядок бази.
+      // Решта з порядком чи рівністю — рядки фіксованої форми, де порядок
+      // кодових одиниць — порядок бази.
       return "lexical"
   }
 }
 
 interface Pair {
-  readonly label: string | undefined
+  readonly type: string
   readonly id: string
 }
 
 const isNullish = (value: unknown) => value === null || value === undefined
 
 /**
- * Канонічна форма значення для порівняння: регістр UUID і hex `bytea` база
- * не розрізняє, момент — UTC фіксованої ширини, перерахування — мітка, бо
- * мітку порівнює база.
+ * Канонічна форма значення для порівняння: регістр UUID база не розрізняє,
+ * момент — UTC фіксованої ширини. Перерахування й пара лишаються логічними
+ * значеннями: мітки бази обчислювач не читає.
  */
-function canonical(
-  field: FieldDescriptor,
-  kind: Kind,
-  value: unknown
-): unknown {
+function canonical(kind: Kind, value: unknown): unknown {
   switch (kind) {
-    case "label":
-      // Рядок несе логічне ім'я; невідоме ім'я — поле відсутнє, тобто NULL.
-      return field.labels!.get(value as string) ?? null
     case "pair": {
-      const { type, id } = value as { type: string; id: string }
-      return { label: field.targets!.get(type), id: id.toLowerCase() }
+      const { type, id } = value as Pair
+      return { type, id: id.toLowerCase() }
     }
     case "bigint":
       return BigInt(value as string | bigint)
+    case "moment":
+      return normalDateTime(value as string) ?? value
     case "lexical":
-      return field.type === "DateTime"
-        ? (normalDateTime(value as string) ?? value)
-        : (value as string).toLowerCase()
+      return (value as string).toLowerCase()
     default:
       return value
   }
@@ -227,7 +183,6 @@ function compareValues(
 ): number {
   switch (kind) {
     case "text":
-    case "label":
       return compareText(collator, a as string, b as string)
     case "number":
       return sign((a as number) - (b as number))
@@ -236,10 +191,10 @@ function compareValues(
     case "boolean":
       return Number(a) - Number(b)
     case "pair": {
-      // Пара лише рівністю (будівник не сортує й не порівнює її).
+      // Пара й ім'я перерахування — лише рівність: порядку таблиця не дає.
       const x = a as Pair
       const y = b as Pair
-      return x.label === y.label && x.id === y.id ? 0 : 1
+      return x.type === y.type && x.id === y.id ? 0 : 1
     }
     default: {
       const x = a as string | bigint
@@ -262,89 +217,15 @@ const refuse = (path: string, reason?: string): never => {
   throw new CommandFailure(error)
 }
 
-const unsupported = (): never => {
-  throw new DataError(
-    "data.unsupported-predicate",
-    what`The filter holds a node, an operator or an attribute the evaluator does not know`
-  )
-}
-
-const objectAt = (value: unknown): Record<string, unknown> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined
-
-/**
- * Throws `command.invalid` (path `where`) when a filter exceeds
- * `FILTER_DEPTH_MAX` levels or `FILTER_NODES_MAX` nodes — the bound the
- * server checks first, so a user filter combined with a keyset is checked
- * before it is sent.
- */
-export function checkFilterBudget(filter: Filter): void {
-  if (!filterWithinLimits(filter)) refuse("where")
-}
-
-const OPERATORS: ReadonlySet<string> = new Set(FILTER_OPERATORS)
-
-/**
- * Вузли, яких обчислювач не знає: невідомий вузол, оператор чи поле — помилка
- * розробника, а не відмова сервера (`docs/architecture/client-data.md` «Сесія й рантайм», «Предикати»).
- */
-function checkKnown(value: unknown, info: FieldInfo): void {
-  const node = objectAt(value) ?? unsupported()
-  if ("and" in node || "or" in node) {
-    const children = node.and ?? node.or
-    if (Array.isArray(children)) for (const c of children) checkKnown(c, info)
-    return
-  }
-  if ("not" in node) return checkKnown(node.not, info)
-  if (!("attribute" in node)) return unsupported()
-  if (typeof node.op !== "string" || !OPERATORS.has(node.op)) unsupported()
-  if (typeof node.attribute !== "string" || !info.has(node.attribute)) {
-    unsupported()
-  }
-}
-
 // ---------------------------------------------------------------- предикат
 
 // Тризначна логіка SQL: `undefined` — NULL-результат.
 type Truth = boolean | undefined
-type Predicate = (row: Values) => Truth
-
-/** Чи оператор має сенс для типу поля — те саме правило, що в будівника. */
-function allows(field: FieldDescriptor, op: FilterOperator): boolean {
-  const pair = field.targets !== undefined
-  const array = field.attribute?.array === true
-  switch (op) {
-    case "isNull":
-      return true
-    case "contains":
-    case "startsWith":
-      return (field.type === "String" || field.type === "Text") && !array
-    case "eq":
-    case "ne":
-    case "in":
-      return (
-        !array &&
-        field.type !== "Json" &&
-        field.type !== "RichText" &&
-        field.type !== "Raw"
-      )
-    default:
-      return (
-        !array &&
-        !pair &&
-        field.type !== "Json" &&
-        field.type !== "RichText" &&
-        field.type !== "Bytes" &&
-        field.type !== "Raw"
-      )
-  }
-}
+type Predicate = (row: Row) => Truth
 
 /**
  * Одне не-NULL значення фільтра в канонічній формі; кодування — те саме, що
- * в будівника (`encodeItemValue` T0 і правила ключа та версії), тож значення,
+ * в будівника (`encodeItemValue` і правила ключа та версії), тож значення,
  * яке відхилив би сервер, відхиляє й обчислювач.
  */
 function operand(
@@ -364,14 +245,12 @@ function operand(
   const attribute = field.attribute!
   if (kind === "pair") {
     const pair = encodePair(attribute, value, path, "structural")
-    if ("error" in pair) return refuse(path)
-    return { label: pair.value.label!, id: pair.value.id!.toLowerCase() }
+    return "error" in pair ? refuse(path) : canonical(kind, value)
   }
   const encoded = encodeItemValue(attribute, value, path, "structural")
   if ("error" in encoded || encoded.value === null) return refuse(path)
-  // Перерахування кодується міткою — саме її порівнює база.
-  if (kind === "label") return encoded.value
-  return canonical(field, kind, encoded.value)
+  // Перерахування кодується міткою бази, а порівнюється іменем.
+  return canonical(kind, kind === "name" ? value : encoded.value)
 }
 
 function condition(
@@ -381,10 +260,12 @@ function condition(
   path: string
 ): Predicate {
   const name = node.attribute
-  const field = info.get(name)!
+  const field = info.get(name) ?? refuse(`${path}.attribute`)
   if (field.attribute?.load === "lazy") refuse(`${path}.attribute`, "lazy")
   const { op, value } = node
-  if (!allows(field, op)) refuse(`${path}.op`)
+  // Реквізит несе й ознаку масиву; ключ і версія — лише тип.
+  const refusal = filterOperatorRefusal(field.attribute ?? field, op)
+  if (refusal !== undefined) refuse(`${path}.op`, refusal)
   const kind = kindOf(field)
   const valuePath = `${path}.value`
   if (op === "isNull") return (row) => isNullish(row[name])
@@ -393,10 +274,12 @@ function condition(
     if (item === null) refuse(at, reason)
     return item
   }
-  const rowValue = (row: Values): unknown => {
+  const rowValue = (row: Row): unknown => {
     const raw = row[name]
-    return isNullish(raw) ? null : canonical(field, kind, raw)
+    return isNullish(raw) ? null : canonical(kind, raw)
   }
+  const equals = (a: unknown, b: unknown) =>
+    kind === "name" ? a === b : compareValues(kind, a, b, collator) === 0
   if (op === "in") {
     const items = (value as unknown[]).map((item, i) =>
       notNull(item, `${valuePath}.${i}`, "use-isNull")
@@ -406,8 +289,7 @@ function condition(
     )
     return (row) => {
       const v = rowValue(row)
-      if (v === null) return undefined
-      return operands.some((o) => compareValues(kind, v, o, collator) === 0)
+      return v === null ? undefined : operands.some((o) => equals(v, o))
     }
   }
   if (op === "contains" || op === "startsWith") {
@@ -430,19 +312,16 @@ function condition(
     op === "eq" || op === "ne" ? "use-isNull" : undefined
   )
   const o = operand(field, kind, value, valuePath)
-  const test = TESTS[op]
   return (row) => {
     const v = rowValue(row)
-    return v === null ? undefined : test(compareValues(kind, v, o, collator))
+    if (v === null) return undefined
+    if (op === "eq") return equals(v, o)
+    if (op === "ne") return !equals(v, o)
+    return ORDERED[op](compareValues(kind, v, o, collator))
   }
 }
 
-const TESTS: Record<
-  "eq" | "ne" | "lt" | "lte" | "gt" | "gte",
-  (c: number) => boolean
-> = {
-  eq: (c) => c === 0,
-  ne: (c) => c !== 0,
+const ORDERED: Record<"lt" | "lte" | "gt" | "gte", (c: number) => boolean> = {
   lt: (c) => c < 0,
   lte: (c) => c <= 0,
   gt: (c) => c > 0,
@@ -486,34 +365,19 @@ function compileNode(
   return condition(filter, info, collator, path)
 }
 
-interface Compiled {
-  readonly info: FieldInfo
-  readonly collator: Intl.Collator
-  readonly test: (row: Values) => boolean
-}
-
-const compiled = new WeakMap<object, Compiled>()
-
 /**
- * Checks a filter against the fields and compiles it into a row test; every
- * refusal comes here, before any row or request. An unknown node, operator
- * or field is `DataError` `data.unsupported-predicate`; what the server
- * would refuse is `CommandFailure` `command.invalid` with the same `path`
- * (rooted at `where`). Filters are treated as immutable: the compiled test
- * is cached by the identity of the filter object, so a filter mutated after
- * its first use keeps its first meaning.
+ * Checks a filter against the fields and compiles it into a row test with the
+ * semantics of the server read builder: SQL three-valued logic, the collator
+ * for string order with UTF-8 bytes on a tie. Every refusal comes here, before
+ * any row, as `CommandFailure` `command.invalid` with the `path` (rooted at
+ * `where`) and `reason` the server would give. Not memoized: the caller keeps
+ * the compiled test.
  */
 export function compileFilter(
   filter: Filter,
   info: FieldInfo,
   collator: Intl.Collator
-): (row: Values) => boolean {
-  const known = objectAt(filter) && compiled.get(filter)
-  if (known && known.info === info && known.collator === collator) {
-    return known.test
-  }
-  checkFilterBudget(filter)
-  checkKnown(filter, info)
+): (row: Readonly<Record<string, unknown>>) => boolean {
   const parsed = filterSchema.safeParse(filter)
   if (!parsed.success) {
     const [issue] = parsed.error.issues
@@ -521,49 +385,27 @@ export function compileFilter(
   }
   const predicate = compileNode(filter, info, collator, "where")
   // NULL-результат — ні, як у `WHERE`.
-  const test = (row: Values) => predicate(row) === true
-  compiled.set(filter, { info, collator, test })
-  return test
-}
-
-/**
- * Whether a row passes a filter, with the semantics of the server read
- * builder (`docs/architecture/client-data.md` «Сесія й рантайм», «Предикати»): SQL three-valued logic, the collator for string
- * order with UTF-8 bytes on a tie, enumerations ordered by label.
- */
-export function evaluateFilter(
-  filter: Filter,
-  row: Values,
-  info: FieldInfo,
-  collator: Intl.Collator
-): boolean {
-  return compileFilter(filter, info, collator)(row)
+  return (row) => predicate(row) === true
 }
 
 // ---------------------------------------------------------------- порядок
 
-/** Чи поле сортується — те саме правило, що в будівника. */
-const sortable = (field: FieldDescriptor) =>
-  field.attribute?.array !== true &&
-  field.targets === undefined &&
-  field.type !== "Json" &&
-  field.type !== "RichText" &&
-  field.type !== "Bytes" &&
-  field.type !== "Raw"
-
 /**
- * The row comparator of a `full` view (`docs/architecture/client-data.md` «Сесія й рантайм», «Предикати»):
- * strings by the user's collator, enumerations by label, `Numeric` by value,
- * moments lexically; `nulls` from the order or the Postgres default (`asc` —
- * last, `desc` — first); the key last. Refuses what the builder refuses to
- * sort with `command.invalid`.
+ * The row comparator of an `orderBy` (`docs/architecture/client-data.md` «Сесія
+ * й рантайм», «Предикати»): the database order — strings by the collator with
+ * UTF-8 bytes on a tie, `Numeric` by value, moments lexically; `nulls` as
+ * `nullsFirstOf`; the key last. Refuses what the builder refuses to sort with
+ * `command.invalid`.
  */
 export function compareRows(
   orderBy: OrderBy,
   info: FieldInfo,
   keyName: string,
-  userCollator: Intl.Collator
-): (a: Values, b: Values) => number {
+  collator: Intl.Collator
+): (
+  a: Readonly<Record<string, unknown>>,
+  b: Readonly<Record<string, unknown>>
+) => number {
   const keyAt = orderBy.findIndex((e) => e.attribute === keyName)
   if (keyAt !== -1 && keyAt !== orderBy.length - 1) refuse(`orderBy.${keyAt}`)
   if (orderBy.length - (keyAt === -1 ? 0 : 1) > ORDER_BY_MAX) refuse("orderBy")
@@ -577,26 +419,19 @@ export function compareRows(
       info.get(entry.attribute) ??
       (entry.attribute === keyName ? { type: "Key" as const } : refuse(path))
     if (field.attribute?.load === "lazy") refuse(path, "lazy")
-    if (!sortable(field)) refuse(path)
+    // Keyset-умова сторінки порівнює за полями `orderBy` через `lt`.
+    const refusal = filterOperatorRefusal(field.attribute ?? field, "lt")
+    if (refusal !== undefined) refuse(path, refusal)
     const kind = kindOf(field)
-    const nullsFirst =
-      (entry.nulls ?? (entry.direction === "asc" ? "last" : "first")) ===
-      "first"
-    // Рядки — мовою користувача (`client-data.md` «Сесія й рантайм», «Предикати»); нічия — далі за кортежем, ключ останнім.
-    const compare =
-      kind === "text" || kind === "label"
-        ? (x: unknown, y: unknown) =>
-            userCollator.compare(x as string, y as string)
-        : (x: unknown, y: unknown) => compareValues(kind, x, y, userCollator)
-    const value = (row: Values) => {
+    const value = (row: Row) => {
       const raw = row[entry.attribute]
-      return isNullish(raw) ? null : canonical(field, kind, raw)
+      return isNullish(raw) ? null : canonical(kind, raw)
     }
     return {
       value,
-      compare,
+      kind,
       direction: entry.direction === "desc" ? -1 : 1,
-      nullsFirst,
+      nullsFirst: nullsFirstOf(entry),
     }
   })
   return (a, b) => {
@@ -608,7 +443,7 @@ export function compareRows(
         // Місце NULL абсолютне: напрям його не перевертає.
         return (x === null) === part.nullsFirst ? -1 : 1
       }
-      const c = part.compare(x, y)
+      const c = compareValues(part.kind, x, y, collator)
       if (c !== 0) return c * part.direction
     }
     return 0

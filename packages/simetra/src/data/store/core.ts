@@ -5,10 +5,11 @@ import {
   READ_LIMIT_MAX,
   type CatalogEntry,
   type CatalogIndex,
+  fieldInfoOf,
+  filterCollator,
   type SignalTransport,
 } from "simetra/model"
 import type { DefectFlag } from "./defects"
-import { fieldInfoOf, filterCollator } from "./filter"
 import { keyId, pairId, type Epochs, type PairBarrier } from "./epoch"
 import { createObjectStore, rowOutdated } from "./object-store"
 import {
@@ -1889,7 +1890,6 @@ export function createCore(options: {
     strict: options.strict ?? false,
     filterCollator: collator,
     // Порядок `full` — мовою користувача (`client-data.md` «Сесія й рантайм», «Предикати»).
-    userCollator: new Intl.Collator(),
     log,
     ops,
     rowViews,

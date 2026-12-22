@@ -362,21 +362,6 @@ const pump = async (rounds = 4) => {
 const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
   "data.unsupported-predicate": [
     {
-      site: "store/filter.ts",
-      channels: ["name", "operand"],
-      delivery: "thrown",
-      run: (p) =>
-        freshCore().view({
-          kind: "full",
-          object: TASK,
-          where: {
-            attribute: p.text("name"),
-            op: "eq",
-            value: p.text("operand"),
-          },
-        }),
-    },
-    {
       site: "store/source.ts",
       channels: ["name", "operand"],
       delivery: "settled",

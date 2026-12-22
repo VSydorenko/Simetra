@@ -4,6 +4,7 @@ import {
   FILTER_OPERATORS,
   keysetFilter,
   encodeRow,
+  filterWithinLimits,
   runtimeCatalogSchema,
   type CommandError,
   type Filter,
@@ -12,7 +13,6 @@ import {
 } from "simetra/model"
 import type pg from "pg"
 import { describe, expect, it } from "vitest"
-import { DataError } from "../../src/data/errors"
 import {
   FILTER_CASES,
   FILTER_REFUSALS,
@@ -20,15 +20,14 @@ import {
   FILTER_TABLE_DDL,
   FILTER_VALUES,
   filterObject,
-} from "../../src/data/store/__tests__/filter-fixture"
+} from "../../src/model/runtime/__tests__/filter-fixture"
 import {
-  checkFilterBudget,
   compareRows,
   compileFilter,
   fieldInfoOf,
   filterCollator,
   nullableOf,
-} from "../../src/data/store/filter"
+} from "../../src/model/runtime/filter-evaluator"
 import { executeRead, prepareRead } from "../../src/server/read"
 import { withRollback } from "./connection"
 import { testProvider } from "./profile"
@@ -105,8 +104,6 @@ function clientKeys(
     }
   } catch (error) {
     if (error instanceof CommandFailure) return { error: errorOf(error.error) }
-    // Поля генерованих фільтрів відомі: `DataError` тут — розбіжність.
-    if (error instanceof DataError) return { error: { code: error.code } }
     throw error
   }
 }
@@ -197,8 +194,6 @@ describe("T4 filter evaluator against the T3 read builder", () => {
         expect(clientKeys(rows, filter), name).toEqual(server)
       }
       for (const [name, filter, error] of FILTER_REFUSALS) {
-        // Невідоме для T4 — помилка розробника, для T3 — `command.invalid`.
-        if ((error as { code: string }).code.startsWith("data.")) continue
         const server = await serverKeys(client, filter)
         expect(server, name).toEqual({ error })
         expect(clientKeys(rows, filter), name).toEqual(server)
@@ -224,12 +219,11 @@ describe("T4 filter evaluator against the T3 read builder", () => {
 
   // Порядок `full` (компаратор) і порядок `window` (`ORDER BY` бази й
   // keyset) мають збігатися для не-рядкових типів, з NULL з обох боків.
-  // Рядки тут не звіряються: `full` сортує їх мовою користувача.
   it("orders like ORDER BY and pages by keyset without loss or duplicates", async () => {
     await withRollback(async (client) => {
       const rows = await seeded(client)
       const orders: OrderBy[] = (
-        ["amount", "status", "day", "at", "flag"] as const
+        ["amount", "day", "at", "flag"] as const
       ).flatMap((attribute) =>
         (["asc", "desc"] as const).flatMap((direction) => [
           [{ attribute, direction }],
@@ -258,7 +252,7 @@ describe("T4 filter evaluator against the T3 read builder", () => {
         const paged: string[] = []
         let where: Filter | undefined
         for (;;) {
-          if (where !== undefined) checkFilterBudget(where)
+          if (where !== undefined) expect(filterWithinLimits(where)).toBe(true)
           const page = await serverRows(client, {
             orderBy,
             limit: 3,

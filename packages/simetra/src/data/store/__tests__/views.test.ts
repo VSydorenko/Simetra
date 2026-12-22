@@ -351,15 +351,22 @@ describe("view registry and holds", () => {
     expect(handle.getSnapshot()).toBe(before)
   })
 
-  it("refuses an unknown predicate in full with data.unsupported-predicate and no request", () => {
+  it("refuses an unknown attribute in full at its node and no request", () => {
     const { core, fake } = setup()
     const spec: ViewSpec = {
       kind: "full",
       object: TASK,
       where: { attribute: "nope", op: "eq", value: 1 },
     }
-    expect(codeOf(() => core.view(spec))).toBe("data.unsupported-predicate")
-    expect(codeOf(() => core.preload(spec))).toBe("data.unsupported-predicate")
+    const refusal = expect.objectContaining({
+      error: {
+        code: "command.invalid",
+        path: "where.attribute",
+        pathKind: "structural",
+      },
+    }) as unknown as Error
+    expect(() => core.view(spec)).toThrow(refusal)
+    expect(() => core.preload(spec)).toThrow(refusal)
     expect(fake.log).toHaveLength(0)
   })
 

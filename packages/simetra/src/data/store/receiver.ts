@@ -1,6 +1,7 @@
 import {
   ZERO_UUID,
   channelTopic,
+  compileFilter,
   parseTopic,
   receivedChangeSchema,
   receivedInvalidateSchema,
@@ -11,7 +12,6 @@ import {
   type Unsubscribe,
 } from "simetra/model"
 import { differentEpochs, keyId, pairId } from "./epoch"
-import { evaluateFilter, fieldInfoOf } from "./filter"
 import type { ObjectState } from "./forms"
 import { scopeOf, visibleRow, type RowEntry } from "./object-store"
 import { canSubscribe } from "./rights"
@@ -884,7 +884,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     values: Values
   ) =>
     spec.where === undefined ||
-    evaluateFilter(spec.where, values, fieldInfoOf(o.entry), collator)
+    compileFilter(spec.where, o.info, collator)(values)
 
   // `at` і `attempt` — лише облік для діагностики (`sync()`): час пробудження
   // паузи й спроба, яку вона зробить; поведінки вони не змінюють.
