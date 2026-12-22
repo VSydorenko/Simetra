@@ -4,7 +4,7 @@
 **Приймання:** рев'ю задач 1, 3a, 3b і 4 — Opus; права всього PR — `chief-architect`. План іде одним PR із кодом.
 **Якорі:** `main` aa0fab7ae. Позначка «після А2» — місця, які змінює #813: `phase.ts`, `batch-version.ts`, `transaction.ts`, `response-budget.ts`, `data-handler.ts` у `packages/simetra/src/server/`, `packages/simetra/src/compiler/catalog-command/units.ts`, `envelope.ts` і `result.ts` у `packages/simetra/src/model/runtime/`.
 **Готова форма:** definer-функція тригера ієрархії (`hierarchy-units.ts`), умова рядка `rowBranch` (`rights/require-units.ts`), обгортка `{ row, previousVersion }` ядра `save` (#813-А1).
-**Перевірки:** локально — цільові `run-tests` з `--filter`; кожен прогін `db`, `--changed`, `--mutate`, `typecheck` і `lint` — через чергу машини (правило — у брифі виконавиці), по одному. Повні рівні — лише CI. Чужих стеків не зупиняти.
+**Перевірки:** локально — лише `run-tests … --filter <файл>` на файли тестів, які зачіпає зміна, і мутації на названих файлах. `db`, мутації й `typecheck` пакета — через чергу машини, по одному; `unit` на 1–3 файли й `eslint` названих файлів — без черги. `--changed`, повні рівні, `lint` усього пакета, `e2e` і пакування — лише CI чернетки PR. Чужих стеків не зупиняти.
 
 ## Мета, архітектура, спека
 
