@@ -21,7 +21,6 @@ import {
   type MessageKey,
 } from "simetra/ui/model"
 import { useTexts } from "../messages"
-import { useNavigation } from "../navigation"
 import { CopyCodeButton, RefusalText } from "../refusal"
 import { viewMarkers } from "../view-markers"
 import {
@@ -35,6 +34,7 @@ import {
   type CardDraftState,
   type ShownRow,
 } from "./use-card-draft"
+import { useExitQuestion } from "./exit-question"
 
 export interface CardHostProps {
   /** Logical object name `"<kind>.<name>"`. */
@@ -382,7 +382,7 @@ function writerNumber(writer: DataWriter): number {
 /**
  * The standard card of an object (P4-D spec §5.2): the header fields in
  * catalog order with the card draft, and every tabular section
- * read-only. A dirty draft blocks navigation. A `hidden` card shows no value
+ * read-only. Leaving it with unsaved work asks the user. A `hidden` card shows no value
  * of the row or the draft; a purged or `removed` one drops the draft. Another
  * runtime, object or key is another card with a clean draft. Needs
  * `CatalogProvider`, `NavigationProvider` and `DataRuntimeProvider`.
@@ -403,7 +403,7 @@ function CardBody(props: CardHostProps): ReactElement {
   const fields = useMemo(() => cardFields(entry), [entry])
   const card = useRow({ object, id, ...query })
   const draft = useCardDraft({ object, id, card })
-  useNavigation().useBlockWhile(draft.dirty)
+  const exitQuestion = useExitQuestion(draft.atRisk)
   const key = statusKey(card, draft)
   const row = card.row
   const shown = draft.shown
@@ -516,6 +516,7 @@ function CardBody(props: CardHostProps): ReactElement {
             data: card.tabularSections[section.name],
             card,
           })
-        )
+        ),
+    exitQuestion
   )
 }

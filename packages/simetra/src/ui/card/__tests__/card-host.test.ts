@@ -46,7 +46,13 @@ import {
 import { CatalogProvider } from "../../catalog"
 import { en, uk, type MessageKey } from "simetra/ui/model"
 import { MessagesProvider } from "../../messages"
-import { NavigationProvider, type NavigationAdapter } from "../../navigation"
+import {
+  NavigationProvider,
+  type ExitBy,
+  type ExitGuard,
+  type NavigationAdapter,
+} from "../../navigation"
+import { pressEscape, stubDialog } from "../../__tests__/dialog-stub"
 import { CardHost } from "../card-host"
 import {
   useCardDraft,
@@ -63,6 +69,8 @@ const K = key(1)
 // рядка, який ядро може показати.
 const EPOCH = "e".repeat(64)
 const text = (k: MessageKey) => en[k]
+
+stubDialog()
 
 const runtimes: DataRuntime[] = []
 afterEach(() => {
@@ -112,17 +120,22 @@ async function opened(
     fake.setLines(TASK, K, "lines", options.lines)
   const { runtime, catalog, wire } = makeRuntime(fake, options.adapter, objects)
   const holder = createRuntimeHolder(runtime)
-  // Кожен виклик `useBlockWhile` — кадр хоста: останній каже, чи блокує він.
+  // Кожен виклик `useExitGuard` — кадр хоста: останній каже, чи питає він на
+  // закритті вкладки.
   const blocks: boolean[] = []
   // Те саме, але лише закомічені кадри: незакомічений рендер переходу теж
-  // викликає `useBlockWhile`, а блокує навігацію лише закомічений.
+  // викликає `useExitGuard`, а охороняє навігацію лише закомічений.
   const committedBlocks: boolean[] = []
+  // Сторож кожного кадру: один об'єкт на весь час життя картки.
+  const guards: ExitGuard[] = []
   const nav: NavigationAdapter = {
     openCard: vi.fn(),
     openList: vi.fn(),
-    useBlockWhile: (dirty) => {
-      blocks.push(dirty)
-      useEffect(() => void committedBlocks.push(dirty))
+    useExitGuard: (guard) => {
+      const asks = guard.unload()
+      blocks.push(asks)
+      guards.push(guard)
+      useEffect(() => void committedBlocks.push(asks))
     },
   }
   // Кадр — commit піддерева картки (як у тесті списку): DOM уже змінено.
@@ -210,6 +223,8 @@ async function opened(
     holder,
     blocks,
     committedBlocks,
+    guards,
+    unmount: view.unmount,
     frames,
     c,
     draft,
@@ -1689,5 +1704,242 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expect(label(app, "title")).toBe("Тема")
     expect(label(app, "notes")).toBe("notes")
     expect(headers(app)).toContain("Штук")
+  })
+})
+
+describe("CardHost — сторож виходу", () => {
+  const question = (o: Opened) =>
+    o.c.querySelector<HTMLDialogElement>("dialog[open]")
+  const guardOf = (o: Opened) => o.guards.at(-1)!
+  /** Asks the guard as the adapter does; `moved` is the repeated move. */
+  function leave(o: Opened, by: ExitBy = "link") {
+    const moved = vi.fn()
+    let answer: "leave" | "stay" | undefined
+    act(() => void (answer = guardOf(o).inApp(moved, by)))
+    return { moved, answer }
+  }
+  /** A card whose own save waits for the answer of the server. */
+  async function saving(o: Opened) {
+    type(o.c, "title", "mine")
+    o.wire.hold = true
+    click(o.c, "action.save")
+    await flush()
+    expect(draftState(o.c)).toBe("saving")
+  }
+  const answered = async (o: Opened) => {
+    act(() => o.wire.release())
+    await flush()
+  }
+
+  it("чиста картка відпускає; з правкою — питання, фокус на «Лишитися»", async () => {
+    const o = await opened()
+    expect(leave(o)).toMatchObject({ answer: "leave" })
+    expect(guardOf(o).unload()).toBe(false)
+    type(o.c, "title", "mine")
+    const { answer, moved } = leave(o)
+    expect(answer).toBe("stay")
+    expect(guardOf(o).unload()).toBe(true)
+    expect(question(o)?.textContent).toContain(text("exit.title"))
+    expect(document.activeElement).toBe(button(o.c, "exit.stay"))
+    expect(moved).not.toHaveBeenCalled()
+  })
+
+  it("сторож один на картку: кадри його не міняють", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    type(o.c, "title", "mine too")
+    leave(o)
+    expect(o.guards.length).toBeGreaterThan(2)
+    expect(new Set(o.guards).size).toBe(1)
+  })
+
+  it.each<[string, (o: Opened) => void]>([
+    ["«Лишитися»", (o) => click(o.c, "exit.stay")],
+    ["Esc", (o) => act(() => pressEscape(question(o)!))],
+  ])(
+    "%s — картка лишається, фокус там, де був; збереження її не закриває",
+    async (_, stay) => {
+      const o = await opened()
+      type(o.c, "title", "mine")
+      input(o.c, "title")!.focus()
+      const { moved } = leave(o)
+      stay(o)
+      expect(question(o)).toBeNull()
+      expect(document.activeElement).toBe(input(o.c, "title"))
+      click(o.c, "action.save")
+      await flush()
+      expect(draftState(o.c)).toBe("idle")
+      expect(o.blocks.at(-1)).toBe(false)
+      expect(moved).not.toHaveBeenCalled()
+    }
+  )
+
+  it("браузер закрив вікно без `cancel` — наступний перехід питає знову", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    leave(o)
+    act(() => pressEscape(question(o)!, true))
+    await act(() => new Promise<void>((done) => setTimeout(done, 5)))
+    expect(o.c.querySelector("dialog")).toBeNull()
+    leave(o)
+    expect(question(o)).not.toBeNull()
+  })
+
+  it.each<ExitBy>(["link", "history"])(
+    "«Вийти» повторює останній зупинений перехід один раз (%s)",
+    async (by) => {
+      const o = await opened()
+      type(o.c, "title", "mine")
+      const first = leave(o)
+      const last = leave(o, by)
+      click(o.c, "exit.leave")
+      expect(question(o)).toBeNull()
+      expect(last.moved).toHaveBeenCalledTimes(1)
+      act(() => o.unmount())
+      expect(last.moved).toHaveBeenCalledTimes(1)
+      expect(first.moved).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each<[ExitBy, number]>([
+    ["link", 1],
+    ["history", 0],
+  ])(
+    "під час збереження — без питання; після успіху %s повторено %i раз",
+    async (by, times) => {
+      const o = await opened()
+      await saving(o)
+      const { answer, moved } = leave(o, by)
+      expect(answer).toBe("stay")
+      expect(question(o)).toBeNull()
+      expect(guardOf(o).unload()).toBe(true)
+      expect(moved).not.toHaveBeenCalled()
+      await answered(o)
+      expect(moved).toHaveBeenCalledTimes(times)
+      expect(question(o)).toBeNull()
+    }
+  )
+
+  it("відмова збереження після зупинки — питання; без відповіді ніхто не виходить", async () => {
+    const o = await opened()
+    await saving(o)
+    const { moved } = leave(o)
+    o.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
+    await answered(o)
+    expect(draftState(o.c)).toBe("failed")
+    expect(question(o)).not.toBeNull()
+    expect(moved).not.toHaveBeenCalled()
+  })
+
+  it("правка після посилання — питання вже під час збереження", async () => {
+    const o = await opened()
+    await saving(o)
+    type(o.c, "title", "later")
+    leave(o)
+    expect(question(o)).not.toBeNull()
+  })
+
+  it("правка й перехід тієї самої події — питання, кадру ще не було", async () => {
+    const o = await opened()
+    const moved = vi.fn()
+    act(() => {
+      fireEvent.change(input(o.c, "title")!, { target: { value: "mine" } })
+      expect(guardOf(o).inApp(moved, "link")).toBe("stay")
+    })
+    expect(question(o)).not.toBeNull()
+  })
+
+  it("«Зберегти» й перехід тієї самої події — чекає, а не питає; вихід після успіху", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    o.wire.hold = true
+    const moved = vi.fn()
+    act(() => {
+      fireEvent.click(button(o.c, "action.save")!)
+      expect(guardOf(o).inApp(moved, "link")).toBe("stay")
+    })
+    expect(question(o)).toBeNull()
+    await answered(o)
+    expect(moved).toHaveBeenCalledTimes(1)
+  })
+
+  it("#807: перемонтована картка з відмовою журналу питає; «Скасувати» відпускає", async () => {
+    const o = await opened()
+    seed(o.fake, 2, 2)
+    await reach(o, "failed", "host")
+    o.reopen(key(2))
+    await flush()
+    expect(leave(o).answer).toBe("leave")
+    o.reopen(K)
+    await flush()
+    expect(draftState(o.c)).toBe("failed")
+    expect(guardOf(o).unload()).toBe(true)
+    expect(leave(o).answer).toBe("stay")
+    expect(question(o)).not.toBeNull()
+    click(o.c, "exit.stay")
+    click(o.c, "action.cancel")
+    await flush()
+    expect(leave(o).answer).toBe("leave")
+  })
+
+  it("hidden за відкритого питання — питання лишається й значень не називає", async () => {
+    const o = await opened()
+    type(o.c, "title", "secret")
+    leave(o)
+    await act(() => o.events.rightsNarrowed({ hold: true }))
+    expect(draftState(o.c)).toBe("hidden")
+    expect(question(o)).not.toBeNull()
+    expect(o.c.innerHTML).not.toContain("secret")
+    expect(leave(o).answer).toBe("stay")
+  })
+
+  it("removed за відкритого питання — питання закрито, зупинене посилання пішло", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    const { moved } = leave(o)
+    await act(() => o.events.rowRemoved(TASK, K))
+    await flush()
+    expect(o.c.querySelector("dialog")).toBeNull()
+    expect(moved).toHaveBeenCalledTimes(1)
+  })
+
+  it.each<[ExitBy, number]>([
+    ["link", 1],
+    ["history", 0],
+  ])(
+    "заміна рантайму за відкритого питання: %s повторено %i раз",
+    async (by, times) => {
+      const o = await opened()
+      type(o.c, "title", "mine")
+      const { moved } = leave(o, by)
+      expect(question(o)).not.toBeNull()
+      act(() => o.holder.replace(undefined, "signed-out"))
+      expect(o.c.querySelector("dialog")).toBeNull()
+      expect(moved).toHaveBeenCalledTimes(times)
+      expect(leave(o).answer).toBe("leave")
+    }
+  )
+
+  it("пропущений перехід забуває зупинений, а не повторює його слідом", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    const stopped = leave(o)
+    // Правки вже скинуто, а кадру без них ще немає: новий перехід проходить.
+    act(() => {
+      fireEvent.click(button(o.c, "action.cancel")!)
+      expect(guardOf(o).inApp(vi.fn(), "link")).toBe("leave")
+    })
+    act(() => o.unmount())
+    expect(stopped.moved).not.toHaveBeenCalled()
+  })
+
+  it("сторож розмонтованої картки відпускає перехід, який тримав хтось інший", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    const guard = guardOf(o)
+    act(() => o.unmount())
+    expect(guard.inApp(vi.fn(), "link")).toBe("leave")
   })
 })

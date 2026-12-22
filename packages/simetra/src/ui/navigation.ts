@@ -1,6 +1,26 @@
 import { createContext, createElement, useContext, type ReactNode } from "react"
 
 /**
+ * What moves away: `link` — a link or a redirect, a host may repeat it by
+ * itself; `history` — «Back» or «Forward», repeated only when the user
+ * chooses to leave. The browser rolls a stopped one back asynchronously: a
+ * repeat before that would cost the guard of the next move.
+ */
+export type ExitBy = "link" | "history"
+
+/** A mounted host's answer to a move away from its record. */
+export interface ExitGuard {
+  /**
+   * Whether a move inside the application may go on, answered at once:
+   * `stay` stops it, and the guard keeps `proceed` to repeat the move later,
+   * at most once and past every guard. The next stopped move replaces it.
+   */
+  inApp(proceed: () => void, by: ExitBy): "leave" | "stay"
+  /** Whether the browser should ask before the tab closes or reloads. */
+  unload(): boolean
+}
+
+/**
  * Шов між T5 і маршрутизатором: T5 не знає TanStack Router, адаптер дає T6.
  * `object` — логічне ім'я об'єкта, `key` — ключ рядка.
  */
@@ -9,8 +29,11 @@ export interface NavigationAdapter {
   openCard(object: string, key: string): void
   /** Opens the list of `object`. */
   openList(object: string): void
-  /** Blocks navigation while `dirty` is true (an unsaved draft). */
-  useBlockWhile(dirty: boolean): void
+  /**
+   * Asks `guard` before every move away while the calling component is
+   * mounted. A hook; pass the same `guard` object on every render.
+   */
+  useExitGuard(guard: ExitGuard): void
 }
 
 // Немає типового адаптера: хост без навігації — помилка збірки застосунку,

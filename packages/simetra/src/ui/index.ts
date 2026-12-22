@@ -6,6 +6,8 @@ export { MessagesProvider } from "./messages"
 export {
   NavigationProvider,
   useNavigation,
+  type ExitBy,
+  type ExitGuard,
   type NavigationAdapter,
 } from "./navigation"
 export {

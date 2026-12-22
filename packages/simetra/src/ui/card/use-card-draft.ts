@@ -14,7 +14,13 @@ import {
   type UseRowResult,
 } from "simetra/data/react"
 import type { CommandError } from "simetra/model"
-import { createDraftStore, type DraftView } from "simetra/ui/model"
+import {
+  atRisk,
+  createDraftStore,
+  type DraftFacts,
+  type DraftView,
+  type ExitRisk,
+} from "simetra/ui/model"
 
 export type { CardDraftState, CardWriteError, ShownRow } from "simetra/ui/model"
 
@@ -45,6 +51,11 @@ export interface CardDraft extends DraftView {
   cancel(): void
   /** `unknown`: drops the shown mutation (`dismiss`); the draft stays. */
   dismiss(): void
+  /**
+   * What leaving the card would lose at the moment of the call, not of the
+   * last frame. The function is stable.
+   */
+  atRisk(): ExitRisk
 }
 
 /**
@@ -86,10 +97,10 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   // Дозвіл дії — за сховищем у мить виклику, а не за останнім кадром: правка
   // чи відмова кодека тієї самої події вже там. Рядок і стан спроби — кадру,
   // який бачить користувач; спроба, якої кадр ще не показав, щойно пішла.
-  const now = useCallback(() => {
+  const facts = useCallback((): DraftFacts => {
     const { card, mutation, own } = latest.current
     const m = held.current
-    return store.view({
+    return {
       row: card.row,
       purged: card.status === "purged",
       editable: card.editable,
@@ -97,8 +108,13 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
         m === undefined || m === mutation
           ? m && own
           : { id: m.id, state: "pending", cancel: undefined },
-    })
-  }, [store])
+    }
+  }, [])
+  const now = useCallback(() => store.view(facts()), [store, facts])
+  const riskNow = useCallback(() => {
+    const over = facts()
+    return atRisk({ ...over, draft: store.view(over) })
+  }, [store, facts])
 
   const reset = useCallback(() => {
     store.reset()
@@ -183,5 +199,6 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     retry,
     cancel,
     dismiss,
+    atRisk: riskNow,
   }
 }
