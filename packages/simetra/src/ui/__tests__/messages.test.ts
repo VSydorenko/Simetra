@@ -16,6 +16,7 @@ const REQUIRED_KEYS = [
   "state.failed",
   "state.conflict",
   "state.stale",
+  "state.storeAhead",
   "state.hidden",
   "state.removed",
   "state.loading",

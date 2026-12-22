@@ -288,6 +288,12 @@ export interface DraftView {
   /** «Save» is allowed now. */
   readonly canSave: boolean
   /**
+   * The shown row is newer than {@link base} outside `conflict` and `saving`
+   * (there an own write may have raised the version): a host warns that a
+   * save will give `conflict`. The base does not move.
+   */
+  readonly storeAhead: boolean
+  /**
    * `conflict`: the re-read of the server row has landed (its version is
    * above {@link base}), so the shown server value is the current one;
    * always for a draft without edits, which has no base to wait for.
@@ -400,6 +406,8 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
     fieldErrors: shown === undefined ? {} : { ...serverErrors, ...codecErrors },
     ...(shown === undefined || failure === undefined ? {} : { error: failure }),
     canSave,
+    // У `saving` версію міг підняти власний запис; `conflict` каже це сам.
+    storeAhead: newer && state !== "conflict" && state !== "saving",
     serverRead,
     // «Перезаписати» шле правки чернетки: без них перезаписувати нічого.
     canOverwrite: serverRead && canWrite && dirty,

@@ -445,6 +445,15 @@ function CardBody(props: CardHostProps): ReactElement {
               createElement(Text, { messageKey: "state.stale" })
             )
           : null,
+        // Рядок новіший за базу правки: база не рухається, тож збереження
+        // дасть `conflict`.
+        draft.storeAhead
+          ? createElement(
+              "span",
+              { "data-hint": "store-ahead" },
+              createElement(Text, { messageKey: "state.storeAhead" })
+            )
+          : null,
         readError !== undefined
           ? createElement(
               "span",

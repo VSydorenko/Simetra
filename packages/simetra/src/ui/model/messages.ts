@@ -10,6 +10,8 @@ export const en = {
   "state.failed": "Not saved",
   "state.conflict": "Changed by someone else",
   "state.stale": "May be out of date",
+  "state.storeAhead":
+    "The row has changed since you started editing. Saving will show a conflict.",
   "state.hidden": "Access changed — values hidden, checking",
   "state.removed": "Row unavailable",
   "state.loading": "Loading…",
@@ -82,6 +84,8 @@ export const uk: Record<MessageKey, string> = {
   "state.failed": "Не збережено",
   "state.conflict": "Змінено іншим",
   "state.stale": "Може бути застарілим",
+  "state.storeAhead":
+    "Рядок змінився, відколи почалась правка. Збереження покаже конфлікт.",
   "state.hidden": "Доступ змінився — значення приховано, перевіряємо",
   "state.removed": "Рядок недоступний",
   "state.loading": "Завантаження…",

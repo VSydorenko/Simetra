@@ -90,6 +90,7 @@ const NOTHING = {
   fieldErrors: {},
   error: undefined,
   canSave: false,
+  storeAhead: false,
   serverRead: false,
   canOverwrite: false,
   canRetry: false,
@@ -139,8 +140,8 @@ describe("вигляд чернетки — єдина перевірка пок
       factsOver({ key: KEY, state: "removed" }, { own: failedAt("title") }),
     ],
     [
-      "purged над живим рядком",
-      factsOver(rowAt(5), { purged: true, own: failedAt("title") }),
+      "purged над живим рядком, новішим за базу",
+      factsOver(rowAt(9), { purged: true, own: failedAt("title") }),
     ],
   ])("%s — вигляд порожній і без правок ще до скидання", (_, facts) => {
     expect(refusedDraft().view(facts)).toEqual({
@@ -346,6 +347,31 @@ describe("один запис чернетки", () => {
       serverRead: true,
       canOverwrite: false,
     })
+  })
+
+  it.each<[keyof typeof OWN | "none", boolean]>([
+    ["none", true],
+    ["failed", true],
+    ["refused", true],
+    ["dropped", true],
+    ["unknown", true],
+    // Версію міг підняти власний запис.
+    ["queued", false],
+    ["pending", false],
+    ["succeeded", false],
+    ["conflict", false],
+  ])("storeAhead над новішим рядком, спроба %s — %s", (name, ahead) => {
+    const own = name === "none" ? undefined : OWN[name]
+    const store = edited(5)
+    expect(store.view(factsOver(rowAt(6), { own }))).toMatchObject({
+      storeAhead: ahead,
+      base: 5,
+    })
+    expect(store.view(factsOver(rowAt(5), { own })).storeAhead).toBe(false)
+  })
+
+  it("без правок бази немає, тож і випереджати нічого", () => {
+    expect(createDraftStore().view(factsOver(rowAt(6))).storeAhead).toBe(false)
   })
 
   it("правка, повернута до початкового значення, лишається правкою", () => {
@@ -589,6 +615,7 @@ describe("властивості чернетки над випадковими 
           base: view.base,
           canSave: view.canSave,
           canCancel: view.canCancel,
+          storeAhead: view.storeAhead,
         }).toEqual({
           values: {
             ...row.values,
@@ -602,6 +629,7 @@ describe("властивості чернетки над випадковими 
           base: oracle.base,
           canSave: expected.length > 0 && expected.every((e) => !e.refused),
           canCancel: expected.length > 0,
+          storeAhead: oracle.base !== undefined && version > oracle.base,
         })
       }
     }

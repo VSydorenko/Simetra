@@ -235,6 +235,9 @@ const button = (c: HTMLElement, k: MessageKey) =>
   [...c.querySelectorAll("button")].find((b) => b.textContent === text(k))
 const status = (c: HTMLElement) =>
   c.querySelector('[data-card="status"]')?.textContent
+const storeAhead = (c: HTMLElement) =>
+  c.querySelector('[data-card="status"] [data-hint="store-ahead"]')
+    ?.textContent ?? null
 const draftState = (c: HTMLElement) => card(c).getAttribute("data-draft")
 const versionOf = (o: Opened) => o.fake.row(TASK, K)!.version
 
@@ -619,6 +622,8 @@ describe("useCardDraft — запис", () => {
     // Поле без правки після A — підтверджене; правка B лишилась.
     expect(input(o.c, "title")?.value).toBe("B")
     expect(input(o.c, "notes")?.value).toBe("A notes")
+    // Власний запис підняв версію рядка, але не випередив чернетки.
+    expect(o.frames.some((f) => f.includes("store-ahead"))).toBe(false)
     expect(o.blocks.at(-1)).toBe(true)
     click(o.c, "action.save")
     await flush()
@@ -638,9 +643,17 @@ describe("useCardDraft — запис", () => {
     expect(v6).toBeGreaterThan(v5)
     // Сховище вже показує v6, а поле — чернетку.
     expect(input(o.c, "title")?.value).toBe("mine")
+    expect(storeAhead(o.c)).toBe(text("state.storeAhead"))
+    const warned = o.frames.length
     click(o.c, "action.save")
     await flush()
     expect(runs(o)[0]!.expectedVersion).toBe(v5)
+    // Далі говорить сам `conflict`, а після «Перезаписати» — нова база.
+    const quiet = () =>
+      expect(
+        o.frames.slice(warned).every((f) => !f.includes("store-ahead"))
+      ).toBe(true)
+    quiet()
     expect(draftState(o.c)).toBe("conflict")
     expect(o.fake.row(TASK, K)).toMatchObject({
       version: v6,
@@ -659,6 +672,7 @@ describe("useCardDraft — запис", () => {
     expect(runs(o)[1]!.expectedVersion).toBe(v6)
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
     expect(draftState(o.c)).toBe("idle")
+    quiet()
   })
 
   it("«Взяти серверне» в conflict — один кадр назад до серверного рядка", async () => {
@@ -1050,7 +1064,10 @@ describe("useCardDraft — закриття, сховування, несумі�
   it("hidden — ні значень рядка, ні чернетки в DOM; «Зберегти» вимкнено; чернетку збережено", async () => {
     const o = await opened()
     type(o.c, "title", "secret-draft")
+    await foreignChange(o, { title: "t1-newer" })
+    expect(storeAhead(o.c)).toBe(text("state.storeAhead"))
     await act(() => o.events.rightsNarrowed({ hold: true }))
+    expect(storeAhead(o.c)).toBeNull()
     const html = card(o.c).outerHTML
     for (const secret of ["secret-draft", "t1", "body 1"])
       expect(html).not.toContain(secret)
