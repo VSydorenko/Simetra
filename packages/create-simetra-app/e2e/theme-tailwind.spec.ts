@@ -60,7 +60,9 @@ test("an application utility beats a platform class", async ({ page }) => {
   }
   // Контроль: без рядка шарів стилі платформи останніми — клас старший
   await load(page, TAILWIND, PLATFORM)
-  expect(await style(page, "#tall", "height")).toBe("26px")
+  const platform = await style(page, "button", "height")
+  expect(platform).not.toBe("40px")
+  expect(await style(page, "#tall", "height")).toBe(platform)
 })
 
 test("a component with shadcn names takes the base colours", async ({
