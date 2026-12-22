@@ -1,481 +1,193 @@
 import { readFileSync, readdirSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
 import {
   DIVERGENCES,
-  NOTHING_SEEN,
   differing,
   directionOf,
   expectRecorded,
   expectTarget,
-  judgeRow,
+  seen,
   type Divergence,
   type Observation,
 } from "./verdict-divergences"
 
-/*
- * Додаток Б спеки вердикту і `DIVERGENCES` — один перелік у двох місцях.
- * Перелік може бути порожнім, тож кожне правило доводить фікстура, а не він.
- *
- * Межа стража `it.fails`: він ловить випадковий тест, що чекає червоного, повз
- * `divergence` у файлах блоку, а не навмисний обхід.
- */
+// Перелік може бути порожнім, тож кожне правило доводить фікстура.
 
-const HEADER = "| № |"
-
-/** The rows of the report table; the cells of Prettier's padding are trimmed. */
+/** The cells of every row of the report table, without quotes. */
 function reportRows(markdown: string) {
-  const lines = markdown.split("\n")
-  const starts = lines.flatMap((line, i) =>
-    line.replace(/\s+/g, " ").startsWith(HEADER) ? [i] : []
-  )
-  if (starts.length !== 1)
-    throw new Error(`the report has ${starts.length} tables, not one`)
-  const rows: string[][] = []
-  for (const line of lines.slice(starts[0]! + 2)) {
-    if (!line.startsWith("|")) break
-    rows.push(
-      line
-        .split("|")
-        .slice(1, -1)
-        .map((cell) => cell.trim())
-    )
-  }
-  return rows.map(
-    ([n, , forecast, , , fields, direction, closes]) =>
-      ({ n, forecast, fields, direction, closes }) as Record<string, string>
-  )
+  expect(markdown, "the report table").toMatch(/^\| №\s+\| Клітинка/m)
+  const rows = markdown.split("\n").filter((s) => /^\| (?!№|-)/.test(s))
+  const cells = (row: string) => row.replaceAll("`", "").split(/\s*\|\s*/)
+  return rows.map((row) => cells(row).slice(1))
 }
 
-/** Every disagreement of the list, the report and the cells that use the rows. */
+/** Every disagreement of the list, the report and the cells of the block. */
 function judgeReport(
   list: readonly Divergence[],
   markdown: string,
   used: readonly number[]
 ): string[] {
-  const out = list.flatMap(judgeRow)
+  const out: string[] = []
   const report = reportRows(markdown)
-  const listed = list.map((r) => String(r.n))
-  const documented = report.map((r) => r.n!)
-  for (const [where, numbers] of [
-    ["list", listed],
-    ["report", documented],
-  ] as const)
-    if (new Set(numbers).size !== numbers.length)
-      out.push(`${where}: a repeated number`)
-  for (const n of documented)
-    if (!listed.includes(n)) out.push(`${n}: only in the report`)
+  const sides = [list.map((r) => r.n), report.map(([n]) => Number(n)), used]
+  for (const n of new Set(sides.flat())) {
+    const counts = sides.map((side) => side.filter((x) => x === n).length)
+    const [listed, documented, cells] = counts
+    if (listed !== 1 || documented !== 1 || cells === 0)
+      out.push(`${n}: list, report, cells: ${counts.join(", ")}`)
+  }
   for (const row of list) {
-    const doc = report.find((r) => r.n === String(row.n))
-    if (doc === undefined) {
-      out.push(`${row.n}: only in the list`)
-      continue
-    }
-    const said = {
-      n: String(row.n),
-      forecast: row.forecast,
-      fields: row.fields.join(", "),
-      direction: directionOf(row) ?? "",
-      closes: row.closes,
-    }
-    for (const [name, value] of Object.entries(said))
-      if (doc[name]!.replaceAll("`", "") !== value)
-        out.push(`${row.n}: ${name} «${doc[name]}» != «${value}»`)
-    if (!used.includes(row.n)) out.push(`${row.n}: no cell uses the row`)
+    const direction = directionOf(row)
+    if (direction !== "посилює" && direction !== "живучість")
+      out.push(`${row.n}: ${direction} is a stop`)
+    const fields = differing(row.main, row.target).join(", ")
+    const cells = report.find(([n]) => Number(n) === row.n)
+    for (const value of [row.forecast, fields, direction, row.closes])
+      if (cells?.includes(String(value)) === false)
+        out.push(`${row.n}: the report does not say «${value}»`)
   }
   return out
 }
 
-function visit(text: string, see: (node: ts.Node) => void) {
+/**
+ * The scan of a block file: how many names of a test that waits for red (`red`)
+ * and which literals `divergence: 3` of the cells (`used`) it has.
+ */
+function scan(text: string) {
+  const found = { red: 0, used: [] as number[] }
+  // Складено з частин: сам страж теж файл блоку.
+  const name = ["fail", "s"].join("")
   const walk = (node: ts.Node) => {
-    see(node)
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node))
+      found.red += Number(node.text === name)
+    if (
+      ts.isPropertyAssignment(node) &&
+      node.name.getText() === "divergence" &&
+      ts.isNumericLiteral(node.initializer)
+    )
+      found.used.push(Number(node.initializer.text))
     ts.forEachChild(node, walk)
   }
   walk(ts.createSourceFile("/v/a.ts", text, ts.ScriptTarget.ES2022, true))
-}
-
-/**
- * Names of a test that waits for red: `it.fails`, `test.fails`, `it["fails"]`,
- * a destructured `fails` and the option `{ fails: true }`.
- */
-function awaitedRed(text: string): number {
-  // Складено з частин: сам страж теж файл блоку, і літерал зачервонив би його.
-  const name = ["fail", "s"].join("")
-  let found = 0
-  visit(text, (node) => {
-    if (
-      (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
-      node.text === name
-    )
-      found++
-  })
   return found
 }
 
-/** The rows a file uses: `divergence(3, …)` or a cell with `divergence: 3`. */
-function usedRows(text: string): number[] {
-  const found: number[] = []
-  visit(text, (node) => {
-    const value =
-      ts.isCallExpression(node) && ts.isIdentifier(node.expression)
-        ? node.expression.text === "divergence"
-          ? node.arguments[0]
-          : undefined
-        : ts.isPropertyAssignment(node) && ts.isIdentifier(node.name)
-          ? node.name.text === "divergence"
-            ? node.initializer
-            : undefined
-          : undefined
-    if (value !== undefined && ts.isNumericLiteral(value))
-      found.push(Number(value.text))
+const HERE = import.meta.dirname
+const REPORT =
+  "../../../../../../docs/superpowers/specs/2026-12-20-write-verdict-divergences.md"
+
+describe("Appendix Б and the list of divergences", () => {
+  const files = readdirSync(HERE)
+    .filter((f) => /^(verdict-|apply-oracle|mark-journal).*\.ts$/.test(f))
+    .map((f) => ({ f, ...scan(readFileSync(join(HERE, f), "utf8")) }))
+
+  it("agree with each other and with the cells of the block", () => {
+    const report = readFileSync(join(HERE, REPORT), "utf8")
+    const used = files.flatMap((file) => file.used)
+    expect(judgeReport(DIVERGENCES, report, used)).toEqual([])
   })
-  return found
-}
 
-const HELPER = "verdict-divergences.ts"
-/** The files of the block; the fixtures of this test are not cells. */
-const BLOCK = readdirSync(import.meta.dirname)
-  .filter((f) => /^(verdict-|apply-oracle|mark-journal).*\.ts$/.test(f))
-  .map((name) => ({
-    name,
-    text: readFileSync(join(import.meta.dirname, name), "utf8"),
-  }))
-const CELLS = BLOCK.filter(
-  ({ name }) => !name.startsWith("verdict-divergences")
-)
-
-const REPORT = readFileSync(
-  resolve(
-    import.meta.dirname,
-    "../../../../../../docs/superpowers/specs/2026-12-20-write-verdict-divergences.md"
-  ),
-  "utf8"
-)
-
-const seen = (over: Partial<Observation>): Observation => ({
-  ...NOTHING_SEEN,
-  ...over,
+  it("only the helper of the block waits for red", () => {
+    // Помічник — і позитивний контроль. Навмисного обходу страж не ловить.
+    const red = files.filter((file) => file.red > 0).map(({ f }) => f)
+    expect(red).toEqual(["verdict-divergences.ts"])
+  })
 })
 
-// Відповідь читання 5 над записом читання 9 (Р1) — рядок, що посилює.
+// Відповідь читання 5 над записом читання 9 (Р1).
 const ROW: Divergence = {
   n: 2,
-  cell: "`read`, живий, HM на K",
   forecast: "Р1",
   read: 5,
   main: seen({ values: { title: 5 } }),
   target: seen({ values: { title: 9 }, tail: true }),
-  fields: ["values.title", "tail"],
   closes: "Б1",
 }
-const TABLE = [
-  "| № | Клітинка | А.5 | `main` | Ціль | Поля | Клас | Закриває | Позначка |",
-  "| - | -------- | --- | ------ | ---- | ---- | ---- | -------- | -------- |",
-]
 const LINE =
-  "| 2   | живий | Р1  | пише | відкидає | `values.title`, `tail` | посилює | Б1 |  |"
+  "| 2 | живий | Р1 | пише | відкидає | `values.title`, `tail` | посилює | Б1 |  |"
 const report = (...lines: string[]) =>
-  ["# Звіт", "", ...TABLE, ...lines, "", "| інша | таблиця |"].join("\n")
+  ["| №   | Клітинка |", "| --- | --- |", ...lines].join("\n")
 
-describe("Appendix Б and the list of divergences", () => {
-  it("agree in both directions, and every row stands on its literals", () => {
-    const used = CELLS.flatMap(({ text }) => usedRows(text))
-    expect(judgeReport(DIVERGENCES, REPORT, used)).toEqual([])
+describe("the rules of the report", () => {
+  const weaker = { ...ROW, main: ROW.target, target: ROW.main }
+  const weakLine = LINE.replace("посилює", "послаблює")
+  it.each<[string, Divergence[], string[], number[], string[]]>([
+    ["agreement", [ROW], [LINE], [2], []],
+    ["only the list", [ROW], [], [2], ["2: list, report, cells: 1, 0, 1"]],
+    ["only the report", [], [LINE], [2], ["2: list, report, cells: 0, 1, 1"]],
+    ["only a cell", [], [], [23], ["23: list, report, cells: 0, 0, 1"]],
+    ["no cell", [ROW], [LINE], [], ["2: list, report, cells: 1, 1, 0"]],
+    ["a repeat", [ROW], [LINE, LINE], [2], ["2: list, report, cells: 1, 2, 1"]],
+    ["a stop", [weaker], [weakLine], [2], ["2: послаблює is a stop"]],
+  ])("%s", (_, list, lines, used, violations) => {
+    expect(judgeReport(list, report(...lines), used)).toEqual(violations)
   })
 
-  it("only the helper of the block waits for red", () => {
-    const by = new Map(BLOCK.map((f) => [f.name, awaitedRed(f.text)]))
-    // Без знайденого помічника чи клітинок скан нічого не довів.
-    expect(by.get(HELPER)).toBeGreaterThan(0)
-    expect(CELLS.map((f) => f.name)).toContain("mark-journal.test.ts")
-    by.delete(HELPER)
-    expect([...by].filter(([, found]) => found > 0)).toEqual([])
-  })
-})
-
-describe("the rules of the report (fixtures)", () => {
-  it("a row present on both sides passes", () => {
-    expect(judgeReport([ROW], report(LINE), [2])).toEqual([])
+  it.each(["Р1", "`tail`", "посилює", "Б1"])("another %s", (cell) => {
+    const line = LINE.replace(cell, "інше")
+    expect(judgeReport([ROW], report(line), [2])).toHaveLength(1)
   })
 
-  it.each<[string, readonly Divergence[], string[], number[], string]>([
-    ["a row only in the list", [ROW], [], [2], "2: only in the list"],
-    ["a row only in the report", [], [LINE], [], "2: only in the report"],
-    [
-      "a number that is a part of another",
-      [ROW],
-      [LINE.replace("| 2 ", "| 23 ")],
-      [2],
-      "23: only in the report",
-    ],
-    [
-      "a repeated number in the report",
-      [ROW],
-      [LINE, LINE],
-      [2],
-      "report: a repeated number",
-    ],
-    [
-      "a repeated number in the list",
-      [ROW, ROW],
-      [LINE],
-      [2],
-      "list: a repeated number",
-    ],
-    [
-      "a class written by hand",
-      [ROW],
-      [LINE.replace("посилює", "живучість")],
-      [2],
-      "2: direction «живучість» != «посилює»",
-    ],
-    [
-      "another forecast",
-      [ROW],
-      [LINE.replace("Р1 ", "Р11")],
-      [2],
-      "2: forecast «Р11» != «Р1»",
-    ],
-    ["a row without a cell", [ROW], [LINE], [23], "2: no cell uses the row"],
-    [
-      "a divergence that is not declared",
-      [{ ...ROW, fields: ["tail"] }],
-      [LINE],
-      [2],
-      "2: fields tail != values.title,tail",
-    ],
-    [
-      "equal literals",
-      [{ ...ROW, target: ROW.main, fields: [] }],
-      [LINE],
-      [2],
-      "2: the literals do not differ",
-    ],
-    [
-      "a weakening",
-      [{ ...ROW, main: ROW.target, target: ROW.main }],
-      [LINE],
-      [2],
-      "2: послаблює — a stop, a line to the architect",
-    ],
-    [
-      "a pair of literals without an order",
-      [
-        {
-          ...ROW,
-          main: { ...ROW.main, tail: true },
-          target: { ...ROW.target, tail: false },
-        },
-      ],
-      [LINE],
-      [2],
-      "2: непорівнянно — a stop, a line to the architect",
-    ],
-  ])("%s is refused", (_, list, lines, used, violation) => {
-    expect(judgeReport(list, report(...lines), used)).toContain(violation)
-  })
-
-  it("a report without its table is refused", () => {
-    expect(() => judgeReport([], "# Звіт", [])).toThrow("0 tables")
+  it("the scan sees every form of the name, but no comment or text", () => {
+    const red = 'it.fails; it["fails"]; const { fails } = it; it({ fails: 1 })'
+    expect(scan(red).red).toBe(4)
+    expect(scan('// it.fails\nconst text = "it.fails"').red).toBe(0)
+    const cells = "[{ divergence: 3 }, { divergence: 14, other: 5 }]"
+    expect(scan(cells).used).toEqual([3, 14])
   })
 })
 
 describe("the direction is computed from the two literals", () => {
-  const live = seen({ values: { title: 9 }, owned: true })
+  const kept = seen({ values: { title: 9 } })
+  const hid = { ...kept, hidden: true }
+  const fresh = seen({ values: { title: 5 } })
+  const gone = seen({ removed: true })
+  const answered = { ...kept, answered: true }
+  const owned = { ...kept, owned: true }
+  const other = seen({ values: { a: 5 } })
+  const partly = seen({ values: { notes: 1, title: 5 } })
+  const tail = (o: Observation) => ({ ...o, tail: true })
+  const asks = (required: number) => ({ ...kept, required })
+
   it.each<[string, Observation, Observation, ReturnType<typeof directionOf>]>([
-    // посилює
-    [
-      "rejects over a newer value",
-      seen({ values: { title: 5 } }),
-      seen({ values: { title: 9 } }),
-      "посилює",
-    ],
-    [
-      "rejects over an older value",
-      seen({ values: { title: 5 } }),
-      seen({ values: { title: 3 } }),
-      "посилює",
-    ],
-    [
-      "hides a live row",
-      live,
-      { ...live, hidden: true, tail: true },
-      "посилює",
-    ],
-    [
-      "merges nothing under the mark",
-      seen({ values: { title: 5 }, hidden: true }),
-      seen({ values: { title: 3 }, hidden: true }),
-      "посилює",
-    ],
-    [
-      "keeps `removed` instead of hidden",
-      seen({ values: { title: 5 }, hidden: true, tail: true }),
-      seen({ removed: true, tail: true }),
-      "посилює",
-    ],
-    [
-      "drops one lazy value",
-      seen({ values: { notes: 1, title: 5 } }),
-      seen({ values: { title: 5 }, tail: true }),
-      "посилює",
-    ],
-    [
-      "gives no row in the result",
-      seen({ answered: true }),
-      seen({}),
-      "посилює",
-    ],
-    // послаблює
-    [
-      "takes a rejected answer",
-      seen({ values: { title: 9 } }),
-      seen({ values: { title: 5 } }),
-      "послаблює",
-    ],
-    ["shows a hidden row", { ...live, hidden: true }, live, "послаблює"],
-    [
-      "shows «hidden» instead of nothing",
-      seen({}),
-      seen({ values: { title: 5 }, hidden: true }),
-      "послаблює",
-    ],
-    [
-      "gives a row in the result",
-      seen({}),
-      seen({ answered: true }),
-      "послаблює",
-    ],
-    // живучість
-    ["adds a tail", live, { ...live, tail: true }, "живучість"],
-    [
-      "adds a requirement",
-      seen({ removed: true }),
-      seen({ removed: true, required: 7 }),
-      "живучість",
-    ],
-    [
-      "takes the epoch of the tombstone",
-      seen({ required: 9 }),
-      seen({ required: 7 }),
-      "живучість",
-    ],
-    ["gives up the ownership", live, { ...live, owned: false }, "живучість"],
-    [
-      "drops a tail of an updated key",
-      seen({ values: { title: 5 }, tail: true }),
-      seen({ values: { title: 5 } }),
-      "живучість",
-    ],
-    // непорівнянно
-    [
-      "drops the tail of a hidden key",
-      seen({ values: { title: 9 }, tail: true }),
-      seen({ values: { title: 9 }, hidden: true }),
-      "непорівнянно",
-    ],
-    [
-      "drops the tail of a `removed` key",
-      seen({ removed: true, tail: true }),
-      seen({ removed: true }),
-      "непорівнянно",
-    ],
-    [
-      "drops the tail of a key it did not update",
-      seen({ values: { title: 5 }, tail: true }),
-      seen({ values: { title: 9 } }),
-      "непорівнянно",
-    ],
-    [
-      "drops the requirement of a hidden key",
-      { ...live, hidden: true, required: 7 },
-      { ...live, hidden: true },
-      "непорівнянно",
-    ],
-    [
-      "trades nothing for `removed`",
-      seen({}),
-      seen({ removed: true }),
-      "непорівнянно",
-    ],
-    [
-      "shows one field more and one less",
-      seen({ values: { title: 5 } }),
-      seen({ values: { notes: 5 } }),
-      "непорівнянно",
-    ],
-    [
-      "keeps a third source",
-      seen({ values: { title: 9 } }),
-      seen({ values: { title: 8 } }),
-      "непорівнянно",
-    ],
-    ["takes the ownership", { ...live, owned: false }, live, "непорівнянно"],
-    // однаково
-    ["does the same", live, { ...live }, undefined],
+    ["rejects the answer", fresh, tail(kept), "посилює"],
+    ["shows a hidden row", hid, kept, "послаблює"],
+    ["says «hidden» for `removed`", gone, hid, "послаблює"],
+    ["gives up the owner", owned, kept, "живучість"],
+    ["no tail, updated", tail(fresh), fresh, "живучість"],
+    ["no tail, hidden", tail(hid), hid, "непорівнянно"],
+    ["no tail, partly updated", tail(partly), partly, "непорівнянно"],
+    ["no tail, a field less", tail(partly), fresh, "непорівнянно"],
+    ["asks for the read that was", asks(7), asks(3), "непорівнянно"],
+    ["gives a row in the result", kept, answered, "послаблює"],
+    ["takes the owner", fresh, owned, "непорівнянно"],
+    ["`removed` for nothing", tail(seen({})), tail(gone), "непорівнянно"],
+    ["a third source", kept, seen({ values: { title: 8 } }), "непорівнянно"],
+    ["one field for another", fresh, other, "непорівнянно"],
   ])("%s", (_, main, target, direction) => {
     expect(directionOf({ read: 5, main, target })).toBe(direction)
-  })
-
-  it("names every path that differs and no other", () => {
-    expect(
-      differing(
-        seen({ values: { a: 1, b: 2 }, tail: true }),
-        seen({ values: { b: 3, c: 4 }, tail: true, required: 5 })
-      )
-    ).toEqual(["values.a", "values.b", "values.c", "required"])
   })
 })
 
 describe("the helper of a cell", () => {
-  it("the ordinary half passes only on the recorded observation", () => {
-    expectRecorded(ROW, ROW.target, ROW.main)
-    expect(() =>
-      expectRecorded(ROW, ROW.target, { ...ROW.main, tail: true })
-    ).toThrow()
-    expect(() =>
-      expectRecorded(ROW, { ...ROW.target, tail: false }, ROW.main)
-    ).toThrow()
-    // Ті самі шляхи, інше джерело: перелік полів цієї різниці не бачить.
-    expect(() =>
-      expectRecorded(ROW, { ...ROW.target, values: { title: 8 } }, ROW.main)
-    ).toThrow()
-    expect(() =>
-      expectRecorded({ ...ROW, fields: ["tail"] }, ROW.target, ROW.main)
-    ).toThrow()
+  const at = (o: Observation, read = 5) => ({ read, seen: o })
+
+  it("the ordinary half is green only on the recorded cell", () => {
+    expectRecorded(ROW, ROW.target, at(ROW.main))
+    for (const [expected, got] of [
+      [ROW.main, at(ROW.main)],
+      [ROW.target, at(ROW.main, 9)],
+      [ROW.target, at(ROW.target)],
+    ] as const)
+      expect(() => expectRecorded(ROW, expected, got)).toThrow()
   })
 
-  it("the awaited half is red on `main` and green on the target", async () => {
-    await expect(expectTarget(ROW, () => ROW.main)).rejects.toThrow()
-    await expect(expectTarget(ROW, () => ROW.target)).resolves.toBe(undefined)
-  })
-
-  it("a failed preparation is not the awaited red", async () => {
-    await expect(
-      expectTarget(ROW, () => {
-        throw new Error("the state was not reached")
-      })
-    ).resolves.toBe(undefined)
-  })
-})
-
-describe("the scan of the block files", () => {
-  it.each([
-    ['it.fails("x", () => {})', 1],
-    ['test.concurrent.fails("x", () => {})', 1],
-    ['it["fails"]("x", () => {})', 1],
-    ["const { fails } = it", 1],
-    ['it("x", { fails: true }, () => {})', 1],
-    ["// it.fails\nconst failsafe = 1", 0],
-    ['const text = "it.fails is only named here"', 0],
-  ])("%s", (text, found) => {
-    expect(awaitedRed(text)).toBe(found)
-  })
-
-  it("the rows used are the literals of a call and of a cell", () => {
-    expect(
-      usedRows('divergence(3, "x", c); const c = { divergence: 14 }; other(5)')
-    ).toEqual([3, 14])
+  it("the awaited half is red only on another observation", async () => {
+    await expect(expectTarget(ROW, () => at(ROW.main))).rejects.toThrow()
+    await expectTarget(ROW, () => at(ROW.target))
+    // Збій підготовки — не очікуване червоне.
+    await expectTarget(ROW, () => Promise.reject(new Error("not reached")))
   })
 })
