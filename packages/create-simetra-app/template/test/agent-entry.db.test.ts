@@ -673,8 +673,9 @@ describe("401 on both eras (invariants 17, 18)", () => {
     const revoked = new Promise<void>((r) => (lost = r))
     beforeAccessTokenSave = () => revoked
     const winner = await raceRefresh(l, lost)
-    // Сирота: запис токена пережив відкликання, тож відмову дає порт, а не
-    // відсутність токена
+    // Сирота: запис токена пережив відкликання. Відмову дає відсутність
+    // запису `Grant` (його видалив програвший запит), а `revoked_at` рядка —
+    // другий шар; окремо його доводить випадок «revoked while the Grant lives»
     expect(await app.provider.AccessToken.find(winner)).toBeDefined()
     await expectRefused(winner)
     await expectRefused(at(l))
