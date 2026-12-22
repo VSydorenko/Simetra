@@ -275,6 +275,8 @@ export const COMPILER_RULES = [
   "search.field-rich-text",
   "saveMode.reopen-autosave",
   "catalog.owner-kind",
+  "catalog.owner-cycle",
+  "catalog.subordinate-unmarkable",
   "register.recorder-kind",
   "register.dimension-json",
   "register.no-resources",

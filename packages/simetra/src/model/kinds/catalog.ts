@@ -666,6 +666,7 @@ export const catalogKind: KindDefinition = {
   standardColumns,
   globalRoot: (obj) => roleOf(obj).globalRoot === true,
   languagesCatalog: (obj) => roleOf(obj).languagesCatalog === true,
+  notMarked: (obj) => roleOf(obj).notMarked === true,
   requiredScope: (obj) => roleOf(obj).requiredScope,
   codeForm: (obj) => roleOf(obj).codeForm,
   fixedColumns: (obj) => roleOf(obj).fixedColumns,
