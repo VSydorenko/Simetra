@@ -132,7 +132,8 @@ issue закрили.
 а Postgres перевіряє `CREATE` на базі раніше за `IF NOT EXISTS`. На оновленні —
 звірити `getMigrations`, порядок колонок `user` з `PROVIDER_EVENT_SOURCES.postgres`,
 поведінку `search_path` і перелік дій `ValidateUserInfoAction`: охоронець прив'язки
-шаблону (`server/auth.ts`) судить їх поіменно (#1055).
+шаблону (`server/auth.ts`) судить їх поіменно, а невідому відмовляє; нова дія
+дає помилку типу.
 
 ## `centrifuge` — клієнт Centrifugo
 
