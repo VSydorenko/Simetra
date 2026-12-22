@@ -264,8 +264,8 @@ not a side effect of a feature.
   isolating case", never "dead". A guard that lives in a trigger condition or
   a security boundary needs a DB case; a review by reading misses an inverted
   condition.
-- A red `run-tests unit --changed`: name every failing file and re-run each
-  alone with `--filter` before calling it a load timeout; a hash or snapshot
+- A red `run-tests unit --changed`: `run-tests` re-runs each failing file alone
+  and prints the class; read the class, do not re-run by hand. A hash or snapshot
   mismatch is a real red. Pinned hashes and budgets (the model hash in
   `runtime-catalog.test.ts`, the digest in `custom-table-physics.test.ts`, the
   tool-list budgets) change in the same commit as the generated SQL that moves
