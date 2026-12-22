@@ -372,7 +372,9 @@ describe("search fields: the column is not an entity field", () => {
     // До клієнта ім'я не переходить
     expect(
       JSON.stringify(
-        buildClientCatalog(runtime).objects.find((o) => o.name === "Ticket")
+        buildClientCatalog(runtime, model).objects.find(
+          (o) => o.name === "Ticket"
+        )
       )
     ).not.toContain("description_search")
 

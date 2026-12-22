@@ -82,7 +82,8 @@ import {
   standardActionsOf,
   type PlatformActionTargets,
 } from "./invitations"
-import { must, objectTarget, projectTarget } from "./references"
+import { must, projectTarget } from "./references"
+import { objectTarget } from "../reference-targets"
 import { findStandardColumn } from "../standard-column"
 
 /**

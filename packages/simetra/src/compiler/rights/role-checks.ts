@@ -32,7 +32,8 @@ import {
   supportedExtents,
   supportsExtent,
 } from "./facts"
-import { must, objectTarget } from "./references"
+import { must } from "./references"
+import { objectTarget } from "../reference-targets"
 
 /**
  * Правила ролей і наборів прав стадії 4 (спека прав §4.1, §4.7, Рх7, Рх19):

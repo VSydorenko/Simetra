@@ -93,6 +93,27 @@ describe("createDataRuntime", () => {
     ).toThrow(expect.objectContaining({ code: "data.catalog-invalid" }))
   })
 
+  // Розділ `interface` — дані подання: рантайм даних працює і без нашого
+  // інтерфейсу (`docs/architecture/client-data.md` «Клієнтський каталог»).
+  it.each<[string, Pick<ClientCatalog, "interface">]>([
+    ["without the interface section", {}],
+    [
+      "with the interface section",
+      { interface: { objects: [], components: [], subsystems: [] } },
+    ],
+  ])("starts on a catalog %s", (_case, section) => {
+    const { transport } = answeringTransport(ok(null))
+    const { interface: _none, ...catalog } = clientCatalog()
+    expect(_none).toBeUndefined()
+    const runtime = createDataRuntime({
+      catalog: { ...catalog, ...section },
+      transport,
+      subject: SUBJECT,
+    })
+    expect(runtime.disposed).toBe(false)
+    runtime.dispose()
+  })
+
   it("refuses a scope column without a field, naming the path and no value", () => {
     const { transport } = answeringTransport(ok(null))
     const catalog = clientCatalog()

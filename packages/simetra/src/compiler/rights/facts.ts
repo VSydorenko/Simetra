@@ -21,6 +21,7 @@ import {
   type RoleAssignedOn,
   type SourceCondition,
 } from "simetra/model"
+import { objectTarget } from "../reference-targets"
 import type {
   CompiledAssignedOn,
   CompiledRoleLevel,
@@ -30,7 +31,7 @@ import type {
 import type { ParsedObject } from "../stages/files"
 import type { ResolvedReference } from "../stages/identity"
 import type { CarrierContext } from "./carriers"
-import { must, objectTarget, projectTarget } from "./references"
+import { must, projectTarget } from "./references"
 
 // Спільні факти прав для правил стадії 4 і контрактів: обидва читають ті самі
 // поля розібраного об'єкта й ті самі рядки індексу посилань, тож і читання

@@ -25,3 +25,10 @@ export {
   type FieldEditorProps,
   type FieldViewProps,
 } from "./fields"
+export {
+  defineInterfaceCode,
+  type InterfaceCode,
+  type InterfaceCodeImport,
+  type InterfaceCodeNames,
+  type InterfaceCodeRegistrations,
+} from "./registry"

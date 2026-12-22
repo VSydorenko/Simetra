@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
-import { buildClientCatalog } from "simetra/compiler"
+import { buildClientCatalog, type CompiledModel } from "simetra/compiler"
 import {
   catalogIndex,
   changesFromWire,
@@ -62,8 +62,9 @@ let sectionId: string
 // прогону CI перевищує його. Ліміт — з запасом ~3,5× від виміру.
 beforeAll(async () => {
   let a: RuntimeCatalog
-  ;({ a, aPrime } = await evolvedCatalogs())
-  client = catalogIndex(buildClientCatalog(a).objects)
+  let model: CompiledModel
+  ;({ a, model, aPrime } = await evolvedCatalogs())
+  client = catalogIndex(buildClientCatalog(a, model).objects)
   const server = catalogIndex(aPrime.objects)
   ticket = client.byId.get(TICKET_ID)!
   // Без цього кейси нічого б не доводили: розійтися мають імена, а UUID і

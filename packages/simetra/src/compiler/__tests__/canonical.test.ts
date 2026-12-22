@@ -601,6 +601,11 @@ describe("reference recognition in the snapshot is positional", () => {
           id: uuid(77),
           kind: "InterfaceComponent",
           name: "Widget",
+          // Ключі `params` мусять бути параметрами компонента.
+          parameters: {
+            kind: { type: "Text" },
+            name: { type: "Text" },
+          },
         },
         "catalogs/Org/Org.meta.json": catalog("Org", {
           presentation: {

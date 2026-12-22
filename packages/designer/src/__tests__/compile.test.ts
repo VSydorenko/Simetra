@@ -112,6 +112,7 @@ describe("simetra compile", TOOL_PIPELINE, () => {
       "client-catalog.json",
       "desired-state.sql",
       "entities.d.ts",
+      "interface-names.d.ts",
       "runtime-catalog.json",
       "snapshot.json",
     ])
@@ -120,7 +121,7 @@ describe("simetra compile", TOOL_PIPELINE, () => {
       renderDesiredState(model).sql
     )
     expect(await readFile(join(out, "client-catalog.json"), "utf8")).toBe(
-      `${JSON.stringify(buildClientCatalog(buildRuntimeCatalog(model)), null, 2)}\n`
+      `${JSON.stringify(buildClientCatalog(buildRuntimeCatalog(model), model), null, 2)}\n`
     )
   })
 

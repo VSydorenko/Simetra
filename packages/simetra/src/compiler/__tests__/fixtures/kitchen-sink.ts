@@ -512,6 +512,8 @@ export function kitchenSink(): Map<string, string> {
     presentation: {
       form: {
         elements: [
+          // Дата — обов'язковий реквізит, який дає людина.
+          { type: "field", attribute: "date" },
           { type: "field", attribute: "saleItem" },
           {
             type: "field",

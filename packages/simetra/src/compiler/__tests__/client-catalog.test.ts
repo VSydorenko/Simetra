@@ -2,11 +2,13 @@ import { beforeAll, describe, expect, it } from "vitest"
 import {
   buildClientCatalog,
   buildRuntimeCatalog,
+  compile,
   type CompiledModel,
 } from "simetra/compiler"
 import {
   clientCatalogSchema,
   objectColumns,
+  runtimeCatalogSchema,
   type ClientCatalog,
   type RuntimeCatalog,
 } from "simetra/model"
@@ -27,6 +29,7 @@ import {
   writeRoles,
 } from "./fixtures/rights"
 import { postingK3Layer } from "./fixtures/posting-k3"
+import { unscopedRegistersK4 } from "./fixtures/registers-k4"
 import { expectClean } from "./helpers"
 
 // Домени разом дають усе, що несе спільна частина: `ref` з FK, ТЧ із
@@ -53,21 +56,26 @@ async function compiled(
   return result.model!
 }
 
+const clientOf = (model: CompiledModel) =>
+  buildClientCatalog(buildRuntimeCatalog(model), model)
+
+let models: CompiledModel[]
 let runtimes: RuntimeCatalog[]
 let clients: ClientCatalog[]
 beforeAll(async () => {
-  runtimes = await Promise.all(
-    Object.entries(domains).map(async ([name, files]) =>
-      buildRuntimeCatalog(
-        await compiled(
-          files(),
-          // Фікстура проведення має вид скоупу без читача прав.
-          name === "registers" ? { allow: ["rights.scope-kind-unread"] } : {}
-        )
+  models = await Promise.all(
+    Object.entries(domains).map(([name, files]) =>
+      compiled(
+        files(),
+        // Фікстура проведення має вид скоупу без читача прав.
+        name === "registers" ? { allow: ["rights.scope-kind-unread"] } : {}
       )
     )
   )
-  clients = runtimes.map(buildClientCatalog)
+  runtimes = models.map(buildRuntimeCatalog)
+  clients = runtimes.map((runtime, i) =>
+    buildClientCatalog(runtime, models[i]!)
+  )
 })
 
 // Ключі, яких клієнт не бачить: їх знає лише ядро T3.
@@ -118,9 +126,7 @@ describe("buildClientCatalog", () => {
   })
 
   it("is deterministic across compilations", async () => {
-    const again = buildClientCatalog(
-      buildRuntimeCatalog(await compiled(domains.core()))
-    )
+    const again = clientOf(await compiled(domains.core()))
     expect(JSON.stringify(again)).toBe(JSON.stringify(clients[0]))
   })
 
@@ -129,10 +135,10 @@ describe("buildClientCatalog", () => {
     clients.forEach((client, index) => {
       expect(client.rightsSnapshot).toBe(runtimes[index]!.rightsSnapshot)
     })
-    const bare = buildClientCatalog({
-      ...runtimes[0]!,
-      rightsSnapshot: undefined,
-    })
+    const bare = buildClientCatalog(
+      { ...runtimes[0]!, rightsSnapshot: undefined },
+      models[0]!
+    )
     expect(bare).not.toHaveProperty("rightsSnapshot")
     expect(clientCatalogSchema.parse(bare)).toEqual(bare)
   })
@@ -258,9 +264,7 @@ describe("presentation of a client entry", () => {
       // Типове основне — найменування, а його немає: представлення немає.
       [MEMBER_FILE]: { numbering: { numberLength: 5 }, descriptionLength: 0 },
     })
-    const client = buildClientCatalog(
-      buildRuntimeCatalog(await compiled(files))
-    )
+    const client = clientOf(await compiled(files))
     const byName = (name: string) =>
       client.objects.find((o) => o.name === name)!
     expect(byName("Project").attributes.map((a) => a.name)).toContain(
@@ -308,8 +312,9 @@ describe("operationFacts of a client entry", () => {
         principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
       },
     })
-    const runtime = buildRuntimeCatalog(await compiled(files))
-    const client = buildClientCatalog(runtime)
+    const model = await compiled(files)
+    const runtime = buildRuntimeCatalog(model)
+    const client = buildClientCatalog(runtime, model)
     const platform = [
       "issueInvitation",
       "provisionPrincipal",
@@ -379,5 +384,52 @@ describe("clientCatalogSchema", () => {
     expect(result.error!.issues.map((i) => i.path)).toEqual([
       ["objects", root, "creatorMembership"],
     ])
+  })
+})
+
+// Без ролей ядра команд немає, тож і документ-реєстратор не є записом каталогу:
+// параметр `recorder` не мав би цілі, і такий каталог не прийняв би ніхто.
+describe("a register whose recorders are not in the catalog", () => {
+  it("has no entry, and both catalogs of the project parse", async () => {
+    const result = await compile(unscopedRegistersK4())
+    expectClean(result)
+    const model = result.model!
+    expect(model.contracts.registers).toHaveLength(2)
+    const runtime = buildRuntimeCatalog(model)
+    expect(runtime).not.toHaveProperty("registers")
+    expect(runtimeCatalogSchema.safeParse(runtime).error).toBeUndefined()
+    expect(buildClientCatalog(runtime, model)).not.toHaveProperty("registers")
+  })
+
+  // `turnovers` параметра `recorder` не бере: запис дійсний і без реєстратора.
+  it("keeps the entry of a turnover register", async () => {
+    const files = unscopedRegistersK4()
+    const edit = (file: string, change: (data: never) => void) => {
+      const data = JSON.parse(files.get(file)!) as never
+      change(data)
+      files.set(file, JSON.stringify(data))
+    }
+    edit(
+      "accumulation-registers/Stock/Stock.meta.json",
+      (stock: { registerType?: string }) => {
+        stock.registerType = "Turnover"
+      }
+    )
+    // Рух в оборотний регістр виду руху не має.
+    edit(
+      "documents/Sale/Sale.meta.json",
+      (sale: { posting: { movements: { movementType?: string }[] } }) => {
+        delete sale.posting.movements[0]!.movementType
+      }
+    )
+    const result = await compile(files)
+    expectClean(result)
+    const model = result.model!
+    const runtime = buildRuntimeCatalog(model)
+    expect(runtime.registers?.map((r) => r.name)).toEqual(["Stock"])
+    expect(runtimeCatalogSchema.safeParse(runtime).error).toBeUndefined()
+    expect(
+      buildClientCatalog(runtime, model).registers?.map((r) => r.name)
+    ).toEqual(["Stock"])
   })
 })

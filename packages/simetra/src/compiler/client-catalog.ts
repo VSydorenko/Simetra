@@ -1,23 +1,19 @@
-import type {
-  CatalogEntry,
-  CatalogEntryAttribute,
-  CatalogEntryRegister,
-  CatalogEntrySection,
-  ClientCatalog,
-  RuntimeAttribute,
-  RuntimeCatalog,
-  RuntimeObject,
-  RuntimeRegister,
-  RuntimeSection,
+import {
+  clientCatalogSchema,
+  type CatalogEntry,
+  type CatalogEntryAttribute,
+  type CatalogEntryRegister,
+  type CatalogEntrySection,
+  type ClientCatalog,
+  type RuntimeAttribute,
+  type RuntimeCatalog,
+  type RuntimeObject,
+  type RuntimeRegister,
+  type RuntimeSection,
 } from "simetra/model"
-
-// Необов'язкове поле лише тоді, коли воно є: відсутній ключ, а не `undefined`,
-// тримає JSON і рівність записів однаковими.
-const present = <K extends string, V>(
-  key: K,
-  value: V | undefined
-): Partial<Record<K, V>> =>
-  value === undefined ? {} : ({ [key]: value } as Record<K, V>)
+import type { CompiledModel } from "./compile"
+import { interfaceSection } from "./interface/section"
+import { present } from "./present"
 
 // Поля перелічено явно, а не відкинуто серверні: нове поле запису рантайму
 // не потрапляє до клієнта, доки його не названо тут
@@ -112,11 +108,19 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
 })
 
 /**
- * The client catalog of a runtime catalog: each entry projected onto the
- * shared part, in the runtime order (`docs/architecture/client-data.md` «Клієнтський каталог»).
+ * The client catalog: each entry of the runtime catalog projected onto the
+ * shared part, in the runtime order, and the `interface` section of the model
+ * (`docs/architecture/client-data.md` «Клієнтський каталог»). `runtime` is
+ * the runtime catalog of the same `model`.
  */
-export function buildClientCatalog(runtime: RuntimeCatalog): ClientCatalog {
-  return {
+export function buildClientCatalog(
+  runtime: RuntimeCatalog,
+  model: CompiledModel
+): ClientCatalog {
+  const objects = runtime.objects.map(entryOf)
+  // Каталог бачить кожен браузер: ключ поза схемою — помилка збірки, а не
+  // витік, навіть усередині значення, скопійованого цілим.
+  return clientCatalogSchema.parse({
     format: runtime.format,
     snapshotHash: runtime.snapshotHash,
     sortLanguage: runtime.sortLanguage,
@@ -125,9 +129,8 @@ export function buildClientCatalog(runtime: RuntimeCatalog): ClientCatalog {
     ...present("adoptedFacts", runtime.adoptedFacts),
     ...present("roles", runtime.roles),
     ...present("rightsSets", runtime.rightsSets),
-    ...(runtime.registers === undefined
-      ? {}
-      : { registers: runtime.registers.map(registerOf) }),
-    objects: runtime.objects.map(entryOf),
-  }
+    ...present("registers", runtime.registers?.map(registerOf)),
+    objects,
+    ...present("interface", interfaceSection(model, runtime.objects)),
+  } satisfies ClientCatalog)
 }

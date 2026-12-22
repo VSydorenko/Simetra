@@ -7,6 +7,7 @@ import {
   catalogRoleSchema,
   registerIssues,
 } from "./catalog"
+import { interfaceCatalogSchema } from "./interface-catalog"
 
 /**
  * The client catalog (`client-catalog.json`): the shared part of each runtime
@@ -32,6 +33,12 @@ export const clientCatalogSchema = z
     /** Регістри, що читаються з каталогу: спільна частина запису (без імен функцій). */
     registers: z.array(catalogEntryRegisterSchema).optional(),
     objects: z.array(catalogEntrySchema),
+    /**
+     * The presentation data (forms, commands, subsystems). The compiler writes
+     * it as soon as the catalog has an object; the data runtime does not read
+     * it and starts without it.
+     */
+    interface: interfaceCatalogSchema.optional(),
   })
   .superRefine((catalog, ctx) => {
     // Клієнт мапить `creatorMember` записом довідника членства з цього ж
