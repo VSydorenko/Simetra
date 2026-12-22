@@ -320,6 +320,40 @@ describe("stage 2: identity", () => {
     ])
   })
 
+  // Мутація: простір імен об'єкта без `sectionsKey`.
+  it.each([
+    ["without tabular sections", []],
+    [
+      "with a tabular section",
+      [
+        {
+          ...attribute("lines", { type: undefined }),
+          // Рядок ТЧ своїх ТЧ не має, тож у ньому ім'я вільне
+          attributes: [attribute("tabularSections")],
+        },
+      ],
+    ],
+  ])(
+    "an attribute may not take the key of tabular sections: an object %s",
+    async (_, tabularSections) => {
+      const result = await compileWith({
+        [CONTRACT]: catalog("Contract", {
+          attributes: [attribute("tabularSections")],
+          tabularSections,
+        }),
+      })
+      expect(result.diagnostics).toEqual([
+        expect.objectContaining({
+          code: "identity.name-reserved",
+          pointer: "/attributes/0/name",
+          params: expect.objectContaining({
+            sectionsKey: "tabularSections",
+          }) as object,
+        }),
+      ])
+    }
+  )
+
   it("reserved standard names follow the project style", async () => {
     const result = await compile(
       metaFiles({

@@ -1167,7 +1167,9 @@ INSERT OR UPDATE` лише на таблицях із `trackAuthor`, коли п
 - `beforeWrite({ ctx, draft }) → draft` — хук «до»: змінює вхід фази до
   виклику ядра (аналог `ПередЗаписью`);
 - `onWrite({ ctx, row }) → void` — хук «після»: бачить рядок після запису в
-  тій самій транзакції (аналог `ПриЗаписи`, не `ПослеЗаписи` форми);
+  тій самій транзакції (аналог `ПриЗаписи`, не `ПослеЗаписи` форми); `row` —
+  шапка і, під `tabularSections`, лише ТЧ, які записала фаза (чернетка після
+  `beforeWrite`);
 - обидва — на операціях `create`, `update`, `markDeletion`; яку подію
   викликає операція, задає `OPERATION_EVENTS` T0
   (`packages/simetra/src/model/runtime/operation.ts`). `delete` подій не

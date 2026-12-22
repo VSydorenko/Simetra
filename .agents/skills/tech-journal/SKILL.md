@@ -36,8 +36,9 @@ way: [research](../../../docs/research/reviews/transaction-model-and-journal-rev
      names, `requestId`, `callId`, counters, durations: anywhere.
    A person appears only as a UUID.
 4. **Names are a closed list.** A new platform event = a row in the name table
-   (required and allowed field groups, severity) + a row in the field-class
-   table + a schema test. `app.*` belongs to the application
+   (required and allowed field groups) + its severity at the producer + a row
+   in the field-class table + a schema test. The T0 name table holds no
+   severity: the spec's event tables name it. `app.*` belongs to the application
    (`ctx.diagnose`), `host.*` to the host; their `attributes` are producer
    fields — the producer guarantees they hold identifiers only.
 5. **Every consumer response carries `requestId`** — success and refusal
@@ -96,3 +97,9 @@ way: [research](../../../docs/research/reviews/transaction-model-and-journal-rev
 - Nothing calls the sink, a host callback or the logger inside a transaction
   body.
 - A new response type carries `requestId`.
+- The template's `host()` drops, without a trace, an event that fails
+  `diagnosticEventSchema`: the test of each site asserts that the line exists,
+  with values from the real source, not literals.
+- A test that a value is absent from the journal first asserts that the record
+  itself was written. A template site is tested through the process journal
+  (`test/journal-capture.ts`), not a separate `createJournal`.

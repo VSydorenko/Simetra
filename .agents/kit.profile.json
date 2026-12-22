@@ -2,7 +2,8 @@
   "pr": {
     "base": "main",
     "mergeMethod": "merge",
-    "waitTimeout": 1800
+    "waitTimeout": 1800,
+    "land": "approved"
   },
   "tests": {
     "default": "unit",

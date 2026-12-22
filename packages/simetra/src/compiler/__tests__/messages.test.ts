@@ -441,6 +441,24 @@ describe("messages catalog", () => {
     })
   })
 
+  it("identity.name-reserved tells the key of tabular sections from a standard element", () => {
+    const params = { name: "tabularSections", kind: "Catalog" }
+    const at = (extra: object) =>
+      localize(
+        diagnostic("identity.name-reserved", "a.meta.json", "/n", {
+          ...params,
+          ...extra,
+        }),
+        "en"
+      ).message
+    expect(at({ sectionsKey: "tabularSections" })).toBe(
+      'Name "tabularSections" is taken: rows of the kind Catalog hold their tabular sections under this key'
+    )
+    expect(at({})).toBe(
+      'Name "tabularSections" is taken by a standard element of the kind Catalog'
+    )
+  })
+
   it("localize omits the hint when the rule has none", () => {
     const d = diagnostic("identity.name-duplicate", "a", "/n", {
       name: "X",

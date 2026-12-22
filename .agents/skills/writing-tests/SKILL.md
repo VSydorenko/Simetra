@@ -9,7 +9,7 @@ Sets the level to test at (unit before DB), how to build fixtures (shared
 builders, not inline metadata JSON), when to table-drive, what to assert
 (diagnostic codes, not message text), the DB-time budget and the boy-scout
 rule for existing test files. Complements the `vitest` skill (library API) and
-the `test-honesty` lens of `code-review` (does the test prove anything).
+the `test-honesty` lens of `landed-review` (does the test prove anything).
 
 A test earns its place by **proving a behaviour that could break**: it fails
 when the behaviour breaks and passes otherwise. Its cost is not the lines but
@@ -254,7 +254,7 @@ not a side effect of a feature.
 
 - A plan's test steps name the level (unit or DB) and, for DB, the reason;
   they reuse or add builders instead of spelling metadata inline.
-- The `test-honesty` lens of `code-review` checks both questions: does the
+- The `test-honesty` lens of `landed-review` checks both questions: does the
   test prove the behaviour (mutation), and does its form follow § 2–§ 4.
 - Reviewers check mutations by the role table of the kit canonical text
   ("Test evidence"): the task-reviewer re-runs 2–3 from the report at the
