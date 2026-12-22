@@ -638,7 +638,8 @@ describe("set atoms over a reference carrier in Postgres", () => {
 
   // Запис атрибута — теж виклик: `(NEW).teams[1]` кличе `teams(NEW)`. Тригер
   // виконує власник, тож закрита функція віддала б акторові команду, якої він
-  // не бачить. Під мутацією судді варіант розгортається, і рядок переїжджає.
+  // не бачить. Іншої відмови варіант не має: під мутацією судді він
+  // розгортається, і рядок переїжджає.
   it("a definer trigger calls a closed function as an attribute: refused, or the row stays in its team", async () => {
     const result = await compile(
       await selfFiles(
@@ -649,7 +650,7 @@ describe("set atoms over a reference carrier in Postgres", () => {
             "UPDATE",
             "USING (parent_id IN (SELECT sets.g()))"
           ) +
-          `CREATE FUNCTION sets.teams(c public.nodes, extra int DEFAULT 0) RETURNS uuid[] ${SHELL} AS $$ SELECT ARRAY(SELECT n.team_id FROM public.nodes n WHERE n.team_id <> c.team_id) $$;\n` +
+          `CREATE FUNCTION sets.teams(c public.nodes, extra int DEFAULT 0) RETURNS uuid[] LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT ARRAY(SELECT n.team_id FROM public.nodes n WHERE n.team_id <> c.team_id) $$;\n` +
           "CREATE FUNCTION public.take_team() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = sets AS $$ BEGIN NEW.team_id := (NEW).teams[1]; RETURN NEW; END $$;\n" +
           "CREATE TRIGGER nodes_team BEFORE UPDATE ON public.nodes FOR EACH ROW EXECUTE FUNCTION public.take_team();\n"
       )
