@@ -32,22 +32,6 @@ describe("provider preset matches the desired-state render", () => {
   })
 })
 
-describe("provider base state", () => {
-  it("base extensions are excluded from the boundary", () => {
-    for (const ext of PROVIDER_BASE_EXTENSIONS.supabase)
-      expect(PROVIDER_UNMANAGED_EXTENSIONS.supabase).toContain(ext.name)
-  })
-
-  it("provider seed grants the public preset and creates base extensions", () => {
-    expect(renderProviderSeed("supabase")).toBe(
-      "GRANT USAGE ON SCHEMA public TO PUBLIC, postgres, anon, authenticated, service_role;\n" +
-        "CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;\n" +
-        'CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA extensions;\n' +
-        "CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA extensions;\n"
-    )
-  })
-})
-
 describe("postgres preset of T2", () => {
   it("unmanaged extensions, event triggers, base state and seed", () => {
     expect(PROVIDER_UNMANAGED_EXTENSIONS.postgres).toEqual([
@@ -80,15 +64,11 @@ describe("postgres preset of T2", () => {
     expect(PROVIDER_EXPECTED_BLIND_FUNCTIONS.postgres).toEqual([])
   })
 
-  it("shadow template: none for supabase, simetra_template for postgres", () => {
-    expect(PROVIDER_SHADOW_TEMPLATES).toEqual({
-      supabase: null,
-      postgres: "simetra_template",
-    })
+  it("shadow template is simetra_template", () => {
+    expect(PROVIDER_SHADOW_TEMPLATES.postgres).toBe("simetra_template")
   })
 
   it("copiesShadowFromTemplate follows the template registry", () => {
-    expect(copiesShadowFromTemplate("supabase")).toBe(false)
     expect(copiesShadowFromTemplate("postgres")).toBe(true)
   })
 })

@@ -120,15 +120,16 @@ const REF_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
 /**
  * Ролі посилань інтерфейсу з обмеженою ціллю (доповнення до задачі 7 блоку
  * UI-1): вкладена підсистема — `Subsystem`, запит читання й пов'язаний
- * список — об'єкт зі сховищем. Елемент `component` називає компонент лише
- * іменем, тож ціль завжди `InterfaceComponent` і сюди не входить.
+ * список — об'єкт виду з фактом реєстру `presentation`.
+ * Елемент `component` називає компонент лише іменем, тож ціль завжди
+ * `InterfaceComponent` і сюди не входить.
  */
 const INTERFACE_TARGET_ROLES: Partial<
-  Record<ReferenceRole, MetadataKind | "storage">
+  Record<ReferenceRole, MetadataKind | "storage" | "presentation">
 > = {
   "subsystem.nested": "Subsystem",
   "component.readQuery": "storage",
-  "presentation.relatedObject": "storage",
+  "presentation.relatedObject": "presentation",
 }
 
 /** Ролі, чия ціль — регістр, у який документ пише рухи (спека §8.2). */
@@ -691,7 +692,9 @@ function referenceTargetError(
     const fits =
       interfaceTarget === "storage"
         ? def.materializes === "table"
-        : target.kind === interfaceTarget
+        : interfaceTarget === "presentation"
+          ? def.presentation === true
+          : target.kind === interfaceTarget
     return fits ? undefined : "interface.target-kind"
   }
   // Тригер підписки стоїть на таблиці, тож джерело без неї слухати нічого.

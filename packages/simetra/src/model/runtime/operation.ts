@@ -82,6 +82,41 @@ export const OPERATION_EVENTS: Readonly<
   revokePrincipalKey: undefined,
 }
 
+/**
+ * Whether an operation is a standard command of the object: the shared catalog
+ * part carries its facts (`operationFacts`), and the interface derives a
+ * command from them. The platform operations are not commands.
+ */
+// Єдиний перелік: нова операція без рядка не компілюється, а не мовчки
+// потрапляє до клієнта чи зникає з нього.
+export const STANDARD_COMMAND_OPERATIONS = {
+  create: true,
+  update: true,
+  markDeletion: true,
+  delete: true,
+  publish: true,
+  unpublish: true,
+  issueInvitation: false,
+  post: true,
+  unpost: true,
+  provisionPrincipal: false,
+  issuePrincipalKey: false,
+  revokePrincipalKey: false,
+} as const satisfies Record<ObjectOperation, boolean>
+
+/** An operation that is a standard command (`STANDARD_COMMAND_OPERATIONS`). */
+export type StandardCommandOperation = {
+  [O in ObjectOperation]: (typeof STANDARD_COMMAND_OPERATIONS)[O] extends true
+    ? O
+    : never
+}[ObjectOperation]
+
+/** Whether the operation is a standard command of the object. */
+export const isStandardCommandOperation = (
+  operation: ObjectOperation
+): operation is StandardCommandOperation =>
+  STANDARD_COMMAND_OPERATIONS[operation]
+
 // `z.guid()`, а не `z.uuid()`: Postgres приймає UUID без RFC-варіанта.
 const rowIdSchema = z.guid()
 const expectedVersionSchema = z.int().min(1)

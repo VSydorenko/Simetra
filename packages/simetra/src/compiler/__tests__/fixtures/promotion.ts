@@ -22,7 +22,7 @@ export interface PromotionParts {
   fill?: boolean
   /**
    * Провайдер проєкту: від нього залежать роль API в модулі боргу й
-   * ідентичність його гранту. Типово `supabase`.
+   * ідентичність його гранту. Типово `postgres`.
    */
   provider?: DatabaseProvider
 }
@@ -49,7 +49,7 @@ export const SHARED_SQL = "sql/app/counterparty_names.sql"
 export const CATALOG_FILE = "catalogs/Counterparty/Counterparty.meta.json"
 
 /** Ідентичності одиниць модуля `Counterparty` — ключі `conversions`. */
-export function counterpartyUnits(provider: DatabaseProvider = "supabase") {
+export function counterpartyUnits(provider: DatabaseProvider = "postgres") {
   return {
     trigger: "trigger:app.counterparties.counterparty_touch",
     policy: "policy:app.counterparties.counterparties_read",
@@ -198,7 +198,7 @@ export function promotionProject(o: PromotionParts = {}): Map<string, string> {
     module = true,
     contacts = true,
     invoice: withInvoice = true,
-    provider = "supabase",
+    provider = "postgres",
   } = o
   return metaFiles({
     "project.meta.json": project({ database: { provider } }),
@@ -228,7 +228,7 @@ export const CREATED_AT_FILL =
   "coalesce(created_at, '2000-01-01 00:00:00+00'::timestamptz)"
 
 export function counterpartyMapping(o: PromotionParts = {}): PromoteInput {
-  const { module = true, fill = true, provider = "supabase" } = o
+  const { module = true, fill = true, provider = "postgres" } = o
   const units = counterpartyUnits(provider)
   return promoteInput.parse({
     target: { name: "Counterparty" },

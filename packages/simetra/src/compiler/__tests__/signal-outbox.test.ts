@@ -1,13 +1,11 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { compile, type CompiledModel } from "simetra/compiler"
 import {
-  DATABASE_PROVIDERS,
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
   SIGNAL_NOTIFY_CHANNEL,
   SIGNAL_OUTBOX,
   SIGNAL_PAYLOAD_MAX_BYTES,
-  type DatabaseProvider,
 } from "simetra/model"
 import { SIGNAL_OUTBOX_TRIGGERS } from "../platform/outbox"
 import { bodyShape, loadShapeParsers, nodes, tree } from "./fixtures/sql-shape"
@@ -24,12 +22,11 @@ beforeAll(loadShapeParsers)
 const TABLE = `${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`
 
 async function compiled(
-  provider: DatabaseProvider,
   entries: Record<string, unknown> = {}
 ): Promise<CompiledModel> {
   const result = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider } }),
+      "project.meta.json": project(),
       "catalogs/Currency/Currency.meta.json": catalog("Currency"),
       ...entries,
     })
@@ -54,36 +51,33 @@ const checkOf = (model: CompiledModel, label: string) =>
 const exprTree = (expression: string) => tree(`SELECT ${expression}`)
 
 describe("signal outbox", () => {
-  it.each(DATABASE_PROVIDERS)(
-    "%s: is a snapshot table of the platform without an object, in a project without users",
-    async (provider) => {
-      const model = await compiled(provider)
-      const table = outboxOf(model)
-      expect(table).toBeDefined()
-      expect(table!.origin).toEqual({ part: "signalOutbox" })
-      expect(table!.rowLevelSecurity).toBe("enabled")
-      expect(table!.primaryKey?.columns).toEqual(["id"])
-      expect(
-        table!.columns.map((c) => [
-          c.name,
-          c.type,
-          c.notNull,
-          c.default ?? null,
-          c.identity?.generation ?? null,
-        ])
-      ).toEqual([
-        ["id", "bigint", true, null, "always"],
-        ["method", "text", true, null, null],
-        ["payload", "jsonb", true, null, null],
-        ["partition", "integer", true, "0", null],
-        ["created_at", "timestamp with time zone", true, "now()", null],
+  it("is a snapshot table of the platform without an object, in a project without users", async () => {
+    const model = await compiled()
+    const table = outboxOf(model)
+    expect(table).toBeDefined()
+    expect(table!.origin).toEqual({ part: "signalOutbox" })
+    expect(table!.rowLevelSecurity).toBe("enabled")
+    expect(table!.primaryKey?.columns).toEqual(["id"])
+    expect(
+      table!.columns.map((c) => [
+        c.name,
+        c.type,
+        c.notNull,
+        c.default ?? null,
+        c.identity?.generation ?? null,
       ])
-      expect(unitsOn(model).length).toBeGreaterThan(0)
-    }
-  )
+    ).toEqual([
+      ["id", "bigint", true, null, "always"],
+      ["method", "text", true, null, null],
+      ["payload", "jsonb", true, null, null],
+      ["partition", "integer", true, "0", null],
+      ["created_at", "timestamp with time zone", true, "now()", null],
+    ])
+    expect(unitsOn(model).length).toBeGreaterThan(0)
+  })
 
   it("the CHECKs close the method, the partition and the payload size in octets", async () => {
-    const model = await compiled("postgres")
+    const model = await compiled()
     expect(exprTree(checkOf(model, "method"))).toEqual(
       exprTree("method = 'publish'")
     )
@@ -110,7 +104,7 @@ describe("signal outbox", () => {
   })
 
   it("creation order: the table before its triggers, policies, grants and prune", async () => {
-    const model = await compiled("postgres")
+    const model = await compiled()
     const order = model.creationOrder.map((node) =>
       node.type === "unit"
         ? node.identity
@@ -138,7 +132,7 @@ describe("signal outbox", () => {
   })
 
   it("stamp — BEFORE INSERT per row, notify — AFTER INSERT per statement", async () => {
-    const model = await compiled("postgres")
+    const model = await compiled()
     const trigger = (name: string) => {
       const unit = model.sqlUnits.find(
         (u) => u.identity === `trigger:${TABLE}.${name}`
@@ -168,63 +162,60 @@ describe("signal outbox", () => {
     )
   })
 
-  it.each(DATABASE_PROVIDERS)(
-    "%s: grants — command inserts two columns, the consumer reads and deletes, nobody else anything",
-    async (provider) => {
-      const model = await compiled(provider)
-      const q = (role: string) => `"${role}"`
-      const api = Object.values(PROVIDER_API_ROLES[provider]).filter(
-        (role): role is string => typeof role === "string"
-      )
-      const sequence = `${TABLE}_id_seq`
-      const functions = [
-        `${SIGNAL_OUTBOX.schema}.signal_outbox_stamp()`,
-        `${SIGNAL_OUTBOX.schema}.signal_outbox_notify()`,
-        `${SIGNAL_OUTBOX.schema}.signal_outbox_prune(interval)`,
-      ]
-      const consumer = q(PLATFORM_ROLES.signalConsumer)
-      const expected = [
-        `REVOKE ALL ON TABLE ${TABLE} FROM PUBLIC;`,
-        ...api.map((role) => `REVOKE ALL ON TABLE ${TABLE} FROM ${q(role)};`),
-        `REVOKE ALL ON SEQUENCE ${sequence} FROM PUBLIC;`,
+  it("grants — command inserts two columns, the consumer reads and deletes, nobody else anything", async () => {
+    const model = await compiled()
+    const q = (role: string) => `"${role}"`
+    const api = Object.values(PROVIDER_API_ROLES.postgres).filter(
+      (role): role is string => typeof role === "string"
+    )
+    const sequence = `${TABLE}_id_seq`
+    const functions = [
+      `${SIGNAL_OUTBOX.schema}.signal_outbox_stamp()`,
+      `${SIGNAL_OUTBOX.schema}.signal_outbox_notify()`,
+      `${SIGNAL_OUTBOX.schema}.signal_outbox_prune(interval)`,
+    ]
+    const consumer = q(PLATFORM_ROLES.signalConsumer)
+    const expected = [
+      `REVOKE ALL ON TABLE ${TABLE} FROM PUBLIC;`,
+      ...api.map((role) => `REVOKE ALL ON TABLE ${TABLE} FROM ${q(role)};`),
+      `REVOKE ALL ON SEQUENCE ${sequence} FROM PUBLIC;`,
+      ...api.map(
+        (role) => `REVOKE ALL ON SEQUENCE ${sequence} FROM ${q(role)};`
+      ),
+      `GRANT INSERT (method, payload) ON TABLE ${TABLE} TO ${q(PLATFORM_ROLES.command)};`,
+      `GRANT USAGE ON SCHEMA "${SIGNAL_OUTBOX.schema}" TO ${consumer};`,
+      `GRANT SELECT ON TABLE ${TABLE} TO ${consumer};`,
+      `GRANT DELETE ON TABLE ${TABLE} TO ${consumer};`,
+      ...functions.flatMap((fn) => [
+        `REVOKE EXECUTE ON FUNCTION ${fn} FROM PUBLIC;`,
         ...api.map(
-          (role) => `REVOKE ALL ON SEQUENCE ${sequence} FROM ${q(role)};`
+          (role) => `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${q(role)};`
         ),
-        `GRANT INSERT (method, payload) ON TABLE ${TABLE} TO ${q(PLATFORM_ROLES.command)};`,
-        `GRANT USAGE ON SCHEMA "${SIGNAL_OUTBOX.schema}" TO ${consumer};`,
-        `GRANT SELECT ON TABLE ${TABLE} TO ${consumer};`,
-        `GRANT DELETE ON TABLE ${TABLE} TO ${consumer};`,
-        ...functions.flatMap((fn) => [
-          `REVOKE EXECUTE ON FUNCTION ${fn} FROM PUBLIC;`,
-          ...api.map(
-            (role) => `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${q(role)};`
-          ),
-        ]),
-      ].map(tree)
-      const grants = unitsOn(model)
-        .filter((u) => u.class === "grant")
-        .map((u) => tree(u.sql))
-      expect(grants).toHaveLength(expected.length)
-      expect(grants).toEqual(expect.arrayContaining(expected))
-      const policies = unitsOn(model)
-        .filter((u) => u.class === "policy")
-        .map((u) => tree(u.sql))
-      expect(policies).toEqual(
-        expect.arrayContaining(
-          ["SELECT", "DELETE"].map((command) =>
-            tree(
-              `CREATE POLICY signal_outbox_consumer_${command.toLowerCase()} ON ${TABLE} FOR ${command} TO ${consumer} USING (true);`
-            )
+      ]),
+    ].map(tree)
+    const grants = unitsOn(model)
+      .filter((u) => u.class === "grant")
+      .map((u) => tree(u.sql))
+    expect(grants).toHaveLength(expected.length)
+    expect(grants).toEqual(expect.arrayContaining(expected))
+    const policies = unitsOn(model)
+      .filter((u) => u.class === "policy")
+      .map((u) => tree(u.sql))
+    expect(policies).toEqual(
+      expect.arrayContaining(
+        ["SELECT", "DELETE"].map((command) =>
+          tree(
+            `CREATE POLICY signal_outbox_consumer_${command.toLowerCase()} ON ${TABLE} FOR ${command} TO ${consumer} USING (true);`
           )
         )
       )
-      expect(policies).toHaveLength(2)
-    }
-  )
+    )
+    expect(policies).toHaveLength(2)
+  })
 
   it("is the same with a users catalog", async () => {
-    const plain = await compiled("supabase")
-    const withUsers = await compiled("supabase", {
+    const plain = await compiled()
+    const withUsers = await compiled({
       "catalogs/Users/Users.meta.json": catalog("Users", {
         id: uuid(70),
         role: "users",

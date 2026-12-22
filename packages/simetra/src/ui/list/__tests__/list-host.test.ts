@@ -277,6 +277,8 @@ describe("ListHost", () => {
           ...task.attributes[0]!,
           name: "owner",
           column: "owner_id",
+          // Копія опису колонки скоупу, але реквізит для людини.
+          service: undefined,
           ref: { object: ORGANIZATION_ID, constraint: "task_owner_id_fkey" },
         },
       ],
@@ -326,9 +328,10 @@ describe("ListHost", () => {
     // Позитивний контроль: об'єкт, позначений несумісним, банер піднімає.
     await act(() => events.kernelChanged(TASK))
     await flush()
-    expect(panel(view.container).textContent).toContain(
-      text("app.updateRequired")
-    )
+    expect(
+      panel(view.container).querySelector('[data-app="update-required"]')
+        ?.textContent
+    ).toBe(text("app.updateRequired"))
   })
 
   it("hidden — слот того самого розміру без значень і без відкриття картки", async () => {
@@ -504,6 +507,8 @@ describe("ListRow — стани мутації", () => {
     ...task.attributes[0]!,
     name: "owner",
     column: "owner_id",
+    // Копія опису колонки скоупу, але реквізит для людини.
+    service: undefined,
     ref: { object: ORGANIZATION_ID, constraint: "task_owner_id_fkey" },
   }
   const withOwner = { ...task, attributes: [...task.attributes, owner] }

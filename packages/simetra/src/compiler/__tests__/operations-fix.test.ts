@@ -550,8 +550,10 @@ describe("fixFiles: sql.generated-grant", () => {
   const GRANTS = "sql/public/g.sql"
   const OTHER =
     "CREATE FUNCTION public.other() RETURNS integer LANGUAGE sql STABLE AS $$ SELECT 1 $$;"
-  const OTHER_GRANT = "GRANT EXECUTE ON FUNCTION public.other() TO anon;"
-  const OWNED_GRANT = "GRANT EXECUTE ON FUNCTION public.my_orgs() TO anon;"
+  const OTHER_GRANT =
+    "GRANT EXECUTE ON FUNCTION public.other() TO simetra_anon;"
+  const OWNED_GRANT =
+    "GRANT EXECUTE ON FUNCTION public.my_orgs() TO simetra_anon;"
 
   /** Вид скоупу з функцією множини `public.my_orgs()`; борг теки прийнято. */
   const grantFiles = (sql: string) =>
@@ -581,7 +583,7 @@ describe("fixFiles: sql.generated-grant", () => {
       `${OTHER}\n\n${OWNED_GRANT}\n\n${OTHER_GRANT}\n`
     )
     expect(JSON.parse(files.get(DEBT)!).units).toContain(
-      "grant:grant:function:public.my_orgs():anon:execute"
+      "grant:grant:function:public.my_orgs():simetra_anon:execute"
     )
     const before = await compile(files)
     expect(
@@ -595,7 +597,7 @@ describe("fixFiles: sql.generated-grant", () => {
     const fixed = applyChanges(files, result.changes)
     expect(fixed.get(GRANTS)).toBe(`${OTHER}\n\n${OTHER_GRANT}\n`)
     expect(JSON.parse(fixed.get(DEBT)!).units).toEqual([
-      "grant:grant:function:public.other():anon:execute",
+      "grant:grant:function:public.other():simetra_anon:execute",
     ])
     expectClean(await compile(fixed), { allow: ["rights.scope-kind-unread"] })
   })
@@ -603,7 +605,7 @@ describe("fixFiles: sql.generated-grant", () => {
   it("fix leaves a statement that also grants on another object", async () => {
     // Виріз забрав би й законний грант на `public.other()`: оператор ділить людина.
     const mixed =
-      "GRANT EXECUTE ON FUNCTION public.my_orgs(), public.other() TO anon;"
+      "GRANT EXECUTE ON FUNCTION public.my_orgs(), public.other() TO simetra_anon;"
     const files = await grantFiles(`${OTHER}\n\n${mixed}\n`)
     const result = await fixFiles(files, options())
     expect(result.ok).toBe(false)
@@ -646,7 +648,7 @@ describe("fixFiles: sql.generated-grant", () => {
             },
           ],
         }),
-        [GRANTS]: `${OTHER}\n\nGRANT EXECUTE ON FUNCTION public.svc() TO anon;\n\n${OTHER_GRANT}\n`,
+        [GRANTS]: `${OTHER}\n\nGRANT EXECUTE ON FUNCTION public.svc() TO simetra_anon;\n\n${OTHER_GRANT}\n`,
       })
     )
     expect(
@@ -1063,7 +1065,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
   })
 
   describe("verbatim grants in a repair-class folder", () => {
-    const GRANT = "GRANT EXECUTE ON FUNCTION public.f(uuid) TO authenticated;\n"
+    const GRANT = "GRANT EXECUTE ON FUNCTION public.f(uuid) TO simetra_user;\n"
 
     // Мутація: вирізання грантів без режиму `repair` — у теці з помилкою класу
     // `sql.generated-grant` не виникає, грант лишається, а підсумкова
@@ -1163,10 +1165,10 @@ describe("fixFiles: function declarations (repair mode)", () => {
   describe("(д) ALTER DEFAULT PRIVILEGES", () => {
     const ADP_FILE = "sql/app/adp.sql"
     const FNS = "sql/public/fns.sql"
-    const base = (adp: string) =>
+    const base = (adp: string, own = project()) =>
       acceptDebt(
         metaFiles({
-          "project.meta.json": project(),
+          "project.meta.json": own,
           "catalogs/Item/Item.meta.json": catalog("Item"),
           // Недекларована definer-функція лишає помилку класу, тож результат
           // пишеться як ремонт, а не як чистий.
@@ -1175,8 +1177,8 @@ describe("fixFiles: function declarations (repair mode)", () => {
           [ADP_FILE]: adp,
         })
       )
-    const run = async (adp: string) => {
-      const files = await base(adp)
+    const run = async (adp: string, own = project()) => {
+      const files = await base(adp, own)
       const result = await fixFiles(files, options())
       return { files, result, after: applyChanges(files, result.changes) }
     }
@@ -1187,8 +1189,10 @@ describe("fixFiles: function declarations (repair mode)", () => {
 
     it("cuts only the flagged statement, next to a table ADP", async () => {
       const tables =
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO anon;\n"
-      const { result, after } = await run(`${tables}\n${ADP_FN("anon")}`)
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO simetra_anon;\n"
+      const { result, after } = await run(
+        `${tables}\n${ADP_FN("simetra_anon")}`
+      )
       expect(adpErrors(result)).toEqual([])
       expect(after.get(ADP_FILE)).toBe(`${tables}\n`)
       expect(result.written).toBe(true)
@@ -1196,16 +1200,32 @@ describe("fixFiles: function declarations (repair mode)", () => {
 
     it("cuts the whole statement with mixed grantees", async () => {
       const { result, after } = await run(
-        ADP_FN("anon, authenticated, PUBLIC, simetra_command")
+        ADP_FN("simetra_anon, simetra_user, PUBLIC, simetra_command")
       )
       expect(adpErrors(result)).toEqual([])
       expect(after.has(ADP_FILE)).toBe(false)
     })
 
+    // Винятку для ролі застосування в `public` немає: ремонт вирізає
+    // оператор там само, де компіляція його відмовляє.
+    it.each([
+      "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO simetra_anon, PUBLIC;\n",
+      "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA public, app GRANT EXECUTE ON FUNCTIONS TO simetra_anon, PUBLIC;\n",
+      "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO simetra_anon, simetra_user;\n",
+    ])("cuts the owner's statement in public: %s", async (statement) => {
+      const { files, result, after } = await run(statement)
+      expect(adpErrors(await compile(files, { repair: true }))).toHaveLength(1)
+      expect(adpErrors(result)).toEqual([])
+      expect(after.has(ADP_FILE)).toBe(false)
+    })
+
+    // Виняток пресету Supabase: зникає разом із профілем (#1003, частина В).
+    const SUPABASE = project({ database: { provider: "supabase" } })
+
     it("leaves the provider owner's statement in the managed schema with the preset", async () => {
       const preset =
         "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, PUBLIC;\n"
-      const { result, after } = await run(preset)
+      const { result, after } = await run(preset, SUPABASE)
       // Змішаний отримувач (PUBLIC) — помилка лишається людині, текст без змін.
       expect(adpErrors(result)).toHaveLength(1)
       expect(after.get(ADP_FILE)).toBe(preset)
@@ -1214,7 +1234,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
     it("leaves the provider owner's statement over several schemas when one is managed", async () => {
       const multi =
         "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public, app GRANT EXECUTE ON FUNCTIONS TO anon, PUBLIC;\n"
-      const { result, after } = await run(multi)
+      const { result, after } = await run(multi, SUPABASE)
       expect(adpErrors(result)).toHaveLength(1)
       expect(after.get(ADP_FILE)).toBe(multi)
     })
@@ -1222,16 +1242,16 @@ describe("fixFiles: function declarations (repair mode)", () => {
     it("leaves the provider owner's statement in public with API-role grantees only", async () => {
       const preset =
         "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;\n"
-      const { result, after } = await run(preset)
+      const { result, after } = await run(preset, SUPABASE)
       expect(adpErrors(result)).toEqual([])
       expect(after.get(ADP_FILE)).toBe(preset)
     })
 
     it("cuts an ADP of a CRLF file next to a table ADP", async () => {
       const tables =
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO anon;\r\n"
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO simetra_anon;\r\n"
       const { result, after } = await run(
-        `${tables}\r\n${ADP_FN("anon").replace("\n", "\r\n")}`
+        `${tables}\r\n${ADP_FN("simetra_anon").replace("\n", "\r\n")}`
       )
       expect(adpErrors(result)).toEqual([])
       expect(after.get(ADP_FILE)).toBe(`${tables}\r\n`)
@@ -1239,7 +1259,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
 
     describe("a decoy copy of the unit before it on the same line (locateUnit)", () => {
       const ADP =
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO anon"
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO simetra_anon"
 
       // Мутація: `locateUnit` бере першу копію рядка без звірки решти — виріз
       // потрапляє в коментар чи літерал.
@@ -1262,7 +1282,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
       it("a comment copy of the first line of a multi-line unit is not its start", async () => {
         const head = "ALTER DEFAULT PRIVILEGES IN SCHEMA app"
         const { result, after } = await run(
-          `/* ${head} */ ${head}\n  GRANT EXECUTE ON FUNCTIONS TO anon;\n`
+          `/* ${head} */ ${head}\n  GRANT EXECUTE ON FUNCTIONS TO simetra_anon;\n`
         )
         expect(after.get(ADP_FILE)).toBe(`/* ${head} */\n`)
         expect(adpErrors(result)).toEqual([])
@@ -1274,7 +1294,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
       // за застарілим рядком.
       // Тіло в кілька рядків: вставка додає рядок і зсуває ADP нижче.
       const sql =
-        create("f", "BEGIN\n  PERFORM 1;\nEND") + "\n" + ADP_FN("anon")
+        create("f", "BEGIN\n  PERFORM 1;\nEND") + "\n" + ADP_FN("simetra_anon")
       const files = await acceptDebt(
         folder(sql, [declared("f", CHECK, uuid(5301))])
       )
@@ -1286,7 +1306,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
     })
 
     it("cuts a global statement whose grantees are PUBLIC and the API roles", async () => {
-      const { result, after } = await run(ADP_FN("PUBLIC, anon", ""))
+      const { result, after } = await run(ADP_FN("PUBLIC, simetra_anon", ""))
       expect(adpErrors(result)).toEqual([])
       expect(after.has(ADP_FILE)).toBe(false)
     })
@@ -1299,7 +1319,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
     })
 
     it("narrows the debt of the cut statement", async () => {
-      const { files, after } = await run(ADP_FN("anon"))
+      const { files, after } = await run(ADP_FN("simetra_anon"))
       const units = (map: ReadonlyMap<string, string>) =>
         (JSON.parse(map.get("sql-debt.json")!) as { units: string[] }).units
       expect(units(files).some((u) => u.includes("defaultPrivileges"))).toBe(

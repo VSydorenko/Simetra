@@ -207,7 +207,7 @@ export type ReferenceRole =
   | "presentation.sort"
   /** Реквізит шапки в `groupBy` списку чи варіанта. */
   | "presentation.groupBy"
-  /** Дія (стандартна чи кастомна) команди інтерфейсу — `action`. */
+  /** Кастомна дія команди інтерфейсу — `action`. */
   | "presentation.commandAction"
   /** Дія, яку вимагає команда з обробником — `requires`. */
   | "presentation.commandRequires"
@@ -278,8 +278,8 @@ export interface FoundElementReference {
   /**
    * Ім'я називає не реквізит шапки, а інший іменований елемент власника зі
    * спільного простору імен: `tabularSection` — ТЧ, `customAction` — кастомну
-   * дію. Невідоме ім'я дії не звітується тут: слово словника виду — не
-   * посилання, а помилку імені дії звітує UI-2. `tabularSection` читається
+   * дію. Невідоме ім'я дії без `required` не звітується тут: слово словника
+   * виду — не посилання, а помилку імені дії звітує UI-2. `tabularSection` читається
    * лише з `model`.
    */
   of?: "tabularSection" | "customAction"

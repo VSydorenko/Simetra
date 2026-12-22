@@ -54,7 +54,7 @@ import { STOCK as REGISTER_STOCK, registerCatalog } from "./register-fixtures"
 // Профіль без ролі запиту: таблиця T0 підмінна, щоб правило §6.11
 // перевірялося без гілки за іменем провайдера.
 const purposes = vi.hoisted(() => ({
-  supabase: ["user", "anonymous"] as string[],
+  postgres: ["user", "anonymous"] as string[],
 }))
 vi.mock("simetra/model", async (importOriginal) => ({
   ...(await importOriginal<typeof import("simetra/model")>()),
@@ -67,13 +67,13 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["performance"] })
 })
 afterEach(() => {
-  purposes.supabase = ["user", "anonymous"]
+  purposes.postgres = ["user", "anonymous"]
   vi.useRealTimers()
 })
 
-// Роль запиту профілю supabase; запасний шлях — роль команд (`readSetup`).
-const REQUEST_ROLE = "authenticated"
-const ANONYMOUS_ROLE = "anon"
+// Роль запиту профілю postgres; запасний шлях — роль команд (`readSetup`).
+const REQUEST_ROLE = "simetra_user"
+const ANONYMOUS_ROLE = "simetra_anon"
 const COMMIT = { text: "COMMIT", params: [] }
 // Оператор читання — за таблицею: створення рантайму теж шле `SELECT`.
 const READ = 'FROM "public"."rights_role" t'
@@ -221,7 +221,7 @@ describe("CommandRuntime.read", () => {
   })
 
   it("reads through the fallback path for a profile without a request role", async () => {
-    purposes.supabase = []
+    purposes.postgres = []
     const { db, runtime } = await setup(rows)
     await runtime.read(session, { object: RIGHTS, id: OTHER })
     expect(db.calls).toEqual(read(byId))
@@ -266,7 +266,7 @@ describe("CommandRuntime.read", () => {
   ])(
     "refuses an anonymous session of a profile with only %s as command.unauthenticated before the database",
     async (_, list) => {
-      purposes.supabase = list
+      purposes.postgres = list
       const { db, runtime } = await setup(rows)
       expect(
         await failureOf(
@@ -301,7 +301,7 @@ describe("CommandRuntime.read", () => {
   // Сесія із суб'єктом, але без дійсного claim аноніма: інакше адаптер
   // host-а, що забув claim, тихо дав би анонімові права користувача.
   const invalidClaims: [string, object][] = [
-    ["without the anonymous claim", { sub: "user-1", role: "authenticated" }],
+    ["without the anonymous claim", { sub: "user-1", role: "simetra_user" }],
     ["with the claim 1", { ...session, is_anonymous: 1 }],
     ["with the claim null", { ...session, is_anonymous: null }],
     ['with the claim "yes"', { ...session, is_anonymous: "yes" }],
@@ -406,7 +406,7 @@ describe("CommandRuntime.read", () => {
   )
 
   it.each([
-    ["without sub", { role: "authenticated" }],
+    ["without sub", { role: "simetra_user" }],
     ["with an empty sub", { sub: "" }],
   ])(
     "rejects a session %s as command.unauthenticated before the database",
@@ -1252,7 +1252,7 @@ describe("CommandRuntime.readParts", () => {
     const { db, runtime } = await setup()
     expect(
       await failureOf(
-        runtime.readParts({ role: "authenticated" } as never, [card(OTHER)])
+        runtime.readParts({ role: "simetra_user" } as never, [card(OTHER)])
       )
     ).toEqual({ code: "command.unauthenticated" })
     expect(db.calls).toEqual([])

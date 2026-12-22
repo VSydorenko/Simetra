@@ -47,9 +47,8 @@ describe("an interrupted DB run", () => {
     "removes its own stack objects on %s (second signal: %s)",
     async (signal, second) => {
       const tag = newRunTag()
-      // Контейнер фікстура створює лише на стеку postgres; бакет з об'єктом —
-      // на обох
-      const containers = testProvider() === "postgres" ? 1 : 0
+      // Контейнерів і об'єктів бакета, які фікстура створює
+      const containers = 1
       // Тінь чужого прогону — з тегом зовнішнього (env воркера vitest від
       // stack-guard, не фікстури): прибиральник фікстури не сміє її торкнутися,
       // а перерваний зовнішній прогін, чий воркер гине без `finally`, прибере
@@ -266,7 +265,7 @@ describe("an interrupted DB run", () => {
         env: {
           ...process.env,
           SIMETRA_TEST_SUPERUSER_URL:
-            "postgresql://supabase_admin:postgres@127.0.0.1:1/postgres",
+            "postgresql://postgres:postgres@127.0.0.1:1/postgres",
         },
         stdio: ["ignore", "ignore", "pipe"],
       })

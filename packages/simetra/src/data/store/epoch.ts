@@ -65,7 +65,7 @@ export interface Epochs {
    * Sets the rights barrier of the current snapshot (`docs/architecture/client-data.md` «Сховища, власність
    * рядка й версія», «Втрата доступу»):
    * a virtual tombstone of every pair the snapshot denies, newer than any
-   * read that started before the snapshot was applied. `undefined` — none.
+   * read that started before its `appliedEpoch`. `undefined` — none.
    */
   setBarrier(barrier: PairBarrier | undefined): void
   /**
@@ -148,8 +148,9 @@ export interface Epochs {
  */
 export interface PairBarrier {
   /**
-   * `epochs.next()` when the snapshot was applied, or when a `known`
-   * confirmation of the same snapshot lifted root-create exceptions.
+   * The epoch the current barrier acts from: it judges the reads that started
+   * before it. `epochs.next()` when the snapshot was applied, or when a
+   * `known` confirmation of it lifted a root-create exception.
    */
   readonly appliedEpoch: number
   /** The snapshot denies reading the pair (scope, object). */

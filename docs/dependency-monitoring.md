@@ -17,7 +17,7 @@ issue закрили.
 **Оновлення пакета** — це підняти версію плюс ревізія дельти:
 
 1. Базова лінія до змін: `pnpm format:check && pnpm lint && pnpm typecheck && pnpm test`
-   і `pnpm test:db` — інакше не відрізнити «зламало оновлення» від «було зламано».
+   і `pnpm test:db:pg` — інакше не відрізнити «зламало оновлення» від «було зламано».
 2. Прочитати дельту, не всю історію: журнал змін у встановленому пакеті →
    GitHub Releases → diff `.d.ts` між версіями.
 3. Звірити кожен запис цього файлу для пакета: що перевірити, чи не
@@ -86,7 +86,7 @@ issue закрили.
   `fingerprint-coverage.ts`) — новий вид факту чи ребра ламає typecheck або
   DB-тест на багатому каталозі; невідомий `SET` у преамбулі —
   `engine.preamble-unknown` (`ENGINE_PREAMBLE_ALLOWED`, `port.ts`); переліки
-  ролей, схем і розширень провайдера (`schema/engine/provider/supabase.ts`)
+  ролей, схем і розширень провайдера (`schema/engine/provider/postgres.ts`)
   тримає контрактний тест адаптера.
 - **Тінь.** Лише тієї самої мажорної версії сервера
   (`ShadowServerMismatchError`): двигун читає каталог версійно залежними
@@ -116,19 +116,23 @@ issue закрили.
 — аліас на TypeScript 6, бо typescript-eslint потребує JS API TS 6. Умова
 зняття аліаса: мажор typescript-eslint, що працює з JS API TS 7.
 
-## `better-auth` і `kysely` — тестові залежності
+## `better-auth` і `kysely` — точні піни
 
-Лише `devDependencies` пакета `simetra`, точні піни (`better-auth` 1.7.12,
-`kysely` — найновіша версія в межах `^0.28.17 || ^0.29`, опублікована щонайменше
-за 14 днів до піна). Потрібні DB-тестам стека `postgres`: хелпер
+`better-auth` 1.7.12 — рантайм-залежність шаблону
+(`packages/create-simetra-app/template/package.json`) і `devDependencies` пакетів
+`simetra`, `@simetrajs/designer` і `create-simetra-app`; усі піни оновлюють разом.
+Група версій syncpack пакета `@simetrajs/designer` не охоплює (#1059): його пін
+звіряють руками. `kysely` — лише `devDependencies` пакета `simetra`: найновіша версія
+в межах `^0.28.17 || ^0.29`, опублікована щонайменше за 14 днів до піна. У `simetra`
+обидві потрібні DB-тестам стека `postgres`: хелпер
 `packages/simetra/test/db/better-auth.ts` запускає міграцію Better Auth, щоб
-перевірити колонки джерела подій `better_auth.user`. Оновлюються разом.
-Production-джерела їх не імпортують (лінт-зони `packages/simetra/eslint.tier-zones.js`
+перевірити колонки джерела подій `better_auth.user`. Production-джерела пакетів їх не імпортують (лінт-зони `packages/simetra/eslint.tier-zones.js`
 і `packages/designer/eslint.zones.js`) і тарболи не оголошують (гейт пакування).
 Міграція йде без `schemaName`: з ним Better Auth шле `CREATE SCHEMA IF NOT EXISTS`,
 а Postgres перевіряє `CREATE` на базі раніше за `IF NOT EXISTS`. На оновленні —
-звірити `getMigrations`, порядок колонок `user` з `PROVIDER_EVENT_SOURCES.postgres`
-і поведінку `search_path`.
+звірити `getMigrations`, порядок колонок `user` з `PROVIDER_EVENT_SOURCES.postgres`,
+поведінку `search_path` і перелік дій `ValidateUserInfoAction`: охоронець прив'язки
+шаблону (`server/auth.ts`) судить їх поіменно (#1055).
 
 ## `centrifuge` — клієнт Centrifugo
 
@@ -181,25 +185,3 @@ WebSocket Node з токенами порту `simetra/server/signals`. Producti
 `TRANSPORT_MESSAGE` (`packages/designer/src/schema-engine/apply-database.ts`)
 розпізнає транспортні збої за текстом помилки драйвера. На оновленні `pg` —
 звірити тексти.
-
-## Supabase CLI і локальний стек
-
-CLI — точний пін у кореневому `package.json`, лише через `pnpm db:*`; Postgres
-мажор 17 (`supabase/config.toml`); пулер у transaction-режимі. Оновлення образу
-стека стереже `provider-event-sources.supabase.db.test.ts`: колонки джерел подій
-провайдера звіряються з образом. Новий пін CLI тягне інші образи, тобто
-перезапуск спільного стека для всіх сесій: його оновлюють лише у
-погодженому вікні перезапуску.
-
-## Під наглядом до П4: OAuth-сервер Supabase (beta)
-
-Кандидат на двері агентів адаптера Supabase (спека системної схеми й
-користувачів §12, рядок «Двері агентів»). Стан за кодом репозиторію Supabase Auth
-(гілка master, 2026-09-22): DCR є, CIMD немає
-([supabase/auth#2850](https://github.com/supabase/auth/issues/2850)); скоупи
-фіксовані, власних немає; `aud` завжди `authenticated`, параметр `resource`
-(RFC 8707) ігнорується ([supabase/auth#2610](https://github.com/supabase/auth/issues/2610));
-вибір контексту на згоді в токен не потрапляє; custom access token hook на
-OAuth-токенах працює; клієнт ChatGPT отримує 400 на `getAuthorizationDetails`
-([supabase/auth#2820](https://github.com/supabase/auth/issues/2820)).
-Звірити перед планом дверей агентів у П4.

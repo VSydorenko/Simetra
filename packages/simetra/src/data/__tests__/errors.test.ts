@@ -86,16 +86,12 @@ describe("the channel of a code", () => {
 
   it("the state codes are those that settle into a state", () => {
     expectTypeOf<DataStateCode>().toEqualTypeOf<
-      | "data.unsupported-predicate"
-      | "data.full-too-large"
-      | "data.journal-full"
-      | "data.mutation-erased"
+      "data.full-too-large" | "data.journal-full" | "data.mutation-erased"
     >()
     expect(CODES.filter((c) => !isDataCallerCode(c)).sort()).toEqual([
       "data.full-too-large",
       "data.journal-full",
       "data.mutation-erased",
-      "data.unsupported-predicate",
     ])
   })
 

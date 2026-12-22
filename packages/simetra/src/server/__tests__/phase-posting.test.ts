@@ -4,6 +4,7 @@ import {
   type HookOperation,
   type Operation,
   type RuntimeObject,
+  type StandardAction,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { failureOf, type Answer } from "./fake-database"
@@ -44,7 +45,7 @@ const DOC = { kind: "Document" as const, name: "Doc" }
 const SAVE_SQL = "$1::jsonb, $2::bigint, $3::jsonb"
 const PAIR = "$1::uuid, $2::bigint"
 
-const target = (fn: string, ctx: string) => ({
+const target = (fn: string, ctx: StandardAction) => ({
   function: { schema: "public", name: `doc_${fn}` },
   context: ctx,
 })

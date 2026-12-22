@@ -29,7 +29,6 @@ import {
   shadowSuffix,
   testDatabaseName,
   testDatabaseUrl,
-  testPoolerUrl,
   testUrlOverrideSet,
   rollbackChecked,
   setLocalSetting,
@@ -214,11 +213,7 @@ describe("testUrlOverrideSet (Р-POOL-7)", () => {
     vi.unstubAllEnvs()
   })
 
-  const NAMES = [
-    "SIMETRA_TEST_DATABASE_URL",
-    "SIMETRA_TEST_POOLER_URL",
-    "SIMETRA_TEST_SUPERUSER_URL",
-  ]
+  const NAMES = ["SIMETRA_TEST_DATABASE_URL", "SIMETRA_TEST_SUPERUSER_URL"]
 
   it("is false when no override is set, empty counts as unset", () => {
     for (const name of NAMES) vi.stubEnv(name, undefined)
@@ -265,21 +260,12 @@ describe("stack addresses by profile", () => {
     expect(new URL(testSuperuserUrl()).port).toBe("54432")
   })
 
-  it("refuses a pooler address on a profile without a pooler", () => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
-    vi.stubEnv("SIMETRA_TEST_POOLER_URL", "")
-    delete process.env.SIMETRA_TEST_POOLER_URL
-    expect(() => testPoolerUrl()).toThrow(/no pooler/)
-  })
-
   it("lets SIMETRA_TEST_* variables override the profile", () => {
     vi.stubEnv(PROVIDER_ENV, "postgres")
     vi.stubEnv("SIMETRA_TEST_DATABASE_URL", "postgresql://a@h/db")
     vi.stubEnv("SIMETRA_TEST_SUPERUSER_URL", "postgresql://b@h/db")
-    vi.stubEnv("SIMETRA_TEST_POOLER_URL", "postgresql://c@h/db")
     expect(testDatabaseUrl()).toBe("postgresql://a@h/db")
     expect(testSuperuserUrl()).toBe("postgresql://b@h/db")
-    expect(testPoolerUrl()).toBe("postgresql://c@h/db")
   })
 })
 
@@ -348,11 +334,6 @@ describe("testOwnerLoginUrl", () => {
     expect(url.password).not.toBe("")
     expect(url.searchParams.has("options")).toBe(false)
     expect(url.pathname).toBe("/simetra")
-  })
-
-  it("supabase: the owner is the login, so it is the test URL itself", () => {
-    vi.stubEnv(PROVIDER_ENV, "supabase")
-    expect(testOwnerLoginUrl()).toBe(testDatabaseUrl())
   })
 })
 
@@ -605,7 +586,7 @@ describe("request roles of the run profile", () => {
     vi.unstubAllEnvs()
   })
 
-  it.each(["supabase", "postgres"] as const)(
+  it.each(["postgres"] as const)(
     "%s: testRoleFor reads PROVIDER_API_ROLES of the profile",
     (provider) => {
       vi.stubEnv(PROVIDER_ENV, provider)
@@ -613,20 +594,6 @@ describe("request roles of the run profile", () => {
         expect(testRoleFor(purpose)).toBe(PROVIDER_API_ROLES[provider][purpose])
     }
   )
-
-  it("supabase: claims carry the role name, as PostgREST reads it", () => {
-    vi.stubEnv(PROVIDER_ENV, "supabase")
-    expect(claimsFor("user", "u1")).toEqual({
-      sub: "u1",
-      role: PROVIDER_API_ROLES.supabase.user,
-    })
-    expect(claimsFor("anonymous")).toEqual({
-      role: PROVIDER_API_ROLES.supabase.anonymous,
-    })
-    expect(claimsFor("service")).toEqual({
-      role: PROVIDER_API_ROLES.supabase.service,
-    })
-  })
 
   // `docs/architecture/host-template.md` «Сесія й claims»: роль ставить
   // сервер, а не claim
@@ -663,10 +630,10 @@ describe("request roles of the run profile", () => {
 
   // Поза транзакцією `SET LOCAL` — лише WARNING: запит пішов би від власника
   it("asRole throws when the role did not switch", async () => {
-    vi.stubEnv(PROVIDER_ENV, "supabase")
+    vi.stubEnv(PROVIDER_ENV, "postgres")
     const client = fakeClient(() => [{ role: "postgres" }])
     await expect(asRole(client, "user", {})).rejects.toThrow(
-      /runs as postgres, not authenticated/
+      `runs as postgres, not ${PROVIDER_API_ROLES.postgres.user}`
     )
   })
 })

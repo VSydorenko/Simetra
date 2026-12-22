@@ -2,6 +2,7 @@ import { createElement, type ReactElement } from "react"
 import type { UseRowsResult } from "simetra/data/react"
 import { useMessage } from "../messages"
 import { SELECTION_COUNT_WIDTH, SELECTION_PANEL_HEIGHT } from "./geometry"
+import { UpdateRequiredLabel } from "./state-cell"
 
 /** What the panel reads from `useRows`. */
 export type SelectionPanelView = Pick<
@@ -39,7 +40,6 @@ export function SelectionPanel(props: {
   const refreshList = useMessage("action.refreshList")
   const retry = useMessage("action.retry")
   const reloadPage = useMessage("action.reloadPage")
-  const updateRequired = useMessage("app.updateRequired")
   const isPurged = view.status === "purged"
   return createElement(
     "div",
@@ -78,7 +78,7 @@ export function SelectionPanel(props: {
     // `isStale` хука — несумісний клієнт
     // (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»),
     // не застарілість рядка: застарілий рядок показує власна комірка стану.
-    view.isStale ? createElement("span", null, updateRequired) : null,
+    view.isStale ? createElement(UpdateRequiredLabel) : null,
     createElement(
       "span",
       {

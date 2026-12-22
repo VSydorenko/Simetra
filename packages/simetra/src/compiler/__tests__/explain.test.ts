@@ -254,7 +254,7 @@ describe("explainFunction", () => {
     const all = withRoles()
     all.set(
       SQL,
-      "CREATE FUNCTION public.f(p_row uuid) RETURNS void LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$SELECT 1$$;\nGRANT EXECUTE ON FUNCTION public.f(uuid) TO authenticated;\n"
+      "CREATE FUNCTION public.f(p_row uuid) RETURNS void LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$SELECT 1$$;\nGRANT EXECUTE ON FUNCTION public.f(uuid) TO simetra_user;\n"
     )
     const e = await explain(await acceptDebt(all))
     expect(e).toEqual({
@@ -317,7 +317,7 @@ describe("explainFunction", () => {
       .map((u) => /TO "?([\w]+)"?;/.exec(u.sql)![1])
       .sort()
     expect(granted.length).toBeGreaterThan(0)
-    expect(e!.roles!.supabase.map((r) => r.role).sort()).toEqual(granted)
+    expect(e!.roles!.postgres.map((r) => r.role).sort()).toEqual(granted)
     // Профіль postgres не має ролі для `service`.
     expect(e!.roles!.postgres.map((r) => r.caller)).toEqual(["user", "command"])
   })

@@ -2,11 +2,13 @@ import { createHash } from "node:crypto"
 import {
   BATCH_MAX,
   TABULAR_LINES_MAX,
+  operationFactsOf,
   runtimeCatalogSchema,
   runtimeObjectSchema,
   type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeObject,
+  type StandardAction,
 } from "simetra/model"
 import { kernelHashOf } from "simetra/compiler"
 
@@ -61,7 +63,7 @@ export const SUBJECT = attr("subject", "Ref", {
   },
 })
 
-// Хеш виводиться з тих самих `operations`, що несе запис: зміна однієї без
+// Хеш і факти виводяться з тих самих `operations`, що несе запис: зміна однієї без
 // іншої не розводить їх мовчки.
 const sampleOperations: RuntimeObject["operations"] = {}
 
@@ -133,6 +135,7 @@ export const sample: RuntimeObject = runtimeObjectSchema.parse({
       ],
     },
   ],
+  operationFacts: operationFactsOf(sampleOperations),
   operations: sampleOperations,
   constraints: [],
 })
@@ -140,7 +143,7 @@ export const sample: RuntimeObject = runtimeObjectSchema.parse({
 export const attributeOf = (name: string): RuntimeAttribute =>
   sample.attributes.find((a) => a.name === name)!
 
-const target = (table: string, fn: string, context: string) => ({
+const target = (table: string, fn: string, context: StandardAction) => ({
   function: { schema: "public", name: `${table}_${fn}` },
   context,
 })
@@ -190,6 +193,8 @@ export function commandObject(
     constraints: [],
     ...rest,
     table: { schema: "public", name: table },
+    // Після `rest`: розгорнутий запис несе факти своїх старих операцій.
+    operationFacts: operationFactsOf(operations),
     kernelHash: kernelHashOf(operations),
   })
 }
@@ -235,7 +240,7 @@ export const catalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   platformVersion: "0.0.0-test",
   scopeKinds: false,
   snapshotHash: "hash-1",
-  provider: "supabase",
+  provider: "postgres",
   objects: [client, rightsRole, ticket, roleAssignment],
 })
 

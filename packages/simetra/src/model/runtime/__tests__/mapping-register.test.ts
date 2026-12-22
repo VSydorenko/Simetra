@@ -202,8 +202,9 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
     expect(query.object).toBeTypeOf("string")
   })
 
-  // Невідоме ім'я — `unknown` з тим, що бракує; ніколи не мовчазне значення.
-  it.each<[string, ServerReadQuery, object]>([
+  // Невідоме ім'я — та сама відмова зі шляхом вузла, що й у T3; ніколи не
+  // мовчазне значення.
+  it.each<[string, ServerReadQuery, string]>([
     [
       "a register outside the catalog",
       {
@@ -211,7 +212,7 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
         source: "movements",
         limit: 1,
       },
-      { object: "AccumulationRegister.Nope" },
+      "register",
     ],
     [
       "a virtual table the register does not have",
@@ -220,27 +221,35 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
         source: { virtualTable: "turnovers", from: null, to: null },
         limit: 1,
       },
-      { object: REGISTER_ID, name: "turnovers" },
+      "source.virtualTable",
     ],
     [
       "a column outside the source in where",
       {
         register: STOCK,
         source: { virtualTable: "balance" },
-        where: { attribute: "recorder", op: "isNull" },
+        where: {
+          and: [
+            { attribute: "org", op: "isNull" },
+            { attribute: "recorder", op: "isNull" },
+          ],
+        },
         limit: 1,
       },
-      { object: REGISTER_ID, name: "recorder" },
+      "where.and.1.attribute",
     ],
     [
       "a column outside the source in orderBy",
       {
         register: STOCK,
         source: "movements",
-        orderBy: [{ attribute: "countClosing", direction: "asc" }],
+        orderBy: [
+          { attribute: "org", direction: "asc" },
+          { attribute: "countClosing", direction: "asc" },
+        ],
         limit: 1,
       },
-      { object: REGISTER_ID, name: "countClosing" },
+      "orderBy.1.attribute",
     ],
     [
       "a recorder document outside the catalog",
@@ -252,10 +261,13 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
         },
         limit: 1,
       },
-      { object: "Document.Nope" },
+      "source.recorder.object",
     ],
-  ])("refuses toWire: %s", (_name, logical, unknown) => {
-    expect(readQueryToWire(index, logical)).toEqual({ ok: false, unknown })
+  ])("refuses toWire: %s", (_name, logical, path) => {
+    expect(readQueryToWire(index, logical)).toEqual({
+      ok: false,
+      invalid: { code: "command.invalid", path, pathKind: "structural" },
+    })
   })
 
   it.each<[string, WireServerReadQuery, object]>([
@@ -303,7 +315,14 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
     const plain = catalogIndex([doc])
     expect(
       readQueryToWire(plain, { register: STOCK, source: "movements", limit: 1 })
-    ).toEqual({ ok: false, unknown: { object: "AccumulationRegister.Stock" } })
+    ).toEqual({
+      ok: false,
+      invalid: {
+        code: "command.invalid",
+        path: "register",
+        pathKind: "structural",
+      },
+    })
   })
 })
 

@@ -917,7 +917,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
         "public.ticket_save(jsonb, bigint, jsonb)",
         "public.ticket_mark_deletion(uuid, bigint, boolean)",
       ]
-        .flatMap((fn) => executeGrants(fn, ["command"], "supabase"))
+        .flatMap((fn) => executeGrants(fn, ["command"], "postgres"))
         .map((sql) => JSON.stringify(tree(sql)))
         .sort()
     )
@@ -1359,7 +1359,7 @@ describe("<membership>_simetra_member_check", () => {
         executeGrants(
           `public.${table}_simetra_member_check(jsonb, uuid)`,
           ["command"],
-          "supabase"
+          "postgres"
         )
           .map((sql) => JSON.stringify(tree(sql)))
           .sort()

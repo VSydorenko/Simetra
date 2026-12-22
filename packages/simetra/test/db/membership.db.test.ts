@@ -16,11 +16,7 @@ import { testProvider } from "./profile"
 /**
  * Членство на справжньому Postgres (спека користувачів §8): унікальність
  * `(носій скоупу, користувач)` NULLS DISTINCT, «мій учасник» і функція
- * множини з членства під claims запиту. Схема — `public`: на стеку Supabase
- * провайдер дає там ролям API `EXECUTE` на нові функції типовими
- * привілеями, тож це суворіший випадок за власну схему застосунку; кейси
- * сервісної ролі й типових привілеїв провайдера —
- * `membership.supabase.db.test.ts`.
+ * множини з членства під claims запиту. Схема — `public`.
  */
 
 const user = (sub: string) => claimsFor("user", sub)
@@ -95,8 +91,7 @@ describe("membership in Postgres", () => {
   })
 
   it("no function of the model is executable by PUBLIC or by a role outside the profile", async () => {
-    // Аналог кейсу типових грантів провайдера (`membership.supabase`): без
-    // типових привілеїв `EXECUTE` нової функції дістає `PUBLIC`, і функцію
+    // Без типових привілеїв `EXECUTE` нової функції дістає `PUBLIC`, і функцію
     // виконав би будь-хто з входом, зокрема роль сервісу автентифікації.
     // Функції моделі — ті, що з'явилися з розгортанням.
     await withRollback(async (client) => {

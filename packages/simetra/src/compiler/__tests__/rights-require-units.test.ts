@@ -246,7 +246,7 @@ describe("rights_require / rights_require_scope generator", () => {
       expect(
         grants.filter((sql) => sql.includes(`simetra.${name}(`)).sort()
       ).toEqual(
-        ["PUBLIC", "anon", "authenticated", "service_role"]
+        ["PUBLIC", "simetra_anon", "simetra_user"]
           .map(
             (role) =>
               `REVOKE EXECUTE ON FUNCTION simetra.${name}(text, text, uuid) FROM ${role};`

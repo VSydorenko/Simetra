@@ -252,10 +252,10 @@ export interface ClassFixture {
  * Фікстури класів профілю `provider`: ролі API, власник (він же грантор і
  * роль типових привілеїв) і таблиця ідентичності — з даних профілю. Класи
  * відмінності від ACL пресету `public` — лише на `supabase`: вони читають
- * пресет провайдера. DB-тест передає профіль прогону, без нього — `supabase`.
+ * пресет провайдера. DB-тест передає профіль прогону, без нього — `postgres`.
  */
 export function classFixtures(
-  provider: DatabaseProvider = "supabase"
+  provider: DatabaseProvider = "postgres"
 ): ClassFixture[] {
   const anon = PROVIDER_API_ROLES[provider].anonymous
   const user = PROVIDER_API_ROLES[provider].user

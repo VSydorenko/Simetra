@@ -119,13 +119,12 @@ describe("login role parents", () => {
     })
   })
 
-  it("signals: only the signal consumer group in both profiles", () => {
+  it("signals: only the signal consumer group", () => {
     expect(PLATFORM_ROLES.signalConsumer).toBe("simetra_signal_consumer")
     expect(PLATFORM_LOGIN_ROLES.signals).toBe("simetra_signals")
-    for (const provider of ["supabase", "postgres"] as const)
-      expect(loginRoleParentNames("signals", provider)).toEqual([
-        "simetra_signal_consumer",
-      ])
+    expect(loginRoleParentNames("signals", "postgres")).toEqual([
+      "simetra_signal_consumer",
+    ])
     expect(LOGIN_ROLE_SETTINGS).toEqual({
       signals: { role: "simetra_signal_consumer" },
     })

@@ -436,7 +436,7 @@ describe("buildEffectsUnits", () => {
           )
           .map((u) => u.sql)
           .sort()
-      ).toEqual(executeGrants(signature, [], "supabase").sort())
+      ).toEqual(executeGrants(signature, [], "postgres").sort())
       const table = tableOf(domain, fn.name.replace(/_simetra_effects$/, ""))
       const membership = domain.contracts.membership.find(
         (m) => m.objectId === table.origin.objectId
@@ -634,7 +634,7 @@ describe("buildEffectsUnits", () => {
   // Єдиний виняток — вираз режиму обслуговування правил службових
   // користувачів (Р-ПМ1-8): поза ним прапорців функція не читає.
   it("reads no flags, depth or current user", () => {
-    const maintenance = maintenanceSql("supabase")
+    const maintenance = maintenanceSql("postgres")
     const withMaintenance: string[] = []
     for (const fn of effects(domain).filter((u) => u.class === "function")) {
       if (fn.sql.includes(maintenance)) withMaintenance.push(fn.name)

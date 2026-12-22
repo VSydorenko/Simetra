@@ -28,9 +28,10 @@ const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
 
 /** Таблиця користувачів провайдера, її текстова колонка й власна схема. */
 const SURFACE = {
-  postgres: { table: 'better_auth."user"', column: "name", own: "better_auth" },
-  supabase: { table: "auth.users", column: "email", own: "auth" },
-}[testProvider()]
+  table: 'better_auth."user"',
+  column: "name",
+  own: "better_auth",
+}
 
 /** Де лежить функція: `builtin` залежності не записує. */
 type Location = "app" | "extension" | "provider" | "outside" | "builtin"

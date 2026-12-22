@@ -550,12 +550,12 @@ describe("repair-class codes carry params.schema and params.name", () => {
       diagnostics: () =>
         compiled({
           "sql/app/adp.sql":
-            "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO anon;\n",
+            "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO simetra_anon;\n",
         }),
       schema: "app",
       // Ідентичність одиниці ADP: два різні ADP на ту саму схему й роль
       // (інші отримувачі чи привілеї) — різні ключі.
-      name: "defaultPrivileges:postgres:app:function:grant:anon:execute",
+      name: "defaultPrivileges:simetra_owner:app:function:grant:simetra_anon:execute",
     },
   ])("$code", async ({ code, diagnostics, schema, name }) => {
     const found = (await diagnostics()).filter((d) => d.code === code)
@@ -596,7 +596,7 @@ describe("sql.default-privileges-execute", () => {
       await adp({
         ...entries,
         [ADP_FILE]:
-          "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO authenticated;\n",
+          "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO simetra_user;\n",
       })
     ).toEqual([
       [
@@ -604,7 +604,7 @@ describe("sql.default-privileges-execute", () => {
         {
           schema: "app",
           // Ключ класу ремонту — ідентичність одиниці ADP (див. нижче).
-          name: "defaultPrivileges::app:function:grant:authenticated:execute",
+          name: "defaultPrivileges::app:function:grant:simetra_user:execute",
           line: 1,
         },
       ],
@@ -613,16 +613,30 @@ describe("sql.default-privileges-execute", () => {
 
   it.each([
     // Postgres розбирає ROUTINES у той самий клас об'єктів, що й FUNCTIONS.
-    "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON ROUTINES TO anon;",
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON ROUTINES TO simetra_anon;",
     "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT ALL ON ROUTINES TO PUBLIC;",
     // Глобальний ADP досягає кожної схеми.
-    "ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO anon;",
-    // Виняток провайдера — лише в його керованій схемі.
-    "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA app GRANT ALL ON FUNCTIONS TO postgres, anon, authenticated, service_role;",
+    "ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO simetra_anon;",
+    "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA app GRANT ALL ON FUNCTIONS TO simetra_owner, simetra_anon, simetra_user;",
   ])("refuses %s", async (statement) => {
     expect(await adp({ [ADP_FILE]: `${statement}\n` })).toHaveLength(1)
   })
 
+  // Керованої схеми провайдера профіль `postgres` не має: виняток для ролі
+  // застосування в `public` віддав би `EXECUTE` кожній майбутній функції.
+  it.each([
+    "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA public GRANT ALL ON FUNCTIONS TO simetra_owner, simetra_anon, simetra_user;",
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO simetra_anon;",
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO simetra_command;",
+    "ALTER DEFAULT PRIVILEGES FOR ROLE another_owner IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO simetra_anon;",
+  ])("an ADP in public is refused: %s", async (statement) => {
+    expect(await adp({ [SQL]: `${statement}\n` })).toHaveLength(1)
+  })
+
+  // Виняток пресету Supabase: зникає разом із профілем (#1003, частина В).
+  const SUPABASE = JSON.stringify(
+    project({ database: { provider: "supabase" } })
+  )
   it.each([
     // ADP пресету Supabase у керованій `public`: не SQL застосунку.
     "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS TO postgres, anon, authenticated, service_role;",
@@ -630,7 +644,12 @@ describe("sql.default-privileges-execute", () => {
   ])(
     "the provider owner's ADP in public is not judged: %s",
     async (statement) => {
-      expect(await adp({ [SQL]: `${statement}\n` })).toEqual([])
+      expect(
+        await adp({
+          "project.meta.json": SUPABASE,
+          [SQL]: `${statement}\n`,
+        })
+      ).toEqual([])
     }
   )
 
@@ -642,14 +661,19 @@ describe("sql.default-privileges-execute", () => {
   ])(
     "an ADP in public outside the provider preset is refused: %s",
     async (statement) => {
-      expect(await adp({ [SQL]: `${statement}\n` })).toHaveLength(1)
+      expect(
+        await adp({
+          "project.meta.json": SUPABASE,
+          [SQL]: `${statement}\n`,
+        })
+      ).toHaveLength(1)
     }
   )
 
   it.each([
     "ALTER DEFAULT PRIVILEGES IN SCHEMA app REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;",
-    "ALTER DEFAULT PRIVILEGES REVOKE ALL ON ROUTINES FROM anon;",
-    "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO anon;",
+    "ALTER DEFAULT PRIVILEGES REVOKE ALL ON ROUTINES FROM simetra_anon;",
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO simetra_anon;",
   ])("does not judge %s", async (statement) => {
     expect(await adp({ [ADP_FILE]: `${statement}\n` })).toEqual([])
   })
@@ -691,7 +715,7 @@ describe("a policy function and its declaration", () => {
   // Стан відмови: роль політики-викликача без `SELECT` на T (`policyRoles`).
   const REFUSED =
     POLICY_FUNCTION() +
-    READ_POLICY("authenticated, service_role") +
+    READ_POLICY("simetra_user, simetra_command") +
     DOCS_GRANT()
   // Режим ремонту веде стадії далі за помилками класу ремонту, тож без
   // поглинання обидва коди тут стояли б поряд
@@ -712,8 +736,8 @@ describe("a policy function and its declaration", () => {
     expect(
       await codesOf(
         policyFiles(
-          REFUSED + DOCS_GRANT("service_role"),
-          POLICY_DEBT(["docs_read"], ["authenticated", "service_role"])
+          REFUSED + DOCS_GRANT("simetra_command"),
+          POLICY_DEBT(["docs_read"], ["simetra_user", "simetra_command"])
         )
       )
     ).toEqual([])

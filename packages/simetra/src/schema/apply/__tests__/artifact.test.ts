@@ -41,7 +41,7 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
   fingerprintVersion: FINGERPRINT_VERSION,
   fromHash: null,
   toHash: "f".repeat(64),
-  scope: { schemas: ["app", "simetra"], provider: "supabase" },
+  scope: { schemas: ["app", "simetra"], provider: "postgres" },
   targetFingerprint: fingerprint("a"),
   desiredFingerprint: fingerprint("b"),
   steps: [
@@ -68,7 +68,7 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
   ],
   requiredPermissions: ["s1"],
   drift: null,
-  role: "postgres",
+  role: "simetra_owner",
   server: SERVER,
   ledgerHead: null,
   locks: [{ schema: "app", name: "t", mode: "accessExclusive" }],
@@ -84,7 +84,7 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
     {
       setting: "supautils.policy_grants",
       statements: ["createPolicy", "dropPolicy"],
-      tables: [{ schema: "auth", name: "users" }],
+      tables: [{ schema: "better_auth", name: "user" }],
     },
   ],
   foreignKeys: { subjects: [], live: [] },
@@ -130,7 +130,9 @@ const RECORD: PromotionRecord = {
 const PROMOTION = (): NonNullable<PlanArtifact["promotion"]> => ({
   recordHash: "d".repeat(64),
   record: RECORD,
-  permissionItems: [{ token: "access:app.party", summary: ["anon: select"] }],
+  permissionItems: [
+    { token: "access:app.party", summary: ["simetra_anon: select"] },
+  ],
   preservation: [
     {
       before: { schema: "app", table: "parties" },
@@ -378,7 +380,7 @@ describe("plan artifact", () => {
           {
             setting: "x",
             statements: [],
-            tables: [{ schema: "auth", name: "users", mode: "share" }],
+            tables: [{ schema: "better_auth", name: "user", mode: "share" }],
           },
         ],
       },
@@ -399,7 +401,7 @@ describe("plan artifact", () => {
   })
 
   it.each([
-    { name: "role", value: "postgres" },
+    { name: "role", value: "simetra_owner" },
     { name: "search_path", value: "app, public" },
     { name: "check_function_bodies", value: "on" },
     { name: "toString", value: "x" },
@@ -765,7 +767,7 @@ describe("plan artifact", () => {
         defaultPrivileges: [
           {
             objtype: "f",
-            grantee: "postgres",
+            grantee: "simetra_owner",
             privilege: "EXECUTE",
             grantable: false,
           },
@@ -792,7 +794,7 @@ describe("plan artifact", () => {
         defaultPrivileges: [
           {
             objtype: "L",
-            grantee: "anon",
+            grantee: "simetra_anon",
             privilege: "SELECT",
             grantable: false,
           },

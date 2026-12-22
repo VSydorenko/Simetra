@@ -403,12 +403,12 @@ describe("core model", () => {
       ).toBeGreaterThan(0)
       if (searchOracles) return
       // Нові вигляди судились: умова 1 у `full` задач за
-      // `status` і в `full` організацій за `name`, вимогливе судження у
+      // `rank` і в `full` організацій за `name`, вимогливе судження у
       // вікні з фільтром, умова 2, розміщення `full` понад межу, вигляд
       // організацій і ключ, поставлений сторінкою вікна.
       expect(
         wideDemands.cond1[STATUS_FULL] ?? 0,
-        "no demanding placement judgement of condition 1 in the full view of tasks by status (wide)"
+        "no demanding placement judgement of condition 1 in the full view of tasks by rank (wide)"
       ).toBeGreaterThan(0)
       expect(
         wideDemands.cond1[ORG_FULL] ?? 0,

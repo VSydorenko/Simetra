@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 import {
-  assertSupabaseUnindexed,
   postgresStack,
   stackIndex,
   stackPool,
@@ -92,30 +91,5 @@ describe("postgresStack", () => {
 
   it.each([0, 10, 1.5, Number.NaN])("rejects index %s", (value) => {
     expect(() => postgresStack(value)).toThrow(/Stack index/)
-  })
-})
-
-describe("assertSupabaseUnindexed", () => {
-  it("accepts no selection and stack 1", () => {
-    expect(() => assertSupabaseUnindexed({})).not.toThrow()
-    expect(() => assertSupabaseUnindexed({ SIMETRA_STACK: "1" })).not.toThrow()
-  })
-
-  it("refuses another stack with a pointer to ADR-0117", () => {
-    expect(() => assertSupabaseUnindexed({ SIMETRA_STACK: "2" })).toThrow(
-      /ADR-0117/
-    )
-  })
-
-  it("refuses a pool with a pointer to ADR-0117", () => {
-    expect(() => assertSupabaseUnindexed({ SIMETRA_STACK_POOL: "1" })).toThrow(
-      /ADR-0117/
-    )
-  })
-
-  it("reports an invalid SIMETRA_STACK as such", () => {
-    expect(() => assertSupabaseUnindexed({ SIMETRA_STACK: "x" })).toThrow(
-      /SIMETRA_STACK must be/
-    )
   })
 })

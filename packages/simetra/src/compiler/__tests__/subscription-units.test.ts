@@ -141,16 +141,16 @@ describe("buildSubscriptionUnits", () => {
     ])
   })
 
-  it("a provider table source puts the trigger on auth.users", () => {
+  it("a provider table source puts the trigger on better_auth.user", () => {
     expect(
       sqlOf(
         contract({
           event: "onWrite",
-          sources: [{ schema: "auth", table: "users", whenChanged: [] }],
+          sources: [{ schema: "better_auth", table: "user", whenChanged: [] }],
         })
       )
     ).toEqual([
-      "CREATE TRIGGER audit AFTER INSERT OR UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION app.h();",
+      'CREATE TRIGGER audit AFTER INSERT OR UPDATE ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION app.h();',
     ])
   })
 })
@@ -311,13 +311,13 @@ describe("subscription triggers in the compiled model", () => {
     ])
   })
 
-  it("the name of a platform layer trigger on auth.users is taken", async () => {
+  it("the name of a platform layer trigger on better_auth.user is taken", async () => {
     expect(
       await found(
         entries(
           {
             physicalName: "simetra_provision_user",
-            sources: [{ providerTable: "auth.users" }],
+            sources: [{ providerTable: "better_auth.user" }],
             event: "onWrite",
           },
           {
@@ -335,7 +335,7 @@ describe("subscription triggers in the compiled model", () => {
         "/physicalName",
         {
           name: "simetra_provision_user",
-          table: "auth.users",
+          table: 'better_auth."user"',
           holder: "the platform layer of Users",
         },
       ],

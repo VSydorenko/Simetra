@@ -41,7 +41,7 @@ const privilege = (
   over: Partial<GlobalDefaultPrivilege> = {}
 ): GlobalDefaultPrivilege => ({
   objtype: "f",
-  grantee: "postgres",
+  grantee: "simetra_owner",
   privilege: "EXECUTE",
   grantable: false,
   ...over,
@@ -49,9 +49,11 @@ const privilege = (
 
 describe("renderGlobalDefaultPrivileges", () => {
   it("revokes everything of the kind, then grants each row", () => {
-    expect(renderGlobalDefaultPrivileges("postgres", [privilege()])).toEqual([
-      "ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE ALL ON FUNCTIONS FROM PUBLIC, postgres",
-      "ALTER DEFAULT PRIVILEGES FOR ROLE postgres GRANT EXECUTE ON FUNCTIONS TO postgres",
+    expect(
+      renderGlobalDefaultPrivileges("simetra_owner", [privilege()])
+    ).toEqual([
+      "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner REVOKE ALL ON FUNCTIONS FROM PUBLIC, simetra_owner",
+      "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner GRANT EXECUTE ON FUNCTIONS TO simetra_owner",
     ])
   })
 
@@ -76,7 +78,7 @@ describe("renderGlobalDefaultPrivileges", () => {
   it("names every kind and renders nothing for an empty list", () => {
     const kinds = (["r", "S", "f", "T", "n"] as const).map(
       (objtype) =>
-        renderGlobalDefaultPrivileges("postgres", [
+        renderGlobalDefaultPrivileges("simetra_owner", [
           privilege({ objtype, privilege: "USAGE" }),
         ])[0]
     )
@@ -87,7 +89,7 @@ describe("renderGlobalDefaultPrivileges", () => {
       "TYPES",
       "SCHEMAS",
     ])
-    expect(renderGlobalDefaultPrivileges("postgres", [])).toEqual([])
+    expect(renderGlobalDefaultPrivileges("simetra_owner", [])).toEqual([])
   })
 })
 
@@ -122,7 +124,9 @@ describe("environmentSteps", () => {
   })
 
   it("keeps a revoke on a table the plan creates", () => {
-    const residual = [action('REVOKE ALL ON TABLE "app"."t" FROM "anon"')]
+    const residual = [
+      action('REVOKE ALL ON TABLE "app"."t" FROM "simetra_anon"'),
+    ]
     expect(environmentSteps(residual, [t], parse)).toEqual({ steps: residual })
   })
 
@@ -131,17 +135,22 @@ describe("environmentSteps", () => {
   })
 
   it("refuses a grant on a table the plan does not create", () => {
-    expect(refused("GRANT SELECT ON TABLE app.other TO anon")).toMatchObject({
+    expect(
+      refused("GRANT SELECT ON TABLE app.other TO simetra_anon")
+    ).toMatchObject({
       code: "plan.proof-not-empty",
       severity: "error",
-      params: { count: 1, first: "GRANT SELECT ON TABLE app.other TO anon" },
+      params: {
+        count: 1,
+        first: "GRANT SELECT ON TABLE app.other TO simetra_anon",
+      },
     })
   })
 
   it("names the first foreign action and counts the whole residual", () => {
     const result = environmentSteps(
       [
-        action('REVOKE ALL ON TABLE "app"."t" FROM "anon"'),
+        action('REVOKE ALL ON TABLE "app"."t" FROM "simetra_anon"'),
         action("ALTER TABLE app.t ADD COLUMN x int"),
       ],
       [t],
@@ -163,44 +172,44 @@ describe("environmentSteps", () => {
 
   it("refuses a cascading revoke", () => {
     expect(
-      refused('REVOKE ALL ON TABLE "app"."t" FROM anon CASCADE').code
+      refused('REVOKE ALL ON TABLE "app"."t" FROM simetra_anon CASCADE').code
     ).toBe("plan.proof-not-empty")
   })
 
   it("refuses a grant on all objects of a schema", () => {
     expect(
-      refused("GRANT SELECT ON ALL TABLES IN SCHEMA app TO anon").code
+      refused("GRANT SELECT ON ALL TABLES IN SCHEMA app TO simetra_anon").code
     ).toBe("plan.proof-not-empty")
   })
 
   it("refuses a column grant", () => {
-    expect(refused("GRANT SELECT (id) ON app.t TO anon").code).toBe(
+    expect(refused("GRANT SELECT (id) ON app.t TO simetra_anon").code).toBe(
       "plan.proof-not-empty"
     )
   })
 
   it("refuses a grant on a schema: schemas are never among the created objects", () => {
-    expect(refused("GRANT USAGE ON SCHEMA app2 TO anon").code).toBe(
+    expect(refused("GRANT USAGE ON SCHEMA app2 TO simetra_anon").code).toBe(
       "plan.proof-not-empty"
     )
   })
 
   it("refuses an object of another kind under the same name", () => {
-    expect(refused('GRANT USAGE ON SEQUENCE "app"."t" TO anon', [t]).code).toBe(
-      "plan.proof-not-empty"
-    )
-    expect(refused('GRANT SELECT ON TABLE "app"."f" TO anon', [f]).code).toBe(
-      "plan.proof-not-empty"
-    )
+    expect(
+      refused('GRANT USAGE ON SEQUENCE "app"."t" TO simetra_anon', [t]).code
+    ).toBe("plan.proof-not-empty")
+    expect(
+      refused('GRANT SELECT ON TABLE "app"."f" TO simetra_anon', [f]).code
+    ).toBe("plan.proof-not-empty")
   })
 
   it("refuses an unqualified name and an action of several statements", () => {
-    expect(refused("GRANT SELECT ON TABLE t TO anon").code).toBe(
+    expect(refused("GRANT SELECT ON TABLE t TO simetra_anon").code).toBe(
       "plan.proof-not-empty"
     )
     expect(
       refused(
-        'REVOKE ALL ON TABLE "app"."t" FROM anon; GRANT SELECT ON TABLE "app"."t" TO anon'
+        'REVOKE ALL ON TABLE "app"."t" FROM simetra_anon; GRANT SELECT ON TABLE "app"."t" TO simetra_anon'
       ).code
     ).toBe("plan.proof-not-empty")
   })
@@ -216,9 +225,9 @@ describe("environmentSteps", () => {
     const residual = [
       action('REVOKE ALL ON TYPE "app"."e" FROM PUBLIC'),
       action('REVOKE ALL ON DOMAIN "app"."d" FROM PUBLIC'),
-      action('REVOKE ALL ON SEQUENCE "app"."s" FROM anon'),
+      action('REVOKE ALL ON SEQUENCE "app"."s" FROM simetra_anon'),
       action('REVOKE ALL ON PROCEDURE "app"."p"() FROM PUBLIC'),
-      action('REVOKE ALL ON TABLE "app"."v" FROM anon'),
+      action('REVOKE ALL ON TABLE "app"."v" FROM simetra_anon'),
     ]
     expect(environmentSteps(residual, produced, parse)).toEqual({
       steps: residual,

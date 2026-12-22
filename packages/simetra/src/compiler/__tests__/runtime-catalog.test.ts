@@ -372,20 +372,32 @@ describe("buildRuntimeCatalog", () => {
     expect(runtimeCatalogSchema.safeParse(catalog).success).toBe(true)
   })
 
-  it("labels stay out of the client catalog", () => {
-    const labelKeys: string[] = []
+  // Заголовок показує інтерфейс, опис лишається каталогу інструментів агента.
+  it("the client catalog carries the titles and no description", () => {
+    const client = buildClientCatalog(catalog)
+    const bulletin = client.objects.find((o) => o.name === "Bulletin")!
+    const header = (name: string) =>
+      bulletin.attributes.find((a) => a.name === name)!
+    expect(bulletin.title).toEqual({ uk: "Оголошення", en: "Bulletin" })
+    expect(header("weight").title).toEqual({ uk: "Вага", en: "Weight" })
+    expect(header("deletionMark").title).toEqual({ en: "Withdrawn" })
+    expect(
+      bulletin.tabularSections.find((s) => s.name === "marks")!.title
+    ).toEqual({ uk: "Позначки" })
+    expect(header("status")).not.toHaveProperty("title")
+
+    const described: string[] = []
     const walk = (value: unknown, path: string) => {
       if (Array.isArray(value))
         value.forEach((v, i) => walk(v, `${path}[${i}]`))
       else if (typeof value === "object" && value !== null)
         for (const [key, v] of Object.entries(value)) {
-          if (key === "title" || key === "description")
-            labelKeys.push(`${path}.${key}`)
+          if (key === "description") described.push(`${path}.${key}`)
           walk(v, `${path}.${key}`)
         }
     }
-    walk(buildClientCatalog(catalog), "$")
-    expect(labelKeys).toEqual([])
+    walk(client, "$")
+    expect(described).toEqual([])
   })
 
   // `required` — «обов'язкова при вставці»; `notNull` — факт колонки. NOT NULL
@@ -733,7 +745,7 @@ describe("buildRuntimeCatalog: signal", () => {
   it("Users is not a signal object once its boundary is generated", () => {
     // Передумова: без видимих користувачів межі «Користувачів» немає, і кейс
     // нічого б не доводив.
-    expect(hasVisibleUsers(model.contracts, "supabase")).toBe(true)
+    expect(hasVisibleUsers(model.contracts, "postgres")).toBe(true)
     expect(objectOf("Users").signal).toBe(false)
   })
 
@@ -1216,7 +1228,7 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "858380cabb3f7fdd8a7b2fbf7069ec9603813ea3fae3b968155384776c47b522"
+      "0cddda98c750f5192c0d1d3ccffaee500c07ef5d024d1dcc0ea94fb76eb532a0"
     )
   })
 })
@@ -1527,7 +1539,7 @@ describe("kernelHash", () => {
     const update = operations.update!
     const variants = [
       operations,
-      { ...operations, update: { ...update, context: "update" } },
+      { ...operations, update: { ...update, context: "update" as const } },
       {
         ...operations,
         update: {
@@ -1618,7 +1630,7 @@ describe("buildRuntimeCatalog: rights snapshot fields", () => {
   })
 
   it("rightsSnapshot is set when the project has rights functions", () => {
-    expect(hasRightsFunctions(model.contracts, "supabase")).toBe(true)
+    expect(hasRightsFunctions(model.contracts, "postgres")).toBe(true)
     expect(catalog.rightsSnapshot).toBe(true)
   })
 

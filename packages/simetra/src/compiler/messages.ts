@@ -47,6 +47,8 @@ function interfaceTargetOf(role: string | number | undefined): string {
   switch (role) {
     case "subsystem.nested":
       return "an object of kind Subsystem"
+    case "presentation.relatedObject":
+      return "a catalog or a document (a related list shows only a kind with presentation)"
     default:
       return "an object with storage (a table)"
   }
@@ -57,6 +59,8 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
   switch (role) {
     case "subsystem.nested":
       return "об'єкт виду Subsystem"
+    case "presentation.relatedObject":
+      return "довідник або документ (пов'язаний список показує лише вид із поданням)"
     default:
       return "об'єкт зі сховищем (таблицею)"
   }
@@ -1083,16 +1087,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: () => "A register attribute cannot set load",
     uk: () => "Реквізит регістра не може задавати load",
     hint: {
-      en: "Remove load: the runtime does not read registers yet, so the field would have no effect.",
-      uk: "Приберіть load: рантайм ще не читає регістрів, тож поле нічого б не робило.",
+      en: "Remove load: a register row is always read whole, so the field would have no effect.",
+      uk: "Приберіть load: рядок регістра завжди читається повністю, тож поле нічого б не робило.",
     },
   },
   "attribute.max-bytes-not-allowed": {
     en: () => "A register attribute cannot set maxBytes",
     uk: () => "Реквізит регістра не може задавати maxBytes",
     hint: {
-      en: "Remove maxBytes: the runtime does not read registers yet, so the field would have no effect.",
-      uk: "Приберіть maxBytes: рантайм ще не читає регістрів, тож поле нічого б не робило.",
+      en: "Remove maxBytes: movements are written only by posting, not by command input, so the field would have no effect.",
+      uk: "Приберіть maxBytes: рухи пише лише проведення, а не вхід команди, тож поле нічого б не робило.",
     },
   },
   "storage.incompatible": {
@@ -1322,8 +1326,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: () =>
       "Команда інтерфейсу має хибний набір ключів: вона називає рівно один з action, handler і standard",
     hint: {
-      en: "Use action for a standard or custom action, handler (with optional requires and writes) for a client handler, standard (with mark or removed) to move or remove a standard command; placement and title are required unless the command is removed. A command carries no rights of its own.",
-      uk: "Для стандартної чи кастомної дії — action, для клієнтського обробника — handler (з необов'язковими requires і writes), щоб перенести чи прибрати стандартну команду — standard (з mark або removed); placement і title обов'язкові, якщо команду не прибрано. Власних прав команда не має.",
+      en: "Use action for a custom action (customActions), handler (with optional requires and writes) for a client handler, standard (with mark or removed) to show a standard action as a command, move or remove it; placement and title are required unless the command is removed. A command carries no rights of its own.",
+      uk: "Для кастомної дії (customActions) — action, для клієнтського обробника — handler (з необов'язковими requires і writes), щоб назвати стандартну дію, перенести чи прибрати її команду — standard (з mark або removed); placement і title обов'язкові, якщо команду не прибрано. Власних прав команда не має.",
+    },
+  },
+  "interfaceCommand.standard-id": {
+    en: () => "A standard command entry of presentation.commands has an id",
+    uk: () => "Запис standard у presentation.commands має id",
+    hint: {
+      en: 'A standard command has only a derived id (<objectUUID>#command:<action>): remove the "id" key.',
+      uk: 'Стандартна команда має лише виведений id (<objectUUID>#command:<action>): приберіть ключ "id".',
     },
   },
   "interfaceCommand.mark": {
@@ -2399,6 +2411,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "References name the declared element by its logical name (a standard attribute in the project naming style): fix the spelling or declare the element.",
       uk: "Посилання називає оголошений елемент за логічним іменем (стандартний реквізит — у стилі імен проєкту): виправте написання або оголосіть елемент.",
+    },
+  },
+  "interface.command-action-unknown": {
+    en: (p) =>
+      `The action "${p.name}" of an interface command is not a custom action of ${p.kind} "${p.object}"`,
+    uk: (p) =>
+      `Дія "${p.name}" команди інтерфейсу не є кастомною дією ${p.kind} "${p.object}"`,
+    hint: {
+      en: (p) =>
+        `action names only an entry of customActions of the object (declared: ${p.actions || "none"}). Fix the name or declare the action there; for a standard action of the kind use "standard": "<action>" instead of "action".`,
+      uk: (p) =>
+        `action називає лише запис customActions об'єкта (оголошені: ${p.actions || "немає"}). Виправте ім'я чи оголосіть там дію; для стандартної дії виду замість "action" використайте "standard": "<дія>".`,
     },
   },
   "form.element-duplicate": {

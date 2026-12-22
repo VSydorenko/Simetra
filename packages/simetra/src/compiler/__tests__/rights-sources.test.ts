@@ -380,7 +380,11 @@ describe("adopted sources", () => {
               name: "team",
               physicalName: "team_id",
               root: {
-                external: { schema: "auth", table: "users", column: "id" },
+                external: {
+                  schema: "better_auth",
+                  table: "user",
+                  column: "id",
+                },
               },
               setFunction: { schema: "public", name: "team_ids" },
             },

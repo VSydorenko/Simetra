@@ -237,7 +237,7 @@ const target = heldTarget(
   ["rights.scope-kind-unread"]
 )
 let url = ""
-const login = heldLogin(() => url, "register_read", false)
+const login = heldLogin(() => url, "register_read")
 let env: Env
 let rt: CommandRuntime
 
@@ -519,14 +519,16 @@ describe("register read: sources", () => {
         op: "eq",
         value: { type: "Document.TaskReport", id: first },
       },
+      // Проти типового порядку ключа (номер рядка за зростанням).
+      orderBy: [{ attribute: "hours", direction: "desc" }],
       limit: 200,
     })
     expect(read.rows.map((r) => r.recorder)).toEqual([
       { type: "Document.TaskReport", id: first },
       { type: "Document.TaskReport", id: first },
     ])
-    expect(read.rows.map((r) => r.lineNumber)).toEqual([1, 2])
-    expect(sortedRegions(read.rows)).toEqual([...r.shown].sort())
+    expect(read.rows.map((r) => r.lineNumber)).toEqual([2, 1])
+    expect(read.rows.map((row) => row.region)).toEqual([r.shown[1], r.shown[0]])
   })
 
   // Мутація: `p_inclusive` не передається (зв'язаний `NULL` замість значення).
@@ -554,7 +556,7 @@ describe("register read: sources", () => {
           inclusive,
         },
         where: inRegions(r.shown),
-        orderBy: [{ attribute: "region", direction: "asc" }],
+        // `UUID` не сортується; ключ джерела веде рядки за регіоном і так.
         limit: 200,
       })
       const movements = await movementsOf(r.shown)

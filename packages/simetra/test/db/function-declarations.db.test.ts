@@ -93,10 +93,7 @@ const declaredF = (callers: string[]) =>
     }),
   })
 
-/**
- * Ролі API, які є на кожному стеку. Сервісна є лише на `supabase`: її кейси —
- * у `function-declarations.supabase.db.test.ts`, а не пропуск за профілем тут.
- */
+/** Ролі API стека: сервісної ролі на ньому немає. */
 const API_PURPOSES = ["user", "anonymous"] as const
 
 /** Код відмови чи `ok` виклику `sql` від ролі API призначення `purpose`. */

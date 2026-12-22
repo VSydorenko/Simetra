@@ -26,7 +26,9 @@ const targets = (cls: SqlUnitClass, sql: string, schema = "") =>
 
 describe("unitTarget", () => {
   it("a grant on a table targets the table", () => {
-    expect(target("grant", "GRANT SELECT ON reports.t TO anon")).toEqual({
+    expect(
+      target("grant", "GRANT SELECT ON reports.t TO simetra_anon")
+    ).toEqual({
       schema: "reports",
       object: "t",
       kind: "table",
@@ -35,12 +37,14 @@ describe("unitTarget", () => {
 
   it("a grant on a function targets the function", () => {
     expect(
-      target("grant", "GRANT EXECUTE ON FUNCTION app.f(uuid) TO anon")
+      target("grant", "GRANT EXECUTE ON FUNCTION app.f(uuid) TO simetra_anon")
     ).toEqual({ schema: "app", object: "f", kind: "function" })
   })
 
   it("a grant on a schema targets the schema", () => {
-    expect(target("grant", "GRANT USAGE ON SCHEMA reports TO anon")).toEqual({
+    expect(
+      target("grant", "GRANT USAGE ON SCHEMA reports TO simetra_anon")
+    ).toEqual({
       schema: "reports",
       object: "reports",
       kind: "schema",
@@ -48,15 +52,19 @@ describe("unitTarget", () => {
   })
 
   it("a grant on objects of several schemas has one target per object", () => {
-    expect(target("grant", "GRANT SELECT ON a.t, b.u TO anon")).toBeUndefined()
-    expect(targets("grant", "GRANT SELECT ON a.t, b.u TO anon")).toEqual([
+    expect(
+      target("grant", "GRANT SELECT ON a.t, b.u TO simetra_anon")
+    ).toBeUndefined()
+    expect(
+      targets("grant", "GRANT SELECT ON a.t, b.u TO simetra_anon")
+    ).toEqual([
       { schema: "a", object: "t", kind: "table" },
       { schema: "b", object: "u", kind: "table" },
     ])
   })
 
   it("an unqualified target takes the schema of the unit", () => {
-    expect(target("grant", "GRANT SELECT ON t TO anon")).toEqual({
+    expect(target("grant", "GRANT SELECT ON t TO simetra_anon")).toEqual({
       schema: "",
       object: "t",
       kind: "table",
@@ -71,20 +79,22 @@ describe("unitTarget", () => {
   })
 
   it("a comment on a column, policy or trigger targets its table and keeps the member kind", () => {
-    expect(target("comment", "COMMENT ON TABLE auth.users IS 'x'")).toEqual({
-      schema: "auth",
-      object: "users",
+    expect(
+      target("comment", "COMMENT ON TABLE better_auth.\"user\" IS 'x'")
+    ).toEqual({
+      schema: "better_auth",
+      object: "user",
       kind: "table",
     })
     expect(
-      target("comment", "COMMENT ON COLUMN auth.users.email IS 'x'")
-    ).toEqual({ schema: "auth", object: "users", kind: "column" })
+      target("comment", "COMMENT ON COLUMN better_auth.\"user\".email IS 'x'")
+    ).toEqual({ schema: "better_auth", object: "user", kind: "column" })
     expect(
       target("comment", "COMMENT ON POLICY p ON storage.objects IS 'x'")
     ).toEqual({ schema: "storage", object: "objects", kind: "policy" })
     expect(
-      target("comment", "COMMENT ON TRIGGER t ON auth.users IS 'x'")
-    ).toEqual({ schema: "auth", object: "users", kind: "trigger" })
+      target("comment", "COMMENT ON TRIGGER t ON better_auth.\"user\" IS 'x'")
+    ).toEqual({ schema: "better_auth", object: "user", kind: "trigger" })
     expect(target("comment", "COMMENT ON SCHEMA reports IS 'x'")).toEqual({
       schema: "reports",
       object: "reports",
@@ -108,10 +118,10 @@ describe("unitTarget", () => {
     expect(
       target(
         "trigger",
-        "CREATE TRIGGER t AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION app.f()",
-        "auth"
+        'CREATE TRIGGER t AFTER INSERT ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION app.f()',
+        "better_auth"
       )
-    ).toEqual({ schema: "auth", object: "users", kind: "table" })
+    ).toEqual({ schema: "better_auth", object: "user", kind: "table" })
   })
 
   it("publication membership targets the tables and schemas", () => {
@@ -130,7 +140,7 @@ describe("unitTarget", () => {
     expect(
       targets(
         "defaultPrivileges",
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA app, reports GRANT SELECT ON TABLES TO anon"
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA app, reports GRANT SELECT ON TABLES TO simetra_anon"
       )
     ).toEqual([
       { schema: "app", object: "app", kind: "schema" },
@@ -139,7 +149,7 @@ describe("unitTarget", () => {
     expect(
       targets(
         "defaultPrivileges",
-        "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO anon"
+        "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO simetra_anon"
       )
     ).toEqual([])
   })
@@ -149,7 +159,7 @@ describe("unitTarget", () => {
       expect(
         targets(
           "grant",
-          `GRANT SELECT ON ALL ${objects} IN SCHEMA simetra, app TO anon`,
+          `GRANT SELECT ON ALL ${objects} IN SCHEMA simetra, app TO simetra_anon`,
           "public"
         ),
         objects
@@ -206,65 +216,70 @@ describe("unitSubjectKeys", () => {
   it("a grant is named by action, roles and privileges, not by its objects", () => {
     const table = keys(
       "grant",
-      "GRANT SELECT, INSERT ON app.items TO authenticated, anon"
+      "GRANT SELECT, INSERT ON app.items TO simetra_user, simetra_anon"
     )
     expect(table).toEqual([
       {
         class: "grant",
         schema: "app",
         table: "items",
-        name: "grant:anon,authenticated:insert,select",
+        name: "grant:simetra_anon,simetra_user:insert,select",
       },
     ])
-    const column = keys("grant", "GRANT UPDATE (code) ON app.items TO anon")
+    const column = keys(
+      "grant",
+      "GRANT UPDATE (code) ON app.items TO simetra_anon"
+    )
     expect(column).toEqual([
       {
         class: "grant",
         schema: "app",
         table: "items",
-        name: "grant:anon:update(code)",
+        name: "grant:simetra_anon:update(code)",
       },
     ])
     // Два різні гранти на одну таблицю — різні ключі.
     expect(table[0]!.name).not.toBe(column[0]!.name)
-    expect(keys("grant", "REVOKE SELECT ON app.items FROM anon")).toEqual([
+    expect(
+      keys("grant", "REVOKE SELECT ON app.items FROM simetra_anon")
+    ).toEqual([
       {
         class: "grant",
         schema: "app",
         table: "items",
-        name: "revoke:anon:select",
+        name: "revoke:simetra_anon:select",
       },
     ])
   })
 
   it("an unqualified grant of the compiler takes the owner schema", () => {
     expect(
-      keys("grant", "GRANT SELECT ON items TO anon", "", "", "sales")
+      keys("grant", "GRANT SELECT ON items TO simetra_anon", "", "", "sales")
     ).toEqual([
       {
         class: "grant",
         schema: "sales",
         table: "items",
-        name: "grant:anon:select",
+        name: "grant:simetra_anon:select",
       },
     ])
   })
 
   it("a grant on two tables gives two keys", () => {
     expect(
-      keys("grant", "GRANT SELECT ON app.items, app.item_lines TO anon")
+      keys("grant", "GRANT SELECT ON app.items, app.item_lines TO simetra_anon")
     ).toEqual([
       {
         class: "grant",
         schema: "app",
         table: "items",
-        name: "grant:anon:select",
+        name: "grant:simetra_anon:select",
       },
       {
         class: "grant",
         schema: "app",
         table: "item_lines",
-        name: "grant:anon:select",
+        name: "grant:simetra_anon:select",
       },
     ])
   })

@@ -448,7 +448,11 @@ describe("stage 2: identity", () => {
               name: "org",
               physicalName: "org_id",
               root: {
-                external: { schema: "auth", table: "users", column: "id" },
+                external: {
+                  schema: "better_auth",
+                  table: "user",
+                  column: "id",
+                },
               },
               setFunction: { name: "org_ids" },
             },

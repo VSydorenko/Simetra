@@ -101,7 +101,13 @@ describe("prepareRead: register sources", () => {
       statementOf({
         register: STOCK,
         source: "movements",
-        orderBy: ["org", "item", "quantity", "lineNumber", "org"].map(term),
+        orderBy: [
+          "quantity",
+          "quantity",
+          "quantity",
+          "lineNumber",
+          "quantity",
+        ].map(term),
         limit: 5,
       })
     ).toHaveProperty("text")
@@ -109,13 +115,21 @@ describe("prepareRead: register sources", () => {
       statementOf({
         register: STOCK,
         source: "movements",
-        orderBy: ["org", "item", "quantity", "org", "item"].map(term),
+        orderBy: Array.from({ length: 5 }, () => "quantity").map(term),
         limit: 5,
       })
     ).toEqual(invalid("orderBy"))
   })
 
-  it("orderBy of a pair or of a column outside the source is refused", () => {
+  it("orderBy of a UUID, a pair or a column outside the source is refused", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: "movements",
+        orderBy: [{ attribute: "org", direction: "asc" }],
+        limit: 5,
+      })
+    ).toEqual(invalid("orderBy.0.attribute", "equality-only"))
     expect(
       statementOf({
         register: STOCK,
@@ -123,7 +137,7 @@ describe("prepareRead: register sources", () => {
         orderBy: [{ attribute: "recorder", direction: "asc" }],
         limit: 5,
       })
-    ).toEqual(invalid("orderBy.0.attribute"))
+    ).toEqual(invalid("orderBy.0.attribute", "equality-only"))
     expect(
       statementOf({
         register: STOCK,

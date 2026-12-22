@@ -685,6 +685,16 @@ describe("judgeCatalogCompatibility", () => {
       })),
     ],
     [
+      "another id of an attribute",
+      base,
+      withHeader("title", (a) => ({ ...a, id: OTHER_ID })),
+    ],
+    [
+      "another service mark of an attribute",
+      base,
+      withHeader("title", (a) => ({ ...a, service: true })),
+    ],
+    [
       "another saveMode of an object (T3 does not put it into SQL)",
       base,
       withObject((o) => ({

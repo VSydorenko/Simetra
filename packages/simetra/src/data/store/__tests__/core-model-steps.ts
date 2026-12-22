@@ -13,14 +13,16 @@ import {
   type RightsRow,
   type RightsSnapshot,
 } from "simetra/model"
+import type { CoreSession } from "../core"
 import { type ServerPort } from "../source"
 import {
   type CloseReason,
   type Key,
   type ObjectName,
   type ViewSpec,
+  type Writer,
 } from "../types"
-import { ORG, S, TASK, key, org, task } from "./core-support"
+import { ORG, S, TASK, key, org, rankAttribute, task } from "./core-support"
 import { type ArrivedRun, type ModelAttempt } from "./journal-model"
 
 export const T = "00000000-0000-4000-8000-0000000000b2"
@@ -29,8 +31,8 @@ export const KEYS = [key(1), key(2), key(3), key(4), key(5)]
 export const [K1, K2, K3, K4, K5] = KEYS as [Key, Key, Key, Key, Key]
 export const ORG_KEYS = [S, T]
 export const TITLES = ["a", "m", "t", "z"]
-// Значення переліку `status` задачі (поле сортування профілю ширини).
-export const STATUSES = [null, "Open", "Closed"] as const
+// Значення `rank` задачі (поле сортування профілю ширини).
+export const RANKS = [null, 2, 1] as const
 
 // Розкид перечитування після перемикання епохи — у межах кроків `time`.
 export const REVALIDATE_MS = 2_000
@@ -89,7 +91,7 @@ export const SPECS: readonly ViewSpec[] = [
   {
     kind: "full",
     object: TASK,
-    orderBy: [{ attribute: "status", direction: "asc" }],
+    orderBy: [{ attribute: "rank", direction: "asc" }],
   },
   {
     kind: "full",
@@ -101,11 +103,34 @@ export const SPECS: readonly ViewSpec[] = [
     object: TASK,
     where: { attribute: "title", op: "gte", value: "m" },
     orderBy: [
-      { attribute: "status", direction: "asc" },
+      { attribute: "rank", direction: "asc" },
       { attribute: "title", direction: "desc" },
     ],
   },
 ]
+/**
+ * Крок `markViews`: один вигляд береться з утриманих; неутриманий — порожньо,
+ * а не всі.
+ */
+export function markViewsStep(
+  core: CoreSession,
+  w: Writer,
+  s: Extract<Step, { t: "markViews" }>
+) {
+  const spec = SPECS[s.v]!
+  const view = core.activeViews(spec.object).find((v) => v.spec === spec)
+  if (s.one && view === undefined) return
+  // `needs` генератор тягне як і раніше (сиди й шляхи стабільні), але
+  // `needsRefresh: false` — мертва гілка продукту: жоден викликач ядра не
+  // знімає позначку без нового розміщення, і оракул розміщення хибно
+  // червонів би на недосяжному стані. Поле прибирає B3 (#799).
+  w.markViews(
+    spec.object,
+    { ...(s.needs ? { needsRefresh: true } : {}), hasNewRows: s.news },
+    s.one ? view : undefined
+  )
+}
+
 /** Вигляди старих профілів: хвіст `SPECS` — лише профіль ширини. */
 export const BASE_VIEWS = 13
 /** Вигляди прокрутки: списки й картки без `full` (він тримає все). */
@@ -116,7 +141,7 @@ export const WINDOWS = SPECS.flatMap((spec, v) =>
   spec.kind === "window" ? [v] : []
 )
 export const BASE_WINDOWS = WINDOWS.filter((v) => v < BASE_VIEWS)
-/** The `full` views of the width profile: tasks by `status`, organizations by `name`. */
+/** The `full` views of the width profile: tasks by `rank`, organizations by `name`. */
 export const STATUS_FULL = BASE_VIEWS
 export const ORG_FULL = BASE_VIEWS + 1
 /** The window of the width profile (sort fields and a filter). */
@@ -149,9 +174,17 @@ export const ORG_ENTRY: CatalogEntry = {
   ...org,
   attributes: [catalogEntryAttribute({ name: "name", column: "name" })],
 }
-export const OBJECTS: readonly CatalogEntry[] = [task, ORG_ENTRY]
+// Задача моделі замість переліку `status` має поле сортування `rank`:
+// перерахування не сортується.
+const TASK_ENTRY: CatalogEntry = {
+  ...task,
+  attributes: task.attributes.map((a) =>
+    a.name === "status" ? rankAttribute : a
+  ),
+}
+export const OBJECTS: readonly CatalogEntry[] = [TASK_ENTRY, ORG_ENTRY]
 export const RIGHTS_OBJECTS: readonly CatalogEntry[] = [
-  { ...task, rights: catalogRights() },
+  { ...TASK_ENTRY, rights: catalogRights() },
   { ...ORG_ENTRY, rights: catalogRights() },
 ]
 export const LABELS: Readonly<Record<ObjectName, string>> = {
@@ -271,7 +304,7 @@ export type Step =
   | { t: "visible"; v: number; on: boolean }
   | { t: "answer"; pick: number; how: How; at: number }
   | { t: "edit"; k: number; title: number }
-  // Профіль ширини: чужа зміна поля сортування нових виглядів — `status`
+  // Профіль ширини: чужа зміна поля сортування нових виглядів — `rank`
   // задачі чи `name` організації (`org`).
   | { t: "sortEdit"; org: boolean; k: number; value: number }
   | { t: "delete"; k: number }
