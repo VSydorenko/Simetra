@@ -38,7 +38,13 @@ import {
   sample,
   PREPARE,
 } from "./fixtures"
-import { HARNESS_EPOCH, session, setup, type Override } from "./harness"
+import {
+  HARNESS_EPOCH,
+  fieldSave,
+  session,
+  setup,
+  type Override,
+} from "./harness"
 import { fullSink, recordsOf } from "./diagnostics-support"
 import { handlerRecorder, viewKeeping } from "./handler-recorder"
 import {
@@ -1050,6 +1056,7 @@ describe("createDataHandler: steps 4–6", () => {
       ],
       epoch: HARNESS_EPOCH,
       reconciliation: [null],
+      previousVersions: [null],
     })
     expect(calls.run).toBe(1)
   })
@@ -1222,6 +1229,7 @@ describe("createDataHandler: steps 4–6", () => {
             changes: [],
             epoch: HARNESS_EPOCH,
             reconciliation: [],
+            previousVersions: [],
           }),
       },
       runOf(createClient),
@@ -1414,6 +1422,7 @@ describe("createDataHandler: steps 4–6", () => {
             changes: [],
             epoch: RUN_EPOCH,
             reconciliation: [null],
+            previousVersions: [null],
           }),
       }),
       { diagnostics: log.diagnostics }
@@ -1430,6 +1439,7 @@ describe("createDataHandler: steps 4–6", () => {
       changes: [],
       epoch: RUN_EPOCH,
       reconciliation: [null],
+      previousVersions: [null],
     })
     expect(log.causes()).toHaveLength(0)
   })
@@ -1674,12 +1684,21 @@ describe("expectedValues in wire form", () => {
   })
   const linkCore: Override = (text) =>
     text.includes("link_save")
-      ? { rows: [{ r: JSON.stringify({ id: ID, version: 3, code: "L" }) }] }
+      ? {
+          rows: [
+            {
+              r: fieldSave(
+                JSON.stringify({ id: ID, version: 8, code: "L" }),
+                7
+              ),
+            },
+          ],
+        }
       : undefined
 
   it("reaches the kernel as p_expected_values by physical columns", async () => {
     const { db, handle } = await harness(linkCore)
-    valueOf(
+    const value = valueOf(
       await handle(
         session,
         runOf(
@@ -1691,6 +1710,8 @@ describe("expectedValues in wire form", () => {
         HTTP
       )
     )
+    // Версія під замком ядра доходить до дроту, а не версія клієнта.
+    expect(value).toMatchObject({ previousVersions: [7] })
     expect(db.calls).toContainEqual({
       text: 'SELECT "public"."link_save"($1::jsonb, $2::bigint, $3::jsonb) AS r',
       params: [

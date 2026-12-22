@@ -277,15 +277,16 @@ not a side effect of a feature.
   isolating case", never "dead". A guard that lives in a trigger condition or
   a security boundary needs a DB case; a review by reading misses an inverted
   condition.
-- A red `run-tests unit --changed`: `run-tests` re-runs each failing file alone
+- A red `run-tests` run: it re-runs each failing file alone
   and prints the class; read the class, do not re-run by hand. A hash or snapshot
   mismatch is a real red. Pinned hashes and budgets (the model hash in
   `runtime-catalog.test.ts`, the digest in `custom-table-physics.test.ts`, the
   tool-list budgets) change in the same commit as the generated SQL that moves
   them; check them at the task base with
   `run-tests unit --filter <file> --at <base>`.
-- Before a push, run what `run-tests unit --changed` does not select and what
-  otherwise fails only in CI:
+- Locally run only `--filter <file>` for the files you change; the full levels
+  and `--changed` run in GitHub CI on a draft PR. Before a push, also run these
+  guards, which otherwise fail only in CI:
   - a guard that reads sources as files is outside the import graph:
     `run-tests unit --package simetra --filter guard`, and
     `run-tests unit --filter core-error-source` for a new code or refusal

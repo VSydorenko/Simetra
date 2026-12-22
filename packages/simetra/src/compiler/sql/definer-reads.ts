@@ -1,5 +1,6 @@
 import {
   PROVIDER_API_ROLES,
+  PROVIDER_OWNER_ROLES,
   type GrantPurpose,
   type PhysicalSnapshot,
   type Project,
@@ -65,7 +66,8 @@ export type DefinerReadsForm = "function" | "view" | "materializedView"
  * ранній блок (`docs/architecture/application-sql.md`
  * «Дозволені оператори тіла»).
  *
- * Функція з `SECURITY DEFINER`, яку може виконати роль API чи роль команд,
+ * Функція з `SECURITY DEFINER`, яку може виконати роль API, роль команд чи
+ * поіменно названа роль, що не є ні зовнішньою, ні власником,
  * мусить сама перевіряти викликача, і назвати перевірку має декларація
  * (платформна спека §6.7, спека декларацій функцій §5.1). Недекларована така
  * функція в будь-якій одиниці SQL застосунку, борг включно, — помилка
@@ -99,7 +101,7 @@ export function checkDefinerReads(
       functionIdentity(s.function.schema, s.function.name, [])
     )
   )
-  const absorbed = new Set(policies.refused)
+  const absorbed = new Set(policies.refused.map((r) => r.identity))
   const modules = closedModuleOwners(objects)
   const declarations = new Map(declared.map((d) => [d.unit, d.declaration]))
   const grants = grantFacts(units, parse)
@@ -117,7 +119,9 @@ export function checkDefinerReads(
       if (!declaration.callers.some((c) => ON_BEHALF_OF_USER.has(c))) continue
       privileged = [
         ...declaration.callers.map(grantRole),
-        ...externalGrantees(targetOf(unit), "execute", grants, adp),
+        ...namedGrantees(targetOf(unit), "execute", grants, adp).filter(
+          isExternalRole
+        ),
       ]
     } else {
       if (
@@ -127,18 +131,29 @@ export function checkDefinerReads(
       )
         continue
       const privilege = form === "function" ? "execute" : "select"
+      const named = namedGrantees(targetOf(unit), privilege, grants, adp)
+      const external = named.filter(isExternalRole)
+      // Роль платформи поза призначеннями, роль провайдера чи передвизначена
+      // роль оголошенням не є, тож definer-функція без перевірки викликача
+      // відкрита їй так само, як і ролі API
       privileged = privilegedRoles(
         targetOf(unit),
         privilege,
         grants,
         [
-          ...apiRoles,
-          ...(form === "function" && commandRole !== null ? [commandRole] : []),
+          ...new Set([
+            ...apiRoles,
+            ...(form === "function"
+              ? [
+                  ...(commandRole === null ? [] : [commandRole]),
+                  ...named.filter((role) => !isExternalRole(role)),
+                ]
+              : []),
+          ]),
         ],
         adp
       )
       const unchecked = privileged.some((role) => role !== PUBLIC)
-      const external = externalGrantees(targetOf(unit), privilege, grants, adp)
       if (!unchecked && external.length === 0) continue
       if (form !== "function" || !unchecked)
         privileged = [...privileged, ...external]
@@ -193,10 +208,10 @@ export function checkDefinerReads(
 }
 
 /**
- * Зовнішні ролі, яких на цю ціль називає дослівний грант чи, для `SELECT`,
- * типові привілеї: кандидати, право яких судить `privilegedRoles`.
+ * Ролі, яких на цю ціль називає дослівний грант чи, для `SELECT`, типові
+ * привілеї, крім власника: кандидати, право яких судить `privilegedRoles`.
  */
-function externalGrantees(
+function namedGrantees(
   target: PrivilegeTarget,
   privilege: "execute" | "select",
   grants: readonly GrantFact[],
@@ -212,7 +227,9 @@ function externalGrantees(
           .flatMap((f) => f.grantees)
       : []),
   ]
-  return [...new Set(named)].filter(isExternalRole).sort(compareStrings)
+  return [...new Set(named)]
+    .filter((role) => role !== PUBLIC && role !== PROVIDER_OWNER_ROLES)
+    .sort(compareStrings)
 }
 
 /**
