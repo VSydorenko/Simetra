@@ -14,6 +14,40 @@ function codes(result: CompileResult): [string, string, string][] {
   return result.diagnostics.map((d) => [d.code, d.file, d.pointer])
 }
 
+describe("project sort language", () => {
+  it.each(["uk", "en-US", "uk-PL", "zh-Hant", "tr"])(
+    "%s is accepted and kept verbatim",
+    async (sortLanguage) => {
+      const result = await compileWith({
+        "project.meta.json": project({ sortLanguage }),
+      })
+      expect(result.diagnostics).toEqual([])
+      expect(result.model?.project.sortLanguage).toBe(sortLanguage)
+    }
+  )
+
+  // `iw` і `xx` мають правильну форму: перше Postgres записав би як `he`,
+  // другої мови не знає ніхто
+  it.each([
+    ["en-us", {}],
+    ["", {}],
+    ["xx", {}],
+    ["uk-u-co-phonebk", {}],
+    ["iw", { expected: "he" }],
+  ])("refuses %j", async (sortLanguage, form) => {
+    const result = await compileWith({
+      "project.meta.json": project({ sortLanguage }),
+    })
+    expect(codes(result)).toEqual([
+      ["project.sort-language-invalid", "project.meta.json", "/sortLanguage"],
+    ])
+    expect(result.diagnostics[0]!.params).toEqual({
+      field: "sortLanguage",
+      ...form,
+    })
+  })
+})
+
 describe("project timezone", () => {
   it("unknown timezone", async () => {
     for (const timezone of ["Mars/Olympus", "+05:00", "Etc/GMT+5:30"]) {

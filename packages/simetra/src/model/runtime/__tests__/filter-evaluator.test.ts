@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { CommandFailure } from "../errors"
 import {
   compareRows,
@@ -18,7 +18,7 @@ import {
 } from "./filter-fixture"
 
 const info = fieldInfoOf(filterObject)
-const collator = filterCollator()
+const collator = filterCollator("en-US")
 
 /** Номери рядків фікстури, які пропускає фільтр. */
 const selected = (
@@ -329,5 +329,32 @@ describe("the filter limits", () => {
       path: "where",
       pathKind: "structural",
     })
+  })
+})
+
+describe("filterCollator", () => {
+  // Chromium не має колатора для `az` і бере мову браузера; згортати регістр
+  // мовою `az` він уміє. Node має всі колатори, тож підміна грає браузер.
+  it("folds case by the sort language even where the runtime has no collator for it", () => {
+    const Collator = Intl.Collator
+    const spy = vi.spyOn(Intl, "Collator").mockImplementation(function () {
+      return new Collator("en-US")
+    } as unknown as typeof Intl.Collator)
+    try {
+      const names = ["ISTANBUL", "İSTANBUL", "istanbul", "ısı"]
+      const matched = (value: string) =>
+        names.filter((name) =>
+          compileFilter(
+            { attribute: "name", op: "contains", value },
+            info,
+            filterCollator("az")
+          )({ name })
+        )
+      expect(matched("is")).toEqual(["İSTANBUL", "istanbul"])
+      expect(matched("IS")).toEqual(["ISTANBUL", "ısı"])
+      expect(spy).toHaveBeenCalledWith("az")
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

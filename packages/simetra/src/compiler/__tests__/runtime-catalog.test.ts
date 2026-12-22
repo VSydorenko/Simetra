@@ -1630,6 +1630,22 @@ describe("buildRuntimeCatalog: rights snapshot fields", () => {
     expect(withFlag(false)).not.toHaveProperty("selfSignUp")
   })
 
+  it("carries the sort language of the project into both catalogs", () => {
+    const languages = (sortLanguage?: string) => {
+      const changed = {
+        ...model,
+        project: { ...model.project, sortLanguage },
+      }
+      const runtime = buildRuntimeCatalog(changed)
+      return [
+        runtime.sortLanguage,
+        buildClientCatalog(runtime, changed).sortLanguage,
+      ]
+    }
+    expect(languages("uk")).toEqual(["uk", "uk"])
+    expect(languages()).toEqual(["en-US", "en-US"])
+  })
+
   it("rightsSnapshot is set when the project has rights functions", () => {
     expect(hasRightsFunctions(model.contracts)).toBe(true)
     expect(catalog.rightsSnapshot).toBe(true)

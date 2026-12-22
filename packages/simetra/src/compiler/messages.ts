@@ -1440,6 +1440,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Платформа працює лише на postgres, тож проєкт не обирає провайдера бази. Видаліть увесь об\'єкт "database" з project.meta.json.',
     },
   },
+  "project.sort-language-invalid": {
+    en: () =>
+      "sortLanguage is not a canonical language code with a known sort order",
+    uk: () =>
+      "sortLanguage — не канонічний код мови з відомим порядком сортування",
+    hint: {
+      en: (p) =>
+        `sortLanguage is a BCP 47 code "language[-Script][-REGION]" by which the database and the client sort text. ${
+          p.expected === undefined
+            ? 'Write a code such as "uk" or "en-US", or remove the field to use "en-US".'
+            : `Write "${p.expected}" instead.`
+        }`,
+      uk: (p) =>
+        `sortLanguage — код BCP 47 «мова[-Script][-REGION]», за яким база й клієнт сортують текст. ${
+          p.expected === undefined
+            ? 'Вкажіть код на зразок "uk" чи "en-US" або приберіть поле, щоб узяти "en-US".'
+            : `Вкажіть натомість "${p.expected}".`
+        }`,
+    },
+  },
   "scope.not-allowed": {
     en: () => 'Enumeration scope can only be "none"',
     uk: () => 'Скоуп переліку може бути лише "none"',
@@ -6065,6 +6085,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: `План не записано. Керовані об'єкти належать ролі, що застосовує: інший власник може обходити захист рядків, а об'єкт, який план знімає чи змінює, потребує власника, чиї привілеї має роль застосування (членство WITH INHERIT TRUE). ${OWNER_RECIPE.uk} й сплануйте знову.`,
     },
   },
+  "plan.database-locale": {
+    en: (p) =>
+      `The database ${p.database} has the collation ${p.actual}, but the project sorts by ${p.expected}: rows would sort differently in the database and in the client`,
+    uk: (p) =>
+      `База ${p.database} має колляцію ${p.actual}, а проєкт сортує за ${p.expected}: рядки сортувалися б у базі й на клієнті по-різному`,
+    hint: {
+      en: (p) =>
+        `Nothing was planned. The collation of a database cannot be altered. ${
+          p.databaseLanguage === undefined
+            ? "Move the data"
+            : `Set sortLanguage in project.meta.json to "${p.databaseLanguage}", or move the data`
+        }: as a superuser dump the database (\`pg_dump\`) and drop it, drop the template too (\`ALTER DATABASE simetra_template IS_TEMPLATE false\`, then \`DROP DATABASE simetra_template WITH (FORCE)\`), run \`simetra roles\` (it creates both with the language of the project) and restore the dump.`,
+      uk: (p) =>
+        `Нічого не сплановано. Колляцію бази не змінити. ${
+          p.databaseLanguage === undefined
+            ? "Перенесіть дані"
+            : `Вкажіть у sortLanguage файлу project.meta.json "${p.databaseLanguage}" або перенесіть дані`
+        }: від суперкористувача зніміть дамп бази (\`pg_dump\`) і видаліть її, видаліть і шаблон (\`ALTER DATABASE simetra_template IS_TEMPLATE false\`, потім \`DROP DATABASE simetra_template WITH (FORCE)\`), запустіть \`simetra roles\` (він створить обидві з мовою проєкту) і відновіть дамп.`,
+    },
+  },
   "plan.platform-role-missing": {
     en: (p) =>
       `The platform role ${p.role} that the generated SQL grants to does not exist on the ${p.server} server`,
@@ -6804,18 +6844,28 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "roles.database-locale": {
     en: (p) =>
-      `The database ${p.database} has the collation ${p.actual}, not ${p.expected}: the client filter compares text with the ${p.expected} collation, so rows would sort differently in the database and in the client`,
+      `The database ${p.database} has the collation ${p.actual}, not ${p.expected}: sortLanguage of project.meta.json sets the collation, and the client compares text by it, so rows would sort differently in the database and in the client`,
     uk: (p) =>
-      `База ${p.database} має колляцію ${p.actual}, а не ${p.expected}: фільтр на клієнті порівнює текст колляцією ${p.expected}, тож рядки сортувалися б у базі й на клієнті по-різному`,
+      `База ${p.database} має колляцію ${p.actual}, а не ${p.expected}: колляцію задає sortLanguage у project.meta.json, і клієнт порівнює текст нею, тож рядки сортувалися б у базі й на клієнті по-різному`,
     hint: {
       en: (p) =>
         p.kind === "template"
-          ? "Nothing was changed. The collation of a database cannot be altered, and `simetra roles` never drops a database. As a superuser drop the template (`ALTER DATABASE … IS_TEMPLATE false`, then `DROP DATABASE … WITH (FORCE)`) and run `simetra roles` again: it recreates the template from template0 with the expected collation."
-          : "Nothing was changed. The collation of a database cannot be altered, and `simetra roles` never drops a database. As a superuser dump the database (`pg_dump`), drop it, run `simetra roles` again (it creates the database from template0 with the expected collation), then restore the dump into it.",
+          ? "Nothing was changed. The collation of a database cannot be altered, and `simetra roles` never drops a database. If the cluster belongs to another project, use a separate cluster: one cluster serves one application. Otherwise, as a superuser drop the template (`ALTER DATABASE … IS_TEMPLATE false`, then `DROP DATABASE … WITH (FORCE)`) and run `simetra roles` again: it recreates the template from template0 with the expected collation."
+          : `Nothing was changed. The collation of a database cannot be altered, and \`simetra roles\` never drops a database. ${p.databaseLanguage === undefined ? "As" : `Set sortLanguage to "${p.databaseLanguage}", or as`} a superuser dump the database (\`pg_dump\`), drop it, run \`simetra roles\` again (it creates the database from template0 with the expected collation), then restore the dump into it.`,
       uk: (p) =>
         p.kind === "template"
-          ? "Нічого не змінено. Колляцію бази не змінити, а `simetra roles` ніколи не видаляє базу. Від суперкористувача видаліть шаблон (`ALTER DATABASE … IS_TEMPLATE false`, потім `DROP DATABASE … WITH (FORCE)`) і запустіть `simetra roles` знову: він створить шаблон із template0 з потрібною колляцією."
-          : "Нічого не змінено. Колляцію бази не змінити, а `simetra roles` ніколи не видаляє базу. Від суперкористувача зніміть дамп бази (`pg_dump`), видаліть її, запустіть `simetra roles` знову (він створить базу з template0 з потрібною колляцією), потім відновіть у неї дамп.",
+          ? "Нічого не змінено. Колляцію бази не змінити, а `simetra roles` ніколи не видаляє базу. Якщо кластер належить іншому проєкту, візьміть окремий: один кластер обслуговує один застосунок. Інакше від суперкористувача видаліть шаблон (`ALTER DATABASE … IS_TEMPLATE false`, потім `DROP DATABASE … WITH (FORCE)`) і запустіть `simetra roles` знову: він створить шаблон із template0 з потрібною колляцією."
+          : `Нічого не змінено. Колляцію бази не змінити, а \`simetra roles\` ніколи не видаляє базу. ${p.databaseLanguage === undefined ? "Від" : `Вкажіть у sortLanguage "${p.databaseLanguage}" або від`} суперкористувача зніміть дамп бази (\`pg_dump\`), видаліть її, запустіть \`simetra roles\` знову (він створить базу з template0 з потрібною колляцією), потім відновіть у неї дамп.`,
+    },
+  },
+  "roles.sort-language-unavailable": {
+    en: (p) =>
+      `The server has no ICU collation for the sort language ${p.language}: a database created with it would sort by another language`,
+    uk: (p) =>
+      `На сервері немає колляції ICU для мови сортування ${p.language}: створена з нею база сортувала б за іншою мовою`,
+    hint: {
+      en: "Nothing was written. sortLanguage in project.meta.json must be a language the server knows exactly: pick one from `SELECT colllocale FROM pg_collation WHERE collprovider = 'i'` (often the code without its region) that `Intl.Collator.supportedLocalesOf` of Node returns too, then run `simetra roles` again.",
+      uk: "Нічого не записано. sortLanguage у project.meta.json мусить бути мовою, яку сервер знає точно: виберіть її з `SELECT colllocale FROM pg_collation WHERE collprovider = 'i'` (часто це код без регіону), яку повертає й `Intl.Collator.supportedLocalesOf` у Node, і запустіть `simetra roles` знову.",
     },
   },
   "roles.shared-cluster": {

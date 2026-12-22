@@ -404,6 +404,7 @@ describe("window", () => {
     }
     const core = createCore({
       subject: "u1",
+      sortLanguage: "en-US",
       source: createCoreSource(
         () => adapter,
         fake.index,

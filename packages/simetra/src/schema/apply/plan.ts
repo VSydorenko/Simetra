@@ -22,6 +22,7 @@ import {
   PROVIDER_LOGIN_ROLES,
   PROVIDER_SCHEMAS,
   quoteIdent,
+  sortLanguageOf,
   type CatalogModel,
   type PhysicalTable,
   type RuntimeCatalog,
@@ -177,6 +178,7 @@ import {
   type WritePath,
 } from "./promotion"
 import { readSessionSearchPath } from "./settings"
+import { currentDatabaseLocaleRefusal } from "./postgres-cluster"
 import { readServerFacts, serverVersionRefusal } from "./server"
 import {
   appliedCatalog,
@@ -931,6 +933,12 @@ export async function buildPlan(
       const ownerGate = await checkOwnerAttributes(tx)
       if (ownerGate !== undefined)
         return { ok: false as const, unsupported: ownerGate }
+      const localeGate = await currentDatabaseLocaleRefusal(
+        tx,
+        sortLanguageOf(model.project)
+      )
+      if (localeGate !== undefined)
+        return { ok: false as const, unsupported: localeGate }
       // Тригерам провізії потрібні таблиця ідентичності й `TRIGGER`
       // на неї — відмова з порадою до будь-якого кроку, а не сира помилка
       // тіні чи застосування. Лише коли бажаний стан ці тригери має

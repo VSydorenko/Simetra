@@ -299,6 +299,7 @@ describe("the issue phase", () => {
 describe("the issue row through the data handler", () => {
   const catalog = runtimeCatalogSchema.parse({
     format: 1,
+    sortLanguage: "en-US",
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",

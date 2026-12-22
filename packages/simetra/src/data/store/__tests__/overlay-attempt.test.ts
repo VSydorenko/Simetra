@@ -807,6 +807,7 @@ describe("a confirmed row is the only stored base (client-write.md «Дельт�
     )
     const core = createCore({
       subject: "u1",
+      sortLanguage: "en-US",
       source,
       index: fake.index,
       log: () => {},

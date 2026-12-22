@@ -207,6 +207,7 @@ export function kitchenSink(): Map<string, string> {
     defaultSchema: "public",
     naming: { attributeCase: "camelCase" },
     timezone: "Europe/Kyiv",
+    sortLanguage: "uk",
     selfSignUp: true,
     // Оголошені імена клієнтського коду: обробник, вид списку, сторінка.
     interface: {

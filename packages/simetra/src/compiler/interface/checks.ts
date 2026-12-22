@@ -3,6 +3,7 @@ import {
   isStandardCommandId,
   KIND_REGISTRY,
   standardCommandId,
+  filterCollator,
   type CatalogEntry,
   type Presentation,
   type Project,
@@ -209,6 +210,7 @@ export function interfaceDiagnostics(
 ): Diagnostic[] {
   const entries = new Map(runtime.objects.map((o) => [o.id, o]))
   const incoming = incomingReferences(model, runtime.objects)
+  const collator = filterCollator(runtime.sortLanguage)
   return [
     ...model.objects.flatMap((object) => {
       const entry = entries.get(object.id)
@@ -216,7 +218,7 @@ export function interfaceDiagnostics(
         ...objectDiagnostics(model.project, object, entry),
         ...formDiagnostics(model, object, entry),
         ...relatedListDiagnostics(model, object, entry, incoming),
-        ...conditionDiagnostics(object, entry),
+        ...conditionDiagnostics(object, entry, collator),
       ]
     }),
     ...interfaceDeclarationsOf(model.objects, "component").flatMap((object) =>

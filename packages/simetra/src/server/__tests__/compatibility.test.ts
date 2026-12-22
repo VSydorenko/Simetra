@@ -13,6 +13,7 @@ import { REGISTER_ID, registerCatalog } from "./register-fixtures"
 
 const catalog = runtimeCatalogSchema.parse({
   format: 1,
+  sortLanguage: "en-US",
   platformVersion: "0.0.0-test",
   scopeKinds: false,
   snapshotHash: "hash-1",

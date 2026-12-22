@@ -175,6 +175,7 @@ describe("RichText in reads", () => {
     const NOTE = { kind: "Catalog" as const, name: "Note" }
     const on = runtimeCatalogSchema.parse({
       format: 1,
+      sortLanguage: "en-US",
       platformVersion: "0.0.0-test",
       scopeKinds: false,
       snapshotHash: "hash-1",

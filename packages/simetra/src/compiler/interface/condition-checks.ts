@@ -6,12 +6,12 @@ import {
   compileFilter,
   conditionLeaves,
   fieldInfoOf,
-  filterCollator,
   filterOperatorAllowed,
   formElements,
   type CommandError,
   type FieldDescriptor,
   type FieldInfo,
+  type FilterCollator,
   type ListDeclaration,
   type Presentation,
   type RuntimeObject,
@@ -67,6 +67,7 @@ function valueForm(field: FieldDescriptor): Record<string, string> {
 function conditionProblems(
   object: SourceObject,
   fields: FieldInfo,
+  collator: FilterCollator,
   tree: VisibleWhen,
   pointer: string
 ): Diagnostic[] {
@@ -76,7 +77,7 @@ function conditionProblems(
     // Обчислювач розбирає лист суворою схемою, тож дістає лише поля контракту.
     const { attribute, op, value } = leaf
     const refusal = refusalOf(() =>
-      compileFilter({ attribute, op, value }, fields, filterCollator())
+      compileFilter({ attribute, op, value }, fields, collator)
     )
     if (refusal === undefined) return []
     const field = fieldOf(fields, leaf.attribute)
@@ -124,11 +125,12 @@ function sortProblems(
   object: SourceObject,
   entry: RuntimeObject,
   fields: FieldInfo,
+  collator: FilterCollator,
   sort: Sort,
   pointer: string
 ): Diagnostic[] {
   const refusal = refusalOf(() =>
-    compareRows(sort, fields, entry.keyName, filterCollator())
+    compareRows(sort, fields, entry.keyName, collator)
   )
   if (refusal === undefined) return []
   const names = { kind: object.kind, object: object.name }
@@ -189,7 +191,8 @@ function groupProblems(
 /** Діагностики `visibleWhen`, фільтрів варіантів, сортування й групування. */
 export function conditionDiagnostics(
   object: SourceObject,
-  entry: RuntimeObject | undefined
+  entry: RuntimeObject | undefined,
+  collator: FilterCollator
 ): Diagnostic[] {
   const presentation = (object.data as { presentation?: Presentation })
     .presentation
@@ -202,6 +205,7 @@ export function conditionDiagnostics(
       : conditionProblems(
           object,
           fields,
+          collator,
           element.visibleWhen,
           `${pointer}/visibleWhen`
         )
@@ -210,7 +214,14 @@ export function conditionDiagnostics(
   const listBody = (body: ListBody, at: string) => {
     if (body.sort !== undefined) {
       found.push(
-        ...sortProblems(object, entry, fields, body.sort, `${at}/sort`)
+        ...sortProblems(
+          object,
+          entry,
+          fields,
+          collator,
+          body.sort,
+          `${at}/sort`
+        )
       )
     }
     if (body.groupBy !== undefined) {
@@ -227,7 +238,13 @@ export function conditionDiagnostics(
     listBody(variant, at)
     if (variant.filter !== undefined) {
       found.push(
-        ...conditionProblems(object, fields, variant.filter, `${at}/filter`)
+        ...conditionProblems(
+          object,
+          fields,
+          collator,
+          variant.filter,
+          `${at}/filter`
+        )
       )
     }
   })

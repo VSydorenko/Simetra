@@ -602,6 +602,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       ...(options.visible === undefined ? {} : { visible: options.visible }),
       log,
       snapshotHash: catalog.snapshotHash,
+      sortLanguage: catalog.sortLanguage,
       rightsSnapshot: catalog.rightsSnapshot === true,
       ...(signalTransport === undefined ? {} : { signals: signalTransport }),
       // Інший користувач у відповіді `rights` (спека ядра §6) — той самий шлях, що й

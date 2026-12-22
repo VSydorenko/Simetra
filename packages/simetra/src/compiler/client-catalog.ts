@@ -123,6 +123,7 @@ export function buildClientCatalog(
   return clientCatalogSchema.parse({
     format: runtime.format,
     snapshotHash: runtime.snapshotHash,
+    sortLanguage: runtime.sortLanguage,
     ...present("rightsSnapshot", runtime.rightsSnapshot),
     ...present("invitations", runtime.invitations),
     ...present("adoptedFacts", runtime.adoptedFacts),

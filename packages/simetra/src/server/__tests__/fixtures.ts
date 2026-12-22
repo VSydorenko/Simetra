@@ -237,6 +237,7 @@ export const roleAssignment = commandObject({
 
 export const catalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   format: 1,
+  sortLanguage: "en-US",
   platformVersion: "0.0.0-test",
   scopeKinds: false,
   snapshotHash: "hash-1",

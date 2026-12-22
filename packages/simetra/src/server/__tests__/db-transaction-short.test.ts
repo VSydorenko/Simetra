@@ -37,6 +37,7 @@ afterEach(() => {
 const DOC_ID = "00000000-0000-4000-8000-0000000000d0"
 const storageCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   format: 1,
+  sortLanguage: "en-US",
   platformVersion: "0.0.0-test",
   scopeKinds: false,
   snapshotHash: "hash-1",

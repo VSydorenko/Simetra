@@ -269,6 +269,7 @@ export {
 export {
   BUILT_IN_LIST_VIEW,
   projectSchema,
+  sortLanguageOf,
   COMMAND_SETTING,
   NUMBER_PREFIX_SETTING,
   TOUCHED_KEYS_SETTING,

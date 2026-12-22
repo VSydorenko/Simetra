@@ -5,6 +5,7 @@
  * повідомлення. Нові коди дописують задачі, що додають перевірки.
  */
 export const SCHEMA_RULES = [
+  "project.sort-language-invalid",
   "type.length-required",
   "type.length-not-allowed",
   "type.precision-not-allowed",

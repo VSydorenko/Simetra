@@ -25,7 +25,10 @@ export const TEST_LOGIN_PASSWORD = "simetra-test-login"
  * сценарій не стикається з іншим. Схема й таблиця ідентичності — профілю: вони
  * живуть у тегованій базі, тож тег їм не потрібен.
  */
-export function taggedClusterSet(label: string): PostgresClusterSet {
+export function taggedClusterSet(
+  label: string,
+  sortLanguage = "en-US"
+): PostgresClusterSet {
   const command = testRoleName(`${label}_cmd`)
   const consumer = testRoleName(`${label}_sgc`)
   const user = testRoleName(`${label}_usr`)
@@ -50,6 +53,7 @@ export function taggedClusterSet(label: string): PostgresClusterSet {
     },
     template: testDatabaseName(`${label}_tpl`),
     database: testDatabaseName(label),
+    sortLanguage,
     identity: PROVIDER_IDENTITY_SOURCES.table,
   }
 }

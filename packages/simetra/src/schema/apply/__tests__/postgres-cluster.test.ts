@@ -28,10 +28,7 @@ import {
   type ExtensionsSchemaFacts,
   type TemplateRow,
 } from "../postgres-cluster"
-import {
-  PROVIDER_DATABASE_LOCALES,
-  PROVIDER_SHADOW_TEMPLATES,
-} from "../../engine/provider/presets"
+import { PROVIDER_SHADOW_TEMPLATES } from "../../engine/provider/presets"
 import { CLUSTER_ADVISORY_LOCK } from "../execute"
 import {
   CLUSTER_TRANSACTION_PRELUDE,
@@ -91,13 +88,14 @@ const member = (role: string): PlatformRoleRow["members"][number] => ({
 describe("postgresClusterSet", () => {
   it("takes every name from the T0/T2 data of the postgres profile", () => {
     const api = PROVIDER_API_ROLES
-    expect(postgresClusterSet("app")).toEqual({
+    expect(postgresClusterSet("app", "uk")).toEqual({
       owner: PROVIDER_OWNER_ROLES,
       roles: platformRoleSet(),
       request: [api.user, api.anonymous],
       auth: PROVIDER_LOGIN_ROLES[0],
       template: PROVIDER_SHADOW_TEMPLATES,
       database: "app",
+      sortLanguage: "uk",
       identity: PROVIDER_IDENTITY_SOURCES.table,
     })
   })
@@ -398,7 +396,8 @@ describe("templateState", () => {
 function trapPort(
   answers: (sql: string) => Record<string, unknown>[],
   version = { num: 170000, version: "17.0" },
-  available = true
+  available = true,
+  language = true
 ) {
   const calls: {
     kind: "transaction" | "statement"
@@ -420,6 +419,8 @@ function trapPort(
           call.sql.push(sql)
           if (sql.includes("server_version_num")) return [version]
           if (sql.includes("pg_available_extensions")) return [{ available }]
+          if (sql.includes("pg_catalog.pg_collation"))
+            return [{ available: language }]
           return answers(sql)
         }) as never,
         extract: () => Promise.reject(new Error("no extract")),
@@ -438,7 +439,7 @@ const conns = {
   template: { url: "template" },
 }
 
-const set: PostgresClusterSet = postgresClusterSet("app")
+const set: PostgresClusterSet = postgresClusterSet("app", "en-US")
 const allRoleNames = [
   set.owner,
   set.auth,
@@ -469,7 +470,7 @@ describe("databaseLocaleViolation", () => {
       "icu en-US with ICU rules",
     ],
   ] as const)("%s", (_title, found, expected) => {
-    expect(databaseLocaleViolation(found)).toBe(expected)
+    expect(databaseLocaleViolation(found, "en-US")).toBe(expected)
   })
 })
 
@@ -488,15 +489,17 @@ const databaseRow = (
 })
 
 describe("ensurePostgresCluster", () => {
-  it("creates the target database and the template from template0 with the ICU locale of the profile", async () => {
+  it("creates the target database and the template from template0 with the sort language of the project", async () => {
     const { dbs, calls } = trapPort((sql) =>
       sql.includes("session_user") ? [{ ok: true, database: "x" }] : []
     )
-    const result = await ensurePostgresCluster(dbs, conns, set)
+    const result = await ensurePostgresCluster(dbs, conns, {
+      ...set,
+      sortLanguage: "uk",
+    })
     expect(result).toMatchObject({ ok: true })
-    const { provider, locale } = PROVIDER_DATABASE_LOCALES
     const q = quoteIdent
-    const options = `TEMPLATE ${q("template0")} LOCALE_PROVIDER ${provider} ICU_LOCALE '${locale}'`
+    const options = `TEMPLATE ${q("template0")} LOCALE_PROVIDER icu ICU_LOCALE 'uk'`
     expect(
       calls
         .filter((c) => c.kind === "statement")
@@ -535,11 +538,97 @@ describe("ensurePostgresCluster", () => {
         error: [
           {
             code: "roles.database-locale",
-            params: { database: name, kind, actual: "libc en_US.utf8" },
+            params: {
+              database: name,
+              kind,
+              expected: "icu en-US",
+              actual: "libc en_US.utf8",
+            },
           },
         ],
       })
+      // Поради змінити `sortLanguage` немає: з libc не збіжиться жодна мова
+      expect(result.ok ? {} : result.error[0]?.params).not.toHaveProperty(
+        "databaseLanguage"
+      )
       // Жодного запису: лише транзакції з відкатом, жодного оператора
+      expect(calls.filter((c) => c.kind === "statement")).toEqual([])
+      expect(calls.filter((c) => c.end === "commit")).toEqual([])
+    }
+  )
+
+  it.each([
+    ["uk", "en-US"],
+    ["en-US", "uk"],
+  ])(
+    "refuses a database that sorts by %s for a project that sorts by %s",
+    async (found, sortLanguage) => {
+      const { dbs, calls } = trapPort((sql) => {
+        if (sql.includes("session_user")) return [{ ok: true, database: "x" }]
+        if (sql.includes("FROM pg_catalog.pg_database d JOIN"))
+          return [
+            databaseRow(set.database, { locale: found, owner: set.owner }),
+            databaseRow(set.template, {
+              locale: found,
+              isTemplate: true,
+              allowConnections: false,
+            }),
+          ]
+        return []
+      })
+      const params = {
+        expected: `icu ${sortLanguage}`,
+        actual: `icu ${found}`,
+        databaseLanguage: found,
+      }
+      expect(
+        await ensurePostgresCluster(dbs, conns, { ...set, sortLanguage })
+      ).toMatchObject({
+        ok: false,
+        error: [
+          {
+            code: "roles.database-locale",
+            params: { database: set.database, kind: "database", ...params },
+          },
+          {
+            code: "roles.database-locale",
+            params: { database: set.template, kind: "template", ...params },
+          },
+        ],
+      })
+      expect(calls.filter((c) => c.kind === "statement")).toEqual([])
+      expect(calls.filter((c) => c.end === "commit")).toEqual([])
+    }
+  )
+
+  // Створити треба ціль чи лише шаблон: `CREATE DATABASE` невідому мову тільки
+  // попередив би
+  it.each([
+    ["neither database exists", undefined],
+    ["only the template is absent", set.database],
+    ["only the target is absent", set.template],
+  ])(
+    "refuses a sort language the server does not know when %s",
+    async (_title, present) => {
+      const existing = presentCluster()
+      const { dbs, calls } = trapPort(
+        (sql) =>
+          sql.includes("FROM pg_catalog.pg_database d JOIN")
+            ? existing(sql).filter((row) => row.name === present)
+            : existing(sql),
+        undefined,
+        true,
+        false
+      )
+      expect(await ensurePostgresCluster(dbs, conns, set)).toMatchObject({
+        ok: false,
+        error: [
+          {
+            code: "roles.sort-language-unavailable",
+            params: { language: "en-US" },
+          },
+        ],
+      })
       expect(calls.filter((c) => c.kind === "statement")).toEqual([])
       expect(calls.filter((c) => c.end === "commit")).toEqual([])
     }

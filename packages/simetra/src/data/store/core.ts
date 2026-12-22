@@ -816,6 +816,8 @@ export function createCore(options: {
   /** The list strategy by object id; an object not named is `window`. */
   residency?: ReadonlyMap<string, "full" | "window">
   log?: (e: CoreLogEntry) => void
+  /** The `sortLanguage` of the client catalog: the order of the database. */
+  sortLanguage: string
   /** The `snapshotHash` of the client catalog: the first hash to compare with. */
   snapshotHash?: string
   /** Host callback: once per object, on its transition to stale-client. */
@@ -1873,9 +1875,8 @@ export function createCore(options: {
     },
   }
 
-  // Один збирач фільтрів на рантайм: реєстр і приймач сигналів ділять кеш
-  // скомпільованих фільтрів (він ключується за ідентичністю збирача).
-  const collator = filterCollator()
+  // Один колатор на рантайм: його побудова дорога, а мова в усіх фільтрів одна.
+  const collator = filterCollator(options.sortLanguage)
   const registry = createRegistry({
     session,
     tabHidden: () => gate.tabHidden(),

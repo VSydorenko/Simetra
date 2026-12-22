@@ -34,7 +34,7 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 | Інтерфейс | Вид | Власник | Споживачі | Визначено |
 | --- | --- | --- | --- | --- |
 | `filterOperatorAllowed(field, op)`, `fieldOrderable(field)`; причини — `filterOperatorRefusal(field, op)`, `fieldOrderRefusal(field)`, сталі `OPERATOR_REASONS`; типи `FilterFieldType`, `FilterField` | API | Б1 | T3, T0, UI-2, #589, К6b (групується поле, якому дозволено `eq`) | §5.1 |
-| `compileFilter(filter, info, collator)`, `fieldInfoOf(entry)`, `filterCollator()`, типи `FieldInfo`, `FieldDescriptor` | API | Б1 | T4, UI-3 | §5.3, §5.4 |
+| `compileFilter(filter, info, collator)`, `fieldInfoOf(entry)`, `filterCollator(sortLanguage)`, типи `FieldInfo`, `FieldDescriptor`, `FilterCollator` | API | Б1 | T4, UI-3 | §5.3, §5.4 |
 | `compareRows(orderBy, info, keyName, collator)`, `nullableOf(info)`, `nullsFirstOf(entry)` — місце `NULL` у члені `orderBy` | API | Б1 | T4 | §5.3 |
 
 ## 5. Блок докладно
@@ -85,8 +85,8 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 
 - `compileFilter` перевіряє форму й межі (`filterSchema`), поле, лінивість, оператор, значення — у порядку будівника T3. Кожна відмова — `CommandFailure` `command.invalid` з тим самим `path` і `reason`, що й у T3. Мемоїзації немає: скомпільовану умову тримає викликач.
 - Рівність `Ref` порівнює логічні значення рядка: ім'я значення перерахування, ціль і id пари. Мітки бази обчислювач не читає; значення фільтра перевіряє кодування T0, те саме, що в T3.
-- Рядки порівнює колатор локалі бази, на нічиїй — байти UTF-8, у фільтрі й у `compareRows` однаково.
-- Літерал локалі `en-US` на клієнті є лише в `filterCollator()`: #1024 зробить його налаштуванням проєкту.
+- Рядки порівнює колатор мови сортування, на нічиїй — байти UTF-8, у фільтрі й у `compareRows` однаково.
+- Мову дає поле `sortLanguage` клієнтського каталогу ([профіль postgres](2026-11-08-postgres-profile-design.md) §3.4). `filterCollator(sortLanguage)` повертає мову й порівняння: `contains` і `startsWith` згортають регістр цією мовою, як `lower` бази, навіть коли браузер не має для неї колатора.
 - T0 лишається без залежностей: `Intl` і `TextEncoder` — глобалі стандарту.
 
 **Невідоме ім'я в запиті.** Мапер запиту у форму передачі (`readQueryToWire`) дає на кожне невідоме ім'я `invalid` з логічним шляхом вузла: `object`, `tabularSection`, `tabularSections.<i>`, `where…attribute`, `orderBy.<i>.attribute`, `include.<i>`, `register`, `source.virtualTable`, `source.recorder.object`. Де T3 відмовляє на той самий вузол логічного запиту, шлях той самий. `unknown` лишається лише в `readQueryFromWire` і в операціях. Вигляд відмовляє раніше за мапер своїми кодами `data.unknown-object`, `data.unknown-section`, `data.include-not-ref`; вони не змінюються. Зворотний напрям (T3) не змінюється: невідомий id чи колонка — `command.stale-client`.
@@ -97,7 +97,11 @@ Mechanisms touched: [читання даних](../../architecture/data-read.md)
 
 ```ts
 const info = fieldInfoOf(entry) // запис клієнтського каталогу, раз на об'єкт
-const visible = compileFilter(visibleWhen, info, filterCollator()) // раз на умову
+const visible = compileFilter(
+  visibleWhen,
+  info,
+  filterCollator(catalog.sortLanguage)
+) // раз на умову
 visible(values) // на кожному малюванні
 ```
 

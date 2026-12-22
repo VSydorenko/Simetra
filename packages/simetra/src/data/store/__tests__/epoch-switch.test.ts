@@ -684,6 +684,7 @@ describe("core: the epoch switch", () => {
     // Нова сесія над тією самою базою читає знову.
     const core = createCore({
       subject: "u1",
+      sortLanguage: "en-US",
       source: createCoreSource(
         () => h.fake.adapter,
         h.fake.index,
@@ -1103,6 +1104,7 @@ describe("core: the epoch switch", () => {
 
     const core = createCore({
       subject: "u1",
+      sortLanguage: "en-US",
       source: createCoreSource(
         () => h.fake.adapter,
         h.fake.index,

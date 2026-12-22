@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { appSchemaNameSchema } from "./pg-schema"
 import { localizedStringSchema } from "./localized-string"
-import { LANGUAGE_CODE_PATTERN } from "./language-code"
+import { LANGUAGE_CODE_PATTERN, canonicalSortLanguage } from "./language-code"
 import type { SchemaRule } from "./rules"
 import { ATTRIBUTE_CASES, codeNameSchema, elementNameSchema } from "./identity"
 import { metadataRefSchema } from "./metadata-ref"
@@ -556,6 +556,30 @@ export const projectSchema = z
       description:
         "IANA time zone in which the platform determines day, month, quarter and year.",
     }),
+    // Мова, якою база й клієнт порівнюють рядки (спека профілю §3.4). Без
+    // дефолту, як `selfSignUp`: він змінив би хеш кожного проєкту; значення
+    // відсутнього поля дає `sortLanguageOf`. Перевірка — тут, а не поруч із
+    // `project.timezone-unknown`: той читач повертає проєкт попри помилку, і
+    // `roles` створив би базу з хибною мовою.
+    sortLanguage: z
+      .string()
+      .superRefine((value, ctx) => {
+        const canonical = canonicalSortLanguage(value)
+        if (canonical === value) return
+        ctx.addIssue({
+          code: "custom",
+          message: "is not a canonical language code with a known sort order",
+          params: {
+            rule: "project.sort-language-invalid" satisfies SchemaRule,
+            ...(canonical === undefined ? {} : { expected: canonical }),
+          },
+        })
+      })
+      .optional()
+      .meta({
+        description:
+          "Language (BCP 47) by which the database and the client sort and compare text; en-US when absent. `roles` creates the database with it; an existing database cannot change it.",
+      }),
     // Самореєстрація — рішення застосунку (D5, Р-D5-8): host при відкритій
     // реєстрації перевіряє цей прапорець у каталозі рантайму. Без дефолту:
     // дефолт потрапив би в канонічний знімок і змінив хеш кожного проєкту;
@@ -695,3 +719,8 @@ export const projectSchema = z
   })
 
 export type Project = z.infer<typeof projectSchema>
+
+/** The sort language of a project: the single place of the default. */
+export function sortLanguageOf(project: Pick<Project, "sortLanguage">): string {
+  return project.sortLanguage ?? "en-US"
+}

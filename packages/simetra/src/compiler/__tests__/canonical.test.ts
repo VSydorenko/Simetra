@@ -450,6 +450,15 @@ describe("canonical snapshot and hash", () => {
     expect(await hashOf(changed)).not.toBe(await hashOf(entries))
   })
 
+  it("another sort language changes the hash", async () => {
+    // Одні файли на обидва боки: кожен виклик `fixture` дає нові id
+    const entries = fixture()
+    const hash = (sortLanguage: string) =>
+      hashOf({ ...entries, "project.meta.json": project({ sortLanguage }) })
+    expect(await hash("uk")).toBe(await hash("uk"))
+    expect(await hash("uk")).not.toBe(await hash("en-US"))
+  })
+
   it("renaming a logical name changes the hash", async () => {
     const entries = fixture()
     const renamed = clone(entries)

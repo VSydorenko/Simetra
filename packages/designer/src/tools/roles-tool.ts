@@ -5,6 +5,7 @@ import {
   PLATFORM_LOGIN_ROLES,
   PROVIDER_LOGIN_ROLES,
   PROVIDER_OWNER_ROLES,
+  sortLanguageOf,
 } from "simetra/model"
 import {
   ensurePostgresCluster,
@@ -110,19 +111,27 @@ export function devPasswordsFrom(
 }
 
 /**
- * Відмова для теки без придатного файлу проєкту; порожній перелік — тека
- * придатна. Без проєкту невідомо, чий це кластер, тож ролі не створюються
+ * Мова сортування з файлу проєкту або відмова для теки без придатного файлу. Без проєкту невідомо, чий це кластер, тож ролі не створюються
  * зовсім, а не частково. Читається лише файл проєкту, тим самим читачем, що й
  * `compile`: маршрут прийому кличе `roles` першим, коли решти теки ще немає.
  */
-export async function projectRefusal(dir: string): Promise<Diagnostic[]> {
+export async function readRolesProject(
+  dir: string
+): Promise<
+  { ok: true; sortLanguage: string } | { ok: false; diagnostics: Diagnostic[] }
+> {
   const text = existsSync(dir)
     ? (await readMetadataDir(dir)).get(PROJECT_FILE)
     : undefined
   if (text === undefined)
-    return [diagnostic("project.missing", PROJECT_FILE, "")]
+    return {
+      ok: false,
+      diagnostics: [diagnostic("project.missing", PROJECT_FILE, "")],
+    }
   const read = readProjectFile(text)
-  return read.project === undefined ? read.diagnostics : []
+  return read.project === undefined
+    ? { ok: false, diagnostics: read.diagnostics }
+    : { ok: true, sortLanguage: sortLanguageOf(read.project) }
 }
 
 /** Ім'я бази з адреси цілі; порожнє, коли адреса бази не називає. */
@@ -168,6 +177,7 @@ export function clusterRoles(
 export async function runRoles(
   dbs: ApplyDatabase,
   db: DatabaseContext,
+  sortLanguage: string,
   options: { devPasswords?: Readonly<Record<string, string | undefined>> } = {}
 ): Promise<{
   roles: PlatformRoleOutcome[]
@@ -194,7 +204,7 @@ export async function runRoles(
       : devPasswordsFrom(options.devPasswords, db.target.url)
   if (dev?.ok === false)
     return { roles: [], skipped: [], diagnostics: dev.diagnostics }
-  const set = postgresClusterSet(database)
+  const set = postgresClusterSet(database, sortLanguage)
   // pg-delta тягнеться лише тут: відмова вище його не вантажить
   const { withDatabaseName } = await import("@supabase/pg-delta")
   const result = await ensurePostgresCluster(
@@ -238,7 +248,7 @@ export async function runRoles(
 export const rolesTool = defineTool({
   name: "roles",
   description:
-    "Prepare the database cluster for the application, as a superuser (a superuser URL of the target database): the owner, auth, grant and request roles, the login roles (the runtime and the signals consumer), each a member of its parents WITH INHERIT FALSE, SET TRUE, the target database owned by the owner, the schemas `extensions`, `better_auth` and `agent_oauth`, `plpgsql_check`, and the sealed template for shadows. The signals login role also gets a role setting (ALTER ROLE … SET) that makes its consumer group the role of every new session. Needs project.meta.json in the metadata directory, no other file: without it nothing is created. An existing role is only checked, its role setting included; the one change is a missing membership of an existing login role in one of its parents, added WITH INHERIT FALSE, SET TRUE and named in the output. Refuses before writing when the session is not a superuser, a database or role has an unsafe shape, a Simetra login role can connect to another database, or the server lacks plpgsql_check. devPasswords (local database only) sets the password of each login role it creates from SIMETRA_{OWNER,AUTH,RUNTIME,SIGNALS}_DEV_PASSWORD.",
+    "Prepare the database cluster for the application, as a superuser (a superuser URL of the target database): the owner, auth, grant and request roles, the login roles (the runtime and the signals consumer), each a member of its parents WITH INHERIT FALSE, SET TRUE, the target database owned by the owner and sorted by `sortLanguage` of the project, the schemas `extensions`, `better_auth` and `agent_oauth`, `plpgsql_check`, and the sealed template for shadows. The signals login role also gets a role setting (ALTER ROLE … SET) that makes its consumer group the role of every new session. Needs project.meta.json in the metadata directory, no other file: without it nothing is created. An existing role is only checked, its role setting included; the one change is a missing membership of an existing login role in one of its parents, added WITH INHERIT FALSE, SET TRUE and named in the output. Refuses before writing when the session is not a superuser, a database or role has an unsafe shape, a Simetra login role can connect to another database, the database or the template sorts by another language than `sortLanguage`, or the server lacks plpgsql_check or an ICU collation of that language. devPasswords (local database only) sets the password of each login role it creates from SIMETRA_{OWNER,AUTH,RUNTIME,SIGNALS}_DEV_PASSWORD.",
   input: z.strictObject({ devPasswords: z.boolean().optional() }),
   files: "read",
   database: "write",
@@ -248,14 +258,15 @@ export const rolesTool = defineTool({
     { dir, database, env },
     input
   ): Promise<RunOutcome<RolesData, "read">> {
-    const refusal = await projectRefusal(dir)
-    if (refusal.length > 0)
-      return { ok: false, changes: [], diagnostics: refusal }
+    const project = await readRolesProject(dir)
+    if (!project.ok)
+      return { ok: false, changes: [], diagnostics: project.diagnostics }
     const { createApplyDatabase } = await import("../schema-engine")
     const ran = await withDatabase(required(database), "roles", (db) =>
       runRoles(
         createApplyDatabase({ readOnly: false }),
         db,
+        project.sortLanguage,
         input.devPasswords === true ? { devPasswords: env ?? {} } : {}
       )
     )

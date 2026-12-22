@@ -24,6 +24,7 @@ export const SERVER_HASH = "server-hash"
 /** A client catalog with the default T0 test object (`Catalog.Task`). */
 export const clientCatalog = (): ClientCatalog => ({
   format: 1,
+  sortLanguage: "en-US",
   // Збігається з `serverHash` відповідей: збіг не викликає запиту `version`.
   snapshotHash: SERVER_HASH,
   objects: [catalogEntry()],

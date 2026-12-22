@@ -1509,6 +1509,7 @@ describe("a code of the caller never settles into a state", () => {
       seed(fake, 1, 1)
       const core = createCore({
         subject: "u1",
+        sortLanguage: "en-US",
         source: rejecting(callerError(code)),
         index: fake.index,
         log: () => {},

@@ -17,6 +17,8 @@ export const clientCatalogSchema = z
   .strictObject({
     format: z.literal(1),
     snapshotHash: z.string(),
+    /** Мова сортування бази: нею рядки порівнює обчислювач фільтра. */
+    sortLanguage: z.string(),
     /** Проєкт має функції прав: без прапорця клієнт не шле `rights` (`docs/architecture/client-data.md` «Кеш прав клієнта»). */
     rightsSnapshot: z.literal(true).optional(),
     /** Є вид скоупу із запрошеннями: клієнт показує видачу й прийняття. */

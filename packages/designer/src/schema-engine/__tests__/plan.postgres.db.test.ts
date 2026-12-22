@@ -328,6 +328,29 @@ describe("identity table gate on the postgres profile", () => {
     ],
   })
 
+  // DB, бо мову бази читає роль власника зі справжнього `pg_database`
+  it("refuses a project whose sort language is not the one of the database", async () => {
+    const model = await modelOf()
+    expect(
+      await refusalOf({
+        ...model,
+        project: { ...model.project, sortLanguage: "uk" },
+      })
+    ).toMatchObject({
+      status: "refused",
+      diagnostics: [
+        {
+          code: "plan.database-locale",
+          params: {
+            database: gate.database,
+            expected: "icu uk",
+            actual: "icu en-US",
+          },
+        },
+      ],
+    })
+  })
+
   // Один сценарій: кожен стан цілі будується з попереднього (схема без
   // таблиці, без схеми, таблиця без TRIGGER, без USAGE)
   it("refuses a plan without the identity table or its grants, before any step", async () => {
