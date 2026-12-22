@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   channelTopic,
   type CatalogEntry,
-  type RightsRow,
   type RightsSnapshot,
 } from "simetra/model"
 import type { ServerPort } from "../source"
@@ -11,6 +10,7 @@ import {
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { coreInternals, type CoreSession } from "../core"
+import { pairId } from "../epoch"
 import { answerOf, type CanAnswer, type CanOptions } from "../rights"
 import { DISCARDS_MAX } from "../session"
 import { MIN_VERSION_RETRIES } from "../sync/retry-budget"
@@ -39,6 +39,16 @@ import {
   watch,
   isValued,
 } from "./core-support"
+import {
+  T,
+  USER,
+  grant,
+  orgRoot,
+  readRow,
+  scopes,
+  snapshotOf,
+  taskR,
+} from "./rights-support"
 
 /*
  * Правило втрати доступу й звуження на заміні знімка прав (`docs/architecture/client-data.md`
@@ -47,45 +57,10 @@ import {
  * знімок і зміна користувача.
  */
 
-const USER = "00000000-0000-4000-8000-0000000000a1"
 const OTHER_USER = "00000000-0000-4000-8000-0000000000a2"
-const T = "00000000-0000-4000-8000-0000000000b2"
 const CONTAINER = "00000000-0000-4000-8000-0000000000c1"
 
-const taskR: CatalogEntry = { ...task, rights: catalogRights() }
 const orgR: CatalogEntry = { ...org, rights: catalogRights() }
-
-const readRow = (scope: string, over: Partial<RightsRow> = {}): RightsRow => ({
-  level: "scope",
-  levelId: null,
-  scope,
-  container: null,
-  object: "task",
-  action: "read",
-  extent: "any",
-  dimensionId: null,
-  ...over,
-})
-
-const snapshotOf = (
-  rights: RightsRow[],
-  scopes: string[] = [S, T],
-  userId: string | null = USER
-): RightsSnapshot => ({
-  userId,
-  scopeSets: scopes.map((scope) => ({ scopeKind: SCOPE_KIND_ID, scope })),
-  rights,
-  members: [],
-  heldContainers: [],
-  dimensionValues: [],
-})
-
-let versions = 0
-/** The fake answers this snapshot from now on, with a new `rightsVersion`. */
-function grant(fake: FakeSource, snapshot: RightsSnapshot) {
-  fake.rightsSnapshot = snapshot
-  fake.rightsVersion = (++versions).toString(16).padStart(64, "0")
-}
 
 // Епохи версій фейкового сервера: перемикання A → B, далі відповіді A
 // відкидаються.
@@ -2070,12 +2045,6 @@ describe("a change of the user", () => {
 })
 
 describe("the root create exception (client-data.md «Виняток create кореня»)", () => {
-  // Корінь виду скоупу: його скоуп — власний id, тож R — id з відповіді.
-  const orgRoot: CatalogEntry = {
-    ...org,
-    rootCreate: true,
-    rights: catalogRights(),
-  }
   // Скоуплений об'єкт з правами іншого виду скоупу.
   const PROJECT = "Catalog.Project"
   const PROJECT_KIND = "00000000-0000-4000-8000-0000000000e2"
@@ -2097,15 +2066,6 @@ describe("the root create exception (client-data.md «Виняток create ко
     ],
     rights: [...snapshot.rights, readRow(CONTAINER, { object: "project" })],
   })
-  /** Read rights on both objects in these scopes; the scope sets are theirs. */
-  const scopes = (...of: string[]) =>
-    snapshotOf(
-      of.flatMap((scope) => [
-        readRow(scope),
-        readRow(scope, { object: "organization" }),
-      ]),
-      of
-    )
 
   /**
    * The first snapshot (S, T) applied, rows of T in the store: the root
@@ -2252,7 +2212,14 @@ describe("the root create exception (client-data.md «Виняток create ко
     // Відповідь — підтвердження `known` без нового знімка.
     expect(h.fake.rightsReads).toHaveLength(sent)
     expect(h.fake.rightsReads.at(-1)).toBe(applied?.rightsVersion)
-    expect(h.core.rights()?.appliedEpoch).toBe(applied?.appliedEpoch)
+    // `appliedEpoch` — епоха чинного бар'єра: зняття переставило бар'єр, тож
+    // пару, якої в сховищі не було, він судить рівно до цієї епохи.
+    const at = h.core.rights()!.appliedEpoch
+    expect(at).toBeGreaterThan(applied!.appliedEpoch)
+    const { epochs } = coreInternals(h.core)
+    const denied = pairId(TASK, CONTAINER)
+    expect(epochs.buriedSince(denied, at - 1)).toBe(true)
+    expect(epochs.buriedSince(denied, at)).toBe(false)
     expect(orgsOf(h.core).get(r)).toBeUndefined()
     expect(child.getSnapshot()).toMatchObject({
       status: "purged",
@@ -2507,6 +2474,186 @@ describe("the root create exception (client-data.md «Виняток create ко
     h.fake.setVisibleScopes([S, T])
     return { view, held }
   }
+
+  // Чинний знімок уже забороняє T, а відстала в правах репліка принесла її
+  // рядок після нього: пара не належить кореню, та прохід зняття судить усі.
+  it("the known lift purges a row of another denied pair that a lagging replica brought after the snapshot", async () => {
+    const h = await opened()
+    grant(h.fake, scopes(S))
+    h.core.requestRights()
+    await settle()
+    expect(h.core.rights()?.snapshot).toEqual(scopes(S))
+    h.fake.holdRights = true
+    await createRoot(h)
+    // Сервер ще бачить T: видимість фейка не звужено.
+    h.fake.insert(TASK, taskValues(5, { org: T }))
+    const view = h.core.view(card(5))
+    watch(view)
+    await settle()
+    expect(rowsOf(h.core).get(key(5))?.scope).toBe(T)
+    h.fake.releaseRights()
+    await settle()
+    expect(rowsOf(h.core).get(key(5))).toBeUndefined()
+    expect(view.getSnapshot()).toMatchObject({
+      status: "purged",
+      reason: "access-changed",
+      rows: [],
+    })
+  })
+
+  /**
+   * A section view of the task `n` of S, its read held: the lines are of a
+   * newer owner version than the header at `before`, so `answer(before)`
+   * leaves the owner scope of the lines unknown. Reads of tasks stay held.
+   */
+  async function sectionInFlight(h: Opened, n: number) {
+    h.fake.insert(TASK, taskValues(n, { org: S }))
+    const before = h.fake.clock
+    h.fake.setLines(TASK, key(n), "lines", lines)
+    h.fake.hold = (read) => read.object === TASK
+    const view = h.core.view(section(n))
+    watch(view)
+    await settle()
+    const held = takeSection(h.fake, isSection)
+    return { view, held, before }
+  }
+
+  const sectionReads = (h: Opened) => h.fake.log.filter(isSection).length
+
+  it("the known lift drops stored lines of an unknown owner scope though the object holds no row of a denied pair", async () => {
+    const h = await opened()
+    h.fake.holdRights = true
+    const r = await createRoot(h)
+    const { view, held, before } = await sectionInFlight(h, 6)
+    held.answer(before)
+    await settle()
+    expect(linesOf(h.core, 6)?.scope).toBe("unknown")
+    expect(view.getSnapshot().section?.lines).toHaveLength(1)
+    // Власник переїхав у пару, якої знімок не дозволяє; шапка в сховищі ще
+    // стара, тож клієнт про це не знає.
+    h.fake.edit(TASK, key(6), { org: CONTAINER })
+    h.fake.setVisibleScopes([S, T])
+    // Рядків забороненої пари в задач немає: інакше ТЧ прибрав би її `purge`.
+    const stored = [...rowsOf(h.core).keys()].map(
+      (k) => rowsOf(h.core).get(k)!.scope
+    )
+    expect(new Set(stored)).toEqual(new Set([S, T]))
+    h.fake.releaseRights()
+    await settle()
+    expect(orgsOf(h.core).get(r)).toBeUndefined()
+    expect(linesOf(h.core, 6)).toBeUndefined()
+    expect(view.getSnapshot().section?.lines ?? []).toEqual([])
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(linesOf(h.core, 6)).toBeUndefined()
+  })
+
+  // Ціна проходу: дозволену ТЧ без відомого скоупу теж прибрано, і повертає
+  // її перечитування.
+  it("the known lift drops lines of an unknown owner scope of an allowed pair, and the re-read shows them", async () => {
+    const h = await opened()
+    h.fake.holdRights = true
+    await createRoot(h)
+    const { view, held, before } = await sectionInFlight(h, 6)
+    held.answer(before)
+    await settle()
+    expect(linesOf(h.core, 6)?.scope).toBe("unknown")
+    h.fake.releaseRights()
+    await settle()
+    expect(linesOf(h.core, 6)).toBeUndefined()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(linesOf(h.core, 6)?.scope).toBe(S)
+    expect(view.getSnapshot().section?.lines).toHaveLength(1)
+  })
+
+  // Пара кореня заборонена — перечитування ставить лише позначка «відкинуто
+  // бар'єром»; дозволена (`publicRead`) — ще й прохід звуження.
+  it.each<[string, CatalogEntry]>([
+    ["denied", taskR],
+    ["allowed", { ...taskR, publicRead: "anon" }],
+  ])(
+    "lines without a header in flight across the known lift are read once more: the pair of R is %s",
+    async (_, entry) => {
+      const h = await opened(entry)
+      h.fake.holdRights = true
+      await createRoot(h)
+      const { view, held } = await sectionInFlight(h, 6)
+      h.fake.hold = undefined
+      const reads = sectionReads(h)
+      h.fake.releaseRights()
+      await settle()
+      // Мить 0: шапки у відповіді немає.
+      held.answer(0)
+      await settle()
+      expect(sectionReads(h)).toBe(reads + 1)
+      expect(linesOf(h.core, 6)?.scope).toBe(S)
+      expect(view.getSnapshot().section?.lines).toHaveLength(1)
+    }
+  )
+
+  it("lines without a header in flight across a known confirmation that lifts nothing are not read once more", async () => {
+    const h = await opened()
+    const { held } = await sectionInFlight(h, 6)
+    h.fake.hold = undefined
+    const reads = sectionReads(h)
+    const sent = h.fake.rightsReads.length
+    h.core.requestRights()
+    await settle()
+    expect(h.fake.rightsReads).toHaveLength(sent + 1)
+    held.answer(0)
+    await settle()
+    expect(sectionReads(h)).toBe(reads)
+    expect(linesOf(h.core, 6)).toBeUndefined()
+  })
+
+  it("a known confirmation that lifts nothing neither moves the barrier nor rejects lines in flight", async () => {
+    const h = await opened()
+    const { view, held, before } = await sectionInFlight(h, 6)
+    const applied = h.core.rights()
+    const reads = sectionReads(h)
+    const sent = h.fake.rightsReads.length
+    h.core.requestRights()
+    await settle()
+    expect(h.fake.rightsReads).toHaveLength(sent + 1)
+    expect(h.fake.rightsReads.at(-1)).toBe(applied?.rightsVersion)
+    held.answer(before)
+    await settle()
+    expect(linesOf(h.core, 6)?.scope).toBe("unknown")
+    expect(view.getSnapshot().section?.lines).toHaveLength(1)
+    expect(sectionReads(h)).toBe(reads)
+    expect(h.core.rights()?.appliedEpoch).toBe(applied?.appliedEpoch)
+  })
+
+  it("the known lift neither hides nor re-reads the rows and lines of an allowed pair outside R", async () => {
+    const h = await opened()
+    h.fake.insert(TASK, taskValues(6, { org: S }))
+    h.fake.setLines(TASK, key(6), "lines", lines)
+    const owned = h.core.view(section(6))
+    const row = h.core.view(card(2))
+    watch(owned)
+    watch(row)
+    await settle()
+    expect(linesOf(h.core, 6)?.scope).toBe(S)
+    h.fake.holdRights = true
+    const r = await createRoot(h)
+    // Заборонена пара R в тому самому об'єкті: проходові є що прибирати.
+    const child = await childOf(h, r)
+    h.fake.setVisibleScopes([S, T])
+    const reads = readsOf(h.fake, TASK).length
+    h.fake.releaseRights()
+    await settle()
+    expect(child.getSnapshot().status).toBe("purged")
+    expect(readsOf(h.fake, TASK)).toHaveLength(reads)
+    expect(row.getSnapshot()).toMatchObject({
+      status: "ready",
+      rows: [{ key: key(2), state: "synced" }],
+    })
+    expect(linesOf(h.core, 6)?.scope).toBe(S)
+    expect(owned.getSnapshot().section?.lines).toHaveLength(1)
+  })
 
   it("(б) a read of R started in the window and answered after the known lift writes nothing", async () => {
     const h = await opened()
