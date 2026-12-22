@@ -74,7 +74,7 @@ unit-тести ядра й e2e шаблону в одному браузері.
 
 Шов уже є: підшлях `#instrument` у `template/package.json` (`imports`) веде
 на порожні точки `src/instrument.ts`. Права на імпорт `#instrument` —
-таблиця `GRANTS` у `template/eslint.config.js`. Прецедент перемикання —
+`allow` рядка `#instrument` таблиці `IMPORT_BANS` у `template/eslint.config.js`. Прецедент перемикання —
 `#mail` з умовою `simetra-e2e` у режимі Vite `e2e` (`build:e2e`).
 
 **Збірки.** Одна вісь — що підставляє `#instrument`; друга — режим подачі.
@@ -122,7 +122,7 @@ unit-тести ядра й e2e шаблону в одному браузері.
   Start (`frameworkBoundaryConfigs` у `eslint.tier-zones.js`).
 - **Нові точки `#instrument`.** Підміна рантайму команд у
   `src/server/runtime.ts` (грант уже є). Обробник керування в серверному
-  entry `src/server.ts` — новий рядок `GRANTS`. У шаблоні обидві точки
+  entry `src/server.ts` — новий файл у `allow` рядка `#instrument`. У шаблоні обидві точки
   без дії.
 - **Дані.** Справжній `createDataHandler` над фейковим `CommandRuntime` з
   `simetra/server/testing`. Вхід — у `exports` пакета `simetra`, без
