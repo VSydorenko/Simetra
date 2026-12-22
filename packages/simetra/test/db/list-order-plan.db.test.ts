@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   PLATFORM_ROLES,
+  fieldInfoOf,
+  nullableOf,
   keysetFilter,
   type Filter,
   type KeysetCursor,
@@ -21,10 +23,6 @@ import {
   role,
   type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
-import {
-  fieldInfoOf,
-  nullableOf,
-} from "../../src/model/runtime/filter-evaluator"
 import { buildRuntimeCatalog } from "../../src/compiler/runtime-catalog"
 import { prepareRead, renderKnown } from "../../src/server/read"
 import { signUp } from "./auth"
@@ -602,8 +600,15 @@ describe("list order plans under RLS", () => {
   }
 
   const PAGES: Page[] = ["first", "middle", "end"]
+  // Група рівності лише вдвічі більша за сторінку: `middle` і `end` дають тут
+  // той самий курсор, тож другий прогін того самого запиту нічого не доводить.
+  const PLANS = CASES.flatMap((c) =>
+    PAGES.filter((page) => c.equals === undefined || page !== "middle").map(
+      (page) => ({ c, page })
+    )
+  )
 
-  it.each(CASES.flatMap((c) => PAGES.map((page) => ({ c, page }))))(
+  it.each(PLANS)(
     "order $c.name, $page page: reads its index under RLS",
     async ({ c, page }) => {
       const { scans, sorts, returned } = await pageOf(reader, c, page)
@@ -618,7 +623,7 @@ describe("list order plans under RLS", () => {
   // Умовне читання (Р42 платформної спеки): `LEFT JOIN unnest(known)` лише
   // замінює проєкцію відібраного рядка, тож план сторінки судять ті самі
   // правила — індекс порядку, без Seq Scan, без Sort видимої множини.
-  it.each(CASES.flatMap((c) => PAGES.map((page) => ({ c, page }))))(
+  it.each(PLANS)(
     "conditional read, order $c.name, $page page: reads its index under RLS",
     async ({ c, page }) => {
       const { scans, sorts, returned } = await pageOf(reader, c, page, {

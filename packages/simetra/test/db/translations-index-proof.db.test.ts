@@ -1,5 +1,7 @@
 import {
   PLATFORM_ROLES,
+  fieldInfoOf,
+  nullableOf,
   keysetFilter,
   objectTable,
   quoteIdent,
@@ -28,10 +30,6 @@ import {
   renderCondition,
   rightsPredicates,
 } from "../../src/compiler/rights/predicates"
-import {
-  fieldInfoOf,
-  nullableOf,
-} from "../../src/model/runtime/filter-evaluator"
 import { signUp } from "./auth"
 import { claimsFor, queryAs, testRoleFor } from "./connection"
 import { scansOf, sortsOver } from "./explain-plan"
