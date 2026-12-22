@@ -1,6 +1,8 @@
 import { createElement, type ReactElement } from "react"
 import type { UseRowsResult } from "simetra/data/react"
-import { useMessage } from "../messages"
+import { offersReadRetry } from "simetra/ui/model"
+import { useTexts } from "../messages"
+import { CopyCodeButton, RefusalText } from "../refusal"
 import { SELECTION_COUNT_WIDTH, SELECTION_PANEL_HEIGHT } from "./geometry"
 import { UpdateRequiredLabel } from "./state-cell"
 
@@ -34,12 +36,7 @@ export function SelectionPanel(props: {
   view: SelectionPanelView
 }): ReactElement {
   const { view } = props
-  const refreshing = useMessage("state.refreshing")
-  const purged = useMessage("state.purged")
-  const showNew = useMessage("action.showNew")
-  const refreshList = useMessage("action.refreshList")
-  const retry = useMessage("action.retry")
-  const reloadPage = useMessage("action.reloadPage")
+  const { message } = useTexts()
   const isPurged = view.status === "purged"
   return createElement(
     "div",
@@ -57,23 +54,35 @@ export function SelectionPanel(props: {
     createElement(
       "span",
       { "aria-live": "polite", "data-panel": "status" },
-      view.status === "refreshing" ? refreshing : null,
+      view.status === "refreshing" ? message("state.refreshing") : null,
       view.status === "error" && view.error !== undefined
         ? createElement(
             "span",
             { "data-error": view.error.code },
-            view.error.code
+            createElement(RefusalText, { error: view.error })
           )
         : null
     ),
-    view.status === "error"
-      ? createElement(Button, { label: retry, onClick: view.refresh })
+    view.status === "error" && view.error !== undefined
+      ? createElement(CopyCodeButton, { code: view.error.code })
+      : null,
+    offersReadRetry(view)
+      ? createElement(Button, {
+          label: message("action.retry"),
+          onClick: view.refresh,
+        })
       : null,
     !isPurged && view.hasNewRows
-      ? createElement(Button, { label: showNew, onClick: view.showNew })
+      ? createElement(Button, {
+          label: message("action.showNew"),
+          onClick: view.showNew,
+        })
       : null,
     !isPurged && view.needsRefresh
-      ? createElement(Button, { label: refreshList, onClick: view.refresh })
+      ? createElement(Button, {
+          label: message("action.refreshList"),
+          onClick: view.refresh,
+        })
       : null,
     // `isStale` хука — несумісний клієнт
     // (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»),
@@ -86,11 +95,11 @@ export function SelectionPanel(props: {
         "data-panel": "security",
         "data-reason": isPurged ? view.reason : undefined,
       },
-      isPurged ? purged : null
+      isPurged ? message("state.purged") : null
     ),
     isPurged
       ? createElement(Button, {
-          label: reloadPage,
+          label: message("action.reloadPage"),
           // Виняток безпеки скидає стан сторінки цілком: перезавантаження —
           // єдина дія, що не лишає в пам'яті нічого від попередньої сесії.
           onClick: () => window.location.reload(),

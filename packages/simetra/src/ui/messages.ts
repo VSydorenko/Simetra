@@ -1,30 +1,47 @@
-import { createContext, createElement, useContext, type ReactNode } from "react"
+import {
+  createContext,
+  createElement,
+  useContext,
+  useMemo,
+  type ReactNode,
+} from "react"
 
-import { en, uk } from "simetra/ui/model"
+import {
+  resolveText,
+  resolveTitle,
+  type MessageKey,
+  type TextOptions,
+  type Translate,
+} from "simetra/ui/model"
+import type { LocalizedString } from "simetra/model"
 
-export type MessageKey = keyof typeof en
+// Без провайдера — типова мова: компонент працює й у тесті без обгортки.
+const TextContext = createContext<TextOptions>({ locale: "en" })
 
-export type Locale = "en" | "uk"
-
-/** UI texts per locale; `en` is the default. */
-export const MESSAGES: Record<Locale, Record<MessageKey, string>> = { en, uk }
-
-// Без провайдера — типова локаль: компонент працює й у тесті без обгортки.
-const LocaleContext = createContext<Locale>("en")
-
-/** Selects the locale for `useMessage` in the subtree. */
+/**
+ * Sets the interface language of the hosts in the subtree and, optionally, the
+ * text function of the application (see `resolveText` of `simetra/ui/model`).
+ */
 export function MessagesProvider(props: {
-  locale: Locale
+  locale: string
+  translate?: Translate
   children?: ReactNode
 }) {
-  return createElement(
-    LocaleContext.Provider,
-    { value: props.locale },
-    props.children
-  )
+  const { locale, translate } = props
+  const value = useMemo(() => ({ locale, translate }), [locale, translate])
+  return createElement(TextContext.Provider, { value }, props.children)
 }
 
-/** Text for `key` in the current locale (`en` without a provider). */
-export function useMessage(key: MessageKey): string {
-  return MESSAGES[useContext(LocaleContext)][key]
+/** Тексти хостів у мові піддерева; не публічний API. */
+export function useTexts() {
+  const options = useContext(TextContext)
+  return useMemo(
+    () => ({
+      message: (key: MessageKey, params?: Readonly<Record<string, string>>) =>
+        resolveText(key, options, params),
+      title: (key: string, title: LocalizedString | undefined, name: string) =>
+        resolveTitle(key, title, name, options),
+    }),
+    [options]
+  )
 }

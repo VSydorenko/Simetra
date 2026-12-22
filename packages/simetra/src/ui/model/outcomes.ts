@@ -1,0 +1,118 @@
+import type { DataErrorCode, DataStateCode } from "simetra/data"
+import type { CommandErrorCode } from "simetra/model"
+import type { MessageKey } from "./messages"
+
+type OutcomeKey = Extract<MessageKey, `outcome.${string}`>
+
+// Закрита таблиця «код → ключ тексту» (UI-3а, Р-475а-7): новий код без рядка
+// не компілюється, гілки «інше» немає. Кілька кодів мають один ключ, коли
+// людині немає між ними різниці. Чи можна повторити, таблиця не каже: це
+// відповідь ядра (`retry`).
+const OUTCOMES = {
+  "command.forbidden": "outcome.forbidden",
+  "command.conflict": "outcome.conflict",
+  "command.invalid": "outcome.invalid",
+  "command.constraint": "outcome.constraint",
+  "command.context": "outcome.serverFault",
+  "command.unauthenticated": "outcome.unauthenticated",
+  "command.rejected": "outcome.rejected",
+  "command.nested": "outcome.serverFault",
+  "command.depth": "outcome.serverFault",
+  "command.retry-exhausted": "outcome.tryAgain",
+  "command.model-mismatch": "outcome.serverFault",
+  "command.read-role-missing": "outcome.serverFault",
+  "command.privileged-login": "outcome.serverFault",
+  "command.unavailable": "outcome.tryAgain",
+  "command.timeout": "outcome.tryAgain",
+  "command.busy": "outcome.tryAgain",
+  "command.stale-client": "outcome.staleClient",
+  "command.internal": "outcome.serverFault",
+  "invitation.invalid": "outcome.invitationInvalid",
+  "invitation.already-member": "outcome.alreadyMember",
+  "invitation.rate-limited": "outcome.rateLimited",
+  "invitation.not-pending": "outcome.invitationClosed",
+  "principal.not-pending": "outcome.memberNotPending",
+  "principal.not-machine": "outcome.accessKey",
+  "principal.key-limit": "outcome.accessKey",
+  "principal.own-session-key": "outcome.accessKey",
+  "principal.invalid-key": "outcome.accessKey",
+  "data.full-too-large": "outcome.tooMuchData",
+  "data.journal-full": "outcome.journalFull",
+  "data.mutation-erased": "outcome.erased",
+} as const satisfies Record<CommandErrorCode | DataStateCode, OutcomeKey>
+
+// Помилка викликача кидається синхронно й у стан не осідає: один рядок на
+// всю категорію.
+const CALLER_OUTCOME: OutcomeKey = "outcome.appFault"
+
+/**
+ * The text of an error: the message key and the `params` for `translate`, so an
+ * application can name its own refusal (`ctx.reject`) by `reason`.
+ */
+export interface ConsequenceText {
+  readonly key: MessageKey
+  readonly params: Readonly<{ code: string; reason?: string }>
+}
+
+/**
+ * Narrows a value read from the outside (an answer body, a field of a thrown
+ * value) to the closed set of codes a state can hold: anything else is
+ * `command.internal`.
+ */
+export function errorCodeOf(value: unknown): CommandErrorCode | DataStateCode {
+  return typeof value === "string" && Object.hasOwn(OUTCOMES, value)
+    ? (value as keyof typeof OUTCOMES)
+    : "command.internal"
+}
+
+/**
+ * Whether the refusal says a tabular section is over `TABULAR_LINES_MAX`: the
+ * server does not cut it but refuses, so reading again gives the same.
+ */
+export function isTabularTooLarge(error: {
+  readonly code: string
+  readonly reason?: string
+}): boolean {
+  return (
+    error.code === "command.invalid" && error.reason === "tabular-too-large"
+  )
+}
+
+/** The message of an error; a text never shows the raw code. */
+export function consequenceText(error: {
+  readonly code: CommandErrorCode | DataErrorCode
+  readonly reason?: string
+}): ConsequenceText {
+  const { code, reason } = error
+  const key = isTabularTooLarge(error)
+    ? "outcome.tabularTooLarge"
+    : Object.hasOwn(OUTCOMES, code)
+      ? OUTCOMES[code as keyof typeof OUTCOMES]
+      : // Поза таблицею за типом — лише код викликача; незнайомий рядок із
+        // мережі звужує `errorCodeOf`.
+        code.startsWith("data.")
+        ? CALLER_OUTCOME
+        : OUTCOMES[errorCodeOf(code)]
+  return {
+    key,
+    params: { code, ...(reason === undefined ? {} : { reason }) },
+  }
+}
+
+/**
+ * Whether a failed read offers «Retry», alike for a card and a list: an
+ * incompatible client (`isStale`) reads nothing, and a tabular section over the
+ * limit reads the same again.
+ */
+export function offersReadRetry(read: {
+  readonly status: string
+  readonly error?: { readonly code: string; readonly reason?: string }
+  readonly isStale: boolean
+}): boolean {
+  return (
+    read.status === "error" &&
+    read.error !== undefined &&
+    !read.isStale &&
+    !isTabularTooLarge(read.error)
+  )
+}

@@ -44,7 +44,8 @@ import {
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
 import { CatalogProvider } from "../../catalog"
-import { MESSAGES, type MessageKey } from "../../messages"
+import { en, uk, type MessageKey } from "simetra/ui/model"
+import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { CardHost } from "../card-host"
 import {
@@ -61,7 +62,7 @@ const K = key(1)
 // Запис підтверджується в епосі версій бази: без неї відповідь `run` не має
 // рядка, який ядро може показати.
 const EPOCH = "e".repeat(64)
-const text = (k: MessageKey) => MESSAGES.en[k]
+const text = (k: MessageKey) => en[k]
 
 const runtimes: DataRuntime[] = []
 afterEach(() => {
@@ -98,6 +99,8 @@ async function opened(
     probe?: boolean
     /** A sibling of the card that suspends forever while it gets this key. */
     suspendOn?: string
+    /** The interface language and the application's text function. */
+    messages?: Omit<Parameters<typeof MessagesProvider>[0], "children">
   } = {}
 ) {
   // `rights` на записі — умова, за якої звуження прав ховає рядки.
@@ -151,6 +154,12 @@ async function opened(
     return null
   }
   const tree = (id: string, object = TASK) =>
+    createElement(
+      MessagesProvider,
+      options.messages ?? { locale: "en" },
+      screen(id, object)
+    )
+  const screen = (id: string, object: string) =>
     createElement(
       CatalogProvider,
       { catalog },
@@ -548,7 +557,9 @@ describe("CardHost — показ", () => {
     const o = await tooLarge("lines", "attribute")
     const section = o.c.querySelector('[data-section="lines"]')!
     expect(section.getAttribute("data-section-state")).toBe("tabular-too-large")
-    expect(section.textContent).toBe("tabular-too-large")
+    expect(section.textContent).toBe(
+      text("outcome.tabularTooLarge") + text("action.copyCode")
+    )
     expect(section.querySelector("tr")).toBeNull()
   })
 
@@ -1432,5 +1443,150 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
     act(() => o.holder.replace(undefined, "signed-out"))
     expect(o.draft.current.state).toBe("purged")
     expect(o.draft.current.values).toEqual({})
+  })
+})
+
+/** The code is nowhere a person reads: text, `title`, `aria-label`. */
+function expectNoCode(root: HTMLElement, code: string) {
+  expect(root.textContent).not.toContain(code)
+  for (const node of root.querySelectorAll("[title], [aria-label]")) {
+    expect(node.getAttribute("title") ?? "").not.toContain(code)
+    expect(node.getAttribute("aria-label") ?? "").not.toContain(code)
+  }
+}
+
+describe("CardHost — тексти замість кодів (UI-3а)", () => {
+  const writeText = vi.fn<(code: string) => Promise<void>>(async () => {})
+  const withClipboard = () => {
+    writeText.mockClear()
+    vi.stubGlobal("navigator", { clipboard: { writeText } })
+  }
+  afterEach(() => void vi.unstubAllGlobals())
+
+  async function refused(error: Parameters<typeof failedWrite>[0]) {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    o.wire.replies.push(failedWrite(error))
+    click(o.c, "action.save")
+    await flush()
+    return o
+  }
+
+  it("відмова біля «Зберегти» — текст, код у data-* і в буфері", async () => {
+    withClipboard()
+    const o = await refused({ code: "command.forbidden", fate: "not_applied" })
+    const alert = o.c.querySelector("[data-save-error]")!
+    expect(alert.getAttribute("data-save-error")).toBe("command.forbidden")
+    expect(alert.textContent).toBe(text("outcome.forbidden"))
+    expectNoCode(o.c, "command.forbidden")
+    click(o.c, "action.copyCode")
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("command.forbidden")
+  })
+
+  it("відмова сервера біля поля — текст і кнопка копіювання біля нього", async () => {
+    withClipboard()
+    const o = await refused({
+      code: "command.invalid",
+      path: "title",
+      pathKind: "attribute",
+      fate: "not_applied",
+    })
+    const field = slot(o.c, "title")
+    const alert = field.querySelector("[data-field-error]")!
+    expect(alert.getAttribute("data-field-error")).toBe("command.invalid")
+    expect(alert.textContent).toBe(text("outcome.invalid"))
+    expectNoCode(o.c, "command.invalid")
+    act(() => void fireEvent.click(button(field, "action.copyCode")!))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("command.invalid")
+  })
+
+  it("відмова кодека вводу — текст без кнопки копіювання", async () => {
+    const o = await opened()
+    type(o.c, "title", "x".repeat(101))
+    const field = slot(o.c, "title")
+    expect(field.querySelector("[data-field-error]")?.textContent).toBe(
+      text("outcome.invalid")
+    )
+    expect(button(field, "action.copyCode")).toBeUndefined()
+  })
+
+  it("без clipboard чи з його відмовою кнопка мовчки нічого не робить", async () => {
+    vi.stubGlobal("navigator", {})
+    const o = await refused({ code: "command.forbidden", fate: "not_applied" })
+    click(o.c, "action.copyCode")
+    vi.stubGlobal("navigator", {
+      clipboard: { writeText: () => Promise.reject(new Error("denied")) },
+    })
+    click(o.c, "action.copyCode")
+    await flush()
+  })
+
+  it("помилка читання — текст, код лише в data-error, кнопка поза живим регіоном", async () => {
+    withClipboard()
+    const o = await opened({
+      adapter: (fake) => ({
+        capabilities: fake.adapter.capabilities,
+        async read(items) {
+          const answer = await fake.adapter.read(items)
+          return {
+            ...answer,
+            items: answer.items.map(() => ({
+              ok: false as const,
+              error: { code: "command.unavailable" as const },
+            })),
+          }
+        },
+      }),
+    })
+    const node = o.c.querySelector("[data-error]")!
+    expect(node.getAttribute("data-error")).toBe("command.unavailable")
+    expect(status(o.c)).toBe(text("outcome.tryAgain"))
+    expectNoCode(o.c, "command.unavailable")
+    click(o.c, "action.copyCode")
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("command.unavailable")
+  })
+
+  const titled: ClientCatalog["objects"] = OBJECTS.map((object, i) =>
+    i !== 0
+      ? object
+      : {
+          ...object,
+          attributes: object.attributes.map((a) =>
+            a.name === "title" ? { ...a, title: { uk: "Назва" } } : a
+          ),
+          tabularSections: object.tabularSections.map((s) => ({
+            ...s,
+            attributes: s.attributes.map((a) =>
+              a.name === "qty" ? { ...a, title: { en: "Quantity" } } : a
+            ),
+          })),
+        }
+  )
+
+  it("підпис поля й колонки ТЧ — translate, інакше title, інакше ім'я", async () => {
+    const label = (o: Opened, name: string) =>
+      slot(o.c, name).querySelector("label")?.textContent
+    const headers = (o: Opened) =>
+      [...o.c.querySelectorAll('[data-section="lines"] th')].map(
+        (th) => th.textContent
+      )
+    const own = await opened({ objects: titled, messages: { locale: "uk" } })
+    expect(label(own, "title")).toBe("Назва")
+    expect(label(own, "notes")).toBe("notes")
+    expect(headers(own)).toContain("Quantity")
+    expect(button(own.c, "action.save")).toBeUndefined()
+    expect(own.c.textContent).toContain(uk["action.save"])
+    cleanup()
+    const keys: Record<string, string> = {
+      [`catalog.${TASK}.title`]: "Тема",
+      [`catalog.${TASK}.lines.qty`]: "Штук",
+    }
+    const app = await opened({
+      objects: titled,
+      messages: { locale: "uk", translate: (k) => keys[k] ?? k },
+    })
+    expect(label(app, "title")).toBe("Тема")
+    expect(label(app, "notes")).toBe("notes")
+    expect(headers(app)).toContain("Штук")
   })
 })
