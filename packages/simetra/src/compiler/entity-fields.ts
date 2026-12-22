@@ -45,6 +45,8 @@ export interface ElementSource extends ValueSource {
   maxBytes?: number
   /** `defaultValue` з метаданих; каталог бере літерал і `empty`. */
   defaultValue?: DefaultValue
+  /** `false` прибирає реквізит з каталогу елементів; лише в шапці. */
+  offerToUser?: boolean
 }
 
 /** Стандартні колонки (за логічним ім'ям у стилі проєкту) й елементи таблиці. */
