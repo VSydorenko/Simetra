@@ -573,31 +573,46 @@ export function refineValueType(
     refineObjectDefault(value, defaultValue, issue)
     return
   }
+  const rule = scalarValueRule(value, defaultValue)
+  if (rule !== undefined) {
+    issue(rule, SCALAR_VALUE_MESSAGES[rule], ["defaultValue"])
+  }
+}
+
+const SCALAR_VALUE_MESSAGES = {
+  "type.default-not-allowed":
+    "defaultValue is not allowed for an array, allowedTypes, Bytes, Json or RichText value",
+  "type.default-mismatch": "defaultValue does not match the logical type",
+  "type.default-invalid": "defaultValue is outside the type",
+} as const satisfies Partial<Record<SchemaRule, string>>
+
+/** Why a JSON scalar cannot be a literal of a value type. */
+export type ScalarValueRule = keyof typeof SCALAR_VALUE_MESSAGES
+
+/**
+ * The rule that a JSON scalar breaks as a literal of the value type;
+ * `undefined` when it fits. One judgement for `defaultValue` and for the
+ * values metadata passes as data (component params). Whether an enumeration
+ * has a value of that name is judged by the compiler.
+ */
+export function scalarValueRule(
+  value: ValueType,
+  scalar: string | number | boolean
+): ScalarValueRule | undefined {
   // Масив, поліморфна пара, байти й JSON не мають скалярного літерала, який
   // дав би коректний `DEFAULT` (спека П2 §5).
   if (
     value.array === true ||
-    hasAllowed ||
+    value.allowedTypes !== undefined ||
     value.type === "Bytes" ||
     value.type === "Json" ||
     value.type === "RichText"
   ) {
-    issue(
-      "type.default-not-allowed",
-      "defaultValue is not allowed for an array, allowedTypes, Bytes, Json or RichText value",
-      ["defaultValue"]
-    )
-  } else if (!fitsType(value.type, defaultValue)) {
-    issue(
-      "type.default-mismatch",
-      "defaultValue does not match the logical type",
-      ["defaultValue"]
-    )
-  } else if (!isWithinType(value, defaultValue)) {
-    issue("type.default-invalid", "defaultValue is outside the type", [
-      "defaultValue",
-    ])
+    return "type.default-not-allowed"
   }
+  if (!fitsType(value.type, scalar)) return "type.default-mismatch"
+  if (!isWithinType(value, scalar)) return "type.default-invalid"
+  return undefined
 }
 
 /** Поля меж числа й формату рядка реквізиту (спека промоції §9.3). */

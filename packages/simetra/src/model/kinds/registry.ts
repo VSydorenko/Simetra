@@ -27,7 +27,7 @@ import type { KindDefinition } from "./standard"
 import { subsystemKind } from "./subsystem"
 
 export { isUuidColumn, singleUuidKeyColumn }
-export { presentationDuplicateElements } from "./presentation"
+export { formElements, presentationDuplicateElements } from "./presentation"
 export {
   RIGHTS_COLUMNS,
   RIGHTS_DELTA_SECTION,

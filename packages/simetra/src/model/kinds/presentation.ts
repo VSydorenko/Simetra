@@ -83,8 +83,8 @@ export function presentationIdentifiedElements(
 
 const BASE = "/presentation"
 
-/** Елементи форми й внесків у порядку документа: сам елемент і його pointer. */
-function formElements(
+/** Elements of the form and the contributions in document order, each with its JSON pointer. */
+export function formElements(
   presentation: Presentation
 ): { element: FormElement; pointer: string }[] {
   const found: { element: FormElement; pointer: string }[] = []
