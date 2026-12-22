@@ -111,12 +111,13 @@ export interface ReceiverContext {
 }
 
 /**
- * A read the receiver starts, as the model test sees it: a batch acting on
- * an object — its keys with the pairs (channel scopes) their signals came
- * from, the pairs of its `invalidate` signals, and whether it re-reads the
- * object whole (a hidden tab defers the read to `resume()`) — or a rejoin
- * wave re-reading it. `views` are the views it re-reads (the whole re-read's
- * targets, the sections of a key read; a view in flight gets its one tail).
+ * What the receiver does to an object, as the model test sees it: a batch —
+ * its keys with the pairs (channel scopes) their signals came from, the pairs
+ * of its `invalidate` signals, and whether it concerns the object whole — or
+ * a rejoin wave. A whole batch and a wave only raise the requirement «the
+ * composition is not confirmed»: the due time of a view reads it (a hidden
+ * tab — `resume()`). `views` are the visible views that got the requirement,
+ * and the sections a key read re-reads.
  */
 export type SignalRead =
   | {

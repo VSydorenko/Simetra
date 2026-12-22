@@ -627,9 +627,10 @@ export interface CoreInspection {
    */
   watchRightsPass(listener: () => void): void
   /**
-   * Subscribes to the reads the signal receiver starts: a batch acting on an
-   * object and a rejoin wave re-reading it. The model judges each by the
-   * signals and joins it sent (no request of a purged pair's signal).
+   * Subscribes to the batches that act on an object and the rejoin waves over
+   * it. Both raise the requirement of the views, whose due time reads them; a
+   * batch itself reads keys and sections. The model judges each by the signals
+   * and joins it sent (no request of a purged pair's signal).
    */
   watchSignalReads(
     listener: (object: ObjectName, read: SignalRead) => void
