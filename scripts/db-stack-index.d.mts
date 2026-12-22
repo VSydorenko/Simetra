@@ -24,8 +24,3 @@ export function stackPool(env?: Record<string, string | undefined>): number[]
 
 /** Identity of the postgres stack `index` (1…9). */
 export function postgresStack(index: number): PostgresStack
-
-/** Throws (ADR-0117) when `supabase` meets `SIMETRA_STACK` other than 1 or `SIMETRA_STACK_POOL`. */
-export function assertSupabaseUnindexed(
-  env?: Record<string, string | undefined>
-): void

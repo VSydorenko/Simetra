@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   COMMAND_SETTING,
   PLATFORM_ROLES,
+  PROVIDER_IDENTITY_SOURCES,
   PROVIDER_LOGIN_ROLES,
   PROVIDER_OWNER_ROLES,
   RIGHTS_MAINTENANCE_SETTING,
@@ -40,8 +41,10 @@ import {
   tenantSelfService,
   writeRoles,
 } from "../../src/compiler/__tests__/fixtures/rights"
-import { signUp } from "./auth"
+import { identityGrantSql } from "../../src/schema/apply/postgres-cluster"
+import { authLoginRole, signUp } from "./auth"
 import {
+  asSessionLogin,
   asStackSuperuser,
   commandAs,
   commandSteps,
@@ -1890,8 +1893,58 @@ describe("maintenance only from the owner login", () => {
     })
   }, 120_000)
 
-  // Аналог кейсу провайдера, чий вхід сам володіє функціями прав
-  // (`rights-guards.supabase`): власник функцій, що вмикають режим, — роль
+  // План, помилково застосований під входом сервісу провайдера: функціями прав
+  // володіє сам вхід, тож `session_user = current_user` істинне, і режим
+  // закриває лише перелік входів. Контроль — тегований вхід з тими самими
+  // правами поза переліком: йому режим відкрито, отже відмову дає саме перелік
+  const strayLogin = testRoleName("stray_login")
+  it.each([
+    ["enables", "a login outside the provider list", strayLogin, undefined],
+    ["never enables", "a provider login", authLoginRole(), "rights-context"],
+  ] as const)(
+    "%s maintenance for %s that owns the rights functions",
+    async (_verdict, _login, login, refused) => {
+      const model = await ownerLoginModel()
+      expect(model.diagnostics).toEqual([])
+      await withRollback(async (client) => {
+        // Права на застосування дає суперкористувач стека; відкат знімає їх
+        await asStackSuperuser(client, async () => {
+          if (login === strayLogin)
+            await client.query(`CREATE ROLE ${quoteIdent(login)} LOGIN`)
+          const { rows } = await client.query<{ name: string }>(
+            "SELECT current_database() AS name"
+          )
+          await client.query(
+            `GRANT CREATE ON DATABASE ${quoteIdent(rows[0]!.name)} TO ${quoteIdent(login)}`
+          )
+          await client.query(
+            `GRANT USAGE, CREATE ON SCHEMA public TO ${quoteIdent(login)}`
+          )
+          const identity = identityGrantSql(
+            login,
+            PROVIDER_IDENTITY_SOURCES[testProvider()].table
+          )
+          await client.query(identity.usage)
+          await client.query(identity.table)
+        })
+        const member = await asSessionLogin(client, login, async () => {
+          await deploy(client, model.model!)
+          return seedProbes(client)
+        })
+        const { rows } = await client.query<{ owner: string }>(
+          `SELECT DISTINCT pg_get_userbyid(proowner)::text AS owner
+             FROM pg_catalog.pg_proc
+            WHERE prosecdef AND strpos(prosrc, $1) > 0`,
+          [RIGHTS_MAINTENANCE_SETTING]
+        )
+        expect(rows).toEqual([{ owner: login }])
+        await probe(client, member, login, refused)
+      })
+    },
+    120_000
+  )
+
+  // За правильного застосування власник функцій, що вмикають режим, — роль
   // власника профілю, а не вхід провайдера і не суперкористувач
   it("the functions that read the maintenance setting belong to the owner role of the profile", async () => {
     const model = await ownerLoginModel()

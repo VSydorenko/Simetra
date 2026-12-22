@@ -57,7 +57,7 @@ const target = heldTarget(
   async () => ({})
 )
 let url = ""
-const login = heldLogin(() => url, "principal_keys_scan", false)
+const login = heldLogin(() => url, "principal_keys_scan")
 let env: Env
 let scanner: pg.Client
 

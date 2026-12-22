@@ -16,6 +16,8 @@ export default defineConfig({
     "ui/index": "src/ui/index.ts",
     "shell/index": "src/shell/index.ts",
     "shell/mcp/index": "src/shell/mcp/index.ts",
+    // Не ярус: правила лінту для коду застосунку (спека інтерфейсу §5.12)
+    "eslint/index": "src/eslint/index.ts",
   },
   format: "esm",
   platform: "node",

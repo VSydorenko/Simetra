@@ -290,9 +290,8 @@ const ENGINE_BATCH = [
   "SET LOCAL search_path TO 'pg_catalog'",
   "SELECT current_setting('server_version') AS version, current_setting('server_version_num')::int AS num",
 ]
-// Профіль Supabase має обробник (`pg_cron`), який читає ще й після витягу;
-// власний профіль postgres — `handlers: []`, тож читань на одне менше
-const AFTER_READS = testProvider() === "supabase" ? 7 : 6
+// Читання після витягу: профіль postgres — `handlers: []`
+const AFTER_READS = 6
 const TRACE: string[] = [
   // `resolveProfile` до витягу
   ...READ,

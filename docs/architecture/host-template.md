@@ -394,19 +394,34 @@ production задайте обидві змінні.
 
 Код, що володіє пулом `simetra_runtime`, — домен довіри `runCommand`; лінт
 (`template/eslint.config.js`, негативні тести — `test/lint-rules.test.ts`) —
-гігієна цього домену, а не межа безпеки. Права на імпорт — таблиця `GRANTS`:
+гігієна цього домену, а не межа безпеки.
 
-- драйвер Postgres — лише `server/runtime.ts` і `server/auth-db.ts`;
-  `SIMETRA_RUNTIME_DATABASE_URL` і рядки з `SET ROLE`, `set_config`,
+Правила форми коду інтерфейсу — пакет `simetra/eslint` (таблиця й
+ідентифікатори — [модель інтерфейсу](../superpowers/specs/2026-11-26-ui-model-design.md)
+§5.12), копії в шаблоні немає. Клієнтський код — `src/**` без серверних
+файлів `src/server/**/*.ts` і `src/server.ts`; компонента списку шаблон не
+має, тож прокрутка й віртуалізатор заборонені в усьому клієнтському коді.
+
+- `simetra/no-direct-network` вимкнено лише для `src/session-actions.ts` і
+  `src/signal-tokens-client.ts`: вхід, вихід і токени сигналів — не дані ядра;
+- `simetra/no-server-entry`: клієнтський код `src/` не імпортує
+  `simetra/server`; `test/` і `scripts/` поза правилом;
+- `simetra/no-db-driver`: драйвер Postgres — лише `server/runtime.ts` і
+  `server/auth-db.ts` (`import type` дозволено); `test/` і `scripts/` поза
+  правилом;
+- `simetra/no-testing-entry` — увесь шаблон.
+
+Решта — правила самого шаблону; права на імпорт — таблиця `GRANTS`:
+
+- `SIMETRA_RUNTIME_DATABASE_URL` і рядки з `SET ROLE`, `set_config`,
   `simetra.`, `request.jwt.claims` — лише `runtime.ts`;
-- `simetra/server` — лише `src/server/**` і `src/server.ts`;
 - `@aws-sdk/*` — лише `server/s3-store.ts`: маршрути доходять до байтів через
   порт `FileStore`;
 - `inProcess` — лише `ssr-transport.ts`, його імпортує лише `router.tsx`, і
   обидва не вживають `createServerFn`; `#instrument` — лише точки з гранту;
 - `createRequire`, `import()` з нелітеральним аргументом, імпорт `scripts/` і
-  тестового входу designer у `src/` — помилка; пакет оракула й
-  `simetra/*/testing` заборонені всьому шаблону;
+  тестового входу designer у `src/` — помилка; пакет оракула заборонений
+  всьому шаблону;
 - `template/no-outside-import` (локальний плагін `eslint.config.js`, код
   `template.outside-import`): відносний специфікатор, що виходить за теку
   шаблону, — помилка в `import`, `export … from`, `import()` з літералом,
@@ -436,8 +451,6 @@ production задайте обидві змінні.
 - **Vercel** (збірка, розгортання, межа тіла й стиснення на краю) — #215.
 - **Інструментування e2e** не підставлене: `#instrument` порожній (#210).
 - **Повна CSP** — з оформленням; зараз лише `frame-ancestors 'none'`.
-- **Спільний пакет правил лінту** для застосунків поза шаблоном — блок UI-12
-  [моделі інтерфейсу](../superpowers/specs/2026-11-26-ui-model-design.md) §5.12.
 - **Ліміти завантаження файлів** (`file-limits.ts`) діють на процес, а не на
   розгортання; кілька процесів множать їх.
 - **`HEAD`** файлу іде в обробник `GET`: зайвий `GetObject`, тіло не віддається.

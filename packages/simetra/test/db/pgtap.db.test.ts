@@ -18,12 +18,9 @@ const suites = existsSync(dir)
 
 describe(`pgTAP suites of the ${provider} stack`, () => {
   // Видалений чи перейменований набір інакше мовчки дав би зелений прогін
-  if (provider === "postgres")
-    it("include the stack base state", () => {
-      expect(suites).toContain("stack-base-state.pgtap.sql")
-    })
-  else if (suites.length === 0)
-    it.skip("none here: `supabase test db` checks the Supabase base state", () => {})
+  it("include the stack base state", () => {
+    expect(suites).toContain("stack-base-state.pgtap.sql")
+  })
 
   it.each(suites)("%s", async (file) => {
     const sql = readFileSync(join(dir, file), "utf8")

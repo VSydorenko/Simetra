@@ -1,7 +1,6 @@
 // Сторож DB-прогону vitest обох пакетів; globalSetup проєкту — файл профілю
 // (`stack-guard.<профіль>.ts`), бо профіль прогону задає проєкт, а не env
-// людини. Стеків `postgres` на машині кілька (пул, ADR-0124), `supabase` —
-// один, а DB-тести ганяють кілька сесій і агентів: правила «один прогін
+// людини. Стеків `postgres` на машині кілька (пул, ADR-0124), а DB-тести ганяють кілька сесій і агентів: правила «один прогін
 // стека за раз», «прогін бере вільний живий стек пулу» і «стек після прогону
 // такий самий, як до нього» тримає цей механізм, а не дисципліна в промптах.
 import { execFileSync } from "node:child_process"
@@ -34,7 +33,6 @@ import { POSTGRES_AUTH_SCHEMAS } from "../../src/schema/apply/postgres-cluster"
 import {
   enterRun,
   GUARD_APPLICATION_NAME,
-  isRunTag,
   newRunTag,
   runTagOf,
   SHADOW_PREFIX,
@@ -51,7 +49,6 @@ import {
   runContainers,
 } from "./external"
 import { installInterruptCleanup } from "./interrupt"
-import { provideSupabaseS3 } from "./s3"
 import {
   enterProvider,
   PROVIDER_ENV,
@@ -143,10 +140,6 @@ async function setup(p: TestProvider): Promise<() => Promise<void>> {
     // тег в іменах об'єктів і в `application_name` кожного з'єднання прогону
     const runTag = newRunTag()
     enterRun(runTag)
-    // Один `supabase status` на прогін: значення S3 успадковують воркери й
-    // прибиральник на сигналі. Без них тест не створить бакета, тож краще
-    // впасти тут, поки в стеку ще нічого нема
-    if (p === "supabase") provideSupabaseS3()
     removeInterruptCleanup = installInterruptCleanup({
       tag: runTag,
       release: releaseLock,
@@ -248,17 +241,7 @@ export async function takeStack(
   o: Partial<PickOptions> = {}
 ): Promise<TakenStack> {
   let pick: PickOptions
-  if (p === "supabase") {
-    // Профіль без індексу й пулу; `profileStack` відмовить на змінних пулу
-    pick = {
-      candidates: [1],
-      provider: p,
-      lockOf: () => lockPath(p),
-    }
-  } else if (
-    process.env[STACK_ENV] !== undefined ||
-    testUrlOverrideSet(process.env)
-  ) {
+  if (process.env[STACK_ENV] !== undefined || testUrlOverrideSet(process.env)) {
     // Адресу, задану вручну, сторож за пулом не вибере: стек — явний або перший
     pick = { candidates: [stackIndex(process.env)], provider: p }
   } else {
@@ -269,7 +252,7 @@ export async function takeStack(
     }
   }
   const taken = await acquireStack({ ...pick, ...o })
-  if (p === "postgres") process.env[STACK_ENV] = String(taken.index)
+  process.env[STACK_ENV] = String(taken.index)
   return taken
 }
 
@@ -655,14 +638,6 @@ export const IDENTITY_SQL = {
 )) as fingerprint`,
 } as const
 
-// Схема ідентичності має стан `db:pg:start` лише на профілі, де її створює
-// старт стека; на Supabase схемою `auth` володіє провайдер
-function identityTable(
-  p: TestProvider
-): { schema: string; name: string } | undefined {
-  return p === "postgres" ? PROVIDER_IDENTITY_SOURCES[p].table : undefined
-}
-
 function testsDatabase(p: TestProvider): string {
   return stackDatabases(p).at(-1)!
 }
@@ -673,14 +648,13 @@ function testsDatabase(p: TestProvider): string {
  * ідентичності — з колонками джерела подій цієї гілки, власники, гранти,
  * типові привілеї й тригери — абсолютно. Відбиток лише відносний: залишок
  * прогону, убитого до звірки кінця, став би базою наступного. Повертає
- * відбиток для звірки кінця; `undefined` — профіль без цієї схеми.
+ * відбиток для звірки кінця.
  */
 export async function assertIdentityState(
   p: TestProvider,
   deps: GuardDeps = {}
-): Promise<string | undefined> {
-  const table = identityTable(p)
-  if (table === undefined) return undefined
+): Promise<string> {
+  const table = PROVIDER_IDENTITY_SOURCES[p].table
   const database = testsDatabase(p)
   const client = await openAdmin(testSuperuserUrl(), database, deps)
   try {
@@ -803,16 +777,11 @@ export function identityStateDifferences(
   ]
 }
 
-/**
- * Відбиток `better_auth` і `agent_oauth` бази тестів для звірки кінця прогону; `undefined` —
- * профіль без цієї схеми.
- */
+/** Відбиток `better_auth` і `agent_oauth` бази тестів для звірки кінця прогону. */
 export async function identityFingerprint(
   p: TestProvider,
   deps: GuardDeps = {}
-): Promise<string | undefined> {
-  const table = identityTable(p)
-  if (table === undefined) return undefined
+): Promise<string> {
   const client = await openAdmin(testSuperuserUrl(), testsDatabase(p), deps)
   try {
     return await fingerprintIn(client, identityRoleOf(p))
@@ -853,7 +822,6 @@ async function snapshot(
   const containers = (await runContainers(p, deps.exec ?? nodeExec)).map(
     (c) => c.name
   )
-  // Для Supabase — порожньо: його бакети додаються нижче з `storage.buckets`
   const buckets = (
     await runBuckets(profileStack(p), deps.fetch ?? fetch, LIST_TIMEOUT_MS)
   ).map((b) => b.name)
@@ -872,14 +840,6 @@ async function snapshot(
     const client = await openAdmin(testSuperuserUrl(), database, deps)
     try {
       if (database === "postgres") {
-        // Бакети Supabase — рядки `storage.buckets`; суперкористувач стека
-        // читає їх без окремого гранту. Garage бачить `runBuckets` вище
-        if (p === "supabase")
-          for (const name of await names(
-            client,
-            "select name from storage.buckets where name like 'run-%' order by 1"
-          ))
-            if (isRunTag(name.slice("run-".length))) result.buckets.push(name)
         result.databases = await names(
           client,
           "select datname as name from pg_catalog.pg_database order by 1"
@@ -1034,7 +994,7 @@ export function leakMessage(
         `  DROP DATABASE "${name}" WITH (FORCE);`,
       ]
     // Роль, яку створив тест, видаляє лише суперкористувач стека
-    // (testSuperuserUrl): на стеку Supabase у postgres немає ADMIN на неї.
+    // (testSuperuserUrl).
     // `DROP OWNED BY` діє в поточній базі — тож у кожній базі стека
     if (kind === "roles") {
       const [main, ...rest] = stackDatabases(p)
@@ -1060,9 +1020,7 @@ export function leakMessage(
     // Прибиральник бакет прогону порожнить сам; рядок — для лишка, якого він
     // не зміг видалити
     if (kind === "buckets")
-      return [
-        `  bucket ${name}: empty and delete in ${p === "postgres" ? "Garage" : "Supabase Storage"}`,
-      ]
+      return [`  bucket ${name}: empty and delete in Garage`]
     return [`  DROP EXTENSION "${local}";  -- in database ${database}`]
   })
   return [

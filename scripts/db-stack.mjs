@@ -9,7 +9,6 @@
 //   node scripts/db-stack.mjs start postgres [--no-build]
 //   node scripts/db-stack.mjs stop postgres [--volumes]
 //   node scripts/db-stack.mjs files-hash postgres
-//   node scripts/db-stack.mjs roles supabase
 //
 // Стек команди — `SIMETRA_STACK` (типово 1), один раз на команду.
 import { spawn } from "node:child_process"
@@ -32,11 +31,7 @@ import {
 import { constants } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
-import {
-  assertSupabaseUnindexed,
-  postgresStack,
-  stackIndex,
-} from "./db-stack-index.mjs"
+import { postgresStack, stackIndex } from "./db-stack-index.mjs"
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 /**
@@ -50,10 +45,6 @@ export const postgresLockFile = (stack = currentStack()) =>
 // Фіксований `/tmp`, не `tmpdir()`: сесії з різним TMPDIR інакше брали б різні
 // файли замка одного спільного стека; guard бере той самий шлях
 export const postgresLockPath = (stack = currentStack()) => stack.lockPath
-// Замок стека `supabase` — той самий файл, що бере DB-прогін guard-а
-export const SUPABASE_LOCK_PATH = join("/tmp", "simetra-db-stack.lock")
-/** Контейнер БД локального стека Supabase (`project_id` у `supabase/config.toml`). */
-export const SUPABASE_DB_CONTAINER = "supabase_db_simetra"
 /** Env variable that names the held stack lock to the children of the script. */
 export const STACK_LOCK_ENV = "SIMETRA_DB_STACK_LOCK"
 
@@ -89,10 +80,9 @@ const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"]
  *
  * @param {string} path
  * @param {() => Promise<void>} fn
- * @param {string} [name] profile name for the refusal message
  * @returns {Promise<void>}
  */
-export async function withStackLock(path, fn, name = "postgres") {
+export async function withStackLock(path, fn) {
   for (;;) {
     try {
       const fd = openSync(path, "wx")
@@ -109,7 +99,7 @@ export async function withStackLock(path, fn, name = "postgres") {
     const holder = readHolder(path)
     if (holder !== undefined && isAlive(holder.pid))
       throw new Error(
-        `${name} stack is in use by PID ${holder.pid} (${holder.cwd}, since ${holder.since}). Lock file: ${path}`
+        `postgres stack is in use by PID ${holder.pid} (${holder.cwd}, since ${holder.since}). Lock file: ${path}`
       )
     // Убитий процес лишає файл замка без власника — його можна забрати, як і guard
     removeLockFile(path)
@@ -997,86 +987,11 @@ export async function stopPostgres(options = {}) {
   }
 }
 
-/**
- * Застосовує `supabase/roles.sql` до запущеного стека Supabase: CLI виконує
- * файл лише на новому томі. Файл адитивний та ідемпотентний, тож повтор безпечний.
- *
- * @param {Ctx} ctx
- */
-async function rolesSupabase(ctx) {
-  let running = ""
-  try {
-    await runChecked(
-      ctx,
-      "docker",
-      ["inspect", "-f", "{{.State.Running}}", SUPABASE_DB_CONTAINER],
-      {
-        onStdout: (chunk) => {
-          running += chunk
-        },
-      }
-    )
-  } catch (error) {
-    if (ctx.interrupted !== undefined) throw error
-    // `inspect` відмовляє, коли контейнера немає
-    running = ""
-  }
-  if (running.trim() !== "true")
-    throw new Error(
-      `the Supabase stack is not running (container ${SUPABASE_DB_CONTAINER}); start it with \`pnpm db:start\``
-    )
-  await runChecked(
-    ctx,
-    "docker",
-    [
-      "exec",
-      "-i",
-      SUPABASE_DB_CONTAINER,
-      "psql",
-      "-v",
-      "ON_ERROR_STOP=1",
-      "-U",
-      "postgres",
-      "-d",
-      "postgres",
-      "-f",
-      "-",
-    ],
-    { input: rolesSupabaseInput() }
-  )
-}
-
-/**
- * `supabase/roles.sql` і dev-пароль `simetra_signals`. Пароль — у stdin (`\set`), не в argv; ставиться
- * щоразу, бо `postgres` Supabase не суперкористувач і верифікатора не
- * прочитає, а той самий пароль нічого не змінює для входу.
- *
- * @returns {string}
- */
-export function rolesSupabaseInput() {
-  const password = loginSecrets().SIMETRA_SIGNALS_DEV_PASSWORD
-  return `${readFileSync(join(ROOT, "supabase/roles.sql"), "utf8")}\n\\set pw '${password}'\nALTER ROLE simetra_signals PASSWORD :'pw';\n`
-}
-
 /** @param {string[]} argv */
 async function main(argv) {
   const [command, profile, ...flags] = argv
   const usage =
-    "usage: node scripts/db-stack.mjs start postgres [--no-build] | stop postgres [--volumes] | files-hash postgres | roles supabase"
-  if (command === "roles" && profile === "supabase" && flags.length === 0) {
-    assertSupabaseUnindexed(process.env)
-    const { ctx, release } = commandContext(spawn, process)
-    try {
-      await withStackLock(
-        SUPABASE_LOCK_PATH,
-        () => rolesSupabase(ctx),
-        "supabase"
-      )
-    } finally {
-      release()
-    }
-    return
-  }
+    "usage: node scripts/db-stack.mjs start postgres [--no-build] | stop postgres [--volumes] | files-hash postgres"
   if (
     profile !== "postgres" ||
     (command !== "start" && command !== "stop" && command !== "files-hash")

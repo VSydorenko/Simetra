@@ -46,20 +46,15 @@ import {
   sweepRun,
 } from "./sweep"
 
-const PROVIDERS: TestProvider[] = ["supabase", "postgres"]
+const PROVIDERS: TestProvider[] = ["postgres"]
 
 describe("lockPath", () => {
-  it.each([
-    ["supabase", "simetra-db-stack.lock"],
-    ["postgres", "simetra-db-stack-postgres.lock"],
-  ] as const)("lock path per provider: %s", (p, file) => {
-    expect(basename(lockPath(p))).toBe(file)
-  })
-
-  // Різні шляхи — прогони різних стеків не чекають один одного
-  it("differs between providers", () => {
-    expect(lockPath("supabase")).not.toBe(lockPath("postgres"))
-  })
+  it.each([["postgres", "simetra-db-stack-postgres.lock"]] as const)(
+    "lock path per provider: %s",
+    (p, file) => {
+      expect(basename(lockPath(p))).toBe(file)
+    }
+  )
 })
 
 describe("leakMessage", () => {
@@ -201,14 +196,6 @@ describe("manualSweepSql", () => {
     expect(manualSweepSql("abc123", "postgres").split("\n")[0]).toMatch(
       /only\) \(stack postgres-2: connect with SIMETRA_STACK=2\)$/
     )
-  })
-
-  it("supabase: one block, in database postgres", () => {
-    expect(
-      manualSweepSql("abc123", "supabase")
-        .split("\n")
-        .filter((line) => line.startsWith("-- in database"))
-    ).toEqual(["-- in database postgres:"])
   })
 
   it("postgres: DROP OWNED BY in database simetra, then the rest in postgres", () => {
@@ -714,80 +701,6 @@ describe("the better_auth check at the start of a run on the postgres stack", ()
   })
 })
 
-describe("the better_auth check on the supabase stack", () => {
-  beforeEach(() => {
-    vi.stubEnv(PROVIDER_ENV, "supabase")
-    for (const name of [
-      "SIMETRA_TEST_DATABASE_URL",
-      "SIMETRA_TEST_SUPERUSER_URL",
-    ]) {
-      vi.stubEnv(name, "")
-      delete process.env[name]
-    }
-  })
-  afterEach(() => {
-    vi.unstubAllEnvs()
-  })
-
-  // Схемою ідентичності Supabase володіє провайдер: стану `db:pg:start` у неї немає
-  it("is not run", async () => {
-    const { log, factory } = fakeConnections((sql) => {
-      if (sql.includes("'supabase_admin'")) return [{ present: true }]
-      if (sql.startsWith("select current_user as role"))
-        return [{ role: PROVIDER_OWNER_ROLES.supabase, superuser: false }]
-      return []
-    })
-    const deps = { client: factory, exec: noDocker, fetch: noBuckets }
-    const before = await startChecks("supabase", deps)
-    await endChecks("supabase", before, deps)
-    expect(before.identity).toBeUndefined()
-    expect(log.some((e) => IDENTITY_QUERIES.has(e.sql))).toBe(false)
-  })
-})
-
-describe("the bucket snapshot on the supabase stack", () => {
-  beforeEach(() => {
-    vi.stubEnv(PROVIDER_ENV, "supabase")
-    for (const name of [
-      "SIMETRA_TEST_DATABASE_URL",
-      "SIMETRA_TEST_SUPERUSER_URL",
-    ]) {
-      vi.stubEnv(name, "")
-      delete process.env[name]
-    }
-  })
-  afterEach(() => {
-    vi.unstubAllEnvs()
-  })
-
-  it("keeps only run-<tag> rows of storage.buckets and names the Supabase cleanup", async () => {
-    const { factory } = fakeConnections((sql) => {
-      if (sql.includes("'supabase_admin'")) return [{ present: true }]
-      if (sql.startsWith("select current_user as role"))
-        return [{ role: PROVIDER_OWNER_ROLES.supabase, superuser: false }]
-      if (sql.includes("storage.buckets"))
-        return [
-          { name: "run-abc123" },
-          { name: "run-x" },
-          { name: "simetra-dev" },
-        ]
-      return []
-    })
-    const before = await startChecks("supabase", {
-      client: factory,
-      exec: noDocker,
-      fetch: noBuckets,
-    })
-    expect(before.snapshot.buckets).toEqual(["run-abc123"])
-    expect(
-      leakMessage(
-        [{ kind: "buckets", name: "run-abc123", change: "added" }],
-        "supabase"
-      )
-    ).toContain("bucket run-abc123: empty and delete in Supabase Storage")
-  })
-})
-
 describe("acquireStack", () => {
   // Два DB-проєкти в одному процесі ділять env прогону, а свого замка процес
   // не дочекався б — замість 45 хвилин очікування одразу відмова
@@ -1180,8 +1093,6 @@ describe("the stack index check of assertStack", () => {
 
 describe("stackMismatch", () => {
   it.each([
-    { p: "supabase", supabaseAdmin: true, mismatch: false },
-    { p: "supabase", supabaseAdmin: false, mismatch: true },
     { p: "postgres", supabaseAdmin: false, mismatch: false },
     { p: "postgres", supabaseAdmin: true, mismatch: true },
   ] as const)(
@@ -1254,42 +1165,22 @@ describe("vitest configs", () => {
     }
   )
 
-  // Проєкт `db` — стек postgres, `db-supabase` — Supabase, `bench` simetra
-  // лишається на Supabase, `bench` designer (поріг злиття сигналів) — на
-  // postgres; решта проєктів із сторожем — помилка конфігу
+  // Проєкт `db` і `bench` designer (поріг злиття сигналів) — стек postgres;
+  // решта проєктів із сторожем — помилка конфігу
   it.each([
     ["simetra/db", "postgres"],
-    ["simetra/db-supabase", "supabase"],
-    ["simetra/bench", "supabase"],
     ["designer/db", "postgres"],
-    ["designer/db-supabase", "supabase"],
     ["designer/bench", "postgres"],
   ] as const)("DB project %s runs on the %s stack", (name, stack) => {
     expect(project(name).stack).toBe(stack)
   })
 
-  // Файл ішов би двічі за `test:db` і `test:db:supabase`, якби обидва проєкти
-  // його брали; єдиний виняток — шлях переривання (нижче)
-  it.each(["simetra", "designer"])(
-    "%s: db and db-supabase share no file except interrupt",
-    (pkg) => {
-      const supabase = new Set(project(`${pkg}/db-supabase`).files)
-      const shared = project(`${pkg}/db`).files.filter((f) => supabase.has(f))
-      expect(shared).toEqual(
-        pkg === "simetra" ? ["test/db/interrupt.db.test.ts"] : []
-      )
-    }
-  )
-
-  // Шлях guard і прибиральника переривання — на кожному стеку рівно раз
-  it("interrupt.db.test.ts runs once on each stack", () => {
+  // Шлях guard і прибиральника переривання
+  it("interrupt.db.test.ts runs once", () => {
     const interrupt = "test/db/interrupt.db.test.ts"
-    const on = (stack: string) =>
-      projects
-        .filter((p) => p.stack === stack && p.files.includes(interrupt))
-        .map((p) => p.name)
-    expect(on("supabase")).toEqual(["simetra/db-supabase"])
-    expect(on("postgres")).toEqual(["simetra/db"])
+    expect(
+      projects.filter((p) => p.files.includes(interrupt)).map((p) => p.name)
+    ).toEqual(["simetra/db"])
   })
 
   // Проєкт без stack-guard ішов би на стек без замка й без звірки
@@ -1300,16 +1191,7 @@ describe("vitest configs", () => {
           .filter(({ path }) => basename(path).startsWith("stack-guard"))
           .map(({ name }) => name)
       )
-    ).toEqual(
-      new Set([
-        "simetra/db",
-        "simetra/db-supabase",
-        "simetra/bench",
-        "designer/db",
-        "designer/db-supabase",
-        "designer/bench",
-      ])
-    )
+    ).toEqual(new Set(["simetra/db", "designer/db", "designer/bench"]))
   })
 })
 
@@ -1327,7 +1209,7 @@ describe("leftoverReport", () => {
           databases: ["postgres", "metahub_copy", "p3_3_spike_a"],
           roles: ["postgres", "simetra_build_plan_owner"],
         },
-        "supabase",
+        "postgres",
         NOW
       )
     ).toEqual([])
@@ -1388,7 +1270,7 @@ describe("leftoverReport", () => {
         databases: [untagged, "simetra_copy_abc123_q1w2e3"],
         roles: [],
       },
-      "supabase",
+      "postgres",
       NOW
     )
     expect(lines.slice(-2)).toEqual([
@@ -1396,7 +1278,7 @@ describe("leftoverReport", () => {
       `  DROP DATABASE "${untagged}" WITH (FORCE);  -- 90 min old`,
     ])
     expect(lines.filter((line) => line.includes("sweep.ts"))).toEqual([
-      sweepCommand("supabase", "abc123"),
+      sweepCommand("postgres", "abc123"),
     ])
   })
 })
