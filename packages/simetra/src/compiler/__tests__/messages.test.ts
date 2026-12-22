@@ -1464,7 +1464,13 @@ describe("messages catalog", () => {
     expect(d.severity).toBe("error")
     expect(isRepairError(d)).toBe(true)
     expect(d.message).not.toContain("undefined")
-    expect(MESSAGES["sql.policy-helper-correlated"].hint).toBeDefined()
+    // Порада називає кожну функцію з метаданих, яка відкриває схему (§5.8)
+    expect(localize(d, "en").hint).toContain(
+      "a function named in the metadata (the set function of a scope kind, the values function of a dimension, the handler of a subscription)"
+    )
+    expect(localize(d, "uk").hint).toContain(
+      "функція, названа в метаданих (функція множини виду скоупу, функція значень виміру, обробник підписки)"
+    )
   })
 
   // Порада мусить бути правдивою для кожного, кого кличуть: функція політики,
