@@ -460,6 +460,17 @@ describe("budget: keys and objects of one batch", () => {
     }
   )
 
+  it("stops the batch when a listener of its requirement closes the session: no late commit", async () => {
+    const { h, whole, from, signals } = await mixed()
+    whole.subscribe(() => {
+      if (whole.getSnapshot().staleComposition) h.core.close("disposed")
+    })
+    for (const signal of signals) signal()
+    await closeBatch()
+    expect(requestsSince(h, from)).toEqual([])
+    expect(h.log.filter((e) => e.kind === "late-response")).toEqual([])
+  })
+
   // Слухач вимоги ховає вкладку до читання ключів тієї самої пачки: читання
   // шлюз відкладає, тож сигнал мусить лишити вимогу, а не зникнути.
   it("keeps the signal of a key whose read the gate refused because a listener of the batch hid the tab", async () => {
