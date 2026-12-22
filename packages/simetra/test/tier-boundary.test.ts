@@ -65,7 +65,7 @@ const T5_REFUSED = [
   "react-dom/client",
   "@base-ui/react",
   "@base-ui/react/input",
-  "@base-ui/react/select",
+  "@base-ui/react/checkbox",
   "lucide-react/dynamic",
   "zod",
   "pg",
@@ -954,6 +954,7 @@ describe("tier zones", () => {
       "react",
       "@tanstack/react-virtual",
       "@base-ui/react/button",
+      "@base-ui/react/select",
       "lucide-react",
       "simetra/model",
       "simetra/data",
@@ -1101,6 +1102,7 @@ describe("tier zones", () => {
       "simetra/data/react",
       "@tanstack/react-virtual",
       "@base-ui/react/button",
+      "@base-ui/react/select",
       "lucide-react",
     ])("refuses %s with the model message", async (spec) => {
       for (const file of [inside, nested]) {

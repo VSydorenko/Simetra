@@ -250,6 +250,135 @@
     cursor: default;
   }
 
+  /* Вибір: кнопка з виглядом поля і список у порталі */
+  .simetra-select {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: var(--spacing-control-lg);
+    margin: 0;
+    padding: 0 calc(var(--spacing) * 2.5);
+    border: 1px solid var(--color-line-control);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    text-align: start;
+    cursor: pointer;
+    transition: border-color var(--duration);
+  }
+
+  .simetra-select[data-placeholder] {
+    color: var(--color-text-tertiary);
+  }
+
+  .simetra-select:focus-visible,
+  .simetra-select[data-popup-open] {
+    border-color: var(--color-accent);
+    outline: 2px solid transparent;
+    box-shadow: var(--shadow-focus-field);
+  }
+
+  .simetra-select[aria-invalid="true"] {
+    border-color: var(--color-tone-red);
+  }
+
+  .simetra-select:disabled {
+    background: var(--color-surface-sunken);
+    color: var(--color-text-tertiary);
+    cursor: default;
+  }
+
+  .simetra-select__value {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .simetra-select__glyph {
+    display: inline-flex;
+    flex: none;
+    color: var(--color-text-tertiary);
+  }
+
+  .simetra-select__positioner {
+    outline: 0;
+  }
+
+  .simetra-select__popup {
+    box-sizing: border-box;
+    min-width: max(var(--anchor-width), calc(var(--spacing) * 50));
+    max-width: var(--available-width);
+    max-height: var(--available-height);
+    overflow-y: auto;
+    padding: var(--spacing);
+    border-radius: var(--radius-xl);
+    outline: 1px solid transparent;
+    background: var(--color-surface);
+    color: var(--color-text);
+    box-shadow: var(--shadow-popover);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    transform-origin: var(--transform-origin);
+    transition:
+      opacity var(--duration-popover-enter) var(--ease-out),
+      transform var(--duration-popover-enter) var(--ease-out);
+  }
+
+  /*
+   * `data-instant` ставить Base UI, коли список відкрито чи закрито з
+   * клавіатури: тоді руху немає (спека візуальної мови §5.6), зокрема й
+   * прозорого першого кадру.
+   */
+  .simetra-select__popup[data-instant] {
+    transition: none;
+  }
+
+  .simetra-select__popup[data-starting-style]:not([data-instant]),
+  .simetra-select__popup[data-ending-style]:not([data-instant]) {
+    opacity: 0;
+    transform: scale(var(--scale-popover));
+  }
+
+  .simetra-select__popup[data-ending-style] {
+    transition-duration: var(--duration-popover-exit);
+  }
+
+  .simetra-select__item {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+    box-sizing: border-box;
+    min-height: calc(var(--spacing) * 7.5);
+    padding: var(--spacing) calc(var(--spacing) * 2);
+    border-radius: var(--radius-md);
+    outline: 0;
+    cursor: default;
+    user-select: none;
+  }
+
+  .simetra-select__item[data-highlighted] {
+    background: var(--color-surface-hover);
+  }
+
+  /* Обведення всередині пункту: зовні його обрізав би край списку */
+  .simetra-select__item:focus-visible {
+    outline: var(--outline-focus);
+    outline-offset: -2px;
+  }
+
+  .simetra-select__text {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   /* Смуга повідомлення. Без тону — лише місце для живого регіону */
   .simetra-notice {
     display: flex;
