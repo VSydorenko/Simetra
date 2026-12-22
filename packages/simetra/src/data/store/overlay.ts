@@ -566,6 +566,33 @@ type EntrySpec = Pick<
     >
   >
 
+/** The actions each journal state gives, over all row variants. */
+interface StateActions {
+  readonly queued: { readonly cancel?: undefined }
+  readonly pending: { readonly cancel?: () => void }
+  readonly failed: {
+    readonly retry?: (() => Mutation | undefined) | undefined
+    readonly cancel: () => void
+  }
+  readonly conflict: {
+    readonly cancel: () => void
+    readonly overwrite?: undefined
+  }
+  readonly unknown: { readonly dismiss: () => void }
+}
+
+/**
+ * The action table: one row per journal state, so a new state does not compile
+ * without its actions.
+ */
+export type ActionTable = {
+  readonly [S in JournalState]: (
+    entry: JournalEntry,
+    removed: boolean,
+    hidden: boolean
+  ) => StateActions[S]
+}
+
 /**
  * The facts of the store row that change the actions of a journal state:
  * `removed` for `queued` and `pending` (`cancel`),
@@ -2662,6 +2689,11 @@ export function createOverlay(deps: {
     })
   }
 
+  const cancelOf = (entry: JournalEntry) => {
+    const { attempt } = entry
+    return () => cancel(entry, attempt)
+  }
+
   /**
    * The actions of a journal entry by its state and the row variant: every action of the state is a field, one that
    * depends on facts is `undefined` without them. A row with values —
@@ -2674,34 +2706,38 @@ export function createOverlay(deps: {
    * the host status; an action of an attempt that is no longer the entry's
    * does nothing.
    */
-  function actionsOf(entry: JournalEntry, removed: boolean, hidden: boolean) {
-    const { state, attempt } = entry
-    const withValues = !removed && !hidden
-    const cancelIt = () => cancel(entry, attempt)
-    switch (state) {
-      case "queued":
-      case "pending":
-        return removed
-          ? { cancel: state === "pending" ? cancelIt : undefined }
-          : {}
-      case "failed":
-        return withValues
-          ? {
-              retry:
-                entry.values === undefined || !isRetryable(judged(entry.error!))
-                  ? undefined
-                  : () => retry(entry, attempt),
-              cancel: cancelIt,
-            }
-          : { cancel: cancelIt }
-      case "conflict":
-        return withValues
-          ? { cancel: cancelIt, overwrite: undefined }
-          : { cancel: cancelIt }
-      case "unknown":
-        return { dismiss: () => dismiss(entry, attempt) }
-    }
+  const actionTable: ActionTable = {
+    queued: (_, removed) => (removed ? { cancel: undefined } : {}),
+    pending: (entry, removed) => (removed ? { cancel: cancelOf(entry) } : {}),
+    failed: (entry, removed, hidden) => {
+      const cancel = cancelOf(entry)
+      if (removed || hidden) return { cancel }
+      const { attempt } = entry
+      return {
+        retry:
+          entry.values === undefined || !isRetryable(judged(entry.error!))
+            ? undefined
+            : () => retry(entry, attempt),
+        cancel,
+      }
+    },
+    conflict: (entry, removed, hidden) =>
+      removed || hidden
+        ? { cancel: cancelOf(entry) }
+        : { cancel: cancelOf(entry), overwrite: undefined },
+    unknown: (entry) => {
+      const { attempt } = entry
+      return { dismiss: () => dismiss(entry, attempt) }
+    },
   }
+
+  /** The actions of the entry's row of {@link actionTable} for `state`. */
+  const actionsOf = <S extends JournalState>(
+    state: S,
+    entry: JournalEntry,
+    removed: boolean,
+    hidden: boolean
+  ): StateActions[S] => actionTable[state](entry, removed, hidden)
 
   function buildView(
     entry: JournalEntry,
@@ -2713,16 +2749,42 @@ export function createOverlay(deps: {
     const flags = actionsKey(state, removed, hidden)
     let view = entry.views.get(flags)
     if (view !== undefined) return view
-    view = Object.freeze({
-      id: attempt.id,
-      // За `await` запис у черзі рядок показує як `pending` (`client-write.md` «Спроба й write-back»).
-      state: state === "queued" ? "pending" : state,
+    const id = attempt.id
+    switch (state) {
+      case "queued":
+      case "pending":
+        // За `await` запис у черзі рядок показує як `pending` (`client-write.md` «Спроба й write-back»).
+        view = Object.freeze({
+          id,
+          state: "pending",
+          ...actionsOf(state, entry, removed, hidden),
+        })
+        break
       // Стан відмови журнал ставить лише разом з її помилкою.
-      ...(state === "queued" || state === "pending"
-        ? {}
-        : { error: entry.error! }),
-      ...actionsOf(entry, removed, hidden),
-    }) as RowMutation
+      case "failed":
+        view = Object.freeze({
+          id,
+          state,
+          error: entry.error!,
+          ...actionsOf(state, entry, removed, hidden),
+        })
+        break
+      case "conflict":
+        view = Object.freeze({
+          id,
+          state,
+          error: entry.error!,
+          ...actionsOf(state, entry, removed, hidden),
+        })
+        break
+      case "unknown":
+        view = Object.freeze({
+          id,
+          state,
+          error: entry.error!,
+          ...actionsOf(state, entry, removed, hidden),
+        })
+    }
     entry.views.set(flags, view)
     return view
   }
@@ -2746,20 +2808,26 @@ export function createOverlay(deps: {
         entry.baseValues !== undefined &&
         entry.values !== undefined &&
         Object.keys(entry.values).length === 1
-      const row = buildView(entry, false, false) as RowMutation<"live">
+      const row = buildView(entry, false, false)
       if (!field1) {
         view = Object.freeze(
           state === "conflict"
-            ? { ...base, state, error, resolve: "row", server: undefined }
-            : { ...base, state, error, resolve: "row" }
-        ) as FieldMutation
+            ? {
+                ...base,
+                state,
+                error,
+                resolve: "row" as const,
+                server: undefined,
+              }
+            : { ...base, state, error, resolve: "row" as const }
+        )
       } else if (row.state === "failed")
         view = Object.freeze({
           ...base,
           state: row.state,
           error,
           resolve: "field" as const,
-          retry: row.retry,
+          retry: "retry" in row ? row.retry : undefined,
           cancel: row.cancel,
         })
       else if (row.state === "conflict")
@@ -2770,7 +2838,7 @@ export function createOverlay(deps: {
           resolve: "field" as const,
           server: undefined,
           cancel: row.cancel,
-          overwrite: row.overwrite,
+          overwrite: "overwrite" in row ? row.overwrite : undefined,
         })
       else if (row.state === "unknown")
         view = Object.freeze({
@@ -2847,6 +2915,7 @@ export function createOverlay(deps: {
     // Замикання могло пережити свій стан і варіант рядка: чи повтор ще дія,
     // каже лише таблиця дій на нинішньому рядку.
     const actions = actionsOf(
+      entry.state,
       entry,
       e?.removed !== undefined,
       e?.stale.hidden !== undefined
