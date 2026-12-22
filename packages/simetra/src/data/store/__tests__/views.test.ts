@@ -7,7 +7,6 @@ import {
   type OrderBy,
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import {} from "../../../model/runtime/__tests__/entries"
 import { DataError } from "../../errors"
 import { coreInternals } from "../core"
 import { createRowViews } from "../snapshot"
