@@ -1,6 +1,7 @@
 import {
   CommandFailure,
   PINNED_SESSION_SETTINGS,
+  diagnosticEventSchema,
   runtimeCatalogSchema,
   type CommandError,
   type Operation,
@@ -422,11 +423,59 @@ describe("command transaction", () => {
       const causes = recordsOf(log).map(({ cause }) => cause?.message ?? "")
       expect(causes).toContainEqual(
         expect.stringMatching(
-          /^save-by-fields-shape: .*Catalog\.Client.*Apply the metadata.*restart the hosts/
+          /^runtime\.save-shape-mismatch: .*Catalog\.Client.*Apply the metadata.*restart the hosts/
         )
       )
       expect(causes.join()).not.toContain(COMPANY)
     })
+
+    // Типовий приймач тексту причини не пише, тож без коду оператор не
+    // відрізнив би базу від іншої збірки від решти аномалій.
+    it.each<[string, Operation, string, { code?: string }]>([
+      [
+        "a save function of another build",
+        byFields(ID),
+        coreRow(ID, 3),
+        { code: "runtime.save-shape-mismatch" },
+      ],
+      ["any other anomaly", update(ID), fieldSave(coreRow(ID, 3), 2), {}],
+    ])(
+      "the default journal names the code only for its cause: %s",
+      async (_, operation, r, code) => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {})
+        try {
+          const { runtime } = await setup(
+            (text) =>
+              text.includes('"client_save"') ? { rows: [{ r }] } : undefined,
+            { diagnostics: undefined }
+          )
+          expect(await failureOf(runtime.run(session, operation))).toEqual({
+            fate: "not_applied",
+            code: "command.internal",
+          })
+          const lines = error.mock.calls.map(([line]) => String(line))
+          const events = lines.map((line) =>
+            diagnosticEventSchema.parse(JSON.parse(line))
+          )
+          expect(events.map(({ name }) => name)).toEqual([
+            "runtime.database-error",
+            "runtime.call",
+          ])
+          const { code: found, database } = events[0]!
+          expect({ code: found, database }).toEqual({ ...code, database: {} })
+          // Межа виклику причини не називає: її код — той, що пішов назовні.
+          expect(events[1]!.code).toBe("command.internal")
+          for (const hidden of [
+            COMPANY,
+            "Catalog.Client",
+            "Apply the metadata",
+          ])
+            expect(lines.join()).not.toContain(hidden)
+        } finally {
+          error.mockRestore()
+        }
+      }
+    )
 
     it("rolls back an update by version answered with the wrapper", async () => {
       const { db, runtime } = await setup((text) =>

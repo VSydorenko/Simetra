@@ -49,6 +49,7 @@ import {
   literal,
   operationRefusalPath,
 } from "./read"
+import { SAVE_SHAPE_MISMATCH } from "./call-scope"
 import type { TransactionHandle } from "./db-transaction"
 import type { Statement } from "./transaction"
 import { checkNumberPrefix } from "./number-prefix"
@@ -872,7 +873,8 @@ const fieldSaveSchema = z.strictObject({
  * ключів не бачить. Відповідь не тієї форми — відкат без запасного значення:
  * T3 знає тут лише версію клієнта, а не рядка під замком, тож чужа зміна
  * зникла б мовчки. Найімовірніша причина — `save` від іншої збірки
- * платформи, тож текст журналу каже, що робити операторові.
+ * платформи, тож подія несе її код, а текст винятку каже, що робити
+ * операторові.
  */
 function unwrapFieldSave(
   tx: TransactionHandle,
@@ -883,11 +885,12 @@ function unwrapFieldSave(
   if (saved === undefined) {
     tx.anomaly(
       new Error(
-        `save-by-fields-shape: the save function of ${object.kind}.${object.name} ` +
+        `${SAVE_SHAPE_MISMATCH}: the save function of ${object.kind}.${object.name} ` +
           "answered an update by fields without { row, previousVersion }. " +
           "The database function and this host must come from the same simetra build. " +
           "Apply the metadata with this version of simetra, then restart the hosts."
-      )
+      ),
+      SAVE_SHAPE_MISMATCH
     )
   }
   return saved
