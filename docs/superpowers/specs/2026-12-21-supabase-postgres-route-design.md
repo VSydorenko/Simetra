@@ -310,7 +310,10 @@ Auth застосунку на пулі `simetra_auth` (як фабрика те
 (перевикористана адреса домену). Відмова — код `oauth_provider_already_linked`
 у відповіді Better Auth і подія журналу без значень (скіл `tech-journal`).
 Наявне правило `validateUserInfo` (запис з неперевіреною адресою не
-створюється) лишається.
+створюється) лишається. Перелік дій закритий: `sign-in` проходить явно,
+невідома дія — відмова; `link-account` без `oauth.providerId` чи без id
+користувача — теж відмова (коди — [Шаблон host-а](../../architecture/host-template.md)
+«Сесія й claims»).
 
 **Тести** (DB; потік id-token `/sign-in/social` з підміненою перевіркою
 токена, як у `test/self-sign-up.db.test.ts`):
