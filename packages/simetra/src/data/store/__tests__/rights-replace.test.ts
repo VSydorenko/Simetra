@@ -1750,8 +1750,73 @@ describe("reads in flight during a narrowing", () => {
     expect(shown(list, 1) || shown(list, 2)).toBe(false)
     // Склад не підтверджено: вигляд перечитано читанням після звуження.
     expect(h.fake.log.filter(isPage).length).toBeGreaterThan(pages)
-    expect(list.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
+    // Показаний рядок пари лишає місце `removed` без значень; рядка, якого
+    // список не показував, немає й під банером.
+    expect(list.getSnapshot()).toMatchObject({
+      status: "ready",
+      hasNewRows: false,
+    })
+    expect(list.getSnapshot().rows).toHaveLength(1)
+    const [place] = list.getSnapshot().rows
+    expect(place).toMatchObject({ key: key(1), state: "removed" })
+    expect(place).not.toHaveProperty("values")
   })
+
+  // Місце `removed` має лише рядок, який список уже показував: про рядок, що
+  // приїхав лише старшою відповіддю, не дізнатися з жодного знімка.
+  it.each(["full", "window"] as const)(
+    "%s: an older answer with a shown and a never shown forbidden row leaves a place without values for the first and no trace of the second in any snapshot",
+    async (kind) => {
+      const h = harness()
+      seed(h.fake, 1, 1)
+      h.fake.insert(TASK, taskValues(3, { org: T }))
+      const list = h.core.view({ kind, object: TASK })
+      const { seen } = watch(list)
+      await settle()
+      expect(list.getSnapshot().rows.map((r) => r.key)).toEqual([
+        key(1),
+        key(3),
+      ])
+      h.fake.insert(TASK, taskValues(2))
+      h.fake.hold = (read) => read.object === TASK
+      list.refresh()
+      await settle()
+      const held = h.fake.take(0)
+      h.fake.hold = undefined
+      h.fake.setVisibleScopes([T])
+      grant(h.fake, ONLY_T_PLUS_OWN())
+      const from = seen.length
+      h.core.requestRights()
+      await settle()
+      const trace = () => rowsOf(h.core).get(key(2))
+      expect(trace()).toBeUndefined()
+      // Читання після відповіді тримаються: видно кадр самої старшої відповіді.
+      h.fake.hold = (read) => read.object === TASK
+      held.answer(held.issuedAt)
+      await settle()
+      expect(trace()).toBeUndefined()
+      h.fake.hold = undefined
+      h.fake.deliverAll()
+      await settle()
+      expect(trace()).toBeUndefined()
+      const last = list.getSnapshot()
+      expect(last).toMatchObject({ status: "ready", hasNewRows: false })
+      expect(last.staleComposition).toBeUndefined()
+      expect(last.rows).toMatchObject([
+        { key: key(1), state: "removed" },
+        { key: key(3), state: "synced" },
+      ])
+      const narrowed = [...seen.slice(from), last]
+      expect(narrowed.length).toBeGreaterThan(1)
+      for (const snap of narrowed) {
+        expect(snap.hasNewRows).toBe(false)
+        expect(snap.rows.map((r) => r.key)).not.toContain(key(2))
+        const place = snap.rows.find((r) => r.key === key(1))
+        expect(place).toBeDefined()
+        expect(place).not.toHaveProperty("values")
+      }
+    }
+  )
 
   // Надгробок пари вимоги вигляду не ставить: без вимоги складу вигляд, що
   // не тримає жодного схованого рядка, не перечитався б.
@@ -1773,6 +1838,14 @@ describe("reads in flight during a narrowing", () => {
     expect(h.fake.log.filter(isPage)).toHaveLength(pages + 1)
     h.fake.hold = undefined
     h.fake.deliverAll()
+    await settle()
+    // Склад показаного списку не змінився: дозволений рядок — під банером.
+    expect(list.getSnapshot()).toMatchObject({
+      status: "ready",
+      rows: [],
+      hasNewRows: true,
+    })
+    list.showNew()
     await settle()
     expect(list.getSnapshot()).toMatchObject({
       status: "ready",
@@ -3048,6 +3121,11 @@ describe("the root create exception (client-data.md «Виняток create ко
       expect(h.fake.pending).toHaveLength(1)
       h.fake.hold = undefined
       h.fake.deliverAll()
+      await settle()
+      // Склад показаного списку не змінився: дозволений рядок — під банером.
+      expect(listKeys(list)).toEqual([key(2)])
+      expect(list.getSnapshot().hasNewRows).toBe(true)
+      list.showNew()
       await settle()
       expect(rowsOf(h.core).get(key(3))?.scope).toBe(r)
       expect(listKeys(list)).toEqual([key(2), key(3)])

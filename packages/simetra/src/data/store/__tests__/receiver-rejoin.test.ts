@@ -22,6 +22,7 @@ import { DEFAULT_CORE_LIMITS, type Key, type ViewSpec } from "../types"
 import {
   ORG,
   TASK,
+  isPage,
   key,
   keysIn,
   keysOf,
@@ -284,6 +285,75 @@ describe("the rejoin wave", () => {
     expect(rowReads(from)).toBe(2)
     expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
     expect(statuses).not.toContain("error")
+  })
+
+  // Сигнал не змінює складу й прокрутки показаного списку (ADR-0080): вимогу
+  // хвилі читає системне перечитування, навіть коли летить `refresh()`.
+  it.each(["during refresh()", "without a load"] as const)(
+    "a wave over a shown window %s keeps the composition: one system re-read, the new row under the banner",
+    async (when) => {
+      const spec: ViewSpec = { kind: "window", object: TASK }
+      const h = await open(spec)
+      const loading = when === "during refresh()"
+      const chains = new Set<number | undefined>()
+      h.handle.subscribe(() => chains.add(h.handle.getSnapshot().chain))
+      const started: string[] = []
+      h.inspect.watchAttempts((event) => {
+        if (event.phase === "started") started.push(event.site)
+      })
+      if (loading) h.fake.hold = (read) => isPage(read)
+      if (loading) h.handle.refresh()
+      await settle()
+      h.fake.insert(TASK, taskValues(50))
+      h.transport.join(channel, false)
+      await advance(REJOIN_JITTER_MS)
+      if (loading) {
+        // Вигляд у польоті: вимога чекає його осідання.
+        expect(started).toEqual(["M5"])
+        h.fake.hold = undefined
+        const load = h.fake.take(isPage)
+        load.answer(load.issuedAt)
+        await settle()
+      }
+      const snap = h.handle.getSnapshot()
+      expect(started).toEqual(loading ? ["M5", "R13"] : ["R13"])
+      expect(snap.chain).toBe(loading ? 2 : 1)
+      expect([...chains].filter((n) => n !== 1)).toEqual(loading ? [2] : [])
+      expect(keysIn(snap)).toEqual([key(1), key(2), key(3)])
+      expect(snap).toMatchObject({ status: "ready", hasNewRows: true })
+      expect(snap.staleComposition).toBeUndefined()
+    }
+  )
+
+  it("a wave during the first load of a window: the load repeats itself once and shows the new row in its place", async () => {
+    const h = await open(keysView(key(3)))
+    h.fake.hold = (read) => isPage(read)
+    const view = h.core.view({ kind: "window", object: TASK })
+    const started: string[] = []
+    h.inspect.watchAttempts((event) => {
+      if (
+        event.phase === "started" &&
+        (event.kind === "load" || event.kind === "page")
+      )
+        started.push(event.site)
+    })
+    view.subscribe(() => {})
+    await settle()
+    h.fake.insert(TASK, taskValues(0))
+    h.transport.join(channel, false)
+    await advance(REJOIN_JITTER_MS)
+    const load = h.fake.take(isPage)
+    h.fake.hold = undefined
+    const from = h.fake.log.length
+    load.answer(load.issuedAt)
+    await settle()
+    expect(started).toEqual(["M1", "M7"])
+    expect(h.fake.log.slice(from).filter(isPage)).toHaveLength(1)
+    expect(keysIn(view.getSnapshot())).toEqual([key(0), key(1), key(2), key(3)])
+    expect(view.getSnapshot()).toMatchObject({
+      status: "ready",
+      hasNewRows: false,
+    })
   })
 
   // Знімок показує вимогу за видимістю: перехід її змінює й без запису.
