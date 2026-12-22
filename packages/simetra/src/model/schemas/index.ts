@@ -77,8 +77,6 @@ export {
   ELEMENT_ID_SEPARATOR,
   elementIdSchema,
   parseStandardElementId,
-  relatedListId,
-  standardCommandId,
   standardElementId,
 } from "./element-id"
 export {

@@ -1,14 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { TWO_WAY_ACTIONS } from "../kinds/actions"
-import { KIND_REGISTRY } from "../kinds/registry"
 import {
   elementIdSchema,
   parseStandardElementId,
-  relatedListId,
-  standardCommandId,
   standardElementId,
 } from "../schemas/element-id"
-import { METADATA_KINDS } from "../schemas/metadata-kind"
 
 const OWNER = "00000000-0000-4000-8000-000000000101"
 
@@ -65,95 +60,5 @@ describe("parseStandardElementId", () => {
     ["an empty string", "", undefined],
   ])("%s", (_, id, parsed) => {
     expect(parseStandardElementId(id)).toEqual(parsed)
-  })
-})
-
-describe("ids of derived presentation elements", () => {
-  const ATTRIBUTE = "00000000-0000-4000-8000-000000000102"
-
-  // Літерали — контракт §5.1: шар налаштувань і пункт підсистеми зберігають
-  // ці рядки, тож зміна формату ламає збережене.
-  it.each([
-    [
-      "a standard command",
-      standardCommandId(OWNER, { action: "create" }),
-      `${OWNER}#command:create`,
-    ],
-    [
-      "the setting direction",
-      standardCommandId(OWNER, { action: "markDeletion", mark: true }),
-      `${OWNER}#command:markDeletion:mark`,
-    ],
-    [
-      "the clearing direction",
-      standardCommandId(OWNER, { action: "markDeletion", mark: false }),
-      `${OWNER}#command:markDeletion:unmark`,
-    ],
-    [
-      "a related list of a declared attribute",
-      relatedListId(ATTRIBUTE),
-      `${ATTRIBUTE}#related`,
-    ],
-    [
-      "a related list of a standard field",
-      relatedListId(standardElementId(OWNER, { logicalName: "owner" })),
-      `${OWNER}#related:owner`,
-    ],
-  ])("%s", (_, id, expected) => {
-    expect(id).toBe(expected)
-    expect(elementIdSchema.safeParse(id).success).toBe(true)
-  })
-
-  // Самопосилання: `field` і `relatedList` одного реквізиту — різні адреси.
-  it("keeps the related list apart from the field of the same attribute", () => {
-    const field = standardElementId(OWNER, { logicalName: "parent" })
-    expect(relatedListId(field)).not.toBe(field)
-    expect(relatedListId(ATTRIBUTE)).not.toBe(ATTRIBUTE)
-  })
-
-  it("does not collide with a standard element on any kind of the registry", () => {
-    let commands = 0
-    let elements = 0
-    for (const kind of METADATA_KINDS) {
-      const def = KIND_REGISTRY[kind]
-      // Найширший вигляд об'єкта: кожна умовна стандартна колонка й дія.
-      const data = {
-        kind,
-        name: "Sample",
-        hierarchical: true,
-        owners: [{ kind: "Catalog", name: "Owner" }],
-        registrationRequired: true,
-        posting: { mode: "none" },
-        publishable: true,
-        registerType: "balance",
-        periodicity: "day",
-        writeMode: "independent",
-        attributes: [],
-        customActions: [],
-        tabularSections: [],
-      } as never
-      const names = [
-        ...def.standardColumns(data, undefined),
-        ...(def.standardTabularSections?.(data) ?? []),
-      ].map((e) => standardElementId(OWNER, e))
-      const ids = def
-        .actions(data)
-        .flatMap(({ name }) =>
-          TWO_WAY_ACTIONS.has(name)
-            ? [true, false].map((mark) =>
-                standardCommandId(OWNER, { action: name, mark })
-              )
-            : [standardCommandId(OWNER, { action: name })]
-        )
-      expect(new Set(ids).size, kind).toBe(ids.length)
-      expect(
-        ids.filter((id) => names.includes(id)),
-        kind
-      ).toEqual([])
-      commands += ids.length
-      elements += names.length
-    }
-    expect(commands).toBeGreaterThan(0)
-    expect(elements).toBeGreaterThan(0)
   })
 })

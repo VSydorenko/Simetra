@@ -17,45 +17,11 @@ export function standardElementId(
   return `${ownerId}${ELEMENT_ID_SEPARATOR}${element.logicalName}`
 }
 
-/**
- * The synthetic id of a standard interface command:
- * `<objectUUID>#command:<action>`; an action that goes both ways
- * (`TWO_WAY_ACTIONS`) is two commands, told apart by the suffix `:mark` or
- * `:unmark`. Pass `mark` exactly for such an action.
- */
-// Двокрапка не буває в логічному імені, тож id команди не збігається зі
-// стандартним елементом того самого об'єкта; форму `<власник>#<ім'я>` він
-// лишає, тож `elementIdSchema` його приймає.
-export function standardCommandId(
-  ownerId: string,
-  command: { action: string; mark?: boolean }
-): string {
-  const direction =
-    command.mark === undefined ? "" : command.mark ? ":mark" : ":unmark"
-  return `${ownerId}${ELEMENT_ID_SEPARATOR}command:${command.action}${direction}`
-}
-
-/**
- * The id of the related list that the default form builds from a reference
- * attribute, given the element id of that attribute: `<attributeUUID>#related`
- * for a declared attribute, `<objectUUID>#related:<name>` for a standard field.
- */
-// Власна форма, а не id реквізиту: при самопосиланні `field` і `relatedList`
-// одного реквізиту мають різні адреси.
-export function relatedListId(attributeId: string): string {
-  const standard = parseStandardElementId(attributeId)
-  return standard === undefined
-    ? `${attributeId}${ELEMENT_ID_SEPARATOR}related`
-    : `${standard.ownerId}${ELEMENT_ID_SEPARATOR}related:${standard.name}`
-}
-
 const ownerIdSchema = z.guid()
 
 /**
- * Parses a synthetic id of the form built by {@link standardElementId};
- * `undefined` for a declared element's UUID or a malformed id. The ids of
- * derived presentation elements ({@link standardCommandId},
- * {@link relatedListId}) share the form, so a result does not prove that the
+ * Parses a synthetic id built by {@link standardElementId}; `undefined` for a
+ * declared element's UUID or a malformed id. The form does not prove that the
  * id names a model element: check an id of unknown origin against the model.
  */
 // Розбір тим самим форматом, що будує `standardElementId`: рівно один
@@ -83,8 +49,7 @@ const syntheticElementIdSchema = z
 
 /**
  * The id of a model element: the UUID of a declared element or the synthetic
- * id of a standard or derived one (see {@link standardElementId},
- * {@link standardCommandId}, {@link relatedListId}).
+ * id of a standard one (see {@link standardElementId}).
  */
 // Лише текст помилки союзу: форма схеми (вхід, вихід, JSON Schema) — контракт
 // T4. Zod 4 не дає прикріпити `params.rule` до `invalid_union`, тож стабільний
