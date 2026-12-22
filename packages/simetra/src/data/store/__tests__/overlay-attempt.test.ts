@@ -667,6 +667,30 @@ describe("the one retry of the version path (client-write.md «Конфлікт�
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 
+  it("a cancel with the second run in flight: its ok is the outcome, not the refusal of the first", async () => {
+    const h = beforeWrite()
+    const { card, version } = await mounted(h)
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    h.port.hold = true
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    h.port.release()
+    await settle()
+    expect(h.port.runs).toBe(2)
+    h.fake.setVisibleScopes([])
+    card.refresh()
+    await settle()
+    mutationOf(rowOf(card))!.cancel!()
+    h.port.release()
+    expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
+    expect(h.fake.row(TASK, K)!.values.title).toBe("a")
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
   it("values erased during the retry re-read: conflict, no second run", async () => {
     const { h, m, deliver } = await removedDuringRetry()
     await deliver()
