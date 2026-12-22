@@ -98,7 +98,11 @@ export interface CardDraft {
    * Without it a host shows no «Retry».
    */
   readonly offersRetry: boolean
-  /** «Retry» is allowed now: {@link offersRetry} and the write guard. */
+  /**
+   * «Retry» is allowed now: {@link offersRetry}; a new save after `refused`
+   * or `dropped` also needs no codec refusal, as it sends the current edits.
+   * The mutation's own `retry` sends the old values and needs nothing more.
+   */
   readonly canRetry: boolean
   /** Records an edit; `error` is the codec refusal of the input, if any. */
   setValue(field: string, value: unknown, error?: CommandError): void
@@ -135,9 +139,10 @@ interface DraftMeta {
 }
 
 /*
- * Єдина охорона запису картки: її беруть `save`, `overwrite` і `retry`, а не
- * лише кнопки. `editable` хука вже несе `removed`, `hidden`, застарілий рядок
- * і несумісний клієнт; кодек лишається фактом самої чернетки.
+ * Охорона нового запису чернетки: її беруть `save` і `overwrite`, а не лише
+ * кнопки. `editable` хука вже несе `removed`, `hidden`, застарілий рядок і
+ * несумісний клієнт; кодек лишається фактом самої чернетки. `retry` її не бере
+ * (ЗП-1): що повторити, вирішує ядро.
  */
 function draftWritable(
   card: UseRowResult,
@@ -411,7 +416,12 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   // «Перезаписати» шле правки чернетки: без них перезаписувати нічого.
   const canOverwrite = serverRead && canWrite && dirty
   const retryOffered = state === "failed" && offersRetry(status)
-  const canRetry = retryOffered && canWrite
+  // ЗП-1: `retry` мутації шле старі значення, тож відмова кодека його не
+  // стосується; нова спроба після `refused` / `dropped` шле поточні правки.
+  // Умови `isStale` немає: ядро ховає рядки застарілого об'єкта.
+  const resends = status !== undefined && "retry" in status
+  const canRetry =
+    retryOffered && (resends || Object.keys(codecErrors).length === 0)
   allowed.current = { save: canSave, overwrite: canOverwrite, retry: canRetry }
 
   return {

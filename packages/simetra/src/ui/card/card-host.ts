@@ -244,7 +244,8 @@ const ITEMS = {
         })
       : null
   },
-  // «Повторити» — лише коли мутація її дає (ЗП-1); охорона запису вимикає.
+  // «Повторити» — лише коли мутація її дає; чи ввімкнена, каже `canRetry`
+  // (ЗП-1).
   retry: ({ draft }: ItemProps) =>
     draft.offersRetry
       ? createElement(Button, {

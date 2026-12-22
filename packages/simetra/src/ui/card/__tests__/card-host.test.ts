@@ -727,8 +727,13 @@ describe("useCardDraft — запис", () => {
 
 describe("useCardDraft — одна охорона запису: save, overwrite, retry", () => {
   describe.each(["conflict", "failed"] as const)("%s", (state) => {
+    // ЗП-1: повтор мутації журналу охорони запису не питає; несумісний
+    // клієнт ховає рядок, тож і його в нього немає.
+    const repeats = (blocker: string) =>
+      state === "failed" && !blocker.startsWith("isStale")
+
     it.each(BLOCKERS)(
-      "%s — жодної ввімкненої дії запису в картці",
+      "%s — з дій запису ввімкнена лише «Повторити» для failed (ЗП-1)",
       async (name, block) => {
         const o = await opened()
         await reach(o, state, "host")
@@ -739,13 +744,20 @@ describe("useCardDraft — одна охорона запису: save, overwrite
         expect(draftState(o.c)).toBe(
           name.startsWith("isStale") ? "hidden" : state
         )
-        expect(enabledWrites(o.c)).toEqual([])
+        expect(enabledWrites(o.c)).toEqual(
+          repeats(name) ? ["action.retry"] : []
+        )
+        if (!repeats(name)) return
+        const sent = runs(o).length
+        click(o.c, "action.retry")
+        await flush()
+        expect(runs(o)).toHaveLength(sent + 1)
       }
     )
 
     it.each(BLOCKERS)(
-      "%s — save(), overwrite() і retry() хука нічого не шлють",
-      async (_, block) => {
+      "%s — save() і overwrite() хука нічого не шлють; retry() — лише повтор журналу (ЗП-1)",
+      async (name, block) => {
         const o = await opened({ probe: true })
         await reach(o, state, "probe")
         await block(o)
@@ -754,10 +766,12 @@ describe("useCardDraft — одна охорона запису: save, overwrite
         act(() => {
           o.draft.current.save()
           o.draft.current.overwrite()
-          o.draft.current.retry()
         })
         await flush()
         expect(runs(o)).toHaveLength(sent)
+        act(() => o.draft.current.retry())
+        await flush()
+        expect(runs(o)).toHaveLength(sent + (repeats(name) ? 1 : 0))
       }
     )
 
@@ -774,6 +788,24 @@ describe("useCardDraft — одна охорона запису: save, overwrite
       await flush()
       expect(runs(o)).toHaveLength(sent + 1)
     })
+  })
+
+  // Повтор журналу шле старі значення, тож відмова кодека поточної чернетки
+  // його не стосується.
+  it("ЗП-1: відмова кодека не вимикає повтор мутації журналу — ідуть старі значення", async () => {
+    const o = await opened()
+    await reach(o, "failed", "host")
+    type(o.c, "title", "x".repeat(101))
+    expect(
+      slot(o.c, "title").querySelector("[data-field-error]")
+    ).not.toBeNull()
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
+    expect(button(o.c, "action.retry")?.disabled).toBe(false)
+    click(o.c, "action.retry")
+    await flush()
+    expect(runs(o)).toHaveLength(2)
+    expect(runs(o)[1]!.values).toEqual(runs(o)[0]!.values)
+    expect(runs(o)[1]!.expectedVersion).toBe(runs(o)[0]!.expectedVersion)
   })
 
   it("conflict до перечитування — без серверного значення й «Перезаписати»; після — обидва з новою версією", async () => {
@@ -848,7 +880,7 @@ describe("useCardDraft — перечитування і відмова стан
   })
 
   // ЗП-1: відмова до журналу (`refused`) — «Повторити» активна й шле нову спробу.
-  it("журнал повний — код data.journal-full біля «Зберегти», правки лишаються; «Повторити» шле знову", async () => {
+  it("ЗП-1: журнал повний — код data.journal-full біля «Зберегти», правки лишаються; «Повторити» шле знову, з відмовою кодека вимкнена", async () => {
     const o = await opened()
     seed(o.fake, 2, JOURNAL_MAX + 1)
     type(o.c, "title", "mine")
@@ -875,6 +907,11 @@ describe("useCardDraft — перечитування і відмова стан
     expect(o.c.querySelector("[data-field-error]")).toBeNull()
     expect(input(o.c, "title")?.value).toBe("mine")
     expect(o.blocks.at(-1)).toBe(true)
+    expect(button(o.c, "action.retry")?.disabled).toBe(false)
+    // ЗП-1: нова спроба шле поточні правки, тож відмова кодека її вимикає.
+    type(o.c, "title", "x".repeat(101))
+    expect(button(o.c, "action.retry")?.disabled).toBe(true)
+    type(o.c, "title", "mine")
     expect(button(o.c, "action.retry")?.disabled).toBe(false)
     // Журнал звільнився: «Повторити» шле ту саму чернетку.
     act(() => o.wire.release())
