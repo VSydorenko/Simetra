@@ -976,8 +976,8 @@ const isTooLarge = (error: CommandError): boolean =>
 
 /**
  * A confirmed row of `entry` from logical values; a row without its key, its
- * version or, for a scoped object, its scope field breaks the source contract
- * and is `CommandFailure` `command.internal`. Every row the store takes from an
+ * version or, for a scoped object, the value of its scope field breaks the
+ * source contract and is `CommandFailure` `command.internal`. Every row the store takes from an
  * answer is built here.
  */
 export function serverRow(
@@ -991,13 +991,16 @@ export function serverRow(
     throw new CommandFailure({ code: "command.internal" })
   }
   // Без скоупу сховище підняло б версію рядка й лишило б його під старою
-  // парою прав: `purge` нової пари його не знайшов би. Судить наявність поля,
-  // а не значення.
+  // парою прав, а з порожнім поклало б під пару, якої не буває: `purge` такого
+  // рядка не знайшов би. Колонка скоупу об'єкта — `NOT NULL`.
   const scope = scopeFieldOf(entry)
-  if (scope !== undefined && !Object.hasOwn(values, scope)) {
+  if (
+    scope !== undefined &&
+    (typeof values[scope] !== "string" || values[scope] === "")
+  ) {
     throw new CommandFailure({
       code: "command.internal",
-      detail: `A row of ${entry.kind}.${entry.name} has no scope field "${scope}". Every row of a scoped object carries its key, version and scope. Return the column "${entry.scopeColumn}" in every row of the answer.`,
+      detail: `A row of ${entry.kind}.${entry.name} has no value in the scope field "${scope}". Every row of a scoped object carries its key, version and scope. Return the column "${entry.scopeColumn}", never empty, in every row of the answer.`,
     })
   }
   return { key, version, versionEpoch, values }
