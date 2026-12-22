@@ -239,6 +239,64 @@ describe("fitParts, одна частина: без обрізання", () => {
   })
 })
 
+const groupsQuery: WireReadQuery = {
+  object: link.id,
+  groupBy: [{ attribute: "code" }],
+}
+const groupsOf = (bytes: number, n = 1): WireReadResult => ({
+  groups: Array.from({ length: n }, (_, i) => ({
+    key: { code: `${i}${"x".repeat(bytes)}` },
+    count: 1,
+  })),
+})
+
+describe("fitParts: групи не ріжуться", () => {
+  it("набір у межах бюджету — цілий", () => {
+    const result = groupsOf(10, 3)
+    expect(fitOne(groupsQuery, result, HASH)).toBe(result)
+  })
+
+  it("понад відповідь — response-too-large, наступна частина виконується", () => {
+    const budget = fitParts(
+      index,
+      [{ query: groupsQuery }, { query: groupsQuery }],
+      HASH
+    )
+    const next = groupsOf(10)
+    expect(budget.fit(0, groupsOf(MIB, 5))).toBe("accept")
+    expect(budget.fit(1, next)).toBe("accept")
+    const out = budget.finish(EPOCH, new Map())
+    expect(out).toMatchObject({
+      items: [
+        { ok: false, error: TOO_LARGE },
+        { ok: true, value: next },
+      ],
+    })
+  })
+
+  it("понад залишок пакета — batch-budget, а не частина груп", () => {
+    const budget = fitParts(
+      index,
+      [{ query: groupsQuery }, { query: groupsQuery }],
+      HASH
+    )
+    expect(budget.fit(0, groupsOf(3 * MIB))).toBe("accept")
+    // Кожна група дрібна: префікс у залишок умістився б, тож тест бачить
+    // обрізання.
+    expect(budget.fit(1, groupsOf(MIB / 4, 8))).toBe("overflow")
+    const out = budget.finish(EPOCH, new Map())
+    expect(out).toMatchObject({
+      items: [
+        { ok: true },
+        {
+          ok: false,
+          error: { code: "command.unavailable", reason: "batch-budget" },
+        },
+      ],
+    })
+  })
+})
+
 describe("fitParts, одна частина: точна межа обрізання", () => {
   // Префікс із двох рядків і двох їхніх цілей — рівно бюджет: так тест
   // тримає кому між рядками й кому між рядками `included` однієї цілі.

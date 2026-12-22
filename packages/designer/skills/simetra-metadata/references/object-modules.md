@@ -49,9 +49,17 @@ export const client = defineObjectModule<Catalogs.Client>({
 - `ctx.run(operation)` runs a phase of another object in the same
   transaction, with its own rights check and hooks, and returns the written
   row in the same shape as `onWrite` sees it; `ctx.read(query)` reads in
-  that transaction. It takes the query of `data-read` and returns `{ rows }`
-  or `{ count, capped? }`, e.g.
+  that transaction. It takes the query of `data-read` and returns `{ rows }`,
+  `{ count, capped? }` or `{ groups }`, e.g.
   `ctx.read({ object, where: { attribute: "code", op: "eq", value }, limit: 1 })`.
+- Groups are the form `{ object, where?, groupBy: [{ attribute }], sum? }` (or
+  `register` and `source` instead of `object`), with the same rules as in
+  `data-read`: whole, without order or limit,
+  `groupBy: []` for one total row, over the visible rows of all tenants. In a
+  module a sum of integers is a `bigint` and a sum of `Numeric` a string.
+  Sums over `movements` ignore the movement kind sign and `active`, so read
+  balances from a virtual table. Over 1000 groups the read is refused
+  (`too-many-groups`) and ends the command like any refused read.
 - A tabular section array in an `update` passed to `ctx.run` replaces the
   section: every existing row must be in the array or in `deleteIds`,
   otherwise the command fails with `command.invalid`

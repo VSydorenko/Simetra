@@ -10,7 +10,8 @@ import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
 import type { CatalogEntry, CatalogIndex, OrderBy } from "simetra/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import { FieldView, headerColumns, type FieldColumn } from "../fields"
-import { useMessage } from "../messages"
+import { consequenceText } from "simetra/ui/model"
+import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { LIST_HEIGHT, ROW_HEIGHT, STATE_CELL_WIDTH } from "./geometry"
 import { viewMarkers } from "../view-markers"
@@ -89,8 +90,7 @@ export interface ListRowProps {
 /** One row of {@link ListHost}; not part of the public API. */
 export function ListRow(props: ListRowProps): ReactElement {
   const { row } = props
-  const remove = useMessage("action.remove")
-  const cancel = useMessage("action.cancel")
+  const { message } = useTexts()
   const state = row.state
   const rowStyle = {
     display: "flex",
@@ -114,7 +114,7 @@ export function ListRow(props: ListRowProps): ReactElement {
         ? createElement(
             "button",
             { type: "button", onClick: props.onRemove },
-            remove
+            message("action.remove")
           )
         : null,
       // «Скасувати» на `removed` — дія мутації рядка (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»): без неї
@@ -123,12 +123,16 @@ export function ListRow(props: ListRowProps): ReactElement {
         ? createElement(
             "button",
             { type: "button", onClick: cancelRemoved },
-            cancel
+            message("action.cancel")
           )
         : null
     )
   }
   const open = () => props.onOpen(row.key)
+  // Відмова запису: текст наслідку — у підказці комірки, код — лише в
+  // `data-error` (`docs/architecture/page-hosts.md` «Стан → показ → дії»).
+  const refusal =
+    row.state === "failed" ? consequenceText(row.mutation.error) : undefined
   return createElement(
     "div",
     {
@@ -142,8 +146,11 @@ export function ListRow(props: ListRowProps): ReactElement {
     },
     createElement(StateCell, {
       state,
-      // Код відмови — у підказці комірки (`docs/architecture/page-hosts.md` «Стан → показ → дії»).
-      title: row.state === "failed" ? row.mutation.error.code : undefined,
+      title:
+        refusal === undefined
+          ? undefined
+          : message(refusal.key, refusal.params),
+      errorCode: refusal?.params.code,
       stale: row.stale,
     }),
     ...props.columns.map((column) => {
@@ -179,7 +186,7 @@ export function ListHost(props: ListHostProps): ReactElement {
   const entry = useCatalogEntry(object)
   const catalog = useCatalogIndex()
   const navigation = useNavigation()
-  const loading = useMessage("state.loading")
+  const { message, title } = useTexts()
   const columns = useMemo(() => headerColumns(entry), [entry])
   const query = useMemo(
     () => listQuery(entry, { orderBy: props.orderBy, include: props.include }),
@@ -203,7 +210,7 @@ export function ListHost(props: ListHostProps): ReactElement {
       ? createElement(
           "div",
           { "data-loading": "list", style: { height: LIST_HEIGHT } },
-          loading
+          message("state.loading")
         )
       : createElement(VirtualList, {
           rows,
@@ -248,7 +255,11 @@ export function ListHost(props: ListHostProps): ReactElement {
             role: "columnheader",
             style: { flex: 1, minWidth: 0 },
           },
-          column.title
+          title(
+            `catalog.${object}.${column.name}`,
+            column.attribute.title,
+            column.name
+          )
         )
       )
     ),

@@ -1,11 +1,13 @@
 import {
   Outlet,
   RouterProvider,
+  createBrowserHistory,
   createMemoryHistory,
   createRootRouteWithContext,
   createRouter,
   createRoute,
   type AnyRoute,
+  type RouterHistory,
 } from "@tanstack/react-router"
 import { createElement, type ReactElement } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
@@ -31,9 +33,10 @@ export const catalog: ClientCatalog = testCatalog(OBJECTS)
 /** An app and a runtime over the fake server. */
 export function harness() {
   const app = simetraApp(catalog)
-  const fake = createFakeSource({ objects: OBJECTS })
+  // Епоха — умова підтвердження запису: без неї відповідь не має рядка.
+  const fake = createFakeSource({ objects: OBJECTS, epoch: "e".repeat(64) })
   seed(fake, 1, 3)
-  const { runtime } = createTestRuntime({
+  const { runtime, wire } = createTestRuntime({
     fake,
     catalog,
     create: (options) => app.createRuntime(options),
@@ -42,13 +45,24 @@ export function harness() {
     app,
     fake,
     runtime,
+    wire,
     events: serverEvents(runtime),
     holder: createRuntimeHolder(runtime),
   }
 }
 
 /**
- * An in-memory router. `routes` builds the child routes of the root;
+ * A history over the jsdom window that starts at `initial`: unlike the
+ * in-memory one, it asks the blockers on «Back» and «Forward». `destroy()` it
+ * after the test.
+ */
+export function browserHistory(initial: string): RouterHistory {
+  window.history.replaceState(null, "", initial)
+  return createBrowserHistory()
+}
+
+/**
+ * An in-memory router, or one over `history`. `routes` builds the child routes of the root;
  * `data` is the router context (`null` — no runtime), `holder` what the
  * hosts read; `extra` renders beside the outlet.
  */
@@ -59,6 +73,7 @@ export function memoryRouter(options: {
   initial: string
   routes: (root: AnyRoute) => unknown[]
   extra?: () => ReactElement | null
+  history?: RouterHistory
 }) {
   const hostsHolder = options.holder ?? options.data ?? createRuntimeHolder()
   const root = createRootRouteWithContext<SimetraRouterContext>()({
@@ -78,7 +93,9 @@ export function memoryRouter(options: {
     routeTree: root.addChildren(
       options.routes(root as unknown as AnyRoute) as never
     ) as unknown as AnyRoute,
-    history: createMemoryHistory({ initialEntries: [options.initial] }),
+    history:
+      options.history ??
+      createMemoryHistory({ initialEntries: [options.initial] }),
     context: { data: options.data },
   })
   const navigation = routerNavigation(router)

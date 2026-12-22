@@ -66,6 +66,14 @@ describe("ports", () => {
   })
 })
 
+describe("WireRowsQuery", () => {
+  it("has no groups form", () => {
+    // `not.toExtend` на об'єднанні проходить завжди; порожнє перетинання — ні.
+    expectTypeOf<Extract<WireRowsQuery, { groupBy: unknown }>>().toBeNever()
+    expectTypeOf<WireRowsQuery>().not.toBeNever()
+  })
+})
+
 describe("DataTransport", () => {
   it("maps a request to a response", () => {
     expectTypeOf<DataTransport>().toEqualTypeOf<

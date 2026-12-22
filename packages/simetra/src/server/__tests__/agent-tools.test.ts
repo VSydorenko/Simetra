@@ -65,8 +65,10 @@ const claims = session as SessionClaims
 // `issuePrincipalKey` і `revokePrincipalKey` та чотири коди `principal.*`
 // (спека ключів §5.3: схема пакета в `write` і `remove` їх приймає, а
 // відмовляє запобіжник запису агента): до — 36672, після — 40366 символів →
-// бюджет 42 385 (40366 × 1,05).
-const AGENT_TOOLS_BUDGET = 42_385
+// бюджет 42 385 (40366 × 1,05). Форми груп читання (вхід `read`: об'єкт і
+// регістр, та їх опис): до — 41521 (дерево без зміни, база гілки), після —
+// 45452 символи → бюджет 47 725 (45452 × 1,05).
+const AGENT_TOOLS_BUDGET = 47_725
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -482,6 +484,25 @@ describe("result size (Р-F3-11)", () => {
     expect(r.code).toBe("catalog.result-too-large")
     expect(r.message).toContain("tabular section lines of one owner")
     expect(r.message).not.toContain("card")
+  })
+
+  it("групи понад межу — result-too-large, не обрізаний набір", async () => {
+    const f = fake({
+      maxResultChars: 300,
+      read: () => ({
+        groups: Array.from({ length: 30 }, (_, i) => ({
+          key: { code: `c-${i}` },
+          count: 1,
+        })),
+      }),
+    })
+    const r = failed(
+      await f.tools.call(claims, "read", {
+        query: { object: CLIENT, groupBy: [{ attribute: "code" }] },
+      })
+    )
+    expect(r.code).toBe("catalog.result-too-large")
+    expect(r.message).not.toMatch(/offset|continuation|page/i)
   })
 
   it("результат запису понад межу — ніколи не помилка: ключ і версія, потім з кінця", async () => {

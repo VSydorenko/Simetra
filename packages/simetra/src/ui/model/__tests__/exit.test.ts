@@ -1,0 +1,180 @@
+import { describe, expect, it } from "vitest"
+import type { MutationStatus, RowMutation, RowView } from "simetra/data"
+import { createDraftStore, type DraftFacts } from "../draft"
+import {
+  atRisk,
+  exitAnswer,
+  type ExitAnswer,
+  type ExitKind,
+  type ExitRisk,
+} from "../exit"
+
+// Сторож виходу без React: очікування — літерали таблиці спеки моделі
+// інтерфейсу §5.3 «Сторож виходу», а не обчислення з коду.
+
+const KEY = "00000000-0000-4000-8000-000000000001"
+const noop = () => {}
+const error = { code: "command.busy" } as const
+
+const OWN = {
+  none: undefined,
+  queued: { id: "m1", state: "queued" },
+  pending: { id: "m1", state: "pending", cancel: undefined },
+  failed: { id: "m1", state: "failed", error, retry: undefined, cancel: noop },
+  conflict: {
+    id: "m1",
+    state: "conflict",
+    error,
+    cancel: noop,
+    overwrite: undefined,
+  },
+  unknown: { id: "m1", state: "unknown", error, dismiss: noop },
+  refused: {
+    id: "m1",
+    state: "refused",
+    error: { code: "command.busy" },
+    dismiss: noop,
+  },
+  dropped: {
+    id: "m1",
+    state: "dropped",
+    error: { code: "command.busy" },
+    dismiss: noop,
+  },
+  succeeded: {
+    id: "m1",
+    state: "settled",
+    result: { ok: true, key: KEY, rows: [], writtenVersions: [] },
+  },
+  over: { id: "m1", state: "settled", result: { ok: false, error } },
+} as unknown as Record<string, MutationStatus | undefined>
+
+const ROW = {
+  none: undefined,
+  pending: { id: "other", state: "pending" },
+  failed: {
+    id: "other",
+    state: "failed",
+    error,
+    retry: undefined,
+    cancel: noop,
+  },
+  conflict: {
+    id: "other",
+    state: "conflict",
+    error,
+    cancel: noop,
+    overwrite: undefined,
+  },
+  unknown: { id: "other", state: "unknown", error, dismiss: noop },
+} satisfies Record<string, RowMutation<"live"> | undefined>
+
+type RowName = keyof typeof ROW
+
+/** The row in `state`, or the plain synced row, with the mutation `name`. */
+function rowWith(name: RowName, state?: "hidden" | "removed"): RowView {
+  const mutation = ROW[name]
+  const values = {
+    key: KEY,
+    version: 5,
+    stale: false,
+    values: { title: "server" },
+    staleFields: [],
+    fields: {},
+  }
+  return {
+    ...(state === undefined ? values : { key: KEY }),
+    state: state ?? mutation?.state ?? "synced",
+    ...(mutation === undefined ? {} : { mutation }),
+  } as unknown as RowView
+}
+
+type Edits = "no edits" | "edits" | "edits sent" | "edits after sent"
+
+function draftWith(edits: Edits) {
+  const store = createDraftStore()
+  if (edits === "no edits") return store
+  store.edit({ field: "title", value: "mine", version: 5, writable: "ok" })
+  if (edits !== "edits") store.sent()
+  if (edits === "edits after sent")
+    store.edit({ field: "title", value: "later", version: 5, writable: "ok" })
+  return store
+}
+
+function risk(
+  edits: Edits,
+  own: string,
+  row: RowView | undefined,
+  purged = false
+): ExitRisk {
+  if (!(own in OWN)) throw new Error(`no such own mutation: ${own}`)
+  const facts: DraftFacts = { row, purged, editable: true, own: OWN[own] }
+  return atRisk({ ...facts, draft: draftWith(edits).view(facts) })
+}
+
+describe("що буде втрачено", () => {
+  it.each<[Edits, string, RowName, ExitRisk]>([
+    ["no edits", "none", "none", "nothing"],
+    // Мутація рядка без чернетки: перемонтована картка (#807).
+    ["no edits", "none", "pending", "saving"],
+    ["no edits", "none", "failed", "unsaved"],
+    ["no edits", "none", "conflict", "unsaved"],
+    ["no edits", "none", "unknown", "unsaved"],
+    // Правки без спроби: запис рядка в дорозі їх не несе.
+    ["edits", "none", "none", "unsaved"],
+    ["edits", "none", "pending", "unsaved"],
+    ["edits", "none", "failed", "unsaved"],
+    ["edits sent", "none", "none", "unsaved"],
+    // Власна спроба в дорозі несе правки до посланої ревізії.
+    ["edits sent", "queued", "none", "saving"],
+    ["edits sent", "pending", "none", "saving"],
+    ["edits sent", "pending", "pending", "saving"],
+    ["edits after sent", "queued", "none", "unsaved"],
+    ["edits after sent", "pending", "none", "unsaved"],
+    // Успіх осів, а чернетка посланих полів ще не скинула.
+    ["edits sent", "succeeded", "none", "saving"],
+    ["edits after sent", "succeeded", "none", "unsaved"],
+    // Відмова іншої мутації рядка поруч із власною спробою в дорозі.
+    ["edits sent", "pending", "failed", "unsaved"],
+    ["edits sent", "failed", "none", "unsaved"],
+    ["edits sent", "conflict", "none", "unsaved"],
+    ["edits sent", "unknown", "none", "unsaved"],
+    ["edits sent", "refused", "none", "unsaved"],
+    ["edits sent", "dropped", "none", "unsaved"],
+    ["no edits", "failed", "none", "unsaved"],
+    ["no edits", "unknown", "none", "unsaved"],
+    // Відмову знято деінде: спроби вже немає, а правки лишилися.
+    ["edits sent", "over", "none", "unsaved"],
+    ["no edits", "over", "none", "nothing"],
+  ])("%s, власна %s, рядок %s — %s", (edits, own, row, expected) => {
+    expect(risk(edits, own, rowWith(row))).toBe(expected)
+    // На `hidden` умова та сама: чернетка жива.
+    expect(risk(edits, own, rowWith(row, "hidden"))).toBe(expected)
+  })
+
+  it.each<[string, RowView | undefined, boolean]>([
+    ["purged", rowWith("failed"), true],
+    ["purged без рядка", undefined, true],
+    ["removed", rowWith("failed", "removed"), false],
+  ])("%s — втрачати нічого", (_, row, purged) => {
+    expect(risk("edits after sent", "failed", row, purged)).toBe("nothing")
+  })
+
+  it("рядок ще не прочитано — рахується сама чернетка", () => {
+    expect(risk("no edits", "none", undefined)).toBe("nothing")
+    expect(risk("edits", "none", undefined)).toBe("unsaved")
+  })
+})
+
+describe("відповідь сторожа", () => {
+  it.each<[ExitRisk, ExitKind, ExitAnswer]>([
+    ["nothing", "inApp", "leave"],
+    ["nothing", "unload", "leave"],
+    ["saving", "inApp", "wait"],
+    ["saving", "unload", "ask"],
+    ["unsaved", "inApp", "ask"],
+    ["unsaved", "unload", "ask"],
+  ])("%s × %s — %s", (what, exit, answer) => {
+    expect(exitAnswer(what, exit)).toBe(answer)
+  })
+})

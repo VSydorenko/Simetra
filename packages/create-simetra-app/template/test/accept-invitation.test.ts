@@ -1,5 +1,8 @@
-import { createElement } from "react"
+import { createElement, type ReactElement } from "react"
 import { renderToString } from "react-dom/server"
+import type { WriteFate } from "simetra/model"
+import { CopyCodeButton } from "simetra/ui"
+import { en, type MessageKey } from "simetra/ui/model"
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("../src/server/invitation-fn", () => ({
@@ -12,7 +15,11 @@ import {
   secretFromFragment,
   type AcceptDeps,
 } from "../src/accept-invitation"
-import { AcceptInvitationView } from "../src/accept-invitation-view"
+import {
+  AcceptInvitationView,
+  InvitationRefusal,
+} from "../src/accept-invitation-view"
+import { expectNoRawCode } from "./visible-text"
 
 const SECRET = "s3cr3t-token"
 
@@ -117,5 +124,34 @@ describe("AcceptInvitationView", () => {
     expect(accept).not.toHaveBeenCalled()
     expect(html).toContain("<button")
     expect(html).not.toContain(SECRET)
+  })
+})
+
+describe("InvitationRefusal", () => {
+  it.each<[string, WriteFate, MessageKey]>([
+    ["invitation.invalid", "not_applied", "outcome.invitationInvalid"],
+    ["invitation.rate-limited", "not_applied", "outcome.rateLimited"],
+    ["invitation.made-up", "not_applied", "outcome.serverFault"],
+    // Незнайомий `data.*` без звуження читався б як помилка викликача
+    ["data.made-up", "not_applied", "outcome.serverFault"],
+    ["invitation.rate-limited", "unknown", "outcome.fateUnknown"],
+    ["invitation.invalid", "applied", "outcome.fateApplied"],
+  ])("%s with the fate %s reads %s", (code, fate, key) => {
+    const out = renderToString(
+      createElement(InvitationRefusal, { refusal: { code, fate } })
+    )
+    expect(out).toContain(`<p role="alert">${en[key]}</p>`)
+    expect(out).toContain(">Copy code</button>")
+    expectNoRawCode(out)
+  })
+
+  it("offers to copy the code of the answer", () => {
+    const element = InvitationRefusal({
+      refusal: { code: "invitation.made-up", fate: "not_applied" },
+    })
+    const children = (element.props as { children: ReactElement[] }).children
+    expect(
+      children.find((child) => child.type === CopyCodeButton)?.props
+    ).toEqual({ code: "invitation.made-up" })
   })
 })

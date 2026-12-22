@@ -599,7 +599,7 @@ test.describe("security: no session, anonymous session", () => {
     await context.close()
   })
 
-  test("a wrong password shows a code and no data", async ({
+  test("a wrong password shows a text and no data", async ({
     app,
     browser,
   }) => {
@@ -613,6 +613,9 @@ test.describe("security: no session, anonymous session", () => {
     await expect(page.locator("[data-simetra-error]")).toHaveAttribute(
       "data-simetra-error",
       /^command\./
+    )
+    await expect(page.locator("[data-simetra-error]")).toHaveText(
+      "Sign-in was not accepted. Check what you entered and try again."
     )
     await expect(page).toHaveURL(/\/login$/)
     await context.close()

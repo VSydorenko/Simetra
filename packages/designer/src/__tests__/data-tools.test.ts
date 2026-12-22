@@ -469,6 +469,16 @@ describe("summarizeData", () => {
   it.each([
     [{ rows: [{}, {}] }, "data-read: 2 rows"],
     [{ count: 1 }, "data-read: 1 row counted"],
+    [{ groups: [{ key: {}, count: 7 }] }, "data-read: 1 group"],
+    [
+      {
+        groups: [
+          { key: { status: "open" }, count: 2 },
+          { key: { status: null }, count: 1 },
+        ],
+      },
+      "data-read: 2 groups",
+    ],
     [
       { count: 10_000, capped: true as const },
       "data-read: over 10000 rows counted",

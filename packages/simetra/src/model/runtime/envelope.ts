@@ -178,6 +178,8 @@ const [
   sectionCount,
   registerPage,
   registerCount,
+  groups,
+  registerGroups,
 ] = readQuerySchema.out.options
 
 // Повтор id тут не перевіряється: після мапінгу його відхиляє логічна схема
@@ -186,7 +188,8 @@ const wireSectionIdsSchema = z.array(elementIdSchema).min(1)
 
 /**
  * A read query in wire form: the logical forms with the object by UUID,
- * physical columns in `where`, `orderBy` and `include`, and section ids in
+ * physical columns in `where`, `orderBy`, `include`, `groupBy` and `sum`, and
+ * section ids in
  * `tabularSection` and `tabularSections`. A list and a card without
  * `tabularSections` may carry `known` (a conditional read);
  * any other form with `known` is refused with `reason: "known-form"`.
@@ -233,13 +236,18 @@ export const wireReadQuerySchema = z.preprocess(
       object: wireObjectSchema,
       tabularSection: elementIdSchema,
     }),
-    // Регістр і `recorder.object` — UUID; імена колонок у `where` й
-    // `orderBy` — фізичні, як в об'єкта.
+    // Регістр і `recorder.object` — UUID; імена колонок — фізичні, як в
+    // об'єкта.
     registerPage.extend({
       register: wireObjectSchema,
       source: registerSourceSchema(wireObjectSchema),
     }),
     registerCount.extend({
+      register: wireObjectSchema,
+      source: registerSourceSchema(wireObjectSchema),
+    }),
+    groups.extend({ object: wireObjectSchema }),
+    registerGroups.extend({
       register: wireObjectSchema,
       source: registerSourceSchema(wireObjectSchema),
     }),
@@ -264,7 +272,8 @@ const wireRowSchema = z.record(z.string(), z.unknown())
  * A read result in wire form: rows keyed by physical columns (or markers
  * of rows the client holds, see `readResultFromWire`), `included` keyed by
  * the target object's UUID, `ownerVersion` as integer text (a version, like
- * the version column); or a count.
+ * the version column); or a count; or groups (key and sums by physical
+ * columns, sums as text).
  */
 export const wireReadResultSchema = z.union([
   z.strictObject({
@@ -282,6 +291,16 @@ export const wireReadResultSchema = z.union([
   z.strictObject({
     count: z.int().min(0),
     capped: z.literal(true).optional(),
+  }),
+  z.strictObject({
+    // Колонки ключа й сум судить декодер: їх знає лише каталог і запит.
+    groups: z.array(
+      z.strictObject({
+        key: wireRowSchema,
+        count: z.int().min(0),
+        sum: z.record(z.string(), z.string().nullable()).optional(),
+      })
+    ),
   }),
 ])
 

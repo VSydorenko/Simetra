@@ -1,5 +1,6 @@
-import { useBlocker, type AnyRouter } from "@tanstack/react-router"
-import type { NavigationAdapter } from "simetra/ui"
+import type { AnyRouter, RouterHistory } from "@tanstack/react-router"
+import { useEffect } from "react"
+import type { ExitGuard, NavigationAdapter } from "simetra/ui"
 
 type RouteLike = {
   fullPath: string
@@ -30,6 +31,40 @@ function findRoute(
 }
 
 /**
+ * Питає сторожа перед кожним переходом. Береться `history.block`, а не
+ * `useBlocker`: повторити «Назад» можна лише за індексом запису історії, а
+ * його `useBlocker` не дає.
+ */
+function blockExits(router: AnyRouter, guard: ExitGuard): () => void {
+  const history: RouterHistory = router.history
+  return history.block({
+    enableBeforeUnload: () => guard.unload(),
+    blockerFn: ({ currentLocation, nextLocation, action }) => {
+      if (action === "PUSH" || action === "REPLACE") {
+        const { href, state } = nextLocation
+        const repeat = action === "PUSH" ? history.push : history.replace
+        const proceed = () => {
+          // `reloadDocument` свою адресу не передає (обидва місця — той
+          // самий об'єкт), тож повторювати нічого.
+          if (nextLocation === currentLocation) return
+          // Мікрозадачею: розмонтування в тому самому такті повторює перехід
+          // раніше, ніж історія прочитає відповідь `stay`, а та повернула б їй
+          // місце картки поверх повтореного.
+          queueMicrotask(() => repeat(href, state, { ignoreBlocker: true }))
+        }
+        return guard.inApp(proceed, "link") === "stay"
+      }
+      const delta =
+        nextLocation.state.__TSR_index - currentLocation.state.__TSR_index
+      // Той самий запис: відкіт `go(0)` перезавантажив би сторінку.
+      if (delta === 0) return false
+      const proceed = () => history.go(delta, { ignoreBlocker: true })
+      return guard.inApp(proceed, "history") === "stay"
+    },
+  })
+}
+
+/**
  * The navigation adapter of T5 over TanStack Router (P4-D spec §6). The card
  * route is the one with `staticData.simetraCard` of the object, the list
  * route the one with `simetraList`; the path comes from the app's route tree.
@@ -50,14 +85,10 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
       }
       go(router, { to: route.fullPath })
     },
-    useBlockWhile(dirty) {
-      // Хук викликає хост на кожному кадрі: умова — у `shouldBlockFn`, а не в
-      // наявності хука.
-      useBlocker({
-        shouldBlockFn: () => dirty,
-        enableBeforeUnload: dirty,
-        disabled: !dirty,
-      })
+    useExitGuard(guard) {
+      // Блокувальник ставиться раз на картку: відповідь дає сторож у мить
+      // переходу, а не останній кадр.
+      useEffect(() => blockExits(router, guard), [guard])
     },
   }
 }

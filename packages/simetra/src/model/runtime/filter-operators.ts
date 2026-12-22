@@ -1,4 +1,5 @@
-import type { LogicalType } from "../schemas/value-type"
+import { NUMERIC_TYPES, type LogicalType } from "../schemas/value-type"
+import type { CatalogEntryAttribute } from "./catalog"
 import { OPERATOR_REASONS } from "./errors"
 import { FILTER_OPERATORS, type FilterOperator } from "./read"
 
@@ -93,4 +94,37 @@ export function fieldOrderRefusal(
 /** Whether `orderBy` may name `field`: there is no {@link fieldOrderRefusal}. */
 export function fieldOrderable(field: FilterField): boolean {
   return fieldOrderRefusal(field) === undefined
+}
+
+/** What grouping and summing judge of a catalog attribute. */
+type AggregateField = Pick<CatalogEntryAttribute, "type" | "array" | "load">
+
+/**
+ * Whether `groupBy` may name `attribute`: a catalog attribute that is not lazy
+ * and takes `eq`, so a filter can express every group. The key and the version
+ * have no attribute and are refused.
+ */
+export function attributeGroupable(
+  attribute: AggregateField | undefined
+): boolean {
+  return (
+    attribute !== undefined &&
+    attribute.load !== "lazy" &&
+    filterOperatorAllowed(attribute, "eq")
+  )
+}
+
+/**
+ * Whether `sum` may name `attribute`: a catalog attribute of a numeric type
+ * that is neither lazy nor an array.
+ */
+export function attributeSummable(
+  attribute: AggregateField | undefined
+): boolean {
+  return (
+    attribute !== undefined &&
+    attribute.load !== "lazy" &&
+    attribute.array !== true &&
+    (NUMERIC_TYPES as readonly string[]).includes(attribute.type)
+  )
 }

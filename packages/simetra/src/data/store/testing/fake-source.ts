@@ -441,8 +441,8 @@ function byKeys(filter: Filter | undefined, keyName: string): boolean {
 
 /**
  * Creates a fake server with a controlled transport (see {@link FakeSource}).
- * It serves the list, card, owner-lines and register page forms; section pages
- * and counts are not served yet — such a read is refused with a plain `Error`.
+ * It serves the list, card, owner-lines and register page forms; section pages,
+ * counts and groups are not served yet — such a read is refused with a plain `Error`.
  */
 export function createFakeSource(init: FakeSourceInit): FakeSource {
   const index = catalogIndex(init.objects, init.registers)
@@ -632,6 +632,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         pathKind: "structural",
       })
     }
+    if ("groupBy" in query) throw new Error("fake: groups are not served")
     if ("register" in query) {
       if ("count" in query) throw new Error("fake: counts are not served")
       return registerPage(query, at)
@@ -995,7 +996,10 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
           const query =
             served === undefined || "register" in served ? undefined : served
           const register =
-            served !== undefined && "register" in served && !("count" in served)
+            served !== undefined &&
+            "register" in served &&
+            !("count" in served) &&
+            !("groupBy" in served)
               ? { register: served }
               : {}
           partsHere[slot] = { type: item.type, query }

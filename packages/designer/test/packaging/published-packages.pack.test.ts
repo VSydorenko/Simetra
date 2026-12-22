@@ -111,6 +111,7 @@ describe("simetra", () => {
       "./shell",
       "./shell/mcp",
       "./ui",
+      "./ui/model",
     ])
     expect(manifest.private).toBeUndefined()
     expect(JSON.stringify(manifest)).not.toContain("workspace:")
@@ -135,6 +136,8 @@ describe("simetra", () => {
       "dist/server/signals/index.d.ts",
       "dist/ui/index.js",
       "dist/ui/index.d.ts",
+      "dist/ui/model/index.js",
+      "dist/ui/model/index.d.ts",
       "dist/shell/index.js",
       "dist/shell/index.d.ts",
       "dist/shell/mcp/index.js",
@@ -209,14 +212,13 @@ describe("simetra", () => {
     }
   })
 
-  it("declares react, react-dom, react-virtual, react-form, react-router, centrifuge, the MCP SDK and eslint as the only peers, all optional", async () => {
+  it("declares react, react-dom, react-virtual, react-router, centrifuge, the MCP SDK and eslint as the only peers, all optional", async () => {
     const m = await readPackedManifest(tarballs.simetra)
     expect(m.peerDependencies).toEqual({
       // Точна версія (Р-F4-8): адаптер спирається на опції SDK саме 2.4.0
       "@modelcontextprotocol/server": "2.4.0",
       centrifuge: "^5.8.0",
       eslint: "^10.14.0",
-      "@tanstack/react-form": "^1.33.5",
       "@tanstack/react-router": "^1.170.46",
       "@tanstack/react-virtual": "^3.14.26",
       react: "^19.3.1",
@@ -227,7 +229,7 @@ describe("simetra", () => {
       Object.values(
         m.peerDependenciesMeta as Record<string, { optional?: boolean }>
       ).map((v) => v.optional)
-    ).toEqual([true, true, true, true, true, true, true, true])
+    ).toEqual([true, true, true, true, true, true, true])
     expect(Object.keys(m.peerDependenciesMeta as object).sort()).toEqual(
       Object.keys(m.peerDependencies as object).sort()
     )
@@ -239,13 +241,13 @@ describe("simetra", () => {
       [
         "--input-type=module",
         "-e",
-        'await import("simetra/server"); await import("simetra/server/signals"); await import("simetra/data")',
+        'await import("simetra/server"); await import("simetra/server/signals"); await import("simetra/data"); await import("simetra/ui/model")',
       ],
       { cwd: consumer }
     )
     expect(stdout).toBe("")
-    // Серверний споживач не ставить ні React, ні бібліотеку форм входу `./ui`.
-    for (const peer of ["react", "@tanstack/react-form", "centrifuge"]) {
+    // Серверний споживач не ставить ні React, ні `centrifuge`.
+    for (const peer of ["react", "centrifuge"]) {
       await expect(
         readFile(join(consumer, `node_modules/${peer}/package.json`))
       ).rejects.toThrow()
@@ -557,13 +559,14 @@ describe("simetra/data", () => {
       // Межа ярусів дозволяє T5 імпортувати вниз; T0 залежить лише від `zod`,
       // а план вимагає кодек T0 (каталог клієнта) у хостах.
       "simetra/model",
+      // Модулі форми — окремий вхід, а не копія в `dist/ui/index`.
+      "simetra/ui/model",
     ])
     const specifiers = [
       ...(await packedSources(tarballs.simetra, "dist/ui/", ".js")).values(),
     ].flatMap(bareSpecifiers)
     expect(specifiers).toContain("@tanstack/react-virtual")
-    // Форма картки — peer входу `./ui` (чернетка `CardHost`).
-    expect(specifiers).toContain("@tanstack/react-form")
+    expect(specifiers).toContain("simetra/ui/model")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
   })
 
@@ -598,12 +601,11 @@ describe("simetra/data", () => {
 
   it("the shell entry imports only its peers and the lower tiers", async () => {
     const m = await readPackedManifest(tarballs.simetra)
-    // Бібліотеку форм T6 не імпортує сам: вона приходить через `simetra/ui`.
     // `centrifuge` у переліку лише тому, що `simetra/data/centrifugo` — окремий
     // вхід; shell його не імпортує, але перелік peer-ів ширший за вхід.
     const allowed = new Set([
       ...Object.keys(m.peerDependencies as object).filter(
-        (p) => p !== "@tanstack/react-form" && p !== "eslint"
+        (p) => p !== "eslint"
       ),
       "simetra/data",
       "simetra/data/react",

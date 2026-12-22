@@ -518,6 +518,26 @@ describe("CommandRuntime.read", () => {
     expect(batchesOf(log)).toEqual([[anomaly()]])
   })
 
+  it("fails a group of the wrong shape as command.internal and logs it", async () => {
+    // Журнал називає колонку, якої бракує ключу групи.
+    const { runtime, log } = await setup((text) =>
+      isRead(text)
+        ? { rows: [{ key: JSON.stringify({ nope: 1 }), n: "1" }] }
+        : undefined
+    )
+    expect(
+      await failureOf(
+        runtime.read(session, {
+          object: RIGHTS,
+          groupBy: [{ attribute: "code" }],
+        })
+      )
+    ).toEqual({ code: "command.internal" })
+    expect(batchesOf(log)).toEqual([
+      [{ ...anomaly(), database: { column: "code" } }],
+    ])
+  })
+
   it("refuses lines over TABULAR_LINES_MAX as command.invalid with the section path", async () => {
     const line = { id: OTHER, parent_id: ID, line_number: 1 }
     const { db, runtime, log } = await setup(
