@@ -3,6 +3,7 @@
 // кличуть скрипти шаблону. Індекс входу не імпортується: він кидає
 // `testing.production` під час імпорту, а CLI й MCP мають працювати й там.
 import pg from "pg"
+import { quoteIdent } from "simetra/model"
 import { DEVELOPMENT_DATABASE_SQL, type ApplyDatabase } from "simetra/schema"
 import { TestingError } from "./errors"
 
@@ -59,11 +60,18 @@ export interface DevelopmentClient {
 }
 
 function assertFlagged(row: unknown): void {
-  if ((row as { development?: unknown } | undefined)?.development !== true)
-    throw new TestingError(
-      "testing.not-development",
-      "Refused: the database does not carry the database-level flag simetra.environment = 'development' (ALTER DATABASE … SET by a superuser of the development database). Nothing changed."
-    )
+  const { development, database } = (row ?? {}) as {
+    development?: unknown
+    database?: unknown
+  }
+  if (development === true) return
+  // Ознаку ставить лише людина: loopback може бути тунелем до чужої бази, тож
+  // команда йде разом з умовою, а скрипти її не виконують
+  const name = String(database)
+  throw new TestingError(
+    "testing.not-development",
+    `Refused: the database ${name} does not carry the database-level flag simetra.environment = 'development', and only a flagged database is treated as a development one. Nothing changed. If this database really is yours to change (a loopback address can be a tunnel), run once as a superuser: ALTER DATABASE ${quoteIdent(name)} SET simetra.environment = 'development';`
+  )
 }
 
 /**

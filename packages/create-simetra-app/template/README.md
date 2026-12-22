@@ -48,7 +48,15 @@ The files in `test/` name the demo objects: delete or adapt them in your copy.
 
 The quickest way is the development stack: `pnpm db:dev up`, then `pnpm db:setup`
 (see `docs/dev-stack.md`; what a cluster must offer is in
-`docs/cluster-requirements.md`). The rest of this section describes `db:setup`
+`docs/cluster-requirements.md`). Before the first `pnpm dev-user` or `pnpm seed`,
+mark the application database as a development one, once, as a superuser:
+
+```sql
+ALTER DATABASE app SET simetra.environment = 'development';
+```
+
+No script does this for you: a loopback address can be a tunnel to somebody
+else's database, so a person decides. The rest of this section describes `db:setup`
 against a database you run yourself.
 
 `pnpm db:setup` needs four connection strings in the environment (never in
