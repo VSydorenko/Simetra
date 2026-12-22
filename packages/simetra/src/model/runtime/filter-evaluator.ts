@@ -1,7 +1,15 @@
-import { UUID_TEXT, normalDateTime } from "../schemas/value-type"
+import {
+  UUID_TEXT,
+  compareDecimals,
+  normalDateTime,
+} from "../schemas/value-type"
 import type { CatalogEntry, CatalogEntryAttribute } from "./catalog"
 import { CommandFailure, type CommandError } from "./errors"
-import { filterOperatorRefusal, type FilterFieldType } from "./filter-operators"
+import {
+  fieldOrderRefusal,
+  filterOperatorRefusal,
+  type FilterFieldType,
+} from "./filter-operators"
 import { nullsFirstOf } from "./keyset"
 import {
   ORDER_BY_MAX,
@@ -142,36 +150,6 @@ function compareText(collator: Intl.Collator, a: string, b: string): number {
   return x.length - y.length
 }
 
-const DECIMAL = /^([+-]?)(\d*)(?:\.(\d*))?$/
-
-/** Десятковий рядок: знак, ціла частина без провідних нулів, дріб без хвостових. */
-function decimalParts(
-  text: string
-): [sign: number, whole: string, fraction: string] {
-  const [, sign = "", rawWhole = "", rawFraction = ""] =
-    DECIMAL.exec(text) ?? []
-  const whole = rawWhole.replace(/^0+/, "")
-  const fraction = rawFraction.replace(/0+$/, "")
-  if (whole === "" && fraction === "") return [0, "", ""]
-  return [sign === "-" ? -1 : 1, whole, fraction]
-}
-
-/** Точне порівняння десяткових рядків `Numeric`: `"10"` більше за `"9"`, `"10.00"` дорівнює `"10"`. */
-function compareDecimal(a: string, b: string): number {
-  const [sa, wa, fa] = decimalParts(a)
-  const [sb, wb, fb] = decimalParts(b)
-  if (sa !== sb) return sa - sb
-  let c = wa.length - wb.length
-  if (c === 0) c = wa < wb ? -1 : wa > wb ? 1 : 0
-  if (c === 0) {
-    const width = Math.max(fa.length, fb.length)
-    const x = fa.padEnd(width, "0")
-    const y = fb.padEnd(width, "0")
-    c = x < y ? -1 : x > y ? 1 : 0
-  }
-  return c * sa
-}
-
 const sign = (n: number) => (n < 0 ? -1 : n > 0 ? 1 : 0)
 
 /** Порівняння двох канонічних не-NULL значень одного поля. */
@@ -187,7 +165,7 @@ function compareValues(
     case "number":
       return sign((a as number) - (b as number))
     case "decimal":
-      return compareDecimal(a as string, b as string)
+      return compareDecimals(a as string, b as string)
     case "boolean":
       return Number(a) - Number(b)
     case "pair": {
@@ -419,8 +397,7 @@ export function compareRows(
       info.get(entry.attribute) ??
       (entry.attribute === keyName ? { type: "Key" as const } : refuse(path))
     if (field.attribute?.load === "lazy") refuse(path, "lazy")
-    // Keyset-умова сторінки порівнює за полями `orderBy` через `lt`.
-    const refusal = filterOperatorRefusal(field.attribute ?? field, "lt")
+    const refusal = fieldOrderRefusal(field.attribute ?? field)
     if (refusal !== undefined) refuse(path, refusal)
     const kind = kindOf(field)
     const value = (row: Row) => {

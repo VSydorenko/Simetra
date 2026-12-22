@@ -80,9 +80,17 @@ export function filterOperatorAllowed(
 }
 
 /**
- * Whether `orderBy` may name `field`: it sorts when `lt` applies, since the
- * keyset condition of a page compares by the fields of `orderBy`.
+ * Why `orderBy` may not name `field`, as one of {@link OPERATOR_REASONS};
+ * `undefined` when it may. A field sorts when `lt` applies, since the keyset
+ * condition of a page compares by the fields of `orderBy`.
  */
+export function fieldOrderRefusal(
+  field: FilterField
+): ReturnType<typeof filterOperatorRefusal> {
+  return filterOperatorRefusal(field, "lt")
+}
+
+/** Whether `orderBy` may name `field`: there is no {@link fieldOrderRefusal}. */
 export function fieldOrderable(field: FilterField): boolean {
-  return filterOperatorAllowed(field, "lt")
+  return fieldOrderRefusal(field) === undefined
 }

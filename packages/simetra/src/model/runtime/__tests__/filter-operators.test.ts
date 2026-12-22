@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  fieldOrderRefusal,
   fieldOrderable,
   filterOperatorAllowed,
   filterOperatorRefusal,
@@ -103,6 +104,7 @@ describe("filter operators by type", () => {
     (type, row) => {
       expect(refusals(type)).toStrictEqual(row)
       expect(fieldOrderable({ type })).toBe(row.lt === undefined)
+      expect(fieldOrderRefusal({ type })).toBe(row.lt)
       for (const op of Object.keys(row) as FilterOperator[]) {
         expect(filterOperatorAllowed({ type }, op)).toBe(row[op] === undefined)
       }

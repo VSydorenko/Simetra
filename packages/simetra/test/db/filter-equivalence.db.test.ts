@@ -341,6 +341,30 @@ describe("T4 filter evaluator against the T3 read builder", () => {
             expect(selected, label).toBeGreaterThan(0)
           }
         }
+
+        // Сортується те, чому дозволено `lt`: keyset-умова сторінки порівнює
+        // за полями `orderBy`.
+        const orderBy: OrderBy = [{ attribute, direction: "asc" }]
+        const server = await serverRows(client, { orderBy })
+        let refused: object | undefined
+        try {
+          compareRows(orderBy, info, "ref", collator)
+        } catch (error) {
+          if (!(error instanceof CommandFailure)) throw error
+          refused = { error: errorOf(error.error) }
+        }
+        if (allowed.includes("lt")) {
+          expect(server, attribute).toHaveProperty("rows")
+          expect(refused, attribute).toBeUndefined()
+        } else {
+          expect(server, attribute).toMatchObject({
+            error: {
+              code: "command.invalid",
+              path: "orderBy.0.attribute",
+            },
+          })
+          expect(refused, attribute).toEqual(server)
+        }
       }
     })
   })

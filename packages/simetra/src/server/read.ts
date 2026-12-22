@@ -16,7 +16,7 @@ import {
   readQuerySchema,
   registerSource,
   decodeValues,
-  filterOperatorRefusal,
+  fieldOrderRefusal,
   type BaseCastType,
   type CommandError,
   type ErrorPathKind,
@@ -424,8 +424,7 @@ function orderTerm(
   if (column.attribute?.load === "lazy") {
     return invalid(path, "structural", "lazy")
   }
-  // Keyset-умова сторінки порівнює за полями `orderBy` через `lt`.
-  const refusal = filterOperatorRefusal(column.attribute ?? column, "lt")
+  const refusal = fieldOrderRefusal(column.attribute ?? column)
   if (refusal !== undefined) return invalid(path, "structural", refusal)
   const direction = entry.direction === "desc" ? " DESC" : ""
   const nulls =

@@ -96,6 +96,32 @@ describe("compileFilter", () => {
   })
 })
 
+// `numeric` бази вміщає `NaN` і `Infinity`, яких десятковий розбір не читає.
+describe("Numeric text outside the decimal form", () => {
+  const rows = ["-1", "NaN", "1", "0", "Infinity"].map((amount, i) => ({
+    ref: key(i + 1),
+    amount,
+  }))
+
+  it("counts as 0 in a condition and in an order", () => {
+    expect(
+      selected({ attribute: "amount", op: "eq", value: "0" }, rows)
+    ).toEqual([2, 4, 5])
+    expect(
+      [...rows]
+        .sort(
+          compareRows(
+            [{ attribute: "amount", direction: "asc" }],
+            info,
+            "ref",
+            collator
+          )
+        )
+        .map((row) => Number(row.ref.slice(-12)))
+    ).toEqual([1, 2, 4, 5, 3])
+  })
+})
+
 describe("compareRows", () => {
   const order = (orderBy: OrderBy) =>
     [...FILTER_ROWS]
