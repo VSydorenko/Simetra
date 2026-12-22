@@ -311,9 +311,9 @@ Server Function даних, без endpoint-ів.
 | `String`, `Text` | текст | `input` / `textarea`, `maxLength` з каталогу |
 | `Integer`, `SmallInt` | число | `input` з цілим, межі типу перевіряє кодек |
 | `BigInt`, `Numeric` | рядок з бази без перетворення на `number` | `input` текстом; нормалізація кодеком T0 (масштаб `scale`) |
-| `Boolean` | «так» / «ні» (ключі каталогу) | `checkbox` |
+| `Boolean` | «так» / «ні» (ключі каталогу) | перемикач: `<input type="checkbox" role="switch">` |
 | `Date`, `DateTime` | рядок ISO з бази | `input type="date"` / `datetime-local`; рядок ISO кодеком |
-| `Ref` на перерахування | мітка значення з `enumValues` | `select` з `enumValues` |
+| `Ref` на перерахування | мітка значення з `enumValues` | вибір (Base UI) з `enumValues`; порожній вибір — `null` |
 | `Ref` на об'єкт | представлення цілі: основний реквізит подання (`presentation` запису каталогу), інакше ключ | лише читання (пікер — поза зрізом) |
 | `UUID` | рядок | лише читання |
 | `Json`, `Bytes`, масиви, пара `Ref` | «не показується в зрізі» | лише читання |

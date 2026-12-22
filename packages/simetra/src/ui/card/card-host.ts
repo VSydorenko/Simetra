@@ -102,10 +102,13 @@ function Field(props: {
   const { object, column, shown, card, draft } = props
   const { attribute, name } = column
   const { title } = useTexts()
-  // Поле редаговане лише за правом атрибута, цілою шапкою й сумісним
-  // клієнтом (§5.2); тип, якого зріз не редагує, — показ.
+  // Поле редаговане лише за правом атрибута й відповіддю ядра на це поле
+  // (§5.2); поле, яке чернетка вже тримає, лишається редагованим. Тип, якого
+  // зріз не редагує, — показ.
   const editable =
-    attribute.update && card.editable && isEditableType(attribute)
+    attribute.update &&
+    (card.fieldWritable(name) === "ok" || draft.edited.has(name)) &&
+    isEditableType(attribute)
   const value = draft.values[name]
   const error = draft.fieldErrors[name]
   return createElement(
