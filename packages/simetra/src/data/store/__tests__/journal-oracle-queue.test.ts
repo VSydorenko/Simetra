@@ -36,8 +36,10 @@ const countOf = (c: Counter) =>
 interface Expected {
   /** Per call after the seed one: `ok`, or the code of its last refusal. */
   readonly outcomes: readonly string[]
-  /** `expectedValues.title` (or `qty`) each `run` sent, in order; `-` — none. */
+  /** `expectedValues.title` of each `run` after the seed one, in order; `-` — none. */
   readonly bases: readonly unknown[]
+  /** The same by version, where the version path sends another number of runs. */
+  readonly basesByVersion?: readonly unknown[]
   /** The row on the fake at the end. */
   readonly server: Readonly<{ title: string; notes?: string }>
   /** What the first call shows at the end: it left the journal, or stays. */
@@ -170,6 +172,8 @@ const EXPECTED: Readonly<Record<keyof typeof QUEUE_SEQUENCES, Expected>> = {
   foreignBefore: {
     outcomes: ["ok", "conflict"],
     bases: ["a", "-"],
+    // Після чужої зміни шлях версії повторює `run` з тією самою базою.
+    basesByVersion: ["a", "a", "-"],
     server: { title: "b", notes: "z" },
     counts: ["foreign"],
   },
@@ -211,6 +215,7 @@ const watched = () => {
   }
 }
 
+/** {@link Expected.bases} of a run: its first `run` is the seed one. */
 const basesOf = (run: JournalRun) =>
   run.runs.slice(1).map((r) => {
     const op = r.operation as { expectedValues?: Record<string, unknown> }
@@ -225,11 +230,9 @@ describe.each(PATHS)("the queue sequences, $path", ({ beforeWrite }) => {
     const { end, hooks } = watched()
     const run = await runJournal(QUEUE_SEQUENCES[name], beforeWrite, hooks)
     expect(end.outcomes).toEqual(expected.outcomes)
-    // Шлях версії шле другий `run` з тією самою базою після чужої зміни.
-    const bases = basesOf(run).filter(
-      (b, i, all) => !(name === "foreignBefore" && i > 0 && b === all[i - 1])
+    expect(basesOf(run)).toEqual(
+      (beforeWrite ? expected.basesByVersion : undefined) ?? expected.bases
     )
-    expect(bases).toEqual(expected.bases)
     expect(run.fake.row("Catalog.Task", K1)!.values).toMatchObject(
       expected.server
     )

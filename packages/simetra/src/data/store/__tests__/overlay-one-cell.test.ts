@@ -189,6 +189,20 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
     })
   })
 
+  // Єдиний наслідок, що різний за шляхом: без нього обидва рядки `PATHS`
+  // пройшли б і над сервером, що завжди звіряє за полями.
+  it("a foreign change of another field: one run by fields, a second one by version", async () => {
+    const t = await open(beforeWrite)
+    t.edit({ title: "b" })
+    t.foreign({ notes: "theirs" })
+    await t.drain()
+    expect(t.outcomes()).toEqual(["ok"])
+    expect(t.versions()).toEqual(
+      beforeWrite ? [t.version, t.version + 1] : [t.version]
+    )
+    expect(t.server()).toMatchObject({ title: "b", notes: "theirs" })
+  })
+
   it("a wider newer edit takes the base of the refused field only", async () => {
     const t = await open(beforeWrite)
     t.edit({ title: "b" })
@@ -456,8 +470,8 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
         )
       )
       await t.drain()
-      expect(t.outcomes()[1]).not.toBe("ok")
-      expect(t.bases().slice(runs)).not.toContainEqual({ title: "t1" })
+      expect(t.outcomes()).toEqual(["internal", "data.mutation-erased"])
+      expect(t.h.port.runs).toBe(runs)
     })
   })
 
@@ -719,5 +733,23 @@ describe("the version of the key queue", () => {
     await t.answer()
     expect(t.results[0]).toMatchObject({ ok: true })
     expect(t.versions()).toEqual([t.version, t.version])
+  })
+
+  it("the epoch changed before the retry: a retried command keeps the version of its call", async () => {
+    const t = await open(false)
+    t.command({ title: "a" })
+    t.command({ notes: "n" })
+    await t.answer(BUSY)
+    await t.answer(BUSY)
+    await switchEpoch(t)
+    await t.retry(0)
+    await t.retry(1)
+    expect([t.status(2).state, t.status(3).state]).toEqual([
+      "pending",
+      "queued",
+    ])
+    await t.drain()
+    expect(t.versions()).toEqual(Array(4).fill(t.version))
+    expect(t.outcomes()).toEqual(["busy", "busy", "ok", "conflict"])
   })
 })
