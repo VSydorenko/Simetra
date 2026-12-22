@@ -1065,6 +1065,29 @@ describe("EXECUTE of a policy function", () => {
     )
   })
 
+  // Гейт `plan` судить ціль за цим переліком, а не за каталогом (§5.8)
+  it("the model names the policy functions with every role that gets EXECUTE", async () => {
+    const { model } = await compile(
+      await acceptDebt(
+        policyFiles(
+          POLICY_FUNCTION({ name: "g" }) +
+            POLICY_FUNCTION() +
+            READ_POLICY("simetra_user, simetra_command, feed_writer") +
+            READ_POLICY("feed_writer", { name: "docs_own", fn: "g" }) +
+            DOCS_GRANT()
+        )
+      )
+    )
+    expect(model?.policyFunctions).toEqual([
+      {
+        schema: "sets",
+        name: "f",
+        roles: ["simetra_user", "simetra_command", "feed_writer"],
+      },
+      { schema: "sets", name: "g", roles: ["feed_writer"] },
+    ])
+  })
+
   it("grants every role in TO, without a grant on the table", async () => {
     expect(
       await policyGrants(

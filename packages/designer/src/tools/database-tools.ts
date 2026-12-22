@@ -592,6 +592,7 @@ export const diffTool = defineTool({
           reader,
           db.target,
           desired.sql,
+          model.policyFunctions,
           await loadSqlParser()
         )
         if (roles.refusal !== undefined) return { refusal: roles.refusal }

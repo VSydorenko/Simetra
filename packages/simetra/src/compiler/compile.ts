@@ -78,6 +78,13 @@ export interface CompiledScopeKind {
   }
 }
 
+/** Функція політики (спека декларацій функцій §5.8) і ролі з `EXECUTE` на неї. */
+export interface CompiledPolicyFunction {
+  schema: string
+  name: string
+  roles: string[]
+}
+
 export interface CompiledModel {
   project: Project
   /** Порядок METADATA_KINDS, далі ім'я. */
@@ -120,6 +127,13 @@ export interface CompiledModel {
    * змінило б `snapshotHash` кожного проєкту.
    */
   copyColumns: ReadonlyMap<string, ReadonlySet<string>>
+  /**
+   * Функції політик за схемою й іменем: `plan` судить за ними дієве право на
+   * цілі (спека декларацій функцій §5.8), де самих функцій ще може не бути.
+   * Похідне від одиниць, тож канонічний знімок його не читає і хеш від нього
+   * не залежить.
+   */
+  policyFunctions: CompiledPolicyFunction[]
   /**
    * Спільний порядок створення енам-типів, таблиць і одиниць: розширення
    * перші, далі топологічно з tie-break (тип вузла, схема, ім'я/ідентичність).

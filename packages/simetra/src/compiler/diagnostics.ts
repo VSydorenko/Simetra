@@ -414,6 +414,7 @@ export const COMPILER_RULES = [
   "plan.platform-role-missing",
   "plan.platform-role-shape",
   "plan.role-missing",
+  "plan.policy-function-reachable",
   "plan.owner-not-bypassrls",
   "plan.owner-provider-login",
   "plan.identity-table-missing",

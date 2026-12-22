@@ -26,6 +26,7 @@ export {
   type CompileOptions,
   type CompileResult,
   type CompiledModel,
+  type CompiledPolicyFunction,
   type CompiledScopeKind,
   type SourceObject,
 } from "./compile"

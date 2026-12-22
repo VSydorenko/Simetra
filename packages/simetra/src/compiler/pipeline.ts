@@ -145,6 +145,7 @@ import {
 } from "./sql/function-body"
 import { headFunctionIdentities } from "./sql/heads"
 import { verbatimScopeSetFunctions } from "./sql/scope-set-calls"
+import { executeRoles } from "./sql/execute-grants"
 import { checkFunctionSettingsShell } from "./sql/function-settings-shell"
 import {
   checkExpressionCalls,
@@ -1472,6 +1473,15 @@ export async function runStages(
           : [[`${table.schema}.${table.name}`, columns] as const]
       })
     ),
+    policyFunctions: policies.functions
+      .map((f) => ({
+        ...f.function,
+        roles: executeRoles(f.purposes, f.externalRoles),
+      }))
+      .sort(
+        (a, b) =>
+          compareStrings(a.schema, b.schema) || compareStrings(a.name, b.name)
+      ),
     creationOrder: ordered.order,
     contracts: buildContracts(
       stage1.objects,

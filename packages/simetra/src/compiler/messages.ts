@@ -6171,6 +6171,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           .join(" "),
     },
   },
+  "plan.policy-function-reachable": {
+    en: (p) =>
+      `The role ${p.role} on the target can call the policy function(s) ${p.functions} directly, past row level security: through membership it reaches EXECUTE (${p.executeRoles}) and USAGE on every schema (${p.usageRoles})`,
+    uk: (p) =>
+      `Роль ${p.role} на цілі може викликати функції політик ${p.functions} напряму, повз захист рядків: через членство вона досягає EXECUTE (${p.executeRoles}) і USAGE на кожну схему (${p.usageRoles})`,
+    hint: {
+      en: (p) =>
+        `Nothing was planned or created. No role but a superuser and the owner may reach both a role with EXECUTE on a policy function and pg_read_all_data or pg_write_all_data; every membership counts, also one without INHERIT, because one session can switch between its roles. As a superuser run ${p.revoke} (add GRANTED BY <grantor> when another role made the grant) and run the command again. Grant the role SELECT on the tables it needs instead.`,
+      uk: (p) =>
+        `Нічого не сплановано й не створено. Жодна роль, крім суперкористувача й власника, не може досягати і ролі з EXECUTE на функцію політики, і pg_read_all_data чи pg_write_all_data; рахується кожне членство, також без INHERIT, бо один сеанс перемикається між своїми ролями. Від суперкористувача виконайте ${p.revoke} (додайте GRANTED BY <хто видав>, коли грант видала інша роль) і повторіть команду. Натомість дайте ролі SELECT на потрібні таблиці.`,
+    },
+  },
   "plan.platform-role-shape": {
     en: (p) =>
       `The platform role ${p.role} on the ${p.server} server has an unsafe shape (${p.violation}): a grant role must be NOLOGIN NOINHERIT with no other attribute and belong to no role; a login role must have LOGIN and no other attribute and belong only to its parents, each with INHERIT FALSE, SET TRUE and no ADMIN; members of either may only administer it, and no API request role may be a member of either`,
