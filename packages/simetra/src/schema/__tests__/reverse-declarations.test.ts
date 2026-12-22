@@ -720,6 +720,33 @@ describe("EXECUTE of an external role on a declared function", () => {
     ).toEqual([])
   })
 
+  // Витяг не пише оператора для привілею, рівного типовим привілеям схеми.
+  it("EXECUTE without a GRANT statement is an error, not a silent loss", async () => {
+    const result = await reverseGenerate(
+      model(
+        [
+          rpc("rpc", "NULL;"),
+          "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;",
+        ].join("\n")
+      ),
+      options(
+        FOLDER(),
+        facts(
+          fact("rpc", {
+            grants: ["app_bridge"],
+            identityArguments: "p_id uuid",
+          })
+        )
+      )
+    )
+    const found = result.diagnostics.filter(
+      (d) => d.code === "introspect.definer-foreign-grant"
+    )
+    expect(found.map((d) => d.params?.role)).toEqual(["app_bridge"])
+    expect(String(found[0]!.params?.reason)).toMatch(/default privileges/)
+    expect(result.changes).toEqual([])
+  })
+
   it("a guarded function without the user caller cannot carry it: introspect.definer-foreign-grant", async () => {
     const result = await reverseGenerate(
       model(guarded("rpc")),

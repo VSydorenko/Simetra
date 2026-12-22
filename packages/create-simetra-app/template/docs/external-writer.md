@@ -74,14 +74,16 @@ Name every object with its schema and every login by name:
 Outside this form: `ALL … IN SCHEMA`, `WITH GRANT OPTION`, `GRANTED BY`,
 `PUBLIC`, a platform role, a provider role, a `pg_*` role. The Supabase names
 (`anon`, `authenticated`, `service_role`, …) are reserved too: an application that
-moves from Supabase gives its login another name. A table of a kind is
-written only by commands, so a write grant on it is an error. A grant on a
+moves from Supabase gives its login another name. An external login
+neither reads nor writes a table of a kind directly: `SELECT` on it is neither
+declared nor derived. After a table is promoted, the application reads it through
+`runtime.read` or `readParts` and writes it through `run`. A grant on a
 materialized view or a procedure is outside the form too and stays SQL debt: use
 a view or a function instead.
 
 A `SECURITY DEFINER` function runs as its owner, past row level security. You may
 grant one to the login by name when nobody else can execute it: revoke `EXECUTE`
-from `PUBLIC` and from each API role. If the function reads a table under row
+from `PUBLIC`, from each API role and from the command role. If the function reads a table under row
 level security, `compile` warns with `sql.definer-reads-rls`. **Checking the
 caller inside such a function is the responsibility of the application.** Where
 the grants and policies of the login are enough, as in most reads, prefer

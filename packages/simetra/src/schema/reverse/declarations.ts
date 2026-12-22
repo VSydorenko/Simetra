@@ -250,22 +250,23 @@ function narrowedRoles(
 
 /**
  * Запис ACL, який тека не відтворює: отримувач поза ролями профілю, грантор не
- * власник, опція передачі. Власник — сам собі, поза рахунком. `external` —
- * зовнішні ролі, чий `EXECUTE` тека відтворить (ADR-0160).
+ * власник, опція передачі. Власник — сам собі, поза рахунком. `foreign` —
+ * чому тека не відтворить `EXECUTE` ролі поза профілем; `undefined` — відтворить
+ * (зовнішня роль, ADR-0160).
  */
 function foreignGrants(
   fact: FunctionExecuteFact,
-  external: (role: string) => boolean
+  foreign: (role: string) => string | undefined
 ): { role: string; reason: string }[] {
   const found: { role: string; reason: string }[] = []
   for (const entry of fact.acl) {
     if (entry.grantee === fact.owner) continue
+    const outside =
+      entry.grantee !== "PUBLIC" && callersOfRole(entry.grantee) === undefined
+        ? foreign(entry.grantee)
+        : undefined
     const reasons = [
-      ...(entry.grantee !== "PUBLIC" &&
-      callersOfRole(entry.grantee) === undefined &&
-      !external(entry.grantee)
-        ? ["the role is not a role of the provider profile"]
-        : []),
+      ...(outside === undefined ? [] : [outside]),
       ...(entry.grantor !== fact.owner
         ? [`granted by ${entry.grantor}, not by the owner`]
         : []),
@@ -441,6 +442,23 @@ export async function declareFunctions(
     params: Record<string, string | number>
   ) => result.diagnostics.push(diagnostic(code, file, "", params))
   const checked = new Set<string>()
+  // Зовнішня роль → функції, які називає її дослівний `GRANT EXECUTE`
+  const externalGrants = new Map<string, Set<string>>()
+  for (const fact of grantFacts(
+    readSqlUnits(
+      input.units
+        .filter((u) => u.class === "grant")
+        .map((u) => ({ file: u.identity, text: u.sql, schema: "" })),
+      parse,
+      []
+    ).units,
+    parse
+  ))
+    for (const role of fact.grant ? [...fact.roles].filter(isExternalRole) : [])
+      externalGrants.set(
+        role,
+        new Set([...(externalGrants.get(role) ?? []), ...fact.keys])
+      )
   const pending: {
     declaration: SqlFunctionDeclaration
     resolve: (kinds: KindsByLabel | undefined) => void
@@ -473,9 +491,34 @@ export async function declareFunctions(
             : []
     const foreign = (
       fact: FunctionExecuteFact,
-      external: (role: string) => boolean = () => false
+      declared: () => boolean = () => false,
+      /** Ролі, яким `EXECUTE` виводить генератор: оператора вони не мають. */
+      derived: readonly string[] = []
     ) => {
-      for (const grant of foreignGrants(fact, external))
+      // Привілей, рівний типовим привілеям схеми, витяг оператором не пише,
+      // тож без `GRANT` серед одиниць тека його мовчки втратила б. Одиниць
+      // імені має бути не менше, ніж перевантажень, відкритих ролі
+      const stated = (role: string) =>
+        input.units.filter(
+          (u) =>
+            FACTED.has(u.class) &&
+            u.schema === schema &&
+            u.name === name &&
+            externalGrants
+              .get(role)
+              ?.has(`function|${identityKey(u.identity)}`) === true
+        ).length >=
+        (named ?? []).filter((f) => f.acl.some((a) => a.grantee === role))
+          .length
+      const reason = (role: string) =>
+        derived.includes(role)
+          ? undefined
+          : !isExternalRole(role) || !declared()
+            ? "the role is not a role of the provider profile"
+            : stated(role)
+              ? undefined
+              : "no GRANT statement names the role: the privilege comes from the default privileges of the schema"
+      for (const grant of foreignGrants(fact, reason))
         report("introspect.definer-foreign-grant", "", {
           function: `${label}(${fact.identityArguments})`,
           role: grant.role,
@@ -508,9 +551,8 @@ export async function declareFunctions(
       for (const fact of ownFacts) {
         foreign(
           fact,
-          (role) =>
+          () =>
             elsewhere.form === undefined &&
-            isExternalRole(role) &&
             kept.get(tupleKey(schema, name))?.checked === true
         )
         narrowed(fact, elsewhere.purposes)
@@ -557,10 +599,10 @@ export async function declareFunctions(
           ? acl.callers.length === 0 && acl.anonymous.length === 0
           : acl.callers.includes("user"))
     for (const fact of firstOfName ? named : [])
-      foreign(fact, (role) =>
-        policy === undefined
-          ? reproducible && isExternalRole(role)
-          : policy.externalRoles.includes(role)
+      foreign(
+        fact,
+        () => policy === undefined && reproducible,
+        policy?.externalRoles
       )
     if (policy !== undefined) {
       // Форма платформи: декларації немає, а `EXECUTE` виводить генератор,
