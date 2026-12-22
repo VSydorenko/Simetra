@@ -3,6 +3,7 @@ import { TWO_WAY_ACTIONS } from "../kinds/actions"
 import { KIND_REGISTRY } from "../kinds/registry"
 import {
   elementIdSchema,
+  isStandardCommandId,
   parseStandardElementId,
   relatedListId,
   standardCommandId,
@@ -65,6 +66,26 @@ describe("parseStandardElementId", () => {
     ["an empty string", "", undefined],
   ])("%s", (_, id, parsed) => {
     expect(parseStandardElementId(id)).toEqual(parsed)
+  })
+})
+
+describe("isStandardCommandId", () => {
+  const command = { action: "markDeletion", mark: true }
+  it.each([
+    ["a command of the owner", standardCommandId(OWNER, command), true],
+    [
+      "a command of another object",
+      standardCommandId("00000000-0000-4000-8000-000000000103", command),
+      false,
+    ],
+    [
+      "a standard attribute of the owner",
+      standardElementId(OWNER, { logicalName: "command" }),
+      false,
+    ],
+    ["a UUID", OWNER, false],
+  ])("%s", (_, id, expected) => {
+    expect(isStandardCommandId(OWNER, id)).toBe(expected)
   })
 })
 

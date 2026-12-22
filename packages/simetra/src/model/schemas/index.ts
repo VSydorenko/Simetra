@@ -78,6 +78,7 @@ export {
   elementIdSchema,
   parseStandardElementId,
   relatedListId,
+  isStandardCommandId,
   standardCommandId,
   standardElementId,
 } from "./element-id"

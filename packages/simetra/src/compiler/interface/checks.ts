@@ -1,5 +1,6 @@
 import {
   BUILT_IN_LIST_VIEW,
+  isStandardCommandId,
   KIND_REGISTRY,
   standardCommandId,
   type CatalogEntry,
@@ -173,10 +174,7 @@ function subsystemDiagnostics(
     if (object === undefined) return []
     const entry = entries.get(object.id)
     // Без запису каталогу стандартних команд не вивести (як і вище).
-    if (
-      entry === undefined &&
-      item.command.startsWith(`${object.id}#command:`)
-    ) {
+    if (entry === undefined && isStandardCommandId(object.id, item.command)) {
       return []
     }
     const commands = objectCommands(object, entry, model.references)

@@ -32,7 +32,18 @@ export function standardCommandId(
 ): string {
   const direction =
     command.mark === undefined ? "" : command.mark ? ":mark" : ":unmark"
-  return `${ownerId}${ELEMENT_ID_SEPARATOR}command:${command.action}${direction}`
+  return `${standardCommandPrefix(ownerId)}${command.action}${direction}`
+}
+
+const standardCommandPrefix = (ownerId: string) =>
+  `${ownerId}${ELEMENT_ID_SEPARATOR}command:`
+
+/**
+ * Whether the id has the form that {@link standardCommandId} builds for this
+ * owner. The form does not prove that the object has the command.
+ */
+export function isStandardCommandId(ownerId: string, id: string): boolean {
+  return id.startsWith(standardCommandPrefix(ownerId))
 }
 
 /**
