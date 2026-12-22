@@ -6,7 +6,12 @@ import type {
 import type { WireReadResult } from "./envelope"
 import type { ReadGroups } from "./read"
 import { isWithinType, normalDateTime } from "../schemas/value-type"
-import { INTEGER_TEXT, encodeItemValue, isPlainObject } from "./values"
+import {
+  INTEGER_TEXT,
+  encodeItemValue,
+  isNonNegativeInteger,
+  isPlainObject,
+} from "./values"
 
 /**
  * Кодек форми передачі (`docs/architecture/data-read.md` «Кодек»): рядок
@@ -415,9 +420,6 @@ export type WireReadGroup = Extract<
   { groups: unknown }
 >["groups"][number]
 
-const isCount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-
 // `Numeric` без меж точності й масштабу: сума ширша за тип реквізиту.
 // `NaN` і `Infinity` не є десятковим дробом.
 const isDecimalText = (value: unknown): value is string =>
@@ -466,7 +468,7 @@ export function encodeGroup(
   sums: readonly CatalogEntryAttribute[],
   group: ReadGroup
 ): WireReadGroup {
-  if (!isCount(group.count)) throw new WireEncodeError("count")
+  if (!isNonNegativeInteger(group.count)) throw new WireEncodeError("count")
   if (!isPlainObject(group.key)) throw new WireEncodeError("key")
   // `encodeColumns` мовчки пропускає відсутнє поле, а ключ групи буває лише
   // повний.
@@ -517,7 +519,7 @@ export function decodeGroup(
   wire: WireReadGroup
 ): ReadGroup {
   if (!isPlainObject(wire)) throw new WireDecodeError("groups")
-  if (!isCount(wire.count)) throw new WireDecodeError("count")
+  if (!isNonNegativeInteger(wire.count)) throw new WireDecodeError("count")
   const columns = keys.flatMap((a) =>
     a.pair === undefined ? [a.column] : [a.pair.typeColumn, a.column]
   )

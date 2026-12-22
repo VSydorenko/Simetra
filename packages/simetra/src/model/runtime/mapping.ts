@@ -34,6 +34,7 @@ import {
   INTEGER_TEXT,
   encodeItemValue,
   encodePair,
+  isNonNegativeInteger,
   isPlainObject,
 } from "./values"
 import {
@@ -1325,11 +1326,6 @@ function groupAttributes(
   }
 }
 
-// Позиція маркера — ціле ≥ 0: від'ємне чи дробове сервер не шле, а клієнт
-// узяв би за індекс `known` поза масивом.
-const isMarkerIndex = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-
 /**
  * The key of a marker's position in a partial marker
  * (`docs/architecture/data-read.md` «Умовне читання й епоха версій»).
@@ -1368,7 +1364,7 @@ const isKnownMarker = (
   !Object.hasOwn(row, entry.keyName) && Object.hasOwn(row, "known")
 
 function encodeMarker(entry: CatalogEntry, marker: KnownMarker): unknown {
-  if (!isMarkerIndex(marker.known)) throw new WireEncodeError("known")
+  if (!isNonNegativeInteger(marker.known)) throw new WireEncodeError("known")
   if (marker.copies === undefined || Object.keys(marker.copies).length === 0) {
     return marker.known
   }
@@ -1388,7 +1384,9 @@ function decodeRowOrMarker(
   const marker = splitKnownMarker(entry.key, raw)
   if (marker === undefined) return decodeRow(entry, raw as WireRow)
   const { known, copies } = marker
-  if (!isMarkerIndex(known)) throw new WireDecodeError(KNOWN_MARKER)
+  // Від'ємне чи дробове сервер не шле, а клієнт узяв би за індекс `known` поза
+  // масивом.
+  if (!isNonNegativeInteger(known)) throw new WireDecodeError(KNOWN_MARKER)
   return Object.keys(copies).length === 0
     ? { known }
     : { known, copies: decodeRow(entry, copies) }
