@@ -17,13 +17,14 @@ import { seen, type Observation, type Observed } from "./verdict-divergences"
  * `act` і `Verdict.verdict`, не дані.
  *
  * Епохи закріплено: старе читання 10, позначка чи слот до R — 15, R — 20,
- * позначки — від 25, новіше читання 40, слот після R — 45. Значення `title` є
+ * позначки — від 25, новіше читання 40, слот після R — 45, читання хвоста — 50. Значення `title` є
  * епохою читання, що його принесло, тож спостереження не питає жодного предиката.
  */
 
 const EARLY = 10
 const R = 20
 const LATE = 40
+const TAIL = 50
 const [E0, E, E2] = ["d", "e", "f"].map((c) => c.repeat(64)) as [
   string,
   string,
@@ -65,6 +66,8 @@ export interface Input {
   readonly copy?: "version" | "value" | "field" | "epoch"
   /** The section holds lines, or another section of the owner newer ones. */
   readonly lines?: "held" | "newer section"
+  /** The tail read, started after every mark, has answered too. */
+  readonly then?: "tail"
 }
 
 export interface Verdict extends Observed {
@@ -84,7 +87,7 @@ interface Stage {
   readonly sections: SectionStore
   readonly journal: MarkJournal
   write<X>(fn: (scope: Scope) => X): X
-  accept(epoch: string): void
+  accept(epoch: string): unknown
   /** Of a core only: the first snapshot lands, a write starts, the close. */
   readonly snapshot?: () => Promise<void>
   readonly attempt?: () => () => Promise<boolean>
@@ -119,8 +122,9 @@ async function open(input: Input): Promise<Stage> {
   // Без знімка прав ядро журналу не судить пар; відповідь `run` чекає позначок.
   let release = () => {}
   const held = new Promise<void>((resolve) => (release = resolve))
+  const unordered = input.epoch?.startsWith("null") === true
   const h = setup({
-    epoch: E,
+    epoch: unordered ? E0 : E,
     limits,
     ...(kind === "journal"
       ? {}
@@ -148,10 +152,19 @@ async function open(input: Input): Promise<Stage> {
   // Перша відповідь дає ядру поточну епоху версій.
   core.view({ kind: "full", object: ORG }).subscribe(() => {})
   await settle()
+  // Епоху сесії перемикає справжня відповідь: читання іншого об'єкта.
+  const accept = async (epoch: string) => {
+    fake.epoch = epoch
+    void core.revalidate(ORG, { visibleOnly: false })
+    await settle()
+    const e = rows.get(K1)
+    if (e !== undefined && !e.stale.epoch) throw new Error("no switch")
+  }
   const snapshot = async () => {
     core.requestRights()
     fake.releaseRights()
     await settle()
+    if (fake.epoch === E0) await accept(E)
   }
   let root: string | undefined
   if (input.pair === "root") {
@@ -186,7 +199,7 @@ async function open(input: Input): Promise<Stage> {
     core.close("disposed")
   }
   const more = { snapshot, attempt, close, root }
-  return { epochs, rows, sections, journal, write, accept: () => {}, ...more }
+  return { epochs, rows, sections, journal, write, accept, ...more }
 }
 
 /** The names of the marks newer than R that stand over the ids of the cell. */
@@ -298,7 +311,8 @@ export async function verdictOf(input: Input): Promise<Verdict> {
   const tombstone = journal.marks.filter(
     (mark) => mark.id === id && mark.at > R && !mark.by.startsWith("hide")
   )
-  const evidence = tombstone.at(-1)?.at ?? e?.removed?.epoch
+  const slot = e?.removed?.epoch
+  const evidence = slot !== undefined && slot > R ? slot : tombstone.at(-1)?.at
 
   const owned = kind === "write-back" && !input.unowned && entry !== "none"
   if (owned) write((s) => rows.own(s, K1))
@@ -394,9 +408,14 @@ export async function verdictOf(input: Input): Promise<Verdict> {
     },
   }
   // Епоху відповіді читання судить сесія до запису; епоха `run` її не змінює.
-  if (input.epoch === "other" && kind === "read") stage.accept(E2)
+  if (input.epoch === "other" && kind === "read") await stage.accept(E2)
   if (input.epoch === "null again") act[kind]()
   act[kind]()
+  if (input.then === "tail") {
+    at(TAIL)
+    const values = { ...answer.values, version: 7, title: TAIL }
+    judged((s) => rows.put(s, { ...answer, version: 7, values }, TAIL, true))
+  }
   if (settled !== undefined)
     outcome = { answered: await settled(), tail: false }
 
@@ -436,9 +455,11 @@ export interface Cell extends Input {
   readonly since?: number
   /** The row of Appendix Б while `main` differs. */
   readonly divergence?: number
+  /** `main` itself shows a value older than a mark here (§6.1). */
+  readonly leaks?: true
 }
 
-const RESULTS = ["verdict", "sees", "since", "divergence"]
+const RESULTS = ["verdict", "sees", "since", "divergence", "leaks"]
 
 /** The axes of the input: a missing one is its default. */
 export const axesOf = (cell: Input): Partial<Record<string, unknown>> =>
@@ -481,11 +502,17 @@ const HIDDEN = seen({ values: { title: 40 }, hidden: true, tail: true })
 const HIDDEN_STILL = seen({ values: { title: 40 }, hidden: true })
 const OLD_HIDDEN = seen({ values: { title: 10 }, hidden: true, tail: true })
 const OLD_STILL = seen({ values: { title: 10 }, hidden: true })
+const SHOWN = seen({ values: { title: 50 } })
 const GONE = seen({ removed: true })
 const GONE_TAIL = seen({ removed: true, tail: true })
 const GIVEN = seen({ answered: true })
 const GIVEN_NEW = seen({ values: { title: 20 }, answered: true })
 const GIVEN_KEPT = seen({ values: { title: 40 }, answered: true })
+const GIVEN_HIDDEN = seen({
+  values: { title: 10 },
+  hidden: true,
+  answered: true,
+})
 const LAZY_KEPT = seen({ values: { title: 20, notes: 40 } })
 const LINES_KEPT = seen({ values: { lines: 40 } })
 const LINES = seen({ values: { lines: 20 } })
@@ -496,7 +523,7 @@ const equal = { pair: "T", version: "equal" } as const
 const other = { pair: "T", version: "lower", epoch: "other" } as const
 const unordered = { pair: "T", version: "lower", epoch: "null" } as const
 const lower = { pair: "T", version: "lower" } as const
-const KEY = ["K", "P:S", "HM", "HZ:K", "HZ:S"] as const
+const KEY = ["K", "P:S", "HM", "HM*", "HZ:K", "HZ:S"] as const
 
 /** Table А.2, a line per combination; the numbers are of Appendix Б. */
 export const CELLS: readonly Cell[] = [
@@ -505,13 +532,15 @@ export const CELLS: readonly Cell[] = [
     [[], "write lower-version", LOWER, { memory: true }],
     [["K"], "reject buried", NOTHING, { since: 25 }],
     [["P:S"], "reject buried", NOTHING],
-    ...each(["HM", "HZ:K", "HZ:S"], "hide unproven", COVERED),
+    ...each(["HM", "HM*", "HZ:K", "HZ:S"], "hide unproven", COVERED),
     [["HM", "HZ:K"], "hide unproven", COVERED],
     [["K", "HM"], "reject buried", NOTHING, { since: 25 }],
     [["K", "HZ:S"], "reject buried", NOTHING, { since: 28 }],
     [["P:S", "HM"], "reject buried", NOTHING],
     [["P:S", "HZ:K"], "reject buried", NOTHING],
     [[], "write", WRITTEN, moved],
+    [["P:T"], "reject buried", NOTHING, moved],
+    [["HZ:T"], "hide unproven", COVERED, moved],
     [["DP"], "reject denied", NOTHING, moved],
     [["DP<R"], "reject denied", NOTHING, { ...moved, divergence: 20 }],
     ...each(["DP", "DP<R"], "write", WRITTEN, { pair: "root" }),
@@ -537,13 +566,46 @@ export const CELLS: readonly Cell[] = [
   ...of("read", "RS=R", [[[], "write", WRITTEN]]),
   ...of("read", "RS>R", [
     [[], "reject absent-newer", GONE_TAIL, { since: 45, divergence: 17 }],
+    ...each(KEY, "reject absent-newer", GONE_TAIL, {
+      since: 45,
+      divergence: 17,
+    }),
+    ...each(["P:T", "HZ:T"], "reject absent-newer", GONE_TAIL, {
+      ...moved,
+      since: 45,
+      divergence: 17,
+    }),
+    ...each(["DP", "DP<R"], "reject denied", GONE, moved),
   ]),
   ...of("read", "EH<R", [
     [[], "write", WRITTEN],
     [[], "write", WRITTEN, moved],
     [[], "write", seen({ values: { title: 20, notes: 20 } }), { lazy: "read" }],
     [[], "write", WRITTEN, { lazy: "not read", divergence: 18 }],
+    [[], "reject older-version", OLD_STILL, { version: "lower" }],
     [[], "reject older-version", OLD_STILL, lower],
+    // Горизонт і мітка власника ТЧ, на відміну від `hideKeys`, EH не ставлять.
+    ...each(["HZ:K", "HZ:S"], "reject unproven", OLD_HIDDEN, {
+      divergence: 30,
+      leaks: true,
+    }),
+    [["HM*"], "reject unproven", OLD_HIDDEN, { divergence: 31 }],
+    ...each(["HZ:K", "HZ:S", "HM*"], "reject unproven", OLD_HIDDEN, {
+      version: "lower",
+      divergence: 32,
+    }),
+    ...each(["HZ:T"], "hide moved-into-marked", OLD_HIDDEN, {
+      ...moved,
+      divergence: 33,
+    }),
+    [["HZ:T"], "reject older-version", OLD_STILL, lower],
+    // Хвіст, що стартував після позначки, показує рядок, який лишився схованим.
+    ...each(["HZ:K", "HZ:S", "HM*"], "write", SHOWN, { then: "tail" }),
+    ...each(["HZ:K", "HZ:S", "HM*"], "write", SHOWN, {
+      version: "lower",
+      then: "tail",
+    }),
+    [["HZ:T"], "write", SHOWN, { ...moved, then: "tail" }],
     [["P:T"], "hide moved-into-marked", OLD_HIDDEN, moved],
     [["P:T"], "reject older-version", OLD_STILL, { ...lower, divergence: 28 }],
     [["DP"], "hide denied", OLD_STILL, { ...moved, divergence: 28 }],
@@ -552,7 +614,14 @@ export const CELLS: readonly Cell[] = [
   ]),
   ...of("read", "EH>R", [
     [[], "reject hidden-newer", HIDDEN, { divergence: 5 }],
-    [["P:T"], "reject hidden-newer", HIDDEN, moved],
+    [[], "reject hidden-newer", HIDDEN, { version: "lower", divergence: 34 }],
+    ...each(["K", "P:S"], "reject hidden-newer", HIDDEN, { divergence: 34 }),
+    ...each(["HM", "HM*", "HZ:K", "HZ:S"], "reject hidden-newer", HIDDEN, {
+      divergence: 5,
+    }),
+    [["HZ:T"], "reject hidden-newer", HIDDEN, { ...moved, divergence: 6 }],
+    [["DP<R"], "reject hidden-newer", HIDDEN, { ...moved, divergence: 5 }],
+    ...each(["P:T", "DP"], "reject hidden-newer", HIDDEN, moved),
   ]),
   ...of("read", "live", [
     [[], "write", WRITTEN],
@@ -563,8 +632,12 @@ export const CELLS: readonly Cell[] = [
     [[], "write", LAZY_KEPT, { lazy: "not read" }],
     [["K"], "reject buried", REFUSED, { since: 25, divergence: 3 }],
     [["P:S"], "reject buried", REFUSED, { divergence: 3 }],
-    ...each(["HM", "HM*"], "reject unproven", REFUSED, { divergence: 1 }),
-    ...each(["HZ:K", "HZ:S"], "reject unproven", REFUSED, { divergence: 2 }),
+    [["HM"], "reject unproven", REFUSED, { divergence: 1, leaks: true }],
+    [["HM*"], "reject unproven", REFUSED, { divergence: 1 }],
+    ...each(["HZ:K", "HZ:S"], "reject unproven", REFUSED, {
+      divergence: 2,
+      leaks: true,
+    }),
     // Переїзд: доведений ховає, нижча версія нічого не доводить.
     [["P:T"], "hide moved-into-marked", HIDDEN, moved],
     [["P:T"], "hide moved-into-marked", HIDDEN, equal],
@@ -586,6 +659,8 @@ export const CELLS: readonly Cell[] = [
     [["DP<R"], "hide denied", HIDDEN, { ...moved, divergence: 22 }],
     [["DP<R"], "hide denied", HIDDEN, { ...equal, divergence: 22 }],
     [["DP<R"], "hide denied", HIDDEN, { ...other, divergence: 22 }],
+    [["DP"], "hide denied", HIDDEN, unordered],
+    [["DP<R"], "hide denied", HIDDEN, { ...unordered, divergence: 35 }],
     [["DP<R"], "reject older-version", KEPT, lower],
     [[], "reject older-version", KEPT, { version: "lower" }],
     [[], "reject older-version", KEPT, lower],
@@ -645,8 +720,12 @@ export const CELLS: readonly Cell[] = [
     [[], "write", WRITTEN],
     [["K"], "reject buried", REFUSED, { since: 25, divergence: 3 }],
     [["P:S"], "reject buried", REFUSED, { divergence: 3 }],
-    [["HM"], "reject unproven", REFUSED, { divergence: 1 }],
-    ...each(["HZ:K", "HZ:S"], "reject unproven", REFUSED, { divergence: 2 }),
+    [["HM"], "reject unproven", REFUSED, { divergence: 1, leaks: true }],
+    [["HM*"], "reject unproven", REFUSED, { divergence: 1 }],
+    ...each(["HZ:K", "HZ:S"], "reject unproven", REFUSED, {
+      divergence: 2,
+      leaks: true,
+    }),
     [[], "reject marker-mismatch", REFUSED, { copy: "version" }],
     [[], "reject marker-mismatch", REFUSED, { copy: "value" }],
     [[], "reject marker-mismatch", REFUSED, { copy: "field" }],
@@ -654,7 +733,14 @@ export const CELLS: readonly Cell[] = [
   ]),
   ...of("marker", "RS<R", [[[], "reject marker-mismatch", GONE_TAIL]]),
   ...of("marker", "RS>R", [[[], "reject marker-mismatch", GONE_TAIL]]),
-  ...of("marker", "EH<R", [[[], "write", WRITTEN]]),
+  ...of("marker", "EH<R", [
+    [[], "write", WRITTEN],
+    ...each(["HZ:K", "HZ:S"], "reject unproven", OLD_HIDDEN, {
+      divergence: 30,
+      leaks: true,
+    }),
+    [["HM*"], "reject unproven", OLD_HIDDEN, { divergence: 31 }],
+  ]),
   ...of("marker", "EH>R", [
     [[], "reject marker-hidden", HIDDEN],
     [[], "reject marker-mismatch", HIDDEN, { copy: "version" }],
@@ -663,48 +749,42 @@ export const CELLS: readonly Cell[] = [
     [[], "written", GIVEN_NEW],
     [[], "older", GIVEN_KEPT, { version: "lower" }],
     ...each(["K", "P:S", "HZ:K", "HZ:S"], "skipped marked", REFUSED),
-    [["HM"], "skipped marked", REFUSED, { divergence: 7 }],
+    [["HM"], "skipped marked", REFUSED, { divergence: 7, leaks: true }],
+    [["HM*"], "skipped marked", REFUSED, { divergence: 7 }],
     [[], "skipped moved", REFUSED, moved],
     [["P:T"], "skipped marked", REFUSED, moved],
     [[], "skipped epoch", REFUSED, { epoch: "other" }],
     [[], "unowned", GIVEN_KEPT, { unowned: true }],
     ...each(KEY, "skipped marked", KEPT, { unowned: true }),
-    [[], "skipped moved", KEPT, { ...moved, unowned: true, divergence: 11 }],
-    [["P:T"], "skipped marked", KEPT, { ...moved, unowned: true }],
     [[], "skipped epoch", KEPT, { unowned: true, epoch: "other" }],
   ]),
   ...of("write-back", "EH<R", [
     [[], "skipped slot", OLD_HIDDEN],
-    [[], "skipped slot", OLD_STILL, { unowned: true, divergence: 9 }],
+    // Без власника запис живе в межах одного `commit`: ні EH чи RS, ні переїзд
+    // не судяться, лише епоха й позначки.
+    [[], "unowned", GIVEN_HIDDEN, { ...moved, unowned: true }],
   ]),
-  ...of("write-back", "EH>R", [
-    [[], "skipped slot", HIDDEN],
-    [[], "skipped slot", HIDDEN_STILL, { unowned: true, divergence: 10 }],
-  ]),
-  ...of("write-back", "RS<R", [
-    [[], "skipped slot", GONE_TAIL],
-    [[], "skipped slot", GONE, { unowned: true, divergence: 8 }],
-  ]),
-  ...of("write-back", "RS>R", [
-    [[], "skipped slot", GONE_TAIL],
-    [[], "skipped slot", GONE, { unowned: true, divergence: 8 }],
-  ]),
+  ...of("write-back", "EH>R", [[[], "skipped slot", HIDDEN]]),
+  ...of("write-back", "RS<R", [[[], "skipped slot", GONE_TAIL]]),
+  ...of("write-back", "RS>R", [[[], "skipped slot", GONE_TAIL]]),
   ...of("write-back", "none", [
     [[], "unowned", GIVEN],
     ...each(KEY, "skipped marked", NOTHING),
     [[], "unowned", GIVEN, moved],
+    ...each(["P:T", "HZ:T"], "skipped marked", NOTHING, moved),
     [["DP"], "skipped denied", NOTHING, moved],
     [["DP<R"], "skipped denied", NOTHING, { ...moved, divergence: 24 }],
-    ...each(["DP", "DP<R"], "unowned", GIVEN, { pair: "root" }),
+    [["DP"], "unowned", GIVEN, { pair: "root" }],
     [[], "skipped epoch", NOTHING, { epoch: "other" }],
   ]),
   ...of("write-back-new", "none", [
     [[], "inserted", GIVEN_NEW],
     ...each(KEY, "skipped marked", NOTHING),
     [[], "inserted", GIVEN_NEW, moved],
+    ...each(["P:T", "HZ:T"], "skipped marked", NOTHING, moved),
     [["DP"], "skipped denied", NOTHING, moved],
     [["DP<R"], "skipped denied", NOTHING, { ...moved, divergence: 25 }],
-    ...each(["DP", "DP<R"], "inserted", GIVEN_NEW, { pair: "root" }),
+    [["DP"], "inserted", GIVEN_NEW, { pair: "root" }],
     [[], "skipped epoch", NOTHING, { epoch: "other" }],
     [[], "older", NOTHING, { memory: true }],
   ]),
@@ -714,35 +794,45 @@ export const CELLS: readonly Cell[] = [
   ...of("journal", "none", [
     [[], "given", GIVEN],
     ...each(KEY, "skipped marked", NOTHING),
-    [["P:T"], "skipped marked", NOTHING, { divergence: 12 }],
+    ...each(["P:T", "HZ:T"], "skipped marked", NOTHING, { divergence: 12 }),
   ]),
   ...of("journal", "live", [
     [[], "given", GIVEN],
     ...each(KEY, "skipped marked", NOTHING),
     // Відповідь уже в T: пару старту судить лише журнал.
     [[], "given", GIVEN, moved],
-    ...each(["P:S", "HZ:S"], "skipped marked", NOTHING, moved),
+    ...each(["P:S", "HZ:S", "P:T", "HZ:T"], "skipped marked", NOTHING, moved),
   ]),
   ...of("absence", "none", [[[], "tombstone", NOTHING]]),
   ...of("absence", "live", [
     [[], "removed divergent", GONE_TAIL],
     ...each(["K", "P:S"], "unchanged marked", KEPT),
-    ...each(["HM", "HZ:K", "HZ:S"], "removed divergent", GONE_TAIL),
+    ...each(["HM", "HM*", "HZ:K", "HZ:S"], "removed divergent", GONE_TAIL),
   ]),
   ...of("absence", "EH<R", [[[], "removed", GONE]]),
-  ...of("absence", "EH>R", [[[], "removed divergent", GONE_TAIL]]),
+  ...of("absence", "EH>R", [
+    [[], "removed divergent", GONE_TAIL],
+    ...each(["K", "P:S"], "unchanged marked", HIDDEN_STILL),
+  ]),
   ...of("absence", "RS<R", [[[], "removed", GONE]]),
   ...of("absence", "RS=R", [[[], "removed", GONE]]),
-  ...of("absence", "RS>R", [[[], "removed divergent", GONE_TAIL]]),
+  ...of("absence", "RS>R", [
+    [[], "removed divergent", GONE_TAIL],
+    ...each(["K", "P:S"], "unchanged marked", GONE),
+  ]),
   ...of("section", "live", [
     [[], "written", LINES],
-    ...each([...KEY, "HM*"], "reject marked", NOTHING),
+    ...each(KEY, "reject marked", NOTHING),
     [[], "written", LINES, moved],
     ...each(["P:S", "P:T", "HZ:T"], "reject marked", NOTHING, moved),
-    [["HZ:S"], "reject marked", NOTHING, { ...moved, divergence: 13 }],
+    ...each(["HZ:S"], "reject marked", NOTHING, {
+      ...moved,
+      divergence: 13,
+      leaks: true,
+    }),
     [["DP"], "reject denied", NOTHING, moved],
     [["DP<R"], "reject denied", NOTHING, { ...moved, divergence: 26 }],
-    ...each(["DP", "DP<R"], "written", LINES, { pair: "root" }),
+    [["DP"], "written", LINES, { pair: "root" }],
     [[], "written", LINES, { lines: "newer section", epoch: "other" }],
     [[], "reject owner-version", NOTHING, { lines: "newer section" }],
     [[], "written", LINES, { lines: "held" }],
@@ -750,9 +840,11 @@ export const CELLS: readonly Cell[] = [
   ]),
   ...of("section", "none", [
     [[], "written", LINES, { pair: "unknown" }],
-    ...each([...KEY, "HM*", "P:T", "HZ:T", "DP"], "reject marked", NOTHING, {
+    ...each([...KEY, "P:T", "HZ:T", "DP"], "reject marked", NOTHING, {
       pair: "unknown",
     }),
+    // Пари не названо, а останнє поховання старше за R.
+    [["DP<R"], "written", LINES, { pair: "unknown" }],
   ]),
   ...of("section", "EH<R", [[[], "written", LINES]]),
   ...of("section", "EH>R", [[[], "reject slot", NOTHING]]),

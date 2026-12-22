@@ -16,7 +16,16 @@ import {
   seen,
   type Observation,
 } from "./verdict-divergences"
-import { CELLS, axesOf, titleOf, verdictOf, type Cell } from "./verdict-oracle"
+import {
+  CELLS,
+  axesOf,
+  titleOf,
+  verdictOf,
+  type Cell,
+  type Entry,
+  type Input,
+  type MarkName,
+} from "./verdict-oracle"
 
 /*
  * Оракул вердикту (спека вердикту §6.1): кожен рядок таблиці А.2 на справжніх
@@ -33,18 +42,15 @@ afterEach(() => {
 describe("the target table А.2", () => {
   const judged = { values: 0, lines: 0, marks: 0 }
 
-  // Рядки, у яких `main` сам показує значення, старше за позначку; решта
-  // розбіжностей видимості не порушує. Блок #954 знімає їх разом з рядками.
-  const LEAKS: readonly unknown[] = [1, 2, 7, 13]
-
   async function observe(cell: Cell) {
     const got = await verdictOf(cell)
     const { verdict, since } = cell
     if (since !== undefined) expect(got.evidence).toBe(since)
     if (got.verdict !== undefined)
       expect([got.verdict, got.since]).toEqual([verdict, since])
-    if (!LEAKS.includes(cell.divergence))
-      expect(got.journal.violations).toEqual([])
+    // Звільнена клітинка мусить справді порушувати, інакше звільнення зайве.
+    if (cell.leaks) expect(got.journal.violations).not.toEqual([])
+    else expect(got.journal.violations).toEqual([])
     const { counts, marks } = got.journal
     judged.values += counts.values
     judged.lines += counts.lines
@@ -104,11 +110,15 @@ describe("the data of the table", () => {
   const ABSORBED: Record<string, string> = {
     "read; EH<R; DP; pair T; version lower":
       "a denied move of a hidden row leaves it as it is too",
+    "read; RS>R; DP; pair T":
+      "on `main` the slot alone refuses it; only the target drops the tail",
+    "read; RS>R; DP<R; pair T":
+      "on `main` the slot alone refuses it; only the target drops the tail",
     "read; live; HM; epoch null":
       "the first null answer keeps the values and queues the tail too",
+    "marker; EH>R; no marks; copy version":
+      "a marker over EH>R is refused with any copy",
     "write-back; live; P:T; pair T": "a move is skipped without a mark too",
-    "write-back; live; P:T; pair T; unowned true":
-      "a move is skipped without a mark too",
   }
 
   it("every refusal has a twin: only its reason differs, and so does the outcome", () => {
@@ -123,6 +133,7 @@ describe("the data of the table", () => {
       return !CELLS.some((twin) => {
         const [axis = "", ...more] = differ(cell, twin)
         if (more.length > 0 || !axes.includes(axis)) return false
+        if (cell.verdict === twin.verdict) return false
         if (same(cell.sees, twin.sees)) return false
         // Зелена на `main` клітинка має й там інший наслідок, ніж двійник.
         const green = cell.divergence === undefined
@@ -145,92 +156,195 @@ describe("the data of the table", () => {
     expect(undated.map(titleOf)).toEqual([])
   })
 
-  const ENTRIES = ["none", "live", "EH<R", "EH>R", "RS<R", "RS=R", "RS>R"]
-  const MARKS = ["K", "P:S", "HM", "HZ:K", "HZ:S", "P:T", "HZ:T", "DP", "DP<R"]
-  const OWN = MARKS.slice(0, 5)
-  const INCOMING = MARKS.slice(5)
-  /** Combinations without a cell: absorbed by another rule or unreachable. */
-  const ABSENT: readonly [
+  const ENTRIES = [
+    "none",
+    "live",
+    "EH<R",
+    "EH>R",
+    "RS<R",
+    "RS=R",
+    "RS>R",
+  ] as const
+  const OWN: MarkName[] = ["K", "P:S", "HM", "HM*", "HZ:K", "HZ:S"]
+  const INCOMING: MarkName[] = ["P:T", "HZ:T", "DP", "DP<R"]
+  const MARKS = [...OWN, ...INCOMING]
+  const ALL = ["", ...MARKS] as const
+  /** The marks of a stored row that neither drop it nor raise its EH. */
+  const APART: MarkName[] = ["HM*", "HZ:K", "HZ:S"]
+
+  // Поглинуте доводить прогін: `main` дає те саме, що й для названого входу.
+  const bare = (c: Input): Input => ({ ...c, marks: [] })
+  const as = (entry: Entry) => (c: Input) => ({ ...c, entry })
+  const update = (c: Input): Input => {
+    return { ...c, kind: "write-back", unowned: true }
+  }
+
+  /**
+   * Combinations without a cell. Absorbed by another rule — with the input that
+   * gives the same; unreachable or judged elsewhere — with the place in the code.
+   */
+  const ABSENT: readonly (readonly [
     kind: RegExp,
     entry: RegExp,
-    marks: string[],
+    marks: readonly (MarkName | "")[],
     why: string,
-  ][] = [
-    [/^read/, /none/, ["P:T", "HZ:T"], "without a row S and T are both P_i"],
-    [/^read/, /RS=R/, MARKS, "judged as RS<R"],
-    [/^read/, /RS>R/, MARKS, "absent-newer rejects without a mark"],
-    [/^read/, /RS<R/, ["K"], "unreachable: `purgeKeys` drops the slot"],
-    [/^read/, /EH<R/, ["K", "P:S"], "unreachable: a purge drops the row"],
-    [/^read/, /EH<R/, ["HM", "HZ:K", "HZ:S"], "a hide newer than R is EH>R"],
-    [/^read/, /EH<R/, ["HZ:T"], "judged as of a live row"],
+    like?: (input: Input) => Input,
+  ])[] = [
+    // Надгробок ключа ставлять `purgeKeys`, `purgeScope` і `disown`, що
+    // прибирають запис, та `remove` без запису. Після нього запис пише лише
+    // новіше читання, тож і слот чи EH того запису новіші за R.
     [
-      /^read/,
-      /EH>R/,
-      [...OWN, "HZ:T", "DP", "DP<R"],
-      "EH>R rejects any answer",
+      /read|absence/,
+      /RS[<=]R/,
+      ["K"],
+      "unreachable: `object-store.ts` drops the row with its key tombstone",
     ],
-    [/marker/, /RS=R/, ["", ...MARKS], "a slot is a mismatch at any epoch"],
-    [/marker/, /RS[<>]R/, MARKS, "a slot is a mismatch without a mark"],
-    [/marker/, /none|live/, INCOMING, "a marker carries the stored pair"],
-    [/marker/, /EH/, MARKS, "an accepted marker is judged as `read`"],
-    [/write-back$/, /RS=R/, ["", ...MARKS], "a slot of any epoch skips"],
-    [/write-back$/, /EH|RS[<>]/, MARKS, "a slot or EH skips without a mark"],
+    [
+      /read|marker|write-back|absence|section/,
+      /EH<R/,
+      ["K"],
+      "unreachable: `object-store.ts` drops the row with its key tombstone",
+    ],
+    [
+      /read|marker|write-back|absence|section/,
+      /EH<R/,
+      ["P:S"],
+      "unreachable: `purgeScope` drops the row, `hideNarrowed` hides it after `buryNarrowed`",
+    ],
+    [
+      /read|marker|write-back|absence|section/,
+      /EH<R/,
+      ["HM"],
+      "unreachable: `hideKeys` raises EH over R",
+    ],
+    [/^read/, /RS=R/, MARKS.slice(1), "judged as RS<R", as("RS<R")],
+    [
+      /marker/,
+      /none|live|EH<R/,
+      INCOMING,
+      "a marker carries the stored pair",
+      bare,
+    ],
+    [/marker/, /EH>R|RS[<>]R/, MARKS, "refused without a mark", bare],
+    [/marker/, /RS=R/, ALL, "a slot is a mismatch at any epoch", as("RS<R")],
     [
       /write-back$/,
       /live/,
       ["HZ:T", "DP", "DP<R"],
       "a move skips without a mark",
+      bare,
     ],
     [
-      /write-back/,
-      /none/,
-      ["P:T", "HZ:T"],
-      "without a row S and T are both P_i",
+      /write-back$/,
+      /EH<R/,
+      [...APART, ...INCOMING],
+      "EH skips without a mark",
+      bare,
     ],
+    [
+      /write-back$/,
+      /EH>R|RS[<>]R/,
+      MARKS,
+      "EH or a slot skips without a mark",
+      bare,
+    ],
+    [/write-back$/, /RS=R/, ALL, "a slot of any epoch skips", as("RS<R")],
+    [/write-back-new/, /live/, MARKS, "over a row it is a write-back", update],
     [
       /write-back-new/,
-      /EH|RS/,
-      ["", ...MARKS],
-      "over a row it is `write-back`",
+      /EH<R/,
+      ["", ...APART, ...INCOMING],
+      "over a row it is a write-back",
+      update,
     ],
-    [/write-back-new/, /live/, MARKS, "over a row it is `write-back`"],
-    [/journal/, /EH|RS/, ["", ...MARKS], "the journal does not read the row"],
-    [
-      /journal/,
-      /none/,
-      ["HZ:T"],
-      "an unknown scope asks `lastPairBurial` alone",
-    ],
-    [/journal/, /live/, ["P:T", "HZ:T"], "the write-back judges P_i"],
+    [/write-back-new/, /EH>R|RS/, ALL, "over a row it is a write-back", update],
+    [/journal/, /EH|RS/, ALL, "`overlay.ts::marked` does not read the row"],
     [
       /journal/,
       /none|live/,
       ["DP", "DP<R"],
-      "the pair is judged as in `write-back`",
+      "`markedSince` asks the barrier through the same `barred` as the write-back",
     ],
-    [/absence/, /none/, MARKS, "the new tombstone is newer than any mark"],
-    [/absence/, /live|R/, INCOMING, "an absence has no pair of its own"],
     [
       /absence/,
-      /EH|RS/,
-      OWN,
-      "only a newer tombstone is asked, as of a live row",
+      /none/,
+      MARKS,
+      "the new tombstone is newer than any mark",
+      bare,
     ],
-    [/section/, /none/, ["DP<R"], "an unknown scope names no pair"],
-    [/section/, /RS=R/, ["", ...MARKS], "a slot of any epoch rejects"],
-    [/section/, /EH>R|RS[<>]/, MARKS, "the header rejects without a mark"],
-    [/section/, /EH<R/, MARKS, "judged as of a live header"],
-    [/restore/, /none/, INCOMING, "the hydration is newer than any mark"],
-    [/restore/, /live|R/, ["", ...MARKS], "the hydration writes a new slot"],
+    [/absence/, /live|R/, INCOMING, "an absence has no pair of its own", bare],
+    [/absence/, /EH<R/, APART, "only a tombstone is asked", bare],
+    [
+      /absence/,
+      /EH>R|RS>R/,
+      ["HM", ...APART],
+      "only a tombstone is asked",
+      bare,
+    ],
+    [
+      /absence/,
+      /RS[<=]R/,
+      ["P:S", "HM", ...APART],
+      "the slot stays, its epoch is judged below",
+      bare,
+    ],
+    [
+      /section/,
+      /EH<R/,
+      [...APART, ...INCOMING],
+      "judged as of a live header",
+      as("live"),
+    ],
+    [
+      /section/,
+      /EH>R|RS[<>]R/,
+      MARKS,
+      "the header rejects without a mark",
+      bare,
+    ],
+    [/section/, /RS=R/, ALL, "a slot of any epoch rejects", as("RS<R")],
+    [/restore/, /none/, INCOMING, "the hydration is newer than any mark", bare],
+    [
+      /restore/,
+      /live|R/,
+      ALL,
+      "unreachable: `ssr.ts::applySnapshot` writes into an empty core",
+    ],
   ]
 
+  const KINDS = [...new Set(CELLS.map(({ kind }) => kind))]
+  const absorbed = ABSENT.flatMap(([kind, entry, marks, why, like]) => {
+    if (like === undefined) return []
+    const entries = ENTRIES.filter((e) => entry.test(e))
+    const inputs = KINDS.filter((k) => kind.test(k)).flatMap((k) =>
+      entries.flatMap((e) =>
+        marks.map((mark): Input => {
+          const incoming = mark !== "" && INCOMING.includes(mark)
+          const more = incoming ? { pair: "T" as const } : {}
+          return {
+            kind: k,
+            entry: e,
+            marks: mark === "" ? [] : [mark],
+            ...more,
+          }
+        })
+      )
+    )
+    return inputs.map((input) => {
+      return { title: titleOf(input), why, input, like: like(input) }
+    })
+  })
+  it.each(absorbed)("absorbed: $title — $why", async ({ input, like }) => {
+    const reference = await verdictOf(like)
+    expect((await verdictOf(input)).seen).toEqual(reference.seen)
+  })
+
   it("has a cell or one reason for every kind, entry and mark", () => {
-    const kinds = [...new Set(CELLS.map(({ kind }) => kind))]
     const used = new Set<unknown>()
     const wrong: string[] = []
-    for (const kind of kinds)
+    for (const kind of KINDS)
       for (const entry of ENTRIES)
-        for (const mark of ["", ...MARKS]) {
+        for (const mark of ALL) {
           const cells = CELLS.filter(
             (c) =>
               c.kind === kind && c.entry === entry && String(c.marks) === mark
@@ -260,11 +374,13 @@ describe("beyond the observation of a cell", () => {
 
   // Старший доказ епохи слота не зсуває, свіжий ставить нову позначку.
   it.each([
-    ["RS<R", { proof: 20, epoch: 25 }],
-    ["RS=R", { proof: 20, epoch: 25 }],
-    ["RS>R", { proof: 44, epoch: 45 }],
-  ] as const)("a repeated absence over %s", async (entry, slot) => {
-    const { after } = await verdictOf({ kind: "absence", entry, marks: [] })
+    ["RS<R", [], { proof: 20, epoch: 25 }],
+    ["RS=R", [], { proof: 20, epoch: 25 }],
+    ["RS>R", [], { proof: 44, epoch: 45 }],
+    // Надгробок пари, новіший за R, доказу не приймає.
+    ["RS<R", ["P:S"], { proof: 14, epoch: 15 }],
+  ] as const)("a repeated absence over %s, %s", async (entry, marks, slot) => {
+    const { after } = await verdictOf({ kind: "absence", entry, marks })
     expect(after!.removed).toMatchObject(slot)
   })
 })
