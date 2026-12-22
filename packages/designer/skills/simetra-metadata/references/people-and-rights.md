@@ -86,8 +86,7 @@ kind), or the first kind fails with `scope.declaration-missing`:
 
 The platform layer (identities, the current user, provisioning) lives in the
 PG schema `simetra`, generated when a users catalog exists, or when the
-project has a membership source and its provider's user id is the `sub` claim
-(then only the current-user function, no identities table). The schema is
+project has a membership source (then only the current-user function, no identities table). The schema is
 reserved: no object, `defaultSchema`, set function, external reference,
 event handler or SQL unit may use it, and there is no `metadata/sql/simetra/`
 folder (`schema.reserved`). In SQL, the
@@ -418,8 +417,9 @@ remain platform operations.
 Direct writes without command context fail with detail `rights-context`.
 Platform tools use a maintenance mode that bypasses only the actor's grant
 subset check, preserving the in-use-role and last-holder checks. Application
-SQL must not enable it, and neither provider service logins nor the
-platform's runtime login `simetra_runtime` can enable it.
+SQL must not enable it, and neither the identity provider's login
+`simetra_auth` nor the platform's runtime login `simetra_runtime` can enable
+it.
 `TRUNCATE` is refused for guarded rights, membership, user and dimension
 relation tables, including in maintenance mode.
 
@@ -624,8 +624,7 @@ with a non-zero code when:
 the login is not the migrator. `maintenance.outcome-unknown` means that the
 connection dropped after the write; run the tool again to see the state. The
 rights journal records the write with no actor and the reason
-`maintenance`. The tool is verified against the local Supabase stack,
-directly and through its pooler; the hosted pooler is not verified yet.
+`maintenance`. The tool is not verified through a connection pooler.
 
 ## Rights analysis
 
@@ -656,7 +655,7 @@ return nothing, never an error:
 - `simetra.rights_journal_of(scope_kind, scope, limit)` — the rights journal
   of that scope, newest first, at most 1000 rows.
 
-The service role cannot execute these functions. They read claims, so they
+These functions read claims, so they
 return nothing in maintenance mode or without a session user. Build a client
 rights snapshot from these functions and cache it by the rights cache key
 above.
@@ -719,8 +718,7 @@ orders of magnitude, not guarantees.
 ## Who reads what
 
 Rows are read through rights, not by default. In a project with at least one
-role and a session user (a users catalog, or a membership source on a provider
-whose user id is the `sub` claim):
+role and a session user (a users catalog or a membership source):
 
 - A table of a kind is read only through a role's `read` right on its object,
   at the extent of the grant (`any`, `own`, a dimension, in a container); its
@@ -744,7 +742,7 @@ whose user id is the `sub` claim):
   on it: a scope-level `read` on the users catalog reads only those.
 
 Without any role (or without a session user: no users catalog and no
-membership source on such a provider) no right opens a row: only
+membership source) no right opens a row: only
 `publicRead` objects are readable. `rights.scope-kind-unread` (a warning on
 the scope kind in `project.meta.json`) says that no role reads any object of
 that scope kind, so nobody will see their rows: grant `read` to a role or
@@ -827,34 +825,21 @@ on another overload of the same name is not affected.
 
 ## Platform roles
 
-`simetra roles` creates the cluster roles the platform needs. It creates
-`simetra_command` (`NOLOGIN NOINHERIT`, on the target and the shadow server)
-and, when a project file is present, the runtime login role `simetra_runtime`
-on the target only (`LOGIN NOINHERIT`, a member of `simetra_command` and, for
-`supabase`, of `authenticated` and `anon`, each `WITH INHERIT FALSE, SET TRUE`). It reads
-`database.provider` from the project file; without a project file it skips the
-login role, and the output says why. The operator sets the login role's
-password; the platform keeps no secrets (the one exception, a database on your
-machine, is `--dev-passwords` below).
-
-The login role needs `ADMIN OPTION` on each of its parent roles in the role
-that runs `roles`. Without it `roles` still creates the grant roles, but
-refuses the login role with `roles.admin-option-missing` and does not create
-it. An existing role is only checked, with one change: after upgrading
-Simetra, run `roles` again on an existing database; it adds a missing
-membership of the login role in a parent of its profile, or refuses with
-`roles.membership-grant-denied`, which names the `GRANT` to run.
-
-### The `postgres` provider
-
-On `database.provider: "postgres"` the same command prepares the cluster and
-needs a superuser that logs in as itself. Give it through
-`--database-url-env <VAR>` (a variable other than the owner's, so the
-superuser DSN is not the one `plan` and `apply` use). It creates the roles of
-the profile, the application database owned by `simetra_owner`,
-`plpgsql_check` in that database, and the sealed template database
-`simetra_template` that shadows and proof copies are built from. Running it
-again converges the declared state and creates nothing.
+`simetra roles` prepares the cluster and needs a superuser that logs in as
+itself. Give it through `--database-url-env <VAR>` (a variable other than the
+owner's, so the superuser DSN is not the one `plan` and `apply` use). It needs
+`project.meta.json` in the metadata directory and no other file; without it
+nothing is created (`project.missing`). It creates the platform roles, the
+application database owned by `simetra_owner`, `plpgsql_check` in that
+database, and the sealed template database `simetra_template` that shadows and
+proof copies are built from. The runtime login role `simetra_runtime`
+(`LOGIN NOINHERIT`) is a member of `simetra_command`, `simetra_user` and
+`simetra_anon`, each `WITH INHERIT FALSE, SET TRUE`. Running it again converges
+the declared state and creates nothing: an existing role is only checked, with
+one change — a missing membership of a login role in one of its parents is
+added and named in the output, so run `roles` again after upgrading Simetra.
+The operator sets the login role's password; the platform keeps no secrets (the
+one exception, a database on your machine, is `--dev-passwords` below).
 
 For a database on your machine, `simetra roles --dev-passwords` (MCP input
 `devPasswords: true`) also sets the password of each login role this run
@@ -863,10 +848,9 @@ creates (`simetra_owner`, `simetra_auth`, `simetra_runtime`,
 `SIMETRA_AUTH_DEV_PASSWORD`, `SIMETRA_RUNTIME_DEV_PASSWORD` and
 `SIMETRA_SIGNALS_DEV_PASSWORD` in the environment. A role that already exists
 keeps its password. It refuses before anything is written when a variable is
-missing or empty (`roles.dev-password-missing`), when the database host is not
+missing or empty (`roles.dev-password-missing`) or when the database host is not
 this machine — `localhost`, `127.0.0.0/8`, `::1` or a unix socket
-(`roles.dev-passwords-remote`), or when the provider is not `postgres`
-(`roles.dev-passwords-unsupported`). On any other server set the passwords
+(`roles.dev-passwords-remote`). On any other server set the passwords
 yourself.
 
 The identity provider's own roles get their grants here too: the role of the
@@ -905,15 +889,12 @@ otherwise:
 - `plan.owner-not-bypassrls` — the role of `plan`, `apply` or `rehearse` has
   neither `BYPASSRLS` nor superuser; run `ALTER ROLE <role> BYPASSRLS` as a
   superuser.
-- `plan.shadow-base-unsupported` — a separate shadow server is not supported
-  on `postgres`; drop `--shadow-url-env`.
-
 - `plan.identity-table-missing` — the model needs provision triggers on the
   account table of the identity provider and the connected role cannot place
   them: reason `table` means the table does not exist yet (run the provider's
   migration first), reason `privilege` means the role lacks `USAGE` on its
   schema or `TRIGGER` on the table (run `roles` again as the superuser).
-- `plan.identity-trigger-locked` — on `postgres` only the owner of the account
+- `plan.identity-trigger-locked` — only the owner of the account
   table can remove or enable a provision trigger on it, and `plan` does not run
   as that owner: reason `removed` means the plan drops a trigger, reason
   `disabled` means it would enable a trigger that is disabled. Do the change by
@@ -929,14 +910,14 @@ The runtime refuses to start with `command.privileged-login` when its login
 role reaches a power it must not hold, itself or through a membership; the
 `reason` names the first fact found: `owner`, `superuser`, `bypassrls`,
 `createrole`, `server-files`, `read-all-data`, `write-all-data`,
-`database-owner` (the login owns the current database), `provider-login` or
-`service`. Use the
+`database-owner` (the login owns the current database) or `provider-login`.
+Use the
 dedicated runtime login role `simetra_runtime`, not an owner, a superuser or a
 provider login.
 
-An anonymous session is a guest and reads as one. On a provider whose
-identity data marks anonymous sessions with a claim, a session that has a
-subject but no anonymous claim is refused with `command.unauthenticated`
+An anonymous session is a guest and reads as one. The identity data marks
+anonymous sessions with a claim, so a session that has a subject but no
+anonymous claim is refused with `command.unauthenticated`
 before any database work: the claim must be present, `true` or `false`.
 
 ## Reading past row-level security

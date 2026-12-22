@@ -185,6 +185,6 @@ describe("buildKeyUnits", () => {
         .filter((u: SqlUnit) => u.class === "grant")
         .map((u) => u.sql)
         .sort()
-    ).toEqual(executeGrants("simetra.key_immutable()", [], "supabase").sort())
+    ).toEqual(executeGrants("simetra.key_immutable()", []).sort())
   })
 })

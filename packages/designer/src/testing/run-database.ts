@@ -72,15 +72,15 @@ const LOGIN_ENV: Record<keyof TestingLogins, string> = {
   signals: "SIMETRA_SIGNALS_DEV_PASSWORD",
 }
 
-const OWNER = PROVIDER_OWNER_ROLES.postgres
-const AUTH_ROLE = PROVIDER_LOGIN_ROLES.postgres[0]!
+const OWNER = PROVIDER_OWNER_ROLES
+const AUTH_ROLE = PROVIDER_LOGIN_ROLES[0]!
 const LOGIN_ROLES: Record<keyof TestingLogins, string> = {
   owner: OWNER,
   auth: AUTH_ROLE,
   runtime: PLATFORM_LOGIN_ROLES.runtime,
   signals: PLATFORM_LOGIN_ROLES.signals,
 }
-const IDENTITY = PROVIDER_IDENTITY_SOURCES.postgres.table
+const IDENTITY = PROVIDER_IDENTITY_SOURCES.table
 const TAG = /^[a-z0-9]{1,16}$/
 const FLAG_SQL = (name: string) =>
   `ALTER DATABASE ${quoteIdent(name)} SET simetra.environment = 'development'`
@@ -347,7 +347,7 @@ export async function prepareRunTemplate(o: {
   const logins = resolveLogins(o.logins)
   const name = databaseName("template", o.tag)
   assertLocalHost(o.adminUrl)
-  const shadowTemplate = PROVIDER_SHADOW_TEMPLATES.postgres!
+  const shadowTemplate = PROVIDER_SHADOW_TEMPLATES
   // Метадані — до бази: проєкт, що не компілюється, не створює нічого
   const model = await compileProject(o.project)
   const urls = loginUrls(o.adminUrl, name, logins)

@@ -63,14 +63,13 @@ beforeAll(async () => {
 
 describe("signal authorization units", () => {
   it("grants EXECUTE on the topic oracle only to the command and user roles, the shape rule and the senders only to the command role (реалтайм «Ядро команди», «Авторизація каналу»)", () => {
-    const roles = PROVIDER_API_ROLES.supabase
+    const roles = PROVIDER_API_ROLES
     const topic = "simetra.signal_topic_allowed(text, boolean)"
     const payload = "simetra.signal_payload_allowed(jsonb)"
     const commandOnly = (fn: string) => [
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM PUBLIC;`,
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${roles.anonymous};`,
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${roles.user};`,
-      `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${roles.service};`,
       `GRANT EXECUTE ON FUNCTION ${fn} TO ${COMMAND};`,
     ]
     // Сигнали прав (реалтайм «Сигнали прав»): `EXECUTE` нікому, зокрема ролі
@@ -79,7 +78,6 @@ describe("signal authorization units", () => {
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM PUBLIC;`,
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${roles.anonymous};`,
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${roles.user};`,
-      `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${roles.service};`,
     ]
     expect(
       signalUnits()
@@ -90,7 +88,6 @@ describe("signal authorization units", () => {
       [
         `REVOKE EXECUTE ON FUNCTION ${topic} FROM PUBLIC;`,
         `REVOKE EXECUTE ON FUNCTION ${topic} FROM ${roles.anonymous};`,
-        `REVOKE EXECUTE ON FUNCTION ${topic} FROM ${roles.service};`,
         `GRANT EXECUTE ON FUNCTION ${topic} TO ${roles.user};`,
         `GRANT EXECUTE ON FUNCTION ${topic} TO ${COMMAND};`,
         ...commandOnly(payload),
@@ -250,7 +247,6 @@ describe("signal authorization units", () => {
         ),
       },
       physical: open.physical,
-      provider: open.project.database.provider,
       module: open.project.name,
       units: open.sqlUnits.filter((u) => u.generator !== "signal"),
       parse: await loadSqlParser(),

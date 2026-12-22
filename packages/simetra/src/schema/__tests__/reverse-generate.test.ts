@@ -20,7 +20,6 @@ import {
   customTableSchema,
   isObjectOrigin,
   type AttributeCase,
-  type DatabaseProvider,
   type CatalogColumn,
   type CatalogModel,
   type CatalogTable,
@@ -75,7 +74,6 @@ function options(
     name?: string
     defaultSchema?: string
     attributeCase?: AttributeCase
-    databaseProvider?: DatabaseProvider
     reference?: CatalogModel
     executeFacts?: ExecuteFacts
     marker?: Pick<MarkerRecord, "snapshot">
@@ -93,7 +91,6 @@ function options(
       name: overrides.name ?? "App",
       defaultSchema: overrides.defaultSchema ?? "app",
       attributeCase: overrides.attributeCase ?? "snake_case",
-      databaseProvider: overrides.databaseProvider ?? "supabase",
     },
     existing,
     newId: counter(),
@@ -281,155 +278,137 @@ const DEBT_TOUCH = TOUCH.replace(
 )
 
 describe("reverseGenerate", () => {
-  it.each(["supabase", "postgres"] as const)(
-    "%s: the signal outbox and its units are the platform's, adoption from scratch writes none of them",
-    async (provider) => {
-      // База, до якої застосовано Simetra, завжди несе outbox сигналів: прийом
-      // з нуля не описує його теці (`docs/architecture/realtime.md`
-      // «Outbox і споживач»)
-      const compiled = await compile(
-        metaFiles({
-          "project.meta.json": project({ database: { provider } }),
-        })
-      )
-      expect(compiled.diagnostics).toEqual([])
-      const outbox = compiled.model!.sqlUnits.filter(
-        (u) => u.generator === "signalOutbox"
-      )
-      expect(outbox.length).toBeGreaterThan(0)
-      const result = await reverseGenerate(
-        model({
-          tables: [
-            ...catalogFromSnapshot(compiled.model!.physical).tables,
-            table("app", "fresh"),
-          ],
-          units: units(outbox.map((u) => u.sql).join("\n")),
-        }),
-        options(new Map(), { databaseProvider: provider })
-      )
-      expect(result.diagnostics).toEqual([])
-      expect([...result.files.keys()].sort()).toEqual([
+  it("the signal outbox and its units are the platform's, adoption from scratch writes none of them", async () => {
+    // База, до якої застосовано Simetra, завжди несе outbox сигналів: прийом
+    // з нуля не описує його теці (`docs/architecture/realtime.md`
+    // «Outbox і споживач»)
+    const compiled = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+      })
+    )
+    expect(compiled.diagnostics).toEqual([])
+    const outbox = compiled.model!.sqlUnits.filter(
+      (u) => u.generator === "signalOutbox"
+    )
+    expect(outbox.length).toBeGreaterThan(0)
+    const result = await reverseGenerate(
+      model({
+        tables: [
+          ...catalogFromSnapshot(compiled.model!.physical).tables,
+          table("app", "fresh"),
+        ],
+        units: units(outbox.map((u) => u.sql).join("\n")),
+      }),
+      options()
+    )
+    expect(result.diagnostics).toEqual([])
+    expect([...result.files.keys()].sort()).toEqual([
+      "custom-tables/Fresh/Fresh.meta.json",
+      "project.meta.json",
+      "sql-debt.json",
+    ])
+  })
+
+  it("the platform install in the catalog's own grant form is the platform's; a user's grant beside it is written", async () => {
+    // Каталог тримає гранти по колонці й зливає привілеї однієї ролі: ці
+    // одиниці не мають ідентичності одиниці компілятора, а належать
+    // платформі за атомами власних грантів установки (напрям, ціль, роль,
+    // привілей). Послідовність версій теж ставить платформа
+    const install = await compile(metaFiles({ "project.meta.json": project() }))
+    expect(install.diagnostics).toEqual([])
+    const catalogForm = [
+      'GRANT INSERT ("method") ON TABLE "simetra"."signal_outbox" TO "simetra_command";',
+      'GRANT INSERT ("payload") ON TABLE "simetra"."signal_outbox" TO "simetra_command";',
+      'GRANT DELETE, SELECT ON TABLE "simetra"."signal_outbox" TO "simetra_signal_consumer";',
+      'REVOKE EXECUTE ON FUNCTION "simetra"."signal_outbox_prune"(interval) FROM PUBLIC;',
+      "CREATE SEQUENCE simetra.row_version AS bigint MINVALUE 1 NO CYCLE CACHE 1;",
+    ].join("\n")
+    const own =
+      "GRANT SELECT ON TABLE simetra.signal_outbox, app.fresh TO simetra_command;"
+    const result = await reverseGenerate(
+      model({
+        tables: [
+          ...catalogFromSnapshot(install.model!.physical).tables,
+          table("app", "fresh"),
+        ],
+        units: units(`${catalogForm}\n${own}`),
+      }),
+      options()
+    )
+    // Грант на об'єкт платформи разом з таблицею застосунку — не
+    // платформний: його пише тека, а компіляція відмовляє за ціллю в
+    // `simetra`. Більше тека з бази нічого не бере
+    expect({
+      files: [...result.files.keys()].sort(),
+      codes: result.diagnostics.map((d) => d.code),
+    }).toEqual({
+      files: [
         "custom-tables/Fresh/Fresh.meta.json",
         "project.meta.json",
         "sql-debt.json",
-      ])
-    }
-  )
+        "sql/app/grant__table__app_fresh_simetra_signal_outbox__simetra_command__select.sql",
+      ],
+      codes: ["schema.reserved"],
+    })
+  })
 
-  it.each(["supabase", "postgres"] as const)(
-    "%s: the platform install in the catalog's own grant form is the platform's; a user's grant beside it is written",
-    async (provider) => {
-      // Каталог тримає гранти по колонці й зливає привілеї однієї ролі: ці
-      // одиниці не мають ідентичності одиниці компілятора, а належать
-      // платформі за атомами власних грантів установки (напрям, ціль, роль,
-      // привілей). Послідовність версій теж ставить платформа
-      const install = await compile(
-        metaFiles({ "project.meta.json": project({ database: { provider } }) })
-      )
-      expect(install.diagnostics).toEqual([])
-      const catalogForm = [
-        'GRANT INSERT ("method") ON TABLE "simetra"."signal_outbox" TO "simetra_command";',
-        'GRANT INSERT ("payload") ON TABLE "simetra"."signal_outbox" TO "simetra_command";',
-        'GRANT DELETE, SELECT ON TABLE "simetra"."signal_outbox" TO "simetra_signal_consumer";',
-        'REVOKE EXECUTE ON FUNCTION "simetra"."signal_outbox_prune"(interval) FROM PUBLIC;',
-        "CREATE SEQUENCE simetra.row_version AS bigint MINVALUE 1 NO CYCLE CACHE 1;",
-      ].join("\n")
-      const own =
-        "GRANT SELECT ON TABLE simetra.signal_outbox, app.fresh TO simetra_command;"
-      const result = await reverseGenerate(
-        model({
-          tables: [
-            ...catalogFromSnapshot(install.model!.physical).tables,
-            table("app", "fresh"),
-          ],
-          units: units(`${catalogForm}\n${own}`),
-        }),
-        options(new Map(), { databaseProvider: provider })
-      )
-      // Грант на об'єкт платформи разом з таблицею застосунку — не
-      // платформний: його пише тека, а компіляція відмовляє за ціллю в
-      // `simetra`. Більше тека з бази нічого не бере
-      expect({
-        files: [...result.files.keys()].sort(),
-        codes: result.diagnostics.map((d) => d.code),
-      }).toEqual({
-        files: [
-          "custom-tables/Fresh/Fresh.meta.json",
-          "project.meta.json",
-          "sql-debt.json",
-          "sql/app/grant__table__app_fresh_simetra_signal_outbox__simetra_command__select.sql",
-        ],
-        codes: ["schema.reserved"],
-      })
-    }
-  )
+  it("a grant on an install object the install does not give goes to the folder and is refused", async () => {
+    // Інша роль чи `PUBLIC` на таблиці outbox — чужий грант, а не
+    // установка: його не губимо мовчки, тека отримує його, а компіляція
+    // відмовляє за ціллю в `simetra`
+    const install = await compile(metaFiles({ "project.meta.json": project() }))
+    expect(install.diagnostics).toEqual([])
+    const result = await reverseGenerate(
+      model({
+        tables: catalogFromSnapshot(install.model!.physical).tables,
+        units: units(
+          [
+            'GRANT SELECT ON TABLE "simetra"."signal_outbox" TO "some_extra_role";',
+            'GRANT DELETE, INSERT, SELECT ON TABLE "simetra"."signal_outbox" TO PUBLIC;',
+          ].join("\n")
+        ),
+      }),
+      options()
+    )
+    expect({
+      files: [...result.files.keys()].filter((p) => p.startsWith("sql/")),
+      codes: result.diagnostics.map((d) => d.code),
+    }).toEqual({
+      files: [
+        "sql/simetra/grant__table__simetra_signal_outbox__public__delete_insert_select.sql",
+        "sql/simetra/grant__table__simetra_signal_outbox__some_extra_role__select.sql",
+      ],
+      codes: ["schema.reserved", "schema.reserved"],
+    })
+    expect(result.changes).toEqual([])
+  })
 
-  it.each(["supabase", "postgres"] as const)(
-    "%s: a grant on an install object the install does not give goes to the folder and is refused",
-    async (provider) => {
-      // Інша роль чи `PUBLIC` на таблиці outbox — чужий грант, а не
-      // установка: його не губимо мовчки, тека отримує його, а компіляція
-      // відмовляє за ціллю в `simetra`
-      const install = await compile(
-        metaFiles({ "project.meta.json": project({ database: { provider } }) })
-      )
-      expect(install.diagnostics).toEqual([])
-      const result = await reverseGenerate(
-        model({
-          tables: catalogFromSnapshot(install.model!.physical).tables,
-          units: units(
-            [
-              'GRANT SELECT ON TABLE "simetra"."signal_outbox" TO "some_extra_role";',
-              'GRANT DELETE, INSERT, SELECT ON TABLE "simetra"."signal_outbox" TO PUBLIC;',
-            ].join("\n")
-          ),
-        }),
-        options(new Map(), { databaseProvider: provider })
-      )
-      expect({
-        files: [...result.files.keys()].filter((p) => p.startsWith("sql/")),
-        codes: result.diagnostics.map((d) => d.code),
-      }).toEqual({
-        files: [
-          "sql/simetra/grant__table__simetra_signal_outbox__public__delete_insert_select.sql",
-          "sql/simetra/grant__table__simetra_signal_outbox__some_extra_role__select.sql",
-        ],
-        codes: ["schema.reserved", "schema.reserved"],
-      })
-      expect(result.changes).toEqual([])
-    }
-  )
-
-  it.each(["supabase", "postgres"] as const)(
-    "%s: a grant on the outbox prune function to another role goes to the folder and is refused",
-    async (provider) => {
-      // Ціль гранту — функція установки, але роль і привілей не її:
-      // за вмістом це не платформне, тож тека отримує грант, а компіляція
-      // відмовляє за ціллю в `simetra`
-      const install = await compile(
-        metaFiles({ "project.meta.json": project({ database: { provider } }) })
-      )
-      expect(install.diagnostics).toEqual([])
-      const result = await reverseGenerate(
-        model({
-          tables: catalogFromSnapshot(install.model!.physical).tables,
-          units: units(
-            'GRANT EXECUTE ON FUNCTION "simetra"."signal_outbox_prune"(interval) TO "some_extra_role";'
-          ),
-        }),
-        options(new Map(), { databaseProvider: provider })
-      )
-      const file =
-        "sql/simetra/grant__function__simetra_signal_outbox_prune_interval__some_extra_role__execute.sql"
-      expect({
-        files: [...result.files.keys()].filter((p) => p.startsWith("sql/")),
-        diagnostics: result.diagnostics.map((d) => [d.code, d.file]),
-      }).toEqual({
-        files: [file],
-        diagnostics: [["schema.reserved", file]],
-      })
-    }
-  )
+  it("a grant on the outbox prune function to another role goes to the folder and is refused", async () => {
+    // Ціль гранту — функція установки, але роль і привілей не її:
+    // за вмістом це не платформне, тож тека отримує грант, а компіляція
+    // відмовляє за ціллю в `simetra`
+    const install = await compile(metaFiles({ "project.meta.json": project() }))
+    expect(install.diagnostics).toEqual([])
+    const result = await reverseGenerate(
+      model({
+        tables: catalogFromSnapshot(install.model!.physical).tables,
+        units: units(
+          'GRANT EXECUTE ON FUNCTION "simetra"."signal_outbox_prune"(interval) TO "some_extra_role";'
+        ),
+      }),
+      options()
+    )
+    const file =
+      "sql/simetra/grant__function__simetra_signal_outbox_prune_interval__some_extra_role__execute.sql"
+    expect({
+      files: [...result.files.keys()].filter((p) => p.startsWith("sql/")),
+      diagnostics: result.diagnostics.map((d) => [d.code, d.file]),
+    }).toEqual({
+      files: [file],
+      diagnostics: [["schema.reserved", file]],
+    })
+  })
 
   it("table becomes a CustomTable with explicit names", async () => {
     const result = await reverseGenerate(
@@ -518,7 +497,6 @@ describe("reverseGenerate", () => {
     expect(json(result, "project.meta.json")).toMatchObject({
       name: "App",
       defaultSchema: "app",
-      database: { provider: "supabase" },
       naming: { attributeCase: "camelCase" },
     })
     expect(result.changes.map((c) => c.path)).toEqual([
@@ -528,7 +506,7 @@ describe("reverseGenerate", () => {
     ])
   })
 
-  it("fk to a managed table uses an object ref, to auth.users external", async () => {
+  it("fk to a managed table uses an object ref, to better_auth.user external", async () => {
     const result = await reverseGenerate(
       model({
         tables: [
@@ -555,7 +533,11 @@ describe("reverseGenerate", () => {
               {
                 name: "sale_owner_id_fkey",
                 columns: ["owner_id"],
-                references: { schema: "auth", table: "users", columns: ["id"] },
+                references: {
+                  schema: "better_auth",
+                  table: "user",
+                  columns: ["id"],
+                },
                 onDelete: "cascade",
                 onUpdate: "noAction",
                 deferrable: "initiallyDeferred",
@@ -582,7 +564,7 @@ describe("reverseGenerate", () => {
         name: "sale_owner_id_fkey",
         columns: ["owner_id"],
         references: {
-          external: { schema: "auth", table: "users", columns: ["id"] },
+          external: { schema: "better_auth", table: "user", columns: ["id"] },
         },
         onDelete: "cascade",
         deferrable: "initiallyDeferred",
@@ -766,8 +748,8 @@ describe("reverseGenerate", () => {
         units: units(
           [
             "CREATE FUNCTION app.add(a integer, b integer) RETURNS integer LANGUAGE sql AS $$ SELECT a + b $$;",
-            "GRANT EXECUTE ON FUNCTION app.add(integer, integer) TO anon;",
-            "GRANT EXECUTE ON FUNCTION app.add(integer, integer) TO authenticated;",
+            "GRANT EXECUTE ON FUNCTION app.add(integer, integer) TO simetra_anon;",
+            "GRANT EXECUTE ON FUNCTION app.add(integer, integer) TO simetra_user;",
           ].join("\n")
         ),
       }),
@@ -788,8 +770,8 @@ describe("reverseGenerate", () => {
         tables: [table("app", "note", { rowLevelSecurity: "enabled" })],
         units: units(
           [
-            "GRANT SELECT ON TABLE app.note TO anon;",
-            "CREATE POLICY note_read ON app.note FOR SELECT TO anon USING (true);",
+            "GRANT SELECT ON TABLE app.note TO simetra_anon;",
+            "CREATE POLICY note_read ON app.note FOR SELECT TO simetra_anon USING (true);",
             "ALTER TABLE app.note REPLICA IDENTITY FULL;",
           ].join("\n")
         ),
@@ -808,8 +790,8 @@ describe("reverseGenerate", () => {
       model({
         tables: [table("app", "note")],
         units: units(
-          "GRANT SELECT (id) ON TABLE app.note TO anon;\n" +
-            "REVOKE ALL ON TABLE app.note FROM anon;"
+          "GRANT SELECT (id) ON TABLE app.note TO simetra_anon;\n" +
+            "REVOKE ALL ON TABLE app.note FROM simetra_anon;"
         ),
       }),
       options()
@@ -1035,7 +1017,7 @@ describe("reverseGenerate", () => {
           // Борг — завдяки `SECURITY DEFINER` поза оболонкою; без `EXECUTE`
           // для ролей API, інакше її відмовила б перевірка викликача.
           "CREATE FUNCTION app.f() RETURNS integer LANGUAGE sql SECURITY DEFINER AS $$ SELECT 1 $$;\n" +
-            "REVOKE EXECUTE ON FUNCTION app.f() FROM PUBLIC, authenticated, anon;"
+            "REVOKE EXECUTE ON FUNCTION app.f() FROM PUBLIC, simetra_user, simetra_anon;"
         ),
       }),
       options(kept, { executeFacts: executeFacts(["app.f"]) })
@@ -1063,7 +1045,7 @@ describe("reverseGenerate", () => {
       ["sql-debt.json", false],
       ["sql/app/f.sql", true],
       [
-        "sql/app/grant__revoke__function__app_f__anon_authenticated_public__execute.sql",
+        "sql/app/grant__revoke__function__app_f__public_simetra_anon_simetra_user__execute.sql",
         true,
       ],
     ])
@@ -1074,7 +1056,7 @@ describe("reverseGenerate", () => {
 
   it("existing project file is not rewritten", async () => {
     const text =
-      '{"name":"Mine","defaultSchema":"app","database":{"provider":"supabase"},"naming":{"attributeCase":"snake_case"},"title":{"uk":"Моє"}}'
+      '{"name":"Mine","defaultSchema":"app","naming":{"attributeCase":"snake_case"},"title":{"uk":"Моє"}}'
     const existing = new Map([["project.meta.json", text]])
     const result = await reverseGenerate(
       model({ tables: [table("app", "note")] }),
@@ -1114,20 +1096,6 @@ describe("reverseGenerate", () => {
       ["introspect.project-mismatch", "/name"],
     ])
     expect(name.changes).toEqual([])
-
-    // Провайдер з виклику, відмінний від файлу проєкту, теж гучний. У переліку
-    // лише одне значення, тож інше подаємо через `unknown`-приведення
-    const provider = await reverseGenerate(
-      model({ tables: [table("app", "note")] }),
-      options(existing, {
-        name: "Mine",
-        databaseProvider: "other" as unknown as DatabaseProvider,
-      })
-    )
-    expect(errors(provider).map((d) => [d.code, d.pointer])).toEqual([
-      ["introspect.project-mismatch", "/database/provider"],
-    ])
-    expect(provider.changes).toEqual([])
   })
 
   it("default opclass, collation and deferrable are omitted", async () => {
@@ -1163,7 +1131,11 @@ describe("reverseGenerate", () => {
               {
                 name: "note_owner_fkey",
                 columns: ["id"],
-                references: { schema: "auth", table: "users", columns: ["id"] },
+                references: {
+                  schema: "better_auth",
+                  table: "user",
+                  columns: ["id"],
+                },
                 onDelete: "noAction",
                 onUpdate: "noAction",
                 deferrable: "no",
@@ -1649,9 +1621,9 @@ describe("reverseGenerate", () => {
           [
             TOUCH,
             "ALTER FUNCTION app.touch() SET search_path = '';",
-            "GRANT EXECUTE ON FUNCTION app.touch() TO anon;",
+            "GRANT EXECUTE ON FUNCTION app.touch() TO simetra_anon;",
             "CREATE FUNCTION app.touch(n integer) RETURNS integer LANGUAGE sql AS $$ SELECT n $$;",
-            "GRANT EXECUTE ON FUNCTION app.touch(integer) TO anon;",
+            "GRANT EXECUTE ON FUNCTION app.touch(integer) TO simetra_anon;",
           ].join("\n")
         ),
       }),
@@ -1660,7 +1632,9 @@ describe("reverseGenerate", () => {
     expect(result.diagnostics).toEqual([])
     const sidecar = result.files.get("custom-tables/Note/Note.sql")!
     expect(sidecar).toContain("ALTER FUNCTION app.touch() SET")
-    expect(sidecar).toContain("GRANT EXECUTE ON FUNCTION app.touch() TO anon")
+    expect(sidecar).toContain(
+      "GRANT EXECUTE ON FUNCTION app.touch() TO simetra_anon"
+    )
     expect(sidecar).not.toContain("touch(integer)")
     expect(sidecar.indexOf("CREATE FUNCTION")).toBeLessThan(
       sidecar.indexOf("ALTER FUNCTION")
@@ -1668,9 +1642,9 @@ describe("reverseGenerate", () => {
     const shared = [...result.files]
       .filter(([p]) => p.startsWith("sql/app/"))
       .map(([, t]) => t)
-    expect(shared.some((t) => t.includes("app.touch(integer) TO anon"))).toBe(
-      true
-    )
+    expect(
+      shared.some((t) => t.includes("app.touch(integer) TO simetra_anon"))
+    ).toBe(true)
     expect(shared.some((t) => t.includes("app.touch(n integer)"))).toBe(true)
   })
 
@@ -1781,11 +1755,7 @@ describe("reverseGenerate", () => {
   /** Шар, що не залежить від моделі, для `app.note` — у формі одиниць каталогу. */
   const noteLayer = () =>
     units(
-      renderModelIndependentLayer(
-        { schema: "app", name: "note" },
-        "supabase",
-        parse
-      )
+      renderModelIndependentLayer({ schema: "app", name: "note" }, parse)
         .map((u) => u.sql)
         .join("\n")
     )
@@ -2350,7 +2320,7 @@ describe("reverseGenerate", () => {
     // Грант зі спільною ціллю несе й чужий привілей, а тригер з ім'ям
     // механіки, що кличе іншу функцію, — власний тригер таблиці.
     const MIXED =
-      "REVOKE EXECUTE ON FUNCTION simetra.touch(), app.other() FROM anon;"
+      "REVOKE EXECUTE ON FUNCTION simetra.touch(), app.other() FROM simetra_anon;"
     const NAMESAKE =
       "CREATE TRIGGER note_simetra_touch BEFORE UPDATE ON app.note FOR EACH ROW EXECUTE FUNCTION app.stamp();"
     const result = await reverseGenerate(
@@ -2369,7 +2339,7 @@ describe("reverseGenerate", () => {
     // Грант пишеться дослівно, і схема платформи в ньому — гучна помилка
     // `schema.reserved` саме на його файлі, а не тихий пропуск
     const grantFile =
-      "sql/app/grant__revoke__function__app_other_simetra_touch__anon__execute.sql"
+      "sql/app/grant__revoke__function__app_other_simetra_touch__simetra_anon__execute.sql"
     expect(result.files.get(grantFile)).toContain(MIXED.slice(0, -1))
     expect(errors(result).map((d) => ({ code: d.code, file: d.file }))).toEqual(
       [{ code: "schema.reserved", file: grantFile }]
@@ -2412,10 +2382,10 @@ describe("reverseGenerate", () => {
       true
     )
     // Грант на функцію поза платформою — прийнятий стан бази: його пишемо.
-    const OWN_GRANT = "GRANT EXECUTE ON FUNCTION app.other() TO anon;"
+    const OWN_GRANT = "GRANT EXECUTE ON FUNCTION app.other() TO simetra_anon;"
     const foreign = [
-      "GRANT EXECUTE ON FUNCTION app.my_orgs() TO anon;",
-      "REVOKE INSERT ON TABLE app.organization FROM authenticated;",
+      "GRANT EXECUTE ON FUNCTION app.my_orgs() TO simetra_anon;",
+      "REVOKE INSERT ON TABLE app.organization FROM simetra_user;",
       "GRANT SELECT ON TABLE app.organization TO some_role;",
     ]
     const result = await reverseGenerate(
@@ -2434,12 +2404,12 @@ describe("reverseGenerate", () => {
       }),
       options(kept, {
         reference: await renderedFolder(kept),
-        executeFacts: executeFacts(["app.my_orgs"], { anon: true }),
+        executeFacts: executeFacts(["app.my_orgs"], { simetra_anon: true }),
       })
     )
     const files = [
-      "sql/app/grant__function__app_my_orgs__anon__execute.sql",
-      "sql/app/grant__revoke__table__app_organization__authenticated__insert.sql",
+      "sql/app/grant__function__app_my_orgs__simetra_anon__execute.sql",
+      "sql/app/grant__revoke__table__app_organization__simetra_user__insert.sql",
       "sql/app/grant__table__app_organization__some_role__select.sql",
     ]
     expect(errors(result).map((d) => ({ code: d.code, file: d.file }))).toEqual(
@@ -2456,7 +2426,10 @@ describe("reverseGenerate", () => {
     expect(
       [...result.files.keys()].filter((p) => p.includes("grant__")).sort()
     ).toEqual(
-      [...files, "sql/app/grant__function__app_other__anon__execute.sql"].sort()
+      [
+        ...files,
+        "sql/app/grant__function__app_other__simetra_anon__execute.sql",
+      ].sort()
     )
   })
 
@@ -2694,11 +2667,7 @@ describe("reverseGenerate", () => {
     const currency = tables.find((t) => t.name === "currency")!
     expect(currency.columns.map((c) => c.name)).not.toContain("created_by_id")
     const author = units(
-      renderModelIndependentLayer(
-        { schema: "app", name: "currency" },
-        "supabase",
-        parse
-      )
+      renderModelIndependentLayer({ schema: "app", name: "currency" }, parse)
         .filter((u) => u.name === authorTriggerName("currency"))
         .map((u) => u.sql)
         .join("\n")
@@ -2804,7 +2773,7 @@ describe("reverseGenerate", () => {
             "CREATE VIEW reports.active AS SELECT id FROM app.customer;",
             "CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions;",
             "COMMENT ON VIEW reports.active IS 'Active';",
-            "ALTER DEFAULT PRIVILEGES IN SCHEMA reports GRANT SELECT ON TABLES TO anon;",
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA reports GRANT SELECT ON TABLES TO simetra_anon;",
             "CREATE SEQUENCE app.counter;",
             "ALTER SEQUENCE app.counter OWNED BY app.customer.id;",
           ].join("\n")

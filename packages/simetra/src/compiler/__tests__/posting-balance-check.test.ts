@@ -86,8 +86,7 @@ describe("<doc>_<reg>_balance_check: форма одиниці", () => {
       .map((x) => x.sql.trim())
     for (const grant of executeGrants(
       "public.task_report_task_hours_balance_check(uuid, text, timestamp with time zone)",
-      ["command"],
-      model.project.database.provider
+      ["command"]
     )) {
       expect(grants).toContain(grant.trim())
     }
@@ -249,7 +248,6 @@ describe("<doc>_<reg>_balance_check: носій не губиться мовчк
     movementQueries: model.sqlUnits.filter(isMovementQuery),
     physical: model.physical,
     attributeCase: model.project.naming.attributeCase,
-    provider: model.project.database.provider,
     module: "test",
     units: model.sqlUnits,
     parse: await loadSqlParser(),

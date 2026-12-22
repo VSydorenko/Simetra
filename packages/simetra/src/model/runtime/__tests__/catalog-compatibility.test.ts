@@ -138,12 +138,6 @@ describe("judgeCatalogCompatibility", () => {
       incompatible("platformVersion"),
     ],
     [
-      "another provider",
-      base,
-      runtimeCatalog({ provider: "supabase" }),
-      incompatible("provider"),
-    ],
-    [
       "rightsSnapshot missing in the applied catalog",
       base,
       without("rightsSnapshot"),
@@ -685,6 +679,16 @@ describe("judgeCatalogCompatibility", () => {
       })),
     ],
     [
+      "another id of an attribute",
+      base,
+      withHeader("title", (a) => ({ ...a, id: OTHER_ID })),
+    ],
+    [
+      "another service mark of an attribute",
+      base,
+      withHeader("title", (a) => ({ ...a, service: true })),
+    ],
+    [
       "another saveMode of an object (T3 does not put it into SQL)",
       base,
       withObject((o) => ({
@@ -711,7 +715,6 @@ describe("judgeCatalogCompatibility", () => {
   it("reports the first incompatibility in the order of the rules table", () => {
     const applied = runtimeCatalog({
       platformVersion: "0.0.1-test",
-      provider: "supabase",
       objects: [],
     })
     expect(judgeCatalogCompatibility(base, applied)).toEqual(

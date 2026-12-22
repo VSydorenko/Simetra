@@ -6,7 +6,6 @@ import {
   keyColumn,
   makeObjectName,
   quoteIdent,
-  type DatabaseProvider,
   type ObjectTable,
   type PhysicalColumn,
   type PhysicalSnapshot,
@@ -436,7 +435,6 @@ function registryBody(): string {
  * `command_current`, коли функції прав є в проєкті.
  */
 export function renderNumberingFunctions(
-  provider: DatabaseProvider,
   parse: SqlParser,
   withContext = false
 ): RenderedUnit[] {
@@ -459,15 +457,13 @@ export function renderNumberingFunctions(
   })
   return [
     unit(definerTrigger(NUMBER_ASSIGN_FUNCTION, assignBody()), true),
-    ...executeGrants(`${relation(NUMBER_ASSIGN_FUNCTION)}()`, [], provider).map(
-      (sql) => unit(sql)
+    ...executeGrants(`${relation(NUMBER_ASSIGN_FUNCTION)}()`, []).map((sql) =>
+      unit(sql)
     ),
     unit(definerTrigger(NUMBER_REGISTRY_FUNCTION, registryBody())),
-    ...executeGrants(
-      `${relation(NUMBER_REGISTRY_FUNCTION)}()`,
-      [],
-      provider
-    ).map((sql) => unit(sql)),
+    ...executeGrants(`${relation(NUMBER_REGISTRY_FUNCTION)}()`, []).map((sql) =>
+      unit(sql)
+    ),
     // Перезасів не залежить від моделі: реєстр містить усе, що йому треба
     unit(
       definerFunction(
@@ -477,11 +473,9 @@ export function renderNumberingFunctions(
         reseedBody()
       )
     ),
-    ...executeGrants(
-      `${relation(NUMBER_RESEED_FUNCTION)}(uuid, uuid)`,
-      [],
-      provider
-    ).map((sql) => unit(sql)),
+    ...executeGrants(`${relation(NUMBER_RESEED_FUNCTION)}(uuid, uuid)`, []).map(
+      (sql) => unit(sql)
+    ),
   ]
 }
 
@@ -714,14 +708,12 @@ export function buildNumberingUnits(
     rightsFunctions: boolean
     timezone: string
   },
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
   const entries = numberedTables(input.physical, input.contracts, input.objects)
   if (entries.length === 0) return []
   const units: SqlUnit[] = renderNumberingFunctions(
-    provider,
     parse,
     input.rightsFunctions
   ).map((u) => ({ ...u, module }))

@@ -349,7 +349,6 @@ describe("rights.public-read-published-read (Р-D1-13)", () => {
         object({ name: "Page", publicRead: CONDITIONAL }, "page.json"),
       ].map((o, i) => (i === 1 ? { ...o, kind: "Role" } : o)),
       project: {
-        database: { provider: "supabase" },
         membershipSources: [],
       },
     } as unknown as RightsCheckContext
@@ -379,7 +378,7 @@ describe("rights.public-read-published-immutable (проведення «Ядр�
           data: { name: "Page", publicRead: CONDITIONAL },
         },
       ],
-      project: { database: { provider: "supabase" }, membershipSources: [] },
+      project: { membershipSources: [] },
     } as unknown as RightsCheckContext
     const run = () =>
       checkPublishedPublicRead(ctx).map((d) => [d.file, d.code, d.pointer])

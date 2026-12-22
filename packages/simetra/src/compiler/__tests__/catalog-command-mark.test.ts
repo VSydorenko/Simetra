@@ -318,11 +318,9 @@ describe("<t>_delete", () => {
         .map((u) => JSON.stringify(u.tree))
         .sort()
     ).toEqual(
-      executeGrants(
-        "public.org_role_assignments_delete(uuid, bigint)",
-        ["command"],
-        "supabase"
-      )
+      executeGrants("public.org_role_assignments_delete(uuid, bigint)", [
+        "command",
+      ])
         .map((sql) => JSON.stringify(tree(sql)))
         .sort()
     )

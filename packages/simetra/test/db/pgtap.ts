@@ -112,7 +112,7 @@ const HEADER_BODY = /^\s*role=(\S+)\s+claims=(.+?)\s*$/
  */
 export function suiteOptions(
   sql: string,
-  roleFor: (purpose: ApiRolePurpose) => string | null
+  roleFor: (purpose: ApiRolePurpose) => string
 ): PgTapOptions | undefined {
   const header = HEADER.exec(sql.split("\n", 1)[0] ?? "")
   if (header === null) return undefined
@@ -122,16 +122,12 @@ export function suiteOptions(
       `A malformed pgtap header "${header[0]}": write -- pgtap: role=<purpose> claims=<json>`
     )
   const purpose = body[1] ?? ""
-  // Перелік призначень — ключі ролей API профілю, однакові в усіх профілях
-  if (!Object.hasOwn(PROVIDER_API_ROLES.postgres, purpose))
+  // Перелік призначень — ключі ролей API
+  if (!Object.hasOwn(PROVIDER_API_ROLES, purpose))
     throw new Error(
-      `An unknown role purpose "${purpose}" in the pgtap header: use ${Object.keys(PROVIDER_API_ROLES.postgres).join(", ")}`
+      `An unknown role purpose "${purpose}" in the pgtap header: use ${Object.keys(PROVIDER_API_ROLES).join(", ")}`
     )
   const role = roleFor(purpose as ApiRolePurpose)
-  if (role === null)
-    throw new Error(
-      `The pgtap header asks for the ${purpose} role, and the profile has no ${purpose} role`
-    )
   let claims: unknown
   try {
     claims = JSON.parse(body[2] ?? "")

@@ -1,6 +1,6 @@
-import { glob, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
+import { access, glob, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, relative } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import provideTemplateDbEnv from "../../../create-simetra-app/scripts/template-db-env"
 import {
@@ -84,7 +84,7 @@ interface ProjectRun {
   total: number
   passed: number
   skipped: number
-  /** Тести, що не пройшли, зі статусом. */
+  /** Тести, що не пройшли, зі статусом і повідомленням. */
   notPassed: string[]
   failure: string | undefined
 }
@@ -110,7 +110,11 @@ async function runProject(script: "test" | "test:db"): Promise<ProjectRun> {
       name: string
       status: string
       message: string
-      assertionResults: { fullName: string; status: string }[]
+      assertionResults: {
+        fullName: string
+        status: string
+        failureMessages: string[] | null
+      }[]
     }[]
   }
   return {
@@ -125,7 +129,12 @@ async function runProject(script: "test" | "test:db"): Promise<ProjectRun> {
         : [`${r.status} file: ${relative(copy, r.name)}: ${r.message}`]),
       ...r.assertionResults
         .filter((a) => a.status !== "passed")
-        .map((a) => `${a.status}: ${relative(copy, r.name)} > ${a.fullName}`),
+        .map((a) =>
+          [
+            `${a.status}: ${relative(copy, r.name)} > ${a.fullName}`,
+            ...(a.failureMessages ?? []),
+          ].join("\n")
+        ),
     ]),
     failure,
   }
@@ -171,6 +180,27 @@ describe("the template copy installed from the tarballs", () => {
     }))
       envFiles.push(file)
     expect(envFiles).toEqual([])
+  })
+
+  it("every $schema of the metadata points at a file inside the copy", async () => {
+    let checked = 0
+    const broken: string[] = []
+    for await (const file of glob("metadata/**/*.json", { cwd: copy })) {
+      const { $schema } = JSON.parse(
+        await readFile(join(copy, file), "utf8")
+      ) as { $schema?: string }
+      if ($schema === undefined) continue
+      checked++
+      const target = resolve(dirname(join(copy, file)), $schema)
+      const exists = await access(target).then(
+        () => true,
+        () => false
+      )
+      if (!exists || relative(copy, target).startsWith(".."))
+        broken.push(`${file}: ${$schema}`)
+    }
+    expect(broken).toEqual([])
+    expect(checked).toBeGreaterThan(0)
   })
 
   it(

@@ -3,7 +3,6 @@ import { beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
 import {
   PLATFORM_LOGIN_ROLES,
-  PROVIDER_LOGIN_ROLES,
   ZERO_UUID,
   type AttributeCase,
 } from "simetra/model"
@@ -492,15 +491,14 @@ describe("rights guard statement triggers", () => {
 
   it("maintenance mode trusts only the owner login, never a provider login", () => {
     // Вхід власника функцій прав поза входами провайдера (спека прав §7);
-    // порядок масиву — порядок переліку провайдера.
-    const logins = PROVIDER_LOGIN_ROLES.supabase.map((r) => `'${r}'`).join(", ")
+    // перелік — літералом, а не сталою, з якої його бере генератор.
     const oracle = expr(
-      `coalesce(current_setting('simetra.rights_maintenance', true) = 'on', false) AND session_user = current_user AND session_user::text <> ALL (ARRAY[${logins}]::text[])`
+      `coalesce(current_setting('simetra.rights_maintenance', true) = 'on', false) AND session_user = current_user AND session_user::text <> ALL (ARRAY['simetra_auth']::text[])`
     )
-    expect(expr(maintenanceSql("supabase"))).toEqual(oracle)
+    expect(expr(maintenanceSql())).toEqual(oracle)
     // Рантайм не власник функцій прав, тож у переліку виразу його немає.
     const names = nodes(
-      nodes(expr(maintenanceSql("supabase")), "A_ArrayExpr"),
+      nodes(expr(maintenanceSql()), "A_ArrayExpr"),
       "sval"
     ).filter((v) => typeof v === "string")
     expect(names).not.toContain(PLATFORM_LOGIN_ROLES.runtime)
@@ -736,7 +734,7 @@ describe("rights guard transaction check", () => {
       const context = body.findIndex((st) =>
         isDeepStrictEqual(
           st.expressions[0]?.tree,
-          tree(`SELECT v_action IS NULL OR (${maintenanceSql("supabase")})`)
+          tree(`SELECT v_action IS NULL OR (${maintenanceSql()})`)
         )
       )
       expect(context, table).toBeGreaterThanOrEqual(0)
@@ -1557,7 +1555,6 @@ async function guardsOver(
     physical,
     [],
     attributeCase,
-    "supabase",
     unit(model, CHECK).module,
     await loadSqlParser(),
     { sources: [], exempt: [], unknown: [] },

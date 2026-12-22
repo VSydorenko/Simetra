@@ -22,9 +22,7 @@ import {
 import {
   ShadowCreateRefusedError,
   ShadowServerError,
-  ShadowServerMismatchError,
 } from "../schema-engine/errors"
-import { shadowServerRefusal } from "../schema-engine/pg-delta/adapter"
 
 /**
  * Облікові дані не витікають (спека designer §3.2): межа
@@ -161,11 +159,6 @@ describe("classifyDatabaseError", () => {
       ),
       /^Authentication to the database/,
     ],
-    [
-      "another major version of the shadow server",
-      new ShadowServerMismatchError("safe mismatch text"),
-      /^safe mismatch text$/,
-    ],
     ["our own refusal", new DatabaseRefusal("safe text"), /^safe text$/],
   ]
   for (const [name, error, expected] of refusals) {
@@ -253,72 +246,50 @@ describe("classifyDatabaseError", () => {
   })
 
   it("names the server that failed to create the shadow", () => {
-    const own = classifyDatabaseError(
-      new ShadowCreateRefusedError(false),
-      names
-    )
+    const own = classifyDatabaseError(new ShadowCreateRefusedError(), names)
     expect(own).toMatchObject({ kind: "refusal" })
     expect(own.kind === "refusal" && own.message).toContain(
-      `created on ${DESCRIBE}: the connecting role lacks CREATEDB. Grant CREATEDB to the role or, where the provider allows a separate shadow server, point --shadow-url-env`
-    )
-    const base = classifyDatabaseError(
-      new ShadowCreateRefusedError(true),
-      names
-    )
-    expect(base.kind === "refusal" && base.message).toContain(
-      "created on shadow.example.test:5432/postgres: the connecting role lacks CREATEDB."
+      `created on ${DESCRIBE}: the connecting role lacks CREATEDB. Grant CREATEDB to the role.`
     )
     // Причина відома — підказка про режим з'єднання лише відволікала б
-    for (const c of [own, base])
-      expect(c.kind === "refusal" && c.message).not.toContain(SHADOW_MODE)
+    expect(own.kind === "refusal" && own.message).not.toContain(SHADOW_MODE)
   })
 
-  it("describes a failure on the shadow server by its own address", () => {
-    const unreachable = classifyDatabaseError(
-      new ShadowServerError(pgError("ECONNREFUSED", URL_), true),
-      names
-    )
-    expect(unreachable.kind === "refusal" && unreachable.message).toContain(
-      "The database at shadow.example.test:5432/postgres is unreachable"
-    )
-    expect(unreachable.kind === "refusal" && unreachable.message).toContain(
-      `${SHADOW_MODE} Nothing changed.`
-    )
+  it("describes a shadow failure by the target address", () => {
+    // Тінь поруч із ціллю: пулер створив базу, але не пустив до неї за іменем.
     // Збій роботи з тінню — теж відмова з вимогою, а не `database.failed`:
     // його підказка «підключення вдалося» про тінь була б неправдою
     const failed = classifyDatabaseError(
-      new ShadowServerError(pgError("XX000", USER), true),
+      new ShadowServerError(pgError("XX000", USER)),
       names
     )
     expect(failed).toEqual({
       kind: "refusal",
-      message: `A shadow database could not be created or reached on shadow.example.test:5432/postgres (Error, SQLSTATE XX000). ${SHADOW_MODE} Nothing changed.`,
-    })
-    expect(leaks(JSON.stringify(failed))).toEqual([])
-  })
-
-  it("describes a co-located shadow failure by the target address", () => {
-    // Тінь поруч із ціллю: пулер створив базу, але не пустив до неї за іменем
-    const coLocated = classifyDatabaseError(
-      new ShadowServerError(pgError("XX000", USER), false),
-      names
-    )
-    expect(coLocated).toEqual({
-      kind: "refusal",
       message: `A shadow database could not be created or reached on ${DESCRIBE} (Error, SQLSTATE XX000). ${SHADOW_MODE} Nothing changed.`,
     })
+    expect(leaks(JSON.stringify(failed))).toEqual([])
     const missing = classifyDatabaseError(
-      new ShadowServerError(pgError("3D000", USER), false),
+      new ShadowServerError(pgError("3D000", USER)),
       names
     )
     expect(missing.kind === "refusal" && missing.message).toContain(
       `The database at ${DESCRIBE} does not exist. ${SHADOW_MODE}`
     )
+    const unreachable = classifyDatabaseError(
+      new ShadowServerError(pgError("ECONNREFUSED", URL_)),
+      names
+    )
+    expect(unreachable.kind === "refusal" && unreachable.message).toContain(
+      `The database at ${DESCRIBE} is unreachable`
+    )
+    expect(unreachable.kind === "refusal" && unreachable.message).toContain(
+      `${SHADOW_MODE} Nothing changed.`
+    )
   })
 
   it("recognises our errors by class, not by name", () => {
     const impostor = new Error(`impostor ${PASSWORD}`)
-    impostor.name = "ShadowServerMismatchError"
+    impostor.name = "DatabaseRefusal"
     expect(classifyDatabaseError(impostor, names)).toMatchObject({
       kind: "failure",
     })
@@ -342,26 +313,6 @@ describe("databaseResource", () => {
       target: { url: URL_ },
       describe: DESCRIBE,
     })
-  })
-
-  it("adds the shadow server named at launch", async () => {
-    const resource = databaseResource(
-      { APP_DB: URL_, APP_SHADOW: "postgres://s/x" },
-      { url: "APP_DB", shadow: "APP_SHADOW" }
-    )!
-    expect((await resource.connect()).shadowBase).toEqual({
-      url: "postgres://s/x",
-    })
-  })
-
-  it("refuses a shadow variable named at launch but not set", async () => {
-    const resource = databaseResource(
-      { APP_DB: URL_ },
-      { url: "APP_DB", shadow: "APP_SHADOW" }
-    )!
-    await expect(resource.connect()).rejects.toThrow(
-      /APP_SHADOW named by --shadow-url-env is not set/
-    )
   })
 })
 
@@ -420,35 +371,6 @@ describe("withDatabase", () => {
     })
     expect(leaks(JSON.stringify(outcome))).toEqual([])
   })
-
-  it("describes a shadow-server failure with the shadow address", async () => {
-    const withShadow = databaseResource(
-      {
-        APP_DB: URL_,
-        APP_SHADOW: `postgres://${USER}:${PASSWORD}@sh.test:7000/x`,
-      },
-      { url: "APP_DB", shadow: "APP_SHADOW" }
-    )!
-    const error = await withDatabase(withShadow, "diff", () =>
-      Promise.reject(new ShadowServerError(pgError("ECONNREFUSED", URL_), true))
-    ).catch((e: unknown) => e)
-    expect((error as Error).message).toContain("The database at sh.test:7000/x")
-    expect(leaks((error as Error).message)).toEqual([])
-  })
-})
-
-describe("shadow on another server", () => {
-  it("is accepted with the same major version", () => {
-    expect(shadowServerRefusal(17, 17)).toBeUndefined()
-  })
-
-  it("is refused with another major version", () => {
-    // Другого сервера іншої мажорної версії локально немає: перевірку
-    // версії адаптер робить саме цією функцією, тож версії впорскуються
-    expect(shadowServerRefusal(17, 16)).toBe(
-      "The shadow server runs PostgreSQL 16, the target runs PostgreSQL 17; the shadow must run the same major version. Nothing changed."
-    )
-  })
 })
 
 describe("diff narrowed to tables", () => {
@@ -478,9 +400,9 @@ describe("diff narrowed to tables", () => {
     consumes: ["table:app.orders", "table:app.customer"],
   })
   const grant = action({
-    sql: "grant select on app.customer to anon",
+    sql: "grant select on app.customer to simetra_anon",
     verb: "alter",
-    consumes: ["table:app.customer", "role:anon"],
+    consumes: ["table:app.customer", "role:simetra_anon"],
   })
   const index = action({
     sql: "create index customer_name_idx on app.customer (name)",
@@ -516,7 +438,7 @@ describe("diff narrowed to tables", () => {
         detail: "",
       },
       {
-        path: "units.acl:(table:app.customer).anon",
+        path: "units.acl:(table:app.customer).simetra_anon",
         kind: "missing" as const,
         detail: "",
       },
@@ -529,7 +451,7 @@ describe("diff narrowed to tables", () => {
     expect(customer.plan).toEqual([grant, index])
     expect(customer.differences.map((d) => d.path)).toEqual([
       "tables.app.customer.indexes.customer_name_idx",
-      "units.acl:(table:app.customer).anon",
+      "units.acl:(table:app.customer).simetra_anon",
     ])
     const orders = narrow(data, [{ schema: "app", name: "orders" }], models)
     expect(orders.plan).toEqual([fk])
@@ -550,7 +472,7 @@ describe("diff narrowed to tables", () => {
     const diagnostics = [
       engine("orders-table", "table:app.orders"),
       engine("orders-constraint", "constraint:app.orders.orders_check"),
-      engine("orders-acl", "acl:(table:app.orders).grantee:anon"),
+      engine("orders-acl", "acl:(table:app.orders).grantee:simetra_anon"),
       engine("customer-table", "table:app.customer"),
       engine("customer-index", "index:app.customer_name_idx"),
       engine("customer-comment", "comment:(column:app.customer.name)"),
@@ -660,7 +582,7 @@ describe("diff narrowed to tables", () => {
     const differences = [
       difference("enumTypes.app.customer_kind"),
       difference("enumTypes.app.order_status"),
-      difference("units.acl:(sequence:app.order_number_seq).anon"),
+      difference("units.acl:(sequence:app.order_number_seq).simetra_anon"),
       difference("units.sequence:app.customer_seq"),
       difference("units.sequence:app.order_line_seq"),
       difference("units.sequenceOwnedBy:app.order_line_seq"),
@@ -680,7 +602,7 @@ describe("diff narrowed to tables", () => {
       ])
       expect(orders.differences.map((d) => d.path)).toEqual([
         "enumTypes.app.order_status",
-        "units.acl:(sequence:app.order_number_seq).anon",
+        "units.acl:(sequence:app.order_number_seq).simetra_anon",
         "units.sequence:app.order_line_seq",
         "units.sequenceOwnedBy:app.order_line_seq",
       ])

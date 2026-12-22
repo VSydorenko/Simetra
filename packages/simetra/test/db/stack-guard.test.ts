@@ -17,12 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import designerConfig from "../../../designer/vitest.config"
 import simetraConfig from "../../vitest.config"
 import type { Exec, Fetch } from "./external"
-import {
-  PROVIDER_ENV,
-  SUPERUSER_PRELUDE,
-  profileStack,
-  type TestProvider,
-} from "./profile"
+import { SUPERUSER_PRELUDE, testStack } from "./profile"
 import {
   acquireStack,
   diff,
@@ -46,37 +41,27 @@ import {
   sweepRun,
 } from "./sweep"
 
-const PROVIDERS: TestProvider[] = ["postgres"]
-
 describe("lockPath", () => {
-  it.each([["postgres", "simetra-db-stack-postgres.lock"]] as const)(
-    "lock path per provider: %s",
-    (p, file) => {
-      expect(basename(lockPath(p))).toBe(file)
-    }
-  )
+  it("names the lock of the stack", () => {
+    expect(basename(lockPath())).toBe("simetra-db-stack-postgres.lock")
+  })
 })
 
 describe("leakMessage", () => {
-  it.each(PROVIDERS)(
-    "names the %s superuser for dropping an added role",
-    (p) => {
-      const message = leakMessage(
-        [{ kind: "roles", name: "simetra_probe_abc123", change: "added" }],
-        p
-      )
-      expect(message).toContain(
-        `  DROP OWNED BY "simetra_probe_abc123"; DROP ROLE "simetra_probe_abc123";  -- as ${profileStack(p).superuserName}, in database postgres`
-      )
-    }
-  )
+  it("names the superuser for dropping an added role", () => {
+    const message = leakMessage([
+      { kind: "roles", name: "simetra_probe_abc123", change: "added" },
+    ])
+    expect(message).toContain(
+      `  DROP OWNED BY "simetra_probe_abc123"; DROP ROLE "simetra_probe_abc123";  -- as ${testStack().superuserName}, in database postgres`
+    )
+  })
 
   // `DROP OWNED BY` діє в поточній базі: на `postgres` тести працюють у `simetra`
   it("postgres: names DROP OWNED BY in the test database too", () => {
-    const message = leakMessage(
-      [{ kind: "roles", name: "simetra_probe_abc123", change: "added" }],
-      "postgres"
-    )
+    const message = leakMessage([
+      { kind: "roles", name: "simetra_probe_abc123", change: "added" },
+    ])
     expect(message).toContain(
       `  DROP OWNED BY "simetra_probe_abc123";  -- as postgres, in database simetra`
     )
@@ -107,21 +92,18 @@ describe("external resources", () => {
       { kind: "containers", name: "simetra-run-abc123-x", change: "added" },
       { kind: "buckets", name: "run-abc123", change: "added" },
     ])
-    const message = leakMessage(changes, "postgres")
+    const message = leakMessage(changes)
     expect(message).toContain("  docker rm -f -v simetra-run-abc123-x")
     expect(message).toMatch(/run-abc123.*empty and delete in Garage/)
   })
 
   it("names leftover buckets under their run and leftover containers", () => {
-    const lines = leftoverReport(
-      {
-        databases: [],
-        roles: [],
-        containers: ["stray"],
-        buckets: ["run-abc123"],
-      },
-      "postgres"
-    )
+    const lines = leftoverReport({
+      databases: [],
+      roles: [],
+      containers: ["stray"],
+      buckets: ["run-abc123"],
+    })
     expect(lines).toContainEqual(
       expect.stringMatching(/run abc123: bucket run-abc123/)
     )
@@ -161,13 +143,12 @@ describe("dropping a tagged database", () => {
   })
 
   it("the manual sweep SQL and the leak message clear the flag first", () => {
-    expect(manualSweepSql("abc123", "postgres")).toContain(
+    expect(manualSweepSql("abc123")).toContain(
       "ALTER DATABASE %I WITH IS_TEMPLATE false; DROP DATABASE %I WITH (FORCE);"
     )
-    const message = leakMessage(
-      [{ kind: "databases", name: "t_abc123", change: "added" }],
-      "postgres"
-    )
+    const message = leakMessage([
+      { kind: "databases", name: "t_abc123", change: "added" },
+    ])
     expect(message.indexOf("IS_TEMPLATE false")).toBeGreaterThan(-1)
     expect(message.indexOf("IS_TEMPLATE false")).toBeLessThan(
       message.indexOf("DROP DATABASE")
@@ -181,25 +162,25 @@ afterEach(() => {
 })
 
 describe("manualSweepSql", () => {
-  it.each(PROVIDERS)("runs as the %s superuser", (p) => {
-    expect(manualSweepSql("abc123", p).split("\n")[0]).toMatch(
-      new RegExp(`^-- as ${profileStack(p).superuserName}; `)
+  it("runs as the superuser", () => {
+    expect(manualSweepSql("abc123").split("\n")[0]).toMatch(
+      new RegExp(`^-- as ${testStack().superuserName}; `)
     )
   })
 
   it("names the stack in the header for N other than 1, unchanged for 1", () => {
     vi.stubEnv("SIMETRA_STACK", undefined)
-    expect(manualSweepSql("abc123", "postgres").split("\n")[0]).toMatch(
+    expect(manualSweepSql("abc123").split("\n")[0]).toMatch(
       /\(DROP OWNED BY acts in the current database only\)$/
     )
     vi.stubEnv("SIMETRA_STACK", "2")
-    expect(manualSweepSql("abc123", "postgres").split("\n")[0]).toMatch(
+    expect(manualSweepSql("abc123").split("\n")[0]).toMatch(
       /only\) \(stack postgres-2: connect with SIMETRA_STACK=2\)$/
     )
   })
 
   it("postgres: DROP OWNED BY in database simetra, then the rest in postgres", () => {
-    const lines = manualSweepSql("abc123", "postgres").split("\n")
+    const lines = manualSweepSql("abc123").split("\n")
     expect(lines.filter((line) => line.startsWith("-- in database"))).toEqual([
       "-- in database simetra:",
       "-- in database postgres:",
@@ -241,8 +222,8 @@ function fakeConnections(
 const noDocker: Exec = async () => ""
 const noBuckets: Fetch = async () => new Response("[]")
 
-const OWNER = PROVIDER_OWNER_ROLES.postgres
-const USER_COLUMNS = PROVIDER_EVENT_SOURCES.postgres.find(
+const OWNER = PROVIDER_OWNER_ROLES
+const USER_COLUMNS = PROVIDER_EVENT_SOURCES.find(
   (s) => s.schema === "better_auth" && s.table === "user"
 )!.columns
 
@@ -304,7 +285,6 @@ function identityAnswer(
 
 describe("guard connections on the postgres stack", () => {
   beforeEach(() => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
     for (const name of [
       "SIMETRA_TEST_DATABASE_URL",
       "SIMETRA_TEST_SUPERUSER_URL",
@@ -324,14 +304,14 @@ describe("guard connections on the postgres stack", () => {
       if (sql.startsWith("select current_user as role")) return [role]
       return identityAnswer(identityState(), sql) ?? []
     }
-  const owner = { role: PROVIDER_OWNER_ROLES.postgres, superuser: false }
+  const owner = { role: PROVIDER_OWNER_ROLES, superuser: false }
 
   // Кожне адмінське з'єднання — у базі `postgres` і з прелюдією до першого
   // запиту; лише перевірка ролі адреси тестів іде без прелюдії: вона й
   // перевіряє стартову роль
   it("assertStack and the snapshot run in database postgres after the prelude", async () => {
     const { log, factory } = fakeConnections(stackAnswer(owner))
-    await startChecks("postgres", {
+    await startChecks({
       client: factory,
       exec: noDocker,
       fetch: noBuckets,
@@ -389,19 +369,19 @@ describe("guard connections on the postgres stack", () => {
   it.each([
     { role: "postgres", superuser: true },
     { role: "simetra_user", superuser: false },
-    { role: PROVIDER_OWNER_ROLES.postgres, superuser: true },
+    { role: PROVIDER_OWNER_ROLES, superuser: true },
   ])(
     "refuses a test URL that runs as $role (superuser $superuser) before the snapshot",
     async (role) => {
       const { log, factory } = fakeConnections(stackAnswer(role))
       await expect(
-        startChecks("postgres", {
+        startChecks({
           client: factory,
           exec: noDocker,
           fetch: noBuckets,
         })
       ).rejects.toThrow(
-        `test database URL does not run as ${PROVIDER_OWNER_ROLES.postgres} (SIMETRA_TEST_DATABASE_URL?)`
+        `test database URL does not run as ${PROVIDER_OWNER_ROLES} (SIMETRA_TEST_DATABASE_URL?)`
       )
       expect(log.some((e) => e.sql.includes("pg_database"))).toBe(false)
     }
@@ -449,7 +429,6 @@ describe("guard connections on the postgres stack", () => {
 
 describe("every address of a run on stack 2", () => {
   beforeEach(() => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
     vi.stubEnv("SIMETRA_STACK", "2")
     for (const name of [
       "SIMETRA_TEST_DATABASE_URL",
@@ -473,7 +452,7 @@ describe("every address of a run on stack 2", () => {
       if (sql.includes("'supabase_admin'"))
         return [{ present: false, stack_index: "2" }]
       if (sql.startsWith("select current_user as role"))
-        return [{ role: PROVIDER_OWNER_ROLES.postgres, superuser: false }]
+        return [{ role: PROVIDER_OWNER_ROLES, superuser: false }]
       return identityAnswer(identityState(), sql) ?? []
     })
     const client: ClientFactory = (config) => {
@@ -489,9 +468,9 @@ describe("every address of a run on stack 2", () => {
       return new Response("[]")
     }) as Fetch
     const deps = { client, exec, fetch }
-    const before = await startChecks("postgres", deps)
+    const before = await startChecks(deps)
     await stopRunBackends("abc123", { client })
-    await endChecks("postgres", before, deps)
+    await endChecks(before, deps)
     await sweepRun("abc123", deps)
     expect(urls.length).toBeGreaterThan(0)
     expect(new Set(urls.map((url) => new URL(url).port))).toEqual(
@@ -509,7 +488,6 @@ describe("every address of a run on stack 2", () => {
 
 describe("the better_auth check at the start of a run on the postgres stack", () => {
   beforeEach(() => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
     for (const name of [
       "SIMETRA_TEST_DATABASE_URL",
       "SIMETRA_TEST_SUPERUSER_URL",
@@ -540,7 +518,7 @@ describe("the better_auth check at the start of a run on the postgres stack", ()
     return {
       log: connections.log,
       run: () =>
-        startChecks("postgres", {
+        startChecks({
           client: connections.factory,
           exec: noDocker,
           fetch: noBuckets,
@@ -712,7 +690,6 @@ describe("acquireStack", () => {
       await expect(
         acquireStack({
           candidates: [1],
-          provider: "postgres",
           lockOf: () => lock,
         })
       ).rejects.toThrow(
@@ -751,7 +728,6 @@ describe("the pool pick", () => {
   })
   const lockOf = (index: number): string => join(dir, `stack-${index}.lock`)
   const base = {
-    provider: "postgres",
     lockOf,
     pollMs: 10,
   } as const
@@ -929,7 +905,7 @@ describe("the pool pick", () => {
   })
 
   it("pool: puts the chosen index into SIMETRA_STACK", async () => {
-    const taken = await takeStack("postgres", {
+    const taken = await takeStack({
       lockOf,
       live: async (index) => index === 2,
       pollMs: 10,
@@ -941,7 +917,7 @@ describe("the pool pick", () => {
 
   it("explicit SIMETRA_STACK is one stack and is not probed", async () => {
     vi.stubEnv("SIMETRA_STACK", "3")
-    const taken = await takeStack("postgres", { lockOf })
+    const taken = await takeStack({ lockOf })
     expect(taken.index).toBe(3)
     expect(existsSync(lockOf(3))).toBe(true)
     expect([1, 2, 4].some((i) => existsSync(lockOf(i)))).toBe(false)
@@ -954,7 +930,7 @@ describe("the pool pick", () => {
     vi.stubEnv("SIMETRA_TEST_SUPERUSER_URL", "postgresql://x:x@127.0.0.1:1/y")
     vi.stubEnv("SIMETRA_STACK_POOL", "2,3")
     const probed: number[] = []
-    const taken = await takeStack("postgres", {
+    const taken = await takeStack({
       lockOf,
       live: async (index) => {
         probed.push(index)
@@ -1040,7 +1016,6 @@ describe("the pool pick", () => {
 
 describe("the stack index check of assertStack", () => {
   beforeEach(() => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
     vi.stubEnv("SIMETRA_STACK", undefined)
     for (const name of [
       "SIMETRA_TEST_DATABASE_URL",
@@ -1059,7 +1034,7 @@ describe("the stack index check of assertStack", () => {
       : []
   const check = (locked: string | undefined, reported: string | null) => {
     vi.stubEnv("SIMETRA_STACK", locked)
-    return assertStack("postgres", {
+    return assertStack({
       client: fakeConnections(answer(reported)).factory,
     })
   }
@@ -1093,12 +1068,12 @@ describe("the stack index check of assertStack", () => {
 
 describe("stackMismatch", () => {
   it.each([
-    { p: "postgres", supabaseAdmin: false, mismatch: false },
-    { p: "postgres", supabaseAdmin: true, mismatch: true },
+    { supabaseAdmin: false, mismatch: false },
+    { supabaseAdmin: true, mismatch: true },
   ] as const)(
-    "$p stack with supabase_admin=$supabaseAdmin: mismatch $mismatch",
-    ({ p, supabaseAdmin, mismatch }) => {
-      const result = stackMismatch(p, { supabaseAdmin })
+    "postgres stack with supabase_admin=$supabaseAdmin: mismatch $mismatch",
+    ({ supabaseAdmin, mismatch }) => {
+      const result = stackMismatch({ supabaseAdmin })
       if (mismatch) expect(result).toMatch(/SIMETRA_TEST_/)
       else expect(result).toBeNull()
     }
@@ -1199,8 +1174,8 @@ describe("leftoverReport", () => {
   const NOW = Date.UTC(2026, 9, 15, 12, 0, 0)
   const stamp = (minutesAgo: number): string =>
     (NOW - minutesAgo * 60_000).toString(36)
-  const sweepCommand = (p: TestProvider, tag: string): string =>
-    `    cd packages/simetra && SIMETRA_TEST_PROVIDER=${p} node --import tsx test/db/sweep.ts ${tag}`
+  const sweepCommand = (tag: string): string =>
+    `    cd packages/simetra && node --import tsx test/db/sweep.ts ${tag}`
 
   it("is empty when no run objects are on the stack", () => {
     expect(
@@ -1209,56 +1184,50 @@ describe("leftoverReport", () => {
           databases: ["postgres", "metahub_copy", "p3_3_spike_a"],
           roles: ["postgres", "simetra_build_plan_owner"],
         },
-        "postgres",
         NOW
       )
     ).toEqual([])
   })
 
-  it.each(PROVIDERS)(
-    "names tagged objects by tag with that tag's %s sweep command",
-    (p) => {
-      const lines = leftoverReport(
-        {
-          databases: [
-            "postgres",
-            `pgdelta_shadow_${stamp(30)}_abc123_k3j2h1`,
-            "simetra_copy_abc123_q1w2e3",
-            "simetra_copy_zz9zz9_q1w2e3",
-          ],
-          roles: ["simetra_build_plan_owner_abc123", "simetra_probe_zz9zz9"],
-        },
-        p,
-        NOW
-      )
-      expect(lines).toEqual([
-        expect.stringContaining("they are not removed"),
-        `  run abc123: database pgdelta_shadow_${stamp(30)}_abc123_k3j2h1 (30 min old), database simetra_copy_abc123_q1w2e3, role simetra_build_plan_owner_abc123`,
-        sweepCommand(p, "abc123"),
-        "  run zz9zz9: database simetra_copy_zz9zz9_q1w2e3, role simetra_probe_zz9zz9",
-        sweepCommand(p, "zz9zz9"),
-      ])
-    }
-  )
+  it("names tagged objects by tag with that tag's sweep command", () => {
+    const lines = leftoverReport(
+      {
+        databases: [
+          "postgres",
+          `pgdelta_shadow_${stamp(30)}_abc123_k3j2h1`,
+          "simetra_copy_abc123_q1w2e3",
+          "simetra_copy_zz9zz9_q1w2e3",
+        ],
+        roles: ["simetra_build_plan_owner_abc123", "simetra_probe_zz9zz9"],
+      },
+      NOW
+    )
+    expect(lines).toEqual([
+      expect.stringContaining("they are not removed"),
+      `  run abc123: database pgdelta_shadow_${stamp(30)}_abc123_k3j2h1 (30 min old), database simetra_copy_abc123_q1w2e3, role simetra_build_plan_owner_abc123`,
+      sweepCommand("abc123"),
+      "  run zz9zz9: database simetra_copy_zz9zz9_q1w2e3, role simetra_probe_zz9zz9",
+      sweepCommand("zz9zz9"),
+    ])
+  })
 
   it("the sweep command carries SIMETRA_STACK for N other than 1", () => {
     vi.stubEnv("SIMETRA_STACK", "2")
     const lines = leftoverReport(
       { databases: ["simetra_copy_abc123_q1w2e3"], roles: [] },
-      "postgres",
       NOW
     )
     expect(lines.filter((line) => line.includes("sweep.ts"))).toEqual([
-      "    cd packages/simetra && SIMETRA_STACK=2 SIMETRA_TEST_PROVIDER=postgres node --import tsx test/db/sweep.ts abc123",
+      "    cd packages/simetra && SIMETRA_STACK=2 node --import tsx test/db/sweep.ts abc123",
     ])
   })
 
   it("names the stack in one header line for N other than 1, none for 1", () => {
     const input = { databases: ["simetra_copy_abc123_q1w2e3"], roles: [] }
     vi.stubEnv("SIMETRA_STACK", undefined)
-    expect(leftoverReport(input, "postgres", NOW)[0]).toContain("they are not")
+    expect(leftoverReport(input, NOW)[0]).toContain("they are not")
     vi.stubEnv("SIMETRA_STACK", "2")
-    expect(leftoverReport(input, "postgres", NOW)[0]).toBe(
+    expect(leftoverReport(input, NOW)[0]).toBe(
       "Stack postgres-2 (SIMETRA_STACK=2) — the objects below are on it:"
     )
   })
@@ -1270,7 +1239,6 @@ describe("leftoverReport", () => {
         databases: [untagged, "simetra_copy_abc123_q1w2e3"],
         roles: [],
       },
-      "postgres",
       NOW
     )
     expect(lines.slice(-2)).toEqual([
@@ -1278,14 +1246,13 @@ describe("leftoverReport", () => {
       `  DROP DATABASE "${untagged}" WITH (FORCE);  -- 90 min old`,
     ])
     expect(lines.filter((line) => line.includes("sweep.ts"))).toEqual([
-      sweepCommand("postgres", "abc123"),
+      sweepCommand("abc123"),
     ])
   })
 })
 
 describe("the end of a run on the postgres stack", () => {
   beforeEach(() => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
     for (const name of [
       "SIMETRA_TEST_DATABASE_URL",
       "SIMETRA_TEST_SUPERUSER_URL",
@@ -1321,7 +1288,7 @@ describe("the end of a run on the postgres stack", () => {
     fakeConnections((sql, database, values) => {
       if (sql.includes("'supabase_admin'")) return [{ present: false }]
       if (sql.startsWith("select current_user as role"))
-        return [{ role: PROVIDER_OWNER_ROLES.postgres, superuser: false }]
+        return [{ role: PROVIDER_OWNER_ROLES, superuser: false }]
       if (sql === IDENTITY_SQL.fingerprint && values?.[0] === "agent_oauth")
         return [{ fingerprint: state.agentOauth }]
       const identity = identityAnswer(state.identity, sql)
@@ -1366,9 +1333,9 @@ describe("the end of a run on the postgres stack", () => {
   ])("%s fails the run", async (_label, change) => {
     const state = baseState()
     const deps = { client: stack(state), exec: noDocker, fetch: noBuckets }
-    const before = await startChecks("postgres", deps)
+    const before = await startChecks(deps)
     change(state)
-    await expect(endChecks("postgres", before, deps)).rejects.toThrow(
+    await expect(endChecks(before, deps)).rejects.toThrow(
       /left the local stack different/
     )
   })
@@ -1378,13 +1345,13 @@ describe("the end of a run on the postgres stack", () => {
   it("a grant on better_auth.user left by the run fails it", async () => {
     const state = baseState()
     const deps = { client: stack(state), exec: noDocker, fetch: noBuckets }
-    const before = await startChecks("postgres", deps)
+    const before = await startChecks(deps)
     state.identity.grants.push({
       object: "relation user",
       grantee: OWNER,
       privilege: "UPDATE",
     })
-    await expect(endChecks("postgres", before, deps)).rejects.toThrow(
+    await expect(endChecks(before, deps)).rejects.toThrow(
       /The run changed better_auth or agent_oauth of database simetra/
     )
   })
@@ -1394,9 +1361,9 @@ describe("the end of a run on the postgres stack", () => {
   it("a change of agent_oauth left by the run fails it", async () => {
     const state = baseState()
     const deps = { client: stack(state), exec: noDocker, fetch: noBuckets }
-    const before = await startChecks("postgres", deps)
+    const before = await startChecks(deps)
     state.agentOauth = "agent_oauth with a grant left by the run"
-    await expect(endChecks("postgres", before, deps)).rejects.toThrow(
+    await expect(endChecks(before, deps)).rejects.toThrow(
       /The run changed better_auth or agent_oauth of database simetra/
     )
   })
@@ -1404,16 +1371,16 @@ describe("the end of a run on the postgres stack", () => {
   it("an unchanged stack passes", async () => {
     const state = baseState()
     const deps = { client: stack(state), exec: noDocker, fetch: noBuckets }
-    const before = await startChecks("postgres", deps)
-    await expect(endChecks("postgres", before, deps)).resolves.toBeUndefined()
+    const before = await startChecks(deps)
+    await expect(endChecks(before, deps)).resolves.toBeUndefined()
   })
 
   it("names the database of a left schema in its cleanup", async () => {
     const state = baseState()
     const deps = { client: stack(state), exec: noDocker, fetch: noBuckets }
-    const before = await startChecks("postgres", deps)
+    const before = await startChecks(deps)
     state.schemas.simetra!.push("leak")
-    await expect(endChecks("postgres", before, deps)).rejects.toThrow(
+    await expect(endChecks(before, deps)).rejects.toThrow(
       'DROP SCHEMA "leak";  -- in database simetra'
     )
   })

@@ -41,7 +41,7 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
   fingerprintVersion: FINGERPRINT_VERSION,
   fromHash: null,
   toHash: "f".repeat(64),
-  scope: { schemas: ["app", "simetra"], provider: "supabase" },
+  scope: { schemas: ["app", "simetra"] },
   targetFingerprint: fingerprint("a"),
   desiredFingerprint: fingerprint("b"),
   steps: [
@@ -68,7 +68,7 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
   ],
   requiredPermissions: ["s1"],
   drift: null,
-  role: "postgres",
+  role: "simetra_owner",
   server: SERVER,
   ledgerHead: null,
   locks: [{ schema: "app", name: "t", mode: "accessExclusive" }],
@@ -78,13 +78,6 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
       name: "objects",
       mode: "shareRowExclusive",
       step: "s1",
-    },
-  ],
-  providerLocks: [
-    {
-      setting: "supautils.policy_grants",
-      statements: ["createPolicy", "dropPolicy"],
-      tables: [{ schema: "auth", name: "users" }],
     },
   ],
   foreignKeys: { subjects: [], live: [] },
@@ -130,7 +123,9 @@ const RECORD: PromotionRecord = {
 const PROMOTION = (): NonNullable<PlanArtifact["promotion"]> => ({
   recordHash: "d".repeat(64),
   record: RECORD,
-  permissionItems: [{ token: "access:app.party", summary: ["anon: select"] }],
+  permissionItems: [
+    { token: "access:app.party", summary: ["simetra_anon: select"] },
+  ],
   preservation: [
     {
       before: { schema: "app", table: "parties" },
@@ -319,7 +314,7 @@ describe("plan artifact", () => {
     expect(parsePlan(text).ok).toBe(false)
   })
 
-  it("covers the role, the locks, the provider list and the preamble with the hash", async () => {
+  it("covers the role, the locks and the preamble with the hash", async () => {
     const stamped = await stampPlan(draft())
     const relocked = draft()
     relocked.locks[0]!.mode = "shareRowExclusive"
@@ -333,10 +328,6 @@ describe("plan artifact", () => {
     const bare = draft()
     bare.preamble = []
     expect((await stampPlan(bare)).planHash).not.toBe(stamped.planHash)
-    // Перелік провайдера — властивість цілі, з якою план побудовано (спека промоції §7.2)
-    const provider = draft()
-    provider.providerLocks[0]!.tables = []
-    expect((await stampPlan(provider)).planHash).not.toBe(stamped.planHash)
   })
 
   it("is strict about the role, the locks and the preamble", async () => {
@@ -365,33 +356,10 @@ describe("plan artifact", () => {
         ],
       },
       { ...artifact, role: 1 },
-      // Невідомий клас оператора і зайвий ключ таблиці провайдера
-      {
-        ...artifact,
-        providerLocks: [
-          { setting: "x", statements: ["createTrigger"], tables: [] },
-        ],
-      },
-      {
-        ...artifact,
-        providerLocks: [
-          {
-            setting: "x",
-            statements: [],
-            tables: [{ schema: "auth", name: "users", mode: "share" }],
-          },
-        ],
-      },
     ]
     for (const variant of variants)
       expect(parsePlan(JSON.stringify(variant)).ok).toBe(false)
-    for (const field of [
-      "role",
-      "locks",
-      "implicitLocks",
-      "providerLocks",
-      "preamble",
-    ]) {
+    for (const field of ["role", "locks", "implicitLocks", "preamble"]) {
       const missing: Record<string, unknown> = { ...artifact }
       delete missing[field]
       expect(parsePlan(JSON.stringify(missing)).ok).toBe(false)
@@ -399,7 +367,7 @@ describe("plan artifact", () => {
   })
 
   it.each([
-    { name: "role", value: "postgres" },
+    { name: "role", value: "simetra_owner" },
     { name: "search_path", value: "app, public" },
     { name: "check_function_bodies", value: "on" },
     { name: "toString", value: "x" },
@@ -444,7 +412,7 @@ describe("plan artifact", () => {
     expect(parsed.diagnostic.message).toMatch(
       /plan format 1 is not supported.*rebuild the plan/i
     )
-    expect(PLAN_FORMAT).toBe(11)
+    expect(PLAN_FORMAT).toBe(12)
   })
 
   it("asks to rebuild a plan of the second format", async () => {
@@ -765,7 +733,7 @@ describe("plan artifact", () => {
         defaultPrivileges: [
           {
             objtype: "f",
-            grantee: "postgres",
+            grantee: "simetra_owner",
             privilege: "EXECUTE",
             grantable: false,
           },
@@ -792,7 +760,7 @@ describe("plan artifact", () => {
         defaultPrivileges: [
           {
             objtype: "L",
-            grantee: "anon",
+            grantee: "simetra_anon",
             privilege: "SELECT",
             grantable: false,
           },

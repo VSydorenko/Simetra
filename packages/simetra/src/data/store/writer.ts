@@ -535,16 +535,13 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       }
     },
 
-    markViews(object, flags, spec) {
+    markViews(object, flags, view) {
       scope.assert()
-      const o = ctx.objectOf(object)
-      const found = spec === undefined ? undefined : ctx.registry.find(spec)
-      const targets =
-        spec === undefined
-          ? subsetsOf(ctx, o)
-          : found !== undefined && found.form.object === o && !found.purged
-            ? [found]
-            : []
+      // За утриманою формою, а не за `spec`: пошук за `spec` компілював би
+      // фільтр на кожен рядок сигналу.
+      const targets = subsetsOf(ctx, ctx.objectOf(object)).filter(
+        (s) => view === undefined || s.form === view.form
+      )
       for (const s of targets) {
         if (flags.needsRefresh !== undefined)
           s.needsRefresh = flags.needsRefresh
@@ -673,7 +670,7 @@ export function activeViews(
         : spec.kind === "section"
           ? [spec.owner]
           : [...s.layout]
-    return { spec, keys, visible: isVisible(s) }
+    return { spec, keys, visible: isVisible(s), form: s.form }
   })
   return [...views.filter((v) => v.visible), ...views.filter((v) => !v.visible)]
 }

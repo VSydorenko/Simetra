@@ -35,7 +35,6 @@ import {
   metaFiles,
   project,
   testDatabaseUrl,
-  testProvider,
 } from "../../../../simetra/test/support"
 import { inTarget } from "../../__tests__/support/db"
 
@@ -58,7 +57,7 @@ const partyModel = (): Promise<CompiledModel> => (party ??= compilePartyModel())
 async function compilePartyModel(): Promise<CompiledModel> {
   const compiled = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: testProvider() } }),
+      "project.meta.json": project(),
       "catalogs/Party/Party.meta.json": catalog("Party"),
     })
   )
@@ -106,7 +105,7 @@ const record: ApplyRecord = {
   toHash: "t".repeat(64),
   snapshot: { tables: [{ schema: "app", name: "party" }] },
   runtimeCatalog: STUB_RUNTIME_CATALOG,
-  scope: { schemas: ["app", "simetra"], provider: testProvider() },
+  scope: { schemas: ["app", "simetra"] },
   catalog: {
     tables: [],
     enumTypes: [],
@@ -197,7 +196,7 @@ describe("readApplyState", () => {
     const outcome = await engine.withDesiredShadow(
       { target: stack },
       "create schema app;",
-      { schemas: ["app"], provider: testProvider() },
+      { schemas: ["app"] },
       (target) => read(target.url)
     )
     expect(outcome.status).toBe("loaded")
@@ -353,7 +352,7 @@ describe("readLedgerHead", () => {
     const outcome = await engine.withDesiredShadow(
       { target: stack },
       "create schema app;",
-      { schemas: ["app"], provider: testProvider() },
+      { schemas: ["app"] },
       (target) => head(target.url)
     )
     expect(outcome).toMatchObject({ status: "loaded", value: null })
@@ -390,7 +389,7 @@ describe("readAppliedPromotions", () => {
     const outcome = await engine.withDesiredShadow(
       { target: stack },
       "create schema app;",
-      { schemas: ["app"], provider: testProvider() },
+      { schemas: ["app"] },
       (target) => promotions(target.url)
     )
     expect(outcome.status).toBe("loaded")

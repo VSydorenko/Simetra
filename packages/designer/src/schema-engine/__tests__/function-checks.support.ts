@@ -10,10 +10,8 @@ import {
   planPlatformFunctions,
   readFingerprint,
   readLedgerHead,
-  readProviderLocks,
   readServerFacts,
   readSessionSearchPath,
-  PROVIDER_LOCKS,
   tableKey,
   type ApplyDesired,
   type CatalogFingerprint,
@@ -31,7 +29,6 @@ import {
   project,
   testRoleName,
   testSuperuserUrl,
-  testProvider,
 } from "../../../../simetra/test/support"
 import {
   asSuperuser,
@@ -59,7 +56,7 @@ export const apply = createApplyDatabase({ readOnly: false })
 export const reader = createApplyDatabase({ readOnly: true })
 
 /** Роль застосування профілю: нею ж виконується план. */
-export const OWNER = PROVIDER_OWNER_ROLES[testProvider()]
+export const OWNER = PROVIDER_OWNER_ROLES
 
 /** Роль-власник, членом якої роль застосування не є. */
 export const STRANGER = testRoleName("fncheck_owner")
@@ -96,7 +93,6 @@ export function useFunctionChecks(): void {
       metaFiles({
         "project.meta.json": project({
           defaultSchema: "app",
-          database: { provider: testProvider() },
         }),
         "catalogs/Party/Party.meta.json": catalog("Party"),
       })
@@ -181,8 +177,6 @@ export function locksOf(steps: readonly PlanStep[]): TableLock[] {
     newToOld: new Map(),
     columnsNewToOld: new Map(),
     live: [],
-    providerStatements: new Map(),
-    providerLocks: [],
   })
   const rights = new Map(
     footprintTables(footprint).map((t) => [tableKey(t.schema, t.name), true])
@@ -210,9 +204,6 @@ export async function planFor(
     role: OWNER,
     locks: locksOf(steps),
     implicitLocks: [],
-    providerLocks: await reader.transaction({ url }, "rollback", (tx) =>
-      readProviderLocks(tx, OWNER, PROVIDER_LOCKS[testProvider()])
-    ),
     foreignKeys: { subjects: [], live: [] },
     preamble: [],
     revalidationSearchPath: await sessionPath(url),

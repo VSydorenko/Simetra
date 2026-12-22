@@ -34,7 +34,7 @@ while (!existsSync(goFile)) {
 }
 try {
   const pick = (): ReturnType<typeof takeStack> =>
-    takeStack("postgres", {
+    takeStack({
       candidates: candidates.split(",").map(Number),
       lockOf: (index) => join(dir, `stack-${index}.lock`),
       live: async (index) => !dead.has(index),

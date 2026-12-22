@@ -66,7 +66,6 @@ const handlerCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   platformVersion: "0.0.0-test",
   scopeKinds: false,
   snapshotHash: "hash-1",
-  provider: "supabase",
   rightsSnapshot: true,
   objects: [client, region, link, sample],
 })
@@ -558,7 +557,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
   })
 
   it.each<[string, unknown]>([
-    ["без sub", { role: "authenticated" }],
+    ["без sub", { role: "simetra_user" }],
     ["порожній sub", { sub: "" }],
     ["сесія, що кидає", revoked()],
   ])("невалідна сесія (%s) — unauthenticated", async (_, claims) => {

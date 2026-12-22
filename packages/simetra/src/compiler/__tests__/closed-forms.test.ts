@@ -308,7 +308,7 @@ describe("kind module: closed forms only", () => {
         "setConfig",
         plpgsqlBody(`PERFORM set_config('${LEGACY_CLAIM}', 'x', true);`),
       ],
-      ["SET ROLE", "setStatement", plpgsqlBody("SET ROLE postgres;")],
+      ["SET ROLE", "setStatement", plpgsqlBody("SET ROLE simetra_owner;")],
       ["RESET ROLE", "setStatement", plpgsqlBody("RESET ROLE;")],
       [
         "SET SESSION AUTHORIZATION",
@@ -552,7 +552,7 @@ describe("kind module: closed forms only", () => {
           // Локальна форма: нелокальний `SET` — помилка будь-де, борг включно
           // (`sql.function-body-session-setting`), а тут судиться роль.
           "SET LOCAL ROLE",
-          debtBody("SET LOCAL ROLE postgres;"),
+          debtBody("SET LOCAL ROLE simetra_owner;"),
           [WARNING, "setStatement", "role"],
         ],
         [
@@ -569,7 +569,7 @@ describe("kind module: closed forms only", () => {
           // Перший запис — попередження, але судяться всі записи одиниці.
           "SET ROLE before set_config on the command context",
           debtBody(
-            `SET ROLE postgres; PERFORM set_config('${C}', '{}', true);`
+            `SET ROLE simetra_owner; PERFORM set_config('${C}', '{}', true);`
           ),
           [ERROR, "setConfig", C],
         ],
@@ -627,7 +627,7 @@ describe("kind module: closed forms only", () => {
         "LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = ''",
       ])("closed shell %s: SET ROLE is an error", async (options) => {
         const found = await diagnostics({
-          [file]: shell(options, "BEGIN SET ROLE postgres; RETURN 1; END"),
+          [file]: shell(options, "BEGIN SET ROLE simetra_owner; RETURN 1; END"),
         })
         expect(sessionWrites(found)).toEqual([
           [ERROR, "setStatement", undefined],
@@ -684,7 +684,7 @@ describe("kind module: closed forms only", () => {
     it.each([
       ["extensions.unknown_exec('x')", ["extensions.unknown_exec"]],
       ["cron.schedule('j', '* * * * *', 'SELECT 1')", ["cron.schedule"]],
-      ["auth.uid()::text", []],
+      ["simetra.current_user_id()::text", []],
     ])("a domain default (debt) %s", async (call, expected) => {
       const found = await diagnostics({
         [SHARED_SQL]: `CREATE DOMAIN public.d AS text DEFAULT ${call};`,
@@ -816,7 +816,7 @@ describe("kind module: closed forms only", () => {
           "SELECT 1 WHERE public.t_role() IS NULL"
         ),
         [TABLE_SQL]:
-          "CREATE FUNCTION public.t_role() RETURNS void LANGUAGE plpgsql AS $$ BEGIN SET LOCAL ROLE postgres; END $$;",
+          "CREATE FUNCTION public.t_role() RETURNS void LANGUAGE plpgsql AS $$ BEGIN SET LOCAL ROLE simetra_owner; END $$;",
       })
       expect(
         found.map((d) => [
@@ -866,7 +866,7 @@ describe("kind module: closed forms only", () => {
       ).toEqual([["sql.command-context-write", TABLE_SQL, "setConfig"]])
       // Зміна ролі — помилка, а не попередження боргу: функція множини
       // виконується посеред команди й боргом не буває.
-      expect(await forms("SET ROLE postgres;")).toEqual([
+      expect(await forms("SET ROLE simetra_owner;")).toEqual([
         ["sql.command-context-write", TABLE_SQL, "setStatement"],
       ])
       expect(
@@ -941,7 +941,6 @@ describe("kind module: closed forms only", () => {
       "grant",
       "grant",
       "grant",
-      "grant",
     ])
   })
 })
@@ -981,7 +980,7 @@ describe("declared functions: the closed shell in any file", () => {
   // прийнятий борг поза оболонкою, без `sql.closed-shell`.
   const declared = (sqlFile: string, name: string) => ({
     [sqlFile.replace(/\.sql$/, ".functions.json")]: JSON.stringify({
-      functions: [{ id: uuid(7101), function: { name }, callers: ["service"] }],
+      functions: [{ id: uuid(7101), function: { name }, callers: [] }],
     }),
   })
   const DEFINER_OPEN =

@@ -171,28 +171,54 @@ export function authOptions(
       // запис того самого провайдера користувачу, що вже його має, — інакше
       // перевикористана адреса домену впускала б нового власника під старий
       // `id`. Виклик на `link-account` — до `linkAccount`
-      // (`oauth2/link-account.mjs`); `sign-in` несе вже прив'язаний запис
+      // (`oauth2/link-account.mjs`)
       validateUserInfo: async (data, ctx) => {
         const { user, source } = data
+        // Перелік дій закритий: дія, якої охоронець не знає, — відмова, а не
+        // пропуск. `sign-in` несе вже прив'язаний запис, його судить бібліотека
+        if (source.action === "sign-in") return undefined
         // Строго `true`: бібліотека на прив'язці перевіряє адресу провайдера
         // лише на істинність, а мапер Google передає `email_verified` як є —
         // рядок "false" пройшов би (спека маршруту на postgres §6)
         const unverified = user.emailVerified !== true
         if (source.action === "create-user")
-          return unverified ? { error: "email_not_verified" } : undefined
-        if (source.action === "link-account" && unverified)
+          return unverified
+            ? {
+                error: "email_not_verified",
+                errorDescription:
+                  "The email is not verified, so no user was created. A new user needs a verified email (emailVerified === true); verify the email with the provider, or use a sign-in method that verifies it. (email_not_verified)",
+              }
+            : undefined
+        if (source.action !== "link-account") {
+          // Нова дія бібліотеки — помилка типу тут, а до неї — відмова
+          const unknown: never = source.action
+          return {
+            error: "auth_action_unknown",
+            errorDescription: `The sign-in guard does not know the action "${String(unknown)}", so it is refused. Every action needs its own rule; add one to validateUserInfo in src/server/auth.ts. (auth_action_unknown)`,
+          }
+        }
+        if (unverified)
           return {
             error: "email_not_verified",
             errorDescription:
               "The provider did not report the email as verified. Implicit linking needs a verified email (emailVerified === true) on both sides; verify the email with the provider, or sign in with the account that is already linked. (email_not_verified)",
           }
         const providerId = source.oauth?.providerId
-        if (source.action !== "link-account" || providerId === undefined)
-          return undefined
-        // `link-account` завжди несе id наявного користувача; без нього
-        // перевірити нічого — відмова (виняток бібліотека робить `403`)
-        if (user.id === undefined)
-          throw new Error("link-account without a user id")
+        // Без провайдера другий обліковий запис не перевірити: так прив'язують
+        // лише плагіни SSO, яких шаблон не має
+        if (!providerId)
+          return {
+            error: "link_provider_missing",
+            errorDescription:
+              "The account link names no OAuth provider, so it is refused. The guard compares providers to keep one account per provider; link through an OAuth provider, or add a rule for this method to validateUserInfo in src/server/auth.ts. (link_provider_missing)",
+          }
+        // `link-account` завжди несе id наявного користувача
+        if (!user.id)
+          return {
+            error: "link_user_missing",
+            errorDescription:
+              "The account link names no user, so it is refused. The guard reads the accounts of the user by id; pass the id of the existing user as user.id. (link_user_missing)",
+          }
         const accounts = await ctx.context.internalAdapter.findAccounts(user.id)
         if (!accounts.some((account) => account.providerId === providerId))
           return undefined
@@ -302,7 +328,7 @@ export function createVerifySession(getSession: GetSession) {
     if (session === null) return null
     return {
       sub: session.user.id.toLowerCase(),
-      // Завжди булеве: профіль з `anonymousClaim` вимагає claim у запиті
+      // Завжди булеве: сесію без claim анонімності сервер відмовляє
       is_anonymous: session.user.isAnonymous === true,
     }
   }

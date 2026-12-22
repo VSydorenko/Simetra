@@ -1,5 +1,6 @@
 import {
   COMMAND_CORE_ERRORS,
+  operationFactsOf,
   runtimeObjectSchema,
   type CommandError,
   type RuntimeCatalog,
@@ -84,7 +85,6 @@ const catalog: RuntimeCatalog = {
   platformVersion: "0.0.0-test",
   snapshotHash: "hash",
   scopeKinds: false,
-  provider: "supabase",
   objects: [object, mirror],
 }
 
@@ -993,6 +993,7 @@ describe("mapDatabaseError of posting", () => {
       table: { schema: "public", name: "doc_lines" },
     })),
     operations,
+    operationFacts: operationFactsOf(operations),
     kernelHash: kernelHashOf(operations),
   })
   const DOC = { kind: "Document" as const, name: "Doc" }

@@ -12,10 +12,7 @@ const OTHER = "00000000-0000-4000-8000-0000000000b2"
 const PIN = "00000000-0000-4000-8000-0000000000c3"
 const HASH = "a".repeat(64)
 
-async function actorOf(
-  work: () => void,
-  anonymousClaim: string | null = "is_anonymous"
-) {
+async function actorOf(work: () => void, anonymousClaim = "is_anonymous") {
   const sink = fullSink()
   await inCall(sink, async () => work(), {
     method: "run",
@@ -78,15 +75,6 @@ describe("actor of runtime.call", () => {
       kind: "human",
       userId: USER,
     })
-  })
-
-  it("a provider without anonymous sessions reads is_anonymous as human", async () => {
-    expect(
-      await actorOf(
-        () => claimsText({ sub: USER, is_anonymous: true }, "schema"),
-        null
-      )
-    ).toEqual({ kind: "human", userId: USER })
   })
 
   it("concurrent calls with different sub each get their own actor", async () => {

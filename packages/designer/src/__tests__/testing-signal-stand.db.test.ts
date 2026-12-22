@@ -18,7 +18,6 @@ import {
   profileLayer,
   runTag,
   tenantSelfService,
-  testProvider,
 } from "../../../simetra/test/support"
 import {
   nodeExec,
@@ -125,7 +124,7 @@ const ATTEMPT_LABEL = "simetra-test-attempt"
  * (`runContainerLabels` дає аргументи `--label k=v`), і мітка спроби.
  */
 function standLabels(attempt: string): Record<string, string> {
-  const args = runContainerLabels(runTag(), testProvider())
+  const args = runContainerLabels(runTag())
   const labels: Record<string, string> = { [ATTEMPT_LABEL]: attempt }
   for (let i = 1; i < args.length; i += 2) {
     const [key, value] = args[i]!.split("=", 2) as [string, string]
@@ -214,7 +213,7 @@ describe("startSignalStand", () => {
         )
         const [container] = await attemptContainers(attempt)
         // Сторож стека бачить стенд за парою міток прогону й стека
-        expect(await runContainers(testProvider(), nodeExec)).toContainEqual({
+        expect(await runContainers(nodeExec)).toContainEqual({
           name: container,
           tag: runTag(),
         })

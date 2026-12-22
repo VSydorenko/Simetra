@@ -697,7 +697,7 @@ describe("messages catalog", () => {
         localize(
           diagnostic("sql.definer-reads-rls", "a.sql", "", {
             object: "public.rpc",
-            roles: "PUBLIC, authenticated",
+            roles: "PUBLIC, simetra_user",
             line: 3,
             ...params,
           }),
@@ -708,7 +708,7 @@ describe("messages catalog", () => {
       )
       rendered.forEach(({ message }, i) => {
         expect(message).toContain("public.rpc")
-        expect(message).toContain("PUBLIC, authenticated")
+        expect(message).toContain("PUBLIC, simetra_user")
         const tables = String(reads[i % reads.length]!.tables)
         if (tables !== "") expect(message).toContain(tables)
       })
@@ -721,12 +721,12 @@ describe("messages catalog", () => {
       object: "public.rpc",
       form: "function",
       tables: "public.task",
-      roles: "PUBLIC, authenticated, anon",
+      roles: "PUBLIC, simetra_user, simetra_anon",
       line: 1,
     })
     expect(warning.severity).toBe("warning")
     expect(warning.message).toBe(
-      "Function public.rpc at line 1 runs as its owner (SECURITY DEFINER), PUBLIC, authenticated, anon may have EXECUTE on it, and it reads tables under row-level security past the caller's rights: public.task"
+      "Function public.rpc at line 1 runs as its owner (SECURITY DEFINER), PUBLIC, simetra_user, simetra_anon may have EXECUTE on it, and it reads tables under row-level security past the caller's rights: public.task"
     )
   })
 
@@ -1039,7 +1039,7 @@ describe("messages catalog", () => {
 
   it("sql.generated-grant names the object and points to fix", () => {
     const d = diagnostic("sql.generated-grant", "sql/public/g.sql", "", {
-      identity: "grant:grant:function:public.my_orgs():anon:execute",
+      identity: "grant:grant:function:public.my_orgs():simetra_anon:execute",
       line: 1,
       object: "public.my_orgs()",
     })
@@ -1091,16 +1091,16 @@ describe("messages catalog", () => {
     "sql.kind-table-verbatim names the identity source for a $form on it",
     ({ form, en, uk }) => {
       const d = diagnostic("sql.kind-table-verbatim", "sql/public/x.sql", "", {
-        identity: `${form}:auth.users.p`,
-        table: "auth.users",
+        identity: `${form}:better_auth."user".p`,
+        table: "better_auth.user",
         form,
         line: 3,
       })
       expect(d.message).toBe(
-        `${en} ${form}:auth.users.p at line 3 is on auth.users, the identity source of the database provider`
+        `${en} ${form}:better_auth."user".p at line 3 is on better_auth.user, the identity source of the database provider`
       )
       expect(localize(d, "uk").message).toBe(
-        `${uk} ${form}:auth.users.p у рядку 3 стоїть на auth.users — джерелі ідентичностей провайдера бази`
+        `${uk} ${form}:better_auth."user".p у рядку 3 стоїть на better_auth.user — джерелі ідентичностей провайдера бази`
       )
     }
   )
@@ -1110,7 +1110,7 @@ describe("messages catalog", () => {
       identity: "grant:identities:INSERT",
       table: "simetra.identities",
       form: "grant",
-      roles: "authenticated",
+      roles: "simetra_user",
       line: 1,
       unqualified: "yes",
     })
@@ -1122,7 +1122,7 @@ describe("messages catalog", () => {
       identity: "grant:x",
       table: "simetra.identities",
       form: "grant",
-      roles: "authenticated",
+      roles: "simetra_user",
       line: 1,
     })
     expect(q.message).not.toContain("no schema")
@@ -1435,17 +1435,17 @@ describe("messages catalog", () => {
   it("plan.provider-trigger-taken names the trigger and the provider table", () => {
     const d = diagnostic("plan.provider-trigger-taken", "", "", {
       trigger: "audit_x",
-      table: "auth.users",
+      table: "better_auth.user",
     })
     expect(d.message).toBe(
-      "Trigger audit_x on auth.users already exists and was not created by Simetra; the generated trigger would silently replace it"
+      "Trigger audit_x on better_auth.user already exists and was not created by Simetra; the generated trigger would silently replace it"
     )
     expect(d.hint).toBe(
       "No plan was written. Rename the existing trigger (ALTER TRIGGER … RENAME TO …): it keeps working under the new name. For a subscription, another physicalName also works."
     )
     const uk = localize(d, "uk")
     expect(uk.message).toBe(
-      "Тригер audit_x на auth.users уже є і створений не Simetra; згенерований тригер тихо замінив би його"
+      "Тригер audit_x на better_auth.user уже є і створений не Simetra; згенерований тригер тихо замінив би його"
     )
     expect(uk.hint).toBe(
       "План не записано. Перейменуйте наявний тригер (ALTER TRIGGER … RENAME TO …): він працюватиме далі під новим ім'ям. Підписці можна й дати інший physicalName."
@@ -1559,25 +1559,6 @@ describe("messages catalog", () => {
     for (const message of [d.message, localize(d, "uk").message]) {
       expect(message).not.toContain("0")
     }
-  })
-
-  it("plan.service-role-access-lost names the tables and keeps them CustomTable", () => {
-    const d = diagnostic("plan.service-role-access-lost", "", "", {
-      tables: "app.items, app.item_lines",
-    })
-    expect(d.message).toBe(
-      "Server code using the service key loses access to app.items, app.item_lines: after promotion the service role has no privileges on kind tables"
-    )
-    expect(d.hint).toBe(
-      "If server code reads or writes these tables with the service key, keep them CustomTable until platform commands (P4)."
-    )
-    const uk = localize(d, "uk")
-    expect(uk.message).toBe(
-      "Серверний код на сервісному ключі втрачає доступ до app.items, app.item_lines: після промоції сервісна роль не має привілеїв на таблицях виду"
-    )
-    expect(uk.hint).toBe(
-      "Якщо серверний код читає чи пише ці таблиці сервісним ключем, лишіть їх CustomTable до команд платформи (П4)."
-    )
   })
 
   it("sql.domain-check-not-allowed names the domain, the construct and the chain", () => {

@@ -115,7 +115,6 @@ export interface RegistryContext {
   readonly limits: CoreLimits
   readonly strict: boolean
   readonly filterCollator: Intl.Collator
-  readonly userCollator: Intl.Collator
   readonly log: (entry: CoreLogEntry) => void
   readonly ops: StoreOps
   readonly rowViews: RowViews

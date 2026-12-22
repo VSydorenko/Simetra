@@ -32,7 +32,6 @@ import {
   profileLayer,
   readQueryLayer,
   setLocalSetting,
-  testProvider,
 } from "../../../simetra/test/support"
 import {
   beforeStatement,
@@ -56,7 +55,7 @@ import {
 
 const GAUGE: MetadataRef = { kind: "Catalog", name: "Gauge" }
 const GAUGE_LOG: MetadataRef = { kind: "Catalog", name: "GaugeLog" }
-const REQUEST_ROLE = readRoleOf(testProvider())!
+const REQUEST_ROLE = readRoleOf()!
 
 interface Actor {
   org: string

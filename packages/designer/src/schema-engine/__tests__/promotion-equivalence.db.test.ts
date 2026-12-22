@@ -7,7 +7,6 @@ import {
 } from "simetra/schema"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
 import { inTarget, query } from "../../__tests__/support/db"
-import { testProvider } from "../../../../simetra/test/support"
 
 /**
  * SQL ключів канонічних імен (спека промоції §5) на справжній базі: копія
@@ -18,7 +17,7 @@ import { testProvider } from "../../../../simetra/test/support"
  */
 
 const engine = createPgDeltaEngine()
-const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+const scope: EngineScope = { schemas: ["app"] }
 const reader = createApplyDatabase({ readOnly: true })
 const writer = createApplyDatabase({ readOnly: false })
 

@@ -1,5 +1,5 @@
 import { promoteInput, type PromoteInput } from "simetra/compiler"
-import { PROVIDER_API_ROLES, type DatabaseProvider } from "simetra/model"
+import { PROVIDER_API_ROLES } from "simetra/model"
 import { metaFiles, project, uuid } from "../helpers"
 
 /**
@@ -20,11 +20,6 @@ export interface PromotionParts {
    * класифікує й значення за замовчуванням (`#default/isDeleted`).
    */
   fill?: boolean
-  /**
-   * Провайдер проєкту: від нього залежать роль API в модулі боргу й
-   * ідентичність його гранту. Типово `supabase`.
-   */
-  provider?: DatabaseProvider
 }
 
 export const COUNTERPARTY_ID = uuid(7001)
@@ -49,18 +44,18 @@ export const SHARED_SQL = "sql/app/counterparty_names.sql"
 export const CATALOG_FILE = "catalogs/Counterparty/Counterparty.meta.json"
 
 /** Ідентичності одиниць модуля `Counterparty` — ключі `conversions`. */
-export function counterpartyUnits(provider: DatabaseProvider = "supabase") {
+export function counterpartyUnits() {
   return {
     trigger: "trigger:app.counterparties.counterparty_touch",
     policy: "policy:app.counterparties.counterparties_read",
-    grant: `grant:grant:table:app.counterparties:${PROVIDER_API_ROLES[provider].user}:select`,
+    grant: `grant:grant:table:app.counterparties:${PROVIDER_API_ROLES.user}:select`,
   }
 }
 
 export const COUNTERPARTY_UNITS = counterpartyUnits()
 
-const counterpartyModule = (provider: DatabaseProvider) => {
-  const user = PROVIDER_API_ROLES[provider].user
+const counterpartyModule = () => {
+  const user = PROVIDER_API_ROLES.user
   return `CREATE FUNCTION app.counterparty_touch() RETURNS trigger LANGUAGE plpgsql VOLATILE AS $fn$
 BEGIN
   NEW.name := btrim(NEW.name);
@@ -194,21 +189,16 @@ function invoice() {
 
 /** Тека фікстури; усі частини типово ввімкнено. */
 export function promotionProject(o: PromotionParts = {}): Map<string, string> {
-  const {
-    module = true,
-    contacts = true,
-    invoice: withInvoice = true,
-    provider = "supabase",
-  } = o
+  const { module = true, contacts = true, invoice: withInvoice = true } = o
   return metaFiles({
-    "project.meta.json": project({ database: { provider } }),
+    "project.meta.json": project(),
     [COUNTERPARTY_FILE]: counterparty(),
     ...(module
       ? {
-          [COUNTERPARTY_SQL]: counterpartyModule(provider),
+          [COUNTERPARTY_SQL]: counterpartyModule(),
           [SHARED_SQL]: COUNTERPARTY_NAMES,
           "sql-debt.json": {
-            units: Object.values(counterpartyUnits(provider)).sort(),
+            units: Object.values(counterpartyUnits()).sort(),
           },
         }
       : {}),
@@ -228,8 +218,8 @@ export const CREATED_AT_FILL =
   "coalesce(created_at, '2000-01-01 00:00:00+00'::timestamptz)"
 
 export function counterpartyMapping(o: PromotionParts = {}): PromoteInput {
-  const { module = true, fill = true, provider = "supabase" } = o
-  const units = counterpartyUnits(provider)
+  const { module = true, fill = true } = o
+  const units = counterpartyUnits()
   return promoteInput.parse({
     target: { name: "Counterparty" },
     into: {

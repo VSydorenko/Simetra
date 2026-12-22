@@ -25,11 +25,10 @@ import { deploy, insert } from "./rights-seed"
  * дає `42501` чи пропускає) і прямого виклику функції (ключі ⊆ того, що
  * актор бачить у таблиці функції під RLS). Відмовлений варіант звіряє лише
  * свою причину й не розгортається; під мутацією судді він розгортається, і
- * оракул червоніє. Лише профіль postgres: механізм новий, профіль `supabase`
- * заморожений (ADR-0117).
+ * оракул червоніє.
  */
 
-const USER_ROLE = PROVIDER_API_ROLES.postgres.user
+const USER_ROLE = PROVIDER_API_ROLES.user
 const ACTOR = "(SELECT simetra.current_user_id())"
 const SHELL = `LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()}`
 
@@ -69,7 +68,7 @@ const MEMBERS = customTable("Members", {
 const files = (tables: Record<string, unknown>, sql: string) =>
   acceptDebt(
     metaFiles({
-      "project.meta.json": project({ database: { provider: "postgres" } }),
+      "project.meta.json": project(),
       "catalogs/Users/Users.meta.json": catalog("Users", {
         role: "users",
         scope: "none",

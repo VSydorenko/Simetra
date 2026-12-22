@@ -31,7 +31,6 @@
   },
   "exports": {
     "./testing": "./src/testing/index.ts",
-    "./accounts": "./src/accounts/index.ts",
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -82,10 +81,6 @@
       "./testing": {
         "types": "./dist/testing/index.d.ts",
         "import": "./dist/testing/index.js"
-      },
-      "./accounts": {
-        "types": "./dist/accounts/index.d.ts",
-        "import": "./dist/accounts/index.js"
       },
       "./package.json": "./package.json"
     }

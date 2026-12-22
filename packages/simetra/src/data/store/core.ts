@@ -5,10 +5,11 @@ import {
   READ_LIMIT_MAX,
   type CatalogEntry,
   type CatalogIndex,
+  fieldInfoOf,
+  filterCollator,
   type SignalTransport,
 } from "simetra/model"
 import type { DefectFlag } from "./defects"
-import { fieldInfoOf, filterCollator } from "./filter"
 import { keyId, pairId, type Epochs, type PairBarrier } from "./epoch"
 import { createObjectStore, rowOutdated } from "./object-store"
 import {
@@ -199,7 +200,7 @@ export interface CoreSession {
    * the liveness of the core the hooks read.
    */
   readonly signal: AbortSignal
-  /** A memoized handle; throws synchronously on a refused form (`data.unsupported-predicate`, `command.invalid`). */
+  /** A memoized handle; throws synchronously on a refused form (`DataError`, `command.invalid`). */
   view(spec: ViewSpec): ViewHandle
   /**
    * Holds the form until the first subscription or `ttlMs` (default
@@ -1204,6 +1205,9 @@ export function createCore(options: {
   // творця з'являється в `scopeSets` лише зі знімка після осідання, тож до
   // нього пари R не судяться; ключ — лише R, не вид скоупу.
   const rootExceptions = new Map<string, number>()
+  // Єдина перевірка винятку: її питають прохід, бар'єр, звуження й `can`.
+  const inRootWindow = (scope: string | null) =>
+    scope !== null && rootExceptions.has(scope)
 
   // Слухачі відповіді `can` (ядро даних «Кеш прав клієнта» «Обчислювач»):
   // сповіщення — поза `commit`, бо слухач host-а може читати й писати ядро.
@@ -1242,7 +1246,7 @@ export function createCore(options: {
     (object: ObjectName, scope: string | null): boolean => {
       const entry = objects.get(object)?.entry
       return (
-        !(scope !== null && rootExceptions.has(scope)) &&
+        !inRootWindow(scope) &&
         entry !== undefined &&
         entry.rights !== undefined &&
         !readAllowed(snapshot, { scope }, entry)
@@ -1252,7 +1256,7 @@ export function createCore(options: {
   const barrierOf = (state: RightsState): PairBarrier => ({
     appliedEpoch: state.appliedEpoch,
     denies: deniedBy(state.snapshot),
-    exempts: (scope) => scope !== null && rootExceptions.has(scope),
+    exempts: inRootWindow,
     guards: (object) => {
       const entry = objects.get(object)?.entry
       return entry?.rights !== undefined && entry.scopeColumn !== undefined
@@ -1361,11 +1365,23 @@ export function createCore(options: {
         return "failed"
       }
       rights = { ...current, rightsVersion }
-      // Підтвердження без заміни теж знімає виняток R: пари R судить той
-      // самий прохід, звужений до них, проти застосованого знімка.
+      // Підтвердження без заміни теж знімає виняток R, а це зміна множини
+      // заборонених пар: її судить той самий прохід, що й заміну. Епоха стану
+      // рухається разом з бар'єром: за нею ТЧ без відомого скоупу, яку бар'єр
+      // відкинув, перечитується (`putSection`). Бар'єр, а не надгробки пар:
+      // їх витісняє LRU, а гарантія прав на витіснюваному не тримається. Без
+      // зняття бар'єр стоїть, де стояв, інакше кожне підтвердження відкидало б
+      // читання в польоті.
       const lifted = liftRoots()
       if (lifted.size > 0) {
-        replaceRights(rights, rights, item, lifted)
+        const confirmed: RightsState = {
+          ...current,
+          appliedEpoch: session.epochs.next(),
+        }
+        rights = confirmed
+        if (!defects.has("rights-no-barrier"))
+          session.epochs.setBarrier(barrierOf(confirmed))
+        replaceRights(current, confirmed, item, lifted)
         notifyRights()
       }
       return "applied"
@@ -1399,7 +1415,7 @@ export function createCore(options: {
     const lifted = liftRoots()
     if (!defects.has("rights-no-barrier"))
       session.epochs.setBarrier(barrierOf(next))
-    replaceRights(current, next, item, undefined, lifted)
+    replaceRights(current, next, item, lifted)
     try {
       options.onRightsReplaced?.(current, next)
     } catch (error) {
@@ -1447,19 +1463,19 @@ export function createCore(options: {
     return lifted
   }
 
-  // Правило втрати доступу й звуження на заміні знімка (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»):
+  // Правило втрати доступу й звуження на кожній зміні прав (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»):
   // прохід пар сховища одним `commit`, потім перечитування звужених об'єктів.
   // Перший знімок порівняти нема з чим: звужені — об'єкти частин інших
-  // запитів, що стартували до нього. `only` — прохід, звужений до пар
-  // знятих винятків R, на підтвердженні `known`: знімок той самий, тож ні
-  // рядків ТЧ без скоупу, ні звуження, ні відкритих пар; бар'єр — надгробок
-  // заборонених пар R з епохою зняття.
+  // запитів, що стартували до нього. Зняття винятку R на підтвердженні
+  // `known` — той самий прохід з тим самим знімком: зріз фактів не змінився й
+  // пар не відкрито, тож звуження дістають лише пари R з `lifted`, а
+  // заборонені пари й ТЧ без відомого скоупу судяться всі — читання з репліки,
+  // що відстає в правах, могло занести їх і поза R.
   function replaceRights(
     prev: RightsState | undefined,
     next: RightsState,
     item: CoreReadItem,
-    only?: ReadonlySet<string>,
-    lifted: ReadonlySet<string> = new Set()
+    lifted: ReadonlySet<string>
   ) {
     rightsPassListener?.()
     const denied = deniedBy(next.snapshot)
@@ -1472,13 +1488,10 @@ export function createCore(options: {
         ? []
         : deniedPairs(
             writerContext,
-            only !== undefined
-              ? (object, scope) =>
-                  scope !== null && only.has(scope) && denied(object, scope)
-              : deniedBefore === undefined
-                ? denied
-                : (object, scope) =>
-                    denied(object, scope) && !deniedBefore(object, scope)
+            deniedBefore === undefined
+              ? denied
+              : (object, scope) =>
+                  denied(object, scope) && !deniedBefore(object, scope)
           )
     // Дефект самотесту: прохід прибирає кожну пару об'єкта, що втратив хоч одну.
     const judged = defects.has("rights-pass-purges-allowed")
@@ -1491,12 +1504,12 @@ export function createCore(options: {
     )
     // Рядки ТЧ власників з невідомим скоупом (без шапки в сховищі чи з
     // шапкою іншої версії чи епохи версій, ніж ТЧ) не судяться за парою: їх
-    // прибирає кожна заміна, чий знімок забороняє хоч одну пару об'єкта, — як
+    // прибирає кожен прохід, чий знімок забороняє хоч одну пару об'єкта, — як
     // прохід прибирає рядки шапки кожної забороненої пари, а не лише щойно
     // втраченої; повертає наступне читання. На причинність сервера (читання
     // після знімка судила RLS) правило не покладається: репліка могла
     // відставати в правах.
-    const headerless = (only !== undefined ? [] : denying).flatMap((o) =>
+    const headerless = denying.flatMap((o) =>
       o.sections
         .owners()
         .filter((owner) =>
@@ -1513,31 +1526,27 @@ export function createCore(options: {
     // перечитування під RLS); перший знімок — об'єкти читань, що пройшли до
     // нього іншим запитом; зняття винятку R (заміною чи `known`) — пари R
     // інших об'єктів, бо звуження у вікні їх минало.
-    const liftedR = only ?? lifted
-    // На `known` знімок не змінився: епоха звуження — епоха зняття.
-    const at = only !== undefined ? session.epochs.next() : next.appliedEpoch
+    const at = next.appliedEpoch
     const whole =
-      only !== undefined
-        ? []
-        : prev === undefined
-          ? [...beforeFirst].flatMap((name) => {
-              const o = objects.get(name)
-              return o === undefined || o.entry.rights === undefined ? [] : [o]
-            })
-          : [...objects.values()].filter(
-              (o) =>
-                o.entry.rights !== undefined &&
-                !sameFacts(
-                  rightsFactsOf(prev.snapshot, o.entry),
-                  rightsFactsOf(next.snapshot, o.entry)
-                )
-            )
+      prev === undefined
+        ? [...beforeFirst].flatMap((name) => {
+            const o = objects.get(name)
+            return o === undefined || o.entry.rights === undefined ? [] : [o]
+          })
+        : [...objects.values()].filter(
+            (o) =>
+              o.entry.rights !== undefined &&
+              !sameFacts(
+                rightsFactsOf(prev.snapshot, o.entry),
+                rightsFactsOf(next.snapshot, o.entry)
+              )
+          )
     const snapshots =
       prev === undefined ? [next.snapshot] : [prev.snapshot, next.snapshot]
-    // Скоупи R, які зняла ця заміна й новий знімок дозволяє: їхні читання
+    // Скоупи R, які зняв цей прохід і знімок дозволяє: їхні читання
     // у вікні теж у польоті.
     const allowedR = (o: ObjectState) =>
-      [...liftedR].filter((r) => !denied(o.name, r))
+      [...lifted].filter((r) => !denied(o.name, r))
     const narrowed: Narrowed[] = whole.map((o) => ({
       o,
       scopes:
@@ -1545,7 +1554,7 @@ export function createCore(options: {
           ? [null]
           : [...new Set([...kindScopes(o, snapshots), ...allowedR(o)])],
     }))
-    if (liftedR.size > 0)
+    if (lifted.size > 0)
       for (const o of objects.values()) {
         if (o.entry.rights === undefined || o.entry.scopeColumn === undefined)
           continue
@@ -1554,7 +1563,7 @@ export function createCore(options: {
         // прохід пар (`judged`), старше читання не пише бар'єр знімка чи
         // `buryPair`, а прохід звуження лише будив би тримачів зайвим запитом.
         const scopes = allowedR(o)
-        if (scopes.length > 0) narrowed.push({ o, only: liftedR, scopes })
+        if (scopes.length > 0) narrowed.push({ o, only: lifted, scopes })
       }
     buryNarrowed(narrowed, at)
     const loads: Subset[] = []
@@ -1588,18 +1597,6 @@ export function createCore(options: {
     // Незавантажений тримач: перше завантаження в польоті перезапускається
     // (П12), бо його відповідь відкине надгробок пари.
     if (loads.length > 0) invalidateLoads(loads, at)
-    if (only !== undefined) {
-      // Бар'єр зняття на `known`: знімок не змінився, тож `appliedEpoch` стану
-      // прав не рухається, а бар'єр того самого знімка стає з епохою зняття —
-      // читання, що стартувало у вікні винятку, пар R, які знімок забороняє,
-      // не запише, хоч пара й не мала збережених рядків. Бар'єр, а не
-      // надгробок пари: надгробок витісняє LRU (`tombstonesMax`), а гарантія
-      // прав не тримається на витіснюваному. Інших пар він не звужує: знімок
-      // той самий, тож читання у вікні вже судила RLS тих самих прав.
-      if (!defects.has("rights-no-barrier"))
-        session.epochs.setBarrier(barrierOf({ ...next, appliedEpoch: at }))
-      return
-    }
     if (prev === undefined) {
       firstRights = {
         appliedEpoch: next.appliedEpoch,
@@ -1650,7 +1647,7 @@ export function createCore(options: {
   function buryNarrowed(narrowed: readonly Narrowed[], at: number) {
     for (const { o, scopes } of narrowed)
       for (const scope of scopes) {
-        if (scope !== null && rootExceptions.has(scope)) continue
+        if (inRootWindow(scope)) continue
         session.epochs.bury(pairId(o.name, scope), at)
       }
   }
@@ -1694,7 +1691,7 @@ export function createCore(options: {
     const taken = (scope: string | null | "unknown" | undefined) =>
       scope === undefined
         ? true
-        : scope !== null && scope !== "unknown" && rootExceptions.has(scope)
+        : scope !== "unknown" && inRootWindow(scope)
           ? false
           : only === undefined ||
             (scope !== null && scope !== "unknown" && only.has(scope))
@@ -1888,8 +1885,6 @@ export function createCore(options: {
     limits,
     strict: options.strict ?? false,
     filterCollator: collator,
-    // Порядок `full` — мовою користувача (`client-data.md` «Сесія й рантайм», «Предикати»).
-    userCollator: new Intl.Collator(),
     log,
     ops,
     rowViews,
@@ -2824,7 +2819,6 @@ export function createCore(options: {
       rights: () => rights,
       tabHidden: () => gate.tabHidden(),
       commit: (fn, token) => core.commit(fn, token),
-      filterCollator: collator,
       joinWave,
       // Приймач кличе поза `commit` (колбеки транспорту), тож сповіщення —
       // одразу: вимога поновила бюджет читання прав.
@@ -3428,7 +3422,7 @@ export function createCore(options: {
         action,
         entry,
         canOptions,
-        (s) => rootExceptions.has(s)
+        inRootWindow
       )
       if (judged !== "snapshot")
         return judged === "server"

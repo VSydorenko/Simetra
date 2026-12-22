@@ -1,11 +1,7 @@
 import { buildFactBase, encodeId, type StableId } from "@supabase/pg-delta"
 import { beforeAll, describe, expect, it } from "vitest"
 import { loadSqlParser, type SqlParser } from "simetra/compiler"
-import {
-  PROVIDER_OWNER_ROLES,
-  type DatabaseProvider,
-  type FunctionVolatility,
-} from "simetra/model"
+import { PROVIDER_OWNER_ROLES, type FunctionVolatility } from "simetra/model"
 import { mapModel } from "../pg-delta/map-model"
 
 let parse: SqlParser
@@ -17,10 +13,7 @@ const schema: StableId = { kind: "schema", name: "app" }
 const fn: StableId = { kind: "function", schema: "app", name: "f", args: [] }
 
 /** Одна функція без волатильності в тексті — як її друкує `pg_get_functiondef`. */
-function mapped(
-  volatility: ReadonlyMap<string, FunctionVolatility>,
-  provider: DatabaseProvider = "supabase"
-) {
+function mapped(volatility: ReadonlyMap<string, FunctionVolatility>) {
   const view = buildFactBase(
     [
       { id: schema, payload: {} },
@@ -35,10 +28,9 @@ function mapped(
     []
   )
   return mapModel(view, {
-    provider,
     produced: new Map(),
     parse,
-    defaults: { owner: "postgres", entries: [] },
+    defaults: { owner: "simetra_owner", entries: [] },
     extensionComments: new Map(),
     volatility,
   })
@@ -69,29 +61,22 @@ describe("function volatility in the catalog model", () => {
 describe("provider preset of the public schema grants", () => {
   // Схема `public` без жодного ACL-факту: усе, що пресет провайдера дає
   // `public`, відкликане, і мапер називає саме отримувачів пресету
-  const revokes = (provider: DatabaseProvider) => {
+  const revokes = () => {
     const view = buildFactBase(
       [{ id: { kind: "schema", name: "public" }, payload: {} }],
       []
     )
     return mapModel(view, {
-      provider,
       produced: new Map(),
       parse,
-      defaults: { owner: "postgres", entries: [] },
+      defaults: { owner: "simetra_owner", entries: [] },
       extensionComments: new Map(),
       volatility: new Map(),
     }).model.units.map((u) => u.sql)
   }
 
-  it("supabase revokes its five preset grantees", () => {
-    expect(revokes("supabase")).toHaveLength(5)
-  })
-
-  it("postgres revokes only PUBLIC", () => {
-    expect(revokes("postgres")).toEqual([
-      "REVOKE USAGE ON SCHEMA public FROM PUBLIC",
-    ])
+  it("revokes only PUBLIC", () => {
+    expect(revokes()).toEqual(["REVOKE USAGE ON SCHEMA public FROM PUBLIC"])
   })
 })
 
@@ -99,7 +84,7 @@ describe("the owner edge to the session role", () => {
   const table: StableId = { kind: "table", schema: "app", name: "doc" }
   // Ребро `owner` у виді двигуна — як його лишає проєкція: на postgres
   // типового власника немає, тож ребро до ролі сесії доходить до мапера
-  const ownerIssues = (provider: DatabaseProvider, owner: string) => {
+  const ownerIssues = (owner: string) => {
     const role: StableId = { kind: "role", name: owner }
     const view = buildFactBase(
       [
@@ -110,32 +95,25 @@ describe("the owner edge to the session role", () => {
       [{ from: table, to: role, kind: "owner" }]
     )
     return mapModel(view, {
-      provider,
       produced: new Map(),
       parse,
-      defaults: { owner: PROVIDER_OWNER_ROLES[provider], entries: [] },
+      defaults: { owner: PROVIDER_OWNER_ROLES, entries: [] },
       extensionComments: new Map(),
       volatility: new Map(),
     }).issues.filter((i) => i.property === "owner")
   }
 
-  it.each(["postgres", "supabase"] as const)(
-    "%s: an object owned by the session role raises no issue",
-    (provider) => {
-      expect(ownerIssues(provider, PROVIDER_OWNER_ROLES[provider])).toEqual([])
-    }
-  )
+  it("an object owned by the session role raises no issue", () => {
+    expect(ownerIssues(PROVIDER_OWNER_ROLES)).toEqual([])
+  })
 
-  it.each(["postgres", "supabase"] as const)(
-    "%s: an owner other than the session role is unrepresentable by name",
-    (provider) => {
-      expect(ownerIssues(provider, "app_admin")).toEqual([
-        {
-          object: table,
-          property: "owner",
-          detail: "owner role:app_admin is not the default owner",
-        },
-      ])
-    }
-  )
+  it("an owner other than the session role is unrepresentable by name", () => {
+    expect(ownerIssues("app_admin")).toEqual([
+      {
+        object: table,
+        property: "owner",
+        detail: "owner role:app_admin is not the default owner",
+      },
+    ])
+  })
 })

@@ -14,16 +14,16 @@ import {
 import { generateSignalsKeys } from "../scripts/signals-keys.mjs"
 
 describe("dev stack environment", () => {
-  it("names the login roles like the postgres profile of T0", () => {
+  it("names the login roles like T0", () => {
     expect(LOGIN_ROLES).toEqual({
-      owner: PROVIDER_OWNER_ROLES.postgres,
-      auth: PROVIDER_LOGIN_ROLES.postgres[0],
+      owner: PROVIDER_OWNER_ROLES,
+      auth: PROVIDER_LOGIN_ROLES[0],
       runtime: PLATFORM_LOGIN_ROLES.runtime,
       signals: PLATFORM_LOGIN_ROLES.signals,
     })
   })
 
-  it("names the login roles of the postgres profile and keeps passwords out of argv-sized DSN hazards", async () => {
+  it("names the login roles and keeps passwords out of argv-sized DSN hazards", async () => {
     const env = await devEnvironment({
       port: 54555,
       passwords: { owner: "aa", auth: "bb", runtime: "cc", signals: "dd" },
@@ -70,9 +70,9 @@ describe("dev stack environment", () => {
     expect(JSON.parse(quoted.slice(1, -1))).toHaveLength(1)
   })
 
-  it("marks postgres as the development database after the stack is up", () => {
+  it("marks postgres as the development database after the stack is up", async () => {
     const calls: { args: string[]; input?: string }[] = []
-    startStack(
+    await startStack(
       (args: string[], o: { input?: string } = {}) => {
         calls.push({
           args,

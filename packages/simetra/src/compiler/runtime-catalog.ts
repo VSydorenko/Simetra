@@ -7,6 +7,7 @@ import {
   effectiveMaxBytes,
   effectiveSaveMode,
   isObjectTable,
+  operationFactsOf,
   quoteIdent,
   type LocalizedString,
   type MetadataRef,
@@ -22,7 +23,6 @@ import {
   type RuntimeConstraint,
   type RuntimeObject,
   type RuntimeRegister,
-  type RuntimeOperationTarget,
   type RuntimeRootCreate,
   type RuntimeSection,
   type ObjectTable,
@@ -188,8 +188,7 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
     format: 1,
     platformVersion: PLATFORM_VERSION,
     snapshotHash: model.hash,
-    provider: model.project.database.provider,
-    ...(hasRightsFunctions(model.contracts, model.project.database.provider)
+    ...(hasRightsFunctions(model.contracts)
       ? { rightsSnapshot: true as const, ...adoptedFactsOf(model) }
       : {}),
     ...(model.project.selfSignUp ? { selfSignUp: true as const } : {}),
@@ -734,6 +733,7 @@ function runtimeObject(
     ...(operations.create?.root === undefined
       ? {}
       : { rootCreate: true as const }),
+    operationFacts: operationFactsOf(operations),
     kernelHash: kernelHashOf(operations),
     operations,
     constraints: constraints(table, facts, numbering),
@@ -763,7 +763,7 @@ function rightsOf(
   facts: Facts
 ): Pick<RuntimeObject, "rights"> {
   const { model } = facts
-  const { contracts, objects, project } = model
+  const { contracts, objects } = model
   const contract = contracts.rights.find((r) => r.objectId === objectId)
   if (contract === undefined) return {}
   const main = command.table
@@ -834,12 +834,7 @@ function rightsOf(
               carrier: carrierOf(contract.binding.carrier),
             },
           }),
-      readBoundary: [
-        ...readBoundaries(
-          access,
-          hasVisibleUsers(contracts, project.database.provider)
-        ),
-      ],
+      readBoundary: [...readBoundaries(access, hasVisibleUsers(contracts))],
       ...(contract.root === true
         ? {
             root:
@@ -874,10 +869,7 @@ function operationsOf(
   model: CompiledModel
 ): NonNullable<RuntimeObject["operations"]> {
   const { actions, functions } = contract
-  const target = (
-    fn: QualifiedName,
-    context: string
-  ): RuntimeOperationTarget => ({
+  const target = <C extends string>(fn: QualifiedName, context: C) => ({
     function: { schema: fn.schema, name: fn.name },
     context,
   })
@@ -1078,6 +1070,7 @@ function attributes(
     if (value?.type === "PgEnum") {
       throw new Error(`internal: catalog field ${field.name} is a PgEnum`)
     }
+    const copy = field.columns.some((c) => copies?.has(c) === true)
     const insert = field.columns.every((c) => keys.insert.has(c))
     const update = field.columns.every((c) => keys.update.has(c))
     const enumValues =
@@ -1116,6 +1109,7 @@ function attributes(
         ? refOf(table, column.name, facts)
         : undefined
     return {
+      ...(field.elementId === undefined ? {} : { id: field.elementId }),
       name: field.name,
       column: column.name,
       pgType: column.type,
@@ -1142,8 +1136,10 @@ function attributes(
       insert,
       update,
       ...(field.generated ? { generated: true as const } : {}),
-      ...(field.columns.some((c) => copies?.has(c) === true)
-        ? { copy: true as const }
+      ...(copy ? { copy: true as const } : {}),
+      // Носій скоупу й копію прав веде платформа: людині їх не показують.
+      ...(copy || field.scopeKindId !== undefined
+        ? { service: true as const }
         : {}),
       ...(enumValues === undefined ? {} : { enumValues }),
       ...(field.columns.length === 2

@@ -1,5 +1,5 @@
 import type { RuleCode, Severity } from "simetra/compiler"
-import type { CatalogModel, DatabaseProvider } from "simetra/model"
+import type { CatalogModel } from "simetra/model"
 import type { ExecuteFacts } from "../reverse/execute-facts"
 
 /** Адреса бази; пул і його життя — справа адаптера. */
@@ -8,19 +8,15 @@ export interface DbConnection {
 }
 
 /**
- * Де будувати тінь. Без `shadowBase` тінь co-located із ціллю (платформна
- * спека §6.2): той самий кластер, ті самі ролі й розширення. `shadowBase` —
- * інший сервер тієї самої мажорної версії: адміністративна сесія з правом
- * `CREATE DATABASE`, якої в цілі може не бути.
+ * Де будувати тінь: завжди поруч із ціллю (платформна спека §6.2) — той самий
+ * кластер, ті самі ролі й розширення.
  */
 export interface ShadowOptions {
   target: DbConnection
-  shadowBase?: DbConnection
   /**
-   * Sealed template database on the shadow server to copy each shadow from.
-   * Defaults to the provider's template (`PROVIDER_SHADOW_TEMPLATES`); a
-   * provider without one builds the shadow from an empty database. Meant for
-   * tests that run against a template other than the stack's.
+   * Sealed template database to copy each shadow from. Defaults to
+   * `PROVIDER_SHADOW_TEMPLATES`. Meant for tests that run against a template
+   * other than the stack's.
    */
   shadowTemplate?: string
   /**
@@ -42,8 +38,6 @@ export interface ShadowOptions {
 export interface EngineScope {
   /** Схеми застосунку, якими порт керує цілком, зокрема їхні гранти й типові привілеї. */
   schemas: readonly string[]
-  /** Пресет «об'єкти застосунку в чужих схемах» (§6.9). */
-  provider: DatabaseProvider
 }
 
 /** Двигун і його версія: модель каталогу й план мають сенс лише разом із ними. */
@@ -230,8 +224,7 @@ export interface SchemaEngine {
     o?: { optionsFrom?: EngineCatalog }
   ): EnginePlan
   /**
-   * Створює тінь поруч із `target` (або на `shadowBase` тієї самої мажорної
-   * версії — розбіжність є винятком, не результатом), засіває її базовим станом провайдера й
+   * Створює тінь поруч із `target`, засіває її базовим станом провайдера й
    * завантажує `desiredSql`; `plan` у колбеку — «ціль → тінь».
    * Діагностики двигуна щодо завантаження, цілі й плану (зокрема
    * `unmodeled_drift`: оператор плану впаде на цілі) — у результаті.
@@ -248,8 +241,8 @@ export interface SchemaEngine {
     fn: (shadow: DbConnection, plan: EnginePlan) => Promise<T>
   ): Promise<ShadowOutcome<T>>
   /**
-   * Жертовна копія поточного стану цілі в межі: друга co-located тінь (або на
-   * shadowBase), засіяна базовим станом провайдера; стан цілі відтворено
+   * Жертовна копія поточного стану цілі в межі: друга тінь поруч із
+   * нею, засіяна базовим станом провайдера; стан цілі відтворено
    * планом двигуна. Точність копії перевіряє викликач. Тінь прибирається завжди.
    */
   withTargetClone<T>(

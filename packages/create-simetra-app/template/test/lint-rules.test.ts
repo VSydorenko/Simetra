@@ -21,7 +21,7 @@ beforeAll(async () => {
 type Group =
   "imports" | "syntax" | "console" | "outside" | "driver" | "server" | "testing"
 const RULES: Record<Group, string> = {
-  imports: "@typescript-eslint/no-restricted-imports",
+  imports: "template/import-grants",
   syntax: "no-restricted-syntax",
   console: "no-console",
   outside: "template/no-outside-import",
@@ -209,13 +209,13 @@ describe("consumer lint", () => {
 
   it("applies the S3 grant to dynamic import() too", async () => {
     await expectRefused(
-      "syntax",
+      "imports",
       "src/server/data-fn.ts",
       'export const load = () => import("@aws-sdk/client-s3")\n',
       "src/server/s3-store.ts"
     )
     await expectAllowed(
-      "syntax",
+      "imports",
       "src/server/s3-store.ts",
       'export const load = () => import("@aws-sdk/client-s3")\n'
     )
@@ -272,6 +272,19 @@ describe("consumer lint", () => {
     await expectAllowed("testing", "test/x.test.ts", use("simetra/model"))
   })
 
+  it("refuses import() of the oracle package in src, test and scripts", async () => {
+    for (const file of ["src/routes/x.tsx", "test/x.test.ts", "scripts/x.mjs"])
+      for (const specifier of [TEST_HOST, `${TEST_HOST}/oracle`]) {
+        const code = `export const m = () => import("${specifier}")`
+        const messages = await reported(code, file)
+        expect(
+          messages.map((m) => m.ruleId),
+          `${file}: ${code}`
+        ).toEqual(["template/import-grants"])
+        expect(messages[0]?.message).toContain("template.oracle-package")
+      }
+  })
+
   it("keeps the designer testing entry out of src, every extension and grant included", async () => {
     // Спека тестового входу §4, п. 2: тести споживача імпортують вхід, production-код
     // — ніколи; `allowJs` пускає в `src/` і не-TS файли
@@ -283,10 +296,10 @@ describe("consumer lint", () => {
       "src/server/runtime.ts",
     ]) {
       await expectRefused("imports", file, use(entry), "testing entry")
-      await expectRefused("syntax", file, dynamic, "testing entry")
+      await expectRefused("imports", file, dynamic, "testing entry")
     }
     await expectAllowed("imports", "test/x.test.ts", use(entry))
-    await expectAllowed("syntax", "test/x.test.ts", dynamic)
+    await expectAllowed("imports", "test/x.test.ts", dynamic)
   })
 
   it("lets only the named points import #instrument", async () => {
@@ -334,7 +347,7 @@ describe("consumer lint", () => {
       ["src/server/auth.ts", "../../scripts/dev-user.mjs", "Scripts"],
     ]
     for (const [file, specifier, text] of cases)
-      await expectRefused("syntax", file, dynamic(specifier), text)
+      await expectRefused("imports", file, dynamic(specifier), text)
     for (const [file, specifier, group] of [
       ["src/routes/x.tsx", "pg", "driver"],
       ["src/server/data-fn.ts", "postgres", "driver"],
@@ -347,7 +360,7 @@ describe("consumer lint", () => {
     await expectAllowed("driver", "src/server/runtime.ts", dynamic("pg"))
     await expectAllowed("server", "src/server/x.ts", dynamic("simetra/server"))
     await expectAllowed(
-      "syntax",
+      "imports",
       "src/router.tsx",
       dynamic("./server/ssr-transport")
     )
@@ -460,6 +473,37 @@ describe("consumer lint", () => {
       await expectRefused("outside", file, code, "template.outside-import")
   })
 
+  it("lets only run-process.mjs start processes and keeps the platform packages out of scripts", async () => {
+    const codes = async (code: string, file: string) =>
+      (await reported(code, file))
+        .filter((m) => m.ruleId === RULES.imports)
+        .map((m) => /\((template\.[a-z-]+)\)\.$/.exec(m.message)?.[1])
+    const process = ["template.child-process"]
+    const platform = ["template.script-platform-import"]
+    const table: [string, string, string[]][] = [
+      ["scripts/x.mjs", "child_process", process],
+      ["scripts/x.mjs", "node:child_process", process],
+      ["src/server/x.ts", "node:child_process", process],
+      ["scripts/run-process.mjs", "node:child_process", []],
+      ["test/x.test.ts", "node:child_process", []],
+      ["scripts/x.mjs", "simetra", platform],
+      ["scripts/x.mjs", "simetra/model", platform],
+      ["scripts/x.mjs", "@simetrajs/designer", platform],
+      ["scripts/x.mjs", "@simetrajs/designer/any", platform],
+      ["scripts/run-process.mjs", "simetra/model", platform],
+      ["scripts/x.mjs", "simetra-extra", []],
+      ["scripts/x.mjs", "./simetra-bin.mjs", []],
+      ["test/x.test.ts", "simetra/model", []],
+      ["src/server/x.ts", "simetra/server", []],
+    ]
+    for (const [file, specifier, expected] of table)
+      for (const code of [
+        use(specifier),
+        `export const m = () => import("${specifier}")`,
+      ])
+        expect(await codes(code, file), `${file}: ${code}`).toEqual(expected)
+  }, 60_000)
+
   // Форми таблиці спеки моделі інтерфейсу §5.12 із пакета `simetra/eslint`
   it("reports every interface form once in a client file", async () => {
     const forms: [string, string][] = [
@@ -526,7 +570,8 @@ describe("consumer lint", () => {
       ["src/router.tsx", true, true],
       ["src/client.tsx", true, true],
       ["test/x.test.ts", false, false],
-      ["scripts/x.mjs", false, false],
+      // Платформа в скрипті — відмова таблиці `IMPORT_BANS`
+      ["scripts/x.mjs", false, true],
     ]
     const dynamic = (specifier: string) =>
       `export const m = () => import("${specifier}")`
@@ -538,12 +583,16 @@ describe("consumer lint", () => {
         ["pg import()", dynamic("pg"), driver],
         ["server", use("simetra/server"), server],
         ["server import()", dynamic("simetra/server"), server],
-        ["testing", use(TESTING_ENTRY), true],
       ]
       for (const [label, code, refused] of cases) {
         expected.push(`${file} ${label}: ${refused ? 1 : 0}`)
         actual.push(`${file} ${label}: ${(await reported(code, file)).length}`)
       }
+      // У скрипті тестовий вхід — ще й пакет платформи: дві заборони
+      expected.push(`${file} testing: ${file === "scripts/x.mjs" ? 2 : 1}`)
+      actual.push(
+        `${file} testing: ${(await reported(use(TESTING_ENTRY), file)).length}`
+      )
     }
     expect(actual).toEqual(expected)
   })

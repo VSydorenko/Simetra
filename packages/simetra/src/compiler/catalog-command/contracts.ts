@@ -16,6 +16,7 @@ import {
   postsMovements,
   type PhysicalSnapshot,
   type PhysicalTable,
+  type StandardAction,
   type StandardColumnDef,
   type ObjectTable,
 } from "simetra/model"
@@ -96,13 +97,13 @@ export interface CatalogCommandContract {
   }
   /** Дія контексту кожної функції чи гілки (спека П4 §6.6); немає — немає й гілки. */
   actions: {
-    create?: string
-    update: string
-    markDeletion?: string
-    delete?: string
-    publish?: string
-    unpublish?: string
-    createRoot?: string
+    create?: StandardAction
+    update: StandardAction
+    markDeletion?: StandardAction
+    delete?: StandardAction
+    publish?: StandardAction
+    unpublish?: StandardAction
+    createRoot?: StandardAction
   }
   /** Ключі `p_item` створення й зміни (спека П4 §6.6) — з гранту ролі команд. */
   createKeys: string[]
@@ -383,9 +384,10 @@ function actionsOf(
   rights: RightsContract,
   facts: { users: boolean; root: boolean; deletable: boolean }
 ): CatalogCommandContract["actions"] | undefined {
-  const present = new Set(rights.actions.map((a) => a.action))
+  const present = new Set<string>(rights.actions.map((a) => a.action))
   const admin = present.has("administerRights") ? "administerRights" : undefined
-  const pick = (action: string) => (present.has(action) ? action : admin)
+  const pick = (action: StandardAction) =>
+    present.has(action) ? action : admin
   const update = pick("update")
   if (update === undefined) return undefined
   const create = facts.users || facts.root ? undefined : pick("create")

@@ -1,8 +1,6 @@
 import {
   buildFactBase,
-  factMatches,
   flattenPolicy,
-  supabasePolicy,
   type Fact,
   type Policy,
   type Predicate,
@@ -13,10 +11,9 @@ import { describe, expect, it } from "vitest"
 import {
   PROVIDER_ASSUMED_SCHEMAS,
   PROVIDER_UNMANAGED_EXTENSIONS,
-  PROVIDER_SYSTEM_ROLES,
   PROVIDER_SURFACES,
 } from "simetra/schema"
-import { PROVIDER_SCHEMAS } from "simetra/model"
+import { PROVIDER_SCHEMAS, SUPABASE_NAMES } from "simetra/model"
 import { scopePolicy, scopeProfile } from "../pg-delta/policy"
 
 /**
@@ -48,32 +45,7 @@ function excludedExtensions(policy: Policy): Set<string> {
 }
 
 /**
- * Поверхня політик пресету: таблиці (`schema` + glob таблиці) і цілі схеми з
- * правила `supabase.user-policy-surface`, у формі `схема.glob`.
- */
-function policySurface(policy: Policy): Set<string> {
-  const rule = flattenPolicy(policy).filter.find(
-    (r) => r.audit?.reasonCode === "supabase.user-policy-surface"
-  )
-  if (rule === undefined || !("all" in rule.match)) return new Set()
-  const surfaces = rule.match.all.flatMap((m) => ("any" in m ? m.any : []))
-  return new Set(
-    surfaces.map((s) => {
-      if ("schema" in s) return `${list(s.schema).join()}.*`
-      if (!("all" in s)) return "?"
-      const schema = s.all.flatMap((m) => ("schema" in m ? list(m.schema) : []))
-      const table = s.all.flatMap((m) =>
-        "idField" in m && m.idField.field === "table"
-          ? list(m.idField.glob)
-          : []
-      )
-      return `${schema.join()}.${table.join()}`
-    })
-  )
-}
-
-/**
- * Схеми поверхні тригерів — правило включення тригерів пресету (Rule 3):
+ * Схеми поверхні тригерів — правило включення тригерів політики:
  * його схеми мінус схеми з виключенням таблиць (`not all [schema, idField]`,
  * черги `pgmq`), якого позитивний glob поверхні не виражає.
  */
@@ -96,103 +68,9 @@ function triggerSurfaceSchemas(policy: Policy): Set<string> {
   return new Set(schemas.filter((schema) => !carved.includes(schema)))
 }
 
-/** Ролі провайдера — правило «власник — системна роль». */
-function ownerRoles(policy: Policy): Set<string> {
-  return new Set(
-    flattenPolicy(policy).filter.flatMap((rule) =>
-      rule.action === "exclude" && "owner" in rule.match
-        ? list(rule.match.owner)
-        : []
-    )
-  )
-}
-
-describe("provider preset matches the pinned engine", () => {
-  it("provider schemas are the engine's assumed schemas", () => {
-    expect(new Set(PROVIDER_SCHEMAS.supabase)).toEqual(
-      new Set(flattenPolicy(supabasePolicy).assumedSchemas)
-    )
-  })
-
-  it("the census and the engine exclude the same provider extensions", () => {
-    // Двигун виключає об'єднання правила межі (перелік пресету) і правила
-    // свого пресету; перепис — лише перелік пресету
-    const scope = { schemas: ["app"], provider: "supabase" } as const
-    expect(excludedExtensions(scopePolicy(scope))).toEqual(
-      new Set(PROVIDER_UNMANAGED_EXTENSIONS.supabase)
-    )
-    for (const name of excludedExtensions(supabasePolicy))
-      expect(
-        PROVIDER_UNMANAGED_EXTENSIONS.supabase,
-        `engine preset excludes ${name}`
-      ).toContain(name)
-  })
-
-  it("surfaces match the engine preset", () => {
-    const policies = PROVIDER_SURFACES.supabase
-      .filter((s) => s.classes.includes("policy"))
-      .map((s) => `${s.schema}.${s.table}`)
-    expect(new Set(policies)).toEqual(policySurface(supabasePolicy))
-    expect(policies.length).toBeGreaterThan(0)
-  })
-
-  it("trigger surface matches the engine preset", () => {
-    const triggers = PROVIDER_SURFACES.supabase.filter((s) =>
-      s.classes.includes("trigger")
-    )
-    for (const surface of triggers) expect(surface.table).toBe("*")
-    expect(new Set(triggers.map((s) => s.schema))).toEqual(
-      triggerSurfaceSchemas(supabasePolicy)
-    )
-    expect(triggers.length).toBeGreaterThan(0)
-  })
-
-  it("extension list is not empty", () => {
-    // Порожній перелік робив би контракт вище тавтологічним
-    expect(PROVIDER_UNMANAGED_EXTENSIONS.supabase).toContain("pg_graphql")
-  })
-
-  it("provider roles are the engine's system roles", () => {
-    expect(new Set(PROVIDER_SYSTEM_ROLES.supabase)).toEqual(
-      ownerRoles(supabasePolicy)
-    )
-    expect(PROVIDER_SYSTEM_ROLES.supabase).toContain("authenticated")
-  })
-
-  it("default privileges declared for a provider system role are excluded, postgres ones are managed", () => {
-    // Відбиток типових привілеїв спирається на це правило пресету (6b):
-    // якби двигун звузив його, відбиток мовчки виключив би ADP, які двигун
-    // керує, і розбіжність пройшла б непоміченою
-    const policy = flattenPolicy(
-      scopePolicy({ schemas: ["app"], provider: "supabase" })
-    )
-    const fact = (role: string): Fact => ({
-      id: {
-        kind: "defaultPrivilege",
-        role,
-        schema: "app",
-        objtype: "r",
-        grantee: "anon",
-      },
-      payload: {},
-    })
-    const verdict = (role: string) => {
-      const f = fact(role)
-      const view = buildFactBase([f], [])
-      return (
-        policy.filter.find((rule) => factMatches(rule.match, f, view))
-          ?.action ?? "include"
-      )
-    }
-    expect(verdict("supabase_admin")).toBe("exclude")
-    expect(verdict("postgres")).toBe("include")
-  })
-})
-
 describe("postgres profile policy", () => {
   const scope = {
     schemas: ["app", "simetra"],
-    provider: "postgres",
   } as const
   const policy = scopePolicy(scope)
   const flat = flattenPolicy(policy)
@@ -200,7 +78,7 @@ describe("postgres profile policy", () => {
   it("assumes only better_auth and agent_oauth, which are provider schemas", () => {
     expect(flat.assumedSchemas).toEqual(["agent_oauth", "better_auth"])
     for (const schema of flat.assumedSchemas)
-      expect(PROVIDER_SCHEMAS.postgres).toContain(schema)
+      expect(PROVIDER_SCHEMAS).toContain(schema)
     // extensions та information_schema — провайдерні, але не припущені
     expect(flat.assumedSchemas).not.toContain("extensions")
     expect(flat.assumedSchemas).not.toContain("information_schema")
@@ -208,7 +86,7 @@ describe("postgres profile policy", () => {
 
   it("excludes the provider's unmanaged extensions", () => {
     expect(excludedExtensions(policy)).toEqual(
-      new Set(PROVIDER_UNMANAGED_EXTENSIONS.postgres)
+      new Set(PROVIDER_UNMANAGED_EXTENSIONS)
     )
   })
 
@@ -221,10 +99,11 @@ describe("postgres profile policy", () => {
     expect(flat.defaultOwner).toBeUndefined()
     const text = JSON.stringify(flat.filter)
     for (const name of [
-      ...PROVIDER_SYSTEM_ROLES.supabase,
-      ...PROVIDER_SCHEMAS.supabase.filter(
-        (s) => !PROVIDER_SCHEMAS.postgres.includes(s)
-      ),
+      ...SUPABASE_NAMES.apiRoles,
+      ...SUPABASE_NAMES.loginRoles,
+      "auth",
+      "realtime",
+      "storage",
     ])
       expect(text, `rules name ${name}`).not.toContain(`"${name}"`)
     const profile = scopeProfile(scope)
@@ -233,7 +112,7 @@ describe("postgres profile policy", () => {
   })
 
   it("trigger surface matches PROVIDER_SURFACES", () => {
-    const triggers = PROVIDER_SURFACES.postgres.filter((s) =>
+    const triggers = PROVIDER_SURFACES.filter((s) =>
       s.classes.includes("trigger")
     )
     const rule = flat.filter.find(
@@ -370,14 +249,11 @@ describe("postgres profile policy", () => {
 
 describe("PROVIDER_ASSUMED_SCHEMAS", () => {
   // Середовище тіні не дублює функцій у схемах, які засіває двигун: перелік
-  // мусить дорівнювати припущеним схемам політики межі кожного провайдера
-  it.each(["supabase", "postgres"] as const)(
-    "equals the assumed schemas of the %s scope policy",
-    (provider) => {
-      const policy = scopePolicy({ schemas: ["app"], provider })
-      expect([...flattenPolicy(policy).assumedSchemas].sort()).toEqual(
-        [...PROVIDER_ASSUMED_SCHEMAS[provider]].sort()
-      )
-    }
-  )
+  // мусить дорівнювати припущеним схемам політики межі
+  it("equals the assumed schemas of the scope policy", () => {
+    const policy = scopePolicy({ schemas: ["app"] })
+    expect([...flattenPolicy(policy).assumedSchemas].sort()).toEqual(
+      [...PROVIDER_ASSUMED_SCHEMAS].sort()
+    )
+  })
 })

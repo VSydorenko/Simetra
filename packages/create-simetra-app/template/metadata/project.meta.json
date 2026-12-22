@@ -6,9 +6,6 @@
   },
   "defaultSchema": "app",
   "selfSignUp": true,
-  "database": {
-    "provider": "postgres"
-  },
   "naming": {
     "attributeCase": "camelCase"
   }

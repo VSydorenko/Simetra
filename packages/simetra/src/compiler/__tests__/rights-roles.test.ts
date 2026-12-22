@@ -204,7 +204,9 @@ describe("roles and rights sets", () => {
         id: uuid(6140),
         name: "team",
         physicalName: "team_id",
-        root: { external: { schema: "auth", table: "users", column: "id" } },
+        root: {
+          external: { schema: "better_auth", table: "user", column: "id" },
+        },
         setFunction: { schema: "public", name: "team_ids" },
       },
     ],

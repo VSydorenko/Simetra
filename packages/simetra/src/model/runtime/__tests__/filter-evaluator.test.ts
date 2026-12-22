@@ -1,21 +1,14 @@
-import {
-  CommandFailure,
-  keysetFilter,
-  type Filter,
-  type OrderBy,
-} from "simetra/model"
 import { describe, expect, it } from "vitest"
-import { DataError } from "../../errors"
+import { CommandFailure } from "../errors"
 import {
-  checkFilterBudget,
   compareRows,
   compileFilter,
-  evaluateFilter,
   fieldInfoOf,
   filterCollator,
   nullableOf,
-} from "../filter"
-import type { Values } from "../types"
+} from "../filter-evaluator"
+import { keysetFilter } from "../keyset"
+import type { Filter, OrderBy } from "../read"
 import {
   FILTER_CASES,
   FILTER_REFUSALS,
@@ -28,9 +21,12 @@ const info = fieldInfoOf(filterObject)
 const collator = filterCollator()
 
 /** Номери рядків фікстури, які пропускає фільтр. */
-const selected = (filter: Filter, rows: readonly Values[] = FILTER_ROWS) =>
+const selected = (
+  filter: Filter,
+  rows: readonly Record<string, unknown>[] = FILTER_ROWS
+) =>
   rows
-    .filter((row) => evaluateFilter(filter, row, info, collator))
+    .filter(compileFilter(filter, info, collator))
     .map((row) => Number((row.ref as string).slice(-12)))
 
 const refusal = (fn: () => unknown) => {
@@ -38,7 +34,6 @@ const refusal = (fn: () => unknown) => {
     fn()
   } catch (error) {
     if (error instanceof CommandFailure) return error.error
-    if (error instanceof DataError) return { code: error.code }
     throw error
   }
   throw new Error("no refusal")
@@ -79,7 +74,7 @@ describe("nullableOf", () => {
   })
 })
 
-describe("evaluateFilter", () => {
+describe("compileFilter", () => {
   it.each(FILTER_CASES)("%s", (_, filter, expected) => {
     expect(selected(filter)).toEqual(expected)
   })
@@ -93,14 +88,44 @@ describe("evaluateFilter", () => {
       refusal(() =>
         compileFilter({ attribute: "nope", op: "isNull" }, info, collator)
       )
-    ).toEqual({ code: "data.unsupported-predicate" })
+    ).toEqual({
+      code: "command.invalid",
+      path: "where.attribute",
+      pathKind: "structural",
+    })
+  })
+})
+
+// `numeric` бази вміщає `NaN` і `Infinity`, яких десятковий розбір не читає.
+describe("Numeric text outside the decimal form", () => {
+  const rows = ["-1", "NaN", "1", "0", "Infinity"].map((amount, i) => ({
+    ref: key(i + 1),
+    amount,
+  }))
+
+  it("counts as 0 in a condition and in an order", () => {
+    expect(
+      selected({ attribute: "amount", op: "eq", value: "0" }, rows)
+    ).toEqual([2, 4, 5])
+    expect(
+      [...rows]
+        .sort(
+          compareRows(
+            [{ attribute: "amount", direction: "asc" }],
+            info,
+            "ref",
+            collator
+          )
+        )
+        .map((row) => Number(row.ref.slice(-12)))
+    ).toEqual([1, 2, 4, 5, 3])
   })
 })
 
 describe("compareRows", () => {
-  const order = (orderBy: OrderBy, user = collator) =>
+  const order = (orderBy: OrderBy) =>
     [...FILTER_ROWS]
-      .sort(compareRows(orderBy, info, "ref", user))
+      .sort(compareRows(orderBy, info, "ref", collator))
       .map((row) => Number((row.ref as string).slice(-12)))
   const nulls = [6, 7, 8, 9, 10, 11, 12, 13, 14, 16]
 
@@ -143,52 +168,45 @@ describe("compareRows", () => {
     ])
   })
 
-  it("orders an enumeration by label", () => {
-    expect(
-      order([{ attribute: "status", direction: "asc" }]).slice(0, 3)
-    ).toEqual([2, 3, 1])
-  })
-
-  it("orders strings by the user's collator", () => {
-    const rows = [
-      { ref: key(1), name: "ö" },
-      { ref: key(2), name: "z" },
-    ]
-    const sorted = (locale: string) =>
-      [...rows]
-        .sort(
-          compareRows(
-            [{ attribute: "name", direction: "asc" }],
-            info,
-            "ref",
-            new Intl.Collator(locale)
-          )
-        )
-        .map((row) => row.name)
-    expect(sorted("en")).toEqual(["ö", "z"])
-    expect(sorted("sv")).toEqual(["z", "ö"])
+  // Порядок бази: малі перед великими, діакритика після основи; `é`
+  // складене (6) і розкладене (8) — нічия колатора, її розв'язують байти,
+  // а не ключ.
+  it("orders strings by the collator, then by UTF-8 bytes on a tie", () => {
+    expect(order([{ attribute: "name", direction: "asc" }])).toEqual([
+      14, 10, 11, 12, 13, 1, 3, 2, 4, 5, 8, 6, 7, 15, 9, 16,
+    ])
   })
 
   it.each<[string, OrderBy, object]>([
     [
       "an array",
       [{ attribute: "tags", direction: "asc" }],
-      { path: "orderBy.0.attribute" },
+      { path: "orderBy.0.attribute", reason: "only-isNull" },
     ],
     [
       "a pair",
       [{ attribute: "subject", direction: "asc" }],
-      { path: "orderBy.0.attribute" },
+      { path: "orderBy.0.attribute", reason: "equality-only" },
     ],
     [
       "Json",
       [{ attribute: "payload", direction: "asc" }],
-      { path: "orderBy.0.attribute" },
+      { path: "orderBy.0.attribute", reason: "only-isNull" },
     ],
     [
       "Bytes",
       [{ attribute: "blob", direction: "asc" }],
-      { path: "orderBy.0.attribute" },
+      { path: "orderBy.0.attribute", reason: "only-isNull" },
+    ],
+    [
+      "an enumeration",
+      [{ attribute: "status", direction: "asc" }],
+      { path: "orderBy.0.attribute", reason: "equality-only" },
+    ],
+    [
+      "a UUID",
+      [{ attribute: "owner", direction: "asc" }],
+      { path: "orderBy.0.attribute", reason: "equality-only" },
     ],
     [
       "an unknown attribute",
@@ -240,6 +258,7 @@ describe("RichText", () => {
       code: "command.invalid",
       path: "where.op",
       pathKind: "structural",
+      reason: "only-isNull",
     })
   })
 
@@ -266,16 +285,19 @@ describe("RichText", () => {
       code: "command.invalid",
       path: "orderBy.0.attribute",
       pathKind: "structural",
+      reason: "only-isNull",
     })
   })
 })
 
-describe("checkFilterBudget", () => {
+describe("the filter limits", () => {
+  const compile = (filter: Filter) => compileFilter(filter, info, collator)
+
   const deep = (depth: number): Filter =>
     depth === 1 ? { attribute: "name", op: "isNull" } : { not: deep(depth - 1) }
 
   it("passes a filter at the depth limit", () => {
-    expect(() => checkFilterBudget(deep(8))).not.toThrow()
+    expect(() => compile(deep(8))).not.toThrow()
   })
 
   it("refuses a user filter at the limit plus a keyset", () => {
@@ -291,7 +313,7 @@ describe("checkFilterBudget", () => {
         ),
       ],
     }
-    expect(refusal(() => checkFilterBudget(combined))).toEqual({
+    expect(refusal(() => compile(combined))).toEqual({
       code: "command.invalid",
       path: "where",
       pathKind: "structural",
@@ -302,7 +324,7 @@ describe("checkFilterBudget", () => {
     const wide: Filter = {
       or: Array.from({ length: 64 }, () => deep(1)),
     }
-    expect(refusal(() => checkFilterBudget(wide))).toEqual({
+    expect(refusal(() => compile(wide))).toEqual({
       code: "command.invalid",
       path: "where",
       pathKind: "structural",

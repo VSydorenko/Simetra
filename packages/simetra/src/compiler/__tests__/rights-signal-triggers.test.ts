@@ -143,7 +143,6 @@ const generatorOf = (model: CompiledModel) =>
     objects: model.objects,
     sources: sourcesOf(model),
     attributeCase: model.project.naming.attributeCase,
-    provider: model.project.database.provider,
     module: model.project.name,
     parse,
   })
@@ -301,7 +300,6 @@ describe("rights signal triggers: the set of tables", () => {
       objects: sources.objects,
       sources: { sources: [{ ...zone, verbatimOnly: false }] },
       attributeCase: sources.project.naming.attributeCase,
-      provider: sources.project.database.provider,
       module: sources.project.name,
       parse,
     })
@@ -337,7 +335,7 @@ describe("rights signal triggers: units", () => {
     )!
 
   it("each function is SECURITY DEFINER with row_security off and an empty search_path, with EXECUTE for nobody", () => {
-    const roles = PROVIDER_API_ROLES.supabase
+    const roles = PROVIDER_API_ROLES
     for (const table of triggeredTables(policy)) {
       const name = table.split(".")[1]!
       const unit = fn(policy, name)
@@ -355,7 +353,6 @@ describe("rights signal triggers: units", () => {
           `REVOKE EXECUTE ON FUNCTION ${signature} FROM PUBLIC;`,
           `REVOKE EXECUTE ON FUNCTION ${signature} FROM ${roles.anonymous};`,
           `REVOKE EXECUTE ON FUNCTION ${signature} FROM ${roles.user};`,
-          `REVOKE EXECUTE ON FUNCTION ${signature} FROM ${roles.service};`,
         ].sort()
       )
     }

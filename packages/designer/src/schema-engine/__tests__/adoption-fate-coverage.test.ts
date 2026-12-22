@@ -42,7 +42,7 @@ async function compiled(files: Map<string, string>): Promise<CompiledModel> {
 describe("the adoption corpus carries every member of the fate record", () => {
   it("kindBound members occur in a fixture with kinds, platform members in the fixture without kinds", async () => {
     const withKinds = [
-      ...FIXTURES.map(([, fixture]) => fixture("postgres")),
+      ...FIXTURES.map(([, fixture]) => fixture()),
       ...SIMETRA_FOLDERS.map(([, fixture]) => fixture()),
     ]
     const kindBound = new Set<string>()

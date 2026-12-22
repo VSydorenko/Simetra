@@ -21,7 +21,6 @@ import {
   policyDomain,
   profileLayer,
   readQueryLayer,
-  testProvider,
   uuid,
   type Layer,
 } from "../../../simetra/test/support"
@@ -112,7 +111,7 @@ const heldEnv = () =>
         )
         await withRuntimeLogin(
           url,
-          [PLATFORM_ROLES.command, readRoleOf(testProvider())!],
+          [PLATFORM_ROLES.command, readRoleOf()!],
           async (login) => {
             const pool = new pg.Pool({ connectionString: login })
             try {
@@ -170,7 +169,7 @@ export function describeAnonymousRead(noSubject: Record<string, unknown>) {
       return { runtime, connects: () => connects - created }
     }
 
-    const claim = PROVIDER_IDENTITY_SOURCES[testProvider()].anonymousClaim!
+    const claim = PROVIDER_IDENTITY_SOURCES.anonymousClaim!
     // Гість — сесія із суб'єктом і claim аноніма: обліковий запис гостя не
     // провізується, тож `sub` — будь-який.
     const guest = (value: unknown): SessionClaims => ({

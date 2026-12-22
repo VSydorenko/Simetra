@@ -8,7 +8,6 @@ import {
   project,
 } from "../../src/compiler/__tests__/helpers"
 import { claimsFor, queryAs, testRoleFor, withRollback } from "./connection"
-import { testProvider } from "./profile"
 
 /**
  * Випадок «запис крізь подання» (спека прав §6.1) файлу
@@ -40,7 +39,7 @@ const CASES = [
 async function deployView(client: pg.Client, options: string, role: string) {
   const result = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: testProvider() } }),
+      "project.meta.json": project(),
       "catalogs/Item/Item.meta.json": catalog("Item"),
     })
   )

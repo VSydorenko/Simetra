@@ -17,7 +17,6 @@ import {
   type Catalog,
   type CatalogAttribute,
   type CustomTable,
-  type DatabaseProvider,
   type Expr,
   NO_SCOPE,
   PLATFORM_SCHEMA,
@@ -120,15 +119,16 @@ const REF_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
 /**
  * Ролі посилань інтерфейсу з обмеженою ціллю (доповнення до задачі 7 блоку
  * UI-1): вкладена підсистема — `Subsystem`, запит читання й пов'язаний
- * список — об'єкт зі сховищем. Елемент `component` називає компонент лише
- * іменем, тож ціль завжди `InterfaceComponent` і сюди не входить.
+ * список — об'єкт виду з фактом реєстру `presentation`.
+ * Елемент `component` називає компонент лише іменем, тож ціль завжди
+ * `InterfaceComponent` і сюди не входить.
  */
 const INTERFACE_TARGET_ROLES: Partial<
-  Record<ReferenceRole, MetadataKind | "storage">
+  Record<ReferenceRole, MetadataKind | "storage" | "presentation">
 > = {
   "subsystem.nested": "Subsystem",
   "component.readQuery": "storage",
-  "presentation.relatedObject": "storage",
+  "presentation.relatedObject": "presentation",
 }
 
 /** Ролі, чия ціль — регістр, у який документ пише рухи (спека §8.2). */
@@ -165,7 +165,6 @@ export function checkIntegrity(
   const diagnostics: Diagnostic[] = []
   const style = project.naming.attributeCase
   const { scopeKinds } = project
-  const { provider } = project.database
   const byId = new Map(objects.map((o) => [o.id ?? "", o]))
   const byKey = new Map(objects.map((o) => [objectKey(o.kind, o.name), o]))
 
@@ -271,7 +270,7 @@ export function checkIntegrity(
   diagnostics.push(...checkSaveMode(objects))
   diagnostics.push(...checkScope(objects, references, scopeKinds, byId, byKey))
   diagnostics.push(...checkPosting(objects, references, byKey, numberings))
-  diagnostics.push(...checkSubscriptions(objects, model, provider, style))
+  diagnostics.push(...checkSubscriptions(objects, model, style))
   diagnostics.push(...checkUsersCatalogs(objects, model))
   diagnostics.push(
     ...checkLanguagesCatalogs(objects, project, model, numberings)
@@ -691,7 +690,9 @@ function referenceTargetError(
     const fits =
       interfaceTarget === "storage"
         ? def.materializes === "table"
-        : target.kind === interfaceTarget
+        : interfaceTarget === "presentation"
+          ? def.presentation === true
+          : target.kind === interfaceTarget
     return fits ? undefined : "interface.target-kind"
   }
   // Тригер підписки стоїть на таблиці, тож джерело без неї слухати нічого.
@@ -784,7 +785,6 @@ function insertTriggerLength(
 function checkSubscriptions(
   objects: readonly ParsedObject[],
   model: ModelStageResult,
-  provider: DatabaseProvider,
   style: AttributeCase
 ): Diagnostic[] {
   // Авторство — теж механіка (спека П4 §6.8): тригер авторства пише його раніше
@@ -817,12 +817,7 @@ function checkSubscriptions(
         )
       }
     }
-    const tables = subscriptionSourceTables(
-      object,
-      objects,
-      model.physical,
-      provider
-    )
+    const tables = subscriptionSourceTables(object, objects, model.physical)
     const seenSources = new Set<string>()
     for (const source of spec.sources) {
       const key =
@@ -851,10 +846,9 @@ function checkSubscriptions(
           source.pointer,
           {
             table: `${schema}.${table}`,
-            provider,
-            known: PROVIDER_EVENT_SOURCES[provider]
-              .map((s) => `${s.schema}.${s.table}`)
-              .join(", "),
+            known: PROVIDER_EVENT_SOURCES.map(
+              (s) => `${s.schema}.${s.table}`
+            ).join(", "),
           }
         )
       )

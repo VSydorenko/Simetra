@@ -2,7 +2,6 @@ import {
   PROVIDER_IDENTITY_SOURCES,
   SESSION_CLAIMS_SETTING,
   toSnakeCase,
-  type DatabaseProvider,
 } from "simetra/model"
 import {
   attribute,
@@ -20,18 +19,12 @@ import { pinnedSettingsClause } from "../../../compiler/sql/head-settings"
 const ORG = "catalogs/Organization/Organization.meta.json"
 
 /**
- * Проєкт усіх фікстур: два види скоупу, схема `app`, пояс Києва, база
- * профілю `provider` (DB-тест передає профіль прогону, unit-тести лишаються
- * на типовому).
+ * Проєкт усіх фікстур: два види скоупу, схема `app`, пояс Києва.
  */
-function domain(
-  provider: DatabaseProvider,
-  entries: Record<string, unknown>
-): Map<string, string> {
+function domain(entries: Record<string, unknown>): Map<string, string> {
   return metaFiles({
     "project.meta.json": {
       ...scopedProject(),
-      database: { provider },
       defaultSchema: "app",
       timezone: "Europe/Kyiv",
     },
@@ -45,10 +38,8 @@ const ref = (kind: string, name: string) => ({
   ref: { kind, name },
 })
 
-export function scopedCatalog(
-  provider: DatabaseProvider = "supabase"
-): Map<string, string> {
-  return domain(provider, {
+export function scopedCatalog(): Map<string, string> {
+  return domain({
     "catalogs/Partner/Partner.meta.json": catalog("Partner", {
       scope: "org",
     }),
@@ -75,10 +66,8 @@ export function scopedCatalog(
 
 const SALE_FILE = "documents/Sale/Sale.meta.json"
 
-export function saleDocument(
-  provider: DatabaseProvider = "supabase"
-): Map<string, string> {
-  return domain(provider, {
+export function saleDocument(): Map<string, string> {
+  return domain({
     "catalogs/Item/Item.meta.json": catalog("Item", { scope: "org" }),
     [SALE_FILE]: document("Sale", {
       scope: "org",
@@ -131,9 +120,7 @@ function goods(n: number): Record<string, unknown> {
 
 const STOCK_FILE = "accumulation-registers/Stock/Stock.meta.json"
 
-export function accumulationRegisters(
-  provider: DatabaseProvider = "supabase"
-): Map<string, string> {
+export function accumulationRegisters(): Map<string, string> {
   const register = (
     name: string,
     registerType: string
@@ -152,7 +139,7 @@ export function accumulationRegisters(
     ],
     resources: [attribute("qty", { type: "Numeric", precision: 15, scale: 3 })],
   })
-  return domain(provider, {
+  return domain({
     "catalogs/Item/Item.meta.json": catalog("Item", { scope: "org" }),
     [SALE_FILE]: document("Sale", {
       scope: "org",
@@ -185,14 +172,12 @@ export function accumulationRegisters(
   })
 }
 
-export function informationRegisters(
-  provider: DatabaseProvider = "supabase"
-): Map<string, string> {
+export function informationRegisters(): Map<string, string> {
   const dimensions = () => [
     attribute("item", { ...ref("Catalog", "Item"), physicalName: "item_id" }),
     attribute("region", { type: "String", length: 20 }),
   ]
-  return domain(provider, {
+  return domain({
     "catalogs/Item/Item.meta.json": catalog("Item", { scope: "org" }),
     [SALE_FILE]: document("Sale", {
       scope: "org",
@@ -251,9 +236,7 @@ export function informationRegisters(
   })
 }
 
-export function constants(
-  provider: DatabaseProvider = "supabase"
-): Map<string, string> {
+export function constants(): Map<string, string> {
   const constant = (
     n: number,
     name: string,
@@ -266,7 +249,7 @@ export function constants(
     kindLabel: toSnakeCase(name),
     ...value,
   })
-  return domain(provider, {
+  return domain({
     "catalogs/Item/Item.meta.json": catalog("Item", { scope: "org" }),
     "constants/MainItem/MainItem.meta.json": constant(91, "MainItem", {
       scope: "org",
@@ -282,9 +265,7 @@ export function constants(
   })
 }
 
-export function customTables(
-  provider: DatabaseProvider = "supabase"
-): Map<string, string> {
+export function customTables(): Map<string, string> {
   const column = (
     n: number,
     name: string,
@@ -292,8 +273,8 @@ export function customTables(
     value: Record<string, unknown>
   ) => ({ id: uuid(n), name, physicalName, ...value })
   // Таблиця ідентичності провайдера: FK на неї — зовнішнє посилання
-  const identity = PROVIDER_IDENTITY_SOURCES[provider].table
-  return domain(provider, {
+  const identity = PROVIDER_IDENTITY_SOURCES.table
+  return domain({
     // Ціль FK оголошена пізніше за шляхом файлу: FK рендеряться після всіх таблиць.
     "custom-tables/Audit/Audit.meta.json": customTable("Audit", {
       scope: "none",
@@ -342,7 +323,7 @@ export function customTables(
             external: {
               schema: identity.schema,
               table: identity.name,
-              columns: [PROVIDER_IDENTITY_SOURCES[provider].keyColumn],
+              columns: [PROVIDER_IDENTITY_SOURCES.keyColumn],
             },
           },
           onDelete: "setNull",
@@ -420,10 +401,8 @@ export function customTables(
   })
 }
 
-export function enumerations(
-  provider: DatabaseProvider = "supabase"
-): Map<string, string> {
-  return domain(provider, {
+export function enumerations(): Map<string, string> {
+  return domain({
     "enumerations/Color/Color.meta.json": {
       id: uuid(121),
       kind: "Enumeration",
@@ -478,32 +457,26 @@ export function enumerations(
 const MOVEMENTS_SQL = "documents/Sale/Sale.sql"
 
 /**
- * `sub` сесії як uuid у SQL фікстур: на `supabase` — функція провайдера, на
- * `postgres` — сам claim (спека профілю §4.4; функції провайдера там немає),
+ * `sub` сесії як uuid у SQL фікстур: сам claim (спека профілю postgres §4.4),
  * у формі `current_user_id()` платформи: налаштування, задане `set_config(…,
  * true)` у попередній транзакції сесії, читається як `''`, і без `nullif`
  * приведення до `jsonb` впало б (`22P02`). `deparsed` — як вираз віддає
  * `pg_get_expr`; обидва поля з одного місця, щоб не розійшлися.
  */
-export function claimSubject(provider: DatabaseProvider): {
+export function claimSubject(): {
   sql: string
   deparsed: string
 } {
-  if (provider === "supabase")
-    return { sql: "auth.uid()", deparsed: "auth.uid()" }
   return {
     sql: `(nullif(pg_catalog.current_setting('${SESSION_CLAIMS_SETTING}', true), '')::jsonb ->> 'sub')::uuid`,
     deparsed: `(((NULLIF(current_setting('${SESSION_CLAIMS_SETTING}'::text, true), ''::text))::jsonb ->> 'sub'::text))::uuid`,
   }
 }
 
-const currentSubject = (provider: DatabaseProvider): string =>
-  claimSubject(provider).sql
+const currentSubject = claimSubject().sql
 
-export function movementQuery(
-  provider: DatabaseProvider = "supabase"
-): Map<string, string> {
-  return domain(provider, {
+export function movementQuery(): Map<string, string> {
+  return domain({
     "catalogs/Item/Item.meta.json": catalog("Item", { scope: "org" }),
     [SALE_FILE]: document("Sale", {
       scope: "org",
@@ -551,7 +524,7 @@ export function movementQuery(
       "  AS $$ SELECT id FROM app.organization $$;",
       "CREATE FUNCTION app.user_ids() RETURNS SETOF uuid LANGUAGE sql STABLE",
       `  SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()}`,
-      `  AS $$ SELECT ${currentSubject(provider)} $$;`,
+      `  AS $$ SELECT ${currentSubject} $$;`,
     ].join("\n"),
     [MOVEMENTS_SQL]: [
       "-- @movements Stock",
@@ -570,10 +543,7 @@ export function movementQuery(
  * розгортається в Postgres. Спільні для звірки каталогу з рендером
  * (`deploy.db.test.ts`) і для мапера порту `SchemaEngine`.
  */
-export const FIXTURES: [
-  string,
-  (provider?: DatabaseProvider) => Map<string, string>,
-][] = [
+export const FIXTURES: [string, () => Map<string, string>][] = [
   [
     "scoped catalog with hierarchy, owner, code numbering and predefined items",
     scopedCatalog,

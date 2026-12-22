@@ -249,7 +249,7 @@ describe("buildCarrierUnits", () => {
           )
           .map((u) => u.sql)
           .sort()
-      ).toEqual(executeGrants(signature, [], "supabase").sort())
+      ).toEqual(executeGrants(signature, []).sort())
     }
   })
 
@@ -520,7 +520,7 @@ describe("authorCarrierSources", () => {
         .filter((u) => u.class === "grant" && u.sql.includes(SOURCES))
         .map((u) => u.sql)
         .sort()
-    ).toEqual(executeGrants(SOURCES, ["command"], "supabase").sort())
+    ).toEqual(executeGrants(SOURCES, ["command"]).sort())
   })
 
   it("без зв'язку через авторство — функції немає", async () => {

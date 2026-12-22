@@ -64,7 +64,7 @@ describe("rights_client_snapshot", () => {
   })
 
   it("grants EXECUTE only to the user and command roles and revokes the rest", () => {
-    const roles = PROVIDER_API_ROLES.supabase
+    const roles = PROVIDER_API_ROLES
     expect(
       snapshotUnits(model)
         .filter((u) => u.class === "grant")
@@ -74,7 +74,6 @@ describe("rights_client_snapshot", () => {
       [
         `REVOKE EXECUTE ON FUNCTION ${SIGNATURE} FROM PUBLIC;`,
         `REVOKE EXECUTE ON FUNCTION ${SIGNATURE} FROM ${roles.anonymous};`,
-        `REVOKE EXECUTE ON FUNCTION ${SIGNATURE} FROM ${roles.service};`,
         `GRANT EXECUTE ON FUNCTION ${SIGNATURE} TO ${roles.user};`,
         `GRANT EXECUTE ON FUNCTION ${SIGNATURE} TO ${PLATFORM_ROLES.command};`,
       ].sort()

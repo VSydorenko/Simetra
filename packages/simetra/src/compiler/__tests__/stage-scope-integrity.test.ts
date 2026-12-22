@@ -644,7 +644,7 @@ describe("стадія 4: скоуп", () => {
       name: "owner_fk",
       columns: ["owner"],
       references: {
-        external: { schema: "auth", table: "users", columns: [column] },
+        external: { schema: "better_auth", table: "user", columns: [column] },
       },
     })
     const failing = (code: string[]) => [
@@ -673,7 +673,11 @@ describe("стадія 4: скоуп", () => {
             name: "owner_user_fk",
             columns: ["owner"],
             references: {
-              external: { schema: "auth", table: "users", columns: ["id"] },
+              external: {
+                schema: "better_auth",
+                table: "user",
+                columns: ["id"],
+              },
             },
           },
           orgFk(),
@@ -694,8 +698,8 @@ describe("стадія 4: скоуп", () => {
             columns: ["owner", "id"],
             references: {
               external: {
-                schema: "auth",
-                table: "users",
+                schema: "better_auth",
+                table: "user",
                 columns: ["id", "email"],
               },
             },

@@ -86,7 +86,7 @@ describe("publicRead contracts", () => {
 })
 
 describe("publicRead grantees", () => {
-  it("public read reaches only request roles, never the service role", async () => {
+  it("public read reaches only request roles", async () => {
     const entries = scopedProject2()
     entries["catalogs/Counterparty/Counterparty.meta.json"] = catalog(
       "Counterparty",
@@ -98,7 +98,7 @@ describe("publicRead grantees", () => {
     })
     const result = await compile(metaFiles(entries))
     expectClean(result, { allow: ["rights.scope-kind-unread"] })
-    const roles = PROVIDER_API_ROLES.supabase
+    const roles = PROVIDER_API_ROLES
     const grantees = [
       ...new Set(
         result.model!.contracts.access.flatMap(({ publicRead }) =>
@@ -106,8 +106,7 @@ describe("publicRead grantees", () => {
         )
       ),
     ].sort()
-    expect(grantees).toEqual(["anon", "authenticated"])
-    expect(grantees).not.toContain(roles.service)
+    expect(grantees).toEqual(["simetra_anon", "simetra_user"])
   })
 })
 

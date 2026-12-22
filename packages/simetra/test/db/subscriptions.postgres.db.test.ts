@@ -66,7 +66,7 @@ function subscription(
 async function deploy(client: pg.Client): Promise<void> {
   const result = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: "postgres" } }),
+      "project.meta.json": project(),
       "catalogs/Item/Item.meta.json": catalog("Item", {
         attributes: [
           attribute("name", { type: "String", length: 20 }),
@@ -175,9 +175,7 @@ describe("event subscription triggers in Postgres", () => {
       // `signUp` вставляє від ролі входу Better Auth, а не від власника: у неї
       // прав на схеми застосунку немає
       await signUp(client)
-      expect(log.entries()).toEqual([
-        `user:INSERT:${PROVIDER_OWNER_ROLES.postgres}`,
-      ])
+      expect(log.entries()).toEqual([`user:INSERT:${PROVIDER_OWNER_ROLES}`])
     })
   })
 })

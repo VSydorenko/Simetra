@@ -104,8 +104,7 @@ describe("rights administration commands over a planned and applied target", () 
         SESSION_CLAIMS_SETTING,
         JSON.stringify(home.people.reader!.session)
       )
-      // Параметри `auto_explain.*` — рівня суперкористувача (на Supabase їх
-      // відкриває supautils), тож їх ставить `asStackSuperuser`: `SET LOCAL`
+      // Параметри `auto_explain.*` — рівня суперкористувача, тож їх ставить `asStackSuperuser`: `SET LOCAL`
       // у його точці збереження діє й після неї. Стек без `auto_explain` у
       // `shared_preload_libraries` (профіль `postgres`) прийняв би параметри
       // заглушками без планів, тож бібліотеку тоді вантажить у сесію той самий

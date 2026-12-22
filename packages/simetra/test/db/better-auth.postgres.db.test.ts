@@ -68,7 +68,7 @@ describe("Better Auth migration on the postgres stack", () => {
               order by ordinal_position`
           )
         ).rows satisfies Column[]
-        const source = PROVIDER_EVENT_SOURCES.postgres.find(
+        const source = PROVIDER_EVENT_SOURCES.find(
           (s) => s.schema === "better_auth" && s.table === "user"
         )
         expect(columns.map((c) => c.name)).toEqual(source?.columns)

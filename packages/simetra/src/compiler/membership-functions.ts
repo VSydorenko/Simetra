@@ -52,11 +52,10 @@ const MEMBER_SCOPES_LABEL = "member_scopes"
 
 /**
  * Ролі, яким відкрито виконання функцій членства (спека користувачів §8):
- * сервісна сесії не має й отримує порожній результат замість помилки доступу;
- * анонімна — помилку. Роль команд читає членство у функціях прав і командах
- * (спека прав §5.1).
+ * анонімна отримує помилку доступу. Роль команд читає членство у функціях прав
+ * і командах (спека прав §5.1).
  */
-const MEMBER_ROLES: readonly GrantPurpose[] = ["user", "service", "command"]
+const MEMBER_ROLES: readonly GrantPurpose[] = ["user", "command"]
 
 /**
  * Імена функцій членства — спільні для генератора, контракту й перевірки
@@ -152,7 +151,7 @@ export function membershipsOf(
  * STABLE SECURITY DEFINER SET search_path = ''`: функцію множини викликає
  * політика RLS над таблицею з RLS, тож виклик від імені запиту зациклив би
  * політику, а порожній `search_path` не лишає простору для підміни імен.
- * Виконання — лише `authenticated` і сервісній ролі: дефолт Postgres дає його `PUBLIC`, а
+ * Виконання — лише ролям `MEMBER_ROLES`: дефолт Postgres дає його `PUBLIC`, а
  * провайдер — своїм ролям типовими привілеями схеми (`executeGrants`).
  * Зі знімком актора (`snapshot`, спека прав §7) обидві функції читають
  * мої скоупи знімка транзакції, коли його знято, — факт `scopes`.
@@ -196,11 +195,9 @@ export function buildMembershipFunctions(
     for (const { fn, signature, sql } of functions) {
       units.push(
         owned(sql, fn.schema),
-        ...executeGrants(
-          signature,
-          MEMBER_ROLES,
-          project.database.provider
-        ).map((grant) => owned(grant, fn.schema))
+        ...executeGrants(signature, MEMBER_ROLES).map((grant) =>
+          owned(grant, fn.schema)
+        )
       )
     }
   }
@@ -224,11 +221,7 @@ export function buildMembershipFunctions(
           verbatimScopeSetBody(fn, scopeSetFunctions)
         )
       ),
-      ...executeGrants(
-        `${qualified(fn)}(uuid)`,
-        MEMBER_ROLES,
-        project.database.provider
-      ).map(ownerless)
+      ...executeGrants(`${qualified(fn)}(uuid)`, MEMBER_ROLES).map(ownerless)
     )
   }
   return units.sort((a, b) => compareStrings(a.identity, b.identity))

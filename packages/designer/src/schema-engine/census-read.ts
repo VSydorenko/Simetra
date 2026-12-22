@@ -5,7 +5,6 @@
 import type pg from "pg"
 import {
   PROVIDER_ASSUMED_SCHEMAS,
-  PROVIDER_EVENT_TRIGGERS,
   providerTriggerInBoundarySql,
   PROVIDER_UNMANAGED_EXTENSIONS,
   type CensusCount,
@@ -22,8 +21,7 @@ import { PROVIDER_SCHEMAS } from "simetra/model"
  * (послідовність identity, конструктори й cast до мультидіапазону
  * діапазонного типу), масиви типів, рядкові типи таблиць, індекси обмежень. `$1` — керовані
  * схеми, `$2` — схеми пресета провайдера, `$3` — розширення провайдера,
- * `$4` — LIKE-шаблони тригерів подій провайдера, `$5` — власні схеми
- * провайдера (`PROVIDER_ASSUMED_SCHEMAS`).
+ * `$4` — власні схеми провайдера (`PROVIDER_ASSUMED_SCHEMAS`).
  */
 const CENSUS_SQL = `
 with managed as (
@@ -83,7 +81,7 @@ with managed as (
              and ${providerTriggerInBoundarySql(
                "g.oid",
                "select oid from managed",
-               "select oid from pg_namespace where nspname = any($5::text[])"
+               "select oid from pg_namespace where nspname = any($4::text[])"
              )}))
   union all select 'policy'
   from pg_policy y join pg_class c on c.oid = y.polrelid
@@ -123,8 +121,8 @@ with managed as (
     and not exists (select 1 from ext where classid = 'pg_language'::regclass and objid = x.oid)
   union all select 'accessMethod' from pg_am x where x.oid >= 16384
     and not exists (select 1 from ext where classid = 'pg_am'::regclass and objid = x.oid)
-  union all select 'eventTrigger' from pg_event_trigger x where not (x.evtname like any($4::text[]))
-    and not exists (select 1 from ext where classid = 'pg_event_trigger'::regclass and objid = x.oid)
+  union all select 'eventTrigger' from pg_event_trigger x
+    where not exists (select 1 from ext where classid = 'pg_event_trigger'::regclass and objid = x.oid)
   union all select 'foreignDataWrapper' from pg_foreign_data_wrapper x
     where not exists (select 1 from ext where classid = 'pg_foreign_data_wrapper'::regclass and objid = x.oid)
   union all select 'server' from pg_foreign_server x
@@ -147,10 +145,9 @@ export async function readCensus(
 ): Promise<CensusCount[]> {
   const { rows } = await db.query<CensusCount>(CENSUS_SQL, [
     scope.schemas,
-    PROVIDER_SCHEMAS[scope.provider],
-    PROVIDER_UNMANAGED_EXTENSIONS[scope.provider],
-    PROVIDER_EVENT_TRIGGERS[scope.provider],
-    PROVIDER_ASSUMED_SCHEMAS[scope.provider],
+    PROVIDER_SCHEMAS,
+    PROVIDER_UNMANAGED_EXTENSIONS,
+    PROVIDER_ASSUMED_SCHEMAS,
   ])
   return rows
 }

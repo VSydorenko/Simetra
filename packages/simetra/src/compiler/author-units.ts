@@ -4,7 +4,6 @@ import {
   quoteIdent,
   isObjectTable,
   type AttributeCase,
-  type DatabaseProvider,
   type PhysicalSnapshot,
   type ObjectTable,
 } from "simetra/model"
@@ -63,11 +62,10 @@ export function buildAuthorUnits(
   physical: PhysicalSnapshot,
   contracts: Pick<Contracts, "roles" | "users" | "membershipSources">,
   attributeCase: AttributeCase,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
-  if (!hasRightsFunctions(contracts, provider)) return []
+  if (!hasRightsFunctions(contracts)) return []
   const author = authorStandardNames(attributeCase)
   const tables = physical.tables.filter(isObjectTable).filter((table) => {
     const found = table.columns.filter((c) =>
@@ -101,7 +99,7 @@ export function buildAuthorUnits(
   // `EXECUTE` — нікому: тригер спрацьовує без права виконання функції
   // (платформна спека §6.7), а напряму її кликати нема кому.
   const units: SqlUnit[] = [
-    ...renderAuthorFunction(provider, parse).map((u) => ({ ...u, module })),
+    ...renderAuthorFunction(parse).map((u) => ({ ...u, module })),
     ...tables.flatMap((table): SqlUnit[] => {
       // Поширення копій носіїв не змінює автора: оновлення — окремим тригером
       // з умовою змісту, а зміна самого автора — теж зміна (`watched`).
@@ -130,10 +128,7 @@ export function buildAuthorUnits(
  * Спільна функція авторства з грантами: текст не залежить від моделі, тож його
  * рендерить одне місце — і генератор, і еталон зворотної генерації.
  */
-export function renderAuthorFunction(
-  provider: DatabaseProvider,
-  parse: SqlParser
-): RenderedUnit[] {
+export function renderAuthorFunction(parse: SqlParser): RenderedUnit[] {
   // Тіло plpgsql граф порядку не читає: функції контексту й користувача —
   // явні ребра, як у тригера ефектів.
   const requires = [COMMAND_FUNCTIONS.current, CURRENT_USER_FUNCTION].map(
@@ -149,7 +144,7 @@ export function renderAuthorFunction(
   })
   return [
     shared(authorFunction(), true),
-    ...executeGrants(qualifiedCall(AUTHOR_FUNCTION), [], provider).map((sql) =>
+    ...executeGrants(qualifiedCall(AUTHOR_FUNCTION), []).map((sql) =>
       shared(sql)
     ),
   ]
@@ -177,8 +172,8 @@ export function renderAuthorTrigger(
 
 /**
  * `SECURITY DEFINER` (спека П4 §6.8): `EXECUTE` функції контексту має лише роль
- * команд, тож під правами викликача запис ролі поза командою (сервісна роль,
- * мігратор) падав би `42501` на самій перевірці контексту, не дійшовши до
+ * команд, тож під правами викликача запис ролі поза командою (мігратор)
+ * падав би `42501` на самій перевірці контексту, не дійшовши до
  * гілки «без контексту». Тіло лише кличе дві функції й присвоює поля `NEW`.
  * `simetra.command_current()` читає лише налаштування сесії.
  * `simetra.current_user_id()` читає таблицю ідентичностей і «Користувачів»,

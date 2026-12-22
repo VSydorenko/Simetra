@@ -10,7 +10,6 @@ import {
   PROVIDER_API_ROLES,
   PROVIDER_IDENTITY_SOURCES,
   PROVIDER_OWNER_ROLES,
-  type DatabaseProvider,
 } from "simetra/model"
 import { grantTargetKeys } from "../function-execute"
 import { isSecurityInvoker } from "./definer-reads"
@@ -78,7 +77,6 @@ export interface WritePath {
 export interface WritePathContext {
   /** Таблиці видів знімка — ціль форм `policy`/`trigger`; основа `ruleOneTables`. */
   kind: KindTables
-  provider: DatabaseProvider | undefined
   parse: SqlParser
   plpgsql: PlpgsqlParser
 }
@@ -93,25 +91,20 @@ export function writePaths(
   units: readonly VerbatimUnit[],
   ctx: WritePathContext
 ): WritePath[] {
-  const written = ruleOneTables(ctx.kind, ctx.provider)
+  const written = ruleOneTables(ctx.kind)
   const views = modelViews(units)
   const grants = grantFacts(units, ctx.parse)
   const adp = defaultPrivilegeFacts(units)
-  const identity = ctx.provider && PROVIDER_IDENTITY_SOURCES[ctx.provider].table
-  const identityTables: KindTables | undefined =
-    identity === undefined
-      ? undefined
-      : {
-          qualified: new Set([`${identity.schema}.${identity.name}`]),
-          byName: new Map([
-            [identity.name, [`${identity.schema}.${identity.name}`]],
-          ]),
-          bySchema: new Map([
-            [identity.schema, [`${identity.schema}.${identity.name}`]],
-          ]),
-        }
-  const apiRoles = apiRolesOf(ctx.provider)
-  const owner = ctx.provider && PROVIDER_OWNER_ROLES[ctx.provider]
+  const identity = PROVIDER_IDENTITY_SOURCES.table
+  const identityTables: KindTables = {
+    qualified: new Set([`${identity.schema}.${identity.name}`]),
+    byName: new Map([[identity.name, [`${identity.schema}.${identity.name}`]]]),
+    bySchema: new Map([
+      [identity.schema, [`${identity.schema}.${identity.name}`]],
+    ]),
+  }
+  const apiRoles = Object.values(PROVIDER_API_ROLES)
+  const owner = PROVIDER_OWNER_ROLES
   const writers = (view: ModelView): string[] => {
     // Ключ цілі гранту — за правилом ідентичності (`grantTargetKeys`): сирий
     // `схема.ім'я` не збігся б із грантом на подання `"V"`.
@@ -158,7 +151,7 @@ export function writePaths(
       case "grant":
         return optional(grantPath(unit, written, owner, ctx.parse))
       case "defaultPrivileges":
-        return optional(defaultPrivilegesPath(unit, adp, apiRoles, ctx))
+        return optional(defaultPrivilegesPath(unit, adp, apiRoles))
       default:
         // `setval`/`nextval` можуть стояти в будь-якій одиниці з виразом
         // (подання, домен, політика, `WHEN` тригера): дерево обходить кожна.
@@ -169,14 +162,6 @@ export function writePaths(
 
 const optional = <T>(value: T | undefined): T[] =>
   value === undefined ? [] : [value]
-
-/** Ролі API профілю — ті, що мають значення (`null` у профілі — ролі немає). */
-function apiRolesOf(provider: DatabaseProvider | undefined): string[] {
-  if (provider === undefined) return []
-  return Object.values(PROVIDER_API_ROLES[provider]).filter(
-    (role): role is string => typeof role === "string"
-  )
-}
 
 function functionBodyPath(
   unit: VerbatimUnit,
@@ -621,8 +606,7 @@ const DEFAULT_PRIVILEGE_CLASSES: ReadonlySet<string> = new Set([
 function defaultPrivilegesPath(
   unit: VerbatimUnit,
   facts: readonly DefaultPrivilegeFact[],
-  apiRoles: readonly string[],
-  ctx: WritePathContext
+  apiRoles: readonly string[]
 ): WritePath | undefined {
   const fact = facts.find((f) => f.unit === unit)
   if (fact === undefined || !DEFAULT_PRIVILEGE_CLASSES.has(fact.objtype))
@@ -633,7 +617,7 @@ function defaultPrivilegesPath(
       : fact.schemas.map((s) => `${s}.*`).join(", ")
   if (fact.schemas.length === 0 || fact.grantOption)
     return { unit, form: "defaultPrivileges", target, roles: fact.grantees }
-  const owner = ctx.provider && PROVIDER_OWNER_ROLES[ctx.provider]
+  const owner = PROVIDER_OWNER_ROLES
   const outside = fact.grantees.filter((r) => !apiRoles.includes(r))
   const providerPreset =
     fact.forRoles === undefined &&

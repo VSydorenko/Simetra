@@ -17,7 +17,6 @@ import {
   systemCatalog,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { claimsFor, queryAs } from "./connection"
-import { testProvider } from "./profile"
 import { inMaintenance } from "./rights-seed"
 
 /**
@@ -100,7 +99,6 @@ const itemRef = (physicalName: string) =>
 export async function compiled(scenario: Scenario): Promise<CompiledModel> {
   const entries: Record<string, unknown> = {
     "project.meta.json": project({
-      database: { provider: testProvider() },
       ...(scenario.defaultSchema === undefined
         ? {}
         : { defaultSchema: scenario.defaultSchema }),

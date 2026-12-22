@@ -273,7 +273,7 @@ describe("root creator grant function", () => {
         .map((u) => JSON.stringify(u.tree))
         .sort()
     ).toEqual(
-      executeGrants(`${GRANT_FN}(uuid, uuid, jsonb)`, ["command"], "supabase")
+      executeGrants(`${GRANT_FN}(uuid, uuid, jsonb)`, ["command"])
         .map((sql) => JSON.stringify(tree(sql)))
         .sort()
     )

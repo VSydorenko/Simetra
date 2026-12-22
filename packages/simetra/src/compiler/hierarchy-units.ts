@@ -4,7 +4,6 @@ import {
   quoteIdent,
   isObjectTable,
   type AttributeCase,
-  type DatabaseProvider,
   type PhysicalSnapshot,
   COMMAND_CORE_ERRORS,
   HIERARCHY_ISOLATION_ERROR,
@@ -142,7 +141,6 @@ export function buildHierarchyUnits(
   physical: PhysicalSnapshot,
   objects: readonly ParsedObject[],
   attributeCase: AttributeCase,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
@@ -173,9 +171,7 @@ export function buildHierarchyUnits(
         definerTrigger(names.fn, hierarchyBody(entry), { rowSecurity: "off" }),
         true
       ),
-      ...executeGrants(`${relation(names.fn)}()`, [], provider).map((sql) =>
-        unit(sql)
-      ),
+      ...executeGrants(`${relation(names.fn)}()`, []).map((sql) => unit(sql)),
       unit(
         `CREATE TRIGGER ${q(names.insert)} AFTER INSERT ON ${relation(table)} FOR EACH ROW WHEN (NEW.${q(parent)} IS NOT NULL) ${execute}`
       ),

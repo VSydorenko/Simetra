@@ -19,7 +19,6 @@ import {
   PROVIDER_LOGIN_ROLES,
   quoteIdent,
   type CatalogModel,
-  type DatabaseProvider,
 } from "simetra/model"
 import {
   APPLY_STATE_FORMAT,
@@ -251,7 +250,7 @@ describe("buildPlan", () => {
           code: "plan.identity-table-missing",
           params: {
             table: expect.stringContaining(
-              PROVIDER_IDENTITY_SOURCES.supabase.table.name
+              PROVIDER_IDENTITY_SOURCES.table.name
             ),
             reason: "table",
           },
@@ -429,62 +428,17 @@ describe("buildPlan", () => {
     expect(statements[0]).toContain("server_version_num")
   })
 
-  it("refuses a separate shadow server on the postgres profile before any database access", async () => {
-    // Тіні профілю будують із шаблону кластера цілі. Відмова — до
-    // платформних ролей, тож підставний порт не отримує жодного запиту
-    const compiled = await compile(
-      metaFiles({
-        "project.meta.json": project({ database: { provider: "postgres" } }),
-        "catalogs/Party/Party.meta.json": catalog("Party"),
-      })
-    )
-    expect(compiled.diagnostics).toEqual([])
-    const never = (what: string) => () =>
-      Promise.reject(new Error(`no ${what} expected`))
-    const reader: ApplyDatabase = {
-      statement: never("statement"),
-      transaction: never("transaction"),
-    }
-    const engine = new Proxy({} as SchemaEngine, {
-      get: (_, name) => {
-        throw new Error(`no engine call expected: ${String(name)}`)
-      },
-    })
-    const outcome = await buildPlan(
-      engine,
-      { reader, scratch: reader },
-      compiled.model!,
-      {
-        target: { url: "postgres://target" },
-        shadowBase: { url: "postgres://shadow" },
-      },
-      []
-    )
-    expect(outcome).toMatchObject({
-      status: "refused",
-      diagnostics: [{ code: "plan.shadow-base-unsupported" }],
-    })
-  })
-
-  it.each([
-    { server: "target", promotions: false },
-    { server: "shadow", promotions: false },
-    { server: "target", promotions: true },
-  ])(
-    "refuses a plan when the command role is missing on the $server server (promotion: $promotions)",
-    async ({ server, promotions }) => {
+  it.each([{ promotions: false }, { promotions: true }])(
+    "refuses a plan when the command role is missing on the target server (promotion: $promotions)",
+    async ({ promotions }) => {
       const compiled = await compile(
         metaFiles({
           "project.meta.json": project(),
           "catalogs/Party/Party.meta.json": catalog("Party"),
         })
       )
-      const urls = {
-        target: "postgres://target",
-        shadow: "postgres://shadow",
-      }
-      // Свіжа ціль Postgres 17; роль команд є лише на іншому сервері, а
-      // група споживача сигналів — на обох: відмова — лише за роллю команд
+      // Свіжа ціль Postgres 17 без ролі команд, але з групою споживача
+      // сигналів: відмова — лише за роллю команд
       const role = (name: string) => ({
         name,
         attributes: {},
@@ -494,7 +448,7 @@ describe("buildPlan", () => {
       })
       const reader: ApplyDatabase = {
         statement: () => Promise.reject(new Error("no statement expected")),
-        transaction: (db, _end, fn) =>
+        transaction: (_db, _end, fn) =>
           fn({
             query: async <R extends Record<string, unknown>>(
               sql: string,
@@ -505,12 +459,7 @@ describe("buildPlan", () => {
                 : sql.includes("AS bypassrls")
                   ? [{ bypassrls: true, superuser: false }]
                   : sql.includes("pg_auth_members")
-                    ? [
-                        ...(db.url !== urls[server as "target" | "shadow"]
-                          ? [role(PLATFORM_ROLES.command)]
-                          : []),
-                        role(PLATFORM_ROLES.signalConsumer),
-                      ]
+                    ? [role(PLATFORM_ROLES.signalConsumer)]
                     : sql.includes("rolname AS name")
                       ? ((params?.[0] ?? []) as string[]).map((name) => ({
                           name,
@@ -538,7 +487,7 @@ describe("buildPlan", () => {
         engine,
         { reader, scratch },
         compiled.model!,
-        { target: { url: urls.target }, shadowBase: { url: urls.shadow } },
+        { target: { url: "postgres://target" } },
         records
       )
       expect(outcome).toMatchObject({
@@ -546,7 +495,7 @@ describe("buildPlan", () => {
         diagnostics: [
           {
             code: "plan.platform-role-missing",
-            params: { role: PLATFORM_ROLES.command, server },
+            params: { role: PLATFORM_ROLES.command, server: "target" },
           },
         ],
       })
@@ -759,30 +708,27 @@ describe("buildPlan: identity trigger lock", () => {
     { case: "plan", promotion: false, reason: "disabled" },
     { case: "plan with a promotion", promotion: true, reason: "disabled" },
   ] as const
-  const lockedAction = (
-    reason: "removed" | "disabled",
-    provider: DatabaseProvider
-  ): EngineAction =>
+  const lockedAction = (reason: "removed" | "disabled"): EngineAction =>
     reason === "removed"
-      ? dropIdentityTrigger(provider)
-      : enableTrigger(PROVIDER_IDENTITY_SOURCES[provider].table)
+      ? dropIdentityTrigger()
+      : enableTrigger(PROVIDER_IDENTITY_SOURCES.table)
 
   it.each(CASES)(
     "refuses a $reason provision trigger on the postgres profile ($case)",
     async ({ promotion, reason }) => {
-      const domain = onProvider("postgres")
+      const domain = policyDomain
       const { before, desired, records } = promotion
         ? await promotedTag(domain)
         : await samePolicyDomain(domain)
       const target = await fakeTarget(before, { notCopies: [] })
       const outcome = await buildPlan(
-        fakeEngine([lockedAction(reason, "postgres")]),
+        fakeEngine([lockedAction(reason)]),
         { reader: target.reader, scratch: emptyScratch },
         desired,
         { target: { url: "postgres://target" } },
         records
       )
-      const table = PROVIDER_IDENTITY_SOURCES.postgres.table
+      const table = PROVIDER_IDENTITY_SOURCES.table
       expect(outcome.status).toBe("refused")
       expect(outcome.diagnostics.filter((d) => d.severity === "error")).toEqual(
         [
@@ -791,7 +737,7 @@ describe("buildPlan: identity trigger lock", () => {
             params: {
               trigger: IDENTITY_TRIGGERS[0],
               table: `${quoteIdent(table.schema)}.${quoteIdent(table.name)}`,
-              login: PROVIDER_LOGIN_ROLES.postgres[0],
+              login: PROVIDER_LOGIN_ROLES[0],
               reason,
             },
           }),
@@ -799,26 +745,6 @@ describe("buildPlan: identity trigger lock", () => {
       )
       // Відмова — до сліду плану: права LOCK ціль не питали
       expect(target.lockTables).toEqual([])
-    }
-  )
-
-  it.each(CASES)(
-    "lets the supabase profile pass a $reason provision trigger ($case)",
-    async ({ promotion, reason }) => {
-      const { before, desired, records } = promotion
-        ? await promotedTag()
-        : await samePolicyDomain()
-      const target = await fakeTarget(before, { notCopies: [] })
-      // Гейт пропускає: план іде до сліду, де фейк його зупиняє
-      await expect(
-        buildPlan(
-          fakeEngine([lockedAction(reason, "supabase")]),
-          { reader: target.reader, scratch: emptyScratch },
-          desired,
-          { target: { url: "postgres://target" } },
-          records
-        )
-      ).rejects.toBeInstanceOf(ReachedLockRights)
     }
   )
 })
@@ -1312,7 +1238,7 @@ async function fakeTarget(
     if (sql.includes("current_setting('search_path') AS path"))
       return [{ path: "public" }]
     if (sql.includes("AS signature") && sql.includes("pg_proc")) {
-      platformFunctions.push(params[2] as string[])
+      platformFunctions.push(params[1] as string[])
       throw new ReachedBlindFunctions()
     }
     return []
@@ -1372,22 +1298,9 @@ function fakeEngine(
   })
 }
 
-/** Домен політик (чи інший) на профілі `provider`. */
-function onProvider(provider: DatabaseProvider, domain: Domain = policyDomain) {
-  return (...layers: Parameters<Domain>): Map<string, string> => {
-    const files = domain(...layers)
-    const project = JSON.parse(files.get("project.meta.json")!) as {
-      database: { provider: string }
-    }
-    project.database.provider = provider
-    files.set("project.meta.json", JSON.stringify(project))
-    return files
-  }
-}
-
 /** Дія двигуна, що знімає перший платформний тригер таблиці ідентичності. */
-function dropIdentityTrigger(provider: DatabaseProvider): EngineAction {
-  const { schema, name: table } = PROVIDER_IDENTITY_SOURCES[provider].table
+function dropIdentityTrigger(): EngineAction {
+  const { schema, name: table } = PROVIDER_IDENTITY_SOURCES.table
   const name = IDENTITY_TRIGGERS[0]!
   return {
     sql: `DROP TRIGGER ${quoteIdent(name)} ON ${quoteIdent(schema)}.${quoteIdent(table)}`,

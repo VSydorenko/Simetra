@@ -1,5 +1,3 @@
-import type { DatabaseProvider } from "simetra/model"
-
 /**
  * Межа тригера на таблиці провайдера — одне правило для політики двигуна,
  * перепису, відбитка дрейфу, середовища тіні й діагностики оголошеного
@@ -45,36 +43,9 @@ export function providerTriggerInBoundarySql(
  * (припущені схеми профілю), а функцію в них базова політика вважає
  * провайдерською.
  * Функцію зовнішнього тригера в них середовище тіні не дублює, а в будь-якій
- * іншій схемі — бере дослівно. Політика профілю `postgres` бере
- * `assumedSchemas` звідси; для `supabase` тест звіряє перелік з політикою
- * pg-delta.
+ * іншій схемі — бере дослівно. Політика двигуна бере `assumedSchemas` звідси.
  */
-export const PROVIDER_ASSUMED_SCHEMAS: Readonly<
-  Record<DatabaseProvider, readonly string[]>
-> = {
-  supabase: [
-    "_analytics",
-    "_realtime",
-    "_supavisor",
-    "auth",
-    "cron",
-    "etl",
-    "extensions",
-    "graphql",
-    "graphql_public",
-    "information_schema",
-    "net",
-    "pgbouncer",
-    "pgmq",
-    "pgmq_public",
-    "pgsodium",
-    "pgsodium_masks",
-    "pgtle",
-    "realtime",
-    "storage",
-    "supabase_functions",
-    "supabase_migrations",
-    "vault",
-  ],
-  postgres: ["agent_oauth", "better_auth"],
-}
+export const PROVIDER_ASSUMED_SCHEMAS: readonly string[] = [
+  "agent_oauth",
+  "better_auth",
+]

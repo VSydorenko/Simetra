@@ -111,10 +111,7 @@ describe("simetra-metadata skill", TOOL_PIPELINE, () => {
       newId: () => crypto.randomUUID(),
     }
     const projectOnly = new Map([
-      [
-        "project.meta.json",
-        JSON.stringify({ name: "Demo", database: { provider: "supabase" } }),
-      ],
+      ["project.meta.json", JSON.stringify({ name: "Demo" })],
     ])
     let files: Map<string, string> = projectOnly
     const [create] = examples("create")

@@ -24,7 +24,6 @@ import {
   serverFunctionPort,
   type ServerFunctionAdapter,
 } from "../../adapter"
-import { DataError } from "../../errors"
 import {
   createCoreSource,
   bound,
@@ -281,17 +280,63 @@ describe("createCoreSource", () => {
     expect(rows).toEqual([{ ref: key(1), version: 3, title: "a" }])
   })
 
-  it("refuses an unknown attribute with data.unsupported-predicate before any request", async () => {
-    const { fake, source } = setup()
-    const failure = await readOne(source, {
-      object: TASK,
-      where: { attribute: "nope", op: "eq", value: 1 },
-      limit: 1,
-    }).catch((e: unknown) => e)
-    expect(failure).toBeInstanceOf(DataError)
-    expect((failure as DataError).code).toBe("data.unsupported-predicate")
-    expect(fake.log).toHaveLength(0)
-  })
+  // Кожне ім'я §5.3, яке несе частина ядра (регістрових форм вона не має):
+  // відмова зі шляхом вузла, без імені в помилці й без запиту. Індекс вузла
+  // ненульовий, щоб шлях без нього був видимий.
+  const title = { attribute: "title", op: "isNull" } as const
+  const nope = { attribute: "nope", op: "isNull" } as const
+  it.each<[string, RowsQuery, string]>([
+    [
+      "object",
+      { object: { kind: "Catalog", name: "Nope" }, limit: 1 },
+      "object",
+    ],
+    [
+      "section",
+      { object: TASK, tabularSection: "nope", owner: key(1) },
+      "tabularSection",
+    ],
+    [
+      "card section",
+      { object: TASK, id: key(1), tabularSections: ["lines", "nope"] },
+      "tabularSections.1",
+    ],
+    [
+      "filter attribute",
+      { object: TASK, where: { and: [title, nope] }, limit: 1 },
+      "where.and.1.attribute",
+    ],
+    [
+      "sort attribute",
+      {
+        object: TASK,
+        orderBy: [
+          { attribute: "title", direction: "asc" },
+          { attribute: "nope", direction: "asc" },
+        ],
+        limit: 1,
+      },
+      "orderBy.1.attribute",
+    ],
+    [
+      "include",
+      { object: TASK, id: key(1), include: ["title", "nope"] },
+      "include.1",
+    ],
+  ])(
+    "refuses an unknown %s with command.invalid and its path before any request",
+    async (_, query, path) => {
+      const { fake, source } = setup()
+      const failure = await readOne(source, query).catch((e: unknown) => e)
+      expect(failure).toBeInstanceOf(CommandFailure)
+      expect((failure as CommandFailure).error).toEqual({
+        code: "command.invalid",
+        path,
+        pathKind: "structural",
+      })
+      expect(fake.log).toHaveLength(0)
+    }
+  )
 
   it("refuses an untranslatable value with command.invalid and its path before any request", async () => {
     const { fake, source } = setup()

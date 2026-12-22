@@ -216,7 +216,7 @@ describe("Writer", () => {
     expect(handle.getSnapshot().needsRefresh).toBe(true)
   })
 
-  it("markViews with a spec marks only that view", async () => {
+  it("markViews with a view marks only that view", async () => {
     const { core, fake } = setup()
     seed(fake, 1, 2)
     const one = core.view(keys(1))
@@ -224,12 +224,27 @@ describe("Writer", () => {
     watch(one)
     watch(two)
     await settle()
-    write(core, (w) => w.markViews(TASK, { needsRefresh: true }, keys(1)))
+    const first = core.activeViews(TASK).find((v) => v.keys[0] === key(1))!
+    write(core, (w) => w.markViews(TASK, { needsRefresh: true }, first))
     expect(one.getSnapshot().needsRefresh).toBe(true)
     expect(two.getSnapshot().needsRefresh).toBe(false)
     write(core, (w) => w.markViews(TASK, { hasNewRows: true }))
     expect(one.getSnapshot().hasNewRows).toBe(true)
     expect(two.getSnapshot().hasNewRows).toBe(true)
+  })
+
+  it("markViews with a view the core does not hold marks nothing", async () => {
+    const { core, fake } = setup()
+    seed(fake, 1, 2)
+    const one = core.view(keys(1))
+    watch(one)
+    const elsewhere = setup()
+    seed(elsewhere.fake, 1, 2)
+    watch(elsewhere.core.view(keys(2)))
+    await settle()
+    const foreign = elsewhere.core.activeViews(TASK)[0]!
+    write(core, (w) => w.markViews(TASK, { needsRefresh: true }, foreign))
+    expect(one.getSnapshot().needsRefresh).toBe(false)
   })
 
   it("markStale with minVersion 7 stays on a re-read of version 6 and clears on 7", async () => {

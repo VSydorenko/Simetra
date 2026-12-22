@@ -19,7 +19,7 @@ import {
 } from "./build-plan.support"
 import { asSuperuser, query } from "../../__tests__/support/db"
 import { PROVIDER_API_ROLES, SEARCH_PREFIX_CHARS } from "simetra/model"
-import { attribute, testProvider, uuid } from "../../../../simetra/test/support"
+import { attribute, uuid } from "../../../../simetra/test/support"
 
 /**
  * Пошуковий індекс полів `search` (ADR-0097, спека П2 §5): збережена
@@ -109,9 +109,7 @@ async function explainAsUser(url: string, sql: string): Promise<PlanNode[]> {
     // Схему застосунку роль API бачить через гранти платформи; ціль спайку
     // їх не має, тож USAGE — лише в цій транзакції
     await client.query(`grant usage on schema app to ${USER}`)
-    await client.query(
-      `set local role ${PROVIDER_API_ROLES[testProvider()].user}`
-    )
+    await client.query(`set local role ${PROVIDER_API_ROLES.user}`)
     const rows = (
       await client.query<{ "QUERY PLAN": [{ Plan: PlanNode }] }>(
         `explain (format json) ${sql}`

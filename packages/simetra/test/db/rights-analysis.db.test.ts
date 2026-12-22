@@ -57,7 +57,6 @@ import {
   profileLayer,
   serviceUser,
 } from "./rights-seed"
-import { testProvider } from "./profile"
 
 /**
  * Функції аналізу прав (спека прав §5.1) на живих
@@ -1016,19 +1015,16 @@ describe("rights analysis of an unscoped container", () => {
 
   beforeAll(async () => {
     const result = await compileRights(
-      singleTenantRights(
-        {
-          [ROLE_FILE("GlobalAdmin")]: role(
-            GLOBAL_ADMIN_ID,
-            "GlobalAdmin",
-            "global",
-            {
-              fullAccess: true,
-            }
-          ),
-        },
-        testProvider()
-      )
+      singleTenantRights({
+        [ROLE_FILE("GlobalAdmin")]: role(
+          GLOBAL_ADMIN_ID,
+          "GlobalAdmin",
+          "global",
+          {
+            fullAccess: true,
+          }
+        ),
+      })
     )
     expect(result.diagnostics).toEqual([])
     const client = await tx.open()

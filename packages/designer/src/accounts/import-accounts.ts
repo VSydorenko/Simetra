@@ -50,7 +50,7 @@ export interface AccountImportReport {
 }
 
 // Таблиця користувачів Better Auth — з опису профілю, не рядком у запитах
-const USER_TABLE = PROVIDER_IDENTITY_SOURCES.postgres.table
+const USER_TABLE = PROVIDER_IDENTITY_SOURCES.table
 const USER_RELATION = `${quoteIdent(USER_TABLE.schema)}.${quoteIdent(USER_TABLE.name)}`
 
 /** Структурний тип пулу `pg`: `better-auth` не залежність імпорту. */

@@ -120,7 +120,6 @@ function freshId(): string {
 export function project(overrides: Record<string, unknown> = {}) {
   return {
     name: "TestApp",
-    database: { provider: "supabase" },
     ...overrides,
   }
 }
@@ -134,7 +133,6 @@ export const STUB_RUNTIME_CATALOG: RuntimeCatalog = {
   platformVersion: PLATFORM_VERSION,
   snapshotHash: "stub",
   scopeKinds: false,
-  provider: "supabase",
   objects: [],
 }
 
@@ -379,7 +377,9 @@ function scopeCarrierForeignKey(scope: string, column: string) {
     columns: [column],
     references:
       scope === "user"
-        ? { external: { schema: "auth", table: "users", columns: ["id"] } }
+        ? {
+            external: { schema: "better_auth", table: "user", columns: ["id"] },
+          }
         : { object: { kind: "Catalog", name: "Organization" }, key: "ref" },
   }
 }
@@ -390,7 +390,6 @@ function scopeCarrierForeignKey(scope: string, column: string) {
  */
 export function scopedProject(): {
   name: string
-  database: { provider: string }
   scopeKinds: Record<string, unknown>[]
 } {
   return project({
@@ -406,13 +405,14 @@ export function scopedProject(): {
         id: freshId(),
         name: "user",
         physicalName: "user_id",
-        root: { external: { schema: "auth", table: "users", column: "id" } },
+        root: {
+          external: { schema: "better_auth", table: "user", column: "id" },
+        },
         setFunction: { name: "user_ids" },
       },
     ],
   }) as {
     name: string
-    database: { provider: string }
     scopeKinds: Record<string, unknown>[]
   }
 }

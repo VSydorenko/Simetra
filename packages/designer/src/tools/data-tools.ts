@@ -305,32 +305,28 @@ async function onRuntime<D>(
   act: (runtime: CommandRuntime, session: SessionClaims) => Promise<D>
 ): Promise<RunOutcome<D | DataError, "read">> {
   try {
-    const ran = await withData(
-      required(ctx.data),
-      model.project.database.provider,
-      async (s) => {
-        try {
-          // Відмова старту (`command.model-mismatch`) несе той самий
-          // `requestId`, що й події виклику `start`: його контекст — `startRequest`.
-          const runtime = await createCommandRuntime({
-            database: s.database,
-            catalog: buildRuntimeCatalog(model),
-            diagnostics: createRuntimeDiagnostics({
-              fullDatabaseErrors: ctx.fullDatabaseErrors === true,
-            }),
-            startRequest: { requestId },
-          })
-          return {
-            ok: true,
-            data: await act(runtime.withRequest({ requestId }), s.session),
-          }
-        } catch (error) {
-          if (error instanceof CommandFailure)
-            return { ok: false, data: { error: error.error, requestId } }
-          throw error
+    const ran = await withData(required(ctx.data), async (s) => {
+      try {
+        // Відмова старту (`command.model-mismatch`) несе той самий
+        // `requestId`, що й події виклику `start`: його контекст — `startRequest`.
+        const runtime = await createCommandRuntime({
+          database: s.database,
+          catalog: buildRuntimeCatalog(model),
+          diagnostics: createRuntimeDiagnostics({
+            fullDatabaseErrors: ctx.fullDatabaseErrors === true,
+          }),
+          startRequest: { requestId },
+        })
+        return {
+          ok: true,
+          data: await act(runtime.withRequest({ requestId }), s.session),
         }
+      } catch (error) {
+        if (error instanceof CommandFailure)
+          return { ok: false, data: { error: error.error, requestId } }
+        throw error
       }
-    )
+    })
     return { ok: ran.ok, changes: [], diagnostics: warnings, data: ran.data }
   } catch (error) {
     if (error instanceof DataFailure)

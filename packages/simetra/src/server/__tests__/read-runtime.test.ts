@@ -51,15 +51,6 @@ import {
 } from "./harness"
 import { STOCK as REGISTER_STOCK, registerCatalog } from "./register-fixtures"
 
-// Профіль без ролі запиту: таблиця T0 підмінна, щоб правило §6.11
-// перевірялося без гілки за іменем провайдера.
-const purposes = vi.hoisted(() => ({
-  supabase: ["user", "anonymous"] as string[],
-}))
-vi.mock("simetra/model", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("simetra/model")>()),
-  LOGIN_ROLE_REQUEST_PURPOSES: purposes,
-}))
 // Часу немає, доки тест його не просуне: `statement_timeout` оператора
 // налаштування — від залишку бюджету, а відлік іде ще до `connect()`, тож
 // будь-яка пауза машини інакше міняла б параметр у точному переліку операторів.
@@ -67,13 +58,12 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["performance"] })
 })
 afterEach(() => {
-  purposes.supabase = ["user", "anonymous"]
   vi.useRealTimers()
 })
 
-// Роль запиту профілю supabase; запасний шлях — роль команд (`readSetup`).
-const REQUEST_ROLE = "authenticated"
-const ANONYMOUS_ROLE = "anon"
+// Роль запиту; запасний шлях — роль команд (`readSetup`).
+const REQUEST_ROLE = "simetra_user"
+const ANONYMOUS_ROLE = "simetra_anon"
 const COMMIT = { text: "COMMIT", params: [] }
 // Оператор читання — за таблицею: створення рантайму теж шле `SELECT`.
 const READ = 'FROM "public"."rights_role" t'
@@ -167,7 +157,7 @@ function revoked(): object {
 }
 
 describe("CommandRuntime.read", () => {
-  it("reads under the request role of the profile and decodes the rows", async () => {
+  it("reads under the request role and decodes the rows", async () => {
     const { db, runtime } = await setup(rows)
     expect(await runtime.read(session, page)).toEqual({
       rows: [
@@ -220,13 +210,6 @@ describe("CommandRuntime.read", () => {
     expect(db.calls).toEqual(read(byId))
   })
 
-  it("reads through the fallback path for a profile without a request role", async () => {
-    purposes.supabase = []
-    const { db, runtime } = await setup(rows)
-    await runtime.read(session, { object: RIGHTS, id: OTHER })
-    expect(db.calls).toEqual(read(byId))
-  })
-
   it.each([true, "true"])(
     "reads an anonymous session (claim %j) under the anonymous role",
     async (claim) => {
@@ -260,27 +243,7 @@ describe("CommandRuntime.read", () => {
     )
   })
 
-  it.each([
-    ["the user role", ["user"]],
-    ["any request role", []],
-  ])(
-    "refuses an anonymous session of a profile with only %s as command.unauthenticated before the database",
-    async (_, list) => {
-      purposes.supabase = list
-      const { db, runtime } = await setup(rows)
-      expect(
-        await failureOf(
-          runtime.read(
-            { ...session, is_anonymous: true },
-            { object: RIGHTS, id: OTHER }
-          )
-        )
-      ).toEqual({ code: "command.unauthenticated" })
-      expect(db.calls).toEqual([])
-    }
-  )
-
-  it("refuses a profile with the anonymous role but without its membership at creation, readFallback or not", async () => {
+  it("refuses a login role without the anonymous membership at creation, readFallback or not", async () => {
     for (const readFallback of [false, true]) {
       const failure = await failureOf(
         setup(
@@ -301,7 +264,7 @@ describe("CommandRuntime.read", () => {
   // Сесія із суб'єктом, але без дійсного claim аноніма: інакше адаптер
   // host-а, що забув claim, тихо дав би анонімові права користувача.
   const invalidClaims: [string, object][] = [
-    ["without the anonymous claim", { sub: "user-1", role: "authenticated" }],
+    ["without the anonymous claim", { sub: "user-1", role: "simetra_user" }],
     ["with the claim 1", { ...session, is_anonymous: 1 }],
     ["with the claim null", { ...session, is_anonymous: null }],
     ['with the claim "yes"', { ...session, is_anonymous: "yes" }],
@@ -406,7 +369,7 @@ describe("CommandRuntime.read", () => {
   )
 
   it.each([
-    ["without sub", { role: "authenticated" }],
+    ["without sub", { role: "simetra_user" }],
     ["with an empty sub", { sub: "" }],
   ])(
     "rejects a session %s as command.unauthenticated before the database",
@@ -1252,7 +1215,7 @@ describe("CommandRuntime.readParts", () => {
     const { db, runtime } = await setup()
     expect(
       await failureOf(
-        runtime.readParts({ role: "authenticated" } as never, [card(OTHER)])
+        runtime.readParts({ role: "simetra_user" } as never, [card(OTHER)])
       )
     ).toEqual({ code: "command.unauthenticated" })
     expect(db.calls).toEqual([])

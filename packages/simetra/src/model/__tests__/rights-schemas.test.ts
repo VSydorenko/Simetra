@@ -197,10 +197,7 @@ describe("access dimensions", () => {
   })
 
   it("lives on the project with an empty default", () => {
-    expect(
-      projectSchema.parse({ name: "App", database: { provider: "supabase" } })
-        .accessDimensions
-    ).toEqual([])
+    expect(projectSchema.parse({ name: "App" }).accessDimensions).toEqual([])
   })
 })
 
@@ -307,7 +304,6 @@ describe("adopted sources", () => {
   it("live on the project with empty defaults", () => {
     const parsed = projectSchema.parse({
       name: "App",
-      database: { provider: "supabase" },
     })
     expect(parsed.membershipSources).toEqual([])
     expect(parsed.assignmentSources).toEqual([])

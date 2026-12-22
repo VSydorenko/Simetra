@@ -1,7 +1,7 @@
 import type { Diagnostic } from "../diagnostics"
 import { diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
-import type { DatabaseProvider, PhysicalTable } from "simetra/model"
+import type { PhysicalTable } from "simetra/model"
 import { closedModuleOwners } from "./closed-forms"
 import { kindTables } from "./kind-tables"
 import type { SqlParser } from "./parse"
@@ -33,26 +33,23 @@ export function checkKindTableVerbatim(
   tables: readonly PhysicalTable[],
   units: readonly VerbatimUnit[],
   parse: SqlParser,
-  plpgsql: PlpgsqlParser,
-  provider: DatabaseProvider | undefined
+  plpgsql: PlpgsqlParser
 ): Diagnostic[] {
   const kind = kindTables(objects, tables)
   const closed = closedModuleOwners(objects)
-  return writePaths(units, { kind, provider, parse, plpgsql }).flatMap(
-    (path) => {
-      const { unit } = path
-      // Модуль виду приймає лише функції: решту форм він уже відмовляє
-      // (`sql.statement-not-allowed`, `kindModule`), друга діагностика — шум.
-      if (
-        path.form !== "functionBody" &&
-        path.form !== "sequence" &&
-        unit.ownerFile !== undefined &&
-        closed.has(unit.ownerFile)
-      )
-        return []
-      return [pathDiagnostic(path)]
-    }
-  )
+  return writePaths(units, { kind, parse, plpgsql }).flatMap((path) => {
+    const { unit } = path
+    // Модуль виду приймає лише функції: решту форм він уже відмовляє
+    // (`sql.statement-not-allowed`, `kindModule`), друга діагностика — шум.
+    if (
+      path.form !== "functionBody" &&
+      path.form !== "sequence" &&
+      unit.ownerFile !== undefined &&
+      closed.has(unit.ownerFile)
+    )
+      return []
+    return [pathDiagnostic(path)]
+  })
 }
 
 function pathDiagnostic({

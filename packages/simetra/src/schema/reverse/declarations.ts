@@ -28,7 +28,6 @@ import {
   formatSqlFunctionsFile,
   sqlFunctionsFileSchema,
   type CatalogUnit,
-  type DatabaseProvider,
   type MetadataKind,
   type SqlFunctionCaller,
   type SqlFunctionDeclaration,
@@ -92,7 +91,6 @@ export interface DeclareInput {
   /** Одиниці каталогу після фільтра платформи. */
   units: readonly CatalogUnit[]
   facts: ExecuteFacts | undefined
-  provider: DatabaseProvider
   defaultSchema: string
   parse: SqlParser
   plpgsql: PlpgsqlParser
@@ -201,15 +199,12 @@ interface Derived {
  * виведеним грантом і розширив доступ. Роль без сесії викликачем не стає:
  * definer-функції без сесії немає.
  */
-function derivedCallers(
-  fact: FunctionExecuteFact,
-  provider: DatabaseProvider
-): Derived {
+function derivedCallers(fact: FunctionExecuteFact): Derived {
   const purposes = new Set<SqlFunctionCaller>()
   const anonymous: string[] = []
   for (const [role, executes] of Object.entries(fact.executeByRole)) {
     if (!executes || fact.schemaUsageByRole[role] !== true) continue
-    for (const purpose of callersOfRole(role, provider) ?? []) {
+    for (const purpose of callersOfRole(role) ?? []) {
       if (!(SQL_FUNCTION_CALLERS as readonly string[]).includes(purpose))
         continue
       if (purpose === "anonymous") anonymous.push(role)
@@ -234,13 +229,12 @@ type NarrowedReason = "anonymous" | "outside-assignments"
  */
 function narrowedRoles(
   fact: FunctionExecuteFact,
-  purposes: readonly string[],
-  provider: DatabaseProvider
+  purposes: readonly string[]
 ): { role: string; reason: NarrowedReason }[] {
   const found: { role: string; reason: NarrowedReason }[] = []
   for (const [role, executes] of Object.entries(fact.executeByRole)) {
     if (!executes || fact.schemaUsageByRole[role] !== true) continue
-    const own = callersOfRole(role, provider) ?? []
+    const own = callersOfRole(role) ?? []
     if (own.some((p) => purposes.includes(p))) continue
     found.push({
       role,
@@ -255,15 +249,14 @@ function narrowedRoles(
  * грантор не власник, опція передачі. Власник — сам собі, поза рахунком.
  */
 function foreignGrants(
-  fact: FunctionExecuteFact,
-  provider: DatabaseProvider
+  fact: FunctionExecuteFact
 ): { role: string; reason: string }[] {
   const found: { role: string; reason: string }[] = []
   for (const entry of fact.acl) {
     if (entry.grantee === fact.owner) continue
     const reasons = [
       ...(entry.grantee !== "PUBLIC" &&
-      callersOfRole(entry.grantee, provider) === undefined
+      callersOfRole(entry.grantee) === undefined
         ? ["the role is not a role of the provider profile"]
         : []),
       ...(entry.grantor !== fact.owner
@@ -286,7 +279,7 @@ function foreignGrants(
  */
 function derivedGrants(
   identity: string,
-  input: Pick<DeclareInput, "units" | "provider" | "parse">
+  input: Pick<DeclareInput, "units" | "parse">
 ): CatalogUnit[] {
   const own = new Set([`function|${identityKey(identity)}`])
   const owned = input.units.filter((grant) => {
@@ -294,7 +287,7 @@ function derivedGrants(
     return keys.length > 0 && keys.every((key) => ownsTarget(own, key))
   })
   const profileRole = (role: string) =>
-    role === PUBLIC || callersOfRole(role, input.provider) !== undefined
+    role === PUBLIC || callersOfRole(role) !== undefined
   return owned.filter((grant) => {
     const read = readSqlUnits(
       [{ file: grant.identity, text: grant.sql, schema: "" }],
@@ -383,7 +376,7 @@ function existingIds(
 export async function declareFunctions(
   input: DeclareInput
 ): Promise<FunctionDeclarations> {
-  const { facts, provider, parse, plpgsql } = input
+  const { facts, parse, plpgsql } = input
   const result: FunctionDeclarations = {
     files: new Map(),
     dropped: new Set(),
@@ -458,7 +451,7 @@ export async function declareFunctions(
             ? named.filter((f) => f.identityArguments === "")
             : []
     const foreign = (fact: FunctionExecuteFact) => {
-      for (const grant of foreignGrants(fact, provider))
+      for (const grant of foreignGrants(fact))
         report("introspect.definer-foreign-grant", "", {
           function: `${label}(${fact.identityArguments})`,
           role: grant.role,
@@ -469,7 +462,7 @@ export async function declareFunctions(
       fact: FunctionExecuteFact,
       purposes: readonly string[]
     ) => {
-      for (const { role, reason } of narrowedRoles(fact, purposes, provider))
+      for (const { role, reason } of narrowedRoles(fact, purposes))
         report("introspect.execute-narrowed", "", {
           function: label,
           role,
@@ -526,7 +519,7 @@ export async function declareFunctions(
       continue
     }
     const fact = named[0]!
-    const derived = derivedCallers(fact, provider)
+    const derived = derivedCallers(fact)
 
     if (input.described.has(unit.identity)) {
       // Збережений файл не переписується: його декларація не має повернути

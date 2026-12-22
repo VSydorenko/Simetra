@@ -382,11 +382,9 @@ describe("<root>_create_root", () => {
           .map((u) => JSON.stringify(u.tree))
           .sort()
       ).toEqual(
-        executeGrants(
-          `public.${table}_create_root(jsonb, jsonb, uuid)`,
-          ["command"],
-          "supabase"
-        )
+        executeGrants(`public.${table}_create_root(jsonb, jsonb, uuid)`, [
+          "command",
+        ])
           .map((sql) => JSON.stringify(tree(sql)))
           .sort()
       )

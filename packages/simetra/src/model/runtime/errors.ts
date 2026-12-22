@@ -89,6 +89,24 @@ export const VALUE_REASONS = {
 } as const
 
 /**
+ * `reason` values a `command.invalid` carries when a condition or a sort asks
+ * of an attribute what its type does not give (filter operator spec §5.1).
+ * `path` names the refused node; `filterOperatorRefusal` picks the value.
+ */
+export const OPERATOR_REASONS = {
+  /** `Bytes`, `Json`, `RichText`, `Raw` and arrays: only `isNull` applies. */
+  onlyIsNull: "only-isNull",
+  /**
+   * `Ref`, `UUID`, `Version`, `Parent` have no order: compare with `eq`, `ne`,
+   * `in`. To sort by a reference, sort by its presentation attribute if it has
+   * one; for an enumeration use `in` instead of a comparison.
+   */
+  equalityOnly: "equality-only",
+  /** `contains` and `startsWith` apply to `String` and `Text`: use equality or order. */
+  textOnly: "text-only",
+} as const
+
+/**
  * `reason` values of `command.privileged-login`: the fact through which the
  * login role of the runtime (`session_user`, itself or through any
  * membership) reaches a power the runtime must not hold (postgres profile
@@ -114,8 +132,6 @@ export const PRIVILEGED_LOGIN_REASONS = {
   databaseOwner: "database-owner",
   /** A login role of the provider (`PROVIDER_LOGIN_ROLES`). */
   providerLogin: "provider-login",
-  /** The service role of the profile (`PROVIDER_API_ROLES[provider].service`). */
-  service: "service",
 } as const
 
 /**

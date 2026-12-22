@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { runNodeEntry } from "../scripts/db-setup-steps.mjs"
+import { runNodeEntry } from "../scripts/run-process.mjs"
 
 const MIB = 1024 * 1024
 
@@ -56,7 +56,7 @@ process.exit(3)`
     expect(error?.message).toContain("simetra apply failed")
     expect(error?.message).toContain("exit code 3")
     expect(error?.message).toContain("THE-CAUSE")
-    expect(error?.message).toContain("template.simetra-failed")
+    expect(error?.message).toContain("template.process-failed")
     // хвіст, а не весь stderr
     expect(error?.message.length).toBeLessThan(5500)
   })

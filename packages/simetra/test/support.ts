@@ -109,12 +109,7 @@ export {
 } from "./db/invitation-secret"
 export { insertOrphan, profileLayer } from "./db/rights-seed"
 export * from "./db/connection"
-export {
-  devSecret,
-  LOGIN_SECRETS_FILE,
-  testProvider,
-  testStack,
-} from "./db/profile"
+export { devSecret, LOGIN_SECRETS_FILE, testStack } from "./db/profile"
 export { createRunBucket, deleteRunBucket } from "./db/external"
 export { s3Of } from "./db/s3"
 export * from "./db/postgres-cluster"

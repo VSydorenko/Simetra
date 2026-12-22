@@ -28,7 +28,7 @@ export const USER = "44444444-4444-4444-8444-444444444444"
 // Claim аноніма — явно: сесію без нього рантайм відмовляє ще до бази.
 export const session = {
   sub: "user-1",
-  role: "authenticated",
+  role: "simetra_user",
   is_anonymous: false,
 }
 export const CLIENT = { kind: "Catalog" as const, name: "Client" }
@@ -168,7 +168,6 @@ export const LOGIN_FACTS_NONE = {
   write_all_data: "f",
   database_owner: "f",
   provider_login: "f",
-  service: "f",
 }
 
 /**

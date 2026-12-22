@@ -12,7 +12,6 @@ import {
   PROVIDER_OWNER_ROLES,
   SQL_DEBT_FILE,
   quoteIdent,
-  type DatabaseProvider,
 } from "simetra/model"
 import {
   CHECKLIST_TABLE,
@@ -36,20 +35,13 @@ const TASK_MODULE = "documents/Task/Task.sql"
 const HANDLER = "public.count_comment()"
 
 const policy = (table: string, name = "p") =>
-  `CREATE POLICY ${name} ON ${table} FOR SELECT TO authenticated USING (true)`
+  `CREATE POLICY ${name} ON ${table} FOR SELECT TO simetra_user USING (true)`
 const trigger = (table: string) =>
   `CREATE TRIGGER t BEFORE UPDATE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${HANDLER}`
 
 /** Домен політик з прийнятою `TaskNote` і SQL-файлами; `debt` — перелік боргу. */
-function files(
-  sql: Record<string, string>,
-  debt?: string[],
-  provider: "supabase" | "postgres" = "supabase"
-) {
-  const result = policyDomain(
-    { "project.meta.json": { database: { provider } } },
-    promotableTaskNote()
-  )
+function files(sql: Record<string, string>, debt?: string[]) {
+  const result = policyDomain(promotableTaskNote())
   for (const [path, text] of Object.entries(sql)) result.set(path, text)
   if (debt !== undefined)
     result.set(SQL_DEBT_FILE, JSON.stringify({ units: debt }))
@@ -119,7 +111,7 @@ describe("sql.kind-table-verbatim", () => {
     {
       name: "restrictive policy",
       file: EXTRA,
-      sql: "CREATE POLICY p ON public.task AS RESTRICTIVE FOR ALL TO authenticated USING (false)",
+      sql: "CREATE POLICY p ON public.task AS RESTRICTIVE FOR ALL TO simetra_user USING (false)",
       identity: "policy:public.task.p",
       table: "public.task",
       form: "policy" as const,
@@ -349,8 +341,8 @@ describe("sql.kind-table-verbatim: application SQL does not write a kind table (
       // Тригери платформи переносять запис у джерело ідентичностей у
       // «Користувачі» й `simetra.identities` (спека прав §6.1).
       name: "the identity source table of the provider",
-      sql: plpgsqlFn("UPDATE auth.users SET email = NULL WHERE false"),
-      expected: bodyVerbatim(EXTRA, "auth.users", "UpdateStmt"),
+      sql: plpgsqlFn('UPDATE better_auth."user" SET email = NULL WHERE false'),
+      expected: bodyVerbatim(EXTRA, "better_auth.user", "UpdateStmt"),
     },
     {
       name: "DML in a literal EXECUTE",
@@ -609,7 +601,7 @@ describe("other verbatim forms on a kind table keep their own codes", () => {
     "ALTER TABLE public.task DISABLE TRIGGER ALL",
     "ALTER TABLE public.task ENABLE ALWAYS TRIGGER t",
     "ALTER TABLE public.task ENABLE REPLICA RULE r",
-    "ALTER TABLE public.task OWNER TO authenticated",
+    "ALTER TABLE public.task OWNER TO simetra_user",
     "ALTER TABLE public.task ATTACH PARTITION public.task_part FOR VALUES IN (1)",
     "ALTER TABLE public.task INHERIT public.task_comment",
     "CREATE TABLE public.task_part PARTITION OF public.task FOR VALUES IN (1)",
@@ -627,10 +619,10 @@ describe("other verbatim forms on a kind table keep their own codes", () => {
   })
 
   it.each([
-    "GRANT INSERT ON public.task TO authenticated",
+    "GRANT INSERT ON public.task TO simetra_user",
     // Привілей TRIGGER дав би ролі самій вішати тригер на таблицю виду.
-    "GRANT TRIGGER ON public.task TO authenticated",
-    "GRANT SELECT ON public.task TO anon",
+    "GRANT TRIGGER ON public.task TO simetra_user",
+    "GRANT SELECT ON public.task TO simetra_anon",
   ])("%s → sql.generated-grant", async (sql) => {
     const result = await compile(await acceptDebt(files({ [EXTRA]: sql })))
     expect(result.diagnostics.map((d) => d.code)).toEqual([
@@ -670,26 +662,21 @@ describe("promotion and verbatim policies", () => {
 // запису й посилання на функції»): подання, гранти, типові привілеї, тригер і
 // політика на джерелі ідентичностей, зміна послідовності платформи. Кожен
 // рядок — один шлях перелічувача `writePaths`.
-const API = PROVIDER_API_ROLES.supabase
+const API = PROVIDER_API_ROLES
 const COMMAND = PLATFORM_ROLES.command
-const FROM_API = `${API.user}, ${API.anonymous}, ${API.service}`
-const IDENTITY = "auth.users"
+const FROM_API = `${API.user}, ${API.anonymous}`
+const IDENTITY = "better_auth.user"
 
 /** Помилки Правила 1 з одиниць файлу `EXTRA`, у стислому вигляді. */
-async function rule1At(
+async function rule1(
   sql: string,
-  file = EXTRA,
-  provider: "supabase" | "postgres" = "supabase"
+  file = EXTRA
 ): Promise<Record<string, string | number | undefined>[]> {
-  const result = await compile(
-    await acceptDebt(files({ [file]: sql }, undefined, provider))
-  )
+  const result = await compile(await acceptDebt(files({ [file]: sql })))
   return result.diagnostics
     .filter((d) => d.code === "sql.kind-table-verbatim")
     .map((d) => ({ ...d.params, file: d.file }))
 }
-
-const rule1 = (sql: string, file = EXTRA) => rule1At(sql, file)
 
 const viewPath = (
   identity: string,
@@ -708,15 +695,12 @@ const viewPath = (
 describe("sql.kind-table-verbatim: a view writes a kind table (І2–І5)", () => {
   // Р-980-5: на `postgres` роль API пише крізь подання лише за явним грантом
   // чи типовими привілеями застосунку — типових привілеїв провайдера немає.
-  const API = PROVIDER_API_ROLES.postgres
   const API_ROLES = `${API.user}, ${API.anonymous}`
   const FROM_API = API_ROLES
-  const IDENTITY = "better_auth.user"
   const V = "CREATE VIEW public.v"
   const OVER = "AS SELECT t.id FROM public.task t"
   const revokeApi = `REVOKE ALL ON public.v FROM PUBLIC, ${FROM_API};`
   const grantApi = `GRANT UPDATE ON public.v TO ${API_ROLES};`
-  const rule1 = (sql: string, file = EXTRA) => rule1At(sql, file, "postgres")
 
   it.each([
     {
@@ -958,7 +942,7 @@ describe("sql.kind-table-verbatim: a grant of the write (І6, І19)", () => {
     const result = await compile(
       await acceptDebt(
         files({
-          [EXTRA]: `GRANT INSERT ON ALL TABLES IN SCHEMA auth TO ${COMMAND};`,
+          [EXTRA]: `GRANT INSERT ON ALL TABLES IN SCHEMA better_auth TO ${COMMAND};`,
         })
       )
     )
@@ -976,7 +960,7 @@ describe("sql.kind-table-verbatim: a grant of the write (І6, І19)", () => {
     { name: "a REVOKE", sql: `REVOKE INSERT ON ${IDENTITY} FROM ${COMMAND};` },
     {
       name: "the owner of the provider",
-      sql: `GRANT INSERT ON ${IDENTITY} TO ${PROVIDER_OWNER_ROLES.supabase};`,
+      sql: `GRANT INSERT ON ${IDENTITY} TO ${PROVIDER_OWNER_ROLES};`,
     },
     {
       name: "a table that is not a kind table",
@@ -1025,7 +1009,7 @@ describe("sql.kind-table-verbatim: a grant of the write (І6, І19)", () => {
 })
 
 describe("sql.kind-table-verbatim: default privileges of the application (І15–І16)", () => {
-  const OWNER = PROVIDER_OWNER_ROLES.supabase
+  const OWNER = PROVIDER_OWNER_ROLES
   it.each([
     {
       name: "global, TABLES, an API role",
@@ -1360,11 +1344,7 @@ describe("sql.kind-table-verbatim: a sequence of the platform changes (І20)", (
 // кожної ролі API, тож ADP `IN SCHEMA` ролям API без права передачі нічого не
 // додає. Гранти ролям поза API — лише від генератора.
 describe("the derived ACL leaves an API role only what the generator lists (І22)", () => {
-  const providers = Object.keys(PROVIDER_API_ROLES) as DatabaseProvider[]
-  const apiOf = (provider: DatabaseProvider) =>
-    Object.values(PROVIDER_API_ROLES[provider]).filter(
-      (role): role is string => typeof role === "string"
-    )
+  const roles = [API.user, API.anonymous].map((r) => quoteIdent(r))
   const revokes = (sql: readonly string[], target: string, roles: string[]) =>
     ["PUBLIC", ...roles].map((role) =>
       sql.find(
@@ -1375,44 +1355,35 @@ describe("the derived ACL leaves an API role only what the generator lists (І22
       )
     )
 
-  it.each(providers)("table of a kind, %s", (provider) => {
-    const sql = tableGrants(
-      { schema: "public", name: "t" },
-      ["user", "command"],
-      provider
-    )
-    const roles = apiOf(provider).map((r) => quoteIdent(r))
+  it("table of a kind", () => {
+    const sql = tableGrants({ schema: "public", name: "t" }, [
+      "user",
+      "command",
+    ])
     expect(
       revokes(sql, "TABLE public.t", roles).every((s) => s !== undefined)
     ).toBe(true)
   })
 
-  it.each(providers)("generated function without callers, %s", (provider) => {
-    const sql = executeGrants("public.f()", [], provider)
-    const roles = apiOf(provider).map((r) => quoteIdent(r))
+  it("generated function without callers", () => {
+    const sql = executeGrants("public.f()", [])
     expect(
       revokes(sql, "FUNCTION public.f()", roles).every((s) => s !== undefined)
     ).toBe(true)
     expect(sql.some((s) => s.startsWith("GRANT"))).toBe(false)
   })
 
-  it.each(providers)(
-    "generated function with a caller keeps only that role, %s",
-    (provider) => {
-      const user = PROVIDER_API_ROLES[provider].user
-      const sql = executeGrants("public.f()", ["user"], provider)
-      expect(sql.filter((s) => s.startsWith("GRANT"))).toEqual([
-        `GRANT EXECUTE ON FUNCTION public.f() TO ${quoteIdent(user)};`,
-      ])
-      expect(sql.some((s) => s.endsWith(`FROM ${quoteIdent(user)};`))).toBe(
-        false
-      )
-    }
-  )
+  it("generated function with a caller keeps only that role", () => {
+    const user = API.user
+    const sql = executeGrants("public.f()", ["user"])
+    expect(sql.filter((s) => s.startsWith("GRANT"))).toEqual([
+      `GRANT EXECUTE ON FUNCTION public.f() TO ${quoteIdent(user)};`,
+    ])
+    expect(sql.some((s) => s.endsWith(`FROM ${quoteIdent(user)};`))).toBe(false)
+  })
 
-  it.each(providers)("sequence of the platform, %s", (provider) => {
-    const sql = sequenceRevokes(ROW_VERSION_SEQUENCE, provider)
-    const roles = apiOf(provider).map((r) => quoteIdent(r))
+  it("sequence of the platform", () => {
+    const sql = sequenceRevokes(ROW_VERSION_SEQUENCE)
     expect(
       revokes(sql, "SEQUENCE simetra.row_version", roles).every(
         (s) => s !== undefined
@@ -1536,7 +1507,7 @@ describe("sql.kind-table-verbatim: fail-closed routes of the enumerator", () => 
     },
     {
       name: "a policy condition",
-      sql: "CREATE POLICY p ON public.my_table FOR SELECT TO authenticated USING (nextval('simetra.row_version') > 0)",
+      sql: "CREATE POLICY p ON public.my_table FOR SELECT TO simetra_user USING (nextval('simetra.row_version') > 0)",
     },
   ])("$name → error", async ({ sql }) => {
     expect(await sequencePathsOf(sql)).toEqual([

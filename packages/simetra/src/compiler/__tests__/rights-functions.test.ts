@@ -400,7 +400,7 @@ const DISPATCHERS = [
   RIGHTS_FUNCTIONS.scopeSet,
 ].map((fn) => fn.name)
 
-/** Функції аналізу (спека прав §5.1): `EXECUTE` — без сервісної ролі. */
+/** Функції аналізу (спека прав §5.1): `EXECUTE` — без ролі гостя. */
 const ANALYSIS = [
   RIGHTS_FUNCTIONS.member,
   RIGHTS_FUNCTIONS.who,
@@ -436,8 +436,8 @@ describe("rights functions", () => {
 
   it("declares every rights function with its signature, shape and grants", () => {
     expect(functionIdentities(model)).toEqual(SIGNATURES)
-    const api = PROVIDER_API_ROLES.supabase
-    const setRoles = [api.user, api.service, PLATFORM_ROLES.command].sort()
+    const api = PROVIDER_API_ROLES
+    const setRoles = [api.user, PLATFORM_ROLES.command].sort()
     const analysisRoles = [api.user, PLATFORM_ROLES.command].sort()
     const { granted, revoked } = executeGrantees(model)
     for (const unit of rightsUnits(model).filter(
@@ -753,9 +753,9 @@ describe("rights functions", () => {
     expect(option(unit, "volatility")?.String?.sval).toBe("stable")
     expect(option(unit, "security")?.Boolean?.boolval).toBe(true)
     expect(hasEmptySearchPath(unit.tree as never)).toBe(true)
-    const api = PROVIDER_API_ROLES.supabase
+    const api = PROVIDER_API_ROLES
     expect(executeGrantees(model).granted.get(unit.name)).toEqual(
-      [api.user, api.service, PLATFORM_ROLES.command].sort()
+      [api.user, PLATFORM_ROLES.command].sort()
     )
     const calls = unitCalls(unit, parse).map((c) => `${c.schema}.${c.name}`)
     expect(calls).toContain("simetra.current_user_id")
@@ -771,11 +771,7 @@ describe("rights functions", () => {
         .map((u) => u.sql)
         .sort()
       expect(grants, fn.name).toEqual(
-        executeGrants(
-          `${fn.schema}.${fn.name}(${types})`,
-          [],
-          "supabase"
-        ).sort()
+        executeGrants(`${fn.schema}.${fn.name}(${types})`, []).sort()
       )
     }
   })
@@ -1185,8 +1181,8 @@ describe("rights functions over adopted sources", () => {
           membership === "source" ? model.contracts.membershipSources : [],
       }
       expect(contracts.roles).not.toEqual([])
-      expect(hasRightsFunctions(contracts, "supabase")).toBe(rights)
-      expect(hasVisibleUsers(contracts, "supabase")).toBe(visible)
+      expect(hasRightsFunctions(contracts)).toBe(rights)
+      expect(hasVisibleUsers(contracts)).toBe(visible)
     }
   )
 })
@@ -1290,11 +1286,7 @@ describe("rights administration functions", () => {
   it("provides internal grants and version functions with closed privileges", async () => {
     const model = await compiled(withRoles())
     const { granted, revoked } = executeGrantees(model)
-    const publicRoles = [
-      PROVIDER_API_ROLES.supabase.user,
-      PROVIDER_API_ROLES.supabase.service,
-      PLATFORM_ROLES.command,
-    ].sort()
+    const publicRoles = [PROVIDER_API_ROLES.user, PLATFORM_ROLES.command].sort()
     for (const [name, language, volatility, definer, visible] of [
       ["rights_role_grants", "sql", "stable", false, false],
       ["rights_full_access_roles", "sql", "immutable", false, false],
@@ -2196,8 +2188,8 @@ describe("rights functions with an actor snapshot", () => {
   // Обидві гілки — згенерований `mineBody`, без ручного SQL; план
   // кожного `RETURN QUERY` кешується, мертву гілку не планує ніхто.
   it("dispatches rights_mine between two generated branches", () => {
-    const api = PROVIDER_API_ROLES.supabase
-    const setRoles = [api.user, api.service, PLATFORM_ROLES.command].sort()
+    const api = PROVIDER_API_ROLES
+    const setRoles = [api.user, PLATFORM_ROLES.command].sort()
     for (const compiledModel of [model, adopted]) {
       const style = compiledModel.project.naming.attributeCase
       const inputs = liveInputs(
@@ -2237,8 +2229,8 @@ describe("rights functions with an actor snapshot", () => {
   // гілки й ті самі входи, що в `rights_mine`; диспетчер plpgsql граф не
   // читає, тож таблиці входів знімка — явні ребра створення.
   it("dispatches rights_container_held between two generated branches", () => {
-    const api = PROVIDER_API_ROLES.supabase
-    const setRoles = [api.user, api.service, PLATFORM_ROLES.command].sort()
+    const api = PROVIDER_API_ROLES
+    const setRoles = [api.user, PLATFORM_ROLES.command].sort()
     const object = `${RIGHTS_FUNCTIONS.containerHeld.name}.p_object`
     for (const compiledModel of [model, adopted]) {
       const { contracts, physical } = compiledModel
@@ -2497,10 +2489,10 @@ describe("rights functions with an actor snapshot", () => {
   )
 
   it("grants rights_scope_set like a set function", () => {
-    const api = PROVIDER_API_ROLES.supabase
+    const api = PROVIDER_API_ROLES
     expect(
       executeGrantees(model).granted.get(RIGHTS_FUNCTIONS.scopeSet.name)
-    ).toEqual([api.user, api.service, PLATFORM_ROLES.command].sort())
+    ).toEqual([api.user, PLATFORM_ROLES.command].sort())
   })
 
   // Без довідників прав команда прав не змінює: тіла — як були, без гілок

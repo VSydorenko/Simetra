@@ -2,8 +2,14 @@ import fc from "fast-check"
 import {
   CommandFailure,
   FILTER_OPERATORS,
-  keysetFilter,
+  compareRows,
+  compileFilter,
   encodeRow,
+  fieldInfoOf,
+  filterCollator,
+  filterWithinLimits,
+  keysetFilter,
+  nullableOf,
   runtimeCatalogSchema,
   type CommandError,
   type Filter,
@@ -12,7 +18,6 @@ import {
 } from "simetra/model"
 import type pg from "pg"
 import { describe, expect, it } from "vitest"
-import { DataError } from "../../src/data/errors"
 import {
   FILTER_CASES,
   FILTER_REFUSALS,
@@ -20,18 +25,9 @@ import {
   FILTER_TABLE_DDL,
   FILTER_VALUES,
   filterObject,
-} from "../../src/data/store/__tests__/filter-fixture"
-import {
-  checkFilterBudget,
-  compareRows,
-  compileFilter,
-  fieldInfoOf,
-  filterCollator,
-  nullableOf,
-} from "../../src/data/store/filter"
+} from "../../src/model/runtime/__tests__/filter-fixture"
 import { executeRead, prepareRead } from "../../src/server/read"
 import { withRollback } from "./connection"
-import { testProvider } from "./profile"
 
 /*
  * Еквівалентність обчислювача фільтра T4 будівнику T3 (`docs/architecture/client-data.md`
@@ -45,7 +41,6 @@ const catalog = runtimeCatalogSchema.parse({
   platformVersion: "0.0.0-test",
   scopeKinds: false,
   snapshotHash: "filter-equivalence",
-  provider: testProvider(),
   objects: [filterObject],
 })
 const object = { kind: filterObject.kind, name: filterObject.name }
@@ -105,8 +100,6 @@ function clientKeys(
     }
   } catch (error) {
     if (error instanceof CommandFailure) return { error: errorOf(error.error) }
-    // Поля генерованих фільтрів відомі: `DataError` тут — розбіжність.
-    if (error instanceof DataError) return { error: { code: error.code } }
     throw error
   }
 }
@@ -178,6 +171,90 @@ const tree = (depth: number): fc.Arbitrary<Filter> =>
         }
       )
 
+const EQUALITY: FilterOperator[] = ["eq", "ne", "in", "isNull"]
+const ORDER: FilterOperator[] = [...EQUALITY, "lt", "lte", "gt", "gte"]
+const TEXT: FilterOperator[] = [...ORDER, "contains", "startsWith"]
+const PRESENCE: FilterOperator[] = ["isNull"]
+
+/**
+ * Дозволені клітинки «реквізит × оператор» — буквально, а не з таблиці T0:
+ * таблицю читають обидві сторони, тож зайвий дозвіл у ній рівність не бачить.
+ */
+const ALLOWED: Record<string, FilterOperator[]> = {
+  ref: ORDER,
+  version: EQUALITY,
+  name: TEXT,
+  note: TEXT,
+  owner: EQUALITY,
+  count: ORDER,
+  small: ORDER,
+  big: ORDER,
+  amount: ORDER,
+  flag: ORDER,
+  day: ORDER,
+  at: ORDER,
+  blob: PRESENCE,
+  status: EQUALITY,
+  subject: EQUALITY,
+  link: EQUALITY,
+  tags: PRESENCE,
+  payload: PRESENCE,
+  // Лінивий: у списковому читанні колонки немає, тож не дозволено жодного.
+  memo: [],
+}
+
+/** Ключ і версія не бувають `NULL`, тож їхній `isNull` порожній за природою. */
+const NEVER_NULL = [filterObject.keyName, filterObject.versionName]
+
+/** Умови однієї клітинки: по одній на кожне значення фікстури. */
+function cell(attribute: string, op: FilterOperator): Filter[] {
+  if (op === "isNull") return [{ attribute, op }]
+  return (FILTER_VALUES[attribute] ?? ["m"]).map((value) => ({
+    attribute,
+    op,
+    value: op === "in" ? [value] : value,
+  }))
+}
+
+/** Порядок сервера без `limit` сторінки — ключі всіх рядків. */
+async function serverOrder(
+  client: pg.Client,
+  orderBy?: OrderBy
+): Promise<string[]> {
+  const read = await serverRows(
+    client,
+    orderBy === undefined ? {} : { orderBy }
+  )
+  if (!("rows" in read)) {
+    throw new Error(`${JSON.stringify(orderBy)}: order refused`)
+  }
+  return read.rows.map((row) => row.ref as string)
+}
+
+/**
+ * Порядки з NULL з обох боків, з рядками (у `name` — нічия колатора) і з
+ * ключем останнім.
+ */
+const ORDERS: OrderBy[] = [
+  ...(["name", "note", "amount", "day", "at", "flag"] as const).flatMap(
+    (attribute) =>
+      (["asc", "desc"] as const).flatMap((direction): OrderBy[] => [
+        [{ attribute, direction }],
+        [{ attribute, direction, nulls: "first" }],
+        [{ attribute, direction, nulls: "last" }],
+      ])
+  ),
+  [
+    { attribute: "flag", direction: "desc", nulls: "last" },
+    { attribute: "day", direction: "asc", nulls: "first" },
+    { attribute: "ref", direction: "desc" },
+  ],
+  [
+    { attribute: "name", direction: "asc" },
+    { attribute: "ref", direction: "asc" },
+  ],
+]
+
 describe("T4 filter evaluator against the T3 read builder", () => {
   it("selects the same keys as the builder on fixtures and generated filters", async () => {
     await withRollback(async (client) => {
@@ -197,8 +274,6 @@ describe("T4 filter evaluator against the T3 read builder", () => {
         expect(clientKeys(rows, filter), name).toEqual(server)
       }
       for (const [name, filter, error] of FILTER_REFUSALS) {
-        // Невідоме для T4 — помилка розробника, для T3 — `command.invalid`.
-        if ((error as { code: string }).code.startsWith("data.")) continue
         const server = await serverKeys(client, filter)
         expect(server, name).toEqual({ error })
         expect(clientKeys(rows, filter), name).toEqual(server)
@@ -222,60 +297,130 @@ describe("T4 filter evaluator against the T3 read builder", () => {
     })
   })
 
-  // Порядок `full` (компаратор) і порядок `window` (`ORDER BY` бази й
-  // keyset) мають збігатися для не-рядкових типів, з NULL з обох боків.
-  // Рядки тут не звіряються: `full` сортує їх мовою користувача.
-  it("orders like ORDER BY and pages by keyset without loss or duplicates", async () => {
+  // Перебір, а не вибірка: генератор вище клітинку може й не витягти.
+  it("judges every attribute × operator cell as the builder does", async () => {
     await withRollback(async (client) => {
       const rows = await seeded(client)
-      const orders: OrderBy[] = (
-        ["amount", "status", "day", "at", "flag"] as const
-      ).flatMap((attribute) =>
-        (["asc", "desc"] as const).flatMap((direction) => [
-          [{ attribute, direction }],
-          [{ attribute, direction, nulls: "first" as const }],
-          [{ attribute, direction, nulls: "last" as const }],
-        ])
+      expect(Object.keys(ALLOWED).sort()).toEqual(
+        [
+          filterObject.keyName,
+          filterObject.versionName,
+          ...filterObject.attributes.map((a) => a.name),
+        ].sort()
       )
-      orders.push([
-        { attribute: "flag", direction: "desc", nulls: "last" },
-        { attribute: "day", direction: "asc", nulls: "first" },
-        { attribute: "ref", direction: "desc" },
-      ])
-      for (const orderBy of orders) {
-        const name = JSON.stringify(orderBy)
+      for (const [attribute, allowed] of Object.entries(ALLOWED)) {
+        for (const op of FILTER_OPERATORS) {
+          const label = `${attribute} ${op}`
+          if (!allowed.includes(op)) {
+            const filter = cell(attribute, op)[0]!
+            const server = await serverKeys(client, filter)
+            // Відмова саме таблиці, а не значення: інакше зайвий дозвіл у
+            // ній лишився б зеленим на значенні чужого типу.
+            expect(server, label).toMatchObject({
+              error: {
+                code: "command.invalid",
+                path: allowed.length === 0 ? "where.attribute" : "where.op",
+              },
+            })
+            expect(clientKeys(rows, filter), label).toEqual(server)
+            continue
+          }
+          let selected = 0
+          for (const filter of cell(attribute, op)) {
+            const name = JSON.stringify(filter)
+            const server = await serverKeys(client, filter)
+            expect(server, name).toHaveProperty("keys")
+            expect(clientKeys(rows, filter), name).toEqual(server)
+            selected += (server as { keys: string[] }).keys.length
+          }
+          if (op === "isNull" && NEVER_NULL.includes(attribute)) {
+            expect(selected, label).toBe(0)
+          } else {
+            expect(selected, label).toBeGreaterThan(0)
+          }
+        }
+
+        // Сортується те, чому дозволено `lt`: keyset-умова сторінки порівнює
+        // за полями `orderBy`.
+        const orderBy: OrderBy = [{ attribute, direction: "asc" }]
+        const server = await serverRows(client, { orderBy })
+        let refused: object | undefined
+        try {
+          compareRows(orderBy, info, "ref", collator)
+        } catch (error) {
+          if (!(error instanceof CommandFailure)) throw error
+          refused = { error: errorOf(error.error) }
+        }
+        if (allowed.includes("lt")) {
+          expect(server, attribute).toHaveProperty("rows")
+          expect(refused, attribute).toBeUndefined()
+        } else {
+          expect(server, attribute).toMatchObject({
+            error: {
+              code: "command.invalid",
+              path: "orderBy.0.attribute",
+            },
+          })
+          expect(refused, attribute).toEqual(server)
+        }
+      }
+    })
+  })
+
+  // Порядок `full` (компаратор) і порядок `window` (`ORDER BY` бази) мають
+  // збігатися, з NULL з обох боків і з рядками.
+  it("orders like ORDER BY", async () => {
+    await withRollback(async (client) => {
+      const rows = await seeded(client)
+      for (const orderBy of ORDERS) {
         const expected = [...rows]
           .sort(compareRows(orderBy, info, "ref", collator))
           .map((row) => row.ref as string)
-        const server = await serverRows(client, { orderBy })
-        expect(server, name).toEqual({ rows: expect.any(Array) })
-        const ordered = (server as { rows: Record<string, unknown>[] }).rows
         expect(
-          ordered.map((row) => row.ref),
-          name
+          await serverOrder(client, orderBy),
+          JSON.stringify(orderBy)
         ).toEqual(expected)
+      }
+    })
+  })
 
-        const paged: string[] = []
-        let where: Filter | undefined
-        for (;;) {
-          if (where !== undefined) checkFilterBudget(where)
-          const page = await serverRows(client, {
-            orderBy,
-            limit: 3,
-            ...(where === undefined ? {} : { where }),
-          })
-          if (!("rows" in page)) throw new Error(`${name}: page refused`)
-          if (page.rows.length === 0) break
-          paged.push(...page.rows.map((row) => row.ref as string))
-          const last = page.rows[page.rows.length - 1]!
-          where = keysetFilter(
-            orderBy,
-            { values: last, key: last.ref as string, direction: "after" },
-            "ref",
-            nullableOf(info)
-          )
+  // Очікуваний порядок — з одного нерозбитого читання сервера, а не з
+  // `compareRows`: тут судиться keyset-умова, а не компаратор. `undefined` —
+  // типова сторінка без `orderBy`.
+  it("pages by keyset to the end without loss or duplicates", async () => {
+    await withRollback(async (client) => {
+      const rows = await seeded(client)
+      for (const orderBy of [undefined, ...ORDERS]) {
+        const name = JSON.stringify(orderBy) ?? "default page"
+        const expected = await serverOrder(client, orderBy)
+        expect(new Set(expected).size, name).toBe(rows.length)
+        // Сторінка в один рядок ставить кожну пару сусідів на межу сторінок.
+        for (const limit of [1, 3]) {
+          const paged: string[] = []
+          let where: Filter | undefined
+          // Зайвий рядок понад набір — повтор: далі можна не гортати.
+          while (paged.length <= rows.length) {
+            if (where !== undefined) {
+              expect(filterWithinLimits(where)).toBe(true)
+            }
+            const page = await serverRows(client, {
+              limit,
+              ...(orderBy === undefined ? {} : { orderBy }),
+              ...(where === undefined ? {} : { where }),
+            })
+            if (!("rows" in page)) throw new Error(`${name}: page refused`)
+            if (page.rows.length === 0) break
+            paged.push(...page.rows.map((row) => row.ref as string))
+            const last = page.rows[page.rows.length - 1]!
+            where = keysetFilter(
+              orderBy ?? [],
+              { values: last, key: last.ref as string, direction: "after" },
+              "ref",
+              nullableOf(info)
+            )
+          }
+          expect(paged, `${name}, limit ${limit}`).toEqual(expected)
         }
-        expect(paged, name).toEqual(expected)
       }
     })
   })

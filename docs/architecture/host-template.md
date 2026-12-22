@@ -147,7 +147,12 @@ email провайдера перевірений і локальний `emailVe
 без транспорту листів — Google. **Охоронець** (`user.validateUserInfo`, дія
 `link-account`) відмовляє, коли користувач уже має обліковий запис того самого
 `providerId`: код `oauth_provider_already_linked` і подія
-`host.oauth-link-refused` без значень.
+`host.oauth-link-refused` без значень. Він відмовляє також створенню й прив'язці,
+коли `emailVerified` провайдера не строго `true` (`email_not_verified`): бібліотека
+перевіряє на прив'язці лише істинність, і рядок `"false"` пройшов би. Перелік дій
+закритий: `sign-in` охоронець пропускає явно, дію, якої не знає, —
+відмовляє (`auth_action_unknown`); так само прив'язку без провайдера
+(`link_provider_missing`) чи без користувача (`link_user_missing`).
 
 **Розробка** (`packages/create-simetra-app/template/scripts/`). Сесія
 розробника — та сама сесія Better Auth; користувача заводить `dev-user.mjs`
@@ -411,22 +416,34 @@ production задайте обидві змінні.
   правилом;
 - `simetra/no-testing-entry` — увесь шаблон.
 
-Решта — правила самого шаблону; права на імпорт — таблиця `GRANTS`:
+Решта — правила самого шаблону. Заборони імпорту — одне правило
+`template/import-grants` з таблицею `IMPORT_BANS`: рядок називає модуль, файли,
+де заборона діє, дозволені файли й код `template.<name>`; нова заборона — новий
+рядок. Права на синтаксис — таблиця `GRANTS`. Заборони:
 
 - `SIMETRA_RUNTIME_DATABASE_URL` і рядки з `SET ROLE`, `set_config`,
   `simetra.`, `request.jwt.claims` — лише `runtime.ts`;
 - `@aws-sdk/*` — лише `server/s3-store.ts`: маршрути доходять до байтів через
   порт `FileStore`;
 - `inProcess` — лише `ssr-transport.ts`, його імпортує лише `router.tsx`, і
-  обидва не вживають `createServerFn`; `#instrument` — лише точки з гранту;
+  обидва не вживають `createServerFn`; `#instrument` — лише точки з `allow`
+  свого рядка;
+- `child_process` у `scripts/` і `src/` — лише
+  `packages/create-simetra-app/template/scripts/run-process.mjs`: один
+  вигляд збою (команда, причина, хвости виводу); `test/` поза правилом;
+- `simetra`, `simetra/*` і `@simetrajs/*` у `scripts/**/*.mjs` — заборонені:
+  скрипти звертаються до платформи лише через CLI `simetra`, один вхід і в
+  монорепо, і у встановленому застосунку;
 - `createRequire`, `import()` з нелітеральним аргументом, імпорт `scripts/` і
   тестового входу designer у `src/` — помилка; пакет оракула заборонений
   всьому шаблону;
 - `template/no-outside-import` (локальний плагін `eslint.config.js`, код
   `template.outside-import`): відносний специфікатор, що виходить за теку
-  шаблону, — помилка в `import`, `export … from`, `import()` з літералом,
-  `import x = require()`. Рядкові шляхи (`globalSetup`, `readFileSync`) правило
+  шаблону, — помилка. Рядкові шляхи (`globalSetup`, `readFileSync`) правило
   не бачить;
+- обидва локальні правила бачать `import`, `export … from`, `import()` з
+  літералом і `import x = require()`; `createRequire` не розбирають, тож у
+  `scripts/` імпорт через нього проходить;
 - `no-console` — помилка в `src/server/**`, `src/server.ts`, `src/router.tsx`:
   подію пише `journal().host(…)`. Винятки — файл `src/server/mail-dev.ts`
   (dev-лист у термінал) і рядок гідратації `router.tsx`. Та сама заборона в

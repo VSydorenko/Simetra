@@ -2,7 +2,6 @@ import {
   PLATFORM_SCHEMA,
   RIGHTS_REQUIRE_ERROR,
   quoteIdent,
-  type DatabaseProvider,
   type ObjectTable,
   type PhysicalSnapshot,
 } from "simetra/model"
@@ -49,7 +48,6 @@ export interface RequireInput {
     "access" | "rights" | "roles" | "users" | "membership" | "membershipSources"
   >
   physical: PhysicalSnapshot
-  provider: DatabaseProvider
   module: string
   /** Одиниці інших генераторів: функції, які кличе тіло, — ребра `requires`. */
   units: readonly Pick<SqlUnit, "class" | "identity">[]
@@ -108,23 +106,19 @@ function boundaries(
 }
 
 /**
- * Гілка читання пари, чиї викликачі — лише `user` і `command` (роль запиту
- * користувача й роль команд), для об'єкта з `publicRead`: обидві ролі входять
- * до ролей `PERMISSIVE`-політики `publicRead` (вона завжди містить роль
- * користувача й роль команд), тож умова — RLS: умова політики плюс решта меж
- * читання, без предикатів; умовного `publicRead` — умова політики OR межа
- * тенанта з предикатами (`<t>_scope_read` пропускає опублікований рядок, а
- * чернетку — лише за межею). Інший викликач (`service`, `anonymous`) може
- * опинитися поза цими ролями — тоді вся пара судиться предикатами (§5.2).
+ * Гілка рядка пари. Читання об'єкта з `publicRead` судить RLS: умова
+ * політики плюс решта меж читання, без предикатів; умовного `publicRead` —
+ * умова політики OR межа тенанта з предикатами (`<t>_scope_read` пропускає
+ * опублікований рядок, а чернетку — лише за межею). Кожен викликач входить до
+ * ролей політики `publicRead`, бо ними бувають лише `user` і `command`:
+ * `anonymous` definer-функції відмовляє `sql.declaration-anonymous-definer`,
+ * а `check` на invoker-функції — `sql.declaration-check-form`.
  */
-const READ_CALLERS: ReadonlySet<string> = new Set(["user", "command"])
-
 function rowBranch(
   contract: RightsContract,
   action: string,
   input: RequireInput,
-  visibleUsers: boolean,
-  publicReadCallers: boolean
+  visibleUsers: boolean
 ): string {
   const main = must(mainTableOf(input.physical, contract.objectId))
   const access = input.contracts.access.find(
@@ -136,17 +130,14 @@ function rowBranch(
       `internal: the row target of ${contract.kindLabel} needs a single-column key`
     )
   }
-  const read = action === "read" && publicReadCallers && access !== undefined
+  const read = action === "read" && access !== undefined
   const row = `${ROW}.${quoteIdent(key[0]!)} = p_row`
   const rights = () =>
     `(${rightsCheck(contract, action, main, ROW, dmlOf(action))})`
   const usersKey = input.contracts.users?.keyColumn
   const publicRead = () =>
     renderConditions(
-      publicReadConditions(
-        must(access),
-        hasSessionUser(input.contracts, input.provider)
-      ),
+      publicReadConditions(must(access), hasSessionUser(input.contracts)),
       must(access).published,
       ROW
     )
@@ -215,25 +206,12 @@ function branchesOf(input: RequireInput): {
   forms: Set<Form>
   byForm: Map<Form, Branch[]>
 } {
-  const visibleUsers = hasVisibleUsers(input.contracts, input.provider)
+  const visibleUsers = hasVisibleUsers(input.contracts)
   // Без функцій прав (проєкт без ролей) `simetra.rights_any` і решту не
   // створено: гілка кликала б неіснуючу функцію (`42883` замість `42501`), тож
   // функція запобіжника лишається без гілок — лише відмова.
-  const rightsOn = hasRightsFunctions(input.contracts, input.provider)
+  const rightsOn = hasRightsFunctions(input.contracts)
   const forms = new Set<Form>()
-  // Пара (мітка, дія) судиться за викликачами всіх своїх декларацій: один
-  // `service` робить умову гілки читання `publicRead` предикатною для всієї пари.
-  const readCallers = new Map<string, boolean>()
-  for (const { declaration } of input.declared) {
-    if (declaration.check === undefined) continue
-    const { contract, action } = resolved(input, declaration)
-    const pair = `${contract.kindLabel}\0${action.action}`
-    readCallers.set(
-      pair,
-      (readCallers.get(pair) ?? true) &&
-        declaration.callers.every((caller) => READ_CALLERS.has(caller))
-    )
-  }
   const found = new Map<string, { form: Form } & Branch>()
   for (const { declaration } of input.declared) {
     const check = declaration.check
@@ -255,13 +233,7 @@ function branchesOf(input: RequireInput): {
     )
     const condition =
       form === "row"
-        ? rowBranch(
-            contract,
-            action.action,
-            input,
-            visibleUsers,
-            must(readCallers.get(`${contract.kindLabel}\0${action.action}`))
-          )
+        ? rowBranch(contract, action.action, input, visibleUsers)
         : form === "scope"
           ? scopeBranch(contract, action.action, must(access))
           : // Об'єкт без носіїв: предикати — булева форма права; неявного
@@ -380,11 +352,9 @@ export function buildRequireUnits(input: RequireInput): SqlUnit[] {
       const sql = requireFunction(name, target, branches)
       return [
         unit(sql, bodyRequires(sql, input)),
-        ...executeGrants(
-          `${qualified(name)}(text, text, uuid)`,
-          [],
-          input.provider
-        ).map((grant) => unit(grant)),
+        ...executeGrants(`${qualified(name)}(text, text, uuid)`, []).map(
+          (grant) => unit(grant)
+        ),
       ]
     })
     .sort((a, b) => compareStrings(a.identity, b.identity))

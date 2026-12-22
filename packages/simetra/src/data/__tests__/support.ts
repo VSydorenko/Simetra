@@ -26,7 +26,6 @@ export const clientCatalog = (): ClientCatalog => ({
   format: 1,
   // Збігається з `serverHash` відповідей: збіг не викликає запиту `version`.
   snapshotHash: SERVER_HASH,
-  provider: "supabase",
   objects: [catalogEntry()],
 })
 

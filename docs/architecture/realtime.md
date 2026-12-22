@@ -12,8 +12,7 @@ outbox у своїй транзакції, сервер сигналів Centrif
 - [ADR-0095](../adr/0095-platform-tables-are-snapshot-tables.md) — outbox — таблиця знімка;
 - [ADR-0119](../adr/0119-conditional-public-read-published-column.md) — умовний `publicRead`;
 - [ADR-0120](../adr/0120-public-routes-guest-read-via-t3.md) — гість без сигналів;
-- [ADR-0073](../adr/0073-client-rights-snapshot-evaluator.md), [ADR-0102](../adr/0102-client-rights-predicate-as-data.md) — знімок і предикат прав клієнта;
-- [ADR-0117](../adr/0117-supabase-profile-frozen.md) — профіль: механізм живе лише на `postgres`; профіль `supabase` заморожено.
+- [ADR-0073](../adr/0073-client-rights-snapshot-evaluator.md), [ADR-0102](../adr/0102-client-rights-predicate-as-data.md) — знімок і предикат прав клієнта.
 
 ## Потік
 

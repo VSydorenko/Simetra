@@ -1,5 +1,5 @@
 {
-  "$schema": "../../../../node_modules/simetra/schemas/catalogs.schema.json",
+  "$schema": "../../../node_modules/simetra/schemas/catalogs.schema.json",
   "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
   "kind": "Catalog",
   "name": "Client",
@@ -139,8 +139,7 @@
     },
     "commands": [
       {
-        "id": "6a313393-b47b-4b5a-878f-ebca18b8f4a0",
-        "action": "create",
+        "standard": "create",
         "placement": "bar",
         "title": {
           "en": "New client"

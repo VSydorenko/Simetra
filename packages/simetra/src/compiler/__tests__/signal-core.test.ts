@@ -162,7 +162,6 @@ describe("command core: the signal call", () => {
         scopeKinds: core.scopeKinds,
         physical,
         attributeCase: core.project.naming.attributeCase,
-        provider: core.project.database.provider,
         pinReader: hasPinReader(core.project),
         module: "app",
         units: core.sqlUnits,

@@ -60,7 +60,6 @@ beforeAll(async () => {
   const root = await compile(
     metaFiles({
       "project.meta.json": project({
-        database: { provider: "postgres" },
         scopeKinds: [
           {
             id: uuid(91010),
@@ -286,9 +285,7 @@ describe("buildPostingUnits: triggers and grants", () => {
       unitsOf(rights, "task", "grant")
         .map((u) => u.sql)
         .sort()
-    ).toEqual(
-      executeGrants("public.task_simetra_posted()", [], "supabase").sort()
-    )
+    ).toEqual(executeGrants("public.task_simetra_posted()", []).sort())
   })
 
   it("declares the table, the owner header and the command context as dependencies", () => {

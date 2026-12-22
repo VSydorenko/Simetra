@@ -15,7 +15,6 @@ import {
   PROVIDER_EXPRESSION_FUNCTIONS,
   PROVIDER_SCHEMAS,
   type CatalogDifference,
-  type DatabaseProvider,
 } from "simetra/model"
 import {
   PROVIDER_SURFACES,
@@ -185,10 +184,9 @@ function globMatches(glob: string, name: string): boolean {
 /** Чи пускає пресет провайдера одиницю класу `cls` на цю таблицю (§6.9). */
 export function onSurface(
   cls: "policy" | "trigger",
-  target: UnitTarget,
-  provider: DatabaseProvider
+  target: UnitTarget
 ): boolean {
-  return PROVIDER_SURFACES[provider].some(
+  return PROVIDER_SURFACES.some(
     (surface) =>
       surface.schema === target.schema &&
       surface.classes.includes(cls) &&
@@ -228,15 +226,11 @@ function outOfScopeDiagnostics(
   model: Pick<CompiledModel, "project" | "physical" | "sqlUnits">,
   parse: SqlParser
 ): EngineDiagnostic[] {
-  const databaseProvider = model.project.database.provider
-  const provider = new Set(PROVIDER_SCHEMAS[databaseProvider])
-  const extensions = new Set(PROVIDER_UNMANAGED_EXTENSIONS[databaseProvider])
+  const provider = new Set(PROVIDER_SCHEMAS)
+  const extensions = new Set(PROVIDER_UNMANAGED_EXTENSIONS)
   // Функція → її розширення: член лише тоді, коли оголошено саме воно
   const known = new Map(
-    PROVIDER_EXPRESSION_FUNCTIONS[databaseProvider].map((f) => [
-      f.name,
-      f.extension,
-    ])
+    PROVIDER_EXPRESSION_FUNCTIONS.map((f) => [f.name, f.extension])
   )
   // Оголошені моделлю розширення як `схема/ім'я`: функція «відомого члена»
   // справді член, лише коли її розширення стоїть саме в схемі виклику
@@ -274,7 +268,7 @@ function outOfScopeDiagnostics(
     if (unit.class === "policy" || unit.class === "trigger") {
       const [target] = targets
       if (target === undefined || !provider.has(target.schema)) continue
-      if (!onSurface(unit.class, target, databaseProvider))
+      if (!onSurface(unit.class, target))
         out.push(
           outOfScope(unit.identity, "provider-surface", {
             class: unit.class,
@@ -289,7 +283,7 @@ function outOfScopeDiagnostics(
         // тут: членство статично відоме лише для функцій розширень, які
         // знає платформа (`PROVIDER_EXPRESSION_FUNCTIONS`), якщо
         // оголошено саме її розширення в схемі виклику
-        const own = new Set(PROVIDER_ASSUMED_SCHEMAS[databaseProvider])
+        const own = new Set(PROVIDER_ASSUMED_SCHEMAS)
         const outside = triggerFunctionCalls(unit, parse).find(
           (call) =>
             (call.where === "execute"
@@ -308,17 +302,8 @@ function outOfScopeDiagnostics(
       }
       continue
     }
-    // Коментар на політиці поверхні — у межі (правило двигуна
-    // `supabase.user-policy-surface-comment`); на колонці, тригері чи самій
-    // таблиці провайдера — ні
-    const outside = unitPlacement(unit, parse).filter(
-      (t) =>
-        provider.has(t.schema) &&
-        !(
-          unit.class === "comment" &&
-          t.kind === "policy" &&
-          onSurface("policy", t, databaseProvider)
-        )
+    const outside = unitPlacement(unit, parse).filter((t) =>
+      provider.has(t.schema)
     )
     for (const schema of new Set(outside.map((t) => t.schema)))
       out.push(outOfScope(unit.identity, "provider-schema", { schema }))
@@ -332,8 +317,8 @@ function outOfScopeDiagnostics(
  * членство в publication, політика, тригер) — схеми її цілей: інакше грант на
  * таблицю схеми, де модель більше нічого не має, фільтр двигуна мовчки
  * виключив би з обох боків звірки. Схеми провайдера не стають керованими,
- * навіть коли одиниця застосунку лежить у них (політика на `storage.objects`,
- * тригер на `auth.users`): такі об'єкти вже в межі за пресетом провайдера
+ * навіть коли одиниця застосунку лежить у них (тригер на
+ * `better_auth."user"`): такі об'єкти вже в межі за пресетом провайдера
  * (§6.9), а керована схема провайдера означала б відкликання його власних
  * об'єктів. Порожня схема — не схема. Об'єкти моделі, яких межа не охоплює,
  * — діагностики `engine.out-of-scope`. Асинхронна, бо цілі читає парсер
@@ -343,7 +328,7 @@ export async function engineScope(
   model: Pick<CompiledModel, "project" | "physical" | "sqlUnits">
 ): Promise<ModelScope> {
   const parse = await loadSqlParser()
-  const provider = new Set(PROVIDER_SCHEMAS[model.project.database.provider])
+  const provider = new Set(PROVIDER_SCHEMAS)
   const schemas = new Set([
     model.project.defaultSchema,
     ...model.physical.tables.map((table) => table.schema),
@@ -357,7 +342,6 @@ export async function engineScope(
       schemas: [...schemas]
         .filter((schema) => schema !== "" && !provider.has(schema))
         .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-      provider: model.project.database.provider,
     },
     diagnostics: outOfScopeDiagnostics(model, parse),
   }

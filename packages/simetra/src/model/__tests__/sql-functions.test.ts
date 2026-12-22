@@ -35,7 +35,7 @@ describe("sqlFunctionsFileSchema", () => {
         $schema: "../../schemas/functions.schema.json",
         functions: [
           entry({
-            callers: ["user", "service"],
+            callers: ["user", "command"],
             check: {
               action: "approve",
               object: { kind: "Document", name: "Invoice" },
@@ -50,9 +50,7 @@ describe("sqlFunctionsFileSchema", () => {
     [
       "every caller purpose",
       {
-        functions: [
-          entry({ callers: ["user", "anonymous", "service", "command"] }),
-        ],
+        functions: [entry({ callers: ["user", "anonymous", "command"] })],
       },
     ],
     [
@@ -166,7 +164,7 @@ describe("sqlFunctionsFileSchema", () => {
       // `sql.declaration-duplicate` компілятора.
       "the same written function twice",
       {
-        functions: [entry({ id: ID_B }), entry({ callers: ["service"] })],
+        functions: [entry({ id: ID_B }), entry({ callers: ["anonymous"] })],
       },
       [["declarations.not-canonical", "functions/1"]],
     ],

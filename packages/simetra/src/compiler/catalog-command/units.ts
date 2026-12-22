@@ -6,7 +6,6 @@ import {
   postedColumns,
   quoteIdent,
   type AttributeCase,
-  type DatabaseProvider,
   type Dml,
   type PhysicalSnapshot,
   type PhysicalTable,
@@ -182,7 +181,6 @@ export interface CatalogCommandInput {
   >[]
   physical: PhysicalSnapshot
   attributeCase: AttributeCase
-  provider: DatabaseProvider
   module: string
   /** Строки ключів налаштування `principals` проєкту; немає — ключів немає. */
   principals?: PrincipalKeyExpiry
@@ -227,8 +225,8 @@ export interface CatalogCommandInput {
 export function buildCatalogCommandUnits(
   input: CatalogCommandInput
 ): SqlUnit[] {
-  const { contracts, provider, parse } = input
-  if (!hasRightsFunctions(contracts, provider)) return []
+  const { contracts, parse } = input
+  if (!hasRightsFunctions(contracts)) return []
   const rightsById = new Map(contracts.rights.map((r) => [r.objectId, r]))
   const accessByTable = new Map(
     contracts.access.map((a) => [relation(a.table), a])
@@ -254,9 +252,7 @@ export function buildCatalogCommandUnits(
     units: readonly Pick<SqlUnit, "class" | "identity">[]
   ) => [
     unit(sql, bodyRequires(sql, { ...input, units })),
-    ...executeGrants(signature, ["command"], provider).map((grant) =>
-      unit(grant)
-    ),
+    ...executeGrants(signature, ["command"]).map((grant) => unit(grant)),
   ]
   const commands = input.catalogCommands.filter((c) =>
     rightsById.has(c.objectId)
@@ -321,17 +317,13 @@ export function buildCatalogCommandUnits(
     )
     units.push(
       put(sql, bodyRequires(sql, { ...input, units: input.units })),
-      ...executeGrants(
-        `${relation(INVITATION_PUT_FUNCTION)}(uuid, bytea)`,
-        ["command"],
-        provider
-      ).map((grant) => put(grant)),
+      ...executeGrants(`${relation(INVITATION_PUT_FUNCTION)}(uuid, bytea)`, [
+        "command",
+      ]).map((grant) => put(grant)),
       put(accept, bodyRequires(accept, { ...input, units: input.units })),
-      ...executeGrants(
-        `${relation(INVITATION_ACCEPT_FUNCTION)}(bytea)`,
-        ["command"],
-        provider
-      ).map((grant) => put(grant))
+      ...executeGrants(`${relation(INVITATION_ACCEPT_FUNCTION)}(bytea)`, [
+        "command",
+      ]).map((grant) => put(grant))
     )
   }
   // Провізія службового користувача (спека М9 §5.2): одна функція запису на
@@ -361,8 +353,7 @@ export function buildCatalogCommandUnits(
       put(sql, bodyRequires(sql, { ...input, units: input.units })),
       ...executeGrants(
         `${relation(PRINCIPAL_PROVISION_FUNCTION)}(uuid, uuid, text, text)`,
-        ["command"],
-        provider
+        ["command"]
       ).map((grant) => put(grant))
     )
   }
@@ -407,8 +398,8 @@ export function buildCatalogCommandUnits(
     for (const [fn, args, sql] of functions) {
       units.push(
         put(sql, bodyRequires(sql, { ...input, units: input.units })),
-        ...executeGrants(`${relation(fn)}(${args})`, ["command"], provider).map(
-          (grant) => put(grant)
+        ...executeGrants(`${relation(fn)}(${args})`, ["command"]).map((grant) =>
+          put(grant)
         )
       )
     }
@@ -420,7 +411,6 @@ export function buildCatalogCommandUnits(
   const signalModel = {
     physical: input.physical,
     contracts,
-    project: { database: { provider } },
   }
   for (const contract of commands) {
     const rights = rightsById.get(contract.objectId)!

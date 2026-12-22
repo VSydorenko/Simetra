@@ -29,8 +29,8 @@ import {
  * `authorize-channels`.
  */
 
-// Роль запиту профілю supabase обв'язки.
-const REQUEST_ROLE = "authenticated"
+// Роль запиту обв'язки.
+const REQUEST_ROLE = "simetra_user"
 const CHANNELS_TEXT =
   'SELECT c AS channel FROM pg_catalog.unnest($1::text[]) AS c WHERE "simetra"."signal_topic_allowed"(c, false)'
 const channelsCall = (...channels: string[]) => ({

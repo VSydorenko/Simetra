@@ -56,7 +56,7 @@ describe("the host pg connects to", () => {
 
 describe("dataResource", () => {
   const open = (url: string) =>
-    dataResource({ X: url }, { urlEnv: "X", as: AS })!.open("supabase")
+    dataResource({ X: url }, { urlEnv: "X", as: AS })!.open()
 
   it("is absent without the variable", () => {
     expect(dataResource({}, { urlEnv: "X", as: AS })).toBeUndefined()
@@ -150,7 +150,7 @@ describe("parseDataLaunch", () => {
 })
 
 describe("checkEnvName", () => {
-  it.each(["--database-url-env", "--shadow-url-env"])(
+  it.each(["--database-url-env"])(
     "%s rejects a value that is not a variable name, without quoting it",
     (flag) => {
       for (const value of [SECRET_URL, "1X", "A-B", ""]) {
@@ -172,24 +172,16 @@ describe("checkEnvName", () => {
 
 describe("dataSession", () => {
   it("acts as the user and names the agent in act", () => {
-    expect(dataSession("supabase", { as: AS, agent: AGENT })).toEqual({
+    expect(dataSession({ as: AS, agent: AGENT })).toEqual({
       sub: AS,
-      role: "authenticated",
+      role: "simetra_user",
       is_anonymous: false,
       act: { sub: AGENT },
     })
   })
 
-  it("has no act without an agent", () => {
-    expect(dataSession("supabase", { as: AS })).toEqual({
-      sub: AS,
-      role: "authenticated",
-      is_anonymous: false,
-    })
-  })
-
-  it("names the user session of the postgres profile by the anonymous claim false", () => {
-    expect(dataSession("postgres", { as: AS })).toEqual({
+  it("has no act without an agent; the anonymous claim false names the user session", () => {
+    expect(dataSession({ as: AS })).toEqual({
       sub: AS,
       role: "simetra_user",
       is_anonymous: false,

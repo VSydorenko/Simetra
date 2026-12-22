@@ -35,6 +35,16 @@ const isNullish = (value: unknown) => value === null || value === undefined
 
 const isNull = (attribute: string): Filter => ({ attribute, op: "isNull" })
 
+/**
+ * Whether NULL goes first under one `orderBy` member: `nulls` of the member,
+ * else the Postgres default — `asc` last, `desc` first.
+ */
+export function nullsFirstOf(entry: OrderBy[number]): boolean {
+  return (
+    (entry.nulls ?? (entry.direction === "asc" ? "last" : "first")) === "first"
+  )
+}
+
 /** Терми порядку: колонки запиту й ключ останнім (його додає сервер, як `orderClause` T3). */
 function termsOf(
   orderBy: OrderBy,
@@ -44,10 +54,7 @@ function termsOf(
   const terms: Term[] = orderBy.map((entry) => ({
     attribute: entry.attribute,
     desc: entry.direction === "desc",
-    // Типове місце NULL — як у Postgres: `asc` — у кінці, `desc` — на початку.
-    nullsFirst:
-      (entry.nulls ?? (entry.direction === "asc" ? "last" : "first")) ===
-      "first",
+    nullsFirst: nullsFirstOf(entry),
     nullable: entry.attribute !== keyName && nullable(entry.attribute),
   }))
   // Порядок, що вже закінчується ключем, ключ удруге не дописує.

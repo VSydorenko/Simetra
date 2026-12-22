@@ -1,9 +1,8 @@
 import pg from "pg"
 import { describe, expect, it } from "vitest"
-import { executePlan, PROVIDER_LOCKS, readProviderLocks } from "simetra/schema"
+import { executePlan } from "simetra/schema"
 import {
   loginUrl,
-  testProvider,
   testRoleName,
   testSuperuserUrl,
 } from "../../../../simetra/test/support"
@@ -18,7 +17,6 @@ import {
   options,
   planFor,
   platformFunctionNames,
-  reader,
   PREAMBLE,
   RENAME_A,
   run,
@@ -363,12 +361,6 @@ describe("plpgsql_check", () => {
             planFor(url, [NEUTRAL], {
               plpgsqlCheck: "installed",
               role: NOUSAGE,
-              providerLocks: await reader.transaction(
-                { url: as },
-                "rollback",
-                (tx) =>
-                  readProviderLocks(tx, NOUSAGE, PROVIDER_LOCKS[testProvider()])
-              ),
             })
           expect(
             await executePlan(apply, { url: as }, await planAs(), options)

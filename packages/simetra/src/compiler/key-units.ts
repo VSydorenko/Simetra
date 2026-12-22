@@ -4,7 +4,6 @@ import {
   quoteIdent,
   isObjectTable,
   type AttributeCase,
-  type DatabaseProvider,
   type PhysicalSnapshot,
   type PhysicalTable,
   COMMAND_CORE_ERRORS,
@@ -81,7 +80,6 @@ function keyColumnOf(
 export function buildKeyUnits(
   physical: PhysicalSnapshot,
   attributeCase: AttributeCase,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
@@ -103,7 +101,7 @@ export function buildKeyUnits(
   // Тригер, що спрацьовує в ролі, яка пише, не потребує `EXECUTE` функції,
   // тож право не має ніхто (платформна спека §6.7).
   const units: SqlUnit[] = [
-    ...renderKeyFunction(provider, parse).map((u) => ({ ...u, module })),
+    ...renderKeyFunction(parse).map((u) => ({ ...u, module })),
     ...tables.flatMap(({ table, key }) => {
       const names = keyTriggerNames(table.name)
       return [
@@ -119,19 +117,13 @@ export function buildKeyUnits(
  * Спільна функція незмінності ключа з грантами: текст не залежить від моделі,
  * тож його рендерить одне місце — і генератор, і еталон зворотної генерації.
  */
-export function renderKeyFunction(
-  provider: DatabaseProvider,
-  parse: SqlParser
-): RenderedUnit[] {
+export function renderKeyFunction(parse: SqlParser): RenderedUnit[] {
   const fn = `${quoteIdent(KEY_FUNCTION.schema)}.${quoteIdent(KEY_FUNCTION.name)}`
   const shared = (sql: string): RenderedUnit => ({
     ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
     generator: "key",
   })
-  return [
-    shared(keyFunction(fn)),
-    ...executeGrants(`${fn}()`, [], provider).map(shared),
-  ]
+  return [shared(keyFunction(fn)), ...executeGrants(`${fn}()`, []).map(shared)]
 }
 
 /** Тригер незмінності ключа: умова `WHEN` тут — сама суть тригера. */

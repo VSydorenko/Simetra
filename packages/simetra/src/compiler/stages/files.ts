@@ -340,20 +340,18 @@ function readProject(
   if (json === undefined) return undefined
   const parsed = projectSchema.safeParse(json.value)
   if (!parsed.success) {
-    // Zod 4 не дає прикріпити `params.rule` до відсутнього поля, тож код
-    // `project.database-required` ставить ця перевірка, а `file.schema` на
-    // той самий pointer прибирається: одна проблема — одна діагностика.
-    const missing = missingDatabase(json.value)
-    if (missing !== undefined) {
+    // Строга схема назвала б прибраний ключ лише невідомим; власний код каже
+    // причину й дію, а `file.unknown-key` на той самий pointer прибирається:
+    // одна проблема — одна діагностика.
+    const removed = removedDatabase(json.value)
+    if (removed !== undefined) {
       diagnostics.push(
-        diagnostic("project.database-required", PROJECT_FILE, missing.pointer, {
-          field: missing.field,
-        })
+        diagnostic("project.database-removed", PROJECT_FILE, removed)
       )
     }
     diagnostics.push(
       ...zodDiagnostics(PROJECT_FILE, projectSchema, json.value).filter(
-        (d) => missing === undefined || d.pointer !== missing.pointer
+        (d) => removed === undefined || d.pointer !== removed
       )
     )
     return undefined
@@ -401,17 +399,11 @@ function readFunctionsFile(
   return parsed.data.functions
 }
 
-function missingDatabase(
-  value: unknown
-): { pointer: string; field: "database" | "provider" } | undefined {
-  if (!isRecord(value)) return undefined
-  if (value.database === undefined) {
-    return { pointer: "/database", field: "database" }
-  }
-  if (isRecord(value.database) && value.database.provider === undefined) {
-    return { pointer: "/database/provider", field: "provider" }
-  }
-  return undefined
+/** Pointer прибраного ключа `database`, якщо він лишився у файлі проєкту. */
+function removedDatabase(value: unknown): string | undefined {
+  return isRecord(value) && Object.hasOwn(value, "database")
+    ? "/database"
+    : undefined
 }
 
 /**

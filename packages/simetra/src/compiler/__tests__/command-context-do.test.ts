@@ -21,7 +21,7 @@ function forms(sql: string) {
     sql,
     parse,
     plpgsql,
-    providerCalls(undefined, [])
+    providerCalls([])
   ).map((hit) => [hit.form, hit.setting])
 }
 

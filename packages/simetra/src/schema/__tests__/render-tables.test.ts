@@ -254,7 +254,11 @@ describe("renderForeignKeys", () => {
           {
             name: "items_owner_fkey",
             columns: ["owner_id"],
-            references: { schema: "auth", table: "users", columns: ["id"] },
+            references: {
+              schema: "better_auth",
+              table: "user",
+              columns: ["id"],
+            },
             onDelete: "setNull",
             onUpdate: "noAction",
             deferrable: "no",
@@ -275,7 +279,7 @@ describe("renderForeignKeys", () => {
       })
     )
     expect(sql(result)).toMatchInlineSnapshot(`
-      "ALTER TABLE app.items ADD CONSTRAINT items_owner_fkey FOREIGN KEY (owner_id) REFERENCES auth.users (id) ON DELETE SET NULL ON UPDATE NO ACTION;
+      "ALTER TABLE app.items ADD CONSTRAINT items_owner_fkey FOREIGN KEY (owner_id) REFERENCES better_auth."user" (id) ON DELETE SET NULL ON UPDATE NO ACTION;
       ALTER TABLE app.items ADD CONSTRAINT items_parent_fkey FOREIGN KEY (parent_id, kind) REFERENCES app.items (id, kind) ON DELETE CASCADE ON UPDATE RESTRICT DEFERRABLE INITIALLY DEFERRED;"
     `)
   })

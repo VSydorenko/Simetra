@@ -1,6 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 import {
-  DATABASE_PROVIDERS,
   LOGIN_ROLE_PARENTS,
   LOGIN_ROLE_SETTINGS,
   LOGIN_ROLE_REQUEST_PURPOSES,
@@ -30,7 +29,6 @@ const POSTGRES_ROWS = [
     {
       user: "simetra_user",
       anonymous: "simetra_anon",
-      service: null,
     },
   ],
   [
@@ -69,23 +67,13 @@ const POSTGRES_ROWS = [
   ],
 ] as const
 
-describe("provider maps of T0", () => {
-  it("DATABASE_PROVIDERS lists both profiles", () => {
-    expect(DATABASE_PROVIDERS).toEqual(["supabase", "postgres"])
-  })
-
-  it.each(POSTGRES_ROWS)("%s has the postgres row", (_, map, expected) => {
-    expect((map as Record<string, unknown>).postgres).toEqual(expected)
-  })
-
-  it("identity source has no soft-delete column", () => {
-    expect(PROVIDER_IDENTITY_SOURCES.postgres).not.toHaveProperty(
-      "deletedAtColumn"
-    )
+describe("provider constants of T0", () => {
+  it.each(POSTGRES_ROWS)("%s has the postgres value", (_, value, expected) => {
+    expect(value).toEqual(expected)
   })
 
   it("event sources: better_auth.user in the column order of the real migration", () => {
-    expect(PROVIDER_EVENT_SOURCES.postgres).toEqual([
+    expect(PROVIDER_EVENT_SOURCES).toEqual([
       {
         schema: "better_auth",
         table: "user",
@@ -102,13 +90,6 @@ describe("provider maps of T0", () => {
       },
     ])
   })
-
-  it("every provider has an owner role", () => {
-    expect(PROVIDER_OWNER_ROLES).toEqual({
-      supabase: "postgres",
-      postgres: "simetra_owner",
-    })
-  })
 })
 
 describe("login role parents", () => {
@@ -119,13 +100,10 @@ describe("login role parents", () => {
     })
   })
 
-  it("signals: only the signal consumer group in both profiles", () => {
+  it("signals: only the signal consumer group", () => {
     expect(PLATFORM_ROLES.signalConsumer).toBe("simetra_signal_consumer")
     expect(PLATFORM_LOGIN_ROLES.signals).toBe("simetra_signals")
-    for (const provider of ["supabase", "postgres"] as const)
-      expect(loginRoleParentNames("signals", provider)).toEqual([
-        "simetra_signal_consumer",
-      ])
+    expect(loginRoleParentNames("signals")).toEqual(["simetra_signal_consumer"])
     expect(LOGIN_ROLE_SETTINGS).toEqual({
       signals: { role: "simetra_signal_consumer" },
     })
@@ -138,37 +116,14 @@ describe("login role parents", () => {
     expect(PLATFORM_ROLES_NOT_PURPOSES).toEqual(["signalConsumer", "files"])
   })
 
-  it("postgres: command role, then the request roles", () => {
-    expect(loginRoleParentNames("runtime", "postgres")).toEqual([
+  it("runtime: command role, then the request roles", () => {
+    expect(loginRoleParentNames("runtime")).toEqual([
       "simetra_command",
       "simetra_files",
       "simetra_user",
       "simetra_anon",
     ])
-  })
-
-  it("supabase: command role, then the request roles", () => {
-    expect(loginRoleParentNames("runtime", "supabase")).toEqual([
-      PLATFORM_ROLES.command,
-      PLATFORM_ROLES.files,
-      "authenticated",
-      "anon",
-    ])
     expect(PLATFORM_LOGIN_ROLES.runtime).toBe("simetra_runtime")
-  })
-})
-
-describe("projectSchema database.provider", () => {
-  it.each(["supabase", "postgres"])("accepts %s", (provider) => {
-    expect(
-      projectSchema.parse({ name: "App", database: { provider } }).database
-    ).toEqual({ provider })
-  })
-
-  it("rejects an unknown provider", () => {
-    expect(() =>
-      projectSchema.parse({ name: "App", database: { provider: "mysql" } })
-    ).toThrow()
   })
 })
 
@@ -185,7 +140,6 @@ describe("projectSchema invitations", () => {
   ])("%s", (_name, value, ok) => {
     const result = projectSchema.safeParse({
       name: "App",
-      database: { provider: "postgres" },
       ...(value === undefined ? {} : { invitations: value }),
     })
     expect(result.success).toBe(ok)
@@ -197,7 +151,6 @@ describe("projectSchema invitations", () => {
   it("adds no key to a project without invitations", () => {
     const parsed = projectSchema.parse({
       name: "App",
-      database: { provider: "postgres" },
     })
     expect(Object.keys(parsed)).not.toContain("invitations")
   })
@@ -243,7 +196,6 @@ describe("projectSchema principals", () => {
   ])("%s", (_name, value, ok) => {
     const result = projectSchema.safeParse({
       name: "App",
-      database: { provider: "postgres" },
       ...(value === undefined ? {} : { principals: value }),
     })
     expect(result.success).toBe(ok)
@@ -255,7 +207,6 @@ describe("projectSchema principals", () => {
   it("adds no key to a project without principals", () => {
     const parsed = projectSchema.parse({
       name: "App",
-      database: { provider: "postgres" },
     })
     expect(Object.keys(parsed)).not.toContain("principals")
   })
@@ -272,7 +223,6 @@ describe("projectSchema selfSignUp", () => {
   ])("%s", (_name, value, ok, expected) => {
     const result = projectSchema.safeParse({
       name: "App",
-      database: { provider: "postgres" },
       ...(value === undefined ? {} : { selfSignUp: value }),
     })
     expect(result.success).toBe(ok)
@@ -322,7 +272,6 @@ describe("projectSchema selfSignUpAccepted", () => {
   ])("%s", (_name, value, ok, expected) => {
     const result = projectSchema.safeParse({
       name: "App",
-      database: { provider: "postgres" },
       ...(value === undefined ? {} : { selfSignUpAccepted: value }),
     })
     expect(result.success).toBe(ok)

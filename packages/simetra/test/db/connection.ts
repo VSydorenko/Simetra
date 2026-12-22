@@ -18,7 +18,6 @@ import {
   devSecret,
   LOGIN_SECRETS_FILE,
   SUPERUSER_PRELUDE,
-  testProvider,
   testStack,
 } from "./profile"
 
@@ -529,14 +528,10 @@ export function withSessionOptions(url: string, extra: string): string {
 export function testOwnerLoginUrl(): string {
   return loginUrl(
     testDatabaseUrl(),
-    PROVIDER_OWNER_ROLES[testProvider()],
+    PROVIDER_OWNER_ROLES,
     devSecret("SIMETRA_OWNER_DEV_PASSWORD", LOGIN_SECRETS_FILE)
   )
 }
-
-// Межа перевірки пулу: витеклий (не звільнений) клієнт інакше вішав би
-// останній `connect()` перевірки до тайм-ауту тесту
-const POOL_CHECK_MS = 2_000
 
 interface TrackedClient {
   client: pg.Client
@@ -544,14 +539,10 @@ interface TrackedClient {
   ended: boolean
 }
 
-// Клієнти й пули, відкриті хелперами поза тестом (`beforeAll`): їх
+// Клієнти, відкриті хелперами поза тестом (`beforeAll`): їх
 // перевіряє `afterEach` setup-файлу, бо роль на них може лишити будь-який
 // тест файлу
 const fileClients = new Set<TrackedClient>()
-const filePools = new Set<pg.Pool>()
-// Пули файлу для останньої перевірки в `afterAll`: нове з'єднання бачить
-// лише стартову роль адреси, а не роль, лишену на вживаному клієнті
-const allPools = new Set<pg.Pool>()
 
 /** Хуки раннера, через які хелпер пов'язує клієнта з тестом. */
 export interface TestHooks {
@@ -597,14 +588,6 @@ export async function trackClient(client: pg.Client): Promise<void> {
   else hook?.(() => checkTracked(tracked))
 }
 
-/** Те саме для пулу хелпера; пул ще й під останню перевірку `afterAll`. */
-export function trackPool(pool: pg.Pool): void {
-  allPools.add(pool)
-  const hook = testHook()
-  if (hook === undefined) filePools.add(pool)
-  else hook?.(() => expectPoolRole(pool))
-}
-
 async function checkTracked(tracked: TrackedClient): Promise<void> {
   // Закритий клієнт ролі вже не лишить; клієнт у транзакції — ще працює
   // (його відкотить чи закомітить власник), і роль транзакції — не дрейф
@@ -630,69 +613,7 @@ export async function expectClientRole(
 }
 
 /**
- * Перевірка пулу: бере всі `totalCount` клієнтів одночасними `connect()` з
- * дедлайном і звіряє кожного зі стартовою роллю адреси пулу. Публічного
- * переліку вільних клієнтів у `pg.Pool` немає, тож інакше їх не дістати;
- * усі отримані звільняються, і ті, що прийшли вже після дедлайну, — теж.
- */
-export async function expectPoolRole(
-  pool: pg.Pool,
-  deadlineMs: number = POOL_CHECK_MS
-): Promise<void> {
-  const total = pool.totalCount
-  if (total === 0) return
-  const url = pool.options.connectionString
-  if (url === undefined)
-    throw new Error("a tracked pool has no connection string")
-  const start = await startRoleOf(url)
-  const taken: pg.PoolClient[] = []
-  let done = false
-  const takes = Array.from({ length: total }, () =>
-    pool.connect().then((client) => {
-      if (done) client.release()
-      else taken.push(client)
-    })
-  )
-  let timer: NodeJS.Timeout | undefined
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new Error(
-            `a helper pool did not give back its ${total} client(s) within ${deadlineMs} ms (totalCount ${pool.totalCount}, idleCount ${pool.idleCount}, waitingCount ${pool.waitingCount}): a test kept a client checked out`
-          )
-        ),
-      deadlineMs
-    )
-  })
-  try {
-    await Promise.race([Promise.all(takes), deadline])
-    for (const client of taken) {
-      const role = await currentRole(client)
-      if (role !== start)
-        throw new Error(
-          `a pooled helper client runs as ${role}, though the pool address starts as ${start}: the next checkout would run as ${role}`
-        )
-    }
-  } finally {
-    clearTimeout(timer)
-    done = true
-    for (const client of taken) client.release()
-  }
-}
-
-async function startRoleOf(url: string): Promise<string> {
-  const client = new pg.Client({ connectionString: url })
-  await client.connect()
-  try {
-    return await currentRole(client)
-  } finally {
-    await client.end()
-  }
-}
-
-/**
- * `afterEach` setup-файлу: клієнти й пули, відкриті хелперами поза тестом.
+ * `afterEach` setup-файлу: клієнти, відкриті хелперами поза тестом.
  * `test` — завдання контексту хука.
  */
 export async function expectFileConnectionRoles(test: {
@@ -704,26 +625,20 @@ export async function expectFileConnectionRoles(test: {
     if (tracked.ended) fileClients.delete(tracked)
     else await expectClientRole(tracked.client, tracked.start)
   }
-  for (const pool of filePools) await expectPoolRole(pool)
 }
 
 /**
- * `afterAll` setup-файлу: пули файлу і нове з'єднання з адреси тестів — його
- * роль власник профілю без `rolsuper` (`ALTER ROLE … SET role` чи налаштування
+ * `afterAll` setup-файлу: нове з'єднання з адреси тестів — його
+ * роль — власник без `rolsuper` (`ALTER ROLE … SET role` чи налаштування
  * бази, лишені тестом, змінили б її кожному наступному з'єднанню).
  */
 export async function expectFileEndRoles(): Promise<void> {
-  for (const pool of allPools) {
-    if (!pool.ended) await expectPoolRole(pool)
-  }
-  allPools.clear()
-  filePools.clear()
   fileClients.clear()
   const client = new pg.Client({ connectionString: testDatabaseUrl() })
   await client.connect()
   try {
     const { role, superuser } = await roleOf(client)
-    const owner = PROVIDER_OWNER_ROLES[testProvider()]
+    const owner = PROVIDER_OWNER_ROLES
     if (role !== owner || superuser)
       throw new Error(
         `a new connection to the test database URL runs as ${role}${superuser ? " (superuser)" : ""}, not ${owner}: a test changed a role or database setting`
@@ -753,11 +668,10 @@ export function rollbackDatabase(client: pg.Client): ApplyDatabase {
 }
 
 /**
- * Роль API призначення `purpose` у профілі прогону; `null` — профіль такої
- * ролі не має (сервісної на `postgres`).
+ * Роль API призначення `purpose`.
  */
-export function testRoleFor(purpose: ApiRolePurpose): string | null {
-  return PROVIDER_API_ROLES[testProvider()][purpose]
+export function testRoleFor(purpose: ApiRolePurpose): string {
+  return PROVIDER_API_ROLES[purpose]
 }
 
 /**
@@ -770,16 +684,8 @@ export function claimsFor(
   purpose: ApiRolePurpose,
   sub?: string | null
 ): Record<string, unknown> {
-  requiredRole(purpose)
   const subject = sub === undefined ? {} : { sub }
   return { ...subject, is_anonymous: purpose === "anonymous" }
-}
-
-function requiredRole(purpose: ApiRolePurpose): string {
-  const role = testRoleFor(purpose)
-  if (role === null)
-    throw new Error(`no ${purpose} role in ${testProvider()} profile`)
-  return role
 }
 
 /**
@@ -796,7 +702,7 @@ export async function asRole(
   purpose: ApiRolePurpose,
   claims: Record<string, unknown>
 ): Promise<void> {
-  const role = requiredRole(purpose)
+  const role = testRoleFor(purpose)
   await setLocalSetting(client, SESSION_CLAIMS_SETTING, JSON.stringify(claims))
   await client.query(`SET LOCAL ROLE ${quoteIdent(role)}`)
   const current = await currentRole(client)

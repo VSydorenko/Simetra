@@ -20,39 +20,19 @@ function codes(diagnostics: Diagnostic[]): string[] {
   return diagnostics.map((d) => d.code)
 }
 
-describe("stage 1: database provider of the project", () => {
-  const brief = (result: { diagnostics: Diagnostic[] }) =>
-    result.diagnostics.map((d) => [d.code, d.severity, d.pointer])
-
-  it("a project without a database is an error with its own code", async () => {
-    const withoutDatabase: Record<string, unknown> = project()
-    delete withoutDatabase.database
-    const result = await compile(
-      metaFiles({ "project.meta.json": withoutDatabase })
-    )
-    expect(brief(result)).toEqual([
-      ["project.database-required", "error", "/database"],
-    ])
-  })
-
-  it("a database without a provider is an error with its own code", async () => {
-    const result = await compile(
-      metaFiles({ "project.meta.json": project({ database: {} }) })
-    )
-    expect(brief(result)).toEqual([
-      ["project.database-required", "error", "/database/provider"],
-    ])
-  })
-
-  it("an unknown database provider is a schema error", async () => {
+describe("stage 1: removed database key of the project", () => {
+  it("a leftover database object is one error that says to delete it", async () => {
     const result = await compile(
       metaFiles({
-        "project.meta.json": project({ database: { provider: "mysql" } }),
+        "project.meta.json": project({ database: { provider: "postgres" } }),
       })
     )
-    expect(brief(result)).toEqual([
-      ["file.schema", "error", "/database/provider"],
-    ])
+    expect(
+      result.diagnostics.map((d) => [d.code, d.severity, d.pointer])
+    ).toEqual([["project.database-removed", "error", "/database"]])
+    expect(result.diagnostics[0]!.hint).toContain(
+      'Delete the whole "database" object'
+    )
   })
 })
 
@@ -222,7 +202,7 @@ describe("stage 1: files", () => {
     ["a view", "CREATE VIEW simetra.v AS SELECT 1 AS x;"],
     [
       "a grant on a platform object",
-      "GRANT SELECT ON simetra.identities TO authenticated;",
+      "GRANT SELECT ON simetra.identities TO simetra_user;",
     ],
     [
       "a comment on a platform function",
@@ -663,7 +643,12 @@ describe("stage 1: strict schemas", () => {
     scoped.scopeKinds[1] = {
       ...scoped.scopeKinds[1],
       root: {
-        external: { schema: "auth", table: "users", column: "id", key: "id" },
+        external: {
+          schema: "better_auth",
+          table: "user",
+          column: "id",
+          key: "id",
+        },
       },
     }
     const result = await compile(metaFiles({ "project.meta.json": scoped }))

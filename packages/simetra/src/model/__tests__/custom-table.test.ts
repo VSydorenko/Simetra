@@ -56,7 +56,7 @@ describe("customTableSchema", () => {
     })
   })
 
-  it("accepts external foreign key to auth.users", () => {
+  it("accepts external foreign key to better_auth.user", () => {
     const res = customTableSchema.safeParse(
       table({
         columns: [{ name: "userId", type: "UUID" }],
@@ -64,7 +64,11 @@ describe("customTableSchema", () => {
           {
             columns: ["userId"],
             references: {
-              external: { schema: "auth", table: "users", columns: ["id"] },
+              external: {
+                schema: "better_auth",
+                table: "user",
+                columns: ["id"],
+              },
             },
           },
         ],
@@ -79,7 +83,10 @@ describe("customTableSchema", () => {
     [{ object: { kind: "CustomTable", name: "P" }, columns: ["id"] }, true],
     [{ object: { kind: "Catalog", name: "P" }, key: "ref" }, true],
     [{ object: { kind: "Catalog", name: "P" }, key: "scopedRef" }, true],
-    [{ external: { schema: "auth", table: "users", columns: ["id"] } }, true],
+    [
+      { external: { schema: "better_auth", table: "user", columns: ["id"] } },
+      true,
+    ],
     [
       { object: { kind: "Catalog", name: "P" }, key: "ref", columns: ["id"] },
       false,
@@ -217,7 +224,11 @@ describe("customTableSchema", () => {
           {
             columns: ["ext"],
             references: {
-              external: { schema: "auth", table: "users", columns: ["id"] },
+              external: {
+                schema: "better_auth",
+                table: "user",
+                columns: ["id"],
+              },
             },
           },
         ],

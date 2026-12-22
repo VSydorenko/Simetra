@@ -17,7 +17,6 @@ import { TOOLS, toolByName, type Tool } from "../tools/catalog"
 import { TOOL_NAMES } from "../tools/types"
 import {
   addAdoptedTag,
-  postgresProject,
   project,
   snapshotOf,
   TAG_FILE,
@@ -283,7 +282,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           schemas: "app, reports",
           "project-name": "Shop",
           "attribute-case": "snake_case",
-          "database-provider": "supabase",
         },
         noStdin
       )
@@ -293,7 +291,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         project: {
           name: "Shop",
           attributeCase: "snake_case",
-          database: { provider: "supabase" },
         },
       },
       dirs: ["meta"],
@@ -343,7 +340,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
   // Середовище запуску доходить до інструмента: без нього `roles` назвав би
   // всі змінні відсутніми. Ціль віддалена — відмова до будь-якого з'єднання
   it("passes the launch environment to roles --dev-passwords", async () => {
-    const dir = await postgresProject()
+    const dir = await project()
     const r = await runTool(
       tool("roles"),
       { _: [dir], "dev-passwords": true, format: "json" },
@@ -369,21 +366,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
       const args = toolCommand(t).args ?? {}
       const db = t.database !== "none"
       expect("database-url-env" in args, t.name).toBe(db)
-      expect("shadow-url-env" in args, t.name).toBe(db)
     }
-  })
-
-  it("an unknown database provider exits 2", async () => {
-    const dir = await project()
-    const r = await runTool(
-      tool("introspect"),
-      { _: [dir], schemas: "app", "database-provider": "mysql" },
-      noStdin,
-      process.cwd(),
-      { SIMETRA_DATABASE_URL: "postgres://u:p@h/db" }
-    )
-    expect(r.exitCode).toBe(2)
-    expect(r.stderr).toContain("project.database.provider")
   })
 
   it("a database tool without a connection exits 2 naming the chosen variable", async () => {
@@ -629,7 +612,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         requiredPermissions: ["drift", "s1"],
         environment: { role: "postgres", defaultPrivileges: [] },
         plpgsqlCheck: "transient",
-        expectedBlindFunctions: 1,
         rightsOrphans: NO_ORPHANS,
         hostCompatibility: { status: "compatible" },
       }
@@ -654,12 +636,9 @@ describe("cli adapter", TOOL_PIPELINE, () => {
       expect(stdout).toContain("needs allow: drift")
       expect(stdout).toContain("needs allow: s1")
       expect(stdout).not.toContain("second line")
-      // Режим `plpgsql_check` і очікувані сліпі функції пресету — рядками
+      // Режим `plpgsql_check` — рядком
       expect(stdout.split("\n")).toContain(
         "plpgsql_check: transient (installed for the check, rolled back)"
-      )
-      expect(stdout.split("\n")).toContain(
-        "expected provider blind functions (preset): 1"
       )
     })
 
@@ -763,7 +742,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         ],
         environment: { role: "postgres", defaultPrivileges: [] },
         plpgsqlCheck: "installed",
-        expectedBlindFunctions: 0,
         rightsOrphans: NO_ORPHANS,
         hostCompatibility: { status: "compatible" },
       }
@@ -781,8 +759,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
       )
       const lines = stdout.split("\n")
       expect(lines).toContain("plpgsql_check: installed")
-      // Очікуваних сліпих функцій немає — рядка теж
-      expect(stdout).not.toContain("expected provider blind functions")
       const at = (line: string) => lines.indexOf(line)
       const block = [
         "promotion: Catalog Item (00000000-0000-4000-8000-000000009311)",
@@ -851,7 +827,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         requiredPermissions: [],
         environment: { role: "postgres", defaultPrivileges: [] },
         plpgsqlCheck: "installed",
-        expectedBlindFunctions: 0,
         rightsOrphans: NO_ORPHANS,
         hostCompatibility: { status: "compatible" },
       })
@@ -947,7 +922,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           ],
         },
         plpgsqlCheck: "unavailable",
-        expectedBlindFunctions: 0,
         rightsOrphans: NO_ORPHANS,
         hostCompatibility: { status: "compatible" },
       }
@@ -1009,7 +983,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         requiredPermissions: ["s2"],
         environment: { role: "postgres", defaultPrivileges: [] },
         plpgsqlCheck: "installed",
-        expectedBlindFunctions: 0,
         rightsOrphans: NO_ORPHANS,
         hostCompatibility: { status: "compatible" },
       }
@@ -1104,7 +1077,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           requiredPermissions: [],
           environment: { role: "postgres", defaultPrivileges: [] },
           plpgsqlCheck: "transient",
-          expectedBlindFunctions: 0,
           rightsOrphans: NO_ORPHANS,
           hostCompatibility: report,
         }

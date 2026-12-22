@@ -508,7 +508,6 @@ describe("actor snapshot sources", () => {
       "project.meta.json",
       JSON.stringify({
         ...project,
-        database: { provider: "postgres" },
         principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
       })
     )
@@ -547,7 +546,7 @@ describe("actor snapshot sources", () => {
  * виняток — прийняте членство `public.membership`.
  */
 describe("snapshot exempt writers", () => {
-  const API = PROVIDER_API_ROLES.supabase
+  const API = PROVIDER_API_ROLES
   const WRITER_FILE = "sql/public/writer.sql"
   const writers = async (sql: string) => {
     const files = adoptedSourcesDomain()

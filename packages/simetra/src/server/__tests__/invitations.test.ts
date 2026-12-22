@@ -302,7 +302,6 @@ describe("the issue row through the data handler", () => {
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
-    provider: "supabase",
     invitations: true,
     objects: [client, invitedMember],
   })
@@ -574,7 +573,7 @@ describe("acceptInvitation", () => {
     // Спека §5: сесія без користувача — та сама відмова, що й анонімна.
     [
       "a session without sub",
-      { role: "authenticated", is_anonymous: false },
+      { role: "simetra_user", is_anonymous: false },
       SECRET.text,
       { code: "command.forbidden" },
     ],

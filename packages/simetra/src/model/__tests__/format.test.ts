@@ -108,7 +108,7 @@ describe("formatSqlFunctionsFile", () => {
         {
           id: ID,
           function: { schema: "app", name: "approve" },
-          callers: ["user", "service"],
+          callers: ["user", "command"],
           check: {
             action: "approve",
             object: { kind: "Document", name: "Invoice" },
@@ -135,7 +135,7 @@ describe("formatSqlFunctionsFile", () => {
             object: { name: "Invoice", kind: "Document" },
             action: "approve",
           },
-          callers: ["user", "service"],
+          callers: ["user", "command"],
           function: { name: "approve", schema: "app" },
           id: ID,
         },
@@ -278,7 +278,7 @@ describe("formatMetaFile nested levels", () => {
         },
         {
           references: {
-            external: { table: "users", columns: ["id"], schema: "auth" },
+            external: { table: "user", columns: ["id"], schema: "better_auth" },
           },
           columns: ["a"],
         },

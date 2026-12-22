@@ -217,13 +217,11 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
 
 /**
  * Налаштування `principals` (спека М9 §5.2): службовий користувач — рядок
- * «Користувачів» із правами лише з призначень ролей, а провізію й ключі
- * платформа будує лише на профілі `postgres` (`supabase` заморожено,
- * ADR-0117). Без будь-якої з трьох умов налаштування нічого б не дало.
+ * «Користувачів» із правами лише з призначень ролей. Без будь-якої
+ * з двох умов налаштування нічого б не дало.
  */
 function checkPrincipals(ctx: RightsCheckContext): Diagnostic[] {
   if (ctx.project.principals === undefined) return []
-  const { provider } = ctx.project.database
   const at = (code: RuleCode, params?: DiagnosticParams) =>
     diagnostic(code, PROJECT_FILE, "/principals", params)
   return [
@@ -238,9 +236,6 @@ function checkPrincipals(ctx: RightsCheckContext): Diagnostic[] {
     )
       ? []
       : [at("principals.rights-required")]),
-    ...(provider === "postgres"
-      ? []
-      : [at("principals.profile", { provider })]),
   ]
 }
 
@@ -284,14 +279,11 @@ function checkPublicRead(ctx: RightsCheckContext): Diagnostic[] {
 export function checkPublishedPublicRead(
   ctx: RightsCheckContext
 ): Diagnostic[] {
-  const rightsFunctions = hasRightsFunctions(
-    {
-      roles: declarationsOf(ctx.objects, "role"),
-      users: ctx.objects.find(isUsers),
-      membershipSources: ctx.project.membershipSources,
-    },
-    ctx.project.database.provider
-  )
+  const rightsFunctions = hasRightsFunctions({
+    roles: declarationsOf(ctx.objects, "role"),
+    users: ctx.objects.find(isUsers),
+    membershipSources: ctx.project.membershipSources,
+  })
   return ctx.objects.flatMap((object) => {
     const conditional =
       parsePublicRead((object.data as { publicRead?: PublicRead }).publicRead)

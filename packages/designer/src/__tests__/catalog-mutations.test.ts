@@ -101,12 +101,12 @@ describe("mutation tools", TOOL_PIPELINE, () => {
     const adp = "sql/app/adp.sql"
     await writeFile(
       join(dir, adp),
-      "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO anon;\n"
+      "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO simetra_anon;\n"
     )
     await writeFile(
       join(dir, "sql-debt.json"),
       JSON.stringify({
-        units: ["defaultPrivileges::app:function:grant:anon:execute"],
+        units: ["defaultPrivileges::app:function:grant:simetra_anon:execute"],
       })
     )
     const r = await run("fix", dir, {})

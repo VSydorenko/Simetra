@@ -13,9 +13,9 @@ import {
 // збігаються з каталогом живого Postgres після `db:pg:start`, видно лише тут
 describe("the better_auth check of the stack guard on database simetra", () => {
   it("passes the absolute check and gives a stable fingerprint", async () => {
-    const fingerprint = await assertIdentityState("postgres")
+    const fingerprint = await assertIdentityState()
     expect(fingerprint).toMatch(/^[0-9a-f]{32}$/)
-    expect(await identityFingerprint("postgres")).toBe(fingerprint)
+    expect(await identityFingerprint()).toBe(fingerprint)
   })
 
   // Порожні факти пройшли б абсолютну звірку мовчки: запити мусять бачити
@@ -42,23 +42,23 @@ describe("the better_auth check of the stack guard on database simetra", () => {
           privilege: string
           grantable: string
         }>(IDENTITY_SQL.grants, ["better_auth"])
-      ).rows.filter((g) => g.grantee === PROVIDER_OWNER_ROLES.postgres)
+      ).rows.filter((g) => g.grantee === PROVIDER_OWNER_ROLES)
       expect(grants).toEqual([
         {
           object: "relation user",
-          grantee: PROVIDER_OWNER_ROLES.postgres,
+          grantee: PROVIDER_OWNER_ROLES,
           privilege: "REFERENCES",
           grantable: "false",
         },
         {
           object: "relation user",
-          grantee: PROVIDER_OWNER_ROLES.postgres,
+          grantee: PROVIDER_OWNER_ROLES,
           privilege: "TRIGGER",
           grantable: "false",
         },
         {
           object: "schema better_auth",
-          grantee: PROVIDER_OWNER_ROLES.postgres,
+          grantee: PROVIDER_OWNER_ROLES,
           privilege: "USAGE",
           grantable: "false",
         },
@@ -80,7 +80,7 @@ describe("the better_auth check of the stack guard on database simetra", () => {
   // змінюється; схему створює та сама транзакція, коли стек піднято до F4
   it("changes when a grant on agent_oauth is left", async () => {
     const client = await superuserClient()
-    const auth = PROVIDER_LOGIN_ROLES.postgres[0]!
+    const auth = PROVIDER_LOGIN_ROLES[0]!
     try {
       await client.query("begin")
       await client.query(

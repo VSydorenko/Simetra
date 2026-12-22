@@ -339,8 +339,8 @@ describe("sessionClaimsSchema", () => {
 
   it("keeps extra claims", () => {
     expect(
-      sessionClaimsSchema.parse({ sub: id, role: "authenticated" })
-    ).toEqual({ sub: id, role: "authenticated" })
+      sessionClaimsSchema.parse({ sub: id, role: "simetra_user" })
+    ).toEqual({ sub: id, role: "simetra_user" })
   })
 
   it.each([id, nonRfcId])("keeps a pin %s", (pin) => {
@@ -625,7 +625,6 @@ describe("runtimeCatalogSchema", () => {
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "abc",
-    provider: "supabase",
     objects: [],
   }
 

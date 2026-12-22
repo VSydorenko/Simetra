@@ -6,7 +6,6 @@ import {
   acceptDebt,
   metaFiles,
   project,
-  testProvider,
 } from "../../../../simetra/test/support"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
 import { readCensus } from "../census-read"
@@ -24,13 +23,14 @@ import { asSuperuser, inTarget, query } from "../../__tests__/support/db"
 
 const engine = createPgDeltaEngine()
 const reader = createApplyDatabase({ readOnly: true })
-const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+const scope: EngineScope = { schemas: ["app"] }
 
 /** Таблиця користувачів провайдера, її текстова колонка й власна схема. */
 const SURFACE = {
-  postgres: { table: 'better_auth."user"', column: "name", own: "better_auth" },
-  supabase: { table: "auth.users", column: "email", own: "auth" },
-}[testProvider()]
+  table: 'better_auth."user"',
+  column: "name",
+  own: "better_auth",
+}
 
 /** Де лежить функція: `builtin` залежності не записує. */
 type Location = "app" | "extension" | "provider" | "outside" | "builtin"
@@ -145,7 +145,6 @@ async function declaredTrigger(
       metaFiles({
         "project.meta.json": project({
           defaultSchema: "app",
-          database: { provider: testProvider() },
         }),
         "sql/app/functions.sql": FUNCTIONS("app"),
         "sql/private/functions.sql": FUNCTIONS("private"),

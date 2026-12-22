@@ -1,16 +1,16 @@
 import {
+  CommandFailure,
+  compareRows,
+  compileFilter,
+  filterWithinLimits,
   keysetNodesMax,
   type CatalogEntry,
   type CatalogIndex,
+  type Filter,
+  type FieldInfo,
   type MetadataRef,
 } from "simetra/model"
 import { DataError, ident, namesOf, what } from "../errors"
-import {
-  checkFilterBudget,
-  compareRows,
-  compileFilter,
-  type FieldInfo,
-} from "./filter"
 import { includeSteps, type IncludeStep } from "./include"
 import type { ObjectStore } from "./object-store"
 import type { SectionStore } from "./section-store"
@@ -54,9 +54,47 @@ export interface Form {
 export interface FormContext {
   readonly index: CatalogIndex
   readonly filterCollator: Intl.Collator
-  readonly userCollator: Intl.Collator
   objectOf(name: ObjectName): ObjectState
 }
+
+// Операнд умови — дані JSON: ключ форми й знімок SSR інакше не серіалізуються.
+// `bigint` стає цілим текстом лише в `value` умови й у прямих елементах `in`:
+// в об'єкти операндів обхід не заходить, їх судить обчислювач.
+const integerText = (value: unknown): unknown =>
+  typeof value === "bigint" ? String(value) : value
+
+// Без змін — те саме значення: вигляд тримає опис викликача, а не копію.
+function mapSame(
+  items: readonly unknown[],
+  map: (item: unknown) => unknown
+): readonly unknown[] {
+  const out = items.map(map)
+  return out.every((item, i) => Object.is(item, items[i])) ? items : out
+}
+
+function operandText(node: unknown): unknown {
+  if (typeof node !== "object" || node === null) return node
+  const entries = Object.entries(node)
+  const out = entries.map(([key, item]: [string, unknown]) => {
+    if (key === "value") {
+      const text = Array.isArray(item)
+        ? mapSame(item, integerText)
+        : integerText(item)
+      return [key, text] as const
+    }
+    if (key === "not") return [key, operandText(item)] as const
+    const children = (key === "and" || key === "or") && Array.isArray(item)
+    return [key, children ? mapSame(item, operandText) : item] as const
+  })
+  return out.every(([, item], i) => Object.is(item, entries[i]![1]))
+    ? node
+    : Object.fromEntries(out)
+}
+
+// Фільтр понад межі — як є: обхід міг би не завершитись, відмовить
+// обчислювач.
+const plainOperands = (where: Filter): Filter =>
+  filterWithinLimits(where) ? (operandText(where) as Filter) : where
 
 // Канонічний JSON: рівні фільтри з різним порядком полів — одна форма.
 function canonical(value: unknown): string {
@@ -76,7 +114,7 @@ function canonical(value: unknown): string {
  * Validates a view spec and gives its form. Every refusal comes here, before
  * any request: an unknown object or section, a bad `include` and a `kind`
  * outside the kinds of a view are a `DataError` of their code; a `full` filter
- * or order the core cannot evaluate is `DataError` / `CommandFailure` from the
+ * or order the core cannot evaluate is `CommandFailure` from the
  * evaluator.
  */
 export function formOf(ctx: FormContext, spec: ViewSpec): Form {
@@ -135,29 +173,32 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
       // і фільтр обчислює сервер, але ядро сигналів і `hasNewRows` читає їх
       // локально.
       // Усі відмови — тут, до запиту (`client-data.md` «Сесія й рантайм», «Предикати»; «Публічний API читання», «Вікно `useRows`»).
+      const where =
+        spec.where === undefined ? undefined : plainOperands(spec.where)
+      const plain = where === spec.where ? spec : { ...spec, where }
       const orderBy = spec.orderBy ?? []
       const test =
-        spec.where === undefined
+        plain.where === undefined
           ? all
-          : compileFilter(spec.where, object.info, ctx.filterCollator)
+          : compileFilter(plain.where, object.info, ctx.filterCollator)
       const compare = compareRows(
         orderBy,
         object.info,
         entry.keyName,
-        ctx.userCollator
+        ctx.filterCollator
       )
       // Бюджет — за найгіршою keyset-умовою порядку (`client-data.md` «Публічний API читання», «Вікно `useRows`»), а не за курсором
       // першої сторінки: інакше сторінка з іншим курсором відмовила б на
       // сервері. Умова глибиною ≤ 5 не обмежує `and` над `where`, тож
       // перевірці досить заглушки з тим самим числом вузлів.
-      if (spec.where !== undefined) {
+      if (plain.where !== undefined) {
         const keyset =
           orderBy.at(-1)?.attribute === entry.keyName
             ? orderBy.slice(0, -1)
             : orderBy
-        checkFilterBudget({
+        const combined: Filter = {
           and: [
-            spec.where,
+            plain.where,
             {
               or: Array.from({ length: keysetNodesMax(keyset) - 1 }, () => ({
                 attribute: entry.keyName,
@@ -165,15 +206,22 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
               })),
             },
           ],
-        })
+        }
+        if (!filterWithinLimits(combined)) {
+          throw new CommandFailure({
+            code: "command.invalid",
+            path: "where",
+            pathKind: "structural",
+          })
+        }
       }
-      const include = includeSteps(entry, ctx.index, spec.include)
+      const include = includeSteps(entry, ctx.index, plain.include)
       return {
-        spec,
+        spec: plain,
         specKey: canonical([
-          spec.kind,
-          spec.object,
-          spec.where ?? null,
+          plain.kind,
+          plain.object,
+          plain.where ?? null,
           orderBy,
           include.map((s) => s.attribute).sort(),
         ]),

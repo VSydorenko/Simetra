@@ -11,15 +11,11 @@ import { onSurface } from "../engine/desired"
  * на таблицю поза поверхнею дала б тригер, який межа керування вважає чужим.
  */
 describe("provider event sources", () => {
-  it("every supabase event source lies on the trigger surface", () => {
-    expect(PROVIDER_EVENT_SOURCES.supabase.length).toBeGreaterThan(0)
-    for (const source of PROVIDER_EVENT_SOURCES.supabase) {
+  it("every event source lies on the trigger surface", () => {
+    expect(PROVIDER_EVENT_SOURCES.length).toBeGreaterThan(0)
+    for (const source of PROVIDER_EVENT_SOURCES) {
       expect(
-        onSurface(
-          "trigger",
-          { schema: source.schema, object: source.table },
-          "supabase"
-        ),
+        onSurface("trigger", { schema: source.schema, object: source.table }),
         `${source.schema}.${source.table}`
       ).toBe(true)
     }
@@ -27,23 +23,18 @@ describe("provider event sources", () => {
 
   it("a postgres project's surface is Better Auth, not auth", () => {
     const user = { schema: "better_auth", object: "user" }
-    expect(onSurface("trigger", user, "postgres")).toBe(true)
-    expect(
-      onSurface("trigger", { schema: "auth", object: "users" }, "postgres")
-    ).toBe(false)
-    expect(onSurface("trigger", user, "supabase")).toBe(false)
+    expect(onSurface("trigger", user)).toBe(true)
+    expect(onSurface("trigger", { schema: "auth", object: "users" })).toBe(
+      false
+    )
   })
 
-  it("the supabase identity source lies on the trigger surface", () => {
+  it("the identity source lies on the trigger surface", () => {
     // Провізія — тригер на таблиці облікових записів: поза поверхнею межа
     // керування вважала б його чужим.
-    const { table } = PROVIDER_IDENTITY_SOURCES.supabase
+    const { table } = PROVIDER_IDENTITY_SOURCES
     expect(
-      onSurface(
-        "trigger",
-        { schema: table.schema, object: table.name },
-        "supabase"
-      )
+      onSurface("trigger", { schema: table.schema, object: table.name })
     ).toBe(true)
   })
 })

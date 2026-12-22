@@ -12,9 +12,11 @@ import {
 } from "simetra/model"
 import {
   COMMENT_FILE,
+  INVITATIONS,
   MEMBER_FILE,
   ORGANIZATION_FILE,
   PROJECT_CATALOG_FILE,
+  PROJECT_FILE,
   REGION_FILE,
   adminRoles,
   commandCoreLayer,
@@ -24,9 +26,11 @@ import {
   rootCreationDomain,
   writeRoles,
 } from "./fixtures/rights"
+import { postingK3Layer } from "./fixtures/posting-k3"
+import { expectClean } from "./helpers"
 
-// Два домени разом дають усе, що несе спільна частина: `ref` з FK, ТЧ із
-// `parentConstraint`, лінивий реквізит і корінь з творцем.
+// Домени разом дають усе, що несе спільна частина: `ref` з FK, ТЧ із
+// `parentConstraint`, лінивий реквізит, корінь з творцем і регістри.
 const domains = {
   core: () =>
     policyDomain(
@@ -36,20 +40,31 @@ const domains = {
       gaugeLoadLayer({})
     ),
   roots: rootCreationDomain,
+  registers: () =>
+    policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer()),
 }
 
-async function compiled(files: Map<string, string>): Promise<CompiledModel> {
-  const { model, diagnostics } = await compileRights(files)
-  expect(diagnostics).toEqual([])
-  return model!
+async function compiled(
+  files: Map<string, string>,
+  options?: Parameters<typeof expectClean>[1]
+): Promise<CompiledModel> {
+  const result = await compileRights(files)
+  expectClean(result, options)
+  return result.model!
 }
 
 let runtimes: RuntimeCatalog[]
 let clients: ClientCatalog[]
 beforeAll(async () => {
   runtimes = await Promise.all(
-    Object.values(domains).map(async (files) =>
-      buildRuntimeCatalog(await compiled(files()))
+    Object.entries(domains).map(async ([name, files]) =>
+      buildRuntimeCatalog(
+        await compiled(
+          files(),
+          // Фікстура проведення має вид скоупу без читача прав.
+          name === "registers" ? { allow: ["rights.scope-kind-unread"] } : {}
+        )
+      )
     )
   )
   clients = runtimes.map(buildClientCatalog)
@@ -70,8 +85,9 @@ const SERVER_ONLY = [
   "numbering",
   // Нормалізована колонка поля пошуку — лише для читання T3
   "search",
-  // Мітки метаданих — для каталогу інструментів агента T3 (П4 §6.3)
-  "title",
+  // Обов'язковість при проведенні — межа команди `post` у T3
+  "requiredOnPost",
+  // Опис з метаданих — для каталогу інструментів агента T3 (П4 §6.3)
   "description",
 ]
 
@@ -94,10 +110,9 @@ const withoutServerOnly = (value: unknown): unknown =>
       : value
 
 describe("buildClientCatalog", () => {
-  it("passes the T0 schema and keeps the runtime provider and hash", () => {
+  it("passes the T0 schema and keeps the runtime hash", () => {
     clients.forEach((client, index) => {
       expect(clientCatalogSchema.parse(client)).toEqual(client)
-      expect(client.provider).toBe(runtimes[index]!.provider)
       expect(client.snapshotHash).toBe(runtimes[index]!.snapshotHash)
     })
   })
@@ -155,6 +170,8 @@ describe("buildClientCatalog", () => {
         "parentConstraint",
         "creatorMembership",
         "rootCreate",
+        "operationFacts",
+        "reopen",
         "scopeKindId",
         "publicRead",
         "rights",
@@ -171,6 +188,27 @@ describe("buildClientCatalog", () => {
           withoutServerOnly(runtimes[index]!.objects[i]!)
         )
       })
+    })
+  })
+
+  it("each register equals its runtime register without the server-only keys", () => {
+    const registers = runtimes.flatMap((r) => r.registers ?? [])
+    expect(registers.length).toBeGreaterThan(0)
+    expect(
+      registers.some((r) => r.virtualTables.length > 0 && r.fields.length > 0)
+    ).toBe(true)
+    clients.forEach((client, index) => {
+      expect(client.registers).toEqual(
+        runtimes[index]!.registers?.map((register) => {
+          // Таблиця рухів — лише серверу; у записі об'єкта `table` спільна,
+          // тож ключ знято за шляхом, а не переліком `SERVER_ONLY`.
+          const movements: Partial<typeof register.movements> = {
+            ...register.movements,
+          }
+          delete movements.table
+          return withoutServerOnly({ ...register, movements })
+        })
+      )
     })
   })
 
@@ -238,7 +276,92 @@ describe("presentation of a client entry", () => {
   })
 })
 
+// Очікування — літерали: оракул на `operationFactsOf` повторив би код збірки.
+describe("operationFacts of a client entry", () => {
+  const factsOf = (domain: number, name: string) =>
+    clients[domain]!.objects.find((o) => o.name === name)!.operationFacts
+
+  it("a posting document: post, unpost and reopen", () => {
+    expect(factsOf(2, "TaskReport")).toEqual({
+      create: { right: "create" },
+      update: { right: "update" },
+      markDeletion: { right: "markDeletion" },
+      post: { right: "post" },
+      unpost: { right: "unpost", reopen: true },
+    })
+  })
+
+  it("a rights catalog: every command needs administerRights", () => {
+    expect(factsOf(0, "OrgRoleAssignments")).toEqual({
+      create: { right: "administerRights" },
+      update: { right: "administerRights" },
+      markDeletion: { right: "administerRights" },
+      delete: { right: "administerRights" },
+    })
+  })
+
+  // Платформні операції не є командами: споживача фактів у них немає, а
+  // контекст операцій ключів — не дія прав.
+  it("platform operations give no facts", async () => {
+    const files = policyDomain(writeRoles(), adminRoles(), INVITATIONS, {
+      [PROJECT_FILE]: {
+        principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
+      },
+    })
+    const runtime = buildRuntimeCatalog(await compiled(files))
+    const client = buildClientCatalog(runtime)
+    const platform = [
+      "issueInvitation",
+      "provisionPrincipal",
+      "issuePrincipalKey",
+      "revokePrincipalKey",
+    ]
+    const executed = runtime.objects.flatMap((o) =>
+      Object.keys(o.operations ?? {})
+    )
+    expect(platform.filter((o) => !executed.includes(o))).toEqual([])
+    const facts = client.objects.flatMap((o) =>
+      Object.keys(o.operationFacts ?? {})
+    )
+    expect(facts).toContain("update")
+    expect(platform.filter((o) => facts.includes(o))).toEqual([])
+    expect(clientCatalogSchema.safeParse(client).success).toBe(true)
+  })
+})
+
 describe("clientCatalogSchema", () => {
+  // Б3: у спільній частині — лише факти, без імен функцій і вільних рядків.
+  it.each<[string, unknown, boolean]>([
+    ["a standard action", { update: { right: "update" } }, true],
+    ["reopen of unpost", { unpost: { right: "unpost", reopen: true } }, true],
+    ["a word outside the actions", { update: { right: "anything" } }, false],
+    [
+      "a function name",
+      {
+        update: {
+          right: "update",
+          function: { schema: "public", name: "task_save" },
+        },
+      },
+      false,
+    ],
+    [
+      "reopen of another operation",
+      { post: { right: "post", reopen: true } },
+      false,
+    ],
+    ["a platform operation", { issueInvitation: { right: "update" } }, false],
+  ])("operationFacts: %s", (_, operationFacts, ok) => {
+    const client = clients[0]!
+    const changed = {
+      ...client,
+      objects: client.objects.map((o, i) =>
+        i === 0 ? { ...o, operationFacts } : o
+      ),
+    }
+    expect(clientCatalogSchema.safeParse(changed).success).toBe(ok)
+  })
+
   it("rejects a creatorMembership outside the catalog", () => {
     const client = clients[1]!
     const membership = client.objects.find(

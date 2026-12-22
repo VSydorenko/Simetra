@@ -27,9 +27,10 @@
       "pinVersion": "19.3.0"
     },
     {
-      "label": "better-auth — точний пін: тест-залежність simetra і рантайм-залежність шаблону",
+      "label": "better-auth — точний пін: тест-залежність simetra і designer, рантайм-залежність шаблону",
       "packages": [
         "simetra",
+        "@simetrajs/designer",
         "create-simetra-app-template",
         "create-simetra-app"
       ],

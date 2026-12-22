@@ -117,7 +117,7 @@ async function createObjects(): Promise<void> {
       "-d",
       "--name",
       interruptContainerName(tag),
-      ...runContainerLabels(tag, "postgres"),
+      ...runContainerLabels(tag),
       // Образ локальний (його збирає `db:pg:start`): без нього прогін має
       // впасти, а не тягнути щось із реєстру
       "--pull",

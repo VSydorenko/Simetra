@@ -23,12 +23,7 @@ import {
   role,
   singleTenantRights,
 } from "../../../simetra/src/compiler/__tests__/fixtures/rights"
-import {
-  ROLE_FILE,
-  signUp,
-  testProvider,
-  uuid,
-} from "../../../simetra/test/support"
+import { ROLE_FILE, signUp, uuid } from "../../../simetra/test/support"
 import {
   commandRefusal,
   heldResource,
@@ -67,31 +62,28 @@ const files = () => {
         }),
       ],
     })
-  return singleTenantRights(
-    {
-      // Довжина 3 і `autonumber`: ручне «999» доводить лічильник до межі
-      "numerators/Codes/Codes.meta.json": numerator("Codes", {
-        id: uuid(7910),
-        numberType: "String",
-        numberLength: 3,
-        numberPeriodicity: "None",
-        unique: true,
-        autonumber: true,
-      }),
-      "catalogs/Alpha/Alpha.meta.json": owned(7920, "Alpha", "alpha"),
-      "catalogs/Beta/Beta.meta.json": owned(7930, "Beta", "beta"),
-      [ROLE_FILE("Writer")]: role(ROLE_ID, "Writer", "global", {
-        grants: [
-          grant(
-            objects(["Catalog", "Alpha"], ["Catalog", "Beta"]),
-            ["read", "create"],
-            "own"
-          ),
-        ],
-      }),
-    },
-    testProvider()
-  )
+  return singleTenantRights({
+    // Довжина 3 і `autonumber`: ручне «999» доводить лічильник до межі
+    "numerators/Codes/Codes.meta.json": numerator("Codes", {
+      id: uuid(7910),
+      numberType: "String",
+      numberLength: 3,
+      numberPeriodicity: "None",
+      unique: true,
+      autonumber: true,
+    }),
+    "catalogs/Alpha/Alpha.meta.json": owned(7920, "Alpha", "alpha"),
+    "catalogs/Beta/Beta.meta.json": owned(7930, "Beta", "beta"),
+    [ROLE_FILE("Writer")]: role(ROLE_ID, "Writer", "global", {
+      grants: [
+        grant(
+          objects(["Catalog", "Alpha"], ["Catalog", "Beta"]),
+          ["read", "create"],
+          "own"
+        ),
+      ],
+    }),
+  })
 }
 
 interface Env {
@@ -120,7 +112,7 @@ const heldEnv = () =>
         })
         await withRuntimeLogin(
           url,
-          [PLATFORM_ROLES.command, readRoleOf(testProvider())!],
+          [PLATFORM_ROLES.command, readRoleOf()!],
           async (login) => {
             const pool = new pg.Pool({ connectionString: login })
             try {

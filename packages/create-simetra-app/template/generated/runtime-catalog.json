@@ -1,8 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "55c08ca9966ccff4fafdff79eb3962d412b0ac03c972f5d0afc4ce61d25d1ed3",
-  "provider": "postgres",
+  "snapshotHash": "02ced628dfd5ab47a74ed95be4a9990f9352e1c8c5f1b01e285916bd0f48c5b2",
   "rightsSnapshot": true,
   "selfSignUp": true,
   "scopeKinds": false,
@@ -134,6 +133,7 @@
       },
       "attributes": [
         {
+          "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#code",
           "name": "code",
           "column": "code",
           "pgType": "character varying(9)",
@@ -145,6 +145,7 @@
           "update": true
         },
         {
+          "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
           "name": "description",
           "column": "description",
           "pgType": "character varying(150)",
@@ -158,6 +159,7 @@
           "search": "description_search"
         },
         {
+          "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#deletionMark",
           "name": "deletionMark",
           "column": "deletion_mark",
           "pgType": "boolean",
@@ -169,6 +171,7 @@
           "update": false
         },
         {
+          "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
           "pgType": "text",
@@ -180,6 +183,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#createdAt",
           "name": "createdAt",
           "column": "created_at",
           "pgType": "timestamp with time zone",
@@ -191,6 +195,7 @@
           "update": false
         },
         {
+          "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#updatedAt",
           "name": "updatedAt",
           "column": "updated_at",
           "pgType": "timestamp with time zone",
@@ -202,6 +207,7 @@
           "update": false
         },
         {
+          "id": "2762a523-c604-4bbd-9971-bc6cc3cda241",
           "name": "country",
           "column": "country_id",
           "pgType": "uuid",
@@ -219,6 +225,7 @@
           }
         },
         {
+          "id": "af2bb168-ee0c-4b1d-9729-d48ce691300c",
           "name": "owner",
           "column": "owner_id",
           "pgType": "uuid",
@@ -256,6 +263,7 @@
           "parentConstraint": "client_contacts_parent_id_fkey",
           "attributes": [
             {
+              "id": "1eab3c6f-ca51-4a70-99d3-49ca2b1446c1",
               "name": "name",
               "column": "name",
               "pgType": "character varying(150)",
@@ -270,6 +278,7 @@
               }
             },
             {
+              "id": "fe32a682-539e-4e93-9bed-e68c2cf9bae3",
               "name": "phone",
               "column": "phone",
               "pgType": "character varying(32)",
@@ -292,7 +301,8 @@
               "required": false,
               "insert": false,
               "update": false,
-              "copy": true
+              "copy": true,
+              "service": true
             }
           ],
           "constraints": [
@@ -316,6 +326,17 @@
           ]
         }
       ],
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        }
+      },
       "kernelHash": "0f83f2243ed39161f34412c27b93f22b1991f009df3f6ad9fd6afd79a333c6f4",
       "operations": {
         "create": {
@@ -465,6 +486,7 @@
       },
       "attributes": [
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#code",
           "name": "code",
           "column": "code",
           "pgType": "character varying(9)",
@@ -476,6 +498,7 @@
           "update": true
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#description",
           "name": "description",
           "column": "description",
           "pgType": "character varying(150)",
@@ -489,6 +512,7 @@
           "search": "description_search"
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#deletionMark",
           "name": "deletionMark",
           "column": "deletion_mark",
           "pgType": "boolean",
@@ -500,6 +524,7 @@
           "update": false
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileName",
           "name": "fileName",
           "column": "file_name",
           "pgType": "text",
@@ -512,6 +537,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileSize",
           "name": "fileSize",
           "column": "file_size",
           "pgType": "bigint",
@@ -522,6 +548,7 @@
           "update": false
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileContentType",
           "name": "fileContentType",
           "column": "file_content_type",
           "pgType": "text",
@@ -533,6 +560,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
           "pgType": "text",
@@ -544,6 +572,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#createdAt",
           "name": "createdAt",
           "column": "created_at",
           "pgType": "timestamp with time zone",
@@ -555,6 +584,7 @@
           "update": false
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#updatedAt",
           "name": "updatedAt",
           "column": "updated_at",
           "pgType": "timestamp with time zone",
@@ -567,6 +597,17 @@
         }
       ],
       "tabularSections": [],
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        }
+      },
       "kernelHash": "4ee428f24e4d7c3469427845b3d8f9303e1a8c2ef87eca7db9f8df2a31b46a68",
       "operations": {
         "create": {
@@ -689,6 +730,7 @@
       },
       "attributes": [
         {
+          "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#code",
           "name": "code",
           "column": "code",
           "pgType": "character varying(9)",
@@ -700,6 +742,7 @@
           "update": true
         },
         {
+          "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#description",
           "name": "description",
           "column": "description",
           "pgType": "character varying(150)",
@@ -713,6 +756,7 @@
           "search": "description_search"
         },
         {
+          "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#deletionMark",
           "name": "deletionMark",
           "column": "deletion_mark",
           "pgType": "boolean",
@@ -724,6 +768,7 @@
           "update": false
         },
         {
+          "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
           "pgType": "text",
@@ -735,6 +780,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#createdAt",
           "name": "createdAt",
           "column": "created_at",
           "pgType": "timestamp with time zone",
@@ -746,6 +792,7 @@
           "update": false
         },
         {
+          "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#updatedAt",
           "name": "updatedAt",
           "column": "updated_at",
           "pgType": "timestamp with time zone",
@@ -758,6 +805,17 @@
         }
       ],
       "tabularSections": [],
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        }
+      },
       "kernelHash": "ebc8521f858b032322f9308d7d4fea6e20bcc5121fd781a33a41992857e79a7a",
       "operations": {
         "create": {
@@ -855,6 +913,7 @@
       },
       "attributes": [
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#code",
           "name": "code",
           "column": "code",
           "pgType": "character varying(9)",
@@ -866,6 +925,7 @@
           "update": true
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#description",
           "name": "description",
           "column": "description",
           "pgType": "character varying(150)",
@@ -879,6 +939,7 @@
           "search": "description_search"
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#deletionMark",
           "name": "deletionMark",
           "column": "deletion_mark",
           "pgType": "boolean",
@@ -890,6 +951,7 @@
           "update": false
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#subject",
           "name": "subject",
           "column": "subject",
           "pgType": "uuid",
@@ -901,6 +963,7 @@
           "update": true
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#archetype",
           "name": "archetype",
           "column": "archetype",
           "pgType": "uuid",
@@ -911,6 +974,7 @@
           "update": true
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#customRole",
           "name": "customRole",
           "column": "custom_role",
           "pgType": "uuid",
@@ -921,6 +985,7 @@
           "update": true
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#container",
           "name": "container",
           "column": "container",
           "pgType": "uuid",
@@ -931,6 +996,7 @@
           "update": true
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
           "pgType": "text",
@@ -942,6 +1008,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#createdAt",
           "name": "createdAt",
           "column": "created_at",
           "pgType": "timestamp with time zone",
@@ -953,6 +1020,7 @@
           "update": false
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#updatedAt",
           "name": "updatedAt",
           "column": "updated_at",
           "pgType": "timestamp with time zone",
@@ -965,6 +1033,20 @@
         }
       ],
       "tabularSections": [],
+      "operationFacts": {
+        "create": {
+          "right": "administerRights"
+        },
+        "update": {
+          "right": "administerRights"
+        },
+        "markDeletion": {
+          "right": "administerRights"
+        },
+        "delete": {
+          "right": "administerRights"
+        }
+      },
       "kernelHash": "f18e31557a8996afed0613e5198277049a1ccee0e440ba3cc23dec451da781a3",
       "operations": {
         "create": {
@@ -1096,6 +1178,7 @@
       },
       "attributes": [
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#code",
           "name": "code",
           "column": "code",
           "pgType": "character varying(9)",
@@ -1107,6 +1190,7 @@
           "update": true
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#description",
           "name": "description",
           "column": "description",
           "pgType": "character varying(150)",
@@ -1120,6 +1204,7 @@
           "search": "description_search"
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#deletionMark",
           "name": "deletionMark",
           "column": "deletion_mark",
           "pgType": "boolean",
@@ -1131,6 +1216,7 @@
           "update": false
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#archetype",
           "name": "archetype",
           "column": "archetype",
           "pgType": "uuid",
@@ -1142,6 +1228,7 @@
           "update": true
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#order",
           "name": "order",
           "column": "order",
           "pgType": "integer",
@@ -1152,6 +1239,7 @@
           "update": true
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
           "pgType": "text",
@@ -1163,6 +1251,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#createdAt",
           "name": "createdAt",
           "column": "created_at",
           "pgType": "timestamp with time zone",
@@ -1174,6 +1263,7 @@
           "update": false
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#updatedAt",
           "name": "updatedAt",
           "column": "updated_at",
           "pgType": "timestamp with time zone",
@@ -1306,6 +1396,17 @@
           ]
         }
       ],
+      "operationFacts": {
+        "create": {
+          "right": "administerRights"
+        },
+        "update": {
+          "right": "administerRights"
+        },
+        "markDeletion": {
+          "right": "administerRights"
+        }
+      },
       "kernelHash": "f66cbb34200ae1846604fce8852fa546743f6b489e736472b2ecf273a7aa7f3d",
       "operations": {
         "create": {
@@ -1427,6 +1528,7 @@
       },
       "attributes": [
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#code",
           "name": "code",
           "column": "code",
           "pgType": "character varying(9)",
@@ -1438,6 +1540,7 @@
           "update": true
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#description",
           "name": "description",
           "column": "description",
           "pgType": "character varying(150)",
@@ -1451,6 +1554,7 @@
           "search": "description_search"
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#deletionMark",
           "name": "deletionMark",
           "column": "deletion_mark",
           "pgType": "boolean",
@@ -1462,6 +1566,7 @@
           "update": false
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#userKind",
           "name": "userKind",
           "column": "user_kind",
           "pgType": "text",
@@ -1474,6 +1579,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#invalid",
           "name": "invalid",
           "column": "invalid",
           "pgType": "boolean",
@@ -1485,6 +1591,7 @@
           "update": false
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
           "pgType": "text",
@@ -1496,6 +1603,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#createdAt",
           "name": "createdAt",
           "column": "created_at",
           "pgType": "timestamp with time zone",
@@ -1507,6 +1615,7 @@
           "update": false
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#updatedAt",
           "name": "updatedAt",
           "column": "updated_at",
           "pgType": "timestamp with time zone",
@@ -1519,6 +1628,11 @@
         }
       ],
       "tabularSections": [],
+      "operationFacts": {
+        "update": {
+          "right": "update"
+        }
+      },
       "kernelHash": "a7c749d3dd4c4b60ee0be86b3db2966bf65684d63cd3a843ce69a8997fda64f9",
       "operations": {
         "update": {

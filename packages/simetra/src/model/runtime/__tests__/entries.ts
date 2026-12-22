@@ -1,6 +1,7 @@
 import { z } from "zod"
 import {
   catalogEntryAttributeSchema,
+  operationFactsOf,
   type CatalogEntry,
   type CatalogEntryRegister,
   type CatalogRights,
@@ -45,9 +46,12 @@ const runtimeAttributes = (): RuntimeAttribute[] => [
     required: true,
     insert: true,
     update: false,
+    // Колонка скоупу: компілятор позначає її службовою.
+    service: true,
     ref: { object: ORGANIZATION_ID, constraint: "task_org_id_fkey" },
   },
   {
+    id: "00000000-0000-4000-8000-000000000111",
     name: "title",
     column: "title",
     pgType: "character varying(100)",
@@ -59,6 +63,7 @@ const runtimeAttributes = (): RuntimeAttribute[] => [
     update: true,
   },
   {
+    id: "00000000-0000-4000-8000-000000000112",
     name: "status",
     column: "status",
     pgType: "text",
@@ -73,6 +78,7 @@ const runtimeAttributes = (): RuntimeAttribute[] => [
     ],
   },
   {
+    id: "00000000-0000-4000-8000-000000000113",
     name: "subject",
     column: "subject_id",
     pgType: "uuid",
@@ -90,6 +96,7 @@ const runtimeAttributes = (): RuntimeAttribute[] => [
     },
   },
   {
+    id: "00000000-0000-4000-8000-000000000114",
     name: "notes",
     column: "notes",
     pgType: "text",
@@ -104,6 +111,7 @@ const runtimeAttributes = (): RuntimeAttribute[] => [
 
 const runtimeSectionAttributes = (): RuntimeAttribute[] => [
   {
+    id: "00000000-0000-4000-8000-000000000115",
     name: "qty",
     column: "qty",
     pgType: "integer",
@@ -114,6 +122,7 @@ const runtimeSectionAttributes = (): RuntimeAttribute[] => [
     update: true,
   },
   {
+    id: "00000000-0000-4000-8000-000000000116",
     name: "comment",
     column: "comment",
     pgType: "text",
@@ -164,10 +173,12 @@ const objectBase = () => ({
 /** An attribute of the shared catalog part; the default is a `String`. */
 export const catalogEntryAttribute = (
   overrides: Partial<CatalogEntryAttribute> = {}
-): CatalogEntryAttribute => ({
-  ...shared(runtimeAttributes()[1]!),
-  ...overrides,
-})
+): CatalogEntryAttribute => {
+  const attribute = shared(runtimeAttributes()[1]!)
+  // Інший реквізит — не той самий елемент: id дає лише тест, якому він треба.
+  delete attribute.id
+  return { ...attribute, ...overrides }
+}
 
 /** A tabular section of the shared catalog part. */
 export const catalogEntrySection = (
@@ -219,23 +230,27 @@ const runtimeSection = (): RuntimeSection => ({
 /** A runtime catalog object: the shared part plus its runtime extensions. */
 export const runtimeObject = (
   overrides: Partial<RuntimeObject> = {}
-): RuntimeObject => ({
-  ...objectBase(),
-  attributes: runtimeAttributes(),
-  tabularSections: [runtimeSection()],
-  operations: {
-    create: {
-      function: { schema: "public", name: "task_save" },
-      context: "write",
+): RuntimeObject => {
+  const object: RuntimeObject = {
+    ...objectBase(),
+    attributes: runtimeAttributes(),
+    tabularSections: [runtimeSection()],
+    operations: {
+      create: {
+        function: { schema: "public", name: "task_save" },
+        context: "write",
+      },
+      update: {
+        function: { schema: "public", name: "task_save" },
+        context: "write",
+      },
     },
-    update: {
-      function: { schema: "public", name: "task_save" },
-      context: "write",
-    },
-  },
-  constraints: [{ name: "task_pkey", kind: "primaryKey", columns: ["id"] }],
-  ...overrides,
-})
+    constraints: [{ name: "task_pkey", kind: "primaryKey", columns: ["id"] }],
+    ...overrides,
+  }
+  // Факти — з підсумкових `operations`, а не типових: схема звіряє їх.
+  return { operationFacts: operationFactsOf(object.operations), ...object }
+}
 
 export const REGISTER_ID = "00000000-0000-4000-8000-000000000108"
 export const RECORDER_ID = "00000000-0000-4000-8000-000000000202"
@@ -344,7 +359,6 @@ export const runtimeCatalog = (
   format: 1,
   platformVersion: "0.0.0-test",
   snapshotHash: "hash-1",
-  provider: "postgres",
   rightsSnapshot: true,
   scopeKinds: false,
   adoptedFacts: { membershipKinds: [] },

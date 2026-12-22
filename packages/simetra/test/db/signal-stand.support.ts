@@ -29,7 +29,6 @@ import {
   testSuperuserUrl,
 } from "./connection"
 import { nodeExec, runContainers } from "./external"
-import { testProvider } from "./profile"
 import {
   downAllStands,
   grantStandConsumer,
@@ -85,9 +84,7 @@ export function defineSignalStandCases(): void {
     await admin.connect()
     const result = await compile(
       metaFiles({
-        "project.meta.json": project({
-          database: { provider: testProvider() },
-        }),
+        "project.meta.json": project({}),
       })
     )
     expectClean(result)
@@ -283,7 +280,7 @@ export function defineSignalStandCases(): void {
         row.parents.map((p) =>
           p === GROUP ? PLATFORM_ROLES.signalConsumer : p
         )
-      ).toEqual([...loginRoleParentNames("signals", testProvider())])
+      ).toEqual([...loginRoleParentNames("signals")])
       expect(row.pair.every(Boolean)).toBe(true)
       expect(row.settings).toEqual([`role=${GROUP}`])
       expect(ROLE_SETTING).toBe(PLATFORM_ROLES.signalConsumer)
@@ -412,9 +409,7 @@ export function defineSignalStandCases(): void {
 
     it("leaves no container after down() and after a throw", async () => {
       const left = async () =>
-        (await runContainers(testProvider(), nodeExec)).filter(
-          (c) => c.tag === runTag()
-        )
+        (await runContainers(nodeExec)).filter((c) => c.tag === runTag())
       const stand = await start(false)
       expect(await left()).not.toEqual([])
       await stand.down()

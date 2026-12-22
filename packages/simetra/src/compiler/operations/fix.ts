@@ -48,7 +48,6 @@ import {
 import { PROJECT_FILE } from "../stages/files"
 import { DERIVED_TABLE_LABELS } from "../stages/model"
 import { ownsWholeGrant } from "../function-execute"
-import { readFiles } from "../pipeline"
 import { acceptsRepair } from "./refuse"
 import {
   cutDefaultPrivileges,
@@ -682,12 +681,9 @@ export async function fixFiles(
     [...prepared].every(([path, text]) => repaired.get(path) === text)
       ? baseline.diagnostics
       : (await compile(repaired, { repair: true })).diagnostics
-  const provider = readFiles(repaired).project?.database.provider
   // (д) раніше за (в): вирізання шукає одиницю за рядком з `flagged`, а
   // вставка запобіжника зсунула б рядки (вона сама перечитує одиниці).
-  if (provider !== undefined) {
-    repaired = await cutDefaultPrivileges(repaired, flagged, provider)
-  }
+  repaired = await cutDefaultPrivileges(repaired, flagged)
   repaired = await insertGuards(repaired, flagged)
   const final =
     repaired === prepared ? prepared : await narrowDebt(repaired, o.schemaPath)

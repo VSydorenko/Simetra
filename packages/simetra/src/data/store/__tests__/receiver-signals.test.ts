@@ -451,30 +451,33 @@ describe("expected minimum version, new keys, sections and invalidate", () => {
     expect(requestsSince(h, h.from)).toHaveLength(1)
   })
 
-  it("never writes a new key to the store and marks hasNewRows only on the view whose filter it passes", async () => {
-    const h = await open(keysView(key(1)))
-    const match = h.core.view({
-      kind: "full",
-      object: TASK,
-      where: { attribute: "title", op: "eq", value: "fresh" },
-    })
-    const other = h.core.view({
-      kind: "full",
-      object: TASK,
-      where: { attribute: "title", op: "eq", value: "nope" },
-    })
-    match.subscribe(() => {})
-    other.subscribe(() => {})
-    await settle()
-    const rowsBefore = h.inspect.rowCount()
-    const v = h.fake.insert(TASK, taskValues(77, { title: "fresh" }))
-    emit(h, change("create", key(77), v))
-    await closeBatch()
-    expect(match.getSnapshot().hasNewRows).toBe(true)
-    expect(other.getSnapshot().hasNewRows).toBe(false)
-    expect(h.handle.getSnapshot().hasNewRows).toBe(false)
-    expect(h.inspect.rowCount()).toBe(rowsBefore)
-  })
+  it.each(["full", "window"] as const)(
+    "never writes a new key to the store and marks hasNewRows only on the %s view whose filter it passes",
+    async (kind) => {
+      const h = await open(keysView(key(1)))
+      const match = h.core.view({
+        kind,
+        object: TASK,
+        where: { attribute: "title", op: "eq", value: "fresh" },
+      })
+      const other = h.core.view({
+        kind,
+        object: TASK,
+        where: { attribute: "title", op: "eq", value: "nope" },
+      })
+      match.subscribe(() => {})
+      other.subscribe(() => {})
+      await settle()
+      const rowsBefore = h.inspect.rowCount()
+      const v = h.fake.insert(TASK, taskValues(77, { title: "fresh" }))
+      emit(h, change("create", key(77), v))
+      await closeBatch()
+      expect(match.getSnapshot().hasNewRows).toBe(true)
+      expect(other.getSnapshot().hasNewRows).toBe(false)
+      expect(h.handle.getSnapshot().hasNewRows).toBe(false)
+      expect(h.inspect.rowCount()).toBe(rowsBefore)
+    }
+  )
 
   // Ключ, похований з початку читання (`purge` ключа), не «новий», як і
   // похована пара: `hasNewRows` виказав би рядок, який сховище прибрало.
@@ -673,8 +676,11 @@ describe("a view marked needsRefresh while invisible", () => {
 
   it("does not read on becoming visible for needsRefresh of another reason", async () => {
     const h = await invisibleFull()
+    const view = h.core.activeViews(TASK).find((v) => v.spec === full)
+    // Без вигляду `markViews` позначив би всі.
+    expect(view).toBeDefined()
     h.core.commit(
-      (w) => w.markViews(TASK, { needsRefresh: true }, full),
+      (w) => w.markViews(TASK, { needsRefresh: true }, view),
       h.core.token()
     )
     const from = h.fake.requests.length

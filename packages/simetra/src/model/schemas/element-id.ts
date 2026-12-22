@@ -21,7 +21,8 @@ const ownerIdSchema = z.guid()
 
 /**
  * Parses a synthetic id built by {@link standardElementId}; `undefined` for a
- * declared element's UUID or a malformed id.
+ * declared element's UUID or a malformed id. The form does not prove that the
+ * id names a model element: check an id of unknown origin against the model.
  */
 // Розбір тим самим форматом, що будує `standardElementId`: рівно один
 // роздільник, власник — UUID, ім'я непорожнє й без крапки (крапка ділить

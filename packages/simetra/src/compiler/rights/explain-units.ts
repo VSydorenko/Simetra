@@ -2,7 +2,6 @@ import {
   PLATFORM_SCHEMA,
   ZERO_UUID,
   quoteIdent,
-  type DatabaseProvider,
   type PhysicalSnapshot,
   type ObjectTable,
 } from "simetra/model"
@@ -133,24 +132,19 @@ const NO_ROLES = "'{}'::uuid[]"
 export function buildExplainUnits(
   contracts: ExplainContracts,
   physical: PhysicalSnapshot,
-  provider: DatabaseProvider,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
-  if (!hasRightsFunctions(contracts, provider)) return []
+  if (!hasRightsFunctions(contracts)) return []
   const named = OUTPUT.map(([name, type]) => `${quoteIdent(name)} ${type}`)
   const sql = closedFunction(
     `${qualified(FN)}(p_object text, p_row uuid, p_user uuid)`,
     `TABLE (${named.join(", ")})`,
-    explainBody(contracts, physical, provider)
+    explainBody(contracts, physical)
   )
   return [
     sql,
-    ...executeGrants(
-      `${qualified(FN)}(text, uuid, uuid)`,
-      ANALYSIS_ROLES,
-      provider
-    ),
+    ...executeGrants(`${qualified(FN)}(text, uuid, uuid)`, ANALYSIS_ROLES),
   ].map((text): SqlUnit => ({
     ...generatedUnit(text, PLATFORM_SCHEMA, parse),
     module,
@@ -166,15 +160,14 @@ export function buildExplainUnits(
  */
 function explainBody(
   contracts: ExplainContracts,
-  physical: PhysicalSnapshot,
-  provider: DatabaseProvider
+  physical: PhysicalSnapshot
 ): string {
   const rightsById = new Map(contracts.rights.map((c) => [c.objectId, c]))
   const context: BranchContext = {
     contracts,
     label: rightsPolicyLabel(contracts),
-    visibleUsers: hasVisibleUsers(contracts, provider),
-    sessionUser: hasSessionUser(contracts, provider),
+    visibleUsers: hasVisibleUsers(contracts),
+    sessionUser: hasSessionUser(contracts),
     subject: {
       user: USER,
       valid: userOf(FN, contracts).user,

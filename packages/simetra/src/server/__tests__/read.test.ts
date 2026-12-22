@@ -130,7 +130,6 @@ const catalog = runtimeCatalogSchema.parse({
   platformVersion: "0.0.0-test",
   scopeKinds: false,
   snapshotHash: "hash-1",
-  provider: "supabase",
   objects: [
     object,
     lazyObject,
@@ -238,13 +237,13 @@ describe("prepareRead", () => {
         where: {
           and: [
             { attribute: "ref", op: "gt", value: ID },
-            { attribute: "version", op: "gte", value: 2 },
+            { attribute: "version", op: "eq", value: 2 },
           ],
         },
         limit: 1,
       })
     ).toEqual({
-      text: `${LIST} WHERE (t."id" > $1::uuid AND t."version" >= $2::bigint) ORDER BY t."id" LIMIT $3`,
+      text: `${LIST} WHERE (t."id" > $1::uuid AND t."version" = $2::bigint) ORDER BY t."id" LIMIT $3`,
       params: [ID, "2", "1"],
       result: "rows",
     })
@@ -368,16 +367,19 @@ describe("prepareRead", () => {
       "an orderBy by an array",
       { object: ref, orderBy: order("bigs"), limit: 1 },
       "orderBy.0.attribute",
+      "only-isNull",
     ],
     [
       "an orderBy by Json",
       { object: ref, orderBy: order("payload"), limit: 1 },
       "orderBy.0.attribute",
+      "only-isNull",
     ],
     [
       "an orderBy by a pair",
       { object: ref, orderBy: order("subject"), limit: 1 },
       "orderBy.0.attribute",
+      "equality-only",
     ],
     [
       "an orderBy by a lazy attribute",
@@ -444,6 +446,24 @@ describe("prepareRead", () => {
         limit: 1,
       },
       "orderBy.0.attribute",
+      "only-isNull",
+    ],
+    [
+      "an orderBy by the version",
+      { object: ref, orderBy: order("version"), limit: 1 },
+      "orderBy.0.attribute",
+      "equality-only",
+    ],
+    [
+      "a section orderBy by the parent",
+      {
+        object: ref,
+        tabularSection: "lines",
+        orderBy: order("parent"),
+        limit: 1,
+      },
+      "orderBy.0.attribute",
+      "equality-only",
     ],
     [
       // Колонки немає в проєкції списку: `included` мовчки був би порожнім (В11).
@@ -876,7 +896,6 @@ describe("ORDER BY names table columns, not output columns", () => {
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
-    provider: "supabase",
     objects: [shadowing],
   })
   const textOf = (query: unknown) => {
@@ -1032,7 +1051,6 @@ describe("conditional read with known", () => {
       platformVersion: "0.0.0-test",
       scopeKinds: false,
       snapshotHash: "hash-1",
-      provider: "supabase",
       objects: [clash],
     })
     const prepare = (withKnown: unknown) => {
@@ -1176,7 +1194,6 @@ describe("conditional read with known", () => {
         platformVersion: "0.0.0-test",
         scopeKinds: false,
         snapshotHash: "hash-1",
-        provider: "supabase",
         objects: [withRef, region],
       })
       const prepared = prepareRead(
@@ -1297,7 +1314,6 @@ describe("prepareRead: the normalized search column", () => {
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
-    provider: "supabase",
     objects: [
       runtimeObjectSchema.parse({
         ...sample,
