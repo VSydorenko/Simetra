@@ -50,6 +50,7 @@ export const accumulationRegisterKind: KindDefinition = {
   // тримає лише регістр залишків.
   registerKeys: (obj) => ({
     movementsPrimaryKey: "recorder",
+    source: "movements",
     recordKeyUnique: false,
     movementIndexes: true,
     totals: (obj as AccumulationRegister).registerType === "Balance",

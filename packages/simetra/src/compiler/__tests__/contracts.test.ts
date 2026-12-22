@@ -679,6 +679,94 @@ describe("posting and register contracts", () => {
     expect((await info("NonPeriodic")).virtualTables).toEqual([])
   })
 
+  // Одинак без вимірів і періоду тримає ключ PK чи UNIQUE самого одинака,
+  // тож колонка `singleton` у ключ запису не входить.
+  it.each([
+    { scoped: false, periodicity: "Month", dimensions: true },
+    { scoped: true, periodicity: "Month", dimensions: true },
+    { scoped: false, periodicity: "NonPeriodic", dimensions: true },
+    { scoped: true, periodicity: "NonPeriodic", dimensions: true },
+    { scoped: false, periodicity: "Month", dimensions: false },
+    { scoped: true, periodicity: "Month", dimensions: false },
+    { scoped: false, periodicity: "NonPeriodic", dimensions: false },
+    { scoped: true, periodicity: "NonPeriodic", dimensions: false },
+  ])(
+    "record key is the unique key of the snapshot: scoped $scoped, $periodicity, dimensions $dimensions",
+    async ({ scoped, periodicity, dimensions }) => {
+      const result = await compile(
+        metaFiles({
+          ...(scoped ? scopedProject2() : { "project.meta.json": project() }),
+          "information-registers/Price/Price.meta.json": {
+            id: "00000000-0000-4000-8000-000000000999",
+            kind: "InformationRegister",
+            name: "Price",
+            physicalName: "price",
+            kindLabel: "price",
+            periodicity,
+            ...(scoped ? { scope: "org" } : {}),
+            dimensions: dimensions
+              ? [
+                  attribute("code", { type: "String", length: 10 }),
+                  attribute("grade", { type: "Integer" }),
+                ]
+              : [],
+            resources: [
+              attribute("value", { type: "Numeric", precision: 15, scale: 2 }),
+            ],
+          },
+        })
+      )
+      expectClean(result, { allow: ["rights.scope-kind-unread"] })
+      const [register] = result.model!.contracts.registers
+      const table = result.model!.physical.tables.find(
+        (t) => t.name === register!.movements.name
+      )!
+      const singletons = table.columns
+        .filter((c) => c.origin.standard === "singleton")
+        .map((c) => c.name)
+      const constraint =
+        table.uniques.find((u) => u.nullsNotDistinct === true) ??
+        table.primaryKey!
+      const expected = [
+        ...(scoped ? ["org_id"] : []),
+        ...(dimensions ? ["code", "grade"] : []),
+        ...(periodicity === "NonPeriodic" ? [] : ["period"]),
+      ]
+      expect(constraint.columns.filter((c) => !singletons.includes(c))).toEqual(
+        expected
+      )
+      expect(register!.recordKey).toEqual(expected)
+      expect(register!.source).toBe("records")
+    }
+  )
+
+  it("record key follows the snapshot constraint, source follows the write path", async () => {
+    // Рухи накопичення повторюються за (виміри, період): ключа запису немає.
+    const stock = (await contracts(withStock({}))).registers[0]!
+    expect(stock.source).toBe("movements")
+    expect(stock).not.toHaveProperty("recordKey")
+    // Підлеглий регістр тримає UNIQUE ключа запису, але сам не читається.
+    const entries = withStock({})
+    entries["information-registers/Rates/Rates.meta.json"] = {
+      id: "00000000-0000-4000-8000-000000000982",
+      kind: "InformationRegister",
+      name: "Rates",
+      physicalName: "rates",
+      kindLabel: "rates",
+      periodicity: "Day",
+      writeMode: "RecorderSubordinate",
+      recorderTypes: [{ kind: "Document", name: "Sale" }],
+      resources: [
+        attribute("rate", { type: "Numeric", precision: 15, scale: 4 }),
+      ],
+    }
+    const rates = (await contracts(entries)).registers.find(
+      (r) => r.movements.name === "rates"
+    )!
+    expect(rates).not.toHaveProperty("source")
+    expect(rates.recordKey).toEqual(["period"])
+  })
+
   it("balance virtual table has recorder bound", async () => {
     const { registers } = await contracts(withStock({}))
     const balance = registers[0]!.virtualTables.find(

@@ -211,6 +211,16 @@ export interface VirtualTableColumn {
 export interface RegisterContract {
   registerId: string
   movements: QualifiedName
+  /** Факт виду (`RegisterKeySpec.source`): чим є `movements` для читання. */
+  source?: RegisterKeySpec["source"]
+  /**
+   * Колонки ключа запису в порядку обмеження бази (носій скоупу, виміри,
+   * період); одинак дає порожній ключ чи лише носій. Є там, де вид тримає
+   * цей ключ унікальним (`recordKeyUnique`): у регістра накопичення рухи за
+   * вимірами й періодом повторюються, тож такий «ключ» нікого не ідентифікував
+   * би.
+   */
+  recordKey?: string[]
   /**
    * Окремої відповідності ресурсів тут немає: на ресурс одна колонка, її
    * `origin.elementId` однозначний, тож П3 не шукає тут `resources`.
@@ -2088,6 +2098,9 @@ function registerContract(
       periodDef !== undefined &&
       c.origin.standard === standardLogicalName(periodDef, style)
   )
+  // Ключ групування віртуальних таблиць і префікс ключа запису — ті самі
+  // колонки, тож будуються один раз.
+  const groupKey = [...carrier, ...dimensions].map((c) => c.name)
 
   const slice = [
     ...carrier,
@@ -2134,6 +2147,10 @@ function registerContract(
   return {
     registerId: id,
     movements: { schema: table.schema, name: table.name },
+    ...(keys.source === undefined ? {} : { source: keys.source }),
+    ...(keys.recordKeyUnique
+      ? { recordKey: [...groupKey, ...period.map((c) => c.name)] }
+      : {}),
     // Вид каже, що таблиця є, а стадія 3 її не збудувала, — дефект компілятора,
     // а не привід мовчки опустити поле контракту.
     ...(!keys.totals
@@ -2177,9 +2194,7 @@ function registerContract(
       )
         ? { momentCollation: "C" as const }
         : {}),
-      ...(ACCUMULATION_KINDS.has(kind)
-        ? { key: [...carrier, ...dimensions].map((c) => c.name) }
-        : {}),
+      ...(ACCUMULATION_KINDS.has(kind) ? { key: groupKey } : {}),
       columns: columnsFor[kind](),
     })),
     ...(maintainsDerivedTables(keys)

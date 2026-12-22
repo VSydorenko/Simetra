@@ -59,6 +59,7 @@ export const informationRegisterKind: KindDefinition = {
       (obj as InformationRegister).writeMode === "RecorderSubordinate"
     return {
       movementsPrimaryKey: subordinate ? "recorder" : "none",
+      ...(subordinate ? {} : { source: "records" as const }),
       recordKeyUnique: true,
       movementIndexes: false,
       totals: false,
