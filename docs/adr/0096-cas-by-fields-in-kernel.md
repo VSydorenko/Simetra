@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-22
 Decided by: architect
-Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §6.4, §6.6, §6.9, §6.10; П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §7.1
+Spec: [Запис клієнта](../architecture/client-write.md) «Конфлікт»; [Права](../architecture/rights.md) «Політики запису й ядро команди»; П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §7.1
 
 ## Context
 
@@ -33,4 +33,4 @@ Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §6
 
 ## Consequences
 
-Більше конфліктів лише там, де є `beforeWrite` (суворіше, не слабше). Польова перевірка рядків ТЧ — пізніше окремим рішенням разом із дельтами рядків.
+Більше конфліктів лише там, де є `beforeWrite` (суворіше, не слабше). Польова перевірка рядків ТЧ — пізніше окремим рішенням разом із дельтами рядків. `expectedVersion` в `update` більше не обов'язковий: у пакеті операція без нього успадковує версію попередньої операції над ключем; `expectedValues` без власного `expectedVersion` — відмова ([ADR-0157](0157-document-composite-operations.md)).

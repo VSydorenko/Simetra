@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-27
 Decided by: owner
-Spec: [Права](../architecture/rights.md) «Рівні призначення»; [Адміністрування прав](../architecture/rights-administration.md) «Творець кореня»; [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт16), §6.13; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §2 (Рх7, Рх9, Рх19)
+Spec: [Права](../architecture/rights.md) «Рівні призначення»; [Адміністрування прав](../architecture/rights-administration.md) «Творець кореня»; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §2 (Рх7, Рх9, Рх19)
 
 ## Context
 
