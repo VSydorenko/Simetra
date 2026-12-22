@@ -277,7 +277,7 @@ export function presentationElementReferences(
   }
   // `action` називає лише кастомну дію: невідоме ім'я — помилка стадії 2.
   // `requires` приймає й стандартну дію виду, тож `required` немає: невідоме
-  // ім'я звітує UI-2.
+  // ім'я звітує перевірка інтерфейсу компілятора.
   presentation.commands?.forEach((command, index) => {
     const at = `${BASE}/commands/${index}`
     if (command.action !== undefined) {
@@ -315,7 +315,7 @@ export function presentationElementReferences(
 
 /**
  * Повтор `field` одного реквізиту, `table` однієї ТЧ у формі й `column` однієї
- * колонки в одній `table` (Р-UI1-15): адреса елемента в шарі — id елемента моделі, тож дубль
+ * колонки в одній `table` (спека UI-1 §5.2): адреса елемента в шарі — id елемента моделі, тож дубль
  * зробив би її неоднозначною. Повертає pointer на `attribute` кожного повтору
  * (другого й далі) і перший pointer, на який посилається діагностика.
  */

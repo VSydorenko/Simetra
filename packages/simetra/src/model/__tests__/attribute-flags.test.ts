@@ -26,7 +26,7 @@ describe("presentation flags of an attribute", () => {
     expect(d.attributes[0]).toMatchObject(flags)
   })
 
-  // Подання прийнята таблиця не має (Р-UI2-10), тож і ознак подання теж.
+  // Подання прийнята таблиця не має (спека UI-1 §5.1), тож і ознак подання теж.
   it("are rejected on a column of a custom table", () => {
     for (const flag of Object.keys(flags)) {
       expect(

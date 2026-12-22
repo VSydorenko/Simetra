@@ -487,12 +487,15 @@ rows. Send one batch in this order:
 
 1. `delete` every entry of `assignments`;
 2. `markDeletion` every entry of `roles`;
-3. `update` every role named in `deltas`, with its delta without those rows.
+3. `update` every role named in `deltas`: the rows that stay go in
+   `tabularSections.delta`, the ids of the orphan rows in `deleteIds.delta`.
 
-`update` replaces the whole delta, so send the rows that stay. The runtime
-does not read tabular sections yet: read them with your own query. A stale
-version fails with `command.conflict`; run `plan` again and rebuild the
-batch.
+`update` replaces the whole delta. A row that is in neither list fails with
+`command.invalid`, reason `tabular-rows-missing`. Read the rows of a role with
+`runtime.read(session, { object, tabularSection: "delta", owner })`, where
+`owner` is the role id, and send back only the row key and the attributes of
+the section. A stale version fails with `command.conflict`; run `plan` again
+and rebuild the batch.
 
 ## Tenant creation
 
@@ -571,10 +574,11 @@ assign the first role with the operator tool.
   membership catalog. A membership `onWrite` may assign more roles with
   `ctx.run`; `COMMIT` judges them as ordinary commands.
 - `rows[0]` of the result is the root row. In the operator model the creator
-  cannot read the new root, so the row has only its key and version (`1`).
+  cannot read the new root, so the row has only its key and version.
   The member row goes only to the membership `onWrite`. If the
   `rootCreator` role cannot read the membership catalog, that row also has
-  only its key and version (`1`).
+  only its key and version. The database assigns the version: never assume
+  that a new row has version `1`.
 
 The rights journal records the creator's assignment with the reason
 `root-creator`. A later change of that assignment is an ordinary command.
