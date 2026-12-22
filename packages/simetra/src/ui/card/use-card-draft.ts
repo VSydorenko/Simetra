@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
+import { mutationStatus } from "simetra/data"
 import {
   useMutation,
   useWriter,
@@ -35,15 +36,15 @@ export interface CardDraft extends DraftView {
   save(): void
   /** `conflict`: a new save based on the current server row; only while {@link canOverwrite}. */
   overwrite(): void
-  /**
-   * `failed`: the mutation's `retry`, or a new save with the same base when
-   * the refusal left the mutation outside the journal (`refused`,
-   * `dropped`); only while {@link canRetry}.
-   */
+  /** `failed`: the `retry` of the shown mutation; only while {@link canRetry}. */
   retry(): void
-  /** Drops the draft and cancels the own mutation; one frame back to the confirmed row. */
+  /**
+   * Drops the draft and cancels the shown mutation, one frame back to the
+   * confirmed row; only while {@link canCancel}. A refusal of the row the
+   * draft did not show stays with its actions.
+   */
   cancel(): void
-  /** `unknown`: drops the shown own mutation (`dismiss`); the draft stays. */
+  /** `unknown`: drops the shown mutation (`dismiss`); the draft stays. */
   dismiss(): void
 }
 
@@ -67,6 +68,12 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   // і відмова до журналу теж — власного стану спроби чернетка не тримає.
   const [mutation, setMutation] = useState<Mutation | undefined>(undefined)
   const own = useMutation(mutation)
+  // Те саме посилання для дій: у події, що щойно зберегла, кадру ще не було.
+  const held = useRef<Mutation | undefined>(undefined)
+  const hold = useCallback((m: Mutation | undefined) => {
+    held.current = m
+    setMutation(m)
+  }, [])
   const { row, editable } = card
   const purged = card.status === "purged"
   const view = useMemo(
@@ -74,15 +81,27 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     // Знімок — не аргумент: він каже, що вигляд сховища змінився.
     [store, snapshot, row, purged, editable, own]
   )
-  // Останній кадр: що в ньому дозволено і які дії дає ядро. Значення,
-  // базу й ревізії дії беруть зі сховища, тож правка тієї самої події вже там.
-  const latest = useRef({ card, view })
-  latest.current = { card, view }
+  const latest = useRef(card)
+  latest.current = card
+
+  // Дозвіл дії — за сховищем і журналом у мить виклику, а не за останнім
+  // кадром: правка, відмова кодека чи збереження тієї самої події вже там.
+  // Рядок — останнього кадру: його й бачить користувач.
+  const now = useCallback(() => {
+    const { row, editable, status } = latest.current
+    return store.view({
+      row,
+      purged: status === "purged",
+      editable,
+      own:
+        held.current === undefined ? undefined : mutationStatus(held.current),
+    })
+  }, [store])
 
   const reset = useCallback(() => {
     store.reset()
-    setMutation(undefined)
-  }, [store])
+    hold(undefined)
+  }, [store, hold])
 
   // Скидання — ефектом, бо чернетка — зовнішнє сховище; показ до нього
   // охороняє `shown` вигляду, тож кадру зі старою чернеткою немає.
@@ -94,16 +113,16 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const track = useCallback(
     (m: Mutation) => {
       const attempt = store.attempt()
-      setMutation(m)
+      hold(m)
       void m.settled.then((result: MutationResult) => {
         // Відмову з її діями показує стан мутації з журналу; успіх ревізії —
         // бухгалтерія самої чернетки, після якої посилання вже не потрібне.
         if (!result.ok) return
         store.confirmed(attempt, result.rows[0]?.version)
-        setMutation((held) => (held === m ? undefined : held))
+        if (held.current === m) hold(undefined)
       })
     },
-    [store]
+    [store, hold]
   )
 
   const send = useCallback(() => {
@@ -119,47 +138,40 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
         field,
         value,
         error,
-        version: latest.current.card.version,
+        version: latest.current.version,
       }),
     [store]
   )
 
   const save = useCallback(() => {
-    if (latest.current.view.canSave) send()
-  }, [send])
+    if (now().canSave) send()
+  }, [now, send])
 
   const overwrite = useCallback(() => {
-    const { canOverwrite, shown } = latest.current.view
+    const { canOverwrite, shown } = now()
     if (!canOverwrite || shown === undefined) return
     // «Перезаписати» — свідома згода з поточним серверним рядком: він і є
     // новою базою.
     store.rebase(shown.version)
     send()
-  }, [store, send])
+  }, [store, now, send])
 
   const retry = useCallback(() => {
-    const { canRetry, actions } = latest.current.view
+    const { canRetry, actions } = now()
     if (!canRetry) return
-    if (actions.retry !== undefined) {
-      // Повтор несе старі значення, тож і послана ревізія лишається старою.
-      const next = actions.retry()
-      if (next !== undefined) track(next)
-      return
-    }
-    // Сюди веде лише мутація поза журналом (`refused`, `dropped`): `canRetry`
-    // уже відсіяв `failed` без `retry`. Повтор — нова спроба з тією самою базою.
-    send()
-  }, [track, send])
+    // Повтор несе старі значення, тож і послана ревізія лишається старою.
+    const next = actions.retry?.()
+    if (next !== undefined) track(next)
+  }, [now, track])
 
   const cancel = useCallback(() => {
-    const { actions } = latest.current.view
+    const { canCancel, actions } = now()
+    if (!canCancel) return
     reset()
     actions.cancel?.()
-  }, [reset])
+  }, [now, reset])
 
-  const dismiss = useCallback(() => {
-    latest.current.view.actions.dismiss?.()
-  }, [])
+  const dismiss = useCallback(() => now().actions.dismiss?.(), [now])
 
   return {
     ...view,

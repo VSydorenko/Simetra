@@ -278,29 +278,28 @@ const ITEMS = {
           onClick: card.refresh,
         })
       : null,
-  // «Повторити» — лише коли мутація її дає; чи ввімкнена, каже `canRetry`
-  // (ЗП-1).
+  // «Повторити» — лише `retry` ядра, без власних умов (ЗП-1).
   retry: ({ draft }: ItemProps) =>
-    draft.offersRetry
+    draft.canRetry
       ? createElement(Button, {
           messageKey: "action.retry",
           onClick: draft.retry,
-          disabled: !draft.canRetry,
         })
       : null,
   cancel: ({ draft }: ItemProps) =>
-    createElement(Button, {
-      messageKey: "action.cancel",
-      onClick: draft.cancel,
-    }),
+    draft.canCancel
+      ? createElement(Button, {
+          messageKey: "action.cancel",
+          onClick: draft.cancel,
+        })
+      : null,
   // «Взяти серверне» — те саме скидання чернетки й мутації, що й
-  // «Скасувати»: поля повертаються до серверного рядка.
+  // «Скасувати»: поля повертаються до серверного рядка. Перечитування не
+  // чекає: доти поля на мить показують стару базу.
   takeServer: ({ draft }: ItemProps) =>
     createElement(Button, {
       messageKey: "action.takeServer",
       onClick: draft.cancel,
-      // До перечитування сховище тримає базу, а не серверний рядок.
-      disabled: !draft.serverRead,
     }),
   overwrite: ({ draft }: ItemProps) =>
     createElement(Button, {
@@ -335,7 +334,7 @@ interface CardStateEntry {
 
 /** What a card shows in each draft state: a new state needs its row here. */
 export const CARD_STATES = {
-  idle: { items: ["save", "refresh"] },
+  idle: { items: ["save", "refresh", "cancel"] },
   // `label` називає картку й тоді, коли рядок показує іншу мутацію: відмова
   // запису поза карткою старша за власну спробу чернетки.
   saving: { label: "pending", items: ["save", "refresh"] },
@@ -352,7 +351,7 @@ export const CARD_STATES = {
     items: ["save", "saveError", "refresh", "dismiss"],
   },
   purged: { bare: true, items: ["reload"] },
-  hidden: { items: ["save", "refresh"] },
+  hidden: { items: ["save", "refresh", "cancel"] },
 } satisfies Record<CardDraftState, CardStateEntry>
 
 function Actions({ card, draft }: ItemProps) {

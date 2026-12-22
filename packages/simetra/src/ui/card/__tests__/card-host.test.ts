@@ -899,8 +899,8 @@ describe("useCardDraft — одна охорона запису: save, overwrite
     expect(draftState(o.c)).toBe("conflict")
     expect(o.c.querySelector("[data-server]")).toBeNull()
     expect(button(o.c, "action.overwrite")?.disabled).not.toBe(false)
-    // «Взяти серверне» теж чекає: інакше поля на мить показали б стару базу.
-    expect(button(o.c, "action.takeServer")?.disabled).not.toBe(false)
+    // «Взяти серверне» — те саме «Скасувати»: перечитування не чекає.
+    expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
     expect(status(o.c)).toBe(text("state.refreshing"))
     act(() => gate.open())
     await flush()
@@ -957,8 +957,8 @@ describe("useCardDraft — перечитування і відмова стан
     expect(button(o.c, "action.save")?.disabled).toBe(false)
   })
 
-  // ЗП-1: відмова до журналу (`refused`) — «Повторити» активна й шле нову спробу.
-  it("ЗП-1: журнал повний — код data.journal-full біля «Зберегти», правки лишаються; «Повторити» шле знову, з відмовою кодека вимкнена", async () => {
+  // Відмова до журналу (`refused`): новий запис робить «Зберегти», «Повторити» немає.
+  it("журнал повний — код data.journal-full біля «Зберегти», правки лишаються; «Зберегти» шле ще раз, з відмовою кодека вимкнена", async () => {
     const o = await opened()
     type(o.c, "title", "mine")
     fillJournal(o)
@@ -976,37 +976,38 @@ describe("useCardDraft — перечитування і відмова стан
     expect(o.c.querySelector("[data-field-error]")).toBeNull()
     expect(input(o.c, "title")?.value).toBe("mine")
     expect(o.blocks.at(-1)).toBe(true)
-    expect(button(o.c, "action.retry")?.disabled).toBe(false)
-    // ЗП-1: нова спроба шле поточні правки, тож відмова кодека її вимикає.
+    expect(button(o.c, "action.retry")).toBeUndefined()
+    expect(button(o.c, "action.cancel")).toBeDefined()
+    expect(button(o.c, "action.save")?.disabled).toBe(false)
+    // Запис шле поточні правки, тож відмова кодека його вимикає.
     type(o.c, "title", "x".repeat(101))
-    expect(button(o.c, "action.retry")?.disabled).toBe(true)
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
     type(o.c, "title", "mine")
-    expect(button(o.c, "action.retry")?.disabled).toBe(false)
-    // Журнал звільнився: «Повторити» шле ту саму чернетку.
+    expect(button(o.c, "action.save")?.disabled).toBe(false)
+    // Журнал звільнився: «Зберегти» шле ту саму чернетку.
     act(() => o.wire.release())
     await flush()
-    click(o.c, "action.retry")
+    click(o.c, "action.save")
     await flush()
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
     expect(draftState(o.c)).toBe("idle")
     expect(o.c.querySelector("[data-save-error]")).toBeNull()
   })
 
-  // Нова спроба після `refused` — новий запис, тож бере охорону «Зберегти».
-  it("ЗП-1: refused на застарілому рядку — «Повторити» вимкнено, як і «Зберегти»", async () => {
+  it("refused на застарілому рядку — «Зберегти» вимкнено, «Повторити» немає", async () => {
     const o = await opened()
     type(o.c, "title", "mine")
     fillJournal(o)
     click(o.c, "action.save")
     await flush()
     expect(draftState(o.c)).toBe("failed")
-    expect(button(o.c, "action.retry")?.disabled).toBe(false)
+    expect(button(o.c, "action.save")?.disabled).toBe(false)
     await act(() => o.events.rowStale(TASK, K))
     await flush()
     expect(status(o.c)).toContain(text("state.stale"))
     expect(draftState(o.c)).toBe("failed")
     expect(button(o.c, "action.save")?.disabled).toBe(true)
-    expect(button(o.c, "action.retry")?.disabled).toBe(true)
+    expect(button(o.c, "action.retry")).toBeUndefined()
   })
 })
 
@@ -1357,15 +1358,27 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
     o.reopen(K)
     await flush()
     expect(card(o.c).getAttribute("data-state")).toBe("conflict")
-    expect(draftState(o.c)).toBe("conflict")
-    expect(button(o.c, "action.overwrite")?.disabled).toBe(true)
-    expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
-    // Правка після перемонтування дає чернетці базу, але дій відмови не
-    // забирає: «Перезаписати» тепер шле її.
+    const refusal = () => {
+      expect(draftState(o.c)).toBe("conflict")
+      // Чекати перечитування нічого: правок і бази в чернетки немає.
+      expect(status(o.c)).toBe(text("state.conflict"))
+      expect(button(o.c, "action.refreshCard")).toBeUndefined()
+      expect(button(o.c, "action.overwrite")?.disabled).toBe(true)
+      expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
+    }
+    refusal()
+    // Правка після перемонтування — нова чернетка: чужої відмови вона не
+    // показує, а «Скасувати» скидає лише її.
     type(o.c, "notes", "later")
-    expect(draftState(o.c)).toBe("conflict")
-    expect(button(o.c, "action.overwrite")?.disabled).toBe(false)
-    expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
+    expect(draftState(o.c)).toBe("idle")
+    expect(button(o.c, "action.save")?.disabled).toBe(false)
+    expect(button(o.c, "action.overwrite")).toBeUndefined()
+    expect(button(o.c, "action.takeServer")).toBeUndefined()
+    click(o.c, "action.cancel")
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("conflict")
+    expect(input(o.c, "notes")?.value).toBe("body 1")
+    refusal()
     click(o.c, "action.takeServer")
     await flush()
     expect(card(o.c).getAttribute("data-state")).toBe("synced")

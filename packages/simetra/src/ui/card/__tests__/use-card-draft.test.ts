@@ -138,4 +138,102 @@ describe("useCardDraft — сховище чернетки", () => {
     expect(moved).toBeGreaterThan(base!)
     expect(moved).toBe(shown?.version)
   })
+
+  const acted = (run: () => void) =>
+    act(async () => {
+      run()
+      await settle()
+    })
+
+  it("правка з відмовою кодека, а за нею save в тій самій події — запису немає", async () => {
+    const o = await opened()
+    act(() => o.draft.current.setValue("title", "good"))
+    // Останній кадр дозволяв зберегти.
+    expect(o.draft.current.canSave).toBe(true)
+    await acted(() => {
+      o.draft.current.setValue("title", "bad", {
+        code: "command.invalid",
+        path: "title",
+        pathKind: "attribute",
+      })
+      o.draft.current.save()
+    })
+    expect(o.sent()).toEqual([])
+    expect(o.draft.current).toMatchObject({ state: "idle", dirty: true })
+  })
+
+  it("чиста чернетка: правка й save в одній події — запис іде", async () => {
+    const o = await opened()
+    expect(o.draft.current.canSave).toBe(false)
+    const version = o.draft.current.shown!.version
+    await acted(() => {
+      o.draft.current.setValue("title", "mine")
+      o.draft.current.save()
+    })
+    expect(o.sent()).toMatchObject([
+      { values: { title: "mine" }, expectedVersion: version },
+    ])
+  })
+
+  it("save, save і cancel в одній події — один запис, правка лишається", async () => {
+    const o = await opened()
+    o.wire.hold = true
+    act(() => o.draft.current.setValue("title", "mine"))
+    await acted(() => {
+      o.draft.current.save()
+      o.draft.current.save()
+      o.draft.current.cancel()
+    })
+    expect(o.draft.current).toMatchObject({
+      state: "saving",
+      values: { title: "mine" },
+    })
+    await acted(() => o.wire.release())
+    expect(o.sent()).toHaveLength(1)
+    expect(o.draft.current).toMatchObject({ state: "idle", dirty: false })
+  })
+
+  it("cancel у saving і в unknown правок не чіпає; dismiss знімає лише показ", async () => {
+    const o = await opened()
+    o.wire.hold = true
+    act(() => o.draft.current.setValue("title", "mine"))
+    await acted(() => o.draft.current.save())
+    act(() => o.draft.current.cancel())
+    expect(o.draft.current).toMatchObject({
+      state: "saving",
+      canCancel: false,
+      values: { title: "mine" },
+    })
+    await acted(() => o.wire.release())
+    act(() => o.draft.current.setValue("title", "again"))
+    o.wire.replies.push(new Error("network"))
+    await acted(() => o.draft.current.save())
+    expect(o.draft.current.state).toBe("unknown")
+    act(() => o.draft.current.cancel())
+    expect(o.draft.current).toMatchObject({
+      state: "unknown",
+      canCancel: false,
+      dirty: true,
+      values: { title: "again" },
+    })
+    act(() => o.draft.current.dismiss())
+    expect(o.draft.current).toMatchObject({
+      state: "idle",
+      canCancel: true,
+      values: { title: "again" },
+    })
+  })
+
+  it("рантайм закрито — save нічого не шле", async () => {
+    const o = await opened()
+    act(() => o.draft.current.setValue("title", "mine"))
+    expect(o.draft.current.canSave).toBe(true)
+    await acted(() => {
+      runtime!.dispose()
+      o.draft.current.save()
+    })
+    expect(o.draft.current.canSave).toBe(false)
+    await acted(() => o.draft.current.save())
+    expect(o.sent()).toEqual([])
+  })
 })

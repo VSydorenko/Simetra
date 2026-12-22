@@ -1,6 +1,7 @@
 import fc from "fast-check"
 import { describe, expect, it } from "vitest"
 import type { CommandError } from "simetra/model"
+import { DataError, what } from "../../../data/errors"
 import {
   createDraftStore,
   type DraftFacts,
@@ -91,8 +92,8 @@ const NOTHING = {
   canSave: false,
   serverRead: false,
   canOverwrite: false,
-  offersRetry: false,
   canRetry: false,
+  canCancel: false,
 }
 
 describe("вигляд чернетки — єдина перевірка показу", () => {
@@ -121,6 +122,7 @@ describe("вигляд чернетки — єдина перевірка пок
       state: "hidden",
       dirty: true,
       edited: new Set(["title", "notes"]),
+      canCancel: true,
       actions: { cancel: noop },
     })
     // Рядок знову видно — правки, база й відмова кодека на місці.
@@ -159,8 +161,204 @@ describe("вигляд чернетки — єдина перевірка пок
       state: "conflict",
       dirty: true,
       edited: new Set(["title"]),
+      canCancel: true,
       actions: { cancel: noop },
     })
+  })
+})
+
+/** An own mutation in each state the core may give. */
+const OWN = {
+  queued: { id: "m1", state: "queued" },
+  pending: { id: "m1", state: "pending", cancel: undefined },
+  failed: failedAt("title")!,
+  retryable: {
+    id: "m1",
+    state: "failed",
+    error: { code: "command.busy" },
+    retry: () => undefined,
+    cancel: noop,
+  },
+  conflict,
+  unknown: {
+    id: "m1",
+    state: "unknown",
+    error: { code: "command.unavailable" },
+    dismiss: noop,
+  },
+  refused: {
+    id: "m1",
+    state: "refused",
+    error: new DataError("data.journal-full", what`full`),
+    dismiss: noop,
+  },
+  dropped: {
+    id: "m1",
+    state: "dropped",
+    error: new DataError("data.mutation-erased", what`erased`),
+    dismiss: noop,
+  },
+  succeeded: {
+    id: "m1",
+    state: "settled",
+    result: { ok: true, key: KEY, rows: [] },
+  },
+  over: {
+    id: "m1",
+    state: "settled",
+    result: { ok: false, error: { code: "command.busy" } },
+  },
+} satisfies Record<string, NonNullable<DraftFacts["own"]>>
+
+/** The row with a refusal of a mutation the draft did not make. */
+const rowRefused = (version = 5): ShownRow => ({
+  ...rowAt(version),
+  state: "failed",
+  mutation: {
+    id: "other",
+    state: "failed",
+    error: invalid("title"),
+    retry: () => undefined,
+    cancel: noop,
+  },
+})
+
+function edited(version = 5) {
+  const store = createDraftStore()
+  edit(store, "title", "mine", version)
+  return store
+}
+
+describe("один запис чернетки", () => {
+  it("без спроби й правок — відмова рядка з діями ядра", () => {
+    const row = rowRefused()
+    expect(createDraftStore().view(factsOver(row))).toMatchObject({
+      state: "failed",
+      error: invalid("title"),
+      canSave: false,
+      canRetry: true,
+      canCancel: true,
+      actions: { cancel: noop },
+    })
+  })
+
+  it("правки без спроби — idle, відмова рядка не показана й не скасовується", () => {
+    const view = edited().view(factsOver(rowRefused()))
+    expect(view).toMatchObject({
+      state: "idle",
+      fieldErrors: {},
+      canSave: true,
+      canRetry: false,
+      canCancel: true,
+    })
+    expect(view.error).toBeUndefined()
+    expect(view.actions.cancel).toBeUndefined()
+  })
+
+  it("власна спроба старша за відмову рядка; завершена деінде — вже не спроба", () => {
+    const facts = (own: DraftFacts["own"]) => factsOver(rowRefused(), { own })
+    expect(edited().view(facts(OWN.pending)).state).toBe("saving")
+    expect(createDraftStore().view(facts(OWN.pending)).state).toBe("saving")
+    expect(edited().view(facts(OWN.over)).state).toBe("idle")
+    expect(createDraftStore().view(facts(OWN.over))).toMatchObject({
+      state: "failed",
+      error: invalid("title"),
+    })
+  })
+
+  it.each(["refused", "dropped"] as const)(
+    "%s — failed без «Повторити»; «Зберегти» під охороною запису шле ті самі правки",
+    (state) => {
+      const store = edited()
+      const own = OWN[state]
+      expect(store.view(factsOver(rowAt(5), { own }))).toMatchObject({
+        state: "failed",
+        error: own.error,
+        canRetry: false,
+        canSave: true,
+        canCancel: true,
+      })
+      expect(
+        store.view(factsOver(rowAt(5), { own, editable: false })).canSave
+      ).toBe(false)
+      expect(store.sent()).toEqual({
+        values: { title: "mine" },
+        expectedVersion: 5,
+      })
+      edit(store, "title", "too long", 5, invalid("title"))
+      expect(store.view(factsOver(rowAt(5), { own })).canSave).toBe(false)
+    }
+  )
+
+  it("«Повторити» — лише коли ядро дає retry, і охорони запису не питає", () => {
+    const over = (own: DraftFacts["own"]) =>
+      edited().view(factsOver(rowAt(5), { own, editable: false }))
+    expect(over(OWN.failed)).toMatchObject({ state: "failed", canRetry: false })
+    expect(over(OWN.retryable)).toMatchObject({
+      canRetry: true,
+      canSave: false,
+    })
+  })
+
+  // Рядок схований: дозвіл той самий, бо чернетка жива.
+  it.each<[keyof typeof OWN | "none", boolean]>([
+    ["none", true],
+    ["queued", false],
+    ["pending", false],
+    ["succeeded", false],
+    ["unknown", false],
+    ["failed", true],
+    ["conflict", true],
+    ["refused", true],
+    ["dropped", true],
+    ["over", true],
+  ])("«Скасувати» над правками, спроба %s — %s", (name, allowed) => {
+    const own = name === "none" ? undefined : OWN[name]
+    const store = edited()
+    for (const row of [rowAt(5), { key: KEY, state: "hidden" } as const])
+      expect(store.view(factsOver(row, { own })).canCancel).toBe(allowed)
+  })
+
+  it("чиста чернетка без відмови — скасовувати нічого", () => {
+    expect(createDraftStore().view(factsOver(rowAt(5))).canCancel).toBe(false)
+  })
+
+  it("conflict: «Перезаписати» — лише з правками й перечитаним рядком", () => {
+    const over = (store: DraftStore, version: number) => {
+      const { state, serverRead, canOverwrite } = store.view(
+        factsOver(rowAt(version), { own: conflict })
+      )
+      return { state, serverRead, canOverwrite }
+    }
+    expect(over(edited(), 5)).toEqual({
+      state: "conflict",
+      serverRead: false,
+      canOverwrite: false,
+    })
+    expect(over(edited(), 6)).toEqual({
+      state: "conflict",
+      serverRead: true,
+      canOverwrite: true,
+    })
+    // Без правок чекати нічого й перезаписувати нічого.
+    expect(over(createDraftStore(), 5)).toEqual({
+      state: "conflict",
+      serverRead: true,
+      canOverwrite: false,
+    })
+  })
+
+  it("правка, повернута до початкового значення, лишається правкою", () => {
+    const store = createDraftStore()
+    const row = rowAt(5)
+    edit(store, "title", "other", 5)
+    edit(store, "title", row.values.title, 5)
+    expect(store.view(factsOver(row))).toMatchObject({
+      dirty: true,
+      edited: new Set(["title"]),
+      canSave: true,
+    })
+    expect(store.sent()?.values).toEqual({ title: row.values.title })
   })
 })
 
@@ -390,6 +588,7 @@ describe("властивості чернетки над випадковими 
           refused: Object.keys(view.fieldErrors).sort(),
           base: view.base,
           canSave: view.canSave,
+          canCancel: view.canCancel,
         }).toEqual({
           values: {
             ...row.values,
@@ -402,6 +601,7 @@ describe("властивості чернетки над випадковими 
             .sort(),
           base: oracle.base,
           canSave: expected.length > 0 && expected.every((e) => !e.refused),
+          canCancel: expected.length > 0,
         })
       }
     }

@@ -10,8 +10,9 @@ import type { CommandError } from "simetra/model"
 /**
  * The state of a card draft (P4-D spec §5.2, `docs/architecture/page-hosts.md` «Чернетка картки»): `saving` while
  * the own mutation waits or is in flight, `failed` / `conflict` / `unknown`
- * from its status in the journal (`useMutation`) — or, while the draft holds
- * no mutation (a remounted card), from the row's mutation — `purged` after the view was purged or the row became
+ * from its status in the journal (`useMutation`). Without an own mutation a
+ * draft with edits is `idle`, and one without edits (a remounted card) shows
+ * the row's mutation. `purged` after the view was purged or the row became
  * `removed` (the draft is dropped), `hidden` while the values are hidden by
  * rights (the draft is kept, nothing is shown).
  */
@@ -210,22 +211,22 @@ export function createDraftStore(): DraftStore {
 /** The mutation a draft shows: its own one, or the row's mutation. */
 export type ShownMutation = MutationStatus | RowMutation
 
-/**
- * The mutation whose refusal and actions a draft shows. Without an own one (a
- * remounted card) it is the row's mutation from the same journal: a `hidden`
- * row carries it too.
+/*
+ * Чия відмова на екрані (Р-475а-3): власна спроба; без спроби й без правок —
+ * мутація рядка, бо інакше його відмова лишилась би без дій і тримала б місце
+ * в журналі; правки без спроби чужої відмови не показують. Відмова, з якою
+ * користувач уже щось зробив деінде (`settled`), — уже не спроба.
  */
-export function shownMutation(
+function shownMutation(
   own: MutationStatus | undefined,
-  row: RowView | undefined
+  row: RowView | undefined,
+  edits: boolean
 ): ShownMutation | undefined {
-  // Інакше відмова лишилась би на рядку без дій і тримала б місце в журналі.
-  return (
-    own ??
-    (row !== undefined && row.state !== "removed" && "mutation" in row
-      ? row.mutation
-      : undefined)
-  )
+  const attempt = own?.state === "settled" && !own.result.ok ? undefined : own
+  if (attempt !== undefined || edits) return attempt
+  return row !== undefined && row.state !== "removed" && "mutation" in row
+    ? row.mutation
+    : undefined
 }
 
 /** What a draft is shown over. */
@@ -289,34 +290,30 @@ export interface DraftView {
   /**
    * `conflict`: the re-read of the server row has landed (its version is
    * above {@link base}), so the shown server value is the current one;
-   * always for a refusal the draft took from the row's mutation (no own
-   * mutation, e.g. a remounted card).
+   * always for a draft without edits, which has no base to wait for.
    */
   readonly serverRead: boolean
   /** «Overwrite» is allowed now. */
   readonly canOverwrite: boolean
   /**
-   * `failed`: the shown mutation offers «Retry» — the core gave it `retry`,
-   * or the refusal left it outside the journal (`refused`, `dropped`).
-   * Without it a host shows no «Retry».
-   */
-  readonly offersRetry: boolean
-  /**
-   * «Retry» is allowed now: {@link offersRetry}; a new save after `refused`
-   * or `dropped` also takes the write guard of «Save» (an editable card and
-   * no codec refusal), as it sends the current edits. The mutation's own
-   * `retry` sends the old values and needs nothing more.
+   * `failed`: the core gives a `retry` of the shown mutation. It sends the
+   * old values and needs no write guard. A refusal outside the journal
+   * (`refused`, `dropped`) has none: «Save» sends the edits again.
    */
   readonly canRetry: boolean
+  /**
+   * «Cancel» and «Take server version» are allowed now: there are edits or a
+   * refusal, and no write is in flight or of unknown fate.
+   */
+  readonly canCancel: boolean
   /** The core actions behind «Retry», «Cancel» and «Dismiss». */
   readonly actions: DraftActions
 }
 
 /*
  * Стан чернетки за станом мутації: успіх — `saving`, доки чернетка не скинула
- * збережених полів (тоді посилання зникає); відмова, з якою користувач уже
- * щось зробив деінде, — `idle`; відмова поза журналом (`refused`, `dropped`) —
- * `failed`.
+ * збережених полів (тоді посилання зникає); відмова поза журналом (`refused`,
+ * `dropped`) — `failed`.
  */
 function mutationState(status: ShownMutation | undefined): CardDraftState {
   if (status === undefined) return "idle"
@@ -334,17 +331,6 @@ function mutationState(status: ShownMutation | undefined): CardDraftState {
   }
 }
 
-/*
- * Чи пропонує мутація «Повторити»: лише за її формою в T4, без коду помилки
- * (ADR-0138, ЗП-1). Власний `retry` — відповідь ядра; відмова поза журналом
- * мутації для повтору не має, тож чернетка шле нову.
- */
-function mutationOffersRetry(status: ShownMutation | undefined): boolean {
-  if (status === undefined) return false
-  if ("retry" in status) return status.retry !== undefined
-  return status.state === "refused" || status.state === "dropped"
-}
-
 function mutationActions(mutation: ShownMutation | undefined): DraftActions {
   if (mutation === undefined) return NO_ACTIONS
   return {
@@ -357,7 +343,10 @@ function mutationActions(mutation: ShownMutation | undefined): DraftActions {
 /** The view of `draft` over `facts`; every value it gives comes through {@link DraftView.shown}. */
 export function draftView(draft: Draft, facts: DraftFacts): DraftView {
   const { row, editable, own } = facts
-  const mutation = shownMutation(own, row)
+  const edits = Object.keys(draft.fields).length > 0
+  const mutation = shownMutation(own, row, edits)
+  const attempt = mutationState(mutation)
+  const actions = mutationActions(mutation)
   const purged = facts.purged || row?.state === "removed"
   const hidden = row?.state === "hidden"
   // Єдина перевірка показу: сховане правами не потрапляє в DOM навіть
@@ -378,7 +367,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
   let state: CardDraftState
   if (purged) state = "purged"
   else if (hidden) state = "hidden"
-  else state = mutationState(mutation)
+  else state = attempt
 
   const edited = new Set(purged ? [] : Object.keys(draft.fields))
   const dirty = edited.size > 0
@@ -392,21 +381,13 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
     (state === "idle" || state === "failed") &&
     canWrite &&
     base !== undefined
+  const newer =
+    shown !== undefined && base !== undefined && shown.version > base
   // `conflict` настає раніше за перечитування (оверлей T4 спершу віддає стан):
   // доти сховище тримає базовий рядок, і «Перезаписати» взяло б стару базу.
-  // Відмова з `row.mutation` (власної мутації немає — картку перемонтовано)
-  // не прив'язана до бази чернетки: її перечитування вже минуло чи осяде
-  // невдовзі, а «Перезаписати» над старою базою дістане чесний `conflict`.
-  const fromRow = own === undefined && mutation !== undefined
+  // Без правок бази немає (відмову дала мутація рядка), тож і чекати нічого.
   const serverRead =
-    state === "conflict" &&
-    shown !== undefined &&
-    (fromRow || (base !== undefined && shown.version > base))
-  const offersRetry = state === "failed" && mutationOffersRetry(mutation)
-  // ЗП-1: `retry` мутації шле старі значення, і чи можна його, відповідає лише
-  // ядро; нова спроба після `refused` / `dropped` — новий запис поточних правок,
-  // тож бере ту саму охорону, що й «Зберегти».
-  const resends = mutation !== undefined && "retry" in mutation
+    state === "conflict" && shown !== undefined && (base === undefined || newer)
 
   return {
     state,
@@ -422,8 +403,14 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
     serverRead,
     // «Перезаписати» шле правки чернетки: без них перезаписувати нічого.
     canOverwrite: serverRead && canWrite && dirty,
-    offersRetry,
-    canRetry: offersRetry && (resends || canWrite),
-    actions: mutationActions(mutation),
+    canRetry: state === "failed" && actions.retry !== undefined,
+    // Наслідок `unknown` невідомий: скидання викинуло б правки, яких на
+    // сервері може не бути. Судить спроба, а не `state`: на `hidden` вона та сама.
+    canCancel:
+      !purged &&
+      attempt !== "saving" &&
+      attempt !== "unknown" &&
+      (edits || attempt !== "idle"),
+    actions,
   }
 }
