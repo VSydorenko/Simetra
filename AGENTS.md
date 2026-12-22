@@ -182,7 +182,7 @@ kit:
 ```bash
 pnpm install                                   # pnpm via corepack
 pnpm --filter <pkg> test [pattern]             # scoped; typecheck, lint the same way
-pnpm format:check && pnpm lint && pnpm typecheck && pnpm test   # what CI runs; locally only targeted run-tests … --changed
+pnpm format:check && pnpm lint && pnpm typecheck && pnpm test   # what CI runs; locally only run-tests … --filter <file>; everything else runs in GitHub CI
 pnpm format:fix
 doc anchors && doc lint                        # after editing docs or skills, or moving a file
 pnpm metadata:check                            # compile all metadata
