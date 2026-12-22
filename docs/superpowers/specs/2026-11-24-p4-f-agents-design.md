@@ -1,9 +1,9 @@
 # П4-F. Вхід агентів: ШІ-клієнт користувача працює із застосунком через віддалений MCP
 
 Issue: #393 — статус живе в GitHub (`track`), не в цьому файлі
-Glossary: [docs/GLOSSARY.md](../../GLOSSARY.md) («Права», «Сервер і команди») · ADR: [ADR-0055](../../adr/0055-act-as.md), [ADR-0103](../../adr/0103-agent-entry-one-kernel-ai-client-first.md), [ADR-0104](../../adr/0104-no-platform-write-confirmation-for-agents.md), [ADR-0105](../../adr/0105-agent-token-pinned-to-one-tenant.md), [ADR-0106](../../adr/0106-agent-authorization-server-oidc-provider.md), [ADR-0109](../../adr/0109-agent-tool-catalog-describes-every-object.md), [ADR-0110](../../adr/0110-metadata-not-protected-by-rights.md), [ADR-0108](../../adr/0108-agent-call-events-via-opentelemetry.md) · Parent: [П4](2026-10-26-p4-runtime-design.md) §2
+Glossary: [docs/GLOSSARY.md](../../GLOSSARY.md) («Права», «Сервер і команди») · ADR: [ADR-0055](../../adr/0055-act-as.md), [ADR-0103](../../adr/0103-agent-entry-one-kernel-ai-client-first.md), [ADR-0104](../../adr/0104-no-platform-write-confirmation-for-agents.md), [ADR-0105](../../adr/0105-agent-token-pinned-to-one-tenant.md), [ADR-0106](../../adr/0106-agent-authorization-server-oidc-provider.md), [ADR-0109](../../adr/0109-agent-tool-catalog-describes-every-object.md), [ADR-0110](../../adr/0110-metadata-not-protected-by-rights.md), [ADR-0108](../../adr/0108-agent-call-events-via-opentelemetry.md) · Parent: [#149](https://github.com/VSydorenko/Simetra/issues/149)
 
-> **Уточнює** спеку прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` Рх12, Рх22 (реалізацію стелі агента й закріплення скоупу) і [П4](2026-10-26-p4-runtime-design.md) §6.14 (інструменти даних designer стають адаптером каталогу агента).
+> **Уточнює** спеку прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` Рх12, Рх22 (реалізацію стелі агента й закріплення скоупу) і спеку П4 `13a014d4c:docs/superpowers/specs/2026-10-26-p4-runtime-design.md` §6.14 (інструменти даних designer стають адаптером каталогу агента).
 > **Приклади** синтетичні: об'єкт `Client`, вид скоупу `org`, ШІ-клієнт `https://client.example/agent.json`.
 
 ## 1. Мета
@@ -101,10 +101,10 @@ Glossary: [docs/GLOSSARY.md](../../GLOSSARY.md) («Права», «Сервер 
 - Поле стану результату `state` — `done` або зарезервоване `awaiting_confirmation` (ADR-0104). У першому випуску каталог стану `awaiting_confirmation` не повертає.
 - `describe` прав не судить (ADR-0109): межу прав тримають RLS і ядро на `read`, `write`, `remove`, а відмова — код каталогу з `outcome`. Вивід `describe` — явний перелік полів: поля клієнтського каталогу, мітки й дієслова, а не копія запису каталогу рантайму (функції ядра, контексти операцій, обмеження й факти членства не виходять).
 - Запис і видалення стоять на одному ядрі пакета; `write` і `remove` звужують пакет до одного об'єкта й своїх операцій, а `data-command` designer кличе саме ядро з пакетом кількох об'єктів.
-- Запис у системні довідники прав (об'єкти, чиї операції мають контекст `administerRights`) і створення кореня скоупу з творцем (`rootCreator`) — лише з окремим дозволом адаптера, як у `data-command` (П4 §6.14); запобіжник діє в ядрі пакета, тож обходу через ядро немає. MCP-вхід F4 у першому випуску цього дозволу не має.
-- Відмова для об'єкта з модулем лишається запобіжником адаптера designer (Рт14): designer модулів не завантажує, а в продакшні host передає модулі в `createCommandRuntime`. Каталог T3 цієї відмови не має.
+- Запис у системні довідники прав (об'єкти, чиї операції мають контекст `administerRights`) і створення кореня скоупу з творцем (`rootCreator`) — лише з окремим дозволом адаптера, як у `data-command` ([Інструменти розробника](../../architecture/designer.md) «Правила безпеки»); запобіжник діє в ядрі пакета, тож обходу через ядро немає. MCP-вхід F4 у першому випуску цього дозволу не має.
+- Відмова для об'єкта з модулем лишається запобіжником адаптера designer ([ADR-0069](../../adr/0069-data-mcp-dev-only.md)): designer модулів не завантажує, а в продакшні host передає модулі в `createCommandRuntime`. Каталог T3 цієї відмови не має.
 - Тест бюджету розміру описів каталогу — за зразком `TOOLS_LIST_BUDGET` designer.
-- `data-read` і `data-command` designer зберігають свої прапорці, запобіжники бази розробника (Рт14) і своє подання результату (`present`) і кличуть ядро каталогу. Самодостатнє подання каталогу вживає MCP-вхід F4.
+- `data-read` і `data-command` designer зберігають свої прапорці, запобіжники бази розробника (ADR-0069) і своє подання результату (`present`) і кличуть ядро каталогу. Самодостатнє подання каталогу вживає MCP-вхід F4.
 
 ### 5.4 F4. MCP-вхід
 

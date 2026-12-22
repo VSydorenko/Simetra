@@ -58,8 +58,9 @@ describe("decodeCoreRow", () => {
     })
   })
 
-  // Корінь віддає два рядки в одному JSON (спека П4 §6.13): кожен декодується
-  // окремо своїм об'єктом каталогу.
+  // Корінь віддає два рядки в одному JSON
+  // (`docs/architecture/rights-administration.md` «Фаза й ядро»): кожен
+  // декодується окремо своїм об'єктом каталогу.
   it("decodes both rows of a root core result", () => {
     const result = {
       root: { id: ID, version: 1, code_col: "r" },

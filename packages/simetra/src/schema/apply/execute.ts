@@ -190,7 +190,8 @@ interface ExecuteBase {
   snapshot: unknown
   /**
    * `buildRuntimeCatalog` моделі `toHash`: застосований каталог рантайму в
-   * marker (спека П4 §6.3), з яким судять каталоги хостів.
+   * marker (`docs/architecture/metadata-pipeline.md` «Каталог рантайму»), з
+   * яким судять каталоги хостів.
    */
   runtimeCatalog: RuntimeCatalog
   timeouts?: Partial<ApplyTimeouts>

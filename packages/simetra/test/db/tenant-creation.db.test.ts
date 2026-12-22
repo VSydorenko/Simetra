@@ -48,11 +48,12 @@ import {
 } from "./rights-seed"
 
 /**
- * Створення тенанта (спека П4 §6.13): ядро `<корінь>_create_root`, функція
- * гранту `simetra.<вид>_root_creator`, маркер кореня, знімок і ⊆ на COMMIT.
- * Порядок тригерів, RLS, відкладені перевірки й знімок виконує лише Postgres,
- * тож доказ — DB-рівня. Справжнього COMMIT транзакція опису не дає: «COMMIT»
- * — `SET CONSTRAINTS ALL IMMEDIATE` останнім кроком (`immediate`).
+ * Створення тенанта (`docs/architecture/rights-administration.md` «Творець
+ * кореня»): ядро `<корінь>_create_root`, функція гранту
+ * `simetra.<вид>_root_creator`, маркер кореня, знімок і ⊆ на COMMIT. Порядок
+ * тригерів, RLS, відкладені перевірки й знімок виконує лише Postgres, тож доказ
+ * — DB-рівня. Справжнього COMMIT транзакція опису не дає: «COMMIT» —
+ * `SET CONSTRAINTS ALL IMMEDIATE` останнім кроком (`immediate`).
  */
 
 const E = COMMAND_CORE_ERRORS

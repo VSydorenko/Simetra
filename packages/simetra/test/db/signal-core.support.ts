@@ -498,8 +498,9 @@ export function defineSignalCoreCases(): void {
       expect(await outboxRows(tx.client())).toEqual([])
     })
 
-    // Повтор після `40001` (спека П4 §6.5): невдала спроба сигналу не лишає,
-    // у транзакції — рівно рядок вдалої спроби з її версією.
+    // Повтор після `40001` (`docs/architecture/server-transaction.md` «Рядок
+    // режиму»): невдала спроба сигналу не лишає, у транзакції — рівно рядок
+    // вдалої спроби з її версією.
     it("keeps only the signal of the successful retry after 40001", async () => {
       const before = await currentVersion(TICKET_TABLE, key("K1"))
       const update = () =>

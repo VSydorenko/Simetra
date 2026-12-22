@@ -92,8 +92,9 @@ interface Context {
   /**
    * Дерево `contentChangeCondition` бажаної таблиці (нове ім'я) з копіями
    * носіїв; таблиця без копій умови не має. `author` — з колонками
-   * авторства в `watched`, як у тригерів механіки й авторства (спека П4 §6.8);
-   * без нього — як у підписок.
+   * авторства в `watched`, як у тригерів механіки й авторства
+   * (`docs/architecture/write-core.md` «Авторство й порядок
+   * `BEFORE`-тригерів»); без нього — як у підписок.
    */
   content(
     schema: string,
@@ -1155,7 +1156,8 @@ function triggerReplacement(
   const desired = triggersOn(c.desired, key.schema, table, c.parse)
   const content = c.content(key.schema, table, "none")
   // Платформні тригери оновлення (механіка, авторство) стежать і за
-  // авторством (спека П4 §6.8), підписки — ні: дві різні умови
+  // авторством (`docs/architecture/write-core.md` «Авторство й порядок
+  // `BEFORE`-тригерів»), підписки — ні: дві різні умови
   const authored = c.content(key.schema, table, "author")
   // Умова змісту таблиці з копіями носіїв еквівалентна «без `WHEN`»
   // (спека промоції §9.3): вона придушує лише поширення копій платформою. Впізнається

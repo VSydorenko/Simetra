@@ -1,7 +1,7 @@
 /**
- * Відмови ядра (спека П4 §6.10): `MESSAGE` — код, `DETAIL` — причина чи
- * ключ; даних рядка відмова не несе (Рт4). Єдине джерело для генераторів
- * SQL (T1) і рантайму команд (T3): T3 не імпортує T1.
+ * Відмови ядра (`docs/architecture/server-command.md` «Помилки»): `MESSAGE` —
+ * код, `DETAIL` — причина чи ключ; даних рядка відмова не несе. Єдине джерело
+ * для генераторів SQL (T1) і рантайму команд (T3): T3 не імпортує T1.
  */
 export const COMMAND_CORE_ERRORS = {
   // Решта `DETAIL` `22023` — фізична колонка, яку T3 перекладає в шлях
@@ -20,8 +20,10 @@ export const COMMAND_CORE_ERRORS = {
     predefined: "predefined",
     // `publish` позначеного рядка (Р-D1-10): позначений не публікується.
     marked: "marked",
-    // Рядок членства творця кореня (спека П4 §6.13): сам аргумент і префікс
-    // протоколу `creatorMember.<колонка>`.
+    // Рядок членства творця кореня
+    // (`docs/architecture/rights-administration.md` «Id кореня й
+    // `creatorMember`»): сам аргумент і префікс протоколу
+    // `creatorMember.<колонка>`.
     creatorMember: "creatorMember",
     // Тригер стану мови (Р-B2-4): незмінні колонки, переходи стану, видалення.
     languageState: "language-state",
@@ -126,8 +128,8 @@ export const COMMAND_CORE_ERRORS = {
     message: "command.conflict",
     version: "version",
     exists: "exists",
-    // CAS за полями (спека П4 §6.6): `HINT` — поточна версія, перелік полів
-    // відмова не несе.
+    // CAS за полями (`docs/architecture/write-core.md` «Зміна шапки»): `HINT` —
+    // поточна версія, перелік полів відмова не несе.
     fields: "fields",
   },
 } as const
@@ -170,7 +172,10 @@ export const PRINCIPAL_ENROLL_FUNCTION_NAME = "principal_enroll"
 export const PRINCIPAL_SESSION_FUNCTION_NAME = "principal_session"
 export const PRINCIPAL_KEYS_OF_FUNCTION_NAME = "principal_keys_of"
 
-/** Тригер ієрархії відмовляє поза `READ COMMITTED` (спека П4 §6.6). */
+/**
+ * Тригер ієрархії відмовляє поза `READ COMMITTED`
+ * (`docs/architecture/write-core.md` «Ієрархія»).
+ */
 export const HIERARCHY_ISOLATION_ERROR = {
   errcode: "0A000",
   message: "hierarchy.isolation",
@@ -199,8 +204,9 @@ export const BALANCE_CHECK_ISOLATION_ERROR = {
 } as const
 
 /**
- * Типи, які ядро віддає текстом, щоб `jsonb` не округлив їх (Рт1): `numeric` і
- * `bigint`, у тому числі з модифікатором та масивом.
+ * Типи, які ядро віддає текстом, щоб `jsonb` не округлив їх
+ * (`docs/architecture/write-core.md` «Зміна шапки»): `numeric` і `bigint`, у
+ * тому числі з модифікатором та масивом.
  */
 const TEXT_ENCODED_TYPE = /^(bigint|numeric)(\(.*\))?(\[\])?$/
 

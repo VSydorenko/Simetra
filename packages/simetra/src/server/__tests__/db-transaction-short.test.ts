@@ -23,9 +23,11 @@ import {
 
 /**
  * Короткі транзакції рантайму на оболонці: режими `write` і `read` коротких
- * шляхів. Оракул — спека П4 §6.5, §6.10, §6.11. Час стоїть, доки тест його не
- * просуне: `statement_timeout` — від залишку бюджету, а відлік іде ще до
- * `connect()`.
+ * шляхів. Оракул — `docs/architecture/server-transaction.md` «Рядок режиму»,
+ * «Вирок і власник кінця транзакції», `docs/architecture/server-command.md`
+ * «Помилки», «Час», «Утрата з'єднання», `docs/architecture/data-read.md`
+ * «Транзакція й пакет». Час стоїть, доки тест його не просуне:
+ * `statement_timeout` — від залишку бюджету, а відлік іде ще до `connect()`.
  */
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["performance"] })

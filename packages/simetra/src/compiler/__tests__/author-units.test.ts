@@ -151,7 +151,8 @@ describe("buildAuthorUnits", () => {
       )
       const changed = (columns: readonly string[]) =>
         columns.map((c) => `OLD.${c} IS DISTINCT FROM NEW.${c}`).join(" OR ")
-      // Зміна лише автора — теж зміна рядка (спека П4 §6.8), поширення копії — ні.
+      // Зміна лише автора — теж зміна рядка (`docs/architecture/write-core.md`
+      // «Авторство й порядок `BEFORE`-тригерів»), поширення копії — ні.
       expect(tree(`SELECT ${condition}`)).toEqual(
         tree(
           `SELECT ((${changed(["id", "code", "description", "deletion_mark", "predefined_name", "created_at", "text"])}) OR (${changed(["created_by_id", "updated_by_id"])})) OR NOT (${changed(["created_by_id_mentor_id"])})`

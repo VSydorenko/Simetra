@@ -103,7 +103,8 @@ describe("command runtime over the engine target", () => {
 
   // Рядок ядра й рядок читання — з бази, через той самий `decodeRow`; збіг
   // значень без втрат (Numeric на 20 цифр, BigInt понад 2^53, Json, Bytes,
-  // мітка перерахування, пара) доводить лише Postgres (інваріант 13).
+  // мітка перерахування, пара) доводить лише Postgres
+  // (`docs/architecture/data-read.md` «Кодек»).
   it("create → update → markDeletion: values without loss, equal to runtime.read", async () => {
     const rt = await runtime(fromPgPool(env.direct))
     const id = randomUUID()
@@ -153,8 +154,8 @@ describe("command runtime over the engine target", () => {
     })
     const read = async () => rt.read(env.me.session, { object: GAUGE, id })
     expect(await read()).toEqual({ rows: [header(row!)] })
-    // Серверне читання повертає лише шапку (§6.11: `to_jsonb` рядка таблиці
-    // об'єкта), тож ТЧ у базі звіряє незалежний `SELECT` власника.
+    // Серверне читання повертає лише шапку (`to_jsonb` рядка таблиці об'єкта),
+    // тож ТЧ у базі звіряє незалежний `SELECT` власника.
     expect(await linesOf(id)).toEqual([
       { id: line, line_number: 1, qty: "1.5000000000", note: "first" },
     ])
@@ -230,7 +231,8 @@ describe("command runtime over the engine target", () => {
   })
 
   // Чужий рядок RLS ховає так само, як відсутній: відмова не має розкрити,
-  // що рядок існує (інваріант 4).
+  // що рядок існує (`docs/architecture/rights.md` «Політики запису й ядро
+  // команди»).
   it("update of a foreign and of a missing row is the same no-right refusal", async () => {
     const rt = await runtime(fromPgPool(env.direct))
     const update = (id: string): Operation => ({
@@ -252,7 +254,7 @@ describe("command runtime over the engine target", () => {
 
   // Контекст кожної фази ставиться окремим оператором безпосередньо перед її
   // ядром: зовнішня фаза під контекстом фази `ctx.run` дістала б відмову ядра
-  // (інваріант 3).
+  // (`docs/architecture/rights.md` «Політики запису й ядро команди»).
   it("beforeWrite with ctx.run writes both rows, each under its own phase context", async () => {
     const log = randomUUID()
     const module = defineObjectModule({
@@ -281,10 +283,10 @@ describe("command runtime over the engine target", () => {
     expect(await exists("gauge_log", log)).toBe(true)
   })
 
-  // CAS за полями й хук `beforeWrite` (спека П4 §6.9 «Хуки й CAS за полями»): хук виконується до
-  // замка рядка, тож для його об'єкта рантайм не передає ядру базу полів і
-  // ядро звіряє версію. Та сама зміна з тією самою базою після чужої правки
-  // іншого поля без модуля проходить — різницю дає лише модуль.
+  // CAS за полями й хук `beforeWrite` (ADR-0096): хук виконується до замка
+  // рядка, тож для його об'єкта рантайм не передає ядру базу полів і ядро
+  // звіряє версію. Та сама зміна з тією самою базою після чужої правки іншого
+  // поля без модуля проходить — різницю дає лише модуль.
   it("expectedValues on an object with beforeWrite: a concurrent change of another field is conflict version", async () => {
     const plain = await runtime(fromPgPool(env.direct))
     const hooked = await runtime(fromPgPool(env.direct), {
@@ -489,7 +491,8 @@ describe("command runtime over the engine target", () => {
   })
 
   // Відмову ядра фази `ctx.run` дає Postgres; перехоплена хуком, вона однаково
-  // завершує команду відкатом (спека П4 §7.2).
+  // завершує команду відкатом (`docs/architecture/server-transaction.md`
+  // «Інваріанти оболонки»).
   it("a hook that catches the ctx.run refusal: the command fails with it, no afterCommit, nothing written", async () => {
     let afterCommit = false
     let caught: unknown
@@ -568,7 +571,8 @@ describe("command runtime over the engine target", () => {
   })
 
   // Межу `nonNegative` тримає лише CHECK бази: `23514` з іменем обмеження
-  // стає реквізитом за колонкою CHECK каталогу (спека П4 §6.10).
+  // стає реквізитом за колонкою CHECK каталогу
+  // (`docs/architecture/server-command.md` «Помилки»).
   it("a value outside nonNegative is command.constraint check on the attribute", async () => {
     const rt = await runtime(fromPgPool(env.direct))
     const id = randomUUID()
@@ -586,7 +590,8 @@ describe("command runtime over the engine target", () => {
   })
 
   // Користувача claims без ідентичності знає лише `current_user_id()` бази:
-  // `NULL` — жодної фази й жодного хука (інваріант 5).
+  // `NULL` — жодної фази й жодного хука (`docs/architecture/server-command.md`
+  // «Сесія команди»).
   it("claims without a user: command.unauthenticated, no phase, no hook", async () => {
     let hooks = 0
     const module = defineObjectModule({
@@ -606,9 +611,10 @@ describe("command runtime over the engine target", () => {
     expect(await exists(GAUGE_TABLE, id)).toBe(false)
   })
 
-  // Видимість рядків вирішують політики RLS під роллю запиту (інваріант 10):
-  // серверне читання бачить рівно те, що `SELECT` PostgREST з тими самими
-  // claims; запасний шлях (`readFallback`) — те саме.
+  // Видимість рядків вирішують політики RLS під роллю запиту
+  // (`docs/architecture/data-read.md` «Інваріанти безпеки»): серверне читання
+  // бачить рівно те, що `SELECT` PostgREST з тими самими claims; запасний шлях
+  // (`readFallback`) — те саме.
   it("runtime.read sees what a SELECT under the request role sees, the fallback too", async () => {
     const rt = await runtime(fromPgPool(env.direct))
     await rt.run(env.me.session, createGauge(randomUUID()))
@@ -1020,7 +1026,8 @@ describe("command runtime over the engine target", () => {
   })
 
   // Роль і claims команди — `SET LOCAL` і `set_config(…, true)`: після `COMMIT`
-  // з'єднання пулу не несе їх у чужу транзакцію (інваріант 7). `max: 1` дає
+  // з'єднання пулу не несе їх у чужу транзакцію
+  // (`docs/architecture/server-transaction.md` «Рядок режиму»). `max: 1` дає
   // наступній транзакції те саме з'єднання, а `pid` це доводить. DB-рівень, бо
   // межу дії налаштування вирішує Postgres.
   it("the next transaction on the same backend sees neither the role nor the claims", async () => {

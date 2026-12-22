@@ -96,7 +96,10 @@ export const orgMember: CatalogEntry = catalogEntry({
   ],
   tabularSections: [],
 })
-/** The catalog with a root that has a creator (`creatorMember`, P4 §6.13). */
+/**
+ * The catalog with a root that has a creator
+ * (`docs/architecture/rights-administration.md` «Id кореня й `creatorMember`»).
+ */
 export const ROOT_OBJECTS = [
   task,
   { ...org, rootCreate: true as const, creatorMembership: MEMBERSHIP_ID },

@@ -16,12 +16,13 @@ import {
 import { testDatabaseUrl } from "./connection"
 
 /**
- * Мапінг відмов на справжній формі помилки Postgres і `pg` (спека П4 §6.5,
- * §6.10): що `TABLE` і обмеження `23503` видалення називають таблицю, яка
- * посилається, і що обрив сокета без SQLSTATE порт бачить як утрату
- * з'єднання, — вирішують сервер і драйвер, unit-фейк цього не доводить.
- * Таблиці — тимчасові `ON COMMIT DROP` у транзакції тесту: на стеку нічого не
- * лишається.
+ * Мапінг відмов на справжній формі помилки Postgres і `pg`
+ * (`docs/architecture/server-transaction.md` «Вирок і власник кінця
+ * транзакції», `docs/architecture/server-command.md` «Помилки»): що `TABLE` і
+ * обмеження `23503` видалення називають таблицю, яка посилається, і що обрив
+ * сокета без SQLSTATE порт бачить як утрату з'єднання, — вирішують сервер і
+ * драйвер, unit-фейк цього не доводить. Таблиці — тимчасові `ON COMMIT DROP` у
+ * транзакції тесту: на стеку нічого не лишається.
  */
 
 const pool = new pg.Pool({ connectionString: testDatabaseUrl() })
@@ -129,7 +130,8 @@ describe("23503 of a delete on Postgres", () => {
     expect(mapDatabaseError(error, catalog, deleting)).toEqual(REFERENCED)
   })
 
-  // Без правила `referenced` (спека П4 §6.10) мапінг назвав би реквізит `link` об'єкта `RefusalChild`.
+  // Без правила `referenced` (`docs/architecture/server-command.md` «Помилки»)
+  // мапінг назвав би реквізит `link` об'єкта `RefusalChild`.
   it("a row of another object names the referencing table and maps to referenced", async () => {
     const error = normalizeError(await refusalOf(childOf(false), DELETE))
     expect(error).toMatchObject({

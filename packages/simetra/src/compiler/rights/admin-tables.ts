@@ -54,7 +54,10 @@ export const INPUT_COLUMNS = {
   ],
 } as const satisfies Record<keyof MineInputs, readonly [string, string][]>
 
-/** Таблиця маркера кореня (спека П4 §6.13). */
+/**
+ * Таблиця маркера кореня (`docs/architecture/rights-administration.md` «Функція
+ * гранту»).
+ */
 export const ROOT_MARKER_TABLE = {
   schema: PLATFORM_SCHEMA,
   name: "rights_tx_root_marker",
@@ -345,10 +348,11 @@ export function rightsAdminTables(
       ],
       ["xid", "kind", "scope_kind_id", "key"]
     ),
-    // Маркер кореня (спека П4 §6.13): вставку кореня виду з `rootCreator`
-    // мусить спожити функція гранту в тій самій транзакції, інакше відкладена
-    // перевірка відмовляє — корінь без творця не з'являється (fail-closed).
-    // Актор — той, чиє право `create` судила вставка.
+    // Маркер кореня (`docs/architecture/rights-administration.md` «Функція
+    // гранту»): вставку кореня виду з `rootCreator` мусить спожити функція
+    // гранту в тій самій транзакції, інакше відкладена перевірка відмовляє —
+    // корінь без творця не з'являється (fail-closed). Актор — той, чиє право
+    // `create` судила вставка.
     table(
       ROOT_MARKER_TABLE.name,
       "rightsTxRootMarker",

@@ -7,7 +7,7 @@ Spec: [публічна частина застосунку](../superpowers/spec
 
 ## Context
 
-ADR-0074 і Р41 платформної спеки забороняють кешувати дані користувача: HTML — `private, no-store` і `Vary: Cookie`; кожне нове кешування — новий ADR. `decorate` у `template/src/server.ts` ставить ці заголовки безумовно (Дх8 П4-D). Гостьова сторінка (ADR-0120) не залежить від користувача: її читає роль гостя під RLS, а знімка T4 у ній немає. Vercel кешує за `s-maxage` і не кешує відповідей із `Set-Cookie`, `Vary: Cookie` чи `private`; purge — за тегами (`Vercel-Cache-Tag`, <https://vercel.com/docs/caching/cdn-cache/purge>). Cloudflare не враховує `Vary`, крім `Accept-Encoding` (<https://developers.cloudflare.com/cache/concepts/cache-control/>). Цілі host-а — `node-server` і Vercel (Рт17 П4, ADR-0061).
+ADR-0074 і Р41 платформної спеки забороняють кешувати дані користувача: HTML — `private, no-store` і `Vary: Cookie`; кожне нове кешування — новий ADR. `decorate` у `template/src/server.ts` ставить ці заголовки безумовно (Дх8 П4-D). Гостьова сторінка (ADR-0120) не залежить від користувача: її читає роль гостя під RLS, а знімка T4 у ній немає. Vercel кешує за `s-maxage` і не кешує відповідей із `Set-Cookie`, `Vary: Cookie` чи `private`; purge — за тегами (`Vercel-Cache-Tag`, <https://vercel.com/docs/caching/cdn-cache/purge>). Cloudflare не враховує `Vary`, крім `Accept-Encoding` (<https://developers.cloudflare.com/cache/concepts/cache-control/>). Цілі host-а — `node-server` і Vercel (ADR-0061).
 
 ## Decision
 
