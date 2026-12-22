@@ -22,7 +22,7 @@ export interface PromotionParts {
   fill?: boolean
   /**
    * Провайдер проєкту: від нього залежать роль API в модулі боргу й
-   * ідентичність його гранту. Типово `supabase`.
+   * ідентичність його гранту. Типово `postgres`.
    */
   provider?: DatabaseProvider
 }

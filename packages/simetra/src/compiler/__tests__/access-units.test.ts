@@ -322,7 +322,7 @@ async function units(
     access,
     contracts,
     { tables: [], enumTypes: [] },
-    "supabase",
+    "postgres",
     "app",
     await loadSqlParser()
   )
@@ -347,7 +347,7 @@ function policiesOf(model: CompiledModel, table: string): Map<string, string> {
 }
 
 const ORG_BOUNDARY = "org_id = ANY (ARRAY(SELECT public.org_member_scopes()))"
-const BOUNDED = "TO authenticated, simetra_command"
+const BOUNDED = "TO simetra_command, simetra_user"
 
 /** Колонки умови публікації шапки (`AccessContract.published`, Р-D1-2). */
 const PUBLISHED = { column: "published", mark: "deletion_mark" }
@@ -469,38 +469,41 @@ describe("readBoundaries", () => {
 })
 
 describe("buildAccessUnits", () => {
-  it("user readers: revoke from PUBLIC and every API role, select to authenticated and the command role", () => {
-    expect(tableGrants(ITEM, ["user", "command"], "supabase").sort()).toEqual(
+  it("user readers: revoke from PUBLIC and every API role, select to simetra_user and the command role", () => {
+    expect(tableGrants(ITEM, ["user", "command"], "postgres").sort()).toEqual(
       [
         "REVOKE ALL ON TABLE public.item FROM PUBLIC;",
-        "REVOKE ALL ON TABLE public.item FROM anon;",
-        "REVOKE ALL ON TABLE public.item FROM service_role;",
-        "REVOKE ALL ON TABLE public.item FROM authenticated;",
-        "GRANT SELECT ON TABLE public.item TO authenticated;",
+        "REVOKE ALL ON TABLE public.item FROM simetra_anon;",
+        "REVOKE ALL ON TABLE public.item FROM simetra_user;",
+        "GRANT SELECT ON TABLE public.item TO simetra_user;",
         "GRANT SELECT ON TABLE public.item TO simetra_command;",
       ].sort()
     )
   })
 
-  it("anonymous readers keep the revoke from anon before the grant", () => {
-    // ADP схеми `public` дають `anon` усе, зокрема TRUNCATE: грант SELECT
-    // сам по собі решти не відкликав би.
+  it("anonymous readers keep the revoke from simetra_anon before the grant", () => {
+    // Типові привілеї бази могли дати `simetra_anon` більше, зокрема TRUNCATE:
+    // грант SELECT сам по собі решти не відкликав би.
     const grants = tableGrants(
       ITEM,
       ["user", "anonymous", "command"],
-      "supabase"
+      "postgres"
     )
-    expect(grants).toContain("REVOKE ALL ON TABLE public.item FROM anon;")
-    expect(grants).toContain("GRANT SELECT ON TABLE public.item TO anon;")
     expect(grants).toContain(
-      "GRANT SELECT ON TABLE public.item TO authenticated;"
+      "REVOKE ALL ON TABLE public.item FROM simetra_anon;"
+    )
+    expect(grants).toContain(
+      "GRANT SELECT ON TABLE public.item TO simetra_anon;"
+    )
+    expect(grants).toContain(
+      "GRANT SELECT ON TABLE public.item TO simetra_user;"
     )
     expect(grants.filter((g) => g.startsWith("GRANT"))).toHaveLength(3)
   })
 
   it("scoped table gets restrictive scope policies for every command", async () => {
     // спека прав §5.2: межа тенанта — `RESTRICTIVE`, тож жодна `PERMISSIVE`-політика
-    // прав її не розширює; `anon` її не отримує.
+    // прав її не розширює; `simetra_anon` її не отримує.
     expect(policySql(await units([contract({ scope: ORG_SCOPE })]))).toEqual([
       `CREATE POLICY item_scope_delete ON public.item AS RESTRICTIVE FOR DELETE ${BOUNDED} USING (${ORG_BOUNDARY});`,
       `CREATE POLICY item_scope_insert ON public.item AS RESTRICTIVE FOR INSERT ${BOUNDED} WITH CHECK (${ORG_BOUNDARY});`,
@@ -536,10 +539,10 @@ describe("buildAccessUnits", () => {
       contract({ publicRead: ["anonymous", "user"] }),
     ])
     expect(policySql(result)).toEqual([
-      "CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO anon, authenticated, simetra_command USING (true);",
+      "CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO simetra_anon, simetra_command, simetra_user USING (true);",
     ])
     expect(result.map((u) => u.sql)).toContain(
-      "GRANT SELECT ON TABLE public.item TO anon;"
+      "GRANT SELECT ON TABLE public.item TO simetra_anon;"
     )
   })
 
@@ -549,7 +552,7 @@ describe("buildAccessUnits", () => {
     expect(
       policySql(await units([contract({ publicRead: ["user"] })]))
     ).toEqual([
-      "CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO authenticated, simetra_command USING (true);",
+      "CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO simetra_command, simetra_user USING (true);",
     ])
   })
 
@@ -566,7 +569,7 @@ describe("buildAccessUnits", () => {
         })
       )
     ).toEqual([
-      "CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO authenticated, simetra_command USING ((SELECT simetra.current_user_id()) IS NOT NULL);",
+      "CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO simetra_command, simetra_user USING ((SELECT simetra.current_user_id()) IS NOT NULL);",
     ])
   })
 
@@ -575,7 +578,7 @@ describe("buildAccessUnits", () => {
     expect(result.filter((u) => u.class === "policy")).toEqual([])
     expect(result.every((u) => u.class === "grant")).toBe(true)
     expect(result.map((u) => u.sql).sort()).toEqual(
-      tableGrants(ITEM, ["user", "command"], "supabase").sort()
+      tableGrants(ITEM, ["user", "command"], "postgres").sort()
     )
   })
 
@@ -603,7 +606,7 @@ describe("buildAccessUnits", () => {
       }),
     ])
     expect(result.map((u) => u.sql)).toContain(
-      'GRANT SELECT ON TABLE "App"."select" TO authenticated;'
+      'GRANT SELECT ON TABLE "App"."select" TO simetra_user;'
     )
     const read = result.find((u) => u.name === "select_scope_read")!.sql
     expect(read).toContain('ON "App"."select" AS RESTRICTIVE')
@@ -720,7 +723,7 @@ describe("conditional publicRead policies (Р-D1-4)", () => {
         ])
       )
     ).toEqual([
-      `CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO anon, authenticated, simetra_command USING (${PUBLISHED_ROW});`,
+      `CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO simetra_anon, simetra_command, simetra_user USING (${PUBLISHED_ROW});`,
       `CREATE POLICY item_scope_delete ON public.item AS RESTRICTIVE FOR DELETE ${BOUNDED} USING (${ORG_BOUNDARY});`,
       `CREATE POLICY item_scope_insert ON public.item AS RESTRICTIVE FOR INSERT ${BOUNDED} WITH CHECK (${ORG_BOUNDARY});`,
       `CREATE POLICY item_scope_read ON public.item AS RESTRICTIVE FOR SELECT ${BOUNDED} USING ((${PUBLISHED_ROW}) OR (${ORG_BOUNDARY}));`,
@@ -766,7 +769,7 @@ describe("conditional publicRead policies (Р-D1-4)", () => {
       )
     )
     expect(sql).toContain(
-      `CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO authenticated, simetra_command USING (${PUBLISHED_ROW} AND ${VALID_USER});`
+      `CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO simetra_command, simetra_user USING (${PUBLISHED_ROW} AND ${VALID_USER});`
     )
     expect(sql).toContain(
       `CREATE POLICY item_scope_read ON public.item AS RESTRICTIVE FOR SELECT ${BOUNDED} USING ((${PUBLISHED_ROW}) OR (${ORG_BOUNDARY}));`
@@ -1412,8 +1415,8 @@ describe("rights write policies", () => {
     // відкриті; без цього запис з `WHERE` чи `RETURNING` не бачив би рядків.
     const policies = policiesOf(domain, BULLETIN_TABLE)
     expect(policies.get(`${BULLETIN_TABLE}_public_read`)).toBe(
-      // `authenticated` — лише дійсному користувачу (#318).
-      `CREATE POLICY ${BULLETIN_TABLE}_public_read ON public.${BULLETIN_TABLE} AS PERMISSIVE FOR SELECT TO authenticated, simetra_command USING ((SELECT simetra.current_user_id()) IS NOT NULL);`
+      // `simetra_user` — лише дійсному користувачу (#318).
+      `CREATE POLICY ${BULLETIN_TABLE}_public_read ON public.${BULLETIN_TABLE} AS PERMISSIVE FOR SELECT TO simetra_command, simetra_user USING ((SELECT simetra.current_user_id()) IS NOT NULL);`
     )
     for (const dml of DMLS) {
       expect(policies.has(`${BULLETIN_TABLE}_scope_${dml}`)).toBe(true)
@@ -1439,12 +1442,12 @@ describe("rights write policies", () => {
       policiesOf(anon.model!, BULLETIN_TABLE).get(
         `${BULLETIN_TABLE}_public_read`
       )
-    ).toContain("TO anon, authenticated, simetra_command USING (true)")
+    ).toContain("TO simetra_anon, simetra_command, simetra_user USING (true)")
     // Читання від імені користувача від функцій прав не залежить.
     expect(
       policySql(await units([contract({ publicRead: ["user"] })]))
     ).toEqual([
-      "CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO authenticated, simetra_command USING (true);",
+      "CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO simetra_command, simetra_user USING (true);",
     ])
   })
 
@@ -1880,9 +1883,9 @@ describe("tenant boundary with an actor snapshot", () => {
 describe("languages role: command grants and published read (Р-B2-3, Р-B2-5)", () => {
   const COMMAND = PLATFORM_ROLES.command
   const T = `public.${LANGUAGES_TABLE}`
-  /** Домен політик (supabase, camelCase) з функціями прав. */
+  /** Домен політик (camelCase) з функціями прав. */
   let camel: CompiledModel
-  /** Профіль `postgres`, `snake_case`, без ролей — отже без функцій прав. */
+  /** `snake_case`, без ролей — отже без функцій прав. */
   let snake: CompiledModel
   beforeAll(async () => {
     const domain = await compile(policyDomain(languagesLayer()))
@@ -1908,21 +1911,20 @@ describe("languages role: command grants and published read (Р-B2-3, Р-B2-5)",
       .map((u) => u.sql)
       .sort()
 
-  it.each<[string, () => CompiledModel, string, string, string]>([
-    ["supabase", () => camel, "anon", "authenticated", "service_role"],
-    ["postgres snake_case", () => snake, "simetra_anon", "simetra_user", ""],
+  it.each<[string, () => CompiledModel]>([
+    ["camelCase with rights functions", () => camel],
+    ["snake_case without rights functions", () => snake],
   ])(
     "%s: command role writes only outside the role's fixed columns, the guest reads four columns",
-    (_, model, guest, user, service) => {
+    (_, model) => {
       const on = `ON TABLE ${T}`
       expect(grantsOf(model())).toEqual(
         [
           `REVOKE ALL ${on} FROM PUBLIC;`,
-          `REVOKE ALL ${on} FROM ${guest};`,
-          `REVOKE ALL ${on} FROM ${user};`,
-          ...(service === "" ? [] : [`REVOKE ALL ${on} FROM ${service};`]),
-          `GRANT SELECT ${on} TO ${user};`,
-          `GRANT SELECT (id, state, code, description) ${on} TO ${guest};`,
+          `REVOKE ALL ${on} FROM simetra_anon;`,
+          `REVOKE ALL ${on} FROM simetra_user;`,
+          `GRANT SELECT ${on} TO simetra_user;`,
+          `GRANT SELECT (id, state, code, description) ${on} TO simetra_anon;`,
           `GRANT SELECT ${on} TO ${COMMAND};`,
           // INSERT без `is_primary`, `state`, `deletion_mark`; UPDATE без
           // `is_primary`, `code`, `deletion_mark`; DELETE немає.
@@ -1961,7 +1963,7 @@ describe("languages role: command grants and published read (Р-B2-3, Р-B2-5)",
       policiesOf(camel, LANGUAGES_TABLE).get(
         `${LANGUAGES_TABLE}_published_read`
       )
-    ).toBe(published("anon", "authenticated"))
+    ).toBe(published("simetra_anon", "simetra_user"))
     // Без функцій прав — лише читання опублікованих: решту рядків не відкриває ніщо.
     expect([...policiesOf(snake, LANGUAGES_TABLE)]).toEqual([
       [

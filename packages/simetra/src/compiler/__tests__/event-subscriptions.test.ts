@@ -92,9 +92,9 @@ describe("EventSubscription", () => {
       metaFiles(
         entries(
           {
-            sources: [{ providerTable: "auth.users" }],
+            sources: [{ providerTable: "better_auth.user" }],
             event: "onWrite",
-            whenChanged: ["email", "phone"],
+            whenChanged: ["email", "name"],
             handler: { name: "on_user" },
           },
           {
@@ -107,7 +107,11 @@ describe("EventSubscription", () => {
     expect(result.diagnostics).toEqual([])
     expect(result.model!.contracts.eventSubscriptions[0]).toMatchObject({
       sources: [
-        { schema: "auth", table: "users", whenChanged: ["email", "phone"] },
+        {
+          schema: "better_auth",
+          table: "user",
+          whenChanged: ["email", "name"],
+        },
       ],
       handler: { schema: "public", name: "on_user" },
     })
@@ -122,7 +126,9 @@ describe("EventSubscription", () => {
 
   it("provider table source must be in the provider preset", async () => {
     expect(
-      await codes(entries({ sources: [{ providerTable: "auth.sessions" }] }))
+      await codes(
+        entries({ sources: [{ providerTable: "better_auth.session" }] })
+      )
     ).toEqual([
       ["subscription.provider-table-unknown", SUBSCRIPTION, "/sources/0"],
     ])
@@ -136,7 +142,7 @@ describe("EventSubscription", () => {
             sources: [
               { kind: "Catalog", name: "Contract" },
               { kind: "Catalog", name: "Partner" },
-              { providerTable: "auth.users" },
+              { providerTable: "better_auth.user" },
             ],
           },
           { "catalogs/Partner/Partner.meta.json": catalog("Partner") }
@@ -213,9 +219,9 @@ describe("EventSubscription", () => {
         entries({
           sources: [
             { kind: "Catalog", name: "Contract" },
-            { providerTable: "auth.users" },
+            { providerTable: "better_auth.user" },
             { kind: "Catalog", name: "Contract" },
-            { providerTable: "auth.users" },
+            { providerTable: "better_auth.user" },
           ],
           whenChanged: undefined,
         })
@@ -470,7 +476,7 @@ describe("EventSubscription", () => {
       await forms({
         [HANDLER_FILE]: undefined,
         "custom-tables/T/T.meta.json": customTable("T"),
-        [TABLE_SQL]: handler("SET ROLE postgres;"),
+        [TABLE_SQL]: handler("SET ROLE simetra_owner;"),
       })
     ).toEqual([[TABLE_SQL, "setStatement"]])
     expect(

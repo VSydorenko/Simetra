@@ -207,7 +207,7 @@ describe("creation order", () => {
     const currentUser = "function:simetra.current_user_id()"
     const provision = "function:simetra.provision_user(text,text,uuid,text)"
     const onCreated = "function:simetra.on_auth_user_created()"
-    const trigger = "trigger:auth.users.simetra_provision_user"
+    const trigger = 'trigger:better_auth."user".simetra_provision_user'
     expectBefore(list, [
       ["table:public.users", currentUser],
       ["table:simetra.identities", currentUser],
@@ -344,7 +344,7 @@ describe("creation order", () => {
       [CODES]: codes([
         column("ref", {
           type: "UUID",
-          default: "extensions.uuid_generate_v4()",
+          default: "gen_random_uuid()",
         }),
       ]),
       [MISC]: 'CREATE EXTENSION "uuid-ossp" SCHEMA extensions;',
@@ -362,11 +362,11 @@ describe("creation order", () => {
       [MISC]: [
         "CREATE VIEW public.v AS SELECT id FROM public.codes;",
         "CREATE SEQUENCE public.a_seq;",
-        "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT ON TABLES TO anon;",
+        "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA public GRANT SELECT ON TABLES TO simetra_anon;",
       ].join("\n"),
     })
     expect(list).toEqual([
-      "defaultPrivileges:postgres:public:table:grant:anon:select",
+      "defaultPrivileges:simetra_owner:public:table:grant:simetra_anon:select",
       "table:public.codes",
       "sequence:public.a_seq",
       "view:public.v",
@@ -377,11 +377,11 @@ describe("creation order", () => {
     const list = await order({
       [CODES]: codes([]),
       [MISC]:
-        "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA z GRANT SELECT ON TABLES TO anon;\nCREATE SEQUENCE z.s;",
+        "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA z GRANT SELECT ON TABLES TO simetra_anon;\nCREATE SEQUENCE z.s;",
     })
     expect(list).toEqual([
       "table:public.codes",
-      "defaultPrivileges:postgres:z:table:grant:anon:select",
+      "defaultPrivileges:simetra_owner:z:table:grant:simetra_anon:select",
       "sequence:z.s",
     ])
   })
@@ -391,13 +391,13 @@ describe("creation order", () => {
       [CODES]: codes([]),
       [MISC]: [
         "CREATE SEQUENCE z.s;",
-        "ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE SELECT ON TABLES FROM anon;",
+        "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner REVOKE SELECT ON TABLES FROM simetra_anon;",
         'CREATE EXTENSION "uuid-ossp" SCHEMA extensions;',
       ].join("\n"),
     })
     expect(list).toEqual([
       'extension:"uuid-ossp"',
-      "defaultPrivileges:postgres::table:revoke:anon:select",
+      "defaultPrivileges:simetra_owner::table:revoke:simetra_anon:select",
       "table:public.codes",
       "sequence:z.s",
     ])
@@ -799,13 +799,13 @@ describe("creation order", () => {
     const list = await order({
       [MISC]:
         "COMMENT ON COLUMN z.v.x IS 'x';\n" +
-        "GRANT EXECUTE ON FUNCTION z.f() TO anon;\n" +
+        "GRANT EXECUTE ON FUNCTION z.f() TO simetra_anon;\n" +
         "CREATE VIEW z.v AS SELECT 1 AS x;\n" +
         `CREATE FUNCTION z.f() RETURNS text ${PLPGSQL};`,
     })
     expectBefore(list, [
       ["view:z.v", "comment:column:z.v.x"],
-      ["function:z.f()", "grant:grant:function:z.f():anon:execute"],
+      ["function:z.f()", "grant:grant:function:z.f():simetra_anon:execute"],
     ])
   })
 
@@ -814,8 +814,8 @@ describe("creation order", () => {
     const list = await order({
       [CODES]: codes([column("body", {})]),
       [MISC]:
-        "GRANT SELECT (body) ON public.codes TO anon;\n" +
-        "REVOKE ALL ON public.codes FROM anon;",
+        "GRANT SELECT (body) ON public.codes TO simetra_anon;\n" +
+        "REVOKE ALL ON public.codes FROM simetra_anon;",
     })
     const revoke = list.find((id) => id.startsWith("grant:revoke:"))!
     const grant = list.find((id) => id.startsWith("grant:grant:"))!
@@ -834,12 +834,12 @@ describe("creation order", () => {
     const revoke = list.find(
       (id) =>
         id.startsWith("grant:revoke:table:public.item:") &&
-        id.includes(":authenticated:")
+        id.includes(":simetra_user:")
     )!
     const grant = list.find(
       (id) =>
         id.startsWith("grant:grant:table:public.item:") &&
-        id.includes(":authenticated:")
+        id.includes(":simetra_user:")
     )!
     expectBefore(list, [
       [table, revoke],
@@ -936,14 +936,14 @@ describe("creation order", () => {
     // Схема гранту порожня, тож без ребра він ішов би перед доменом.
     const list = await order({
       "sql/a/x.sql":
-        "GRANT USAGE ON DOMAIN a.d TO anon;\n" +
-        "GRANT USAGE ON TYPE a.t TO anon;\n" +
+        "GRANT USAGE ON DOMAIN a.d TO simetra_anon;\n" +
+        "GRANT USAGE ON TYPE a.t TO simetra_anon;\n" +
         "CREATE DOMAIN d AS text;\n" +
         "CREATE DOMAIN t AS text;",
     })
     expectBefore(list, [
-      ["domain:a.d", "grant:grant:domain:a.d:anon:usage"],
-      ["domain:a.t", "grant:grant:type:a.t:anon:usage"],
+      ["domain:a.d", "grant:grant:domain:a.d:simetra_anon:usage"],
+      ["domain:a.t", "grant:grant:type:a.t:simetra_anon:usage"],
     ])
   })
 
@@ -998,7 +998,7 @@ describe("creation order", () => {
       [CODES]: codes([column("code", { default: "z.next_code()" })]),
       [MISC]:
         "CREATE VIEW a.v AS SELECT * FROM public.codes;\n" +
-        "GRANT SELECT ON a.v TO authenticated;\n" +
+        "GRANT SELECT ON a.v TO simetra_user;\n" +
         `CREATE FUNCTION z.next_code() RETURNS text ${PLPGSQL};`,
     }
     const forward = await order(entries)
@@ -1012,7 +1012,7 @@ describe("creation order", () => {
     expectBefore(forward, [
       ["table:public.sale", wrapper!],
       ["table:public.goods", wrapper!],
-      ["view:a.v", "grant:grant:table:a.v:authenticated:select"],
+      ["view:a.v", "grant:grant:table:a.v:simetra_user:select"],
     ])
   })
 
@@ -1150,7 +1150,9 @@ describe("unit references", () => {
   })
 
   it("lists the targets of a grant and a comment as relations", async () => {
-    const grant = await unitOf("GRANT SELECT ON app.counterparties TO anon")
+    const grant = await unitOf(
+      "GRANT SELECT ON app.counterparties TO simetra_anon"
+    )
     expect(unitRelations(grant.unit, grant.parse)).toEqual([
       { schema: "app", name: "counterparties" },
     ])
@@ -1170,7 +1172,7 @@ describe("unit references", () => {
       name: "counterparties",
     })
     const grant = await unitOf(
-      "GRANT EXECUTE ON FUNCTION app.k(app.counterparties) TO anon"
+      "GRANT EXECUTE ON FUNCTION app.k(app.counterparties) TO simetra_anon"
     )
     expect(unitTypes(grant.unit, grant.parse)).toContainEqual({
       schema: "app",

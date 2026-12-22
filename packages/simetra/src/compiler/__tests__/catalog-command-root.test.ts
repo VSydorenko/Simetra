@@ -385,7 +385,7 @@ describe("<root>_create_root", () => {
         executeGrants(
           `public.${table}_create_root(jsonb, jsonb, uuid)`,
           ["command"],
-          "supabase"
+          "postgres"
         )
           .map((sql) => JSON.stringify(tree(sql)))
           .sort()

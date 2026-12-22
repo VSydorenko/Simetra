@@ -481,7 +481,7 @@ describe("stage 2: custom table column names", () => {
         {
           columns: ["owner"],
           references: {
-            external: { schema: "auth", table: "users", columns: ["id"] },
+            external: { schema: "better_auth", table: "user", columns: ["id"] },
           },
         },
       ],

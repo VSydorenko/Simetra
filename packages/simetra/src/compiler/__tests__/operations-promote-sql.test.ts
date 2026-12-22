@@ -158,7 +158,7 @@ $fn$;
         {
           subject: COUNTERPARTY_UNITS.grant,
           class: "platform",
-          objects: unit("grant", "grant:authenticated:select"),
+          objects: unit("grant", "grant:simetra_user:select"),
         },
       ])
     )
@@ -291,7 +291,7 @@ END;
       f.set(
         COUNTERPARTY_SQL,
         `${f.get(COUNTERPARTY_SQL)!}
-CREATE POLICY counterparties_audit ON app.counterparties FOR SELECT TO anon USING (false);
+CREATE POLICY counterparties_audit ON app.counterparties FOR SELECT TO simetra_anon USING (false);
 
 CREATE FUNCTION app.counterparty_raw() RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;
 `
@@ -382,9 +382,9 @@ CREATE FUNCTION app.counterparty_raw() RETURNS integer LANGUAGE sql AS $$ SELECT
       f.set(
         COUNTERPARTY_SQL,
         `${f.get(COUNTERPARTY_SQL)!}
-GRANT INSERT, UPDATE ON app.counterparties TO authenticated;
+GRANT INSERT, UPDATE ON app.counterparties TO simetra_user;
 
-CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO authenticated USING (true);
+CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO simetra_user USING (true);
 `
       )
     })
@@ -392,10 +392,10 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO authentica
       files,
       mapping((m) => {
         m.conversions[
-          "grant:grant:table:app.counterparties:authenticated:insert"
+          "grant:grant:table:app.counterparties:simetra_user:insert"
         ] = "platform"
         m.conversions[
-          "grant:grant:table:app.counterparties:authenticated:update"
+          "grant:grant:table:app.counterparties:simetra_user:update"
         ] = "platform"
         m.conversions["policy:app.counterparties.counterparties_edit"] =
           "platform"
@@ -418,7 +418,7 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO authentica
   it("refuses a write privilege that comes from the schema's default privileges", async () => {
     const files = await project({
       "sql/app/default-privileges.sql":
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT ALL ON TABLES TO authenticated;\n",
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT ALL ON TABLES TO simetra_user;\n",
     })
     const { result } = await promoted(files)
     expect(brief(result)).toEqual([
@@ -436,9 +436,9 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO authentica
   it("ignores default privileges of another schema and read-only ones", async () => {
     const files = await project({
       "sql/public/default-privileges.sql":
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO authenticated;\n",
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO simetra_user;\n",
       "sql/app/default-privileges.sql":
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO authenticated;\n",
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO simetra_user;\n",
     })
     await passes(files)
   })
@@ -449,12 +449,12 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO authentica
   it.each([
     [
       "a plain view",
-      "CREATE VIEW app.cp_v AS SELECT id, name FROM app.counterparties;\nGRANT UPDATE ON app.cp_v TO authenticated;",
+      "CREATE VIEW app.cp_v AS SELECT id, name FROM app.counterparties;\nGRANT UPDATE ON app.cp_v TO simetra_user;",
       ["app.counterparties"],
     ],
     [
       "a view over a view",
-      "CREATE VIEW app.cp_base AS SELECT id, name FROM app.counterparties;\nCREATE VIEW app.cp_v WITH (security_invoker = true) AS SELECT id FROM app.cp_base;\nGRANT UPDATE ON app.cp_base TO authenticated;",
+      "CREATE VIEW app.cp_base AS SELECT id, name FROM app.counterparties;\nCREATE VIEW app.cp_v WITH (security_invoker = true) AS SELECT id FROM app.cp_base;\nGRANT UPDATE ON app.cp_base TO simetra_user;",
       ["app.counterparties"],
     ],
     [
@@ -464,12 +464,12 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO authentica
     ],
     [
       "a view with security_invoker",
-      "CREATE VIEW app.cp_v WITH (security_invoker = true) AS SELECT id, name FROM app.counterparties;\nGRANT UPDATE ON app.cp_v TO authenticated;",
+      "CREATE VIEW app.cp_v WITH (security_invoker = true) AS SELECT id, name FROM app.counterparties;\nGRANT UPDATE ON app.cp_v TO simetra_user;",
       [],
     ],
     [
       "an aggregating view",
-      "CREATE VIEW app.cp_v AS SELECT count(*) AS n FROM app.counterparties;\nGRANT UPDATE ON app.cp_v TO authenticated;",
+      "CREATE VIEW app.cp_v AS SELECT count(*) AS n FROM app.counterparties;\nGRANT UPDATE ON app.cp_v TO simetra_user;",
       [],
     ],
   ])("gates a write through %s", async (_, statement, tables) => {
@@ -646,7 +646,7 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO authentica
           name: "counterparties_author_id_fkey",
           columns: ["authorId"],
           references: {
-            external: { schema: "auth", table: "users", columns: ["id"] },
+            external: { schema: "better_auth", table: "user", columns: ["id"] },
           },
         },
       ]
@@ -958,7 +958,7 @@ describe("promoteObject: SQL units, review round 1", () => {
       "sql/app/k.sql":
         "CREATE FUNCTION app.k(c app.counterparties) RETURNS text LANGUAGE sql AS $$ SELECT c.inn $$;\n",
       "sql/app/grantk.sql":
-        "GRANT EXECUTE ON FUNCTION app.k(app.counterparties) TO authenticated;\n",
+        "GRANT EXECUTE ON FUNCTION app.k(app.counterparties) TO simetra_user;\n",
     })
     const [grant] = await identities(files, "sql/app/grantk.sql")
     const { result } = await promoted(files)
@@ -991,19 +991,19 @@ describe("promoteObject: SQL units, review round 1", () => {
   it.each([
     [
       "a column grant of ALL",
-      "GRANT ALL (name) ON app.counterparties TO authenticated;",
+      "GRANT ALL (name) ON app.counterparties TO simetra_user;",
     ],
     [
       "a column grant of UPDATE",
-      "GRANT UPDATE (inn) ON app.counterparties TO anon;",
+      "GRANT UPDATE (inn) ON app.counterparties TO simetra_anon;",
     ],
     [
       "a policy without FOR",
-      "CREATE POLICY counterparties_any ON app.counterparties TO authenticated USING (true);",
+      "CREATE POLICY counterparties_any ON app.counterparties TO simetra_user USING (true);",
     ],
     [
       "default privileges FOR ROLE",
-      "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA app GRANT INSERT ON TABLES TO anon;",
+      "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA app GRANT INSERT ON TABLES TO simetra_anon;",
     ],
   ])("refuses the write path of %s", async (_, statement) => {
     const files = await project({ "sql/app/write.sql": `${statement}\n` })
@@ -1019,7 +1019,7 @@ describe("promoteObject: SQL units, review round 1", () => {
   it("gates a grant naming several promoted tables for each of them", async () => {
     const files = await project({
       "sql/app/all.sql":
-        "GRANT INSERT ON app.counterparties, app.counterparty_contacts TO authenticated;\n",
+        "GRANT INSERT ON app.counterparties, app.counterparty_contacts TO simetra_user;\n",
     })
     const { result } = await promoted(files, withContacts())
     expect(
@@ -1033,7 +1033,7 @@ describe("promoteObject: SQL units, review round 1", () => {
   it("gates and classifies a grant on a tabular section table", async () => {
     const write = await project({
       "sql/app/contacts.sql":
-        "GRANT INSERT ON app.counterparty_contacts TO authenticated;\n",
+        "GRANT INSERT ON app.counterparty_contacts TO simetra_user;\n",
     })
     const refused = await promoted(write, withContacts())
     expect(
@@ -1044,7 +1044,7 @@ describe("promoteObject: SQL units, review round 1", () => {
 
     const read = await project({
       "sql/app/contacts.sql":
-        "GRANT SELECT ON app.counterparty_contacts TO authenticated;\n",
+        "GRANT SELECT ON app.counterparty_contacts TO simetra_user;\n",
     })
     const [grant] = await identities(read, "sql/app/contacts.sql")
     const unclassified = await promoted(read, withContacts())

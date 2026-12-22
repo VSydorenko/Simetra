@@ -256,7 +256,9 @@ export function kitchenSink(): Map<string, string> {
         name: "user",
         physicalName: "user_id",
         title: text("user"),
-        root: { external: { schema: "auth", table: "users", column: "id" } },
+        root: {
+          external: { schema: "better_auth", table: "user", column: "id" },
+        },
         setFunction: { schema: "public", name: "user_ids" },
         onRootDelete: "restrict",
       },
@@ -833,7 +835,7 @@ export function kitchenSink(): Map<string, string> {
         name: "ledger_user_fk",
         columns: ["userId"],
         references: {
-          external: { schema: "auth", table: "users", columns: ["id"] },
+          external: { schema: "better_auth", table: "user", columns: ["id"] },
         },
         onDelete: "setNull",
         onUpdate: "noAction",
@@ -1009,7 +1011,7 @@ export function kitchenSink(): Map<string, string> {
         name: "crew_user_root_fk",
         columns: ["userRoot"],
         references: {
-          external: { schema: "auth", table: "users", columns: ["id"] },
+          external: { schema: "better_auth", table: "user", columns: ["id"] },
         },
       },
     ],

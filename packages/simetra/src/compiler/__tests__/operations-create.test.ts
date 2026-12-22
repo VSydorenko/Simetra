@@ -274,7 +274,7 @@ describe("addElement", () => {
         element: {
           name: "team",
           root: {
-            external: { schema: "auth", table: "teams", column: "id" },
+            external: { schema: "better_auth", table: "teams", column: "id" },
           },
           setFunction: { name: "accessible_user_ids" },
         },

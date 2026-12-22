@@ -1056,7 +1056,11 @@ describe("stage 3: physical snapshot", () => {
             name: "profile_user_fk",
             columns: ["userId"],
             references: {
-              external: { schema: "auth", table: "users", columns: ["id"] },
+              external: {
+                schema: "better_auth",
+                table: "user",
+                columns: ["id"],
+              },
             },
             onDelete: "cascade",
           },
@@ -1111,7 +1115,7 @@ describe("stage 3: physical snapshot", () => {
       {
         name: "profile_user_fk",
         columns: ["user_id"],
-        references: { schema: "auth", table: "users", columns: ["id"] },
+        references: { schema: "better_auth", table: "user", columns: ["id"] },
         onDelete: "cascade",
         onUpdate: "noAction",
         deferrable: "no",

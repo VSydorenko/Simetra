@@ -438,7 +438,7 @@ describe("declareFunction: other records and verbatim grants", () => {
   })
 
   const REVOKE_GRANT =
-    "REVOKE EXECUTE ON FUNCTION public.f(uuid) FROM PUBLIC;\nGRANT EXECUTE ON FUNCTION public.f(uuid) TO authenticated;\n"
+    "REVOKE EXECUTE ON FUNCTION public.f(uuid) FROM PUBLIC;\nGRANT EXECUTE ON FUNCTION public.f(uuid) TO simetra_user;\n"
 
   // Мутація: крок вирізу грантів у `declareFunction` прибрано.
   it("cuts the verbatim grants of the target, then fix has nothing to do", async () => {

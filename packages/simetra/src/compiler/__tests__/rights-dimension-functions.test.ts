@@ -134,10 +134,10 @@ describe("access dimension value function", () => {
     // Функція провайдера, названа лише для виразів, голові не довірена; сама
     // схема, якої немає в моделі, відхиляється ще тілом (виконання тексту SQL).
     const unknown = await errors(
-      fn("region_ids", CLOSED, "SELECT extensions.uuid_generate_v4()")
+      fn("region_ids", CLOSED, "SELECT extensions.soundex('a')::uuid")
     )
     expect(heads(unknown)).toEqual([
-      head("call", "extensions.uuid_generate_v4", "public.region_ids"),
+      head("call", "extensions.soundex", "public.region_ids"),
     ])
   })
 

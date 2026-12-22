@@ -592,7 +592,7 @@ describe("stage 5: scope set functions", () => {
           create(
             "org_ids()",
             undefined,
-            "WITH mine AS (SELECT m.id FROM public.org_member m WHERE m.id = auth.uid()) SELECT id FROM mine"
+            "WITH mine AS (SELECT m.id FROM public.org_member m WHERE m.id = simetra.current_user_id()) SELECT id FROM mine"
           ) + good("user_ids"),
       })
     )

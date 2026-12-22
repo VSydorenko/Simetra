@@ -287,7 +287,7 @@ describe("buildPostingUnits: triggers and grants", () => {
         .map((u) => u.sql)
         .sort()
     ).toEqual(
-      executeGrants("public.task_simetra_posted()", [], "supabase").sort()
+      executeGrants("public.task_simetra_posted()", [], "postgres").sort()
     )
   })
 

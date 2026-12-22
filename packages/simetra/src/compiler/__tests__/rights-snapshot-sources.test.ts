@@ -547,7 +547,7 @@ describe("actor snapshot sources", () => {
  * виняток — прийняте членство `public.membership`.
  */
 describe("snapshot exempt writers", () => {
-  const API = PROVIDER_API_ROLES.supabase
+  const API = PROVIDER_API_ROLES.postgres
   const WRITER_FILE = "sql/public/writer.sql"
   const writers = async (sql: string) => {
     const files = adoptedSourcesDomain()

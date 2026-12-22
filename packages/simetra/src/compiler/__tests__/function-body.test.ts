@@ -93,7 +93,7 @@ const FORBIDDEN: readonly [string, string][] = [
     "CreateStmt",
   ],
   ["DROP TABLE public.task_notes", "DropStmt"],
-  ["GRANT SELECT ON public.task_notes TO anon", "GrantStmt"],
+  ["GRANT SELECT ON public.task_notes TO simetra_anon", "GrantStmt"],
   ["COPY public.task_notes TO STDOUT", "CopyStmt"],
   ["REFRESH MATERIALIZED VIEW other.mv", "RefreshMatViewStmt"],
   // Ім'я без схеми Postgres розв'яже за шляхом сесії, а не за моделлю.
@@ -249,7 +249,7 @@ describe("sql.function-body-statement: the body is an allowlist (спека пр
   // захищені налаштування й далі судить `commandContextWrite`. Локальна форма —
   // щоб судження локальності (`sql.function-body-session-setting`) не змішувалось.
   it.each([
-    ["SET LOCAL ROLE postgres", "role"],
+    ["SET LOCAL ROLE simetra_owner", "role"],
     ["SET LOCAL SESSION AUTHORIZATION postgres", "session_authorization"],
   ])("%s is judged by the command context", async (sql, setting) => {
     const closed = await compile(
@@ -613,10 +613,10 @@ describe("sql.function-body-statement: a call that executes SQL text (спека
   })
 
   it.each(PLACES)(
-    "a listed provider function and a pinned search_path in %s → no error; an unqualified model function → dynamicText",
+    "a platform read function and a pinned search_path in %s → no error; an unqualified model function → dynamicText",
     async (file) => {
       const accepted = [
-        plpgsql("PERFORM auth.uid()"),
+        plpgsql("PERFORM simetra.current_user_id()"),
         plpgsql("PERFORM unknown_exec('SELECT 1')", "SET search_path = ''"),
       ]
       for (const sql of accepted) {
@@ -743,11 +743,15 @@ describe("a body outside the allowlist is never debt", () => {
   })
 
   it("a listed function writing the provider's identity table is a kind-table error", async () => {
-    // Тригери платформи переносять запис у `auth.users` в «Користувачі» й
+    // Тригери платформи переносять запис у `better_auth.user` в «Користувачі» й
     // ідентичності (спека прав §6.1): для Правила 1 це таблиця виду.
     const result = await compile(
       files(
-        { [EXTRA]: plpgsql("UPDATE auth.users SET email = NULL WHERE false") },
+        {
+          [EXTRA]: plpgsql(
+            'UPDATE better_auth."user" SET email = NULL WHERE false'
+          ),
+        },
         ["function:public.f()"]
       )
     )
@@ -895,7 +899,7 @@ describe("sql.function-body-statement: forms the target denylist judged before (
     {
       name: "CREATE POLICY in a plpgsql body",
       sql: closedFn(
-        "CREATE POLICY p ON public.task FOR SELECT TO authenticated USING (true)"
+        "CREATE POLICY p ON public.task FOR SELECT TO simetra_user USING (true)"
       ),
       statement: "CreatePolicyStmt",
     },
@@ -911,7 +915,7 @@ describe("sql.function-body-statement: forms the target denylist judged before (
     },
     {
       name: "GRANT",
-      sql: closedFn("GRANT INSERT ON public.task TO authenticated"),
+      sql: closedFn("GRANT INSERT ON public.task TO simetra_user"),
       statement: "GrantStmt",
     },
     {
@@ -933,7 +937,7 @@ describe("sql.function-body-statement: forms the target denylist judged before (
     {
       name: "VOLATILE SECURITY DEFINER SET search_path = '' creating a policy",
       sql: closedFn(
-        "CREATE POLICY p ON public.task FOR SELECT TO authenticated USING (true)",
+        "CREATE POLICY p ON public.task FOR SELECT TO simetra_user USING (true)",
         "public.f",
         "VOLATILE SECURITY DEFINER SET search_path = ''"
       ),
@@ -951,7 +955,9 @@ describe("sql.function-body-statement: forms the target denylist judged before (
     },
     {
       name: "SECURITY LABEL ON TABLE",
-      sql: closedFn("SECURITY LABEL FOR anon ON TABLE public.task IS 'x'"),
+      sql: closedFn(
+        "SECURITY LABEL FOR simetra_anon ON TABLE public.task IS 'x'"
+      ),
       statement: "SecLabelStmt",
     },
     {
@@ -969,7 +975,7 @@ describe("sql.function-body-statement: forms the target denylist judged before (
     {
       name: "GRANT … ON ALL TABLES IN SCHEMA",
       sql: closedFn(
-        "GRANT TRUNCATE ON ALL TABLES IN SCHEMA public TO authenticated"
+        "GRANT TRUNCATE ON ALL TABLES IN SCHEMA public TO simetra_user"
       ),
       statement: "GrantStmt",
     },
@@ -985,7 +991,7 @@ describe("sql.function-body-statement: forms the target denylist judged before (
     },
     {
       name: "ALTER SCHEMA … OWNER",
-      sql: closedFn("ALTER SCHEMA public OWNER TO authenticated"),
+      sql: closedFn("ALTER SCHEMA public OWNER TO simetra_user"),
       statement: "AlterOwnerStmt",
     },
     {
@@ -1003,7 +1009,7 @@ describe("sql.function-body-statement: forms the target denylist judged before (
     {
       name: "a policy on a CustomTable",
       sql: closedFn(
-        "CREATE POLICY p ON public.task_notes FOR SELECT TO authenticated USING (true)"
+        "CREATE POLICY p ON public.task_notes FOR SELECT TO simetra_user USING (true)"
       ),
       statement: "CreatePolicyStmt",
     },

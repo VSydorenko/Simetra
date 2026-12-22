@@ -685,7 +685,7 @@ describe("stage 4: integrity", () => {
         columns: ["id"],
       }
       const external = {
-        external: { schema: "auth", table: "users", columns: ["id"] },
+        external: { schema: "better_auth", table: "user", columns: ["id"] },
       }
       const refused = (field: string) => [
         [
@@ -916,7 +916,7 @@ describe("stage 4: integrity", () => {
         { field, expression: "gen_random_uuid() IS NOT NULL", expected: [] },
         {
           field,
-          expression: "extensions.uuid_generate_v4() IS NOT NULL",
+          expression: "extensions.soundex('a') IS NOT NULL",
           expected: [],
         },
         { field, expression: "amount >= 0", expected: [] },
@@ -1026,8 +1026,8 @@ describe("stage 4: integrity", () => {
               columns: ["id"],
               references: {
                 external: {
-                  schema: "auth",
-                  table: "users",
+                  schema: "better_auth",
+                  table: "user",
                   columns: ["id", "aud"],
                 },
               },
@@ -1228,7 +1228,11 @@ describe("stage 4: integrity", () => {
           {
             columns: ["id"],
             references: {
-              external: { schema: "auth", table: "users", columns: ["id"] },
+              external: {
+                schema: "better_auth",
+                table: "user",
+                columns: ["id"],
+              },
             },
           },
         ],

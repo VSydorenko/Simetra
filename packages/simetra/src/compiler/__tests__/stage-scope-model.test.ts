@@ -215,7 +215,7 @@ describe("stage 3: scope", () => {
       {
         name: "external root, cascade",
         project: withKinds({ onRootDelete: "cascade" }),
-        expected: refused("auth.users"),
+        expected: refused("better_auth.user"),
       },
       {
         name: "custom table root, cascade",
@@ -253,7 +253,7 @@ describe("stage 3: scope", () => {
       expect.objectContaining({
         name: "draft_user_id_fkey",
         columns: ["user_id"],
-        references: { schema: "auth", table: "users", columns: ["id"] },
+        references: { schema: "better_auth", table: "user", columns: ["id"] },
         onDelete: "restrict",
       }),
     ])

@@ -125,7 +125,7 @@ describe("buildHierarchyUnits", () => {
         .map((u) => u.sql)
         .sort()
     ).toEqual(
-      executeGrants("public.ticket_simetra_hierarchy()", [], "supabase").sort()
+      executeGrants("public.ticket_simetra_hierarchy()", [], "postgres").sort()
     )
   })
 
