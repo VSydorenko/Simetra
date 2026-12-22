@@ -299,6 +299,31 @@ describe("a change of a nested value after the call changes nothing in the journ
       expect(h.title()).toEqual(stored)
     }
   )
+
+  it("a refused value that cannot be read: a queued edit settles", async () => {
+    const h = await held(["a"])
+    const first = await h.flying({ notes: "n" }, { notes: "body 1" })
+    const refused = h.put({ title: throwing() }, { title: ["a"] })
+    const queued = h.put({ title: ["c"] }, { title: { a: 1 } })
+    h.wire.hold = false
+    h.wire.release()
+    expect(await first.settled).toMatchObject({ ok: true })
+    expect(await refused.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.invalid", path: "title" },
+    })
+    let answer: unknown
+    void queued.settled.then((result) => (answer = result))
+    await vi.waitFor(() =>
+      expect(answer).toMatchObject({
+        ok: false,
+        error: { code: "command.conflict" },
+      })
+    )
+    const later = h.put({ notes: "z" }, { notes: "n" })
+    expect(await later.settled).toMatchObject({ ok: true })
+    expect(h.title()).toEqual(["a"])
+  })
 })
 
 const cyclicArray = () => {
@@ -746,6 +771,31 @@ describe("a value the copy cannot carry is equal to nothing", () => {
       ])
     }
   )
+
+  // Відмовлене значення лишається викликачевим: звірка бази наступної правки
+  // читає його геттер ще раз.
+  it("a refused value that cannot be read: the next edit of the key settles", async () => {
+    const h = await opened(JSON_TITLE)
+    const version = h.fake.edit(TASK, key(1), { title: ["a"] })
+    const put = (values: object, baseValues: object) =>
+      h.writer.update(TASK, key(1), values as never, {
+        expectedVersion: version,
+        baseValues: baseValues as never,
+      })
+    expect(
+      await put({ title: throwing() }, { title: ["a"] }).settled
+    ).toMatchObject({ ok: false, error: { code: "command.invalid" } })
+    expect(
+      await put({ title: ["c"] }, { title: { a: 1 } }).settled
+    ).toMatchObject({ ok: false, error: { code: "command.conflict" } })
+    expect(
+      await put({ notes: "z" }, { notes: "body 1" }).settled
+    ).toMatchObject({ ok: true })
+    expect(h.fake.row(TASK, key(1))!.values).toMatchObject({
+      title: ["a"],
+      notes: "z",
+    })
+  })
 
   // Без чужого запису передана база `["a"]` дала б `ok`.
   it.each([{ foreign: false }, { foreign: true }])(
