@@ -1022,6 +1022,11 @@ describe("useCardDraft — перечитування і відмова стан
     expect(draftState(o.c)).toBe("failed")
     expect(button(o.c, "action.save")?.disabled).toBe(true)
     expect(button(o.c, "action.retry")).toBeUndefined()
+    // Мутації в журналі немає, тож відмову знімає лише сама чернетка.
+    click(o.c, "action.cancel")
+    expect(draftState(o.c)).toBe("idle")
+    expect(o.c.querySelector("[data-save-error]")).toBeNull()
+    expect(slot(o.c, "title").textContent).not.toContain("mine")
   })
 })
 
