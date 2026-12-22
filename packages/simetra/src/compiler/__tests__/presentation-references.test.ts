@@ -754,11 +754,19 @@ describe("references of the interface kinds to objects", () => {
           { object: { kind: "Catalog", name: "Party" }, keyAttribute },
         ],
       })
+    const target = party(undefined, {
+      attributes: [
+        attribute("lead", {
+          type: "Ref",
+          ref: { kind: "Catalog", name: "Party" },
+        }),
+      ],
+    })
+    expect(await errorsOf({ [PARTY]: target, [PANEL]: query("lead") })).toEqual(
+      []
+    )
     expect(
-      await errorsOf({ [PARTY]: party(undefined), [PANEL]: query("title") })
-    ).toEqual([])
-    expect(
-      await errorsOf({ [PARTY]: party(undefined), [PANEL]: query("ghost") })
+      await errorsOf({ [PARTY]: target, [PANEL]: query("ghost") })
     ).toEqual([`reference.unresolved ${PANEL} /readQueries/0/keyAttribute`])
   })
 

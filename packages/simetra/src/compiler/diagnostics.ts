@@ -110,6 +110,7 @@ export const COMPILER_RULES = [
   "interface.condition-value",
   "interface.sort-field",
   "interface.group-field",
+  "interface.query-key-attribute",
   "customTable.column-unknown",
   "customTable.index-derived-column",
   "posting.field-unknown",

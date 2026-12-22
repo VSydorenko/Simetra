@@ -14,6 +14,7 @@ import { diagnostic, type Diagnostic } from "../diagnostics"
 import { objectTarget } from "../reference-targets"
 import { customActionsOf } from "../rights/facts"
 import { objectCommands, standardCommands } from "./commands"
+import { componentDiagnostics } from "./component-checks"
 import { conditionDiagnostics } from "./condition-checks"
 import { interfaceDeclarationsOf } from "./declarations"
 import { formDiagnostics, relatedListDiagnostics } from "./form-checks"
@@ -218,6 +219,9 @@ export function interfaceDiagnostics(
         ...conditionDiagnostics(object, entry),
       ]
     }),
+    ...interfaceDeclarationsOf(model.objects, "component").flatMap((object) =>
+      componentDiagnostics(model, object)
+    ),
     ...interfaceDeclarationsOf(model.objects, "subsystem").flatMap((object) =>
       subsystemDiagnostics(model, object, entries)
     ),

@@ -779,6 +779,36 @@ describe("messages catalog", () => {
         uk: { message: ["не його типу"], hint: ['"op": "isNull"'] },
       },
       {
+        code: "interface.query-key-attribute",
+        params: {
+          kind: "Catalog",
+          object: "Deal",
+          attribute: "note",
+          type: "Text",
+          attributes: "owner, party",
+        },
+        en: {
+          message: ['"note" (Text) of Catalog "Deal"', "holds no record key"],
+          hint: ["Name one of: owner, party"],
+        },
+        uk: {
+          message: ['"note" (Text) Catalog "Deal"', "ключа запису не несе"],
+          hint: ["Назвіть один з: owner, party"],
+        },
+      },
+      {
+        code: "interface.query-key-attribute",
+        params: {
+          kind: "Catalog",
+          object: "Deal",
+          attribute: "note",
+          type: "Text",
+          attributes: "",
+        },
+        en: { message: ['"note"'], hint: ["has none: remove the query"] },
+        uk: { message: ['"note"'], hint: ["немає: приберіть запит"] },
+      },
+      {
         code: "interface.sort-field",
         params: {
           ...{

@@ -2594,6 +2594,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: `Список групується лише за реквізитом, що завантажується одразу й порівнюється в умові через "eq"; ключ і версія не групуються. Приберіть "groupBy" або назвіть інший реквізит.`,
     },
   },
+  "interface.query-key-attribute": {
+    en: (p) =>
+      `The read query of the component puts the key of the current record into "${p.attribute}" (${p.type}) of ${p.kind} "${p.object}", which holds no record key`,
+    uk: (p) =>
+      `Запит читання компонента підставляє ключ поточного запису в "${p.attribute}" (${p.type}) ${p.kind} "${p.object}", а він ключа запису не несе`,
+    hint: {
+      en: (p) =>
+        `keyAttribute names a reference to one object: a single Ref attribute, a standard reference field (owner, parent) or, in a custom table, a uuid column. ${p.attributes ? `Name one of: ${p.attributes}.` : `${p.kind} "${p.object}" has none: remove the query or add such an attribute.`}`,
+      uk: (p) =>
+        `keyAttribute називає посилання на один об'єкт: одиночний реквізит Ref, стандартне поле-посилання (власник, батько) або в прийнятій таблиці — колонку uuid. ${p.attributes ? `Назвіть один з: ${p.attributes}.` : `У ${p.kind} "${p.object}" таких немає: приберіть запит або додайте такий реквізит.`}`,
+    },
+  },
   "form.element-duplicate": {
     en: (p) =>
       p.element === "table"
