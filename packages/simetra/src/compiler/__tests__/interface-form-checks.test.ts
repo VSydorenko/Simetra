@@ -388,11 +388,25 @@ describe("required attributes of a declared form", () => {
     ["without a field", {}, [], ["form.required-missing reason posting"]],
     ["with a field", {}, [field("reason")], []],
     ["with filledByCode", { filledByCode: true }, [], []],
+    [
+      "with a fill",
+      { type: "DateTime", defaultValue: { fill: "now" } },
+      [],
+      [],
+    ],
+    ["with a literal default", { defaultValue: 5 }, [], []],
+    [
+      "with an empty value",
+      { type: "Json", defaultValue: { empty: "object" } },
+      [],
+      [],
+    ],
   ])(
     "an attribute required on posting, %s",
     async (_case, flags, elements, expected) => {
       const reason = attribute("reason", {
         id: uuid(41),
+        type: "Integer",
         required: true,
         ...flags,
       })

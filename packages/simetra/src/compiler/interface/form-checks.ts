@@ -44,15 +44,16 @@ function missingRequired(
   )?.column
   return entry.attributes.flatMap((attribute): Diagnostic[] => {
     const { id, name, column } = attribute
+    const declared = id === undefined ? undefined : elements.get(id)
     if (
       !(attribute.required || attribute.requiredOnPost) ||
-      !attribute.insert ||
-      attribute.defaultValue !== undefined ||
-      attribute.service === true ||
+      // За оголошенням: заповнення `fill` каталог рантайму не несе.
+      declared?.defaultValue !== undefined ||
       column === numbered ||
+      // Носій скоупу — не елемент моделі: його веде платформа.
       id === undefined ||
       shown.has(id) ||
-      elements.get(id)?.filledByCode === true
+      declared?.filledByCode === true
     ) {
       return []
     }
