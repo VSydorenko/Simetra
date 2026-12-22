@@ -267,7 +267,6 @@ const presentation = {
 export function interfaceProject(): Map<string, string> {
   return metaFiles({
     "project.meta.json": project({
-      database: { provider: "postgres" },
       interface: { handlers: ["print"], listViews: ["board"], pages: ["home"] },
     }),
     // Без ролі команд об'єктів немає, а з ними й записів каталогу.

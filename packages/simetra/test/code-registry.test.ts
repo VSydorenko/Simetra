@@ -21,7 +21,6 @@ const DIR = fileURLToPath(new URL("./__virtual__/", import.meta.url))
 async function namesFile(declared: boolean): Promise<string> {
   const entries: Record<string, unknown> = {
     "project.meta.json": project({
-      database: { provider: "postgres" },
       ...(declared && {
         interface: {
           handlers: ["print", "approve"],

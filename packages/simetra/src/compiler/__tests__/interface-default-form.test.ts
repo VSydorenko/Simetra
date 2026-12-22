@@ -10,7 +10,6 @@ import { objectEntity } from "../entity-fields"
 import { defaultForm } from "../interface/default-form"
 import { relatedLists } from "../interface/related-lists"
 import {
-  PROJECT_FILE,
   adminRoles,
   catalog,
   commandCoreLayer,
@@ -28,44 +27,38 @@ const HIDDEN = uuid(9952)
 
 /** Ієрархія з самопосиланням і довідники з одним та кількома власниками. */
 const files = () =>
-  policyDomain(
-    { [PROJECT_FILE]: { database: { provider: "postgres" } } },
-    writeRoles(),
-    adminRoles(),
-    commandCoreLayer(),
-    {
-      "catalogs/Folder/Folder.meta.json": catalog(FOLDER, "Folder", "folder", {
-        hierarchyType: "FoldersAndItems",
-        attributes: [
-          refAttribute(9951, "related", "related_id", ref("Folder")),
-          {
-            ...refAttribute(9952, "hidden", "hidden_id", ref("Region")),
-            offerToUser: false,
-          },
-        ],
-      }),
-      "catalogs/Contract/Contract.meta.json": catalog(
-        uuid(9960),
-        "Contract",
-        "contract",
-        { owners: [ref("Project")] }
-      ),
-      "catalogs/Note/Note.meta.json": catalog(uuid(9970), "Note", "note", {
-        owners: [ref("Project"), ref("Region")],
-      }),
-      // Схема повтору цілі не забороняє.
-      "catalogs/Twice/Twice.meta.json": catalog(uuid(9980), "Twice", "twice", {
-        owners: [ref("Region"), ref("Region")],
-        attributes: [
-          attribute("about", {
-            id: uuid(9981),
-            type: "Ref",
-            allowedTypes: [ref("Project"), ref("Region"), ref("Project")],
-          }),
-        ],
-      }),
-    }
-  )
+  policyDomain(writeRoles(), adminRoles(), commandCoreLayer(), {
+    "catalogs/Folder/Folder.meta.json": catalog(FOLDER, "Folder", "folder", {
+      hierarchyType: "FoldersAndItems",
+      attributes: [
+        refAttribute(9951, "related", "related_id", ref("Folder")),
+        {
+          ...refAttribute(9952, "hidden", "hidden_id", ref("Region")),
+          offerToUser: false,
+        },
+      ],
+    }),
+    "catalogs/Contract/Contract.meta.json": catalog(
+      uuid(9960),
+      "Contract",
+      "contract",
+      { owners: [ref("Project")] }
+    ),
+    "catalogs/Note/Note.meta.json": catalog(uuid(9970), "Note", "note", {
+      owners: [ref("Project"), ref("Region")],
+    }),
+    // Схема повтору цілі не забороняє.
+    "catalogs/Twice/Twice.meta.json": catalog(uuid(9980), "Twice", "twice", {
+      owners: [ref("Region"), ref("Region")],
+      attributes: [
+        attribute("about", {
+          id: uuid(9981),
+          type: "Ref",
+          allowedTypes: [ref("Project"), ref("Region"), ref("Project")],
+        }),
+      ],
+    }),
+  })
 
 interface Built {
   model: CompiledModel

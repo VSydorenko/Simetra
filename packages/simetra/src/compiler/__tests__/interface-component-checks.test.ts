@@ -17,7 +17,7 @@ const TONE = { kind: "Enumeration", name: "Tone" }
 const PARTY = { kind: "Catalog", name: "Party" }
 
 const base = {
-  "project.meta.json": project({ database: { provider: "postgres" } }),
+  "project.meta.json": project(),
   "catalogs/Party/Party.meta.json": catalog("Party"),
   "enumerations/Tone/Tone.meta.json": {
     id: uuid(1),

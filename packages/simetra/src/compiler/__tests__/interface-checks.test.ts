@@ -46,7 +46,6 @@ function compiled(
     policyDomain(
       {
         [PROJECT_FILE]: {
-          database: { provider: "postgres" },
           interface: {
             handlers: ["print"],
             listViews: ["board"],
@@ -132,7 +131,6 @@ describe("standard commands of a document without movements", () => {
     const result = await compileRights(
       policyDomain(
         {
-          [PROJECT_FILE]: { database: { provider: "postgres" } },
           [TASK_FILE]: {
             presentation: {
               commands: [

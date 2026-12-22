@@ -9,7 +9,6 @@ async function emit(
   const result = await compile(
     metaFiles({
       "project.meta.json": project({
-        database: { provider: "postgres" },
         ...declared,
       }),
       ...objects,

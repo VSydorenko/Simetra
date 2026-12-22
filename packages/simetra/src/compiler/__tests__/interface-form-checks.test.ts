@@ -5,7 +5,6 @@ import type { RuntimeObject } from "simetra/model"
 // Внутрішній шов компілятора: з `simetra/compiler` навмисно не експортується.
 import { formDiagnostics } from "../interface/form-checks"
 import {
-  PROJECT_FILE,
   commandCoreLayer,
   compileRights,
   policyDomain,
@@ -40,7 +39,7 @@ const party = (presentation: unknown) =>
 
 const files = (entries: Record<string, unknown>) =>
   metaFiles({
-    "project.meta.json": project({ database: { provider: "postgres" } }),
+    "project.meta.json": project(),
     ...entries,
   })
 
@@ -284,7 +283,6 @@ describe("related lists of a form", () => {
     }
     return policyDomain(
       {
-        [PROJECT_FILE]: { database: { provider: "postgres" } },
         [CARD]: catalog("Card", {
           id: uuid(51),
           scope: "none",
@@ -385,7 +383,6 @@ describe("required attributes of a declared form", () => {
   ) => {
     const base = policyDomain(
       {
-        [PROJECT_FILE]: { database: { provider: "postgres" } },
         [CARD]: card([]),
         [SCAN]: catalog("Scan", {
           id: uuid(30),

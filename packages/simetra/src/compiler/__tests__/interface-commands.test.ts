@@ -92,7 +92,6 @@ const declarationFiles = () =>
   policyDomain(
     {
       [PROJECT_FILE]: {
-        database: { provider: "postgres" },
         interface: { handlers: ["print"] },
       },
       [REGION_FILE]: {
@@ -112,7 +111,6 @@ let plain: Compiled
 beforeAll(async () => {
   const withMovements = await compileRights(
     policyDomain(
-      { [PROJECT_FILE]: { database: { provider: "postgres" } } },
       writeRoles(),
       adminRoles(),
       commandCoreLayer(),
