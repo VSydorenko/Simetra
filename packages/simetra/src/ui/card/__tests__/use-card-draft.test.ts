@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react"
 import { createElement, type ReactNode } from "react"
 import { afterEach, describe, expect, it } from "vitest"
+import { writerOf, type DataWriter } from "simetra/data"
 import {
   DataRuntimeProvider,
   useRow,
@@ -56,7 +57,7 @@ async function opened() {
     made.wire.calls.flatMap(({ request }) =>
       request.type === "run" ? [request.operation] : []
     )
-  return { draft: result, rerender, sent, wire: made.wire }
+  return { draft: result, rerender, sent, wire: made.wire, fake }
 }
 
 describe("useCardDraft — сховище чернетки", () => {
@@ -235,5 +236,80 @@ describe("useCardDraft — сховище чернетки", () => {
     expect(o.draft.current.canSave).toBe(false)
     await acted(() => o.draft.current.save())
     expect(o.sent()).toEqual([])
+  })
+
+  // Чернетка чиста й показує мутацію рядка (картку перемонтовано): її повтор —
+  // не спроба цієї чернетки, тож ні бази, ні стану нової правки не дає.
+  describe("«Повторити» мутації рядка, якої чернетка не слала", () => {
+    /** Відмова мутації рядка, чужа зміна `title`, повтор у дорозі й правка. */
+    async function retried(
+      options: (shown: {
+        version: number
+        values: Readonly<Record<string, unknown>>
+      }) => Parameters<DataWriter["update"]>[3]
+    ) {
+      const o = await opened()
+      const before = o.draft.current.shown!
+      expect(before.values).toMatchObject({ title: "t1" })
+      o.wire.replies.push(
+        failedWrite({ code: "command.busy", fate: "not_applied" })
+      )
+      await acted(() => {
+        writerOf(runtime!).update(TASK, K, { notes: "row" }, options(before))
+      })
+      expect(o.draft.current).toMatchObject({
+        state: "failed",
+        canRetry: true,
+        edited: new Set(),
+      })
+      o.fake.edit(TASK, K, { title: "theirs" })
+      o.wire.hold = true
+      await acted(() => o.draft.current.retry())
+      expect(o.sent()).toHaveLength(2)
+      expect(o.draft.current.state).toBe("saving")
+      act(() => o.draft.current.setValue("title", "mine"))
+      o.wire.hold = false
+      await acted(() => o.wire.release())
+      return o
+    }
+    const title = (o: Awaited<ReturnType<typeof opened>>) =>
+      o.fake.row(TASK, K)!.values.title
+
+    it("повтор успішний — база правки не рухається, save дає conflict, чужий title цілий", async () => {
+      const o = await retried(({ version, values }) => ({
+        expectedVersion: version,
+        baseValues: { notes: values.notes },
+      }))
+      expect(o.fake.row(TASK, K)!.values).toMatchObject({ notes: "row" })
+      expect(o.draft.current).toMatchObject({ state: "idle", canSave: true })
+      await acted(() => o.draft.current.save())
+      expect(o.draft.current.state).toBe("conflict")
+      expect(title(o)).toBe("theirs")
+    })
+
+    it("повтор дістав conflict — правка лишається idle, зберігається й скасовується", async () => {
+      const o = await retried(({ version }) => ({
+        expectedVersion: version,
+      }))
+      // Повтор справді дістав відмову: її тримає рядок, а не чернетка.
+      expect(o.draft.current.shown).toMatchObject({
+        mutation: { state: "conflict" },
+      })
+      expect(o.draft.current).toMatchObject({
+        state: "idle",
+        edited: new Set(["title"]),
+        canSave: true,
+        canCancel: true,
+      })
+      // Зберегти можна до кінця: чужу зміну видно як conflict самої правки.
+      await acted(() => o.draft.current.save())
+      expect(o.draft.current).toMatchObject({
+        state: "conflict",
+        canOverwrite: true,
+      })
+      expect(title(o)).toBe("theirs")
+      await acted(() => o.draft.current.overwrite())
+      expect(title(o)).toBe("mine")
+    })
   })
 })

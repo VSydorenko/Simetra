@@ -177,9 +177,13 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const retry = useCallback(() => {
     const { canRetry, actions } = now()
     if (!canRetry) return
+    // Без власної спроби повторюється мутація рядка з журналу. Правок цієї
+    // чернетки вона не несе: взята за власну, її успіх перевів би базу нової
+    // правки через чужу зміну, а її `conflict` став би станом цієї правки.
+    const ownAttempt = held.current !== undefined
     // Повтор несе старі значення, тож і послана ревізія лишається старою.
     const next = actions.retry?.()
-    if (next !== undefined) track(next)
+    if (ownAttempt && next !== undefined) track(next)
   }, [now, track])
 
   const cancel = useCallback(() => {
