@@ -162,7 +162,8 @@ export interface DataRuntimeOptions {
    */
   onSessionChanged?: () => void
   /**
-   * Called once per object, on its transition to stale (its kernel differs
+   * Called once per object or register with its name `"<kind>.<name>"`, on its
+   * transition to stale (its kernel, or the read form of the register, differs
    * from the server's or a part of a read or write is refused
    * `command.stale-client`; `docs/architecture/client-data.md` «Звірка
    * сумісності й контракт сесії»). It only offers a reload: the runtime never
@@ -517,33 +518,38 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     if (isSessionChanged(error)) sessionChanged(error)
     else {
       seen()
-      staleRead(request, error)
+      // UUID поза каталогом клієнта нічого не називає (`errorFromWire` його
+      // відкинув): судять частини запиту, як і без UUID.
+      if (request.type === "read" && error.code === "command.stale-client")
+        markRefused(
+          request.items,
+          error.object === undefined ? undefined : response.error.object
+        )
     }
     throw new CommandFailure(error)
   }
 
-  // Відмова всього `read` — `stale-client` (запит старого розгортання, ядро
-  // даних «Звірка сумісності й контракт сесії»): об'єкт відмови, а без нього —
-  // кожен об'єкт частин запиту. Викликається лише після перевірки закриття, як
-  // і `staleParts`.
-  const staleRead = (request: RuntimeRequest, error: CommandError) => {
-    if (request.type !== "read" || error.code !== "command.stale-client") return
-    if (error.object !== undefined) {
-      core.staleClient(`${error.object.kind}.${error.object.name}`)
-      return
+  // Кого позначає відмова `stale-client` частини чи всього `read` (ядро даних
+  // «Звірка сумісності й контракт сесії»): названого у відмові, а без нього —
+  // об'єкт чи регістр кожної частини `items`. Викликається лише після перевірки
+  // закриття.
+  const markRefused = (items: readonly unknown[], refused: unknown) => {
+    const names = new Set<string>()
+    for (const item of items) {
+      const query = (
+        item as { query?: { object?: unknown; register?: unknown } } | undefined
+      )?.query
+      const id = refused ?? query?.object ?? query?.register
+      const target =
+        typeof id === "string" ? index.targetById.get(id) : undefined
+      if (target !== undefined) names.add(target.name)
     }
-    const objects = new Set<string>()
-    for (const part of request.items) {
-      const id = (part as { query?: { object?: unknown } }).query?.object
-      const entry = typeof id === "string" ? index.byId.get(id) : undefined
-      if (entry !== undefined) objects.add(`${entry.kind}.${entry.name}`)
-    }
-    for (const object of objects) core.staleClient(object)
+    for (const name of names) core.staleClient(name)
   }
 
   // Відмова частини `read` — `stale-client`, хоч би яка причина (колонка поза
   // переліком, невідомий об'єкт, інший kernelHash): сервер причини не несе, тож
-  // ядро ставить липку позначку об'єкта (ядро даних «Звірка сумісності й
+  // ядро ставить липку позначку об'єкта чи регістра (ядро даних «Звірка сумісності й
   // контракт сесії»). Викликається лише після перевірки закриття.
   const staleParts = (request: RuntimeRequest, value: unknown) => {
     if (request.type !== "read" || typeof value !== "object" || value === null)
@@ -557,11 +563,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
         (error as { code?: unknown } | null)?.code !== "command.stale-client"
       )
         return
-      const part = request.items[slot] as
-        { query?: { object?: unknown } } | undefined
-      const id = (error as { object?: unknown }).object ?? part?.query?.object
-      const entry = typeof id === "string" ? index.byId.get(id) : undefined
-      if (entry !== undefined) core.staleClient(`${entry.kind}.${entry.name}`)
+      markRefused([request.items[slot]], (error as { object?: unknown }).object)
     })
   }
 

@@ -64,15 +64,37 @@ import {
  */
 
 /**
+ * Те спільне, що читач за UUID чи назвою бере і в об'єкта, і в регістра, щоб
+ * не розгалужуватись «об'єкт, інакше регістр». Реквізитів і ключа немає, тож
+ * там, де чекають {@link CatalogEntry}, запис не годиться за типом.
+ */
+interface CatalogTarget {
+  readonly id: string
+  readonly ref: MetadataRef
+  /** `<kind>.<name>`. */
+  readonly name: string
+  readonly kindLabel: string
+  readonly scopeKind: string | undefined
+  readonly signal: boolean
+  readonly publicRead: CatalogEntry["publicRead"]
+  readonly section: "objects" | "registers"
+  /** Хеш, який звіряє частина `version`. */
+  readonly versionHash: string
+}
+
+/**
  * Catalog entries by UUID and by `{ kind, name }`; registers (the `registers`
  * section) are indexed apart: a register is read, never written, so no
- * object path takes one by mistake.
+ * object path takes one by mistake. `targetById` and `targetByName` cover
+ * both sections.
  */
 export interface CatalogIndex {
   readonly byId: ReadonlyMap<string, CatalogEntry>
   readonly byRef: ReadonlyMap<string, CatalogEntry>
   readonly registerById: ReadonlyMap<string, CatalogEntryRegister>
   readonly registerByRef: ReadonlyMap<string, CatalogEntryRegister>
+  readonly targetById: ReadonlyMap<string, CatalogTarget>
+  readonly targetByName: ReadonlyMap<string, CatalogTarget>
 }
 
 // Вид — закритий перелік без крапки, тож ключ однозначний.
@@ -80,13 +102,60 @@ const refKey = (ref: MetadataRef) => `${ref.kind}.${ref.name}`
 
 /**
  * Indexes catalog entries (runtime or client) and, when the catalog has the
- * section, its registers for the mapping functions.
+ * section, its registers for the mapping functions. Throws
+ * `catalog.duplicate-target` when two of them share a UUID or a name.
  */
 export function catalogIndex(
   objects: readonly CatalogEntry[],
   registers: readonly CatalogEntryRegister[] = []
 ): CatalogIndex {
+  const targetById = new Map<string, CatalogTarget>()
+  const targetByName = new Map<string, CatalogTarget>()
+  const add = (
+    entry: CatalogEntry | CatalogEntryRegister,
+    own: Pick<
+      CatalogTarget,
+      "scopeKind" | "signal" | "publicRead" | "section" | "versionHash"
+    >
+  ) => {
+    const { id, kind, name, kindLabel } = entry
+    // Той самий об'єкт іде в кожну відмову споживачу: запис у нього зіпсував би
+    // індекс.
+    const ref = Object.freeze({ kind, name })
+    const target = { id, ref, name: refKey(ref), kindLabel, ...own }
+    const taken = targetById.get(id) ?? targetByName.get(target.name)
+    if (taken !== undefined) {
+      throw new Error(
+        `catalog.duplicate-target: "${target.name}" (${id}) clashes with "${taken.name}" (${taken.id}). Every object and register has its own UUID and <kind>.<name>: give one of the entries another id or name.`
+      )
+    }
+    targetById.set(id, target)
+    targetByName.set(target.name, target)
+  }
+  for (const o of objects) {
+    add(o, {
+      scopeKind: o.scopeKindId,
+      signal: o.signal,
+      publicRead: o.publicRead,
+      section: "objects",
+      versionHash: o.kernelHash,
+    })
+  }
+  for (const r of registers) {
+    add(r, {
+      scopeKind: r.scopeKind,
+      // Розділ `registers` містить лише регістри з каналом
+      // (`registerChannelAccess` компілятора). Коли #1051 додасть у розділ
+      // інші, ознака має прийти з каталогу.
+      signal: true,
+      publicRead: undefined,
+      section: "registers",
+      versionHash: r.readHash,
+    })
+  }
   return {
+    targetById,
+    targetByName,
     byId: new Map(objects.map((o) => [o.id, o])),
     byRef: new Map(objects.map((o) => [refKey(o), o])),
     registerById: new Map(registers.map((r) => [r.id, r])),
@@ -557,10 +626,7 @@ export function errorToWire(
   // Регістр — не об'єкт каталогу: його шлях відносно джерела, а імена
   // колонок джерел збігаються лише частково, тож шлях лишається логічним.
   const entry =
-    object === undefined
-      ? undefined
-      : (index.byRef.get(refKey(object)) ??
-        index.registerByRef.get(refKey(object)))
+    object === undefined ? undefined : index.targetByName.get(refKey(object))
   const map = (kind: ErrorPathKind, p: string) =>
     entry === undefined ? p : pathToWire(index, entry.id, kind, p)
   return {
@@ -582,10 +648,7 @@ export function errorFromWire(
   error: WireMappedError
 ): CommandError {
   const { object, path, pathKind, attributes, shortage, ...rest } = error
-  const entry =
-    object === undefined
-      ? undefined
-      : (index.byId.get(object) ?? index.registerById.get(object))
+  const entry = object === undefined ? undefined : index.targetById.get(object)
   const map = (kind: ErrorPathKind, p: string) =>
     entry === undefined ? p : pathFromWire(index, entry.id, kind, p)
   const logical =
@@ -593,9 +656,7 @@ export function errorFromWire(
   const common = {
     ...rest,
     ...(logical === undefined ? {} : { shortage: logical }),
-    ...(entry === undefined
-      ? {}
-      : { object: { kind: entry.kind, name: entry.name } }),
+    ...(entry === undefined ? {} : { object: entry.ref }),
     ...(attributes === undefined
       ? {}
       : { attributes: attributes.map((a) => map("attribute", a)) }),
@@ -1146,9 +1207,9 @@ export function readPartToWire(
  * Maps a wire read part to its logical form (server): `known` is taken off
  * the wire query and carried beside the logical one, which never has it;
  * the query maps as {@link readQueryFromWire} maps it, register forms
- * included. `Q` — the forms the caller reads: the server passes
- * `ServerReadQuery`; the default keeps the object forms of a T4 caller,
- * which sends no register form before К6. Never throws.
+ * included. `Q` — the forms the caller reads: a caller that may meet a
+ * register form (the server; T4 sends register pages) passes
+ * `ServerReadQuery`; the default keeps the object forms. Never throws.
  */
 export function readPartFromWire<Q extends ServerReadQuery = ReadQuery>(
   index: CatalogIndex,
@@ -1383,11 +1444,19 @@ export function readResultFromWire(
       query,
       (path) => new WireDecodeError(path)
     )
+    // Рядок регістра маркером бути не може, а нестрогий декодер прийняв би
+    // частковий маркер за порожній рядок. Колонка з таким іменем — значення.
+    const markable = !columns.some(
+      (c) => c.column === KNOWN_MARKER || c.pair?.typeColumn === KNOWN_MARKER
+    )
     // Один декодер з рядком об'єкта: `BigInt` лишається `bigint`, `Numeric`
     // — рядком зі збереженим масштабом.
     const out: ReadQueryValue = {
       rows: wire.rows.map((row) => {
         if (!isPlainObject(row)) throw new WireDecodeError("row")
+        if (markable && own(row, KNOWN_MARKER)) {
+          throw new WireDecodeError(KNOWN_MARKER)
+        }
         return decodeValues(columns, row)
       }),
     }

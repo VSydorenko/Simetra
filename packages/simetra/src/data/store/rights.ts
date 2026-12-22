@@ -2,6 +2,7 @@ import {
   ZERO_UUID,
   parseTopic,
   type CatalogEntry,
+  type CatalogIndex,
   type RightsRow,
   type RightsSnapshot,
 } from "simetra/model"
@@ -20,7 +21,10 @@ export interface ReadPair {
   readonly scope: string | null
 }
 
-const readRows = (snapshot: RightsSnapshot, entry: CatalogEntry) =>
+const readRows = (
+  snapshot: RightsSnapshot,
+  entry: Pick<CatalogEntry, "kindLabel">
+) =>
   snapshot.rights.filter(
     (r: RightsRow) => r.action === "read" && r.object === entry.kindLabel
   )
@@ -260,16 +264,18 @@ export function answerOf(answer: CoreCanAnswer | undefined): CanAnswer {
  * лише свій `userId`; канал прав скоупу — пара в `scopeSets` (межа тенанта
  * виду, без умови права), глобальний (обидва нулі) — дійсний користувач;
  * змішані нулі й вид поза видами скоупу в `scopeSets` не трапляються, тож
- * `false`. Канал змін: `publicRead` скоупленого об'єкта скоупу не
- * перевіряє, як і SQL. Інакше — скоуп у межі тенанта й безрядкове право
- * `read`: рядок рівня `scope` свого скоупу (скоуплений) чи будь-який не
- * контейнерний рядок (нескоуплений, `has_right`). Лише контейнерне право
- * канал не відкриває.
+ * `false`. Канал змін об'єкта чи регістра судить одне правило: `publicRead`
+ * скоупленого об'єкта скоупу не перевіряє, як і SQL. Інакше — скоуп у межі
+ * тенанта й безрядкове право `read`: рядок рівня `scope` свого скоупу
+ * (скоуплений) чи будь-який не контейнерний рядок (нескоуплений,
+ * `has_right`). Лише контейнерне право канал не відкриває. `publicRead`
+ * регістра каталог не несе, тож без рядка `read` такий канал база відкриває,
+ * а клієнт — ні.
  */
 export function canSubscribe(
   snapshot: RightsSnapshot,
   channel: string,
-  catalog: { readonly objects: readonly CatalogEntry[] }
+  index: Pick<CatalogIndex, "targetById">
 ): boolean {
   if (snapshot.userId === null) return false
   const topic = parseTopic(channel)
@@ -282,12 +288,12 @@ export function canSubscribe(
       (s) => s.scopeKind === topic.scopeKindId && s.scope === topic.scope
     )
   }
-  const entry = catalog.objects.find((o) => o.id === topic.object)
-  if (entry === undefined || !entry.signal) return false
-  const kind = entry.scopeKindId ?? ZERO_UUID
+  const target = index.targetById.get(topic.object)
+  if (target === undefined || !target.signal) return false
+  const kind = target.scopeKind ?? ZERO_UUID
   if (topic.scopeKindId !== kind) return false
-  const scoped = entry.scopeKindId !== undefined
-  if (entry.publicRead !== undefined) {
+  const scoped = target.scopeKind !== undefined
+  if (target.publicRead !== undefined) {
     return scoped ? true : topic.scope === ZERO_UUID
   }
   const inScope = scoped
@@ -296,7 +302,7 @@ export function canSubscribe(
       )
     : topic.scope === ZERO_UUID
   if (!inScope) return false
-  return readRows(snapshot, entry).some((r) =>
+  return readRows(snapshot, target).some((r) =>
     scoped
       ? r.level === "scope" && r.scope === topic.scope
       : r.level !== "container"
