@@ -2,7 +2,6 @@ import {
   createElement,
   useCallback,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   type KeyboardEvent,
@@ -23,7 +22,7 @@ import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
 import { EmptyState } from "../primitives/empty-state"
 import { Skeleton } from "../primitives/skeleton"
-import { returnFocus } from "../return-focus"
+import { useReturnFocus } from "../return-focus"
 import { LIST_HEIGHT } from "./geometry"
 import { viewMarkers } from "../view-markers"
 import { SelectionPanel } from "./selection-panel"
@@ -97,8 +96,6 @@ export interface ListRowProps {
   onOpen(key: string): void
   /** «Remove» of a `removed` row. */
   onRemove(): void
-  /** Before a press that may take the row or its button away. */
-  onLeave?(): void
 }
 
 /** One row of {@link ListHost}; not part of the public API. */
@@ -120,10 +117,7 @@ export function ListRow(props: ListRowProps): ReactElement {
       createElement(
         Button,
         {
-          onClick: () => {
-            props.onLeave?.()
-            run()
-          },
+          onClick: run,
         },
         message(key)
       )
@@ -236,35 +230,29 @@ export function ListHost(props: ListHostProps): ReactElement {
   // знімок ядра.
   const rows = view.status === "purged" ? NO_ROWS : view.rows
 
-  // Рядок зникає після перечитування, а не від натиску, тож натиск лише
-  // запам'ятовує порядок рядків, а ціль фокусу шукається, коли рядка чи його
-  // кнопки справді вже немає.
+  // Елемент із фокусом зник: свій рядок (зникла лише його кнопка), далі
+  // наступні, далі попередні, далі сітка. Поза рядками — одразу сітка. Порядок
+  // запам'ятовується ключами: перечитування може змонтувати список наново.
   const grid = useRef<HTMLDivElement | null>(null)
-  const leaving = useRef<{
-    key: RowView["key"]
-    order: readonly RowView["key"][]
-    control: Element | null
-  } | null>(null)
-  useLayoutEffect(() => {
-    const left = leaving.current
-    if (left === null) return
-    const isGone = !rows.some((row) => row.key === left.key)
-    if (!isGone && left.control?.isConnected !== false) return
-    leaving.current = null
-    const byKey = new Map(
-      [
-        ...(grid.current?.querySelectorAll<HTMLElement>("[data-row-key]") ??
-          []),
-      ].map((slot) => [slot.getAttribute("data-row-key"), slot])
+  const onFocus = useReturnFocus((focused) => {
+    const slots = () => [
+      ...(grid.current?.querySelectorAll<HTMLElement>("[data-row-key]") ?? []),
+    ]
+    const keys = slots().map((slot) => slot.dataset.rowKey)
+    const at = keys.indexOf(
+      focused.closest<HTMLElement>("[data-row-key]")?.dataset.rowKey
     )
-    const rowOf = (key: RowView["key"]) =>
-      byKey.get(String(key))?.querySelector<HTMLElement>('[role="row"]')
-    const at = left.order.indexOf(left.key)
-    returnFocus(
-      ...left.order.slice(at).map(rowOf),
-      ...left.order.slice(0, at).reverse().map(rowOf),
-      grid.current
-    )
+    const near =
+      at === -1 ? [] : [...keys.slice(at), ...keys.slice(0, at).reverse()]
+    return () => {
+      const byKey = new Map(slots().map((slot) => [slot.dataset.rowKey, slot]))
+      return [
+        ...near.map((key) =>
+          byKey.get(key)?.querySelector<HTMLElement>('[role="row"]')
+        ),
+        grid.current,
+      ]
+    }
   })
 
   // Порожньо — лише коли вибірку прочитано й рядків у ній немає. Судить стан
@@ -314,13 +302,6 @@ export function ListHost(props: ListHostProps): ReactElement {
                 catalog,
                 onOpen: openCard,
                 onRemove: view.refresh,
-                onLeave: () => {
-                  leaving.current = {
-                    key: row.key,
-                    order: rows.map((r) => r.key),
-                    control: document.activeElement,
-                  }
-                },
               }),
           })
   return createElement(
@@ -329,6 +310,7 @@ export function ListHost(props: ListHostProps): ReactElement {
       "data-region": "list",
       "data-object": object,
       className: "simetra-list",
+      onFocus,
       ...viewMarkers(view.status, rows),
     },
     createElement(

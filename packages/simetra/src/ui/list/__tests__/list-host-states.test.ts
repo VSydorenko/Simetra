@@ -329,7 +329,7 @@ describe("ввічливий регіон", () => {
   })
 })
 
-describe("фокус після «Прибрати»", () => {
+describe("фокус, чий елемент зник", () => {
   it.each([
     ["середній → наступний", 3, [2], 2, 3],
     ["останній → попередній", 3, [3], 3, 2],
@@ -350,6 +350,34 @@ describe("фокус після «Прибрати»", () => {
     expect(document.activeElement).toBe(
       target === undefined ? o.grid : o.row(target)
     )
+  })
+
+  it("зникла кнопка панелі «Повторити» — фокус на сітці", async () => {
+    const o = await open()
+    o.show({ status: "error", error: { code: "command.unavailable" } })
+    const retry = [
+      ...o.c.querySelectorAll<HTMLElement>("[data-region=panel] button"),
+    ].find((b) => b.textContent === en["action.retry"])!
+    retry.focus()
+    o.show({ status: "refreshing" })
+    expect(retry.isConnected).toBe(false)
+    expect(document.activeElement).toBe(o.grid)
+  })
+
+  it("невдале оновлення, фокус пішов, рядок зник згодом — нічого не рухається", async () => {
+    const o = await open()
+    await act(() => o.events.rowRemoved(TASK, key(2)))
+    o.fake.hold = () => true
+    o.press(2, en["action.remove"])
+    await flush()
+    act(() => o.fake.take().fail("command.forbidden"))
+    await flush()
+    // Рядок і фокус стоять: оновлення не вдалось.
+    expect(o.slot(2)!.contains(document.activeElement)).toBe(true)
+    act(() => (document.activeElement as HTMLElement).blur())
+    o.show({ rows: (rows) => rows.filter((row) => row.key !== key(2)) })
+    expect(o.slot(2)).toBeNull()
+    expect(document.activeElement).toBe(document.body)
   })
 
   it("хто вже працює деінде, місця не втрачає", async () => {
