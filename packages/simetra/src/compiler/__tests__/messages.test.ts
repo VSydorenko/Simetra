@@ -1467,6 +1467,33 @@ describe("messages catalog", () => {
     expect(MESSAGES["sql.policy-helper-correlated"].hint).toBeDefined()
   })
 
+  // Дві поради за тим, кого кличуть: SECURITY DEFINER викликача лагодить
+  // виклик допоміжної функції, а функцію політики відкрив би.
+  it("sql.closed-function-call advises by the called function", () => {
+    const hint = (target: string, locale: "en" | "uk") =>
+      localize(
+        diagnostic("sql.closed-function-call", "a.sql", "", {
+          schema: "sets",
+          name: "f",
+          function: "sets.f",
+          unit: "function:public.w()",
+          target,
+          line: 3,
+        }),
+        locale
+      ).hint
+    expect(hint("policy", "en")).toContain("separate helper function")
+    expect(hint("policy", "en")).toContain("SECURITY DEFINER does not help")
+    expect(hint("policy", "uk")).toContain("окрему допоміжну функцію")
+    expect(hint("policy", "uk")).toContain("SECURITY DEFINER викликача тут не")
+    expect(hint("helper", "en")).toContain(
+      "Make the calling function SECURITY DEFINER"
+    )
+    expect(hint("helper", "en")).toContain("move the helper function")
+    expect(hint("helper", "uk")).toContain("Зробіть викликача SECURITY DEFINER")
+    expect(hint("helper", "uk")).toContain("перенесіть допоміжну функцію")
+  })
+
   it("sql.policy-helper-correlated checkOwnKey names both fixes of a new-row check and refuses a constant", () => {
     // Виправлення checkOwnKey — атом над носієм чи прив'язка до актора, не константа (спека декларацій функцій §5.8).
     const d = diagnostic("sql.policy-helper-correlated", "a.sql", "", {

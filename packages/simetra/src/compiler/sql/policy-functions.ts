@@ -76,6 +76,13 @@ export interface PolicyFunctions {
    * вона поглинає (одна функція — одна причина ремонту, §5.8).
    */
   refused: RefusedPolicyFunction[]
+  /**
+   * Одиниці всіх функцій політик, прийнятих і відхилених. Функції значень
+   * виміру тут немає: вона — інша форма платформи, лише покликана помилково.
+   */
+  candidates: VerbatimUnit[]
+  /** Закриті схеми функцій політик (`schemaOpeners` нічого не назвав). */
+  closedSchemas: ReadonlySet<string>
 }
 
 /**
@@ -427,18 +434,23 @@ export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
       }
     }
   }
+  const candidates = [...callers.keys()].filter(
+    (u) => !dimensions.has(u.identity)
+  )
   const openersOf = schemaOpeners({
     ...input,
-    policyFunctions: new Set(
-      [...callers.keys()]
-        .map((u) => u.identity)
-        .filter((identity) => !dimensions.has(identity))
-    ),
+    policyFunctions: new Set(candidates.map((u) => u.identity)),
   })
   const result: PolicyFunctions = {
     functions: [],
     diagnostics: [],
     refused: [],
+    candidates,
+    closedSchemas: new Set(
+      candidates
+        .map((u) => u.schema)
+        .filter((schema) => openersOf(schema).length === 0)
+    ),
   }
   for (const [unit, list] of callers) {
     const dimension = dimensions.has(unit.identity)

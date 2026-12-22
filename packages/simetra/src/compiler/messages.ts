@@ -2059,6 +2059,30 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: `Політика кличе свою функцію від імені ролі запиту, тож платформа дає цій ролі EXECUTE, і лише закрита схема не дає ролі викликати функцію напряму. Функція політики не має параметрів і є RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, у закритій схемі: не public, і жодна роль, крім власника, не має на неї USAGE і не потребує його. Схему відкриває грант USAGE на неї, зокрема через ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, грант іншій ролі на таблицю, подання, послідовність, тип чи функцію в ній, таблиця виду, функція, задекларована з викликачами, і функція множини виду скоупу. Щоб перенести функцію: покладіть її CREATE FUNCTION <схема>.f() у sql/<схема>/, кличте її як <колонка> IN (SELECT <схема>.f()) у кожній політиці й за новим ім'ям у кожній іншій функції політики, приберіть її дослівні GRANT і REVOKE (EXECUTE платформа виводить з TO політик) і вилучіть стару ідентичність із sql-debt.json через simetra fix. USAGE на нову схему не давайте нікому. Коли функція відповідає скоупами актора (тенанти, команди), вона може натомість стати функцією множини виду скоупу.`,
     },
   },
+  "sql.closed-function-call": {
+    en: (p) =>
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.function}, ${
+        p.target === "policy"
+          ? "a policy function; only verbatim policies and other policy functions may call it"
+          : "a function of a closed schema, with the rights of its caller, who has no USAGE on that schema"
+      }`,
+    uk: (p) =>
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.function} — ${
+        p.target === "policy"
+          ? "функцію політики; кликати її можуть лише дослівні політики й інші функції політик"
+          : "функцію закритої схеми, з правами викликача, який не має USAGE на цю схему"
+      }`,
+    hint: {
+      en: (p) =>
+        p.target === "policy"
+          ? "A policy function reads past row level security, and its closed schema keeps a role from naming it; any other caller would run it for a role that cannot name it. Move the logic both need into a separate helper function that no policy calls, and call the helper from here and from the policy function; making the caller SECURITY DEFINER does not help."
+          : "No role but the owner has USAGE on a closed schema, so this call fails when the function runs. Make the calling function SECURITY DEFINER, with its own check of the caller, or move the helper function to a schema that its callers can use.",
+      uk: (p) =>
+        p.target === "policy"
+          ? "Функція політики читає повз захист рядків, а закрита схема не дає ролі її назвати; будь-який інший викликач виконав би її для ролі, яка назвати її не може. Винесіть спільну логіку в окрему допоміжну функцію, якої не кличе жодна політика, і кличте її звідси й з функції політики; SECURITY DEFINER викликача тут не допоможе."
+          : "USAGE на закриту схему не має жодна роль, крім власника, тож цей виклик упаде під час виконання функції. Зробіть викликача SECURITY DEFINER із власною перевіркою того, хто кличе, або перенесіть допоміжну функцію в схему, доступну її викликачам.",
+    },
+  },
   "sql.declaration-target-missing": {
     en: (p) =>
       `Declaration of ${p.function} names a function that ${p.sqlFile} does not create`,

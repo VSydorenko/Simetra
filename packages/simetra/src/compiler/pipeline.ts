@@ -159,6 +159,7 @@ import { copyColumns } from "./copy-columns"
 import { buildExternalSessionUnits } from "./external-session-units"
 import { buildSchemaUsageUnits } from "./schema-usage"
 import { loadPlpgsqlParser } from "./sql/plpgsql"
+import { checkClosedFunctionCalls } from "./sql/closed-function-calls"
 import { kindTablesOf } from "./sql/closed-schema"
 import { policyFunctions, type PolicyFunctions } from "./sql/policy-functions"
 import { assertPinnedSearchPath } from "./sql/pinned-search-path"
@@ -423,6 +424,19 @@ export async function runStages(
           parse,
           plpgsql
         )),
+    // Функцію політики кличуть лише дослівні політики й інші функції політик
+    // (спека декларацій функцій §5.8): поруч із її власною відмовою, щоб автор
+    // бачив обидві одразу.
+    ...(stage1.project === undefined
+      ? []
+      : checkClosedFunctionCalls({
+          units: sql.units,
+          objects: stage1.objects,
+          defaultSchema: stage1.project.defaultSchema,
+          policies,
+          parse,
+          plpgsql,
+        })),
     // Виклики подань і політик — дозвільний перелік виразів
     // (`docs/architecture/application-sql.md` «Виклики функцій платформи»).
     ...(unitExpressions === undefined
@@ -1659,7 +1673,13 @@ export function sqlStage(stage1: FilesStageResult, parse: SqlParser) {
   // вище за течією, і функцій політик немає.
   const policies: PolicyFunctions =
     stage3 === undefined || stage1.project === undefined
-      ? { functions: [], diagnostics: [], refused: [] }
+      ? {
+          functions: [],
+          diagnostics: [],
+          refused: [],
+          candidates: [],
+          closedSchemas: new Set(),
+        }
       : policyFunctions({
           units: sql.units,
           tables: stage3.physical.tables,

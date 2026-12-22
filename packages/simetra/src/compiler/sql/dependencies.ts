@@ -47,6 +47,8 @@ interface GraphNode {
  */
 export const AGGREGATE_COMPONENTS: ReadonlySet<string> = new Set([
   "sfunc",
+  // Застаріле написання `sfunc`, яке Postgres досі приймає.
+  "sfunc1",
   "finalfunc",
   "combinefunc",
   "serialfunc",

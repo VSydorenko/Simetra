@@ -37,7 +37,13 @@ import { pinnedSettingsClause } from "../sql/head-settings"
 
 const SQL = "sql/public/fns.sql"
 /** Тека без функцій політик: предмет цих тестів — форми метаданих. */
-const NO_POLICIES = { functions: [], diagnostics: [], refused: [] }
+const NO_POLICIES = {
+  functions: [],
+  diagnostics: [],
+  refused: [],
+  candidates: [],
+  closedSchemas: new Set<string>(),
+}
 const FUNCTIONS = "sql/public/fns.functions.json"
 const OTHER_SQL = "sql/public/other.sql"
 const OTHER_FUNCTIONS = "sql/public/other.functions.json"
@@ -771,8 +777,6 @@ describe("a policy function and its declaration", () => {
         .filter((d) => d.code === "sql.definer-caller-unchecked")
         .map((d) => d.params?.function)
     expect(unchecked(policies)).toEqual([])
-    expect(unchecked({ functions: [], diagnostics: [], refused: [] })).toEqual([
-      "sets.f",
-    ])
+    expect(unchecked(NO_POLICIES)).toEqual(["sets.f"])
   })
 })

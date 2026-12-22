@@ -53,6 +53,7 @@ export const COMPILER_RULES = [
   "sql.definer-reads-rls",
   "sql.definer-caller-unchecked",
   "sql.policy-helper-correlated",
+  "sql.closed-function-call",
   "sql.declaration-target-missing",
   "sql.declaration-overload",
   "sql.declaration-duplicate",
@@ -648,6 +649,7 @@ const WARNING_RULES: ReadonlySet<RuleCode> = new Set<RuleCode>([
 export const REPAIR_CLASS: ReadonlySet<RuleCode> = new Set<RuleCode>([
   "sql.definer-caller-unchecked",
   "sql.policy-helper-correlated",
+  "sql.closed-function-call",
   "sql.head-settings",
   "sql.declaration-check-missing",
   "sql.declaration-check-not-applied",
