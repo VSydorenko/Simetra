@@ -95,15 +95,15 @@ describe("«Повторити читання»", () => {
     expect(offersReadRetry(failed)).toBe(true)
   })
 
-  it.each([
+  const refused = (reason: string) => ({
+    ...failed,
+    error: { code: "command.invalid", reason },
+  })
+
+  it.each<[string, Parameters<typeof offersReadRetry>[0]]>([
     ["несумісний клієнт", { ...failed, isStale: true }],
-    ...["tabular-too-large", "response-too-large"].map(
-      (reason) =>
-        [
-          reason,
-          { ...failed, error: { code: "command.invalid", reason } },
-        ] as const
-    ),
+    ["tabular-too-large", refused("tabular-too-large")],
+    ["response-too-large", refused("response-too-large")],
     ["не помилка", { ...failed, status: "ready" }],
     ["без помилки", { status: "error", isStale: false }],
   ])("%s — ні", (_name, read) => {
