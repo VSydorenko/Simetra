@@ -26,7 +26,7 @@ const FRAMEWORK_PATTERN =
   "^(?:@tanstack/(?:react-)?(?:router|start|db|query)(?:[-/].*)?|react-router(?:[-/].*)?|next(?:/.*)?|@supabase/.*)$"
 
 const FRAMEWORK_MESSAGE =
-  "Framework boundary: T5 ui imports only React, T4 contracts, the navigation adapter interface and the headless UI libraries the spec names (forms, virtualisation) — never routing, data fetching or the host framework (platform spec §3.1)."
+  "t5.framework-import: this module is a router, a data-fetching library or the host framework. Rule (Framework boundary, platform spec §3.1): T5 ui imports only React, T4 contracts, the navigation adapter interface and the headless UI libraries the spec names (virtualisation). Fix: navigate through useNavigation of src/ui, read and write through simetra/data/react; code that needs the framework belongs to T6 src/shell or the host."
 
 const SERVER_MESSAGE =
   "Tier zone: src/data and src/ui must not import simetra/server; they depend on T4 contracts and T0 metadata only (ADR-0065)."
@@ -100,19 +100,44 @@ const interfaceConfigs = simetraInterface({
   list: "src/ui/list/**",
 })
 
+// Версії рядків у T5 порівнює лише модуль чернетки (Р-475а-6): друге місце
+// рознесло б правило бази, і чужу зміну перезаписало б мовчки. Відмова — на
+// порівняння, у стороні якого `version` стоїть будь-де: `(a.version ?? 0) > b`,
+// `Number(a.version) > b`, `a.version - b > 0`. Перевірка на `undefined` і
+// `null` — не порівняння версій. Свідома ціна: `version` у тілі функції
+// всередині сторони теж дає відмову. Поза гарантією лишається версія під
+// іншим ім'ям (`const v = row.version`, `{ version: v }`).
+const DRAFT_MODULE = "src/ui/model/draft.ts"
+// Ключ літерала (`{ version: 1 }`) версії не читає.
+const HAS_VERSION =
+  ":has(:not(Property) > Identifier[name='version'], MemberExpression[property.value='version'])"
+// `type` — бо esquery порівнює рядками: у вузла без `name` шлях дає `undefined`.
+const NO_VALUE = ["left", "right"].flatMap((side) => [
+  `:not([${side}.type='Identifier'][${side}.name='undefined'])`,
+  `:not([${side}.raw='null'])`,
+])
+const ROW_VERSION_SELECTOR = {
+  selector: `BinaryExpression[operator=/^(?:[<>]=?|[!=]==?)$/]${NO_VALUE.join("")}${HAS_VERSION}`,
+  message: `t5.row-version: a row version is compared outside the draft module. Rule: in src/ui only ${DRAFT_MODULE} compares row versions, so one place decides when the store is ahead of an edit. Fix: read storeAhead, serverRead or canOverwrite of the draft view (DraftView of simetra/ui/model).`,
+}
+
 // `src/ui` виключено з блоків стандартних колонок та ідентичності, тож їхні
 // селектори T5 бере тут одними опціями `no-restricted-syntax`.
-const uiSyntaxConfig = {
-  files: UI_FILES,
-  ignores: UI_IGNORES,
-  rules: {
-    "no-restricted-syntax": [
-      "error",
-      ...STANDARD_COLUMN_SELECTORS,
-      ...IDENTITY_SELECTORS,
-    ],
+const UI_SYNTAX = [...STANDARD_COLUMN_SELECTORS, ...IDENTITY_SELECTORS]
+const uiSyntaxConfigs = [
+  {
+    files: UI_FILES,
+    ignores: UI_IGNORES,
+    rules: {
+      "no-restricted-syntax": ["error", ...UI_SYNTAX, ROW_VERSION_SELECTOR],
+    },
   },
-}
+  {
+    // Пізніший блок замінює опції цілком: решту селекторів повторено.
+    files: [DRAFT_MODULE],
+    rules: { "no-restricted-syntax": ["error", ...UI_SYNTAX] },
+  },
+]
 
 // Межі чистоти ярусів T0, T1, T3, T4, T5 і заборона рушія бази в усьому `src`.
 // Окреме правило `@typescript-eslint/no-restricted-imports`, а не
@@ -223,12 +248,52 @@ function dataPurity(kind) {
 // спека §9. Збіг точний: субшлях — це окремий вхід зі своїм вмістом.
 const T5_IMPORTS = [
   "react",
-  "@tanstack/react-form",
   "@tanstack/react-virtual",
   "simetra/model",
   "simetra/data",
   "simetra/data/react",
+  "simetra/ui/model",
 ]
+
+const T5_PATTERNS = [
+  {
+    regex: `^(?!\\.|(?:${T5_IMPORTS.join("|")})$)`,
+    message: `t5.external-import: this module is not on the T5 import list. Rule: src/ui imports only relative paths and ${T5_IMPORTS.join(", ")}. Fix: use an entry of the list (routing, theming and transport belong to T6 or the host); a new library needs platform spec §9 to name it first, then a row in T5_IMPORTS of eslint.tier-zones.js, in the block that brings it.`,
+  },
+  {
+    // Відносний `../data` вбудував би другу копію T4 в `dist/ui`.
+    regex: "^(?:\\./)?(?:\\.\\./)+(?:src/)?data(?:/|$)",
+    message:
+      "t5.relative-data: a relative path from src/ui into src/data. Rule: T5 takes T4 through its package entry, a relative path embeds a second copy of T4 in dist/ui. Fix: import from simetra/data or simetra/data/react.",
+  },
+  {
+    // Відносний `../model` вбудував би другу копію `simetra/ui/model` (чи T0)
+    // або дав би спільний чанк.
+    regex: "^(?:\\./(?:\\.\\./)*|(?:\\.\\./)+)(?:(?:src/)?ui/)?model(?:/|$)",
+    message:
+      "t5.relative-model: a relative path into a model folder. Rule: the rest of src/ui takes the form modules through their package entry, a relative path embeds a second copy of them. Fix: import from simetra/ui/model (the metamodel is simetra/model).",
+  },
+  { regex: `^${MCP_RELATIVE}`, message: MCP_MESSAGE },
+]
+
+// Вхід `simetra/ui/model` — модулі форми без React і без записувача
+// (UI-3а, Р-475а-1). Перелік дозвільний: з усього, що веде за теку моделі, він
+// пускає лише T0 і `simetra/data`, тож заборони решти T5 тут не повторено —
+// вони дали б друге повідомлення на той самий імпорт. `./model` чи `./mcp` тут
+// — власні файли моделі, а не інша тека.
+const UI_MODEL_IMPORT_PATTERN = {
+  // `./` — лише без сегмента `..`, як у T3.
+  regex: "^(?!\\./(?!(?:.*/)?\\.\\.(?:/|$))|(?:simetra/model|simetra/data)$)",
+  message:
+    "t5.model-import: this module is not on the import list of src/ui/model. Rule: src/ui/model imports only ./…, simetra/model and simetra/data — no React, no hooks, no other part of src/ui. Fix: keep React code in the rest of src/ui and pass plain values into the model module.",
+}
+
+const UI_MODEL_WRITER_PATH = {
+  name: "simetra/data",
+  importNames: ["writerOf", "DataWriter", "createDataRuntime"],
+  message:
+    "t5.model-writer: src/ui/model reaches the data writer. Rule: the model modules hold form state and never write. Fix: import only the read contracts of simetra/data; the host writes through the hooks of simetra/data/react.",
+}
 
 export const purityConfigs = [
   {
@@ -320,20 +385,19 @@ export const purityConfigs = [
     rules: {
       "@typescript-eslint/no-restricted-imports": [
         "error",
+        { patterns: T5_PATTERNS },
+      ],
+    },
+  },
+  {
+    files: PURITY_FILES("ui/model"),
+    ignores: PURITY_IGNORES,
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
         {
-          patterns: [
-            {
-              regex: `^(?!\\.|(?:${T5_IMPORTS.join("|")})$)`,
-              message: `t5.external-import: this module is not on the T5 import list. Rule: src/ui imports only relative paths and ${T5_IMPORTS.join(", ")}. Fix: use an entry of the list (routing, theming and transport belong to T6 or the host); a new library needs platform spec §9 to name it first, then a row in T5_IMPORTS of eslint.tier-zones.js, in the block that brings it.`,
-            },
-            {
-              // Відносний `../data` вбудував би другу копію T4 в `dist/ui`.
-              regex: "^(?:\\./)?(?:\\.\\./)+(?:src/)?data(?:/|$)",
-              message:
-                "t5.relative-data: a relative path from src/ui into src/data. Rule: T5 takes T4 through its package entry, a relative path embeds a second copy of T4 in dist/ui. Fix: import from simetra/data or simetra/data/react.",
-            },
-            { regex: `^${MCP_RELATIVE}`, message: MCP_MESSAGE },
-          ],
+          paths: [UI_MODEL_WRITER_PATH],
+          patterns: [UI_MODEL_IMPORT_PATTERN],
         },
       ],
     },
@@ -413,7 +477,7 @@ export const tierZoneConfigs = [
   noConsoleConfig,
   ...tierConfigs,
   ...interfaceConfigs,
-  uiSyntaxConfig,
+  ...uiSyntaxConfigs,
   ...purityConfigs,
   dataErrorConfig,
 ]

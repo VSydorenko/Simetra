@@ -2,11 +2,18 @@ import { HOME_PATH } from "./demo-config"
 import type { HostScope } from "./host-scope"
 import { createClientRuntime } from "./host-session"
 
-/** Відмова входу чи виходу без тексту сервера: інтерфейс показує лише код. */
-export type ActionResult = { ok: true } | { ok: false; code: string }
+/**
+ * Закритий перелік відмов дій сесії: текст екрана входу має рядок на кожну.
+ * `command.forbidden` тут означає «невірні дані», а не «немає права».
+ */
+export type ActionCode =
+  "command.forbidden" | "command.internal" | "command.rate-limited"
+
+/** Відмова входу чи виходу без тексту сервера: лише код, текст дає екран. */
+export type ActionResult = { ok: true } | { ok: false; code: ActionCode }
 
 /** Відмова сервера за статусом: збій сервера — не відмова входу, `forbidden` на 5xx вводив би в оману. */
-function refusalCode(status: number): string {
+function refusalCode(status: number): ActionCode {
   return status >= 500
     ? "command.internal"
     : status === 429

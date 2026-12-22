@@ -4,6 +4,7 @@ import {
   compareRows,
   compileFilter,
   fieldInfoOf,
+  fieldInfoOfColumns,
   filterCollator,
   nullableOf,
 } from "../filter-evaluator"
@@ -356,5 +357,15 @@ describe("filterCollator", () => {
     } finally {
       spy.mockRestore()
     }
+  })
+})
+
+describe("fieldInfoOfColumns", () => {
+  it("describes exactly the listed columns, without a key or a version", () => {
+    const [first, second] = filterObject.attributes
+    expect([...fieldInfoOfColumns([first!, second!])]).toStrictEqual([
+      [first!.name, { type: first!.type, attribute: first }],
+      [second!.name, { type: second!.type, attribute: second }],
+    ])
   })
 })

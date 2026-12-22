@@ -41,14 +41,27 @@ export type FieldInfo = ReadonlyMap<string, FieldDescriptor>
 type Row = Readonly<Record<string, unknown>>
 
 /**
+ * The fields of a column list the evaluator and the comparator read — a
+ * register source has no key or version of its own. Not memoized: the caller
+ * keeps it.
+ */
+export function fieldInfoOfColumns(
+  columns: readonly CatalogEntryAttribute[]
+): Map<string, FieldDescriptor> {
+  return new Map(
+    columns.map((attribute) => [
+      attribute.name,
+      { type: attribute.type, attribute },
+    ])
+  )
+}
+
+/**
  * The fields of a catalog entry the evaluator and the comparator read: the
  * attributes, the key and the version. Not memoized: the caller keeps it.
  */
 export function fieldInfoOf(entry: CatalogEntry): FieldInfo {
-  const fields = new Map<string, FieldDescriptor>()
-  for (const attribute of entry.attributes) {
-    fields.set(attribute.name, { type: attribute.type, attribute })
-  }
+  const fields = fieldInfoOfColumns(entry.attributes)
   fields.set(entry.keyName, { type: "Key" })
   fields.set(entry.versionName, { type: "Version" })
   return fields

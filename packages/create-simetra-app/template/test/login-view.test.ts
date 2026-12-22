@@ -4,8 +4,10 @@ import { describe, expect, it, vi } from "vitest"
 
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({}) }))
 
-import { LoginView } from "../src/login-view"
+import { LoginView, SignInRefusal } from "../src/login-view"
 import type { HostScope } from "../src/host-scope"
+import type { ActionCode } from "../src/session-actions"
+import { expectNoRawCode } from "./visible-text"
 
 const scope = {} as HostScope
 
@@ -33,5 +35,22 @@ describe("LoginView", () => {
     expect(out).not.toContain('name="code"')
     expect(out).toContain('data-provider="google"')
     expect(out).toContain('data-provider="github"')
+  })
+})
+
+describe("SignInRefusal", () => {
+  it.each<[ActionCode, string]>([
+    [
+      "command.forbidden",
+      "Sign-in was not accepted. Check what you entered and try again.",
+    ],
+    ["command.rate-limited", "Too many attempts. Wait a little and try again."],
+    ["command.internal", "Something went wrong. Try again later."],
+  ])("%s has its own text, the code only in the attribute", (code, text) => {
+    const out = renderToString(createElement(SignInRefusal, { code }))
+    expect(out).toContain(`data-simetra-error="${code}"`)
+    expect(out).toContain(`>${text}</p>`)
+    expectNoRawCode(out)
+    expect(out).not.toContain("<button")
   })
 })

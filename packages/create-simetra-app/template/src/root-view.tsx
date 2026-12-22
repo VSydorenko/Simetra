@@ -7,7 +7,8 @@ import {
 import { useEffect, useMemo, useSyncExternalStore } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { routerNavigation } from "simetra/shell"
-import { NavigationProvider } from "simetra/ui"
+import { CopyCodeButton, NavigationProvider, RefusalText } from "simetra/ui"
+import { errorCodeOf } from "simetra/ui/model"
 import { app } from "./app"
 import { NAV_LINKS } from "./demo-config"
 import { errorCode } from "./host-errors"
@@ -16,13 +17,19 @@ import { signOut } from "./session-actions"
 import { startClient } from "./visibility"
 
 /**
- * `errorComponent` кореня: лише код, ніколи `message`
- * (`docs/architecture/host-template.md` «Server Function даних»).
+ * `errorComponent` кореня: текст наслідку коду, ніколи `message`
+ * (`docs/architecture/host-template.md` «Server Function даних»). Стоїть поза
+ * провайдерами й малюється на сервері: частини відмови `simetra/ui` їх не
+ * потребують, мова тоді — `en`.
  */
 export function RootError({ error }: ErrorComponentProps) {
+  const code = errorCode(error)
   return (
-    <main role="alert" data-simetra-error={errorCode(error)}>
-      <p>{errorCode(error)}</p>
+    <main role="alert" data-simetra-error={code}>
+      <p>
+        <RefusalText error={{ code: errorCodeOf(code) }} />
+      </p>
+      <CopyCodeButton code={code} />
     </main>
   )
 }
