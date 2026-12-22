@@ -61,7 +61,7 @@ const usage = [PROVIDER_API_ROLES.user, PROVIDER_API_ROLES.anonymous].map(
 )
 
 // Хеш знімка читають лише власник і адмін; каталог рантайму — лише роль
-// команд (спека П4 §6.3)
+// команд (`docs/architecture/server-command.md` «Старт рантайму»)
 const snapshotHashGrants = executeGrants("simetra.applied_snapshot_hash()", [])
 const runtimeCatalogGrants = executeGrants(
   "simetra.applied_runtime_catalog()",
@@ -547,7 +547,8 @@ describe("writeApplyStateStatements", () => {
   }
 
   // Повторне застосування переписує каталог: інакше marker лишив би
-  // каталог старої версії платформи (спека П4 §6.3)
+  // каталог старої версії платформи (`docs/architecture/metadata-pipeline.md`
+  // «Каталог рантайму»)
   it("writes the runtime catalog into the marker and replaces it on conflict", () => {
     const [marker] = writeApplyStateStatements({
       planHash: "p",

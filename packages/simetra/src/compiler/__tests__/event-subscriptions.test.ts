@@ -306,8 +306,9 @@ describe("EventSubscription", () => {
   })
 
   it("whenChanged cannot list an author column either", async () => {
-    // Авторство — механіка (спека П4 §6.8): тригер авторства пише його незалежно
-    // від порядку імен з підпискою, тож умова була б непевною.
+    // Авторство — механіка (`docs/architecture/write-core.md` «Авторство й
+    // порядок `BEFORE`-тригерів»): тригер авторства пише його незалежно від
+    // порядку імен з підпискою, тож умова була б непевною.
     expect(
       await codes({
         ...entries({ whenChanged: ["number", "updatedBy"] }),
@@ -633,8 +634,9 @@ describe("EventSubscription", () => {
       }
     )
 
-    // Авторство — механіка (спека П4 §6.8): під командою його примушує тригер
-    // авторства, тож обробник його не присвоює.
+    // Авторство — механіка (`docs/architecture/write-core.md` «Авторство й
+    // порядок `BEFORE`-тригерів»): під командою його примушує тригер авторства,
+    // тож обробник його не присвоює.
     it.each([
       ["BEGIN NEW.created_by_id := NULL; RETURN NEW; END", "new.created_by_id"],
       ["BEGIN NEW.updated_by_id := NULL; RETURN NEW; END", "new.updated_by_id"],
@@ -1001,10 +1003,10 @@ describe("EventSubscription", () => {
 
 describe("subscriptions on the tenant creation tables", () => {
   // Функція гранту вставляє рядки членства й призначення творця від імені
-  // власника (спека П4 §6.13): SQL-підписка на цю вставку йшла б повз команду,
-  // а хук команди членства бачить ту саму чернетку. Подія запису завжди має
-  // тригер `INSERT` (з `whenChanged` — окремий), тож лише подія видалення
-  // вставки не зачіпає.
+  // власника (`docs/architecture/rights-administration.md` «Системні об'єкти
+  // прав»): SQL-підписка на цю вставку йшла б повз команду, а хук команди
+  // членства бачить ту саму чернетку. Подія запису завжди має тригер `INSERT`
+  // (з `whenChanged` — окремий), тож лише подія видалення вставки не зачіпає.
   const tenantSubscription = (
     source: [kind: string, name: string],
     event: string

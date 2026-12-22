@@ -21,10 +21,11 @@ import { findStandardColumn } from "./standard-column"
 import { fieldForeignKey, sqlLiteral } from "./stages/model"
 
 /**
- * Простір advisory-замків ієрархії платформи (спека П4 §6.6): `0x53494D48`
- * («SIMH»). Другий ключ — oid таблиці, тож простір має відрізнятися від
- * замка застосування схеми (`0x53494D45`, `1`): інакше таблиця з oid 1
- * чекала б на застосування. Одна стала для тригера й ядра команд.
+ * Простір advisory-замків ієрархії платформи (`docs/architecture/write-core.md`
+ * «Ієрархія»): `0x53494D48` («SIMH»). Другий ключ — oid таблиці, тож простір
+ * має відрізнятися від замка застосування схеми (`0x53494D45`, `1`): інакше
+ * таблиця з oid 1 чекала б на застосування. Одна стала для тригера й ядра
+ * команд.
  */
 export const HIERARCHY_LOCK_SPACE = 0x53494d48
 
@@ -56,9 +57,9 @@ const relation = (t: { schema: string; name: string }) =>
 
 /**
  * Виклик advisory-замка ієрархії таблиці — одне джерело ключа для тригера й
- * ядра команд (спека П4 §6.6): інший вираз ключа в ядрі не серіалізував би його з
- * тригером. oid понад 2³¹ обертається у від'ємне `int` — ключ однаково
- * стабільний.
+ * ядра команд (`docs/architecture/write-core.md` «Ієрархія»): інший вираз ключа
+ * в ядрі не серіалізував би його з тригером. oid понад 2³¹ обертається у
+ * від'ємне `int` — ключ однаково стабільний.
  */
 export function hierarchyLockSql(table: QualifiedName): string {
   return `pg_advisory_xact_lock(${HIERARCHY_LOCK_SPACE}, ${sqlLiteral(relation(table))}::regclass::oid::int)`
@@ -127,15 +128,16 @@ export function hierarchyTables(
 }
 
 /**
- * Тригер ієрархії (спека П4 §6.6): цикл `parent` — інваріант бази для будь-якого
- * автора (команда, імпорт, мігратор), тож тригер є незалежно від функцій
- * прав. `AFTER`, бо `BEFORE … UPDATE OF` не запускається, коли батька
- * присвоїв інший `BEFORE`-тригер (обробник `beforeWrite`), а не `SET`.
- * Функція на таблицю, `SECURITY DEFINER` з `row_security = off`: обхід
- * предків під правами автора не бачив би невидимих рядків і пропустив би
- * цикл через них (залишок оракула — спека П4 §6.10). `EXECUTE` — нікому: тригер
- * спрацьовує без права виконання (платформна спека §6.7). Тіла plpgsql граф
- * не читає, тож таблиця тіла — явне ребро `requires`.
+ * Тригер ієрархії (`docs/architecture/write-core.md` «Ієрархія»): цикл `parent`
+ * — інваріант бази для будь-якого автора (команда, імпорт, мігратор), тож
+ * тригер є незалежно від функцій прав. `AFTER`, бо `BEFORE … UPDATE OF` не
+ * запускається, коли батька присвоїв інший `BEFORE`-тригер (обробник
+ * `beforeWrite`), а не `SET`. Функція на таблицю, `SECURITY DEFINER` з
+ * `row_security = off`: обхід предків під правами автора не бачив би невидимих
+ * рядків і пропустив би цикл через них (залишок оракула —
+ * `docs/architecture/rights.md` «Політики запису й ядро команди»). `EXECUTE` —
+ * нікому: тригер спрацьовує без права виконання (платформна спека §6.7). Тіла
+ * plpgsql граф не читає, тож таблиця тіла — явне ребро `requires`.
  */
 export function buildHierarchyUnits(
   physical: PhysicalSnapshot,
@@ -193,10 +195,11 @@ function hierarchyBody({ table, parent, key }: HierarchyTable): string {
   const invalid = `RAISE EXCEPTION USING ERRCODE = '${COMMAND_CORE_ERRORS.invalid.errcode}', MESSAGE = '${COMMAND_CORE_ERRORS.invalid.message}', DETAIL = ${sqlLiteral(parent)};`
   return [
     "BEGIN",
-    // Лише `READ COMMITTED` (спека П4 §6.6): у `REPEATABLE READ` і `SERIALIZABLE`
-    // знімок фіксований, і після замка обхід не бачить закоміченого
-    // переміщення; SSI ловить гонку лише між двома `SERIALIZABLE`. Перевірка
-    // — до замка: відмова не чекає на чужу транзакцію.
+    // Лише `READ COMMITTED` (`docs/architecture/write-core.md` «Ієрархія»): у
+    // `REPEATABLE READ` і `SERIALIZABLE` знімок фіксований, і після замка обхід
+    // не бачить закоміченого переміщення; SSI ловить гонку лише між двома
+    // `SERIALIZABLE`. Перевірка — до замка: відмова не чекає на чужу
+    // транзакцію.
     ...indent(readCommittedOnly(HIERARCHY_ISOLATION_ERROR)),
     `  IF NEW.${q(parent)} = NEW.${q(key)} THEN`,
     `    ${invalid}`,

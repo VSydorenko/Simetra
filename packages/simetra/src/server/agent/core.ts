@@ -29,7 +29,12 @@ export class AgentUnknownObject extends Error {
 }
 
 export interface AgentCorePermissions {
-  /** Permission to write rights: rights catalogs and a scope root with a creator. */
+  /**
+   * Permission to write rights: rights catalogs and a scope root with a
+   * creator. The rights journal records only the user, not the agent (`act`),
+   * so a rights change made by an agent looks like a change made by the user.
+   * Keep it off until the journal records the agent (#388).
+   */
   rightsWrite?: boolean
 }
 

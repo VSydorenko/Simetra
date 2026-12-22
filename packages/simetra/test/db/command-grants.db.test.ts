@@ -45,12 +45,15 @@ import {
 
 /**
  * Згенеровані гранти ролі команд і примушене авторство на справжньому
- * Postgres (спека П4 §6.2, §6.8, §6.16 інваріанти 1, 8, 9). Чи відмовляє привілей колонки, у якому порядку спрацьовують
- * `BEFORE`-тригери однакового часу і що бачить RLS, вирішує Postgres:
- * компілятор бачить лише текст. Повного гранту таблиць фікстури тут немає —
- * діють лише згенеровані гранти; `SET LOCAL ROLE` у `commandAs` перевіряє
- * `session_user` — суперкористувача стека на адресі тестів, тож членства
- * власнику в ролі команд не треба.
+ * Postgres (`docs/architecture/rights.md` «Політики запису й ядро команди»,
+ * `docs/architecture/write-core.md` «Авторство й порядок `BEFORE`-тригерів»,
+ * `docs/architecture/cluster-roles.md` «Роль входу рантайму без прав»). Чи
+ * відмовляє привілей колонки, у якому порядку спрацьовують `BEFORE`-тригери
+ * однакового часу і що бачить RLS, вирішує Postgres: компілятор бачить лише
+ * текст. Повного гранту таблиць фікстури тут немає — діють лише згенеровані
+ * гранти; `SET LOCAL ROLE` у `commandAs` перевіряє `session_user` —
+ * суперкористувача стека на адресі тестів, тож членства власнику в ролі команд
+ * не треба.
  */
 
 const NOTES_MODEL = () =>
@@ -140,9 +143,9 @@ describe("generated grants of the command role", () => {
     }
   }
 
-  // Інваріант 8 (§6.16): колонки поза грантом прямий запис не змінює.
-  // Деталь відсутня — відмова не від RLS чи тригера (`command.*`), а від
-  // привілею, який перевіряє Postgres до політик і тригерів.
+  // Колонки поза грантом прямий запис не змінює. Деталь відсутня — відмова не
+  // від RLS чи тригера (`command.*`), а від привілею, який перевіряє Postgres
+  // до політик і тригерів.
   it.each([
     [
       "update version",
@@ -192,7 +195,8 @@ describe("generated grants of the command role", () => {
     expect(result).toEqual(GRANT_DENIAL)
   })
 
-  // Рядок ТЧ видаляє команда власника: `DELETE` ТЧ є в гранті (§6.2)
+  // Рядок ТЧ видаляє команда власника: `DELETE` ТЧ є в гранті
+  // (`docs/architecture/rights.md` «Політики запису й ядро команди»)
   it("grant-denials: a tabular row delete is granted", async () => {
     const result = await commandAs(
       tx.client(),
@@ -204,8 +208,8 @@ describe("generated grants of the command role", () => {
     expect(result).toEqual({ rows: [{ id: key("L1") }] })
   })
 
-  // Інваріант 9: під командою автор — поточний користувач. Явний
-  // `created_by_id` грант не пропускає, тож вставка без нього.
+  // Під командою автор — поточний користувач. Явний `created_by_id` грант не
+  // пропускає, тож вставка без нього.
   it("author-forced", async () => {
     const fresh = randomUUID()
     const created = await commandAs(
@@ -322,10 +326,12 @@ describe("generated grants of the command role", () => {
 })
 
 /**
- * Справжня роль входу рантайму (спека П4 §7.2): режим обслуговування судить
- * `session_user`, тож тегована роль нічого не доводить — сесія тут іде від
- * кластерної ролі входу платформи, яку дають ролі стека (`db:pg:start`). Інший вхід у межах транзакції тесту — `asSessionLogin`;
- * модель розгортає власник профілю, роль адреси тестів.
+ * Справжня роль входу рантайму (`docs/architecture/rights-administration.md`
+ * «Обслуговування під мігратором»): режим обслуговування судить `session_user`,
+ * тож тегована роль нічого не доводить — сесія тут іде від кластерної ролі
+ * входу платформи, яку дають ролі стека (`db:pg:start`). Інший вхід у межах
+ * транзакції тесту — `asSessionLogin`; модель розгортає власник профілю, роль
+ * адреси тестів.
  */
 describe("runtime login role", () => {
   const RUNTIME = PLATFORM_LOGIN_ROLES.runtime
@@ -361,8 +367,10 @@ describe("runtime login role", () => {
       )
       const tables = model.physical.tables.map((t) => `${t.schema}.${t.name}`)
 
-      // (a) Інваріант 1 (§6.16) — каталогом, а не пробою: відмова `USAGE`
-      // схеми маскувала б прямі гранти таблиць.
+      // (a) Таблиці виду без `SET LOCAL ROLE` закриті
+      // (`docs/architecture/cluster-roles.md` «Роль входу рантайму без прав») —
+      // каталогом, а не пробою: відмова `USAGE` схеми маскувала б прямі гранти
+      // таблиць.
       await asSessionLogin(client, RUNTIME, async () => {
         const { rows } = await client.query<{ object: string }>(
           `SELECT n.nspname || '.' || c.relname AS object

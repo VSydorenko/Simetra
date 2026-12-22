@@ -367,7 +367,8 @@ describe("command time limits, codes and tabular arrays over the engine target",
 
   // Бекенд знищено просто перед `COMMIT`: рантайм бачить втрату лише на
   // надісланому `COMMIT`, тож результат для нього невідомий (спека §5.3,
-  // П4 §6.5), хоч рядка в базі немає.
+  // `docs/architecture/server-transaction.md` «Вирок і власник кінця
+  // транзакції»), хоч рядка в базі немає.
   it("backend terminated right before COMMIT is command.unavailable with fate unknown, row absent", async () => {
     let armed = false
     const rt = await runtime(

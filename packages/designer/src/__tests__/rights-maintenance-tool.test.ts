@@ -73,7 +73,9 @@ describe("rights-maintenance tool", () => {
     expect(database.connects()).toBe(0)
   })
 
-  // Дія `member` — лише для тестового входу (спека П4 §6.12): інструмент її не приймає
+  // Дія `member` — лише для тестового входу
+  // (`docs/architecture/rights-administration.md` «Інструмент
+  // `rights-maintenance`»): інструмент її не приймає
   it("does not accept the member action", async () => {
     const dir = await project()
     const database = countingDatabase()

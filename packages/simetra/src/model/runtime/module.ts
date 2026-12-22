@@ -49,7 +49,10 @@ export type HookOperation = Exclude<
   { action: "issuePrincipalKey" | "revokePrincipalKey" }
 >
 
-/** What a hook sees and may do within its phase (P4 spec §6.9). */
+/**
+ * What a hook sees and may do within its phase
+ * (`docs/architecture/server-command.md` «Хуки»).
+ */
 export interface HookContext {
   readonly object: MetadataRef
   readonly id: string
@@ -146,8 +149,8 @@ export interface PostingContext extends HookContext {
 }
 
 /**
- * Hooks of one object, keyed by 1C write events (P4 spec Рт20). Методи, а
- * не властивості-функції: так модуль типу сутності вкладається в мапу
+ * Hooks of one object, keyed by 1C write events (ADR-0071). Методи, а не
+ * властивості-функції: так модуль типу сутності вкладається в мапу
  * `ObjectModule<object>` host-а.
  */
 export interface ObjectModule<E extends object = Record<string, unknown>> {

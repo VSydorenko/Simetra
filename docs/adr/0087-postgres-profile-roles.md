@@ -54,3 +54,5 @@ Doc: [Шаблон host-а](../architecture/host-template.md)
 Ролі створюються разово оператором; застосування не вимагає суперкористувача.
 Не «виправляти»: `simetra_owner` з `BYPASSRLS` навмисна (definer-функції), а
 не порушення; дві бази одного кластера під Simetra — заборонено.
+Поля `PROVIDER_API_ROLES.postgres.service` уже немає: `PROVIDER_API_ROLES`
+(`packages/simetra/src/model/schemas/project.ts`) має лише `user` і `anonymous`.

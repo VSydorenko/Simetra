@@ -269,7 +269,8 @@ describe("розділ registers", () => {
       pgType: "bigint",
       castType: "bigint",
     })
-    // Проєкція читання кладе таку колонку текстом (Рт1)
+    // Проєкція читання кладе таку колонку текстом
+    // (`docs/architecture/data-read.md` «Кодек»)
     expect(isTextEncodedType(measure!.pgType)).toBe(true)
     expect(
       decodeValues([measure!], { hours: "9007199254740993" }, { strict: true })
@@ -383,8 +384,9 @@ describe("readHash запису регістра", () => {
   })
 })
 
-// Суддя сумісності (спека П4 §6.3) над каталогами компілятора: хеш, поля й
-// колонки узгоджені, бо обидва боки — вихід `buildRuntimeCatalog`.
+// Суддя сумісності (`docs/architecture/server-command.md` «Старт рантайму») над
+// каталогами компілятора: хеш, поля й колонки узгоджені, бо обидва боки — вихід
+// `buildRuntimeCatalog`.
 describe("сумісність регістра над скомпільованими каталогами", () => {
   const TURNOVER_FILE =
     "accumulation-registers/TaskTurnover/TaskTurnover.meta.json"

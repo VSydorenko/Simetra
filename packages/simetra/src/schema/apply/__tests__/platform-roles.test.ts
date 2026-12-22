@@ -67,7 +67,10 @@ const RUNTIME = PLATFORM_LOGIN_ROLES.runtime
 const COMMAND = PLATFORM_ROLES.command
 const FILES = PLATFORM_ROLES.files
 
-/** Рядок `pg_auth_members` ролі входу: типово — пара §6.2 від `postgres`. */
+/**
+ * Рядок `pg_auth_members` ролі входу: типово — пара
+ * (`docs/architecture/cluster-roles.md` «Форма членств») від `postgres`.
+ */
 const pair = (role: string, over: Partial<Membership> = {}): Membership => ({
   role,
   grantor: "postgres",
