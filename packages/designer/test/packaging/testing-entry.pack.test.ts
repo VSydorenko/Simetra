@@ -121,8 +121,7 @@ describe("the testing entry under NODE_ENV=production", () => {
 
 describe("the template lint in the consumer", () => {
   const RULES = {
-    static: "@typescript-eslint/no-restricted-imports",
-    dynamic: "no-restricted-syntax",
+    imports: "template/import-grants",
     network: "simetra/no-direct-network",
   }
   const SOURCE =
@@ -161,11 +160,8 @@ describe("the template lint in the consumer", () => {
         `${file}: lint did not run: ${broken.map((m) => m.message).join("; ")}`
       )
     return {
-      static: messages
-        .filter((m) => m.ruleId === RULES.static)
-        .map((m) => m.message),
-      dynamic: messages
-        .filter((m) => m.ruleId === RULES.dynamic)
+      imports: messages
+        .filter((m) => m.ruleId === RULES.imports)
         .map((m) => m.message),
       network: messages
         .filter((m) => m.ruleId === RULES.network)
@@ -183,15 +179,17 @@ describe("the template lint in the consumer", () => {
     "%s may import the entry neither statically nor dynamically",
     async (file) => {
       const found = await lint(file)
-      expect(found.static).toEqual([expect.stringContaining("testing entry")])
-      expect(found.dynamic).toEqual([expect.stringContaining("testing entry")])
+      // Статичний імпорт і `import()` — по повідомленню
+      expect(found.imports).toEqual([
+        expect.stringContaining("testing entry"),
+        expect.stringContaining("testing entry"),
+      ])
     }
   )
 
   it("a test file imports the entry both ways (control)", async () => {
     expect(await lint("test/entry.test.ts")).toEqual({
-      static: [],
-      dynamic: [],
+      imports: [],
       network: [],
     })
   })

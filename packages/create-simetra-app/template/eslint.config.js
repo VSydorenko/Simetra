@@ -12,96 +12,70 @@ import { defineConfig } from "eslint/config"
 // його літерал у кожному файлі, зокрема й тут
 const TEST_HOST = ["test", "host"].join("-")
 
-// Що саме файл імпортувати МОЖЕ; усе інше з цього переліку — помилка
-const ALLOW = {
-  instrument: "instrument",
-  ssrTransport: "ssrTransport",
-  // Тести імпортують скрипти вільно; `src/` — ніколи
-  scripts: "scripts",
-  // Клієнт S3 — лише в `src/server/s3-store.ts`
-  s3: "s3",
-}
-
-// Права на імпорт: кожен запис — що файл МОЖЕ, лише якщо йому це дано.
-// Одна таблиця живить і `no-restricted-imports`, і селектори `import()`:
-// перше динамічного імпорту не бачить.
-const GRANTED_IMPORTS = [
+// Заборони імпорту — таблиця правила `template/import-grants`, нова заборона —
+// новий рядок. `module` — регулярний вираз над специфікатором,
+// `files` — глоби шляхів від теки шаблону, де заборона діє,
+// `allow` — глоби файлів, яким імпорт дозволено.
+const IMPORT_BANS = [
   {
-    grant: ALLOW.instrument,
-    regex: "^#instrument$",
+    module: "^#instrument$",
+    files: ["src/**/*"],
+    // `data-transport.ts`: `wrapTransport` обгортає клієнтський транспорт там,
+    // де його зібрано
+    allow: [
+      "src/server/runtime.ts",
+      "src/server/data-fn.ts",
+      "src/server/data-request.ts",
+      "src/data-transport.ts",
+      "src/router.tsx",
+      "src/client.tsx",
+    ],
+    code: "template.instrument-import",
     message:
-      "#instrument is imported only by the points named in the GRANTS of this file (docs/architecture/host-template.md «Лінт споживача», Дх9).",
+      "#instrument is imported only by the points in the allow list of its row in IMPORT_BANS of eslint.config.js (docs/architecture/host-template.md «Лінт споживача», Дх9). Fix: instrument through one of those points instead of importing #instrument here",
   },
   {
-    grant: ALLOW.ssrTransport,
     // Хвостовий `/` і запит (`?raw`) — той самий модуль
-    regex: "(?:^|/)ssr-transport(?:\\.[a-z]+)?/?(?:\\?.*)?$",
-    message: "ssr-transport is imported only by src/router.tsx (Дх7).",
-  },
-  {
-    grant: ALLOW.s3,
-    regex: "^@aws-sdk(?:/.*)?$",
+    module: "(?:^|/)ssr-transport(?:\\.[a-z]+)?/?(?:\\?.*)?$",
+    files: ["src/**/*"],
+    allow: ["src/router.tsx"],
+    code: "template.ssr-transport-import",
     message:
-      "@aws-sdk/* is imported only by src/server/s3-store.ts: file routes reach the bytes through the FileStore port (fileStore() of src/server/files.ts).",
+      "ssr-transport is imported only by src/router.tsx (Дх7). Fix: use the transport that the router sets up instead of importing the module",
   },
   {
-    grant: ALLOW.scripts,
-    regex: "(?:^|/)scripts/",
-    message: "Scripts (dev-user included) are never imported from src/.",
+    module: "^@aws-sdk(?:/.*)?$",
+    files: ["src/**/*"],
+    allow: ["src/server/s3-store.ts"],
+    code: "template.s3-client-import",
+    message:
+      "@aws-sdk/* is imported only by src/server/s3-store.ts. Fix: reach the bytes through the FileStore port (fileStore() of src/server/files.ts)",
   },
-]
-
-// Заборонено всім файлам шаблону, без винятків
-const ORACLE_IMPORTS = [
+  {
+    module: "(?:^|/)scripts/",
+    files: ["src/**/*"],
+    code: "template.script-import",
+    message:
+      "Scripts (dev-user included) are never imported from src/. Fix: move the shared code into src/ and let the script import it",
+  },
   {
     // Лише на початку шляху: так само називається пакет оракула, а не файл
-    regex: `^${TEST_HOST}(?:/.*)?$`,
+    module: `^${TEST_HOST}(?:/.*)?$`,
+    files: ["**/*"],
+    code: "template.oracle-package",
     message:
-      "The template does not depend on the oracle package (P4-D spec Дх9).",
+      "The template does not depend on the oracle package (P4-D spec Дх9). Fix: remove the import; tests of the application use @simetrajs/designer/testing",
   },
-]
-
-// Заборонено лише `src/` (усім файлам, без грантів): тести споживача вхід
-// імпортують, production-код — ніколи (спека тестового входу §4). Окремого
-// блоку конфіга немає: пізніший блок flat config заміняє опції правила, тож
-// перелік іде в кожен `srcBlock`
-const SRC_ONLY_IMPORTS = [
   {
-    regex: "^@simetrajs/designer/testing(?:/.*)?$",
+    // Тести споживача вхід імпортують, production-код — ніколи (спека
+    // тестового входу §4)
+    module: "^@simetrajs/designer/testing(?:/.*)?$",
+    files: ["src/**/*"],
+    code: "template.testing-entry-import",
     message:
-      "The designer testing entry is imported only by tests, never by src/ (consumer testing spec §4).",
+      "The designer testing entry is imported only by tests, never by src/ (consumer testing spec §4). Fix: move the code that needs it to test/",
   },
 ]
-
-/**
- * Опції `@typescript-eslint/no-restricted-imports` для файлу з наданими
- * правами; `src` — файл `src/`, де діє ще й `SRC_ONLY_IMPORTS`.
- */
-function importRestrictions(allowed, o = {}) {
-  const patterns = [
-    ...ORACLE_IMPORTS,
-    ...(o.src ? SRC_ONLY_IMPORTS : []),
-    ...GRANTED_IMPORTS.filter((p) => !allowed.has(p.grant)).map(
-      ({ grant: _grant, ...pattern }) => pattern
-    ),
-  ]
-  return ["error", { patterns }]
-}
-
-/**
- * Той самий перелік для `import("…")`.
- * Кличеться лише з `srcBlock`, тож `SRC_ONLY_IMPORTS` — завжди.
- */
-function dynamicImportSelectors(allowed) {
-  return [
-    ...SRC_ONLY_IMPORTS,
-    ...GRANTED_IMPORTS.filter((p) => !allowed.has(p.grant)),
-  ].map((p) => ({
-    // `/` у regex селектора esquery мусить бути екранованим
-    selector: `ImportExpression[source.value=/${p.regex.replaceAll("/", "\\/")}/]`,
-    message: `${p.message} (dynamic import() too)`,
-  }))
-}
 
 // Серверний код із правами на `simetra/server`; решта `src/**` — клієнтський
 // код інтерфейсу. Лише `.ts`: серверний `.tsx` чи `.jsx` правила пакета судять
@@ -117,13 +91,29 @@ const SERVER_FILES = ["src/server/**/*.ts", "src/server.ts"]
 // `readFileSync`) імпортом не є.
 const TEMPLATE_ROOT = import.meta.dirname
 
+/**
+ * Один обхід форм імпорту для правил шаблону: `check` отримує вузол
+ * специфікатора-рядка і його значення.
+ */
+function importVisitor(check) {
+  const visit = (source) => {
+    if (source?.type !== "Literal" || typeof source.value !== "string") return
+    check(source, source.value)
+  }
+  return {
+    ImportDeclaration: (node) => visit(node.source),
+    ExportNamedDeclaration: (node) => visit(node.source),
+    ExportAllDeclaration: (node) => visit(node.source),
+    ImportExpression: (node) => visit(node.source),
+    TSImportEqualsDeclaration: (node) => visit(node.moduleReference.expression),
+  }
+}
+
 const noOutsideImport = {
   meta: { type: "problem", schema: [] },
   create(context) {
     const dir = path.dirname(context.filename)
-    const check = (node, source) => {
-      if (source?.type !== "Literal" || typeof source.value !== "string") return
-      const specifier = source.value
+    return importVisitor((node, specifier) => {
       if (!/^\.\.?(?:\/|$)/.test(specifier)) return
       const rel = path.relative(TEMPLATE_ROOT, path.resolve(dir, specifier))
       if (
@@ -133,18 +123,56 @@ const noOutsideImport = {
       )
         return
       context.report({
-        node: source,
+        node,
         message: `Relative import "${specifier}" leaves the template folder. The template must build outside the monorepo, so a file imports only its own folder or packages by name. Fix: import the package (e.g. "simetra/model", "@simetrajs/designer/testing") or move the code into the template (template.outside-import).`,
       })
-    }
-    return {
-      ImportDeclaration: (node) => check(node, node.source),
-      ExportNamedDeclaration: (node) => check(node, node.source),
-      ExportAllDeclaration: (node) => check(node, node.source),
-      ImportExpression: (node) => check(node, node.source),
-      TSImportEqualsDeclaration: (node) =>
-        check(node, node.moduleReference.expression),
-    }
+    })
+  },
+}
+
+const GLOBS = { type: "array", items: { type: "string" } }
+
+// Одне правило на всі заборони: flat config замінює опції правила пізнішим
+// блоком, тож блок із ним один, а відмінності файлів несуть `files` і `allow`
+// рядка. `createRequire` правило не розбирає: у `src/` його відхиляє
+// `DYNAMIC_LOADING`, а в `scripts/` завантаження ним лінт не бачить. Глоби
+// `path.matchesGlob` не заходять у файли й теки з крапкою на початку.
+const importGrants = {
+  meta: {
+    type: "problem",
+    schema: [
+      {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            module: { type: "string" },
+            files: GLOBS,
+            allow: GLOBS,
+            code: { type: "string" },
+            message: { type: "string" },
+          },
+          required: ["module", "files", "code", "message"],
+          additionalProperties: false,
+        },
+      },
+    ],
+  },
+  create(context) {
+    const file = path.relative(TEMPLATE_ROOT, context.filename)
+    const matches = (globs) =>
+      globs.some((glob) => path.matchesGlob(file, glob))
+    const bans = context.options[0]
+      .filter((row) => matches(row.files) && !matches(row.allow ?? []))
+      .map((row) => ({ ...row, regex: new RegExp(row.module, "u") }))
+    return importVisitor((node, specifier) => {
+      for (const { regex, code, message } of bans)
+        if (regex.test(specifier))
+          context.report({
+            node,
+            message: `Import "${specifier}" is refused in this file. ${message} (${code}).`,
+          })
+    })
   },
 }
 
@@ -204,41 +232,23 @@ function syntaxRestrictions(o) {
   return [
     "error",
     ...DYNAMIC_LOADING,
-    ...dynamicImportSelectors(o.allowed),
     ...(o.runtime ? [] : [...ENV_RUNTIME_URL, ...SESSION_SQL]),
     ...(o.ssrTransport ? [] : [IN_PROCESS]),
     ...(o.noServerFn ? [CREATE_SERVER_FN] : []),
   ]
 }
 
-// Права файлів `src/`; файл не з переліку нічого не імпортує зі списку ALLOW.
+// Права на синтаксис окремих файлів `src/`
 const GRANTS = {
-  "src/server/runtime.ts": [ALLOW.instrument],
-  "src/server/data-fn.ts": [ALLOW.instrument],
-  "src/server/data-request.ts": [ALLOW.instrument],
-  "src/server/ssr-transport.ts": [],
-  "src/server/s3-store.ts": [ALLOW.s3],
-  // `wrapTransport` обгортає клієнтський транспорт там, де його зібрано
-  "src/data-transport.ts": [ALLOW.instrument],
-  "src/router.tsx": [ALLOW.ssrTransport, ALLOW.instrument],
-  "src/client.tsx": [ALLOW.instrument],
+  "src/server/runtime.ts": { runtime: true },
+  "src/server/ssr-transport.ts": { ssrTransport: true, noServerFn: true },
+  "src/router.tsx": { noServerFn: true },
 }
 
-function srcBlock(files, allowed, o = {}) {
+function srcBlock(files, o = {}) {
   return {
     files,
-    rules: {
-      "@typescript-eslint/no-restricted-imports": importRestrictions(
-        new Set(allowed),
-        { src: true }
-      ),
-      "no-restricted-syntax": syntaxRestrictions({
-        allowed: new Set(allowed),
-        runtime: o.runtime === true,
-        ssrTransport: o.ssrTransport === true,
-        noServerFn: o.noServerFn === true,
-      }),
-    },
+    rules: { "no-restricted-syntax": syntaxRestrictions(o) },
   }
 }
 
@@ -261,12 +271,6 @@ export default defineConfig([
     languageOptions: {
       parserOptions: { tsconfigRootDir: import.meta.dirname },
     },
-    rules: {
-      // Дх9: пакет оракула — не залежність шаблону, зокрема тестів і скриптів
-      "@typescript-eslint/no-restricted-imports": importRestrictions(
-        new Set(Object.values(ALLOW))
-      ),
-    },
   },
   {
     // Журнал процесу (Р-Ж4-10): `console.*` на сервері шаблону — дефект,
@@ -281,18 +285,21 @@ export default defineConfig([
   },
   {
     files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
-    plugins: { template: { rules: { "no-outside-import": noOutsideImport } } },
-    rules: { "template/no-outside-import": "error" },
+    plugins: {
+      template: {
+        rules: {
+          "no-outside-import": noOutsideImport,
+          "import-grants": importGrants,
+        },
+      },
+    },
+    rules: {
+      "template/no-outside-import": "error",
+      "template/import-grants": ["error", IMPORT_BANS],
+    },
   },
-  srcBlock(["src/**/*"], []),
-  ...Object.entries(GRANTS).map(([file, allowed]) =>
-    srcBlock([file], allowed, {
-      runtime: file === "src/server/runtime.ts",
-      ssrTransport: file === "src/server/ssr-transport.ts",
-      noServerFn:
-        file === "src/server/ssr-transport.ts" || file === "src/router.tsx",
-    })
-  ),
+  srcBlock(["src/**/*"]),
+  ...Object.entries(GRANTS).map(([file, o]) => srcBlock([file], o)),
   // Правила форми коду інтерфейсу — з пакета `simetra/eslint` (спека моделі
   // інтерфейсу §5.12); компонента списку в шаблоні немає, тож `list` не задано
   ...simetraInterface({ files: ["src/**/*"], ignores: SERVER_FILES }),
