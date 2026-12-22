@@ -182,14 +182,18 @@ describe("read groups over an object", () => {
         ],
       ],
     ]
+    // `soft`: кожні двері й кожен користувач показують власне хибне число,
+    // а не лише перший з них.
     for (const [label, session, expected] of cases) {
-      expect(await groupsOf(session, query), `${label}: read`).toEqual(expected)
-      expect(await wireGroups(session, query), `${label}: wire`).toEqual(
-        expected
-      )
-      expect(await hookGroups(session, a, query), `${label}: ctx.read`).toEqual(
-        expected
-      )
+      expect
+        .soft(await groupsOf(session, query), `${label}: read`)
+        .toEqual(expected)
+      expect
+        .soft(await wireGroups(session, query), `${label}: wire`)
+        .toEqual(expected)
+      expect
+        .soft(await hookGroups(session, a, query), `${label}: ctx.read`)
+        .toEqual(expected)
     }
     // Без закріплення той самий користувач бачить обидва тенанти: вужчий набір
     // вище дає саме `pin`.
@@ -501,7 +505,10 @@ describe("read groups over a register", () => {
     )
 
     type Expected = [value: string, count: number, qty: string][]
-    /** Групи за `name`: числа засіву, потім — суми сторінки того джерела. */
+    /**
+     * Групи за `name`: числа засіву, потім — суми сторінки того джерела.
+     * `soft`: кожен читач показує власне хибне число.
+     */
     const check = async (
       label: string,
       user: string,
@@ -518,7 +525,7 @@ describe("read groups over a register", () => {
         groupBy: by(name),
         sum: ["qty"],
       })
-      expect(groups, label).toEqual(
+      expect.soft(groups, label).toEqual(
         sorted(
           expected.map(([value, count, qty]) => ({
             key: { [name]: value },
@@ -531,10 +538,12 @@ describe("read groups over a register", () => {
       const sums = new Map<unknown, number>()
       for (const row of page.rows)
         sums.set(row[name], (sums.get(row[name]) ?? 0) + Number(row.qty))
-      expect(
-        new Map(groups.map((g) => [g.key[name], Number(g.sum!.qty)])),
-        `${label}: page`
-      ).toEqual(sums)
+      expect
+        .soft(
+          new Map(groups.map((g) => [g.key[name], Number(g.sum!.qty)])),
+          `${label}: page`
+        )
+        .toEqual(sums)
     }
 
     await check("tenant, by region", full.user, null, "region", [
