@@ -86,26 +86,34 @@ export type OutsideExit =
   | { readonly state: "refused"; readonly error: RefusedError }
   | { readonly state: "dropped"; readonly error: DroppedError }
 
+/** The end of a mutation: a user action on it, or its exit without one. */
+type OutsideEnd = "acted" | OutsideExit
+
 /** A mutation outside the journal: its terminal status by its result. */
 export interface Outside {
   readonly id: string
-  /** The user acted on the refusal: `cancel`, `dismiss`, `retry`, «Перезаписати». */
-  acted: boolean
-  /** The exit without a user action; the first one recorded stays. */
-  exit: OutsideExit | undefined
+  /**
+   * `acted` — `cancel`, `dismiss`, `retry` or «Перезаписати»: it wins over an
+   * exit in any order; of the exits the first one recorded stays.
+   */
+  end: OutsideEnd | undefined
   cache: MutationStatus | undefined
 }
 
 export const outside = (id: string): Outside => ({
   id,
-  acted: false,
-  exit: undefined,
+  end: undefined,
   cache: undefined,
 })
 
-/** Records the exit of a mutation from the journal; an earlier one stays. */
-export function leave(o: Outside, exit: OutsideExit): void {
-  o.exit ??= exit
+/** Records the exit of a mutation from the journal; an earlier end stays. */
+export function recordExit(o: Outside, exit: OutsideExit): void {
+  o.end ??= exit
+}
+
+/** Records a user action on the mutation; it replaces an earlier exit. */
+export function recordAction(o: Outside): void {
+  o.end = "acted"
 }
 
 /**
@@ -118,24 +126,27 @@ export function outsideStatus(
   result: MutationResult | undefined,
   dismissed: () => void
 ): MutationStatus {
+  const { end } = o
+  const exit = end === "acted" ? undefined : end
   const state =
     result === undefined
       ? "pending"
-      : result.ok || o.acted
+      : result.ok || end === "acted"
         ? "settled"
-        : o.exit?.state
+        : exit?.state
   if (state === undefined)
     throw new Error(
       `unreachable: mutation ${o.id} is outside the journal with a refusal and no exit`
     )
   if (o.cache?.state === state) return o.cache
-  o.cache = Object.freeze(build(o, state, result, dismissed))
+  o.cache = Object.freeze(build(o, state, exit, result, dismissed))
   return o.cache
 }
 
 function build(
   o: Outside,
   state: MutationStatus["state"],
+  exit: OutsideExit | undefined,
   result: MutationResult | undefined,
   dismissed: () => void
 ): MutationStatus {
@@ -145,11 +156,11 @@ function build(
   // Мутація поза журналом не має запису, який знімали б дії: лишається
   // тільки зняти її показ — після нього стан термінальний.
   const dismiss = () => {
-    if (o.acted) return
-    o.acted = true
+    if (o.end === "acted") return
+    recordAction(o)
     dismissed()
   }
-  return { id: o.id, ...o.exit!, dismiss }
+  return { id: o.id, ...exit!, dismiss }
 }
 
 /**
@@ -166,7 +177,7 @@ export function settledMutation(
   const frozen = Object.freeze(result)
   const o = outside(id)
   // Відмова до журналу: мутація в нього не ставала (`refused`, `client-data.md` «Стани рядка й правило стабільності», «Стан мутації для хоста»).
-  if (!frozen.ok) leave(o, { state: "refused", error: frozen.error })
+  if (!frozen.ok) recordExit(o, { state: "refused", error: frozen.error })
   const listeners = new Set<() => void>()
   return trackedMutation(id, Promise.resolve(frozen), {
     status: () =>
