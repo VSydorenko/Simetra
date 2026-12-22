@@ -736,4 +736,69 @@
       text-align: end;
     }
   }
+
+  /*
+   * Вікно питання — рідний `<dialog>`. `display` тут немає: закрите вікно ховає
+   * браузер.
+   */
+  .simetra-dialog {
+    box-sizing: border-box;
+    width: min(calc(var(--spacing) * 105), calc(100% - var(--spacing) * 10));
+    padding: calc(var(--spacing) * 4.5);
+    border: 0;
+    border-radius: var(--radius-2xl);
+    background: var(--color-surface);
+    color: var(--color-text);
+    box-shadow: var(--shadow-popover);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: var(--leading-text);
+    transition:
+      opacity var(--duration-modal-enter) var(--ease-out),
+      transform var(--duration-modal-enter) var(--ease-out);
+  }
+
+  .simetra-dialog::backdrop {
+    background: var(--color-overlay);
+    transition: opacity var(--duration-overlay-enter);
+  }
+
+  @starting-style {
+    .simetra-dialog[open] {
+      opacity: 0;
+      transform: translateY(var(--shift-modal)) scale(var(--scale-modal));
+    }
+
+    .simetra-dialog[open]::backdrop {
+      opacity: 0;
+    }
+  }
+
+  /*
+   * Фокус, який вікно дало кнопці, видимий після клавіатури: тоді руху немає.
+   * WebKit показує його завжди, тож там вікно стоїть без руху і після миші.
+   */
+  .simetra-dialog:has(:focus-visible),
+  .simetra-dialog:has(:focus-visible)::backdrop {
+    transition: none;
+  }
+
+  .simetra-dialog__title {
+    margin: 0 0 calc(var(--spacing) * 1.5);
+    font-size: var(--text-md);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .simetra-dialog__text {
+    margin: 0;
+    color: var(--color-text-secondary);
+  }
+
+  .simetra-dialog__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: calc(var(--spacing) * 2);
+    margin-top: calc(var(--spacing) * 4.5);
+  }
 }

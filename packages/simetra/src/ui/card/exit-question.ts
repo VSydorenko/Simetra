@@ -12,6 +12,7 @@ import {
 import { exitAnswer, type ExitRisk } from "simetra/ui/model"
 import { useTexts } from "../messages"
 import { useNavigation, type ExitBy, type ExitGuard } from "../navigation"
+import { Button } from "../primitives/button"
 
 interface StoppedMove {
   readonly proceed: () => void
@@ -121,6 +122,7 @@ function ExitDialog(props: { onStay(): void; onLeave(): void }): ReactElement {
     "dialog",
     {
       ref,
+      className: "simetra-dialog",
       "data-region": "exit-question",
       "aria-labelledby": `${id}-title`,
       "aria-describedby": `${id}-text`,
@@ -132,17 +134,21 @@ function ExitDialog(props: { onStay(): void; onLeave(): void }): ReactElement {
         if (!event.currentTarget.open) onStay()
       },
     },
-    createElement("h2", { id: `${id}-title` }, message("exit.title")),
-    createElement("p", { id: `${id}-text` }, message("exit.text")),
     createElement(
-      "button",
-      { type: "button", onClick: onStay },
-      message("exit.stay")
+      "h2",
+      { id: `${id}-title`, className: "simetra-dialog__title" },
+      message("exit.title")
     ),
     createElement(
-      "button",
-      { type: "button", onClick: onLeave },
-      message("exit.leave")
+      "p",
+      { id: `${id}-text`, className: "simetra-dialog__text" },
+      message("exit.text")
+    ),
+    createElement(
+      "div",
+      { className: "simetra-dialog__actions" },
+      createElement(Button, { onClick: onStay }, message("exit.stay")),
+      createElement(Button, { onClick: onLeave }, message("exit.leave"))
     )
   )
 }
