@@ -437,6 +437,10 @@ describe("the helper of a cell", () => {
     expect(() =>
       expectRecorded(ROW, { ...ROW.target, tail: false }, ROW.main)
     ).toThrow()
+    // Ті самі шляхи, інше джерело: перелік полів цієї різниці не бачить.
+    expect(() =>
+      expectRecorded(ROW, { ...ROW.target, values: { title: 8 } }, ROW.main)
+    ).toThrow()
     expect(() =>
       expectRecorded({ ...ROW, fields: ["tail"] }, ROW.target, ROW.main)
     ).toThrow()
