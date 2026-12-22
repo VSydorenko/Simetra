@@ -690,6 +690,26 @@ describe("client catalog: the rules of a catalog the data runtime relies on", ()
     ).toContainEqual(["objects", 0, "scopeColumn"])
   })
 
+  // Умовне публічне читання — факт лише сервера (Р-D1-12): каталог отримує
+  // кожен користувач, тож зайвий факт відхиляє сама схема, а не лише проєкція.
+  it("refuses publicReadPublished, which only the runtime catalog has", () => {
+    const published = { publicReadPublished: "anon" as const }
+    expect(
+      clientCatalogSchema.safeParse(
+        catalogOf({ ...task, ...published }, organization)
+      ).error?.issues
+    ).toMatchObject([
+      {
+        code: "unrecognized_keys",
+        path: ["objects", 0],
+        keys: ["publicReadPublished"],
+      },
+    ])
+    expect(
+      runtimeObjectSchema.safeParse(runtimeObject(published)).success
+    ).toBe(true)
+  })
+
   it("accepts the key as the scope column of a scope root", () => {
     expect(
       clientCatalogSchema.safeParse(

@@ -554,13 +554,6 @@ export const catalogEntrySchema = z.strictObject({
    */
   publicRead: z.enum(["anon", "authenticated"]).optional(),
   /**
-   * Роль умовного `publicRead`: відкрито лише рядки з `published = true`
-   * (Р-D1-12). Поле поруч із `publicRead`, а не замість: клієнт, що читає
-   * `publicRead`, не бачить умовного об'єкта відкритим; поле лише для
-   * сервера, у клієнтський каталог воно не потрапляє.
-   */
-  publicReadPublished: z.enum(["anon", "authenticated"]).optional(),
-  /**
    * Сховище файлів довідника (`Catalog.storage`): клієнт і маршрут бачать
    * межу розміру й дозволені типи без звернення до метаданих.
    */
@@ -592,6 +585,13 @@ export const catalogEntrySchema = z.strictObject({
  */
 export const runtimeObjectSchema = catalogEntrySchema
   .extend({
+    /**
+     * Роль умовного `publicRead`: відкрито лише рядки з `published = true`
+     * (Р-D1-12). Поле поруч із `publicRead`, а не замість: клієнт, що читає
+     * `publicRead`, не бачить умовного об'єкта відкритим. Лише в рантаймі:
+     * схема клієнтського каталогу його відхиляє.
+     */
+    publicReadPublished: z.enum(["anon", "authenticated"]).optional(),
     /**
      * Лише на довіднику членства: колонка користувача, яку разом із ключем і
      * скоупом примушує платформа (`creatorMember`, спека П4 §6.13).
