@@ -103,10 +103,12 @@ export interface CommandResult {
   /**
    * The version the own phase of each operation left on the row, by position.
    * It is taken before `onWrite` and the posting events: a hook that writes the
-   * same row does not change it, so a client that sends it next gets
-   * `command.conflict` and the value of the hook stays. `null` for an action
-   * that leaves no row with a version (`ACTIONS_WITHOUT_WRITTEN_VERSION`). Like
-   * `previousVersions`, it is only in the result.
+   * same row does not change it. The next command that sends it gets
+   * `command.conflict` when it is judged by version; an `update` judged by
+   * fields gets it only when the hook changed those fields. The value of the
+   * hook stays either way. `null` for an action that leaves no row with a
+   * version (`ACTIONS_WITHOUT_WRITTEN_VERSION`). Like `previousVersions`, it is
+   * only in the result.
    */
   writtenVersions: (number | null)[]
   /**
