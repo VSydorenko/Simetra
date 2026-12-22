@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   applyChanges,
   compile,
@@ -11,6 +11,53 @@ import {
 import { readReferenceDomain } from "./fixtures/reference-domain"
 import { kitchenSink } from "./fixtures/kitchen-sink"
 import { attribute, catalog, metaFiles, project } from "./helpers"
+
+/**
+ * Кейс каскаду компілює ту саму теку тричі: вхід і результат усередині
+ * `renameElement` та результат ще раз тут, а вхід спільний для всіх кейсів
+ * фікстури. Компіляція — чиста функція вмісту файлів, тож однаковий вміст
+ * компілюється раз, справжнім компілятором. Спільний результат заморожено:
+ * кейс чи операція, що його змінить, впаде, а не зіпсує сусідній кейс.
+ */
+vi.mock("../compile", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../compile")>()
+  // Входи двох фікстур і результат поточного кейсу; решту моделей не тримаємо.
+  const LIMIT = 4
+  const cache = new Map<string, ReturnType<typeof actual.compile>>()
+  const refuse = () => {
+    throw new TypeError("the shared compile result is read-only")
+  }
+  const freeze = (value: unknown): void => {
+    if (typeof value !== "object" || value === null || Object.isFrozen(value))
+      return
+    if (value instanceof Map || value instanceof Set) {
+      // `Object.freeze` не закриває вмісту `Map` і `Set` від запису.
+      for (const method of ["set", "add", "delete", "clear"]) {
+        Object.defineProperty(value, method, { value: refuse })
+      }
+      for (const child of value) freeze(child)
+    }
+    Object.freeze(value)
+    for (const child of Object.values(value)) freeze(child)
+  }
+  const compile: typeof actual.compile = (files, options) => {
+    if (options !== undefined && Object.keys(options).length > 0)
+      return actual.compile(files, options)
+    const key = JSON.stringify([...files])
+    const result =
+      cache.get(key) ??
+      actual.compile(files).then((compiled) => {
+        freeze(compiled)
+        return compiled
+      })
+    // Щойно вжите — в кінець: витісняється найдавніше.
+    cache.delete(key)
+    cache.set(key, result)
+    if (cache.size > LIMIT) cache.delete(cache.keys().next().value!)
+    return result
+  }
+  return { ...actual, compile }
+})
 
 type Json = Record<string, unknown>
 

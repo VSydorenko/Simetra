@@ -42,11 +42,17 @@ export type DriftVerdict =
   /**
    * Дрейф не зупиняє планування: `drift` іде в план. `diagnostics` —
    * попередження: перше застосування, звужена перевірка, сам дрейф.
+   * `proven` — ціль доведено рівною застосованому стану: відбитки порівнянні й
+   * рівні, моделі теж. `drift: null` цього не означає: після зміни версії
+   * відбитка порівняно лише моделі, а модель — проєкція (не несе, зокрема,
+   * власника об'єкта). `differences` — усі відмінності моделей, без межі звіту.
    */
   | {
       ok: true
       fromHash: string | null
       drift: DriftReport | null
+      proven: boolean
+      differences: readonly CatalogDifference[]
       diagnostics: EngineDiagnostic[]
     }
   /** Лише пошкоджений стан: його лагодять вручну, а не дозволом. */
@@ -105,6 +111,8 @@ export function driftGate(
       ok: true,
       fromHash: null,
       drift: null,
+      proven: false,
+      differences: [],
       diagnostics: [applyDiagnostic("apply.first-apply", "warning")],
     }
   if (state.status === "corrupt")
@@ -130,6 +138,8 @@ export function driftGate(
       ok: true,
       fromHash,
       drift: { reason: "versions-changed", sections: [], paths: [] },
+      proven: false,
+      differences: [],
       diagnostics: [
         applyDiagnostic("apply.versions-changed", "warning", {
           engineFrom: engineLabel(marker.engine),
@@ -147,6 +157,8 @@ export function driftGate(
       ok: true,
       fromHash,
       drift: { reason: "unverifiable", sections: [], paths: [] },
+      proven: false,
+      differences: [],
       diagnostics: [
         applyDiagnostic("apply.drift-unverifiable", "warning", {
           ...versions,
@@ -179,12 +191,21 @@ export function driftGate(
         diffCatalogModels(applied.catalog, current.model, { columnOrder: true })
       : []
   if (sections.length === 0 && differences.length === 0)
-    return { ok: true, fromHash, drift: null, diagnostics }
+    return {
+      ok: true,
+      fromHash,
+      drift: null,
+      proven: comparison.comparable,
+      differences,
+      diagnostics,
+    }
   const paths = differencePaths(differences)
   return {
     ok: true,
     fromHash,
     drift: { reason: "drift", sections, paths },
+    proven: false,
+    differences,
     diagnostics: [
       ...diagnostics,
       applyDiagnostic("apply.drift", "warning", {

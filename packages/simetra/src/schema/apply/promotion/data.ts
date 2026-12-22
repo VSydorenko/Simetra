@@ -502,13 +502,46 @@ export async function readUserTriggers(
 }
 
 const INHERITED_SQL = `
-select x.schema, x.name
+select x.schema, x.name,
+  pg_catalog.format('%s.%s', pg_catalog.quote_ident(hn.nspname), pg_catalog.quote_ident(hc.relname)) as child,
+  hc.oid is not null as "hasChild"
 from pg_catalog.json_to_recordset($1::pg_catalog.json) as x(schema text, name text)
 join pg_catalog.pg_namespace n on n.nspname = x.schema
 join pg_catalog.pg_class c on c.relnamespace = n.oid and c.relname = x.name
-where c.relkind = 'p'
-   or exists (select 1 from pg_catalog.pg_inherits h where h.inhparent = c.oid)
+left join pg_catalog.pg_inherits h on h.inhparent = c.oid
+left join pg_catalog.pg_class hc on hc.oid = h.inhrelid
+left join pg_catalog.pg_namespace hn on hn.oid = hc.relnamespace
+where c.relkind = 'p' or h.inhrelid is not null
 `
+
+/**
+ * Таблиці з нащадками за успадкуванням чи партиціями й самі нащадки, у будь-якій
+ * схемі; партиціонована без партицій — порожній перелік. Ключ — `tableKey`.
+ * Один читач для кроків даних, заповнення й промоції.
+ */
+export async function readDescendants(
+  tx: ApplyTransaction,
+  tables: readonly { schema: string; name: string }[]
+): Promise<Map<string, string[]>> {
+  const rows = await tx.query<{
+    schema: string
+    name: string
+    child: string
+    hasChild: boolean
+  }>(INHERITED_SQL, [
+    JSON.stringify(tables.map((t) => ({ schema: t.schema, name: t.name }))),
+  ])
+  const found = new Map<string, string[]>()
+  for (const row of rows) {
+    const key = tableKey(row.schema, row.name)
+    found.set(key, [
+      ...(found.get(key) ?? []),
+      ...(row.hasChild ? [row.child] : []),
+    ])
+  }
+  for (const children of found.values()) children.sort(byCodeUnit)
+  return found
+}
 
 // Будь-яке правило `UPDATE` — і `ALSO`, і `INSTEAD`: запис мусить бути саме
 // тим `UPDATE`, чий лічильник звіряється з обчисленим (спека промоції §4)
@@ -628,7 +661,14 @@ export async function readWriteFacts(
     (await tx.query<{ schema: string; name: string }>(sql, [names]))
       .map((r) => tableKey(r.schema, r.name))
       .sort(byCodeUnit)
-  const inherited = await tablesOf(INHERITED_SQL)
+  const inherited = [
+    ...(
+      await readDescendants(
+        tx,
+        tables.map((t) => ({ schema: t.before.schema, name: t.before.table }))
+      )
+    ).keys(),
+  ].sort(byCodeUnit)
   const ruled = await tablesOf(RULED_SQL)
 
   const targets = tables.flatMap((t) =>

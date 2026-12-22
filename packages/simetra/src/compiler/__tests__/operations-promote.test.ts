@@ -927,7 +927,7 @@ describe("promoteObject: the promotion record", () => {
       )
       expect(errors(result)).toEqual([])
       const after = await compile(applyChanges(files, result.changes))
-      expect(result.record!.format).toBe(1)
+      expect(result.record!.format).toBe(2)
       expect(result.record!.base).toBe(before.model!.hash)
       expect(result.record!.result).toBe(after.model!.hash)
       // Кожна прийнята колонка — рівно раз у columns або retired, за id.
@@ -1171,6 +1171,11 @@ describe("promoteObject: the promotion record", () => {
     expect(text.endsWith("}\n")).toBe(true)
     expect(promotionRecordSchema.parse(JSON.parse(text))).toEqual(record)
     expect(() => promotionRecordSchema.parse({ ...record, extra: 1 })).toThrow()
+    // Запис формату 1 зробив `promote`, чий гейт знав лише ролі API (ADR-0193):
+    // цілі без дрейфу він би письменника не назвав
+    expect(() =>
+      promotionRecordSchema.parse({ ...record, format: 1 })
+    ).toThrow()
     expect(() =>
       promotionRecordSchema.parse({
         ...record,

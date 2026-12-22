@@ -63,7 +63,9 @@
   (`ruleOneTables`). Ім'я без схеми, опцію й ціль, яких суддя не знає, — за гіршим випадком.
 - Поза ним читають виняток знімка (замикання definer- і тригерних функцій,
   `compiler/rights/snapshot-exempt-writers.ts`) і гейт `promote.write-path` (типові
-  привілеї ролей API, `compiler/operations/promote/gates.ts`).
+  привілеї схеми, `compiler/operations/promote/gates.ts`). На цілі письменників ніхто не
+  виводить: промоція вимагає цілі, рівної застосованому стану
+  ([ADR-0193](../adr/0193-writer-judged-from-files-target-proven-equal.md)).
 
 | Форма | Що є шляхом запису |
 | --- | --- |

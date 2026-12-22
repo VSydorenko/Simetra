@@ -18,6 +18,7 @@ import {
   SCOPE_KIND_ID,
   catalogEntry,
   catalogEntryAttribute,
+  catalogEntryRegister,
 } from "../../../model/runtime/__tests__/entries"
 import {
   serverFunctionAdapter,
@@ -1784,5 +1785,259 @@ describe("a marker that carries what the part needs", () => {
 
   it("accepts a bare marker of an object without copies in a part without include", async () => {
     expect(await answer(task, plain, 0)).toMatchObject({ ok: true })
+  })
+})
+
+describe("CoreSource: the result part of a register page", () => {
+  const STOCK: MetadataRef = { kind: "AccumulationRegister", name: "Stock" }
+  const base = catalogEntryRegister()
+  const [orgColumn, hoursColumn] = base.virtualTables[0]!.columns
+  // Міру `Integer`-ресурсу компілятор описує `BigInt` (`measuresOf`).
+  const stock = catalogEntryRegister({
+    virtualTables: [
+      {
+        ...base.virtualTables[0]!,
+        columns: [
+          orgColumn!,
+          {
+            ...hoursColumn!,
+            name: "quantity",
+            column: "quantity",
+            type: "BigInt",
+          },
+          hoursColumn!,
+        ],
+      },
+    ],
+  })
+  const index = catalogIndex(OBJECTS, [stock])
+  const page: Extract<CorePart, { type: "result" }> = {
+    type: "result",
+    query: { register: STOCK, source: { virtualTable: "balance" }, limit: 5 },
+  }
+  const rows = (value: unknown) =>
+    ({ ok: true, value }) as WireReadParts["items"][number]
+  const STOCK_ANSWER = rows({
+    rows: [{ org_id: S, quantity: "9007199254740993", hours: "1.50" }],
+    more: true,
+  })
+  const VERSION_ANSWER = rows({ snapshotHash: "h", objects: {} })
+  const answering = (
+    answer: (item: WireReadPart) => WireReadParts["items"][number]
+  ) =>
+    vi.fn((items: readonly WireReadPart[]): Promise<WireReadParts> =>
+      Promise.resolve({ epoch: EPOCH_A, items: items.map(answer) })
+    )
+  const byType = (item: WireReadPart) =>
+    item.type === "version"
+      ? VERSION_ANSWER
+      : item.type === "query" && "register" in item.query
+        ? STOCK_ANSWER
+        : okPart(1)
+
+  it("reads the page through the server port in the request of the version, past the object adapter", async () => {
+    const server = answering(byType)
+    const override = answering(byType)
+    const adapter: SourceAdapter = {
+      capabilities: { include: true },
+      read: override,
+    }
+    const sourceFor = vi.fn((object: MetadataRef): SourceAdapter => {
+      if (object.name !== "Task") throw new Error("not an object")
+      return adapter
+    })
+    const source = boundSource(sourceFor, index, createReadLimiter(4), {
+      run: READS_ONLY.run,
+      read: server,
+    })
+    const { items } = await source.read([
+      page,
+      part({ object: TASK, id: key(1) }),
+      { type: "version" },
+    ])
+    expect(server.mock.calls.map(([wires]) => wires)).toStrictEqual([
+      [
+        { type: "version" },
+        {
+          type: "query",
+          query: {
+            register: stock.id,
+            source: { virtualTable: "balance" },
+            limit: 5,
+          },
+        },
+      ],
+    ])
+    expect(override.mock.calls.map(([wires]) => wires.length)).toEqual([1])
+    expect(sourceFor.mock.calls.map(([object]) => object.name)).not.toContain(
+      "Stock"
+    )
+    expect(items[0]).toStrictEqual({
+      ok: true,
+      rows: {
+        rows: [{ org: S, quantity: 9007199254740993n, hours: "1.50" }],
+        more: true,
+      },
+      epoch: EPOCH_A,
+    })
+  })
+
+  it("sends the page and an object of the Server Function in one request, service first", async () => {
+    const server = answering(byType)
+    const source = boundSource(
+      () => ({ capabilities: { include: true }, read: server }),
+      index,
+      createReadLimiter(4),
+      { run: READS_ONLY.run, read: server }
+    )
+    await source.read([
+      page,
+      part({ object: TASK, id: key(1) }),
+      { type: "version" },
+    ])
+    expect(
+      server.mock.calls.map(([wires]) => wires.map((wire) => wire.type))
+    ).toEqual([["version", "query", "query"]])
+  })
+
+  it.each([
+    ["a count", rows({ count: 3 })],
+    ["a marker index", rows({ rows: [0] })],
+    ["a partial marker", rows({ rows: [{ $known: 0 }] })],
+    ["a value of the wrong form", rows({ rows: [{ quantity: 1 }] })],
+  ])("answers command.internal to %s", async (_name, answer) => {
+    const source = boundSource(
+      () => READS_ONLY_ADAPTER,
+      index,
+      createReadLimiter(4),
+      { run: READS_ONLY.run, read: answering(() => answer) }
+    )
+    const { items } = await source.read([page])
+    expect(items).toStrictEqual([
+      { ok: false, error: { code: "command.internal" } },
+    ])
+  })
+
+  it.each([
+    [
+      "register",
+      { register: { kind: "AccumulationRegister", name: "Nope" } },
+      "register",
+    ],
+    [
+      "virtual table",
+      { source: { virtualTable: "balanceAndTurnovers", from: null, to: null } },
+      "source.virtualTable",
+    ],
+    [
+      "attribute in where",
+      { where: { attribute: "nope", op: "eq", value: 1 } },
+      "where.attribute",
+    ],
+    [
+      "attribute in orderBy",
+      { orderBy: [{ attribute: "nope", direction: "asc" }] },
+      "orderBy.0.attribute",
+    ],
+  ])(
+    "refuses an unknown %s before any request",
+    async (_name, change, path) => {
+      const server = answering(byType)
+      const source = boundSource(
+        () => READS_ONLY_ADAPTER,
+        index,
+        createReadLimiter(4),
+        { run: READS_ONLY.run, read: server }
+      )
+      const failure = await source
+        .read([
+          {
+            type: "result",
+            query: { ...page.query, ...change } as typeof page.query,
+          },
+        ])
+        .catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(CommandFailure)
+      expect((failure as CommandFailure).error).toMatchObject({
+        code: "command.invalid",
+        path,
+      })
+      expect(server).not.toHaveBeenCalled()
+    }
+  )
+
+  it("refuses a register the gate names, without a request", async () => {
+    const server = answering(byType)
+    const source = createCoreSource(
+      () => READS_ONLY_ADAPTER,
+      index,
+      createReadLimiter(4),
+      { run: READS_ONLY.run, read: server }
+    )
+    const { items } = await source.read([page, { type: "version" }], {
+      sleep: () => Promise.resolve(),
+      staleObject: (name) => name === "AccumulationRegister.Stock",
+    })
+    expect(items[0]).toStrictEqual({
+      ok: false,
+      error: { code: "command.stale-client", object: STOCK },
+    })
+    expect(
+      server.mock.calls.map(([wires]) => wires.map((wire) => wire.type))
+    ).toEqual([["version"]])
+  })
+
+  it("refuses a register marked while its part waits for the limiter, and sends the part of another register", async () => {
+    const hours = catalogEntryRegister({
+      id: "00000000-0000-4000-8000-0000000001a8",
+      name: "Hours",
+      kindLabel: "hours",
+    })
+    let release = () => {}
+    const busy = new Promise<void>((resolve) => (release = resolve))
+    const server = vi.fn(async (wires: readonly WireReadPart[]) => {
+      if (server.mock.calls.length === 1) await busy
+      return { epoch: EPOCH_A, items: wires.map(byType) }
+    })
+    const source = createCoreSource(
+      () => READS_ONLY_ADAPTER,
+      catalogIndex(OBJECTS, [stock, hours]),
+      createReadLimiter(1),
+      { run: READS_ONLY.run, read: server }
+    )
+    const stale = new Set<string>()
+    const options = {
+      sleep: () => Promise.resolve(),
+      staleObject: (name: string) => stale.has(name),
+    }
+    const first = source.read([{ type: "version" }], options)
+    const queued = source.read(
+      [
+        page,
+        {
+          type: "result",
+          query: { ...page.query, register: { ...STOCK, name: "Hours" } },
+        },
+      ],
+      options
+    )
+    await settle()
+    // Стан досягнуто: єдине місце зайняте, частини регістрів ще в черзі.
+    expect(server).toHaveBeenCalledTimes(1)
+    stale.add("AccumulationRegister.Stock")
+    release()
+    await first
+    const { items } = await queued
+    expect(items[0]).toStrictEqual({
+      ok: false,
+      error: { code: "command.stale-client", object: STOCK },
+    })
+    expect(items[1]).toMatchObject({ ok: true })
+    expect(
+      server.mock.calls
+        .slice(1)
+        .flatMap(([wires]) => wires)
+        .map((wire) => wire.type === "query" && wire.query)
+    ).toMatchObject([{ register: hours.id }])
   })
 })

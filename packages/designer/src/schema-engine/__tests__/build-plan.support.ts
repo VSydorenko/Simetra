@@ -21,6 +21,7 @@ import {
   type PromotionInput,
   type RehearsalProof,
   type SchemaEngine,
+  readFingerprint,
 } from "simetra/schema"
 import { PROVIDER_OWNER_ROLES } from "simetra/model"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
@@ -86,6 +87,9 @@ export const NOINHERIT_OWNER = testRoleName("build_plan_noinherit")
 /** Роль-група, членом якої є роль API: її привілеї роль API успадковує. */
 export const WRITERS = testRoleName("build_plan_writers")
 
+/** Член `pg_write_all_data` без гранту на таблиці: гейт промоції його не судить (#704). */
+export const WRITE_ALL = testRoleName("build_plan_write_all")
+
 /** Роль адміністрування копії, інша за роль плану. */
 export const COPIER = testRoleName("build_plan_copier")
 export const COPIER_PASSWORD = "simetra_build_plan_copier"
@@ -103,10 +107,13 @@ export function useBuildPlanRoles(): void {
        create role ${STRANGER} nologin;
        create role ${NOINHERIT_OWNER} nologin; grant ${NOINHERIT_OWNER} to ${SESSION_OWNER} with inherit false;
        create role ${WRITERS} nologin; grant ${WRITERS} to ${USER};
+       create role ${WRITE_ALL} nologin; grant pg_write_all_data to ${WRITE_ALL};
        create role ${COPIER} login password '${COPIER_PASSWORD}';`
     )
   )
-  afterAll(() => dropRoles(OWNER, STRANGER, NOINHERIT_OWNER, WRITERS, COPIER))
+  afterAll(() =>
+    dropRoles(OWNER, STRANGER, NOINHERIT_OWNER, WRITERS, WRITE_ALL, COPIER)
+  )
 }
 
 /**
@@ -421,10 +428,40 @@ export async function promoted(
   }
 }
 
-/** Ціль у стані до промоції, `drift` поверх неї, і план стану після. */
+/**
+ * Записує чинний стан цілі в marker, ніби його лишило останнє застосування:
+ * промоція приймає лише ціль, рівну marker (ADR-0193), а предмет тесту —
+ * стан, який прийнята база мала ще до промоції, а не дрейф.
+ */
+async function settle(url: string): Promise<void> {
+  const [row] = await query<{ scope: EngineScope }>(
+    url,
+    "select scope from simetra.marker"
+  )
+  const { scope } = row!
+  const read = await engine.extract({ url }, scope)
+  const fingerprint = await dbs.reader.transaction({ url }, "rollback", (tx) =>
+    readFingerprint(tx, scope)
+  )
+  await query(
+    url,
+    "update simetra.marker set catalog = $1::jsonb, fingerprint = $2::jsonb, fingerprint_version = $3",
+    [
+      JSON.stringify(read.model),
+      JSON.stringify(fingerprint.sections),
+      fingerprint.version,
+    ]
+  )
+}
+
+/**
+ * Ціль у стані до промоції, `settled` — у ній же й у marker, `drift` — повз
+ * marker, і план стану після.
+ */
 export async function planPromotion(
   p: Promoted,
   o: {
+    settled?: string
     drift?: string
     superuser?: boolean
     records?: PromotionInput[]
@@ -436,6 +473,10 @@ export async function planPromotion(
 ): Promise<PlanOutcome> {
   return inTarget(EMPTY, async (url) => {
     await establish(url, p.before)
+    if (o.settled !== undefined) {
+      await query(o.superuser === true ? asSuperuser(url) : url, o.settled)
+      await settle(url)
+    }
     if (o.drift !== undefined)
       await query(o.superuser === true ? asSuperuser(url) : url, o.drift)
     return buildPlan(

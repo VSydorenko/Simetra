@@ -28,7 +28,7 @@ import {
   catalogRights,
 } from "../../model/runtime/__tests__/entries"
 import { runtimeHandleOf } from "../runtime/handle"
-import { inspectCore } from "../store/core"
+import { coreInternals, inspectCore } from "../store/core"
 import {
   OBJECTS,
   ORG,
@@ -41,6 +41,7 @@ import {
   task,
 } from "../store/__tests__/core-support"
 import { createFakeSource, type FakeSource } from "../store/testing/fake-source"
+import { isPermit } from "../store/sync/flight"
 import type { ViewSpec } from "../store/types"
 import {
   OBJECT_ID,
@@ -1586,6 +1587,280 @@ describe("version check and the stale mark (client-data «Звірка сумі�
       status: "purged",
       reason: "session-changed",
     })
+  })
+})
+
+describe("the stale mark of a register (client-command-batch §5.5)", () => {
+  const STOCK = "AccumulationRegister.Stock"
+  const HOURS = "AccumulationRegister.Hours"
+  const stock = catalogEntryRegister()
+  const hours = catalogEntryRegister({
+    id: "00000000-0000-4000-8000-0000000001a8",
+    name: "Hours",
+    kindLabel: "hours",
+  })
+  // Параметр `recorder` регістра вимагає документа-реєстратора в каталозі.
+  const objects = [
+    ...OBJECTS,
+    catalogEntry({
+      id: RECORDER_ID,
+      kind: "Document",
+      name: "Doc",
+      kindLabel: "doc",
+    }),
+  ]
+  const STALE = {
+    ok: false,
+    error: {
+      code: "command.stale-client",
+      object: { kind: "AccumulationRegister", name: "Stock" },
+    },
+  }
+
+  /** Рантайм над фейком: відповідь дає фейк або черга `replies`. */
+  function overRegisters() {
+    const fake = createFakeSource({
+      objects,
+      registers: [stock, hours],
+      snapshotHash: SERVER_HASH,
+    })
+    for (const name of [STOCK, HOURS])
+      fake.setRegisterRows(name, "balance", [{ org: S, hours: "1.50" }])
+    const calls: DataRequest[] = []
+    const replies: DataResponse[] = []
+    const onStaleClient = vi.fn<(object: string) => void>()
+    const runtime = createDataRuntime({
+      catalog: { ...catalogOf(objects), registers: [stock, hours] },
+      transport: async (body) => {
+        calls.push(body)
+        const reply = replies.shift()
+        if (reply !== undefined) return reply
+        if (body.request.type !== "read") return ok(null)
+        return ok(
+          await fake.adapter.read(
+            body.request.items as Parameters<SourceAdapter["read"]>[0]
+          )
+        )
+      },
+      subject: SUBJECT,
+      log: () => {},
+      onStaleClient,
+    })
+    const { core, send } = runtimeHandleOf(runtime)
+    const { source } = coreInternals(core)
+    /** Частина «результат» через `dispatch` ядра, з дозволом його шлюзу. */
+    const page = async (name: string) => {
+      // Ціль дозволу — об'єкт: відмову регістра тут судить `dispatch`.
+      const permit = source.admit(
+        { reason: "user" },
+        { kind: "view", object: ORG, id: 1 },
+        "M5"
+      )
+      if (!isPermit(permit)) throw new Error("refused")
+      const { items } = await source.read(
+        [
+          {
+            type: "result",
+            query: {
+              register: {
+                kind: "AccumulationRegister",
+                name: name.slice("AccumulationRegister.".length),
+              },
+              source: { virtualTable: "balance" },
+              limit: 5,
+            },
+          },
+        ],
+        permit.flight()
+      )
+      return items[0]
+    }
+    /** Скільки частин регістра `id` пішло на сервер. */
+    const sentOf = (id: string) =>
+      calls
+        .flatMap((call) =>
+          call.request.type === "read" ? call.request.items : []
+        )
+        .filter(
+          (item) =>
+            (item as { query?: { register?: unknown } }).query?.register === id
+        ).length
+    return { fake, core, send, calls, replies, onStaleClient, page, sentOf }
+  }
+  type Harness = ReturnType<typeof overRegisters>
+
+  const askVersion = async (h: Harness) => {
+    h.core.requestVersion()
+    await settle()
+  }
+  const wirePage = (register: string) => ({
+    type: "query",
+    query: { register, source: { virtualTable: "balance" }, limit: 5 },
+  })
+  const wireCard = (object: string) => ({
+    type: "query",
+    query: { object, id: ID },
+  })
+  const refusedPart = (object?: string) => ({
+    ok: false,
+    error: {
+      code: "command.stale-client",
+      ...(object === undefined ? {} : { object }),
+    },
+  })
+  const refuseParts = async (h: Harness, object?: string) => {
+    h.replies.push(ok({ epoch: null, items: [refusedPart(object)] }))
+    expect(await h.page(STOCK)).toMatchObject({ ok: false })
+    await settle()
+  }
+  const refuseWhole = async (
+    h: Harness,
+    items: readonly unknown[],
+    object?: string
+  ) => {
+    h.replies.push(
+      failed({
+        code: "command.stale-client",
+        ...(object === undefined ? {} : { object }),
+      })
+    )
+    const error = await failureOf(
+      h.send({ type: "read", items } as DataRequest["request"])
+    )
+    expect(error).toMatchObject({ code: "command.stale-client" })
+    await settle()
+  }
+
+  it.each<[string, (h: Harness) => Promise<void>]>([
+    [
+      "a version with another readHash",
+      (h) => {
+        h.fake.registerHashes[stock.id] = BAD_HASH
+        return askVersion(h)
+      },
+    ],
+    [
+      "a version without the entry of the register",
+      (h) => {
+        delete h.fake.registerHashes[stock.id]
+        return askVersion(h)
+      },
+    ],
+    ["a refused part with its UUID", (h) => refuseParts(h, stock.id)],
+    ["a refused part without a UUID", (h) => refuseParts(h)],
+    [
+      "a whole read refused with its UUID",
+      (h) =>
+        refuseWhole(
+          h,
+          [wirePage(hours.id), wirePage(stock.id), wireCard(task.id)],
+          stock.id
+        ),
+    ],
+    [
+      "a whole read refused without a UUID",
+      (h) => refuseWhole(h, [wirePage(stock.id), { type: "version" }]),
+    ],
+  ])(
+    "%s marks only that register, once and for good, and its parts are read no more",
+    async (_name, mark) => {
+      const h = overRegisters()
+      expect(await h.page(STOCK)).toMatchObject({ ok: true })
+      await mark(h)
+      expect(h.onStaleClient.mock.calls).toEqual([[STOCK]])
+      // Відмова просить версію раз; сама відповідь `version` — ні.
+      expect(h.calls.filter(isVersion)).toHaveLength(1)
+
+      const sent = h.sentOf(stock.id)
+      expect(await h.page(STOCK)).toStrictEqual(STALE)
+      expect(h.sentOf(stock.id)).toBe(sent)
+      expect(await h.page(HOURS)).toMatchObject({
+        ok: true,
+        rows: { rows: [{ hours: "1.50" }] },
+      })
+
+      // Позначка липка: `version` зі збігом її не знімає, колбек не повторюється.
+      h.fake.registerHashes[stock.id] = stock.readHash
+      await askVersion(h)
+      expect(await h.page(STOCK)).toStrictEqual(STALE)
+      expect(h.sentOf(stock.id)).toBe(sent)
+      expect(h.onStaleClient).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it("a whole read refused without a UUID marks every register and object of its parts", async () => {
+    const h = overRegisters()
+    await refuseWhole(h, [
+      wirePage(stock.id),
+      wireCard(task.id),
+      wirePage(hours.id),
+      wirePage(stock.id),
+    ])
+    expect(h.onStaleClient.mock.calls).toEqual([[STOCK], [TASK], [HOURS]])
+  })
+
+  it("a whole read refused with a UUID outside the catalog judges its parts", async () => {
+    const h = overRegisters()
+    await refuseWhole(h, [wirePage(stock.id), wireCard(task.id)], ID)
+    expect(h.onStaleClient.mock.calls).toEqual([[STOCK], [TASK]])
+  })
+
+  it("a refused part with a UUID outside the catalog marks nothing", async () => {
+    const h = overRegisters()
+    await refuseParts(h, ID)
+    expect(h.onStaleClient).not.toHaveBeenCalled()
+    expect(await h.page(STOCK)).toMatchObject({ ok: true })
+  })
+
+  it("a version without the registers field marks no register, while it still marks an object", async () => {
+    const h = overRegisters()
+    h.replies.push(
+      ok({
+        epoch: null,
+        items: [
+          {
+            ok: true,
+            value: {
+              snapshotHash: SERVER_HASH,
+              objects: { ...h.fake.kernelHashes, [task.id]: BAD_HASH },
+            },
+          },
+        ],
+      })
+    )
+    await askVersion(h)
+    expect(h.onStaleClient.mock.calls).toEqual([[TASK]])
+    expect(await h.page(STOCK)).toMatchObject({ ok: true })
+  })
+
+  // Сховища за частиною немає: рядки, що вже прийшли, відкидає лише ядро.
+  it("the version of the same answer turns the rows of its register into a refusal", async () => {
+    const h = overRegisters()
+    h.fake.registerHashes[stock.id] = BAD_HASH
+    const read = h.page(STOCK)
+    h.core.requestVersion()
+    expect(await read).toStrictEqual(STALE)
+    // Стан досягнуто: один запит, і рядки в його відповіді були.
+    expect(
+      h.fake.requestParts.map((parts) => parts.map((p) => p.type))
+    ).toEqual([["version", "query"]])
+    expect(h.fake.log.map((read) => read.response)).toMatchObject([
+      { rows: [{ hours: "1.50" }] },
+    ])
+  })
+
+  it("a register marked while its answer flies gives a refusal without rows", async () => {
+    const h = overRegisters()
+    h.fake.hold = (read) => read.register !== undefined
+    const read = h.page(STOCK)
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    h.core.staleClient(STOCK)
+    h.fake.take().answer()
+    expect(await read).toStrictEqual(STALE)
+    expect(h.fake.log.map((entry) => entry.response)).toMatchObject([
+      { rows: [{ hours: "1.50" }] },
+    ])
   })
 })
 
