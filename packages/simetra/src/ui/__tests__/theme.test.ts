@@ -1,0 +1,65 @@
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { describe, expect, it } from "vitest"
+
+/*
+ * Межа гарантії: `var(--…)` читається з тексту джерел `src/ui`, тож ловить
+ * випадкову друкарську помилку чи забутий токен, а не ім'я, складене з частин.
+ */
+
+const UI = join(import.meta.dirname, "..")
+const read = (file: string) =>
+  readFileSync(join(UI, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
+
+/*
+ * Змінні, які під час роботи ставить не тема, а Base UI на своїх елементах.
+ * Джерело — `SelectPositionerCssVars` пакета `@base-ui/react` 1.10.0.
+ */
+const SET_BY_BASE_UI = [
+  "--available-width",
+  "--available-height",
+  "--anchor-width",
+  "--anchor-height",
+  "--transform-origin",
+]
+
+const theme = read("styles/theme.css")
+const declared = new Set(
+  [...theme.matchAll(/(?<=[{;]\s*)(--[\w-]+)\s*:/g)].map((m) => m[1])
+)
+
+describe("тема", () => {
+  it("оголошує кожну змінну, яку читає src/ui", () => {
+    const uses = (readdirSync(UI, { recursive: true }) as string[])
+      .filter(
+        (f) =>
+          /\.(tsx?|css)$/.test(f) &&
+          !f.includes("__tests__") &&
+          !/\.test\./.test(f)
+      )
+      .flatMap((f) =>
+        [...read(f).matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => ({
+          file: f,
+          name: m[1]!,
+        }))
+      )
+    expect(uses.length).toBeGreaterThan(0)
+    expect(
+      uses.filter(
+        (u) => !declared.has(u.name) && !SET_BY_BASE_UI.includes(u.name)
+      )
+    ).toEqual([])
+  })
+
+  // «Менше руху» має два входи, а CSS не дає одного правила на медіазапит і
+  // атрибут разом: розбіжність двох блоків тихо лишила б рух одному з них.
+  it("дає однакові токени руху за налаштуванням системи й користувача", () => {
+    const system =
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*:root\s*\{([^}]*)\}/.exec(
+        theme
+      )?.[1]
+    const user = /:root\[data-motion="reduced"\]\s*\{([^}]*)\}/.exec(theme)?.[1]
+    expect(system?.trim()).toMatch(/--scale-press: 1;/)
+    expect(user?.replace(/\s+/g, " ")).toBe(system?.replace(/\s+/g, " "))
+  })
+})

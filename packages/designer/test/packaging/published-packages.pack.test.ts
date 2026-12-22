@@ -112,6 +112,8 @@ describe("simetra", () => {
       "./shell/mcp",
       "./ui",
       "./ui/model",
+      "./ui/styles.css",
+      "./ui/theme.css",
     ])
     expect(manifest.private).toBeUndefined()
     expect(JSON.stringify(manifest)).not.toContain("workspace:")
@@ -136,6 +138,8 @@ describe("simetra", () => {
       "dist/server/signals/index.d.ts",
       "dist/ui/index.js",
       "dist/ui/index.d.ts",
+      "dist/ui/styles.css",
+      "dist/ui/theme.css",
       "dist/ui/model/index.js",
       "dist/ui/model/index.d.ts",
       "dist/shell/index.js",
@@ -152,6 +156,23 @@ describe("simetra", () => {
     expect(
       files.filter((f) => f.startsWith("src/") || f.includes("__tests__"))
     ).toEqual([])
+  })
+
+  it("resolves both stylesheet entries and the @import between them", async () => {
+    const script = [
+      'import { readFileSync } from "node:fs"',
+      'const styles = import.meta.resolve("simetra/ui/styles.css")',
+      'const theme = import.meta.resolve("simetra/ui/theme.css")',
+      'const target = /@import "([^"]+)"/.exec(readFileSync(new URL(styles), "utf8"))[1]',
+      "const imported = new URL(target, styles).href",
+      'console.log(imported === theme && readFileSync(new URL(imported), "utf8").includes("@layer simetra"))',
+    ].join("\n")
+    const { stdout } = await exec(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { cwd: consumer }
+    )
+    expect(stdout.trim()).toBe("true")
   })
 
   it("each tier is self-contained in dist", async () => {
@@ -383,6 +404,11 @@ console.log(JSON.stringify({ signed, forged }))
         "esm-only",
         "--format",
         "ascii",
+        // Стилі не мають типів і не резолвляться як модуль: їх резолв і
+        // `@import` перевіряє окремий кейс вище
+        "--exclude-entrypoints",
+        "ui/styles.css",
+        "ui/theme.css",
       ])
     ).resolves.toBeDefined()
   })

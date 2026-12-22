@@ -117,6 +117,8 @@
     "./data/react": "./src/data/react/index.ts",
     "./data/centrifugo": "./src/data/centrifugo/index.ts",
     "./ui": "./src/ui/index.ts",
+    "./ui/theme.css": "./src/ui/styles/theme.css",
+    "./ui/styles.css": "./src/ui/styles/styles.css",
     "./ui/model": "./src/ui/model/index.ts",
     "./shell": "./src/shell/index.ts",
     "./shell/mcp": "./src/shell/mcp/index.ts",
@@ -162,6 +164,8 @@
         "types": "./dist/ui/index.d.ts",
         "import": "./dist/ui/index.js"
       },
+      "./ui/theme.css": "./dist/ui/theme.css",
+      "./ui/styles.css": "./dist/ui/styles.css",
       "./ui/model": {
         "types": "./dist/ui/model/index.d.ts",
         "import": "./dist/ui/model/index.js"
