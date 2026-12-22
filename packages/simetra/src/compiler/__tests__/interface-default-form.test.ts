@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { buildRuntimeCatalog, type CompiledModel } from "simetra/compiler"
 import type { RuntimeCatalog } from "simetra/model"
 // Внутрішні шви компілятора: з `simetra/compiler` навмисно не експортуються.
+import { objectEntity } from "../entity-fields"
 import { defaultForm, type DefaultFormElement } from "../interface/default-form"
 import { relatedLists, type RelatedList } from "../interface/related-lists"
 import {
@@ -99,42 +100,37 @@ const fieldsOf = (name: string) =>
 describe("relatedLists", () => {
   it.each<[string, string[]]>([
     // Оголошений реквізит і власник (один та поліморфний), за порядком
-    // `model.objects`; реквізити з рядків ТЧ і масиви списку не дають.
+    // `model.objects`, далі реквізитів; реквізити з рядків ТЧ і масиви списку не дають.
     [
       "Project",
       [
         "Contract.owner",
         "Note.owner",
-        "Task.project",
         "Ticket.project",
         "Ticket.subject",
+        "Task.project",
       ],
     ],
     // `Folder.hidden` має `offerToUser: false`.
     [
       "Region",
-      ["Note.owner", "Task.region", "Ticket.region", "Ticket.subject"],
+      ["Note.owner", "Ticket.region", "Ticket.subject", "Task.region"],
     ],
     // Самопосилання — пара; `parent` — ні.
     ["Folder", ["Folder.related"]],
     // Авторство й `postedBy` посилаються на «Користувачів», але списку не дають.
     ["Users", ["OrgMember.user"]],
   ])("lists what references %s", (target, expected) => {
-    expect(listsOf(target).sort()).toEqual(expected)
+    expect(listsOf(target)).toEqual(expected)
   })
 
-  it("orders the lists by model objects", () => {
-    const order = built.model.objects.map((o) => o.id)
-    const sources = built.lists
-      .get(entryOf("Project").id)!
-      .map((l) => order.indexOf(l.object))
-    expect(sources).toEqual([...sources].sort((a, b) => a - b))
-  })
-
-  it("has a document with authorship to leave out of Users", () => {
-    expect(entryOf("Task").attributes.map((a) => a.name)).toEqual(
-      expect.arrayContaining(["createdBy", "updatedBy", "postedBy"])
-    )
+  // Без цього випадок «Users» не доводить нічого: авторство мусить туди вести.
+  it("has authorship fields of a document that point at Users", () => {
+    const task = built.model.objects.find((o) => o.name === "Task")!
+    const { standard } = objectEntity(built.model, task)!
+    expect(
+      ["createdBy", "updatedBy", "postedBy"].map((n) => standard.get(n)?.ref)
+    ).toEqual(["users", "users", "users"])
   })
 })
 
