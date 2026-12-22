@@ -1,4 +1,5 @@
 import type { AccessPriv, GrantStmt, Node, RoleSpec } from "libpg-query"
+import { PROVIDER_OWNER_ROLES } from "simetra/model"
 import { grantTargetKeys } from "../function-execute"
 import type { SqlParser } from "./parse"
 import type { VerbatimUnit } from "./units"
@@ -182,6 +183,25 @@ export interface DefaultPrivilegeFact {
   write: boolean
   /** `SELECT` чи `ALL` на `TABLES`. */
   select: boolean
+}
+
+/**
+ * Чи типові привілеї діють на об'єкти, які створює застосування: `FOR ROLE` не
+ * названо чи називає роль, що застосовує. Типові привілеї іншої ролі на таблицю
+ * платформи не діють. Динамічна роль (`CURRENT_USER`) статично невідома, тож
+ * рахується. Одна умова для гейта промоції, подань і винятку знімка.
+ */
+export function appliesToOwnerObjects(fact: DefaultPrivilegeFact): boolean {
+  return (
+    fact.forRoles === undefined ||
+    fact.forRoles.some(
+      (role) =>
+        role === PROVIDER_OWNER_ROLES ||
+        role === "CURRENT_USER" ||
+        role === "SESSION_USER" ||
+        role === "CURRENT_ROLE"
+    )
+  )
 }
 
 interface DefaultPrivilegesTree {

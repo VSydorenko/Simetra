@@ -6,14 +6,13 @@ import {
   isTriggerFunction,
 } from "../sql/definer-reads"
 import { modelViews } from "../sql/function-body"
-import { PUBLIC, defaultPrivilegeFacts } from "../sql/grant-facts"
+import { PUBLIC } from "../sql/grant-facts"
 import type { SqlParser } from "../sql/parse"
 import type { PlpgsqlParser } from "../sql/plpgsql"
 import { reachableUnits } from "../sql/reads"
 import type { VerbatimUnit } from "../sql/units"
 import {
   bodyKindTable,
-  defaultPrivilegeTables,
   grantDetail,
   grantedTables,
   qualifiedKindTables,
@@ -31,8 +30,7 @@ const COMMAND = PLATFORM_ROLES.command
  * чи `PUBLIC` (`docs/architecture/rights-administration.md`
  * «Знімок прав актора»): на винятку тригера знімка немає, тож запис у нього в
  * транзакції команди змінив би факт актора повз знімок. Модель — таблицю ніхто
- * не пише без гранту, тож шлях відкривають: (а) грант запису чи типові привілеї
- * схеми, що його дають; (б) подання з грантом запису над винятком без
+ * не пише без гранту, тож шлях відкривають: (а) грант запису; (б) подання з грантом запису над винятком без
  * `security_invoker`; (в) функція чи процедура `SECURITY DEFINER`, замикання
  * якої пише виняток, коли її може виконати роль команд; (г) така ж тригерна
  * функція, яку SQL застосунку чіпляє до будь-якої таблиці, — тригер `EXECUTE`
@@ -41,11 +39,9 @@ const COMMAND = PLATFORM_ROLES.command
  * застосунку. Гранти й подання дає перелічувач шляхів запису; (в), (г) читають
  * замикання функції самі, бо перелічувач бачить лише тіло функції.
  *
- * Типові привілеї схеми судить уже Правило 1 (`defaultPrivileges`), тож сюди
- * вони доходять лише одним входом: `FOR ROLE` називає саму роль команд, що є
- * отримувачем, — Правило 1 такий ADP дозволяє (власник його об'єктів — вона
- * сама), а виняток знімка його судить, бо таблиці-виняток ця роль не створює,
- * а відкрите їй право було б новим шляхом запису.
+ * Типових привілеїв схеми тут немає: ADP від ролі, що застосовує, ролі команд і
+ * `PUBLIC` зупиняє Правило 1 (`defaultPrivileges`), а ADP `FOR ROLE` іншої ролі
+ * на таблиці застосування не діє (`appliesToOwnerObjects`).
  */
 export function snapshotExemptWriters(
   sources: Pick<SnapshotSources, "exempt">,
@@ -71,7 +67,7 @@ export function snapshotExemptWriters(
       })
     )
 
-  // (а), (б) Гранти запису, типові привілеї схеми й подання.
+  // (а), (б) Гранти запису й подання.
   const paths = writePaths(units, { kind: exempt, parse, plpgsql })
   for (const path of paths) {
     const hit = path.roles.filter((r) => roles.has(r))
@@ -91,17 +87,6 @@ export function snapshotExemptWriters(
         object: key(path.unit),
       })
   }
-  for (const { unit, table, detail } of defaultPrivilegeTables(
-    defaultPrivilegeFacts(units),
-    roles,
-    tables
-  ))
-    report(unit, {
-      form: "grant",
-      table: key(table),
-      object: unit.identity,
-      detail,
-    })
 
   const views = modelViews(units) as VerbatimUnit[]
   // (в), (г) Функції `SECURITY DEFINER`, замикання яких пише виняток.

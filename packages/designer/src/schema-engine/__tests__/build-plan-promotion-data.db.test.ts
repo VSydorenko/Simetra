@@ -301,10 +301,10 @@ describe.concurrent("buildPlan", () => {
             "create schema other; create table other.items_child () inherits (app.items);",
         })
         expect(outcome.status).toBe("refused")
-        expect(reasons(outcome)).toEqual(["dataStepTable"])
+        expect(reasons(outcome)).toEqual(["descendants"])
         expect(params(outcome, "plan.promotion-unsupported")[0]).toMatchObject({
-          step: "d1",
           table: "app.items",
+          children: "other.items_child",
         })
       })
 
@@ -312,7 +312,7 @@ describe.concurrent("buildPlan", () => {
       // той `UPDATE`, чий лічильник звіряється з обчисленим
       it("refuses a table with an UPDATE rewrite rule", async () => {
         const outcome = await planPromotion(await promotedItems(), {
-          drift:
+          settled:
             "create rule items_touch as on update to app.items do also notify items_touch;",
         })
         expect(outcome.status).toBe("refused")
@@ -356,7 +356,7 @@ describe.concurrent("buildPlan", () => {
           fill: fillLabel("app.norm(code)"),
         })
         const outcome = await planPromotion(p, {
-          drift: "alter function app.norm(text) stable;",
+          settled: "alter function app.norm(text) stable;",
         })
         expect(outcome.status).toBe("refused")
         expect(params(outcome, "plan.data-step-volatile")).toEqual([

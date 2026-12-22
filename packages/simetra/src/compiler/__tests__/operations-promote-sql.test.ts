@@ -385,7 +385,7 @@ CREATE FUNCTION app.counterparty_raw() RETURNS integer LANGUAGE sql AS $$ SELECT
     )
   })
 
-  it("refuses write grants and write policies", async () => {
+  it("refuses a write grant; a write policy beside it names no writer of its own", async () => {
     const files = await project({}, (f) => {
       f.set(
         COUNTERPARTY_SQL,
@@ -412,14 +412,10 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO simetra_us
     const write = result.diagnostics.filter(
       (d) => d.code === "promote.write-path"
     )
-    expect(write.map((d) => d.file)).toEqual([
-      COUNTERPARTY_SQL,
-      COUNTERPARTY_SQL,
-    ])
-    expect(write.map((d) => d.params?.line)).toEqual([15, 17])
-    for (const d of write) {
-      expect(d.message).toContain("write path after promotion")
-    }
+    // Політика привілею не дає: письменника називає грант (ADR-0193)
+    expect(
+      write.map((d) => [d.file, d.params?.line, d.params?.writers])
+    ).toEqual([[COUNTERPARTY_SQL, 15, "simetra_user"]])
     expect(result.ok).toBe(false)
   })
 
@@ -436,9 +432,7 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO simetra_us
         params: expect.objectContaining({ table: "app.counterparties" }),
       },
     ])
-    expect(result.diagnostics[0]!.message).toContain(
-      "write path after promotion"
-    )
+    expect(result.diagnostics[0]!.params?.writers).toBe("simetra_user")
   })
 
   it("ignores default privileges of another schema and read-only ones", async () => {
@@ -490,18 +484,72 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO simetra_us
     ).toEqual(tables)
   })
 
-  // Гейт судить лише ролі API і `PUBLIC`: роль команд чи інша названа роль
-  // шляху для нього не відкриває (їх судить Правило 1 після промоції).
+  // Письменник — будь-яка роль, крім ролі, що застосовує (ADR-0193): грант
+  // прийнятої таблиці промоція вирізає, тож пропущена роль губила б запис мовчки.
   it.each([
     [
-      "a grant to a named role",
-      "GRANT INSERT ON app.counterparties TO simetra_command;",
+      "a grant to an external role",
+      "GRANT INSERT ON TABLE app.counterparties TO app_writer;",
+      "app_writer",
     ],
     [
-      "default privileges to a named role",
+      "a column grant to an external role",
+      "GRANT UPDATE (name) ON TABLE app.counterparties TO app_writer;",
+      "app_writer",
+    ],
+    [
+      "TRIGGER to an external role",
+      "GRANT TRIGGER ON TABLE app.counterparties TO app_writer;",
+      "app_writer",
+    ],
+    [
+      "a grant to a platform role",
+      "GRANT INSERT ON app.counterparties TO simetra_command;",
+      "simetra_command",
+    ],
+    [
+      "a grant to the role of a user request",
+      "GRANT INSERT ON app.counterparties TO simetra_user;",
+      "simetra_user",
+    ],
+    [
+      "a view of the owner writable by an external role",
+      "CREATE VIEW app.cp_v AS SELECT id, name FROM app.counterparties;\nGRANT UPDATE ON TABLE app.cp_v TO app_writer;",
+      "app_writer",
+    ],
+  ])("names the writer of %s", async (_, statement, writer) => {
+    const files = await project({ "sql/app/named.sql": `${statement}\n` })
+    const { result } = await promoted(files)
+    expect(
+      result.diagnostics
+        .filter((d) => d.code === "promote.write-path")
+        .map((d) => [d.params?.table, d.params?.writers])
+    ).toEqual([["app.counterparties", writer]])
+    expect(result.ok).toBe(false)
+  })
+
+  it.each([
+    [
+      "a grant to the applying role",
+      "GRANT INSERT ON app.counterparties TO simetra_owner;",
+    ],
+    [
+      "default privileges of another role",
       "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_command IN SCHEMA app GRANT INSERT ON TABLES TO simetra_command;",
     ],
-  ])("does not gate %s that is not an API role", async (_, statement) => {
+    [
+      "a view that only default privileges of another role would open",
+      "CREATE VIEW app.cp_v AS SELECT id, name FROM app.counterparties;\nALTER DEFAULT PRIVILEGES FOR ROLE simetra_command IN SCHEMA app GRANT INSERT ON TABLES TO simetra_command;",
+    ],
+    [
+      "a write policy without any grant",
+      "CREATE POLICY counterparties_any ON app.counterparties TO simetra_user USING (true);",
+    ],
+    [
+      "a read grant to an external role",
+      "GRANT SELECT ON TABLE app.counterparties TO app_reader;",
+    ],
+  ])("does not name a writer for %s", async (_, statement) => {
     const files = await project({ "sql/app/named.sql": `${statement}\n` })
     const { result } = await promoted(files)
     expect(
@@ -1004,10 +1052,6 @@ describe("promoteObject: SQL units, review round 1", () => {
     [
       "a column grant of UPDATE",
       "GRANT UPDATE (inn) ON app.counterparties TO simetra_anon;",
-    ],
-    [
-      "a policy without FOR",
-      "CREATE POLICY counterparties_any ON app.counterparties TO simetra_user USING (true);",
     ],
     [
       "default privileges FOR ROLE",

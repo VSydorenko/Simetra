@@ -696,16 +696,14 @@ describe("snapshot exempt writers", () => {
     ).toEqual([["sql.kind-table-verbatim", "defaultPrivileges"]])
   })
 
-  // Єдиний ADP, що проходить Правило 1 і має запис для ролі команд: `FOR ROLE`
-  // називає саму отримувачку. Гілка ADP винятку знімка тримає цей вхід.
-  it("refuses default privileges FOR ROLE the command role granting it write", async () => {
-    const found = await writers(
-      "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_command IN SCHEMA public GRANT INSERT ON TABLES TO simetra_command;"
-    )
-    expect(found.map((f) => [f.form, f.table])).toContainEqual([
-      "grant",
-      "public.membership",
-    ])
+  // Типові привілеї `FOR ROLE` іншої ролі на таблиці, які створює застосування,
+  // не діють, тож письменника не дають; решту таких ADP зупиняє Правило 1.
+  it("accepts default privileges of another role: they do not reach the tables of the application", async () => {
+    expect(
+      await writers(
+        "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_command IN SCHEMA public GRANT INSERT ON TABLES TO simetra_command;"
+      )
+    ).toEqual([])
   })
 
   it("accepts default privileges of the schema that give write only to API roles", async () => {

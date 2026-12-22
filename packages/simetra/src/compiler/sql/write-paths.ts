@@ -16,6 +16,7 @@ import { isSecurityInvoker } from "./definer-reads"
 import {
   PUBLIC,
   WRITE_PRIVILEGES,
+  appliesToOwnerObjects,
   defaultPrivilegeFacts,
   grantFacts,
   granteeNames,
@@ -128,7 +129,9 @@ export function writePaths(
     // ADP схеми ставить рушій перед вузлами схеми, тож порядок операторів не
     // має значення (`defaultPrivilegeEdges`).
     const fromAdp = adp.flatMap((f) =>
-      f.write && f.schemas.includes(view.schema) ? f.grantees : []
+      f.write && appliesToOwnerObjects(f) && f.schemas.includes(view.schema)
+        ? f.grantees
+        : []
     )
     return [...new Set([...direct, ...fromAdp])].filter((r) => r !== owner)
   }
@@ -692,14 +695,15 @@ export function grantDetail(unit: VerbatimUnit, roles: readonly string[]) {
 
 /**
  * Таблиці з `tables`, на які ADP `IN SCHEMA` застосунку дає запис (`TABLES`)
- * ролям `roles` (`PUBLIC` — теж роль). Глобальні ADP (без `IN SCHEMA`) поза
+ * отримувачам, яких рахує `counts` (`PUBLIC` — теж роль), і лише від ролі, що
+ * застосовує (`appliesToOwnerObjects`). Глобальні ADP (без `IN SCHEMA`) поза
  * межею: вони належать ролі, а не схемі (спека промоції §9.9). Перелічувач
- * ADP ролям API не дає — Правило 1 його дозволяє, а гейти судять інші ролі,
- * тож гейт промоції й виняток знімка читають факти цим помічником.
+ * ADP ролям API не дає — Правило 1 його дозволяє, тож гейт промоції й виняток
+ * знімка читають факти цим помічником.
  */
 export function defaultPrivilegeTables(
   facts: readonly DefaultPrivilegeFact[],
-  roles: ReadonlySet<string>,
+  counts: (role: string) => boolean,
   tables: readonly QualifiedTable[]
 ): {
   unit: VerbatimUnit
@@ -708,8 +712,9 @@ export function defaultPrivilegeTables(
   detail: string
 }[] {
   return facts.flatMap((fact) => {
-    const hit = fact.grantees.filter((r) => roles.has(r))
-    if (!fact.write || hit.length === 0) return []
+    const hit = fact.grantees.filter(counts)
+    if (!fact.write || !appliesToOwnerObjects(fact) || hit.length === 0)
+      return []
     return fact.schemas.flatMap((schema) =>
       tables
         .filter((t) => t.schema === schema)

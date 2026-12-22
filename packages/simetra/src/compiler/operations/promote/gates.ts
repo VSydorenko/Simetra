@@ -1,12 +1,11 @@
-import type { Node } from "libpg-query"
 import {
-  PROVIDER_API_ROLES,
   PROVIDER_IDENTITY_SOURCES,
+  PROVIDER_OWNER_ROLES,
   type MetadataRef,
 } from "simetra/model"
 import type { CompiledModel } from "../../compile"
 import { diagnostic, type Diagnostic } from "../../diagnostics"
-import { PUBLIC, defaultPrivilegeFacts } from "../../sql/grant-facts"
+import { defaultPrivilegeFacts } from "../../sql/grant-facts"
 import type { SqlParser } from "../../sql/parse"
 import type { PlpgsqlParser } from "../../sql/plpgsql"
 import type { VerbatimUnit } from "../../sql/units"
@@ -23,14 +22,6 @@ import type { PromotedTable } from "./mapping"
 
 /** Таблиця у фізичних іменах до промоції. */
 export type { QualifiedTable }
-
-/** Команди політики, що пропускають запис; `ALL` — кожну з них. */
-const WRITE_COMMANDS: ReadonlySet<string> = new Set([
-  "all",
-  "insert",
-  "update",
-  "delete",
-])
 
 const key = (schema: string, name: string) => `${schema}.${name}`
 
@@ -63,16 +54,16 @@ function promotedPaths(
 }
 
 /**
- * Гейт шляху запису (спека промоції §8, Пр21): прийнята таблиця
- * одиниці, у яку ролі API провайдера пишуть напряму, — відмова, доки шлях
- * запису після промоції не вирішено (спека промоції §16). Запис відкривають: грант запису
- * цим ролям чи `PUBLIC`; типові привілеї схеми таблиці, що дають їм такий
- * грант на таблиці (зворотна генерація не пише явного `GRANT`, коли ACL
- * таблиці дорівнює типовим — саме так виглядає типова схема Supabase);
- * подання без `security_invoker` над таблицею, яке ці ролі пишуть; і
- * політика команди запису. Читається лише дерево одиниць — до будь-яких змін.
- * Грант, політику й подання дає перелічувач шляхів запису; типові привілеї
- * ролям API Правило 1 дозволяє, тож їх гейт читає з фактів ADP сам.
+ * Гейт шляху запису (спека промоції §8, Пр21; ADR-0193): промоція об'єкта, у
+ * прийняту таблицю якого пише будь-яка роль, крім ролі, що застосовує, —
+ * відмова з іменами ролей. Після промоції таблицю виду пишуть лише команди, а
+ * грант прийнятої таблиці `planUnits` вирізає з результату, тож без гейта
+ * письменник губив би запис мовчки. Запис відкривають: грант запису
+ * (і колонковий, і `TRIGGER`), типові привілеї схеми таблиці від ролі, що
+ * застосовує (зворотна генерація не пише явного `GRANT`, коли ACL таблиці
+ * дорівнює типовим), і подання без `security_invoker`, яке роль пише. Політика
+ * привілею не дає: її письменника називає грант. Це єдине місце, де вирішують,
+ * хто письменник: на цілі план лише вимагає, щоб вона дорівнювала цим файлам.
  */
 export function writePathProblems(
   model: CompiledModel,
@@ -81,64 +72,51 @@ export function writePathProblems(
   plpgsql: PlpgsqlParser
 ): Diagnostic[] {
   const unit = new Set(tables.map((t) => key(t.schema, t.name)))
-  const roles = new Set([PUBLIC, ...Object.values(PROVIDER_API_ROLES)])
   const located = locatedUnits(model)
   const paths = promotedPaths(located, tables, parse, plpgsql)
   const adp = defaultPrivilegeTables(
     defaultPrivilegeFacts(located),
-    roles,
+    (role) => role !== PROVIDER_OWNER_ROLES,
     tables
   )
-  const problems: Diagnostic[] = []
-  // Порядок — порядок одиниць: грант і політика однієї одиниці не
-  // розходяться в переліку.
-  for (const sqlUnit of located) {
-    const entries: { table: string; detail: string }[] = []
+  // Порядок — порядок одиниць: форми однієї одиниці не розходяться в переліку
+  return located.flatMap((sqlUnit) => {
+    const entries: {
+      table: string
+      roles: readonly string[]
+      detail: string
+    }[] = []
     for (const path of paths.filter((p) => p.unit === sqlUnit)) {
-      const hit = path.roles.filter((r) => roles.has(r))
-      if (path.form === "grant" && hit.length > 0)
+      const { roles } = path
+      if (path.form === "grant")
         entries.push(
           ...grantedTables(path, tables, parse).map((t) => ({
             table: key(t.schema, t.name),
-            detail: grantDetail(sqlUnit, hit),
+            roles,
+            detail: grantDetail(sqlUnit, roles),
           }))
         )
-      else if (path.form === "view" && hit.length > 0 && unit.has(path.target))
+      else if (path.form === "view" && unit.has(path.target))
         entries.push({
           table: path.target,
-          detail: `view ${sqlUnit.schema}.${sqlUnit.name} without security_invoker, writable by ${hit.join(", ")}`,
+          roles,
+          detail: `view ${sqlUnit.schema}.${sqlUnit.name} without security_invoker, writable by ${roles.join(", ")}`,
         })
-      else if (path.form === "policy" && unit.has(path.target)) {
-        const policy = (
-          sqlUnit.tree as Node as { CreatePolicyStmt?: PolicyTree }
-        ).CreatePolicyStmt
-        const command = policy?.cmd_name ?? "all"
-        if (WRITE_COMMANDS.has(command))
-          entries.push({
-            table: path.target,
-            detail: `policy ${policy?.policy_name ?? ""} FOR ${command.toUpperCase()}`,
-          })
-      }
     }
-    // Типові привілеї схеми судить спільний помічник перелічувача.
-    for (const { table, detail } of adp.filter((a) => a.unit === sqlUnit))
-      entries.push({ table: key(table.schema, table.name), detail })
-    for (const { table, detail } of entries)
-      problems.push(
-        diagnostic("promote.write-path", sqlUnit.file, "", {
-          table,
-          detail,
-          identity: sqlUnit.identity,
-          line: sqlUnit.line,
-        })
-      )
-  }
-  return problems
-}
-
-interface PolicyTree {
-  policy_name?: string
-  cmd_name?: string
+    for (const { table, roles, detail } of adp.filter(
+      (a) => a.unit === sqlUnit
+    ))
+      entries.push({ table: key(table.schema, table.name), roles, detail })
+    return entries.map(({ table, roles, detail }) =>
+      diagnostic("promote.write-path", sqlUnit.file, "", {
+        table,
+        writers: roles.join(", "),
+        detail,
+        identity: sqlUnit.identity,
+        line: sqlUnit.line,
+      })
+    )
+  })
 }
 
 /**

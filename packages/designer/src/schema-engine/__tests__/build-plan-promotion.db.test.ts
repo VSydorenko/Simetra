@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest"
 import { isObjectOrigin } from "simetra/model"
 import {
+  buildRuntimeCatalog,
+  canonicalSnapshot,
   compile,
   promoteObject,
   promotionRecordHash,
   type PromoteInput,
 } from "simetra/compiler"
-import { buildPlan, type SchemaEngine } from "simetra/schema"
+import { buildPlan, executePlan, type SchemaEngine } from "simetra/schema"
 import {
   acceptDebt,
   catalog,
@@ -17,7 +19,9 @@ import {
 } from "../../../../simetra/test/support"
 import { query } from "../../__tests__/support/db"
 import {
+  applyArtifact,
   codes,
+  compiled,
   contactsMapping,
   contactsProject,
   dbs,
@@ -31,6 +35,8 @@ import {
   OLD,
   OWNER,
   params,
+  PARTY,
+  party,
   planned,
   planPromotion,
   promoted,
@@ -40,6 +46,8 @@ import {
   stepMatching,
   USER,
   useBuildPlanRoles,
+  WRITE_ALL,
+  writer,
   WRITERS,
 } from "./build-plan.support"
 
@@ -388,7 +396,7 @@ describe.concurrent("buildPlan", () => {
       // Тінь називає таблицю новим іменем, ціль — старим: без перекладу
       // через намір чужий власник прийнятої таблиці пройшов би непоміченим
       const outcome = await planPromotion(await promoted(), {
-        drift: `GRANT CREATE ON SCHEMA app TO ${OWNER};
+        settled: `GRANT CREATE ON SCHEMA app TO ${OWNER};
           ALTER TABLE ${OLD} OWNER TO ${OWNER}`,
       })
       expect(outcome.status).toBe("refused")
@@ -445,74 +453,174 @@ describe.concurrent("buildPlan", () => {
       expect(errors(outcome)).toEqual(["plan.promotion-record-missing"])
     })
 
-    it("refuses a promotion when an API role can write the adopted table", async () => {
-      const outcome = await planPromotion(await promoted(), {
-        drift: `GRANT INSERT ON ${OLD} TO ${USER}`,
-      })
-      expect(outcome.status).toBe("refused")
-      expect(errors(outcome)).toEqual(["plan.write-path"])
-      expect(params(outcome, "plan.write-path")).toEqual([
-        {
-          // Лише таблиця зі знахідкою: контакти на запис закриті
-          table: "app.counterparties",
-          detail: `grant INSERT to ${USER} on app.counterparties`,
-        },
-      ])
-    })
-
-    it("refuses default privileges granted to a role an API role is a member of", async () => {
-      const outcome = await planPromotion(await promoted(), {
-        drift: `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT INSERT ON TABLES TO ${WRITERS}`,
-      })
-      expect(outcome.status).toBe("refused")
-      expect(errors(outcome)).toEqual(["plan.write-path"])
-      expect(params(outcome, "plan.write-path")).toEqual([
-        {
-          // Схемні типові привілеї стосуються всіх таблиць одиниці схеми
-          table: "app.counterparties, app.counterparty_contacts",
-          detail: expect.stringMatching(
-            new RegExp(`in schema app grant INSERT to ${WRITERS}$`)
-          ),
-        },
-      ])
-    })
-
+    // Хто письменник, вирішує `promote` над файлами; ціль лише мусить їм
+    // дорівнювати (ADR-0193). Роль поза ролями API: саме її гейт не бачив
     it.each([
-      [
-        "a column-level write grant",
-        `GRANT UPDATE (name) ON ${OLD} TO ${USER}`,
-        `column grant UPDATE to ${USER} on app.counterparties`,
-      ],
-      [
-        "schema default privileges",
-        `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT INSERT ON TABLES TO ${ANON}`,
-        `in schema app grant INSERT to ${ANON}`,
-      ],
-      [
-        "global default privileges of the applying role",
-        `ALTER DEFAULT PRIVILEGES GRANT INSERT ON TABLES TO ${USER}`,
-        `grant INSERT to ${USER}`,
-      ],
-      [
-        "an insert policy",
-        `CREATE POLICY p ON ${OLD} FOR INSERT TO ${USER} WITH CHECK (true)`,
-        "policy app.counterparties.p (INSERT)",
-      ],
-      [
-        "a grant to PUBLIC",
-        `GRANT DELETE ON ${OLD} TO PUBLIC`,
-        `grant DELETE to ${ANON} on app.counterparties`,
-      ],
-      [
-        "TRUNCATE",
-        `GRANT TRUNCATE ON ${OLD} TO ${USER}`,
-        `grant TRUNCATE to ${USER} on app.counterparties`,
-      ],
-    ])("refuses through %s", async (_, drift, detail) => {
-      const outcome = await planPromotion(await promoted(), { drift })
+      {
+        name: "a write grant on a promoted table",
+        drift: `GRANT INSERT ON ${OLD} TO ${WRITERS}`,
+        objects: `units.grant:grant:table:app.counterparties:${WRITERS}:insert`,
+        roles: WRITERS,
+        elsewhere: "no",
+      },
+      {
+        name: "a grant on a table outside the promotion unit",
+        settled: "CREATE TABLE app.other (id int)",
+        drift: `GRANT SELECT ON app.other TO ${WRITERS}`,
+        objects: `units.grant:grant:table:app.other:${WRITERS}:select`,
+        roles: WRITERS,
+        elsewhere: "yes",
+      },
+      {
+        name: "schema default privileges and the grant equal to them",
+        drift: `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT INSERT ON TABLES TO ${WRITERS};
+                GRANT INSERT ON ${OLD} TO ${WRITERS}`,
+        objects: expect.stringMatching(/^units\.defaultPrivileges:/),
+        roles: WRITERS,
+        elsewhere: "no",
+      },
+      {
+        name: "a policy",
+        drift: `CREATE POLICY p ON ${OLD} FOR INSERT TO ${USER} WITH CHECK (true)`,
+        objects: "units.policy:app.counterparties.p",
+        roles: "",
+        elsewhere: "no",
+      },
+    ])(
+      "refuses a target that drifted from the marker: $name",
+      async ({ settled, drift, objects, roles, elsewhere }) => {
+        const outcome = await planPromotion(await promoted(), {
+          ...(settled === undefined ? {} : { settled }),
+          drift,
+        })
+        expect(outcome.status).toBe("refused")
+        // Загальне попередження дрейфу радить дозвіл, а промоції він не відкриває
+        expect(codes(outcome)).not.toContain("apply.drift")
+        expect(errors(outcome)).toEqual(["plan.promotion-drift"])
+        expect(params(outcome, "plan.promotion-drift")[0]).toMatchObject({
+          cause: "drift",
+          objects,
+          omitted: 0,
+          roles,
+          elsewhere,
+        })
+      }
+    )
+
+    it("refuses when the fingerprints cannot be compared, though the models are equal", async () => {
+      const outcome = await planPromotion(await promoted(), {
+        drift: "update simetra.marker set fingerprint_version = 1",
+      })
       expect(outcome.status).toBe("refused")
-      expect(errors(outcome)).toEqual(["plan.write-path"])
-      expect(params(outcome, "plan.write-path")[0]?.detail).toContain(detail)
+      expect(params(outcome, "plan.promotion-drift")).toEqual([
+        {
+          file: `plans/${COUNTERPARTY_ID}.promotion.json`,
+          cause: "unverified",
+        },
+      ])
+    })
+
+    it("names an inheritance child outside the engine scope, without data steps", async () => {
+      const outcome = await planPromotion(await promoted(), {
+        drift: `CREATE SCHEMA other; CREATE TABLE other."Child" () INHERITS (${OLD})`,
+      })
+      expect(outcome.status).toBe("refused")
+      expect(errors(outcome)).toEqual(["plan.promotion-unsupported"])
+      expect(params(outcome, "plan.promotion-unsupported")).toEqual([
+        {
+          objectId: COUNTERPARTY_ID,
+          file: `plans/${COUNTERPARTY_ID}.promotion.json`,
+          reason: "descendants",
+          table: "app.counterparties",
+          children: 'other."Child"',
+        },
+      ])
+    })
+
+    it("does not judge a member of pg_write_all_data nor the superuser", async () => {
+      const outcome = await inTarget(EMPTY, async (url) => {
+        const p = await promoted()
+        await establish(url, p.before)
+        const [writes] = await query<{ all: boolean }>(
+          url,
+          `select has_table_privilege('${WRITE_ALL}', '${OLD}', 'INSERT') as all`
+        )
+        expect(writes!.all).toBe(true)
+        return buildPlan(engine, dbs, p.after, { target: { url } }, [p.input])
+      })
+      expect(errors(outcome)).toEqual([])
+      expect(outcome.status).toBe("planned")
+    })
+
+    // Глобальні типові привілеї відбиток не бачить, тож дрейф їх не ловить.
+    // Письменника вони не дають: на наявну таблицю назад не діють, а права
+    // об'єктів плану виправляють кроки середовища (спека промоції §7.2)
+    it("a table the plan creates gets no privilege from the global default privileges", async () => {
+      const model = await compiled({ [PARTY]: party() })
+      await inTarget(EMPTY, async (url) => {
+        await query(
+          url,
+          `ALTER DEFAULT PRIVILEGES GRANT INSERT ON TABLES TO ${WRITERS}`
+        )
+        const holds = (table: string) =>
+          query<{ writes: boolean }>(
+            url,
+            `select exists (select from pg_class c, aclexplode(c.relacl) a
+               where c.oid = '${table}'::regclass
+                 and a.grantee = '${WRITERS}'::regrole) as writes`
+          )
+        // Контроль: без кроків середовища роль дістає запис
+        await query(url, "CREATE TABLE public.probe (id int)")
+        expect(await holds("public.probe")).toEqual([{ writes: true }])
+        await query(url, "DROP TABLE public.probe")
+
+        const outcome = await buildPlan(
+          engine,
+          dbs,
+          model,
+          { target: { url } },
+          []
+        )
+        const artifact = planned(outcome)
+        expect(
+          artifact.steps.some(
+            (s) => s.origin === "environment" && s.sql.includes(WRITERS)
+          )
+        ).toBe(true)
+        await applyArtifact(url, artifact, model)
+        const [table] = model.physical.tables.filter((t) => t.name === "party")
+        expect(await holds(`${table!.schema}.${table!.name}`)).toEqual([
+          { writes: false },
+        ])
+      })
+    })
+
+    it("a grant between plan and apply stops the promotion, nothing is written", async () => {
+      await inTarget(EMPTY, async (url) => {
+        const p = await promoted()
+        await establish(url, p.before)
+        const artifact = planned(
+          await buildPlan(engine, dbs, p.after, { target: { url } }, [p.input])
+        )
+        await query(url, `GRANT INSERT ON ${OLD} TO ${WRITERS}`)
+        const outcome = await executePlan(writer, { url }, artifact, {
+          mode: "apply",
+          planHash: artifact.planHash,
+          allow: artifact.requiredPermissions,
+          snapshot: canonicalSnapshot(p.after),
+          runtimeCatalog: buildRuntimeCatalog(p.after),
+        })
+        expect(outcome.status).toBe("refused")
+        expect(
+          outcome.diagnostics.map((d) => [d.code, d.params?.sections])
+        ).toEqual([["apply.target-changed", "acl"]])
+        expect(
+          await query(
+            url,
+            `select to_regclass('${OLD}') is not null as old, to_regclass('app.counterparty') is null as fresh`
+          )
+        ).toEqual([{ old: true, fresh: true }])
+      })
     })
 
     it.each([
@@ -540,7 +648,7 @@ describe.concurrent("buildPlan", () => {
       "refuses a sequence outside the unit schema through %s",
       async (_, drift, superuser) => {
         const outcome = await planPromotion(await promoted(), {
-          drift,
+          settled: drift,
           superuser,
         })
         expect(outcome.status).toBe("refused")
@@ -562,7 +670,7 @@ describe.concurrent("buildPlan", () => {
       // Та сама послідовність у схемі таблиці — справа канонічних імен і
       // класів видалень, а не відмови виявлення
       const outcome = await planPromotion(await promoted(), {
-        drift:
+        settled:
           "CREATE SEQUENCE app.party_numbers OWNED BY app.counterparties.inn",
       })
       expect(
@@ -775,18 +883,6 @@ describe.concurrent("buildPlan", () => {
             .filter((d) => d.severity === "error")
             .map((d) => d.code)
         ).toEqual(["promote.write-path"])
-
-        // Той самий грант на цілі, рівний ADP схеми (витяг його не показує),
-        // ловить гейт шляху запису наживо
-        const outcome = await planPromotion(await promoted(), {
-          drift: `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT ALL ON TABLES TO ${USER};
-                  GRANT ALL ON ${OLD} TO ${USER}`,
-        })
-        expect(outcome.status).toBe("refused")
-        expect(errors(outcome)).toEqual(["plan.write-path"])
-        expect(params(outcome, "plan.write-path")[0]?.detail).toContain(
-          `grant INSERT to ${USER} on app.counterparties`
-        )
       })
 
       it("refuses an adopted read policy for anon that the kind does not replace", async () => {
@@ -797,7 +893,7 @@ describe.concurrent("buildPlan", () => {
           { "policy:app.counterparties.counterparties_anon": "platform" }
         )
         const outcome = await planPromotion(p, {
-          drift: `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO ${ANON};
+          settled: `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO ${ANON};
                   GRANT SELECT ON ${OLD} TO ${ANON};
                   GRANT SELECT ON app.counterparty_contacts TO ${ANON}`,
         })
@@ -817,7 +913,7 @@ describe.concurrent("buildPlan", () => {
           { "policy:app.counterparties.counterparties_all": "removed" }
         )
         const outcome = await planPromotion(p, {
-          drift: `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO ${ANON};
+          settled: `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO ${ANON};
                   GRANT SELECT ON ${OLD} TO ${ANON};
                   GRANT SELECT ON app.counterparty_contacts TO ${ANON}`,
         })
@@ -837,7 +933,7 @@ describe.concurrent("buildPlan", () => {
         // Запис, написаний до гейта мутації: ціль має відкладений UNIQUE, а
         // вид дає негайний — клас запису сам нічого не доводить
         const outcome = await planPromotion(await promoted(), {
-          drift: `ALTER TABLE ${OLD} DROP CONSTRAINT counterparties_inn_key,
+          settled: `ALTER TABLE ${OLD} DROP CONSTRAINT counterparties_inn_key,
             ADD CONSTRAINT counterparties_inn_key UNIQUE (inn)
               DEFERRABLE INITIALLY DEFERRED`,
         })
