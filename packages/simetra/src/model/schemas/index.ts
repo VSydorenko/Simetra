@@ -95,6 +95,7 @@ export {
   normalDateTime,
   isWithinType,
   scalarValueRule,
+  takesScalarLiteral,
   jsonScalarSchema,
   jsonScalarRecordSchema,
   jsonScalarOrListSchema,

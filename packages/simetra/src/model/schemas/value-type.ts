@@ -589,6 +589,19 @@ const SCALAR_VALUE_MESSAGES = {
 /** Why a JSON scalar cannot be a literal of a value type. */
 export type ScalarValueRule = keyof typeof SCALAR_VALUE_MESSAGES
 
+/** Whether metadata can state a value of the type as a JSON scalar. */
+export function takesScalarLiteral(value: ValueType): boolean {
+  // Масив, поліморфна пара, байти й JSON не мають скалярного літерала, який
+  // дав би коректний `DEFAULT` (спека П2 §5).
+  return !(
+    value.array === true ||
+    value.allowedTypes !== undefined ||
+    value.type === "Bytes" ||
+    value.type === "Json" ||
+    value.type === "RichText"
+  )
+}
+
 /**
  * The rule that a JSON scalar breaks as a literal of the value type;
  * `undefined` when it fits. One judgement for `defaultValue` and for the
@@ -599,17 +612,7 @@ export function scalarValueRule(
   value: ValueType,
   scalar: string | number | boolean
 ): ScalarValueRule | undefined {
-  // Масив, поліморфна пара, байти й JSON не мають скалярного літерала, який
-  // дав би коректний `DEFAULT` (спека П2 §5).
-  if (
-    value.array === true ||
-    value.allowedTypes !== undefined ||
-    value.type === "Bytes" ||
-    value.type === "Json" ||
-    value.type === "RichText"
-  ) {
-    return "type.default-not-allowed"
-  }
+  if (!takesScalarLiteral(value)) return "type.default-not-allowed"
   if (!fitsType(value.type, scalar)) return "type.default-mismatch"
   if (!isWithinType(value, scalar)) return "type.default-invalid"
   return undefined

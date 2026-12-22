@@ -3,9 +3,9 @@ import {
   KIND_REGISTRY,
   parseStandardElementId,
   scalarValueRule,
+  takesScalarLiteral,
   type FormElement,
   type InterfaceComponent,
-  type InterfaceComponentParameter,
   type JsonScalar,
   type Presentation,
   type RuntimeObject,
@@ -17,10 +17,6 @@ import { objectTarget } from "../reference-targets"
 
 // Перевірки форми (спека UI-1 §5.2). Модель тут уже без помилок: посилання
 // розв'язала стадія 2, і імена вдруге ніхто не шукає.
-
-/** Типи, літерала яких метадані не мають: будь-яке значення — відмова. */
-const takesNoLiteral = ({ type }: InterfaceComponentParameter): boolean =>
-  type === "Bytes" || type === "Json" || type === "RichText"
 
 /**
  * Обов'язкові реквізити, які людина мусить дати при створенні чи до
@@ -111,9 +107,9 @@ function paramDiagnostics(
   for (const [name, parameter] of Object.entries(parameters)) {
     const value: JsonScalar = Object.hasOwn(params, name) ? params[name]! : null
     const names = { component: component.name, param: name }
-    const literal: Record<string, string> = takesNoLiteral(parameter)
-      ? { literal: "none" }
-      : {}
+    const literal: Record<string, string> = takesScalarLiteral(parameter)
+      ? {}
+      : { literal: "none" }
     // `null` — «без значення».
     if (value === null) {
       if (parameter.required && (parameter.defaultValue ?? null) === null) {
