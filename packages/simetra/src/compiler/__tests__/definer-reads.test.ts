@@ -417,17 +417,25 @@ describe("checkDefinerReads: SECURITY DEFINER functions", () => {
     expect(brief(result.diagnostics, CODES)).toEqual([refused("public.p")])
   })
 
-  it("refuses an aggregate an API role can execute over a SECURITY DEFINER state function", async () => {
-    const result = await compiled({
-      [RPC_FILE]:
-        `CREATE FUNCTION public.sf(a int, b int) RETURNS int LANGUAGE sql IMMUTABLE ${CLOSED} AS $$ SELECT a + b $$;\n` +
-        `REVOKE EXECUTE ON FUNCTION public.sf(int, int) FROM ${ALL.join(", ")};\n` +
-        "CREATE AGGREGATE public.agg2(int) (sfunc = public.sf, stype = int);\n",
-    })
-    expect(brief(result.diagnostics, CODES)).toEqual([
-      refused("public.agg2", EVERY_CALLER, RPC_FILE, 3),
-    ])
-  })
+  it.each([
+    { fn: "sf", sfunc: "public.sf" },
+    // Рядок Postgres читає як ім'я без схеми; ім'я вбудованої перелік виразу
+    // пропускає, а шлях сесії може вести до функції моделі.
+    { fn: "int4pl", sfunc: "'int4pl'" },
+  ])(
+    "refuses an aggregate an API role can execute over a SECURITY DEFINER state function: $sfunc",
+    async ({ fn, sfunc }) => {
+      const result = await compiled({
+        [RPC_FILE]:
+          `CREATE FUNCTION public.${fn}(a int, b int) RETURNS int LANGUAGE sql IMMUTABLE ${CLOSED} AS $$ SELECT a + b $$;\n` +
+          `REVOKE EXECUTE ON FUNCTION public.${fn}(int, int) FROM ${ALL.join(", ")};\n` +
+          `CREATE AGGREGATE public.agg2(int) (sfunc = ${sfunc}, stype = int);\n`,
+      })
+      expect(brief(result.diagnostics, CODES)).toEqual([
+        refused("public.agg2", EVERY_CALLER, RPC_FILE, 3),
+      ])
+    }
+  )
 
   // Тип розширення без схеми в цілі гранту: ключ гранту `public.rpc(citext)`
   // розходиться з ідентичністю `public.rpc(public.citext)`, а Postgres за

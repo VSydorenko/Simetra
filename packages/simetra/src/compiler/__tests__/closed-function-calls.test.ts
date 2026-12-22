@@ -248,6 +248,14 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
     ).toEqual([["aggregate:public.a(uuid)", "sets.f", "policy"]])
   })
 
+  it("refuses an aggregate component written as a string", () => {
+    expect(
+      calls(
+        `${NOW}CREATE AGGREGATE public.a(uuid) (SFUNC = 'now', STYPE = uuid);`
+      )
+    ).toEqual([["aggregate:public.a(uuid)", "sets.now", "policy"]])
+  })
+
   // Прийнята функція параметрів не має, тож записом `x.f` кличуть лише
   // відхилену функцію з одним аргументом.
   const ONE_ARGUMENT =

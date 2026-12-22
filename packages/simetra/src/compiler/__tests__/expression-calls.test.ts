@@ -115,6 +115,17 @@ describe("expression units call only allowlisted functions", () => {
       sql: MODEL_FUNCTION + aggregate("SFUNC = can_read"),
       expected: ["can_read"],
     },
+    // Рядок у лапках Postgres читає як ім'я без схеми, хоч би й з крапкою.
+    {
+      name: "aggregate whose SFUNC is a quoted string",
+      sql: MODEL_FUNCTION + aggregate("SFUNC = 'can_read'"),
+      expected: ["can_read"],
+    },
+    {
+      name: "aggregate whose SFUNC is a quoted string with a dot",
+      sql: MODEL_FUNCTION + aggregate("SFUNC = 'public.can_read'"),
+      expected: ["public.can_read"],
+    },
     {
       name: "aggregate over an unqualified builtin and a qualified model function",
       sql:
