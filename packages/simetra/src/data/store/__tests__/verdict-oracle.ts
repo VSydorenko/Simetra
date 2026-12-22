@@ -756,6 +756,9 @@ export const CELLS: readonly Cell[] = [
     [[], "skipped epoch", REFUSED, { epoch: "other" }],
     [[], "unowned", GIVEN_KEPT, { unowned: true }],
     ...each(KEY, "skipped marked", KEPT, { unowned: true }),
+    // Без власника судиться пара відповіді, а не збережена.
+    [["P:T"], "skipped marked", KEPT, { ...moved, unowned: true }],
+    [[], "unowned", GIVEN_KEPT, { ...moved, unowned: true }],
     [[], "skipped epoch", KEPT, { unowned: true, epoch: "other" }],
   ]),
   ...of("write-back", "EH<R", [
