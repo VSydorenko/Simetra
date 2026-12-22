@@ -14,6 +14,7 @@ import {
   taskValues,
 } from "./core-support"
 import { createFakeSource, type FakeSource } from "../testing/fake-source"
+import { WRITE_SCENARIOS } from "../testing/write-scenarios"
 
 const index = catalogIndex(OBJECTS)
 const task = OBJECTS[0]!
@@ -41,60 +42,34 @@ const setup = (beforeWrite = false) => {
 }
 
 describe("fake server: ADR-0096", () => {
-  it("CAS by fields ignores a stale version when the changed field matches", async () => {
-    const { fake, version, run } = setup()
-    fake.edit(TASK, key(1), { notes: "other" })
-    await run({
+  // Таблиця спільна з DB-тестом (issue #1113): звірка версії, CAS за
+  // полями й beforeWrite йдуть з одного джерела правди.
+  it.each(WRITE_SCENARIOS)("$name", async (scenario) => {
+    const { fake, version, run } = setup(scenario.beforeWrite === true)
+    const current = fake.edit(TASK, key(1), scenario.foreignEdit)
+    const call = run({
       expectedVersion: version,
-      values: { title: "new" },
-      expectedValues: { title: "t1" },
+      values: scenario.values,
+      ...(scenario.expectedValues === undefined
+        ? {}
+        : { expectedValues: scenario.expectedValues }),
     })
-    expect(fake.row(TASK, key(1))!.values).toMatchObject({
-      title: "new",
-      notes: "other",
-    })
-  })
-
-  it("CAS by fields refuses a diverged changed field with reason fields", async () => {
-    const { fake, version, run } = setup()
-    const current = fake.edit(TASK, key(1), { title: "theirs" })
-    await expect(
-      run({
-        expectedVersion: version,
-        values: { title: "new" },
-        expectedValues: { title: "t1" },
-      })
-    ).rejects.toMatchObject({
+    if (scenario.expect.outcome === "ok") {
+      await call
+      expect(fake.row(TASK, key(1))!.values).toMatchObject(scenario.expect.row)
+      return
+    }
+    await expect(call).rejects.toMatchObject({
       error: {
-        code: "command.conflict",
-        reason: "fields",
-        currentVersion: current,
+        code: scenario.expect.code,
+        reason: scenario.expect.reason,
+        ...(scenario.expect.reason === "fields"
+          ? { currentVersion: current }
+          : {}),
       },
     })
-    expect(fake.row(TASK, key(1))!.values.title).toBe("theirs")
-  })
-
-  it("an object with beforeWrite checks the version and refuses with reason version", async () => {
-    const { fake, version, run } = setup(true)
-    fake.edit(TASK, key(1), { notes: "other" })
-    await expect(
-      run({
-        expectedVersion: version,
-        values: { title: "new" },
-        expectedValues: { title: "t1" },
-      })
-    ).rejects.toMatchObject({
-      error: { code: "command.conflict", reason: "version" },
-    })
-    expect(fake.row(TASK, key(1))!.values.title).toBe("t1")
-  })
-
-  it("without expectedValues the version decides", async () => {
-    const { fake, version, run } = setup()
-    fake.edit(TASK, key(1), { notes: "other" })
-    await expect(
-      run({ expectedVersion: version, values: { title: "new" } })
-    ).rejects.toMatchObject({ error: { reason: "version" } })
+    // Відмова не змінює рядок: він лишається таким, яким його зробив `foreignEdit`.
+    expect(fake.row(TASK, key(1))!.values).toMatchObject(scenario.foreignEdit)
   })
 
   it("a section array replaces the section whole and raises the owner version", async () => {
