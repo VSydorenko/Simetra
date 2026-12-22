@@ -16,6 +16,7 @@ import {
 } from "simetra/model"
 import { postingK3Layer } from "./fixtures/posting-k3"
 import {
+  PROJECT_FILE,
   adminRoles,
   commandCoreLayer,
   compileRights,
@@ -34,6 +35,7 @@ let catalog: RuntimeCatalog
 beforeAll(async () => {
   const result = await compileRights(
     policyDomain(
+      { [PROJECT_FILE]: { database: { provider: "postgres" } } },
       writeRoles(),
       adminRoles(),
       commandCoreLayer(),

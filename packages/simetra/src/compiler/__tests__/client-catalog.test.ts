@@ -15,6 +15,7 @@ import {
   MEMBER_FILE,
   ORGANIZATION_FILE,
   PROJECT_CATALOG_FILE,
+  PROJECT_FILE,
   REGION_FILE,
   adminRoles,
   commandCoreLayer,
@@ -39,7 +40,12 @@ const domains = {
     ),
   roots: rootCreationDomain,
   registers: () =>
-    policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer()),
+    policyDomain(
+      { [PROJECT_FILE]: { database: { provider: "postgres" } } },
+      writeRoles(),
+      commandCoreLayer(),
+      postingK3Layer()
+    ),
 }
 
 async function compiled(files: Map<string, string>): Promise<CompiledModel> {
