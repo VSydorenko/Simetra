@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   catalogEntry,
   catalogEntryAttribute,
+  catalogEntrySection,
 } from "../../../model/runtime/__tests__/entries"
 import { cardFields, headerColumns } from "../columns"
 
@@ -64,6 +65,20 @@ describe("headerColumns / cardFields", () => {
       "subject",
       "notes",
     ])
+  })
+
+  it("ТЧ: ті самі правила, що й у шапки", () => {
+    const section = catalogEntrySection()
+    const [qty, comment] = section.attributes
+    const copy = catalogEntryAttribute({
+      name: "owner_id",
+      column: "owner_id",
+      copy: true,
+      service: true,
+    })
+    expect(
+      names(cardFields({ ...section, attributes: [qty!, copy, comment!] }))
+    ).toEqual(["qty", "comment"])
   })
 
   it("службові колонки: ключ, версія й мітка пари не потрапляють", () => {
