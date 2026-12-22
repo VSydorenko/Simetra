@@ -3,12 +3,14 @@ import { act, cleanup, renderHook } from "@testing-library/react"
 import { createElement, type ReactNode } from "react"
 import { afterEach, describe, expect, it } from "vitest"
 import { writerOf, type DataWriter } from "simetra/data"
+import type { SourceAdapter } from "simetra/model"
 import {
   DataRuntimeProvider,
   useRow,
   type UseRowResult,
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
+import { runtimeHandleOf } from "../../../data/runtime/handle"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import {
@@ -18,7 +20,10 @@ import {
   seed,
   settle,
 } from "../../../data/store/__tests__/core-support"
-import { createFakeSource } from "../../../data/store/testing/fake-source"
+import {
+  createFakeSource,
+  type FakeSource,
+} from "../../../data/store/testing/fake-source"
 import {
   createTestRuntime,
   testCatalog,
@@ -35,10 +40,14 @@ afterEach(() => {
   runtime?.dispose()
 })
 
-async function opened() {
+async function opened(adapter?: (fake: FakeSource) => SourceAdapter) {
   const fake = createFakeSource({ objects: OBJECTS, epoch: "e".repeat(64) })
   seed(fake, 1, 1)
-  const made = createTestRuntime({ fake, catalog: testCatalog(OBJECTS) })
+  const made = createTestRuntime({
+    fake,
+    catalog: testCatalog(OBJECTS),
+    ...(adapter === undefined ? {} : { adapter }),
+  })
   runtime = made.runtime
   const holder = createRuntimeHolder(made.runtime)
   const { result, rerender } = renderHook(
@@ -242,6 +251,101 @@ describe("useCardDraft — сховище чернетки", () => {
     expect(o.draft.current.canSave).toBe(false)
     await acted(() => o.draft.current.save())
     expect(o.sent()).toEqual([])
+  })
+
+  // Рядок уже нової версії, а ліниве поле ще старе: база такої правки
+  // затерла б збережене без `conflict` (#1156).
+  describe("правка поля, показаного старішим за рядок", () => {
+    /** The store takes a row version without the lazy field; its read waits for `read()`. */
+    async function stale(write: (o: Hook) => void | Promise<void>) {
+      const waiting: (() => void)[] = []
+      let held = false
+      const o = await opened((fake) => ({
+        capabilities: fake.adapter.capabilities,
+        async read(items) {
+          if (held) await new Promise<void>((go) => void waiting.push(go))
+          return fake.adapter.read(items)
+        },
+      }))
+      expect(o.draft.current.shown?.values).toMatchObject({ notes: "body 1" })
+      held = true
+      await write(o)
+      const fresh = o.fake.row(TASK, K)!
+      const values = { ...fresh.values }
+      delete values.notes
+      const { core } = runtimeHandleOf(runtime!)
+      await acted(() =>
+        core.commit(
+          (w) =>
+            w.apply(
+              TASK,
+              { rows: [{ ...fresh, values }], absent: [] },
+              core.readEpoch(),
+              null
+            ),
+          core.token()
+        )
+      )
+      expect(o.draft.current.shown).toMatchObject({
+        version: fresh.version,
+        staleFields: ["notes"],
+        values: { notes: "body 1" },
+      })
+      const read = () =>
+        acted(() => {
+          held = false
+          for (const go of waiting.splice(0)) go()
+        })
+      return { ...o, read }
+    }
+    type Hook = Awaited<ReturnType<typeof opened>>
+    const foreign = (o: Hook) => void o.fake.edit(TASK, K, { notes: "saved" })
+    const notes = (o: Hook) => o.fake.row(TASK, K)!.values.notes
+
+    it.each<[string, (o: Hook) => void | Promise<void>]>([
+      ["чужа зміна", foreign],
+      [
+        "власний запис поза чернеткою, ще не дочитаний",
+        (o) =>
+          acted(
+            () =>
+              void writerOf(runtime!).update(
+                TASK,
+                K,
+                { notes: "saved" },
+                { expectedVersion: o.draft.current.shown!.version }
+              )
+          ),
+      ],
+    ])("%s: правку не прийнято, збережене ціле", async (_, write) => {
+      const o = await stale(write)
+      expect(notes(o)).toBe("saved")
+      const before = o.sent().length
+      act(() =>
+        expect(o.draft.current.setValue("notes", "mine")).toBe("stale-field")
+      )
+      expect(o.draft.current.edited).toEqual(new Set())
+      await o.read()
+      await acted(() => o.draft.current.save())
+      expect(o.sent()).toHaveLength(before)
+      expect(notes(o)).toBe("saved")
+      // Дочитане поле правиться як звичайне.
+      act(() => expect(o.draft.current.setValue("notes", "mine")).toBe("ok"))
+      await acted(() => o.draft.current.save())
+      expect(notes(o)).toBe("mine")
+    })
+
+    it("поле вже в чернетці: правка приймається, збереження дає conflict", async () => {
+      const o = await stale((o) => {
+        act(() => void o.draft.current.setValue("notes", "first"))
+        foreign(o)
+      })
+      act(() => expect(o.draft.current.setValue("notes", "mine")).toBe("ok"))
+      await o.read()
+      await acted(() => o.draft.current.save())
+      expect(o.draft.current.state).toBe("conflict")
+      expect(notes(o)).toBe("saved")
+    })
   })
 
   // Чернетка чиста й показує мутацію рядка (картку перемонтовано): її повтор —

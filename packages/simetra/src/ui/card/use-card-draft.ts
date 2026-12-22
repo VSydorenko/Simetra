@@ -12,6 +12,7 @@ import {
   type Mutation,
   type MutationResult,
   type UseRowResult,
+  type WritableAnswer,
 } from "simetra/data/react"
 import type { CommandError } from "simetra/model"
 import {
@@ -35,8 +36,16 @@ export interface UseCardDraftInput {
 
 /** The draft of one card header (`docs/architecture/page-hosts.md` «Чернетка картки»). */
 export interface CardDraft extends DraftView {
-  /** Records an edit; `error` is the codec refusal of the input, if any. */
-  setValue(field: string, value: unknown, error?: CommandError): void
+  /**
+   * Records an edit; `error` is the codec refusal of the input, if any.
+   * Returns `"ok"`, or `"stale-field"` when the edit was not taken: the card
+   * still shows a value of the field older than the row. Tell the user that
+   * the field is being read, and let them edit it when `fieldWritable(field)`
+   * of `useRow` no longer says `"stale-field"`. A field the draft already
+   * holds is always taken. Other reasons are not judged: {@link canSave}
+   * holds them.
+   */
+  setValue(field: string, value: unknown, error?: CommandError): WritableAnswer
   /** Sends the edited attributes with `expectedVersion` = {@link base}. */
   save(): void
   /** `conflict`: a new save based on the current server row; only while {@link canOverwrite}. */
@@ -156,7 +165,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
         field,
         value,
         error,
-        version: latest.current.card.version,
+        row: latest.current.card.row,
       }),
     [store]
   )

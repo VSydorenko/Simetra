@@ -65,7 +65,13 @@ const edit = (
   value: unknown,
   version: number | undefined,
   error?: CommandError
-) => store.edit({ field, value, version, error })
+) =>
+  store.edit({
+    field,
+    value,
+    row: version === undefined ? undefined : rowAt(version),
+    error,
+  })
 
 /** Sends the draft; the returned function answers this attempt with success. */
 function send(store: DraftStore) {
@@ -96,6 +102,66 @@ const NOTHING = {
   canRetry: false,
   canCancel: false,
 }
+
+describe("правка поля, показаного старішим за рядок (#1156)", () => {
+  /** The row of `version` whose `notes` was read with an older version. */
+  const staleNotes = (version: number): ShownRow => ({
+    ...rowAt(version),
+    values: { title: "server", notes: "old" },
+    staleFields: ["notes"],
+  })
+  const editOver = (store: DraftStore, field: string, row: ShownRow) =>
+    store.edit({ field, value: "mine", row })
+  const over = (store: DraftStore, row: ShownRow) => store.view(factsOver(row))
+
+  it("чиста чернетка: правку не прийнято, бази немає, сховище мовчить", () => {
+    const store = createDraftStore()
+    const before = store.getState()
+    let calls = 0
+    store.subscribe(() => void calls++)
+    expect(editOver(store, "notes", staleNotes(6))).toBe("stale-field")
+    expect(store.getState()).toBe(before)
+    expect(calls).toBe(0)
+    expect(over(store, staleNotes(6)).values).toMatchObject({ notes: "old" })
+    // Свіже поле того самого рядка приймається.
+    expect(editOver(store, "title", staleNotes(6))).toBe("ok")
+    expect(over(store, staleNotes(6))).toMatchObject({
+      edited: new Set(["title"]),
+      base: 6,
+    })
+  })
+
+  it.each([5, 6])(
+    "інше поле в чернетці з базою %i винятку не дає",
+    (version) => {
+      const store = createDraftStore()
+      edit(store, "title", "mine", version)
+      expect(editOver(store, "notes", staleNotes(6))).toBe("stale-field")
+      expect(over(store, staleNotes(6))).toMatchObject({
+        edited: new Set(["title"]),
+        base: version,
+      })
+    }
+  )
+
+  it("поле, яке чернетка вже тримає, приймається над старою базою", () => {
+    const store = createDraftStore()
+    edit(store, "notes", "first", 5)
+    expect(editOver(store, "notes", staleNotes(6))).toBe("ok")
+    expect(over(store, staleNotes(6))).toMatchObject({
+      values: { notes: "mine" },
+      base: 5,
+    })
+  })
+
+  it("після дочитування правка приймається над новою версією", () => {
+    const store = createDraftStore()
+    expect(editOver(store, "notes", staleNotes(6))).toBe("stale-field")
+    const read = { ...staleNotes(6), staleFields: [] }
+    expect(editOver(store, "notes", read)).toBe("ok")
+    expect(over(store, read)).toMatchObject({ base: 6, canSave: true })
+  })
+})
 
 describe("вигляд чернетки — єдина перевірка показу", () => {
   it("контроль: над показаним рядком вигляд дає правки, базу й обидві відмови", () => {
