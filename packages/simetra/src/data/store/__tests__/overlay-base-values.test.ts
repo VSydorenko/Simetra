@@ -248,37 +248,45 @@ describe("update with baseValues (client-write.md «update: база — клі�
     expect(h.inspect.mutations()).toEqual([])
   })
 
-  it("a cancel during the start re-read of an edit made on a removed row: the re-read confirms the base, and still nothing is sent", async () => {
-    const { h, list, current } = await staleLazy({ title: "theirs" })
-    h.fake.setVisibleScopes([])
-    list.refresh()
-    await settle()
-    expect(rowOf(list).state).toBe("removed")
-    h.fake.hold = (read) => isCard(read)
-    const m = h.core.update(
-      TASK,
-      K,
-      { notes: "mine" },
-      { expectedVersion: current, baseValues: { notes: "body 1" } }
-    )
-    await settle()
-    // Правку зроблено вже на `removed`, тож її значень ніхто не стирав.
-    expect(h.inspect.mutations()).toMatchObject([
-      { id: m.id, state: "pending", erased: false },
-    ])
-    mutationOf(rowOf(list))!.cancel!()
-    h.fake.setVisibleScopes(undefined)
-    h.fake.hold = undefined
-    h.fake.deliverAll()
-    expect(await m.settled).toMatchObject({
-      ok: false,
-      error: { code: "data.mutation-erased" },
-    })
-    await settle()
-    expect(h.port.runs).toBe(0)
-    expect(h.fake.row(TASK, K)!.values.notes).toBe("body 1")
-    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
-  })
+  it.each([
+    ["confirms the base", { title: "theirs" }, true],
+    ["finds no row", { title: "theirs" }, false],
+    ["finds another value", { notes: "theirs" }, true],
+  ])(
+    "a cancel during the start re-read of an edit made on a removed row, the re-read %s: erased, nothing sent",
+    async (_, foreign, back) => {
+      const { h, list, current } = await staleLazy(foreign)
+      const before = h.fake.row(TASK, K)!.values.notes
+      h.fake.setVisibleScopes([])
+      list.refresh()
+      await settle()
+      expect(rowOf(list).state).toBe("removed")
+      h.fake.hold = (read) => isCard(read)
+      const m = h.core.update(
+        TASK,
+        K,
+        { notes: "mine" },
+        { expectedVersion: current, baseValues: { notes: "body 1" } }
+      )
+      await settle()
+      // Правку зроблено вже на `removed`, тож її значень ніхто не стирав.
+      expect(h.inspect.mutations()).toMatchObject([
+        { id: m.id, state: "pending", erased: false },
+      ])
+      mutationOf(rowOf(list))!.cancel!()
+      if (back) h.fake.setVisibleScopes(undefined)
+      h.fake.hold = undefined
+      h.fake.deliverAll()
+      expect(await m.settled).toMatchObject({
+        ok: false,
+        error: { code: "data.mutation-erased" },
+      })
+      await settle()
+      expect(h.port.runs).toBe(0)
+      expect(h.fake.row(TASK, K)!.values.notes).toBe(before)
+      expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    }
+  )
 
   /** No row from the start re-read: `failed` with `retry`, nothing sent (S2). */
   async function unreadWith(
