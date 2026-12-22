@@ -21,6 +21,7 @@ import {
   type MessageKey,
 } from "simetra/ui/model"
 import { useTexts } from "../messages"
+import { Field as FieldFrame } from "../primitives/field"
 import { CopyCodeButton, RefusalText } from "../refusal"
 import { viewMarkers } from "../view-markers"
 import {
@@ -109,26 +110,27 @@ function Field(props: {
   return createElement(
     "div",
     { "data-field-slot": name },
-    createElement(
-      "label",
-      null,
-      title(`catalog.${object}.${name}`, attribute.title, name)
-    ),
-    editable
-      ? createElement(FieldEditor, {
-          attribute,
-          value,
-          onChange: (next, codec) => draft.setValue(name, next, codec),
-        })
-      : createElement(FieldView, { attribute, value }),
-    // Біля поля — його відмова: кодек T0 чи `command.invalid` з `path`.
-    error !== undefined
-      ? createElement(
-          "span",
-          { role: "alert", "data-field-error": error.code },
-          createElement(RefusalText, { error })
-        )
-      : null,
+    createElement(FieldFrame, {
+      label: title(`catalog.${object}.${name}`, attribute.title, name),
+      // Біля поля — його відмова: кодек T0 чи `command.invalid` з `path`.
+      error:
+        error === undefined
+          ? undefined
+          : createElement(
+              "span",
+              { role: "alert", "data-field-error": error.code },
+              createElement(RefusalText, { error })
+            ),
+      children: editable
+        ? (control) =>
+            createElement(FieldEditor, {
+              ...control,
+              attribute,
+              value,
+              onChange: (next, codec) => draft.setValue(name, next, codec),
+            })
+        : createElement(FieldView, { attribute, value }),
+    }),
     // Код — лише відмови запису: відмова кодека вводу на сервері не була.
     error !== undefined && error === draft.error
       ? createElement(CopyCodeButton, { code: error.code })
