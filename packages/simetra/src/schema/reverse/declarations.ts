@@ -6,7 +6,6 @@ import {
   PUBLIC,
   diagnostic,
   grantFacts,
-  grantTargetKeys,
   guardArgsOf,
   identityKey,
   isSecurityDefiner,
@@ -345,7 +344,17 @@ export function lostExecute(o: {
   pending: ReadonlyMap<string, readonly string[]>
   parse: SqlParser
 }): Diagnostic[] {
-  const app = o.units.filter((u) => FACTED.has(u.class))
+  // Тригерну функцію Postgres не дає викликати напряму: її `EXECUTE` нікому
+  // нічого не відкриває, тож і втратою не є
+  const app = o.units.filter(
+    (u) =>
+      FACTED.has(u.class) &&
+      !readSqlUnits(
+        [{ file: "", text: u.sql, schema: "" }],
+        o.parse,
+        []
+      ).units.some(isTriggerFunction)
+  )
   const byKey = new Map(
     app.map((u) => [`function|${identityKey(u.identity)}`, u])
   )

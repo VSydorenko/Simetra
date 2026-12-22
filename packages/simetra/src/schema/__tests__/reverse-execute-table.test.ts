@@ -201,8 +201,18 @@ const KINDS: Record<string, Kind> = {
       PUBLIC: repair(NARROWED, UNCHECKED),
       "a profile role": repair(KEPT, UNCHECKED),
       "an external role": KEPT,
-      "a platform role": KEPT,
+      "a platform role": repair(KEPT, "sql.definer-caller-unchecked"),
       "an external role without a statement": LOST,
+    },
+  },
+  // Напряму її не викликає ніхто: втраченого права немає
+  "a trigger function": {
+    sql: () =>
+      "CREATE FUNCTION public.f() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN RETURN NEW; END $$;",
+    args: "",
+    base: [],
+    expected: {
+      "an external role without a statement": { ...KEPT, reproduced: false },
     },
   },
   // `PUBLIC` — типове право Postgres: оператора в теці воно не потребує
