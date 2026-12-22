@@ -387,9 +387,14 @@ describe("messages catalog", () => {
       },
       {
         code: "form.required-missing",
-        params: { kind: "Catalog", object: "Item", attribute: "title" },
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          attribute: "title",
+          requiredOn: "create",
+        },
         en: {
-          message: ['required attribute "title"'],
+          message: ['required attribute "title"', "required on create"],
           hint: ['"attribute": "title"', '"filledByCode": true'],
         },
         uk: {
@@ -407,6 +412,23 @@ describe("messages catalog", () => {
         },
         en: { message: ['"date"'], hint: ['"attribute": "date"'] },
         uk: { message: ['"date"'], hint: ['"attribute": "date"'] },
+      },
+      {
+        code: "form.required-missing",
+        params: {
+          kind: "Document",
+          object: "Order",
+          attribute: "reason",
+          requiredOn: "posting",
+        },
+        en: {
+          message: ["required on posting", "cannot post"],
+          hint: ['"attribute": "reason"', '"filledByCode": true'],
+        },
+        uk: {
+          message: ["при проведенні"],
+          hint: ['"attribute": "reason"', '"filledByCode": true'],
+        },
       },
       {
         code: "form.slot-duplicate",

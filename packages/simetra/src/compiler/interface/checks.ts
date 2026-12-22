@@ -205,9 +205,7 @@ export function interfaceDiagnostics(
   model: CompiledModel,
   runtime: RuntimeCatalog
 ): Diagnostic[] {
-  const entries = new Map<string, CatalogEntry>(
-    runtime.objects.map((o) => [o.id, o])
-  )
+  const entries = new Map(runtime.objects.map((o) => [o.id, o]))
   return model.objects.flatMap((object) =>
     object.kind === "Subsystem"
       ? subsystemDiagnostics(model, object, entries)

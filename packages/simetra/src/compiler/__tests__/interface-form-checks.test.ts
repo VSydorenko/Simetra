@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import type { CompileResult } from "simetra/compiler"
-import type { CatalogEntry } from "simetra/model"
+import type { RuntimeObject } from "simetra/model"
 // Внутрішній шов компілятора: з `simetra/compiler` навмисно не експортується.
 import { formDiagnostics } from "../interface/form-checks"
 import {
@@ -297,7 +297,8 @@ describe("required attributes of a declared form", () => {
   /** Домен політик з формою `elements` на кожному довіднику й документі. */
   const domain = (
     elements: (file: string) => unknown[] | undefined,
-    extra: Json = {}
+    extra: Json = {},
+    note: Json = {}
   ) => {
     const base = policyDomain(
       {
@@ -308,7 +309,7 @@ describe("required attributes of a declared form", () => {
           scope: "none",
           storage: { maxBytes: 2048, mediaTypes: ["image/png"] },
         }),
-        [NOTE]: document("Note", { id: uuid(40), scope: "none" }),
+        [NOTE]: document("Note", { id: uuid(40), scope: "none", ...note }),
       },
       writeRoles(),
       commandCoreLayer()
@@ -354,6 +355,9 @@ describe("required attributes of a declared form", () => {
     expect(before.find((d) => d.file === CARD)!.params).not.toHaveProperty(
       "builtIn"
     )
+    expect(before.find((d) => d.file === CARD)!.params.requiredOn).toBe(
+      "create"
+    )
     expect(before.find((d) => d.file === NOTE)!.params.builtIn).toBe("yes")
 
     // Порада про кожен реквізит кожного об'єкта домену, зокрема довідників
@@ -376,6 +380,41 @@ describe("required attributes of a declared form", () => {
     )
     expect(found(result)).toEqual([])
   })
+
+  // Реквізит документа, обов'язковий при проведенні, у схемі nullable: чернетка
+  // може бути неповною, але без поля людина документа не проведе.
+  const field = (attribute: string) => ({ type: "field", attribute })
+  it.each([
+    ["without a field", {}, [], ["form.required-missing reason posting"]],
+    ["with a field", {}, [field("reason")], []],
+    ["with filledByCode", { filledByCode: true }, [], []],
+  ])(
+    "an attribute required on posting, %s",
+    async (_case, flags, elements, expected) => {
+      const reason = attribute("reason", {
+        id: uuid(41),
+        required: true,
+        ...flags,
+      })
+      const result = await compileRights(
+        domain(
+          (file) =>
+            file === NOTE
+              ? [field("date"), ...elements]
+              : file === CARD
+                ? [field("title")]
+                : undefined,
+          {},
+          { attributes: [reason] }
+        )
+      )
+      expect(
+        errors(result).map(
+          (d) => `${d.code} ${d.params!.attribute} ${d.params!.requiredOn}`
+        )
+      ).toEqual(expected)
+    }
+  )
 
   // Типову форму будує компілятор: судиться лише оголошена (тут — Card).
   it("judges only a declared form (here Card alone)", async () => {
@@ -403,7 +442,7 @@ describe("required attributes of a declared form", () => {
       const entry = buildRuntimeCatalog(model).objects.find(
         (o) => o.id === object.id
       )!
-      const patched: CatalogEntry = {
+      const patched: RuntimeObject = {
         ...entry,
         attributes: entry.attributes.map((a) =>
           a.name === "code" ? { ...a, required: true } : a

@@ -2542,9 +2542,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "form.required-missing": {
     en: (p) =>
-      `The form of ${p.kind} "${p.object}" has no field for the required attribute "${p.attribute}", so a person cannot create a record`,
+      `The form of ${p.kind} "${p.object}" has no field for the required attribute "${p.attribute}" (required ${p.requiredOn === "posting" ? "on posting" : "on create"}), so a person cannot ${p.requiredOn === "posting" ? "post" : "create"} a record`,
     uk: (p) =>
-      `У формі ${p.kind} "${p.object}" немає поля обов'язкового реквізиту "${p.attribute}", тож людина не створить запис`,
+      `У формі ${p.kind} "${p.object}" немає поля обов'язкового реквізиту "${p.attribute}" (обов'язковий ${p.requiredOn === "posting" ? "при проведенні" : "при створенні"}), тож людина не ${p.requiredOn === "posting" ? "проведе" : "створить"} запис`,
     hint: {
       en: (p) =>
         `Add { "type": "field", "attribute": "${p.attribute}" } to presentation.form.elements${p.builtIn === "yes" ? "" : `, or set "filledByCode": true on the attribute if a command or hook fills it`}.`,

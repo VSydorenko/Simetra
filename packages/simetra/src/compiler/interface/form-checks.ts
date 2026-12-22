@@ -3,12 +3,12 @@ import {
   KIND_REGISTRY,
   parseStandardElementId,
   scalarValueRule,
-  type CatalogEntry,
   type FormElement,
   type InterfaceComponent,
   type InterfaceComponentParameter,
   type JsonScalar,
   type Presentation,
+  type RuntimeObject,
 } from "simetra/model"
 import type { CompiledModel, SourceObject } from "../compile"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
@@ -22,13 +22,15 @@ const takesNoLiteral = ({ type }: InterfaceComponentParameter): boolean =>
   type === "Bytes" || type === "Json" || type === "RichText"
 
 /**
- * Обов'язкові реквізити, які людина мусить дати при створенні й для яких
- * оголошена форма не має поля.
+ * Обов'язкові реквізити, які людина мусить дати при створенні чи до
+ * проведення й для яких оголошена форма не має поля. Обов'язковий при
+ * проведенні реквізит у схемі nullable, тож `required` каталогу його не несе:
+ * факт `requiredOnPost` є лише в записі рантайму.
  */
 function missingRequired(
   model: CompiledModel,
   object: SourceObject,
-  entry: CatalogEntry
+  entry: RuntimeObject
 ): Diagnostic[] {
   const shown = new Set(
     model.references
@@ -46,7 +48,7 @@ function missingRequired(
   return entry.attributes.flatMap((attribute): Diagnostic[] => {
     const { id, name, column } = attribute
     if (
-      !attribute.required ||
+      !(attribute.required || attribute.requiredOnPost) ||
       !attribute.insert ||
       attribute.defaultValue !== undefined ||
       attribute.service === true ||
@@ -62,6 +64,8 @@ function missingRequired(
         kind: object.kind,
         object: object.name,
         attribute: name,
+        // `required` — уже при створенні; інакше відмовить лише проведення.
+        requiredOn: attribute.required ? "create" : "posting",
         // Стандартний реквізит `filledByCode` не має: порада — лише поле.
         ...(parseStandardElementId(id) === undefined ? {} : { builtIn: "yes" }),
       }),
@@ -173,7 +177,7 @@ function enumValuesOf(
 export function formDiagnostics(
   model: CompiledModel,
   object: SourceObject,
-  entry: CatalogEntry | undefined
+  entry: RuntimeObject | undefined
 ): Diagnostic[] {
   const presentation = (object.data as { presentation?: Presentation })
     .presentation
