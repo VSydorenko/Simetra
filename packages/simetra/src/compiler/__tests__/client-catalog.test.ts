@@ -24,9 +24,11 @@ import {
   rootCreationDomain,
   writeRoles,
 } from "./fixtures/rights"
+import { postingK3Layer } from "./fixtures/posting-k3"
+import { expectClean } from "./helpers"
 
-// Два домени разом дають усе, що несе спільна частина: `ref` з FK, ТЧ із
-// `parentConstraint`, лінивий реквізит і корінь з творцем.
+// Домени разом дають усе, що несе спільна частина: `ref` з FK, ТЧ із
+// `parentConstraint`, лінивий реквізит, корінь з творцем і регістри.
 const domains = {
   core: () =>
     policyDomain(
@@ -36,12 +38,15 @@ const domains = {
       gaugeLoadLayer({})
     ),
   roots: rootCreationDomain,
+  registers: () =>
+    policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer()),
 }
 
 async function compiled(files: Map<string, string>): Promise<CompiledModel> {
-  const { model, diagnostics } = await compileRights(files)
-  expect(diagnostics).toEqual([])
-  return model!
+  const result = await compileRights(files)
+  // Попередження — у фікстури проведення: вид скоупу без читача прав
+  expectClean(result, { allow: ["rights.scope-kind-unread"] })
+  return result.model!
 }
 
 let runtimes: RuntimeCatalog[]
@@ -70,6 +75,8 @@ const SERVER_ONLY = [
   "numbering",
   // Нормалізована колонка поля пошуку — лише для читання T3
   "search",
+  // Обов'язковість при проведенні — межа команди `post` у T3
+  "requiredOnPost",
   // Мітки метаданих — для каталогу інструментів агента T3 (П4 §6.3)
   "title",
   "description",
@@ -171,6 +178,27 @@ describe("buildClientCatalog", () => {
           withoutServerOnly(runtimes[index]!.objects[i]!)
         )
       })
+    })
+  })
+
+  it("each register equals its runtime register without the server-only keys", () => {
+    const registers = runtimes.flatMap((r) => r.registers ?? [])
+    expect(registers.length).toBeGreaterThan(0)
+    expect(
+      registers.some((r) => r.virtualTables.length > 0 && r.fields.length > 0)
+    ).toBe(true)
+    clients.forEach((client, index) => {
+      expect(client.registers).toEqual(
+        runtimes[index]!.registers?.map((register) => {
+          // Таблиця рухів — лише серверу; у записі об'єкта `table` спільна,
+          // тож ключ знято за шляхом, а не переліком `SERVER_ONLY`.
+          const movements: Partial<typeof register.movements> = {
+            ...register.movements,
+          }
+          delete movements.table
+          return withoutServerOnly({ ...register, movements })
+        })
+      )
     })
   })
 
