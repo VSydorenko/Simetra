@@ -22,6 +22,7 @@ import {
   compileRights,
   policyDomain,
   writeRoles,
+  type Layer,
 } from "./fixtures/rights"
 import { expectClean } from "./helpers"
 
@@ -30,20 +31,25 @@ import { expectClean } from "./helpers"
  * Домен дає скоуплені об'єкти, документ, пари, ТЧ, стандартну ТЧ «Ролей»,
  * копії носіїв прав і регістри.
  */
-let model: CompiledModel
-let catalog: RuntimeCatalog
-beforeAll(async () => {
+const compiled = async (layer: Layer = {}): Promise<CompiledModel> => {
   const result = await compileRights(
     policyDomain(
       { [PROJECT_FILE]: { database: { provider: "postgres" } } },
       writeRoles(),
       adminRoles(),
       commandCoreLayer(),
-      postingK3Layer()
+      postingK3Layer(),
+      layer
     )
   )
   expectClean(result, { allow: ["rights.scope-kind-unread"] })
-  model = result.model!
+  return result.model!
+}
+
+let model: CompiledModel
+let catalog: RuntimeCatalog
+beforeAll(async () => {
+  model = await compiled()
   catalog = buildRuntimeCatalog(model)
 })
 
@@ -223,5 +229,81 @@ describe("the service mark", () => {
     for (const [path] of services) {
       expect(client.get(path)?.service, path).toBe(true)
     }
+  })
+})
+
+describe("the attribute id", () => {
+  it("is absent exactly on the service attributes, in both catalogs", () => {
+    for (const from of [catalog, buildClientCatalog(catalog)]) {
+      const all = [...attributesByPath(from)]
+      const paths = (list: typeof all) => list.map(([path]) => path)
+      const without = all.filter(([, a]) => a.id === undefined)
+      expect(without.length).toBeGreaterThan(0)
+      expect(paths(without)).toEqual(paths(all.filter(([, a]) => a.service)))
+    }
+  })
+
+  it("is the same in the client catalog", () => {
+    const client = attributesByPath(buildClientCatalog(catalog))
+    for (const [path, { id }] of attributesByPath(catalog)) {
+      expect(client.get(path)?.id, path).toBe(id)
+    }
+  })
+
+  // Інтерфейс знаходить реквізит за id, який стадія 2 записала для елемента
+  // форми. Очікуване — з індексу посилань: форма кожного об'єкта називає всі
+  // його неслужбові реквізити й колонки ТЧ.
+  it("equals the id stage 2 resolves for a form element", async () => {
+    const layer: Layer = {}
+    const expected: { file: string; pointer: string; id?: string }[] = []
+    const seen = { declared: 0, standard: 0, rows: 0 }
+    for (const object of catalog.objects) {
+      const { file } = model.objects.find((o) => o.id === object.id)!
+      const named = object.attributes.filter((a) => !a.service)
+      const elements: Record<string, unknown>[] = named.map((a, i) => {
+        const pointer = `/presentation/form/elements/${i}/attribute`
+        expected.push({ file, pointer, id: a.id })
+        seen[a.id?.includes("#") ? "standard" : "declared"] += 1
+        return { type: "field", attribute: a.name }
+      })
+      for (const section of object.tabularSections) {
+        // Колонки стандартної ТЧ подання не називає.
+        if (section.id.includes("#")) continue
+        const at = `/presentation/form/elements/${elements.length}/children`
+        const rows = section.attributes.filter((a) => !a.service)
+        rows.forEach((a, i) => {
+          expected.push({ file, pointer: `${at}/${i}/attribute`, id: a.id })
+          seen.rows += 1
+        })
+        elements.push({
+          type: "table",
+          section: section.name,
+          children: rows.map((a) => ({ type: "column", attribute: a.name })),
+        })
+      }
+      layer[file] = { presentation: { form: { elements } } }
+    }
+    const { references } = await compiled(layer)
+    const resolved = new Map(
+      references.map((r) => [`${r.from.file} ${r.from.pointer}`, r.to.id])
+    )
+    for (const { file, pointer, id } of expected) {
+      const place = `${file} ${pointer}`
+      expect(resolved.get(place), place).toBeDefined()
+      expect(id, place).toBe(resolved.get(place))
+    }
+    for (const [form, count] of Object.entries(seen)) {
+      expect(count, form).toBeGreaterThan(0)
+    }
+  })
+
+  // Власник стандартної колонки рядка — ТЧ, а в стандартної ТЧ id уже
+  // синтетичний, тож роздільників два.
+  it("of a standard section column is built on the section id", () => {
+    const roles = catalog.objects.find((o) => o.name === "OrgRoles")!
+    const delta = roles.tabularSections.find((s) => s.name === "delta")!
+    expect(delta.attributes.find((a) => a.name === "action")?.id).toBe(
+      `${roles.id}#delta#action`
+    )
   })
 })

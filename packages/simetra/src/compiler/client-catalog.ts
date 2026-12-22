@@ -23,6 +23,7 @@ const present = <K extends string, V>(
 // не потрапляє до клієнта, доки його не названо тут
 // (`docs/architecture/data-read.md` «Дві форми»).
 const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
+  ...present("id", a.id),
   name: a.name,
   ...present("title", a.title),
   column: a.column,

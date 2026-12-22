@@ -50,6 +50,7 @@ const runtimeAttributes = (): RuntimeAttribute[] => [
     ref: { object: ORGANIZATION_ID, constraint: "task_org_id_fkey" },
   },
   {
+    id: "00000000-0000-4000-8000-000000000111",
     name: "title",
     column: "title",
     pgType: "character varying(100)",
@@ -61,6 +62,7 @@ const runtimeAttributes = (): RuntimeAttribute[] => [
     update: true,
   },
   {
+    id: "00000000-0000-4000-8000-000000000112",
     name: "status",
     column: "status",
     pgType: "text",
@@ -75,6 +77,7 @@ const runtimeAttributes = (): RuntimeAttribute[] => [
     ],
   },
   {
+    id: "00000000-0000-4000-8000-000000000113",
     name: "subject",
     column: "subject_id",
     pgType: "uuid",
@@ -92,6 +95,7 @@ const runtimeAttributes = (): RuntimeAttribute[] => [
     },
   },
   {
+    id: "00000000-0000-4000-8000-000000000114",
     name: "notes",
     column: "notes",
     pgType: "text",
@@ -106,6 +110,7 @@ const runtimeAttributes = (): RuntimeAttribute[] => [
 
 const runtimeSectionAttributes = (): RuntimeAttribute[] => [
   {
+    id: "00000000-0000-4000-8000-000000000115",
     name: "qty",
     column: "qty",
     pgType: "integer",
@@ -116,6 +121,7 @@ const runtimeSectionAttributes = (): RuntimeAttribute[] => [
     update: true,
   },
   {
+    id: "00000000-0000-4000-8000-000000000116",
     name: "comment",
     column: "comment",
     pgType: "text",
@@ -166,10 +172,12 @@ const objectBase = () => ({
 /** An attribute of the shared catalog part; the default is a `String`. */
 export const catalogEntryAttribute = (
   overrides: Partial<CatalogEntryAttribute> = {}
-): CatalogEntryAttribute => ({
-  ...shared(runtimeAttributes()[1]!),
-  ...overrides,
-})
+): CatalogEntryAttribute => {
+  const attribute = shared(runtimeAttributes()[1]!)
+  // Інший реквізит — не той самий елемент: id дає лише тест, якому він треба.
+  delete attribute.id
+  return { ...attribute, ...overrides }
+}
 
 /** A tabular section of the shared catalog part. */
 export const catalogEntrySection = (

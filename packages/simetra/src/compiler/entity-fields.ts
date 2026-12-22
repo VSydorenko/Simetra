@@ -64,6 +64,12 @@ export interface EntityField {
   columns: [string] | [string, string]
   standard?: StandardColumnDef
   element?: ElementSource
+  /**
+   * Id елемента моделі, як його дає індекс посилань: UUID оголошеного, а
+   * стандартного — синтетичний від власника таблиці (об'єкта чи ТЧ). Носій
+   * скоупу й копія носія прав — не елементи, тож id не мають.
+   */
+  elementId?: string
   scopeKindId?: string
   notNull: boolean
   generated: boolean
@@ -175,6 +181,10 @@ export function entityFields(
 ): EntityField[] {
   const scopeNames = new Map(model.scopeKinds.map((k) => [k.id, k.name]))
   const keyOf = (index: number) => JSON.stringify(table.columns[index]!.origin)
+  // Власника стандартної колонки знає походження таблиці: рядок ТЧ — ТЧ.
+  const ownerId = isObjectOrigin(table.origin)
+    ? (table.origin.tabularSectionId ?? table.origin.objectId)
+    : undefined
   const fields: EntityField[] = []
   table.columns.forEach((column, index) => {
     if (column.origin.searchOf !== undefined) return
@@ -202,11 +212,18 @@ export function entityFields(
           : scopeKindId !== undefined
             ? (scopeNames.get(scopeKindId) ?? column.name)
             : column.name
+    const fieldId =
+      standard === undefined
+        ? element?.id
+        : ownerId === undefined
+          ? undefined
+          : standardElementId(ownerId, standard)
     fields.push({
       name,
       columns: paired ? [column.name, next.name] : [column.name],
       ...(standard === undefined ? {} : { standard }),
       ...(standard !== undefined || element === undefined ? {} : { element }),
+      ...(fieldId === undefined ? {} : { elementId: fieldId }),
       ...(scopeKindId === undefined ? {} : { scopeKindId }),
       notNull: column.notNull,
       generated: column.generated !== undefined,

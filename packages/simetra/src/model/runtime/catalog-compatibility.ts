@@ -239,6 +239,8 @@ export const SECTION_COMPATIBILITY_RULES = {
 
 /** The rules of the fields of a runtime attribute (header and section line). */
 export const ATTRIBUTE_COMPATIBILITY_RULES = {
+  // Id читає лише інтерфейс: T3 пише й читає за колонкою, її судить `column`.
+  id: "notJudged",
   name: "equal",
   column: "equal",
   type: "equal",

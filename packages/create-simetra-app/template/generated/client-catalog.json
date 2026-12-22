@@ -129,6 +129,7 @@
       "saveMode": "autosave",
       "attributes": [
         {
+          "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#code",
           "name": "code",
           "column": "code",
           "type": "String",
@@ -138,6 +139,7 @@
           "update": true
         },
         {
+          "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
           "name": "description",
           "column": "description",
           "type": "String",
@@ -148,6 +150,7 @@
           "update": true
         },
         {
+          "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#deletionMark",
           "name": "deletionMark",
           "column": "deletion_mark",
           "type": "Boolean",
@@ -157,6 +160,7 @@
           "update": false
         },
         {
+          "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
           "type": "Text",
@@ -166,6 +170,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#createdAt",
           "name": "createdAt",
           "column": "created_at",
           "type": "DateTime",
@@ -175,6 +180,7 @@
           "update": false
         },
         {
+          "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#updatedAt",
           "name": "updatedAt",
           "column": "updated_at",
           "type": "DateTime",
@@ -184,6 +190,7 @@
           "update": false
         },
         {
+          "id": "2762a523-c604-4bbd-9971-bc6cc3cda241",
           "name": "country",
           "title": {
             "en": "Country"
@@ -199,6 +206,7 @@
           }
         },
         {
+          "id": "af2bb168-ee0c-4b1d-9729-d48ce691300c",
           "name": "owner",
           "title": {
             "en": "Owner"
@@ -234,6 +242,7 @@
           "parentConstraint": "client_contacts_parent_id_fkey",
           "attributes": [
             {
+              "id": "1eab3c6f-ca51-4a70-99d3-49ca2b1446c1",
               "name": "name",
               "title": {
                 "en": "Name"
@@ -246,6 +255,7 @@
               "update": true
             },
             {
+              "id": "fe32a682-539e-4e93-9bed-e68c2cf9bae3",
               "name": "phone",
               "title": {
                 "en": "Phone"
@@ -350,6 +360,7 @@
       "saveMode": "autosave",
       "attributes": [
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#code",
           "name": "code",
           "column": "code",
           "type": "String",
@@ -359,6 +370,7 @@
           "update": true
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#description",
           "name": "description",
           "column": "description",
           "type": "String",
@@ -369,6 +381,7 @@
           "update": true
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#deletionMark",
           "name": "deletionMark",
           "column": "deletion_mark",
           "type": "Boolean",
@@ -378,6 +391,7 @@
           "update": false
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileName",
           "name": "fileName",
           "column": "file_name",
           "type": "Text",
@@ -388,6 +402,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileSize",
           "name": "fileSize",
           "column": "file_size",
           "type": "BigInt",
@@ -396,6 +411,7 @@
           "update": false
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileContentType",
           "name": "fileContentType",
           "column": "file_content_type",
           "type": "Text",
@@ -405,6 +421,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
           "type": "Text",
@@ -414,6 +431,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#createdAt",
           "name": "createdAt",
           "column": "created_at",
           "type": "DateTime",
@@ -423,6 +441,7 @@
           "update": false
         },
         {
+          "id": "0513fe36-2f37-4391-b46b-501e21bb5730#updatedAt",
           "name": "updatedAt",
           "column": "updated_at",
           "type": "DateTime",
@@ -506,6 +525,7 @@
       "saveMode": "autosave",
       "attributes": [
         {
+          "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#code",
           "name": "code",
           "column": "code",
           "type": "String",
@@ -515,6 +535,7 @@
           "update": true
         },
         {
+          "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#description",
           "name": "description",
           "column": "description",
           "type": "String",
@@ -525,6 +546,7 @@
           "update": true
         },
         {
+          "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#deletionMark",
           "name": "deletionMark",
           "column": "deletion_mark",
           "type": "Boolean",
@@ -534,6 +556,7 @@
           "update": false
         },
         {
+          "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
           "type": "Text",
@@ -543,6 +566,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#createdAt",
           "name": "createdAt",
           "column": "created_at",
           "type": "DateTime",
@@ -552,6 +576,7 @@
           "update": false
         },
         {
+          "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#updatedAt",
           "name": "updatedAt",
           "column": "updated_at",
           "type": "DateTime",
@@ -610,6 +635,7 @@
       "saveMode": "autosave",
       "attributes": [
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#code",
           "name": "code",
           "column": "code",
           "type": "String",
@@ -619,6 +645,7 @@
           "update": true
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#description",
           "name": "description",
           "column": "description",
           "type": "String",
@@ -629,6 +656,7 @@
           "update": true
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#deletionMark",
           "name": "deletionMark",
           "column": "deletion_mark",
           "type": "Boolean",
@@ -638,6 +666,7 @@
           "update": false
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#subject",
           "name": "subject",
           "column": "subject",
           "type": "UUID",
@@ -647,6 +676,7 @@
           "update": true
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#archetype",
           "name": "archetype",
           "column": "archetype",
           "type": "UUID",
@@ -655,6 +685,7 @@
           "update": true
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#customRole",
           "name": "customRole",
           "column": "custom_role",
           "type": "UUID",
@@ -663,6 +694,7 @@
           "update": true
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#container",
           "name": "container",
           "column": "container",
           "type": "UUID",
@@ -671,6 +703,7 @@
           "update": true
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
           "type": "Text",
@@ -680,6 +713,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#createdAt",
           "name": "createdAt",
           "column": "created_at",
           "type": "DateTime",
@@ -689,6 +723,7 @@
           "update": false
         },
         {
+          "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#updatedAt",
           "name": "updatedAt",
           "column": "updated_at",
           "type": "DateTime",
@@ -747,6 +782,7 @@
       "saveMode": "autosave",
       "attributes": [
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#code",
           "name": "code",
           "column": "code",
           "type": "String",
@@ -756,6 +792,7 @@
           "update": true
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#description",
           "name": "description",
           "column": "description",
           "type": "String",
@@ -766,6 +803,7 @@
           "update": true
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#deletionMark",
           "name": "deletionMark",
           "column": "deletion_mark",
           "type": "Boolean",
@@ -775,6 +813,7 @@
           "update": false
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#archetype",
           "name": "archetype",
           "column": "archetype",
           "type": "UUID",
@@ -784,6 +823,7 @@
           "update": true
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#order",
           "name": "order",
           "column": "order",
           "type": "Integer",
@@ -792,6 +832,7 @@
           "update": true
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
           "type": "Text",
@@ -801,6 +842,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#createdAt",
           "name": "createdAt",
           "column": "created_at",
           "type": "DateTime",
@@ -810,6 +852,7 @@
           "update": false
         },
         {
+          "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#updatedAt",
           "name": "updatedAt",
           "column": "updated_at",
           "type": "DateTime",
@@ -840,6 +883,7 @@
           "parentConstraint": "global_roles_delta_parent_id_fkey",
           "attributes": [
             {
+              "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#delta#object",
               "name": "object",
               "column": "object",
               "type": "Text",
@@ -850,6 +894,7 @@
               "maxBytes": 65536
             },
             {
+              "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#delta#action",
               "name": "action",
               "column": "action",
               "type": "Text",
@@ -860,6 +905,7 @@
               "maxBytes": 65536
             },
             {
+              "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#delta#extent",
               "name": "extent",
               "column": "extent",
               "type": "Text",
@@ -870,6 +916,7 @@
               "maxBytes": 65536
             },
             {
+              "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#delta#dimension",
               "name": "dimension",
               "column": "dimension",
               "type": "UUID",
@@ -878,6 +925,7 @@
               "update": true
             },
             {
+              "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#delta#effect",
               "name": "effect",
               "column": "effect",
               "type": "Text",
@@ -962,6 +1010,7 @@
       "saveMode": "autosave",
       "attributes": [
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#code",
           "name": "code",
           "column": "code",
           "type": "String",
@@ -971,6 +1020,7 @@
           "update": true
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#description",
           "name": "description",
           "column": "description",
           "type": "String",
@@ -981,6 +1031,7 @@
           "update": true
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#deletionMark",
           "name": "deletionMark",
           "column": "deletion_mark",
           "type": "Boolean",
@@ -990,6 +1041,7 @@
           "update": false
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#userKind",
           "name": "userKind",
           "column": "user_kind",
           "type": "Text",
@@ -1000,6 +1052,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#invalid",
           "name": "invalid",
           "column": "invalid",
           "type": "Boolean",
@@ -1009,6 +1062,7 @@
           "update": false
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#predefinedName",
           "name": "predefinedName",
           "column": "predefined_name",
           "type": "Text",
@@ -1018,6 +1072,7 @@
           "maxBytes": 65536
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#createdAt",
           "name": "createdAt",
           "column": "created_at",
           "type": "DateTime",
@@ -1027,6 +1082,7 @@
           "update": false
         },
         {
+          "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#updatedAt",
           "name": "updatedAt",
           "column": "updated_at",
           "type": "DateTime",

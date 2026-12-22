@@ -1117,6 +1117,7 @@ function attributes(
         ? refOf(table, column.name, facts)
         : undefined
     return {
+      ...(field.elementId === undefined ? {} : { id: field.elementId }),
       name: field.name,
       column: column.name,
       pgType: column.type,
