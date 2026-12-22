@@ -63,14 +63,14 @@ function operandText(value: unknown): unknown {
   if (typeof value === "bigint") return String(value)
   if (Array.isArray(value)) {
     const items = value.map(operandText)
-    return items.every((item, i) => item === value[i]) ? value : items
+    return items.every((item, i) => Object.is(item, value[i])) ? value : items
   }
   if (typeof value !== "object" || value === null) return value
   const proto: unknown = Object.getPrototypeOf(value)
   if (proto !== Object.prototype && proto !== null) return value
   const entries = Object.entries(value)
   const out = entries.map(([key, item]) => [key, operandText(item)] as const)
-  return out.every(([, item], i) => item === entries[i]![1])
+  return out.every(([, item], i) => Object.is(item, entries[i]![1]))
     ? value
     : Object.fromEntries(out)
 }
