@@ -24,6 +24,7 @@ import {
   type RuntimeOperationTarget,
   type RuntimeSection,
   CommandFailure,
+  INTEGER_TEXT,
   PRINCIPAL_KEY_KINDS,
 } from "simetra/model"
 import { decodeCoreRow as decodeCore } from "./decode"
@@ -525,17 +526,14 @@ const fn = (target: RuntimeOperationTarget) =>
  * виконується до замка рядка й може читати застарілий стан чи дописати в
  * чернетку поле без бази, тож для такого об'єкта ядру йде `NULL` і
  * перевіряється версія — суворіше, без тихого перезапису. `version` — з
- * носія версій; без неї (крім `create`) виклик не будується.
+ * носія версій, `null` — лише в `create`.
  */
 function callOf(
   { object, target }: Target,
   op: PreparedOperation,
   draft: Draft<object>,
-  version: number | undefined
+  version: number | null
 ): Statement | { error: CommandError } {
-  if (version === undefined && op.action !== "create") {
-    throw new Error("internal: phase without an effective version")
-  }
   const byFields = op.reconciliation === "fields"
   switch (op.action) {
     case "create":
@@ -551,8 +549,7 @@ function callOf(
         text: `SELECT ${fn(target)}($1::jsonb, $2::bigint, $3::jsonb) AS r`,
         params: [
           JSON.stringify(encoded.item),
-          // `create` завжди передає ядру `NULL`.
-          op.action === "create" ? null : String(version),
+          version === null ? null : String(version),
           expected.columns === null ? null : JSON.stringify(expected.columns),
         ],
       }
@@ -781,7 +778,9 @@ async function runNested(
   }
   // `ctx.run` завжди суворий: опція виклику `run` його не вимикає. Носій
   // версій — свій: ланцюг вкладеного запуску зовнішнього не живить.
-  return runPhase(tx, op, false, new Map())
+  const { row } = await runPhase(tx, op, false, new Map())
+  // Хук отримує лише рядок: версія «до» є тільки в результаті команди.
+  return row
 }
 
 /** Модуль об'єкта, коли операція піднімає подію запису. */
@@ -851,10 +850,53 @@ async function onWrite(
   await callHook(tx, phase, (ctx) => hook({ ctx, row: structuredClone(row) }))
 }
 
+/** Підсумок фази операції: рядок за логічними іменами й версія «до». */
+interface PhaseResult {
+  row: Record<string, unknown> | null
+  /** `CommandResult.previousVersions` на позиції операції. */
+  previousVersion: number | null
+}
+
+/** Відповідь `save` за полями: рядок і версія під замком ядра (спека П4 §6.6). */
+const fieldSaveSchema = z.strictObject({
+  row: z.record(z.string(), z.unknown()),
+  previousVersion: z
+    .string()
+    .regex(INTEGER_TEXT)
+    .transform(Number)
+    .refine(Number.isSafeInteger),
+})
+
+/**
+ * Розгортає відповідь `save` за полями до декодування рядка: декодер зайвих
+ * ключів не бачить. Відповідь не тієї форми — відкат без запасного значення:
+ * T3 знає тут лише версію клієнта, а не рядка під замком, тож чужа зміна
+ * зникла б мовчки. Найімовірніша причина — `save` від іншої збірки
+ * платформи, тож текст журналу каже, що робити операторові.
+ */
+function unwrapFieldSave(
+  tx: TransactionHandle,
+  object: RuntimeObject,
+  text: string
+): z.infer<typeof fieldSaveSchema> {
+  const saved = coreJson(fieldSaveSchema, text)
+  if (saved === undefined) {
+    tx.anomaly(
+      new Error(
+        `save-by-fields-shape: the save function of ${object.kind}.${object.name} ` +
+          "answered an update by fields without { row, previousVersion }. " +
+          "The database function and this host must come from the same simetra build. " +
+          "Apply the metadata with this version of simetra, then restart the hosts."
+      )
+    )
+  }
+  return saved
+}
+
 /**
  * One phase: `beforeWrite`, the command context and the core call as one
  * queue unit, the row decoded before `COMMIT`, then `onWrite`. Повертає
- * рядок фази за логічними іменами.
+ * рядок фази за логічними іменами й версію рядка до операції.
  */
 export async function runPhase(
   tx: TransactionHandle,
@@ -863,20 +905,29 @@ export async function runPhase(
   // Носій версій запуску (проведення «Операції й пакет»): `attempt` дає свій на
   // спробу, `ctx.run` — свій на вкладений запуск.
   chain: Chain = new Map()
-): Promise<Record<string, unknown> | null> {
+): Promise<PhaseResult> {
   // Номер фази в спробі — на вході фази, для кожної операції: лік на
   // черзі, тож повтор починає знову з 0, а хуки фази (і членства кореня)
   // мають той самий номер.
   const ordinal = tx.phases++
   const found = targetOf(tx.state.catalog, op)
   if ("error" in found) tx.abort(found.error)
-  if (op.action === "issueInvitation") return runIssuePhase(tx, found, op)
-  if (op.action === "provisionPrincipal") {
-    return runProvisionPhase(tx, found, op, chain)
+  // Фази без версії «до» (`ACTIONS_WITHOUT_PREVIOUS_VERSION`).
+  const versionless = (row: PhaseResult["row"]): PhaseResult => ({
+    row,
+    previousVersion: null,
+  })
+  if (op.action === "issueInvitation") {
+    return versionless(await runIssuePhase(tx, found, op))
   }
-  if (op.action === "issuePrincipalKey") return runKeyIssuePhase(tx, found, op)
+  if (op.action === "provisionPrincipal") {
+    return versionless(await runProvisionPhase(tx, found, op, chain))
+  }
+  if (op.action === "issuePrincipalKey") {
+    return versionless(await runKeyIssuePhase(tx, found, op))
+  }
   if (op.action === "revokePrincipalKey") {
-    return runKeyRevokePhase(tx, found, op)
+    return versionless(await runKeyRevokePhase(tx, found, op))
   }
   const { object } = found
   // `delete`, `publish`, `unpublish` поза згорткою: версія — власна з дроту.
@@ -886,16 +937,24 @@ export async function runPhase(
   }
   const creation = rootCreateOf(tx.state.catalog, object, op)
   if (creation !== undefined) {
-    return runRootPhase(tx, found, op, creation, ov, ordinal)
+    return versionless(await runRootPhase(tx, found, op, creation, ov, ordinal))
   }
   if (op.action === "post" || op.action === "unpost") {
     return runPostingPhase(tx, found, op, ov!, ordinal)
   }
   const lock =
     op.action === "update" ? object.operations?.update?.lock : undefined
-  if (lock !== undefined) await runLockPhases(tx, found, lock, op, ov!)
-  const version = ov === undefined ? ownVersion(op) : ov.next()
-  if (!fullTabularArrays) await checkTabularRows(tx, found, op, version)
+  const locked =
+    lock === undefined
+      ? undefined
+      : await runLockPhases(tx, found, lock, op, ov!)
+  const next = ov === undefined ? ownVersion(op) : ov.next()
+  if (!fullTabularArrays) await checkTabularRows(tx, found, op, next)
+  // `create` версії не має, навіть коли ключ уже є в носії пакета.
+  const version = op.action === "create" ? null : next
+  if (version === undefined) {
+    throw new Error("internal: phase without an effective version")
+  }
   // Подію визначає операція: `delete` хуків не викликає.
   const module = moduleOf(tx, object, op)
   const phase = phaseOf(tx, object, op, ordinal)
@@ -913,12 +972,24 @@ export async function runPhase(
     undefined,
     draft.numberPrefix
   )
-  const row = decodeCoreRow(tx, object, () => JSON.parse(text) as unknown)
+  // Форму відповіді визначає лише `p_expected_values` виклику (`callOf`).
+  const saved =
+    op.reconciliation === "fields"
+      ? unwrapFieldSave(tx, object, text)
+      : undefined
+  const row = decodeCoreRow(tx, object, () =>
+    saved === undefined ? (JSON.parse(text) as unknown) : saved.row
+  )
   ov?.record(row.row[object.versionName] as number)
   if (merged) await tx.invalidate(object, row.scope, writePhase(object, op))
   recordChange(tx, object, op, row)
   await onWrite(tx, phase, module, row.row)
-  return row.row
+  // «До» — версія під замком першої фази (`docs/architecture/posting.md`
+  // «Версія «до»»): у документа це замок, бо `save` бачить уже версію після
+  // повторного відкриття.
+  const previousVersion =
+    locked ?? (saved === undefined ? version : saved.previousVersion)
+  return { row: row.row, previousVersion }
 }
 
 /** Ядро фази над одним ключем: `(p_id, p_expected_version)`, рядок результату. */
@@ -948,6 +1019,7 @@ async function kernelPhase(
  * пакеті — рання відмова до повторного відкриття, інакше контекст `unpost` і
  * `reopen`. Версію кожної фази дає носій: замок — власну чи ефективну (операція
  * виду `fields` версії не звіряє), повторне відкриття — з результату замка.
+ * Повертає версію рядка під замком — «до» операції.
  */
 async function runLockPhases(
   tx: TransactionHandle,
@@ -955,7 +1027,7 @@ async function runLockPhases(
   lock: RuntimeOperationTarget,
   op: PreparedOperation,
   ov: OpVersion
-): Promise<void> {
+): Promise<number> {
   const { object } = found
   const first = ov.next()
   if (first === undefined) tx.abort(withObject(invalid(), object))
@@ -966,10 +1038,11 @@ async function runLockPhases(
     op.reconciliation === "fields" ? null : first,
     false
   )
-  ov.record(locked.row[object.versionName] as number)
+  const lockedVersion = locked.row[object.versionName] as number
+  ov.record(lockedVersion)
   const posted = locked.row.posted
   if (typeof posted !== "boolean") coreAnomaly(tx, object)
-  if (!posted) return
+  if (!posted) return lockedVersion
   if (!op.postFollows) {
     // `object` — явно: відмова без шляху, `withObject` його не додав би.
     tx.abort({
@@ -997,6 +1070,7 @@ async function runLockPhases(
     object.signal
   )
   ov.record(reopened.row[object.versionName] as number)
+  return lockedVersion
 }
 
 /**
@@ -1045,7 +1119,7 @@ async function runPostingPhase(
   op: PreparedOperation,
   ov: OpVersion,
   ordinal: number
-): Promise<Record<string, unknown>> {
+): Promise<PhaseResult> {
   const { object } = found
   const version = ov.next()
   if (version === undefined) tx.abort(withObject(invalid(), object))
@@ -1067,7 +1141,7 @@ async function runPostingPhase(
       hook({ ctx, row: structuredClone(decoded.row) })
     )
   }
-  return decoded.row
+  return { row: decoded.row, previousVersion: version }
 }
 
 /**
