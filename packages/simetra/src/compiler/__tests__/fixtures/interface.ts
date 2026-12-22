@@ -385,7 +385,6 @@ export function interfaceProject(): Map<string, string> {
       kind: "InterfaceComponent",
       name: "PartyPanel",
       title: text("PartyPanel"),
-      description: text("PartyPanel description"),
       offerToUser: true,
       parameters: PARAMETERS,
       readQueries: [
@@ -398,7 +397,6 @@ export function interfaceProject(): Map<string, string> {
       kind: "Subsystem",
       name: "Sales",
       title: text("Sales"),
-      description: text("Sales description"),
       icon: "shopping-cart",
       items: [
         { type: "object", object: ref("Catalog", "Party") },

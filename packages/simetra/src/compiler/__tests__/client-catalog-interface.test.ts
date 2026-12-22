@@ -472,11 +472,8 @@ const LOGICAL = ["id", "kind", "name", "type"]
 
 function tamperedData(sentinels: Sentinels, kind: string, data: unknown) {
   const { presentation, ...rest } = data as Json
-  if (kind === "InterfaceComponent" || kind === "Subsystem") {
-    // Усе, крім опису, — самі дані подання.
-    const { description, ...shown } = rest
-    return { ...shown, description: sentinels.replace(description, [], []) }
-  }
+  // Усе в цих видах — самі дані подання.
+  if (kind === "InterfaceComponent" || kind === "Subsystem") return data
   return {
     ...sentinels.replace(rest, [...LOGICAL, "role"], []),
     ...(presentation === undefined ? {} : { presentation }),
