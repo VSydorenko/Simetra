@@ -1,7 +1,16 @@
-import { operationToWire, catalogIndex, type CatalogEntry } from "simetra/model"
+import {
+  operationToWire,
+  catalogIndex,
+  readPartToWire,
+  readResultFromWire,
+  type CatalogEntry,
+  type ServerReadQuery,
+  type WireReadParts,
+} from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {
   catalogEntryAttribute,
+  catalogEntryRegister,
   catalogEntrySection,
 } from "../../../model/runtime/__tests__/entries"
 import {
@@ -287,6 +296,221 @@ describe("fake server: create (P4 spec §6.13)", () => {
     const fake = createFakeSource({ objects: ROOT_OBJECTS })
     await expect(create(fake, op)).rejects.toMatchObject({
       error: { code: "command.invalid", path },
+    })
+  })
+})
+
+describe("fake server: register pages", () => {
+  const STOCK = { kind: "AccumulationRegister", name: "Stock" } as const
+  // Мітки видів упорядковані навпаки до логічних імен: порядок ключа — за
+  // міткою колонки типу, а не за іменем документа.
+  const recorder = catalogEntryAttribute({
+    name: "recorder",
+    column: "recorder_id",
+    pair: {
+      typeColumn: "recorder_type",
+      targets: [
+        { object: { kind: "Document", name: "Receipt" }, label: "b_receipt" },
+        { object: { kind: "Document", name: "Shipment" }, label: "a_shipment" },
+      ],
+    },
+  })
+  const line = catalogEntryAttribute({
+    name: "line",
+    column: "line_number",
+    type: "Integer",
+  })
+  const qty = catalogEntryAttribute({
+    name: "qty",
+    column: "qty",
+    type: "Numeric",
+  })
+  // Порядок оголошення навпаки до алфавітного.
+  const grade = catalogEntryAttribute({
+    name: "grade",
+    column: "grade",
+    type: "Ref",
+    enumValues: [
+      { name: "Low", label: "low" },
+      { name: "High", label: "high" },
+    ],
+  })
+  const stock = catalogEntryRegister({
+    movements: {
+      columns: [recorder, line, qty],
+      key: ["recorder_type", "recorder_id", "line_number"],
+    },
+    virtualTables: [
+      {
+        kind: "balance",
+        parameters: ["at"],
+        columns: [line, qty],
+        key: ["line_number"],
+      },
+      {
+        kind: "turnovers",
+        parameters: ["from", "to"],
+        columns: [grade, qty],
+        key: ["grade"],
+      },
+    ],
+  })
+  const shipment = (n: number) => ({ type: "Document.Shipment", id: key(n) })
+  const receipt = (n: number) => ({ type: "Document.Receipt", id: key(n) })
+  const A = { recorder: shipment(2), line: 1, qty: "2" }
+  const B = { recorder: shipment(1), line: 2, qty: "10" }
+  const C = { recorder: shipment(1), line: 1, qty: "1" }
+  const D = { recorder: receipt(0), line: 1, qty: "3" }
+
+  const registerSetup = (init: { responseRows?: number } = {}) => {
+    const fake = createFakeSource({
+      objects: OBJECTS,
+      registers: [stock],
+      ...init,
+    })
+    fake.setRegisterRows(STOCK, "movements", [D, A, B, C])
+    return fake
+  }
+  type Query = Extract<ServerReadQuery, { register: unknown }>
+  const page = (over: Record<string, unknown> = {}) =>
+    ({
+      register: STOCK,
+      source: "movements",
+      limit: 10,
+      ...over,
+    }) as Query
+  const send = (fake: FakeSource, query: Query) => {
+    const mapped = readPartToWire(fake.index, { type: "query", query })
+    if (!mapped.ok) throw new Error("fixture: query does not map")
+    return fake.server.read([mapped.value])
+  }
+  const answer = (fake: FakeSource, query: Query, { items }: WireReadParts) => {
+    const [item] = items
+    if (!item!.ok) return item!.error
+    return readResultFromWire(fake.index, query, item!.value as never)
+  }
+  const read = async (fake: FakeSource, query: Query) =>
+    answer(fake, query, await send(fake, query))
+
+  it.each<[string, Record<string, unknown>, unknown[]]>([
+    ["by every column of the source key", {}, [C, B, A, D]],
+    [
+      "by orderBy first, then by the key columns it does not name",
+      { orderBy: [{ attribute: "line", direction: "desc" }] },
+      [B, C, A, D],
+    ],
+    [
+      "after where, orderBy, offset and limit",
+      {
+        where: { attribute: "qty", op: "gt", value: "1.5" },
+        orderBy: [{ attribute: "qty", direction: "desc" }],
+        offset: 1,
+        limit: 2,
+      },
+      [D, A],
+    ],
+  ])("orders the rows %s", async (_name, over, rows) => {
+    const fake = registerSetup()
+    expect(await read(fake, page(over))).toStrictEqual({ rows })
+  })
+
+  it("serves the rows of the named source; a source without rows is empty", async () => {
+    const fake = registerSetup()
+    const balance = page({ source: { virtualTable: "balance" } })
+    expect(await read(fake, balance)).toStrictEqual({ rows: [] })
+    fake.setRegisterRows(STOCK, "balance", [
+      { line: 2, qty: "5" },
+      { line: 1, qty: "7" },
+    ])
+    expect(await read(fake, balance)).toStrictEqual({
+      rows: [
+        { line: 1, qty: "7" },
+        { line: 2, qty: "5" },
+      ],
+    })
+    expect(await read(fake, page({ limit: 1 }))).toStrictEqual({ rows: [C] })
+  })
+
+  it("orders an enumeration key column by the declared order", async () => {
+    const fake = registerSetup()
+    fake.setRegisterRows(STOCK, "turnovers", [
+      { grade: "High", qty: "1" },
+      { grade: "Low", qty: "2" },
+    ])
+    const source = { virtualTable: "turnovers", from: null, to: null }
+    expect(await read(fake, page({ source }))).toStrictEqual({
+      rows: [
+        { grade: "Low", qty: "2" },
+        { grade: "High", qty: "1" },
+      ],
+    })
+  })
+
+  const tooLarge = {
+    code: "command.invalid",
+    reason: "response-too-large",
+  }
+  const byRecorder = {
+    attribute: "recorder",
+    op: "eq",
+    value: shipment(1),
+  }
+
+  it.each<[string, Record<string, unknown>, unknown]>([
+    ["cuts a page to the budget", {}, { rows: [C, B], more: true }],
+    [
+      "cuts a page whose filter covers only part of the key",
+      { where: { attribute: "line", op: "in", value: [1, 2] } },
+      { rows: [C, B], more: true },
+    ],
+  ])("%s", async (_name, over, expected) => {
+    const fake = registerSetup({ responseRows: 2 })
+    expect(await read(fake, page(over))).toStrictEqual(expected)
+  })
+
+  it.each<[string, number, Record<string, unknown>]>([
+    [
+      "a read by every key column",
+      1,
+      {
+        where: {
+          and: [byRecorder, { attribute: "line", op: "in", value: [1, 2] }],
+        },
+      },
+    ],
+    ["a page no row of which fits", 0, {}],
+  ])("refuses over the budget %s", async (_name, responseRows, over) => {
+    const fake = registerSetup({ responseRows })
+    expect(await read(fake, page(over))).toMatchObject(tooLarge)
+  })
+
+  it("holds a register read and answers it at an earlier moment", async () => {
+    const fake = registerSetup()
+    fake.hold = (r) => r.register !== undefined
+    const query = page({ limit: 1 })
+    const first = send(fake, query)
+    const second = send(fake, query)
+    const stale = fake.take()
+    expect(stale.object).toBe("AccumulationRegister.Stock")
+    expect(stale.register).toStrictEqual(query)
+    expect(stale.query).toBeUndefined()
+    fake.setRegisterRows(STOCK, "movements", [A])
+    stale.answer(stale.issuedAt)
+    fake.take().answer()
+    expect(answer(fake, query, await first)).toStrictEqual({ rows: [C] })
+    expect(answer(fake, query, await second)).toStrictEqual({ rows: [A] })
+  })
+
+  it("answers the version with the register hashes a test can change", async () => {
+    const fake = registerSetup()
+    const version = async () =>
+      (await fake.server.read([{ type: "version" }])).items[0]
+    expect(await version()).toMatchObject({
+      value: { registers: { [stock.id]: stock.readHash } },
+    })
+    fake.registerHashes[stock.id] = "changed"
+    expect(await version()).toMatchObject({
+      value: { registers: { [stock.id]: "changed" } },
     })
   })
 })

@@ -11,31 +11,42 @@ import {
   readResultToWire,
   sectionLineFields,
   type CatalogEntry,
+  type CatalogEntryAttribute,
+  type CatalogEntryRegister,
   type CatalogIndex,
   type CommandError,
   type CommandErrorCode,
   type Filter,
+  type FilterCollator,
+  type FilterFieldType,
   type KnownVersions,
   type MetadataRef,
   type Operation,
+  type OrderBy,
   type ReadQueryValue,
   type ReadQuery,
   type ReadRows,
   type Reconciliation,
   type RightsSnapshot,
+  type ServerReadQuery,
   type WireReadParts,
   type WireReadResult,
   type WireRowsQuery,
   compareRows,
   compileFilter,
   fieldInfoOf,
+  fieldInfoOfColumns,
+  fieldOrderable,
   filterCollator,
+  keyColumnAttribute,
+  registerSource,
 } from "simetra/model"
 import { scopeOf } from "../object-store"
 import type { ServerFunctionAdapter } from "../../adapter"
 import type {
   CoreSource,
   ReadOptions,
+  RegisterPageQuery,
   ServerPort,
   StoreSource,
 } from "../source"
@@ -62,10 +73,16 @@ import type { Key, ObjectName, ServerRow, Values } from "../types"
 /** An object as the fake takes it: a reference or `"<kind>.<name>"`. */
 export type FakeObject = MetadataRef | ObjectName
 
+/** A register source whose rows the fake serves. */
+export type FakeRegisterSource =
+  "movements" | Exclude<RegisterPageQuery["source"], string>["virtualTable"]
+
 /** Configuration of {@link createFakeSource}. */
 export interface FakeSourceInit {
   /** The catalog the fake server serves; the client maps with the same one. */
   readonly objects: readonly CatalogEntry[]
+  /** The registers of the catalog; their rows come from `setRegisterRows`. */
+  readonly registers?: readonly CatalogEntryRegister[]
   /** `auto` answers every read itself; `manual` holds every read. Default `auto`. */
   readonly mode?: "auto" | "manual"
   /** The response budget in rows; see {@link FakeSource.responseRows}. */
@@ -92,8 +109,10 @@ export interface FakeReadLog {
   readonly known: KnownVersions | undefined
   /** Index of the request the part arrived in. */
   readonly request: number
-  /** The logical query, when the wire query decoded. */
+  /** The logical query of an object read, when the wire query decoded. */
   readonly query: ReadQuery | undefined
+  /** The logical query of a register page, when the wire query decoded. */
+  readonly register?: RegisterPageQuery
   /** Server clock when the read arrived. */
   readonly issuedAt: number
   /** The wire answer, once delivered. */
@@ -105,16 +124,20 @@ export interface FakeReadLog {
 /** One part of a request as the fake received it. */
 export interface FakePart {
   readonly type: "query" | "rights" | "version"
-  /** The logical query of a `query` part, when the wire query decoded. */
+  /** The logical query of an object `query` part, when the wire query decoded. */
   readonly query: ReadQuery | undefined
+  /** The logical query of a register page, when the wire query decoded. */
+  readonly register?: RegisterPageQuery
 }
 
 /** A read held by the fake transport until the test delivers it. */
 export interface FakeRead {
   readonly log: FakeReadLog
-  /** Logical name of the read object, when it decoded. */
+  /** Logical name of the read object or register, when it decoded. */
   readonly object: ObjectName | undefined
   readonly query: ReadQuery | undefined
+  /** The query of a register page; `query` is `undefined` then. */
+  readonly register?: RegisterPageQuery
   readonly issuedAt: number
   /**
    * Executes the read on the server state at moment `at` (default: now) and
@@ -172,6 +195,11 @@ export interface FakeSource {
    * to begin with. A test changes an entry to make the object incompatible.
    */
   kernelHashes: Record<string, string>
+  /**
+   * The read hash per register id a `version` part answers, when the fake has
+   * `registers`; the catalog's own to begin with.
+   */
+  registerHashes: Record<string, string>
   readonly index: CatalogIndex
   /**
    * The row version epoch of the database. A part with `known` of the same
@@ -255,6 +283,16 @@ export interface FakeSource {
     section: string,
     at?: number
   ): readonly Values[]
+  /**
+   * Replaces the rows of one source of a register, by the logical names of its
+   * columns; returns the tick. The fake computes no balances from movements,
+   * takes no parameter of the source into account and hides no row by scope.
+   */
+  setRegisterRows(
+    register: FakeObject,
+    source: FakeRegisterSource,
+    rows: readonly Values[]
+  ): number
   /** The row at moment `at` (default: now), visibility aside. */
   row(object: FakeObject, key: Key, at?: number): ServerRow | undefined
   /**
@@ -301,6 +339,99 @@ const tooLarge = () =>
     reason: LIMIT_REASONS.responseTooLarge,
   })
 
+/** Місце в переліку текстом фіксованої ширини: порядок тексту — його порядок. */
+const rank = (at: number): string => String(at).padStart(6, "0")
+
+/**
+ * Значення ключової колонки з типом, за яким його впорядковує база. Ключ —
+ * фізичні колонки: пара дає дві (мітку виду й id), перерахування стоїть у
+ * порядку оголошення, а решта типів без порядку `orderBy` (`Ref`) — як ключ.
+ */
+function keyValue(
+  attribute: CatalogEntryAttribute,
+  column: string,
+  collator: FilterCollator
+): { type: FilterFieldType; of: (value: unknown) => unknown } {
+  const { pair, enumValues, type } = attribute
+  const nullable = (of: (value: unknown) => unknown) => (value: unknown) =>
+    value === null || value === undefined ? null : of(value)
+  if (pair?.typeColumn === column) {
+    const labels = pair.targets.map((t) => t.label).sort(collator.compare)
+    return {
+      type: "Key",
+      of: nullable((value) => {
+        const { type: name } = value as { type: string }
+        const target = pair.targets.find((t) => nameOf(t.object) === name)!
+        return rank(labels.indexOf(target.label))
+      }),
+    }
+  }
+  if (pair !== undefined) {
+    return {
+      type: "Key",
+      of: nullable((value) => (value as { id: string }).id),
+    }
+  }
+  if (enumValues !== undefined) {
+    return {
+      type: "Key",
+      of: nullable((value) =>
+        rank(enumValues.findIndex((v) => v.name === value))
+      ),
+    }
+  }
+  return {
+    type: fieldOrderable({ type }) ? type : "Key",
+    of: (value) => value,
+  }
+}
+
+/**
+ * Порядок джерела регістра (`docs/architecture/registers.md` «Серверне
+ * читання»): члени `orderBy`, далі за зростанням кожна колонка ключа, якої в
+ * них немає. Ключ складений, тож `compareRows` отримує по одному члену.
+ */
+function sourceComparator(
+  orderBy: OrderBy,
+  table: {
+    readonly columns: readonly CatalogEntryAttribute[]
+    readonly key: readonly string[]
+  },
+  collator: FilterCollator
+): (a: Values, b: Values) => number {
+  const info = fieldInfoOfColumns(table.columns)
+  const terms = orderBy.map((item) =>
+    compareRows([item], info, item.attribute, collator)
+  )
+  const named = new Set(
+    orderBy.map((item) => info.get(item.attribute)!.attribute!.column)
+  )
+  for (const column of table.key) {
+    if (named.has(column)) continue
+    const attribute = keyColumnAttribute(table.columns, column)!
+    const { type, of } = keyValue(attribute, column, collator)
+    const compare = compareRows(
+      [],
+      new Map([["key", { type }]]),
+      "key",
+      collator
+    )
+    terms.push((a, b) =>
+      compare(
+        { key: of((a as Values)[attribute.name]) },
+        { key: of((b as Values)[attribute.name]) }
+      )
+    )
+  }
+  return (a, b) => {
+    for (const term of terms) {
+      const c = term(a, b)
+      if (c !== 0) return c
+    }
+    return 0
+  }
+}
+
 /** Чи є в дереві умова `eq`/`in` за ключем — тоді це читання за ключами. */
 function byKeys(filter: Filter | undefined, keyName: string): boolean {
   if (filter === undefined) return false
@@ -314,14 +445,15 @@ function byKeys(filter: Filter | undefined, keyName: string): boolean {
 
 /**
  * Creates a fake server with a controlled transport (see {@link FakeSource}).
- * It serves the list, card and owner-lines forms; section pages and counts
- * are not served yet — such a read is refused with a plain `Error`.
+ * It serves the list, card, owner-lines and register page forms; section pages
+ * and counts are not served yet — such a read is refused with a plain `Error`.
  */
 export function createFakeSource(init: FakeSourceInit): FakeSource {
-  const index = catalogIndex(init.objects)
+  const index = catalogIndex(init.objects, init.registers)
   const collator = filterCollator(init.sortLanguage ?? "en-US")
   const tables = new Map<ObjectName, Map<Key, Revision<Values>[]>>()
   const lines = new Map<string, Revision<readonly Values[]>[]>()
+  const registerRows = new Map<string, Revision<readonly Values[]>[]>()
   const beforeWrite = new Set<ObjectName>()
   const oversized = new Set<string>()
   const pending: FakeRead[] = []
@@ -453,11 +585,48 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     )
   }
 
-  /** Виконання логічного запиту на мить `at` — як серверне читання під RLS. */
-  const execute = (query: ReadQuery, at: number): ReadRows => {
-    if ("register" in query) {
-      throw new Error("fake: registers are not served until К6")
+  const registerId = (register: FakeObject, source: FakeRegisterSource) =>
+    `${nameOf(register)}\u0000${source}`
+  const sourceOf = (register: FakeObject, source: FakeRegisterSource) => {
+    const entry = index.registerByRef.get(nameOf(register))
+    const table =
+      entry &&
+      registerSource(
+        entry,
+        source === "movements" ? source : { virtualTable: source }
+      )
+    if (table === undefined)
+      throw new Error(`fake: unknown source ${nameOf(register)} ${source}`)
+    return table
+  }
+
+  const registerPage = (query: RegisterPageQuery, at: number): ReadRows => {
+    const source =
+      query.source === "movements" ? query.source : query.source.virtualTable
+    const table = sourceOf(query.register, source)
+    const history = registerRows.get(registerId(query.register, source))
+    let rows = [...((history && valueAt(history, at)) ?? [])]
+    const { where, offset = 0 } = query
+    if (where !== undefined) {
+      const info = fieldInfoOfColumns(table.columns)
+      rows = rows.filter(compileFilter(where, info, collator))
     }
+    rows.sort(sourceComparator(query.orderBy ?? [], table, collator))
+    rows = rows.slice(offset, offset + query.limit)
+    if (fits(rows.length)) return { rows }
+    // Ключ джерела складений: читання за ключами — лише коли кожна його
+    // колонка має `eq` чи `in` (`isSourcePage` сервера).
+    const addressed =
+      table.key.length > 0 &&
+      table.key.every((column) =>
+        byKeys(where, keyColumnAttribute(table.columns, column)!.name)
+      )
+    if (addressed || fake.responseRows < 1) throw tooLarge()
+    return { rows: rows.slice(0, fake.responseRows), more: true }
+  }
+
+  /** Виконання логічного запиту на мить `at` — як серверне читання під RLS. */
+  const execute = (query: ServerReadQuery, at: number): ReadRows => {
     const parsed = readQuerySchema.safeParse(query)
     if (!parsed.success) {
       const [issue] = parsed.error.issues
@@ -466,6 +635,10 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         path: (issue?.path ?? []).map(String).join("."),
         pathKind: "structural",
       })
+    }
+    if ("register" in query) {
+      if ("count" in query) throw new Error("fake: counts are not served")
+      return registerPage(query, at)
     }
     const entry = entryOf(query.object)
     if ("tabularSection" in query) {
@@ -551,7 +724,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
    * коли в об'єкта є колонки `copy`.
    */
   const withMarkers = (
-    query: ReadQuery,
+    query: ServerReadQuery,
     result: ReadRows,
     known: KnownVersions | undefined
   ): ReadQueryValue => {
@@ -559,6 +732,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       known === undefined ||
       fake.epoch === null ||
       known.epoch !== fake.epoch ||
+      "register" in query ||
       "tabularSection" in query
     ) {
       return result
@@ -811,16 +985,20 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
           reject(error)
         }
         items.forEach((item, slot) => {
-          partsHere[slot] = {
-            type: item.type === "query" ? "query" : item.type,
-            query:
-              item.type === "query"
-                ? (() => {
-                    const decoded = readPartFromWire(index, item)
-                    return decoded.ok ? decoded.value.query : undefined
-                  })()
-                : undefined,
-          }
+          const served = (() => {
+            if (item.type !== "query") return undefined
+            const part = readPartFromWire<ServerReadQuery>(index, item)
+            return part.ok ? part.value.query : undefined
+          })()
+          // Форми об'єкта й сторінка регістра — різними полями: тести читань
+          // об'єктів беруть `query.object`.
+          const query =
+            served === undefined || "register" in served ? undefined : served
+          const register =
+            served !== undefined && "register" in served && !("count" in served)
+              ? { register: served }
+              : {}
+          partsHere[slot] = { type: item.type, query, ...register }
           if (item.type === "version") {
             // Версія каталогу відповідає сама, не чекаючи читань пакета.
             slots[slot] = {
@@ -828,6 +1006,10 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
               value: {
                 snapshotHash: fake.snapshotHash,
                 objects: { ...fake.kernelHashes },
+                // Як сервер: проєкт без регістрів поля не несе.
+                ...(init.registers === undefined
+                  ? {}
+                  : { registers: { ...fake.registerHashes } }),
               },
             }
             settle()
@@ -864,8 +1046,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
             else answer()
             return
           }
-          const decoded = readPartFromWire(index, item)
-          const query = decoded.ok ? decoded.value.query : undefined
+          const decoded = readPartFromWire<ServerReadQuery>(index, item)
           const known = decoded.ok ? decoded.value.known : undefined
           const wire: Record<string, unknown> = { ...item.query }
           delete wire.known
@@ -874,6 +1055,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
             known,
             request,
             query,
+            ...register,
             issuedAt: clock,
           }
           log.push(entry)
@@ -897,8 +1079,14 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
           }
           const read: FakeRead = {
             log: entry,
-            object: query === undefined ? undefined : nameOf(query.object),
+            object:
+              served === undefined
+                ? undefined
+                : nameOf(
+                    "register" in served ? served.register : served.object
+                  ),
             query,
+            ...register,
             issuedAt: entry.issuedAt,
             answer(at = clock) {
               deliver(() => {
@@ -964,6 +1152,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     snapshotHash: init.snapshotHash ?? "fake-snapshot",
     kernelHashes: Object.fromEntries(
       init.objects.map((entry) => [entry.id, entry.kernelHash])
+    ),
+    registerHashes: Object.fromEntries(
+      (init.registers ?? []).map((entry) => [entry.id, entry.readHash])
     ),
     server: {
       // Запис і відповідь — мікрозадачею: викликач, як і з транспортом,
@@ -1053,6 +1244,15 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         linesId(nameOf(entryOf(object)), owner, section)
       )
       return (history === undefined ? null : valueAt(history, at)) ?? []
+    },
+    setRegisterRows(register, source, rows) {
+      // Хибна пара інакше мовчки лишила б сторінку порожньою.
+      sourceOf(register, source)
+      const id = registerId(register, source)
+      const history = registerRows.get(id) ?? []
+      history.push({ at: ++clock, value: rows.map((row) => ({ ...row })) })
+      registerRows.set(id, history)
+      return clock
     },
     row(object, key, at = clock) {
       const entry = entryOf(object)
