@@ -222,6 +222,43 @@ describe("createBatcher: an object refused while its part queued (I8)", () => {
     expect(items[1]).toMatchObject({ ok: true })
   })
 
+  it("refuses the result part of a register the gate names at the flush", async () => {
+    const r = recording()
+    const g = staleGate()
+    const batcher = createBatcher(r.source, {
+      sleep: SLEEP,
+      staleObject: g.staleObject,
+    })
+    const register: MetadataRef = {
+      kind: "AccumulationRegister",
+      name: "Stock",
+    }
+    const other: CorePart = {
+      type: "result",
+      query: {
+        register: { kind: "AccumulationRegister", name: "Hours" },
+        source: "movements",
+        limit: 5,
+      },
+    }
+    const read = batcher.read([
+      {
+        type: "result",
+        query: { register, source: "movements", limit: 5 },
+      },
+      other,
+      VERSION,
+    ])
+    g.stale.add("AccumulationRegister.Stock")
+    const { items } = await read
+    expect(r.calls).toEqual([[other, VERSION]])
+    expect(items[0]).toStrictEqual({
+      ok: false,
+      error: { code: "command.stale-client", object: register },
+    })
+    expect(items.slice(1)).toMatchObject([{ ok: true }, { ok: true }])
+  })
+
   it("sends nothing at all when every queued part is refused", async () => {
     const r = recording()
     const g = staleGate()

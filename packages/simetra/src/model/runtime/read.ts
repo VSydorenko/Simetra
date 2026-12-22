@@ -476,8 +476,8 @@ export type ServerReadQuery = z.infer<typeof readQuerySchema>
 export type RegisterReadQuery = Extract<ServerReadQuery, { register: unknown }>
 
 /**
- * Object read forms only; register forms are `ServerReadQuery`, T4 reads them
- * from К6.
+ * Object read forms only; register forms are `ServerReadQuery`. The T4 core
+ * reads a register page as a read part of its own.
  */
 export type ReadQuery = Exclude<ServerReadQuery, { register: unknown }>
 
@@ -585,8 +585,8 @@ export function knownFormAllowed(query: object): boolean {
 
 /**
  * A read query as one part of a `read` request, with the rows it knows. `Q`
- * — the forms of the side: T4 reads object forms (registers from К6), the
- * server every form; a register form never knows rows.
+ * — the forms of the side: the default is the object forms; the server and a
+ * register page of T4 take `ServerReadQuery`. A register form never knows rows.
  */
 export interface ReadQueryPart<Q extends ServerReadQuery = ReadQuery> {
   type: "query"
