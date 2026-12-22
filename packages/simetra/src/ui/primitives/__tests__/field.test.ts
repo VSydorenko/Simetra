@@ -2,26 +2,26 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createElement, useState } from "react"
 import { afterEach, describe, expect, it } from "vitest"
-import { Field } from "../field"
+import { Field, type FieldControl } from "../field"
 import { TextArea, TextInput } from "../input"
 import { Switch } from "../switch"
 
 afterEach(cleanup)
 
 const CONTROLS = [
-  ["TextInput", TextInput, "textbox"],
-  ["TextArea", TextArea, "textbox"],
-  ["Switch", Switch, "switch"],
+  ["TextInput", (c: FieldControl) => createElement(TextInput, c), "textbox"],
+  ["TextArea", (c: FieldControl) => createElement(TextArea, c), "textbox"],
+  ["Switch", (c: FieldControl) => createElement(Switch, c), "switch"],
 ] as const
 
 describe("Field", () => {
   // Dom-testing-library рахує ім'я й опис так, як їх почує скринрідер.
-  it.each(CONTROLS)("names and describes %s", (_, control, role) => {
+  it.each(CONTROLS)("names and describes %s", (_, children, role) => {
     const view = (error?: string) =>
       createElement(Field, {
         label: "Title",
         error,
-        children: (props) => createElement(control, props),
+        children,
       })
     const { rerender } = render(view())
     const element = screen.getByRole(role, { name: "Title" })
