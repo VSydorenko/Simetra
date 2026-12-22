@@ -1511,35 +1511,56 @@ describe("the table of refusals of a write (client-write.md «Помилки»)"
     expect(mutationOf(rowOf(card))!.state).toBe("failed")
   })
 
-  it("unavailable disposed: nothing — no state, no re-read, no version request", async () => {
-    const h = harness()
-    const { version } = await mounted(h)
-    h.port.refuse = {
-      code: "command.unavailable",
-      reason: LIMIT_REASONS.disposed,
-      fate: "unknown",
+  // Ядро рантайму, що закривається, живе ще до мікрозадачі: відмова виходить із
+  // журналу з наслідком закриття за будь-якої долі, а ключ дістає наступниця.
+  it.each(["not_applied", "applied", "unknown"] as const)(
+    "disposed (%s): dropped with the close error, no re-read, no version request; the key goes to the queued successor",
+    async (fate) => {
+      const h = harness()
+      const { version } = await mounted(h)
+      const refusal: CommandError = {
+        code: "command.unavailable",
+        reason: LIMIT_REASONS.disposed,
+        fate,
+      }
+      h.port.refuse = refusal
+      h.port.hold = true
+      const reads = keyReads(h.fake).length
+      const first = h.core.update(
+        TASK,
+        K,
+        { title: "a" },
+        { expectedVersion: version }
+      )
+      const second = h.core.update(
+        TASK,
+        K,
+        { notes: "b" },
+        { expectedVersion: version }
+      )
+      h.port.release()
+      expect(await first.settled).toEqual({ ok: false, error: refusal })
+      await settle()
+      expect(mutationStatus(first)).toMatchObject({
+        state: "dropped",
+        error: refusal,
+      })
+      expect(keyReads(h.fake).length).toBe(reads)
+      expect(h.port.versions).toBe(0)
+      expect(h.onStaleClient).not.toHaveBeenCalled()
+      expect(h.inspect.mutations()).toMatchObject([
+        { id: second.id, state: "pending" },
+      ])
+      expect(h.port.runs).toBe(2)
+      h.port.refuse = undefined
+      h.port.release()
+      expect(await second.settled).toMatchObject({ ok: true })
+      await settle()
+      expect(h.inspect.mutations()).toEqual([])
+      expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+      expect(coreInternals(h.core).pendingWrites(TASK)).toBe(0)
     }
-    const reads = keyReads(h.fake).length
-    const m = h.core.update(
-      TASK,
-      K,
-      { title: "a" },
-      { expectedVersion: version }
-    )
-    expect(await m.settled).toMatchObject({ ok: false })
-    await settle()
-    expect(keyReads(h.fake).length).toBe(reads)
-    expect(h.port.versions).toBe(0)
-    expect(h.onStaleClient).not.toHaveBeenCalled()
-    expect(h.inspect.mutations()).toMatchObject([
-      { id: m.id, state: "pending" },
-    ])
-    // Запис лишається `pending` і тримає ключ: за ним наступник не стартує.
-    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-    // Ключа ніхто не звільняє, тож оренду запису знімає лише саме осідання:
-    // інакше записи відпущених каналів об'єкта не забувались би ніколи.
-    expect(coreInternals(h.core).pendingWrites(TASK)).toBe(0)
-  })
+  )
 
   // `session-changed` закриває сесію за будь-якої долі: перевірка йде до
   // долі, інакше `unknown` лишився б у журналі закритої сесії (рішення 5).

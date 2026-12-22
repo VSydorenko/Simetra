@@ -671,11 +671,13 @@ interface Policy {
 }
 
 function policyOf(error: CommandError): Policy {
-  // `session-changed` закриває сесію за будь-якої долі: мутація виходить
-  // `dropped`, стан журналу їй не потрібен.
+  // `session-changed` і `disposed` закривають сесію за будь-якої долі: мутація
+  // виходить `dropped`, стан журналу їй не потрібен.
   if (
-    error.code === "command.unauthenticated" &&
-    error.reason === LIMIT_REASONS.sessionChanged
+    (error.code === "command.unauthenticated" &&
+      error.reason === LIMIT_REASONS.sessionChanged) ||
+    (error.code === "command.unavailable" &&
+      error.reason === LIMIT_REASONS.disposed)
   )
     return { state: "closed", reread: false, stale: false }
   if (fateOf(error) !== "not_applied")
@@ -2030,17 +2032,6 @@ export function createOverlay(deps: {
     error: CommandError,
     local: boolean
   ) {
-    // Рантайм закрито: ні стану, ні перечитування (`client-write.md` «Помилки»).
-    if (
-      error.code === "command.unavailable" &&
-      error.reason === LIMIT_REASONS.disposed
-    ) {
-      settle(entry, attempt, {
-        kind: "withdrawn",
-        result: { ok: false, error },
-      })
-      return
-    }
     const policy = policyOf(judged(error))
     if (policy.state === "closed") {
       if (!isClosedError(error))

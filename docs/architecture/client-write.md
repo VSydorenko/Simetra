@@ -318,7 +318,8 @@ expectedVersion })`, а не `perform` (`ui/card/use-card-draft.ts`); перех
 `failed` без `retry`, запит `version` і липка позначка об'єкта;
 `command.unavailable` — `failed` з перечитуванням; `command.busy` і
 `command.timeout` — `failed` без автоповтору; `session-changed` — закриття
-рантайму; `disposed` — нічого; решта — `failed`. `retry` у `failed` — лише за
+рантайму; `session-changed` і `disposed` за будь-якої долі — мутація виходить
+`dropped` з цією відмовою, без перечитування, ключ вільний; решта — `failed`. `retry` у `failed` — лише за
 умовою T0 `isRetryable` (`model/runtime/errors.ts`): `not_applied` і код з
 однієї таблиці повторюваних кодів (склад — спека журналу «Сервер» §5.3), де
 той самий вхід може пройти пізніше без іншої дії; інакше `retry` немає.
