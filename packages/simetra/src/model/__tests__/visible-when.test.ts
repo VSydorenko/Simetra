@@ -30,7 +30,7 @@ describe("visibleWhen", () => {
     expect(issuesOf(value)).toEqual([])
   })
 
-  // Лише дані.
+  // Лише дані (ADR-0174).
   it.each<[string, unknown]>([
     ["expr key", { expr: "a > 1" }],
     ["fn key", { fn: "x => true" }],
