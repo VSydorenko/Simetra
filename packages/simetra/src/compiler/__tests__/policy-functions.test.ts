@@ -214,7 +214,7 @@ function input(sql: string, options: Options = {}): PolicyFunctionsInput {
     tables: TABLES,
     forms: [],
     declared: [],
-    kindTables: [],
+    kindTables: { bySchema: new Map() },
     parse,
     ...options,
   }
@@ -732,7 +732,7 @@ describe("policyFunctions: the closed schema", () => {
     {
       name: "a table of a kind",
       options: () => ({
-        kindTables: [{ schema: "sets", identity: "table:sets.item" }],
+        kindTables: { bySchema: new Map([["sets", ["sets.item"]]]) },
       }),
       openedBy: "table:sets.item",
     },
@@ -820,10 +820,11 @@ describe("policyFunctions: the closed schema", () => {
   })
 
   it("names the first openers and counts the rest", () => {
-    const kindTables = [1, 2, 3, 4, 5, 6, 7].map((n) => ({
-      schema: "sets",
-      identity: `table:sets.t${n}`,
-    }))
+    const kindTables = {
+      bySchema: new Map([
+        ["sets", [1, 2, 3, 4, 5, 6, 7].map((n) => `sets.t${n}`)],
+      ]),
+    }
     expect(
       judged(fn() + policy(undefined, { cmd: "ALL" }), { kindTables })
     ).toEqual(

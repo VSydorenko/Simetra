@@ -1559,10 +1559,19 @@ describe("messages catalog", () => {
     ])
       expect(hint("uk")).toContain(part)
     expect(hint("en")).not.toContain("pg_catalog")
-    expect(hint("en", { builtin: "now" })).toContain(
-      "write pg_catalog.now if you mean the builtin"
+    expect(hint("en", { bare: "builtin" })).toContain(
+      "write pg_catalog.f if you mean the builtin"
     )
-    expect(hint("uk", { builtin: "now" })).toContain("напишіть pg_catalog.now")
+    expect(hint("uk", { bare: "builtin" })).toContain("напишіть pg_catalog.f")
+    for (const part of [
+      "If you mean the column, rename the function of the closed schema",
+      "SET search_path = ''",
+    ])
+      expect(hint("en", { bare: "attribute" })).toContain(part)
+    expect(hint("uk", { bare: "attribute" })).toContain(
+      "перейменуйте функцію закритої схеми"
+    )
+    expect(hint("en")).not.toContain("search_path")
   })
 
   it("sql.policy-helper-correlated checkOwnKey names both fixes of a new-row check and refuses a constant", () => {
@@ -1578,10 +1587,13 @@ describe("messages catalog", () => {
     expect(en).toContain("<reference column> IN (SELECT <schema>.g())")
     expect(en).toContain("<owner column> = <actor function>")
     expect(en).toContain("never a constant")
+    expect(en).toContain("names the tenant")
+    expect(en).toContain("declare a foreign key on it")
     const uk = localize(d, "uk").message
     expect(uk).toContain("<носій посилання> IN (SELECT <схема>.g())")
     expect(uk).toContain("<колонка власника> = <функція актора>")
     expect(uk).toContain("ніколи не константою")
+    expect(uk).toContain("оголосіть на ній зовнішній ключ")
   })
 
   it("renders every fill problem of promote.expression-invalid as a sentence", () => {

@@ -809,12 +809,28 @@ const POLICY_FUNCTION_REASON: Readonly<
     uk: "її схема не закрита, тож роль могла б дістатися функції повз захист рядків; перенесіть функцію в схему, якою користується лише власник і в якій немає функцій, названих у метаданих",
   },
   checkOwnKey: {
-    en: "a calling policy checks a new row (its WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) with the function over a column that identifies the row of its own table (the primary key, or a column of a composite or missing primary key or a unique column, when it is in no foreign key) or in a form the compiler does not recognize, but the set holds no key of a new row and for UPDATE sees only the old row; in an explicit WITH CHECK call the function only as an atom over another column of the policy table, <reference column> IN (SELECT <schema>.g()), or, in a table without a reference column, write a check without a policy function that binds the row to the actor, such as <owner column> = <actor function>, never a constant",
-    uk: "політика-викликач перевіряє новий рядок (її WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) функцією над колонкою, що називає рядок власної таблиці (первинний ключ, а також колонка складеного чи відсутнього первинного ключа або унікальна колонка, якщо вона не входить у зовнішній ключ), або у формі, якої компілятор не розпізнав, але в множині немає ключа нового рядка, а для UPDATE вона бачить лише старий рядок; у явному WITH CHECK кличте функцію лише атомом над іншою колонкою таблиці політики, <носій посилання> IN (SELECT <схема>.g()), а в таблиці без носія посилання пишіть перевірку без функції політики, що прив'язує рядок до актора, наприклад <колонка власника> = <функція актора>, ніколи не константою",
+    en: "a calling policy checks a new row (its WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) with the function over a column that identifies the row of its own table (the primary key, or a column of a composite or missing primary key or a unique column, when it is in no foreign key) or in a form the compiler does not recognize, but the set holds no key of a new row and for UPDATE sees only the old row; if such a column names the tenant and is not the whole primary key, declare a foreign key on it; in an explicit WITH CHECK call the function only as an atom over another column of the policy table, <reference column> IN (SELECT <schema>.g()), or, in a table without a reference column, write a check without a policy function that binds the row to the actor, such as <owner column> = <actor function>, never a constant",
+    uk: "політика-викликач перевіряє новий рядок (її WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) функцією над колонкою, що називає рядок власної таблиці (первинний ключ, а також колонка складеного чи відсутнього первинного ключа або унікальна колонка, якщо вона не входить у зовнішній ключ), або у формі, якої компілятор не розпізнав, але в множині немає ключа нового рядка, а для UPDATE вона бачить лише старий рядок; якщо така колонка називає тенанта й не є всім первинним ключем, оголосіть на ній зовнішній ключ; у явному WITH CHECK кличте функцію лише атомом над іншою колонкою таблиці політики, <носій посилання> IN (SELECT <схема>.g()), а в таблиці без носія посилання пишіть перевірку без функції політики, що прив'язує рядок до актора, наприклад <колонка власника> = <функція актора>, ніколи не константою",
   },
   policyRoles: {
     en: "a calling policy names in TO PUBLIC, CURRENT_USER, a role without a session or a platform, provider or predefined role outside the purposes; name only roles of the user or command purposes or named external roles (a Supabase name such as authenticated is not external: rename the role)",
     uk: "політика-викликач називає в TO PUBLIC, CURRENT_USER, роль без сесії або роль платформи, провайдера чи передвизначену роль поза призначеннями; називайте лише ролі призначень user чи command або іменовані зовнішні ролі (ім'я Supabase на зразок authenticated зовнішнім не є: перейменуйте роль)",
+  },
+}
+
+/** Вихід, коли функцію збігло голе ім'я, а автор мав на увазі інше. */
+const BARE_NAME = {
+  builtin: {
+    en: (name: unknown) =>
+      `This name has no schema: write pg_catalog.${name} if you mean the builtin. `,
+    uk: (name: unknown) =>
+      `Ім'я тут без схеми: напишіть pg_catalog.${name}, якщо йдеться про вбудовану. `,
+  },
+  attribute: {
+    en: (name: unknown) =>
+      `Postgres reads x.${name} as a column and also as the call ${name}(x). If you mean the column, rename the function of the closed schema, or give a caller that is a function with a text body SET search_path = ''. `,
+    uk: (name: unknown) =>
+      `Postgres читає x.${name} і як колонку, і як виклик ${name}(x). Якщо йдеться про колонку, перейменуйте функцію закритої схеми або дайте викликачеві, коли він функція з рядковим тілом, SET search_path = ''. `,
   },
 }
 
@@ -2061,22 +2077,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "sql.closed-function-call": {
     en: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.function}; only verbatim policies and functions of the same closed schema may call a policy function or any other function of a closed schema`,
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.function}; only verbatim policies and functions of the same schema may call a policy function or any other function of a closed schema that holds a policy function`,
     uk: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.function}; функцію політики чи іншу функцію закритої схеми можуть кликати лише дослівні політики й функції тієї самої закритої схеми`,
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.function}; функцію політики чи іншу функцію закритої схеми, в якій є функція політики, можуть кликати лише дослівні політики й функції тієї самої схеми`,
     hint: {
       en: (p) =>
-        `${
-          p.builtin === undefined
-            ? ""
-            : `This name has no schema: write pg_catalog.${p.builtin} if you mean the builtin. `
-        }This caller would run the function for a role that must not name it. If a policy calls the function itself, move the logic this caller needs to another function that no policy calls, in a schema without policy functions, and call that one; moving the policy function does not help. If the function itself calls a policy function, first move the shared logic out in the same way. Otherwise move the function to a schema without policy functions, or move the policy functions to a schema of their own. Declare a moved SECURITY DEFINER function in the .functions.json next to its .sql, with callers: [] when only a trigger or the owner runs it; a procedure or an aggregate cannot be declared.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}This caller would run the function for a role that must not name it. If a policy calls the function itself, move the logic this caller needs to another function that no policy calls, in a schema without policy functions, and call that one; moving the policy function does not help. If the function itself calls a policy function, first move the shared logic out in the same way. Otherwise move the function to a schema without policy functions, or move the policy functions to a schema of their own. Declare a moved SECURITY DEFINER function in the .functions.json next to its .sql, with callers: [] when only a trigger or the owner runs it; a procedure or an aggregate cannot be declared.`,
       uk: (p) =>
-        `${
-          p.builtin === undefined
-            ? ""
-            : `Ім'я тут без схеми: напишіть pg_catalog.${p.builtin}, якщо йдеться про вбудовану. `
-        }Цей викликач виконав би функцію для ролі, яка називати її не мусить. Якщо саму функцію кличе політика, винесіть логіку, потрібну цьому викликачеві, в іншу функцію, якої не кличе жодна політика, у схемі без функцій політик, і кличте її; перенесення функції політики не допоможе. Якщо функція сама кличе функцію політики, спершу так само винесіть спільну логіку. Інакше перенесіть функцію в схему без функцій політик або функції політик — у власну схему. Перенесену функцію SECURITY DEFINER задекларуйте в .functions.json поруч із її .sql, з callers: [], коли її виконує лише тригер чи власник; процедуру й агрегат задекларувати не можна.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}Цей викликач виконав би функцію для ролі, яка називати її не мусить. Якщо саму функцію кличе політика, винесіть логіку, потрібну цьому викликачеві, в іншу функцію, якої не кличе жодна політика, у схемі без функцій політик, і кличте її; перенесення функції політики не допоможе. Якщо функція сама кличе функцію політики, спершу так само винесіть спільну логіку. Інакше перенесіть функцію в схему без функцій політик або функції політик — у власну схему. Перенесену функцію SECURITY DEFINER задекларуйте в .functions.json поруч із її .sql, з callers: [], коли її виконує лише тригер чи власник; процедуру й агрегат задекларувати не можна.`,
     },
   },
   "sql.declaration-target-missing": {
@@ -6178,9 +6186,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Роль ${p.role} на цілі може викликати функції політик ${p.functions} напряму, повз захист рядків: через членство вона досягає EXECUTE (${p.executeRoles}) і USAGE на кожну схему (${p.usageRoles})`,
     hint: {
       en: (p) =>
-        `Nothing was planned or created. No role but a superuser and the owner may reach both a role with EXECUTE on a policy function and pg_read_all_data or pg_write_all_data; every membership counts, also one without INHERIT, because one session can switch between its roles. As a superuser, or as a role with ADMIN on the revoked role for the grants it made itself, run ${p.revoke} If Postgres answers "dependent privileges exist", the role losing the membership has granted it on: revoke those grants first, or add CASCADE, which also takes the right from everyone it granted it to.${p.groups === undefined ? "" : ` The REVOKE takes the right from every member of ${p.groups}; the other way out is to take ${p.role} out of ${p.groups}, also when it is a member only through another role; if ${p.role} also has the right by a direct grant, revoke that grant too.`} Then run the command again. Grant the role SELECT on the tables it needs instead.`,
+        `Nothing was planned or created. No role but a superuser, the owner and roles with the rights of the owner may reach both a role with EXECUTE on a policy function and pg_read_all_data or pg_write_all_data; every membership counts, also one without INHERIT, because one session can switch between its roles. As a superuser, or as a role with ADMIN on the revoked role for the grants it made itself, run ${p.revoke} If Postgres answers "dependent privileges exist", the role losing the membership has granted it on: revoke those grants first, or add CASCADE, which also takes the right from everyone it granted it to.${p.groups === undefined ? "" : ` The REVOKE takes the right from every member of ${p.groups}; the other way out is to take ${p.role} out of ${p.groups}, also when it is a member only through another role; if ${p.role} also has the right by a direct grant, revoke that grant too.`} Then run the command again. Grant the role SELECT on the tables it needs instead.`,
       uk: (p) =>
-        `Нічого не сплановано й не створено. Жодна роль, крім суперкористувача й власника, не може досягати і ролі з EXECUTE на функцію політики, і pg_read_all_data чи pg_write_all_data; рахується кожне членство, також без INHERIT, бо один сеанс перемикається між своїми ролями. Від суперкористувача чи ролі з ADMIN на роль, яку відкликають (вона відкликає лише власні гранти), виконайте ${p.revoke} Якщо Postgres відповідає "dependent privileges exist", роль, яка втрачає членство, видала його далі: спершу відкличте ці гранти або додайте CASCADE, що забере право й у всіх, кому вона його дала.${p.groups === undefined ? "" : ` REVOKE забирає право в кожного члена ${p.groups}; другий вихід — вилучити ${p.role} з ${p.groups}, також коли вона член лише через іншу роль; якщо ${p.role} має право ще й прямим грантом, прямий грант теж відкличте.`} Тоді повторіть команду. Натомість дайте ролі SELECT на потрібні таблиці.`,
+        `Нічого не сплановано й не створено. Жодна роль, крім суперкористувача, власника й ролі з правами власника, не може досягати і ролі з EXECUTE на функцію політики, і pg_read_all_data чи pg_write_all_data; рахується кожне членство, також без INHERIT, бо один сеанс перемикається між своїми ролями. Від суперкористувача чи ролі з ADMIN на роль, яку відкликають (вона відкликає лише власні гранти), виконайте ${p.revoke} Якщо Postgres відповідає "dependent privileges exist", роль, яка втрачає членство, видала його далі: спершу відкличте ці гранти або додайте CASCADE, що забере право й у всіх, кому вона його дала.${p.groups === undefined ? "" : ` REVOKE забирає право в кожного члена ${p.groups}; другий вихід — вилучити ${p.role} з ${p.groups}, також коли вона член лише через іншу роль; якщо ${p.role} має право ще й прямим грантом, прямий грант теж відкличте.`} Тоді повторіть команду. Натомість дайте ролі SELECT на потрібні таблиці.`,
     },
   },
   "plan.platform-role-shape": {

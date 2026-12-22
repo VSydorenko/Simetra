@@ -588,16 +588,6 @@ function timeZoneReads(value: unknown): string[] {
   return collect(value, (node) => (timeZoneRead(node) ? TIME_ZONE : undefined))
 }
 
-/**
- * Кожне читання стану сесії поза дозвільним у дослівному виразі політики:
- * `current_setting` поза точними назвами й часова зона сесії.
- */
-export function sessionReads(value: unknown): string[] {
-  return collect(value, (node) =>
-    timeZoneRead(node) ? TIME_ZONE : settingRead(node)
-  )
-}
-
 type NameList = { String?: { sval?: string } }[] | undefined
 
 /**

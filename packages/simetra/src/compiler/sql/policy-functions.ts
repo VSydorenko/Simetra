@@ -4,7 +4,7 @@ import { compareStrings, diagnostic, type Diagnostic } from "../diagnostics"
 import { CURRENT_USER_FUNCTION } from "../platform/names"
 import type { PlatformFormSource } from "./closed-forms"
 import { routineLanguage } from "./closed-forms"
-import { schemaOpeners, type KindTable } from "./closed-schema"
+import { schemaOpeners } from "./closed-schema"
 import type { DeclaredFunction } from "./declarations"
 import { isSecurityDefiner } from "./definer-reads"
 import { unitCalls } from "./dependencies"
@@ -21,6 +21,7 @@ import {
   type HeadScope,
 } from "./heads"
 import { functionIdentity } from "./identity"
+import type { KindTables } from "./kind-tables"
 import type { SqlParser } from "./parse"
 import { selectOfCall } from "./select-of-call"
 import { statementTargets } from "./unit-target"
@@ -108,7 +109,7 @@ export interface PolicyFunctionsInput {
    */
   forms: readonly PlatformFormSource[]
   /** Таблиці видів і декларації: вони відкривають свою схему. */
-  kindTables: readonly KindTable[]
+  kindTables: Pick<KindTables, "bySchema">
   declared: readonly DeclaredFunction[]
   parse: SqlParser
 }

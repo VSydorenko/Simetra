@@ -69,7 +69,7 @@ function judge(sql: string, { objects = [], forms = [] }: Extra = {}) {
     units,
     tables: [],
     forms,
-    kindTables: [],
+    kindTables: { bySchema: new Map() },
     declared: [],
     parse,
   })
@@ -407,13 +407,25 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
         "CREATE VIEW public.b AS SELECT sets.now() AS n;\n" +
         "CREATE MATERIALIZED VIEW public.c AS SELECT sets.f() AS n;\n"
     )
-    expect(diagnostics.map((d) => [d.params?.unit, d.params?.builtin])).toEqual(
-      [
-        ["view:public.a", "now"],
-        ["view:public.b", undefined],
-        ["materializedView:public.c", undefined],
-      ]
+    expect(diagnostics.map((d) => [d.params?.unit, d.params?.bare])).toEqual([
+      ["view:public.a", "builtin"],
+      ["view:public.b", undefined],
+      ["materializedView:public.c", undefined],
+    ])
+  })
+
+  // Відоме обмеження (спека §5.8): колонка `team_id` і закрита функція з тим
+  // самим іменем і параметром. Тип параметра збігу не знімає, тож підказка
+  // називає вихід.
+  it("refuses a column read that shares its name with a closed function and names the way out", () => {
+    const view = "CREATE VIEW public.v AS SELECT d.team_id FROM public.docs d;"
+    const { diagnostics } = judge(
+      `${BASE}CREATE FUNCTION sets.team_id(p uuid) RETURNS uuid LANGUAGE sql STABLE ${EMPTY_PATH} AS $$ SELECT p $$;\n${view}`
     )
+    expect(seen(diagnostics)).toEqual([[V, "sets.team_id"]])
+    expect(diagnostics[0]!.params?.bare).toBe("attribute")
+    expect(diagnostics[0]!.hint).toContain("rename the function")
+    expect(calls(BASE + view)).toEqual([])
   })
 
   // Фільтр публікації іншого судді не має, тож тут судиться й невбудоване ім'я.

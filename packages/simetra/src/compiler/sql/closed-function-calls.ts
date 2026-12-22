@@ -26,12 +26,11 @@ import type { VerbatimUnit } from "./units"
 
 /**
  * Де судяться виклики одиниці кожного класу: `unit` — у її дереві й тілі,
- * `block` — у блоці запиту рухів документа (сама обгортка — згенерована);
- * інакше — чому класу не судять. Повний `Record`: новий клас одиниці без
+ * інакше — чому за одиницею класу не судять. Повний `Record`: новий клас одиниці без
  * рішення тут не проходить перевірки типів.
  */
 export const CLOSED_CALL_CLASSES: Readonly<
-  Record<SqlUnitClass, "unit" | "block" | { none: string }>
+  Record<SqlUnitClass, "unit" | { none: string }>
 > = {
   function: "unit",
   procedure: "unit",
@@ -41,7 +40,9 @@ export const CLOSED_CALL_CLASSES: Readonly<
   materializedView: "unit",
   domain: "unit",
   publication: "unit",
-  movementQuery: "block",
+  movementQuery: {
+    none: "обгортка згенерована: запит автора судиться в блоці документа",
+  },
   policy: { none: "дозволений викликач: заради нього функція й існує" },
   grant: { none: "називає функцію ціллю, а не кличе" },
   defaultPrivileges: { none: "привілей, а не SQL, що виконується" },
@@ -140,8 +141,11 @@ const ROUTINES: ReadonlySet<SqlUnitClass> = new Set([
 interface Callee {
   schema: string
   name: string
-  /** Збіг за іменем без схеми, яке має й вбудована: автор міг кликати її. */
-  builtin: boolean
+  /**
+   * Чим іще міг бути збіг за голим іменем: вбудованою функцією чи колонкою
+   * (запис `x.f`). Підказка називає вихід для хибного збігу.
+   */
+  bare?: "builtin" | "attribute"
 }
 
 export interface ClosedFunctionCallsInput {
@@ -183,14 +187,11 @@ export function checkClosedFunctionCalls(
     own?: string
   ): Iterable<Callee> => {
     const found = new Map<string, Callee>()
-    const add = ({ schema, name }: VerbatimUnit, builtin = false) => {
+    const add = ({ schema, name }: VerbatimUnit, match?: Callee["bare"]) => {
       if (schema === own) return
       const key = qualifiedName(schema, name)
-      found.set(key, {
-        schema,
-        name,
-        builtin: builtin || found.get(key)?.builtin === true,
-      })
+      const bare = found.get(key)?.bare ?? match
+      found.set(key, { schema, name, ...(bare === undefined ? {} : { bare }) })
     }
     for (const { tree, unqualified } of sources) {
       for (const call of unitCalls({ tree }, parse)) {
@@ -202,12 +203,12 @@ export function checkClosedFunctionCalls(
           continue
         for (const fn of byName.get(call.name) ?? [])
           if (call.schema === undefined || fn.schema === call.schema)
-            add(fn, builtin)
+            add(fn, builtin ? "builtin" : undefined)
       }
       if (unqualified === "none") continue
       for (const name of attributeNames(tree))
         for (const fn of byName.get(name) ?? [])
-          if (callableAsAttribute(fn)) add(fn)
+          if (callableAsAttribute(fn)) add(fn, "attribute")
     }
     return found.values()
   }
@@ -219,13 +220,13 @@ export function checkClosedFunctionCalls(
     line: number | undefined,
     found: Iterable<Callee>
   ): Diagnostic[] =>
-    [...found].map(({ schema, name, builtin }) =>
+    [...found].map(({ schema, name, bare }) =>
       diagnostic("sql.closed-function-call", file, pointer, {
         schema,
         name,
         function: `${schema}.${name}`,
         unit,
-        ...(builtin ? { builtin: name } : {}),
+        ...(bare === undefined ? {} : { bare }),
         ...(line === undefined ? {} : { line }),
       })
     )

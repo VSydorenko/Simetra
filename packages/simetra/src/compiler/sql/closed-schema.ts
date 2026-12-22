@@ -1,11 +1,6 @@
 import type { AccessPriv, GrantStmt, Node } from "libpg-query"
-import {
-  KIND_REGISTRY,
-  PROVIDER_OWNER_ROLES,
-  type PhysicalTable,
-} from "simetra/model"
+import { PROVIDER_OWNER_ROLES } from "simetra/model"
 import { ownsTarget } from "../function-execute"
-import type { ParsedObject } from "../stages/files"
 import type { PlatformFormSource } from "./closed-forms"
 import type { DeclaredFunction } from "./declarations"
 import { defaultPrivilegeFacts, granteeNames } from "./grant-facts"
@@ -16,6 +11,7 @@ import {
   unitIdentity,
   unquoteIdent,
 } from "./identity"
+import type { KindTables } from "./kind-tables"
 import { grantObjects, type VerbatimUnit } from "./units"
 
 /*
@@ -26,16 +22,13 @@ import { grantObjects, type VerbatimUnit } from "./units"
  * інший шар відкриває.
  */
 
-/** Таблиця виду: роль запиту користується нею за правами виду. */
-export interface KindTable {
-  schema: string
-  /** `table:<схема.ім'я>`. */
-  identity: string
-}
-
 export interface ClosedSchemaInput {
   units: readonly VerbatimUnit[]
-  kindTables: readonly KindTable[]
+  /**
+   * Таблиці видів (`kindTables`): роль запиту користується ними за правами
+   * виду. Прийнята таблиця сюди не входить: її відкриває лише грант.
+   */
+  kindTables: Pick<KindTables, "bySchema">
   declared: readonly DeclaredFunction[]
   /** Форми метаданих (`staticFormSources`): їх кличе платформа. */
   forms: readonly PlatformFormSource[]
@@ -45,28 +38,6 @@ export interface ClosedSchemaInput {
    * сусідньої.
    */
   policyFunctions: ReadonlySet<string>
-}
-
-/**
- * Таблиці об'єктів видів. Прийнята таблиця сюди не входить: її відкриває лише
- * грант. Енам-типів тут немає: тип у базі має лише прийнятий `PgEnum`, а
- * перерахування виду — текст.
- */
-export function kindTablesOf(
-  objects: readonly ParsedObject[],
-  tables: readonly PhysicalTable[]
-): KindTable[] {
-  const kinds = new Set(
-    objects
-      .filter((o) => KIND_REGISTRY[o.kind].sqlModule === "closed")
-      .map((o) => o.id)
-  )
-  return tables
-    .filter((t) => "objectId" in t.origin && kinds.has(t.origin.objectId))
-    .map((t) => ({
-      schema: t.schema,
-      identity: unitIdentity("table", t.schema, t.name),
-    }))
 }
 
 const FUNCTION_OBJECTS: ReadonlySet<string> = new Set([
@@ -146,7 +117,12 @@ export function schemaOpeners(
   // ролі запиту, а він читає функцію політики тієї самої схеми.
   for (const { function: fn } of forms)
     open(fn.schema, functionIdentity(fn.schema, fn.name, []))
-  for (const { schema, identity } of input.kindTables) open(schema, identity)
+  for (const [schema, tables] of input.kindTables.bySchema)
+    for (const table of tables)
+      open(
+        schema,
+        unitIdentity("table", schema, table.slice(schema.length + 1))
+      )
   return (schema) =>
     // `USAGE` на `public` має `PUBLIC`: її не закрити, хоч би що в ній лежало.
     schema === "public"
