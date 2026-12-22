@@ -43,14 +43,14 @@ encodeRow → бюджет відповіді → T4: decodeRow → сховищ
 для сервера й T4 (`catalogIndex`, `packages/simetra/src/model/runtime/mapping.ts`).
 
 Помилка несе `path` разом із `pathKind` (`structural`, `attribute`,
-`expectedValues`, `creatorMember`); мапер вирішує за видом, а не за рядком,
-тож зарезервованих імен реквізитів немає. Ключ запису в `path` — лише
-`keyName`, без структурного сегмента `id`; шлях операції не має сегмента
-`tabularSections` (перший сегмент шляху ТЧ — сама ТЧ) і індексу операції
-пакета, коли операцію називає `object`. Схеми —
-`packages/simetra/src/model/runtime/path.ts`, `errors.ts`, `envelope.ts`.
-Помилка з `path` чи `attributes` несе й `object`. Винятків два: невідомий
-об'єкт і `authorizeChannels`, де `path` — індекс каналу.
+`expectedValues`, `creatorMember`); мапер вирішує за видом, а не за рядком, тож
+зарезервованих імен реквізитів немає. Ключ запису в `path` — лише `keyName`, без
+структурного сегмента `id`; шлях операції не має сегмента `tabularSections`
+(перший сегмент шляху ТЧ — сама ТЧ) і індексу операції пакета, коли операцію
+називає `object`. Схеми — `packages/simetra/src/model/runtime/path.ts`,
+`errors.ts`, `envelope.ts`. Помилка з `path` чи `attributes` несе й `object`.
+Винятки: невідомий чи не названий об'єкт, поле самого конверта чи частини
+читання (`subject`, `type`) і `authorizeChannels`, де `path` — індекс каналу.
 
 Перейменування без DDL і сумісне розширення фізичної форми не змінюють:
 стара вкладка читає далі. Промоція прийнятої таблиці перепризначає фізичні

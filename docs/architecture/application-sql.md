@@ -151,7 +151,10 @@ ACL об'єктів платформи, для ролей API і решти, в�
 `SESSION_USER` і `CURRENT_ROLE` — завжди інша роль.
 
 Ролі `simetra_files` і `simetra_signal_consumer` декларація застосунку не адресує:
-їхні гранти пише власний генератор платформи (`PLATFORM_ROLES_NOT_PURPOSES`). Ролі
+їхні гранти пише власний генератор платформи (`PLATFORM_ROLES_NOT_PURPOSES`). Функції
+сховища виконує лише `simetra_files`; виняток — `storage_headroom`, яку кличе роль
+запиту користувача (`buildStorageUnits`,
+`packages/simetra/src/compiler/platform/storage.ts`). Ролі
 входу платформи (`PLATFORM_LOGIN_ROLES`) гранту згенерованого SQL не отримують: тип
 отримувача `GrantPurpose` їх не має. Дослівний грант на `CustomTable` таким ролям — не
 оголошення зовнішнього читача, а борг чи відмова (`NON_EXTERNAL_ROLES`).
