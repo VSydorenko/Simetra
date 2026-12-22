@@ -52,9 +52,11 @@ ADR-0124. This file holds the operating details.
   run, put back).
 - Check a changed template script live as well: a temporary project name in the
   template's `metadata/project.meta.json` (it names the compose project and its
-  volume) and your own `SIMETRA_PG_PORT` and `SIMETRA_GARAGE_S3_PORT` (shared stack 1 holds the default Garage port, another application may hold the default Postgres port). Afterwards run `pnpm db:dev down --volumes`,
-  put the name back and remove `.env.dev`, `plans/` and the built image. Before
-  you call a behaviour a defect, look for it in
+  volume) and your own `SIMETRA_PG_PORT` and `SIMETRA_GARAGE_S3_PORT` (shared
+  stack 1 holds the default Garage port, another application may hold the
+  default Postgres port). Afterwards run `pnpm db:dev down --volumes`, put the
+  name back and remove `.env.dev`, `plans/` and the built image. Before you
+  call a behaviour a defect, look for it in
   `packages/create-simetra-app/template/docs/`.
 - CI (`.github/workflows/ci.yml`) runs the same four gates plus
   `pnpm metadata:check`, a `db` matrix on the postgres stack (each shard starts

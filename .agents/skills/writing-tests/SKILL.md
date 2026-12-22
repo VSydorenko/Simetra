@@ -146,7 +146,8 @@ so commit the model (`taggedModelDatabase`); the waiting session must contend
 on the row the claim is about. A probe that a row is locked uses
 `FOR NO KEY UPDATE NOWAIT`: a `FOR KEY SHARE NOWAIT` probe does not conflict
 with an `UPDATE` of non-key columns and can still wait on the version chain.
-A held `FOR KEY SHARE` shows only to `FOR UPDATE NOWAIT`. Name stack objects only through
+A held `FOR KEY SHARE` shows only to `FOR UPDATE NOWAIT`. Name stack objects
+only through
 the run-tag helpers (`AGENTS.md` § "Commands and gates"; stacks, the guard
 and CI — [references/stacks-and-ci.md](references/stacks-and-ci.md)).
 DB files (spec `docs/superpowers/specs/2026-11-08-postgres-profile-design.md`
@@ -286,14 +287,16 @@ not a side effect of a feature.
 - Before a push, run what `run-tests unit --changed` does not select and what
   otherwise fails only in CI:
   - a guard that reads sources as files is outside the import graph:
-    `run-tests unit --package simetra --filter guard`, and    `run-tests unit --filter core-error-source` for a new code or refusal
+    `run-tests unit --package simetra --filter guard`, and
+    `run-tests unit --filter core-error-source` for a new code or refusal
     reason in the compiler, and `run-tests unit --filter role-switch` for a new
     or changed DB test (`git grep -lE 'readdirSync|createProgram' -- '*.test.ts'`
     helps to find the others);
   - a change of generated SQL or of the template metadata: `pnpm generate` in
     `packages/create-simetra-app/template`, in the same commit
     (`pnpm metadata:check` does not refresh these catalogs;
-    `generated-fresh.test.ts` compares them);  - a change of public types of `simetra`: typecheck of `@simetrajs/designer`; a
+    `generated-fresh.test.ts` compares them);
+  - a change of public types of `simetra`: typecheck of `@simetrajs/designer`; a
     changed package entry or export also needs
     `pnpm build:packages && pnpm test:packaging`;
   - a T0 wire field that becomes required: `git grep` the exact expectations in
