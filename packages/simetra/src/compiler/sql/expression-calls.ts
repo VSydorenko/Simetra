@@ -328,8 +328,45 @@ function regclassLiteral(arg: unknown): string | undefined {
 }
 
 /**
- * Чи кожен `nextval` дерева — `nextval('<схема>.<послідовність>'[::regclass])`
- * над послідовністю моделі поза схемою платформи
+ * Послідовності, які називають `nextval` дерева формою
+ * `nextval('<схема>.<послідовність>'[::regclass])`; виклик поза формою чи над
+ * схемою платформи — `undefined`. Ім'я розбирає сам Postgres-розбирач: лапки й
+ * регістр ідентифікаторів — за його правилами, як у вводі `regclass`.
+ */
+export function defaultSequences(
+  tree: unknown,
+  parse: SqlParser
+): (string | undefined)[] {
+  return nextvalCalls(tree).map((call) => {
+    if (call.args?.length !== 1) return undefined
+    const text = regclassLiteral(call.args[0])
+    if (text === undefined) return undefined
+    const parsed = parse(`SELECT FROM ${text}`)
+    if (!parsed.ok || parsed.statements.length !== 1) return undefined
+    const from = (
+      parsed.statements[0]!.stmt as {
+        SelectStmt?: {
+          fromClause?: {
+            RangeVar?: {
+              catalogname?: string
+              schemaname?: string
+              relname?: string
+            }
+          }[]
+        }
+      }
+    ).SelectStmt?.fromClause
+    const range = from?.length === 1 ? from[0]!.RangeVar : undefined
+    return range?.schemaname !== undefined &&
+      range.catalogname === undefined &&
+      range.schemaname !== PLATFORM_SCHEMA
+      ? `${range.schemaname}.${range.relname}`
+      : undefined
+  })
+}
+
+/**
+ * Чи кожен `nextval` дерева — над послідовністю моделі поза схемою платформи
  * (`docs/architecture/application-sql.md` «Послідовності»). Лише для
  * `columns[].default` прийнятої таблиці: так Postgres описує колонку `serial`,
  * а `nextval` загалом поза переліком вбудованих — він змінює послідовність поза
@@ -340,37 +377,9 @@ export function modelSequenceDefault(
   scope: ExpressionScope,
   parse: SqlParser
 ): boolean {
-  const calls = nextvalCalls(tree)
+  const sequences = defaultSequences(tree, parse)
   return (
-    calls.length > 0 &&
-    calls.every((call) => {
-      if (call.args?.length !== 1) return false
-      const text = regclassLiteral(call.args[0])
-      if (text === undefined) return false
-      // Ім'я послідовності розбирає сам Postgres-розбирач: лапки й регістр
-      // ідентифікаторів — за його правилами, як у вводі `regclass`.
-      const parsed = parse(`SELECT FROM ${text}`)
-      if (!parsed.ok || parsed.statements.length !== 1) return false
-      const from = (
-        parsed.statements[0]!.stmt as {
-          SelectStmt?: {
-            fromClause?: {
-              RangeVar?: {
-                catalogname?: string
-                schemaname?: string
-                relname?: string
-              }
-            }[]
-          }
-        }
-      ).SelectStmt?.fromClause
-      const range = from?.length === 1 ? from[0]!.RangeVar : undefined
-      return (
-        range?.schemaname !== undefined &&
-        range.catalogname === undefined &&
-        range.schemaname !== PLATFORM_SCHEMA &&
-        scope.sequences.has(`${range.schemaname}.${range.relname}`)
-      )
-    })
+    sequences.length > 0 &&
+    sequences.every((s) => s !== undefined && scope.sequences.has(s))
   )
 }

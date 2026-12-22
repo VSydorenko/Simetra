@@ -44,6 +44,8 @@ export interface KindTables {
    * `схема.ім'я`. Грант їм зовнішній ролі — оголошення (`declaredGrant`).
    */
   declaredTables?: ReadonlySet<string>
+  /** Схеми таблиць прийнятих об'єктів: `USAGE` на них — оголошення теж. */
+  declaredSchemas?: ReadonlySet<string>
 }
 
 export function kindTables(
@@ -64,13 +66,16 @@ export function kindTables(
     objects.filter(isDeclaredTable).map((o) => o.id ?? "")
   )
   const declaredTables = new Set<string>()
+  const declaredSchemas = new Set<string>()
   for (const table of tables) {
     if (table.schema === PLATFORM_SCHEMA) platformTables.add(table.name)
     if (
       isObjectOrigin(table.origin) &&
       declaredObjects.has(table.origin.objectId)
-    )
+    ) {
       declaredTables.add(`${table.schema}.${table.name}`)
+      declaredSchemas.add(table.schema)
+    }
     if (
       !isObjectOrigin(table.origin) ||
       !kindObjects.has(table.origin.objectId)
@@ -89,6 +94,7 @@ export function kindTables(
     generatedGrants,
     platformTables: [...platformTables],
     declaredTables,
+    declaredSchemas,
   }
 }
 
