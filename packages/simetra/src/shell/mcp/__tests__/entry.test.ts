@@ -28,7 +28,6 @@ import {
   compileRights,
   policyDomain,
   externalScopeKindOnly,
-  PROJECT_FILE,
   singleTenantRights,
   writeRoles,
 } from "../../../compiler/__tests__/fixtures/rights"
@@ -61,17 +60,10 @@ let scoped: RuntimeCatalog
 // має ознаки виду в об'єктах, а читач закріплення в базі є.
 let kindOnly: RuntimeCatalog
 beforeAll(async () => {
-  const single = await compileRights(singleTenantRights({}, "postgres"))
+  const single = await compileRights(singleTenantRights())
   expect(single.diagnostics).toEqual([])
   unscoped = buildRuntimeCatalog(single.model!)
   const files = policyDomain(writeRoles(), commandCoreLayer())
-  files.set(
-    PROJECT_FILE,
-    JSON.stringify({
-      ...JSON.parse(files.get(PROJECT_FILE)!),
-      database: { provider: "postgres" },
-    })
-  )
   const multi = await compileRights(files)
   expect(multi.diagnostics).toEqual([])
   scoped = buildRuntimeCatalog(multi.model!)
@@ -1274,12 +1266,6 @@ describe("PRM", () => {
 })
 
 describe("creation", () => {
-  it("refuses the supabase profile, naming it", () => {
-    expect(() =>
-      harness({ runtimeCatalog: { ...unscoped, provider: "supabase" } })
-    ).toThrow(/"supabase" database profile/)
-  })
-
   // Р-F4-4: прапорець — від видів скоупу проєкту, не від об'єктів каталогу.
   it("the pin rule reads the catalog flag of the project's scope kinds", () => {
     const marked = (catalog: RuntimeCatalog) =>

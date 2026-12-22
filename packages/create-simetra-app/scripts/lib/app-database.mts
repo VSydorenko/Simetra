@@ -60,13 +60,13 @@ export function appDsns(
     url.password = password
     return url.toString()
   }
-  const [authRole] = PROVIDER_LOGIN_ROLES.postgres
+  const [authRole] = PROVIDER_LOGIN_ROLES
   if (authRole === undefined)
-    throw new Error("the postgres profile has no auth role")
+    throw new Error("PROVIDER_LOGIN_ROLES names no auth role")
   return {
     SIMETRA_SUPERUSER_DATABASE_URL: withDatabase(superuserUrl, database),
     SIMETRA_OWNER_DATABASE_URL: login(
-      PROVIDER_OWNER_ROLES.postgres,
+      PROVIDER_OWNER_ROLES,
       "SIMETRA_OWNER_DEV_PASSWORD"
     ),
     SIMETRA_AUTH_DATABASE_URL: login(authRole, "SIMETRA_AUTH_DEV_PASSWORD"),
@@ -127,7 +127,7 @@ export function authSchemaSql(authRole: string): string[] {
  * `simetra.environment = 'development'` рівня бази. Крок `simetra roles`
  * замінено власним: на спільному стеку логіни Simetra мають явний `CONNECT` до
  * бази `simetra`, і `roles` відмовляє (`roles.shared-cluster`) для будь-якої
- * іншої бази. Замість нього — база з шаблону тінь-баз власником профілю,
+ * іншої бази. Замість нього — база з шаблону тінь-баз роллю-власником,
  * `CONNECT` і схеми ролі auth (`authSchemaSql`) до міграції та гранти власнику на таблицю
  * ідентичності після неї (`identityGrantSql`). `created` — одразу після
  * `CREATE DATABASE`: демо ставить на базу мітку власності до будь-якого
@@ -142,12 +142,12 @@ export async function prepareDatabase(o: {
   secret: string
   created?: (client: pg.Client) => Promise<void>
 }): Promise<void> {
-  const owner = PROVIDER_OWNER_ROLES.postgres
-  const [authRole] = PROVIDER_LOGIN_ROLES.postgres
-  const template = PROVIDER_SHADOW_TEMPLATES.postgres
-  if (template === null || authRole === undefined)
-    throw new Error("the postgres profile has no shadow template or auth role")
-  const { schema, name } = PROVIDER_IDENTITY_SOURCES.postgres.table
+  const owner = PROVIDER_OWNER_ROLES
+  const [authRole] = PROVIDER_LOGIN_ROLES
+  const template = PROVIDER_SHADOW_TEMPLATES
+  if (authRole === undefined)
+    throw new Error("PROVIDER_LOGIN_ROLES names no auth role")
+  const { schema, name } = PROVIDER_IDENTITY_SOURCES.table
   const superuser = o.dsns.SIMETRA_SUPERUSER_DATABASE_URL
   const applied = await runDbSetup({
     authUrl: o.dsns.SIMETRA_AUTH_DATABASE_URL,

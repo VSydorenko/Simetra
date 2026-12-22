@@ -65,7 +65,6 @@ import {
 import {
   LOGIN_SECRETS_FILE,
   devSecret,
-  testProvider,
   testStack,
 } from "../../simetra/test/db/profile"
 import { cookieHeader, send } from "./http"
@@ -360,7 +359,7 @@ async function bringUp(
   if (withSignals) {
     const stand = await startSignals({
       name: `simetra-e2e-signals-${runTag()}`,
-      labels: runContainerLabels(runTag(), testProvider()),
+      labels: runContainerLabels(runTag()),
       origin,
       hostPort: port,
       databaseUrl: signalsDsn(testSuperuserUrl(), database, {
