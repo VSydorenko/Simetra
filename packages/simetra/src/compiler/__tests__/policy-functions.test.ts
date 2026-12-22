@@ -692,6 +692,28 @@ describe("policyFunctions: the closed schema", () => {
       }),
       openedBy: "function:sets.orgs()",
     },
+    // Ролі з `EXECUTE` вони не мають, але їх кличе згенерований SQL.
+    {
+      name: "the values function of a dimension",
+      options: () => ({
+        forms: [
+          { function: { schema: "sets", name: "dims" }, form: "dimension" },
+        ],
+      }),
+      openedBy: "function:sets.dims()",
+    },
+    {
+      name: "the handler of a subscription",
+      options: () => ({
+        forms: [
+          {
+            function: { schema: "sets", name: "handler" },
+            form: "subscriptionHandler",
+          },
+        ],
+      }),
+      openedBy: "function:sets.handler()",
+    },
     {
       name: "a table of a kind",
       options: () => ({
@@ -743,18 +765,6 @@ describe("policyFunctions: the closed schema", () => {
     {
       name: "a grant on the policy function itself",
       sql: "GRANT EXECUTE ON FUNCTION sets.f() TO simetra_user;",
-    },
-    {
-      name: "a values function of a dimension and an event handler",
-      options: () => ({
-        forms: [
-          { function: { schema: "sets", name: "dims" }, form: "dimension" },
-          {
-            function: { schema: "sets", name: "handler" },
-            form: "subscriptionHandler",
-          },
-        ],
-      }),
     },
   ])("$name does not open it", ({ sql = "", options }) => {
     expect(judged(BASE + sql, options?.())).toEqual(accepted())

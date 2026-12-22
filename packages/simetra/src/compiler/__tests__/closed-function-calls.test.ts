@@ -511,36 +511,21 @@ describe("checkClosedFunctionCalls: who may call", () => {
     ])
   })
 
-  // Функція значень виміру функцією політики не стає, тож своєї схеми не
-  // закриває; у закритій схемі вона — сусід, як кожна інша функція.
-  const dimension = (schema: string): PlatformFormSource[] => [
-    { function: { schema, name: "g" }, form: "dimension" },
-  ]
-  it("a values function of a dimension in a closed schema is its neighbour", () => {
+  // Функцію значень виміру кличе платформа, тож вона відкриває схему, а
+  // функцією політики не стає: ні закритою, ні дозволеним викликачем.
+  it("a values function of a dimension is neither closed nor a caller", () => {
+    const forms: PlatformFormSource[] = [
+      { function: { schema: "sets", name: "g" }, form: "dimension" },
+    ]
     expect(
       calls(
         BASE +
           POLICY_FUNCTION({ name: "g", where: CALLS_F }) +
           G_READ +
           "CREATE VIEW public.v AS SELECT sets.g() AS id;",
-        { forms: dimension("sets") }
+        { forms }
       )
-    ).toEqual([["view:public.v", "sets.g"]])
-  })
-
-  it("a values function of a dimension does not close its schema", () => {
-    expect(
-      calls(
-        BASE +
-          POLICY_FUNCTION({ name: "g", where: CALLS_F }).replace(
-            "FUNCTION sets.g",
-            "FUNCTION dims.g"
-          ) +
-          G_READ.replace("sets.g", "dims.g") +
-          "CREATE VIEW public.v AS SELECT dims.g() AS id;",
-        { forms: dimension("dims") }
-      )
-    ).toEqual([["function:dims.g()", "sets.f"]])
+    ).toEqual([["function:sets.g()", "sets.f"]])
   })
 })
 

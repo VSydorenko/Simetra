@@ -7,7 +7,7 @@ import {
 import { ownsTarget } from "../function-execute"
 import type { ParsedObject } from "../stages/files"
 import type { PlatformFormSource } from "./closed-forms"
-import { formPurposes, type DeclaredFunction } from "./declarations"
+import type { DeclaredFunction } from "./declarations"
 import { defaultPrivilegeFacts, granteeNames } from "./grant-facts"
 import {
   functionIdentity,
@@ -37,7 +37,7 @@ export interface ClosedSchemaInput {
   units: readonly VerbatimUnit[]
   kindTables: readonly KindTable[]
   declared: readonly DeclaredFunction[]
-  /** Форми метаданих (`staticFormSources`): `EXECUTE` їм дає платформа. */
+  /** Форми метаданих (`staticFormSources`): їх кличе платформа. */
   forms: readonly PlatformFormSource[]
   /**
    * Ідентичності функцій політик, зокрема відхилених: своєї схеми вони не
@@ -142,11 +142,10 @@ export function schemaOpeners(
   for (const { unit, declaration } of declared)
     if (declaration.callers.length > 0 && !policyFunctions.has(unit.identity))
       open(unit.schema, unit.identity)
-  for (const form of forms) {
-    const { schema, name } = form.function
-    if (formPurposes(form).length > 0)
-      open(schema, functionIdentity(schema, name, []))
-  }
+  // Також без ролі з `EXECUTE`: згенерована функція кличе вимір чи обробник для
+  // ролі запиту, а він читає функцію політики тієї самої схеми.
+  for (const { function: fn } of forms)
+    open(fn.schema, functionIdentity(fn.schema, fn.name, []))
   for (const { schema, identity } of input.kindTables) open(schema, identity)
   return (schema) =>
     // `USAGE` на `public` має `PUBLIC`: її не закрити, хоч би що в ній лежало.

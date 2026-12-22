@@ -805,8 +805,8 @@ const POLICY_FUNCTION_REASON: Readonly<
     uk: "вона — функція значень виміру доступу, якої жодна роль запиту виконати не може; напишіть для політики окрему функцію політики",
   },
   openSchema: {
-    en: "its schema is not closed, so a role that can execute the function could also call it past row level security; move the function to a schema that only the owner uses",
-    uk: "її схема не закрита, тож роль, що може виконати функцію, могла б викликати її й повз захист рядків; перенесіть функцію в схему, якою користується лише власник",
+    en: "its schema is not closed, so a role could reach the function past row level security; move the function to a schema that only the owner uses and that holds no function named in the metadata",
+    uk: "її схема не закрита, тож роль могла б дістатися функції повз захист рядків; перенесіть функцію в схему, якою користується лише власник і в якій немає функцій, названих у метаданих",
   },
   checkOwnKey: {
     en: "a calling policy checks a new row (its WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) with the function over a column that identifies the row of its own table (the primary key, or a column of a composite or missing primary key or a unique column, when it is in no foreign key) or in a form the compiler does not recognize, but the set holds no key of a new row and for UPDATE sees only the old row; in an explicit WITH CHECK call the function only as an atom over another column of the policy table, <reference column> IN (SELECT <schema>.g()), or, in a table without a reference column, write a check without a policy function that binds the row to the actor, such as <owner column> = <actor function>, never a constant",
@@ -2070,13 +2070,13 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           p.builtin === undefined
             ? ""
             : `This name has no schema: write pg_catalog.${p.builtin} if you mean the builtin. `
-        }A closed schema keeps a role from naming its functions, and this caller would run one for a role that must not name it. Either move the called function to an open schema, one without policy functions, and declare it in the .functions.json next to its .sql with callers: [] (name the callers instead when a role reaches it through a view, an expression or a function with the rights of its caller); if a policy calls it too, leave it in place and move the logic this caller needs to a function of its own there. Or move the policy functions to a schema of their own, so that this schema is no longer closed.`,
+        }This caller would run the function for a role that must not name it. If a policy calls the function itself, move the logic this caller needs to another function that no policy calls, in a schema without policy functions, and call that one; moving the policy function does not help. If the function itself calls a policy function, first move the shared logic out in the same way. Otherwise move the function to a schema without policy functions, or move the policy functions to a schema of their own. Declare a moved SECURITY DEFINER function in the .functions.json next to its .sql, with callers: [] when only a trigger or the owner runs it; a procedure or an aggregate cannot be declared.`,
       uk: (p) =>
         `${
           p.builtin === undefined
             ? ""
             : `Ім'я тут без схеми: напишіть pg_catalog.${p.builtin}, якщо йдеться про вбудовану. `
-        }Закрита схема не дає ролі назвати свої функції, а цей викликач виконав би таку функцію для ролі, яка називати її не мусить. Або перенесіть функцію, яку кличуть, у відкриту схему, тобто схему без функцій політик, і задекларуйте її в .functions.json поруч із її .sql з callers: [] (назвіть викликачів, якщо роль досягає її через подання, вираз чи функцію з правами викликача); якщо її кличе й політика, лишіть її на місці, а логіку, потрібну цьому викликачеві, винесіть там в окрему функцію. Або перенесіть функції політик у власну схему, і ця перестане бути закритою.`,
+        }Цей викликач виконав би функцію для ролі, яка називати її не мусить. Якщо саму функцію кличе політика, винесіть логіку, потрібну цьому викликачеві, в іншу функцію, якої не кличе жодна політика, у схемі без функцій політик, і кличте її; перенесення функції політики не допоможе. Якщо функція сама кличе функцію політики, спершу так само винесіть спільну логіку. Інакше перенесіть функцію в схему без функцій політик або функції політик — у власну схему. Перенесену функцію SECURITY DEFINER задекларуйте в .functions.json поруч із її .sql, з callers: [], коли її виконує лише тригер чи власник; процедуру й агрегат задекларувати не можна.`,
     },
   },
   "sql.declaration-target-missing": {

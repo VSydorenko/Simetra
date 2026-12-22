@@ -1467,7 +1467,9 @@ describe("messages catalog", () => {
     expect(MESSAGES["sql.policy-helper-correlated"].hint).toBeDefined()
   })
 
-  it("sql.closed-function-call names both ways out and the builtin", () => {
+  // Порада мусить бути правдивою для кожного, кого кличуть: функція політики,
+  // функція, що сама її кличе, процедура чи агрегат, решта.
+  it("sql.closed-function-call names a way out for each called function and the builtin", () => {
     const hint = (locale: "en" | "uk", extra: Record<string, string> = {}) =>
       localize(
         diagnostic("sql.closed-function-call", "a.sql", "", {
@@ -1480,12 +1482,22 @@ describe("messages catalog", () => {
         }),
         locale
       ).hint
-    expect(hint("en")).toContain("with callers: []")
-    expect(hint("en")).toContain(
-      "move the policy functions to a schema of their own"
-    )
-    expect(hint("uk")).toContain("з callers: []")
-    expect(hint("uk")).toContain("перенесіть функції політик у власну схему")
+    for (const part of [
+      "moving the policy function does not help",
+      "calls a policy function, first move the shared logic out",
+      "move the policy functions to a schema of their own",
+      "with callers: []",
+      "a procedure or an aggregate cannot be declared",
+    ])
+      expect(hint("en")).toContain(part)
+    for (const part of [
+      "перенесення функції політики не допоможе",
+      "сама кличе функцію політики, спершу так само винесіть",
+      "функції політик — у власну схему",
+      "з callers: []",
+      "процедуру й агрегат задекларувати не можна",
+    ])
+      expect(hint("uk")).toContain(part)
     expect(hint("en")).not.toContain("pg_catalog")
     expect(hint("en", { builtin: "now" })).toContain(
       "write pg_catalog.now if you mean the builtin"
