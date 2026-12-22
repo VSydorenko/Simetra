@@ -58,7 +58,10 @@ exist yet, before it builds any shadow database.
 A grant on a table, sequence, function, schema and the other objects of the
 application database is desired state: `plan` creates it, and it **revokes** a
 grant on a managed object that the project does not declare. A grant made by
-hand outside the project does not survive the next `plan`.
+hand outside the project does not survive the next `plan`. One exception: when
+the grantee holds the grant `WITH GRANT OPTION` and has granted it on, the
+revoke fails and stops `apply` (`2BP01`). Until you run `REVOKE … CASCADE` by
+hand, every role in that chain keeps the privilege.
 
 ### What the project declares
 
