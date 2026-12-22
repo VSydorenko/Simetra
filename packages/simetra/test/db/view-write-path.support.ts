@@ -10,10 +10,10 @@ import {
 import { claimsFor, queryAs, testRoleFor, withRollback } from "./connection"
 
 /**
- * Випадок «запис крізь подання» (спека прав §6.1) файлу
- * `view-write-path.db.test.ts`. Розгортання й подання живуть у
- * транзакції `withRollback`, тож ні бази, ні ролей тест не створює й не
- * лишає: роль запиту — роль API профілю прогону.
+ * Випадок «запис крізь подання» (`docs/architecture/application-sql.md`
+ * «Шляхи запису») файлу `view-write-path.db.test.ts`. Розгортання й подання
+ * живуть у транзакції `withRollback`, тож ні бази, ні ролей тест не створює й
+ * не лишає: роль запиту — роль API профілю прогону.
  */
 
 /**

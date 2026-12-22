@@ -88,8 +88,9 @@ const markerSnapshotSchema = z.looseObject({
             notNull: z.boolean(),
             origin: z.looseObject({
               elementId: z.string().optional(),
-              // Копія носія (спека прав §5.2, спека промоції §7.2): бажана копія, що не була
-              // копією з тим самим джерелом, отримує крок даних плану
+              // Копія носія (`docs/architecture/rights.md` «Копії носіїв»,
+              // спека промоції §7.2): бажана копія, що не була копією з тим
+              // самим джерелом, отримує крок даних плану
               copyOf: z
                 .looseObject({
                   table: z.looseObject({
@@ -149,7 +150,7 @@ export function markerSnapshot(
 
 /**
  * Фізичні таблиці знімка marker: стан останнього застосування, з яким план
- * звіряє копії носіїв (спека прав §5.2).
+ * звіряє копії носіїв (`docs/architecture/rights.md` «Копії носіїв»).
  */
 export const markerTables = (marker: MarkerRecord): PhysicalTable[] =>
   markerSnapshot(marker).tables

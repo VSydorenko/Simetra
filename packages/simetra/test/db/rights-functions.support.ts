@@ -222,8 +222,9 @@ export async function seedScopeKind(client: pg.Client): Promise<Seed> {
   await assign("u20", { archetype: TEAM_LEAD_ID })
   await assign("u21", { archetype: PROJECT_LEAD_ID, container: ids.P3 })
   await assign("x2", { customRole: ids.custom })
-  // Спека прав Рх9: u22 має кастомну роль без `read@any` і окремо простий
-  // `OrgMember` з ним — вимога з іншого призначення дії не рятує.
+  // u22 має кастомну роль без `read@any` і окремо простий
+  // `OrgMember` з ним — вимога з іншого призначення дії не рятує
+  // (`docs/architecture/rights.md` «Складання»).
   await assign("u22", { customRole: ids.custom })
   await assign("u22", { archetype: ORG_MEMBER_ROLE_ID })
   // u23: кастомна роль глобального довідника з дельтою `allow` — у
@@ -242,8 +243,9 @@ export async function seedScopeKind(client: pg.Client): Promise<Seed> {
   )
   await assignGlobal("u23", { customRole: ids.globalCustom })
 
-  // Спека прав §5.1: команда з `id` організації A, а учасники команди — з `id`
-  // учасників u3 (OrgAdmin в A) і u1 (виконавець задачі в A).
+  // Команда з `id` організації A, а учасники команди — з `id`
+  // учасників u3 (OrgAdmin в A) і u1 (виконавець задачі в A)
+  // (`docs/architecture/rights.md` «Функції прав»).
   await insert(client, "team", { id: ids.A })
   await insert(client, "team_member", {
     id: ids["u3@A"],

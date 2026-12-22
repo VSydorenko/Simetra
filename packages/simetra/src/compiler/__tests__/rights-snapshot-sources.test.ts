@@ -678,9 +678,10 @@ describe("snapshot exempt writers", () => {
     }
   )
 
-  // ADP, що дає запис ролі команд, — вже помилка Правила 1 (спека прав §6.1,
-  // форма `defaultPrivileges`): вона зупиняє компіляцію раніше за правило
-  // винятків знімка, вхід так само відмовлено.
+  // ADP, що дає запис ролі команд, — вже помилка Правила 1
+  // (`docs/architecture/application-sql.md` «Привілеї й типові привілеї», форма
+  // `defaultPrivileges`): вона зупиняє компіляцію раніше за правило винятків
+  // знімка, вхід так само відмовлено.
   it("refuses default privileges of the schema with the write for the command role by Rule 1", async () => {
     const files = adoptedSourcesDomain()
     files.set(

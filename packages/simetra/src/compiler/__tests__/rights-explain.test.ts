@@ -405,8 +405,9 @@ describe("rights_explain", () => {
   })
 
   it("names every read policy of each explained object's main table, and only them", () => {
-    // спека прав §5.1: рядок на кожен предикат читання й рядок межі — рівно політики
-    // `SELECT` основної таблиці, що діють на роль запиту користувача.
+    // `docs/architecture/rights.md` «Функції прав»: рядок на кожен предикат
+    // читання й рядок межі — рівно політики `SELECT` основної таблиці, що діють
+    // на роль запиту користувача.
     const labels = branchLabels(model)
     expect(labels).toContain("task")
     expect(labels).toContain("users")
@@ -419,10 +420,10 @@ describe("rights_explain", () => {
   })
 
   it("a public read object without a rights contract gets its public_read branch", async () => {
-    // спека прав §5.1: політику `<t>_public_read` `buildAccessUnits` ставить і без
-    // контракту прав — її рядок видно кожному, тож і пояснення є. Кожен вид
-    // з RLS нині має обсяги прав, тож об'єкт без контракту — ті самі
-    // контракти домену без контракту прав `Bulletin`.
+    // `docs/architecture/rights.md` «Функції прав»: політику `<t>_public_read`
+    // `buildAccessUnits` ставить і без контракту прав — її рядок видно кожному,
+    // тож і пояснення є. Кожен вид з RLS нині має обсяги прав, тож об'єкт без
+    // контракту — ті самі контракти домену без контракту прав `Bulletin`.
     const domain = compiled(await compile(policyDomain(writeRoles())))
     const bulletin = domain.contracts.rights.find(
       (c) => c.kindLabel === BULLETIN_TABLE
@@ -475,8 +476,9 @@ describe("rights_explain", () => {
   })
 
   it("explains only a row the caller sees: the same rows for the current user under the RLS rule", () => {
-    // спека прав §5.1: та сама побудова рядків, але для `current_user_id()` і його
-    // прав (`caller_granted`) — RESTRICTIVE через AND, PERMISSIVE через OR.
+    // `docs/architecture/rights.md` «Функції прав»: та сама побудова рядків,
+    // але для `current_user_id()` і його прав (`caller_granted`) — RESTRICTIVE
+    // через AND, PERMISSIVE через OR.
     const branch = branchOf(model, "task")!
     const scope = model.contracts.access.find(
       (a) => a.table.name === "task"
@@ -521,7 +523,8 @@ describe("rights_explain", () => {
 
   it("the task branch: gate of the row's scope, p_user a member of it, the row by key", () => {
     // Гейт — вид скоупу об'єкта й скоуп рядка; `p_user` мусить належати
-    // скоупу рядка, інакше порожньо (спека прав §5.1).
+    // скоупу рядка, інакше порожньо
+    // (`docs/architecture/rights-administration.md` «Аналіз прав»).
     expect(conjuncts(branchOf(model, "task")!.whereClause).slice(0, 4)).toEqual(
       [
         `${P("p_object")} = 'task'`,
@@ -637,8 +640,9 @@ describe("rights_explain", () => {
   })
 
   it("a verbatim dimension function is known only for the current user", async () => {
-    // спека прав §5.1: множина дослівної функції для іншого користувача невідома —
-    // NULL; для себе — та сама функція, що в політиці.
+    // `docs/architecture/rights.md` «Відомі обмеження»: множина дослівної
+    // функції для іншого користувача невідома — NULL; для себе — та сама
+    // функція, що в політиці.
     const verbatim = compiled(
       await compiledPolicyDomain(
         {
@@ -722,9 +726,10 @@ describe("rights_explain", () => {
   })
 
   it("a public read object: one public_read row, no boundary, the membership check of p_user", async () => {
-    // спека прав §5.1: рядок `publicRead` видно кожному, але `carrier_match`
-    // `simetra_user` — дійсність `p_user` (#318), тож `p_user` мусить належати
-    // скоупу рядка, як для об'єкта без `publicRead`; гейт лишається.
+    // `docs/architecture/rights.md` «Функції прав»: рядок `publicRead` видно
+    // кожному, але `carrier_match` `simetra_user` — дійсність `p_user` (#318),
+    // тож `p_user` мусить належати скоупу рядка, як для об'єкта без
+    // `publicRead`; гейт лишається.
     const open = compiled(
       await compile(
         policyDomain({ [TASK_FILE]: { publicRead: "authenticated" } })
@@ -818,8 +823,9 @@ describe("rights_explain", () => {
   })
 
   it("a languages catalog explains its published read next to the rights rows (Р-B2-5)", async () => {
-    // Пояснення ≡ RLS викликача (спека прав §5.1): політика
-    // `<t>_published_read` діє на роль запиту користувача, тож і її рядок є.
+    // Пояснення ≡ RLS викликача (`docs/architecture/rights.md` «Функції прав»):
+    // політика `<t>_published_read` діє на роль запиту користувача, тож і її
+    // рядок є.
     const languages = compiled(await compile(policyDomain(languagesLayer())))
     const branch = branchOf(languages, LANGUAGES_TABLE)!
     const rows = rowsOf(branch)

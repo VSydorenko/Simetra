@@ -48,9 +48,10 @@ export function standardRefTargets(
       rightsRoles.set(level, ref)
     }
   }
-  // Учасник виду з прийнятим членством — рядок таблиці-джерела (спека прав §4.7):
-  // так системні довідники прав такого виду посилаються на прийняту таблицю,
-  // і ролі Simetra стають поряд із прийнятим членством (перша міграція).
+  // Учасник виду з прийнятим членством — рядок таблиці-джерела
+  // (`docs/architecture/rights.md` «Джерела членства й призначень»): так
+  // системні довідники прав такого виду посилаються на прийняту таблицю, і ролі
+  // Simetra стають поряд із прийнятим членством (перша міграція).
   for (const source of project.membershipSources) {
     if (!membership.has(source.scopeKind)) {
       membership.set(source.scopeKind, source.table)

@@ -15,12 +15,13 @@ import type { PlpgsqlParser } from "./plpgsql"
 import type { VerbatimUnit } from "./units"
 
 /**
- * Чим SQL застосунку зачіпає захищене налаштування сесії (спека прав §5.3).
- * Зміна ролі (`SET ROLE`, `SET SESSION AUTHORIZATION` і їхні
- * `RESET`) окремої форми не має: розбирач дає їй той самий `VariableSetStmt`
- * з іменем `role` чи `session_authorization`, тож вона — `setStatement`.
- * `dynamicText` — виклик функції, що виконує переданий текст SQL (спека прав §5.3):
- * що вона виконає, статично не відомо, тож це зміна сесії невідомою формою.
+ * Чим SQL застосунку зачіпає захищене налаштування сесії
+ * (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»).
+ * Зміна ролі (`SET ROLE`, `SET SESSION AUTHORIZATION` і їхні `RESET`) окремої
+ * форми не має: розбирач дає їй той самий `VariableSetStmt` з іменем `role` чи
+ * `session_authorization`, тож вона — `setStatement`. `dynamicText` — виклик
+ * функції, що виконує переданий текст SQL: що вона виконає, статично не відомо,
+ * тож це зміна сесії невідомою формою.
  */
 export type CommandContextWrite =
   | "setConfig"
@@ -33,7 +34,8 @@ export type CommandContextWrite =
 /**
  * Один запис захищеного налаштування: форма й ім'я налаштування, коли воно
  * статично відоме (`RESET ALL` — `*`). Ім'я потрібне боргу прийнятих таблиць:
- * платформний префікс там — помилка, решта — попередження (спека прав §5.3).
+ * платформний префікс там — помилка, решта — попередження
+ * (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»).
  */
 export interface CommandContextHit {
   form: CommandContextWrite
@@ -105,8 +107,10 @@ const DML_STATEMENTS = ["UpdateStmt", "InsertStmt", "DeleteStmt", "MergeStmt"]
 
 /**
  * `UPDATE pg_settings` проходить правилом подання в `set_config`, а ім'я
- * налаштування в `WHERE` надійно не перевірити (спека прав §5.3), тож забороняється
- * будь-який запис у відношення, незалежно від умови. Читання дозволене.
+ * налаштування в `WHERE` надійно не перевірити
+ * (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»),
+ * тож забороняється будь-який запис у відношення, незалежно від умови. Читання
+ * дозволене.
  */
 function settingsTableWrite(node: Record<string, unknown>): boolean {
   return DML_STATEMENTS.some((key) =>
@@ -153,11 +157,11 @@ export function isBuiltinSetConfig(
 }
 
 /**
- * Що потрібно, щоб судити виклик функції як виконання тексту SQL (спека прав
- * §5.3): позитивний перелік замість денайліста провайдера. Функція схеми
- * провайдера, якої немає в переліку, може виконувати текст (`dblink*`,
- * `cron.schedule`, `graphql.resolve`, будь-яка нова), тож судиться вона саме
- * так, а не навпаки.
+ * Що потрібно, щоб судити виклик функції як виконання тексту SQL
+ * (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»):
+ * позитивний перелік замість денайліста провайдера. Функція схеми провайдера,
+ * якої немає в переліку, може виконувати текст (`dblink*`, `cron.schedule`,
+ * `graphql.resolve`, будь-яка нова), тож судиться вона саме так, а не навпаки.
  */
 export interface ProviderCalls {
   /** Схеми провайдера (`PROVIDER_SCHEMAS`). */
@@ -176,8 +180,8 @@ export interface ProviderCalls {
   models: ReadonlySet<string>
   /**
    * Згенеровані функції схем застосунку: їх судить `sql.platform-function-call`
-   * (спека прав §5.3), тож друга діагностика була б шумом. Зі знімка — порожньо,
-   * коли його немає.
+   * (`docs/architecture/application-sql.md` «Виклики функцій платформи»), тож
+   * друга діагностика була б шумом. Зі знімка — порожньо, коли його немає.
    */
   generated: ReadonlySet<string>
   /** Функції сесії Supabase (`FOREIGN_SESSION_FUNCTIONS`). */
@@ -197,7 +201,8 @@ function isBuiltin(name: string): boolean {
  * процедури й агрегати моделі за `схема.ім'я`. Збіг з моделлю рятує лише в
  * схемі застосунку: функція моделі в схемі провайдера чи `pg_catalog` не
  * робить виклик безпечним, бо Postgres обирає перевантаження за аргументами і
- * дістане функцію розширення (спека прав §5.3).
+ * дістане функцію розширення (`docs/architecture/application-sql.md`
+ * «Виклики функцій платформи»).
  */
 export function modelCallNames(
   units: readonly VerbatimUnit[],
@@ -217,7 +222,10 @@ export function modelCallNames(
   )
 }
 
-/** Дані суддівства викликів провайдера (`schema.name`, спека прав §5.3). */
+/**
+ * Дані суддівства викликів провайдера (`schema.name`,
+ * `docs/architecture/application-sql.md` «`search_path` і динамічний текст»).
+ */
 export function providerCalls(
   units: readonly VerbatimUnit[],
   generated: ReadonlySet<string> = new Set()
@@ -246,7 +254,8 @@ export function providerCalls(
  * зокрема й однойменне з функцією моделі. З порожнім шляхом розв'язується лише `pg_catalog`.
  * Кваліфікований виклик, що не є вбудованою `pg_catalog`, функцією, процедурою
  * чи агрегатом моделі, згенерованою функцією, функцією платформи чи поіменною
- * функцією провайдера, — теж: це може бути функція розширення (спека прав §5.3).
+ * функцією провайдера, — теж: це може бути функція розширення
+ * (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»).
  */
 function sqlTextCall(
   parts: readonly { String?: { sval?: string } }[] | undefined,
@@ -286,7 +295,8 @@ function sqlTextCall(
 /**
  * Чи кличе дерево функцію, що виконує текст SQL, — те саме судження виклику,
  * що форма `dynamicText`. Тілу функції воно потрібне окремо: там такий виклик
- * — нелітеральний `EXECUTE`, помилка скрізь, борг включно (спека прав §5.3).
+ * — нелітеральний `EXECUTE`, помилка скрізь, борг включно
+ * (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»).
  */
 export function callsSqlText(
   value: unknown,
@@ -537,18 +547,18 @@ function optionWrites(
  * Чи змінює одиниця SQL застосунку захищене налаштування сесії: `simetra.*`
  * (контекст команди), claims запиту чи роль. Їх ставить лише платформа;
  * обробник підписки спрацьовує посеред оператора команди, і змінене ним
- * налаштування побачили б політики наступних рядків (спека прав §5.3).
- * Судиться кожна одиниця, а не лише функції: подання,
- * домен, політика чи опція `ALTER FUNCTION` виконують свій вираз у тій самій
- * сесії. Тіло `LANGUAGE sql` розбирається тут, тіло plpgsql — через вирази
- * його операторів; тіла інших мов і нелітеральний `EXECUTE` не розбираються:
- * їх відмовляє дозвільний перелік тіла (`sql.function-body-statement`,
- * спека прав §6.1). Форму `dynamicText` функції чи процедури теж судить перелік
- * (спека прав §5.3); тут вона лишається для одиниць без тіла.
- * Усі записи одиниці, а не перший: у борговому SQL `SET ROLE` перед
- * `set_config('simetra.…')` інакше сховав би помилку за попередженням
- * (спека прав §5.3). Порожній масив — записів немає. `calls` — дані суддівства
- * викликів провайдера (спека прав §5.3). `owner` — роль-власник функцій
+ * налаштування побачили б політики наступних рядків
+ * (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»).
+ * Судиться кожна одиниця, а не лише функції: подання, домен, політика чи опція
+ * `ALTER FUNCTION` виконують свій вираз у тій самій сесії. Тіло `LANGUAGE sql`
+ * розбирається тут, тіло plpgsql — через вирази його операторів; тіла інших мов
+ * і нелітеральний `EXECUTE` не розбираються: їх відмовляє дозвільний перелік
+ * тіла (`sql.function-body-statement`, `docs/architecture/application-sql.md`
+ * «Дозволені оператори тіла»). Форму `dynamicText` функції чи процедури теж
+ * судить перелік; тут вона лишається для одиниць без тіла. Усі записи одиниці,
+ * а не перший: у борговому SQL `SET ROLE` перед `set_config('simetra.…')`
+ * інакше сховав би помилку за попередженням. Порожній масив — записів немає.
+ * `calls` — дані суддівства викликів провайдера. `owner` — роль-власник функцій
  * застосунку, якщо відома.
  */
 export function commandContextWrite(
@@ -626,7 +636,8 @@ function plpgsqlWrites(sql: string, ctx: WriteContext): CommandContextHit[] {
   // Літеральний `EXECUTE '…'` — звичайний SQL, лише записаний рядком: його
   // розбираємо й судимо усіма формами. Нелітеральний текст перевірка дерев
   // не бачить: його відмовляє дозвільний перелік тіла скрізь, борг теж
-  // (`sql.function-body-statement`, спека прав §6.1).
+  // (`sql.function-body-statement`, `docs/architecture/application-sql.md`
+  // «`search_path` і динамічний текст»).
   for (const statement of body.fn.statements) {
     for (const e of statement.expressions) {
       if (e.role !== "dynamic") continue

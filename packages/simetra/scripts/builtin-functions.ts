@@ -1,8 +1,9 @@
 /**
- * Генерує дозвільний перелік вбудованих функцій для судження голів (спека прав §5.3):
- * імена `pg_catalog` з initdb без класів `BUILTIN_EXCLUSIONS`. Позитивний
- * перелік скінченний: нова вбудована нового мажора Postgres не стає
- * дозволеною, доки перелік не перегенерують і diff не переглянуть.
+ * Генерує дозвільний перелік вбудованих функцій для судження голів
+ * (`docs/architecture/application-sql.md` «Голови»): імена `pg_catalog` з
+ * initdb без класів `BUILTIN_EXCLUSIONS`. Позитивний перелік скінченний: нова
+ * вбудована нового мажора Postgres не стає дозволеною, доки перелік не
+ * перегенерують і diff не переглянуть.
  *
  * Запуск над локальним стеком `postgres` (`pnpm db:pg:start`):
  *   pnpm --filter simetra builtin-functions
@@ -12,7 +13,8 @@
  *
  * Тим самим запуском пише перелік імен типів `pg_catalog`
  * (`pg-catalog-types.ts`): тимчасова таблиця тіла з таким ім'ям затіняла б
- * тип до кінця транзакції (спека прав §6.1).
+ * тип до кінця транзакції (`docs/architecture/application-sql.md`
+ * «Дозволені оператори тіла»).
  */
 import { writeFileSync } from "node:fs"
 import pg from "pg"
@@ -65,7 +67,8 @@ try {
 
 /**
  * Імена вбудованих функцій \`pg_catalog\`, які може кликати SQL голови
- * (спека прав §5.3): решта вбудованих — поза дозвільною межею.
+ * (\`docs/architecture/application-sql.md\` «Голови»): решта вбудованих — поза
+ * дозвільною межею.
  */
 export const BUILTIN_FUNCTIONS: readonly string[] = [
 ${names.map((name) => `  ${JSON.stringify(name)},`).join("\n")}
@@ -99,7 +102,7 @@ ${regclass.map((name) => `  ${JSON.stringify(name)},`).join("\n")}
  * Імена типів схеми \`pg_catalog\`. Тимчасова таблиця тіла функції з таким
  * ім'ям створює однойменний тип у \`pg_temp\`, який Postgres шукає раніше за
  * \`pg_catalog\`, тож до кінця транзакції він затіняв би вбудований тип
- * (спека прав §6.1).
+ * (\`docs/architecture/application-sql.md\` «Дозволені оператори тіла»).
  */
 export const PG_CATALOG_TYPES: readonly string[] = [
 ${types.rows.map((row) => `  ${JSON.stringify(row.name)},`).join("\n")}

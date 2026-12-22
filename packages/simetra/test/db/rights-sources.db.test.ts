@@ -51,15 +51,20 @@ import {
 } from "./rights-seed"
 
 /**
- * Прийняті джерела прав на справжньому Postgres (спека прав §4.7): що функції прав повертають під роллю `authenticated` для живих
- * рядків прийнятих таблиць (зокрема поліморфної таблиці призначень і таблиці
- * ролей), що пропускають політики читання, що regex і приведення `sub` без
- * «Користувачів» не кидають, і що читання власника й даних цілі планом
- * працює на справжньому каталозі — компілятор бачить лише текст. Одне
- * розгортання на опис; засів — у `beforeAll`, кейси лише читають.
+ * Прийняті джерела прав на справжньому Postgres (`docs/architecture/rights.md`
+ * «Джерела членства й призначень»): що функції прав повертають під роллю
+ * `authenticated` для живих рядків прийнятих таблиць (зокрема поліморфної
+ * таблиці призначень і таблиці ролей), що пропускають політики читання, що
+ * regex і приведення `sub` без «Користувачів» не кидають, і що читання власника
+ * й даних цілі планом працює на справжньому каталозі — компілятор бачить лише
+ * текст. Одне розгортання на опис; засів — у `beforeAll`, кейси лише читають.
  */
 
-/** Модель проєкту з компіляції; попередження — лише межа джерел (спека прав §4.7). */
+/**
+ * Модель проєкту з компіляції; попередження — лише межа джерел
+ * (`docs/architecture/rights-administration.md`
+ * «Прийняті джерела: що запобіжник не бачить»).
+ */
 async function sourcesModel(
   files: ReadonlyMap<string, string>
 ): Promise<CompiledModel> {
@@ -168,7 +173,8 @@ function seeder(client: pg.Client, ids: Seed) {
  * проєкти P1 і P2 в A, задача P1, рядки `RoleGrant` і `GlobalGrant`
  * (рядки `lead` учасників u10@A і u11@A — з `is_active` `false` і `NULL`),
  * призначення довідника `org` з учасником u7 і учасник `team` u6 з id
- * неактивного u2@A у команді з id A (спека прав §5.1).
+ * неактивного u2@A у команді з id A (`docs/architecture/rights.md`
+ * «Функції прав»).
  */
 async function seedAdopted(client: pg.Client): Promise<Seed> {
   const ids: Seed = {}
@@ -350,9 +356,9 @@ describe("adopted sources", () => {
 
   afterAll(() => tx.close())
 
-  // Спека прав §5.4: рядки джерел (`storage = 'source'`, скоуп з моїх скоупів,
-  // контейнер) поруч із рядками довідника — замикання після переписування
-  // дає рівно рядки тіла до нього.
+  // Рядки джерел (`storage = 'source'`, скоуп з моїх скоупів, контейнер) поруч
+  // із рядками довідника — замикання після переписування
+  // дає рівно рядки тіла до нього (`docs/architecture/rights.md` «Складання»).
   it("closure-equivalence: the rows of the closure before the rewrite", async () => {
     const client = tx.client()
     await client.query("SAVEPOINT closure_oracle")
@@ -386,8 +392,9 @@ describe("adopted sources", () => {
     await runChecks(tx.client(), ids, () => [["u1", MINE, leadRows]])
   })
 
-  // Спека прав §4.7: `subject` довідника `org` посилається на прийняте членство, тож
-  // FK тримає і тенант учасника, і видалення учасника з призначенням
+  // `subject` довідника `org` посилається на прийняте членство, тож FK тримає і
+  // тенант учасника, і видалення учасника з призначенням
+  // (`docs/architecture/rights.md` «Джерела членства й призначень»)
   it("source-subject", async () => {
     const client = tx.client()
     await runChecks(client, ids, () => [["u7", hasRight("read", "task"), true]])
@@ -715,9 +722,10 @@ describe("without users", () => {
     runChecks(tx.client(), ids, checks)
   )
 
-  // Ключі — з тим самим з'єднанням і умовами, що функції прав (спека прав §4.7):
-  // `zzz` відсікає `where` ролі, а `lead` рядка колізії і `member` рядка `poly-other-level`
-  // — ключі іншого рівня в джерелі над спільною таблицею
+  // Ключі — з тим самим з'єднанням і умовами, що функції прав
+  // (`docs/architecture/rights.md` «Джерела членства й призначень»): `zzz`
+  // відсікає `where` ролі, а `lead` рядка колізії і `member` рядка
+  // `poly-other-level` — ключі іншого рівня в джерелі над спільною таблицею
   it("poly-plan-keys", async () => {
     const facts = await sourceFacts(
       tx.client(),

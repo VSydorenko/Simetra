@@ -542,7 +542,8 @@ describe("stage 5: scope set functions", () => {
     expect(result.diagnostics[0]!.params?.reason).toBe(reason)
   })
 
-  // Тіло оболонку не порушує: його судить суддя голів (спека прав §5.3), без дубля
+  // Тіло оболонку не порушує: його судить суддя голів
+  // (`docs/architecture/application-sql.md` «Голови»), без дубля
   // `scope.set-function-signature`.
   it.each([
     [
@@ -814,7 +815,8 @@ describe("stage 5: bare current user in a policy", () => {
 
   it("a quoted name in another case is another function", async () => {
     // Чужа функція — не поточний користувач: її відмовляє дозвільний
-    // перелік виразів (спека прав §5.3), а не правило голого виклику.
+    // перелік виразів (`docs/architecture/application-sql.md`
+    // «Виклики функцій платформи»), а не правило голого виклику.
     const result = await policy(
       'CREATE POLICY p ON public.t USING (owner_id = "Simetra".current_user_id());'
     )

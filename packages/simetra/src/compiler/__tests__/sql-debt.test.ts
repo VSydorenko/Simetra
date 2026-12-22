@@ -76,7 +76,8 @@ describe("debt ratchet: sql-debt.json", () => {
   it("moving a trigger from a kind module to a shared file does not make it acceptable", async () => {
     // У модулі виду тригер — заборонений клас; перенесений у спільний `sql/`
     // він не стає ні прийнятним, ні боргом: тригер на таблиці виду —
-    // помилка в будь-якому файлі (спека прав §6.1).
+    // помилка в будь-якому файлі (`docs/architecture/application-sql.md`
+    // «Шляхи запису»).
     const inModule = await diagnostics({
       [SALE_SQL]: TRIGGER.replace("public.t", "public.sale"),
       [SHARED_SQL]: HANDLER,
@@ -112,9 +113,10 @@ describe("debt ratchet: sql-debt.json", () => {
 
   it("a view that writes a kind table is never debt, listed or not", async () => {
     // Подання без `security_invoker` над таблицею виду — шлях запису
-    // (спека прав §6.1, форма `view`): помилка в будь-якому файлі, тож запис у
-    // переліку застарілий, а неперелічене не дає `sql.debt-grows`.
-    // Роль API пише крізь нього за явним грантом (Р-980-3).
+    // (`docs/architecture/application-sql.md` «Шляхи запису», форма `view`):
+    // помилка в будь-якому файлі, тож запис у переліку застарілий, а
+    // неперелічене не дає `sql.debt-grows`. Роль API пише крізь нього за явним
+    // грантом (Р-980-3).
     const view =
       "CREATE VIEW public.v AS SELECT id FROM public.sale;\nGRANT UPDATE ON public.v TO authenticated;"
     const grant = "grant:grant:table:public.v:authenticated:update"

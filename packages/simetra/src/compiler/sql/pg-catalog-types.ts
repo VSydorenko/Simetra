@@ -5,7 +5,7 @@
  * Імена типів схеми `pg_catalog`. Тимчасова таблиця тіла функції з таким
  * ім'ям створює однойменний тип у `pg_temp`, який Postgres шукає раніше за
  * `pg_catalog`, тож до кінця транзакції він затіняв би вбудований тип
- * (спека прав §6.1).
+ * (`docs/architecture/application-sql.md` «Дозволені оператори тіла»).
  */
 export const PG_CATALOG_TYPES: readonly string[] = [
   "_aclitem",

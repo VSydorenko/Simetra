@@ -77,7 +77,8 @@ function fullLog({
 
 /**
  * Цілі FK: ключ довідника й не-ключова колонка прийнятої таблиці (FK на
- * таблицю виду веде лише на ключ, спека прав §4.7).
+ * таблицю виду веде лише на ключ, `docs/architecture/rights.md`
+ * «Обсяг: власність, контейнер, вимір»).
  */
 function targets(skuName = "sku") {
   return {
@@ -401,8 +402,10 @@ describe("stage 2: custom table column names", () => {
   })
 
   it("fk target columns of a kind are a form error, not unknown columns", async () => {
-    // Ціль-вид називає ключ (спека прав §4.7): колонки на ній стадія 2 не резолвить,
-    // тож і ключ, і реквізит, і невідоме ім'я дають одну помилку форми.
+    // Ціль-вид називає ключ (`docs/architecture/rights.md`
+    // «Обсяг: власність, контейнер, вимір»): колонки на ній стадія 2 не
+    // резолвить, тож і ключ, і реквізит, і невідоме ім'я дають одну помилку
+    // форми.
     const result = await compileWith({
       "catalogs/Currency/Currency.meta.json": catalog("Currency", {
         attributes: [attribute("isoCode", { physicalName: "iso_code" })],
@@ -429,7 +432,7 @@ describe("stage 2: custom table column names", () => {
   })
 })
 
-describe("fk target key of a kind (спека прав §4.7)", () => {
+describe("fk target key of a kind", () => {
   // Ключ цілі резолвиться за походженням колонок таблиці виду, тож фізичний
   // FK однаковий в обох стилях імен і веде на ключ, який ціль справді має.
   it.each([

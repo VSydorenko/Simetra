@@ -446,7 +446,8 @@ describe("callers of a declared SECURITY DEFINER function", () => {
       expected: [at("sql.declaration-check-missing")],
     },
     {
-      // Роль команд діє від імені користувача (спека прав §5.2).
+      // Роль команд діє від імені користувача (`docs/architecture/rights.md`
+      // «Політики читання»).
       name: "command without check is check-missing",
       callers: ["command"],
       expected: [at("sql.declaration-check-missing")],

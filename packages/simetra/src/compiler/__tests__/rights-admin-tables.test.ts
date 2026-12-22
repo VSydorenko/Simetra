@@ -196,8 +196,7 @@ describe("rights administration storage", () => {
           ],
         })
       }
-      // Індекси знімка (спека прав §7): рядки факту — за xid і ключем
-      // точкового читання.
+      // Індекси знімка: рядки факту — за xid і ключем точкового читання.
       const indexes: Record<string, string[][]> = {
         rights_tx_header: [],
         rights_tx_typed: [["xid"], ["xid", "assignment"]],

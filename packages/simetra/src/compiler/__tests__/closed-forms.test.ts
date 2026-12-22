@@ -105,7 +105,7 @@ describe("kind module: closed forms only", () => {
   })
 
   // Оболонку судить ранній блок, а тіло — суддя голів: функція модуля виду
-  // — функція-запит (спека прав §5.3).
+  // — функція-запит (`docs/architecture/application-sql.md` «Голови»).
   it("a function in the closed shell is judged as a query function", async () => {
     const heads = async (files: Record<string, string>) =>
       (await diagnostics(files)).map((d) => [d.code, d.params?.construct])
@@ -201,7 +201,8 @@ describe("kind module: closed forms only", () => {
     })
 
     // Тригерна функція, яку жодна підписка не називає обробником, — теж
-    // функція-запит (спека прав §5.3): оболонку вона проходить, тіло — ні.
+    // функція-запит (`docs/architecture/application-sql.md` «Голови»): оболонку
+    // вона проходить, тіло — ні.
     it("passes static plpgsql to the head judge", async () => {
       expect(
         (
@@ -287,9 +288,11 @@ describe("kind module: closed forms only", () => {
       ])
     })
 
-    // Claims запиту й роль захищені нарівні з контекстом (спека прав §5.3): claims
-    // визначають користувача в політиках запису, а зміна ролі виходить з ролі
-    // команд. Стара форма claims — `request.jwt.claim.<ключ>`.
+    // Claims запиту й роль захищені нарівні з контекстом
+    // (`docs/architecture/application-sql.md`
+    // «`search_path` і динамічний текст»): claims визначають користувача в
+    // політиках запису, а зміна ролі виходить з ролі команд. Стара форма claims
+    // — `request.jwt.claim.<ключ>`.
     const CLAIMS = SESSION_CLAIMS_SETTING
     const LEGACY_CLAIM = `${CLAIMS.replace(/s$/, "")}.sub`
     it.each([
@@ -350,7 +353,8 @@ describe("kind module: closed forms only", () => {
     })
 
     // Допоміжна функція спільного `sql/`-файлу (не обробник, не модуль виду):
-    // її може викликати функція закритого модуля чи обробник (спека прав §5.3).
+    // її може викликати функція закритого модуля чи обробник
+    // (`docs/architecture/application-sql.md` «Голови»).
     const SHARED_SQL = "sql/public/helpers.sql"
     const sharedWrites = async (sql: string) =>
       (await diagnostics({ [SHARED_SQL]: sql }))
@@ -397,11 +401,13 @@ describe("kind module: closed forms only", () => {
       ])
     })
 
-    // Кожна одиниця спільного файлу, а не лише функції (спека прав §5.3). Борг
-    // фікстури прийнято (`acceptDebt`): `ALTER FUNCTION` у спільному файлі —
-    // борг, і без прийняття його й так відхилив би ратчет. Борг пише
-    // `simetra.*` з помилкою, решту захищених — з попередженням (спека прав §5.3);
-    // функція в закритій оболонці боргом не є, тож її запис — помилка.
+    // Кожна одиниця спільного файлу, а не лише функції. Борг фікстури прийнято
+    // (`acceptDebt`): `ALTER FUNCTION` у спільному файлі — борг, і без
+    // прийняття його й так відхилив би ратчет. Борг пише `simetra.*` з
+    // помилкою, решту захищених — з попередженням
+    // (`docs/architecture/application-sql.md`
+    // «`search_path` і динамічний текст»); функція в закритій оболонці боргом
+    // не є, тож її запис — помилка.
     const REFUSED = "sql.command-context-write"
     const WARNED = "sql.debt-session-write"
     const HELPER = `CREATE FUNCTION public.helper() RETURNS int LANGUAGE sql STABLE AS $$ select 1 $$;`
@@ -465,7 +471,8 @@ describe("kind module: closed forms only", () => {
       expect(await sharedWrites(sql)).toEqual([[code, SHARED_SQL, form]])
     })
 
-    // Складові агрегату судить дозвільний перелік виразів (спека прав §5.3):
+    // Складові агрегату судить дозвільний перелік виразів
+    // (`docs/architecture/application-sql.md` «Виклики функцій платформи»):
     // боргова одиниця-агрегат дає помилку, а не попередження боргу.
     it.each([
       ["set_config", "pg_catalog.set_config"],
@@ -499,7 +506,9 @@ describe("kind module: closed forms only", () => {
       ),
       plpgsqlBody("PERFORM set_config('app.x', '1', true);"),
       // Нелітеральний `EXECUTE` — не запис сесії: його відмовляє дозвільний
-      // перелік тіла (`sql.function-body-statement`, спека прав §6.1).
+      // перелік тіла (`sql.function-body-statement`,
+      // `docs/architecture/application-sql.md` «`search_path` і динамічний
+      // текст»).
       plpgsqlBody("EXECUTE v_sql;"),
       plpgsqlBody("EXECUTE format('delete from app.%I', v_table);"),
       plpgsqlBody("EXECUTE 'select 1';"),
@@ -513,12 +522,13 @@ describe("kind module: closed forms only", () => {
       ])
     })
 
-    // Борговий SQL (спека прав §5.3): платформний префікс і форми, що
-    // зачіпають його неминуче, — помилка; решта захищених — попередження,
-    // доки одиниця — борг (`debtPredicate`), однаково в модулі прийнятої
-    // таблиці й у спільному `sql/`-файлі. Боргова форма фікстури — функція без
-    // явної волатильності (так її віддає introspect для `VOLATILE`): у
-    // закритій оболонці вона боргом не була б.
+    // Борговий SQL (`docs/architecture/application-sql.md`
+    // «`search_path` і динамічний текст»): платформний префікс і форми, що
+    // зачіпають його неминуче, — помилка; решта захищених — попередження, доки
+    // одиниця — борг (`debtPredicate`), однаково в модулі прийнятої таблиці й у
+    // спільному `sql/`-файлі. Боргова форма фікстури — функція без явної
+    // волатильності (так її віддає introspect для `VOLATILE`): у закритій
+    // оболонці вона боргом не була б.
     const PLATFORM = `${PLATFORM_SETTING_PREFIX}rights_maintenance`
     const ERROR = "sql.command-context-write"
     const WARNING = "sql.debt-session-write"
@@ -638,12 +648,14 @@ describe("kind module: closed forms only", () => {
       })
     })
 
-    // Функція, що виконує текст SQL, змінює сесію невідомою формою (спека прав §5.3).
-    // У тілі функції це нелітеральний `EXECUTE`: помилка переліку тіла
-    // скрізь, борг включно, без другої діагностики запису сесії (спека прав §5.3).
-    // Боргова форма — без явної волатильності, закрита — `STABLE`. У
-    // поданні виклик судить дозвільний перелік виразів (спека прав §5.3): помилка,
-    // без другої діагностики запису сесії.
+    // Функція, що виконує текст SQL, змінює сесію невідомою формою
+    // (`docs/architecture/application-sql.md`
+    // «`search_path` і динамічний текст»). У тілі функції це нелітеральний
+    // `EXECUTE`: помилка переліку тіла скрізь, борг включно, без другої
+    // діагностики запису сесії. Боргова форма — без явної волатильності,
+    // закрита — `STABLE`. У поданні виклик судить дозвільний перелік виразів
+    // (`docs/architecture/application-sql.md` «Виклики функцій платформи»):
+    // помилка, без другої діагностики запису сесії.
     const closedShell = (body: string) => shell("LANGUAGE sql STABLE", body)
     const debtShell = (body: string) => shell("LANGUAGE sql", body)
     const bodyStatements = (found: readonly Diagnostic[]) =>
@@ -678,9 +690,10 @@ describe("kind module: closed forms only", () => {
       ).toHaveLength(1)
     })
 
-    // `DEFAULT` домену — одиниця-вираз (спека прав §5.3): позитивний перелік,
-    // помилка скрізь, борг включно, без попередження боргу. `CHECK` домену
-    // судить правило голів і запис сесії (випадок вище).
+    // `DEFAULT` домену — одиниця-вираз (`docs/architecture/application-sql.md`
+    // «Виклики функцій платформи»): позитивний перелік, помилка скрізь, борг
+    // включно, без попередження боргу. `CHECK` домену судить правило голів і
+    // запис сесії (випадок вище).
     it.each([
       ["extensions.unknown_exec('x')", ["extensions.unknown_exec"]],
       ["cron.schedule('j', '* * * * *', 'SELECT 1')", ["cron.schedule"]],
@@ -708,7 +721,9 @@ describe("kind module: closed forms only", () => {
     })
 
     // `replica` вимикає тригери платформи, у сесії пулу — і для чужих команд
-    // (спека прав §5.3): налаштування платформи, тож і в боргу помилка.
+    // (`docs/architecture/application-sql.md`
+    // «`search_path` і динамічний текст»): налаштування платформи, тож і в
+    // боргу помилка.
     it("SET session_replication_role in debt is an error", async () => {
       expect(
         sessionWrites(
@@ -807,9 +822,10 @@ describe("kind module: closed forms only", () => {
     })
 
     it("a debt function called by closed code is a head error, its own write a warning", async () => {
-      // Функція модуля виду кличе лише функції-запити (спека прав §5.3): боргова
-      // ланка на plpgsql — помилка голови; попередження боргу лишається на
-      // самій одиниці.
+      // Функція модуля виду кличе лише функції-запити
+      // (`docs/architecture/application-sql.md` «Голови»): боргова ланка на
+      // plpgsql — помилка голови; попередження боргу лишається на самій
+      // одиниці.
       const found = await diagnostics({
         [SALE_SQL]: shell(
           "LANGUAGE sql STABLE SET search_path = ''",
@@ -945,7 +961,7 @@ describe("kind module: closed forms only", () => {
   })
 })
 
-describe("extensions of application SQL (спека прав §5.3)", () => {
+describe("extensions of application SQL", () => {
   // Розширення поза схемами провайдера ставить свої функції в схему
   // застосунку: помилка скрізь, борг включно (Postgres обирає перевантаження
   // за аргументами, тож збіг імені з функцією моделі виклик не рятує).

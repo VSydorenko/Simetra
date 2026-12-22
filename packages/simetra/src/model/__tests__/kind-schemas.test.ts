@@ -876,7 +876,9 @@ describe("publicRead", () => {
 
   it("the protected session settings cover the command context and the claims", () => {
     // Перевірка SQL застосунку судить за переліком: налаштування платформи
-    // поза ним стало б дірою межі довіри (спека прав §5.3).
+    // поза ним стало б дірою межі довіри
+    // (`docs/architecture/application-sql.md` «`search_path` і динамічний
+    // текст»).
     for (const setting of [
       COMMAND_SETTING,
       NUMBER_PREFIX_SETTING,

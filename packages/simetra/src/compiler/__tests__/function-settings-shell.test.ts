@@ -106,7 +106,8 @@ describe("sql.function-settings-shell", () => {
       layers: [dimensionFunction()],
       expected: [shell(SHARED, "public.region_link", "search_path")],
     },
-    // Ланки голів (`headLinks`, спека прав §5.3) — судимі функції: окремий `ALTER`
+    // Ланки голів (`headLinks`, `docs/architecture/application-sql.md`
+    // «`search_path` і динамічний текст») — судимі функції: окремий `ALTER`
     // підмінив би claims чи шлях ланки повз судження голови.
     {
       name: "a link of a scope set function given request claims",
@@ -258,7 +259,8 @@ describe("sql.function-settings-shell on a declared function", () => {
 describe("sql.function-settings-shell on a function the application did not create", () => {
   // Форму згенерованої функції, функції платформи й функції провайдера тримає
   // платформа чи провайдер: `ALTER FUNCTION` на таку ціль — помилка в будь-якому
-  // файлі, борг включно (спека прав §6.1).
+  // файлі, борг включно (`docs/architecture/application-sql.md` «`search_path`
+  // і динамічний текст»).
   const notModel = (function_: string, setting: string) => ({
     code: "sql.function-settings-shell",
     file: SHARED,

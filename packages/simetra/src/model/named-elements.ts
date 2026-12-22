@@ -108,7 +108,8 @@ export const ASSIGNED_ONCE: readonly AssignedOnceField[] = [
         : undefined,
   },
   { on: "element", field: "physicalName" },
-  // Рівень ролі (Рх20): запис діє для кожного об'єкта, що має поле.
+  // Рівень ролі (`docs/architecture/rights.md` «Рівні призначення»): запис діє
+  // для кожного об'єкта, що має поле.
   { on: "object", field: "assignedOn", effective: effectiveAssignedOn },
   // Основна мова даних (Р-B2-6): зміна й видалення — відмова, поява — ні.
   { on: "project", field: "primaryDataLanguage" },

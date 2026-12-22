@@ -111,8 +111,9 @@ async function signalsOf(
         SESSION_CLAIMS_SETTING,
         JSON.stringify(command.claims)
       )
-      // Команда пише свій кореневий рядок (спека прав §4.6): контекст —
-      // `administerRights` над об'єктом рядка з його id.
+      // Команда пише свій кореневий рядок (`docs/architecture/rights.md`
+      // «Політики запису й ядро команди»): контекст — `administerRights` над
+      // об'єктом рядка з його id.
       await setLocalSetting(
         client,
         COMMAND_SETTING,

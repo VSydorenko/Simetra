@@ -37,7 +37,10 @@ import { SERVICE_USERS_TABLE, serviceKindsSql } from "./service-users"
 
 const q = quoteIdent
 
-/** Черга перевірок прав на `COMMIT` (спека прав §7). */
+/**
+ * Черга перевірок прав на `COMMIT`
+ * (`docs/architecture/rights-administration.md` «Запобіжники на COMMIT»).
+ */
 const PENDING_TABLE = {
   schema: PLATFORM_SCHEMA,
   name: "rights_tx_pending",

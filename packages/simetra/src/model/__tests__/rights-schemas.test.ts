@@ -473,7 +473,8 @@ describe("rights sets and roles", () => {
       }),
       ok: true,
     },
-    // `deny` віднімає з архетипу ролі, тож наборові він не належить (спека прав §4.1).
+    // `deny` віднімає з архетипу ролі, тож наборові він не належить
+    // (`docs/architecture/rights.md` «Набори, ролі, дельта»).
     {
       case: "a set that denies",
       schema: rightsSetSchema,
@@ -522,14 +523,15 @@ describe("rights sets and roles", () => {
       ok: true,
     },
     // Кастомна дія в різних об'єктах — різні UUID: селектор бере лише слово
-    // словника (спека прав §4.1).
+    // словника (`docs/architecture/rights.md` «Набори, ролі, дельта»).
     {
       case: "objects with a custom action",
       schema: objectSelectorSchema,
       input: { withAction: "reassign" },
       ok: false,
     },
-    // «Кожен дійсний користувач» — рівень лише ролі, не джерела (спека прав Рх7).
+    // «Кожен дійсний користувач» — рівень лише ролі, не джерела
+    // (`docs/architecture/rights.md` «Рівні призначення»).
     {
       case: "a source of every user",
       schema: assignmentSourceSchema,

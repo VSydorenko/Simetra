@@ -25,9 +25,9 @@ const platform = (name: string): QualifiedName => ({
 })
 
 /**
- * Імена функцій контексту команди (спека прав §5.3): одне місце для
- * генератора, політик запису, тригера ефектів і тестів. `parsed` —
- * приватний розбір, решта — поверхні над ним.
+ * Імена функцій контексту команди (`docs/architecture/rights.md` «Політики
+ * запису й ядро команди»): одне місце для генератора, політик запису, тригера
+ * ефектів і тестів. `parsed` — приватний розбір, решта — поверхні над ним.
  */
 export const COMMAND_FUNCTIONS = {
   parsed: platform("command_parsed"),
@@ -57,11 +57,12 @@ function actionPairs(rights: Contract["rights"]): [string, string][] {
 }
 
 /**
- * Генератор `command` (спека прав §5.3): розбір налаштування `COMMAND_SETTING` один,
- * три поверхні лише кличуть його — розсинхрону формату між ними немає.
- * `LANGUAGE plpgsql STABLE SECURITY INVOKER`: розбір не потребує прав на
- * дані, а `EXECUTE` має лише роль команд. Тіла plpgsql граф не читає, тож
- * кожна поверхня називає розбір явним ребром `requires`.
+ * Генератор `command` (`docs/architecture/rights.md` «Політики запису й ядро
+ * команди»): розбір налаштування `COMMAND_SETTING` один, три поверхні лише
+ * кличуть його — розсинхрону формату між ними немає.
+ * `LANGUAGE plpgsql STABLE SECURITY INVOKER`: розбір не потребує прав на дані,
+ * а `EXECUTE` має лише роль команд. Тіла plpgsql граф не читає, тож кожна
+ * поверхня називає розбір явним ребром `requires`.
  */
 export function buildCommandUnits(
   contracts: Contract,

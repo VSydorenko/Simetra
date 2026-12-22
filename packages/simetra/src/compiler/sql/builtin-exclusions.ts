@@ -3,8 +3,9 @@
 
 /**
  * Клас вбудованих функцій `pg_catalog`, яких немає в дозвільному переліку
- * `BUILTIN_FUNCTIONS` (спека прав §5.3): точні імена й префікси імен. Виключається
- * ціле ім'я: перевантаження компілятор не розрізняє.
+ * `BUILTIN_FUNCTIONS` (`docs/architecture/application-sql.md` «Голови»): точні
+ * імена й префікси імен. Виключається ціле ім'я: перевантаження компілятор не
+ * розрізняє.
  */
 export interface BuiltinExclusion {
   reason: string
@@ -19,7 +20,8 @@ export interface BuiltinExclusion {
    * Виклик лишає чи читає стан сесії, що переживає транзакцію (сесійний
    * замок, зерно `random()`, останнє значення послідовності): у сесії пулу
    * його успадкує наступна команда, тож такий клас поза переліком і тіла
-   * функції, не лише голови (спека прав §6.1).
+   * функції, не лише голови (`docs/architecture/application-sql.md`
+   * «Дозволені оператори тіла»).
    */
   outlivesTransaction?: true
   /**
@@ -42,8 +44,9 @@ WHERE pronamespace = 'pg_catalog'::regnamespace AND oid < 16384
 GROUP BY proname`
 
 // Текст, який функція виконає, статично не відомий, тож її виклик —
-// зміна сесії невідомою формою (`dynamicText`, спека прав §5.3), а в голові —
-// виконання довільного SQL повз судження її тіла.
+// зміна сесії невідомою формою (`dynamicText`,
+// `docs/architecture/application-sql.md` «`search_path` і динамічний текст»), а
+// в голові — виконання довільного SQL повз судження її тіла.
 const SQL_TEXT: BuiltinExclusion = {
   reason: "executes SQL text",
   names: ["ts_stat", "ts_rewrite"],
@@ -58,8 +61,10 @@ const SQL_TEXT: BuiltinExclusion = {
 
 export const BUILTIN_EXCLUSIONS: readonly BuiltinExclusion[] = [
   SQL_TEXT,
-  // Налаштування сесії ставить лише платформа (спека прав §5.3): `set_config`
-  // голови підмінив би контекст команди чи claims посеред оператора.
+  // Налаштування сесії ставить лише платформа
+  // (`docs/architecture/application-sql.md`
+  // «`search_path` і динамічний текст»): `set_config` голови підмінив би
+  // контекст команди чи claims посеред оператора.
   { reason: "writes a session setting", names: ["set_config"], prefixes: [] },
   // Сесійний замок переживає транзакцію в сесії пулу й тримає чужі команди;
   // транзакційні (`pg_advisory_xact_lock*`) знімаються разом із командою.
@@ -251,7 +256,8 @@ export function excludedBuiltin(
 
 /**
  * Чи лишає вбудована функція з цим ім'ям стан сесії, що переживає транзакцію
- * (клас з `outlivesTransaction`, спека прав §6.1).
+ * (клас з `outlivesTransaction`, `docs/architecture/application-sql.md`
+ * «Дозволені оператори тіла»).
  */
 export function outlivesTransaction(name: string): boolean {
   return BUILTIN_EXCLUSIONS.some(
@@ -272,7 +278,10 @@ export function outlivesAdvice(
   )?.advice
 }
 
-/** Чи виконує вбудована функція з цим ім'ям текст SQL (спека прав §5.3). */
+/**
+ * Чи виконує вбудована функція з цим ім'ям текст SQL
+ * (`docs/architecture/application-sql.md` «`search_path` і динамічний текст»).
+ */
 export function executesSqlText(name: string): boolean {
   return matches(SQL_TEXT, name, new Set())
 }

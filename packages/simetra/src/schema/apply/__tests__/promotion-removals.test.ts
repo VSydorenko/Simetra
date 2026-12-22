@@ -2848,10 +2848,10 @@ describe("platformReplacements", () => {
         }
       )
 
-      // Тригери незмінності ключа (спека прав §7) платформні за іменем і функцією —
-      // прийнятий тригер з тим самим викликом ними не замінюється; тригер
-      // з тим самим іменем на чужу функцію — не платформний і заміною бути
-      // може
+      // Тригери незмінності ключа (`docs/architecture/rights-administration.md`
+      // «Ролі, дельти й рядки членства») платформні за іменем і функцією —
+      // прийнятий тригер з тим самим викликом ними не замінюється; тригер з тим
+      // самим іменем на чужу функцію — не платформний і заміною бути може
       it.each(["before", "after"] as const)(
         "the %s key trigger is platform only with the platform function",
         (which) => {
@@ -2909,7 +2909,8 @@ describe("platformReplacements", () => {
           origin: PhysicalColumn["origin"] = {}
         ): PhysicalColumn => ({ name, type, notNull: false, origin })
         // Бажана таблиця з копією носія власника: механіка й підписка без
-        // `whenChanged` на ній — з умовою змісту (спека прав §5.2)
+        // `whenChanged` на ній — з умовою змісту (`docs/architecture/rights.md`
+        // «Копії носіїв»)
         const COPIES: PhysicalTable = {
           schema: "app",
           name: "item",

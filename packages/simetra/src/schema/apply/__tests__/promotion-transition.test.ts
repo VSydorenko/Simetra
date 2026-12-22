@@ -561,7 +561,8 @@ describe("promotionTransition: unsupported promotions", () => {
 
   it("derives incoming delete semantics from the desired model", async () => {
     // Контакти лишаються `CustomTable`: їхній каскад на контрагента промоція
-    // переводить у `restrict` (спека прав §4.7), а T2 виводить це з обох знімків.
+    // переводить у `restrict` (`docs/architecture/rights.md` «Обсяг: власність,
+    // контейнер, вимір»), а T2 виводить це з обох знімків.
     const { before, after, record } = await promoted(
       promotionProject({ ...PARTS, contacts: true }),
       counterpartyMapping(NO_FILL)

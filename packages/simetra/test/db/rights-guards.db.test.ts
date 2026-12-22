@@ -97,7 +97,10 @@ const changed = (value: Result) => {
   expect((value as { rows: pg.QueryResultRow[] }).rows).toHaveLength(1)
 }
 const ZERO = "00000000-0000-0000-0000-000000000000"
-/** Відмова тригера ключа (спека прав §7): та сама форма, що в тригера ефектів. */
+/**
+ * Відмова тригера ключа (`docs/architecture/rights-administration.md`
+ * «Ролі, дельти й рядки членства»): та сама форма, що в тригера ефектів.
+ */
 const KEY_REFUSAL = {
   code: "42501",
   message: "command.forbidden",
@@ -106,7 +109,10 @@ const KEY_REFUSAL = {
 }
 const PENDING_ROWS =
   "SELECT count(*)::int AS n FROM simetra.rights_tx_pending WHERE xid = txid_current()"
-/** Знімок живе до кінця транзакції (спека прав §7): черга порожня, а заголовок прав лишається. */
+/**
+ * Знімок живе до кінця транзакції (`docs/architecture/rights-administration.md`
+ * «Знімок прав актора»): черга порожня, а заголовок прав лишається.
+ */
 const RIGHTS_HEADERS =
   "SELECT count(*)::int AS n FROM simetra.rights_tx_header WHERE xid = txid_current() AND fact = 'rights'"
 
@@ -126,8 +132,9 @@ describe("rights administration guards", () => {
     source.replace(/\{([^}]+)\}/g, (_, name: string) => `'${key(name)}'`)
   const claims = (user: string) => claimsFor("user", key(user))
   /**
-   * Команда пише лише свій кореневий рядок і його ТЧ (спека прав §4.6), тож корінь
-   * контексту — id рядка, а не скоуп; `after` завершує її відкладену
+   * Команда пише лише свій кореневий рядок і його ТЧ
+   * (`docs/architecture/rights.md` «Політики запису й ядро команди»), тож
+   * корінь контексту — id рядка, а не скоуп; `after` завершує її відкладену
    * перевірку в межах транзакції опису.
    */
   const command = (
@@ -494,9 +501,10 @@ describe("rights administration guards", () => {
     )
   })
 
-  // Спека прав §7: дельта поза доменом рівня архетипу мовчки не діє, тож
-  // COMMIT її відмовляє. Домен — дані функцій прав, а не форма рядка: чи
-  // з'єднується рядок з `rights_roles()` і `rights_domain()`, вирішує
+  // Дельта поза доменом рівня архетипу мовчки не діє, тож
+  // COMMIT її відмовляє (`docs/architecture/rights-administration.md`
+  // «Ролі, дельти й рядки членства»). Домен — дані функцій прав, а не форма
+  // рядка: чи з'єднується рядок з `rights_roles()` і `rights_domain()`, вирішує
   // Postgres над розгорнутими функціями.
   describe("a custom role delta stays in the domain of its level", () => {
     const deltaSql = (
@@ -902,10 +910,12 @@ describe("rights administration guards", () => {
       )
     ).toMatchObject({ code: "23505" })
   })
-  // Спека прав §7: самоприйняття рядка з призначеннями дає актору права без ключа
-  // `assignment`; їх судить ключ `actor`. Політики не-учаснику скоупу
-  // `update` на членстві не відкривають (права скоупу — лише в учасника, а в
-  // учасника самоприйняття спиняє UNIQUE), тож кейс іде від власника таблиць.
+  // Самоприйняття рядка з призначеннями дає актору права без ключа
+  // `assignment`; їх судить ключ `actor`
+  // (`docs/architecture/rights-administration.md`
+  // «Не більше, ніж маєш сам»). Політики не-учаснику скоупу `update` на
+  // членстві не відкривають (права скоупу — лише в учасника, а в учасника
+  // самоприйняття спиняє UNIQUE), тож кейс іде від власника таблиць.
   it.each([
     ["member-claim-assigned", "invite@A", "escalation"],
     ["member-claim-unassigned", "bareInvite@A", undefined],
@@ -965,8 +975,10 @@ describe("rights administration guards", () => {
         "UPDATE public.org_member SET id = CASE id WHEN {root@A} THEN {target@A}::uuid ELSE {root@A}::uuid END WHERE id IN ({root@A}, {target@A})"
       const usersSwap =
         "UPDATE public.users SET id = CASE id WHEN {root} THEN {target}::uuid ELSE {root}::uuid END WHERE id IN ({root}, {target})"
-      // Незмінність ключа — тригер ключа таблиці виду (спека прав §7), той самий
-      // для членства, «Користувачів» і будь-якого довідника чи документа.
+      // Незмінність ключа — тригер ключа таблиці виду
+      // (`docs/architecture/rights-administration.md`
+      // «Ролі, дельти й рядки членства»), той самий для членства,
+      // «Користувачів» і будь-якого довідника чи документа.
       expect(await owner(memberSwap, maintenance)).toEqual(KEY_REFUSAL)
       expect(await owner(usersSwap, maintenance)).toEqual(KEY_REFUSAL)
     }
@@ -1359,7 +1371,7 @@ describe("rights administration guards", () => {
     }
   })
 
-  describe("the maxHolders limit of a role (rights spec §7)", () => {
+  describe("the maxHolders limit of a role", () => {
     const MAX = "max-holders"
     type Row = [archetype: string, subject: string, container?: string]
     const value = (name: string | undefined) =>
@@ -1511,7 +1523,8 @@ describe("rights administration guards", () => {
     })
 
     // Носій з'являється й без вставки: зміна рядка, що робить його дієвим
-    // прямим рядком обмеженої ролі, ставить ключ так само (спека прав §7).
+    // прямим рядком обмеженої ролі, ставить ключ так само
+    // (`docs/architecture/rights-administration.md` «Носії»).
     it.each([
       [
         "unmarking",
@@ -1697,7 +1710,8 @@ describe("rights administration guards", () => {
 
     // Ключ — пара (роль, скоуп): роль понад межу (межу знижено в метаданих
     // чи відоме обмеження) блокує лише нових носіїв себе, а не прийняття
-    // члена без неї й не призначення іншої обмеженої ролі (спека прав §7).
+    // члена без неї й не призначення іншої обмеженої ролі
+    // (`docs/architecture/rights-administration.md` «Носії»).
     it("a role over its limit blocks only new holders of that role", async () => {
       const client = tx.client()
       const holder = (archetype: string, subject: string) =>
@@ -1973,9 +1987,9 @@ describe("maintenance only from the owner login", () => {
   }, 120_000)
 })
 
-// Спека прав §7, межа `maxHolders`: творець кореня сам межі не перевищує
-// (скоуп порожній, межа ≥ 1), а друге пряме призначення тієї самої ролі в
-// транзакції створення — так.
+// Межа `maxHolders` (`docs/architecture/rights-administration.md` «Носії»):
+// творець кореня сам межі не перевищує (скоуп порожній, межа ≥ 1), а друге
+// пряме призначення тієї самої ролі в транзакції створення — так.
 describe("the maxHolders limit of a root creator role", () => {
   const tx = describeTransaction()
   const ids: Seed = {}
@@ -2052,12 +2066,13 @@ describe("the maxHolders limit of a root creator role", () => {
   })
 })
 
-// Інваріант паралельних транзакцій межі `maxHolders` (спека прав §7): замок —
-// рядок версії прав скоупу, який тригер призначень і тригер членства беруть
-// першим кроком. Без нього друга транзакція не чекала б першої, а без
-// утвердження очікування послідовні COMMIT замка не доводять: відкладена
-// перевірка другої бачить закомічений рядок першої й без нього. Дві сесії
-// потребують закоміченої моделі — тегована база.
+// Інваріант паралельних транзакцій межі `maxHolders`
+// (`docs/architecture/rights-administration.md` «Носії»): замок — рядок версії
+// прав скоупу, який тригер призначень і тригер членства беруть першим кроком.
+// Без нього друга транзакція не чекала б першої, а без утвердження очікування
+// послідовні COMMIT замка не доводять: відкладена перевірка другої бачить
+// закомічений рядок першої й без нього. Дві сесії потребують закоміченої моделі
+// — тегована база.
 describe("the maxHolders limit under two sessions", () => {
   const db = taggedModelDatabase("max_holders")
   const ids: Seed = {}

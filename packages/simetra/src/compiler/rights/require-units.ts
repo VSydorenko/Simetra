@@ -69,7 +69,8 @@ const ROW = "r"
 
 /**
  * DML, який судить предикат дії. Кастомна дія змінює наявний рядок — як
- * `update` (спека прав §6.2); `create` — вставка.
+ * `update` (`docs/architecture/rights.md` «Словник дій і граф вимог»); `create`
+ * — вставка.
  */
 function dmlOf(action: string): PredicateDml {
   if (action === "read") return "select"
@@ -143,9 +144,10 @@ function rowBranch(
     )
   const where =
     read && opensPublishedRows(access)
-      ? // Умовний `publicRead` (спека прав §5.4): RLS — `<t>_public_read` OR
-        // (межа тенанта AND право `read`), бо межа пропускає опублікований
-        // рядок. Межа «Користувачів» діє, як і для будь-якого читання.
+      ? // Умовний `publicRead` (`docs/architecture/rights.md`
+        // «Політики читання»): RLS — `<t>_public_read` OR (межа тенанта AND
+        // право `read`), бо межа пропускає опублікований рядок. Межа
+        // «Користувачів» діє, як і для будь-якого читання.
         [
           row,
           ...(readBoundaries(access, visibleUsers).includes("users")

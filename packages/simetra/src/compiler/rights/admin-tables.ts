@@ -209,8 +209,9 @@ export function rightsAdminTables(
         [...asc("scope_kind_id", "scope"), desc("at"), desc("seq")],
       ]
     ),
-    // Знімок фактів актора (спека прав §7): заголовок факту окремо від рядків,
-    // бо серед рядків прав його шукали б перебором.
+    // Знімок фактів актора (`docs/architecture/rights-administration.md`
+    // «Знімок прав актора»): заголовок факту окремо від рядків, бо серед рядків
+    // прав його шукали б перебором.
     table(
       "rights_tx_header",
       "rightsTxHeader",

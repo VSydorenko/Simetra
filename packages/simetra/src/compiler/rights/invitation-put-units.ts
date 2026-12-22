@@ -40,7 +40,10 @@ export const INVITATION_PUT_FUNCTION = {
   name: "invitation_put",
 } as const satisfies QualifiedName
 
-/** Черга перевірок прав на `COMMIT` (спека прав §7). */
+/**
+ * Черга перевірок прав на `COMMIT`
+ * (`docs/architecture/rights-administration.md` «Запобіжники на COMMIT»).
+ */
 const PENDING_TABLE = {
   schema: PLATFORM_SCHEMA,
   name: "rights_tx_pending",

@@ -27,7 +27,7 @@
 
 **Спека.** [публічна частина](../specs/2026-11-25-public-app-part-design.md)
 §3 (рядок D1), §4 (рядки з власником D1), §5.1, §6, §7 OQ-2, §8.
-ADR-0119, ADR-0118, ADR-0102. [права](../specs/2026-10-17-rights-design.md)
+ADR-0119, ADR-0118, ADR-0102. права `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md`
 §5.1 (пояснення), §5.2 (політики читання, копії носіїв), §5.4 (гейт планів).
 [мультимовні дані](../specs/2026-11-24-multilingual-data-design.md) §3 (рядок
 B3), §5.3 (копії `published` і `deletion_mark` у таблиці перекладів).

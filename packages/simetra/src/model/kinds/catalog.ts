@@ -268,9 +268,9 @@ export const USER_PLATFORM_COLUMNS = Object.fromEntries(
 ) as Readonly<Record<"userKind" | "invalid", StandardColumnDef>>
 
 /**
- * «Ролі» рівня (спека прав §4.6): базовий архетип — UUID ролі
- * метаданих без FK (ролі метаданих таблиць не мають), назва — стандартне
- * найменування, порядок — для показу.
+ * «Ролі» рівня (`docs/architecture/rights-administration.md` «Системні об'єкти
+ * прав»): базовий архетип — UUID ролі метаданих без FK (ролі метаданих таблиць
+ * не мають), назва — стандартне найменування, порядок — для показу.
  */
 function rightsRolesColumns(): StandardColumnDef[] {
   return [
@@ -293,9 +293,10 @@ function rightsRolesColumns(): StandardColumnDef[] {
 
 /**
  * Дельта кастомної ролі відносно архетипу: мітка виду об'єкта, ключ дії
- * (слово словника чи UUID кастомної дії, Рх18), обсяг і ефект. Значення —
- * дані цілі, тож невідоме значення функції прав ігнорують (fail-closed), а
- * CHECK тримає лише форму, яку видно без метаданих.
+ * (слово словника чи UUID кастомної дії, `docs/architecture/rights.md` «Словник
+ * дій і граф вимог»), обсяг і ефект. Значення — дані цілі, тож невідоме
+ * значення функції прав ігнорують (fail-closed), а CHECK тримає лише форму, яку
+ * видно без метаданих.
  */
 function deltaColumns(): StandardColumnDef[] {
   return [
@@ -343,8 +344,9 @@ function deltaColumns(): StandardColumnDef[] {
 }
 
 /**
- * Логічне ім'я стандартної ТЧ дельти «Ролей» (спека прав §4.6): за ним компілятор
- * знаходить її таблицю для контракту довідників прав.
+ * Логічне ім'я стандартної ТЧ дельти «Ролей»
+ * (`docs/architecture/rights-administration.md` «Системні об'єкти прав»): за
+ * ним компілятор знаходить її таблицю для контракту довідників прав.
  */
 export const RIGHTS_DELTA_SECTION = "delta"
 
@@ -356,10 +358,11 @@ const DELTA_SECTION: StandardTabularSectionDef = {
 }
 
 /**
- * «Призначення ролей» рівня (спека прав §4.6): суб'єкт — учасник рівня скоупу (у
- * глобальному довіднику — користувач), роль — архетип або кастомна роль того
- * самого рівня, рівно одне з двох. Контейнер без FK: цілі — різні
- * довідники-контейнери, а належність тенанту перевіряють функції прав.
+ * «Призначення ролей» рівня (`docs/architecture/rights-administration.md`
+ * «Системні об'єкти прав»): суб'єкт — учасник рівня скоупу (у глобальному
+ * довіднику — користувач), роль — архетип або кастомна роль того самого рівня,
+ * рівно одне з двох. Контейнер без FK: цілі — різні довідники-контейнери, а
+ * належність тенанту перевіряють функції прав.
  */
 function roleAssignmentsColumns(catalog: Catalog): StandardColumnDef[] {
   const scoped = catalog.scope !== undefined && catalog.scope !== "none"
@@ -484,7 +487,8 @@ interface CatalogRoleDefinition {
   tabularSection?: StandardTabularSectionDef
   /**
    * Системні довідники прав мають лише читання й окрему дію запису
-   * (спека прав §4.6): природні дії запису відкрили б родину «решта».
+   * (`docs/architecture/rights-administration.md` «Що дає `administerRights`»):
+   * природні дії запису відкрили б родину «решта».
    */
   actions?: "read" | "rights" | "noDelete"
   /**

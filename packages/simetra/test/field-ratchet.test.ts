@@ -73,16 +73,16 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
     [`${kind}.name`, "read by stage 1"],
   ]),
   // Схема `access` спільна для видів, а регістр мапить доступ лише на свій
-  // вимір (спека прав §5.2): шлях на регістрі — завжди `rights.register-access-dimension`,
-  // тож валідна модель його не має. Форму шляху ратчет бачить на об'єктах
-  // (`Item`, `Sale`).
+  // вимір (`docs/architecture/registers.md` «Віртуальні таблиці»): шлях на
+  // регістрі — завжди `rights.register-access-dimension`, тож валідна модель
+  // його не має. Форму шляху ратчет бачить на об'єктах (`Item`, `Sale`).
   [
     "AccumulationRegister.access.ref",
-    "register path is an error (спека прав §5.2)",
+    "register path is an error (rights.register-access-dimension)",
   ],
   [
     "InformationRegister.access.ref",
-    "register path is an error (спека прав §5.2)",
+    "register path is an error (rights.register-access-dimension)",
   ],
   // Об'єктна форма `publicRead` спільна для видів з RLS, але вид без команд
   // (`commandWrites`) відмовляє їй правилом `rights.public-read-published-kind`,

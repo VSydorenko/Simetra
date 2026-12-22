@@ -104,9 +104,10 @@ export function uniformExtents(
 }
 
 /**
- * Контракти прав (спека прав §3): запис має кожен об'єкт виду з непорожнім
- * `rightsExtents`. Викликається лише на моделі без помилок: цикли вимог і
- * невідомі дії вже відхилила стадія 4, тож замикання не кидає.
+ * Контракти прав (`docs/architecture/rights.md` «Словник дій і граф вимог»):
+ * запис має кожен об'єкт виду з непорожнім `rightsExtents`. Викликається лише
+ * на моделі без помилок: цикли вимог і невідомі дії вже відхилила стадія 4, тож
+ * замикання не кидає.
  */
 export function rightsContracts(
   objects: readonly ParsedObject[],
@@ -143,8 +144,9 @@ function rightsContract(
     .map((action, index) => ({ action, index }))
     .sort((a, b) => compareStrings(must(a.action.id), must(b.action.id)))
 
-  // Ключ дії в контракті — слово словника чи UUID кастомної (Рх18), тож і
-  // вимоги замикаються над ключами: ім'я кастомної дії може змінитися.
+  // Ключ дії в контракті — слово словника чи UUID кастомної
+  // (`docs/architecture/rights.md` «Словник дій і граф вимог»), тож і вимоги
+  // замикаються над ключами: ім'я кастомної дії може змінитися.
   const standardNames = new Set<string>(standard.map((a) => a.name))
   const keyOf = (name: string) =>
     standardNames.has(name)
@@ -158,10 +160,11 @@ function rightsContract(
   const root = references.some(
     (r) => r.role === "scopeKind.root" && r.to.id === objectId
   )
-  // Ребро `create ⇒ read` кореня знято (спека прав Рх9): `read` кореня дає лише
-  // роль рівня скоупу, а `create` — лише `global` чи `everyUser` (Рх7), тож з
-  // ребром право створення не діяло б ніколи. Реєстр видів не знає, який об'єкт
-  // — корінь, тож ребро знімає контракт.
+  // Ребро `create ⇒ read` кореня знято (`docs/architecture/rights.md`
+  // «Словник дій і граф вимог»): `read` кореня дає лише роль рівня скоупу, а
+  // `create` — лише `global` чи `everyUser` («Рівні призначення»), тож з ребром
+  // право створення не діяло б ніколи. Реєстр видів не знає, який об'єкт —
+  // корінь, тож ребро знімає контракт.
   const standardRequires = (a: (typeof standard)[number]) => {
     const edges = actionRequires(a)
     return root && a.name === "create"
@@ -199,7 +202,8 @@ function rightsContract(
     }
   })
   // Автор кореня — власний носій `createdBy`: `create@own` кореня судить лише
-  // його, бо інших власників новий корінь ще не має (спека прав §5.2).
+  // його, бо інших власників новий корінь ще не має
+  // (`docs/architecture/rights.md` «Рівні призначення»).
   const authorColumn = findStandardColumn(
     table,
     must(authorColumns().find((c) => c.logicalName === "createdBy")),
@@ -267,14 +271,17 @@ function rightsContract(
     .sort((a, b) => compareStrings(a.column, b.column))
   // Колонки переходів і колонки, що дія-перехід пише в шапці (`posted_at`,
   // `posted_by_id` поряд з `posted`), змінює лише дія-перехід, тож `"all"`
-  // розгортається в явний перелік без них (спека прав §5.3): тригер ефектів
-  // порівнює їх, як будь-які колонки поза ефектом дії.
+  // розгортається в явний перелік без них (`docs/architecture/rights.md`
+  // «Словник дій і граф вимог»): тригер ефектів порівнює їх, як будь-які
+  // колонки поза ефектом дії.
   const transitionColumns = new Set([
     ...transitions.map((t) => t.column),
     ...transitionWrittenColumns(standard).flatMap(physicalOrAbsent),
   ])
-  // Ключ `ref` незмінний за будь-якої дії (спека прав §5.3): змінений ключ — зміна
-  // ідентичності кореня, тож у шапку дії він не входить.
+  // Ключ `ref` незмінний за будь-якої дії
+  // (`docs/architecture/rights-administration.md` «Ролі, дельти й рядки
+  // членства»): змінений ключ — зміна ідентичності кореня, тож у шапку дії він
+  // не входить.
   const keyColumns = new Set(
     columnsOf.get(standardElementId(objectId, { logicalName: "ref" })) ?? []
   )
@@ -363,7 +370,8 @@ function rightsContract(
     }),
   ]
   const label = must(kindLabelOf(object))
-  // На кожен DML — щонайбільше одна природна дія (спека прав §3): інакше «решта
+  // На кожен DML — щонайбільше одна природна дія
+  // (`docs/architecture/rights.md` «Словник дій і граф вимог»): інакше «решта
   // рядків» мала б дві рівноправні умови.
   const naturalDml = new Set<Dml>()
   for (const action of actions) {
@@ -396,8 +404,9 @@ function rightsContract(
 }
 
 /**
- * Контракти вимірів доступу проєкту (спека прав §4.4). Викликається лише на
- * моделі без помилок: ціль, об'єкт і поля зв'язку вже перевірила стадія 4.
+ * Контракти вимірів доступу проєкту (`docs/architecture/rights.md` «Обсяг:
+ * власність, контейнер, вимір»). Викликається лише на моделі без помилок: ціль,
+ * об'єкт і поля зв'язку вже перевірила стадія 4.
  */
 export function accessDimensionContracts(
   objects: readonly ParsedObject[],
@@ -464,10 +473,10 @@ export function accessDimensionContracts(
 }
 
 /**
- * Контракти прийнятих джерел (спека прав §4.7): ідентичність, рівень і
- * таблиця з фізичними колонками. Викликається лише на моделі без помилок:
- * таблиці, колонки, види й контейнери вже резолвила стадія 2 і перевірила
- * стадія 4.
+ * Контракти прийнятих джерел (`docs/architecture/rights.md` «Джерела членства
+ * й призначень»): ідентичність, рівень і таблиця з фізичними колонками.
+ * Викликається лише на моделі без помилок: таблиці, колонки, види й контейнери
+ * вже резолвила стадія 2 і перевірила стадія 4.
  */
 export function sourceContracts(
   objects: readonly ParsedObject[],
@@ -495,8 +504,9 @@ export function sourceContracts(
         column: must(data.columns.find((c) => c.id === id)),
       }
     }
-    // Одноколонковий uuid-ключ — учасник джерела членства (спека прав §4.7) і ключ
-    // таблиці ролей (спека прав §4.7); його перевірила стадія 4.
+    // Одноколонковий uuid-ключ — учасник джерела членства і ключ таблиці ролей
+    // (`docs/architecture/rights.md` «Джерела членства й призначень»); його
+    // перевірила стадія 4.
     const key = () =>
       must(columns.get(must(singleUuidKeyColumn(data)?.id))?.[0])
     // Умова рядків з фізичними колонками; тип літерала — за колонкою, її
@@ -522,8 +532,9 @@ export function sourceContracts(
       conditions,
     }
   }
-  // Таблиця ролей джерела призначень (спека прав §4.7): ключ — її uuid-ключ, роль —
-  // колонка `key`, умова — над її колонками.
+  // Таблиця ролей джерела призначень (`docs/architecture/rights.md` «Джерела
+  // членства й призначень»): ключ — її uuid-ключ, роль — колонка `key`, умова —
+  // над її колонками.
   const roleTableOf = (
     at: string,
     where: readonly SourceCondition[]
@@ -582,9 +593,10 @@ export function sourceContracts(
       )
       const assignedOn = must(sourceLevel(project, index, references))
       const { role } = source.columns
-      // Колонка скоупу рядка (спека прав §4.7): назва — її колонка, `null` —
-      // скоуп з учасника, пропуск — `scopeColumn` таблиці (на рівні скоупу
-      // без нього пропуск відхилила стадія 4).
+      // Колонка скоупу рядка (`docs/architecture/rights.md` «Джерела членства й
+      // призначень»): назва — її колонка, `null` — скоуп з учасника, пропуск —
+      // `scopeColumn` таблиці (на рівні скоупу без нього пропуск відхилила
+      // стадія 4).
       const scope =
         assignedOn.level !== "scope" || source.columns.scope === null
           ? undefined
@@ -642,8 +654,9 @@ function includeClosure(
 }
 
 /**
- * Контракти ролей (спека прав §4.1): рівень з id цілей, загальні властивості
- * й замкнені включення. Викликається лише на моделі без помилок.
+ * Контракти ролей (`docs/architecture/rights.md` «Набори, ролі, дельта»):
+ * рівень з id цілей, загальні властивості й замкнені включення. Викликається
+ * лише на моделі без помилок.
  */
 export function roleContracts(
   objects: readonly ParsedObject[],
@@ -682,11 +695,11 @@ export function roleContracts(
 }
 
 /**
- * Проєкція прав (спека прав §3, §4.1): рядки всіх ролей за `roleId`,
- * `objectId`, дією й обсягом. Викликається на моделі без помилок стадій 2–5:
- * цілі грантів резолвлено, а перевірки без рівня вже пройдено. Діагностики
- * рівня й вимог — свої: набір, включений кількома ролями, звітує однакову
- * помилку один раз.
+ * Проєкція прав (`docs/architecture/rights.md` «Набори, ролі, дельта»): рядки
+ * всіх ролей за `roleId`, `objectId`, дією й обсягом. Викликається на моделі
+ * без помилок стадій 2–5: цілі грантів резолвлено, а перевірки без рівня вже
+ * пройдено. Діагностики рівня й вимог — свої: набір, включений кількома ролями,
+ * звітує однакову помилку один раз.
  */
 export function rightsProjection(
   objects: readonly ParsedObject[],

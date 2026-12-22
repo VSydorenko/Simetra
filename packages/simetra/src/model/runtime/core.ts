@@ -47,7 +47,8 @@ export const COMMAND_CORE_ERRORS = {
     noRight: "no-right",
     newCarrier: "new-carrier",
     effect: "effect",
-    // Причини запобіжників прав (спека прав §7): відмови на `COMMIT`.
+    // Причини запобіжників прав (`docs/architecture/rights-administration.md`
+    // «Запобіжники на COMMIT»): відмови на `COMMIT`.
     rightsContext: "rights-context",
     escalation: "escalation",
     deltaDomain: "delta-domain",

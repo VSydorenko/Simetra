@@ -14,7 +14,8 @@ import type { VerbatimUnit } from "./units"
 import { sequenceCallTarget } from "./write-paths"
 
 /*
- * Одиниці-вирази (спека прав §5.3): вирази метаданих прийнятих таблиць, подання,
+ * Одиниці-вирази (`docs/architecture/application-sql.md`
+ * «Виклики функцій платформи»): вирази метаданих прийнятих таблиць, подання,
  * вирази дослівних політик, складові агрегатів, тригери (`EXECUTE FUNCTION`,
  * `WHEN`) і `DEFAULT` доменів. Postgres обчислює їх на кожному записі чи
  * читанні, зокрема ролі API через PostgREST, тож виклики в них — дозвільний
@@ -22,13 +23,17 @@ import { sequenceCallTarget } from "./write-paths"
  * (`set_config`, виконання тексту SQL) обходився б кожною новою функцією.
  */
 
-/** Що одиниця-вираз може кликати, крім функцій платформи (спека прав §5.3). */
+/**
+ * Що одиниця-вираз може кликати, крім функцій платформи
+ * (`docs/architecture/application-sql.md` «Виклики функцій платформи»).
+ */
 export interface ExpressionScope {
   builtins: ReadonlySet<string>
   /**
    * `схема.ім'я` функцій, процедур і агрегатів моделі в схемах застосунку (їхні
-   * тіла судить перелік тіла, спека прав §6.1); збирач той самий, що в судді
-   * тіла (`modelCallNames`).
+   * тіла судить перелік тіла, `docs/architecture/application-sql.md`
+   * «Дозволені оператори тіла»); збирач той самий, що в судді тіла
+   * (`modelCallNames`).
    */
   models: ReadonlySet<string>
   /** `схема.ім'я` послідовностей моделі — для `nextval` у `DEFAULT`. */
@@ -39,8 +44,8 @@ export interface ExpressionScope {
   foreign: ReadonlySet<string>
   /**
    * Згенеровані функції, яких це правило не судить: їх судить
-   * `sql.platform-function-call` (спека прав §5.3), тож друга діагностика була б
-   * шумом.
+   * `sql.platform-function-call` (`docs/architecture/application-sql.md`
+   * «Виклики функцій платформи»), тож друга діагностика була б шумом.
    */
   generated: ReadonlySet<string>
   /** Дослівні функції множини видів: вираз кличе лише їхню обгортку (Р-F1-10). */
@@ -84,8 +89,9 @@ export interface ExpressionCallProblem {
  * Виклик поза переліком або `undefined`: вбудована з переліку
  * (некваліфікована чи `pg_catalog.`), функція моделі за `схема.ім'я`, крім
  * дослівної функції множини виду, поіменна функція провайдера. Схему платформи й згенеровані функції судить
- * `sql.platform-function-call` (спека прав §5.3). Некваліфікований виклик не вбудованої — fail-closed: шлях
- * пошуку, за яким Postgres його зв'язав, статично не відомий.
+ * `sql.platform-function-call` (`docs/architecture/application-sql.md`
+ * «Виклики функцій платформи»). Некваліфікований виклик не вбудованої —
+ * fail-closed: шлях пошуку, за яким Postgres його зв'язав, статично не відомий.
  */
 export function expressionCallProblem(
   call: ReferencedName,
@@ -160,7 +166,10 @@ const EXPRESSION_CLASSES: ReadonlySet<VerbatimUnit["class"]> = new Set([
   "domain",
 ])
 
-/** Чи судить одиниця свої виклики як вираз (спека прав §5.3). */
+/**
+ * Чи судить одиниця свої виклики як вираз
+ * (`docs/architecture/application-sql.md` «Виклики функцій платформи»).
+ */
 export function isExpressionUnit(unit: Pick<VerbatimUnit, "class">): boolean {
   return EXPRESSION_CLASSES.has(unit.class)
 }
@@ -320,10 +329,11 @@ function regclassLiteral(arg: unknown): string | undefined {
 
 /**
  * Чи кожен `nextval` дерева — `nextval('<схема>.<послідовність>'[::regclass])`
- * над послідовністю моделі поза схемою платформи (спека прав §5.3). Лише для
- * `columns[].default` прийнятої таблиці: так Postgres описує колонку
- * `serial`, а `nextval` загалом поза переліком вбудованих — він змінює
- * послідовність поза транзакцією і називає її текстом.
+ * над послідовністю моделі поза схемою платформи
+ * (`docs/architecture/application-sql.md` «Послідовності»). Лише для
+ * `columns[].default` прийнятої таблиці: так Postgres описує колонку `serial`,
+ * а `nextval` загалом поза переліком вбудованих — він змінює послідовність поза
+ * транзакцією і називає її текстом.
  */
 export function modelSequenceDefault(
   tree: unknown,

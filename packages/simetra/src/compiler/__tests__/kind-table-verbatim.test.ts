@@ -292,7 +292,7 @@ const bodyVerbatim = (
   },
 })
 
-describe("sql.kind-table-verbatim: application SQL does not write a kind table (Rule 1, спека прав §6.1)", () => {
+describe("sql.kind-table-verbatim: application SQL does not write a kind table (Rule 1)", () => {
   // Таблицю виду пишуть лише ядро команд, оболонка проведення й тригери
   // платформи: DML застосунку в неї обійшов би права, рухи й перевірки
   // команди. Ціль — лише відношення, яке оператор змінює (`relation`), тож
@@ -339,7 +339,8 @@ describe("sql.kind-table-verbatim: application SQL does not write a kind table (
     },
     {
       // Тригери платформи переносять запис у джерело ідентичностей у
-      // «Користувачі» й `simetra.identities` (спека прав §6.1).
+      // «Користувачі» й `simetra.identities`
+      // (`docs/architecture/application-sql.md` «Шляхи запису»).
       name: "the identity source table of the provider",
       sql: plpgsqlFn('UPDATE better_auth."user" SET email = NULL WHERE false'),
       expected: bodyVerbatim(EXTRA, "better_auth.user", "UpdateStmt"),
@@ -658,10 +659,10 @@ describe("promotion and verbatim policies", () => {
   })
 })
 
-// Шляхи запису Правила 1 крім DML тіла (спека прав §6.1, підрозділ «Шляхи
-// запису й посилання на функції»): подання, гранти, типові привілеї, тригер і
-// політика на джерелі ідентичностей, зміна послідовності платформи. Кожен
-// рядок — один шлях перелічувача `writePaths`.
+// Шляхи запису Правила 1 крім DML тіла (`docs/architecture/application-sql.md`
+// «Шляхи запису»): подання, гранти, типові привілеї, тригер і політика на
+// джерелі ідентичностей, зміна послідовності платформи. Кожен рядок — один шлях
+// перелічувача `writePaths`.
 const API = PROVIDER_API_ROLES
 const COMMAND = PLATFORM_ROLES.command
 const FROM_API = `${API.user}, ${API.anonymous}`
@@ -692,7 +693,7 @@ const viewPath = (
   line,
 })
 
-describe("sql.kind-table-verbatim: a view writes a kind table (І2–І5)", () => {
+describe("sql.kind-table-verbatim: a view writes a kind table", () => {
   // Р-980-5: на `postgres` роль API пише крізь подання лише за явним грантом
   // чи типовими привілеями застосунку — типових привілеїв провайдера немає.
   const API_ROLES = `${API.user}, ${API.anonymous}`
@@ -892,7 +893,7 @@ describe("sql.kind-table-verbatim: a view writes a kind table (І2–І5)", () =
   })
 })
 
-describe("sql.kind-table-verbatim: a grant of the write (І6, І19)", () => {
+describe("sql.kind-table-verbatim: a grant of the write", () => {
   it.each([
     {
       name: "INSERT on the identity source to the command role",
@@ -1008,7 +1009,7 @@ describe("sql.kind-table-verbatim: a grant of the write (І6, І19)", () => {
   })
 })
 
-describe("sql.kind-table-verbatim: default privileges of the application (І15–І16)", () => {
+describe("sql.kind-table-verbatim: default privileges of the application", () => {
   const OWNER = PROVIDER_OWNER_ROLES
   it.each([
     {
@@ -1148,7 +1149,7 @@ describe("sql.kind-table-verbatim: default privileges of the application (І15�
   })
 })
 
-describe("sql.kind-table-verbatim: trigger and policy on the identity source (І17)", () => {
+describe("sql.kind-table-verbatim: trigger and policy on the identity source", () => {
   const trig = (timing: string, table = IDENTITY) =>
     `CREATE TRIGGER t ${timing} UPDATE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${HANDLER}`
   const found = async (sql: string) =>
@@ -1183,7 +1184,7 @@ describe("sql.kind-table-verbatim: trigger and policy on the identity source (І
   })
 })
 
-describe("sql.kind-table-verbatim: a sequence of the platform changes (І20)", () => {
+describe("sql.kind-table-verbatim: a sequence of the platform changes", () => {
   const body = (
     expression: string,
     shell = "SECURITY DEFINER SET search_path = ''"
@@ -1339,11 +1340,12 @@ describe("sql.kind-table-verbatim: a sequence of the platform changes (І20)", (
   })
 })
 
-// Передумова правила ADP (І22): ACL, який платформа виводить для таблиці виду,
+// Передумова правила ADP (`docs/architecture/application-sql.md` «Привілеї й
+// типові привілеї»): ACL, який платформа виводить для таблиці виду,
 // згенерованої функції й послідовності, спершу відкликає все в `PUBLIC` і в
 // кожної ролі API, тож ADP `IN SCHEMA` ролям API без права передачі нічого не
 // додає. Гранти ролям поза API — лише від генератора.
-describe("the derived ACL leaves an API role only what the generator lists (І22)", () => {
+describe("the derived ACL leaves an API role only what the generator lists", () => {
   const roles = [API.user, API.anonymous].map((r) => quoteIdent(r))
   const revokes = (sql: readonly string[], target: string, roles: string[]) =>
     ["PUBLIC", ...roles].map((role) =>
@@ -1393,9 +1395,9 @@ describe("the derived ACL leaves an API role only what the generator lists (І22
   })
 })
 
-// Обхідні шляхи судяться fail-closed (спека прав §6.1) —
-// некваліфікована чи невідома ціль, динамічний отримувач і форма, яку тіло
-// функції не вичерпує.
+// Обхідні шляхи судяться fail-closed (`docs/architecture/application-sql.md`
+// «Шляхи запису») — некваліфікована чи невідома ціль, динамічний отримувач і
+// форма, яку тіло функції не вичерпує.
 describe("sql.kind-table-verbatim: fail-closed routes of the enumerator", () => {
   const roles = (found: { roles?: unknown }[]) => found.map((p) => p.roles)
 
@@ -1589,7 +1591,8 @@ describe("sql.kind-table-verbatim: fail-closed routes of the enumerator", () => 
   })
 
   // Некваліфікована власна послідовність: ім'я без схеми в DDL судиться
-  // fail-closed, хоч би яке воно було (спека прав §5.3).
+  // fail-closed, хоч би яке воно було (`docs/architecture/application-sql.md`
+  // «Послідовності»).
   it("USAGE on an unqualified sequence of the application → error", async () => {
     expect(
       await rule1(`GRANT USAGE ON SEQUENCE my_seq TO ${API.anonymous};`)
@@ -1610,8 +1613,9 @@ describe("sql.kind-table-verbatim: fail-closed routes of the enumerator", () => 
   })
 
   // Грант запису послідовності на ім'я без схеми — помилка обома
-  // синтаксисами, будь-якій ролі, хоч яке це ім'я (спека прав §5.3: ім'я без схеми в DDL —
-  // fail-closed); `SELECT` — не запис.
+  // синтаксисами, будь-якій ролі, хоч яке це ім'я
+  // (`docs/architecture/application-sql.md` «Послідовності»: ім'я без схеми в
+  // DDL — fail-closed); `SELECT` — не запис.
   it.each(
     ["signal_outbox_id_seq", "rights_journal_seq_seq", "ledger_id_seq"].flatMap(
       (name) =>

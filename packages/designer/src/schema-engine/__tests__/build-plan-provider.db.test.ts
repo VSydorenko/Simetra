@@ -423,9 +423,10 @@ describe.concurrent("buildPlan", () => {
     })
 
     it("refuses a declared BEFORE trigger on the identity source, a built-in function too", async () => {
-      // Спека прав §6.1, І17: на джерелі ідентичностей дозволено лише `AFTER`. Вбудована
-      // функція в межі двигуна, а компілятор відмовляє саму форму; межу
-      // двигуна в цій формі тримає прямий тест `out-of-scope.test.ts`
+      // На джерелі ідентичностей дозволено лише `AFTER`
+      // (`docs/architecture/application-sql.md` «Шляхи запису»). Вбудована
+      // функція в межі двигуна, а компілятор відмовляє саму форму; межу двигуна
+      // в цій формі тримає прямий тест `out-of-scope.test.ts`
       expect(
         await compileErrors({
           [USERS]: users,

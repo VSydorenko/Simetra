@@ -338,7 +338,8 @@ describe("rights projection", () => {
   const ANNOUNCEMENT = objects(["Document", "Announcement"])
   // Явний перелік з дією, рівнем чи обсягом, яких об'єкт не має, — помилка
   // (рядки `rejects a grant`); `grantAll` і селектор за дією таку пару тихо
-  // пропускають (спека прав §4.1): вони об'єкта не називали.
+  // пропускають (`docs/architecture/rights.md` «Набори, ролі, дельта»): вони
+  // об'єкта не називали.
   it.each([
     {
       case: "grantAll",
@@ -397,7 +398,8 @@ describe("rights projection", () => {
       },
     },
     {
-      // Нескоуплений об'єкт роль скоупу лише читає (спека прав Рх7): `update` на ньому
+      // Нескоуплений об'єкт роль скоупу лише читає
+      // (`docs/architecture/rights.md` «Рівні призначення»): `update` на ньому
       // поза рівнем, і селектор цю пару пропускає.
       case: "an action selector with an action the level denies",
       role: "OrgMember",
@@ -691,8 +693,9 @@ describe("root create by level", () => {
       root: "true",
     })
   // Право `create` кореня — лише явний грант ролі `global` чи `everyUser`
-  // (спека прав Рх7): `has_right` рахує всі рівні, крім контейнера, тож грант
-  // рівня скоупу відкрив би створення тенантів.
+  // (`docs/architecture/rights.md` «Рівні призначення»): `has_right` рахує всі
+  // рівні, крім контейнера, тож грант рівня скоупу відкрив би створення
+  // тенантів.
   it.each([
     {
       case: "a global role on any",
@@ -793,8 +796,9 @@ describe("root create by level", () => {
 })
 
 describe("root create requires nothing", () => {
-  // Ребро `create ⇒ read` кореня знято (спека прав Рх9): `read` кореня дає лише
-  // роль рівня скоупу, а `create` — лише `global` чи `everyUser`.
+  // Ребро `create ⇒ read` кореня знято (`docs/architecture/rights.md` «Словник
+  // дій і граф вимог»): `read` кореня дає лише роль рівня скоупу, а `create` —
+  // лише `global` чи `everyUser`.
   it("closes the requires of root create to nothing and keeps them elsewhere", async () => {
     const model = await compiled(
       rootFiles({

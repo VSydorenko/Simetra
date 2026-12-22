@@ -164,7 +164,8 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
       authorUpdateTriggerName(table.name),
       true
     ),
-    // Незмінність ключа (спека прав §7)
+    // Незмінність ключа (`docs/architecture/rights-administration.md` «Ролі,
+    // дельти й рядки членства»)
     entry("key", "key", KEY_FUNCTION, key.before),
     entry("key", "key", KEY_FUNCTION, key.after),
     // Копії носіїв (спека промоції §9.3): прийнятого тригера вони не
@@ -207,7 +208,8 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
       NUMBER_REGISTRY_FUNCTION,
       numbering.registryTruncate
     ),
-    // Ефекти дії (спека прав §5.3): одна функція таблиці на обидва тригери
+    // Ефекти дії (`docs/architecture/rights.md` «Політики запису й ядро
+    // команди»): одна функція таблиці на обидва тригери
     entry("effects", "effects", effectsFn, effects.all),
     entry("effects", "effects", effectsFn, effects.update),
     ...rightsGuardNames(table).map((guard) =>
