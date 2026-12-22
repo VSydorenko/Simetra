@@ -1,5 +1,6 @@
 import { GENERATED_HEADER } from "../codegen"
 import type { CompiledModel } from "../compile"
+import { interfaceDeclarationsOf } from "./declarations"
 
 // Порядок оголошення, без сортування: компоненти — у порядку моделі, решта — як
 // у `project.interface`.
@@ -15,9 +16,9 @@ function union(names: readonly string[]): string {
  */
 export function emitInterfaceNames(model: CompiledModel): string {
   const declared = model.project.interface
-  const components = model.objects
-    .filter((object) => object.kind === "InterfaceComponent")
-    .map((object) => object.name)
+  const components = interfaceDeclarationsOf(model.objects, "component").map(
+    (object) => object.name
+  )
   return [
     GENERATED_HEADER,
     "",

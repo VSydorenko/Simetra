@@ -24,6 +24,7 @@ import { objectEntity } from "../entity-fields"
 import { present } from "../present"
 import { addressesOf, type Address } from "../reference-targets"
 import { objectCommands } from "./commands"
+import { interfaceDeclarationsOf } from "./declarations"
 import { defaultForm, isFormField } from "./default-form"
 import { relatedLists } from "./related-lists"
 
@@ -337,8 +338,6 @@ export function interfaceSection(
   const objects = new Map(model.objects.map((o) => [o.id, o]))
   const lists = relatedLists(model, entries)
   const addressOf = addressesOf(model.references)
-  const ofKind = (kind: SourceObject["kind"]) =>
-    model.objects.filter((o) => o.kind === kind)
   return {
     objects: entries.map((entry) => {
       const object = objects.get(entry.id)
@@ -347,9 +346,11 @@ export function interfaceSection(
       }
       return objectOf(model, object, entry, lists, addressOf(object))
     }),
-    components: ofKind("InterfaceComponent").map((o) =>
+    components: interfaceDeclarationsOf(model.objects, "component").map((o) =>
       componentOf(o, addressOf(o))
     ),
-    subsystems: ofKind("Subsystem").map((o) => subsystemOf(o, addressOf(o))),
+    subsystems: interfaceDeclarationsOf(model.objects, "subsystem").map((o) =>
+      subsystemOf(o, addressOf(o))
+    ),
   }
 }

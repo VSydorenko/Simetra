@@ -14,6 +14,7 @@ import { objectTarget } from "../reference-targets"
 import { customActionsOf } from "../rights/facts"
 import { objectCommands, standardCommands } from "./commands"
 import { conditionDiagnostics } from "./condition-checks"
+import { interfaceDeclarationsOf } from "./declarations"
 import { formDiagnostics } from "./form-checks"
 
 // Перевірки оголошень подання, які видно лише з каталогу рантайму: перелік
@@ -207,13 +208,17 @@ export function interfaceDiagnostics(
   runtime: RuntimeCatalog
 ): Diagnostic[] {
   const entries = new Map(runtime.objects.map((o) => [o.id, o]))
-  return model.objects.flatMap((object) =>
-    object.kind === "Subsystem"
-      ? subsystemDiagnostics(model, object, entries)
-      : [
-          ...objectDiagnostics(model.project, object, entries.get(object.id)),
-          ...formDiagnostics(model, object, entries.get(object.id)),
-          ...conditionDiagnostics(object, entries.get(object.id)),
-        ]
-  )
+  return [
+    ...model.objects.flatMap((object) => {
+      const entry = entries.get(object.id)
+      return [
+        ...objectDiagnostics(model.project, object, entry),
+        ...formDiagnostics(model, object, entry),
+        ...conditionDiagnostics(object, entry),
+      ]
+    }),
+    ...interfaceDeclarationsOf(model.objects, "subsystem").flatMap((object) =>
+      subsystemDiagnostics(model, object, entries)
+    ),
+  ]
 }

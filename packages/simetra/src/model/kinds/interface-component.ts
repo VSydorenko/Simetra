@@ -60,6 +60,7 @@ export const interfaceComponentKind: KindDefinition = {
   dir: "interface-components",
   schema: interfaceComponentSchema,
   keyOrder: keyOrderOf(interfaceComponentSchema),
+  interfaceDeclaration: "component",
   references,
   elementReferences,
 }
