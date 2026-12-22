@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { compile, type Diagnostic } from "simetra/compiler"
 import {
+  PLATFORM_LOGIN_ROLES,
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
+  PROVIDER_OWNER_ROLES,
   type SqlFunctionCaller,
 } from "simetra/model"
 import {
@@ -160,6 +162,37 @@ describe("checkDefinerReads: SECURITY DEFINER functions", () => {
   ])("beside an external role $name stays an error", async ({ sql, roles }) => {
     const result = await compiled({ [RPC_FILE]: countTask() + sql })
     expect(brief(result.diagnostics, CODES)).toEqual([refused(RPC, roles)])
+  })
+
+  // Оголошенням є лише грант зовнішній ролі. Роль платформи поза призначеннями,
+  // роль Supabase чи передвизначена роль без перевірки викликача — та сама
+  // діра, що й роль API.
+  // Мутація: рахувати лише ролі API й роль команд
+  it.each([
+    PLATFORM_ROLES.signalConsumer,
+    PLATFORM_LOGIN_ROLES.runtime,
+    "service_role",
+    "pg_read_all_data",
+  ])("a function granted only to %s is refused", async (role) => {
+    const result = await compiled({
+      [RPC_FILE]:
+        countTask() +
+        revokeExecute(...ALL) +
+        grants(`GRANT EXECUTE ON FUNCTION ${RPC}() TO`, [role]),
+    })
+    expect(
+      brief(result.diagnostics, CODES).map((d) => [d.code, d.params?.roles])
+    ).toEqual([["sql.definer-caller-unchecked", role]])
+  })
+
+  it("a function granted only to its owner is not judged", async () => {
+    const result = await compiled({
+      [RPC_FILE]:
+        countTask() +
+        revokeExecute(...ALL) +
+        grants(`GRANT EXECUTE ON FUNCTION ${RPC}() TO`, [PROVIDER_OWNER_ROLES]),
+    })
+    expect(brief(result.diagnostics, CODES)).toEqual([])
   })
 
   // Грант зовнішній ролі не послаблює Правила 1: таблицю виду пишуть команди.

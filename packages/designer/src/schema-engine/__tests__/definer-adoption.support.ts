@@ -668,6 +668,24 @@ export function describeDefinerAdoption(): void {
       }
     }
 
+    /** Прийом без помилок і файли теки, що дають право зовнішній ролі. */
+    const carriedGrants = async (url: string): Promise<string[]> => {
+      const dir = await freshProject()
+      const r = await call(
+        "introspect",
+        introspectInput,
+        toolOptions(dir, { [ENV]: url })
+      )
+      expect(toolErrors(r)).toEqual([])
+      expect(r.written).toBe(true)
+      const texts = await Promise.all(
+        (await readdir(dir, { recursive: true }))
+          .filter((f) => f.endsWith(".sql"))
+          .map((f) => readFile(join(dir, f), "utf8"))
+      )
+      return texts.filter((t) => t.includes("GRANT") && t.includes(own))
+    }
+
     // ADR-0160: поіменний грант зовнішній ролі — оголошення, тека його несе
     it.each([
       ["a closed shell", FN],
@@ -678,48 +696,54 @@ export function describeDefinerAdoption(): void {
         await withRole(() =>
           appTarget(sql, ["app"], async (url) => {
             await query(url, `GRANT EXECUTE ON FUNCTION app.rpc() TO "${own}"`)
-            const dir = await freshProject()
-            const r = await call(
-              "introspect",
-              introspectInput,
-              toolOptions(dir, { [ENV]: url })
-            )
-            expect(toolErrors(r)).toEqual([])
-            expect(r.written).toBe(true)
-            const texts = await Promise.all(
-              (await readdir(dir, { recursive: true }))
-                .filter((f) => f.endsWith(".sql"))
-                .map((f) => readFile(join(dir, f), "utf8"))
-            )
-            const grants = texts.filter(
-              (t) => t.includes("GRANT") && t.includes(own)
-            )
-            expect(grants).toHaveLength(1)
+            expect(await carriedGrants(url)).toHaveLength(1)
           })
         )
       }
     )
 
     // Привілей, рівний типовим привілеям схеми, витяг оператором не пише:
-    // без відмови роль мовчки втратила б `EXECUTE` на першому застосуванні
-    it("EXECUTE of an external role from the default privileges of the schema", async () => {
-      await withRole(async () => {
-        const found = await refused(
-          FN.replace(
-            "CREATE TABLE app.note",
-            `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO "${own}";
+    // без відмови роль мовчки втратила б `EXECUTE` на першому застосуванні.
+    // Правило одне для definer- і звичайної функції
+    const byDefault = (sql: string) =>
+      sql.replace(
+        "CREATE TABLE app.note",
+        `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO "${own}";
       CREATE TABLE app.note`
-          ),
-          async () => {}
-        )
-        expect(found).toEqual([
-          {
-            code: "introspect.definer-foreign-grant",
-            role: own,
-            reason: expect.stringMatching(/default privileges of the schema$/),
-          },
-        ])
-      })
+      )
+    it.each([
+      ["a definer function", FN],
+      ["an ordinary function", FN.replace("SECURITY DEFINER", "")],
+    ])(
+      "EXECUTE of an external role from the default privileges of the schema: %s",
+      async (_name, sql) => {
+        await withRole(async () => {
+          const found = await refused(byDefault(sql), async () => {})
+          expect(found).toEqual([
+            {
+              code: "introspect.definer-foreign-grant",
+              role: own,
+              reason: expect.stringMatching(
+                /default privileges of the schema$/
+              ),
+            },
+          ])
+        })
+      }
+    )
+
+    // Порада підказки: після відкликання типового права функція свій `EXECUTE`
+    // тримає, а витяг уже пише його оператором
+    it("the default privilege is revoked: the folder carries the grant", async () => {
+      await withRole(() =>
+        appTarget(byDefault(FN), ["app"], async (url) => {
+          await query(
+            url,
+            `ALTER DEFAULT PRIVILEGES IN SCHEMA app REVOKE EXECUTE ON FUNCTIONS FROM "${own}"`
+          )
+          expect(await carriedGrants(url)).toHaveLength(1)
+        })
+      )
     })
 
     it("WITH GRANT OPTION to a role of the profile", async () => {
