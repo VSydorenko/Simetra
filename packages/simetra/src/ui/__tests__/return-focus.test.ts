@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render } from "@testing-library/react"
-import { createElement, useRef } from "react"
+import { createElement, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { afterEach, describe, expect, it } from "vitest"
 import { useReturnFocus } from "../return-focus"
@@ -9,7 +9,7 @@ afterEach(cleanup)
 
 // Список вибору картки живе в порталі `body`: у DOM він поза хостом, а в дереві
 // React — усередині.
-function Host(props: { popup: boolean }) {
+function Host(props: { popup: boolean; children?: ReactNode }) {
   const root = useRef<HTMLDivElement | null>(null)
   const onFocus = useReturnFocus(() => () => [root.current])
   return createElement(
@@ -20,7 +20,8 @@ function Host(props: { popup: boolean }) {
           createElement("button", { "data-testid": "item" }),
           document.body
         )
-      : null
+      : null,
+    props.children
   )
 }
 
@@ -33,6 +34,17 @@ describe("useReturnFocus", () => {
     view.rerender(createElement(Host, { popup: false }))
     expect(item.isConnected).toBe(false)
     expect(document.activeElement).toBe(view.getByTestId("host"))
+  })
+
+  it("не забирає фокуса в того, хто взяв його в тому самому commit", () => {
+    const next = createElement("input", {
+      "data-testid": "next",
+      ref: (node: HTMLElement | null) => node?.focus(),
+    })
+    const view = render(createElement(Host, { popup: true }))
+    view.getByTestId("item").focus()
+    view.rerender(createElement(Host, { popup: false }, next))
+    expect(document.activeElement).toBe(view.getByTestId("next"))
   })
 
   it("фокуса поза хостом не чіпає", () => {
