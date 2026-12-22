@@ -37,7 +37,11 @@ function leaky(tombstonesMax = 1000) {
     Object.assign(row(K1, 1, values), { versionEpoch: V })
   write(() => session.acceptEpoch(V, now()))
   return {
-    ...{ ...h, epochs, windows, journal, forgeLines },
+    ...h,
+    epochs,
+    windows,
+    journal,
+    forgeLines,
     entry: () => store.get(K1)!,
     put: (values: Values = {}, at = now()) =>
       write((scope) => store.put(scope, answer(values), at, true)),
@@ -108,6 +112,15 @@ describe("a visible value and the marks that cover its row", () => {
     expectClean(on.journal)
   })
 
+  it("a rejected answer does not renew the source", () => {
+    on.put()
+    on.purge(S)
+    const older = { ...row(K1, 1), version: 0, versionEpoch: V }
+    const put = on.write((s) => on.store.put(s, older, on.now(), true))
+    expect(put).toBe("rejected")
+    expect(found(on.journal)).toEqual(all("purgeScope"))
+  })
+
   it.each([
     [true, undefined],
     [false, 1],
@@ -153,6 +166,14 @@ describe("the lazy value that outlived a move", () => {
     on.purge(S)
     on.put({ org: T }, started)
     expect(found(on.journal)).toEqual(["notes<purgeScope"])
+  })
+
+  it("is covered by a mark of the key after the move too", () => {
+    on.put({ notes: "from S" })
+    on.put({ org: T })
+    on.hide()
+    on.put({ org: T })
+    expect(found(on.journal)).toEqual(["notes<hideKeys"])
   })
 
   it("is not covered by a later loss of its pair, nor by the new pair", () => {
@@ -206,10 +227,11 @@ describe("the window of the root-create exception", () => {
     on.windows.add(S)
   }
 
-  it("excuses a barrier placed in it, also later, but no mark of the pair", () => {
+  it("excuses a barrier and a buried object, also later, but no mark of the pair", () => {
     open()
     on.put()
     on.barrier(S)
+    on.buryObject()
     on.windows.clear()
     expectClean(on.journal)
     on.windows.add(S)

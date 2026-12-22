@@ -27,8 +27,13 @@ type Observe = () => Observed | Promise<Observed>
 
 /** An observation that spells only what the case is about. */
 export const seen = (over: Partial<Observation>): Observation => ({
-  ...{ values: {}, hidden: false, removed: false, answered: false },
-  ...{ owned: false, tail: false, required: null },
+  values: {},
+  hidden: false,
+  removed: false,
+  answered: false,
+  owned: false,
+  tail: false,
+  required: null,
   ...over,
 })
 
@@ -95,8 +100,7 @@ export function directionOf(row: Pick<Divergence, "read" | "main" | "target">) {
   const refreshed =
     shown(target) === 2 &&
     fieldsOf(main, target).every((field) => target.values[field] === read)
-  const lost =
-    main.tail > target.tail || (asked(main) > read && asked(target) === read)
+  const lost = main.tail > target.tail || asked(main) > asked(target)
   if (lost && !refreshed) signs.add("непорівнянно")
   else if (main.tail !== target.tail || asked(main) !== asked(target))
     signs.add("живучість")

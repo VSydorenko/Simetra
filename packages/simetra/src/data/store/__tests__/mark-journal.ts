@@ -191,7 +191,10 @@ export function journalOf(
   // Невідомий скоуп ТЧ пари не називає: покриває поховання будь-якої.
   const byId = (by: MarkAuthor, id: string, at: number, since = buriedSince) =>
     place({
-      ...{ at, by, id, held: () => since(id, at - 1) },
+      at,
+      by,
+      id,
+      held: () => since(id, at - 1),
       covers: (object, scope) =>
         scope === "unknown"
           ? id.startsWith(pairId(object, null))
