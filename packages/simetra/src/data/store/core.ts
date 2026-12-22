@@ -1875,7 +1875,7 @@ export function createCore(options: {
 
   // Один збирач фільтрів на рантайм: реєстр і приймач сигналів ділять кеш
   // скомпільованих фільтрів (він ключується за ідентичністю збирача).
-  const collator = filterCollator()
+  const collator = filterCollator("en-US")
   const registry = createRegistry({
     session,
     tabHidden: () => gate.tabHidden(),

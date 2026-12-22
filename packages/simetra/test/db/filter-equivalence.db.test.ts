@@ -16,7 +16,7 @@ import {
   type FilterOperator,
   type OrderBy,
 } from "simetra/model"
-import type pg from "pg"
+import pg from "pg"
 import { describe, expect, it } from "vitest"
 import {
   FILTER_CASES,
@@ -25,9 +25,11 @@ import {
   FILTER_TABLE_DDL,
   FILTER_VALUES,
   filterObject,
+  fixtureRow,
+  key,
 } from "../../src/model/runtime/__tests__/filter-fixture"
 import { executeRead, prepareRead } from "../../src/server/read"
-import { withRollback } from "./connection"
+import { testDatabaseName, testDatabaseUrl, withRollback } from "./connection"
 import { testProvider } from "./profile"
 
 /*
@@ -47,7 +49,8 @@ const catalog = runtimeCatalogSchema.parse({
 })
 const object = { kind: filterObject.kind, name: filterObject.name }
 const info = fieldInfoOf(filterObject)
-const collator = filterCollator()
+/** Мова сортування бази стека. */
+const collator = filterCollator("en-US")
 
 type Outcome = { keys: string[] } | { error: object }
 
@@ -90,10 +93,11 @@ async function serverKeys(client: pg.Client, where?: Filter): Promise<Outcome> {
 /** Множина ключів обчислювача T4 над рядками, прочитаними з бази. */
 function clientKeys(
   rows: readonly Record<string, unknown>[],
-  where: Filter
+  where: Filter,
+  by: Intl.Collator = collator
 ): Outcome {
   try {
-    const test = compileFilter(where, info, collator)
+    const test = compileFilter(where, info, by)
     return {
       keys: rows
         .filter(test)
@@ -107,9 +111,12 @@ function clientKeys(
 }
 
 /** Таблиця фікстури в транзакції тесту й рядки, як їх декодує читання T3. */
-async function seeded(client: pg.Client): Promise<Record<string, unknown>[]> {
+async function seeded(
+  client: pg.Client,
+  fixture: readonly Record<string, unknown>[] = FILTER_ROWS
+): Promise<Record<string, unknown>[]> {
   await client.query(FILTER_TABLE_DDL)
-  for (const row of FILTER_ROWS) {
+  for (const row of fixture) {
     await client.query(
       "INSERT INTO pg_temp.filter_rows" +
         " SELECT * FROM jsonb_populate_record(null::pg_temp.filter_rows, $1::jsonb)",
@@ -257,6 +264,85 @@ const ORDERS: OrderBy[] = [
   ],
 ]
 
+/**
+ * Гортає читання keyset-умовою до кінця й звіряє з порядком одного
+ * нерозбитого читання: сторінка не губить і не повторює рядків.
+ */
+async function expectPages(
+  client: pg.Client,
+  count: number,
+  orderBy?: OrderBy
+): Promise<void> {
+  const name = JSON.stringify(orderBy) ?? "default page"
+  const expected = await serverOrder(client, orderBy)
+  expect(new Set(expected).size, name).toBe(count)
+  // Сторінка в один рядок ставить кожну пару сусідів на межу сторінок.
+  for (const limit of [1, 3]) {
+    const paged: string[] = []
+    let where: Filter | undefined
+    // Зайвий рядок понад набір — повтор: далі можна не гортати.
+    while (paged.length <= count) {
+      if (where !== undefined) {
+        expect(filterWithinLimits(where)).toBe(true)
+      }
+      const page = await serverRows(client, {
+        limit,
+        ...(orderBy === undefined ? {} : { orderBy }),
+        ...(where === undefined ? {} : { where }),
+      })
+      if (!("rows" in page)) throw new Error(`${name}: page refused`)
+      if (page.rows.length === 0) break
+      paged.push(...page.rows.map((row) => row.ref as string))
+      const last = page.rows[page.rows.length - 1]!
+      where = keysetFilter(
+        orderBy ?? [],
+        { values: last, key: last.ref as string, direction: "after" },
+        "ref",
+        nullableOf(info)
+      )
+    }
+    expect(paged, `${name}, limit ${limit}`).toEqual(expected)
+  }
+}
+
+/** База прогону з мовою сортування `language`; після `fn` її видалено. */
+async function inDatabaseOf(
+  language: string,
+  fn: (client: pg.Client) => Promise<void>
+): Promise<void> {
+  const name = testDatabaseName("sort")
+  const admin = new pg.Client({ connectionString: testDatabaseUrl() })
+  await admin.connect()
+  try {
+    // Без `LOCALE` база бере `LC_COLLATE` кластера: для ICU важить лише `ICU_LOCALE`.
+    await admin.query(
+      `CREATE DATABASE ${admin.escapeIdentifier(name)} TEMPLATE template0` +
+        ` LOCALE_PROVIDER icu ICU_LOCALE ${admin.escapeLiteral(language)}`
+    )
+    const url = new URL(testDatabaseUrl())
+    url.pathname = `/${name}`
+    await withRollback(async (client) => {
+      const { rows } = await client.query(
+        "SELECT datlocprovider AS provider, datlocale AS locale" +
+          " FROM pg_database WHERE datname = current_database()"
+      )
+      expect(rows).toEqual([{ provider: "i", locale: language }])
+      await fn(client)
+    }, url.href)
+  } finally {
+    try {
+      await admin.query(
+        `DROP DATABASE IF EXISTS ${admin.escapeIdentifier(name)} WITH (FORCE)`
+      )
+    } finally {
+      await admin.end()
+    }
+  }
+}
+
+const named = (names: readonly string[]) =>
+  names.map((name, i) => fixtureRow(i + 1, { name }))
+
 describe("T4 filter evaluator against the T3 read builder", () => {
   it("selects the same keys as the builder on fixtures and generated filters", async () => {
     await withRollback(async (client) => {
@@ -393,35 +479,71 @@ describe("T4 filter evaluator against the T3 read builder", () => {
     await withRollback(async (client) => {
       const rows = await seeded(client)
       for (const orderBy of [undefined, ...ORDERS]) {
-        const name = JSON.stringify(orderBy) ?? "default page"
-        const expected = await serverOrder(client, orderBy)
-        expect(new Set(expected).size, name).toBe(rows.length)
-        // Сторінка в один рядок ставить кожну пару сусідів на межу сторінок.
-        for (const limit of [1, 3]) {
-          const paged: string[] = []
-          let where: Filter | undefined
-          // Зайвий рядок понад набір — повтор: далі можна не гортати.
-          while (paged.length <= rows.length) {
-            if (where !== undefined) {
-              expect(filterWithinLimits(where)).toBe(true)
-            }
-            const page = await serverRows(client, {
-              limit,
-              ...(orderBy === undefined ? {} : { orderBy }),
-              ...(where === undefined ? {} : { where }),
-            })
-            if (!("rows" in page)) throw new Error(`${name}: page refused`)
-            if (page.rows.length === 0) break
-            paged.push(...page.rows.map((row) => row.ref as string))
-            const last = page.rows[page.rows.length - 1]!
-            where = keysetFilter(
-              orderBy ?? [],
-              { values: last, key: last.ref as string, direction: "after" },
-              "ref",
-              nullableOf(info)
-            )
-          }
-          expect(paged, `${name}, limit ${limit}`).toEqual(expected)
+        await expectPages(client, rows.length, orderBy)
+      }
+    })
+  })
+
+  // База з іншою мовою, ніж у стека: `en-US` на обох боках не показав би, що
+  // мова аргументу доходить до порівняння. Кирилиця перед латиницею — лише в `uk`.
+  it("orders and pages like a database whose sort language is uk", async () => {
+    await inDatabaseOf("uk", async (client) => {
+      const sorted = [
+        "гай",
+        "Гай",
+        "гора",
+        "ґанок",
+        "ґрунт",
+        "єнот",
+        "Ірпінь",
+        "їжак",
+        "йод",
+        "юрта",
+        "apple",
+        "zebra",
+      ]
+      const rows = await seeded(client, named([...sorted].reverse()))
+      const names = new Map(rows.map((row) => [row.ref, row.name]))
+      const uk = filterCollator("uk")
+      for (const direction of ["asc", "desc"] as const) {
+        const orderBy: OrderBy = [{ attribute: "name", direction }]
+        const server = await serverOrder(client, orderBy)
+        expect(server.map((ref) => names.get(ref))).toEqual(
+          direction === "asc" ? sorted : [...sorted].reverse()
+        )
+        expect(
+          [...rows]
+            .sort(compareRows(orderBy, info, "ref", uk))
+            .map((row) => row.ref)
+        ).toEqual(server)
+        await expectPages(client, rows.length, orderBy)
+      }
+      for (const value of sorted) {
+        const where: Filter = { attribute: "name", op: "gt", value }
+        expect(clientKeys(rows, where, uk), value).toEqual(
+          await serverKeys(client, where)
+        )
+      }
+    })
+  })
+
+  // Згортання регістру теж залежить від мови бази: у `tr` мала від `I` — `ı`.
+  it("folds case like a database whose sort language is tr", async () => {
+    await inDatabaseOf("tr", async (client) => {
+      const rows = await seeded(
+        client,
+        named(["ISTANBUL", "İSTANBUL", "istanbul", "ısı"])
+      )
+      const tr = filterCollator("tr")
+      for (const op of ["contains", "startsWith"] as const) {
+        for (const [value, expected] of [
+          ["is", [2, 3]],
+          ["IS", [1, 4]],
+        ] as const) {
+          const where: Filter = { attribute: "name", op, value }
+          const server = await serverKeys(client, where)
+          expect(server, `${op} ${value}`).toEqual({ keys: expected.map(key) })
+          expect(clientKeys(rows, where, tr), `${op} ${value}`).toEqual(server)
         }
       }
     })

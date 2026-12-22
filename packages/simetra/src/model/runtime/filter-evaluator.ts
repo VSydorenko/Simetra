@@ -55,11 +55,12 @@ export function fieldInfoOf(entry: CatalogEntry): FieldInfo {
 }
 
 /**
- * The collator of string comparisons, in filters and in `compareRows`: the
- * database collation locale (`docs/architecture/data-read.md` «Запит читання»).
+ * The collator of string comparisons, in filters and in `compareRows`, for the
+ * sort language of the database (`docs/architecture/data-read.md` «Запит
+ * читання»). `contains` and `startsWith` fold case by the same language.
  */
-export function filterCollator(): Intl.Collator {
-  return new Intl.Collator("en-US")
+export function filterCollator(sortLanguage: string): Intl.Collator {
+  return new Intl.Collator(sortLanguage)
 }
 
 // ---------------------------------------------------------------- значення
@@ -274,13 +275,16 @@ function condition(
     // Буквальний підрядок: для `contains` будівник екранує `%`, `_` і `\` у
     // шаблоні `ILIKE`; `startsWith` іде як `starts_with` без шаблону
     // (`docs/architecture/data-read.md` «Запит читання»).
+    // Регістр згортає мова бази, як `lower` у Postgres: у `tr`, `az`, `lt`
+    // `toLowerCase` дав би іншу множину.
+    const { locale } = collator.resolvedOptions()
     const text = (
       operand(field, kind, notNull(value, valuePath), valuePath) as string
-    ).toLowerCase()
+    ).toLocaleLowerCase(locale)
     return (row) => {
       const v = rowValue(row)
       if (v === null) return undefined
-      const lower = (v as string).toLowerCase()
+      const lower = (v as string).toLocaleLowerCase(locale)
       return op === "contains" ? lower.includes(text) : lower.startsWith(text)
     }
   }

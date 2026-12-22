@@ -2474,7 +2474,7 @@ export async function runModelOn(
           spec.orderBy!,
           fieldInfoOf(entry),
           entry.keyName,
-          filterCollator()
+          filterCollator("en-US")
         )
       : undefined
   }
@@ -5904,7 +5904,7 @@ export async function runModelOn(
           spec.orderBy ?? [],
           fieldInfoOf(entry),
           entry.keyName,
-          filterCollator()
+          filterCollator("en-US")
         )
         // Рядки власних `create` (поза `KEYS`) сервер теж має.
         const expected = [...KEYS, ...writes.ownKeys()]

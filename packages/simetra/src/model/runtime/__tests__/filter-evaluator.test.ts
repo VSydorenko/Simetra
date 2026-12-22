@@ -18,7 +18,7 @@ import {
 } from "./filter-fixture"
 
 const info = fieldInfoOf(filterObject)
-const collator = filterCollator()
+const collator = filterCollator("en-US")
 
 /** Номери рядків фікстури, які пропускає фільтр. */
 const selected = (

@@ -130,7 +130,7 @@ export const U1 = "aaaaaaaa-0000-4000-8000-000000000001"
 export const U2 = "bbbbbbbb-0000-4000-8000-000000000002"
 
 /** Рядок фікстури: ключ, версія й лише названі поля, решта — `NULL`. */
-const fixtureRow = (n: number, values: Record<string, unknown>) => ({
+export const fixtureRow = (n: number, values: Record<string, unknown>) => ({
   ref: key(n),
   version: n,
   name: null,

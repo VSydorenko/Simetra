@@ -317,7 +317,7 @@ function byKeys(filter: Filter | undefined, keyName: string): boolean {
  */
 export function createFakeSource(init: FakeSourceInit): FakeSource {
   const index = catalogIndex(init.objects)
-  const collator = filterCollator()
+  const collator = filterCollator("en-US")
   const tables = new Map<ObjectName, Map<Key, Revision<Values>[]>>()
   const lines = new Map<string, Revision<readonly Values[]>[]>()
   const beforeWrite = new Set<ObjectName>()

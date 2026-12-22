@@ -295,10 +295,10 @@ describe("startsWith semantics", () => {
             value: prefix,
           }
           sets[field] = await serverKeys(client, catalog, where)
-          // Обчислювач T4 (toLowerCase) — та сама множина, що й сервер.
+          // Обчислювач T4 — та сама множина, що й сервер.
           expect(
             rows
-              .filter(compileFilter(where, info, filterCollator()))
+              .filter(compileFilter(where, info, filterCollator("en-US")))
               .map((r) => r.ref as string)
               .sort(),
             `T4 ${field} ${prefix}`
