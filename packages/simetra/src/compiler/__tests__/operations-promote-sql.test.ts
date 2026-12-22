@@ -27,7 +27,15 @@ import {
   promotableTaskNote,
   taskNoteMapping,
 } from "./fixtures/rights"
-import { acceptDebt, attribute, customTable, document, uuid } from "./helpers"
+import { pinnedSettingsClause } from "../sql/head-settings"
+import {
+  acceptDebt,
+  attribute,
+  catalog,
+  customTable,
+  document,
+  uuid,
+} from "./helpers"
 
 // Шпигун викликає справжній розбір: решта тестів файлу розбирає plpgsql далі.
 vi.mock("@libpg-query/parser", async (orig) => {
@@ -1375,5 +1383,150 @@ GRANT EXECUTE ON FUNCTION public.add_note() TO app_bridge;
     expect(
       result.diagnostics.filter((d) => d.code === "promote.debt-writes-table")
     ).toEqual([])
+  })
+})
+
+/**
+ * Суд функцій — лише над переписаними тілами: тіло зі старим іменем таблиці
+ * суддя вважав би вадою самої функції, і промоція зі зміною імені відмовляла б
+ * справній функції.
+ */
+describe("promoteObject: functions are judged after the rewrite", () => {
+  const POLICIES = "sql/app/note-policies.sql"
+  const HEAD = `RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()}`
+  const ACTOR = "(SELECT simetra.current_user_id())"
+  const column = (n: number, name: string, physicalName: string) => ({
+    id: uuid(n),
+    name,
+    physicalName,
+    type: "UUID",
+    notNull: true,
+  })
+  const USERS = {
+    "catalogs/Users/Users.meta.json": catalog("Users", {
+      role: "users",
+      scope: "none",
+    }),
+  }
+  const NOTES = customTable("Notes", {
+    id: uuid(7601),
+    schema: "app",
+    physicalName: "notes",
+    rowLevelSecurity: "enabled",
+    columns: [
+      column(7602, "id", "id"),
+      column(7603, "ownerId", "owner_id"),
+      column(7604, "counterpartyId", "counterparty_id"),
+    ],
+    primaryKey: { name: "notes_pkey", columns: ["id"] },
+  })
+  const add =
+    (entries: Record<string, unknown>) => (files: Map<string, string>) => {
+      for (const [path, raw] of Object.entries(entries))
+        files.set(path, JSON.stringify(raw))
+    }
+
+  it("a policy function that joins the renamed table passes with the rewritten body", async () => {
+    const files = await project(
+      {
+        [POLICIES]: `CREATE FUNCTION app.my_notes() ${HEAD} AS $$ SELECT n.id FROM app.notes n JOIN app.counterparties c ON c.id = n.counterparty_id WHERE n.owner_id = ${ACTOR} $$;
+CREATE POLICY notes_read ON app.notes FOR SELECT TO simetra_user USING (id IN (SELECT app.my_notes()));
+GRANT USAGE ON SCHEMA app TO simetra_user;
+GRANT SELECT ON TABLE app.notes TO simetra_user;
+`,
+      },
+      add({ ...USERS, "custom-tables/Notes/Notes.meta.json": NOTES })
+    )
+    const { after } = await passes(files)
+    expect(after.get(POLICIES)).toContain("JOIN app.counterparty c")
+  })
+
+  it("a scope set function that reads the renamed table passes", async () => {
+    const files = await project(
+      {
+        "sql/app/scope-functions.sql": `CREATE FUNCTION app.org_ids() ${HEAD} AS $$ SELECT n.id FROM app.notes n JOIN app.counterparties c ON c.id = n.counterparty_id WHERE n.owner_id = ${ACTOR} $$;\n`,
+      },
+      (all) => {
+        const meta = JSON.parse(all.get("project.meta.json")!) as Json
+        // Скоуп оголошує кожен об'єкт, щойно в проєкті є вид скоупу.
+        for (const [path, text] of all)
+          if (/^(custom-tables|catalogs|documents)\/.*\.meta\.json$/.test(path))
+            all.set(
+              path,
+              JSON.stringify({ ...(JSON.parse(text) as Json), scope: "none" })
+            )
+        add({
+          ...USERS,
+          "custom-tables/Notes/Notes.meta.json": { ...NOTES, scope: "none" },
+          "catalogs/Org/Org.meta.json": catalog("Org", { scope: "org" }),
+          "project.meta.json": {
+            ...meta,
+            scopeKinds: [
+              {
+                id: uuid(7610),
+                name: "org",
+                physicalName: "org_id",
+                root: { object: { kind: "Catalog", name: "Org" } },
+                setFunction: { schema: "app", name: "org_ids" },
+              },
+            ],
+          },
+        })(all)
+      }
+    )
+    const { after } = await passes(
+      files,
+      mapping((input) => {
+        input.into.data = { ...input.into.data, scope: "none" }
+      })
+    )
+    expect(after.get("sql/app/scope-functions.sql")).toContain(
+      "JOIN app.counterparty c"
+    )
+  })
+
+  it("refuses a policy function whose own table loses its verbatim read policy, and names only that reason", async () => {
+    const UNIT = "policy:app.counterparties.counterparties_mine"
+    const files = await project(
+      {
+        [POLICIES]: `CREATE FUNCTION app.my_counterparties() ${HEAD} AS $$ SELECT c.id FROM app.counterparties c JOIN app.notes n ON n.counterparty_id = c.id WHERE n.owner_id = ${ACTOR} $$;
+CREATE POLICY counterparties_mine ON app.counterparties FOR SELECT TO simetra_user USING (id IN (SELECT app.my_counterparties()));
+CREATE POLICY notes_read ON app.notes FOR SELECT TO simetra_user USING (counterparty_id IN (SELECT app.my_counterparties()));
+GRANT USAGE ON SCHEMA app TO simetra_user;
+GRANT SELECT ON TABLE app.notes TO simetra_user;
+`,
+      },
+      add({
+        ...USERS,
+        "custom-tables/Notes/Notes.meta.json": {
+          ...NOTES,
+          foreignKeys: [
+            {
+              name: "notes_counterparty_fk",
+              columns: ["counterpartyId"],
+              references: {
+                object: { kind: "CustomTable", name: "Counterparty" },
+                columns: ["id"],
+              },
+            },
+          ],
+        },
+      })
+    )
+    const { result } = await promoted(
+      files,
+      mapping((input) => {
+        input.conversions[UNIT] = "removed"
+      })
+    )
+    expect(errors(result)).toMatchObject([
+      {
+        code: "sql.policy-helper-correlated",
+        params: { function: "app.my_counterparties", reason: "policyRoles" },
+      },
+    ])
+    expect(
+      (errors(result)[0] as { params?: Json }).params?.detail
+    ).toBeUndefined()
   })
 })

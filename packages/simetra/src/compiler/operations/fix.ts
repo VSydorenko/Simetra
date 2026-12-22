@@ -530,19 +530,17 @@ export interface CompiledCompletion {
 }
 
 /**
- * Хвіст мутації, що знімає дослівні одиниці (промоція): доповнення, звуження
- * переліку боргу й компіляція. Борг рахується над доповненою текою, як у
- * `fixFiles`: без фізичних імен нового об'єкта стадія 3 не будується, і
- * перелік лишився б нерухомим. Модель повертається, бо запис промоції
- * читає фізичні імена результату.
+ * Хвіст мутації, що знімає дослівні одиниці (промоція): звуження переліку
+ * боргу й компіляція вже доповненої теки. Борг рахується над доповненою
+ * текою, як у `fixFiles`: без фізичних імен нового об'єкта стадія 3 не
+ * будується, і перелік лишився б нерухомим. Модель повертається, бо запис
+ * промоції читає фізичні імена результату.
  */
-export async function completeNarrowAndCompile(
+export async function narrowAndCompile(
   before: ReadonlyMap<string, string>,
-  after: ReadonlyMap<string, string>,
-  o: CompletionOptions,
-  only?: ReadonlySet<string>
+  completed: CompletionResult,
+  o: CompletionOptions
 ): Promise<CompiledCompletion> {
-  const completed = completeFiles(after, o, only)
   return compileCompletion(before, {
     ...completed,
     files: await narrowDebt(completed.files, o.schemaPath),
