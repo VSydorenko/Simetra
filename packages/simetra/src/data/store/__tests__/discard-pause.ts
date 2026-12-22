@@ -20,13 +20,16 @@ interface Reads {
 /**
  * Кінець паузи вигляду за ідентифікатором цілі; `undefined` — паузи немає.
  * Паузу ставить відкинуте перечитування, після якого інше читання вигляду не
- * летить; знімає старт будь-якого наступного.
+ * летить; знімає старт будь-якого наступного. Читання за строком чи вимогою
+ * складу раніше за кінець паузи — помилка в `errors`: строк планувальника
+ * настає одразу після відповіді, поза кроками часу, де судить сама модель.
  */
 export function trackDiscardPauses(
   source: AttemptSource & {
     versionEpochs(): { readonly discards: number }
   },
-  now: () => number
+  now: () => number,
+  errors: unknown[]
 ): (id: number) => number | undefined {
   const views = new Map<number, Reads>()
   source.watchAttempts((event) => {
@@ -40,6 +43,12 @@ export function trackDiscardPauses(
     }
     views.set(id, reads)
     if (event.phase === "started") {
+      if (
+        reads.until !== undefined &&
+        now() < reads.until &&
+        (event.reason === "interval" || event.site === "R13")
+      )
+        errors.push(new Error("a view was read inside its discard pause"))
       reads.flying.add(event.attempt)
       reads.until = undefined
       if (event.kind === "load") reads.loadWaits = false

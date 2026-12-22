@@ -563,7 +563,6 @@ export async function runModelOn(
     ownNumbers.add(event.attempt)
   })
   const tracker = trackViews(inspect, () => clock)
-  const pausedUntil = trackDiscardPauses(inspect, () => clock)
   /**
    * Стан свіжості виглядів з `sync()`: один знімок на синхронний відрізок
    * (мікрозадача його скидає), бо `sync()` обходить сховище.
@@ -823,6 +822,7 @@ export async function runModelOn(
   const subs: ((() => void) | undefined)[] = SPECS.map(() => undefined)
   let frames = 0
   const errors: unknown[] = []
+  const pausedUntil = trackDiscardPauses(inspect, () => clock, errors)
 
   // Журнал доставлених відповідей і бар'єри позначок.
   const deliveries = new Map<string, Delivery[]>()
