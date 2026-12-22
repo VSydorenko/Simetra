@@ -314,8 +314,7 @@ const countQuerySchema = z
     count: z.literal(true),
   })
   .meta({
-    description:
-      "A count of rows; past 10000 it stops and comes `capped`. For an exact number use `groupBy: []`.",
+    description: `A count of rows; past ${READ_COUNT_CAP} it stops and comes \`capped\`. For an exact number use \`groupBy: []\`.`,
   })
 const groupsQuerySchema = z
   .strictObject({
@@ -402,9 +401,31 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
 
         .optional(),
     })
+    // Функція віртуальної таблиці бере межу документа лише разом з моментом, а
+    // `inclusive` — лише разом з документом; інше поєднання вона мовчки читає
+    // як простіший залишок, тобто дає інше число без відмови. Судить наявність
+    // поля, а не значення.
+    .superRefine((source, ctx) => {
+      if (source.recorder !== undefined && source.at === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["recorder"],
+          message:
+            "recorder without at: the bound of a balance is a document at its moment; add at, the moment of that document, or remove recorder",
+        })
+      }
+      if (source.inclusive !== undefined && source.recorder === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["inclusive"],
+          message:
+            "inclusive without recorder: it says whether the movements of that document count; add recorder and at, or remove inclusive",
+        })
+      }
+    })
     .meta({
       description:
-        "The balance of a balance register: current, or up to and including the moment `at`. With `at`, `recorder` narrows the bound to that document, and `inclusive: true` counts its movements too; without `at` both have no effect.",
+        "The balance of a balance register: current, or up to and including the moment `at`. `recorder` narrows the bound to that document and needs `at`, its moment; `inclusive: true` counts its movements too and needs `recorder`.",
     })
   // `from` і `to` обов'язкові: `null` — відкрита межа, відсутній ключ — помилка.
   const turnoverRange = <const K extends "balanceAndTurnovers" | "turnovers">(
@@ -443,7 +464,7 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
         ctx.addIssue({
           code: "custom",
           path: [VIRTUAL_TABLE_KEY],
-          message: `unknown virtual table; expected one of ${VIRTUAL_TABLE_KINDS.join(", ")}`,
+          message: `unknown virtual table; expected one of ${VIRTUAL_TABLE_KINDS.join(", ")}; for the movements table source is the string "movements"`,
         })
       } else {
         const parsed = branches[name as keyof typeof branches].safeParse(value)
@@ -492,8 +513,7 @@ const registerCountQuerySchema = z
     count: z.literal(true),
   })
   .meta({
-    description:
-      "A count of the rows of an accumulation register `source`; past 10000 it stops and comes `capped`.",
+    description: `A count of the rows of an accumulation register \`source\`; past ${READ_COUNT_CAP} it stops and comes \`capped\`.`,
   })
 const registerGroupsQuerySchema = z
   .strictObject({

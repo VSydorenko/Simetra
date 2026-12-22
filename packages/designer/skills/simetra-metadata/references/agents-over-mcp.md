@@ -280,9 +280,9 @@ Read the balances at a moment:
 }
 ```
 
-Read the balances right after one document. `recorder` and `inclusive` act only
-together with `at`, the moment of that document; without `inclusive: true` its
-own movements are left out:
+Read the balances right after one document. `recorder` needs `at`, the moment
+of that document, and `inclusive` needs `recorder`; without them the read is
+refused. Without `inclusive: true` its own movements are left out:
 
 ```json simetra:data-read
 {

@@ -523,6 +523,7 @@ describe("checkCompatibility: a register read part (client-data «Звірка �
       {
         source: {
           virtualTable: "balance",
+          at: "2026-03-01T10:00:00Z",
           recorder: { object: UNKNOWN, id: ID },
         },
       },

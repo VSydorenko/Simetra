@@ -244,6 +244,7 @@ describe("prepareRead: register sources", () => {
         register: STOCK,
         source: {
           virtualTable: "balance",
+          at: "2026-03-01T10:00:00Z",
           recorder: { object: OTHER_DOC, id: ID },
         },
         limit: 10,
@@ -254,6 +255,7 @@ describe("prepareRead: register sources", () => {
         register: STOCK,
         source: {
           virtualTable: "balance",
+          at: "2026-03-01T10:00:00Z",
           recorder: { object: { kind: "Document", name: "Missing" }, id: ID },
         },
         limit: 10,
