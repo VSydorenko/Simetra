@@ -81,7 +81,7 @@ function readRowTop(node: HTMLElement, key: string): number | null {
  * stylesheet) and the look with that wrapper; there is no property for either.
  * All rows of one list have the same height. The list reads the height from the
  * page itself, so a change of the variable needs no render, and the first
- * visible row keeps its place.
+ * visible row keeps its place (exactly so for a whole number of pixels).
  *
  * Slots are keyed by the row key and stand under one `translateY`; the
  * virtualizer's own scroll compensation of a grown row is off, the first
