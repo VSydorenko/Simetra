@@ -5,7 +5,6 @@ import {
   closedShellProblem,
   PUBLIC,
   diagnostic,
-  externalGrant,
   grantFacts,
   grantTargetKeys,
   guardArgsOf,
@@ -702,16 +701,20 @@ export async function declareFunctions(
     const own = new Set([`function|${identityKey(unit.identity)}`])
     for (const grant of input.units) {
       const keys = grantTargetKeys(grant, parse)
-      // Грант зовнішній ролі генератор не відтворює: він лишається дослівним
-      // (ADR-0160), інакше прийом мовчки забрав би в неї `EXECUTE`
+      // Грант, що називає зовнішню роль, генератор не відтворює: він лишається
+      // дослівним (ADR-0160), інакше прийом мовчки забрав би в неї `EXECUTE`.
+      // Спільний з роллю профілю оператор теж: його назве `sql.generated-grant`
       if (
         keys.length > 0 &&
         keys.every((key) => ownsTarget(own, key)) &&
-        !readSqlUnits(
-          [{ file: grant.identity, text: grant.sql, schema: "" }],
-          parse,
-          []
-        ).units.some((u) => externalGrant(u) !== undefined)
+        !grantFacts(
+          readSqlUnits(
+            [{ file: grant.identity, text: grant.sql, schema: "" }],
+            parse,
+            []
+          ).units,
+          parse
+        ).some((f) => f.grant && [...f.roles].some(isExternalRole))
       )
         result.dropped.add(grant)
     }

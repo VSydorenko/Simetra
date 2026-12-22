@@ -73,7 +73,9 @@ Name every object with its schema and every login by name:
 
 Outside this form: `ALL … IN SCHEMA`, `WITH GRANT OPTION`, `GRANTED BY`,
 `PUBLIC`, a platform role, a provider role, a `pg_*` role. A table of a kind is
-written only by commands, so a write grant on it is an error.
+written only by commands, so a write grant on it is an error. A grant on a
+materialized view or a procedure is outside the form too and stays SQL debt: use
+a view or a function instead.
 
 A `SECURITY DEFINER` function runs past row level security, so it must check its
 caller: declare it in `<name>.functions.json` with the caller `user` and a

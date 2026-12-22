@@ -75,7 +75,7 @@ export {
   type RecognisedUnit,
 } from "./platform/recogniser"
 export { callersOfRole, executeGrants } from "./sql/execute-grants"
-export { externalGrant, isExternalRole } from "./sql/external-roles"
+export { isExternalRole } from "./sql/external-roles"
 export type { PolicyFunction } from "./sql/policy-functions"
 export { PUBLIC, grantFacts, type GrantFact } from "./sql/grant-facts"
 export { guardArgsOf, type GuardArgs } from "./sql/guard-of"

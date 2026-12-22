@@ -723,6 +723,29 @@ describe("EXECUTE of an external role on a declared function", () => {
       "sql.generated-grant"
     )
   })
+
+  // Витяг пише отримувача окремим оператором, але спільний теж не має губитися.
+  it("a statement shared with a role of the profile stays and the compile names it", async () => {
+    const result = await reverseGenerate(
+      model(
+        [
+          guarded("rpc"),
+          "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;",
+          "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO simetra_user, app_bridge;",
+        ].join("\n")
+      ),
+      options(
+        FOLDER(),
+        facts(
+          fact("rpc", {
+            grants: ["simetra_user", "app_bridge"],
+            identityArguments: "p_id uuid",
+          })
+        )
+      )
+    )
+    expect(codes(errorsOf(result))).toContain("sql.generated-grant")
+  })
 })
 
 describe("platform forms of the kept folder", () => {
