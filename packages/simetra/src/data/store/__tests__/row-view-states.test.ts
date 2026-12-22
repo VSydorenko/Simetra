@@ -14,6 +14,7 @@ import {
   isCard,
   key,
   mutationOf,
+  seed,
   settle,
   taskValues,
   watch,
@@ -525,6 +526,23 @@ describe("CoreSession.writable reads the facts of the store entry", () => {
       expect(h.core.writable(TASK, K, "notes")).toBe("ok")
     }
   )
+
+  it("the read of the card failed: the unread field stays stale-field, the rest is ok", async () => {
+    const h = harness()
+    seed(h.fake, 1, 1)
+    watch(h.core.view({ kind: "full", object: TASK }))
+    await settle()
+    h.fake.hold = isCard
+    const card = cardOf(h.core)
+    watch(card)
+    await settle()
+    h.fake.take(isCard).fail("command.internal")
+    await settle()
+    expect(card.getSnapshot().status).toBe("error")
+    expect(h.core.writable(TASK, K, "notes")).toBe("stale-field")
+    expect(h.core.writable(TASK, K, "title")).toBe("ok")
+    expect(h.core.writable(TASK, K)).toBe("ok")
+  })
 })
 
 describe("the type keeps the values of a hidden row out of reach", () => {
