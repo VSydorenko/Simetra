@@ -14,7 +14,10 @@ export const CATALOG_FILES = [
   "interface-names.d.ts",
 ]
 
-/** Компілює проєкт метаданих і кладе каталоги рантайму й клієнта в `outDir`. */
+/**
+ * Компілює проєкт метаданих і кладе в `outDir` каталоги рантайму й клієнта та
+ * файл типів імен коду інтерфейсу (`CATALOG_FILES`).
+ */
 export async function generateCatalogs(outDir, root = ROOT) {
   const scratch = mkdtempSync(join(tmpdir(), "simetra-template-"))
   try {
