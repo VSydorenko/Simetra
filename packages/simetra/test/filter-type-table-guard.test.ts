@@ -67,9 +67,7 @@ function sources(dir: string): string[] {
 
 interface Scan {
   files: number
-  /** Файли з посиланням на контракт. */
-  referencing: string[]
-  /** Файл → названі в ньому типи; файли без типів пропущено. */
+  /** Файл із посиланням на контракт → названі в ньому типи; без типів — пропущено. */
   types: Record<string, string[]>
   /** Імпорт `simetra/model` пакета веде до цих файлів оголошень контракту. */
   contractFiles: string[]
@@ -156,18 +154,16 @@ function scan(name: string): Scan {
     return ts.forEachChild(node, references) === true
   }
 
-  const referencing: string[] = []
   const types: Record<string, string[]> = {}
   for (const source of own) {
     const file = posix(source.fileName)
-    if (file === owner || !references(source)) continue
-    referencing.push(file)
+    if (file === owner) continue
+    // Спершу синтаксис: checker дорогий, а без названих типів файл не судять.
     const names = typeNames(source)
-    if (names.length > 0) types[file] = names
+    if (names.length > 0 && references(source)) types[file] = names
   }
   return {
     files: own.length,
-    referencing,
     types,
     contractFiles: [...targets].map(declaredIn),
   }
@@ -192,7 +188,7 @@ describe("no second operator × type table", () => {
   )
 
   it("files that reference the contract are found", () => {
-    expect(scans.get("simetra")!.referencing.length).toBeGreaterThan(0)
+    expect(Object.keys(scans.get("simetra")!.types).length).toBeGreaterThan(0)
   })
 
   it("name logical types only where the list allows", () => {
