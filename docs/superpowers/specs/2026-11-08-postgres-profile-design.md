@@ -93,9 +93,9 @@
     витік DSN споживача дав би роль команд;
   - `PROVIDER_LOGIN_ROLES = ["simetra_auth"]`;
   - `PROVIDER_OWNER_ROLES = "simetra_owner"` — очікувана роль застосування.
-- Паролі ставить оператор поза платформою (спека П4 §6.2): секретів
+- Паролі ставить оператор поза платформою ([Ролі кластера](../../architecture/cluster-roles.md) «Хто створює»): секретів
   платформа не тримає.
-- Інваріанти членства спеки П4 §6.2 діють без змін і для `simetra_user`:
+- Інваріанти членства ([Ролі кластера](../../architecture/cluster-roles.md) «Межа ролі запиту») діють без змін і для `simetra_user`:
   `simetra_command` і роль запиту не члени одна одної; з ролі запиту не
   досяжна роль з `ADMIN` на ролі платформи чи з `SUPERUSER`.
 - `simetra_signals` — роль входу у формі пари гейта ролей
@@ -590,7 +590,7 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
   `EXECUTE` лише `simetra_files`). Її кличе лише серверний шлях
   завантаження через T3 (`runtime.attachFile`, §8.4). Клієнтська команда
   `create` чи `update` цих колонок не має; хуки сирого SQL не бачать
-  (спека П4 Рт6). Ім'я файлу — звичайний реквізит змісту. Колонки розміру
+  ([Команда сервера](../../architecture/server-command.md) «Хуки»). Ім'я файлу — звичайний реквізит змісту. Колонки розміру
   й типу незмінні: `BEFORE UPDATE OF` відмовляє.
 - **Прийнята таблиця вкладень споживача** у першому випуску за портом не
   обслуговується: вона переходить на порт промоцією у вид з властивістю `storage`. Причина:
@@ -629,8 +629,8 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
   через Server Function даних. Без налаштованого сховища (змінні S3 не задані)
   обидва маршрути відмовляють 404 з `reason` `files-not-configured`.
 - **Завантаження:**
-  1. endpoint перевіряє походження запиту (`RequestOrigin`, спека П4
-     Рт19, fail-closed) і сесію; анонім і `current_user_id()` = `NULL` — 401;
+  1. endpoint перевіряє походження запиту (`RequestOrigin`, [Читання даних](../../architecture/data-read.md)
+     «Конверт і обробник», «Інваріанти безпеки», fail-closed) і сесію; анонім і `current_user_id()` = `NULL` — 401;
   2. попередня перевірка в транзакції `READ ONLY` під роллю запиту: право
      `create` на об'єкт у цільовому скоупі й запас обсягу через
      `simetra.storage_headroom(p_object uuid, p_scope uuid) RETURNS
@@ -734,7 +734,7 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
     платформна таблиця стану з одним рядком випадкового uuid (рядок створює рантайм
     при старті, коли в каталозі є об'єкти зі `storage`: коротка транзакція на
     запис під `simetra_files` (режим `write` оболонки T3 з повтором
-    `40001`/`40P01`, спека П4 §6.5), `simetra.storage_instance_ensure()` з `ON
+    `40001`/`40P01`, [Транзакція сервера](../../architecture/server-transaction.md) «Рядок режиму»), `simetra.storage_instance_ensure()` з `ON
     CONFLICT DO NOTHING`, безпечна для паралельного старту кількох процесів;
     стан застосування лишається чистим DDL), що переживає
     повторне застосування й видалення всіх об'єктів зі `storage`. Маркер
@@ -799,8 +799,8 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
   `storage.quota-exceeded`, і команда відкочується разом з обліком.
 - `storage_quota` у першому випуску пише лише оператор від власника; платформна
   команда адміністрування межі — з першою вимогою застосунку.
-- Колонка скоупу рядка незмінна (колонки зміни її не містять, спека П4
-  §6.2), тож переносу обсягу між скоупами немає. Нескоуплений об'єкт веде
+- Колонка скоупу рядка незмінна (колонки зміни її не містять, [Права](../../architecture/rights.md)
+  «Політики запису й ядро команди»), тож переносу обсягу між скоупами немає. Нескоуплений об'єкт веде
   облік під нульовими UUID виду й скоупу.
 - Upsert рядка обліку серіалізує завантаження одного скоупу; для першого
   випуску прийнято.
@@ -821,11 +821,11 @@ FileStore = {
 Відмови сховища — закритий перелік T0 `STORAGE_ERRORS` за зразком
 `COMMAND_CORE_ERRORS`: `attach-missing`, `attach-invalid`, `quota-exceeded`;
 `mapDatabaseError` дає `command.rejected` з `reason` `storage.<причина>`
-(спека П4 §6.10).
+([Команда сервера](../../architecture/server-command.md) «Помилки»).
 
 - Порт — T3; адаптер `fromS3Client(client, bucket)` читає клієнт S3
   структурно (`putObject`, `getObject`, `deleteObject`, `listObjectsV2`), без
-  імпорту SDK (як `fromPgPool`, спека П4 Рт1). `put` сам рахує байти,
+  імпорту SDK (як `fromPgPool`, [ADR-0065](../../adr/0065-contracts-in-t0-runtime-in-t3.md)). `put` сам рахує байти,
   обриває потік понад `maxBytes` і буферизує тіло для `ContentLength`. Межа
   однієї спроби — ціле від 0 (лише порожнє тіло) до стелі T0
   `STORAGE_MAX_BYTES` — 100 MiB.
@@ -1143,8 +1143,8 @@ FileStore = {
 | спека профілів провайдера | §3 | outbox без `pgmq` — таблиця `simetra.signal_outbox` у форматі споживача Centrifugo; споживач розділяє роботу advisory lock транзакції, а не `SKIP LOCKED` | ПГ6 |
 | платформна спека | §6.7 | профіль без сервісної ролі; два названі винятки на outbox: `INSERT` для `simetra_command`, `SELECT` і `DELETE` для `simetra_signal_consumer` | ПГ1, ПГ7 |
 | спека системної схеми | С1, §3 | у схемі `simetra` — `signal_outbox`, `storage_usage`, `storage_quota`; грант групи споживача | ПГ7, ПГ11 |
-| спека П4 | §6.2 | рядок `simetra_runtime` для `postgres`: член `simetra_user` і `simetra_anon`; новий рядок `simetra_signals` | ПГ1, ПГ7 |
-| спека П4 | §6.11 | роль читання обирається за `anonymousClaim`: анонімна сесія — роль призначення `anonymous` | §4.4 |
+| спека П4 `13a014d4c:docs/superpowers/specs/2026-10-26-p4-runtime-design.md` | §6.2 | рядок `simetra_runtime` для `postgres`: член `simetra_user` і `simetra_anon`; новий рядок `simetra_signals` | ПГ1, ПГ7 |
+| та сама спека П4 | §6.11 | роль читання обирається за `anonymousClaim`: анонімна сесія — роль призначення `anonymous` | §4.4 |
 | спека П4-B (редакція 3), `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` | §8.2, §8.3, §8.5, §8.6, B2, B6 | тіла сигналу — outbox в обох профілях; кеш авторизації Realtime замінює TTL токена каналу; порт каналу над `centrifuge`; e2e-стек — стенд сигналів цієї спеки | узгоджує архітекторка |
 | `AGENTS.md` | «Commands and gates» | текст §10.7 | власник |
 

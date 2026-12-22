@@ -326,8 +326,9 @@ const CASES: [name: string, steps: Step[]][] = [
   [
     "forged-author",
     [
-      // `created_by_id` незмінний (Рт7): тригер авторства ставить його лише
-      // на вставці, а зміну на оновленні відмовляє тригер ефектів.
+      // `created_by_id` незмінний (`docs/architecture/rights.md` «Політики
+      // запису й ядро команди»): тригер авторства ставить його лише на вставці,
+      // а зміну на оновленні відмовляє тригер ефектів.
       step(
         "w1",
         ["post", "task", "T2"],
@@ -535,7 +536,8 @@ describe("command writes", () => {
     const model = await writesModel()
     const client = await tx.open()
     await deploy(client, model)
-    // DML ролі команд — лише в цій транзакції; згенерований SQL його не дає (П4).
+    // Повний DML ролі команд — лише в цій транзакції: згенеровані гранти вужчі
+    // (`docs/architecture/rights.md` «Політики запису й ядро команди»).
     await client.query(
       `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${PLATFORM_ROLES.command}`
     )

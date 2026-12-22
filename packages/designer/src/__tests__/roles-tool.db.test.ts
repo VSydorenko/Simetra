@@ -190,9 +190,10 @@ describe("roles", () => {
 })
 
 /**
- * Роль входу (спека П4 §6.2). DB-рівень, бо рядки `pg_auth_members` кожного
- * grantor, право `ADMIN` на батьку й типові опції членства вирішує Postgres.
- * Справжні імена ролей платформи кластерні, тож кейси — на тегованих.
+ * Роль входу (`docs/architecture/cluster-roles.md` «Форма членств»). DB-рівень,
+ * бо рядки `pg_auth_members` кожного grantor, право `ADMIN` на батьку й типові
+ * опції членства вирішує Postgres. Справжні імена ролей платформи кластерні,
+ * тож кейси — на тегованих.
  */
 describe("roles: the login role", () => {
   const command = testRoleName("command")
@@ -237,7 +238,7 @@ describe("roles: the login role", () => {
 
   it("makes the login role a member of the real request role with INHERIT FALSE, SET TRUE", async () => {
     await withRollback(async (client) => {
-      // Виконавець має ADMIN на ролі запиту (спека П4 §6.2)
+      // Виконавець має ADMIN на ролі запиту
       await asExecutor(client, [USER_ROLE])
       const dbs = rollbackDatabase(client)
       const login = [{ name: runtime, memberOf: [command, USER_ROLE] }]
@@ -362,7 +363,8 @@ describe("roles: the login role", () => {
     })
   })
 
-  // §6.16 п. 2: що член з ADMIN має CREATEROLE, бачить лише каталог Postgres
+  // `docs/architecture/cluster-roles.md` «Межа ролі запиту»: що член з ADMIN
+  // має CREATEROLE, бачить лише каталог Postgres
   it("the gate refuses a request role with CREATEROLE that administers the command role", async () => {
     await withRollback(async (client) => {
       await asExecutor(client)

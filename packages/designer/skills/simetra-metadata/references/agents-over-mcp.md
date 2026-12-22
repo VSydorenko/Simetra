@@ -56,6 +56,8 @@ pnpm exec simetra data-read '{"query":{"object":{"kind":"Catalog","name":"Curren
   root whose creator receives a role. Membership catalogs are written without
   it, under the rights of `--as`; active membership is what makes a role
   assignment effective, so writing membership still changes who holds rights.
+  The rights journal records only the user, not the agent, so keep this
+  permission off unless you accept that.
 - An object with a module (`<Name>.module.ts` next to its `.meta.json`) is
   refused with `command.invalid`, reason `object-module`, until a later
   version: the tools do not load modules, so its hooks would not run.

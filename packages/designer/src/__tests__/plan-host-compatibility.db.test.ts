@@ -21,10 +21,9 @@ import { SIMETRA, errors, options } from "./rights-admin-commands.support"
 import { withIdentityTarget } from "./support/db"
 
 /**
- * Звіт сумісності хостів у `plan` (спека П4 §6.3): каталог «до» — marker
- * справжньої бази після `apply`, а не фікстура, тож звіт доводить лише
- * Postgres. Кожен план — над тією самою застосованою А; жоден звіт плану не
- * відмовляє.
+ * Звіт сумісності хостів у `plan` (ADR-0159): каталог «до» — marker справжньої
+ * бази після `apply`, а не фікстура, тож звіт доводить лише Postgres. Кожен
+ * план — над тією самою застосованою А; жоден звіт плану не відмовляє.
  */
 
 // Літерали, а не константи фікстури: оракули `id` невідповідності
@@ -169,7 +168,8 @@ describe("host compatibility report of plan", () => {
       })
 
       // І-4: marker бази до правила — без каталогу; та сама модель дає план
-      // без кроків, що допише каталог (спека П4 §6.3)
+      // без кроків, що допише каталог (`docs/architecture/metadata-pipeline.md`
+      // «Каталог рантайму»)
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {

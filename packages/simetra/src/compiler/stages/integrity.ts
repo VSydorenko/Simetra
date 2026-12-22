@@ -789,8 +789,9 @@ function checkSubscriptions(
   model: ModelStageResult,
   style: AttributeCase
 ): Diagnostic[] {
-  // Авторство — теж механіка (спека П4 §6.8): тригер авторства пише його раніше
-  // за підписку чи пізніше залежно від імен, тож умова була б непевною.
+  // Авторство — теж механіка (`docs/architecture/write-core.md` «Авторство й
+  // порядок `BEFORE`-тригерів»): тригер авторства пише його раніше за підписку
+  // чи пізніше залежно від імен, тож умова була б непевною.
   const mechanics = nonContentStandardNames(style)
   const tablesByName = new Map(
     model.physical.tables.map((t) => [`${t.schema}.${t.name}`, t])

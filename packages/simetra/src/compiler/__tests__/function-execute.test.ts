@@ -296,8 +296,9 @@ describe("sql.generated-grant", () => {
   })
 
   it("a verbatim column grant on a kind table is an error", async () => {
-    // Колонкові гранти таблиці виду теж належать платформі (Рт10): інакше
-    // дослівний `UPDATE (x)` розширив би колонки зміни ролі команд.
+    // Колонкові гранти таблиці виду теж належать платформі
+    // (`docs/architecture/application-sql.md` «Привілеї й типові привілеї»):
+    // інакше дослівний `UPDATE (x)` розширив би колонки зміни ролі команд.
     const diagnostics = await grantDiagnostics(
       scopeEntries(),
       `GRANT UPDATE (description) ON TABLE public.item TO ${PLATFORM_ROLES.command};`

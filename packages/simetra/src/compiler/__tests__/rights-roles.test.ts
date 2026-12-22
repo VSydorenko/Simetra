@@ -503,8 +503,8 @@ describe("root creator rules", () => {
     params: { object: "Organization" },
   })
   // Правила творця кореня (`docs/architecture/rights.md` «Рівні призначення»,
-  // спека П4 §6.13); інші діагностики тих самих проєктів — не предмет цих
-  // кейсів.
+  // `docs/architecture/rights-administration.md` «Модель виду: творець чи
+  // оператор»); інші діагностики тих самих проєктів — не предмет цих кейсів.
   async function rootRules(input: Map<string, string>) {
     const result = await compileRights(input)
     return result.diagnostics
