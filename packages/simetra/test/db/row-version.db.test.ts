@@ -9,7 +9,6 @@ import {
   project,
 } from "../../src/compiler/__tests__/helpers"
 import { asStackSuperuser, testRoleName, withRollback } from "./connection"
-import { testProvider } from "./profile"
 
 /**
  * Епоха версій бази й скидання після відновлення даних
@@ -25,7 +24,7 @@ const RESET = "SELECT simetra.reset_row_version_epoch()"
 async function deploy(client: pg.Client): Promise<void> {
   const result = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: testProvider() } }),
+      "project.meta.json": project(),
       "catalogs/Item/Item.meta.json": catalog("Item"),
     })
   )
@@ -88,16 +87,14 @@ const READERS: readonly [string, Reader][] = [
 ]
 
 const readerRole = (reader: Reader) =>
-  reader === "command"
-    ? PLATFORM_ROLES.command
-    : PROVIDER_API_ROLES[testProvider()][reader]
+  reader === "command" ? PLATFORM_ROLES.command : PROVIDER_API_ROLES[reader]
 
 /** Роль читача до кінця транзакції: роль команд чи роль API профілю прогону. */
 const setReader = (client: pg.Client, reader: Reader) =>
   client.query(
     reader === "command"
       ? `SET LOCAL ROLE ${PLATFORM_ROLES.command}`
-      : `SET LOCAL ROLE ${PROVIDER_API_ROLES[testProvider()][reader]}`
+      : `SET LOCAL ROLE ${PROVIDER_API_ROLES[reader]}`
   )
 
 describe("epoch of row versions in Postgres", () => {

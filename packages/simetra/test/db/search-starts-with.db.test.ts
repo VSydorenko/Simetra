@@ -39,7 +39,6 @@ import { executeRead, prepareRead, renderKnown } from "../../src/server/read"
 import { signUp } from "./auth"
 import { claimsFor, queryAs, withRollback } from "./connection"
 import { scansOf } from "./explain-plan"
-import { testProvider } from "./profile"
 import {
   assignmentRow,
   deploy,
@@ -268,7 +267,6 @@ describe("startsWith semantics", () => {
       platformVersion: "0.0.0-test",
       scopeKinds: false,
       snapshotHash: "search-starts-with",
-      provider: testProvider(),
       objects: [semanticsObject],
     })
     const info = fieldInfoOf(semanticsObject)

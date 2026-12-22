@@ -18,7 +18,6 @@ import {
   policyDomain,
   writableRegister,
   writeRoles,
-  testProvider,
   profileLayer,
 } from "../../../../simetra/test/support"
 
@@ -112,12 +111,12 @@ function planTargets(result: DesiredComparison & { status: "compared" }) {
 describe("deployed desired state reconciles empty through the port", () => {
   for (const [name, fixture] of FIXTURES) {
     it(name, async () => {
-      await expectDeployedRenderIsEmpty(fixture(testProvider()))
+      await expectDeployedRenderIsEmpty(fixture())
     })
   }
 
   it("reference domain", async () => {
-    await expectDeployedRenderIsEmpty(readReferenceDomain(testProvider()))
+    await expectDeployedRenderIsEmpty(readReferenceDomain())
   })
 
   // Функції й тригери копій носіїв, `WHEN` механіки й підписки з
@@ -140,9 +139,9 @@ describe("a mutated target is never silently empty", () => {
   // Фікстура `CustomTable` має все, що мутують тести: CHECK, частковий
   // індекс, функцію множини скоупу й таблицю з кількома колонками
   let render = ""
-  let scope: EngineScope = { schemas: [], provider: testProvider() }
+  let scope: EngineScope = { schemas: [] }
   beforeEach(async () => {
-    const model = await compiled(customTables(testProvider()))
+    const model = await compiled(customTables())
     render = renderDesiredState(model).sql
     scope = (await engineScope(model)).scope
   })
@@ -248,7 +247,7 @@ describe("a mutated target is never silently empty", () => {
 })
 
 describe("materialized view population is compared between the database and the shadow", () => {
-  const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+  const scope: EngineScope = { schemas: ["app"] }
   const view = (populate: "WITH DATA" | "WITH NO DATA") => `
     CREATE SCHEMA app;
     CREATE TABLE app.doc (id int PRIMARY KEY);

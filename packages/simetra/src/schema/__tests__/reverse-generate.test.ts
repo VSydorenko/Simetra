@@ -20,7 +20,6 @@ import {
   customTableSchema,
   isObjectOrigin,
   type AttributeCase,
-  type DatabaseProvider,
   type CatalogColumn,
   type CatalogModel,
   type CatalogTable,
@@ -75,7 +74,6 @@ function options(
     name?: string
     defaultSchema?: string
     attributeCase?: AttributeCase
-    databaseProvider?: DatabaseProvider
     reference?: CatalogModel
     executeFacts?: ExecuteFacts
     marker?: Pick<MarkerRecord, "snapshot">
@@ -93,7 +91,6 @@ function options(
       name: overrides.name ?? "App",
       defaultSchema: overrides.defaultSchema ?? "app",
       attributeCase: overrides.attributeCase ?? "snake_case",
-      databaseProvider: overrides.databaseProvider ?? "postgres",
     },
     existing,
     newId: counter(),
@@ -500,7 +497,6 @@ describe("reverseGenerate", () => {
     expect(json(result, "project.meta.json")).toMatchObject({
       name: "App",
       defaultSchema: "app",
-      database: { provider: "postgres" },
       naming: { attributeCase: "camelCase" },
     })
     expect(result.changes.map((c) => c.path)).toEqual([
@@ -1060,7 +1056,7 @@ describe("reverseGenerate", () => {
 
   it("existing project file is not rewritten", async () => {
     const text =
-      '{"name":"Mine","defaultSchema":"app","database":{"provider":"postgres"},"naming":{"attributeCase":"snake_case"},"title":{"uk":"Моє"}}'
+      '{"name":"Mine","defaultSchema":"app","naming":{"attributeCase":"snake_case"},"title":{"uk":"Моє"}}'
     const existing = new Map([["project.meta.json", text]])
     const result = await reverseGenerate(
       model({ tables: [table("app", "note")] }),
@@ -1100,20 +1096,6 @@ describe("reverseGenerate", () => {
       ["introspect.project-mismatch", "/name"],
     ])
     expect(name.changes).toEqual([])
-
-    // Провайдер з виклику, відмінний від файлу проєкту, теж гучний. У переліку
-    // лише одне значення, тож інше подаємо через `unknown`-приведення
-    const provider = await reverseGenerate(
-      model({ tables: [table("app", "note")] }),
-      options(existing, {
-        name: "Mine",
-        databaseProvider: "other" as unknown as DatabaseProvider,
-      })
-    )
-    expect(errors(provider).map((d) => [d.code, d.pointer])).toEqual([
-      ["introspect.project-mismatch", "/database/provider"],
-    ])
-    expect(provider.changes).toEqual([])
   })
 
   it("default opclass, collation and deferrable are omitted", async () => {
@@ -1773,11 +1755,7 @@ describe("reverseGenerate", () => {
   /** Шар, що не залежить від моделі, для `app.note` — у формі одиниць каталогу. */
   const noteLayer = () =>
     units(
-      renderModelIndependentLayer(
-        { schema: "app", name: "note" },
-        "postgres",
-        parse
-      )
+      renderModelIndependentLayer({ schema: "app", name: "note" }, parse)
         .map((u) => u.sql)
         .join("\n")
     )
@@ -2689,11 +2667,7 @@ describe("reverseGenerate", () => {
     const currency = tables.find((t) => t.name === "currency")!
     expect(currency.columns.map((c) => c.name)).not.toContain("created_by_id")
     const author = units(
-      renderModelIndependentLayer(
-        { schema: "app", name: "currency" },
-        "postgres",
-        parse
-      )
+      renderModelIndependentLayer({ schema: "app", name: "currency" }, parse)
         .filter((u) => u.name === authorTriggerName("currency"))
         .map((u) => u.sql)
         .join("\n")

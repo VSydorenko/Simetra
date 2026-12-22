@@ -4,7 +4,6 @@ import {
   plan as enginePlan,
   planSchemaFiles,
   isShadowProvisionError,
-  provisionCoLocatedShadow,
   resolveProfile,
   SchemaFrontendError,
   ShadowLoadError,
@@ -20,7 +19,6 @@ import pg from "pg"
 import { loadSqlParser, localize, type RuleCode } from "simetra/compiler"
 import {
   ENGINE_PREAMBLE_ALLOWED,
-  copiesShadowFromTemplate,
   PROVIDER_SHADOW_TEMPLATES,
   censusDiagnostics,
   renderProviderSeed,
@@ -69,10 +67,8 @@ import type { MappingIssue } from "./map-tables"
 import { aclDefaultsOf, producedBy } from "./map-units"
 import { scopeProfile } from "./policy"
 import {
-  ShadowBaseUnsupportedError,
   ShadowCreateRefusedError,
   ShadowServerError,
-  ShadowServerMismatchError,
   ShadowTemplateMissingError,
   withShadowDrop,
 } from "../errors"
@@ -108,46 +104,6 @@ function writablePool(url: string): pg.Pool {
 }
 
 /**
- * Тінь на іншому сервері допустима лише тієї самої мажорної версії: двигун
- * читає каталог версійно залежними запитами, і план «ціль → тінь» між
- * версіями показував би відмінності версій, а не стану.
- */
-export function shadowServerRefusal(
-  targetMajor: number,
-  shadowMajor: number
-): string | undefined {
-  return targetMajor === shadowMajor
-    ? undefined
-    : `The shadow server runs PostgreSQL ${shadowMajor}, the target runs PostgreSQL ${targetMajor}; the shadow must run the same major version. Nothing changed.`
-}
-
-async function serverMajor(pool: pg.Pool): Promise<number> {
-  const { rows } = await readOnlyQuery(pool, (client) =>
-    client.query<{ major: number }>(
-      "select current_setting('server_version_num')::int / 10000 as major"
-    )
-  )
-  return rows[0]!.major
-}
-
-async function assertShadowServer(o: ShadowOptions): Promise<void> {
-  if (o.shadowBase === undefined) return
-  const target = readOnlyTransactionPool(o.target.url)
-  const shadow = readOnlyTransactionPool(o.shadowBase.url)
-  try {
-    const targetMajor = await serverMajor(target)
-    const shadowMajor = await serverMajor(shadow).catch((error: unknown) => {
-      throw new ShadowServerError(error, true)
-    })
-    const refusal = shadowServerRefusal(targetMajor, shadowMajor)
-    if (refusal !== undefined) throw new ShadowServerMismatchError(refusal)
-  } finally {
-    await target.end()
-    await shadow.end()
-  }
-}
-
-/**
  * Факти двигуна разом із розв'язаними під ціль опціями плану: `plan` двигуна
  * чистий, але політику, `capability` й ролі цілі розв'язує лише жива база.
  * Клас, а не голий об'єкт, — щоб `plan` порту відрізняв свій каталог від
@@ -164,7 +120,7 @@ export class PgDeltaCatalog implements EngineCatalog {
 
 /** Межа як рядок: каталоги, витягнуті під різні межі, не порівнюються. */
 export function scopeKeyOf(scope: EngineScope): string {
-  return JSON.stringify([scope.provider, [...scope.schemas].sort()])
+  return JSON.stringify([...scope.schemas].sort())
 }
 
 /** Англійський текст із каталогу `MESSAGES`, як у діагностик компілятора. */
@@ -490,9 +446,8 @@ function planOptionsOf(resolved: PlanOptions, target: FactBase): PlanOptions {
 }
 
 /**
- * Роль сесії — типовий власник: ребро `owner` саме до неї прибирає проєкція
- * двигуна (Supabase, `defaultOwner`) або мапер (postgres, без типового
- * власника), і саме її ADP дають права новим об'єктам.
+ * Роль сесії — типовий власник: ребро `owner` саме до неї прибирає мапер
+ * (типового власника профіль двигуна не має), і саме її ADP дають права новим об'єктам.
  */
 async function currentRole(pool: pg.Pool): Promise<string> {
   const { rows } = await readOnlyQuery(pool, (client) =>
@@ -517,7 +472,6 @@ async function extractFrom(
     planOptions.baseline
   )
   const { model, issues } = mapModel(view, {
-    provider: scope.provider,
     produced: producedBy(result.factBase, view, planOptions),
     parse: await loadSqlParser(),
     defaults: aclDefaultsOf(view, await currentRole(pool)),
@@ -728,10 +682,7 @@ async function planAndRun<T>(
       targetPool,
       shadowPool,
       [
-        {
-          name: "provider-seed.sql",
-          sql: renderProviderSeed(scope.provider),
-        },
+        { name: "provider-seed.sql", sql: renderProviderSeed() },
         { name: "desired.sql", sql: desiredSql },
       ],
       {
@@ -849,8 +800,8 @@ async function reproduce(
 /**
  * Тіло копії без її прибирання. Засів — так само, як бажана тінь у
  * `planAndRun`, і план засіву відкидається: лише `renderProviderSeed` замало,
- * бо заглушки `auth.users` і `storage.objects` дає `seedAssumedSchemas`, а без
- * них тригер чи політика застосунку на поверхні провайдера не відтворилися б.
+ * бо заглушку `better_auth."user"` дає `seedAssumedSchemas`, а без неї
+ * тригер застосунку на поверхні провайдера не відтворився б.
  * Стан цілі відтворює план двигуна «копія → ціль» з опціями копії, як `plan`
  * порту, одним планом. Гейт відбитка `apply` вимкнено: копія жертовна, а
  * точність її стану перевіряє викликач.
@@ -877,13 +828,13 @@ async function cloneAndRun<T>(
           {
             name: "provider-seed.sql",
             // Виклик `planSchemaFiles` тут потрібен заради `seedAssumedSchemas`:
-            // pg-delta сам виводить і виконує засів припущених схем (для
-            // `postgres` — заглушку `better_auth."user"`, спека §4.2 «Тінь»).
+            // pg-delta сам виводить і виконує засів припущених схем
+            // (заглушку `better_auth."user"`, спека §4.2 «Тінь»).
             // `deriveAssumedSchemaSeed` не експортовано, а вхід без жодного
             // виконуваного оператора pg-delta відхиляє ("no executable SQL"),
             // тож порожній засів провайдера замінює оператор без дії. Без
             // виклику копія зламалась би
-            sql: renderProviderSeed(scope.provider) || ASSUMED_SEED_ONLY,
+            sql: renderProviderSeed() || ASSUMED_SEED_ONLY,
           },
         ],
         {
@@ -993,61 +944,24 @@ export async function dropAfter<T>(
 }
 
 /**
- * Тінь pg-delta (Supabase): її `cleanup` ковтає збій `DROP` у самій бібліотеці,
- * тож про невидалену тінь цього шляху адаптер не дізнається й не повідомить.
- */
-function coLocated(shadow: {
-  url: string
-  name: string
-  cleanup: () => Promise<void>
-}): ProvisionedShadow {
-  return {
-    url: shadow.url,
-    name: shadow.name,
-    cleanup: async () => {
-      await shadow.cleanup()
-      return undefined
-    },
-  }
-}
-
-/**
- * Профіль `postgres` копіює тінь із шаблону кластера цілі; окремий сервер
- * тіней там не підтримано. Відмова йде до будь-якого звернення до бази,
- * зокрема до перевірки версії сервера тіней.
- */
-function refuseShadowBase(o: ShadowOptions, scope: EngineScope): void {
-  if (copiesShadowFromTemplate(scope.provider) && o.shadowBase !== undefined)
-    throw new ShadowBaseUnsupportedError()
-}
-
-/**
  * Провізія тіні — обидві її сесійні вимоги: `CREATE DATABASE` і підключення
- * до нової бази за іменем. Збій називає сервер, на якому він стався: без
+ * до нової бази за іменем. Без
  * `CREATEDB` — відмова з причиною, будь-який інший — `ShadowServerError` з
  * вимогою до режиму з'єднання. Сервер цілі вже прочитано до провізії (`plan`,
  * `diff`), тож збій тут — збій тіні, а не недосяжна ціль.
  */
-async function provisionShadow(
-  o: ShadowOptions,
-  scope: EngineScope
-): Promise<ProvisionedShadow> {
-  refuseShadowBase(o, scope)
-  const template = o.shadowTemplate ?? PROVIDER_SHADOW_TEMPLATES[scope.provider]
-  const onShadowBase = o.shadowBase !== undefined
+async function provisionShadow(o: ShadowOptions): Promise<ProvisionedShadow> {
   let shadow: ProvisionedShadow
   try {
-    const baseUrl = (o.shadowBase ?? o.target).url
-    shadow =
-      template === null
-        ? coLocated(await provisionCoLocatedShadow(baseUrl))
-        : await provisionTemplateShadow(baseUrl, template)
+    shadow = await provisionTemplateShadow(
+      o.target.url,
+      o.shadowTemplate ?? PROVIDER_SHADOW_TEMPLATES
+    )
   } catch (error) {
     // Відсутній шаблон — окрема відмова з порадою, а не збій тіні
     if (error instanceof ShadowTemplateMissingError) throw error
-    if (isShadowProvisionError(error))
-      throw new ShadowCreateRefusedError(onShadowBase)
-    throw new ShadowServerError(error, onShadowBase)
+    if (isShadowProvisionError(error)) throw new ShadowCreateRefusedError()
+    throw new ShadowServerError(error)
   }
   // Пулер у режимі транзакцій може створити базу, але не пустити до неї за
   // іменем: перше підключення — частина провізії, а не роботи з тінню
@@ -1059,7 +973,6 @@ async function provisionShadow(
     const failure = await shadow.cleanup()
     throw new ShadowServerError(
       error,
-      onShadowBase,
       failure === undefined ? undefined : shadowDropDiagnostic(failure)
     )
   }
@@ -1109,11 +1022,9 @@ export function createPgDeltaEngine(): SchemaEngine {
       scope: EngineScope,
       fn: (shadow: DbConnection, plan: EnginePlan) => Promise<T>
     ): Promise<ShadowOutcome<T>> {
-      refuseShadowBase(o, scope)
-      await assertShadowServer(o)
       // Адміністративна сесія тіні — окремий пул двигуна з правом
       // `CREATE DATABASE`; сесія цілі лишається лише для читання
-      const shadow = await provisionShadow(o, scope)
+      const shadow = await provisionShadow(o)
       return dropAfter(shadow, () =>
         planAndRun(o, shadow.url, desiredSql, scope, fn)
       )
@@ -1125,13 +1036,11 @@ export function createPgDeltaEngine(): SchemaEngine {
       scope: EngineScope,
       fn: (clone: DbConnection) => Promise<T>
     ): Promise<ShadowOutcome<T>> {
-      refuseShadowBase(o, scope)
       const catalog = asOwnCatalog(target.catalog)
       if (catalog.scopeKey !== scopeKeyOf(scope))
         throw new Error("catalogs were extracted under a different scope")
-      await assertShadowServer(o)
       // Друга тінь тією самою провізією: копія пише, ціль лише читається
-      const clone = await provisionShadow(o, scope)
+      const clone = await provisionShadow(o)
       return dropAfter(clone, () =>
         cloneAndRun(o, clone.url, catalog, scope, fn)
       )

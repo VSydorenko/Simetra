@@ -22,7 +22,6 @@ import {
   commandSteps,
 } from "./connection"
 import { OTHER, POSTED, REGISTERS, postingSession } from "./posting.support"
-import { testProvider } from "./profile"
 import { verify } from "./register-totals.support"
 
 /**
@@ -657,10 +656,7 @@ describe("who may execute the movement functions (К3-38)", () => {
       "task_report_task_hours_balance_check",
       "task_report_unpost_movements",
     ])
-    const expected = [
-      PROVIDER_OWNER_ROLES[testProvider()],
-      PLATFORM_ROLES.command,
-    ].sort()
+    const expected = [PROVIDER_OWNER_ROLES, PLATFORM_ROLES.command].sort()
     for (const row of rows) expect(row.grantees).toEqual(expected)
   })
 })

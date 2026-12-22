@@ -27,7 +27,6 @@ import {
   runtimeValuesLayer,
   setTestPasswords,
   taggedClusterSet,
-  testProvider,
   testRoleName,
   testSuperuserUrl,
   uuid,
@@ -252,7 +251,7 @@ describe("external writer: the build order of the template document", () => {
     }
     await withRuntimeLogin(
       targetDb(),
-      [PLATFORM_ROLES.command, readRoleOf(testProvider())!],
+      [PLATFORM_ROLES.command, readRoleOf()!],
       async (url) => {
         const pool = new pg.Pool({ connectionString: url })
         try {

@@ -29,7 +29,6 @@ import {
   metaFiles,
   project as projectFile,
   testDatabaseUrl,
-  testProvider,
   testRoleName,
   testSuperuserUrl,
   uuid,
@@ -47,11 +46,11 @@ const engine = createPgDeltaEngine()
 const stack = { url: testDatabaseUrl() }
 const SIMETRA = resolve(__dirname, "../../../simetra")
 const ENV = "SIMETRA_DATABASE_URL"
-const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+const scope: EngineScope = { schemas: ["app"] }
 
 /** Роль плану: власник профілю, від якого сесія застосування. */
-const SESSION_OWNER = PROVIDER_OWNER_ROLES[testProvider()]
-const ANON = PROVIDER_API_ROLES[testProvider()].anonymous
+const SESSION_OWNER = PROVIDER_OWNER_ROLES
+const ANON = PROVIDER_API_ROLES.anonymous
 
 /** Роль, якій за спиною платформи передають таблицю цілі. */
 const OWNER = testRoleName("apply_lifecycle_owner")
@@ -101,7 +100,6 @@ async function writeMetadata(
     metaFiles({
       "project.meta.json": projectFile({
         defaultSchema: "app",
-        database: { provider: testProvider() },
       }),
       [PARTY]: entry,
       ...extra,

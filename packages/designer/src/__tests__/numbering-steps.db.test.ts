@@ -17,7 +17,6 @@ import {
   numerator,
   project as projectFile,
   testDatabaseUrl,
-  testProvider,
   uuid,
 } from "../../../simetra/test/support"
 import { inTarget, query } from "./support/db"
@@ -32,7 +31,7 @@ import { inTarget, query } from "./support/db"
 
 const SIMETRA = resolve(__dirname, "../../../simetra")
 const ENV = "SIMETRA_DATABASE_URL"
-const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+const scope: EngineScope = { schemas: ["app"] }
 const stack = { url: testDatabaseUrl() }
 void stack
 
@@ -56,7 +55,6 @@ async function writeMetadata(
     metaFiles({
       "project.meta.json": projectFile({
         defaultSchema: "app",
-        database: { provider: testProvider() },
       }),
       ...entries,
     })

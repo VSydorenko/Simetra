@@ -11,7 +11,6 @@ import {
 import { readCatalog } from "./catalog"
 import { expectCatalogMatchesSnapshot, inSchemas } from "./compare"
 import { withRollback } from "./connection"
-import { testProvider } from "./profile"
 
 /**
  * Межі числа й формат рядка на справжньому Postgres: головне — що вирази, які
@@ -22,7 +21,7 @@ import { testProvider } from "./profile"
 async function deploy(client: pg.Client) {
   const result = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: testProvider() } }),
+      "project.meta.json": project(),
       "catalogs/Item/Item.meta.json": catalog("Item", {
         attributes: [
           attribute("sku", {

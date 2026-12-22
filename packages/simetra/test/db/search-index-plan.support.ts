@@ -17,7 +17,6 @@ import { executeRead, prepareRead, renderKnown } from "../../src/server/read"
 import { signUp } from "./auth"
 import { claimsFor, queryAs } from "./connection"
 import { type PlanNode, scansOf } from "./explain-plan"
-import { testProvider } from "./profile"
 import {
   assignmentRow,
   deploy,
@@ -252,7 +251,7 @@ export function defineSearchIndexPlanCases(): void {
         const { scans, ms } = await explain(where)
         const arms = scans.flatMap((n) => n.arms)
         console.info(
-          `search-index-plan ${testProvider()} startsWith ${prefix}: ${ms} ms, read ${readRows(scans)}, ${JSON.stringify(scans.map((n) => ({ type: n.type, arms: n.arms })))}`
+          `search-index-plan postgres startsWith ${prefix}: ${ms} ms, read ${readRows(scans)}, ${JSON.stringify(scans.map((n) => ({ type: n.type, arms: n.arms })))}`
         )
         expect(scans.filter((n) => n.type === "Seq Scan")).toEqual([])
         // Діапазон `text_pattern_ops` — `starts_with` став умовою індексу, а
@@ -305,7 +304,7 @@ export function defineSearchIndexPlanCases(): void {
         }
         const read = readRows(scans)
         console.info(
-          `search-index-plan ${testProvider()} contains scope ${scope.size}: median ${median(runs)} ms (${runs.join(", ")}), read ${read}, ${JSON.stringify(scans.map((n) => ({ type: n.type, arms: n.arms, filter: n.filter })))}`
+          `search-index-plan postgres contains scope ${scope.size}: median ${median(runs)} ms (${runs.join(", ")}), read ${read}, ${JSON.stringify(scans.map((n) => ({ type: n.type, arms: n.arms, filter: n.filter })))}`
         )
         expect(scans.filter((n) => n.type === "Seq Scan")).toEqual([])
         const arms = scans.flatMap((n) => n.arms)

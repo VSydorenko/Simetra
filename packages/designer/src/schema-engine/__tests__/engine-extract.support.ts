@@ -22,7 +22,6 @@ import {
   metaFiles,
   project,
   uuid,
-  testProvider,
   testRoleFor,
 } from "../../../../simetra/test/support"
 
@@ -36,7 +35,7 @@ import {
 /** Ролі профілю в SQL фікстур: ролі API (user, anonymous) і власник схеми. */
 const USER = testRoleFor("user")
 const ANON = testRoleFor("anonymous")
-const OWNER = PROVIDER_OWNER_ROLES[testProvider()]
+const OWNER = PROVIDER_OWNER_ROLES
 
 const engine = createPgDeltaEngine()
 const stack = { url: testDatabaseUrl() }
@@ -310,7 +309,6 @@ export function unitClasses(
   return metaFiles({
     "project.meta.json": project({
       defaultSchema: "app",
-      database: { provider: testProvider() },
     }),
     "custom-tables/Note/Note.meta.json": note(),
     // Таблиця моделі без грантів: права ADP вона отримує, лише якщо ADP

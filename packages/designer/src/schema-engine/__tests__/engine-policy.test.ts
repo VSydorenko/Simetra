@@ -11,10 +11,9 @@ import { describe, expect, it } from "vitest"
 import {
   PROVIDER_ASSUMED_SCHEMAS,
   PROVIDER_UNMANAGED_EXTENSIONS,
-  PROVIDER_SYSTEM_ROLES,
   PROVIDER_SURFACES,
 } from "simetra/schema"
-import { PROVIDER_SCHEMAS } from "simetra/model"
+import { PROVIDER_SCHEMAS, SUPABASE_NAMES } from "simetra/model"
 import { scopePolicy, scopeProfile } from "../pg-delta/policy"
 
 /**
@@ -72,7 +71,6 @@ function triggerSurfaceSchemas(policy: Policy): Set<string> {
 describe("postgres profile policy", () => {
   const scope = {
     schemas: ["app", "simetra"],
-    provider: "postgres",
   } as const
   const policy = scopePolicy(scope)
   const flat = flattenPolicy(policy)
@@ -80,7 +78,7 @@ describe("postgres profile policy", () => {
   it("assumes only better_auth and agent_oauth, which are provider schemas", () => {
     expect(flat.assumedSchemas).toEqual(["agent_oauth", "better_auth"])
     for (const schema of flat.assumedSchemas)
-      expect(PROVIDER_SCHEMAS.postgres).toContain(schema)
+      expect(PROVIDER_SCHEMAS).toContain(schema)
     // extensions та information_schema — провайдерні, але не припущені
     expect(flat.assumedSchemas).not.toContain("extensions")
     expect(flat.assumedSchemas).not.toContain("information_schema")
@@ -88,7 +86,7 @@ describe("postgres profile policy", () => {
 
   it("excludes the provider's unmanaged extensions", () => {
     expect(excludedExtensions(policy)).toEqual(
-      new Set(PROVIDER_UNMANAGED_EXTENSIONS.postgres)
+      new Set(PROVIDER_UNMANAGED_EXTENSIONS)
     )
   })
 
@@ -101,10 +99,11 @@ describe("postgres profile policy", () => {
     expect(flat.defaultOwner).toBeUndefined()
     const text = JSON.stringify(flat.filter)
     for (const name of [
-      ...PROVIDER_SYSTEM_ROLES.supabase,
-      ...PROVIDER_SCHEMAS.supabase.filter(
-        (s) => !PROVIDER_SCHEMAS.postgres.includes(s)
-      ),
+      ...SUPABASE_NAMES.apiRoles,
+      ...SUPABASE_NAMES.loginRoles,
+      "auth",
+      "realtime",
+      "storage",
     ])
       expect(text, `rules name ${name}`).not.toContain(`"${name}"`)
     const profile = scopeProfile(scope)
@@ -113,7 +112,7 @@ describe("postgres profile policy", () => {
   })
 
   it("trigger surface matches PROVIDER_SURFACES", () => {
-    const triggers = PROVIDER_SURFACES.postgres.filter((s) =>
+    const triggers = PROVIDER_SURFACES.filter((s) =>
       s.classes.includes("trigger")
     )
     const rule = flat.filter.find(
@@ -252,9 +251,9 @@ describe("PROVIDER_ASSUMED_SCHEMAS", () => {
   // Середовище тіні не дублює функцій у схемах, які засіває двигун: перелік
   // мусить дорівнювати припущеним схемам політики межі
   it("equals the assumed schemas of the scope policy", () => {
-    const policy = scopePolicy({ schemas: ["app"], provider: "postgres" })
+    const policy = scopePolicy({ schemas: ["app"] })
     expect([...flattenPolicy(policy).assumedSchemas].sort()).toEqual(
-      [...PROVIDER_ASSUMED_SCHEMAS.postgres].sort()
+      [...PROVIDER_ASSUMED_SCHEMAS].sort()
     )
   })
 })

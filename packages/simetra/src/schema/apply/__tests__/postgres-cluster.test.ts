@@ -90,20 +90,20 @@ const member = (role: string): PlatformRoleRow["members"][number] => ({
 
 describe("postgresClusterSet", () => {
   it("takes every name from the T0/T2 data of the postgres profile", () => {
-    const api = PROVIDER_API_ROLES.postgres
+    const api = PROVIDER_API_ROLES
     expect(postgresClusterSet("app")).toEqual({
-      owner: PROVIDER_OWNER_ROLES.postgres,
-      roles: platformRoleSet("postgres"),
+      owner: PROVIDER_OWNER_ROLES,
+      roles: platformRoleSet(),
       request: [api.user, api.anonymous],
-      auth: PROVIDER_LOGIN_ROLES.postgres[0],
-      template: PROVIDER_SHADOW_TEMPLATES.postgres,
+      auth: PROVIDER_LOGIN_ROLES[0],
+      template: PROVIDER_SHADOW_TEMPLATES,
       database: "app",
-      identity: PROVIDER_IDENTITY_SOURCES.postgres.table,
+      identity: PROVIDER_IDENTITY_SOURCES.table,
     })
   })
 
   it("keeps the schema names that the decisions rely on inside the provider boundary", () => {
-    expect(PROVIDER_SCHEMAS.postgres).toEqual(
+    expect(PROVIDER_SCHEMAS).toEqual(
       expect.arrayContaining(["agent_oauth", "better_auth", "extensions"])
     )
   })
@@ -494,7 +494,7 @@ describe("ensurePostgresCluster", () => {
     )
     const result = await ensurePostgresCluster(dbs, conns, set)
     expect(result).toMatchObject({ ok: true })
-    const { provider, locale } = PROVIDER_DATABASE_LOCALES.postgres
+    const { provider, locale } = PROVIDER_DATABASE_LOCALES
     const q = quoteIdent
     const options = `TEMPLATE ${q("template0")} LOCALE_PROVIDER ${provider} ICU_LOCALE '${locale}'`
     expect(

@@ -18,7 +18,6 @@ import {
   testRoleName,
   withRollback,
 } from "./connection"
-import { testProvider } from "./profile"
 
 /**
  * `REVOKE`/`GRANT EXECUTE` задекларованої функції з лапкованими частинами
@@ -58,9 +57,7 @@ async function deployed(client: pg.Client, c: Case): Promise<void> {
   const result = await compile(
     await acceptDebt(
       metaFiles({
-        "project.meta.json": project({
-          database: { provider: testProvider() },
-        }),
+        "project.meta.json": project({}),
         "catalogs/Item/Item.meta.json": catalog("Item", { scope: "none" }),
         [`sql/${c.schema}/fns.sql`]: c.sql,
         [`sql/${c.schema}/fns.functions.json`]: JSON.stringify({

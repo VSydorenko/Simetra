@@ -33,7 +33,6 @@ import {
   type CommandStep,
   type Refusal,
 } from "./connection"
-import { testProvider } from "./profile"
 import { taggedModelDatabase } from "./tagged-model-database"
 import {
   assignmentRow,
@@ -684,10 +683,8 @@ describe("principal provision", () => {
       completed: [],
       refusal: { ...forbidden("effect"), column: "user_id" },
     })
-    const api = PROVIDER_API_ROLES[testProvider()]
-    const roles = [api.user, api.anonymous, api.service, PLATFORM_ROLES.command]
-      .filter((role): role is string => typeof role === "string")
-      .sort()
+    const api = PROVIDER_API_ROLES
+    const roles = [api.user, api.anonymous, PLATFORM_ROLES.command].sort()
     expect(
       await rows(
         "SELECT r.role, has_table_privilege(r.role, 'simetra.service_users', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') AS any FROM unnest($1::text[]) AS r(role) ORDER BY 1",

@@ -64,7 +64,7 @@ function applied(over: Partial<MarkerRecord> = {}): ApplyState {
       format: 1,
       snapshotHash: SNAPSHOT,
       snapshot: {},
-      scope: { schemas: ["app", "simetra"], provider: "postgres" },
+      scope: { schemas: ["app", "simetra"] },
       catalog: model(["id"]),
       engine: ENGINE,
       fingerprint: fingerprint(),

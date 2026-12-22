@@ -7,7 +7,6 @@ import { createCommandRuntime, fromPgPool, readRoleOf } from "simetra/server"
 import {
   policyDomain,
   profileLayer,
-  testProvider,
   wideBigintLayer,
   wideBigintNames,
 } from "../../../simetra/test/support"
@@ -27,7 +26,7 @@ import {
  */
 
 const GAUGE: MetadataRef = { kind: "Catalog", name: "Gauge" }
-const REQUEST_ROLE = readRoleOf(testProvider())!
+const REQUEST_ROLE = readRoleOf()!
 const WIDE = wideBigintNames(60)
 /** Більше за 2^53: значення доходить текстом без втрат. */
 const BIG = 2n ** 53n + 1n

@@ -63,7 +63,7 @@ describe("readFingerprint", () => {
         return [Object.fromEntries(FINGERPRINT_SECTIONS.map((s) => [s, "h"]))]
       },
     } as unknown as ApplyTransaction
-    await readFingerprint(tx, { schemas: ["app"], provider: "postgres" })
+    await readFingerprint(tx, { schemas: ["app"] })
     const at = (prefix: string) => sqls.findIndex((q) => q.startsWith(prefix))
     expect(at("SAVEPOINT simetra_fingerprint")).toBe(0)
     expect(at("SET LOCAL jit = off")).toBeGreaterThan(0)

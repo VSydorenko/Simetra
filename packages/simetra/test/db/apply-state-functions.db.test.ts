@@ -8,7 +8,6 @@ import {
   project,
 } from "../../src/compiler/__tests__/helpers"
 import { commandAs, queryAs, withRollback, claimsFor } from "./connection"
-import { testProvider } from "./profile"
 
 /**
  * Функції стану застосування для ролі команд (спека П4 §6.3, спека системної
@@ -39,7 +38,7 @@ const MODELS: [string, Record<string, unknown>][] = [
 async function model(files: Record<string, unknown>): Promise<CompiledModel> {
   const result = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: testProvider() } }),
+      "project.meta.json": project(),
       ...files,
     })
   )

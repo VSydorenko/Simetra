@@ -49,14 +49,7 @@ import {
   runContainers,
 } from "./external"
 import { installInterruptCleanup } from "./interrupt"
-import {
-  enterProvider,
-  PROVIDER_ENV,
-  postgresStackAt,
-  profileStack,
-  stackEnvPrefix,
-  type TestProvider,
-} from "./profile"
+import { postgresStackAt, testStack, stackEnvPrefix } from "./profile"
 import {
   assertStack,
   type ClientFactory,
@@ -113,27 +106,22 @@ export interface RunStart {
 }
 
 /**
- * Lock file of the stack of profile `p`. In `/tmp`, not in the checkout and not
+ * Lock file of the stack of the run. In `/tmp`, not in the checkout and not
  * in `tmpdir()`: the stack is shared by every checkout, worktree and session of
  * the machine, and sessions with another `TMPDIR` would take another file.
  * `scripts/db-stack.mjs` takes the same path.
  */
-export function lockPath(p: TestProvider): string {
-  return join("/tmp", profileStack(p).lockFile)
+export function lockPath(): string {
+  return join("/tmp", testStack().lockFile)
 }
 
-/** The vitest globalSetup of a DB project that runs against the stack of `p`. */
-export function setupFor(p: TestProvider): () => Promise<() => Promise<void>> {
-  return () => setup(p)
-}
-
-async function setup(p: TestProvider): Promise<() => Promise<void>> {
+/** The vitest globalSetup of a DB project: the stack of the run is locked and checked. */
+export async function setup(): Promise<() => Promise<void>> {
   // До воркерів: env профілю успадковують і вони, і прибиральник на сигналі
-  enterProvider(p)
   checkFreeSpace()
   // Індекс стека потрапляє в `process.env.SIMETRA_STACK` усередині
   // `takeStack`, до будь-чого, що обчислює адресу
-  const { release: releaseLock } = await takeStack(p)
+  const { release: releaseLock } = await takeStack()
   let removeInterruptCleanup = (): void => {}
   try {
     // Форки воркерів, які vitest стартує після globalSetup, успадковують env:
@@ -148,14 +136,14 @@ async function setup(p: TestProvider): Promise<() => Promise<void>> {
     // Тег уже є, але воркерів ще нема: об'єктів цього прогону в знімку бути
     // не може, тож звіт називає лише чужі лишки. Рядок старту — після
     // `assertStack`: адреса, перевизначена на чужий стек, інакше дала б у лозі
-    // «прогін на стеку p» там, де прогону не було
-    const before = await startChecks(p, {
+    // «прогін на стеку» там, де прогону не було
+    const before = await startChecks({
       announce: () =>
         process.stderr.write(
-          `DB run ${runTag} on ${p} stack${stackSuffix(profileStack(p).index)}${tree !== undefined ? ` at ${tree.summary}` : ""}\n`
+          `DB run ${runTag} on postgres stack${stackSuffix(testStack().index)}${tree !== undefined ? ` at ${tree.summary}` : ""}\n`
         ),
     })
-    const leftovers = leftoverReport(before.snapshot, p)
+    const leftovers = leftoverReport(before.snapshot)
     if (leftovers.length > 0) process.stderr.write(`${leftovers.join("\n")}\n`)
     return async () => {
       // Нормальне завершення не прибирає: що лишилось, показує звірка стеку
@@ -175,7 +163,7 @@ async function setup(p: TestProvider): Promise<() => Promise<void>> {
           process.stderr.write(
             `The working tree changed during the DB run (${tree.summary} → ${changed?.summary ?? "unknown"}): the results are not tied to one commit\n`
           )
-        await endChecks(p, before)
+        await endChecks(before)
       } finally {
         releaseLock()
       }
@@ -200,7 +188,6 @@ function checkFreeSpace(): void {
 export interface PickOptions {
   /** Індекси кандидатів у порядку спроб. */
   candidates: readonly number[]
-  provider: TestProvider
   /** Шлях замка кандидата; типово — з модуля індексу. */
   lockOf?: (index: number) => string
   /**
@@ -237,17 +224,15 @@ export function lockReleaser(lock: string): () => void {
  * computed after it, and every forked worker, points at this stack.
  */
 export async function takeStack(
-  p: TestProvider,
   o: Partial<PickOptions> = {}
 ): Promise<TakenStack> {
   let pick: PickOptions
   if (process.env[STACK_ENV] !== undefined || testUrlOverrideSet(process.env)) {
     // Адресу, задану вручну, сторож за пулом не вибере: стек — явний або перший
-    pick = { candidates: [stackIndex(process.env)], provider: p }
+    pick = { candidates: [stackIndex(process.env)] }
   } else {
     pick = {
       candidates: stackPool(process.env),
-      provider: p,
       live: (index) => probeStack(index),
     }
   }
@@ -332,7 +317,7 @@ export async function acquireStack(o: PickOptions): Promise<TakenStack> {
     }
     if (busy.length === 0) {
       throw new Error(
-        `No live local ${o.provider} stack among the candidates ${o.candidates.join(", ")}: start one with ${o.candidates
+        `No live local postgres stack among the candidates ${o.candidates.join(", ")}: start one with ${o.candidates
           .map(
             (index) =>
               `${index === 1 ? "" : `${STACK_ENV}=${index} `}pnpm db:pg:start`
@@ -352,13 +337,13 @@ export async function acquireStack(o: PickOptions): Promise<TakenStack> {
     const first = busy[0]!
     if (Date.now() > deadline)
       throw new Error(
-        `The local ${o.provider} stack${single ? stackSuffix(first.index) : "s"} ${single ? "is" : "are"} still busy after ${waitMs / 60_000} min: ${who}. Lock file${single ? "" : "s"}: ${busy.map((b) => b.lock).join(", ")}`
+        `The local postgres stack${single ? stackSuffix(first.index) : "s"} ${single ? "is" : "are"} still busy after ${waitMs / 60_000} min: ${who}. Lock file${single ? "" : "s"}: ${busy.map((b) => b.lock).join(", ")}`
       )
     if (!announced) {
       process.stderr.write(
         single
-          ? `The local ${o.provider} stack${stackSuffix(first.index)} is busy: ${who}; waiting…\n`
-          : `All live local ${o.provider} stacks (${busy.map((b) => b.index).join(", ")}) are busy: ${who}; waiting…\n`
+          ? `The local postgres stack${stackSuffix(first.index)} is busy: ${who}; waiting…\n`
+          : `All live local postgres stacks (${busy.map((b) => b.index).join(", ")}) are busy: ${who}; waiting…\n`
       )
       announced = true
     }
@@ -541,15 +526,12 @@ export interface GuardDeps {
  * двох, а знімок адреси з іншою роллю — тієї моделі з'єднання, яку
  * перевіряють тести.
  */
-export async function startChecks(
-  p: TestProvider,
-  deps: GuardDeps = {}
-): Promise<RunStart> {
-  await assertStack(p, deps)
+export async function startChecks(deps: GuardDeps = {}): Promise<RunStart> {
+  await assertStack(deps)
   deps.announce?.()
-  await assertTestRole(p, deps)
-  const identity = await assertIdentityState(p, deps)
-  return { snapshot: await snapshot(p, deps), identity }
+  await assertTestRole(deps)
+  const identity = await assertIdentityState(deps)
+  return { snapshot: await snapshot(deps), identity }
 }
 
 /**
@@ -558,11 +540,8 @@ export async function startChecks(
  * scoped і з перевизначеною адресою. З'єднання — без прелюдії: перевіряється
  * саме стартова роль.
  */
-export async function assertTestRole(
-  p: TestProvider,
-  deps: GuardDeps = {}
-): Promise<void> {
-  const owner = PROVIDER_OWNER_ROLES[p]
+export async function assertTestRole(deps: GuardDeps = {}): Promise<void> {
+  const owner = PROVIDER_OWNER_ROLES
   const make = deps.client ?? ((config) => new pg.Client(config))
   const client = make({
     connectionString: testDatabaseUrl(),
@@ -591,23 +570,22 @@ export async function assertTestRole(
  * прибирання.
  */
 export async function endChecks(
-  p: TestProvider,
   before: RunStart,
   deps: GuardDeps = {}
 ): Promise<void> {
-  const leaks = diff(before.snapshot, await snapshot(p, deps))
-  const problems = leaks.length > 0 ? [leakMessage(leaks, p)] : []
-  const identity = await identityFingerprint(p, deps)
+  const leaks = diff(before.snapshot, await snapshot(deps))
+  const problems = leaks.length > 0 ? [leakMessage(leaks)] : []
+  const identity = await identityFingerprint(deps)
   if (identity !== before.identity)
     problems.push(
-      `The run changed better_auth or agent_oauth of database ${testsDatabase(p)} (fingerprint ${before.identity ?? "none"} → ${identity ?? "none"}): a test granted, altered or created something there outside a rollback. Restore it by hand; the start check of the next run names only owners, grants, default privileges, trigger state and column names that differ from the db:pg:start state, not other changes the fingerprint covers (column types, role settings).`
+      `The run changed better_auth or agent_oauth of database ${testsDatabase()} (fingerprint ${before.identity ?? "none"} → ${identity ?? "none"}): a test granted, altered or created something there outside a rollback. Restore it by hand; the start check of the next run names only owners, grants, default privileges, trigger state and column names that differ from the db:pg:start state, not other changes the fingerprint covers (column types, role settings).`
     )
   if (problems.length > 0) throw new Error(problems.join("\n"))
 }
 
 // Роль, якій `db:pg:start` віддає схему ідентичності (міграція Better Auth
 // іде від неї, як у проді): перший логін профілю
-const identityRoleOf = (p: TestProvider): string => PROVIDER_LOGIN_ROLES[p][0]!
+const identityRoleOf = (): string => PROVIDER_LOGIN_ROLES[0]!
 
 /**
  * Запити звірки `better_auth` бази тестів; `$1` — схема ідентичності, `$2` —
@@ -638,8 +616,8 @@ export const IDENTITY_SQL = {
 )) as fingerprint`,
 } as const
 
-function testsDatabase(p: TestProvider): string {
-  return stackDatabases(p).at(-1)!
+function testsDatabase(): string {
+  return stackDatabases().at(-1)!
 }
 
 /**
@@ -651,11 +629,10 @@ function testsDatabase(p: TestProvider): string {
  * відбиток для звірки кінця.
  */
 export async function assertIdentityState(
-  p: TestProvider,
   deps: GuardDeps = {}
 ): Promise<string> {
-  const table = PROVIDER_IDENTITY_SOURCES[p].table
-  const database = testsDatabase(p)
+  const table = PROVIDER_IDENTITY_SOURCES.table
+  const database = testsDatabase()
   const client = await openAdmin(testSuperuserUrl(), database, deps)
   try {
     const params = [table.schema, table.name]
@@ -667,7 +644,7 @@ export async function assertIdentityState(
       await rows<{ name: string }>(IDENTITY_SQL.columns, params)
     ).map((c) => c.name)
     const expected =
-      PROVIDER_EVENT_SOURCES[p].find(
+      PROVIDER_EVENT_SOURCES.find(
         (s) => s.schema === table.schema && s.table === table.name
       )?.columns ?? []
     const mismatch = columnMismatch(columns, expected)
@@ -675,7 +652,7 @@ export async function assertIdentityState(
       throw new Error(
         `better_auth."user" of database ${database} does not match this branch (${mismatch})`
       )
-    const owner = PROVIDER_OWNER_ROLES[p]
+    const owner = PROVIDER_OWNER_ROLES
     const differences = identityStateDifferences(
       {
         owners: await rows(IDENTITY_SQL.owners),
@@ -687,14 +664,14 @@ export async function assertIdentityState(
         schema: table.schema,
         table: table.name,
         owner,
-        identityRole: identityRoleOf(p),
+        identityRole: identityRoleOf(),
       }
     )
     if (differences.length > 0)
       throw new Error(
         `better_auth of database ${database} is not in the db:pg:start state (${differences.join("; ")}): restore it by hand or rebuild the stack (stopping the stack is the owner's call)`
       )
-    return await fingerprintIn(client, identityRoleOf(p))
+    return await fingerprintIn(client, identityRoleOf())
   } finally {
     await client.end()
   }
@@ -779,12 +756,11 @@ export function identityStateDifferences(
 
 /** Відбиток `better_auth` і `agent_oauth` бази тестів для звірки кінця прогону. */
 export async function identityFingerprint(
-  p: TestProvider,
   deps: GuardDeps = {}
 ): Promise<string> {
-  const client = await openAdmin(testSuperuserUrl(), testsDatabase(p), deps)
+  const client = await openAdmin(testSuperuserUrl(), testsDatabase(), deps)
   try {
-    return await fingerprintIn(client, identityRoleOf(p))
+    return await fingerprintIn(client, identityRoleOf())
   } finally {
     await client.end()
   }
@@ -815,15 +791,12 @@ export async function fingerprintIn(
 // нього сховав би витік. Каталоги кластера (бази, ролі, факти шаблонів) — з
 // бази `postgres`; схеми й розширення — з кожної бази стека: тести пишуть у
 // базу тестів, а базовий стан і `superuserClient` — і в `postgres`
-async function snapshot(
-  p: TestProvider,
-  deps: GuardDeps = {}
-): Promise<Snapshot> {
-  const containers = (await runContainers(p, deps.exec ?? nodeExec)).map(
+async function snapshot(deps: GuardDeps = {}): Promise<Snapshot> {
+  const containers = (await runContainers(deps.exec ?? nodeExec)).map(
     (c) => c.name
   )
   const buckets = (
-    await runBuckets(profileStack(p), deps.fetch ?? fetch, LIST_TIMEOUT_MS)
+    await runBuckets(testStack(), deps.fetch ?? fetch, LIST_TIMEOUT_MS)
   ).map((b) => b.name)
   const names = async (client: GuardClient, sql: string): Promise<string[]> =>
     (await client.query<{ name: string }>(sql)).rows.map((row) => row.name)
@@ -836,7 +809,7 @@ async function snapshot(
     containers,
     buckets,
   }
-  for (const database of stackDatabases(p)) {
+  for (const database of stackDatabases()) {
     const client = await openAdmin(testSuperuserUrl(), database, deps)
     try {
       if (database === "postgres") {
@@ -893,7 +866,6 @@ async function snapshot(
 export function leftoverReport(
   before: Pick<Snapshot, "databases" | "roles"> &
     Partial<Pick<Snapshot, "containers" | "buckets">>,
-  p: TestProvider,
   now: number = Date.now()
 ): string[] {
   const byTag = new Map<string, string[]>()
@@ -926,7 +898,7 @@ export function leftoverReport(
       ...[...byTag].flatMap(([tag, names]) => [
         `  run ${tag}: ${names.join(", ")}`,
         // Профіль явно: прибиральник без нього пішов би на типовий стек
-        `    cd packages/simetra && ${stackEnvPrefix(profileStack(p))}${PROVIDER_ENV}=${p} node --import tsx test/db/sweep.ts ${tag}`,
+        `    cd packages/simetra && ${stackEnvPrefix(testStack())}node --import tsx test/db/sweep.ts ${tag}`,
       ])
     )
   if (containers.length > 0)
@@ -944,7 +916,7 @@ export function leftoverReport(
     )
   // Лишки стека N ≠ 1: без назви стека рядки `DROP DATABASE` нічим не
   // прив'язані до нього
-  const stack = profileStack(p)
+  const stack = testStack()
   if (lines.length > 0 && stack.index !== 1)
     lines.unshift(
       `Stack ${stack.key} (${STACK_ENV}=${stack.index}) — the objects below are on it:`
@@ -978,10 +950,7 @@ export function diff(before: Snapshot, after: Snapshot): Change[] {
   })
 }
 
-export function leakMessage(
-  changes: readonly Change[],
-  p: TestProvider
-): string {
+export function leakMessage(changes: readonly Change[]): string {
   const lines = changes.map(
     ({ kind, name, change }) => `  ${change} ${kind}: ${name}`
   )
@@ -997,8 +966,8 @@ export function leakMessage(
     // (testSuperuserUrl).
     // `DROP OWNED BY` діє в поточній базі — тож у кожній базі стека
     if (kind === "roles") {
-      const [main, ...rest] = stackDatabases(p)
-      const su = profileStack(p).superuserName
+      const [main, ...rest] = stackDatabases()
+      const su = testStack().superuserName
       return [
         ...rest.map(
           (database) =>

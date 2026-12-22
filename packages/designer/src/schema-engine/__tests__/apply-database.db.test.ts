@@ -12,7 +12,6 @@ import {
   query,
   waitForBackendExit,
 } from "../../__tests__/support/db"
-import { testProvider } from "../../../../simetra/test/support"
 
 /**
  * Порт виконання застосування. Ціль кожного тесту —
@@ -20,7 +19,7 @@ import { testProvider } from "../../../../simetra/test/support"
  */
 
 const APP = "create schema app;"
-const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+const scope: EngineScope = { schemas: ["app"] }
 
 const tableExists = async (url: string): Promise<boolean> =>
   (await query(url, "select to_regclass('app.x') as t"))[0]?.["t"] !== null

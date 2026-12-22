@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { PLATFORM_ROLES, PROVIDER_API_ROLES } from "simetra/model"
-import { testProvider } from "../../../simetra/test/support"
+import { PLATFORM_ROLES } from "simetra/model"
 import { query, withRuntimeLogin } from "./support/db"
 import {
   dataToolsHelpers,
@@ -11,12 +10,11 @@ import {
 } from "./data-tools.support"
 
 /**
- * Запобіжник ролі входу: профіль `postgres` службової ролі не має, тож
- * запобіжник не бачить жодного сервісного гранту, а звичайна роль входу його
- * проходить.
+ * Запобіжник ролі входу на стеку: звичайна роль входу його проходить і не
+ * досягає жодної ролі в обхід RLS.
  */
 
-describe("data tools guard without a service role", () => {
+describe("data tools guard on the stack", () => {
   const target = heldEnv()
   let env: Env
 
@@ -27,16 +25,13 @@ describe("data tools guard without a service role", () => {
 
   const { factsAs } = dataToolsHelpers(() => env)
 
-  it("the profile names no service role and a login role has no service fact", async () => {
-    expect(PROVIDER_API_ROLES[testProvider()].service).toBeNull()
+  it("a login role passes the guard and reaches no role that bypasses RLS", async () => {
     await withRuntimeLogin(
       env.url,
       [PLATFORM_ROLES.command, REQUEST_ROLE],
       async (login) => {
         expect(violations(await factsAs(login))).toEqual([])
-        expect((await factsAs(login)).service).toBe(false)
-        // Константа профілю — лише декларація; відсутність перевіряється на
-        // стеку: жодна роль, якої сесія входу досягає, не обходить RLS
+        // Жодна роль, якої сесія входу досягає, не обходить RLS
         // (суперкористувач стека не досяжний без членства)
         expect(
           await query(

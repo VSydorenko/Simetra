@@ -11,7 +11,7 @@ import {
   runContainerLabels,
   runContainers,
 } from "./external"
-import { garageAdminToken, PROVIDER_ENV, profileStack } from "./profile"
+import { garageAdminToken, testStack } from "./profile"
 import { sweepRun } from "./sweep"
 
 // Підставна база: недосяжна на з'єднанні, із запитом, що ніколи не повертається,
@@ -41,7 +41,7 @@ vi.mock("pg", () => {
 
 const TAG = "abc123"
 const OTHER_TAG = "zzz999"
-const postgres = profileStack("postgres")
+const postgres = testStack()
 
 type FakeContainer = { name: string; tag: string; stack: string }
 
@@ -153,7 +153,7 @@ describe("runContainers", () => {
       { name: "simetra-run-abc123-a", tag: TAG, stack: "postgres" },
       { name: "untagged", tag: "", stack: "postgres" },
     ])
-    expect(await runContainers("postgres", docker.exec)).toEqual([
+    expect(await runContainers(docker.exec)).toEqual([
       { name: "simetra-run-abc123-a", tag: TAG },
     ])
     expect(docker.calls[0]).toEqual(
@@ -167,7 +167,7 @@ describe("runContainers", () => {
       { name: "pg-run", tag: TAG, stack: "postgres" },
       { name: "second-run", tag: OTHER_TAG, stack: "postgres-2" },
     ])
-    expect(await runContainers("postgres", docker.exec)).toEqual([
+    expect(await runContainers(docker.exec)).toEqual([
       { name: "pg-run", tag: TAG },
     ])
   })
@@ -177,16 +177,14 @@ describe("runContainers", () => {
 describe("stack key label (invariant 5)", () => {
   it("write side: runContainerLabels carries the key of the stack", () => {
     vi.stubEnv("SIMETRA_STACK", "2")
-    expect(runContainerLabels(TAG, "postgres")).toEqual([
+    expect(runContainerLabels(TAG)).toEqual([
       "--label",
       `simetra-run=${TAG}`,
       "--label",
       "simetra-stack=postgres-2",
     ])
     vi.stubEnv("SIMETRA_STACK", undefined)
-    expect(runContainerLabels(TAG, "postgres")).toContain(
-      "simetra-stack=postgres"
-    )
+    expect(runContainerLabels(TAG)).toContain("simetra-stack=postgres")
   })
 
   it("filter side: runContainers filters by the key, not by the profile", async () => {
@@ -195,7 +193,7 @@ describe("stack key label (invariant 5)", () => {
       { name: "on-two", tag: TAG, stack: "postgres-2" },
       { name: "on-one", tag: TAG, stack: "postgres" },
     ])
-    expect(await runContainers("postgres", docker.exec)).toEqual([
+    expect(await runContainers(docker.exec)).toEqual([
       { name: "on-two", tag: TAG },
     ])
     expect(docker.calls[0]).toEqual(
@@ -205,19 +203,19 @@ describe("stack key label (invariant 5)", () => {
 
   it("a container written with the label and read by the filter round-trips per stack", async () => {
     vi.stubEnv("SIMETRA_STACK", "3")
-    const labels = runContainerLabels(TAG, "postgres")
+    const labels = runContainerLabels(TAG)
     const stack = labels[labels.length - 1]!.replace("simetra-stack=", "")
     const docker = fakeDocker([{ name: "mine", tag: TAG, stack }])
-    expect(await runContainers("postgres", docker.exec)).toHaveLength(1)
+    expect(await runContainers(docker.exec)).toHaveLength(1)
     vi.stubEnv("SIMETRA_STACK", "1")
-    expect(await runContainers("postgres", docker.exec)).toHaveLength(0)
+    expect(await runContainers(docker.exec)).toHaveLength(0)
   })
 
   it("the docker ps hint carries SIMETRA_STACK and the key for N other than 1, unchanged for 1", async () => {
     const failing: Exec = () => Promise.reject(new Error("docker is down"))
     const hint = async (): Promise<string> =>
       (
-        await removeRunResources(TAG, "postgres", {
+        await removeRunResources(TAG, {
           exec: failing,
           fetch: fakeGarage([]).fetch,
           deadlineMs: 5_000,
@@ -240,7 +238,7 @@ describe("stack key label (invariant 5)", () => {
       urls.push(String(input))
       return Promise.resolve(new Response("[]"))
     }
-    await runBuckets(profileStack("postgres"), fetcher, 1_000)
+    await runBuckets(testStack(), fetcher, 1_000)
     expect(urls[0]).toMatch(/^http:\/\/127\.0\.0\.1:3913\//)
   })
 })
@@ -266,7 +264,7 @@ describe("runBuckets", () => {
 describe("lister failure fails the run", () => {
   it("throws when docker fails", async () => {
     const exec: Exec = () => Promise.reject(new Error("docker: not found"))
-    await expect(runContainers("postgres", exec)).rejects.toThrow(/docker/)
+    await expect(runContainers(exec)).rejects.toThrow(/docker/)
   })
 
   // Завислий демон docker: справжній процес, що не виходить, — межу тримає
@@ -275,7 +273,7 @@ describe("lister failure fails the run", () => {
     const hung: Exec = (_file, _args, opts) =>
       nodeExec(process.execPath, ["-e", "setInterval(() => {}, 1000)"], opts)
     const started = Date.now()
-    await expect(runContainers("postgres", hung, 300)).rejects.toThrow()
+    await expect(runContainers(hung, 300)).rejects.toThrow()
     expect(Date.now() - started).toBeLessThan(2_000)
   })
 
@@ -298,7 +296,7 @@ describe("removeRunResources", () => {
       { id: "mine", alias: `run-${TAG}`, objects: 0 },
       { id: "theirs", alias: `run-${OTHER_TAG}`, objects: 0 },
     ])
-    const result = await removeRunResources(TAG, "postgres", {
+    const result = await removeRunResources(TAG, {
       exec: docker.exec,
       fetch: garage.fetch,
       deadlineMs: 5_000,
@@ -316,7 +314,7 @@ describe("removeRunResources", () => {
   it("leaves a Garage bucket with objects and reports it: no object is deleted", async () => {
     const mine = `run-${TAG}`
     const garage = fakeGarage([{ id: "full", alias: mine, objects: 5 }])
-    const result = await removeRunResources(TAG, "postgres", {
+    const result = await removeRunResources(TAG, {
       exec: fakeDocker([]).exec,
       fetch: garage.fetch,
       deadlineMs: 5_000,
@@ -341,7 +339,7 @@ describe("removeRunResources", () => {
       { id: "t", alias: theirs, objects: 0 },
       { id: "d", alias: "simetra-dev", objects: 0 },
     ])
-    await removeRunResources(TAG, "postgres", {
+    await removeRunResources(TAG, {
       exec: fakeDocker([]).exec,
       fetch: garage.fetch,
       deadlineMs: 5_000,
@@ -351,7 +349,7 @@ describe("removeRunResources", () => {
 
   it("an admin API failure is a report line, not a throw", async () => {
     const mine = `run-${TAG}`
-    const result = await removeRunResources(TAG, "postgres", {
+    const result = await removeRunResources(TAG, {
       exec: fakeDocker([]).exec,
       fetch: fakeGarage([], { status: 500 }).fetch,
       deadlineMs: 5_000,
@@ -368,7 +366,7 @@ describe("removeRunResources", () => {
     })
     const deadlineMs = 500
     const started = Date.now()
-    const result = await removeRunResources(TAG, "postgres", {
+    const result = await removeRunResources(TAG, {
       exec: fakeDocker([]).exec,
       fetch: garage.fetch,
       deadlineMs,
@@ -442,7 +440,7 @@ describe("removeEmptyRunBucket", () => {
         removeEmptyRunBucket(tag, postgres, { fetch: garage.fetch })
       ).rejects.toThrow(/not a run tag/)
       await expect(
-        removeRunResources(tag, "postgres", {
+        removeRunResources(tag, {
           exec: fakeDocker([]).exec,
           fetch: garage.fetch,
           deadlineMs: 1_000,
@@ -464,7 +462,6 @@ describe("removeEmptyRunBucket", () => {
 
 describe("sweepRun", () => {
   const sweep = (docker: ReturnType<typeof fakeDocker>, deadlineMs: number) => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
     return sweepRun(TAG, {
       deadlineMs,
       exec: docker.exec,

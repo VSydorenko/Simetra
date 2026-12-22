@@ -243,12 +243,6 @@ export function renderPlan(
     )
   lines.push(`plpgsql_check: ${PLPGSQL_CHECK_LABEL[d.plpgsqlCheck]}`)
   lines.push(hostsLine(d.hostCompatibility))
-  // Очікувані сліпі функції провайдера — рядок, а не попередження: інакше
-  // попередження звучало б на кожній цілі провайдера (спека промоції §7.2)
-  if (d.expectedBlindFunctions > 0)
-    lines.push(
-      `expected provider blind functions (preset): ${d.expectedBlindFunctions}`
-    )
   lines.push(report)
   return lines.join("\n")
 }
@@ -313,11 +307,10 @@ export function renderFunctionExplanation(e: FunctionExplanation): string {
     lines.push("not declared")
   } else {
     lines.push(`callers: ${e.callers.join(", ") || "(none)"}`)
-    for (const [provider, roles] of Object.entries(e.roles ?? {})) {
+    if (e.roles !== undefined)
       lines.push(
-        `EXECUTE (${provider}): ${roles.map((r) => `${r.role} (${r.caller})`).join(", ") || "(none)"}`
+        `EXECUTE: ${e.roles.map((r) => `${r.role} (${r.caller})`).join(", ") || "(none)"}`
       )
-    }
   }
   if (e.check !== undefined) lines.push(`check: ${e.check}`)
   lines.push(`state: ${e.state}`)

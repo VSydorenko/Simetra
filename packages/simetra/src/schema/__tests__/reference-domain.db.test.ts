@@ -6,7 +6,6 @@ import { readCatalog } from "../../../test/db/catalog"
 import { expectCatalogMatchesSnapshot } from "../../../test/db/compare"
 import { signUp } from "../../../test/db/auth"
 import { claimsFor, queryAs, withRollback } from "../../../test/db/connection"
-import { testProvider } from "../../../test/db/profile"
 import { readReferenceDomain } from "../../compiler/__tests__/fixtures/reference-domain"
 import { expectClean } from "../../compiler/__tests__/helpers"
 
@@ -17,23 +16,8 @@ import { expectClean } from "../../compiler/__tests__/helpers"
  * проведення П3. Кожен збій тут — дефект компілятора чи рендера, а не домену.
  */
 
-/**
- * Референсний домен лежить на диску з провайдером `supabase`; DB-тест
- * розгортає його на стеку прогону, тож профіль підставляється в проєкт тут,
- * а не в самій фікстурі (її читають і юніт-тести).
- */
-function referenceDomain(): Map<string, string> {
-  const files = readReferenceDomain()
-  const project = JSON.parse(files.get("project.meta.json")!) as {
-    database: { provider: string }
-  }
-  project.database.provider = testProvider()
-  files.set("project.meta.json", JSON.stringify(project))
-  return files
-}
-
 async function compiled(): Promise<CompiledModel> {
-  const result = await compile(referenceDomain())
+  const result = await compile(readReferenceDomain())
   expectClean(result, { allow: ["rights.scope-kind-unread"] })
   return result.model!
 }

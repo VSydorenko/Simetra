@@ -20,7 +20,6 @@ import {
   MEMBER_TITLE,
   ORG_ADMIN_ID,
   ORG_CAPPED_ID,
-  testProvider,
   testSuperuserUrl,
 } from "../../../simetra/test/support"
 import {
@@ -59,7 +58,7 @@ import {
  * Спільна підготовка — `rights-maintenance.support.ts`.
  */
 
-const REQUEST_ROLE = readRoleOf(testProvider())!
+const REQUEST_ROLE = readRoleOf()!
 
 describe("rights-maintenance tool over a real database", () => {
   const target = heldEnv()

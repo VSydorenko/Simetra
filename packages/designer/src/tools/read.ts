@@ -62,7 +62,7 @@ const explainInput = z
 export const explainTool = defineTool({
   name: "explain",
   description:
-    "Explain an object (kind, name; metadata must compile) or a SQL function (function: schema, name): callers, EXECUTE roles per provider, declared check, whether the body applies it.",
+    "Explain an object (kind, name; metadata must compile) or a SQL function (function: schema, name): callers, EXECUTE roles, declared check, whether the body applies it.",
   input: explainInput,
   files: "read",
   database: "none",

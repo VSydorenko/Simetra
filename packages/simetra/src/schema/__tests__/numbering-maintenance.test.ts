@@ -23,7 +23,7 @@ let shared: CompiledModel
 beforeAll(async () => {
   const compiled = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: "postgres" } }),
+      "project.meta.json": project(),
       "documents/Invoice/Invoice.meta.json": document("Invoice", {
         id: INVOICE,
       }),
@@ -38,7 +38,7 @@ beforeAll(async () => {
   plain = compiled.model!
   const sharedResult = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: "postgres" } }),
+      "project.meta.json": project(),
       "numerators/Common/Common.meta.json": numerator("Common", {
         id: SHARED,
         numberType: "Number",

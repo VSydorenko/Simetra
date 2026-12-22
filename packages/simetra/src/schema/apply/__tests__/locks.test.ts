@@ -109,8 +109,6 @@ const models = (over: Partial<FootprintModels> = {}): FootprintModels => ({
   newToOld: new Map(),
   columnsNewToOld: new Map(),
   live: [],
-  providerStatements: new Map(),
-  providerLocks: [],
   ...over,
 })
 

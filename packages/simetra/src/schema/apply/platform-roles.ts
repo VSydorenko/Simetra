@@ -1,13 +1,12 @@
 import type { SqlParser } from "simetra/compiler"
 import {
-  DATABASE_PROVIDERS,
   LOGIN_ROLE_SETTINGS,
   loginRoleParentNames,
   PLATFORM_LOGIN_ROLES,
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
   quoteIdent,
-  type DatabaseProvider,
+  SUPABASE_NAMES,
   type PlatformLoginPurpose,
 } from "simetra/model"
 import type { DbConnection, EngineDiagnostic } from "../engine"
@@ -76,8 +75,8 @@ export interface PlatformLoginRole {
   settings?: Readonly<{ role: string }>
   /**
    * Наявну роль звіряють лише за дозволеними батьками: брак членства не
-   * порушення. Так звіряє роль входу без провайдера (її ніхто не створює) і
-   * гейт `roles`, що брак членства сам доповнює.
+   * порушення. Так звіряє гейт `roles`, що брак членства сам доповнює, і
+   * роль входу, яку лише звіряють (`checkLogin`).
    */
   checkOnly?: true
 }
@@ -85,16 +84,12 @@ export interface PlatformLoginRole {
 /**
  * Що створює й звіряє `roles` (спека П4 §6.2): ролі грантів `names` — на кожному
  * сервері; ролі входу `login` — лише на цілі, бо бажаний SQL їх не згадує, тож
- * тіні вони не потрібні. Порожній перелік — роль входу пропущено (провайдер
- * невідомий).
+ * тіні вони не потрібні.
  */
 export interface PlatformRoleSet {
   names: readonly string[]
   login: readonly PlatformLoginRole[]
-  /**
-   * Ролі входу, які створювати не можна, але наявні звіряють: без провайдера
-   * дозволені батьки — об'єднання профілів усіх провайдерів.
-   */
+  /** Ролі входу, які створювати не можна, але наявні звіряють. */
   checkLogin?: readonly PlatformLoginRole[]
 }
 
@@ -126,16 +121,14 @@ const PLATFORM_ROLE_NAMES: ReadonlySet<string> = new Set(
 )
 
 /**
- * Ролі запиту API усіх провайдерів (§6.16 п. 2): об'єднання, а не профіль
- * одного провайдера, бо гейт `plan` провайдера не знає, а роль запиту будь-
- * якого з них у платформній ролі небезпечна однаково.
+ * Ролі запиту, які не можуть мати зв'язку з платформною роллю (§6.16 п. 2):
+ * ролі запиту платформи й ролі API Supabase. База, прийнята з Supabase
+ * (ADR-0179), лишає його ролі в кластері, і роль запиту серед них небезпечна
+ * однаково.
  */
-const DEFAULT_REQUEST_NAMES: readonly string[] = [
-  ...new Set(
-    Object.values(PROVIDER_API_ROLES)
-      .flatMap((roles) => Object.values(roles))
-      .filter((role): role is string => role !== null)
-  ),
+export const DEFAULT_REQUEST_NAMES: readonly string[] = [
+  ...Object.values(PROVIDER_API_ROLES),
+  ...SUPABASE_NAMES.apiRoles,
 ]
 
 const sortedNames = (names: Iterable<string>): string[] =>
@@ -355,7 +348,7 @@ function grantRoleViolations(
  * Роль входу серед `required` звіряють повністю, а виняток пари її вже не
  * звіряє — повну звірку робить виклик, де вона серед `required`.
  * `requestNames` — ролі запиту API, які не можуть бути членами платформних
- * ролей і мати їх членами (типово — усіх провайдерів; тест передає теговані).
+ * ролей і мати їх членами (типово — `DEFAULT_REQUEST_NAMES`; тест передає теговані).
  */
 export function platformRoleRefusals(
   required: readonly string[],
@@ -445,22 +438,14 @@ async function absentRoles(
 }
 
 /**
- * Відмова `plan.role-missing` одного сервера. Походження ролі — з даних T0:
- * роль запиту API провайдера проєкту створює `roles`, решту — оператор.
+ * Відмова `plan.role-missing`. Походження ролі — з даних T0: роль запиту API
+ * створює `roles`, решту — оператор.
  */
-function roleMissing(
-  missing: readonly string[],
-  server: RoleServer,
-  provider: DatabaseProvider
-): EngineDiagnostic {
-  const apiRoles = new Set<string>(
-    Object.values(PROVIDER_API_ROLES[provider]).filter(
-      (role): role is string => role !== null
-    )
-  )
+function roleMissing(missing: readonly string[]): EngineDiagnostic {
+  const apiRoles = new Set<string>(Object.values(PROVIDER_API_ROLES))
   return applyDiagnostic("plan.role-missing", "error", {
     roles: missing.join(", "),
-    server,
+    server: "target",
     providerRoles: missing.filter((r) => apiRoles.has(r)).join(", "),
     operatorRoles: missing.filter((r) => !apiRoles.has(r)).join(", "),
   })
@@ -468,78 +453,44 @@ function roleMissing(
 
 /**
  * Спільна передперевірка плану, звірки й репетиції (спека designer §3.2): усі
- * ролі, названі бажаним SQL, мають бути на цілі й на `shadowBase` — до будь-якої
+ * ролі, названі бажаним SQL, мають бути в кластері цілі — до будь-якої
  * тіні, бо тінь завантажує бажаний SQL з грантами цим ролям і впала б сирою
- * помилкою. Ролі платформи судить гейт форми, решту — наявність. Без
- * `shadowBase` тінь — у кластері цілі, і перевірки цілі досить.
+ * помилкою. Ролі платформи судить гейт форми, решту — наявність. Тінь живе в тому
+ * самому кластері, тож перевірки цілі досить.
  */
 export async function checkRoles(
   dbs: ApplyDatabase,
   target: DbConnection,
-  shadowBase: DbConnection | undefined,
   desiredSql: string,
-  parse: SqlParser,
-  provider: DatabaseProvider
+  parse: SqlParser
 ): Promise<{ refusal?: EngineDiagnostic[] }> {
   const { platform, other } = requiredRoles(desiredSql, parse)
   if (platform.length === 0 && other.length === 0) return {}
-  const { login } = platformRoleSet(provider)
-  const servers: { server: RoleServer; db: DbConnection }[] = [
-    { server: "target", db: target },
-    ...(shadowBase === undefined
-      ? []
-      : [{ server: "shadow" as const, db: shadowBase }]),
-  ]
-  const refusal: EngineDiagnostic[] = []
-  for (const { server, db } of servers) {
-    refusal.push(
-      ...(await dbs.transaction(db, "rollback", async (tx) => {
-        const shape =
-          platform.length === 0
-            ? []
-            : await platformRoleGate(tx, platform, login, server)
-        const missing = other.length === 0 ? [] : await absentRoles(tx, other)
-        return missing.length === 0
-          ? shape
-          : [...shape, roleMissing(missing, server, provider)]
-      }))
-    )
-  }
+  const { login } = platformRoleSet()
+  const refusal = await dbs.transaction(target, "rollback", async (tx) => {
+    const shape =
+      platform.length === 0
+        ? []
+        : await platformRoleGate(tx, platform, login, "target")
+    const missing = other.length === 0 ? [] : await absentRoles(tx, other)
+    return missing.length === 0 ? shape : [...shape, roleMissing(missing)]
+  })
   return refusal.length > 0 ? { refusal } : {}
 }
 
-/**
- * Ролі, які створює `roles` (спека П4 §6.2). Без провайдера (немає файлу проєкту)
- * роль входу не створюється: без членства в ролі запиту її потім ніхто б не
- * виправив. Наявну `roles` звіряє за об'єднанням батьків усіх провайдерів.
- */
-export function platformRoleSet(provider?: DatabaseProvider): PlatformRoleSet {
-  const names = Object.values(PLATFORM_ROLES)
+/** Ролі, які створює `roles` (спека П4 §6.2). */
+export function platformRoleSet(): PlatformRoleSet {
   const purposes = Object.entries(PLATFORM_LOGIN_ROLES) as [
     PlatformLoginPurpose,
     string,
   ][]
-  if (provider === undefined)
-    return {
-      names,
-      login: [],
-      // Старе ефективне правило: батьки з даних T0 усіх профілів разом
-      checkLogin: purposes.map(([purpose, name]) => ({
-        name,
-        memberOf: sortedNames(
-          DATABASE_PROVIDERS.flatMap((p) => loginRoleParentNames(purpose, p))
-        ),
-        ...loginSettings(purpose),
-        checkOnly: true as const,
-      })),
-    }
   return {
-    names,
+    names: Object.values(PLATFORM_ROLES),
     checkLogin: [],
     // Склад і батьки кожної ролі входу — з даних T0, не літералом тут
     login: purposes.map(([purpose, name]) => ({
       name,
-      memberOf: loginRoleParentNames(purpose, provider),
+      memberOf: loginRoleParentNames(purpose),
       ...loginSettings(purpose),
     })),
   }
@@ -635,7 +586,7 @@ const grantDenied = (
  * Створює відсутні платформні ролі (спека designer §3.2, спека П4 §6.2). Спершу на всіх серверах
  * лише читає — право ролі сесії й форму наявних ролей, — і пише лише без
  * жодної відмови: інакше ціль лишилася б із роллю, а тінь без неї. Право
- * потрібне лише там, де роль відсутня. Ціль і `shadowBase` можуть бути
+ * потрібне лише там, де роль відсутня. Два сервери можуть бути
  * одним кластером, а ролі кластерні: роль, створена на першому сервері, на
  * другому вже `present`. Брак `ADMIN` на батьку ролі входу зупиняє лише
  * цю роль входу: ролі грантів і інші ролі входу потрібні незалежно від неї, а

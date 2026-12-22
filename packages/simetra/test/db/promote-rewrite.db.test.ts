@@ -10,7 +10,6 @@ import {
 } from "../../src/compiler/__tests__/fixtures/promotion"
 import { acceptDebt, uuid } from "../../src/compiler/__tests__/helpers"
 import { asStackSuperuser, withRollback } from "./connection"
-import { testProvider } from "./profile"
 
 /**
  * Переписані промоцією тіла функцій проти живого Postgres: на схемі після
@@ -69,10 +68,7 @@ async function failure(db: pg.Client, sql: string): Promise<string> {
 // Модуль фікстури дає політику й грант ролі запиту Supabase `authenticated`;
 // предмет тесту — тіла функцій, тож на стеку ціль — роль запиту профілю
 const forProfile = (text: string) =>
-  text.replaceAll(
-    /\bTO authenticated\b/g,
-    `TO ${PROVIDER_API_ROLES[testProvider()].user}`
-  )
+  text.replaceAll(/\bTO authenticated\b/g, `TO ${PROVIDER_API_ROLES.user}`)
 
 // Файл функції створює її; на базі, де вона вже є, П3 її замінює
 const replacing = (text: string) =>

@@ -11,10 +11,8 @@ import {
 } from "simetra/compiler"
 import {
   ATTRIBUTE_CASES,
-  DATABASE_PROVIDERS,
   logicalTypeOf,
   type AttributeCase,
-  type DatabaseProvider,
   type CatalogColumn,
   type CatalogDifference,
   type CatalogUnit,
@@ -112,14 +110,11 @@ export const introspectTool = defineTool({
       .strictObject({
         name: z.string().min(1).optional(),
         attributeCase: z.enum(ATTRIBUTE_CASES).optional(),
-        database: z
-          .strictObject({ provider: z.enum(DATABASE_PROVIDERS).optional() })
-          .optional(),
       })
       .optional()
       .meta({
         description:
-          "Name, attribute case and database provider (default supabase) of a new project; an existing project.meta.json is never rewritten, and a value that differs from it is an error.",
+          "Name and attribute case of a new project; an existing project.meta.json is never rewritten, and a value that differs from it is an error.",
       }),
   }),
   files: "write",
@@ -128,8 +123,6 @@ export const introspectTool = defineTool({
   destructive: false,
   async run({ dir, database }, input) {
     const existing = await readFolder(dir)
-    // Провайдер потрібен до перевірки схем: межа «чужих» схем — його пресет.
-    // Існуючий проєкт несе його у файлі, тека без проєкту — у вході.
     // Режим ремонту: тека, записана попереднім прийомом з помилками класу
     // ремонту, законна, і повторний прийом над нею працює
     const compiled = existing.has(PROJECT_FILE)
@@ -137,11 +130,7 @@ export const introspectTool = defineTool({
       : undefined
     if (compiled !== undefined && compiled.model === undefined)
       return { ok: false, changes: [], diagnostics: compiled.diagnostics }
-    const databaseProvider: DatabaseProvider =
-      compiled?.model?.project.database.provider ??
-      input.project?.database?.provider ??
-      "supabase"
-    const providerSchemas = new Set(PROVIDER_SCHEMAS[databaseProvider])
+    const providerSchemas = new Set(PROVIDER_SCHEMAS)
     const foreign = (input.schemas ?? []).filter((s) => providerSchemas.has(s))
     if (foreign.length > 0)
       throw new UsageError(
@@ -158,7 +147,6 @@ export const introspectTool = defineTool({
       name: string
       defaultSchema: string
       attributeCase: AttributeCase
-      databaseProvider: DatabaseProvider
     }
     let scope: EngineScope
     if (compiled?.model !== undefined) {
@@ -171,9 +159,6 @@ export const introspectTool = defineTool({
         name: input.project?.name ?? own.name,
         defaultSchema: own.defaultSchema,
         attributeCase: input.project?.attributeCase ?? own.naming.attributeCase,
-        // Провайдер — з файлу проєкту: з єдиним пресетом розбіжності бути не
-        // може, а з'явиться другий — запит іншого значення стане помилкою.
-        databaseProvider: own.database.provider,
       }
       const modelScope = (await engineScope(compiled.model)).scope
       // Схему платформи межа теки теж не несе: шар у ній породжує
@@ -194,14 +179,8 @@ export const introspectTool = defineTool({
         name: input.project?.name ?? "App",
         defaultSchema: input.schemas[0]!,
         attributeCase: input.project?.attributeCase ?? "camelCase",
-        // Дефолт лише тут, на межі інструмента для теки без проєкту: файл, що
-        // його запише генератор, несе провайдера явно.
-        databaseProvider,
       }
-      scope = {
-        schemas: [...new Set(input.schemas)].sort(),
-        provider: project.databaseProvider,
-      }
+      scope = { schemas: [...new Set(input.schemas)].sort() }
     }
 
     const engine = await loadEngine()
@@ -231,10 +210,7 @@ export const introspectTool = defineTool({
           reference: await folderReference(
             engine,
             reader,
-            {
-              target: db.target,
-              ...(db.shadowBase ? { shadowBase: db.shadowBase } : {}),
-            },
+            { target: db.target },
             existing
           ),
         }
@@ -615,10 +591,8 @@ export const diffTool = defineTool({
         const roles = await checkRoles(
           reader,
           db.target,
-          db.shadowBase,
           desired.sql,
-          await loadSqlParser(),
-          desired.scope.provider
+          await loadSqlParser()
         )
         if (roles.refusal !== undefined) return { refusal: roles.refusal }
         // Функції тригерів провайдера поза межею — у тінь до засіву, як у плані
@@ -629,11 +603,7 @@ export const diffTool = defineTool({
         return {
           comparison: await compareWithDesired(
             engine,
-            {
-              target: db.target,
-              ...(db.shadowBase ? { shadowBase: db.shadowBase } : {}),
-              environment: seeds.statements,
-            },
+            { target: db.target, environment: seeds.statements },
             desired.sql,
             desired.scope,
             desired.diagnostics

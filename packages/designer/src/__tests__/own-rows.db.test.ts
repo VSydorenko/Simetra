@@ -17,12 +17,7 @@ import {
   singleTenantRights,
   USERS_FILE,
 } from "../../../simetra/src/compiler/__tests__/fixtures/rights"
-import {
-  ROLE_FILE,
-  signUp,
-  testProvider,
-  uuid,
-} from "../../../simetra/test/support"
+import { ROLE_FILE, signUp, uuid } from "../../../simetra/test/support"
 import {
   heldResource,
   seedUnderMaintenance,
@@ -44,28 +39,22 @@ const CLIENT_OWNER_ID = uuid(7901)
 
 /** `ownership` носія — параметр, щоб мутація «носій не звужує» була одним рядком. */
 function ownRightsFiles(ownership: unknown[] = ["owner"]): Map<string, string> {
-  return singleTenantRights(
-    {
-      [CLIENT_FILE]: catalog(uuid(7900), "Client", "client", {
-        scope: "none",
-        ownership,
-        attributes: [
-          refAttribute(7902, "owner", "owner_id", {
-            kind: "Catalog",
-            name: "Users",
-          }),
-        ],
-      }),
-      [ROLE_FILE("ClientOwner")]: role(
-        CLIENT_OWNER_ID,
-        "ClientOwner",
-        "global",
-        { grants: [grant(objects(["Catalog", "Client"]), ["read"], "own")] }
-      ),
-      [USERS_FILE]: {},
-    },
-    testProvider()
-  )
+  return singleTenantRights({
+    [CLIENT_FILE]: catalog(uuid(7900), "Client", "client", {
+      scope: "none",
+      ownership,
+      attributes: [
+        refAttribute(7902, "owner", "owner_id", {
+          kind: "Catalog",
+          name: "Users",
+        }),
+      ],
+    }),
+    [ROLE_FILE("ClientOwner")]: role(CLIENT_OWNER_ID, "ClientOwner", "global", {
+      grants: [grant(objects(["Catalog", "Client"]), ["read"], "own")],
+    }),
+    [USERS_FILE]: {},
+  })
 }
 
 interface Env {
@@ -108,7 +97,7 @@ const heldEnv = () =>
         })
         await withRuntimeLogin(
           url,
-          [PLATFORM_ROLES.command, readRoleOf(testProvider())!],
+          [PLATFORM_ROLES.command, readRoleOf()!],
           async (login) => {
             const pool = new pg.Pool({ connectionString: login })
             try {

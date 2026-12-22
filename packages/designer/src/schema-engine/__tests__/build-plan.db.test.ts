@@ -14,7 +14,6 @@ import {
   acceptDebt,
   attribute,
   customTable,
-  testProvider,
   uuid,
 } from "../../../../simetra/test/support"
 import { asSuperuser, query } from "../../__tests__/support/db"
@@ -724,7 +723,6 @@ describe.concurrent("buildPlan", () => {
             name: "Adopted",
             defaultSchema: "app",
             attributeCase: "camelCase",
-            databaseProvider: testProvider(),
           },
           existing: new Map(),
           newId: () => randomUUID(),

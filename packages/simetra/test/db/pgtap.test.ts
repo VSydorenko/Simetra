@@ -174,8 +174,8 @@ describe("checkSuite under a request role", () => {
 })
 
 describe("suiteOptions", () => {
-  const roleFor = (purpose: keyof typeof PROVIDER_API_ROLES.postgres) =>
-    PROVIDER_API_ROLES.postgres[purpose]
+  const roleFor = (purpose: keyof typeof PROVIDER_API_ROLES) =>
+    PROVIDER_API_ROLES[purpose]
 
   it("reads the role purpose and the claims of the header", () => {
     expect(
@@ -197,11 +197,6 @@ describe("suiteOptions", () => {
       "an unknown purpose",
       "-- pgtap: role=admin claims={}",
       /unknown role purpose "admin"/,
-    ],
-    [
-      "a purpose the profile has no role for",
-      "-- pgtap: role=service claims={}",
-      /no service role/,
     ],
     ["no claims", "-- pgtap: role=user", /malformed pgtap header/],
     [

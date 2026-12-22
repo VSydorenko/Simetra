@@ -21,7 +21,7 @@ import {
 
 const TARGET: DbConnection = { url: "postgres://target" }
 const SHADOW: DbConnection = { url: "postgres://shadow" }
-const SCOPE: EngineScope = { schemas: ["app"], provider: "postgres" }
+const SCOPE: EngineScope = { schemas: ["app"] }
 const EMPTY_PLAN: EnginePlan = {
   actions: [],
   empty: true,

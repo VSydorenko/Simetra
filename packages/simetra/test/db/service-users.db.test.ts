@@ -42,7 +42,6 @@ import {
 } from "../../src/schema/apply/rights-sources"
 import { signUp } from "./auth"
 import { invitationSecret } from "./invitation-secret"
-import { testProvider } from "./profile"
 import {
   claimsFor,
   commandSteps,
@@ -346,7 +345,7 @@ describe.each([
   // рядка «Користувачів» без ідентичності — а саме такий рядок дає провізія
   // принципала; людська гілка його так і не розв'яже.
   it("provision_user refuses an identity for a service row and provisions a fresh user", async () => {
-    const provider = PROVIDER_IDENTITY_SOURCES[testProvider()].providerKey
+    const provider = PROVIDER_IDENTITY_SOURCES.providerKey
     const provision = (user: string): CommandStep => ({
       sql: "SELECT simetra.provision_user($1, $2, $3, 'principal') AS r",
       params: [provider, randomUUID(), user],

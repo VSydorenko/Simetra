@@ -39,8 +39,8 @@ export function taggedModelDatabase(label: string) {
       return client
     },
     async create(): Promise<void> {
-      const owner = PROVIDER_OWNER_ROLES.postgres
-      const identity = PROVIDER_IDENTITY_SOURCES.postgres.table
+      const owner = PROVIDER_OWNER_ROLES
+      const identity = PROVIDER_IDENTITY_SOURCES.table
       const auth = authLoginRole()
       const admin = await superuserClient()
       try {

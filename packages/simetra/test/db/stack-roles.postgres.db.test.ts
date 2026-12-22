@@ -6,7 +6,7 @@ import { testDatabaseName, testSuperuserUrl } from "./connection"
 // DB-тест, бо стан бази `simetra` — результат `db:pg:start` (roles, пароли,
 // міграція Better Auth), який видно лише в каталозі живого Postgres
 const DATABASE = "simetra"
-const owner = PROVIDER_OWNER_ROLES.postgres
+const owner = PROVIDER_OWNER_ROLES
 
 function urlOf(database: string): string {
   const url = new URL(testSuperuserUrl())
@@ -41,7 +41,7 @@ describe("database simetra of the postgres stack", () => {
   })
 
   it('has better_auth."user" columns of the event source, in order', async () => {
-    const source = PROVIDER_EVENT_SOURCES.postgres.find(
+    const source = PROVIDER_EVENT_SOURCES.find(
       (s) => s.schema === "better_auth" && s.table === "user"
     )
     await inDatabase(DATABASE, async (client) => {

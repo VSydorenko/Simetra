@@ -31,7 +31,6 @@ import {
 } from "../../src/data/store/filter"
 import { executeRead, prepareRead } from "../../src/server/read"
 import { withRollback } from "./connection"
-import { testProvider } from "./profile"
 
 /*
  * Еквівалентність обчислювача фільтра T4 будівнику T3 (`docs/architecture/client-data.md`
@@ -45,7 +44,6 @@ const catalog = runtimeCatalogSchema.parse({
   platformVersion: "0.0.0-test",
   scopeKinds: false,
   snapshotHash: "filter-equivalence",
-  provider: testProvider(),
   objects: [filterObject],
 })
 const object = { kind: filterObject.kind, name: filterObject.name }

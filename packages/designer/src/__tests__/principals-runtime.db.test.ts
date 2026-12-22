@@ -27,7 +27,6 @@ import {
   policyDomain,
   profileLayer,
   signUp,
-  testProvider,
 } from "../../../simetra/test/support"
 import {
   seedMarker,
@@ -49,7 +48,7 @@ import {
 const MEMBER: MetadataRef = { kind: "Catalog", name: "OrgMember" }
 const ASSIGNMENTS: MetadataRef = { kind: "Catalog", name: "OrgRoleAssignments" }
 const PRINCIPALS = { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 }
-const REQUEST_ROLE = readRoleOf(testProvider())!
+const REQUEST_ROLE = readRoleOf()!
 const HTTP: RequestOrigin = {
   secFetchSite: "same-origin",
   origin: "https://app.example",

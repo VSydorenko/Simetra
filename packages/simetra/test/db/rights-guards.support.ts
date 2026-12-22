@@ -15,7 +15,6 @@ import {
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
 import { asSessionLogin, testRoleFor } from "./connection"
-import { testProvider } from "./profile"
 import { insert, profileLayer } from "./rights-seed"
 
 /**
@@ -74,7 +73,7 @@ export async function probe(
   expected?: string,
   fn = "debt_grant"
 ): Promise<void> {
-  const owner = PROVIDER_OWNER_ROLES[testProvider()]
+  const owner = PROVIDER_OWNER_ROLES
   const user = testRoleFor("user")!
   const { rows } = await client.query<{ member: boolean }>(
     "SELECT pg_has_role($1, $2, 'MEMBER') AS member",

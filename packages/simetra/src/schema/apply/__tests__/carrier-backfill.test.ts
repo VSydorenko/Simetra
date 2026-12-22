@@ -227,8 +227,6 @@ const footprintModels = (
     newToOld,
     columnsNewToOld: new Map(),
     live: [],
-    providerStatements: new Map(),
-    providerLocks: [],
   }
 }
 

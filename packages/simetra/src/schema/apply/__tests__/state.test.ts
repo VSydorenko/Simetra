@@ -56,36 +56,26 @@ const withUsers = () =>
     }),
   })
 
-const usage = [
-  PROVIDER_API_ROLES.postgres.user,
-  PROVIDER_API_ROLES.postgres.anonymous,
-].map((role) => `GRANT USAGE ON SCHEMA simetra TO ${quoteIdent(role)};`)
+const usage = [PROVIDER_API_ROLES.user, PROVIDER_API_ROLES.anonymous].map(
+  (role) => `GRANT USAGE ON SCHEMA simetra TO ${quoteIdent(role)};`
+)
 
 // Хеш знімка читають лише власник і адмін; каталог рантайму — лише роль
 // команд (спека П4 §6.3)
-const snapshotHashGrants = executeGrants(
-  "simetra.applied_snapshot_hash()",
-  [],
-  "postgres"
-)
+const snapshotHashGrants = executeGrants("simetra.applied_snapshot_hash()", [])
 const runtimeCatalogGrants = executeGrants(
   "simetra.applied_runtime_catalog()",
-  ["command"],
-  "postgres"
+  ["command"]
 )
 
 // Читають епоху команди й обидві ролі запиту (гостьова сесія теж); скидання
 // не має отримувача
-const epochGrants = executeGrants(
-  "simetra.row_version_epoch()",
-  ["command", "user", "anonymous"],
-  "postgres"
-)
-const resetGrants = executeGrants(
-  "simetra.reset_row_version_epoch()",
-  [],
-  "postgres"
-)
+const epochGrants = executeGrants("simetra.row_version_epoch()", [
+  "command",
+  "user",
+  "anonymous",
+])
+const resetGrants = executeGrants("simetra.reset_row_version_epoch()", [])
 const stateGrants = [
   ...snapshotHashGrants,
   ...runtimeCatalogGrants,
@@ -187,7 +177,7 @@ describe("renderApplyState", () => {
   it("grants nothing on the state tables", async () => {
     // Поза гранти схеми — лише EXECUTE функцій стану
     for (const [m, schema] of [
-      [await withoutUsers(), platformSchemaGrants("postgres")],
+      [await withoutUsers(), platformSchemaGrants()],
       [await withUsers(), []],
     ] as const) {
       const lines = renderApplyState(m).split("\n")
@@ -286,8 +276,8 @@ describe("renderApplyState: epoch of row versions", () => {
     const lines = renderApplyState(await withoutUsers()).split("\n")
     for (const role of [
       PLATFORM_ROLES.command,
-      PROVIDER_API_ROLES.postgres.user,
-      PROVIDER_API_ROLES.postgres.anonymous,
+      PROVIDER_API_ROLES.user,
+      PROVIDER_API_ROLES.anonymous,
     ])
       expect(lines).toContain(
         `GRANT EXECUTE ON FUNCTION simetra.row_version_epoch() TO ${quoteIdent(role)};`
@@ -490,7 +480,6 @@ const RUNTIME_CATALOG: RuntimeCatalog = {
   platformVersion: PLATFORM_VERSION,
   snapshotHash: "t",
   scopeKinds: false,
-  provider: "postgres",
   objects: [],
 }
 
@@ -510,7 +499,7 @@ describe("writeApplyStateStatements", () => {
         toHash: "t",
         snapshot: {},
         runtimeCatalog: RUNTIME_CATALOG,
-        scope: { schemas: ["app"], provider: "postgres" },
+        scope: { schemas: ["app"] },
         catalog: { tables: [], enumTypes: [], units: [] },
         engine: { name: "e", version: "1" },
         targetFingerprint: fingerprint(1),
@@ -537,7 +526,7 @@ describe("writeApplyStateStatements", () => {
       toHash: "t",
       snapshot: {},
       runtimeCatalog: RUNTIME_CATALOG,
-      scope: { schemas: ["app"], provider: "postgres" },
+      scope: { schemas: ["app"] },
       catalog: { tables: [], enumTypes: [], units: [] },
       engine: { name: "e", version: "1" },
       targetFingerprint: fingerprint(1),
@@ -565,7 +554,7 @@ describe("writeApplyStateStatements", () => {
       toHash: "t",
       snapshot: {},
       runtimeCatalog: RUNTIME_CATALOG,
-      scope: { schemas: ["app"], provider: "postgres" },
+      scope: { schemas: ["app"] },
       catalog: { tables: [], enumTypes: [], units: [] },
       engine: { name: "e", version: "1" },
       targetFingerprint: fingerprint(1),
@@ -664,7 +653,7 @@ describe("readApplyState", () => {
     format: 1,
     snapshot_hash: "t",
     snapshot: {},
-    scope: { schemas: ["app"], provider: "postgres" },
+    scope: { schemas: ["app"] },
     catalog: { tables: [], enumTypes: [], units: [] },
     engine_name: "e",
     engine_version: "1",

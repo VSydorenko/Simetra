@@ -10,12 +10,7 @@ import {
 } from "simetra/schema"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
 import { extractOnTransactionClient } from "../pg-delta/adapter"
-import {
-  catalog,
-  metaFiles,
-  project,
-  testProvider,
-} from "../../../../simetra/test/support"
+import { catalog, metaFiles, project } from "../../../../simetra/test/support"
 import { asSuperuser, inTarget, query } from "../../__tests__/support/db"
 
 /**
@@ -51,7 +46,6 @@ beforeAll(async () => {
     metaFiles({
       "project.meta.json": project({
         defaultSchema: "app",
-        database: { provider: testProvider() },
       }),
       "catalogs/Party/Party.meta.json": catalog("Party"),
     })

@@ -9,7 +9,6 @@ import {
   quoteIdent,
   type CatalogModel,
   type CatalogUnit,
-  type DatabaseProvider,
 } from "simetra/model"
 import type { ApplyTransaction } from "../port"
 import { comparePermissionItems, type PermissionItem } from "../steps"
@@ -38,11 +37,6 @@ export interface AccessChange {
   policies: string[]
   /** `missing|extra|changed <identity>` одиниць класу `grant`. */
   grants: string[]
-  /**
-   * Привілеї сервісної ролі, які промоція забирає (спека промоції §8
-   * «Сервісна роль»), разом з іменем ролі: вид їй нічого не дає.
-   */
-  serviceRole?: { role: string; privileges: string[] }
   /** `policy <кваліфіковане ім'я>`, `view <кваліфіковане ім'я>`. */
   dependents: string[]
 }
@@ -133,10 +127,9 @@ function addedRoles(
 /**
  * Зміни доступу таблиць одиниці. Режим RLS — із запису (там він має клас
  * переходу), політики й гранти — з одиниць копії й тіні. Залежні — з
- * `readAccessDependents`, привілеї сервісної ролі — з `readServiceAccess`:
- * обидва читали ціль, де таблиця ще має старе ім'я, тож ключ — `tableKey`
- * старого імені (`tablesNewToOld`, для неперейменованої — той самий).
- * Таблиця, що лише втрачає доступ сервісної ролі, — теж зміна доступу.
+ * `readAccessDependents`: він читав ціль, де таблиця ще має старе ім'я, тож
+ * ключ — `tableKey` старого імені (`tablesNewToOld`, для неперейменованої —
+ * той самий).
  */
 export function accessChanges(p: {
   record: PromotionRecord
@@ -144,12 +137,10 @@ export function accessChanges(p: {
   clone: CatalogModel
   desired: CatalogModel
   dependents: ReadonlyMap<string, readonly string[]>
-  serviceAccess: ReadonlyMap<string, readonly string[]>
-  provider: DatabaseProvider
   parse: SqlParser
 }): AccessChange[] {
   const { record, intent, clone, desired, dependents, parse } = p
-  const roles = PROVIDER_API_ROLES[p.provider]
+  const userRole = PROVIDER_API_ROLES.user
   return record.tables.flatMap((t): AccessChange[] => {
     const rls = record.rowLevelSecurity.find(
       (r) => r.schema === t.schema && r.table === t.from
@@ -160,19 +151,13 @@ export function accessChanges(p: {
     const after = (cls: CatalogUnit["class"]) =>
       unitsOn(desired, cls, t.schema, t.to, parse)
     const policies = unitChanges(before("policy"), after("policy"), (u) => {
-      const added = addedRoles(u, clone, table, roles.user, parse)
+      const added = addedRoles(u, clone, table, userRole, parse)
       return added.length === 0 ? "" : ` adds roles ${added.join(", ")}`
     })
     const grants = unitChanges(before("grant"), after("grant"))
     const key = tableKey(t.schema, t.to)
     const oldKey = intent.tablesNewToOld.get(key) ?? key
-    const service = p.serviceAccess.get(oldKey) ?? []
-    if (
-      rls === undefined &&
-      policies.length === 0 &&
-      grants.length === 0 &&
-      service.length === 0
-    )
+    if (rls === undefined && policies.length === 0 && grants.length === 0)
       return []
     return [
       {
@@ -182,11 +167,6 @@ export function accessChanges(p: {
           : { rowLevelSecurity: { from: rls.from, to: rls.to } }),
         policies,
         grants,
-        ...(service.length === 0 || roles.service === null
-          ? {}
-          : {
-              serviceRole: { role: roles.service, privileges: [...service] },
-            }),
         dependents: [...(dependents.get(oldKey) ?? [])],
       },
     ]
@@ -276,8 +256,7 @@ export async function readAccessDependents(
 /**
  * Пункти дозволу промоції (спека промоції §8), імена — нові й
  * кваліфіковані `quoteIdent`:
- * - `access:<таблиця>` — на кожну зміну доступу; втрата доступу сервісної
- *   ролі — окремим рядком (спека промоції §8 «Сервісна роль»);
+ * - `access:<таблиця>` — на кожну зміну доступу;
  * - `delete:<таблиця>.<обмеження>` — на кожен елемент семантики видалення,
  *   `update:<таблиця>.<обмеження>` — на зміну `ON UPDATE` вхідного FK:
  *   окремий пункт, щоб дозвіл на одну подію не покривав мовчки іншу.
@@ -316,11 +295,6 @@ export function promotionPermissionItems(
           ]),
       ...a.policies,
       ...a.grants,
-      ...(a.serviceRole === undefined
-        ? []
-        : [
-            `service role ${a.serviceRole.role} loses ${a.serviceRole.privileges.join(", ")}: server code on the service key loses access; the server reaches kind data through platform commands (P4)`,
-          ]),
       ...a.dependents.map((d) => `dependent ${d}`),
     ])
   for (const d of deleteSemantics)

@@ -21,7 +21,6 @@ import { readCatalog } from "./catalog"
 import { expectCatalogMatchesSnapshot, inSchemas } from "./compare"
 import { withRollback } from "./connection"
 import { planNodes } from "./explain-plan"
-import { testProvider } from "./profile"
 import {
   type Divergence,
   JAN,
@@ -51,7 +50,7 @@ describe("register totals: deployed shape", () => {
     "%s: the catalog matches the snapshot, key code indexes in pg_get_indexdef form",
     async (_, fixture) => {
       await withRollback(async (client) => {
-        const model = await deploy(client, fixture(testProvider()))
+        const model = await deploy(client, fixture())
         expectCatalogMatchesSnapshot(
           await readCatalog(client, ["public"]),
           inSchemas(model.physical, ["public"])
@@ -130,7 +129,7 @@ const stockKey = (sale: string) => `${STOCK_ID}:sale:${sale}`
 describe("register totals: the trigger", () => {
   it("totals and turnovers follow a mixed sequence of statements (balance)", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const sale = await recorder(client, org)
       await insert(client, "stock", [
@@ -210,7 +209,7 @@ describe("register totals: the trigger", () => {
 
   it("a turnover register keeps the net per month and writes no touched keys", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const sale = await recorder(client, org)
       const sales = (line: number, overrides: Row) => ({
@@ -259,7 +258,7 @@ describe("register totals: the trigger", () => {
 
   it("a NULL dimension is one row of totals and turnovers through the whole cycle", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const sale = await recorder(client, org)
       await insert(client, "stock", [stock(org, sale, 1, { qty: 2 })])
@@ -290,7 +289,7 @@ describe("register totals: the trigger", () => {
 
   it("a zero row is removed from totals and, when both sides are zero, from turnovers", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const sale = await recorder(client, org)
       await insert(client, "stock", [
@@ -321,7 +320,7 @@ describe("register totals: the trigger", () => {
 
   it("the month is taken in the project time zone, not the session's", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       await client.query("SET LOCAL TimeZone = 'UTC'")
       const org = await organization(client)
       const sale = await recorder(client, org)
@@ -343,7 +342,7 @@ describe("register totals: the trigger", () => {
 describe("register totals: other key shapes", () => {
   it("an unscoped register keyed by dimensions, one of them a date", async () => {
     await withRollback(async (client) => {
-      await deploy(client, unscopedRegistersK4(testProvider()))
+      await deploy(client, unscopedRegistersK4())
       const { rows } = await client.query<{ id: string }>(
         "INSERT INTO public.sale (id, date, posted) VALUES (gen_random_uuid(), now(), true) RETURNING id"
       )
@@ -395,7 +394,7 @@ describe("register totals: other key shapes", () => {
 
   it("an unscoped register without dimensions keeps one singleton row", async () => {
     await withRollback(async (client) => {
-      await deploy(client, unscopedRegistersK4(testProvider()))
+      await deploy(client, unscopedRegistersK4())
       const { rows } = await client.query<{ id: string }>(
         "INSERT INTO public.sale (id, date, posted) VALUES (gen_random_uuid(), now(), true) RETURNING id"
       )
@@ -453,7 +452,7 @@ describe("register totals: other key shapes", () => {
 
   it("a scoped register without dimensions is keyed by the carrier", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const sale = await recorder(client, org)
       await insert(client, "cash", [
@@ -527,7 +526,7 @@ describe("register totals: the other key types", () => {
   // таким ключем і дає той самий код під іншими налаштуваннями сесії.
   it("Ledger: movements keep literal totals, the code ignores session settings and splits tricky pairs", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const sale = await recorder(client, org)
       const { rows: items } = await client.query<{ id: string }>(
@@ -668,7 +667,7 @@ describe("register totals: the other key types", () => {
 describe("register totals: empty statements", () => {
   it("an UPDATE or DELETE that matches no rows writes nothing and keeps the touched keys", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const sale = await recorder(client, org)
       await insert(client, "stock", [
@@ -698,7 +697,7 @@ describe("register totals: empty statements", () => {
 describe("register totals: touched keys", () => {
   it("DELETE and INSERT add each key to its recorder; a savepoint rollback takes its keys back", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const first = await recorder(client, org)
       const second = await recorder(client, org)
@@ -747,7 +746,7 @@ describe("register totals: touched keys", () => {
 
   it("the key code does not depend on session settings", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const sale = await recorder(client, org)
       await client.query(
@@ -784,7 +783,7 @@ describe("register totals: touched keys", () => {
 
   it("the key code tells apart keys a naive text form would merge", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = "00000000-0000-4000-8000-000000000001"
       const keys = [
         { tags: "{NULL}" },
@@ -811,7 +810,7 @@ describe("register totals: touched keys", () => {
 describe("register totals: scope roots", () => {
   it("a cascade from a root with movements, totals and turnovers passes and touches no keys", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const sale = await recorder(client, org)
       await insert(client, "stock", [stock(org, sale, 1, { label: "x" })])
@@ -839,7 +838,7 @@ describe("register totals: scope roots", () => {
   // таблицю ідентичності провайдера, на яку має лише `REFERENCES`.
   it("a movement of a register scoped by an external root is written", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const user = await signUp(client)
       const { rows } = await client.query<{ id: string }>(
         "INSERT INTO public.payout (id, user_id, date, posted) VALUES (gen_random_uuid(), $1, now(), true) RETURNING id",
@@ -869,7 +868,7 @@ describe("register totals: scope roots", () => {
 describe("register totals: key code shape", () => {
   it("array dimensions are one-dimensional from 1; NULL and empty pass", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const sale = await recorder(client, org)
       const write = (line: number, tags: string | null) =>
@@ -923,7 +922,7 @@ describe("register totals: key code shape", () => {
 
   it("narrowing by key code reads the code indexes, not the tables", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       await client.query(
         `INSERT INTO public.organization (id) SELECT gen_random_uuid() FROM generate_series(1, 200)`
       )
@@ -981,7 +980,7 @@ describe("register totals: key code shape", () => {
 describe("register totals: recalculate and verify", () => {
   it("verify reports each kind of corruption and recalculate heals it", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const sale = await recorder(client, org)
       await insert(client, "stock", [
@@ -1121,7 +1120,7 @@ describe("register totals: recalculate and verify", () => {
     "%s: every register shape is verified and rebuilt",
     async (_, fixture, tables) => {
       await withRollback(async (client) => {
-        await deploy(client, fixture(testProvider()))
+        await deploy(client, fixture())
         const scoped = tables.includes("sales")
         const org = scoped ? await organization(client) : undefined
         const sale = (
@@ -1203,11 +1202,9 @@ describe("register totals: recalculate and verify", () => {
   // кличе згенерованих функцій, що пишуть (спека прав §5.3).
   it("maintenance and trigger functions are not executable by the command and query roles", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const roles = [
-        ...Object.values(PROVIDER_API_ROLES[testProvider()]).filter(
-          (r): r is string => r !== null
-        ),
+        ...Object.values(PROVIDER_API_ROLES),
         PLATFORM_ROLES.command,
       ]
       const functions = ["stock", "sales"].flatMap((table) => [

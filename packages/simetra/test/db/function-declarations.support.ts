@@ -3,7 +3,6 @@ import { expect } from "vitest"
 import { PLATFORM_ROLES, PROVIDER_API_ROLES } from "simetra/model"
 import { RIGHTS_FUNCTIONS } from "../../src/compiler/rights/functions"
 import { uuid } from "../../src/compiler/__tests__/helpers"
-import { type TestProvider } from "./profile"
 
 /**
  * Задекларовані definer-функції з `check` обох цілей: рядок (`f`) і скоуп
@@ -41,21 +40,16 @@ export const GUARDED_FILES = {
 }
 
 /** Кожен отримувач `EXECUTE` на функціях запобіжника: ролі API, платформні ролі й `PUBLIC`. */
-export const GUARD_RECIPIENTS = (provider: TestProvider) => [
-  ...Object.values(PROVIDER_API_ROLES[provider]).filter(
-    (role): role is string => role !== null
-  ),
+export const GUARD_RECIPIENTS = [
+  ...Object.values(PROVIDER_API_ROLES),
   PLATFORM_ROLES.command,
   PLATFORM_ROLES.signalConsumer,
   "public",
 ]
 
 /** Обидві функції запобіжника створено, і жоден отримувач не має на них `EXECUTE`. */
-export async function expectNoGuardExecute(
-  client: pg.Client,
-  provider: TestProvider
-): Promise<void> {
-  const recipients = GUARD_RECIPIENTS(provider)
+export async function expectNoGuardExecute(client: pg.Client): Promise<void> {
+  const recipients = GUARD_RECIPIENTS
   const names = [
     RIGHTS_FUNCTIONS.require.name,
     RIGHTS_FUNCTIONS.requireScope.name,

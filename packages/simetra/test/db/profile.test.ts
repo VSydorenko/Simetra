@@ -7,14 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   DEV_SECRETS_FILE,
   devSecret,
-  enterProvider,
   garageAdminToken,
   LOGIN_SECRETS_FILE,
-  PROVIDER_ENV,
   SUPERUSER_PRELUDE,
-  profileStack,
   stackEnvPrefix,
-  testProvider,
   testStack,
 } from "./profile"
 
@@ -22,40 +18,9 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-describe("testProvider", () => {
-  it("defaults to postgres when the variable is not set", () => {
-    vi.stubEnv(PROVIDER_ENV, "")
-    delete process.env[PROVIDER_ENV]
-    expect(testProvider()).toBe("postgres")
-  })
-
-  it("reads the profile from the variable", () => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
-    expect(testProvider()).toBe("postgres")
-    expect(testStack()).toEqual(profileStack("postgres"))
-  })
-
-  it("rejects an unknown profile and names the variable", () => {
-    vi.stubEnv(PROVIDER_ENV, "pg")
-    expect(() => testProvider()).toThrow(PROVIDER_ENV)
-  })
-})
-
-describe("enterProvider", () => {
-  it("refuses a second, different profile in the same process", () => {
-    vi.stubEnv(PROVIDER_ENV, "pg")
-    expect(() => enterProvider("postgres")).toThrow(PROVIDER_ENV)
-  })
-
-  it("accepts the same profile twice", () => {
-    vi.stubEnv(PROVIDER_ENV, "postgres")
-    expect(() => enterProvider("postgres")).not.toThrow()
-  })
-})
-
-describe("profileStack", () => {
+describe("testStack", () => {
   it("every address is on 127.0.0.1", () => {
-    const stack = profileStack("postgres")
+    const stack = testStack()
     for (const url of [
       stack.databaseUrl,
       stack.superuserUrl,
@@ -68,23 +33,23 @@ describe("profileStack", () => {
   // База тестів `simetra`, а стартовий параметр — роль власника на
   // кожному новому з'єднанні з адреси тестів
   it("postgres: tests run in database simetra as the owner, the superuser without options", () => {
-    const tests = new URL(profileStack("postgres").databaseUrl)
+    const tests = new URL(testStack().databaseUrl)
     expect(tests.pathname).toBe("/simetra")
     expect(tests.searchParams.getAll("options")).toEqual([
-      `-c role=${PROVIDER_OWNER_ROLES.postgres}`,
+      `-c role=${PROVIDER_OWNER_ROLES}`,
     ])
-    const superuser = new URL(profileStack("postgres").superuserUrl)
+    const superuser = new URL(testStack().superuserUrl)
     expect(superuser.pathname).toBe("/simetra")
     expect(superuser.searchParams.has("options")).toBe(false)
-    expect(superuser.username).toBe(profileStack("postgres").superuserName)
+    expect(superuser.username).toBe(testStack().superuserName)
   })
 })
 
 // Інваріант 1 (адреси): індекс читається на виклик, не при імпорті
-describe("profileStack and the stack index", () => {
+describe("testStack and the stack index", () => {
   it("stack 1 keeps today's addresses, key and lock file", () => {
     vi.stubEnv("SIMETRA_STACK", undefined)
-    const s = profileStack("postgres")
+    const s = testStack()
     expect(s.index).toBe(1)
     expect(s.key).toBe("postgres")
     expect(s.superuserUrl).toBe(
@@ -102,7 +67,7 @@ describe("profileStack and the stack index", () => {
 
   it("SIMETRA_STACK=2: every address, the key and the lock are stack 2's", () => {
     vi.stubEnv("SIMETRA_STACK", "2")
-    const s = profileStack("postgres")
+    const s = testStack()
     expect(s.index).toBe(2)
     expect(s.key).toBe("postgres-2")
     expect(new URL(s.databaseUrl).port).toBe("54432")
@@ -114,22 +79,22 @@ describe("profileStack and the stack index", () => {
 
   it("follows the variable on every call, not at import", () => {
     vi.stubEnv("SIMETRA_STACK", "2")
-    const second = profileStack("postgres")
+    const second = testStack()
     vi.stubEnv("SIMETRA_STACK", "3")
-    expect(profileStack("postgres").key).toBe("postgres-3")
+    expect(testStack().key).toBe("postgres-3")
     expect(second.key).toBe("postgres-2")
   })
 
   it("an invalid SIMETRA_STACK is an error naming the variable, not stack 1", () => {
     vi.stubEnv("SIMETRA_STACK", "0")
-    expect(() => profileStack("postgres")).toThrow("SIMETRA_STACK")
+    expect(() => testStack()).toThrow("SIMETRA_STACK")
   })
 
   it("prefixes printed commands with SIMETRA_STACK only for N other than 1", () => {
     vi.stubEnv("SIMETRA_STACK", undefined)
-    expect(stackEnvPrefix(profileStack("postgres"))).toBe("")
+    expect(stackEnvPrefix(testStack())).toBe("")
     vi.stubEnv("SIMETRA_STACK", "3")
-    expect(stackEnvPrefix(profileStack("postgres"))).toBe("SIMETRA_STACK=3 ")
+    expect(stackEnvPrefix(testStack())).toBe("SIMETRA_STACK=3 ")
   })
 })
 
@@ -225,9 +190,7 @@ describe("profile.ts import", () => {
       }
     })
     const fresh = await import("./profile")
-    expect(fresh.profileStack("postgres").databaseUrl).toBe(
-      profileStack("postgres").databaseUrl
-    )
+    expect(fresh.testStack().databaseUrl).toBe(testStack().databaseUrl)
     expect(reads.filter((path) => path.endsWith("secrets.env"))).toEqual([])
     // Підстава справжня: виклик читає файл через ту саму підміну
     fresh.devSecret("SIMETRA_OWNER_DEV_PASSWORD", fresh.LOGIN_SECRETS_FILE)

@@ -19,7 +19,6 @@ import {
   profileLayer,
   runtimeValuesLayer,
   superuserClient,
-  testProvider,
 } from "../../../simetra/test/support"
 import { createApplyDatabase } from "../schema-engine"
 import { refusal } from "./command-runtime.support"
@@ -64,9 +63,8 @@ const heldEnv = () =>
     })
   })
 
-const provider = testProvider()
-const USER = readRoleOf(provider)!
-const ANON = readRoleOf(provider, undefined, undefined, "anonymous")!
+const USER = readRoleOf()
+const ANON = readRoleOf("anonymous")
 
 /**
  * Набір `roles` для тегованої ролі входу з батьками профілю. Справжня роль
@@ -75,8 +73,8 @@ const ANON = readRoleOf(provider, undefined, undefined, "anonymous")!
  */
 const rolesFor = (login: string): PlatformRoleSet => ({
   names: [PLATFORM_ROLES.command],
-  login: [{ name: login, memberOf: loginRoleParentNames("runtime", provider) }],
-  checkLogin: platformRoleSet(provider).login.map((l) => ({
+  login: [{ name: login, memberOf: loginRoleParentNames("runtime") }],
+  checkLogin: platformRoleSet().login.map((l) => ({
     ...l,
     checkOnly: true as const,
   })),
@@ -166,7 +164,7 @@ export function describeRolesUpgrade() {
           })
           expect(await memberships(login)).toEqual(
             // Батьки профілю з T0 (`simetra_files` дає `withRuntimeLogin`)
-            loginRoleParentNames("runtime", provider)
+            loginRoleParentNames("runtime")
               .map((role) => [role, false, false, true])
               .sort()
           )

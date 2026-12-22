@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 import { defineCommand, type ArgsDef, type CommandDef } from "citty"
 import type { CompiledModel, Locale } from "simetra/compiler"
-import { ATTRIBUTE_CASES, DATABASE_PROVIDERS } from "simetra/model"
+import { ATTRIBUTE_CASES } from "simetra/model"
 import { DEFAULT_APPLY_TIMEOUTS } from "simetra/schema"
 import { checkEnvName, dataResource, parseDataLaunch } from "../io/data"
 import { databaseResource } from "../io/database"
@@ -113,17 +113,10 @@ export async function runTool(
     // будь-якої підказки: рядок підключення замість імені потрапив би в неї
     const databaseEnv = argv["database-url-env"] ?? DEFAULT_DATABASE_URL_ENV
     checkEnvName("--database-url-env", databaseEnv)
-    if (argv["shadow-url-env"] !== undefined)
-      checkEnvName("--shadow-url-env", argv["shadow-url-env"])
     const database =
       tool.database === "none"
         ? undefined
-        : databaseResource(env, {
-            url: databaseEnv,
-            ...(argv["shadow-url-env"] === undefined
-              ? {}
-              : { shadow: argv["shadow-url-env"] }),
-          })
+        : databaseResource(env, { url: databaseEnv })
     // Прапорці даних — лише в інструментів з віссю даних (citty інших не
     // оголошує); середовище читає лише такий інструмент
     const launch =
@@ -337,12 +330,6 @@ function argsFor(tool: Tool): ArgsDef {
       options: [...ATTRIBUTE_CASES],
       description: "Attribute case of a new project",
     }
-    args["database-provider"] = {
-      type: "enum",
-      options: [...DATABASE_PROVIDERS],
-      description:
-        'Database provider of a new project: supabase | postgres (default "supabase")',
-    }
   }
   if (tool.name === "diff") {
     args.tables = {
@@ -379,18 +366,13 @@ function argsFor(tool: Tool): ArgsDef {
       type: "boolean",
       default: false,
       description:
-        "Postgres provider, a database on this machine only: set the passwords of the login roles this run creates from SIMETRA_OWNER_DEV_PASSWORD, SIMETRA_AUTH_DEV_PASSWORD, SIMETRA_RUNTIME_DEV_PASSWORD and SIMETRA_SIGNALS_DEV_PASSWORD",
+        "A database on this machine only: set the passwords of the login roles this run creates from SIMETRA_OWNER_DEV_PASSWORD, SIMETRA_AUTH_DEV_PASSWORD, SIMETRA_RUNTIME_DEV_PASSWORD and SIMETRA_SIGNALS_DEV_PASSWORD",
     }
   }
   if (tool.database !== "none") {
     args["database-url-env"] = {
       type: "string",
       description: `Environment variable with the connection string (default: ${DEFAULT_DATABASE_URL_ENV})`,
-    }
-    args["shadow-url-env"] = {
-      type: "string",
-      description:
-        "Environment variable with a connection string to another server of the same PostgreSQL major version for the shadow database",
     }
   }
   if (tool.data !== "none") {
@@ -474,9 +456,7 @@ export function toCliArgs(
     tables: str(args.tables),
     "project-name": str(args["project-name"]),
     "attribute-case": str(args["attribute-case"]),
-    "database-provider": str(args["database-provider"]),
     "database-url-env": str(args["database-url-env"]),
-    "shadow-url-env": str(args["shadow-url-env"]),
     "plan-hash": str(args["plan-hash"]),
     allow: str(args.allow),
     rehearse: args.rehearse === true,

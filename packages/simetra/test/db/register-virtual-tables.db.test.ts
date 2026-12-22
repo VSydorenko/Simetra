@@ -6,7 +6,6 @@ import {
 } from "../../src/compiler/__tests__/fixtures/registers-k4"
 import { withRollback } from "./connection"
 import { planNodes } from "./explain-plan"
-import { testProvider } from "./profile"
 import {
   type Row,
   deploy,
@@ -364,7 +363,7 @@ describe("register virtual tables: K-2 the moment bound with a recorder", () => 
 describe("register virtual tables: K-3 the month in the project time zone", () => {
   it("around 23:30 UTC on the last day of a month the session time zone does not move the tail", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       // Пояс сесії відмінний від поясу проєкту (Київ, UTC+2).
       await client.query("SET LOCAL TimeZone = 'UTC'")
       const org = await organization(client)
@@ -469,7 +468,7 @@ describe("register virtual tables: K-3 the month at an ambiguous midnight", () =
 describe("register virtual tables: K-4 the price of formula B", () => {
   it("a corrupted totals row is found by verify and shows in a past balance", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       const org = await organization(client)
       const key = { org_id: org, label: "x" }
       const movements = [
@@ -528,7 +527,7 @@ const KEY_FORMS: [string, KeyForm][] = [
   [
     "an unscoped register keyed by dimensions",
     {
-      files: () => unscopedRegistersK4(testProvider()),
+      files: () => unscopedRegistersK4(),
       shape: UNSCOPED_STOCK,
       scoped: false,
       movements: () => [
@@ -560,7 +559,7 @@ const KEY_FORMS: [string, KeyForm][] = [
   [
     "an unscoped register without dimensions is a singleton that vanishes at zero",
     {
-      files: () => unscopedRegistersK4(testProvider()),
+      files: () => unscopedRegistersK4(),
       shape: UNSCOPED_CASH,
       scoped: false,
       movements: () => [
@@ -576,7 +575,7 @@ const KEY_FORMS: [string, KeyForm][] = [
   [
     "a scoped register without dimensions is keyed by the carrier",
     {
-      files: () => registersK4(testProvider()),
+      files: () => registersK4(),
       shape: CASH,
       scoped: true,
       movements: ([a, b]) => [
@@ -598,7 +597,7 @@ const KEY_FORMS: [string, KeyForm][] = [
   [
     "a NULL dimension is one row",
     {
-      files: () => registersK4(testProvider()),
+      files: () => registersK4(),
       shape: STOCK,
       scoped: true,
       movements: ([a]) => [
@@ -619,7 +618,7 @@ const KEY_FORMS: [string, KeyForm][] = [
   [
     "a turnover register has turnovers and no totals",
     {
-      files: () => registersK4(testProvider()),
+      files: () => registersK4(),
       shape: SALES,
       scoped: true,
       movements: ([a, b]) => [
@@ -851,7 +850,7 @@ describe("register virtual tables: the measure type widens the resource type", (
 describe("register virtual tables: the balance of one tenant at a moment", () => {
   it("the turnovers branch reads the covering index by month, the tail reads the movements index by period", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersK4(testProvider()))
+      await deploy(client, registersK4())
       await client.query(
         `INSERT INTO public.organization (id) SELECT gen_random_uuid() FROM generate_series(1, 100)`
       )

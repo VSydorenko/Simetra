@@ -1,24 +1,14 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { basename } from "node:path"
-import { PROVIDER_OWNER_ROLES, type DatabaseProvider } from "simetra/model"
+import { PROVIDER_OWNER_ROLES } from "simetra/model"
 import {
   postgresStack,
   STACK_ENV,
   stackIndex,
 } from "../../../../scripts/db-stack-index.mjs"
 
-/** Профіль локального стека, на який націлений DB-прогін. */
-/**
- * Прогін знає лише `postgres` (`testProvider`), а тип ще ширший: ним індексують
- * мапи T0 за `DatabaseProvider`, і звужується він разом із ним.
- */
-export type TestProvider = DatabaseProvider
-
-/** Змінна середовища з профілем; її ставить globalSetup проєкту через `enterProvider`. */
-export const PROVIDER_ENV = "SIMETRA_TEST_PROVIDER"
-
-/** Адреси й замок стека одного профілю. */
+/** Адреси й замок стека. */
 export interface TestStack {
   /** Індекс стека. */
   index: number
@@ -42,12 +32,11 @@ export interface TestStack {
 // профілю §10.3).
 
 /**
- * Стек профілю `p`, обчислений на виклик: індекс береться з `SIMETRA_STACK` у
- * цю мить, а не при імпорті, бо адреса, обчислена до вибору стека, веде прогін
- * на чужий стек.
+ * Стек прогону, обчислений на виклик: індекс береться з `SIMETRA_STACK` у цю
+ * мить, а не при імпорті, бо адреса, обчислена до вибору стека, веде прогін на
+ * чужий стек.
  */
-export function profileStack(p: TestProvider): TestStack {
-  if (p !== "postgres") throw new Error(`there is no "${p}" test stack`)
+export function testStack(): TestStack {
   return postgresStackAt(stackIndex(process.env))
 }
 
@@ -61,7 +50,7 @@ export function postgresStackAt(index: number): TestStack {
   return {
     index: s.index,
     key: s.key,
-    databaseUrl: `${server}/simetra?options=${encodeURIComponent(`-c role=${PROVIDER_OWNER_ROLES.postgres}`)}`,
+    databaseUrl: `${server}/simetra?options=${encodeURIComponent(`-c role=${PROVIDER_OWNER_ROLES}`)}`,
     superuserUrl: `${server}/simetra`,
     superuserName: "postgres",
     lockFile: basename(s.lockPath),
@@ -136,28 +125,3 @@ export const SUPERUSER_PRELUDE: readonly string[] = [
   "SET ROLE NONE",
   "SET search_path = pg_catalog, pg_temp",
 ]
-
-/** Профіль прогону; без змінної — `postgres` (типовий після перемикання проєкту `db`). */
-export function testProvider(): TestProvider {
-  const value = process.env[PROVIDER_ENV]
-  if (value === undefined || value === "") return "postgres"
-  if (value === "postgres") return value
-  throw new Error(`${PROVIDER_ENV}="${value}" is not a profile: use "postgres"`)
-}
-
-/**
- * Робить процес процесом прогону з профілем `p`. Інший профіль, що вже стоїть
- * в процесі, — помилка: один процес не б'є в два стеки.
- */
-export function enterProvider(p: TestProvider): void {
-  const current = process.env[PROVIDER_ENV]
-  if (current !== undefined && current !== "" && current !== p)
-    throw new Error(
-      `${PROVIDER_ENV} is already "${current}": one process runs against one stack, cannot enter "${p}"`
-    )
-  process.env[PROVIDER_ENV] = p
-}
-
-export function testStack(): TestStack {
-  return profileStack(testProvider())
-}
