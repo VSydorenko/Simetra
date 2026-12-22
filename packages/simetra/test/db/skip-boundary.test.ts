@@ -1,4 +1,4 @@
-// Статичний тест: пропуск не ховає перевірку. У файлах проєкту `db` — без `.supabase.` і `.postgres.` у
+// Статичний тест: пропуск не ховає перевірку. У файлах проєкту `db` — без `.postgres.` у
 // назві, вони йдуть на кожному стеку — кейс не пропускається за профілем:
 // ні `.skip`/`.todo`, ні `skipIf`/`runIf` з умовою, що читає профіль, ні
 // порівняння `testRoleFor(…)` з `null`, за яким кейс тихо виходить. Кейс,
@@ -19,13 +19,9 @@ const ROOTS = ["packages/simetra", "packages/designer"]
 const PROFILE = /\b(testRoleFor|testStack)\b|PROVIDER_/
 const ROLE_FOR = /\btestRoleFor\(/
 
-/** Файли проєкту `db`: без `.supabase.` і `.postgres.` у назві. */
+/** Файли проєкту `db`: без `.postgres.` у назві. */
 function isDbFile(file: string): boolean {
-  return (
-    file.endsWith(".db.test.ts") &&
-    !file.includes(".supabase.") &&
-    !file.includes(".postgres.")
-  )
+  return file.endsWith(".db.test.ts") && !file.includes(".postgres.")
 }
 
 function dbFiles(dir: string): string[] {
@@ -269,7 +265,6 @@ describe("profile skips in db files", () => {
 
   it("finds the db files", () => {
     expect(files).toContain("packages/simetra/test/db/access.db.test.ts")
-    expect(files.some((f) => f.includes(".supabase."))).toBe(false)
   })
 
   it("skip no case by the profile outside the named places", () => {

@@ -60,7 +60,7 @@ cluster-level objects belong to the operator.
 
 | Code                             | Meaning                                                                                                                                             |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plan.role-missing`              | A role that the desired SQL names does not exist on the target (or on the shadow base). Run `simetra roles` for a provider API role; the operator script creates any other login. |
+| `plan.role-missing`              | A role that the desired SQL names does not exist on the target.  Run `simetra roles` for a provider API role; the operator script creates any other login. |
 | `sql.statement-not-allowed`      | `GRANT`/`REVOKE`/`COMMENT` on a database or another cluster-level object in a `.sql` file (detail `clusterObject`). Move `GRANT CONNECT` into the operator script. |
 | `engine.shadow-load-failed`      | No longer expected for a missing role: `plan.role-missing` comes before the shadow.                                                                 |
 

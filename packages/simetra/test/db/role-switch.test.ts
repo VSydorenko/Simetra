@@ -261,13 +261,9 @@ function isTestSource(file: string): boolean {
   )
 }
 
-/** Файли проєкту `db`: без `.supabase.` і `.postgres.` у назві. */
+/** Файли проєкту `db`: без `.postgres.` у назві. */
 function isDbFile(file: string): boolean {
-  return (
-    file.endsWith(".db.test.ts") &&
-    !file.includes(".supabase.") &&
-    !file.includes(".postgres.")
-  )
+  return file.endsWith(".db.test.ts") && !file.includes(".postgres.")
 }
 
 interface Hit {

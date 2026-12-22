@@ -5787,8 +5787,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Платформної ролі ${p.role}, якій згенерований SQL дає гранти, немає на сервері ${p.server === "shadow" ? "тіні" : "цілі"}`,
     hint: {
-      en: "Nothing was planned or created. Platform roles live in the cluster, not in the database, so plan and apply do not create them: run `simetra roles` once with a role that has CREATEROLE, and run the command again.",
-      uk: "Нічого не сплановано й не створено. Платформні ролі живуть у кластері, а не в базі, тож план і застосування їх не створюють: один раз запустіть `simetra roles` від ролі з CREATEROLE і повторіть команду.",
+      en: "Nothing was planned or created. Platform roles live in the cluster, not in the database, so plan and apply do not create them: run `simetra roles` once as a superuser, and run the command again.",
+      uk: "Нічого не сплановано й не створено. Платформні ролі живуть у кластері, а не в базі, тож план і застосування їх не створюють: один раз запустіть `simetra roles` суперкористувачем і повторіть команду.",
     },
   },
   "plan.role-missing": {
@@ -5804,7 +5804,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           "Nothing was planned or created. Roles live in the cluster, not in the database, so plan and apply do not create them.",
           p.providerRoles === ""
             ? undefined
-            : `Run \`simetra roles\` once with a role that has CREATEROLE to create ${p.providerRoles}, and run the command again.`,
+            : `Run \`simetra roles\` once as a superuser to create ${p.providerRoles}, and run the command again.`,
           p.operatorRoles === ""
             ? undefined
             : `The operator creates the login and CONNECT for ${p.operatorRoles}; see docs/external-writer.md of the app.`,
@@ -5816,7 +5816,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           "Нічого не сплановано й не створено. Ролі живуть у кластері, а не в базі, тож план і застосування їх не створюють.",
           p.providerRoles === ""
             ? undefined
-            : `Один раз запустіть \`simetra roles\` від ролі з CREATEROLE, щоб створити ${p.providerRoles}, і повторіть команду.`,
+            : `Один раз запустіть \`simetra roles\` суперкористувачем, щоб створити ${p.providerRoles}, і повторіть команду.`,
           p.operatorRoles === ""
             ? undefined
             : `Логін і CONNECT для ${p.operatorRoles} створює оператор; див. docs/external-writer.md застосунку.`,
