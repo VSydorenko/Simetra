@@ -279,8 +279,9 @@ export function warningsFor(
 
 /**
  * Компіляція на кожен виклик (`docs/architecture/designer.md` «Один каталог,
- * кілька режимів»): зміна теки між викликами дає нову модель, і рантайм звіряє
- * її хеш із застосованим — кешу, який треба інвалідувати, немає.
+ * кілька режимів»): зміна теки між викликами дає нову модель, і рантайм судить
+ * сумісність її каталогу із застосованим — кешу, який треба інвалідувати,
+ * немає.
  */
 async function compileDir(dir: string): Promise<Compiled> {
   const compiled = await compile(await readMetadataDir(dir))
@@ -292,8 +293,8 @@ async function compileDir(dir: string): Promise<Compiled> {
 }
 
 /**
- * Рантайм на виклик: пул ролі входу, звірка хешу, дія й закриття пулу
- * (`withData`). `CommandFailure` — відповідь T3, тож дані результату, а не
+ * Рантайм на виклик: пул ролі входу, суд сумісності каталогу, дія й закриття
+ * пулу (`withData`). `CommandFailure` — відповідь T3, тож дані результату, а не
  * збій; збій бази — `database.failed` лише з адресою й кодом.
  */
 async function onRuntime<D>(

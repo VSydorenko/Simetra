@@ -107,8 +107,8 @@ type CatalogRules = {
 /**
  * The rules of the top-level catalog fields
  * (`docs/architecture/server-command.md` «Старт рантайму»), in the order of the
- * table: the judge reports the first incompatible row. The direction is one:
- * what the host knows must be in the applied catalog.
+ * rows below: the judge reports the first incompatible row. The direction is
+ * one: what the host knows must be in the applied catalog.
  */
 // Таблиця — Record за ключами каталогу: нове поле каталогу без правила —
 // помилка typecheck, а не мовчазна «рівність» чи пропуск.

@@ -585,7 +585,7 @@ export function throughCases(target: Targets, port: Port): void {
   })
 
   // Ядро віддає невидимий рядок членства формою `{ключ, версія}` без
-  // скоупу (`docs/architecture/rights-administration.md` «Творець кореня»): T3
+  // скоупу (`docs/architecture/rights-administration.md` «Фаза й ядро»): T3
   // приймає його, `onWrite` членства отримує цю форму, а творець має права в
   // новому скоупі після справжнього COMMIT.
   it("invisible member row: membership onWrite gets { id, version } with the stored version, the creator reads the root next", async () => {

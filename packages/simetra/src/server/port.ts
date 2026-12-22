@@ -2,7 +2,8 @@ import { sqlstateOf } from "simetra/model"
 
 /**
  * One connection taken from a pool: bound text parameters only, unnamed
- * statements.
+ * statements (`docs/architecture/server-transaction.md` «Вирок і власник кінця
+ * транзакції»).
  */
 export interface DatabaseClient {
   /** Column values are the Postgres text form (or `null`), whatever the pool parses. */
@@ -158,8 +159,9 @@ const NETWORK_CODES = new Set([
 
 /**
  * Normalizes whatever the driver threw
- * (`docs/architecture/server-transaction.md` «Інваріанти оболонки»). SQLSTATE
- * вирішує сам: клас `08` і `57P01`–`57P03` — обрив. Без SQLSTATE обрив — лише мережевий код Node, відмова `connect()` (`connecting`)
+ * (`docs/architecture/server-transaction.md` «Вирок і власник кінця
+ * транзакції»). SQLSTATE вирішує сам: клас `08` і `57P01`–`57P03` — обрив. Без
+ * SQLSTATE обрив — лише мережевий код Node, відмова `connect()` (`connecting`)
  * чи помилка, яку порт бачив з подією `error`/`end` клієнта; решта (вада
  * драйвера чи T3) — не обрив.
  */
@@ -209,7 +211,8 @@ const isLost = (error: unknown) =>
 /**
  * Whether the connection must be destroyed: it is gone, or the error has no
  * SQLSTATE — без відповіді бази стан з'єднання невідомий, і довіри до нього
- * немає (`docs/architecture/server-transaction.md` «Інваріанти оболонки»).
+ * немає (`docs/architecture/server-transaction.md` «Вирок і власник кінця
+ * транзакції»).
  */
 export const destroysConnection = (error: DatabaseError): boolean =>
   error.connectionLost || error.code === undefined

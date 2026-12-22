@@ -22,7 +22,8 @@ import { catalog } from "./fixtures"
 /**
  * Оболонка транзакції сервера: правила, які шляхи рантайму самі не
  * показують. Оракул — `docs/architecture/server-transaction.md` «Рядок режиму»,
- * «Інваріанти оболонки» і `docs/architecture/server-command.md` «Помилки».
+ * «Інваріанти оболонки» і `docs/architecture/server-command.md` «Помилки»,
+ * «Час», «Утрата з'єднання».
  */
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["performance"] })

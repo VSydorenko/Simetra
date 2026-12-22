@@ -318,7 +318,7 @@ CommandRuntime` повертає вид того самого рантайму, 
   `COMMIT` — `not_applied`; між надсиланням `COMMIT` і його тегом виклик
   `in-doubt` — `unknown`; після тегу `COMMIT` чи після того, як метод
   повернув значення, — `applied`. `terminalOf` дає `command.unavailable` з
-  `fate: "unknown"` ([Команда сервера](../../architecture/server-command.md) «Утрата з'єднання»). `FileStoreError` — помилка
+  `fate: "unknown"` ([Транзакція сервера](../../architecture/server-transaction.md) «Вирок і власник кінця транзакції»). `FileStoreError` — помилка
   звірки й прив'язки сховища поза моделлю долі; якщо метод запису колись його
   кине, межа судить його як неоголошений виняток за станом виклику.
 - **Доля не слабшає до `not_applied`.** Модуль долі не замінює долі, яку

@@ -299,7 +299,7 @@ export const purityConfigs = [
               regex:
                 "^(?!\\./(?!(?:.*/)?\\.\\.(?:/|$))|zod(?:/|$)|simetra/model(?:/|$)|node:async_hooks$)",
               message:
-                "T3 purity: src/server imports only ./…, simetra/model, zod and node:async_hooks (ADR-0061).",
+                "T3 purity: src/server imports only ./…, simetra/model, zod and node:async_hooks.",
             },
           ],
         },

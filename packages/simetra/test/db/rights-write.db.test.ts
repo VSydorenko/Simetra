@@ -536,7 +536,8 @@ describe("command writes", () => {
     const model = await writesModel()
     const client = await tx.open()
     await deploy(client, model)
-    // DML ролі команд — лише в цій транзакції; згенерований SQL дає лише поколонковий.
+    // Повний DML ролі команд — лише в цій транзакції: згенеровані гранти вужчі
+    // (`docs/architecture/rights.md` «Політики запису й ядро команди»).
     await client.query(
       `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${PLATFORM_ROLES.command}`
     )

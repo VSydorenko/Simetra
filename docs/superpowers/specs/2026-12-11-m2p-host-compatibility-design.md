@@ -51,7 +51,7 @@ m6-architect.
 
 | Інтерфейс | Вид | Блок-власник | Споживачі | Де визначено |
 | --- | --- | --- | --- | --- |
-| `judgeCatalogCompatibility(host, applied)` і таблиця правил розділів | функція T0 | Б1 | T3 (старт), T2 (`plan`/`apply`) | [Команда сервера](../../architecture/server-command.md) «Старт рантайму» |
+| `judgeCatalogCompatibility(host, applied)` і таблиця правил розділів | функція T0 | Б1 | T3 (старт), T2 (`plan`/`apply`) | [Команда сервера](../../architecture/server-command.md) «Старт рантайму»; `packages/simetra/src/model/runtime/catalog-compatibility.ts` |
 | `RuntimeCatalog.platformVersion`, `PLATFORM_VERSION` у T0 | тип, стала | Б1 | T2 (marker, артефакт плану), T3 | [ADR-0159](../../adr/0159-host-catalog-compatibility-judgement.md) |
 | колонка `runtime_catalog` marker, `simetra.applied_runtime_catalog()` | таблиця, функція SQL | Б1 | T3 | платформна спека §6.1, спека системної схеми §3 |
 | `command.model-mismatch` з `reason`, `section`, `id` (`MODEL_MISMATCH_REASONS`) | помилка T0 | Б1 | host, MCP над даними (`server/agent/errors.ts`) | [Команда сервера](../../architecture/server-command.md) «Старт рантайму» |
@@ -65,8 +65,8 @@ m6-architect.
 
 ### 5.1 Б1 Суд сумісності каталогу
 
-Правило — [Команда сервера](../../architecture/server-command.md) «Старт рантайму» (таблиця правил розділів каталогу, причини
-відмови); marker — платформна спека §6.1; функції стану — спека системної
+Правило — [Команда сервера](../../architecture/server-command.md) «Старт рантайму» (причини відмови); таблиця правил розділів каталогу —
+`packages/simetra/src/model/runtime/catalog-compatibility.ts`; marker — платформна спека §6.1; функції стану — спека системної
 схеми §3; відомі обмеження — [Команда сервера](../../architecture/server-command.md) «Відомі обмеження».
 
 **Звіт сумісності хостів** ([ADR-0159](../../adr/0159-host-catalog-compatibility-judgement.md)).

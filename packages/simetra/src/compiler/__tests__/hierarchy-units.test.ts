@@ -157,9 +157,9 @@ describe("buildHierarchyUnits", () => {
   })
 
   it("reserves the function name against a verbatim function", async () => {
-    // Ім'я функції від таблиці (`docs/architecture/write-core.md` «Ієрархія»,
-    // як функції носіїв): дослівна функція з тим самим іменем замінила б тіло
-    // тригера.
+    // Функція ієрархії (`docs/architecture/write-core.md` «Ієрархія») має ім'я
+    // від таблиці, як функції носіїв: дослівна функція з тим самим іменем
+    // замінила б тіло тригера.
     const { diagnostics } = await compiledPolicyDomain(
       {
         "sql/public/clash.sql":

@@ -232,10 +232,9 @@ describe("data handler: no-right and a missing row look alike", () => {
   }, 120_000)
   afterAll(() => target.close(), 60_000)
 
-  // `docs/architecture/rights.md` «Політики запису й ядро команди»: наявність
-  // `requestId` не розрізняє відмову за правом і відсутній рядок — обидві
-  // відповіді й обидві події однакові після нормалізації полів, що різняться за
-  // задумом.
+  // ADR-0172: наявність `requestId` не розрізняє відмову за правом і відсутній
+  // рядок — обидві відповіді й обидві події однакові після нормалізації полів,
+  // що різняться за задумом.
   it("an update of a foreign row and of a missing id give the same response and event", async () => {
     const runtime = await createCommandRuntime({
       database: fromPgPool(env.pool),

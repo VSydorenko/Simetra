@@ -630,7 +630,7 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
   обидва маршрути відмовляють 404 з `reason` `files-not-configured`.
 - **Завантаження:**
   1. endpoint перевіряє походження запиту (`RequestOrigin`, [Читання даних](../../architecture/data-read.md)
-     «Конверт і обробник», fail-closed) і сесію; анонім і `current_user_id()` = `NULL` — 401;
+     «Конверт і обробник», «Інваріанти безпеки», fail-closed) і сесію; анонім і `current_user_id()` = `NULL` — 401;
   2. попередня перевірка в транзакції `READ ONLY` під роллю запиту: право
      `create` на об'єкт у цільовому скоупі й запас обсягу через
      `simetra.storage_headroom(p_object uuid, p_scope uuid) RETURNS

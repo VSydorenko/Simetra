@@ -312,7 +312,7 @@ describe("CommandRuntime.read", () => {
       { path: "where.attribute", reason: "lazy" },
     ],
     [
-      "a plain query",
+      "a query of the old form",
       { object: RIGHTS, where: {}, after: ID, limit: 1 },
       { path: "where" },
     ],

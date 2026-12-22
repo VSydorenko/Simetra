@@ -2,7 +2,8 @@
  * Секрет запрошення (спека запрошень §4, крок 1): 32 байти криптостійкого
  * генератора, текст — їхній base64url без доповнення (43 символи); у базу йде
  * лише `sha256` тексту. Web Crypto, а не `node:crypto`: зона чистоти T3
- * пускає з Node лише `node:async_hooks` (ADR-0061).
+ * (`purityConfigs`, `packages/simetra/eslint.tier-zones.js`) пускає з Node лише
+ * `node:async_hooks`.
  */
 
 const SECRET_BYTES = 32
