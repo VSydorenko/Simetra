@@ -328,3 +328,54 @@ describe("ввічливий регіон", () => {
     watcher.disconnect()
   })
 })
+
+describe("фокус після «Прибрати»", () => {
+  it.each([
+    ["середній → наступний", 3, [2], 2, 3],
+    ["останній → попередній", 3, [3], 3, 2],
+    ["єдиний → список", 1, [1], 1, undefined],
+    ["наступного теж не стало → попередній", 3, [2, 3], 2, 1],
+  ] as const)("%s", async (_n, count, removed, pressed, target) => {
+    const o = await open(count)
+    for (const n of removed) await act(() => o.events.rowRemoved(TASK, key(n)))
+    o.fake.hold = () => true
+    o.press(pressed, en["action.remove"])
+    await flush()
+    // Поки рядок стоїть, фокус лишається на його кнопці.
+    expect(o.slot(pressed)!.contains(document.activeElement)).toBe(true)
+    o.fake.hold = undefined
+    act(() => o.fake.deliverAll())
+    await flush()
+    expect(o.slot(pressed)).toBeNull()
+    expect(document.activeElement).toBe(
+      target === undefined ? o.grid : o.row(target)
+    )
+  })
+
+  it("хто вже працює деінде, місця не втрачає", async () => {
+    const o = await open()
+    const field = document.createElement("input")
+    document.body.append(field)
+    await act(() => o.events.rowRemoved(TASK, key(2)))
+    o.press(2, en["action.remove"])
+    field.focus()
+    await flush()
+    expect(o.slot(2)).toBeNull()
+    expect(document.activeElement).toBe(field)
+    field.remove()
+  })
+
+  it("зникла лише кнопка «Скасувати» — фокус на самому рядку", async () => {
+    const o = await open()
+    const cancel = vi.fn()
+    o.show({
+      rows: withState(2, "removed", {
+        mutation: { id: "m1", state: "conflict", cancel },
+      }),
+    })
+    o.press(2, en["action.cancel"])
+    expect(cancel).toHaveBeenCalledOnce()
+    o.show({ rows: withState(2, "removed", { mutation: undefined }) })
+    expect(document.activeElement).toBe(o.row(2))
+  })
+})

@@ -2,6 +2,7 @@ import {
   createElement,
   useCallback,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   type KeyboardEvent,
@@ -22,6 +23,7 @@ import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
 import { EmptyState } from "../primitives/empty-state"
 import { Skeleton } from "../primitives/skeleton"
+import { returnFocus } from "../return-focus"
 import { LIST_HEIGHT } from "./geometry"
 import { viewMarkers } from "../view-markers"
 import { SelectionPanel } from "./selection-panel"
@@ -95,6 +97,8 @@ export interface ListRowProps {
   onOpen(key: string): void
   /** «Remove» of a `removed` row. */
   onRemove(): void
+  /** Before a press that may take the row or its button away. */
+  onLeave?(): void
 }
 
 /** One row of {@link ListHost}; not part of the public API. */
@@ -116,7 +120,10 @@ export function ListRow(props: ListRowProps): ReactElement {
       createElement(
         Button,
         {
-          onClick: run,
+          onClick: () => {
+            props.onLeave?.()
+            run()
+          },
         },
         message(key)
       )
@@ -124,6 +131,9 @@ export function ListRow(props: ListRowProps): ReactElement {
       "div",
       {
         role: "row",
+        // Поза порядком Tab, але фокус приймає: сусідній рядок може зникнути, і
+        // фокус вертається сюди.
+        tabIndex: -1,
         className: "simetra-list__row simetra-list__row--closed",
       },
       row.state === "removed"
@@ -226,6 +236,37 @@ export function ListHost(props: ListHostProps): ReactElement {
   // знімок ядра.
   const rows = view.status === "purged" ? NO_ROWS : view.rows
 
+  // Рядок зникає після перечитування, а не від натиску, тож натиск лише
+  // запам'ятовує порядок рядків, а ціль фокусу шукається, коли рядка чи його
+  // кнопки справді вже немає.
+  const grid = useRef<HTMLDivElement | null>(null)
+  const leaving = useRef<{
+    key: RowView["key"]
+    order: readonly RowView["key"][]
+    control: Element | null
+  } | null>(null)
+  useLayoutEffect(() => {
+    const left = leaving.current
+    if (left === null) return
+    const isGone = !rows.some((row) => row.key === left.key)
+    if (!isGone && left.control?.isConnected !== false) return
+    leaving.current = null
+    const byKey = new Map(
+      [
+        ...(grid.current?.querySelectorAll<HTMLElement>("[data-row-key]") ??
+          []),
+      ].map((slot) => [slot.getAttribute("data-row-key"), slot])
+    )
+    const rowOf = (key: RowView["key"]) =>
+      byKey.get(String(key))?.querySelector<HTMLElement>('[role="row"]')
+    const at = left.order.indexOf(left.key)
+    returnFocus(
+      ...left.order.slice(at).map(rowOf),
+      ...left.order.slice(0, at).reverse().map(rowOf),
+      grid.current
+    )
+  })
+
   // Порожньо — лише коли вибірку прочитано й рядків у ній немає. Судить стан
   // хука, а не `data-view-state`: той зводить помилку й виняток безпеки до
   // `ready`.
@@ -273,6 +314,13 @@ export function ListHost(props: ListHostProps): ReactElement {
                 catalog,
                 onOpen: openCard,
                 onRemove: view.refresh,
+                onLeave: () => {
+                  leaving.current = {
+                    key: row.key,
+                    order: rows.map((r) => r.key),
+                    control: document.activeElement,
+                  }
+                },
               }),
           })
   return createElement(
@@ -295,8 +343,11 @@ export function ListHost(props: ListHostProps): ReactElement {
     createElement(
       "div",
       {
+        ref: grid,
         role: "grid",
         "aria-labelledby": titleId,
+        // Остання ціль фокусу, коли рядків не лишилось.
+        tabIndex: -1,
         className: "simetra-list__grid",
       },
       createElement(
