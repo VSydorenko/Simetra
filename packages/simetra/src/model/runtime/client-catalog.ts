@@ -1,5 +1,4 @@
 import { z } from "zod"
-import { DATABASE_PROVIDERS } from "../schemas/project"
 import {
   catalogAdoptedFactsSchema,
   catalogEntryRegisterSchema,
@@ -17,7 +16,6 @@ export const clientCatalogSchema = z
   .strictObject({
     format: z.literal(1),
     snapshotHash: z.string(),
-    provider: z.enum(DATABASE_PROVIDERS),
     /** Проєкт має функції прав: без прапорця клієнт не шле `rights` (`docs/architecture/client-data.md` «Кеш прав клієнта»). */
     rightsSnapshot: z.literal(true).optional(),
     /** Є вид скоупу із запрошеннями: клієнт показує видачу й прийняття. */

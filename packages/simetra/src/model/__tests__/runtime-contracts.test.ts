@@ -625,7 +625,6 @@ describe("runtimeCatalogSchema", () => {
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "abc",
-    provider: "postgres",
     objects: [],
   }
 

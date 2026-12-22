@@ -336,7 +336,6 @@ describe("runtimeCatalogSchema", () => {
       format: 1,
       platformVersion: "0.0.0-test",
       snapshotHash: "hash-1",
-      provider: "postgres",
       scopeKinds: false,
       objects: [
         {
@@ -400,7 +399,6 @@ describe("runtimeCatalogSchema: issueInvitation", () => {
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
-    provider: "postgres",
     ...(invitations === undefined ? {} : { invitations }),
     objects,
   })
@@ -447,7 +445,6 @@ describe("operations.provisionPrincipal", () => {
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
-    provider: "postgres",
     objects,
   })
 
@@ -487,7 +484,6 @@ describe("operations.issuePrincipalKey and revokePrincipalKey", () => {
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
-    provider: "postgres",
     objects,
   })
   const users = { scopeColumn: undefined }
@@ -576,7 +572,6 @@ describe("register entries of the catalogs", () => {
   const client = (register: unknown) => ({
     format: 1,
     snapshotHash: "hash-1",
-    provider: "postgres",
     registers: [register],
     objects: [doc],
   })
@@ -584,7 +579,6 @@ describe("register entries of the catalogs", () => {
     format: 1,
     platformVersion: "0.0.0-test",
     snapshotHash: "hash-1",
-    provider: "postgres",
     scopeKinds: false,
     registers: [register],
     objects: [
@@ -739,7 +733,6 @@ describe("client catalog: the rules of a catalog the data runtime relies on", ()
   const catalogOf = (...objects: unknown[]) => ({
     format: 1,
     snapshotHash: "hash-1",
-    provider: "postgres",
     objects,
   })
   const paths = (value: unknown) =>
