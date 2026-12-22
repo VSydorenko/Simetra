@@ -228,6 +228,14 @@
           "params": {
             "limit": 3
           }
+        },
+        {
+          "type": "field",
+          "attribute": "date"
+        },
+        {
+          "type": "field",
+          "attribute": "contract"
         }
       ]
     },

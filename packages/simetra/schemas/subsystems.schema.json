@@ -32,21 +32,6 @@
       },
       "additionalProperties": false
     },
-    "description": {
-      "description": "Description of the object.",
-      "type": "object",
-      "properties": {
-        "uk": {
-          "description": "Ukrainian text.",
-          "type": "string"
-        },
-        "en": {
-          "description": "English text.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false
-    },
     "kind": {
       "type": "string",
       "const": "Subsystem",

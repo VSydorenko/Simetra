@@ -352,7 +352,22 @@ async function modelOf(entries: Record<string, unknown>) {
   return result.model!
 }
 
-const indexed = (model: CompiledModel, files: readonly string[]) =>
+/** Стадія 2 над файлами: індекс посилань і її діагностики. */
+function indexOf(entries: Record<string, unknown>) {
+  const stage1 = readFiles(metaFiles(entries))
+  expect(stage1.diagnostics).toEqual([])
+  return checkIdentity(
+    stage1.objects,
+    stage1.brokenNames,
+    stage1.project,
+    stage1.functionsFiles
+  )
+}
+
+const indexed = (
+  model: Pick<CompiledModel, "references">,
+  files: readonly string[]
+) =>
   model.references
     .filter(
       (r) =>
@@ -430,10 +445,19 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
     expect(roles.sections.some((s) => s.standard)).toBe(true)
     expect(namesOf(model, "Catalog", "Owned").header.has("owner")).toBe(true)
 
-    const after = await modelOf(entries)
+    // Індекс — зі стадії 2: ключем запиту приймають лише поле, що несе ключ
+    // запису, але ім'я кожного поля мусить розв'язатися.
+    const stage2 = indexOf(entries)
+    expect(stage2.diagnostics).toEqual([])
     expect(
-      indexed(after, [...TARGETS.map((v) => v.file), HOST, PANEL])
+      indexed(stage2, [...TARGETS.map((v) => v.file), HOST, PANEL])
     ).toEqual(expected.sort())
+    const result = await compile(metaFiles(entries))
+    expect(
+      errors(result).filter(
+        (e) => !e.startsWith("interface.query-key-attribute ")
+      )
+    ).toEqual([])
   })
 
   it("names that are not model elements stay unresolved (Р4.1, Р4.3)", async () => {
@@ -675,14 +699,7 @@ describe("physical roles keep their own column table (Р4.5, #906)", () => {
         },
       ],
     }
-    const stage1 = readFiles(metaFiles({ ...base, [OWNED]: owned }))
-    expect(stage1.diagnostics).toEqual([])
-    const stage2 = checkIdentity(
-      stage1.objects,
-      stage1.brokenNames,
-      stage1.project,
-      stage1.functionsFiles
-    )
+    const stage2 = indexOf({ ...base, [OWNED]: owned })
     expect(stage2.diagnostics).toEqual([])
     const label = String((owned.attributes as Json[])[0]!.id)
     expect(

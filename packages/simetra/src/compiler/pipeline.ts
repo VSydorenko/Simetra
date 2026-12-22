@@ -44,6 +44,7 @@ import {
   generatedGrantConflicts,
 } from "./function-execute"
 import { buildPresentation } from "./presentation"
+import { interfaceDiagnostics } from "./interface/checks"
 import { rowBudgetDiagnostics } from "./row-budget"
 import { buildRuntimeCatalog } from "./runtime-catalog"
 import {
@@ -1459,9 +1460,14 @@ export async function runStages(
     ),
   }
   const compiled = { ...model, hash: await modelHash(model) }
-  // Бюджет рядка рахується за формою передачі, а її дає лише каталог
-  // рантайму — проєкція готової моделі, тож правило йде останнім.
-  const budget = rowBudgetDiagnostics(buildRuntimeCatalog(compiled), objects)
+  // Бюджет рядка рахується за формою передачі, а перелік стандартних команд —
+  // за фактами операцій; і те, й те дає лише каталог рантайму — проєкція
+  // готової моделі, тож ці правила йдуть останніми.
+  const runtime = buildRuntimeCatalog(compiled)
+  const budget = [
+    ...rowBudgetDiagnostics(runtime, objects),
+    ...interfaceDiagnostics(compiled, runtime),
+  ]
   if (blocks(budget)) {
     return {
       ok: false,

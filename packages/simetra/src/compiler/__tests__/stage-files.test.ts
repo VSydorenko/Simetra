@@ -545,9 +545,34 @@ describe("stage 1: strict schemas", () => {
         severity: "error",
         file: "catalogs/Contract/Contract.meta.json",
         pointer: "/codeLenght",
-        params: { key: "codeLenght" },
+        params: { key: "codeLenght", kind: "Catalog" },
       }),
     ])
+  })
+
+  it("names the kind of the file for a key on a CustomTable column", async () => {
+    const file = "custom-tables/Log/Log.meta.json"
+    const table = customTable("Log", {
+      columns: [
+        {
+          id: "0b6f4c1e-2a3d-4e5f-8a9b-1c2d3e4f5a6b",
+          name: "id",
+          physicalName: "id",
+          type: "UUID",
+          notNull: true,
+          offerToUser: false,
+        },
+      ],
+    })
+    const result = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+        [file]: table,
+      })
+    )
+    const d = result.diagnostics.find((x) => x.code === "file.unknown-key")
+    expect([d?.file, d?.pointer]).toEqual([file, "/columns/0/offerToUser"])
+    expect(d?.params).toEqual({ key: "offerToUser", kind: "CustomTable" })
   })
 
   it("unknown key in an attribute", async () => {

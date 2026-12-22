@@ -156,6 +156,26 @@ describe("InterfaceComponent in stage 1", () => {
 })
 
 describe("Subsystem in stage 1", () => {
+  // Читача в опису цих видів немає: ні розділ каталогу, ні кодоген його не
+  // беруть.
+  it.each([
+    [COMPONENT, component({ description: { en: "Panel" } })],
+    [
+      SUBSYSTEM,
+      {
+        id: ID,
+        kind: "Subsystem",
+        name: "Sales",
+        description: { en: "Sales" },
+      },
+    ],
+  ])("%s takes no description", async (file, data) => {
+    const found = await errors({ [file]: data })
+    expect(found.map((d) => `${d.code} ${d.pointer}`)).toEqual([
+      "file.unknown-key /description",
+    ])
+  })
+
   it("accepts every item type", () => {
     const parsed = subsystemSchema.safeParse({
       id: ID,

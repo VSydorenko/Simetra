@@ -205,6 +205,7 @@ export type {
 } from "./contracts"
 export type { Presentation, PresentationBlock } from "./presentation"
 export { emitEntityTypes } from "./codegen"
+export { emitInterfaceNames } from "./interface/names"
 export {
   entityFields,
   type ElementSource,

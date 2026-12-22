@@ -1,4 +1,8 @@
-import { PLATFORM_SCHEMA, PROVIDER_IDENTITY_SOURCES } from "simetra/model"
+import {
+  OPERATOR_REASONS,
+  PLATFORM_SCHEMA,
+  PROVIDER_IDENTITY_SOURCES,
+} from "simetra/model"
 import type {
   Diagnostic,
   DiagnosticParams,
@@ -49,6 +53,8 @@ function interfaceTargetOf(role: string | number | undefined): string {
       return "an object of kind Subsystem"
     case "presentation.relatedObject":
       return "a catalog or a document (a related list shows only a kind with presentation)"
+    case "subsystem.object":
+      return "a catalog or a document (a subsystem shows only a kind with presentation)"
     default:
       return "an object with storage (a table)"
   }
@@ -61,6 +67,8 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
       return "об'єкт виду Subsystem"
     case "presentation.relatedObject":
       return "довідник або документ (пов'язаний список показує лише вид із поданням)"
+    case "subsystem.object":
+      return "довідник або документ (підсистема показує лише вид із поданням)"
     default:
       return "об'єкт зі сховищем (таблицею)"
   }
@@ -2297,8 +2305,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) => String(p.detailUk ?? p.detail),
   },
   "file.unknown-key": {
-    en: (p) => `Unknown key "${p.key}"`,
-    uk: (p) => `Невідомий ключ "${p.key}"`,
+    en: (p) =>
+      p.kind === undefined
+        ? `Unknown key "${p.key}"`
+        : `Unknown key "${p.key}" in ${/^[AEIOU]/.test(String(p.kind)) ? "an" : "a"} ${p.kind} file`,
+    uk: (p) =>
+      p.kind === undefined
+        ? `Невідомий ключ "${p.key}"`
+        : `Невідомий ключ "${p.key}" у файлі виду ${p.kind}`,
     hint: {
       en: "Metadata files are strict at every depth: only keys the JSON Schema of the kind declares are allowed, and a key valid on one object is unknown on another. Fix the spelling against the schema, move the key to the object that declares it, or remove it.",
       uk: "Файли метаданих строгі на будь-якій глибині: дозволені лише ключі, які оголошує JSON Schema виду, а ключ, чинний в одному об'єкті, в іншому невідомий. Виправте написання за схемою, перенесіть ключ в об'єкт, що його оголошує, або приберіть його.",
@@ -2414,9 +2428,176 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Дія "${p.name}" команди інтерфейсу не є кастомною дією ${p.kind} "${p.object}"`,
     hint: {
       en: (p) =>
-        `action names only an entry of customActions of the object (declared: ${p.actions || "none"}). Fix the name or declare the action there; for a standard action of the kind use "standard": "<action>" instead of "action".`,
+        p.replacement === undefined
+          ? `action names only an entry of customActions of the object (declared: ${p.actions || "none"}). Fix the name or declare the action there.`
+          : p.replacement === "none"
+            ? `"${p.name}" is a standard action of the kind that has no command: remove this command or name a custom action (declared: ${p.actions || "none"}).`
+            : `"${p.name}" is a standard action of the kind: replace "action": "${p.name}" with "standard": "${p.name}"${p.replacement === "two-way" ? `, add "mark": true (sets the mark) or "mark": false (clears it)` : ""} and remove the "id" key. If the object has no standard command for it, remove this command.`,
       uk: (p) =>
-        `action називає лише запис customActions об'єкта (оголошені: ${p.actions || "немає"}). Виправте ім'я чи оголосіть там дію; для стандартної дії виду замість "action" використайте "standard": "<дія>".`,
+        p.replacement === undefined
+          ? `action називає лише запис customActions об'єкта (оголошені: ${p.actions || "немає"}). Виправте ім'я чи оголосіть там дію.`
+          : p.replacement === "none"
+            ? `"${p.name}" — стандартна дія виду, що не має команди: приберіть цю команду або назвіть кастомну дію (оголошені: ${p.actions || "немає"}).`
+            : `"${p.name}" — стандартна дія виду: замініть "action": "${p.name}" на "standard": "${p.name}"${p.replacement === "two-way" ? `, додайте "mark": true (ставить позначку) або "mark": false (знімає)` : ""} і приберіть ключ "id". Якщо в об'єкта немає такої стандартної команди, приберіть цю команду.`,
+    },
+  },
+  "interface.command-requires-unknown": {
+    en: (p) =>
+      `requires names "${p.name}", which is not an action of ${p.kind} "${p.object}"`,
+    uk: (p) =>
+      `requires називає "${p.name}" — такої дії в ${p.kind} "${p.object}" немає`,
+    hint: {
+      en: (p) =>
+        `requires names a standard action of the kind or a custom action of the same object (${p.actions}). Use one of them, declare "${p.name}" in customActions, or remove "requires".`,
+      uk: (p) =>
+        `requires називає стандартну дію виду чи кастомну дію того самого об'єкта (${p.actions}). Назвіть одну з них, оголосіть "${p.name}" у customActions або приберіть "requires".`,
+    },
+  },
+  "interface.standard-command-unknown": {
+    en: (p) => `${p.kind} "${p.object}" has no standard command ${p.command}`,
+    uk: (p) =>
+      `У ${p.kind} "${p.object}" немає стандартної команди ${p.command}`,
+    hint: {
+      en: (p) =>
+        p.commands
+          ? `A standard entry only moves or removes a command the platform derives. Remove this entry or name one of: ${p.commands}.`
+          : "A standard entry only moves or removes a command the platform derives, and this object has none: remove this entry.",
+      uk: (p) =>
+        p.commands
+          ? `Запис standard лише переносить чи прибирає команду, яку виводить платформа. Приберіть запис або назвіть одну з: ${p.commands}.`
+          : "Запис standard лише переносить чи прибирає команду, яку виводить платформа, а в цього об'єкта таких немає: приберіть запис.",
+    },
+  },
+  "interface.standard-command-duplicate": {
+    en: (p) =>
+      `The standard command ${p.command} of ${p.kind} "${p.object}" is declared twice`,
+    uk: (p) =>
+      `Стандартну команду ${p.command} ${p.kind} "${p.object}" оголошено двічі`,
+    hint: {
+      en: (p) =>
+        `One entry per standard command: move the keys you need into ${p.first} and remove this entry.`,
+      uk: (p) =>
+        `Один запис на стандартну команду: перенесіть потрібні ключі в ${p.first} і приберіть цей запис.`,
+    },
+  },
+  "interface.subsystem-command-unknown": {
+    en: (p) =>
+      p.reason === "removed"
+        ? `The command "${p.command}" of ${p.kind} "${p.object}" is removed, so the subsystem item would show nothing`
+        : `${p.kind} "${p.object}" has no command "${p.command}"`,
+    uk: (p) =>
+      p.reason === "removed"
+        ? `Команду "${p.command}" ${p.kind} "${p.object}" прибрано, тож пункт підсистеми нічого не показав би`
+        : `У ${p.kind} "${p.object}" немає команди "${p.command}"`,
+    hint: {
+      en: (p) =>
+        `${p.reason === "removed" ? `Delete the standard entry with "removed" from presentation.commands of the object, or remove the item` : "Name a command of the object or remove the item"}. ${p.commands ? `Commands of the object: ${p.commands}.` : "The object has no commands: remove the item."}`,
+      uk: (p) =>
+        `${p.reason === "removed" ? `Приберіть запис standard з "removed" у presentation.commands об'єкта або приберіть пункт` : "Назвіть команду об'єкта або приберіть пункт"}. ${p.commands ? `Команди об'єкта: ${p.commands}.` : "В об'єкта немає команд: приберіть пункт."}`,
+    },
+  },
+  "interface.code-name-undeclared": {
+    en: (p) => `"${p.name}" is not declared in project.interface.${p.list}`,
+    uk: (p) => `"${p.name}" не оголошено в project.interface.${p.list}`,
+    hint: {
+      en: (p) =>
+        `Code of the application is named only by declared names (declared: ${p.declared || "none"}). Add "${p.name}" to interface.${p.list} in project.meta.json or use a declared name.`,
+      uk: (p) =>
+        `Код застосунку називають лише оголошеними іменами (оголошені: ${p.declared || "немає"}). Додайте "${p.name}" в interface.${p.list} у project.meta.json або назвіть оголошене ім'я.`,
+    },
+  },
+  "interface.condition-operator": {
+    en: (p) =>
+      `The condition of ${p.kind} "${p.object}" applies "${p.op}" to attribute "${p.attribute}" (${p.type}), which does not take it`,
+    uk: (p) =>
+      `Умова ${p.kind} "${p.object}" застосовує "${p.op}" до реквізиту "${p.attribute}" (${p.type}), а він такого оператора не приймає`,
+    hint: {
+      en: (p) =>
+        `${p.reason === OPERATOR_REASONS.onlyIsNull ? `A ${p.type} value is only checked for presence: "isNull" takes no "value", wrap it in "not" for a filled one.` : p.reason === OPERATOR_REASONS.textOnly ? `"contains" and "startsWith" apply only to String and Text.` : `A ${p.type} value has no order.`} Use one of: ${p.operators}; or name another attribute.`,
+      uk: (p) =>
+        `${p.reason === OPERATOR_REASONS.onlyIsNull ? `Значення ${p.type} перевіряють лише на наявність: "isNull" не бере "value", для заповненого загорніть у "not".` : p.reason === OPERATOR_REASONS.textOnly ? `"contains" і "startsWith" діють лише на String і Text.` : `Значення ${p.type} порядку не має.`} Візьміть один з: ${p.operators}; або назвіть інший реквізит.`,
+    },
+  },
+  "interface.condition-lazy": {
+    en: (p) =>
+      `The condition of ${p.kind} "${p.object}" reads the lazy attribute "${p.attribute}", which a list and a form do not load`,
+    uk: (p) =>
+      `Умова ${p.kind} "${p.object}" читає лінивий реквізит "${p.attribute}", якого список і форма не завантажують`,
+    hint: {
+      en: (p) =>
+        `A condition reads only eagerly loaded attributes: set "load": "eager" on "${p.attribute}" (a Bytes or RichText value then takes only "isNull"), name another attribute, or remove the condition.`,
+      uk: (p) =>
+        `Умова читає лише реквізити, що завантажуються одразу: поставте "${p.attribute}" "load": "eager" (значення Bytes чи RichText тоді приймає лише "isNull"), назвіть інший реквізит або приберіть умову.`,
+    },
+  },
+  "interface.condition-value": {
+    en: (p) =>
+      `The condition of ${p.kind} "${p.object}" compares attribute "${p.attribute}" (${p.type}) with a value that is not of its type`,
+    uk: (p) =>
+      `Умова ${p.kind} "${p.object}" порівнює реквізит "${p.attribute}" (${p.type}) зі значенням не його типу`,
+    hint: {
+      en: (p) =>
+        p.form === "pair"
+          ? `A polymorphic reference compares with no literal: use "op": "isNull" without "value" (wrap it in "not" for a filled one).`
+          : p.form === "enum"
+            ? `Write the logical name of a value of the enumeration (${p.values}).`
+            : `Write a ${p.type} value within the limits of the attribute: Numeric and BigInt as a string, a UUID as a string, a Date as "YYYY-MM-DD", a DateTime as ISO 8601 with a zone.`,
+      uk: (p) =>
+        p.form === "pair"
+          ? `Поліморфне посилання з літералом не порівнюється: візьміть "op": "isNull" без "value" (для заповненого загорніть у "not").`
+          : p.form === "enum"
+            ? `Напишіть логічне ім'я значення перерахування (${p.values}).`
+            : `Напишіть значення ${p.type} в межах реквізиту: Numeric і BigInt — рядком, UUID — рядком, Date — "РРРР-ММ-ДД", DateTime — ISO 8601 з поясом.`,
+    },
+  },
+  "interface.sort-field": {
+    en: (p) =>
+      p.reason === "too-many"
+        ? `The sort of ${p.kind} "${p.object}" names more than ${p.max} attributes besides the key`
+        : p.reason === "key-not-last"
+          ? `The sort of ${p.kind} "${p.object}" names the key "${p.attribute}" before other attributes`
+          : `The sort of ${p.kind} "${p.object}" names attribute "${p.attribute}" (${p.type}), which ${p.reason === "lazy" ? "is lazy" : "has no order"}`,
+    uk: (p) =>
+      p.reason === "too-many"
+        ? `Сортування ${p.kind} "${p.object}" називає понад ${p.max} реквізити крім ключа`
+        : p.reason === "key-not-last"
+          ? `Сортування ${p.kind} "${p.object}" називає ключ "${p.attribute}" перед іншими реквізитами`
+          : `Сортування ${p.kind} "${p.object}" називає реквізит "${p.attribute}" (${p.type}), ${p.reason === "lazy" ? "а він лінивий" : "а він порядку не має"}`,
+    hint: {
+      en: (p) =>
+        p.reason === "too-many"
+          ? `A read orders by at most ${p.max} attributes and the key: remove the extra entries from "sort".`
+          : p.reason === "key-not-last"
+            ? `The key ends an order: move "${p.attribute}" to the end of "sort" or remove it.`
+            : `A list is sorted only by eagerly loaded attributes with an order: remove this entry from "sort" or name another attribute.`,
+      uk: (p) =>
+        p.reason === "too-many"
+          ? `Читання сортує щонайбільше за ${p.max} реквізитами й ключем: приберіть зайві записи з "sort".`
+          : p.reason === "key-not-last"
+            ? `Ключ завершує порядок: перенесіть "${p.attribute}" у кінець "sort" або приберіть.`
+            : `Список сортується лише за реквізитами з порядком, що завантажуються одразу: приберіть запис із "sort" або назвіть інший реквізит.`,
+    },
+  },
+  "interface.group-field": {
+    en: (p) =>
+      `The list of ${p.kind} "${p.object}" cannot be grouped by "${p.attribute}" (${p.type})`,
+    uk: (p) =>
+      `Список ${p.kind} "${p.object}" не групується за "${p.attribute}" (${p.type})`,
+    hint: {
+      en: `A list is grouped only by an eagerly loaded attribute that a condition compares with "eq"; the key and the version do not group. Remove "groupBy" or name another attribute.`,
+      uk: `Список групується лише за реквізитом, що завантажується одразу й порівнюється в умові через "eq"; ключ і версія не групуються. Приберіть "groupBy" або назвіть інший реквізит.`,
+    },
+  },
+  "interface.query-key-attribute": {
+    en: (p) =>
+      `The read query of the component puts the key of the current record into "${p.attribute}" (${p.type}) of ${p.kind} "${p.object}", which holds no record key`,
+    uk: (p) =>
+      `Запит читання компонента підставляє ключ поточного запису в "${p.attribute}" (${p.type}) ${p.kind} "${p.object}", а він ключа запису не несе`,
+    hint: {
+      en: (p) =>
+        `keyAttribute names a reference to one object: a single Ref attribute, a standard reference field (owner, parent) or, in a custom table, a uuid column. ${p.attributes ? `Name one of: ${p.attributes}.` : `${p.kind} "${p.object}" has none: remove the query or add such an attribute.`}`,
+      uk: (p) =>
+        `keyAttribute називає посилання на один об'єкт: одиночний реквізит Ref, стандартне поле-посилання (власник, батько) або в прийнятій таблиці — колонку uuid. ${p.attributes ? `Назвіть один з: ${p.attributes}.` : `У ${p.kind} "${p.object}" таких немає: приберіть запит або додайте такий реквізит.`}`,
     },
   },
   "form.element-duplicate": {
@@ -2449,6 +2630,109 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Columns of a standard tabular section are not addressed: the table shows them in the standard order. Remove the column element from table "${p.section}".`,
       uk: (p) =>
         `Колонки стандартної табличної частини не адресуються: таблиця показує їх у стандартному порядку. Приберіть елемент column з table "${p.section}".`,
+    },
+  },
+  "form.required-missing": {
+    en: (p) =>
+      `The form of ${p.kind} "${p.object}" has no field for the required attribute "${p.attribute}" (required ${p.requiredOn === "posting" ? "on posting" : "on create"}), so a person cannot ${p.requiredOn === "posting" ? "post" : "create"} a record`,
+    uk: (p) =>
+      `У формі ${p.kind} "${p.object}" немає поля обов'язкового реквізиту "${p.attribute}" (обов'язковий ${p.requiredOn === "posting" ? "при проведенні" : "при створенні"}), тож людина не ${p.requiredOn === "posting" ? "проведе" : "створить"} запис`,
+    hint: {
+      en: (p) =>
+        `Add { "type": "field", "attribute": "${p.attribute}" } to presentation.form.elements${p.builtIn === "yes" ? "" : `, or set "filledByCode": true on the attribute if a command or hook fills it`}.`,
+      uk: (p) =>
+        `Додайте { "type": "field", "attribute": "${p.attribute}" } у presentation.form.elements${p.builtIn === "yes" ? "" : ` або поставте реквізиту "filledByCode": true, якщо його заповнює команда чи хук`}.`,
+    },
+  },
+  "form.related-list-target": {
+    en: (p) =>
+      `The related list names attribute "${p.attribute}" of ${p.sourceKind} "${p.source}", which is not a single reference to ${p.kind} "${p.object}"`,
+    uk: (p) =>
+      `Пов'язаний список називає реквізит "${p.attribute}" ${p.sourceKind} "${p.source}", а той не посилається одиночним посиланням на ${p.kind} "${p.object}"`,
+    hint: {
+      en: (p) =>
+        `A related list goes through one header attribute that references the object of the form: a single Ref (not an array) or a standard reference field (owner, parent, author). ${p.attributes ? `Name one of: ${p.attributes}; or remove the element.` : `${p.sourceKind} "${p.source}" has none: remove the element.`}`,
+      uk: (p) =>
+        `Пов'язаний список іде за одним реквізитом шапки, що посилається на об'єкт форми: одиночним Ref (не масивом) або стандартним полем-посиланням (власник, батько, автор). ${p.attributes ? `Назвіть один з: ${p.attributes}; або приберіть елемент.` : `У ${p.sourceKind} "${p.source}" таких немає: приберіть елемент.`}`,
+    },
+  },
+  "form.slot-duplicate": {
+    en: (p) => `Slot key "${p.key}" repeats in the form (first at ${p.first})`,
+    uk: (p) =>
+      `Ключ слота "${p.key}" повторюється у формі (перший у ${p.first})`,
+    hint: {
+      en: "A slot key is unique within a form: rename the key of this slot or remove the element.",
+      uk: "Ключ слота унікальний у межах форми: перейменуйте ключ цього слота або приберіть елемент.",
+    },
+  },
+  "form.contribution-slot-unknown": {
+    en: (p) =>
+      `The contribution targets slot "${p.slot}", which the form of ${p.kind} "${p.object}" does not declare`,
+    uk: (p) =>
+      `Внесок цілить у слот "${p.slot}", якого форма ${p.kind} "${p.object}" не оголошує`,
+    hint: {
+      en: (p) =>
+        p.declared === "no-form"
+          ? `A contribution fills a slot of a declared form, and this object has none: declare presentation.form with { "type": "slot", "key": "${p.slot}" } (simetra fix assigns its id) and a field for every required attribute, or remove the contribution.`
+          : `Name a slot of the form (${p.slots || "none"}), add { "type": "slot", "key": "${p.slot}" } to presentation.form.elements (simetra fix assigns its id), or remove the contribution.`,
+      uk: (p) =>
+        p.declared === "no-form"
+          ? `Внесок заповнює слот оголошеної форми, а в цього об'єкта її немає: оголосіть presentation.form з { "type": "slot", "key": "${p.slot}" } (id призначить simetra fix) і полем кожного обов'язкового реквізиту або приберіть внесок.`
+          : `Назвіть слот форми (${p.slots || "немає"}), додайте { "type": "slot", "key": "${p.slot}" } у presentation.form.elements (id призначить simetra fix) або приберіть внесок.`,
+    },
+  },
+  "form.pinned-conditional": {
+    en: () => "An element has both pinned: true and visibleWhen",
+    uk: () => "Елемент має і pinned: true, і visibleWhen",
+    hint: {
+      en: 'A pinned element is always shown: remove "pinned" or "visibleWhen" from this element.',
+      uk: 'Закріплений елемент показано завжди: приберіть у цього елемента "pinned" або "visibleWhen".',
+    },
+  },
+  "form.component-param-unknown": {
+    en: (p) => `Component "${p.component}" declares no parameter "${p.param}"`,
+    uk: (p) => `Компонент "${p.component}" не оголошує параметра "${p.param}"`,
+    hint: {
+      en: (p) =>
+        `params takes only parameters of the component (declared: ${p.declared || "none"}): remove "${p.param}", or declare it in parameters of the component.`,
+      uk: (p) =>
+        `params приймає лише параметри компонента (оголошені: ${p.declared || "немає"}): приберіть "${p.param}" або оголосіть його в parameters компонента.`,
+    },
+  },
+  "form.component-param-missing": {
+    en: (p) =>
+      `The element of component "${p.component}" gives no value to the required parameter "${p.param}"`,
+    uk: (p) =>
+      `Елемент компонента "${p.component}" не дає значення обов'язковому параметру "${p.param}"`,
+    hint: {
+      en: (p) =>
+        p.literal === "none"
+          ? `A ${p.type} parameter takes no literal value: set "required": false on parameter "${p.param}" of the component, or remove the element.`
+          : `Add "${p.param}": a ${p.type} value to params of this element (null means no value), or set "defaultValue" or "required": false on the parameter in the component.`,
+      uk: (p) =>
+        p.literal === "none"
+          ? `Параметр типу ${p.type} літерала не приймає: поставте параметру "${p.param}" компонента "required": false або приберіть елемент.`
+          : `Додайте в params цього елемента "${p.param}" зі значенням типу ${p.type} (null — без значення) або задайте параметру в компоненті "defaultValue" чи "required": false.`,
+    },
+  },
+  "form.component-param-invalid": {
+    en: (p) =>
+      `The value of parameter "${p.param}" of component "${p.component}" does not fit its type ${p.type}`,
+    uk: (p) =>
+      `Значення параметра "${p.param}" компонента "${p.component}" не вміщається в його тип ${p.type}`,
+    hint: {
+      en: (p) =>
+        p.literal === "none"
+          ? `A ${p.type} parameter takes no literal value: remove "${p.param}" from params.`
+          : p.values
+            ? `Use the logical name of a value of the enumeration (${p.values}).`
+            : `Use a value of type ${p.type} within its limits (length, precision, scale).`,
+      uk: (p) =>
+        p.literal === "none"
+          ? `Параметр типу ${p.type} літерала не приймає: приберіть "${p.param}" з params.`
+          : p.values
+            ? `Назвіть значення перерахування логічним ім'ям (${p.values}).`
+            : `Задайте значення типу ${p.type} в його межах (length, precision, scale).`,
     },
   },
   "interface.target-kind": {

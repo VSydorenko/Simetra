@@ -3,6 +3,7 @@ import {
   buildRuntimeCatalog,
   canonicalSnapshot,
   emitEntityTypes,
+  emitInterfaceNames,
   type CompiledModel,
   type FileChange,
 } from "simetra/compiler"
@@ -21,13 +22,14 @@ export function compileArtifacts(model: CompiledModel): FileChange[] {
     },
     { path: "desired-state.sql", content: renderDesiredState(model).sql },
     { path: "entities.d.ts", content: emitEntityTypes(model) },
+    { path: "interface-names.d.ts", content: emitInterfaceNames(model) },
     {
       path: "runtime-catalog.json",
       content: `${JSON.stringify(runtime, null, 2)}\n`,
     },
     {
       path: "client-catalog.json",
-      content: `${JSON.stringify(buildClientCatalog(runtime), null, 2)}\n`,
+      content: `${JSON.stringify(buildClientCatalog(runtime, model), null, 2)}\n`,
     },
   ]
 }

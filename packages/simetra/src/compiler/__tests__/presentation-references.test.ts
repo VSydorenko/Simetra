@@ -356,7 +356,7 @@ describe("references by name from the presentation", () => {
     }
     const result = await compile(
       metaFiles({
-        "project.meta.json": project(),
+        "project.meta.json": project({ interface: { handlers: ["notify"] } }),
         [PARTY]: party(presentation),
       })
     )
@@ -502,7 +502,19 @@ describe("references of the interface kinds to objects", () => {
   it("accepts a subsystem over objects, commands and a nested subsystem", async () => {
     expect(
       await errorsOf({
-        [PARTY]: party(undefined),
+        [PARTY]: party(
+          {
+            commands: [
+              {
+                id: uuid(732),
+                action: "approve",
+                placement: "bar",
+                title: { uk: "Д" },
+              },
+            ],
+          },
+          APPROVE
+        ),
         [MENU]: subsystem("Menu", 731, [
           { type: "object", object: { kind: "Catalog", name: "Party" } },
           {
@@ -520,7 +532,7 @@ describe("references of the interface kinds to objects", () => {
   it("accepts a command item that names a standard command by its derived id", async () => {
     expect(
       await errorsOf({
-        [PARTY]: party(undefined),
+        [PARTY]: party(undefined, { id: uuid(500) }),
         [MENU]: subsystem("Menu", 731, [
           {
             type: "command",
@@ -548,6 +560,43 @@ describe("references of the interface kinds to objects", () => {
       `reference.unresolved ${MENU} /items/0/object`,
       `reference.unresolved ${MENU} /items/1/subsystem`,
     ])
+  })
+
+  // Об'єкт пункту — вид з поданням: іншого клієнтський каталог не тримає.
+  it("takes as an item object only a catalog or a document", async () => {
+    const register = {
+      id: uuid(770),
+      kind: "InformationRegister",
+      name: "Rates",
+      physicalName: "rates",
+      kindLabel: "rates",
+      periodicity: "NonPeriodic",
+      dimensions: [attribute("party")],
+      resources: [attribute("rate")],
+    }
+    const object = (kind: string, name: string) => ({ kind, name })
+    expect(
+      await errorsOf({
+        [PARTY]: party(undefined),
+        "documents/Bill/Bill.meta.json": document("Bill"),
+        [COLOR]: color(),
+        "information-registers/Rates/Rates.meta.json": register,
+        "custom-tables/Log/Log.meta.json": customTable("Log"),
+        [MENU]: subsystem("Menu", 731, [
+          { type: "object", object: object("Catalog", "Party") },
+          { type: "object", object: object("Document", "Bill") },
+          { type: "object", object: object("Enumeration", "Color") },
+          { type: "object", object: object("InformationRegister", "Rates") },
+          {
+            type: "command",
+            object: object("CustomTable", "Log"),
+            command: uuid(732),
+          },
+        ]),
+      })
+    ).toEqual(
+      [2, 3, 4].map((i) => `interface.target-kind ${MENU} /items/${i}/object`)
+    )
   })
 
   it("rejects a nested subsystem of another kind", async () => {
@@ -705,11 +754,19 @@ describe("references of the interface kinds to objects", () => {
           { object: { kind: "Catalog", name: "Party" }, keyAttribute },
         ],
       })
+    const target = party(undefined, {
+      attributes: [
+        attribute("lead", {
+          type: "Ref",
+          ref: { kind: "Catalog", name: "Party" },
+        }),
+      ],
+    })
+    expect(await errorsOf({ [PARTY]: target, [PANEL]: query("lead") })).toEqual(
+      []
+    )
     expect(
-      await errorsOf({ [PARTY]: party(undefined), [PANEL]: query("title") })
-    ).toEqual([])
-    expect(
-      await errorsOf({ [PARTY]: party(undefined), [PANEL]: query("ghost") })
+      await errorsOf({ [PARTY]: target, [PANEL]: query("ghost") })
     ).toEqual([`reference.unresolved ${PANEL} /readQueries/0/keyAttribute`])
   })
 
@@ -952,15 +1009,15 @@ describe("rename cascades into the presentation and the interface kinds", () => 
         }
       }
     ).form.elements
-    expect(elements[4]!.section).toBe("performers")
-    expect(elements[4]!.children![0]!.attribute).toBe("amount")
+    expect(elements.at(-1)!.section).toBe("performers")
+    expect(elements.at(-1)!.children![0]!.attribute).toBe("amount")
     expect(elements[2]!.section).toBe("services")
     expect(elements[2]!.children![2]!.attribute).toBe("total")
   })
 
   it("renames a custom action named by a command, as action and as requires", async () => {
     const files = metaFiles({
-      "project.meta.json": project(),
+      "project.meta.json": project({ interface: { handlers: ["notify"] } }),
       [PARTY]: party(
         {
           commands: [
