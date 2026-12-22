@@ -200,7 +200,9 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
     // вимагає закріплення рівно там, де база його читає.
     scopeKinds: hasPinReader(model.project),
     ...rightsDeclarationsOf(model),
-    ...registersOf(model, facts),
+    ...registersOf(model, facts, (ref) =>
+      contracts.has(byRef.get(refKey(ref))?.id ?? "")
+    ),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)
       if (contract === undefined) return []
@@ -237,14 +239,16 @@ const REGISTER_PARAMETERS: Readonly<
  * запис має регістр, чий контракт дає таблицю рухів із контрактом доступу й
  * віртуальні таблиці, кожна з ключем (`registerChannelAccess`) — той самий
  * факт, що й канал регістра; регістр зі зрізами чи без віртуальних таблиць
- * запису не має. Логічні імена колонок результату — ті самі поля сутності, що й
+ * запису не має. Так само — регістр, жоден реєстратор якого не є записом
+ * каталогу (`inCatalog`): параметр `recorder` не мав би цілі. Логічні імена колонок результату — ті самі поля сутності, що й
  * у кодогені; колонка віртуальної таблиці збігається з колонкою регістра за
  * фізичним іменем, а міра `balanceAndTurnovers` має власну колонку й ім'я
  * `<ресурс><Міра>`.
  */
 function registersOf(
   model: CompiledModel,
-  facts: Facts
+  facts: Facts,
+  inCatalog: (ref: MetadataRef) => boolean
 ): Pick<RuntimeCatalog, "registers"> {
   const registers: RuntimeRegister[] = []
   const resolver = referenceResolver(model.objects, model.physical)
@@ -256,6 +260,10 @@ function registersOf(
       model.objects.find((o) => o.id === contract.registerId),
       contract.registerId
     )
+    const { recorderTypes = [] } = object.data as {
+      recorderTypes?: MetadataRef[]
+    }
+    if (!recorderTypes.some(inCatalog)) continue
     const table = must(
       model.physical.tables.find(
         (t) =>
@@ -272,7 +280,6 @@ function registersOf(
     const data = object.data as Record<string, unknown> & {
       kindLabel?: string
       registerType?: RuntimeRegister["registerType"]
-      recorderTypes?: MetadataRef[]
     }
     // Ролі — за полем метаданих, у якому лежить елемент.
     const roles = new Map<string, RuntimeRegister["fields"][number]["role"]>()
@@ -319,7 +326,7 @@ function registersOf(
                     typeColumn: f.columns[0],
                     idColumn: f.columns[1],
                     array: false,
-                    targets: resolver.pair(data.recorderTypes ?? []),
+                    targets: resolver.pair(recorderTypes),
                   },
                 ]
               : []

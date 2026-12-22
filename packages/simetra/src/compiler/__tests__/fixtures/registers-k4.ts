@@ -209,6 +209,38 @@ export function registersK4(
 }
 
 /**
+ * Той самий проєкт з правами: повна роль рівня «глобальний» дає документам
+ * ядро команд, тож реєстратори — записи каталогу рантайму.
+ */
+export function registersK4WithRoles(): Map<string, string> {
+  const system = (n: number, name: string, role: string) =>
+    catalog(name, { id: uuid(n), scope: "none", role })
+  return new Map([
+    ...registersK4(),
+    ...metaFiles({
+      "catalogs/Users/Users.meta.json": system(7830, "Users", "users"),
+      "catalogs/GlobalRoles/GlobalRoles.meta.json": system(
+        7831,
+        "GlobalRoles",
+        "rightsRoles"
+      ),
+      "catalogs/GlobalRoleAssignments/GlobalRoleAssignments.meta.json": system(
+        7832,
+        "GlobalRoleAssignments",
+        "roleAssignments"
+      ),
+      "roles/Administrator/Administrator.meta.json": {
+        id: uuid(7833),
+        kind: "Role",
+        name: "Administrator",
+        assignedOn: "global",
+        fullAccess: true,
+      },
+    }),
+  ])
+}
+
+/**
  * Однотенантний проєкт регістрів: без видів скоупу ключ — лише виміри (`Stock`:
  * рядок і дата), а без вимірів — одинак (`Cash`, функція коду без
  * аргументів).

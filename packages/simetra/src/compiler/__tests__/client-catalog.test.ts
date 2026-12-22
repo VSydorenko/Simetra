@@ -2,11 +2,13 @@ import { beforeAll, describe, expect, it } from "vitest"
 import {
   buildClientCatalog,
   buildRuntimeCatalog,
+  compile,
   type CompiledModel,
 } from "simetra/compiler"
 import {
   clientCatalogSchema,
   objectColumns,
+  runtimeCatalogSchema,
   type ClientCatalog,
   type RuntimeCatalog,
 } from "simetra/model"
@@ -27,6 +29,7 @@ import {
   writeRoles,
 } from "./fixtures/rights"
 import { postingK3Layer } from "./fixtures/posting-k3"
+import { unscopedRegistersK4 } from "./fixtures/registers-k4"
 import { expectClean } from "./helpers"
 
 // Домени разом дають усе, що несе спільна частина: `ref` з FK, ТЧ із
@@ -389,5 +392,20 @@ describe("clientCatalogSchema", () => {
     expect(result.error!.issues.map((i) => i.path)).toEqual([
       ["objects", root, "creatorMembership"],
     ])
+  })
+})
+
+// Без ролей ядра команд немає, тож і документ-реєстратор не є записом каталогу:
+// параметр `recorder` не мав би цілі, і такий каталог не прийняв би ніхто.
+describe("a register whose recorders are not in the catalog", () => {
+  it("has no entry, and both catalogs of the project parse", async () => {
+    const result = await compile(unscopedRegistersK4())
+    expectClean(result)
+    const model = result.model!
+    expect(model.contracts.registers).toHaveLength(2)
+    const runtime = buildRuntimeCatalog(model)
+    expect(runtime).not.toHaveProperty("registers")
+    expect(runtimeCatalogSchema.safeParse(runtime).error).toBeUndefined()
+    expect(buildClientCatalog(runtime, model)).not.toHaveProperty("registers")
   })
 })
