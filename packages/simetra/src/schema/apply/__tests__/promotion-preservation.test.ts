@@ -19,7 +19,7 @@ const OBJECT_ID = "00000000-0000-4000-8000-000000000001"
 
 function record(over: Partial<PromotionRecord>): PromotionRecord {
   return {
-    format: 1,
+    format: 2,
     base: "0".repeat(64),
     result: "1".repeat(64),
     objectId: OBJECT_ID,

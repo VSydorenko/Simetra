@@ -135,7 +135,14 @@ describe("driftGate", () => {
         fingerprint: fingerprint(),
         engine: ENGINE,
       })
-    ).toEqual({ ok: true, fromHash: SNAPSHOT, drift: null, diagnostics: [] })
+    ).toEqual({
+      ok: true,
+      fromHash: SNAPSHOT,
+      drift: null,
+      proven: true,
+      differences: [],
+      diagnostics: [],
+    })
   })
 
   it("reports model drift as a warning and keeps planning", () => {
@@ -152,6 +159,10 @@ describe("driftGate", () => {
         sections: [],
         paths: ["tables.app.t.columns.c"],
       },
+      proven: false,
+      differences: [
+        expect.objectContaining({ path: "tables.app.t.columns.c" }),
+      ],
     })
     expect(brief(verdict.diagnostics)).toEqual([
       {
@@ -245,7 +256,14 @@ describe("driftGate", () => {
         fingerprint: fingerprint(),
         engine: NEXT_ENGINE,
       })
-    ).toEqual({ ok: true, fromHash: SNAPSHOT, drift: null, diagnostics: [] })
+    ).toEqual({
+      ok: true,
+      fromHash: SNAPSHOT,
+      drift: null,
+      proven: true,
+      differences: [],
+      diagnostics: [],
+    })
   })
 
   it("sees an owner change when only the engine version changed", () => {
@@ -274,7 +292,8 @@ describe("driftGate", () => {
       fingerprint: next,
       engine: ENGINE,
     })
-    expect(clean).toMatchObject({ ok: true, drift: null })
+    // Дрейфу не видно, але рівності не доведено: відбитки непорівнянні
+    expect(clean).toMatchObject({ ok: true, drift: null, proven: false })
     const partial = {
       code: "apply.drift-partial",
       severity: "warning",
@@ -311,6 +330,8 @@ describe("driftGate", () => {
       ok: true,
       fromHash: SNAPSHOT,
       drift: { reason: "versions-changed", sections: [], paths: [] },
+      proven: false,
+      differences: [],
       diagnostics: verdict.diagnostics,
     })
     expect(brief(verdict.diagnostics)).toEqual([
@@ -385,6 +406,8 @@ describe("driftGate over the applied catalog (platform spec §6.2)", () => {
       ok: true,
       fromHash: SNAPSHOT,
       drift: null,
+      proven: true,
+      differences: [],
       diagnostics: [],
     })
   })
@@ -458,6 +481,8 @@ describe("driftGate over the applied catalog (platform spec §6.2)", () => {
       ok: true,
       fromHash: SNAPSHOT,
       drift: null,
+      proven: true,
+      differences: [],
       diagnostics: [],
     })
   })
