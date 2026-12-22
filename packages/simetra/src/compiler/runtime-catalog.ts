@@ -238,9 +238,10 @@ const REGISTER_PARAMETERS: Readonly<
  * запис має регістр, чий контракт дає таблицю рухів із контрактом доступу й
  * віртуальні таблиці, кожна з ключем (`registerChannelAccess`) — той самий
  * факт, що й канал регістра; регістр зі зрізами чи без віртуальних таблиць
- * запису не має. Так само — регістр, жоден реєстратор якого не є записом
- * каталогу (`inCatalog`): параметр `recorder` не мав би цілі. Логічні імена колонок результату — ті самі поля сутності, що й
- * у кодогені; колонка віртуальної таблиці збігається з колонкою регістра за
+ * запису не має. Так само — регістр, чия віртуальна таблиця бере параметр
+ * `recorder`, а жоден реєстратор не є записом каталогу (`inCatalog`):
+ * параметр не мав би цілі. Логічні імена колонок результату — ті самі поля
+ * сутності, що й у кодогені; колонка віртуальної таблиці збігається з колонкою регістра за
  * фізичним іменем, а міра `balanceAndTurnovers` має власну колонку й ім'я
  * `<ресурс><Міра>`.
  */
@@ -262,7 +263,11 @@ function registersOf(
     const { recorderTypes = [] } = object.data as {
       recorderTypes?: MetadataRef[]
     }
-    if (!recorderTypes.some(inCatalog)) continue
+    // Лише `recorder` потребує цілі: оборотний регістр читається й без неї.
+    const takesRecorder = contract.virtualTables.some((virtual) =>
+      virtual.parameters.some((p) => REGISTER_PARAMETERS[p.name] === "recorder")
+    )
+    if (takesRecorder && !recorderTypes.some(inCatalog)) continue
     const table = must(
       model.physical.tables.find(
         (t) =>

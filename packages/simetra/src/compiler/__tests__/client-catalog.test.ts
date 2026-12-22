@@ -400,4 +400,36 @@ describe("a register whose recorders are not in the catalog", () => {
     expect(runtimeCatalogSchema.safeParse(runtime).error).toBeUndefined()
     expect(buildClientCatalog(runtime, model)).not.toHaveProperty("registers")
   })
+
+  // `turnovers` параметра `recorder` не бере: запис дійсний і без реєстратора.
+  it("keeps the entry of a turnover register", async () => {
+    const files = unscopedRegistersK4()
+    const edit = (file: string, change: (data: never) => void) => {
+      const data = JSON.parse(files.get(file)!) as never
+      change(data)
+      files.set(file, JSON.stringify(data))
+    }
+    edit(
+      "accumulation-registers/Stock/Stock.meta.json",
+      (stock: { registerType?: string }) => {
+        stock.registerType = "Turnover"
+      }
+    )
+    // Рух в оборотний регістр виду руху не має.
+    edit(
+      "documents/Sale/Sale.meta.json",
+      (sale: { posting: { movements: { movementType?: string }[] } }) => {
+        delete sale.posting.movements[0]!.movementType
+      }
+    )
+    const result = await compile(files)
+    expectClean(result)
+    const model = result.model!
+    const runtime = buildRuntimeCatalog(model)
+    expect(runtime.registers?.map((r) => r.name)).toEqual(["Stock"])
+    expect(runtimeCatalogSchema.safeParse(runtime).error).toBeUndefined()
+    expect(
+      buildClientCatalog(runtime, model).registers?.map((r) => r.name)
+    ).toEqual(["Stock"])
+  })
 })
