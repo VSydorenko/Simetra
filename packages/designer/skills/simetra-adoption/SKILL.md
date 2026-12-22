@@ -330,9 +330,9 @@ CREATE POLICY invoices_insert ON app.invoices FOR INSERT TO simetra_user
 - **Tenant column.** If the table has one, the write check verifies it too, not
   only the reference to the parent. The compiler does not: it accepts an atom
   over a column of a composite foreign key (a 1:1 table keyed `(team_id, id)`
-  included), and then `UPDATE team_id` onto another team can pass. A composite
-  foreign key `(org_id, team_id)` onto `(org_id, id)` of the parent keeps an
-  actor of two tenants from mixing them.
+  included), and then `UPDATE team_id` onto another team can pass. Two atoms
+  judge two columns apart: a composite foreign key `(org_id, team_id)` onto
+  `(org_id, id)` of the parent keeps the pair within one tenant.
 - **Keys handed on.** A policy gives its keys to every function it calls itself,
   and you answer for that; the compiler does not judge it.
 - **Author column.** `author_id IN (SELECT <my memberships>())` alone passes a
@@ -368,11 +368,11 @@ into another function that no policy calls.
 | --- | --- |
 | `sql.policy-helper-correlated`: `parameters`, `language`, `volatility`, `returns` | give the function the shape above |
 | the same, `openSchema` | move it to a closed schema; the message names what opens this one |
-| the same, `checkOwnKey` | the write check calls a policy function beside the table's own key, or in a form other than the atom: check the reference column with `IN (SELECT f())` |
+| the same, `checkOwnKey` | the write check breaks "Own key" above, or calls the function in a form other than the atom |
 | the same, `dimension` | the policy calls a dimension values function: write a separate policy function |
 | the same, `policyRoles` | name in `TO` `simetra_user`, `simetra_command` or an external role, never `PUBLIC` or an anonymous role |
 | `sql.closed-function-call` | the two ways out above |
-| `sql.head-settings`, `sql.head-not-allowed` | pin the settings; the body is one closed `SELECT` |
+| `sql.head-settings`, `sql.head-not-allowed` | pin the settings; the body is exactly one `SELECT` |
 | `sql.generated-grant`, `sql.declaration-platform-form` | remove your `GRANT` or declaration: the platform derives `EXECUTE` |
 | `plan.policy-function-reachable` | a role reaches both `EXECUTE` on the function and `pg_read_all_data` or `pg_write_all_data`: run the `REVOKE` the hint prints |
 
@@ -387,8 +387,8 @@ WHERE m.org_id IS DISTINCT FROM t.org_id;
 ```
 
 Then look for **rows whose tenant is not mine**, as one user, through the
-policies (connected as a login that may `SET ROLE simetra_user`); the result
-must be empty:
+policies. Connect as the runtime login `simetra_runtime`: the owner cannot
+`SET ROLE simetra_user`. The result must be empty:
 
 ```sql
 BEGIN;
