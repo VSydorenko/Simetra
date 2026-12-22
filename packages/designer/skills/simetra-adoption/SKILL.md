@@ -306,8 +306,10 @@ onto the key of the container. A composite key through it, such as
 **Check the author together with the tenant.** An atom over an author column
 (`author_id IN (SELECT <my memberships>())`) alone passes a row of tenant A
 whose author is the actor's membership in tenant B. The compiler does not
-report it. Add a composite foreign key `(team_id, author_id)` onto
-`(team_id, id)` of the membership table.
+report it. Beside the single-column key of `author_id` add a composite foreign
+key `(team_id, author_id)` onto `(team_id, id)` of the membership table. It
+needs a `UNIQUE (team_id, id)` there and `NOT NULL` on `team_id`: a `NULL`
+column switches the check off.
 
 A provider session function of another profile in an expression, a function
 head or a function body (`auth.uid()` on `postgres`) fails `compile` with
