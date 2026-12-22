@@ -1,6 +1,6 @@
 # План #695: гейт шляху запису промоції рахує кожного письменника
 
-**Статус:** чекає прийняття `chief-architect`; рев'ю прав — `chief-architect`, код до прийняття не починається. Гілка `issue-695-promotion-write-gate` від `origin/main`.
+**Статус:** на паузі — не приймати й не виконувати. Ревізія `docs/research/reviews/promotion-writer-standard-review-2026-12.md` пропонує інший стандарт; план переписується після рішення `chief-architect`. Гілка `issue-695-promotion-write-gate` від `origin/main`.
 
 **Приймання:** `chief-architect`: план, права, злиття.
 
