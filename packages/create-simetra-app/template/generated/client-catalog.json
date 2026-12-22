@@ -883,7 +883,6 @@
           "parentConstraint": "global_roles_delta_parent_id_fkey",
           "attributes": [
             {
-              "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#delta#object",
               "name": "object",
               "column": "object",
               "type": "Text",
@@ -894,7 +893,6 @@
               "maxBytes": 65536
             },
             {
-              "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#delta#action",
               "name": "action",
               "column": "action",
               "type": "Text",
@@ -905,7 +903,6 @@
               "maxBytes": 65536
             },
             {
-              "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#delta#extent",
               "name": "extent",
               "column": "extent",
               "type": "Text",
@@ -916,7 +913,6 @@
               "maxBytes": 65536
             },
             {
-              "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#delta#dimension",
               "name": "dimension",
               "column": "dimension",
               "type": "UUID",
@@ -925,7 +921,6 @@
               "update": true
             },
             {
-              "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#delta#effect",
               "name": "effect",
               "column": "effect",
               "type": "Text",

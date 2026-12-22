@@ -66,8 +66,9 @@ export interface EntityField {
   element?: ElementSource
   /**
    * Id елемента моделі, як його дає індекс посилань: UUID оголошеного, а
-   * стандартного — синтетичний від власника таблиці (об'єкта чи ТЧ). Носій
-   * скоупу й копія носія прав — не елементи, тож id не мають.
+   * стандартного поля шапки — синтетичний від об'єкта. Носій скоупу й копія
+   * носія прав — не елементи, а стандартну колонку рядка ТЧ (ключ, власник,
+   * номер рядка, колонки стандартної ТЧ) каталог за id не називає: id немає.
    */
   elementId?: string
   scopeKindId?: string
@@ -181,10 +182,10 @@ export function entityFields(
 ): EntityField[] {
   const scopeNames = new Map(model.scopeKinds.map((k) => [k.id, k.name]))
   const keyOf = (index: number) => JSON.stringify(table.columns[index]!.origin)
-  // Власника стандартної колонки знає походження таблиці: рядок ТЧ — ТЧ.
-  const ownerId = isObjectOrigin(table.origin)
-    ? (table.origin.tabularSectionId ?? table.origin.objectId)
-    : undefined
+  const ownerId =
+    isObjectOrigin(table.origin) && table.origin.tabularSectionId === undefined
+      ? table.origin.objectId
+      : undefined
   const fields: EntityField[] = []
   table.columns.forEach((column, index) => {
     if (column.origin.searchOf !== undefined) return

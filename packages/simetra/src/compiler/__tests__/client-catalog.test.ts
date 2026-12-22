@@ -48,10 +48,12 @@ const domains = {
     ),
 }
 
-async function compiled(files: Map<string, string>): Promise<CompiledModel> {
+async function compiled(
+  files: Map<string, string>,
+  options?: Parameters<typeof expectClean>[1]
+): Promise<CompiledModel> {
   const result = await compileRights(files)
-  // Попередження — у фікстури проведення: вид скоупу без читача прав
-  expectClean(result, { allow: ["rights.scope-kind-unread"] })
+  expectClean(result, options)
   return result.model!
 }
 
@@ -59,8 +61,14 @@ let runtimes: RuntimeCatalog[]
 let clients: ClientCatalog[]
 beforeAll(async () => {
   runtimes = await Promise.all(
-    Object.values(domains).map(async (files) =>
-      buildRuntimeCatalog(await compiled(files()))
+    Object.entries(domains).map(async ([name, files]) =>
+      buildRuntimeCatalog(
+        await compiled(
+          files(),
+          // Фікстура проведення має вид скоупу без читача прав.
+          name === "registers" ? { allow: ["rights.scope-kind-unread"] } : {}
+        )
+      )
     )
   )
   clients = runtimes.map(buildClientCatalog)

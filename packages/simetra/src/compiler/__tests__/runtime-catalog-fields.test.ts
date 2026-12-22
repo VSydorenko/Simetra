@@ -158,6 +158,66 @@ describe("the entity types and the runtime catalog name the same fields", () => 
   })
 })
 
+describe("the runtime catalog and the physical columns", () => {
+  // Типи сутностей і каталог читають той самий `entityFields`, тож поле,
+  // загублене в ньому, видно лише проти самих колонок знімка.
+  it("every column is a catalog field or a named non-field column", () => {
+    const seen = new Map<string, number>()
+    const check = (
+      name: { schema: string; name: string },
+      attributes: readonly CatalogEntryAttribute[],
+      fixed: Readonly<Record<string, string>>
+    ) => {
+      const table = model.physical.tables.find(
+        (t) => t.schema === name.schema && t.name === name.name
+      )!
+      const fields = new Set(
+        attributes.flatMap((a) =>
+          a.pair === undefined ? [a.column] : [a.pair.typeColumn, a.column]
+        )
+      )
+      const outside = table.columns.flatMap((column) => {
+        const { origin } = column
+        const kind =
+          fixed[column.name] ??
+          (origin.searchOf !== undefined
+            ? "search"
+            : origin.recorderGuard === true
+              ? "recorderGuard"
+              : origin.standard === "singleton"
+                ? "singleton"
+                : undefined)
+        if (kind !== undefined) {
+          seen.set(kind, (seen.get(kind) ?? 0) + 1)
+          // Названий клас поля не дає: інакше перелік ховав би зайве поле.
+          return fields.has(column.name) ? [`${column.name}: ${kind}`] : []
+        }
+        return fields.has(column.name) ? [] : [column.name]
+      })
+      expect(outside, table.name).toEqual([])
+    }
+    for (const object of catalog.objects) {
+      check(object.table, object.attributes, {
+        [object.key]: "key",
+        [object.versionColumn]: "version",
+      })
+      for (const section of object.tabularSections) {
+        check(section.table, section.attributes, {
+          [section.key]: "sectionKey",
+          [section.parent]: "sectionParent",
+          [section.lineNumber]: "sectionLineNumber",
+        })
+      }
+    }
+    for (const { movements } of catalog.registers ?? []) {
+      check(movements.table, movements.columns, {})
+    }
+    for (const kind of ["key", "version", "sectionKey", "recorderGuard"]) {
+      expect(seen.get(kind), kind).toBeGreaterThan(0)
+    }
+  })
+})
+
 /** Реквізити кожного запису обох каталогів за шляхом `Об'єкт[.ТЧ].реквізит`. */
 function attributesByPath(from: RuntimeCatalog | ClientCatalog) {
   const found = new Map<string, CatalogEntryAttribute>()
@@ -234,13 +294,23 @@ describe("the service mark", () => {
 })
 
 describe("the attribute id", () => {
-  it("is absent exactly on the service attributes, in both catalogs", () => {
+  it("is absent exactly on service attributes and standard section columns, in both catalogs", () => {
+    const standard = catalog.objects.flatMap((o) =>
+      o.tabularSections
+        .filter((s) => s.id.includes("#"))
+        .flatMap((s) =>
+          s.attributes.map((a) => `${o.name}.${s.name}.${a.name}`)
+        )
+    )
+    expect(standard.length).toBeGreaterThan(0)
     for (const from of [catalog, buildClientCatalog(catalog)]) {
       const all = [...attributesByPath(from)]
       const paths = (list: typeof all) => list.map(([path]) => path)
       const without = all.filter(([, a]) => a.id === undefined)
       expect(without.length).toBeGreaterThan(0)
-      expect(paths(without)).toEqual(paths(all.filter(([, a]) => a.service)))
+      expect(paths(without)).toEqual(
+        paths(all.filter(([path, a]) => a.service || standard.includes(path)))
+      )
     }
   })
 
@@ -298,13 +368,12 @@ describe("the attribute id", () => {
     }
   })
 
-  // Власник стандартної колонки рядка — ТЧ, а в стандартної ТЧ id уже
-  // синтетичний, тож роздільників два.
-  it("of a standard section column is built on the section id", () => {
+  // Такі колонки подання не адресує (спека моделі інтерфейсу §5.1).
+  it("is absent on the columns of a standard section", () => {
     const roles = catalog.objects.find((o) => o.name === "OrgRoles")!
     const delta = roles.tabularSections.find((s) => s.name === "delta")!
-    expect(delta.attributes.find((a) => a.name === "action")?.id).toBe(
-      `${roles.id}#delta#action`
-    )
+    const columns = delta.attributes.filter((a) => !a.service)
+    expect(names(columns)).toContain("action")
+    for (const a of columns) expect(a, a.name).not.toHaveProperty("id")
   })
 })

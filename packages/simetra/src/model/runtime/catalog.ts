@@ -52,13 +52,12 @@ export const qualifiedNameSchema = z.strictObject({
 export const catalogEntryAttributeSchema = z.strictObject({
   /**
    * The id of the model element behind the attribute: the UUID of a declared
-   * attribute, or `standardElementId` of its owner (the object or the tabular
-   * section) for a standard one. A service attribute (`service`) has no
-   * element and no id. A register measure carries the id of its resource.
+   * attribute, or `standardElementId` of the object for a standard one.
+   * Absent on a service attribute (`service`) and on a column of a standard
+   * tabular section: the interface does not address them. A register measure
+   * carries the id of its resource.
    */
-  // Рядок, а не `elementIdSchema`: колонка стандартної ТЧ має два роздільники
-  // (`<UUID>#delta#action`), а ту форму розбирає лише id з одним.
-  id: z.string().optional(),
+  id: elementIdSchema.optional(),
   name: z.string(),
   /** Заголовок з метаданих, усі мови як є; без нього споживач показує `name`. */
   title: localizedStringSchema.optional(),
