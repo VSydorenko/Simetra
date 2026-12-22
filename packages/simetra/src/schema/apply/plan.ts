@@ -964,7 +964,8 @@ export async function buildPlan(
   const { state, identity } = read
   if (state.status === "corrupt") return refused([state.diagnostic])
   // Наявний об'єкт, що вперше стає каталогом прав, — відмова на кожному плані,
-  // а не лише в переході промоції (спека прав §4.7)
+  // а не лише в переході промоції (`docs/architecture/rights-administration.md`
+  // «Розгортання: перевірки плану»)
   const entries = rightsCatalogEntries(
     model,
     state.status === "applied" ? state.marker.snapshot : undefined
@@ -1014,10 +1015,11 @@ export async function buildPlan(
   if (!seeds.ok) return refused(seeds.diagnostics)
   o = { ...o, environment: seeds.statements }
 
-  // 2в. Прийняті джерела прав (спека прав §4.7): доступ ролі
-  // застосування до таблиць-джерел і ключі ролей у їхніх даних — однією
-  // читальною транзакцією до витягу й тіні і до розгалуження промоції, тож
-  // перевірка діє в обох гілках
+  // 2в. Прийняті джерела прав (`docs/architecture/rights-administration.md`
+  // «Розгортання: перевірки плану»): доступ ролі застосування до
+  // таблиць-джерел і ключі ролей у їхніх даних — однією читальною транзакцією
+  // до витягу й тіні і до розгалуження промоції, тож перевірка діє в обох
+  // гілках
   const sourceInput = rightsSourceInput(
     model.contracts,
     model.physical,
@@ -1313,9 +1315,9 @@ export async function buildPlan(
   if (numberingRefusals.length > 0)
     return refused([...diagnostics, ...numberingRefusals])
   const withNumbering = [...planSteps, ...numbering.steps]
-  // 7а. Кроки даних нових копій носіїв (спека прав §5.2, спека промоції §7.2) — після кроків
-  // двигуна, що створюють колонки-копії: копію звіряємо зі знімком marker, а
-  // не з живою колонкою
+  // 7а. Кроки даних нових копій носіїв (`docs/architecture/rights.md` «Копії
+  // носіїв», спека промоції §7.2) — після кроків двигуна, що створюють
+  // колонки-копії: копію звіряємо зі знімком marker, а не з живою колонкою
   const withCarriers = [
     ...withNumbering,
     ...carrierBackfillSteps(
@@ -1870,10 +1872,10 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     return refused([...withClone, ...numberingRefusals])
   const withNumbering = [...planSteps, ...numbering.steps]
 
-  // Кроки даних нових копій носіїв (спека прав §5.2) — після наміру й
-  // двигуна, у нових іменах: знімок marker — у старих, тож промотовану
-  // таблицю в ньому шукаємо за старим; прийнята колонка з ім'ям копії копією
-  // не була
+  // Кроки даних нових копій носіїв (`docs/architecture/rights.md` «Копії
+  // носіїв») — після наміру й двигуна, у нових іменах: знімок marker — у
+  // старих, тож промотовану таблицю в ньому шукаємо за старим; прийнята колонка
+  // з ім'ям копії копією не була
   const withCarriers = [
     ...withNumbering,
     ...carrierBackfillSteps(

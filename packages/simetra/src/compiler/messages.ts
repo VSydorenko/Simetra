@@ -87,8 +87,9 @@ export interface MessageEntry {
 }
 
 /**
- * Поради правил прийнятих джерел за причиною (спека прав §4.7): невідома
- * причина бере запасну — каталог не падає на параметрах.
+ * Поради правил прийнятих джерел за причиною (`docs/architecture/rights.md`
+ * «Джерела членства й призначень»): невідома причина бере запасну — каталог не
+ * падає на параметрах.
  */
 function hintOf<K extends string>(
   hints: Record<K, { en: string; uk: string }>,
@@ -189,8 +190,9 @@ const IDENTITY_TABLE_HINTS: Record<
 }
 
 /**
- * Поради цілі FK прийнятої таблиці (спека прав §4.7) за причиною: ціль-вид
- * називає ключ (`key`), ціль `CustomTable` — колонки.
+ * Поради цілі FK прийнятої таблиці (`docs/architecture/rights.md` «Обсяг:
+ * власність, контейнер, вимір») за причиною: ціль-вид називає ключ (`key`),
+ * ціль `CustomTable` — колонки.
  */
 const FK_TARGET_HINTS: Record<
   "columns" | "keyOnCustomTable" | "noKey" | "noScope" | "arity",
@@ -308,7 +310,10 @@ const COPY_OWNERS_HINT = {
   uk: "Нічого не записано. Відновіть копію роллю плану з `pg_restore --no-owner`, щоб її об'єктами, як і на цілі, володіла роль плану, і повторіть репетицію.",
 }
 
-/** Що тримають рядки довідника, на якому `publicRead` заборонено (спека прав §5.2). */
+/**
+ * Що тримають рядки довідника, на якому `publicRead` заборонено
+ * (`docs/architecture/rights.md` «Політики читання»).
+ */
 const PEOPLE_ROWS: Record<string, { en: string; uk: string }> = {
   users: { en: "the users", uk: "користувачів" },
   membership: { en: "the members", uk: "учасників" },
@@ -603,9 +608,10 @@ const commandContextForm = (form: unknown) =>
   COMMAND_CONTEXT_FORM[String(form) as CommandContextWrite] as
     { en: string; uk: string } | undefined
 /**
- * Що прибрати з боргової одиниці (спека прав §5.3): на прийомі
- * реальної бази це перша зустріч споживача з правилом, тож текст називає
- * оператор чи ім'я налаштування, коли воно відоме, а не лише форму.
+ * Що прибрати з боргової одиниці (`docs/architecture/application-sql.md`
+ * «`search_path` і динамічний текст»): на прийомі реальної бази це перша
+ * зустріч споживача з правилом, тож текст називає оператор чи ім'я
+ * налаштування, коли воно відоме, а не лише форму.
  */
 function debtRemoval(p: DiagnosticParams, locale: Locale): string {
   const setting = p.setting === undefined ? undefined : String(p.setting)
@@ -893,7 +899,10 @@ function exemptWriterHint(p: DiagnosticParams): { en: string; uk: string } {
   }
 }
 
-/** Текст `sql.kind-table-verbatim` за формою шляху запису (Правило 1, спека прав §6.1). */
+/**
+ * Текст `sql.kind-table-verbatim` за формою шляху запису (Правило 1,
+ * `docs/architecture/application-sql.md` «Шляхи запису»).
+ */
 function kindTableVerbatim(p: Record<string, unknown>): {
   en: string
   uk: string
@@ -1855,9 +1864,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
     hint: CLOSED_SHELL_HINT,
   },
-  // Одиниця боргу (`unit: "debt"`, спека прав §5.3) — модуля прийнятої
-  // таблиці чи спільного файлу — судиться лише платформним префіксом: текст
-  // називає, що прибрати, і підказує конверсію.
+  // Одиниця боргу (`unit: "debt"`, `docs/architecture/application-sql.md`
+  // «`search_path` і динамічний текст») — модуля прийнятої таблиці чи
+  // спільного файлу — судиться лише платформним префіксом: текст називає, що
+  // прибрати, і підказує конверсію.
   "sql.command-context-write": {
     en: (p) =>
       p.unit === "debt"

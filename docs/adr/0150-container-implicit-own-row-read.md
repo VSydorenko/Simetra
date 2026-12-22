@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-30
 Decided by: owner (обсяг), architect (форма)
-Spec: [спека прав контейнера](../superpowers/specs/2026-11-30-container-rights-design.md) §1; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §4.3
+Spec: [Права](../architecture/rights.md) «Обсяг: власність, контейнер, вимір»; [спека прав контейнера](../superpowers/specs/2026-11-30-container-rights-design.md) §1; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §4.3
 
 ## Context
 
