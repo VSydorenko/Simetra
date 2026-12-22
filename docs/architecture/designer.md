@@ -55,6 +55,8 @@ MCP  simetra mcp│  src/mcp ─┼─► src/tools: каталог + invoke ─
   діагностикою `database.failed` (код 1). Текст в обох — стабільні фрази,
   `host:port/db` того сервера, що збійнув, і код помилки, тож рядок
   підключення, користувач і пароль не потрапляють у жоден канал виводу.
+- **Підготовка кластера** (`src/tools/roles-tool.ts`) — `roles`; правила —
+  [Ролі кластера](cluster-roles.md).
 - **Інструменти даних** (`src/tools/data-tools.ts`) — `data-read` і
   `data-command`, адаптери каталогу інструментів агента T3
   ([ADR-0109](../adr/0109-agent-tool-catalog-describes-every-object.md)); іншого

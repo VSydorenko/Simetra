@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-27
 Decided by: architect
-Spec: [Права](../architecture/rights.md) «Політики запису й ядро команди»; [Транзакція сервера](../architecture/server-transaction.md) «Модель загроз»; [Команда сервера](../architecture/server-command.md) «Хуки»
+Spec: [Права](../architecture/rights.md) «Політики запису й ядро команди»; [Транзакція сервера](../architecture/server-transaction.md) «Модель загроз»; [Команда сервера](../architecture/server-command.md) «Хуки»; [Ролі кластера](../architecture/cluster-roles.md)
 
 ## Context
 

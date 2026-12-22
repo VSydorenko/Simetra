@@ -5,9 +5,9 @@
 оболонкою `packages/simetra/src/server/db-transaction.ts`. Оболонка — єдиний
 вхід T3 у з'єднання: вона бере його з порту, ставить налаштування, виконує
 тіло, надсилає `COMMIT` чи `ROLLBACK` і вирішує долю з'єднання. Кроки
-команди — [Команда сервера](server-command.md) «Кроки команди»; ролі й факти
-входу — [профіль postgres](../superpowers/specs/2026-11-08-postgres-profile-design.md)
-§3.1. Читання даних, що йде через `read` і `snapshot`, — [data-read.md](data-read.md).
+команди — [Команда сервера](server-command.md) «Кроки команди»; факти входу —
+там само, «Старт рантайму»; ролі — [Ролі кластера](cluster-roles.md). Читання
+даних, що йде через `read` і `snapshot`, — [data-read.md](data-read.md).
 
 ## Одна оболонка, режим — рядок таблиці
 
