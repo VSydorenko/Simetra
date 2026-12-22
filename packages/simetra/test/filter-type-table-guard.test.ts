@@ -3,7 +3,7 @@ import { dirname, join, relative, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import { beforeAll, describe, expect, it } from "vitest"
-import { LOGICAL_TYPES } from "../src/model"
+import { LOGICAL_TYPES } from "simetra/model"
 
 /*
  * Страж «другої таблиці операторів за типом немає» (спека
@@ -36,7 +36,7 @@ const ALLOWED: Record<string, string[]> = {
   "simetra/src/server/read-filter.ts": ["Integer"],
   // `bigint` у запиті стає цілим текстом форми передачі.
   "simetra/src/model/runtime/mapping.ts": ["BigInt"],
-  // Список показує посилання окремо; операторів не вибирає.
+  // Типовий `include` списку — колонки-посилання на один об'єкт.
   "simetra/src/ui/list/list-host.ts": ["Ref"],
   // Спосіб порівняння значень, а не дозволені оператори: групи «наявність»
   // тут немає.

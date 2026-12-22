@@ -316,7 +316,14 @@ describe("T4 filter evaluator against the T3 read builder", () => {
           if (!allowed.includes(op)) {
             const filter = cell(attribute, op)[0]!
             const server = await serverKeys(client, filter)
-            expect(server, label).toHaveProperty("error")
+            // Відмова саме таблиці, а не значення: інакше зайвий дозвіл у
+            // ній лишився б зеленим на значенні чужого типу.
+            expect(server, label).toMatchObject({
+              error: {
+                code: "command.invalid",
+                path: allowed.length === 0 ? "where.attribute" : "where.op",
+              },
+            })
             expect(clientKeys(rows, filter), label).toEqual(server)
             continue
           }
