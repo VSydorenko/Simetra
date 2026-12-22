@@ -42,7 +42,11 @@ import { CatalogProvider } from "../../catalog"
 import { MESSAGES, type MessageKey } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { CardHost } from "../card-host"
-import { useCardDraft, type CardDraft } from "../use-card-draft"
+import {
+  useCardDraft,
+  type CardDraft,
+  type CardDraftState,
+} from "../use-card-draft"
 
 // Картка тестується над справжнім рантаймом T4: читання — адаптером
 // фейкового сервера, запис — справжнім `useWriter` через транспорт до того
@@ -117,9 +121,13 @@ async function opened(
   const frames: string[] = []
   const box = { current: null as HTMLDivElement | null }
   const draft = { current: undefined as unknown as CardDraft }
+  // Кожен рендер хука: ефект скидання чистить останній кадр, тож витік видно
+  // лише в проміжних.
+  const drafts: CardDraft[] = []
   function Probe(props: { id: string }) {
     const row = useRow({ object: TASK, id: props.id })
     draft.current = useCardDraft({ object: TASK, id: props.id, card: row })
+    drafts.push(draft.current)
     return null
   }
   // Сусід картки, що на ключі `suspendOn` не дочитується ніколи: перехід на
@@ -183,6 +191,7 @@ async function opened(
     frames,
     c,
     draft,
+    drafts,
     reopen,
     navigate,
   }
@@ -918,6 +927,106 @@ describe("useCardDraft — закриття, сховування, несумі�
     await flush()
     expect(draftState(o.c)).toBe("idle")
     expect(input(o.c, "title")?.value).toBe("secret-draft")
+  })
+
+  // Довша за межу `title`: правка, яку відхиляє кодек.
+  const SECRET = "secret-draft".repeat(10)
+
+  // Інваріант показу: у жодному кадрі після події немає ні правок, ні значень
+  // рядка й ТЧ, ні відмов. DOM хоста й значення хука — окремо: шапки на
+  // `hidden` немає, тож обхід у самому хуку DOM не видає.
+  describe.each<
+    [string, CardDraftState, (o: Opened) => Promise<void>, boolean]
+  >([
+    [
+      "схований правами рядок",
+      "hidden",
+      (o) => act(() => o.events.rightsNarrowed({ hold: true })),
+      true,
+    ],
+    [
+      "removed",
+      "purged",
+      (o) => act(() => o.events.rowRemoved(TASK, K)),
+      false,
+    ],
+    [
+      "purged",
+      "purged",
+      async (o) => act(() => o.holder.replace(undefined, "signed-out")),
+      false,
+    ],
+  ])("%s — брудна чернетка з відмовами", (_, state, event, kept) => {
+    // Відмова запису й відмова кодека живуть у різних місцях хука (журнал
+    // і сама чернетка), тож потрібні обидві: одна не видала б обходу другої.
+    async function refused(via: "host" | "probe") {
+      const o = await opened({
+        probe: via === "probe",
+        lines: [{ ref: key(11), lineNumber: 1, qty: 7341 }],
+      })
+      o.wire.replies.push(
+        failedWrite({
+          code: "command.invalid",
+          path: "title",
+          pathKind: "attribute",
+          fate: "not_applied",
+        })
+      )
+      await (
+        await editAndSave(o, via, "first")
+      )()
+      if (via === "host") type(o.c, "title", SECRET)
+      else
+        act(() =>
+          o.draft.current.setValue("title", SECRET, {
+            code: "command.invalid",
+            path: "title",
+            pathKind: "attribute",
+          })
+        )
+      return o
+    }
+
+    it("DOM хоста — жодного значення й відмови в кожному кадрі", async () => {
+      const o = await refused("host")
+      const secrets = [
+        SECRET,
+        "body 1",
+        "7341",
+        "data-field-error",
+        "data-save-error",
+      ]
+      // Позитивний контроль: до події картка все це показує.
+      for (const secret of secrets) expect(o.frames.at(-1)).toContain(secret)
+      const before = o.frames.length
+      await event(o)
+      const frames = o.frames.slice(before)
+      expect(frames.length).toBeGreaterThan(0)
+      for (const frame of frames)
+        for (const secret of [...secrets, "t1"])
+          expect(frame).not.toContain(secret)
+      expect(draftState(o.c)).toBe(state)
+      expect(o.blocks.at(-1)).toBe(kept)
+    })
+
+    it("хук — values, fieldErrors і error порожні в кожному кадрі", async () => {
+      const o = await refused("probe")
+      expect(o.draft.current.values).toMatchObject({ title: SECRET })
+      expect(o.draft.current.fieldErrors).toHaveProperty("title")
+      expect(o.draft.current.error?.code).toBe("command.invalid")
+      const before = o.drafts.length
+      await event(o)
+      const drafts = o.drafts.slice(before)
+      expect(drafts.length).toBeGreaterThan(0)
+      for (const { values, fieldErrors, error } of drafts)
+        expect({ values, fieldErrors, error }).toEqual({
+          values: {},
+          fieldErrors: {},
+          error: undefined,
+        })
+      expect(o.draft.current.state).toBe(state)
+      expect(o.draft.current.dirty).toBe(kept)
+    })
   })
 
   it("isStale (несумісний клієнт) — «Потрібне оновлення застосунку» замість «Зберегти», ні значень рядка, ні чернетки в DOM", async () => {

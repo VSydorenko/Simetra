@@ -1,9 +1,4 @@
-import {
-  createElement,
-  useMemo,
-  type ReactElement,
-  type ReactNode,
-} from "react"
+import { createElement, useMemo, type ReactElement } from "react"
 import {
   useRow,
   useWriter,
@@ -24,7 +19,7 @@ import { useMessage, type MessageKey } from "../messages"
 import { useNavigation } from "../navigation"
 import { viewMarkers } from "../view-markers"
 import { stateMessageKey } from "../list/state-cell"
-import { useCardDraft, type CardDraft } from "./use-card-draft"
+import { useCardDraft, type CardDraft, type ShownRow } from "./use-card-draft"
 
 export interface CardHostProps {
   /** Logical object name `"<kind>.<name>"`. */
@@ -86,48 +81,38 @@ function statusKey(
 
 function Field(props: {
   column: FieldColumn
+  shown: ShownRow
   card: UseRowResult
   draft: CardDraft
 }): ReactElement {
-  const { column, card, draft } = props
+  const { column, shown, card, draft } = props
   const { attribute, name } = column
-  const row = card.row
-  const live =
-    row !== undefined && row.state !== "removed" && row.state !== "hidden"
-      ? row
-      : undefined
-  const showValues = draft.state !== "hidden" && draft.state !== "purged"
   // Поле редаговане лише за правом атрибута, цілою шапкою й сумісним
   // клієнтом (§5.2); тип, якого зріз не редагує, — показ.
   const editable =
-    showValues && attribute.update && card.editable && isEditableType(attribute)
+    attribute.update && card.editable && isEditableType(attribute)
   const value = draft.values[name]
   const error = draft.fieldErrors[name]
-  const staleField = live?.staleFields.includes(name) === true
-  let body: ReactNode = null
-  if (showValues && live !== undefined) {
-    body = editable
+  return createElement(
+    "div",
+    { "data-field-slot": name },
+    createElement("label", null, column.title),
+    editable
       ? createElement(FieldEditor, {
           attribute,
           value,
           onChange: (next, codec) => draft.setValue(name, next, codec),
         })
-      : createElement(FieldView, { attribute, value })
-  }
-  return createElement(
-    "div",
-    { "data-field-slot": name },
-    createElement("label", null, column.title),
-    body,
+      : createElement(FieldView, { attribute, value }),
     // Біля поля — його відмова: кодек T0 чи `command.invalid` з `path`.
-    error !== undefined && showValues
+    error !== undefined
       ? createElement(
           "span",
           { role: "alert", "data-field-error": error.code },
           error.code
         )
       : null,
-    staleField && showValues
+    shown.staleFields.includes(name)
       ? createElement(
           "span",
           { "data-hint": "stale" },
@@ -136,11 +121,11 @@ function Field(props: {
       : null,
     // `conflict`: поточний серверний рядок поруч із правкою — лише
     // перечитаний, бо до того сховище показує базу користувача.
-    draft.serverRead && draft.edited.has(name) && live !== undefined
+    draft.serverRead && draft.edited.has(name)
       ? createElement(
           "span",
           { "data-server": name },
-          createElement(FieldView, { attribute, value: live.values[name] })
+          createElement(FieldView, { attribute, value: shown.values[name] })
         )
       : null
   )
@@ -168,14 +153,11 @@ function Section(props: {
       error.reason
     )
   }
-  const lines =
-    data === undefined || data.ownerState === "removed"
-      ? []
-      : [...data.lines].sort(
-          (a, b) =>
-            Number(a.values[section.lineNumberName]) -
-            Number(b.values[section.lineNumberName])
-        )
+  const lines = [...(data?.lines ?? [])].sort(
+    (a, b) =>
+      Number(a.values[section.lineNumberName]) -
+      Number(b.values[section.lineNumberName])
+  )
   return createElement(
     "table",
     { "data-section": section.name },
@@ -340,16 +322,11 @@ function CardBody(props: CardHostProps): ReactElement {
   useNavigation().useBlockWhile(draft.dirty)
   const key = statusKey(card, draft)
   const row = card.row
-  const live =
-    row !== undefined && row.state !== "removed" && row.state !== "hidden"
-      ? row
-      : undefined
-  const showValues =
-    live !== undefined && draft.state !== "hidden" && draft.state !== "purged"
+  const shown = draft.shown
   // Стан мутації старший за `stale` у назві, але факт застарілості рядка
   // показується підказкою поруч (`docs/architecture/page-hosts.md` «Стан → показ → дії»).
   const staleHint =
-    showValues && live.stale && key !== undefined && key !== "state.stale"
+    shown?.stale === true && key !== undefined && key !== "state.stale"
   return createElement(
     "div",
     {
@@ -413,18 +390,25 @@ function CardBody(props: CardHostProps): ReactElement {
     row === undefined && card.status === "loading"
       ? createElement("div", { "data-loading": "card" })
       : null,
-    live === undefined || draft.state === "purged"
+    shown === undefined
       ? null
       : createElement(
           "div",
           { "data-region": "card-header" },
           ...fields.map((column) =>
-            createElement(Field, { key: column.name, column, card, draft })
+            createElement(Field, {
+              key: column.name,
+              column,
+              shown,
+              card,
+              draft,
+            })
           )
         ),
     createElement(Actions, { card, draft }),
-    showValues
-      ? entry.tabularSections.map((section) =>
+    shown === undefined
+      ? null
+      : entry.tabularSections.map((section) =>
           createElement(Section, {
             key: section.name,
             section,
@@ -432,6 +416,5 @@ function CardBody(props: CardHostProps): ReactElement {
             card,
           })
         )
-      : null
   )
 }

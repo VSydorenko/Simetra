@@ -14,6 +14,7 @@ import {
   type MutationResult,
   type MutationStatus,
   type RowMutation,
+  type RowView,
   type UseRowResult,
 } from "simetra/data/react"
 import type { CommandError } from "simetra/model"
@@ -30,6 +31,9 @@ export type CardDraftState =
   "idle" | "saving" | "failed" | "conflict" | "unknown" | "purged" | "hidden"
 
 type Values = Readonly<Record<string, unknown>>
+
+/** A row that carries values: `removed` and `hidden` have none. */
+export type ShownRow = Exclude<RowView, { state: "removed" | "hidden" }>
 
 /**
  * A refusal of a write: of the server or the transport, or before the
@@ -58,10 +62,14 @@ export interface CardDraft {
    */
   readonly base: number | undefined
   /**
-   * What the header fields show: the draft over the confirmed row. Empty
-   * while `hidden` or `purged`, so no value of the row or the draft reaches
-   * the DOM.
+   * The row the card may show now; `undefined` while there is none, or while
+   * it is `hidden`, `removed` or the view is `purged`. The only answer to
+   * «may a value reach the DOM»: {@link values}, {@link fieldErrors} and
+   * {@link error} are empty without it, and a host renders the header, the
+   * tabular sections and the hints from it alone.
    */
+  readonly shown: ShownRow | undefined
+  /** What the header fields show: the draft over {@link shown}. */
   readonly values: Values
   /** The fields the draft holds. */
   readonly edited: ReadonlySet<string>
@@ -210,10 +218,6 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   // і відмова до журналу теж — власного стану спроби чернетка не тримає.
   const [mutation, setMutation] = useState<Mutation | undefined>(undefined)
   const row = card.row
-  const live =
-    row !== undefined && row.state !== "removed" && row.state !== "hidden"
-      ? row
-      : undefined
   // Без власного посилання (картку перемонтовано) — відмова мутації рядка з
   // того самого журналу (`row.mutation`, Е3): інакше вона лишилась би на
   // рядку без дій і тримала б місце в журналі. Схований рядок її теж несе.
@@ -234,6 +238,9 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
 
   const purged = card.status === "purged" || row?.state === "removed"
   const hidden = row?.state === "hidden"
+  // Єдина перевірка показу: сховане правами не потрапляє в DOM навіть
+  // значенням чернетки, тож усе, що показує картка, виводиться звідси.
+  const shown: ShownRow | undefined = purged || hidden ? undefined : row
 
   const reset = useCallback(() => {
     meta.current = freshMeta(meta.current.generation + 1)
@@ -244,7 +251,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   }, [form])
 
   // Скидання — ефектом, бо форма — зовнішнє сховище; показ до нього
-  // охороняє `purged` нижче, тож кадру зі старою чернеткою немає.
+  // охороняє `shown` вище, тож кадру зі старою чернеткою немає.
   useEffect(() => {
     if (purged) reset()
   }, [purged, reset])
@@ -360,29 +367,27 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
 
   const edited = useMemo(() => new Set(Object.keys(draft)), [draft])
   const failure: CardWriteError | undefined =
-    status !== undefined && "error" in status ? status.error : undefined
+    shown !== undefined && status !== undefined && "error" in status
+      ? status.error
+      : undefined
   const fieldErrors = useMemo(() => {
+    if (shown === undefined) return NO_ERRORS
     // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
     const server =
       failure?.code === "command.invalid" && failure.pathKind === "attribute"
         ? { [failure.path]: failure }
         : undefined
     return server === undefined ? codecErrors : { ...server, ...codecErrors }
-  }, [failure, codecErrors])
+  }, [shown, failure, codecErrors])
 
   let state: CardDraftState
   if (purged) state = "purged"
   else if (hidden) state = "hidden"
   else state = draftState(status)
 
-  // Чернетка поверх підтвердженого рядка; на `hidden` і `purged` — нічого:
-  // сховане правами не потрапляє в DOM навіть значенням чернетки.
   const values = useMemo<Values>(
-    () =>
-      purged || hidden || live === undefined
-        ? EMPTY
-        : { ...live.values, ...draft },
-    [purged, hidden, live, draft]
+    () => (shown === undefined ? EMPTY : { ...shown.values, ...draft }),
+    [shown, draft]
   )
   const dirty = !purged && edited.size > 0
   const base = meta.current.base
@@ -400,8 +405,8 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const fromRow = mutation === undefined && status !== undefined
   const serverRead =
     state === "conflict" &&
-    live !== undefined &&
-    (fromRow || (base !== undefined && live.version > base))
+    shown !== undefined &&
+    (fromRow || (base !== undefined && shown.version > base))
   // «Перезаписати» шле правки чернетки: без них перезаписувати нічого.
   const canOverwrite = serverRead && canWrite && dirty
   const retryOffered = state === "failed" && offersRetry(status)
@@ -412,10 +417,11 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     state,
     dirty,
     base: purged ? undefined : meta.current.base,
+    shown,
     values,
     edited: purged ? new Set() : edited,
-    fieldErrors: purged || hidden ? NO_ERRORS : fieldErrors,
-    ...(failure === undefined || purged || hidden ? {} : { error: failure }),
+    fieldErrors,
+    ...(failure === undefined ? {} : { error: failure }),
     canSave,
     serverRead,
     canOverwrite,
