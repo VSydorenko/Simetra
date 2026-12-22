@@ -359,6 +359,18 @@ describe("messages catalog", () => {
       },
       {
         code: "file.unknown-key",
+        params: { key: "bogus", kind: "EventSubscription" },
+        en: {
+          message: ['Unknown key "bogus" in an EventSubscription file'],
+          hint: ["remove it"],
+        },
+        uk: {
+          message: ['Невідомий ключ "bogus" у файлі виду EventSubscription'],
+          hint: ["приберіть"],
+        },
+      },
+      {
+        code: "file.unknown-key",
         params: { key: "bogus" },
         en: {
           message: ['Unknown key "bogus"'],

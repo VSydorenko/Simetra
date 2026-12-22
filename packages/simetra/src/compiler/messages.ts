@@ -2303,8 +2303,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) => String(p.detailUk ?? p.detail),
   },
   "file.unknown-key": {
-    en: (p) => `Unknown key "${p.key}"`,
-    uk: (p) => `Невідомий ключ "${p.key}"`,
+    en: (p) =>
+      p.kind === undefined
+        ? `Unknown key "${p.key}"`
+        : `Unknown key "${p.key}" in ${/^[AEIOU]/.test(String(p.kind)) ? "an" : "a"} ${p.kind} file`,
+    uk: (p) =>
+      p.kind === undefined
+        ? `Невідомий ключ "${p.key}"`
+        : `Невідомий ключ "${p.key}" у файлі виду ${p.kind}`,
     hint: {
       en: "Metadata files are strict at every depth: only keys the JSON Schema of the kind declares are allowed, and a key valid on one object is unknown on another. Fix the spelling against the schema, move the key to the object that declares it, or remove it.",
       uk: "Файли метаданих строгі на будь-якій глибині: дозволені лише ключі, які оголошує JSON Schema виду, а ключ, чинний в одному об'єкті, в іншому невідомий. Виправте написання за схемою, перенесіть ключ в об'єкт, що його оголошує, або приберіть його.",
