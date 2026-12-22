@@ -1,6 +1,6 @@
 # ADR-0191: Дія `append` регістра відомостей — додавання без права читати, змінювати й видаляти
 
-Status: proposed 2026-12-22
+Status: accepted 2026-12-22
 Decided by: chief-architect
 Spec: `docs/superpowers/specs/2026-12-22-register-record-write-design.md` §5.4
 

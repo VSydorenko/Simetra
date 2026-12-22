@@ -1,6 +1,6 @@
 # ADR-0190: Запис незалежного регістра — одна операція над набором записів у трьох режимах
 
-Status: proposed 2026-12-22
+Status: accepted 2026-12-22
 Decided by: architect
 Spec: `docs/superpowers/specs/2026-12-22-register-record-write-design.md` §5.3
 
