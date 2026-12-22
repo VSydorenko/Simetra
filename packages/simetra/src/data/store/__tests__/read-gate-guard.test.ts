@@ -726,12 +726,12 @@ const INVENTORY: readonly Root[] = [
   [at("subsets.ts"), "loadMore"], // P1, P2, P3
   [at("core.ts"), "runDue"], // R1
   [at("core.ts"), "reconcile"], // R2, R5, R6
-  [at("writer.ts"), "revalidate"], // R2, R8
+  [at("writer.ts"), "revalidate"], // R2
   [at("core.ts"), "revalidate"], // R7
   [at("core.ts"), "fireWave"], // R4
   [at("core.ts"), "endHydration"], // R5
   [at("core.ts"), "resume"], // R6
-  [at("receiver.ts"), "run"], // R8, R9, K1, K2
+  [at("receiver.ts"), "run"], // R9, K1, K2
   [at("writer.ts"), "singleFlight"], // R9, R12, R13
   [at("core.ts"), "onFlush", "revalidateHolders"], // R10
   [at("writer.ts"), "revalidateHolders"], // R10
@@ -802,6 +802,7 @@ const PLACES: readonly Group[] = [
       "core.ts::createCore.joinWave gate.staleObject",
       "core.ts::createCore.core.requestReread gate.closed",
       "core.ts::createCore.onSwitch gate.staleObject",
+      "core.ts::createCore.schedule gate.staleObject",
     ],
   },
   {
@@ -961,9 +962,8 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "(iv) Таймерні запити шлюзу, до яких шлях доходить, ставлячи строк (`schedule`, `scheduler.request`): строк і такт планувальника, строк знімка прав; читання такту судить `admit`",
+      "(iv) Таймерні запити шлюзу, до яких шлях доходить, ставлячи строк (`scheduler.request`): строк і такт планувальника, строк знімка прав; читання такту судить `admit`",
     sites: [
-      "core.ts::createCore.schedule gate.staleObject",
       "core.ts::createCore.scheduler.tick gate.discardBound",
       "core.ts::createCore.scheduler.tick gate.staleObject",
       "core.ts::createCore.schedulerDue gate.discardBound",

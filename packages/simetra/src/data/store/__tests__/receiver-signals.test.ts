@@ -21,11 +21,20 @@ import {
   RIGHTS_JITTER_MS,
   SEEN_SIGNALS_MAX,
 } from "../receiver"
-import { DISCARDS_MAX } from "../session"
-import type { CoreLimits, Key, ViewSpec, Writer } from "../types"
+import { DISCARDS_MAX, DISCARD_PAUSE_MS } from "../session"
+import { failurePause } from "../subsets"
+import {
+  DEFAULT_CORE_LIMITS,
+  type CoreLimits,
+  type Key,
+  type ViewSpec,
+  type Writer,
+} from "../types"
 import {
   TASK,
+  isPage,
   key,
+  keysIn,
   keysOf,
   org,
   S,
@@ -383,6 +392,70 @@ describe("budget: keys and objects of one batch", () => {
     expect(await run(READ_BATCH_MAX + 1)).toHaveLength(2)
   })
 
+  // Вимогу цілого об'єкта поставлено до читання ключів: вигляди одного об'єкта
+  // й ключі іншого — один запит, у якому б порядку сигнали не прийшли.
+  it.each(["keys first", "invalidate first"] as const)(
+    "reads the keys of one object and the views of an invalidated one in one request: %s",
+    async (order) => {
+      const other = catalogEntry({
+        id: "00000000-0000-4000-8000-000000006100",
+        name: "Mixed",
+        kindLabel: "mixed",
+        table: { schema: "public", name: "mixed" },
+        tabularSections: [],
+      })
+      const h = harness(undefined, [S], undefined, [org, task, other])
+      h.fake.rightsSnapshot = {
+        ...h.fake.rightsSnapshot,
+        rights: [read, { ...read, object: other.kindLabel }],
+      }
+      const OTHER = `Catalog.${other.name}`
+      seed(h.fake, 1, 1)
+      h.fake.insert(OTHER, taskValues(1))
+      const byKeys = h.core.view(keysView(key(1)))
+      const whole = h.core.view({ kind: "full", object: OTHER })
+      byKeys.subscribe(() => {})
+      whole.subscribe(() => {})
+      await settle()
+      const from = h.fake.requests.length
+      const logged = h.log.length
+      const signals = [
+        () =>
+          emit(
+            h,
+            change(
+              "update",
+              key(1),
+              h.fake.edit(TASK, key(1), { title: "new" })
+            )
+          ),
+        () =>
+          emit(
+            h,
+            { id: String(++seq), object: other.id, op: "invalidate" },
+            channelTopic({
+              kind: "changes",
+              scopeKindId: SCOPE_KIND_ID,
+              scope: S,
+              object: other.id,
+            })
+          ),
+      ]
+      if (order === "invalidate first") signals.reverse()
+      for (const signal of signals) signal()
+      await closeBatch()
+      // Дві частини одного запиту: ключ і вигляд.
+      expect(requestsSince(h, from)).toEqual([2])
+      expect(byKeys.getSnapshot().rows[0]).toMatchObject({
+        values: { title: "new" },
+      })
+      expect(whole.getSnapshot().staleComposition).toBeUndefined()
+      expect(
+        h.log.slice(logged).filter((e) => e.kind === "revalidate-burst")
+      ).toEqual([{ kind: "revalidate-burst", objects: 2, views: 2 }])
+    }
+  )
+
   it("keeps the bytes of a batch within 1.1 x useful + 2 KiB", async () => {
     const h = await open(keysView(key(1), key(2), key(3)), 3)
     for (const n of [1, 2, 3]) {
@@ -688,6 +761,152 @@ describe("a view marked needsRefresh while invisible", () => {
     await settle()
     expect(requestsSince(h, from)).toHaveLength(0)
     expect(h.handle.getSnapshot().needsRefresh).toBe(true)
+  })
+})
+
+// Подія лише ставить вимогу, а коли її читати, вирішує строк вигляду
+// (`client-data.md` «Строк і такт»).
+describe("an invalidate over a view that must not be read at once", () => {
+  const full: ViewSpec = { kind: "full", object: TASK }
+  const invalidate = async (h: Harness) => {
+    emit(h, { id: String(++seq), object: task.id, op: "invalidate" })
+    await closeBatch()
+  }
+  const rowReads = (h: Harness, from: number) =>
+    h.fake.log.filter((r) => r.request >= from && r.query).length
+
+  // Рядок 28 §5.14 спеки ядра: сигнал чекає паузи збоїв, дія користувача — ні.
+  it.each(["the end of the pause", "refresh()"] as const)(
+    "in the failure pause it is read only at %s, in one read",
+    async (by) => {
+      const h = await open(full)
+      h.fake.mode = "manual"
+      void h.core.revalidate(TASK, { visibleOnly: true })
+      await settle()
+      h.fake.take(0).fail("command.unavailable")
+      h.fake.mode = "auto"
+      await settle()
+      const pause = failurePause(1, DEFAULT_CORE_LIMITS.revalidateIntervalMs)
+      expect(pause).toBeGreaterThan(QUIET_MS)
+      const from = h.fake.requests.length
+      const logged = h.log.length
+      await invalidate(h)
+      expect(rowReads(h, from)).toBe(0)
+      expect(h.handle.getSnapshot().staleComposition).toBe(true)
+      // Сплеск рахує вигляди, яким подія поставила вимогу, у її мить.
+      expect(
+        h.log.slice(logged).filter((e) => e.kind === "revalidate-burst")
+      ).toEqual([{ kind: "revalidate-burst", objects: 1, views: 1 }])
+      if (by === "refresh()") h.handle.refresh()
+      else {
+        await vi.advanceTimersByTimeAsync(pause - QUIET_MS - 1)
+        await settle()
+        expect(rowReads(h, from)).toBe(0)
+        await vi.advanceTimersByTimeAsync(1)
+      }
+      await settle()
+      expect(rowReads(h, from)).toBe(1)
+      expect(h.handle.getSnapshot()).toMatchObject({ status: "ready" })
+      expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
+    }
+  )
+
+  it("in the pause of discarded answers it is read once per pause, with no error", async () => {
+    const [abandoned, current] = ["a".repeat(64), "b".repeat(64)]
+    const h = await open(full, 3, undefined, undefined, (fake) => {
+      fake.epoch = abandoned
+    })
+    h.fake.epoch = current
+    h.handle.refresh()
+    await settle()
+    await vi.advanceTimersByTimeAsync(DEFAULT_CORE_LIMITS.revalidateIntervalMs)
+    await settle()
+    expect(h.inspect.versionEpochs()).toMatchObject({ current, discards: 0 })
+    const statuses: string[] = []
+    h.handle.subscribe(() => statuses.push(h.handle.getSnapshot().status))
+    h.fake.epoch = abandoned
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    const from = h.fake.requests.length
+    await invalidate(h)
+    await vi.advanceTimersByTimeAsync(DISCARD_PAUSE_MS - QUIET_MS - 1)
+    await settle()
+    expect(rowReads(h, from)).toBe(0)
+    await vi.advanceTimersByTimeAsync(1)
+    await settle()
+    expect(rowReads(h, from)).toBe(1)
+    h.fake.epoch = current
+    await vi.advanceTimersByTimeAsync(2 * DISCARD_PAUSE_MS - 1)
+    await settle()
+    expect(rowReads(h, from)).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await settle()
+    expect(rowReads(h, from)).toBe(2)
+    expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
+    expect(statuses).not.toContain("error")
+  })
+
+  // Сигнал не змінює складу й прокрутки показаного списку (ADR-0080).
+  it.each(["during refresh()", "without a load"] as const)(
+    "over a shown window %s it keeps the composition: one system re-read, the new row under the banner",
+    async (when) => {
+      const h = await open({ kind: "window", object: TASK })
+      const loading = when === "during refresh()"
+      const chains = new Set<number | undefined>()
+      h.handle.subscribe(() => chains.add(h.handle.getSnapshot().chain))
+      const started: string[] = []
+      h.inspect.watchAttempts((event) => {
+        if (event.phase === "started") started.push(event.site)
+      })
+      if (loading) {
+        h.fake.hold = (r) => isPage(r)
+        h.handle.refresh()
+      }
+      await settle()
+      h.fake.insert(TASK, taskValues(50))
+      await invalidate(h)
+      if (loading) {
+        expect(started).toEqual(["M5"])
+        h.fake.hold = undefined
+        const load = h.fake.take(isPage)
+        load.answer(load.issuedAt)
+        await settle()
+      }
+      const snap = h.handle.getSnapshot()
+      expect(started).toEqual(loading ? ["M5", "R13"] : ["R13"])
+      expect([...chains].filter((n) => n !== 1)).toEqual(loading ? [2] : [])
+      expect(keysIn(snap)).toEqual([key(1), key(2), key(3)])
+      expect(snap).toMatchObject({ status: "ready", hasNewRows: true })
+      expect(snap.staleComposition).toBeUndefined()
+    }
+  )
+
+  it("during the first load of a window the load repeats itself once and shows the new row in its place", async () => {
+    const h = await open(keysView(key(3)))
+    h.fake.hold = (r) => isPage(r)
+    const view = h.core.view({ kind: "window", object: TASK })
+    const started: string[] = []
+    h.inspect.watchAttempts((event) => {
+      if (event.phase === "started" && event.kind === "load")
+        started.push(event.site)
+    })
+    view.subscribe(() => {})
+    await settle()
+    h.fake.insert(TASK, taskValues(0))
+    await invalidate(h)
+    const load = h.fake.take(isPage)
+    h.fake.hold = undefined
+    const from = h.fake.log.length
+    load.answer(load.issuedAt)
+    await settle()
+    expect(started).toEqual(["M1", "M7"])
+    expect(h.fake.log.slice(from).filter(isPage)).toHaveLength(1)
+    expect(keysIn(view.getSnapshot())).toEqual([key(0), key(1), key(2), key(3)])
+    expect(view.getSnapshot()).toMatchObject({
+      status: "ready",
+      hasNewRows: false,
+    })
   })
 })
 

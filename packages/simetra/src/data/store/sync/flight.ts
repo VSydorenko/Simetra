@@ -200,7 +200,7 @@ export interface GateState {
 const DISCARD_DEFECTS: readonly (readonly [DefectFlag, readonly SiteCode[]])[] =
   [
     ["scheduler-reads-unavailable", ["R1", "R2"]],
-    ["receiver-reads-unavailable", ["K1", "K2", "R8", "R9"]],
+    ["receiver-reads-unavailable", ["K1", "K2", "R9"]],
   ]
 
 // Мутація «такт на прихованій вкладці» (`scheduler-fires-hidden`) відкриває

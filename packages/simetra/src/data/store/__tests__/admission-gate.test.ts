@@ -76,7 +76,6 @@ const SITES: Record<SiteCode, { cause: ReadCause; target: ReadTarget }> = {
   },
   R6: { cause: { reason: "interval" }, target: VIEW },
   R7: { cause: { reason: "user" }, target: VIEW },
-  R8: { cause: { reason: "signal" }, target: VIEW },
   R9: { cause: { reason: "signal" }, target: VIEW },
   R10: {
     cause: req({ reason: "requirement", requirement: "value-hidden" }),
@@ -321,7 +320,6 @@ const EFFECTIVE: Record<SiteCode, Record<JudgedCondition, Verdict>> = {
   R5: { closed: R, "stale-object": R, "discard-bound": P, "tab-hidden": P },
   R6: { closed: R, "stale-object": R, "discard-bound": P, "tab-hidden": D },
   R7: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
-  R8: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   R9: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": D },
   // R10 судить схований об'єкт, а не ціль: несумісного тримача відмовляє
   // пізня відмова (рішення архітекторки 25.11).
@@ -488,7 +486,7 @@ describe("discard-bound: the discard limit of the session", () => {
   // прапорець, що відкрив би межу всім, ловився б чужою перевіркою.
   it.each([
     ["scheduler-reads-unavailable", ["R1", "R2"]],
-    ["receiver-reads-unavailable", ["K1", "K2", "R8", "R9"]],
+    ["receiver-reads-unavailable", ["K1", "K2", "R9"]],
   ] as const)(
     "the defect %s admits only the codes of its path",
     (flag, own) => {
