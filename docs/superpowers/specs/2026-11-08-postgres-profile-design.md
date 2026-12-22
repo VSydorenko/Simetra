@@ -866,8 +866,9 @@ FileStore = {
 - Порт — T3; адаптер `fromS3Client(client, bucket)` читає клієнт S3
   структурно (`putObject`, `getObject`, `deleteObject`, `listObjectsV2`), без
   імпорту SDK (як `fromPgPool`, спека П4 Рт1). `put` сам рахує байти,
-  обриває потік понад `maxBytes` і буферизує тіло для `ContentLength`; стеля
-  T0 `STORAGE_MAX_BYTES` — 100 MiB.
+  обриває потік понад `maxBytes` і буферизує тіло для `ContentLength`. Межа
+  однієї спроби — ціле від 0 (лише порожнє тіло) до стелі T0
+  `STORAGE_MAX_BYTES` — 100 MiB.
 - T3 дає `runtime.checkUpload(session, { object, scope })` (крок 2:
   `{ maxBytes, mediaTypes, instance }` чи `null`), `runtime.attachFile(session, {
   object, scope, id, name, fields, size, contentType })` (крок 4; ім'я

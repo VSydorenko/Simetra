@@ -266,9 +266,7 @@ export async function handleFileUpload(request: Request): Promise<Response> {
         try {
           ;({ size } = await store.put(key, guarded.readable, {
             contentType,
-            // `put` приймає межу від 1: за заявленого 0 (порожній File) межа
-            // 1, а довше за заявлене тіло відсікає перевірка розміру нижче
-            maxBytes: Math.max(1, bound),
+            maxBytes: bound,
             instance: limits.instance,
           }))
         } catch (error) {
@@ -285,12 +283,6 @@ export async function handleFileUpload(request: Request): Promise<Response> {
             return routeRefusal(request, 413, "file-too-large")
           }
           throw error
-        }
-        // Правило Ф2 для будь-якого заявленого розміру: тіло довше за нього —
-        // 413 без байтів, навіть коли межа `put` (не менша за 1) його пропустила
-        if (size > bound) {
-          await removeBytes(store, key, request)
-          return routeRefusal(request, 413, "file-too-large")
         }
         // Сесію відкликали за час `put`: рядка під нею не створюємо. Збій
         // перевірки теж лишає байти без рядка, тож вони видаляються
