@@ -324,6 +324,19 @@ async function access(url: string, ids: Ids, container: string) {
               .sort()
               .join(" ")
       }
+      /** Число змінених рядків чи код відмови; зміну відкочено. */
+      const write = async (sql: string) => {
+        await client.query("SAVEPOINT write")
+        try {
+          await asRole(client, purpose, claims)
+          return (await client.query(sql)).rowCount
+        } catch (error) {
+          if (!(error instanceof pg.DatabaseError)) throw error
+          return error.code
+        } finally {
+          await client.query("ROLLBACK TO SAVEPOINT write")
+        }
+      }
       const insertable: string[] = []
       for (const doc of DOC_KEYS) {
         await client.query("SAVEPOINT item")
@@ -345,6 +358,18 @@ async function access(url: string, ids: Ids, container: string) {
         container: await keys(`SELECT id FROM ${container}`),
         items: await keys("SELECT doc_id AS id FROM public.items"),
         insertable: insertable.join(" "),
+        // Без `WHERE`: право читання рядків відмови не підмінить
+        containerWrites: [
+          await write(
+            `INSERT INTO ${container} (id, org_id) VALUES (gen_random_uuid(), '${ids.org1}')`
+          ),
+          await write(`UPDATE ${container} SET org_id = '${ids.org1}'`),
+          await write(`DELETE FROM ${container}`),
+        ],
+        itemWrites: [
+          await write(`UPDATE public.items SET doc_id = '${ids.edit}'`),
+          await write("DELETE FROM public.items"),
+        ],
         direct: [
           await keys("SELECT id FROM sets.f_read() AS id"),
           await keys("SELECT id FROM sets.f_edit() AS id"),
@@ -364,33 +389,39 @@ async function access(url: string, ids: Ids, container: string) {
 
 const HELD_DOCS = "edit foreign nokey unknown view"
 const REFUSED = ["42501", "42501"]
-const NOTHING = { container: "", items: "", insertable: "", direct: REFUSED }
+/** Чого не може жоден актор: писати в контейнер, міняти `items`, кликати функції. */
+const CLOSED = {
+  containerWrites: ["42501", ...REFUSED],
+  itemWrites: REFUSED,
+  direct: REFUSED,
+}
+const NOTHING = { container: "", items: "", insertable: "", ...CLOSED }
 const BEFORE = {
   member: {
     container: HELD_DOCS,
     items: HELD_DOCS,
     insertable: "edit",
-    direct: REFUSED,
+    ...CLOSED,
   },
   // Закріплення дослівних політик не звужує (#1132), до й після промоції
   pinned: {
     container: HELD_DOCS,
     items: HELD_DOCS,
     insertable: "edit",
-    direct: REFUSED,
+    ...CLOSED,
   },
   inactive: NOTHING,
   outsider: {
     container: "other",
     items: "other",
     insertable: "other",
-    direct: REFUSED,
+    ...CLOSED,
   },
   anonymous: {
     container: "42501",
     items: "42501",
     insertable: "",
-    direct: REFUSED,
+    ...CLOSED,
   },
 }
 
