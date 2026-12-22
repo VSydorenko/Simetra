@@ -2,6 +2,7 @@ import {
   CommandFailure,
   FILTER_OPERATORS,
   ORDER_BY_MAX,
+  attributeGroupable,
   compareRows,
   compileFilter,
   conditionLeaves,
@@ -161,8 +162,8 @@ function sortProblems(
   ]
 }
 
-// Правило групування (спека групування читання §5.1): реквізит каталогу, не
-// лінивий, з дозволеним `eq`. Ключ і версія реквізитами не є.
+// Правило групування — предикат T0, той самий, що в читання: оголошене
+// групування не може розійтися з тим, що прийме сервер.
 function groupProblems(
   object: SourceObject,
   fields: FieldInfo,
@@ -170,14 +171,7 @@ function groupProblems(
   pointer: string
 ): Diagnostic[] {
   const field = fieldOf(fields, name)
-  const { attribute } = field
-  if (
-    attribute !== undefined &&
-    attribute.load !== "lazy" &&
-    filterOperatorAllowed(attribute, "eq")
-  ) {
-    return []
-  }
+  if (attributeGroupable(field.attribute)) return []
   return [
     diagnostic("interface.group-field", object.file, pointer, {
       kind: object.kind,
