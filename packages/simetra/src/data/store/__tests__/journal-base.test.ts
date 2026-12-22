@@ -173,6 +173,16 @@ describe("the facts both families of journal judges share", () => {
       expect(base(narrow, "notes")).toEqual(["y"])
     })
 
+    it("an edit the user cancelled before its run leaves by the user: it hands nothing over", () => {
+      const { facts, join, refuse, base } = world()
+      const a = join(title("b"), title("a"), "pending")
+      const c = join(title("c"), title("b"))
+      facts.acted(a)
+      refuse(a, "settled")
+      expect(base(c)).toEqual(["b"])
+      expect(facts.leftFor(a)).toBe(false)
+    })
+
     it("stays the caller's: partial cover, another value, unknown, erased, a started edit", () => {
       const from = (
         older: Values,
