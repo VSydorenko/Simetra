@@ -283,7 +283,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           schemas: "app, reports",
           "project-name": "Shop",
           "attribute-case": "snake_case",
-          "database-provider": "supabase",
+          "database-provider": "postgres",
         },
         noStdin
       )
@@ -293,7 +293,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         project: {
           name: "Shop",
           attributeCase: "snake_case",
-          database: { provider: "supabase" },
+          database: { provider: "postgres" },
         },
       },
       dirs: ["meta"],

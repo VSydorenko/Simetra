@@ -199,7 +199,9 @@ describe("apply with an unknown outcome", TOOL_PIPELINE, () => {
     > => ({
       recordHash: await promotionRecordHash(RECORD),
       record: RECORD,
-      permissionItems: [{ token: "access:app.party", summary: ["anon"] }],
+      permissionItems: [
+        { token: "access:app.party", summary: ["simetra_anon"] },
+      ],
       preservation: [
         {
           before: { schema: "app", table: "t" },
@@ -353,7 +355,7 @@ describe("apply with a separate shadow server on the postgres profile", () => {
     "refuses before any database access (rehearse: %s)",
     async (rehearse) => {
       const dir = await project()
-      const { file, artifact } = await writePlan(dir, null, "postgres")
+      const { file, artifact } = await writePlan(dir)
       const url = "postgres://u:p@db.example.test:5432/app"
       const r = await invoke(
         toolByName("apply")!,

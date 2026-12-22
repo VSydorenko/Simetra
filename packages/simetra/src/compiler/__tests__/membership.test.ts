@@ -154,33 +154,29 @@ describe("membership", () => {
     )
   })
 
-  it("generated membership functions revoke PUBLIC and anon and grant authenticated, service_role and the command role", async () => {
+  it("generated membership functions revoke PUBLIC and simetra_anon and grant simetra_user and the command role", async () => {
     const model = await compileOk(files())
     // Гранти самого членства: платформний шар «Користувачів» має власні.
     const grants = model.sqlUnits
       .filter((u) => u.class === "grant" && u.generator === "membership")
       .map((u) => u.sql)
-    // `PUBLIC` — дефолт Postgres, `anon` — типові привілеї схеми
-    // провайдера: `REVOKE … FROM PUBLIC` їх не знімає. Сервісна роль виконує
-    // функції й отримує порожній результат замість помилки доступу.
+    // `PUBLIC` — дефолт Postgres; `simetra_anon` могла дістати `EXECUTE`
+    // типовими привілеями бази: `REVOKE … FROM PUBLIC` його не знімає.
     // Обгортка `rights_scope_set` — теж цього генератора в кожному проєкті з
     // видами скоупу (спека прав §5.2), тож її гранти тут же.
     expect(grants.sort()).toEqual([
-      "GRANT EXECUTE ON FUNCTION app.org_member_member_scopes() TO authenticated;",
-      "GRANT EXECUTE ON FUNCTION app.org_member_member_scopes() TO service_role;",
       `GRANT EXECUTE ON FUNCTION app.org_member_member_scopes() TO ${PLATFORM_ROLES.command};`,
-      "GRANT EXECUTE ON FUNCTION app.org_member_my_member(uuid) TO authenticated;",
-      "GRANT EXECUTE ON FUNCTION app.org_member_my_member(uuid) TO service_role;",
+      "GRANT EXECUTE ON FUNCTION app.org_member_member_scopes() TO simetra_user;",
       `GRANT EXECUTE ON FUNCTION app.org_member_my_member(uuid) TO ${PLATFORM_ROLES.command};`,
-      "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO authenticated;",
-      "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO service_role;",
+      "GRANT EXECUTE ON FUNCTION app.org_member_my_member(uuid) TO simetra_user;",
       `GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO ${PLATFORM_ROLES.command};`,
+      "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO simetra_user;",
       "REVOKE EXECUTE ON FUNCTION app.org_member_member_scopes() FROM PUBLIC;",
-      "REVOKE EXECUTE ON FUNCTION app.org_member_member_scopes() FROM anon;",
+      "REVOKE EXECUTE ON FUNCTION app.org_member_member_scopes() FROM simetra_anon;",
       "REVOKE EXECUTE ON FUNCTION app.org_member_my_member(uuid) FROM PUBLIC;",
-      "REVOKE EXECUTE ON FUNCTION app.org_member_my_member(uuid) FROM anon;",
+      "REVOKE EXECUTE ON FUNCTION app.org_member_my_member(uuid) FROM simetra_anon;",
       "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM PUBLIC;",
-      "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM anon;",
+      "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM simetra_anon;",
     ])
     // REVOKE раніше за GRANT, функція — раніше за обидва, таблиця — раніше за функцію.
     const order = model.creationOrder.map((n) =>
@@ -534,11 +530,10 @@ describe("scope pin in the tenant boundary (Р-F1-3, Р-F1-4)", () => {
       [
         [VERBATIM_SET, "membership", undefined],
         ...[
-          "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO authenticated;",
-          "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO service_role;",
           `GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO ${PLATFORM_ROLES.command};`,
+          "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO simetra_user;",
           "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM PUBLIC;",
-          "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM anon;",
+          "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM simetra_anon;",
         ].map((sql) => [
           model.sqlUnits.find((u) => u.sql === sql)?.identity,
           "membership",
@@ -572,7 +567,7 @@ describe("scope pin in the tenant boundary (Р-F1-3, Р-F1-4)", () => {
       model.sqlUnits.find((u) => u.identity.includes("organization_scope_read"))
         ?.sql
     ).toBe(
-      `CREATE POLICY organization_scope_read ON app.organization AS RESTRICTIVE FOR SELECT TO authenticated, ${PLATFORM_ROLES.command} USING (id = ANY (ARRAY(SELECT ${set})));`
+      `CREATE POLICY organization_scope_read ON app.organization AS RESTRICTIVE FOR SELECT TO ${PLATFORM_ROLES.command}, simetra_user USING (id = ANY (ARRAY(SELECT ${set})));`
     )
     // Функцію проєкту кличе лише обгортка: інакше закріплення обійшли б.
     expect(
@@ -623,11 +618,10 @@ describe("scope pin in the tenant boundary (Р-F1-3, Р-F1-4)", () => {
           undefined,
         ],
         ...[
-          "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO authenticated;",
-          "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO service_role;",
           `GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO ${PLATFORM_ROLES.command};`,
+          "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO simetra_user;",
           "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM PUBLIC;",
-          "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM anon;",
+          "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM simetra_anon;",
         ].map((sql) => [sql, "membership", undefined]),
       ].sort(bySql)
     )

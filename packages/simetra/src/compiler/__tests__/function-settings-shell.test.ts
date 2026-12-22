@@ -223,7 +223,7 @@ describe("sql.function-settings-shell", () => {
           "ALTER FUNCTION public.plain() SECURITY DEFINER;\n" +
           // Без цього definer-функцію виконувала б роль API, і її відмовила б
           // перевірка викликача (платформна спека §6.7).
-          "REVOKE EXECUTE ON FUNCTION public.plain() FROM PUBLIC, authenticated, anon;",
+          "REVOKE EXECUTE ON FUNCTION public.plain() FROM PUBLIC, simetra_user, simetra_anon;",
       })
     )
   })

@@ -52,7 +52,7 @@ const FAMILIES: readonly PlatformTriggerFamily[] = [
 
 // Тригери застосунку (генератор `subscription`) реєстр платформи не описує
 // свідомо: вони належать застосунку. Тригери шару платформи (`platformLayer`)
-// стоять на `auth.users`, якої немає в `physical.tables`, тож сюди не потрапляють.
+// стоять на `better_auth.user`, якої немає в `physical.tables`, тож сюди не потрапляють.
 const APPLICATION_GENERATORS: ReadonlySet<string> = new Set(["subscription"])
 
 let models: CompiledModel[]

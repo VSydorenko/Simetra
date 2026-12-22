@@ -251,7 +251,7 @@ describe("buildPlan", () => {
           code: "plan.identity-table-missing",
           params: {
             table: expect.stringContaining(
-              PROVIDER_IDENTITY_SOURCES.supabase.table.name
+              PROVIDER_IDENTITY_SOURCES.postgres.table.name
             ),
             reason: "table",
           },
@@ -466,25 +466,17 @@ describe("buildPlan", () => {
     })
   })
 
-  it.each([
-    { server: "target", promotions: false },
-    { server: "shadow", promotions: false },
-    { server: "target", promotions: true },
-  ])(
-    "refuses a plan when the command role is missing on the $server server (promotion: $promotions)",
-    async ({ server, promotions }) => {
+  it.each([{ promotions: false }, { promotions: true }])(
+    "refuses a plan when the command role is missing on the target server (promotion: $promotions)",
+    async ({ promotions }) => {
       const compiled = await compile(
         metaFiles({
           "project.meta.json": project(),
           "catalogs/Party/Party.meta.json": catalog("Party"),
         })
       )
-      const urls = {
-        target: "postgres://target",
-        shadow: "postgres://shadow",
-      }
-      // Свіжа ціль Postgres 17; роль команд є лише на іншому сервері, а
-      // група споживача сигналів — на обох: відмова — лише за роллю команд
+      // Свіжа ціль Postgres 17 без ролі команд, але з групою споживача
+      // сигналів: відмова — лише за роллю команд
       const role = (name: string) => ({
         name,
         attributes: {},
@@ -494,7 +486,7 @@ describe("buildPlan", () => {
       })
       const reader: ApplyDatabase = {
         statement: () => Promise.reject(new Error("no statement expected")),
-        transaction: (db, _end, fn) =>
+        transaction: (_db, _end, fn) =>
           fn({
             query: async <R extends Record<string, unknown>>(
               sql: string,
@@ -505,12 +497,7 @@ describe("buildPlan", () => {
                 : sql.includes("AS bypassrls")
                   ? [{ bypassrls: true, superuser: false }]
                   : sql.includes("pg_auth_members")
-                    ? [
-                        ...(db.url !== urls[server as "target" | "shadow"]
-                          ? [role(PLATFORM_ROLES.command)]
-                          : []),
-                        role(PLATFORM_ROLES.signalConsumer),
-                      ]
+                    ? [role(PLATFORM_ROLES.signalConsumer)]
                     : sql.includes("rolname AS name")
                       ? ((params?.[0] ?? []) as string[]).map((name) => ({
                           name,
@@ -538,7 +525,7 @@ describe("buildPlan", () => {
         engine,
         { reader, scratch },
         compiled.model!,
-        { target: { url: urls.target }, shadowBase: { url: urls.shadow } },
+        { target: { url: "postgres://target" } },
         records
       )
       expect(outcome).toMatchObject({
@@ -546,7 +533,7 @@ describe("buildPlan", () => {
         diagnostics: [
           {
             code: "plan.platform-role-missing",
-            params: { role: PLATFORM_ROLES.command, server },
+            params: { role: PLATFORM_ROLES.command, server: "target" },
           },
         ],
       })
@@ -805,9 +792,10 @@ describe("buildPlan: identity trigger lock", () => {
   it.each(CASES)(
     "lets the supabase profile pass a $reason provision trigger ($case)",
     async ({ promotion, reason }) => {
+      const domain = onProvider("supabase")
       const { before, desired, records } = promotion
-        ? await promotedTag()
-        : await samePolicyDomain()
+        ? await promotedTag(domain)
+        : await samePolicyDomain(domain)
       const target = await fakeTarget(before, { notCopies: [] })
       // Гейт пропускає: план іде до сліду, де фейк його зупиняє
       await expect(

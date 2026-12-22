@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { compile, localize } from "simetra/compiler"
-import { PROVIDER_IDENTITY_SOURCES, type DatabaseProvider } from "simetra/model"
+import { PROVIDER_IDENTITY_SOURCES } from "simetra/model"
 import {
   catalog,
   expectClean,
@@ -78,10 +78,10 @@ describe("identityTableRefusal", () => {
 })
 
 describe("hasIdentityTriggers", () => {
-  async function unitsOf(provider: DatabaseProvider, users: boolean) {
+  async function unitsOf(users: boolean) {
     const compiled = await compile(
       metaFiles({
-        "project.meta.json": project({ database: { provider } }),
+        "project.meta.json": project(),
         ...(users
           ? {
               "catalogs/Users/Users.meta.json": catalog("Users", {
@@ -96,18 +96,11 @@ describe("hasIdentityTriggers", () => {
     return compiled.model!.sqlUnits
   }
 
-  it.each<DatabaseProvider>(["postgres", "supabase"])(
-    "sees the provision triggers of a model with Users (%s)",
-    async (provider) => {
-      const table = PROVIDER_IDENTITY_SOURCES[provider].table
-      expect(hasIdentityTriggers(await unitsOf(provider, true), table)).toBe(
-        true
-      )
-      expect(hasIdentityTriggers(await unitsOf(provider, false), table)).toBe(
-        false
-      )
-    }
-  )
+  it("sees the provision triggers of a model with Users", async () => {
+    const table = PROVIDER_IDENTITY_SOURCES.postgres.table
+    expect(hasIdentityTriggers(await unitsOf(true), table)).toBe(true)
+    expect(hasIdentityTriggers(await unitsOf(false), table)).toBe(false)
+  })
 
   // Ім'я таблиці джерела у верхньому регістрі стоїть в
   // ідентичності тригера в лапках — тригер знаходиться за іменем каталогу, а
@@ -117,14 +110,14 @@ describe("hasIdentityTriggers", () => {
       {
         class: "trigger" as const,
         generator: "platformLayer" as const,
-        identity: 'trigger:auth."Users".users_provision',
+        identity: 'trigger:better_auth."Users".users_provision',
       },
     ]
-    expect(hasIdentityTriggers(units, { schema: "auth", name: "Users" })).toBe(
-      true
-    )
-    expect(hasIdentityTriggers(units, { schema: "auth", name: "users" })).toBe(
-      false
-    )
+    expect(
+      hasIdentityTriggers(units, { schema: "better_auth", name: "Users" })
+    ).toBe(true)
+    expect(
+      hasIdentityTriggers(units, { schema: "better_auth", name: "users" })
+    ).toBe(false)
   })
 })

@@ -25,7 +25,6 @@ import {
   acceptDebt,
   attribute,
   catalog,
-  isRichTextEmptinessUnit,
   metaFiles,
   project,
   uuid,
@@ -152,19 +151,18 @@ const sources = (
 })
 
 describe("buildFunctionExecuteUnits", () => {
-  it("a declared set function revokes PUBLIC and anon and grants authenticated, service_role and the command role", () => {
+  it("a declared set function revokes PUBLIC and simetra_anon and grants simetra_user and the command role", () => {
     const units = buildFunctionExecuteUnits(
       sources([{ schema: "public", name: "my_orgs" }], []),
-      "supabase",
+      "postgres",
       "app",
       parse
     )
     expect(units.map((u) => u.sql).sort()).toEqual(
       [
         "REVOKE EXECUTE ON FUNCTION public.my_orgs() FROM PUBLIC;",
-        "REVOKE EXECUTE ON FUNCTION public.my_orgs() FROM anon;",
-        "GRANT EXECUTE ON FUNCTION public.my_orgs() TO authenticated;",
-        "GRANT EXECUTE ON FUNCTION public.my_orgs() TO service_role;",
+        "REVOKE EXECUTE ON FUNCTION public.my_orgs() FROM simetra_anon;",
+        "GRANT EXECUTE ON FUNCTION public.my_orgs() TO simetra_user;",
         `GRANT EXECUTE ON FUNCTION public.my_orgs() TO ${PLATFORM_ROLES.command};`,
       ].sort()
     )
@@ -179,7 +177,7 @@ describe("buildFunctionExecuteUnits", () => {
   it("a declared set function is executable by the command role", () => {
     const sql = buildFunctionExecuteUnits(
       sources([{ schema: "public", name: "my_orgs" }], []),
-      "supabase",
+      "postgres",
       "app",
       parse
     ).map((u) => u.sql)
@@ -201,7 +199,7 @@ describe("buildFunctionExecuteUnits", () => {
     ).toEqual(
       buildFunctionExecuteUnits(
         sources([{ schema: "public", name: "my_orgs" }], []),
-        "supabase",
+        "postgres",
         "TestApp",
         parse
       )
@@ -222,16 +220,15 @@ describe("buildFunctionExecuteUnits", () => {
   it("a subscription handler is revoked from PUBLIC and every API role", () => {
     const units = buildFunctionExecuteUnits(
       sources([], [{ schema: "public", name: "stamp" }]),
-      "supabase",
+      "postgres",
       "app",
       parse
     )
     expect(units.map((u) => u.sql).sort()).toEqual(
       [
         "REVOKE EXECUTE ON FUNCTION public.stamp() FROM PUBLIC;",
-        "REVOKE EXECUTE ON FUNCTION public.stamp() FROM anon;",
-        "REVOKE EXECUTE ON FUNCTION public.stamp() FROM authenticated;",
-        "REVOKE EXECUTE ON FUNCTION public.stamp() FROM service_role;",
+        "REVOKE EXECUTE ON FUNCTION public.stamp() FROM simetra_anon;",
+        "REVOKE EXECUTE ON FUNCTION public.stamp() FROM simetra_user;",
       ].sort()
     )
   })
@@ -257,7 +254,7 @@ describe("buildFunctionExecuteUnits", () => {
     const units = model.sqlUnits.filter(
       (u) => u.generator === "functionExecute"
     )
-    expect(units).toHaveLength(4)
+    expect(units).toHaveLength(3)
     expect(units.every((u) => u.sql.startsWith("REVOKE"))).toBe(true)
   })
 })
@@ -266,7 +263,7 @@ describe("sql.generated-grant", () => {
   it("a verbatim grant on a declared set function is an error", async () => {
     const diagnostics = await grantDiagnostics(
       scopeEntries(),
-      "GRANT EXECUTE ON FUNCTION public.my_orgs() TO anon;"
+      "GRANT EXECUTE ON FUNCTION public.my_orgs() TO simetra_anon;"
     )
     expect(diagnostics).toHaveLength(1)
     expect(diagnostics[0]).toMatchObject({
@@ -274,7 +271,7 @@ describe("sql.generated-grant", () => {
       severity: "error",
       file: GRANTS_FILE,
       params: {
-        identity: "grant:grant:function:public.my_orgs():anon:execute",
+        identity: "grant:grant:function:public.my_orgs():simetra_anon:execute",
         line: 1,
         object: "public.my_orgs()",
       },
@@ -284,7 +281,7 @@ describe("sql.generated-grant", () => {
   it("a grant on another overload of the same name is not", async () => {
     const diagnostics = await grantDiagnostics(
       scopeEntries(),
-      "GRANT EXECUTE ON FUNCTION public.my_orgs(text) TO anon;"
+      "GRANT EXECUTE ON FUNCTION public.my_orgs(text) TO simetra_anon;"
     )
     expect(diagnostics.filter((d) => d.code === "sql.generated-grant")).toEqual(
       []
@@ -327,7 +324,7 @@ describe("sql.generated-grant", () => {
     // Postgres резолвить `ON FUNCTION f` у єдину функцію з цим ім'ям.
     const diagnostics = await grantDiagnostics(
       scopeEntries(),
-      "GRANT EXECUTE ON FUNCTION public.my_orgs TO anon;"
+      "GRANT EXECUTE ON FUNCTION public.my_orgs TO simetra_anon;"
     )
     expect(diagnostics.map((d) => [d.code, d.params?.object])).toEqual([
       ["sql.generated-grant", "public.my_orgs"],
@@ -337,7 +334,7 @@ describe("sql.generated-grant", () => {
   it("a grant without an argument list on another name is fine", async () => {
     const diagnostics = await grantDiagnostics(
       scopeEntries(),
-      "GRANT EXECUTE ON FUNCTION public.my_orgs_x TO anon;"
+      "GRANT EXECUTE ON FUNCTION public.my_orgs_x TO simetra_anon;"
     )
     expectClean({ diagnostics }, { allow: ["rights.scope-kind-unread"] })
   })
@@ -345,7 +342,7 @@ describe("sql.generated-grant", () => {
   it("a statement on a platform and another function names only the platform one", async () => {
     const diagnostics = await grantDiagnostics(
       scopeEntries(),
-      "GRANT EXECUTE ON FUNCTION public.my_orgs(), public.other() TO anon;"
+      "GRANT EXECUTE ON FUNCTION public.my_orgs(), public.other() TO simetra_anon;"
     )
     expect(diagnostics.map((d) => [d.code, d.params?.object])).toEqual([
       ["sql.generated-grant", "public.my_orgs()"],
@@ -355,7 +352,7 @@ describe("sql.generated-grant", () => {
   it("a verbatim grant on another function is fine", async () => {
     const diagnostics = await grantDiagnostics(
       scopeEntries(),
-      "GRANT EXECUTE ON FUNCTION public.other() TO anon;"
+      "GRANT EXECUTE ON FUNCTION public.other() TO simetra_anon;"
     )
     expectClean({ diagnostics }, { allow: ["rights.scope-kind-unread"] })
   })
@@ -382,14 +379,11 @@ const functionsFile = (
 const ITEM_FILE = "catalogs/Item/Item.meta.json"
 const ITEM_MODULE = "catalogs/Item/Item.sql"
 
-/** Компіляція `entries` на `provider` з прийнятим боргом; результат цілий. */
-async function compiledOn(
-  entries: Record<string, unknown>,
-  provider: "supabase" | "postgres" = "supabase"
-) {
+/** Компіляція `entries` з прийнятим боргом; результат цілий. */
+async function compiledOn(entries: Record<string, unknown>) {
   const files = await acceptDebt(
     metaFiles({
-      "project.meta.json": project({ database: { provider } }),
+      "project.meta.json": project(),
       [ITEM_FILE]: catalog("Item", { scope: "none" }),
       ...entries,
     })
@@ -398,11 +392,8 @@ async function compiledOn(
   return result
 }
 
-async function executeSql(
-  entries: Record<string, unknown>,
-  provider: "supabase" | "postgres" = "supabase"
-) {
-  const result = await compiledOn(entries, provider)
+async function executeSql(entries: Record<string, unknown>) {
+  const result = await compiledOn(entries)
   expectClean(result)
   return result
     .model!.sqlUnits.filter((u) => u.generator === "functionExecute")
@@ -413,17 +404,6 @@ async function executeSql(
 describe("EXECUTE of declared, dimension and module functions", () => {
   it.each([
     {
-      provider: "supabase" as const,
-      callers: ["user"],
-      expected: [
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM anon;",
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM service_role;",
-        "GRANT EXECUTE ON FUNCTION public.f() TO authenticated;",
-      ],
-    },
-    {
-      provider: "postgres" as const,
       callers: ["user"],
       expected: [
         "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
@@ -432,19 +412,7 @@ describe("EXECUTE of declared, dimension and module functions", () => {
       ],
     },
     {
-      provider: "supabase" as const,
-      callers: ["anonymous", "service", "command"],
-      expected: [
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM authenticated;",
-        "GRANT EXECUTE ON FUNCTION public.f() TO anon;",
-        "GRANT EXECUTE ON FUNCTION public.f() TO service_role;",
-        `GRANT EXECUTE ON FUNCTION public.f() TO ${PLATFORM_ROLES.command};`,
-      ],
-    },
-    {
       // Сервісної ролі профіль `postgres` не має: призначення пропускається.
-      provider: "postgres" as const,
       callers: ["anonymous", "service", "command"],
       expected: [
         "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
@@ -454,63 +422,44 @@ describe("EXECUTE of declared, dimension and module functions", () => {
       ],
     },
     {
-      provider: "supabase" as const,
       callers: [],
       expected: [
         "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM anon;",
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM authenticated;",
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM service_role;",
+        "REVOKE EXECUTE ON FUNCTION public.f() FROM simetra_anon;",
+        "REVOKE EXECUTE ON FUNCTION public.f() FROM simetra_user;",
       ],
     },
   ])(
-    "a declared function with callers $callers on $provider",
-    async ({ provider, callers, expected }) => {
+    "a declared function with callers $callers",
+    async ({ callers, expected }) => {
       expect(
-        await executeSql(
-          {
-            "sql/public/fns.sql": closedFn("public.f"),
-            "sql/public/fns.functions.json": functionsFile({
-              function: { name: "f" },
-              callers,
-            }),
-          },
-          provider
-        )
+        await executeSql({
+          "sql/public/fns.sql": closedFn("public.f"),
+          "sql/public/fns.functions.json": functionsFile({
+            function: { name: "f" },
+            callers,
+          }),
+        })
       ).toEqual(expected.sort())
     }
   )
 
-  it.each(["supabase", "postgres"] as const)(
-    "a declared definer function with callers service is revoked from PUBLIC and every other API role on %s",
-    async (provider) => {
-      const sql = await executeSql(
-        {
-          "sql/public/fns.sql": closedFn("public.svc", "", true),
-          "sql/public/fns.functions.json": functionsFile({
-            function: { name: "svc" },
-            callers: ["service"],
-          }),
-        },
-        provider
-      )
-      expect(sql).toEqual(
-        (provider === "supabase"
-          ? [
-              "REVOKE EXECUTE ON FUNCTION public.svc() FROM PUBLIC;",
-              "REVOKE EXECUTE ON FUNCTION public.svc() FROM anon;",
-              "REVOKE EXECUTE ON FUNCTION public.svc() FROM authenticated;",
-              "GRANT EXECUTE ON FUNCTION public.svc() TO service_role;",
-            ]
-          : [
-              "REVOKE EXECUTE ON FUNCTION public.svc() FROM PUBLIC;",
-              "REVOKE EXECUTE ON FUNCTION public.svc() FROM simetra_anon;",
-              "REVOKE EXECUTE ON FUNCTION public.svc() FROM simetra_user;",
-            ]
-        ).sort()
-      )
-    }
-  )
+  it("a declared definer function with callers service is revoked from PUBLIC and every other API role", async () => {
+    const sql = await executeSql({
+      "sql/public/fns.sql": closedFn("public.svc", "", true),
+      "sql/public/fns.functions.json": functionsFile({
+        function: { name: "svc" },
+        callers: ["service"],
+      }),
+    })
+    expect(sql).toEqual(
+      [
+        "REVOKE EXECUTE ON FUNCTION public.svc() FROM PUBLIC;",
+        "REVOKE EXECUTE ON FUNCTION public.svc() FROM simetra_anon;",
+        "REVOKE EXECUTE ON FUNCTION public.svc() FROM simetra_user;",
+      ].sort()
+    )
+  })
 
   it("a declared function signature carries its argument types", async () => {
     expect(
@@ -522,7 +471,7 @@ describe("EXECUTE of declared, dimension and module functions", () => {
         }),
       })
     ).toContain(
-      "GRANT EXECUTE ON FUNCTION public.f(uuid, text[]) TO authenticated;"
+      "GRANT EXECUTE ON FUNCTION public.f(uuid, text[]) TO simetra_user;"
     )
   })
 
@@ -542,7 +491,7 @@ describe("EXECUTE of declared, dimension and module functions", () => {
         .sort()
     ).toEqual(
       [
-        "GRANT USAGE ON SCHEMA app TO authenticated;",
+        "GRANT USAGE ON SCHEMA app TO simetra_user;",
         `GRANT USAGE ON SCHEMA app TO ${PLATFORM_ROLES.command};`,
       ].sort()
     )
@@ -556,25 +505,21 @@ describe("EXECUTE of declared, dimension and module functions", () => {
     ).toEqual(
       [
         "REVOKE EXECUTE ON FUNCTION public.item_total(uuid) FROM PUBLIC;",
-        "REVOKE EXECUTE ON FUNCTION public.item_total(uuid) FROM anon;",
-        "REVOKE EXECUTE ON FUNCTION public.item_total(uuid) FROM authenticated;",
-        "REVOKE EXECUTE ON FUNCTION public.item_total(uuid) FROM service_role;",
+        "REVOKE EXECUTE ON FUNCTION public.item_total(uuid) FROM simetra_anon;",
+        "REVOKE EXECUTE ON FUNCTION public.item_total(uuid) FROM simetra_user;",
       ].sort()
     )
   })
 
   it("a declared module function gets its callers' grants", async () => {
     expect(
-      await executeSql(
-        {
-          [ITEM_MODULE]: closedFn("public.item_total", "p_id uuid"),
-          "catalogs/Item/Item.functions.json": functionsFile({
-            function: { name: "item_total" },
-            callers: ["user"],
-          }),
-        },
-        "postgres"
-      )
+      await executeSql({
+        [ITEM_MODULE]: closedFn("public.item_total", "p_id uuid"),
+        "catalogs/Item/Item.functions.json": functionsFile({
+          function: { name: "item_total" },
+          callers: ["user"],
+        }),
+      })
     ).toEqual(
       [
         "REVOKE EXECUTE ON FUNCTION public.item_total(uuid) FROM PUBLIC;",
@@ -599,9 +544,8 @@ describe("EXECUTE of declared, dimension and module functions", () => {
     ).toEqual(
       [
         "REVOKE EXECUTE ON FUNCTION public.region_ids() FROM PUBLIC;",
-        "REVOKE EXECUTE ON FUNCTION public.region_ids() FROM anon;",
-        "REVOKE EXECUTE ON FUNCTION public.region_ids() FROM authenticated;",
-        "REVOKE EXECUTE ON FUNCTION public.region_ids() FROM service_role;",
+        "REVOKE EXECUTE ON FUNCTION public.region_ids() FROM simetra_anon;",
+        "REVOKE EXECUTE ON FUNCTION public.region_ids() FROM simetra_user;",
       ].sort()
     )
   })
@@ -625,7 +569,7 @@ describe("sql.generated-grant on declared, dimension and module functions", () =
     }),
   }
 
-  it.each(["anon", PLATFORM_ROLES.command])(
+  it.each(["simetra_anon", PLATFORM_ROLES.command])(
     "a verbatim grant to %s on a declared definer function with callers service",
     async (role) => {
       expect(
@@ -641,7 +585,7 @@ describe("sql.generated-grant on declared, dimension and module functions", () =
     expect(
       await generatedGrants(
         service,
-        "REVOKE EXECUTE ON FUNCTION public.svc() FROM service_role;"
+        "REVOKE EXECUTE ON FUNCTION public.svc() FROM simetra_user;"
       )
     ).toEqual([["sql.generated-grant", "public.svc()"]])
   })
@@ -650,7 +594,7 @@ describe("sql.generated-grant on declared, dimension and module functions", () =
     expect(
       await generatedGrants(
         { [ITEM_MODULE]: closedFn("public.item_total", "p_id uuid") },
-        "GRANT EXECUTE ON FUNCTION public.item_total(uuid) TO authenticated;"
+        "GRANT EXECUTE ON FUNCTION public.item_total(uuid) TO simetra_user;"
       )
     ).toEqual([["sql.generated-grant", "public.item_total(uuid)"]])
   })
@@ -660,7 +604,7 @@ describe("sql.generated-grant on declared, dimension and module functions", () =
       {
         "sql/public/region.sql": DIMENSION_SQL,
         [GRANTS_FILE]:
-          "GRANT EXECUTE ON FUNCTION public.region_ids() TO authenticated;",
+          "GRANT EXECUTE ON FUNCTION public.region_ids() TO simetra_user;",
       },
       [dimensionFunction()]
     )
@@ -676,22 +620,19 @@ describe("EXECUTE of functions with quoted identifier parts", () => {
   // Підпис гранту — ключ ідентичності, де кожна частина імені за `quoteIdent`
   // (спека П2 §3): межа лапкованого ідентифікатора, регістр і `.`, `,`, `"` у ньому
   // доходять до `REVOKE`/`GRANT` як є, тож грант влучає рівно в цю функцію.
-  /** Гранти задекларованої `fn` з файлу `file` на профілі `postgres`. */
+  /** Гранти задекларованої `fn` з файлу `file`. */
   const declaredGrants = (
     sql: string,
     fn: { schema?: string; name: string },
     file = "sql/public/fns.sql"
   ) =>
-    executeSql(
-      {
-        [file]: sql,
-        [file.replace(".sql", ".functions.json")]: functionsFile({
-          function: fn,
-          callers: ["user"],
-        }),
-      },
-      "postgres"
-    )
+    executeSql({
+      [file]: sql,
+      [file.replace(".sql", ".functions.json")]: functionsFile({
+        function: fn,
+        callers: ["user"],
+      }),
+    })
   const grantsOn = (signature: string) =>
     [
       `REVOKE EXECUTE ON FUNCTION ${signature} FROM PUBLIC;`,
@@ -754,10 +695,9 @@ describe("EXECUTE of functions with quoted identifier parts", () => {
 
   it("an undeclared module function with such an argument type is revoked too", async () => {
     expect(
-      await executeSql(
-        { [ITEM_MODULE]: closedFn("public.g", 'a app."Code.Type"') },
-        "postgres"
-      )
+      await executeSql({
+        [ITEM_MODULE]: closedFn("public.g", 'a app."Code.Type"'),
+      })
     ).toEqual(
       [
         'REVOKE EXECUTE ON FUNCTION public.g(app."Code.Type") FROM PUBLIC;',
@@ -820,9 +760,8 @@ describe("EXECUTE of functions with quoted identifier parts", () => {
     ).toEqual(
       [
         'REVOKE EXECUTE ON FUNCTION public.f("numeric"[], "char", "varchar") FROM PUBLIC;',
-        'REVOKE EXECUTE ON FUNCTION public.f("numeric"[], "char", "varchar") FROM anon;',
-        'REVOKE EXECUTE ON FUNCTION public.f("numeric"[], "char", "varchar") FROM service_role;',
-        'GRANT EXECUTE ON FUNCTION public.f("numeric"[], "char", "varchar") TO authenticated;',
+        'REVOKE EXECUTE ON FUNCTION public.f("numeric"[], "char", "varchar") FROM simetra_anon;',
+        'GRANT EXECUTE ON FUNCTION public.f("numeric"[], "char", "varchar") TO simetra_user;',
       ].sort()
     )
   })
@@ -860,7 +799,7 @@ describe("sql.generated-grant and a foreign function with the same unquoted text
     async ({ sql, fn, grant }) => {
       const files = await acceptDebt(
         metaFiles({
-          "project.meta.json": project({ database: { provider: "postgres" } }),
+          "project.meta.json": project(),
           [ITEM_FILE]: catalog("Item", { scope: "none" }),
           "sql/public/fns.sql": sql,
           "sql/public/fns.functions.json": functionsFile({
@@ -999,9 +938,8 @@ describe("EXECUTE of a policy function", () => {
     ).toEqual(
       [
         "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM anon;",
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM service_role;",
-        "GRANT EXECUTE ON FUNCTION public.f() TO authenticated;",
+        "REVOKE EXECUTE ON FUNCTION public.f() FROM simetra_anon;",
+        "GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;",
       ].sort()
     )
   })
@@ -1010,29 +948,29 @@ describe("EXECUTE of a policy function", () => {
     expect(
       await policyGrants(
         POLICY_FUNCTION() +
-          READ_POLICY("authenticated, service_role") +
+          READ_POLICY("simetra_user, simetra_command") +
           DOCS_GRANT() +
-          DOCS_GRANT("service_role"),
-        POLICY_DEBT(["docs_read"], ["authenticated", "service_role"])
+          DOCS_GRANT("simetra_command"),
+        POLICY_DEBT(["docs_read"], ["simetra_user", "simetra_command"])
       )
     ).toEqual(
       [
         "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM anon;",
-        "GRANT EXECUTE ON FUNCTION public.f() TO authenticated;",
-        "GRANT EXECUTE ON FUNCTION public.f() TO service_role;",
+        "REVOKE EXECUTE ON FUNCTION public.f() FROM simetra_anon;",
+        "GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;",
+        "GRANT EXECUTE ON FUNCTION public.f() TO simetra_command;",
       ].sort()
     )
   })
 
-  // Роль політики-викликача без `SELECT` на T (`service_role` поряд з
-  // `authenticated`) — відмова `policyRoles`, і гранту їй немає: RPC віддав
+  // Роль політики-викликача без `SELECT` на T (`simetra_command` поряд з
+  // `simetra_user`) — відмова `policyRoles`, і гранту їй немає: RPC віддав
   // би ключі таблиці, якої вона не читає
   it("a reading role without SELECT on T is policyRoles and gets no grant", async () => {
     const result = await compile(
       policyFiles(
         POLICY_FUNCTION() +
-          READ_POLICY("authenticated, service_role") +
+          READ_POLICY("simetra_user, simetra_command") +
           DOCS_GRANT(),
         POLICY_DEBT()
       ),
@@ -1046,12 +984,13 @@ describe("EXECUTE of a policy function", () => {
         d.params?.reason,
       ])
     ).toEqual([["sql.policy-helper-correlated", "public", "f", "policyRoles"]])
-    // Гранти функції порожності `RichText` є в кожному проєкті
-    // (platform-layer.test.ts) — не предмет тесту.
+    // Гранти шару платформи (функції порожності `RichText` і поточного
+    // користувача, platform-layer.test.ts) — не предмет тесту.
     expect(
       result
         .model!.sqlUnits.filter(
-          (u) => /^GRANT EXECUTE\b/.test(u.sql) && !isRichTextEmptinessUnit(u)
+          (u) =>
+            /^GRANT EXECUTE\b/.test(u.sql) && u.generator !== "platformLayer"
         )
         .map((u) => u.sql)
     ).toEqual([])
@@ -1063,10 +1002,10 @@ describe("EXECUTE of a policy function", () => {
         POLICY_FUNCTION() +
           READ_POLICY() +
           DOCS_GRANT() +
-          "GRANT EXECUTE ON FUNCTION public.f() TO authenticated;\n",
+          "GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;\n",
         [
           ...POLICY_DEBT(),
-          "grant:grant:function:public.f():authenticated:execute",
+          "grant:grant:function:public.f():simetra_user:execute",
         ].sort()
       )
     )

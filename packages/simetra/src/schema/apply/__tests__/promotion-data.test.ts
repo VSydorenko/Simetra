@@ -586,7 +586,7 @@ const PLANNED: PlannedDataTable[] = [
 const MODELS: ReadonlySet<string> = new Set(["app.norm"])
 
 const factCodes = (facts: DataFacts) =>
-  dataFactRefusals(PLANNED, facts, "postgres", ORIGIN, MODELS).map((d) => [
+  dataFactRefusals(PLANNED, facts, "simetra_owner", ORIGIN, MODELS).map((d) => [
     d.code,
     d.params,
   ])
@@ -736,7 +736,7 @@ describe("dataFactRefusals", () => {
 
   it("refuses without the TEMP privilege", () => {
     expect(factCodes(FACTS({ tempPrivilege: false }))).toEqual([
-      ["plan.temp-privilege", { role: "postgres" }],
+      ["plan.temp-privilege", { role: "simetra_owner" }],
     ])
   })
 
@@ -840,7 +840,7 @@ describe("readDataFacts", () => {
       { step: "d3", name: "current_setting", immutable: false, exists: true },
     ])
     expect(
-      dataFactRefusals(tables, facts, "postgres", ORIGIN, MODELS).map(
+      dataFactRefusals(tables, facts, "simetra_owner", ORIGIN, MODELS).map(
         (d) => d.code
       )
     ).toEqual(["plan.data-step-volatile"])
@@ -892,10 +892,9 @@ describe("readDataFacts", () => {
     ])
     expect(facts.types).toEqual(new Map([["citext", "missing"]]))
     expect(
-      dataFactRefusals(tables, facts, "postgres", ORIGIN, MODELS).map((d) => [
-        d.code,
-        d.params.reason,
-      ])
+      dataFactRefusals(tables, facts, "simetra_owner", ORIGIN, MODELS).map(
+        (d) => [d.code, d.params.reason]
+      )
     ).toEqual([["plan.promotion-unsupported", "dataStepType"]])
   })
 
@@ -1060,7 +1059,7 @@ describe("dataStepRefusals", () => {
     // Вузол поза переліком (`GRANT`) і ім'я без схеми — третій випадок: крок
     // вживає функцію, а що він змінює, з дерева не визначити
     for (const sql of [
-      "GRANT EXECUTE ON FUNCTION app.norm(text) TO anon",
+      "GRANT EXECUTE ON FUNCTION app.norm(text) TO simetra_anon",
       "CREATE OR REPLACE FUNCTION norm(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT t $$",
     ])
       expect(
@@ -1079,7 +1078,7 @@ describe("dataStepRefusals", () => {
       stepCodes(withExpressions(["d1", "app.norm(code)", "text"]), [
         engineStep({
           verb: "alter",
-          sql: "GRANT SELECT ON app.t TO anon",
+          sql: "GRANT SELECT ON app.t TO simetra_anon",
           consumed: [{ kind: "table", schema: "app", name: "t" }],
         }),
       ])
@@ -1128,11 +1127,11 @@ describe("statementSubjects", () => {
          ALTER TYPE app.e ADD VALUE 'x';
          ALTER TYPE app.c ADD ATTRIBUTE a int;
          ALTER TYPE app.e RENAME TO e2;
-         ALTER FUNCTION app.f() OWNER TO anon;
+         ALTER FUNCTION app.f() OWNER TO simetra_anon;
          ALTER DOMAIN app.d SET SCHEMA other;
          ALTER TABLE app.t ALTER COLUMN c TYPE app.d;
          COMMENT ON FUNCTION app.f() IS 'x';
-         GRANT EXECUTE ON FUNCTION app.f() TO anon;
+         GRANT EXECUTE ON FUNCTION app.f() TO simetra_anon;
          ALTER DOMAIN d SET DEFAULT ''`,
         parse
       )
@@ -1331,31 +1330,6 @@ describe("promotionPermissionItems", () => {
       },
       // Конверсія `deletion_mark` пункту не дає
       { token: "repair:app.catalog_items", summary: ["code ← left(code, 20)"] },
-    ])
-  })
-
-  it("shows the loss of the service role access as its own access: line", () => {
-    const items = promotionPermissionItems(
-      [
-        {
-          table: { schema: "app", name: "t" },
-          policies: [],
-          grants: [],
-          serviceRole: { role: "service_role", privileges: ["SELECT"] },
-          dependents: [],
-        },
-      ],
-      [],
-      [],
-      []
-    )
-    expect(items).toEqual([
-      {
-        token: "access:app.t",
-        summary: [
-          "service role service_role loses SELECT: server code on the service key loses access; the server reaches kind data through platform commands (P4)",
-        ],
-      },
     ])
   })
 })

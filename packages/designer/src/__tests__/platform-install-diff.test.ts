@@ -5,7 +5,6 @@ import {
   platformInstall,
   type SqlParser,
 } from "simetra/compiler"
-import { DATABASE_PROVIDERS, type DatabaseProvider } from "simetra/model"
 import { applyStateOwnership } from "simetra/schema"
 import {
   installMismatch,
@@ -63,16 +62,13 @@ const CONSUMER_GRANT = action(
 const CONSUMER_PATH = `units.grant:grant:table:${T}:simetra_signal_consumer:delete,select`
 
 /**
- * Функція порожності `RichText` (Р-B7-8) і її гранти ролям сесії профілю:
+ * Функція порожності `RichText` (Р-B7-8) і її гранти ролям сесії:
  * рядки тієї самої форми, що й записані вище (дія створення, відкликання від
- * `PUBLIC` з ACL, грант із залежністю `role:`); роль — за профілем.
+ * `PUBLIC` з ACL, грант із залежністю `role:`).
  */
 const RICH_TEXT = "function:simetra.rich_text_is_empty(jsonb)"
-const RICH_TEXT_ROLES: Record<DatabaseProvider, string[]> = {
-  supabase: ["anon", "authenticated", "service_role", "simetra_command"],
-  postgres: ["simetra_anon", "simetra_command", "simetra_user"],
-}
-const richTextPlan = (provider: DatabaseProvider) => [
+const RICH_TEXT_ROLES = ["simetra_anon", "simetra_command", "simetra_user"]
+const richTextPlan = () => [
   action([RICH_TEXT], ["schema:simetra"]),
   action(
     [`acl:(${RICH_TEXT}).PUBLIC`],
@@ -82,24 +78,24 @@ const richTextPlan = (provider: DatabaseProvider) => [
   // Живий diff зливає гранти ролей в одну дію
   action(
     [],
-    [RICH_TEXT, ...RICH_TEXT_ROLES[provider].map((role) => `role:${role}`)],
-    `GRANT EXECUTE ON FUNCTION ${RICH_TEXT} TO ${RICH_TEXT_ROLES[provider]
-      .map((role) => `"${role}"`)
-      .join(", ")}`
+    [RICH_TEXT, ...RICH_TEXT_ROLES.map((role) => `role:${role}`)],
+    `GRANT EXECUTE ON FUNCTION ${RICH_TEXT} TO ${RICH_TEXT_ROLES.map(
+      (role) => `"${role}"`
+    ).join(", ")}`
   ),
 ]
-const richTextDifferences = (provider: DatabaseProvider) => {
+const richTextDifferences = () => {
   const signature = RICH_TEXT.slice("function:".length)
   return [
     `units.${RICH_TEXT}`,
     `units.grant:revoke:function:${signature}:public:execute`,
-    ...RICH_TEXT_ROLES[provider].map(
+    ...RICH_TEXT_ROLES.map(
       (role) => `units.grant:grant:function:${signature}:${role}:execute`
     ),
   ].map(extra)
 }
-const richTextGrants = (provider: DatabaseProvider) => [
-  ...RICH_TEXT_ROLES[provider].map((role) => `grant|${RICH_TEXT}|${role}`),
+const richTextGrants = () => [
+  ...RICH_TEXT_ROLES.map((role) => `grant|${RICH_TEXT}|${role}`),
   `revoke|${RICH_TEXT}|public`,
 ]
 
@@ -201,16 +197,15 @@ const OUTBOX_DIFFERENCES = [
   `units.trigger:${T}.simetra_signal_outbox_stamp`,
 ].map(extra)
 
-const dataOf = (provider: DatabaseProvider) => ({
-  plan: [...OUTBOX_PLAN, ...NUMBERING_PLAN, ...richTextPlan(provider)],
+const dataOf = () => ({
+  plan: [...OUTBOX_PLAN, ...NUMBERING_PLAN, ...richTextPlan()],
   differences: [
     ...OUTBOX_DIFFERENCES,
     ...[`tables.${C}`, `tables.${N}`].map(extra),
-    ...richTextDifferences(provider),
+    ...richTextDifferences(),
   ],
 })
-/** Звірки нижче — на `postgres`. */
-const DATA = dataOf("postgres")
+const DATA = dataOf()
 const PLAN = DATA.plan
 const DIFFERENCES = DATA.differences
 
@@ -223,47 +218,42 @@ const EXACT = {
 }
 
 /** Очікувані об'єкти моделі SHOP: без «Користувачів», схема — стану. */
-async function expected(
-  provider: DatabaseProvider
-): Promise<InstallExpectation> {
+async function expected(): Promise<InstallExpectation> {
   const compiled = await compile(
     new Map([
       [
         "project.meta.json",
-        JSON.stringify({ name: "Shop", database: { provider } }),
+        JSON.stringify({ name: "Shop", database: { provider: "postgres" } }),
       ],
     ])
   )
   return installObjects(
-    await platformInstall(provider),
+    await platformInstall("postgres"),
     applyStateOwnership(compiled.model!).owns
   )
 }
 
 describe("installMismatch", () => {
-  it.each(DATABASE_PROVIDERS)(
-    "%s: the diff of a database without the apply state is exactly the install",
-    async (provider) => {
-      const objects = await expected(provider)
-      // Послідовність версій — стану застосування, її `diff` не показує
-      expect(objects.objects).not.toContain("sequence:simetra.row_version")
-      expect(objects.objects).toContain(`table:${T}`)
-      // Видимі гранти: власні гранти установки й відкликання від `PUBLIC`
-      // того, що `PUBLIC` має за замовчуванням (`EXECUTE` функцій)
-      expect(objects.grants).toEqual(
-        [
-          `grant|table:${T}|simetra_command`,
-          `grant|table:${T}|simetra_signal_consumer`,
-          ...Object.values(U).map((f) => `revoke|${f}|public`),
-          ...richTextGrants(provider),
-        ].sort()
-      )
-      expect(installMismatch(dataOf(provider), objects, parse)).toEqual(EXACT)
-    }
-  )
+  it("the diff of a database without the apply state is exactly the install", async () => {
+    const objects = await expected()
+    // Послідовність версій — стану застосування, її `diff` не показує
+    expect(objects.objects).not.toContain("sequence:simetra.row_version")
+    expect(objects.objects).toContain(`table:${T}`)
+    // Видимі гранти: власні гранти установки й відкликання від `PUBLIC`
+    // того, що `PUBLIC` має за замовчуванням (`EXECUTE` функцій)
+    expect(objects.grants).toEqual(
+      [
+        `grant|table:${T}|simetra_command`,
+        `grant|table:${T}|simetra_signal_consumer`,
+        ...Object.values(U).map((f) => `revoke|${f}|public`),
+        ...richTextGrants(),
+      ].sort()
+    )
+    expect(installMismatch(dataOf(), objects, parse)).toEqual(EXACT)
+  })
 
   it("an install object the diff does not name is a mismatch", async () => {
-    const objects = await expected("postgres")
+    const objects = await expected()
     const without = (prefix: string) => ({
       plan: PLAN.filter((a) => !a.produces.some((id) => id.startsWith(prefix))),
       differences: DIFFERENCES.filter((d) => !d.path.includes(prefix)),
@@ -277,7 +267,7 @@ describe("installMismatch", () => {
   })
 
   it("an action or a difference outside the install is a mismatch", async () => {
-    const objects = await expected("postgres")
+    const objects = await expected()
     const foreign = action(["table:simetra.receipts"], ["schema:simetra"])
     const schemaGrant = action(
       [],
@@ -305,7 +295,7 @@ describe("installMismatch", () => {
   })
 
   it("an install object the derived set lacks turns the diff foreign", async () => {
-    const all = await expected("postgres")
+    const all = await expected()
     const objects = {
       ...all,
       objects: all.objects.filter((o) => o !== U.prune),
@@ -319,7 +309,7 @@ describe("installMismatch", () => {
   })
 
   it("a grant to a wrong or an extra role is a mismatch", async () => {
-    const objects = await expected("postgres")
+    const objects = await expected()
     const extraRole = action(
       [],
       [`table:${T}`, "role:some_extra_role"],
@@ -367,7 +357,7 @@ describe("installMismatch", () => {
   })
 
   it("a grant to PUBLIC is a mismatch", async () => {
-    const objects = await expected("postgres")
+    const objects = await expected()
     const toPublic = action(
       [`acl:(table:${T}).PUBLIC`],
       [`table:${T}`],
@@ -387,7 +377,7 @@ describe("installMismatch", () => {
   })
 
   it("the consumer's grant missing is a mismatch", async () => {
-    const objects = await expected("postgres")
+    const objects = await expected()
     expect(
       installMismatch(
         {

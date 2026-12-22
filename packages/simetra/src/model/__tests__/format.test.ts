@@ -278,7 +278,7 @@ describe("formatMetaFile nested levels", () => {
         },
         {
           references: {
-            external: { table: "users", columns: ["id"], schema: "auth" },
+            external: { table: "user", columns: ["id"], schema: "better_auth" },
           },
           columns: ["a"],
         },

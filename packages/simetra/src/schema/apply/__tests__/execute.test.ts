@@ -26,7 +26,6 @@ import {
   type PlanStep,
   type PreservedTable,
   type RehearsalProof,
-  type ProviderLockSet,
   type RehearsalReport,
   PROVIDER_LOCKS,
 } from "simetra/schema"
@@ -76,13 +75,18 @@ function step(id: string, sql: string, over: Partial<PlanStep> = {}): PlanStep {
   }
 }
 
-/** Перелік провайдера, який план прочитав з цілі: таблиць немає. */
-const NO_PROVIDER_TABLES: ProviderLockSet[] =
-  PROVIDER_LOCKS.supabase.sources.map((source) => ({
+/**
+ * План профілю `supabase` для кейсів, чиї порядок чи дані зникають разом з
+ * ним: переліки замків провайдера є, перевидання функцій (фаза 12a) немає.
+ */
+const ON_SUPABASE: Pick<ExecutablePlan, "scope" | "providerLocks"> = {
+  scope: { schemas: ["app", "simetra"], provider: "supabase" },
+  providerLocks: PROVIDER_LOCKS.supabase.sources.map((source) => ({
     setting: source.setting,
     statements: [...source.statements],
     tables: [],
-  }))
+  })),
+}
 
 /** Хеш плану для звіту з доказів фейкової репетиції. */
 const PLAN_HASH = "e".repeat(64)
@@ -104,7 +108,7 @@ const DESIRED = fingerprint("desired")
 const plan: ExecutablePlan = {
   fromHash: null,
   toHash: "b".repeat(64),
-  scope: { schemas: ["app", "simetra"], provider: "supabase" },
+  scope: { schemas: ["app", "simetra"], provider: "postgres" },
   engine: { name: "pg-delta", version: "1.0.0-alpha.60" },
   steps: [
     step("s1", "ALTER TABLE app.t ADD COLUMN d int", {
@@ -126,11 +130,11 @@ const plan: ExecutablePlan = {
   drift: null,
   targetFingerprint: TARGET,
   desiredFingerprint: DESIRED,
-  role: "postgres",
+  role: "simetra_owner",
   server: SERVER,
   ledgerHead: null,
   implicitLocks: [],
-  providerLocks: NO_PROVIDER_TABLES,
+  providerLocks: [],
   locks: [
     { schema: "app", name: "t", mode: "accessExclusive" },
     { schema: "app", name: "x.y", mode: "accessExclusive" },
@@ -177,7 +181,9 @@ const promoted: ExecutablePlan = {
   promotion: {
     recordHash: RECORD_HASH,
     record: RECORD,
-    permissionItems: [{ token: "access:app.party", summary: ["anon: select"] }],
+    permissionItems: [
+      { token: "access:app.party", summary: ["simetra_anon: select"] },
+    ],
     preservation: [],
     columns: [],
     canonicalNames: [],
@@ -259,10 +265,6 @@ interface Script {
   held?: { oid: string; mode: string }[]
   /** Таблиці замків, що є в базі (копії доказу). */
   present?: { schema: string; name: string }[]
-  /** Значення налаштувань провайдера за іменем; типово немає. */
-  providerSettings?: Record<string, string>
-  /** Таблиці переліку провайдера, що є в базі. */
-  providerTables?: { schema: string; name: string }[]
   /** Рядки глобальних типових привілеїв ролі на цілі; типово немає. */
   environment?: GlobalDefaultPrivilege[]
   /** FK цілі, що торкаються таблиць сліду; типово немає. */
@@ -563,13 +565,11 @@ function fakeDb(script: Script = {}) {
                         : label === "provider-setting"
                           ? [
                               {
-                                value:
-                                  script.providerSettings?.[String(p?.[0])] ??
-                                  null,
+                                value: null,
                               },
                             ]
                           : label === "provider-tables"
-                            ? (script.providerTables ?? [])
+                            ? []
                             : label === "present"
                               ? (script.present ?? [])
                               : label === "environment"
@@ -583,7 +583,12 @@ function fakeDb(script: Script = {}) {
                                     : label === "try-lock"
                                       ? [{ locked: script.locked ?? true }]
                                       : label === "role"
-                                        ? [{ role: script.role ?? "postgres" }]
+                                        ? [
+                                            {
+                                              role:
+                                                script.role ?? "simetra_owner",
+                                            },
+                                          ]
                                         : sql.includes(" AS marker")
                                           ? [{ marker: false, ledger: false }]
                                           : sql.includes("to_regclass")
@@ -670,7 +675,12 @@ const target = { url: "postgres://fake" }
 describe("executePlan", () => {
   it("runs one attempt in the order of decision 11", async () => {
     const { db, log, params } = fakeDb()
-    const outcome = await executePlan(db, target, plan, options)
+    const outcome = await executePlan(
+      db,
+      target,
+      { ...plan, ...ON_SUPABASE },
+      options
+    )
     expect(outcome).toMatchObject({ status: "committed", attempts: 1 })
     expect(log).toEqual([
       "BEGIN",
@@ -838,7 +848,7 @@ describe("executePlan", () => {
       diagnostics: [
         {
           code: "apply.role-mismatch",
-          params: { plan: "postgres", current: "someone_else" },
+          params: { plan: "simetra_owner", current: "someone_else" },
         },
       ],
     })
@@ -1101,7 +1111,7 @@ describe("executePlan", () => {
     // цілі вони вже є
     const anon: GlobalDefaultPrivilege = {
       objtype: "S",
-      grantee: "anon",
+      grantee: "simetra_anon",
       privilege: "SELECT",
       grantable: false,
     }
@@ -1116,7 +1126,7 @@ describe("executePlan", () => {
         },
       ],
     })
-    expect(params.environment).toEqual(["postgres"])
+    expect(params.environment).toEqual(["simetra_owner"])
     expect(log.filter((l) => l === "BEGIN")).toHaveLength(1)
     expect(log.some((l) => l.startsWith("LOCK TABLE"))).toBe(false)
     // Той самий перелік, що й у плані, — застосування йде далі
@@ -1197,62 +1207,6 @@ describe("executePlan", () => {
       })
     ).toMatchObject({ status: "committed" })
     expect(proof.log).not.toContain("foreign-keys")
-  })
-
-  it("refuses before the locks when the provider list changed after the plan", async () => {
-    // План побудовано з порожнім переліком, а на цілі він уже називає таблицю
-    const script: Script = {
-      providerSettings: {
-        "supautils.policy_grants": JSON.stringify({ postgres: ["auth.users"] }),
-      },
-      providerTables: [{ schema: "auth", name: "users" }],
-    }
-    const { db, log } = fakeDb(script)
-    const outcome = await executePlan(db, target, plan, {
-      ...options,
-      mode: "rehearse",
-      rehearsal: stubRehearsal,
-    })
-    expect(outcome).toMatchObject({
-      status: "refused",
-      diagnostics: [
-        {
-          code: "apply.target-changed",
-          params: { sections: "providerLocks" },
-        },
-      ],
-    })
-    // Без повтору й без жодного замка
-    expect(log.filter((l) => l === "BEGIN")).toHaveLength(1)
-    expect(log.some((l) => l.startsWith("LOCK TABLE"))).toBe(false)
-    // Той самий перелік, що й у плані, — застосування йде далі
-    const same = fakeDb(script)
-    expect(
-      await executePlan(
-        same.db,
-        target,
-        {
-          ...plan,
-          // Ключі — в іншому порядку, ніж їх складає читач: звірка канонічна
-          providerLocks: NO_PROVIDER_TABLES.map((set) =>
-            set.setting === "supautils.policy_grants"
-              ? {
-                  tables: [{ name: "users", schema: "auth" }],
-                  statements: set.statements,
-                  setting: set.setting,
-                }
-              : set
-          ),
-        },
-        options
-      )
-    ).toMatchObject({ status: "committed" })
-    // Копія доказу перелік не перечитує
-    const proof = fakeDb(script)
-    expect(
-      await executePlan(proof.db, target, plan, { ...options, mode: "proof" })
-    ).toMatchObject({ status: "committed" })
-    expect(proof.log).not.toContain("provider-setting")
   })
 
   it("warns about a lock beyond the plan's footprint on existing tables only", async () => {
@@ -1425,7 +1379,7 @@ describe("executePlan", () => {
       id: `s${i + 2}`,
       guards: i === 0 ? [guard] : [],
     }))
-    const environment = step("s5", "GRANT SELECT ON app.n TO anon", {
+    const environment = step("s5", "GRANT SELECT ON app.n TO simetra_anon", {
       origin: "environment",
     })
     const { db, seen } = fakeDb()
@@ -1461,9 +1415,13 @@ describe("executePlan", () => {
       class: "validationScan",
       lockClass: "share",
     })
-    const environment = step(`s${n + 1}`, "GRANT SELECT ON app.n TO anon", {
-      origin: "environment",
-    })
+    const environment = step(
+      `s${n + 1}`,
+      "GRANT SELECT ON app.n TO simetra_anon",
+      {
+        origin: "environment",
+      }
+    )
     const SYNC = RAISE_SYNCHRONOUS_COMMIT_SQL
 
     // Версії пишуться з вимкненими тригерами, тож `touch` синхронного
@@ -1579,7 +1537,7 @@ describe("executePlan", () => {
         lockedTables: [T],
       }
     )
-    const environment = step("s4", "GRANT SELECT ON app.t TO anon", {
+    const environment = step("s4", "GRANT SELECT ON app.t TO simetra_anon", {
       origin: "environment",
     })
     // Фейк бачить кроки лише модульного `plan`, тож відбиток після кроків тут
@@ -1921,9 +1879,13 @@ describe("executePlan", () => {
       class: "dataStep",
       lockClass: "shareRowExclusive",
     })
-    const environment = step(`s${n + 1}`, "GRANT SELECT ON app.n TO anon", {
-      origin: "environment",
-    })
+    const environment = step(
+      `s${n + 1}`,
+      "GRANT SELECT ON app.n TO simetra_anon",
+      {
+        origin: "environment",
+      }
+    )
     const withCarriers: ExecutablePlan = {
       ...plan,
       steps: [intent, ...engineSteps, carriers, environment],
@@ -2055,9 +2017,13 @@ describe("executePlan", () => {
       "INSERT INTO app.languages (id) VALUES (pg_catalog.gen_random_uuid()) ON CONFLICT (predefined_name) WHERE predefined_name IS NOT NULL DO NOTHING",
       { origin: "seeds", class: "dataStep", lockClass: "shareRowExclusive" }
     )
-    const environment = step(`s${n + 1}`, "GRANT SELECT ON app.n TO anon", {
-      origin: "environment",
-    })
+    const environment = step(
+      `s${n + 1}`,
+      "GRANT SELECT ON app.n TO simetra_anon",
+      {
+        origin: "environment",
+      }
+    )
     const withSeeds: ExecutablePlan = {
       ...plan,
       steps: [...engineSteps, seed, environment],
@@ -2109,12 +2075,6 @@ describe("executePlan", () => {
     })
     const onPostgres: ExecutablePlan = {
       ...plan,
-      scope: { schemas: ["app", "simetra"], provider: "postgres" },
-      providerLocks: PROVIDER_LOCKS.postgres.sources.map((source) => ({
-        setting: source.setting,
-        statements: [...source.statements],
-        tables: [],
-      })),
       steps: [...plan.steps, environment],
     }
     const definitions = REISSUED.map((f) => f.definition)
@@ -2164,10 +2124,7 @@ describe("executePlan", () => {
 
     it.each([
       ["a plan without steps on postgres", { ...onPostgres, steps: [] }],
-      [
-        "a plan with steps on supabase",
-        { ...onPostgres, scope: plan.scope, providerLocks: NO_PROVIDER_TABLES },
-      ],
+      ["a plan with steps on supabase", { ...onPostgres, ...ON_SUPABASE }],
     ])("re-issues nothing for %s", async (_, subject) => {
       const { db, log } = fakeDb()
       // План без кроків відбитка не змінює: результат — той самий стан
@@ -2829,7 +2786,7 @@ describe("executePlan", () => {
     const outcome = await executePlan(
       db,
       target,
-      { ...plan, plpgsqlCheck: "transient" },
+      { ...plan, ...ON_SUPABASE, plpgsqlCheck: "transient" },
       options
     )
     expect(outcome.diagnostics).toEqual([
@@ -3082,8 +3039,8 @@ describe("executePlan", () => {
         plan,
         refusing([
           { sql: 'ALTER TABLE "app"."t" OWNER TO "copy_owner"' },
-          { sql: 'GRANT SELECT ON TABLE "app"."t" TO "postgres"' },
-          { sql: 'ALTER FUNCTION "app"."f"() OWNER TO "postgres"' },
+          { sql: 'GRANT SELECT ON TABLE "app"."t" TO "simetra_owner"' },
+          { sql: 'ALTER FUNCTION "app"."f"() OWNER TO "simetra_owner"' },
         ])
       )
       expect(access.diagnostics[0]!.params).toMatchObject({ cause: "owners" })
@@ -3311,7 +3268,7 @@ describe("executePlan", () => {
     const outcome = await executePlan(
       db,
       target,
-      { ...plan, preamble: [{ name: "role", value: "postgres" }] },
+      { ...plan, preamble: [{ name: "role", value: "simetra_owner" }] },
       options
     )
     expect(outcome).toMatchObject({
@@ -3320,7 +3277,7 @@ describe("executePlan", () => {
       diagnostics: [
         {
           code: "engine.preamble-unknown",
-          params: { name: "role", value: "postgres" },
+          params: { name: "role", value: "simetra_owner" },
         },
       ],
     })
@@ -3787,6 +3744,7 @@ describe("executePlan", () => {
       target,
       {
         ...promoted,
+        ...ON_SUPABASE,
         promotion: {
           ...promoted.promotion!,
           ...tabled,
@@ -4234,11 +4192,16 @@ describe("executePlan", () => {
         existing: [{ oid: "9", schema: "app", name: "w", ancestors: [] }],
         held: [{ oid: "9", mode: "ShareLock" }],
       })
-      const outcome = await executePlan(fake.db, target, await withData(), {
-        ...rehearse,
-        rehearsal: stubRehearsal,
-        clock: fake.clock,
-      })
+      const outcome = await executePlan(
+        fake.db,
+        target,
+        { ...(await withData()), ...ON_SUPABASE },
+        {
+          ...rehearse,
+          rehearsal: stubRehearsal,
+          clock: fake.clock,
+        }
+      )
       if (outcome.status !== "rolledBack")
         throw new Error(`not rolled back: ${outcome.status}`)
       const { durations: timings, ...rest } = outcome.evidence
@@ -5107,13 +5070,13 @@ describe("executePlan", () => {
 
   it("refuses an API role", async () => {
     // План, побудований тією самою роллю API: збіг ролі не рятує
-    const { db } = fakeDb({ role: "authenticated" })
+    const { db } = fakeDb({ role: "simetra_user" })
     expect(
-      await executePlan(db, target, { ...plan, role: "authenticated" }, options)
+      await executePlan(db, target, { ...plan, role: "simetra_user" }, options)
     ).toMatchObject({
       status: "refused",
       diagnostics: [
-        { code: "apply.api-role", params: { role: "authenticated" } },
+        { code: "apply.api-role", params: { role: "simetra_user" } },
       ],
     })
   })
