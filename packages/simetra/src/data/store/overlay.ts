@@ -378,8 +378,9 @@ type RefusedState = Exclude<MutationState, "pending">
 
 /**
  * How one attempt settles (`settle` in {@link createOverlay}). `withdrawn` —
- * only its `settled` resolves, with the result the place gives: the entry has
- * already left the journal, or stays in it as it is.
+ * the section requirement and the lease go, and `settled` resolves with the
+ * result the place gives; the journal is not touched: the entry has already
+ * left it, or stays in it as it is.
  */
 type Outcome =
   | {
@@ -1324,6 +1325,9 @@ export function createOverlay(deps: {
       case "ok":
         leave(entry, "committed")
         attempt.resolve({ ok: true, rows: outcome.rows })
+        // Після `leave` черга вже може не мати записів, та в індексі вона
+        // лишається: її тримає спроба (`busy`), доки місце не викличе
+        // `release`, — тож суд має куди стати.
         if (outcome.confirmed !== undefined) confirmed(entry, outcome.confirmed)
         return
       case "refused":
@@ -1354,12 +1358,11 @@ export function createOverlay(deps: {
   const feeds = (p: JournalEntry) => p.left === undefined || EXITS[p.left].feeds
 
   /**
-   * Inside a `commit`: the attempt no longer holds its key — its lease is
-   * released and the key is free; nothing starts here. Returns the queue it
-   * freed, `undefined` — the attempt did not hold the key.
+   * Inside a `commit`: the attempt no longer holds its key; nothing starts
+   * here. Returns the queue it freed, `undefined` — the attempt did not hold
+   * the key.
    */
   function free(entry: JournalEntry, attempt: Attempt): WriteQueue | undefined {
-    unlease(attempt)
     const queue = queueOf(entry.object, entry.key)
     if (queue === undefined || queue.busy !== attempt) return undefined
     queue.busy = undefined
@@ -1426,8 +1429,8 @@ export function createOverlay(deps: {
     // підміняється значеннями перед наступником, які вже могло принести
     // чуже читання за ключем — без бази поле сортування не судиться.
     // Скоуп суду — слота після запису рядка (спека розміщення рядка §5.2): `purge` пари, куди
-    // рядок пішов, стирає й суд. Корінь `create` сюди не доходить — його
-    // осідає `settleCreate`, а ключ його черги лише адреса слота журналу.
+    // рядок пішов, стирає й суд. Корінь `create` сюди не доходить: `create`
+    // осідає без `confirmed`, а ключ його черги лише адреса слота журналу.
     if (queue !== undefined)
       setJudge(entry.object, entry.key, queue, {
         before: queue.judge === undefined ? prior : queue.judge.before,
@@ -1562,17 +1565,19 @@ export function createOverlay(deps: {
   }
 
   /**
-   * A cancelled delta: erased before its `run` — `dropped` unless the user
-   * cancelled it (`client-data.md` «Стани рядка й правило стабільності», «Стан мутації для хоста») — `ok` without a row after it.
+   * The result of a cancelled delta: the erasure error before its `run`, `ok`
+   * without a row after it. Its end outside the journal is already recorded by
+   * the exit of the entry (`client-data.md` «Стани рядка й правило стабільності», «Стан мутації для хоста»).
    */
   function cancelled(attempt: Attempt): Settle {
     if (attempt.ran !== undefined) return { ok: true, rows: [undefined] }
-    const error = erasedError(
-      attempt.entry && ident(attempt.entry.action),
-      attempt.entry && ident(attempt.entry.object)
-    )
-    recordExit(attempt.outside, { state: "dropped", error })
-    return { ok: false, error }
+    return {
+      ok: false,
+      error: erasedError(
+        attempt.entry && ident(attempt.entry.action),
+        attempt.entry && ident(attempt.entry.object)
+      ),
+    }
   }
 
   /**
@@ -1961,8 +1966,9 @@ export function createOverlay(deps: {
   }
 
   /**
-   * Inside the `commit` that settles a `create` with any result — the one
-   * place of its settle (`client-write.md`, «`create`»). The answer row is written with the start
+   * Inside the `commit` that settles a `create` with any result: its
+   * write-back step, before the {@link settle} the place calls
+   * (`client-write.md`, «`create`»). The answer row is written with the start
    * epoch of the attempt through the «buried since start» judgement of its
    * pair (`Writer.writeBack` with `created`); a refusal and `unknown` write nothing — a
    * root's local slot key never reaches the store. Returns the row `settled`
