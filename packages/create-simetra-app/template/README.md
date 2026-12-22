@@ -42,6 +42,14 @@ with your first catalog.
 
 The files in `test/` name the demo objects: delete or adapt them in your copy.
 
+## Styles and theme
+
+The root route (`src/routes/__root.tsx`) links the platform stylesheet and the
+Geist font. To change the look, add your own stylesheet there and override the
+theme tokens; the [`simetra` README](https://www.npmjs.com/package/simetra)
+describes the tokens, the `<html>` attributes, the row height, Tailwind and the
+supported browsers.
+
 ## Development database
 
 `pnpm dev` starts the dev server with `.env.dev` loaded, the file `pnpm db:dev up` writes; `pnpm dev-user`, `pnpm seed`, `pnpm accounts:import` and `pnpm test:db` read it the same way. A variable already set in the environment wins over the file.
