@@ -174,6 +174,7 @@ import {
   flush,
   id,
   type WriteRun,
+  grewAtEdge,
   QUEUE_SCENARIOS,
   K1,
   K2,
@@ -2930,6 +2931,9 @@ export async function runModelOn(
    */
   const runBases = new Map<WriteCall, { readonly values: Values } | undefined>()
 
+  /** Успіхи старих профілів, які `ownJudged` уже врахував. */
+  const ownSettled = new Set<(typeof attempts)[number]>()
+
   /**
    * Факти моделі запису за крок: підтвердження, стирання, черга. Повертає ключі,
    * чий суд настав (`due`) чи міг настати (`unsure` — модель не відрізняє
@@ -2937,7 +2941,16 @@ export async function runModelOn(
    */
   const ownJudged = () => {
     const judged = new Map<Key, OwnJudge & { due: boolean }>()
-    if (write === undefined) return judged
+    if (write === undefined) {
+      // Старий профіль черги не веде: суд настає з успіхом єдиної правки ключа.
+      for (const a of attempts) {
+        if (a.result?.ok !== true || ownSettled.has(a)) continue
+        ownSettled.add(a)
+        const values = a.result.rows[0]?.values
+        judged.set(a.key, { values, sure: false, due: false })
+      }
+      return judged
+    }
     const erased = writes.takeOwnErased()
     for (const { key, values, call } of writes.takeOwnConfirms()) {
       // Стерту до відповіді `run` правку ядро не судить (`confirmed()`).
@@ -3085,19 +3098,10 @@ export async function runModelOn(
       if (touched.some((g) => g !== undefined && mine?.has(g) === true)) return
       // Сторінка вікна, читання якої було в польоті (дія користувача —
       // `loadAfter`/`loadBefore`; читання старого ланцюжка позначок не лишає,
-      // тож його пізня відповідь росту не виправдовує): склад росте лише з
-      // краю — попередні ключі лишаються префіксом чи суфіксом нового складу, а
-      // приріст не більший за сторінки в польоті. Порожнє вікно теж росте так:
-      // сторінка від порожнього краю — той самий випадок.
-      const grown = a.keys.length - b.keys.length
-      if (
-        b.paging > 0 &&
-        grown > 0 &&
-        grown <= b.paging * LIMITS.windowPage &&
-        (a.keys.slice(0, b.keys.length).join() === b.keys.join() ||
-          a.keys.slice(grown).join() === b.keys.join())
-      )
-        return
+      // тож його пізня відповідь росту не виправдовує): ріст лише з краю.
+      const grew = (old: readonly Key[]) =>
+        grewAtEdge(old, a.keys, b.paging, LIMITS.windowPage)
+      if (grew(b.keys)) return
       // Сума двох дозволених причин одного кроку: сторінка в польоті лягла, а
       // `purge` чи прохід знімка прав прибрав ключі (відповідь сторінки
       // осідає в `settleRights` того самого кроку). Після віднімання ключів,
@@ -3107,16 +3111,7 @@ export async function runModelOn(
         !a.keys.includes(x) &&
         (purgeStep || rightsGone.has(id(SPECS[v]!.object, x)))
       const rest = b.keys.filter((x) => !allowedGone(x))
-      const restGrown = a.keys.length - rest.length
-      if (
-        rest.length < b.keys.length &&
-        b.paging > 0 &&
-        restGrown > 0 &&
-        restGrown <= b.paging * LIMITS.windowPage &&
-        (a.keys.slice(0, rest.length).join() === rest.join() ||
-          a.keys.slice(restGrown).join() === rest.join())
-      )
-        return
+      if (rest.length < b.keys.length && grew(rest)) return
       // purge лише прибирає ключі, порядок решти той самий; прохід знімка
       // прав — лише ключі пар, які знімок забороняє.
       const kept = b.keys.filter((x) => a.keys.includes(x))
@@ -4970,6 +4965,9 @@ export async function runModelOn(
           requires(sub, "composition-unconfirmed") &&
           tracker.failures(sub.targetId) === 0 &&
           !inPause(sub, at)
+        // Вимогу «ціль відстала від шапки» читає перший `commit`, що зачепив
+        // вигляд, і в паузі збою теж (спека ядра §5.2; рядки 14 і 25 §5.14).
+        const byHeader = (sub: Subset) => requires(sub, "target-behind-header")
         const youngNow = (sub: Subset) =>
           !byResume(sub) && !byTick(sub) && !byRequirement(sub)
         for (const sub of readers) {
@@ -4993,7 +4991,8 @@ export async function runModelOn(
               sub.form.object.name === object ||
               sub.form.include.some((step) => step.target === object)
           )
-          if (of.every(youngNow) && !retriesFirstLoad(object)) quiet.add(object)
+          if (of.some(byHeader) || retriesFirstLoad(object)) continue
+          if (of.every(youngNow)) quiet.add(object)
         }
         core.resume()
         shownAt = clock

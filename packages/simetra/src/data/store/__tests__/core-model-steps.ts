@@ -1097,6 +1097,29 @@ export const fail = (label: string, message: string): never => {
   throw new ModelFailure(`${label}: ${message}`)
 }
 
+/**
+ * Склад `old` виріс до `now` сторінками вікна в польоті (`paging` по `page`
+ * рядків): порядок старих ключів той самий, приріст не більший за ці сторінки,
+ * а нові ключі — з краю. Порожнє вікно росте так само.
+ * Повтор сторінки, чий рядок відкинув новіший доказ відсутності, стає на місце
+ * своєї (`writePage`, `instead`): новий рядок лягає в межах крайньої.
+ */
+export const grewAtEdge = (
+  old: readonly Key[],
+  now: readonly Key[],
+  paging: number,
+  page: number
+): boolean => {
+  const grown = now.length - old.length
+  const added = now.flatMap((x, i) => (old.includes(x) ? [] : [i]))
+  return (
+    grown > 0 &&
+    grown <= paging * page &&
+    now.filter((x) => old.includes(x)).join() === old.join() &&
+    (added[0]! > old.length - page || added.at(-1)! < grown + page - 1)
+  )
+}
+
 /** Дає дійти всім мікрозадачам: ядро не ставить макрозадач, крім таймерів. */
 export const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
 
