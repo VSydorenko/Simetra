@@ -380,7 +380,7 @@ async function unreadPaths(
     buildClientCatalog(buildRuntimeCatalog(model), model)
   } catch (error) {
     // Значення, скопійоване цілим, приманку несе у вихід, і строга схема
-    // відмовляє (Б1). Розбір іде останнім і обходить увесь вихід, тож
+    // відмовляє. Розбір іде останнім і обходить увесь вихід, тож
     // читання вже записано; будь-яка інша відмова — провал.
     if (!refusesOnlyBait(error)) throw error
   }

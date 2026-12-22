@@ -317,7 +317,7 @@ describe("custom table column references", () => {
 })
 
 describe("presentation of an accepted table", () => {
-  it("is refused as an unknown key (Р-UI2-10)", async () => {
+  it("is refused as an unknown key", async () => {
     const result = await compile(
       files({
         [LOG]: customTable("Log", {

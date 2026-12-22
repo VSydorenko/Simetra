@@ -24,7 +24,7 @@ import {
 } from "./helpers"
 
 /**
- * Оракул ідентичності посилань подання (спека UI-1 §5.1, Р4.4): імена й id
+ * Оракул ідентичності посилань подання (спека UI-1 §5.1): імена й id
  * бере скомпільована модель (`objectEntity`, `entityFields`) — незалежне від
  * стадії 2 джерело. Кожне ім'я поля, ТЧ і колонки моделі ставиться в кожну
  * позицію подання, а id у індексі посилань мусить дорівнювати id моделі.
@@ -379,7 +379,7 @@ const indexed = (
     .map((r) => `${r.from.file} ${r.from.pointer} → ${r.to.id}`)
     .sort()
 
-describe("presentation references resolve to the model's element ids (Р4.4)", () => {
+describe("presentation references resolve to the model's element ids", () => {
   it("every kind with presentation has a variant here", () => {
     const covered = new Set(VARIANTS.map((v) => v.kind))
     for (const kind of METADATA_KINDS) {
@@ -460,7 +460,7 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
     ).toEqual([])
   })
 
-  it("names that are not model elements stay unresolved (Р4.1, Р4.3)", async () => {
+  it("names that are not model elements stay unresolved", async () => {
     const base = domain()
     const model = await modelOf(base)
     const note = namesOf(model, "Catalog", "Note")
@@ -497,7 +497,7 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
           ...(base[NOTE] as Json),
           presentation: { form: { elements: carrier.map(field) } },
         },
-        // Кастомна дія ділить простір імен, але не є ні полем, ні ТЧ (Р4.1).
+        // Кастомна дія ділить простір імен, але не є ні полем, ні ТЧ.
         [PLAIN]: {
           ...(base[PLAIN] as Json),
           customActions: [
@@ -628,7 +628,7 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
     expect(errors(result).sort()).toEqual(unresolved.sort())
   })
 
-  it("a column under a standard tabular section is refused with its own code (Р4.2)", async () => {
+  it("a column under a standard tabular section is refused with its own code", async () => {
     const base = domain()
     const model = await modelOf(base)
     const delta = namesOf(model, "Catalog", "Roles").sections.find(
@@ -660,7 +660,7 @@ describe("presentation references resolve to the model's element ids (Р4.4)", (
   })
 })
 
-describe("physical roles keep their own column table (Р4.5, #906)", () => {
+describe("physical roles keep their own column table (#906)", () => {
   it("a composite index names a multi-owner owner by its own name table", async () => {
     const base = domain()
     const owned: Json = {

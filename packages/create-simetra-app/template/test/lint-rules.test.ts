@@ -352,7 +352,7 @@ describe("consumer lint", () => {
       ["src/routes/x.tsx", "pg", "driver"],
       ["src/server/data-fn.ts", "postgres", "driver"],
       ["src/routes/x.tsx", "simetra/server", "server"],
-      // Тестовий вхід і `import()` — з пакетом правил (Р-853-5)
+      // Тестовий вхід і `import()` — з пакетом правил
       ["src/routes/x.tsx", TESTING_ENTRY, "testing"],
       ["scripts/x.mjs", TESTING_ENTRY, "testing"],
     ] as const)
@@ -552,7 +552,7 @@ describe("consumer lint", () => {
   })
 
   // Перелік файлів — по одному на кожен блок конфігу: жоден не має втратити
-  // заборони (Р-853-5). `true` — імпорт відхилено рівно одним повідомленням
+  // заборони. `true` — імпорт відхилено рівно одним повідомленням
   it("keeps the driver, server and testing entry bans on a file of every config block", async () => {
     // [файл, драйвер заборонено, simetra/server заборонено]
     const table: [string, boolean, boolean][] = [

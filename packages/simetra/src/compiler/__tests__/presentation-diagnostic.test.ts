@@ -3,8 +3,8 @@ import { compile } from "simetra/compiler"
 import { TWO_WAY_ACTIONS } from "simetra/model"
 import { catalog, metaFiles, project, uuid } from "./helpers"
 
-// Подання в стадії 1: невідомий ключ команди — `file.unknown-key` з
-// вказівником на сам ключ (Б5), а правило схеми — власний код.
+// Подання в стадії 1 (спека UI-1 §5.1): невідомий ключ команди — `file.unknown-key` з
+// вказівником на сам ключ, а правило схеми — власний код.
 
 const FILE = "catalogs/Party/Party.meta.json"
 
@@ -36,7 +36,7 @@ describe("presentation in stage 1", () => {
     expect(await codesOf({ commands: [command({})] })).toEqual([])
   })
 
-  it("a command carries no rights of its own (Б5)", async () => {
+  it("a command carries no rights of its own", async () => {
     for (const key of ["roles", "allow", "grant"]) {
       expect(
         await codesOf({ commands: [command({ [key]: ["admin"] })] }),

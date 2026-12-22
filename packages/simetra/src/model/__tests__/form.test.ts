@@ -136,7 +136,7 @@ describe("form nesting table", () => {
     })
   })
 
-  // Р-UI1-8: текст називає батька й дозволені типи дітей.
+  // Текст називає батька й дозволені типи дітей.
   it("names the parent and the allowed children", () => {
     const [tabInTab] = issues([make("tabs", [make("tab", [make("tab")])])])
     expect(tabInTab).toMatchObject({
@@ -261,8 +261,8 @@ describe("form elements", () => {
   })
 })
 
-// Б3: ні сирого HTML, ні вбудованої сторінки.
-describe("form element types (Б3)", () => {
+// Ні сирого HTML, ні вбудованої сторінки.
+describe("form element types", () => {
   const banned = ["html", "iframe", "page", "embed", "spacer"]
   const parents: [string, (child: unknown) => unknown][] = [
     ["root", (c) => c],
@@ -294,9 +294,9 @@ describe("form element types (Б3)", () => {
   })
 })
 
-// Б6: невідомий ключ на будь-якій глибині — `unrecognized_keys` з шляхом, з
+// Невідомий ключ на будь-якій глибині — `unrecognized_keys` з шляхом, з
 // якого стадія 1 будує вказівник `file.unknown-key` на сам ключ.
-describe("unknown keys at depth (Б6)", () => {
+describe("unknown keys at depth", () => {
   const unknownKeys = (elements: unknown, extra: object = {}) =>
     issues(elements, extra).filter((i) => i.code === "unrecognized_keys")
 
@@ -329,9 +329,9 @@ describe("unknown keys at depth (Б6)", () => {
   })
 })
 
-// Б7: ім'я компонента й ключ слота — ім'я коду, а не шлях, URL чи довільний
+// Ім'я компонента й ключ слота — ім'я коду, а не шлях, URL чи довільний
 // рядок: його резолвить реєстр коду за іменем.
-describe("code names in component and slot (Б7)", () => {
+describe("code names in component and slot", () => {
   const paths = (elements: unknown) => issues(elements).map((i) => i.path)
 
   it.each(["../x", "a/b", "a.b", "https://x", "bad name"])(

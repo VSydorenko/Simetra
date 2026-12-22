@@ -20,7 +20,7 @@ import {
 } from "./helpers"
 
 // Стадія 2 для подання, підсистеми й компонента (спека UI-1 §5.1–5.2,
-// Р-UI1-5, Р-UI1-6, Р-UI1-15): id вкладених елементів, посилання за іменем і
+// ADR-0174): id вкладених елементів, посилання за іменем і
 // на об'єкти, каскад перейменування. Усе на стандартних механізмах: реєстр
 // видів, `identity.id-*`, індекс посилань.
 
@@ -383,7 +383,7 @@ describe("references by name from the presentation", () => {
   })
 })
 
-describe("one field per attribute in a form (Р-UI1-15)", () => {
+describe("one field per attribute in a form", () => {
   it("reports the second field of an attribute, also across groups and contributions", async () => {
     const presentation = {
       form: {
