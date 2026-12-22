@@ -248,6 +248,24 @@ describe("no violation outside the rows of the report", () => {
   })
 })
 
+it("a lift excuses a lazy value only from the marks before it", () => {
+  const { session, store, sections, write, now } = harness()
+  const { epochs } = session
+  const object = { name: OBJECT, entry: task, rows: store, sections }
+  const journal = journalOf(epochs, [object])
+  write((s) => store.put(s, row(K1, 1, { notes: "old" }), now(), true))
+  write((s) => store.hideKeys(s, [K1]))
+  write((s) => store.put(s, row(K1, 1), now(), true))
+  // Надгробок без прибирання рядка: на `main` такого автора немає.
+  epochs.bury(keyId(OBJECT, K1))
+  journal.check()
+  const notes = journal.violations.filter((v) => v.field === "notes")
+  expect(notes.map((v) => [v.mark!.by, classOf(v)])).toEqual([
+    ["hideKeys", 18],
+    ["buryNarrowed", expect.stringContaining("notes")],
+  ])
+})
+
 const E = "e".repeat(64)
 const MAX = 6
 
@@ -533,7 +551,7 @@ describe("scenarios over the core", () => {
     w.close()
   })
 
-  it("a narrowing: the read in flight shows nothing, the listener's read does", async () => {
+  it("a narrowing: the read in flight shows nothing, the reads after it do", async () => {
     const w = await world(BOTH)
     w.fake.hold = undefined
     w.fake.insert(TASK, taskValues(1, { ref: K1, title: "before" }))
