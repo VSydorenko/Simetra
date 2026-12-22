@@ -101,25 +101,23 @@ const interfaceConfigs = simetraInterface({
 })
 
 // Версії рядків у T5 порівнює лише модуль чернетки (Р-475а-6): друге місце
-// рознесло б правило бази, і чужу зміну перезаписало б мовчки. Операнд —
-// `x.version`, `x?.version`, `x.version!`, `x["version"]` чи змінна `version`;
-// перевірка на `undefined` і `null` — не порівняння версій. Межа гарантії:
-// версії під іншим ім'ям (`const v = row.version`) правило не бачить.
+// рознесло б правило бази, і чужу зміну перезаписало б мовчки. Відмова — на
+// порівняння, у стороні якого `version` стоїть будь-де: `(a.version ?? 0) > b`,
+// `Number(a.version) > b`, `a.version - b > 0`. Перевірка на `undefined` і
+// `null` — не порівняння версій. Свідома ціна: `version` у тілі функції
+// всередині сторони теж дає відмову. Поза гарантією лишається версія під
+// іншим ім'ям (`const v = row.version`, `{ version: v }`).
 const DRAFT_MODULE = "src/ui/model/draft.ts"
-const VERSION_OPERANDS = ["left", "right"].flatMap((side) =>
-  ["", "expression.", "expression.expression."].flatMap((wrap) =>
-    ["name", "property.name", "property.value"].map(
-      (key) => `[${side}.${wrap}${key}='version']`
-    )
-  )
-)
+// Ключ літерала (`{ version: 1 }`) версії не читає.
+const HAS_VERSION =
+  ":has(:not(Property) > Identifier[name='version'], MemberExpression[property.value='version'])"
 // `type` — бо esquery порівнює рядками: у вузла без `name` шлях дає `undefined`.
 const NO_VALUE = ["left", "right"].flatMap((side) => [
   `:not([${side}.type='Identifier'][${side}.name='undefined'])`,
   `:not([${side}.raw='null'])`,
 ])
 const ROW_VERSION_SELECTOR = {
-  selector: `BinaryExpression[operator=/^(?:[<>]=?|[!=]==?)$/]${NO_VALUE.join("")}:matches(${VERSION_OPERANDS.join(", ")})`,
+  selector: `BinaryExpression[operator=/^(?:[<>]=?|[!=]==?)$/]${NO_VALUE.join("")}${HAS_VERSION}`,
   message: `t5.row-version: a row version is compared outside the draft module. Rule: in src/ui only ${DRAFT_MODULE} compares row versions, so one place decides when the store is ahead of an edit. Fix: read storeAhead, serverRead or canOverwrite of the draft view (DraftView of simetra/ui/model).`,
 }
 

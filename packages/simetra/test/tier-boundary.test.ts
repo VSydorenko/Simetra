@@ -1005,6 +1005,15 @@ describe("tier zones", () => {
       "a?.version! == b",
       'a["version"] != b',
       "version > b",
+      "(a.version ?? 0) > b",
+      "b >= (a?.version ?? 0)",
+      "(version ?? 0) > b",
+      "Number(a.version) > b",
+      "a.row!.version - b > 0",
+      "Math.max(a.version!, b) === b",
+      'Number(a["version"]) > b',
+      // Свідома ціна: функція всередині сторони теж рахується.
+      "a.some((r: any) => r.version) === b",
     ])("refuses %s", async (expression) => {
       for (const file of [
         "src/ui/__fixture.ts",
@@ -1028,6 +1037,10 @@ describe("tier zones", () => {
       "a?.version != null",
       "a.version + b",
       "a.revision > b.revision",
+      // Версія поруч із порівнянням, а не в його стороні
+      "a.stale === b ? a.version : 0",
+      "a.version !== undefined && a.revision > b",
+      "a.send({ version: 1 }) === b",
     ])("allows %s", async (expression) => {
       expect(
         await versions(compare(expression), "src/ui/__fixture.ts")
