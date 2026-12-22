@@ -670,7 +670,12 @@ describe("the key queue (client-write.md «Черга ключа запису й
     ])
     h.port.release()
     await settle()
-    expect(await first.settled).toEqual({ ok: true, key: K, rows: [undefined] })
+    expect(await first.settled).toEqual({
+      ok: true,
+      key: K,
+      rows: [undefined],
+      writtenVersions: [3],
+    })
     expect(h.port.runs).toBe(2)
   })
 

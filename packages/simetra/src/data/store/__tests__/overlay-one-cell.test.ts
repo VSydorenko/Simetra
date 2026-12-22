@@ -686,7 +686,10 @@ describe("the version of the key queue", () => {
     await switchEpoch(t)
     t.h.fake.deliverAll()
     await settle()
-    expect(t.results[0]).toMatchObject({ ok: true })
+    expect(t.results[0]).toMatchObject({
+      ok: true,
+      writtenVersions: [undefined],
+    })
     expect(t.versions()).toEqual([t.version, t.version])
   })
 

@@ -730,7 +730,12 @@ describe("past the discard bound a write still settles and frees the key", () =>
     let result: unknown
     void m.settled.then((r) => (result = r))
     await settle()
-    expect(result).toEqual({ ok: true, key: K, rows: [undefined] })
+    expect(result).toEqual({
+      ok: true,
+      key: K,
+      rows: [undefined],
+      writtenVersions: [undefined],
+    })
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 

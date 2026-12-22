@@ -641,7 +641,12 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
         const foreign = {
           id: p.text("values"),
           key: p.key("rowKey"),
-          settled: Promise.resolve({ ok: true, key: GUARD.key, rows: [] }),
+          settled: Promise.resolve({
+            ok: true,
+            key: GUARD.key,
+            rows: [],
+            writtenVersions: [],
+          }),
         } as unknown as Mutation
         return call === "mutationStatus"
           ? mutationStatus(foreign)

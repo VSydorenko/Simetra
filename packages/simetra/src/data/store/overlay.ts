@@ -376,7 +376,7 @@ interface Attempt {
  * rule of `rows` are added there, once for every path.
  */
 type Settle =
-  | { readonly ok: true; readonly rows: readonly (ServerRow | undefined)[] }
+  | Omit<Extract<MutationResult, { ok: true }>, "key">
   | Extract<MutationResult, { ok: false }>
 
 /** The state a refusal leaves in the journal. */
@@ -392,6 +392,7 @@ type Outcome =
   | {
       readonly kind: "ok"
       readonly rows: Extract<Settle, { ok: true }>["rows"]
+      readonly writtenVersions: Extract<Settle, { ok: true }>["writtenVersions"]
       /** The own write confirmed its row: it waits to be judged. */
       readonly confirmed?: ConfirmedWrite | undefined
     }
@@ -608,12 +609,6 @@ const BASE_DIVERGED: CommandError = Object.freeze(
 const BASE_UNREAD: CommandError = Object.freeze(
   notSent({ code: "command.unavailable", reason: LIMIT_REASONS.baseUnread })
 )
-
-/** The write is committed, but its answer writes nothing: `ok` without a row. */
-const UNWRITTEN: Outcome = {
-  kind: "withdrawn",
-  result: { ok: true, rows: [undefined] },
-}
 
 /*
  * Відмови дельти рядка ТЧ без `run` (`client-write.md` «Дельта ТЧ»): `conflict` з
@@ -1010,6 +1005,7 @@ export function createOverlay(deps: {
                 ok: true,
                 key: attempt.key,
                 rows: result.rows.map((row) => shownRow(object, row)),
+                writtenVersions: result.writtenVersions,
               }
             : result
         )
@@ -1054,6 +1050,28 @@ export function createOverlay(deps: {
         ? what`A mutation was erased before it started`
         : what`${action} on ${object} was erased before it started`
     )
+
+  /**
+   * The `writtenVersions` of a committed attempt: `undefined` where the
+   * server gave none or answered in another epoch than the current one —
+   * its version compares with no row of the session.
+   */
+  // Епоху судить мить осідання: перед ним може стояти перечитування.
+  const writtenBy = ({ written }: Attempt): readonly [number | undefined] => [
+    epochProves(written?.epoch, session.versions.current())
+      ? (written?.after ?? undefined)
+      : undefined,
+  ]
+
+  /** The write is committed, but its answer writes nothing: `ok` without a row. */
+  const unwritten = (attempt: Attempt) => ({
+    kind: "withdrawn" as const,
+    result: {
+      ok: true as const,
+      rows: [undefined],
+      writtenVersions: writtenBy(attempt),
+    },
+  })
 
   /** An attempt that ended before its `run`: the entry is already out. */
   const neverSent = (entry: JournalEntry): Outcome => ({
@@ -1232,20 +1250,18 @@ export function createOverlay(deps: {
    * that was made over `before` sends `after`. A foreign change leaves
    * `before` unequal, and the server refuses the caller's version honestly.
    */
-  function moveVersions(entry: JournalEntry, { written }: Attempt) {
-    if (written === undefined || written.after === null) return
-    // Епоху судить мить руху: між відповіддю й осіданням стоїть перечитування.
-    const current = session.versions.current()
-    if (!epochProves(written.epoch, current)) return
+  function moveVersions(entry: JournalEntry, attempt: Attempt) {
+    const [after] = writtenBy(attempt)
+    if (after === undefined) return
     let newer = false
     for (const next of queueOf(entry.object, entry.key)?.entries ?? []) {
       if (
         newer &&
         next.state === "queued" &&
-        next.versionEpoch === current &&
-        next.expectedVersion === written.before
+        next.versionEpoch === session.versions.current() &&
+        next.expectedVersion === attempt.written?.before
       )
-        next.expectedVersion = written.after
+        next.expectedVersion = after
       // Старша — повторена, поки ця летіла: свою версію вона лишає.
       newer ||= next === entry
     }
@@ -1307,7 +1323,11 @@ export function createOverlay(deps: {
       case "ok":
         moveVersions(entry, attempt)
         leave(entry, "committed")
-        attempt.resolve({ ok: true, rows: outcome.rows })
+        attempt.resolve({
+          ok: true,
+          rows: outcome.rows,
+          writtenVersions: outcome.writtenVersions,
+        })
         // Після `leave` черга вже може не мати записів, та в індексі вона
         // лишається: її тримає спроба (`busy`), доки місце не викличе
         // `release`, — тож суд має куди стати.
@@ -1505,7 +1525,7 @@ export function createOverlay(deps: {
    * the exit of the entry (`client-data.md` «Стани рядка й правило стабільності», «Стан мутації для хоста»).
    */
   function cancelled(attempt: Attempt): Settle {
-    if (attempt.ran !== undefined) return { ok: true, rows: [undefined] }
+    if (attempt.ran !== undefined) return unwritten(attempt).result
     return {
       ok: false,
       error: erasedError(
@@ -1751,12 +1771,13 @@ export function createOverlay(deps: {
     // Скасовано чи закрито: відповідь нічого не пише (токен спроби). Ключ
     // спроба тримала до цієї відповіді: дві спроби ключа разом не летять.
     if (!attempt.live && !afterCancel()) {
-      settle(entry, attempt, {
-        kind: "withdrawn",
-        result: result.ok
-          ? { ok: true, rows: result.rows.map(() => undefined) }
-          : { ok: false, error: result.error },
-      })
+      settle(
+        entry,
+        attempt,
+        result.ok
+          ? unwritten(attempt)
+          : { kind: "withdrawn", result: { ok: false, error: result.error } }
+      )
       if (queueOf(entry.object, entry.key)?.busy === attempt)
         commit(() => release(entry, attempt), session.token())
       return
@@ -1773,10 +1794,14 @@ export function createOverlay(deps: {
       const ran = commit((writer) => {
         const shown = settleCreate(writer, entry, attempt, result, row)
         // Запис рядка й зняття мутації — одне сповіщення (`client-write.md` «Спроба й write-back»).
-        settle(entry, attempt, { kind: "ok", rows: [shown] })
+        settle(entry, attempt, {
+          kind: "ok",
+          rows: [shown],
+          writtenVersions: writtenBy(attempt),
+        })
         release(entry, attempt)
       }, tokenOf(attempt))
-      if (!ran) settle(entry, attempt, UNWRITTEN)
+      if (!ran) settle(entry, attempt, unwritten(attempt))
       return
     }
     const o = objectOf(entry.object)
@@ -1791,12 +1816,17 @@ export function createOverlay(deps: {
     // без значень з відповіді (немає `rows` чи інша епоха) він осідає з
     // `rows: [undefined]` без читання.
     const unread = () => {
-      settle(entry, attempt, { kind: "ok", rows: [undefined] })
+      settle(entry, attempt, {
+        kind: "ok",
+        rows: [undefined],
+        writtenVersions: writtenBy(attempt),
+      })
       release(entry, attempt)
     }
     if (row === undefined) {
       if (!owned()) {
-        if (!commit(unread, tokenOf(attempt))) settle(entry, attempt, UNWRITTEN)
+        if (!commit(unread, tokenOf(attempt)))
+          settle(entry, attempt, unwritten(attempt))
         return
       }
       form = lazy ? "card" : "list"
@@ -1830,12 +1860,13 @@ export function createOverlay(deps: {
         settle(entry, attempt, {
           kind: "ok",
           rows: [marked(entry, attempt) ? undefined : row],
+          writtenVersions: writtenBy(attempt),
           confirmed: own,
         })
         release(entry, attempt)
       }, tokenOf(attempt))
       if (!ran) {
-        settle(entry, attempt, UNWRITTEN)
+        settle(entry, attempt, unwritten(attempt))
         return
       }
       if (separate) {
@@ -1843,6 +1874,7 @@ export function createOverlay(deps: {
           settle(entry, attempt, {
             kind: "ok",
             rows: [marked(entry, attempt) ? undefined : row],
+            writtenVersions: writtenBy(attempt),
           })
           release(entry, attempt)
         }, tokenOf(attempt))
@@ -1872,7 +1904,7 @@ export function createOverlay(deps: {
       unconfirmed,
       onCommit: atScope((outcome) => {
         if (!attempt.live && !afterCancel()) {
-          settle(entry, attempt, UNWRITTEN)
+          settle(entry, attempt, unwritten(attempt))
           release(entry, attempt)
           queueMicrotask(sendQueued)
           return
@@ -1884,6 +1916,7 @@ export function createOverlay(deps: {
         settle(entry, attempt, {
           kind: "ok",
           rows: [row],
+          writtenVersions: writtenBy(attempt),
           // Рядок перечитування підтверджує власний запис так само, як рядок
           // `run` (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»): суд — по спорожнінні черги.
           confirmed: row && { prior, values: row.values },
@@ -2428,7 +2461,7 @@ export function createOverlay(deps: {
       attempt.ran = answer
       waitSection(entry, attempt)
     }, tokenOf(attempt))
-    if (!ran) settle(entry, attempt, UNWRITTEN)
+    if (!ran) settle(entry, attempt, unwritten(attempt))
   }
 
   /**
@@ -2456,6 +2489,7 @@ export function createOverlay(deps: {
     settle(entry, attempt, {
       kind: "ok",
       rows: [shown ? e.row : undefined],
+      writtenVersions: writtenBy(attempt),
       confirmed: written
         ? { prior: ran.prior, values: ran.row!.values }
         : undefined,

@@ -212,7 +212,11 @@ describe("a line delta goes as the full array with the confirmed ownerVersion", 
     let atSettle: unknown
     void m.settled.then(() => (atSettle = shownLines(h.section)))
     await pump()
-    expect(await m.settled).toMatchObject({ ok: true })
+    expect(await m.settled).toMatchObject({
+      ok: true,
+      // Версія рядка-власника.
+      writtenVersions: [v + 1],
+    })
     expect(h.port.runs).toHaveLength(1)
     expect(h.port.runs[0]).toMatchObject({ expectedVersion: v })
     expect(h.port.runs[0]).not.toHaveProperty("expectedValues")
