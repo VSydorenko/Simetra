@@ -1539,7 +1539,7 @@ describe("kernelHash", () => {
     const update = operations.update!
     const variants = [
       operations,
-      { ...operations, update: { ...update, context: "update" } },
+      { ...operations, update: { ...update, context: "update" as const } },
       {
         ...operations,
         update: {

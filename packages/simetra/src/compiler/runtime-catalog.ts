@@ -7,6 +7,7 @@ import {
   effectiveMaxBytes,
   effectiveSaveMode,
   isObjectTable,
+  operationFactsOf,
   quoteIdent,
   type LocalizedString,
   type MetadataRef,
@@ -22,7 +23,6 @@ import {
   type RuntimeConstraint,
   type RuntimeObject,
   type RuntimeRegister,
-  type RuntimeOperationTarget,
   type RuntimeRootCreate,
   type RuntimeSection,
   type ObjectTable,
@@ -734,6 +734,7 @@ function runtimeObject(
     ...(operations.create?.root === undefined
       ? {}
       : { rootCreate: true as const }),
+    operationFacts: operationFactsOf(operations),
     kernelHash: kernelHashOf(operations),
     operations,
     constraints: constraints(table, facts, numbering),
@@ -874,10 +875,7 @@ function operationsOf(
   model: CompiledModel
 ): NonNullable<RuntimeObject["operations"]> {
   const { actions, functions } = contract
-  const target = (
-    fn: QualifiedName,
-    context: string
-  ): RuntimeOperationTarget => ({
+  const target = <C extends string>(fn: QualifiedName, context: C) => ({
     function: { schema: fn.schema, name: fn.name },
     context,
   })

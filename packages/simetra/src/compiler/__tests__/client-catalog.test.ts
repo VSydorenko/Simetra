@@ -12,6 +12,7 @@ import {
 } from "simetra/model"
 import {
   COMMENT_FILE,
+  INVITATIONS,
   MEMBER_FILE,
   ORGANIZATION_FILE,
   PROJECT_CATALOG_FILE,
@@ -175,6 +176,8 @@ describe("buildClientCatalog", () => {
         "parentConstraint",
         "creatorMembership",
         "rootCreate",
+        "operationFacts",
+        "reopen",
         "scopeKindId",
         "publicRead",
         "rights",
@@ -280,7 +283,93 @@ describe("presentation of a client entry", () => {
   })
 })
 
+// Очікування — літерали: оракул на `operationFactsOf` повторив би код збірки.
+describe("operationFacts of a client entry", () => {
+  const factsOf = (domain: number, name: string) =>
+    clients[domain]!.objects.find((o) => o.name === name)!.operationFacts
+
+  it("a posting document: post, unpost and reopen", () => {
+    expect(factsOf(2, "TaskReport")).toEqual({
+      create: { right: "create" },
+      update: { right: "update" },
+      markDeletion: { right: "markDeletion" },
+      post: { right: "post" },
+      unpost: { right: "unpost", reopen: true },
+    })
+  })
+
+  it("a rights catalog: every command needs administerRights", () => {
+    expect(factsOf(0, "OrgRoleAssignments")).toEqual({
+      create: { right: "administerRights" },
+      update: { right: "administerRights" },
+      markDeletion: { right: "administerRights" },
+      delete: { right: "administerRights" },
+    })
+  })
+
+  // Платформні операції не є командами: споживача фактів у них немає, а
+  // контекст операцій ключів — не дія прав.
+  it("platform operations give no facts", async () => {
+    const files = policyDomain(writeRoles(), adminRoles(), INVITATIONS, {
+      [PROJECT_FILE]: {
+        database: { provider: "postgres" },
+        principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
+      },
+    })
+    const runtime = buildRuntimeCatalog(await compiled(files))
+    const client = buildClientCatalog(runtime)
+    const platform = [
+      "issueInvitation",
+      "provisionPrincipal",
+      "issuePrincipalKey",
+      "revokePrincipalKey",
+    ]
+    const executed = runtime.objects.flatMap((o) =>
+      Object.keys(o.operations ?? {})
+    )
+    expect(platform.filter((o) => !executed.includes(o))).toEqual([])
+    const facts = client.objects.flatMap((o) =>
+      Object.keys(o.operationFacts ?? {})
+    )
+    expect(facts).toContain("update")
+    expect(platform.filter((o) => facts.includes(o))).toEqual([])
+    expect(clientCatalogSchema.safeParse(client).success).toBe(true)
+  })
+})
+
 describe("clientCatalogSchema", () => {
+  // Б3: у спільній частині — лише факти, без імен функцій і вільних рядків.
+  it.each<[string, unknown, boolean]>([
+    ["a standard action", { update: { right: "update" } }, true],
+    ["reopen of unpost", { unpost: { right: "unpost", reopen: true } }, true],
+    ["a word outside the actions", { update: { right: "anything" } }, false],
+    [
+      "a function name",
+      {
+        update: {
+          right: "update",
+          function: { schema: "public", name: "task_save" },
+        },
+      },
+      false,
+    ],
+    [
+      "reopen of another operation",
+      { post: { right: "post", reopen: true } },
+      false,
+    ],
+    ["a platform operation", { issueInvitation: { right: "update" } }, false],
+  ])("operationFacts: %s", (_, operationFacts, ok) => {
+    const client = clients[0]!
+    const changed = {
+      ...client,
+      objects: client.objects.map((o, i) =>
+        i === 0 ? { ...o, operationFacts } : o
+      ),
+    }
+    expect(clientCatalogSchema.safeParse(changed).success).toBe(ok)
+  })
+
   it("rejects a creatorMembership outside the catalog", () => {
     const client = clients[1]!
     const membership = client.objects.find(

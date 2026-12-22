@@ -4,6 +4,7 @@ import {
   type PostingContext,
   type Operation,
   type RuntimeObject,
+  type StandardAction,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { batchesOf, hookFailure } from "./diagnostics-support"
@@ -25,7 +26,7 @@ const FOREIGN = "b2c3d4e5-f6a1-4b8c-9d0e-1f2a3b4c5d6e"
 const ORG = "ABCDEF01-2345-4678-89AB-CDEF01234567"
 const ITEM = "FEDCBA98-7654-4321-8FED-CBA987654321"
 
-const target = (fn: string, ctx: string) => ({
+const target = (fn: string, ctx: StandardAction) => ({
   function: { schema: "public", name: `doc_${fn}` },
   context: ctx,
 })

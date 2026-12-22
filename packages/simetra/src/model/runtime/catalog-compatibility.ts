@@ -200,6 +200,8 @@ export const OBJECT_COMPATIBILITY_RULES = {
   scopeColumn: "equal",
   creatorMembership: "equal",
   rootCreate: "equal",
+  // Похідна `operations`: їх судить `equal` і `kernelHash`.
+  operationFacts: "notJudged",
   kernelHash: "contract",
   signal: "equal",
   publicRead: "equal",

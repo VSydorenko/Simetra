@@ -7,6 +7,7 @@ import {
   type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeObject,
+  type StandardAction,
 } from "simetra/model"
 import { kernelHashOf } from "simetra/compiler"
 
@@ -140,7 +141,7 @@ export const sample: RuntimeObject = runtimeObjectSchema.parse({
 export const attributeOf = (name: string): RuntimeAttribute =>
   sample.attributes.find((a) => a.name === name)!
 
-const target = (table: string, fn: string, context: string) => ({
+const target = (table: string, fn: string, context: StandardAction) => ({
   function: { schema: "public", name: `${table}_${fn}` },
   context,
 })

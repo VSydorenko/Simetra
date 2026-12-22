@@ -327,6 +327,17 @@
           ]
         }
       ],
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        }
+      },
       "kernelHash": "0f83f2243ed39161f34412c27b93f22b1991f009df3f6ad9fd6afd79a333c6f4",
       "operations": {
         "create": {
@@ -587,6 +598,17 @@
         }
       ],
       "tabularSections": [],
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        }
+      },
       "kernelHash": "4ee428f24e4d7c3469427845b3d8f9303e1a8c2ef87eca7db9f8df2a31b46a68",
       "operations": {
         "create": {
@@ -784,6 +806,17 @@
         }
       ],
       "tabularSections": [],
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        }
+      },
       "kernelHash": "ebc8521f858b032322f9308d7d4fea6e20bcc5121fd781a33a41992857e79a7a",
       "operations": {
         "create": {
@@ -1001,6 +1034,20 @@
         }
       ],
       "tabularSections": [],
+      "operationFacts": {
+        "create": {
+          "right": "administerRights"
+        },
+        "update": {
+          "right": "administerRights"
+        },
+        "markDeletion": {
+          "right": "administerRights"
+        },
+        "delete": {
+          "right": "administerRights"
+        }
+      },
       "kernelHash": "f18e31557a8996afed0613e5198277049a1ccee0e440ba3cc23dec451da781a3",
       "operations": {
         "create": {
@@ -1350,6 +1397,17 @@
           ]
         }
       ],
+      "operationFacts": {
+        "create": {
+          "right": "administerRights"
+        },
+        "update": {
+          "right": "administerRights"
+        },
+        "markDeletion": {
+          "right": "administerRights"
+        }
+      },
       "kernelHash": "f66cbb34200ae1846604fce8852fa546743f6b489e736472b2ecf273a7aa7f3d",
       "operations": {
         "create": {
@@ -1571,6 +1629,11 @@
         }
       ],
       "tabularSections": [],
+      "operationFacts": {
+        "update": {
+          "right": "update"
+        }
+      },
       "kernelHash": "a7c749d3dd4c4b60ee0be86b3db2966bf65684d63cd3a843ce69a8997fda64f9",
       "operations": {
         "update": {

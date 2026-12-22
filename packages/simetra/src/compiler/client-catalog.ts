@@ -77,6 +77,7 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   ...present("scopeColumn", o.scopeColumn),
   ...present("creatorMembership", o.creatorMembership),
   ...present("rootCreate", o.rootCreate),
+  ...present("operationFacts", o.operationFacts),
   kernelHash: o.kernelHash,
   signal: o.signal,
   ...present("publicRead", o.publicRead),
