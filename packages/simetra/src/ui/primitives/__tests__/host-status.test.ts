@@ -215,6 +215,31 @@ describe.each(HOSTS)("HostStatus of the $host", ({ refreshLabel }) => {
     expect(labels(container)).toEqual([en["action.retry"], en[refreshLabel]])
   })
 
+  it("a conflict is a question, not a failure: its band warns", () => {
+    const { container, rerender } = render(view({}, { refusal: REFUSAL }))
+    const tone = () =>
+      region(container, "security")
+        .closest(".simetra-notice")!
+        .getAttribute("data-tone")
+    expect(tone()).toBe("danger")
+    rerender(view({}, { refusal: { code: "command.conflict" } }))
+    expect(tone()).toBe("warning")
+  })
+
+  it("the host's tone gives the note a band; its own reasons and a purge win", () => {
+    const host = { note: "note", tone: "warning" } as const
+    const { container, rerender } = render(view({}, host))
+    const tone = () =>
+      region(container, "status")
+        .closest(".simetra-notice")!
+        .getAttribute("data-tone")
+    expect(tone()).toBe("warning")
+    rerender(view({ status: "error", error: READ_ERROR }, host))
+    expect(tone()).toBe("danger")
+    rerender(view({ status: "purged", reason: "signed-out" }, host))
+    expect(tone()).toBeNull()
+  })
+
   it("says the host's note politely and shows its action, but not after a purge", () => {
     const host = {
       note: "note",

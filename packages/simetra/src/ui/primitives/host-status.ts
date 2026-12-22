@@ -14,7 +14,7 @@ import { UpdateRequiredLabel } from "../list/state-cell"
 import { useTexts } from "../messages"
 import { RefusalText } from "../refusal"
 import { Button } from "./button"
-import { Notice } from "./notice"
+import { Notice, type NoticeTone } from "./notice"
 
 /** What the status reads from `useRows` and `useRow` alike. */
 export type HostStatusView = Pick<
@@ -40,6 +40,11 @@ export function HostStatus(props: {
   refusal?: Refusal
   /** The host's own text of the state, said with it. */
   note?: ReactNode
+  /**
+   * The band under the host's text; without it the text stands on its own. A
+   * read error and an incompatible client set their own.
+   */
+  tone?: NoticeTone
   /** The host's own actions. */
   actions?: ReactNode
 }): ReactElement {
@@ -62,7 +67,9 @@ export function HostStatus(props: {
           ? "danger"
           : view.isStale
             ? "warning"
-            : undefined,
+            : purged
+              ? undefined
+              : props.tone,
       code: readError?.code,
       // Живі регіони стоять у DOM завжди: скринрідер оголошує зміну вмісту
       // наявного регіону, а не щойно вставлений регіон.
@@ -96,7 +103,13 @@ export function HostStatus(props: {
       ),
     }),
     createElement(Notice, {
-      tone: purged || shownRefusal !== undefined ? "danger" : undefined,
+      tone:
+        shownRefusal?.code === "command.conflict"
+          ? // Не збій: правки цілі, а рішення за людиною.
+            "warning"
+          : purged || shownRefusal !== undefined
+            ? "danger"
+            : undefined,
       code: shownRefusal?.code,
       children: createElement(
         "div",
