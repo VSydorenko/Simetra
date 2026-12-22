@@ -10,6 +10,7 @@ import {
   ACCEPTANCE_MIN_TESTS,
   FILES_MIN_TESTS,
   REQUIRED_SPECS,
+  THEME_MIN_TESTS,
   checkReport,
 } from "./playwright-gate.mjs"
 
@@ -119,6 +120,10 @@ describe("playwright-gate", () => {
       Array.from({ length: n }, (_, i) =>
         spec("files.spec.ts", "expected", `file ${i}`)
       )
+    const theme = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        spec("theme-tailwind.spec.ts", "expected", `cascade ${i}`)
+      )
     const reportOf = (...specs: Array<ReturnType<typeof spec>>) => ({
       suites: [{ specs }],
     })
@@ -127,13 +132,15 @@ describe("playwright-gate", () => {
       expect(REQUIRED_SPECS).toEqual([
         { file: "acceptance.spec.ts", minTests: ACCEPTANCE_MIN_TESTS },
         { file: "files.spec.ts", minTests: FILES_MIN_TESTS },
+        { file: "theme-tailwind.spec.ts", minTests: THEME_MIN_TESTS },
       ])
       expect(ACCEPTANCE_MIN_TESTS).toBe(3)
       expect(FILES_MIN_TESTS).toBe(5)
+      expect(THEME_MIN_TESTS).toBe(3)
     })
 
     it("fails when files.spec.ts lacks a scenario", () => {
-      const report = reportOf(...acceptance(3), ...files(4))
+      const report = reportOf(...acceptance(3), ...files(4), ...theme(3))
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
         "required spec files.spec.ts has 4 passed test(s), needs 5",
       ])
@@ -143,7 +150,8 @@ describe("playwright-gate", () => {
       const report = reportOf(
         spec("ssr.spec.ts"),
         ...acceptance(3),
-        ...files(5)
+        ...files(5),
+        ...theme(3)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([])
     })
@@ -152,16 +160,27 @@ describe("playwright-gate", () => {
       const report = reportOf(
         spec("ssr.spec.ts"),
         spec("accept.spec.ts"),
-        ...files(5)
+        ...files(5),
+        ...theme(3)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
         "required spec acceptance.spec.ts has 0 passed test(s), needs 3",
       ])
     })
 
+    it("fails when theme-tailwind.spec.ts lacks a case", () => {
+      const report = reportOf(...acceptance(3), ...files(5), ...theme(2))
+      expect(checkReport(report, REQUIRED_SPECS)).toEqual([
+        "required spec theme-tailwind.spec.ts has 2 passed test(s), needs 3",
+      ])
+    })
+
     it("fails when a scenario is missing", () => {
       expect(
-        checkReport(reportOf(...acceptance(2), ...files(5)), REQUIRED_SPECS)
+        checkReport(
+          reportOf(...acceptance(2), ...files(5), ...theme(3)),
+          REQUIRED_SPECS
+        )
       ).toEqual([
         "required spec acceptance.spec.ts has 2 passed test(s), needs 3",
       ])
@@ -169,7 +188,7 @@ describe("playwright-gate", () => {
 
     it("fails when the file is skipped, reporting the skips too", () => {
       const problems = checkReport(
-        reportOf(spec("ssr.spec.ts"), ...acceptance(3, "skipped")),
+        reportOf(spec("ssr.spec.ts"), ...acceptance(3, "skipped"), ...theme(3)),
         REQUIRED_SPECS
       )
       expect(problems).toContain("skipped: scenario 0")
@@ -189,7 +208,7 @@ describe("playwright-gate", () => {
               },
             ],
           },
-          { specs: files(5) },
+          { specs: [...files(5), ...theme(3)] },
         ],
       }
       // Файл лише на верхньому наборі: вкладений `describe` його не повторює
@@ -209,7 +228,7 @@ describe("playwright-gate", () => {
         ],
       })
       const problems = checkReport(
-        reportOf(...[0, 1, 2].map(failing)),
+        reportOf(...[0, 1, 2].map(failing), ...theme(3)),
         REQUIRED_SPECS
       )
       expect(problems).toContain("expected to failed: scenario 0")
@@ -221,7 +240,10 @@ describe("playwright-gate", () => {
     it("does not count one test repeated in several projects as scenarios", () => {
       const once = spec("acceptance.spec.ts", "expected", "scenario 0")
       expect(
-        checkReport(reportOf(once, once, once, ...files(5)), REQUIRED_SPECS)
+        checkReport(
+          reportOf(once, once, once, ...files(5), ...theme(3)),
+          REQUIRED_SPECS
+        )
       ).toEqual([
         "required spec acceptance.spec.ts has 1 passed test(s), needs 3",
       ])
@@ -230,7 +252,8 @@ describe("playwright-gate", () => {
     it("does not accept a file whose name only ends the same way", () => {
       const report = reportOf(
         ...Array.from({ length: 3 }, () => spec("my-acceptance.spec.ts")),
-        ...files(5)
+        ...files(5),
+        ...theme(3)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toHaveLength(1)
     })
@@ -252,7 +275,12 @@ describe("playwright-gate", () => {
       writeFileSync(
         path,
         JSON.stringify(
-          reportOf(spec("ssr.spec.ts"), ...acceptance(3), ...files(5))
+          reportOf(
+            spec("ssr.spec.ts"),
+            ...acceptance(3),
+            ...files(5),
+            ...theme(3)
+          )
         )
       )
       const clean = spawnSync(

@@ -20,12 +20,20 @@ export const ACCEPTANCE_MIN_TESTS = 3
 export const FILES_MIN_TESTS = 5
 
 /**
+ * Скільки тестів має мати специфікація каскаду з Tailwind: кнопка платформи не
+ * скинута, утиліта застосунку перемагає клас, компонент shadcn має кольори
+ * бази (ADR-0196). Змінюється разом із `theme-tailwind.spec.ts`.
+ */
+export const THEME_MIN_TESTS = 3
+
+/**
  * Обов'язкові специфікації прогону: файл відносно `testDir` і мінімум тестів,
  * що пройшли. Перейменований, порожній чи пропущений файл — відмова гейту.
  */
 export const REQUIRED_SPECS = [
   { file: "acceptance.spec.ts", minTests: ACCEPTANCE_MIN_TESTS },
   { file: "files.spec.ts", minTests: FILES_MIN_TESTS },
+  { file: "theme-tailwind.spec.ts", minTests: THEME_MIN_TESTS },
 ]
 
 /** Усі тести звіту: файл, статус, очікуваний статус і статуси спроб. */
