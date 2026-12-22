@@ -1364,6 +1364,9 @@ describe("the table of refusals of a write (client-write.md «Помилки»)"
     expect(keyReads(h.fake).length).toBe(reads)
     expect(h.port.versions).toBe(0)
     expect(h.onStaleClient).not.toHaveBeenCalled()
+    // Ключа ніхто не звільняє, тож оренду запису знімає лише саме осідання:
+    // інакше записи відпущених каналів об'єкта не забувались би ніколи.
+    expect(coreInternals(h.core).pendingWrites(TASK)).toBe(0)
   })
 
   // `session-changed` закриває сесію за будь-якої долі: перевірка йде до
