@@ -25,7 +25,7 @@ import {
   postingK3Layer,
   reportNoteBlock,
 } from "../../src/compiler/__tests__/fixtures/posting-k3"
-import { expectClean } from "../../src/compiler/__tests__/helpers"
+import { acceptDebt, expectClean } from "../../src/compiler/__tests__/helpers"
 import { signUp } from "./auth"
 import { type Refusal, setLocalSetting } from "./connection"
 import {
@@ -125,20 +125,23 @@ export function postingSession(
   }> {
     const handler: HandlerFixture = postedEditHandler()
     const block: HandlerFixture = reportNoteBlock()
+    // Борг приймається: дослівну політику в `extra` судить не ратчет
     const result = await compileRights(
-      withSql(
-        policyDomain(
-          writeRoles(),
-          commandCoreLayer(),
-          postingK3Layer(),
-          handler.layer,
-          block.layer,
-          ...extra.map((e) => e.layer),
-          profileLayer()
-        ),
-        handler,
-        block,
-        ...extra
+      await acceptDebt(
+        withSql(
+          policyDomain(
+            writeRoles(),
+            commandCoreLayer(),
+            postingK3Layer(),
+            handler.layer,
+            block.layer,
+            ...extra.map((e) => e.layer),
+            profileLayer()
+          ),
+          handler,
+          block,
+          ...extra
+        )
       )
     )
     // Вид `crew` — корінь-документ без ролі, що читає його рядки
