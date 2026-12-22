@@ -312,9 +312,8 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
     expect(t.server().title).toBe("t1")
   })
 
-  it("the base of an attempt that has started does not move", async () => {
+  it("a partly covered refusal retried while a newer edit flies moves no base in flight", async () => {
     const t = await open(beforeWrite)
-    // Частково покрита відмова лишається й повторюється, поки летить новіша.
     t.edit({ title: "b", notes: "y" })
     await t.answer(BUSY)
     t.edit({ title: "c" }, { title: "t1" })

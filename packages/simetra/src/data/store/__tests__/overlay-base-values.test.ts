@@ -405,6 +405,8 @@ describe("update with baseValues (client-write.md «update: база — клі�
     )
     h.port.release()
     expect(await first.settled).toMatchObject({ ok: true })
+    await settle()
+    h.port.release()
     expect(await second.settled).toEqual({ ok: false, error: conflict })
     expect(h.port.runs).toBe(1)
     expect(h.fake.row(TASK, K)!.values.title).toBe("a")

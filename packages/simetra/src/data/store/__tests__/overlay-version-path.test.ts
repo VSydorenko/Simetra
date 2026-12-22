@@ -529,6 +529,8 @@ describe("the version of a key queue successor on the version path (client-write
     )
     h.port.release()
     expect((await first.settled).ok).toBe(true)
+    await settle()
+    h.port.release()
     expect(await second.settled).toMatchObject({
       ok: false,
       error: { code: "command.conflict", reason: "fields" },
