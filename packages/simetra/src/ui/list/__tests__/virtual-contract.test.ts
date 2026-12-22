@@ -1,6 +1,5 @@
 // Контракт TanStack Virtual, на якому стоїть `VirtualList` (спайк 4 §6).
-// Ламається — оновлення змінило поведінку, від якої залежить відсутність
-// стрибка при рості рядка над видимими.
+// Ламається — оновлення змінило поведінку, від якої залежить список.
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { Virtualizer } from "@tanstack/react-virtual"
@@ -15,7 +14,7 @@ function version(path: string): string {
   return (JSON.parse(readFileSync(path, "utf8")) as { version: string }).version
 }
 
-function make(onWrite: (offset: number) => void) {
+function make() {
   const el = { scrollTop: 300, scrollHeight: 10_000, clientHeight: 600 }
   const win = {
     requestAnimationFrame: (f: () => void) => setTimeout(f, 0),
@@ -27,7 +26,7 @@ function make(onWrite: (offset: number) => void) {
     estimateSize: () => 50,
     getScrollElement: () =>
       Object.assign(el, { ownerDocument: { defaultView: win } }) as never,
-    scrollToFn: (offset, { adjustments = 0 }) => onWrite(offset + adjustments),
+    scrollToFn: () => {},
     observeElementRect: (_i, cb) => cb({ width: 1000, height: 600 }),
     observeElementOffset: (_i, cb) => cb(300, false),
     initialOffset: 300,
@@ -51,23 +50,6 @@ describe("TanStack Virtual: контракт VirtualList", () => {
     expect(version(coreJson)).toBe("3.19.11")
   })
 
-  it("вбудована корекція росту рядка над видимими є за замовчуванням", () => {
-    const writes: number[] = []
-    const v = make((o) => writes.push(o))
-    writes.length = 0
-    v.resizeItem(0, 120)
-    expect(writes).toEqual([370])
-  })
-
-  it("shouldAdjustScrollPositionOnItemSizeChange = () => false вимикає її", () => {
-    const writes: number[] = []
-    const v = make((o) => writes.push(o))
-    v.shouldAdjustScrollPositionOnItemSizeChange = () => false
-    writes.length = 0
-    v.resizeItem(0, 120)
-    expect(writes).toEqual([])
-  })
-
   it("нову оцінку висоти бере лише з новою функцією ключа", () => {
     let size = 50
     const options = (getItemKey: (i: number) => number) => ({
@@ -75,7 +57,7 @@ describe("TanStack Virtual: контракт VirtualList", () => {
       estimateSize: () => size,
       getItemKey,
     })
-    const v = make(() => {})
+    const v = make()
     const same = v.options.getItemKey as (i: number) => number
     size = 34
     v.setOptions(options(same))

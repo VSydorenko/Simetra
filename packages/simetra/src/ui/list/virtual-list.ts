@@ -11,11 +11,9 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type CSSProperties,
   type ReactNode,
 } from "react"
 import type { RowView } from "simetra/data/react"
-import { ROW_HEIGHT } from "./geometry"
 import { createRowHeight, slotHeight } from "./row-height"
 
 export interface VirtualListProps {
@@ -34,8 +32,6 @@ export interface VirtualListProps {
   renderRow(row: RowView, index: number): ReactNode
   /** The `data-state` of a row slot (P4-D spec §5.5: on the `[data-row-key]` element). */
   rowState?(row: RowView): string
-  /** Variable height: slots are measured and the first visible row is anchored. */
-  measure?: boolean
   /** Visible height of the scroll area, px; also the server-side viewport. */
   height: number
 }
@@ -43,32 +39,10 @@ export interface VirtualListProps {
 const OVERSCAN = 6
 
 const ROW = "var(--spacing-row)"
+// Постійна висота слота: `removed` і `hidden` не рухають сусідів.
+const SLOT = "simetra-virtual__slot"
 
 const noopSubscribe = () => () => {}
-
-interface Anchor {
-  key: string
-  top: number
-}
-
-function readAnchor(node: HTMLElement | null): Anchor | null {
-  if (node === null) return null
-  const port = node.getBoundingClientRect().top
-  for (const row of node.querySelectorAll<HTMLElement>("[data-row-key]")) {
-    const rect = row.getBoundingClientRect()
-    if (rect.bottom > port + 1)
-      return { key: row.getAttribute("data-row-key")!, top: rect.top - port }
-  }
-  return null
-}
-
-function readRowTop(node: HTMLElement, key: string): number | null {
-  for (const row of node.querySelectorAll<HTMLElement>("[data-row-key]")) {
-    if (row.getAttribute("data-row-key") === key)
-      return row.getBoundingClientRect().top - node.getBoundingClientRect().top
-  }
-  return null
-}
 
 /**
  * A virtualized list over the rows of `useRows` (`docs/architecture/page-hosts.md` «Віртуалізатор списку», spike 4 §6).
@@ -81,15 +55,14 @@ function readRowTop(node: HTMLElement, key: string): number | null {
  * page itself, so a change of the variable needs no render, and the first
  * visible row keeps its place (exactly so for a whole number of pixels).
  *
- * Slots are keyed by the row key and stand under one `translateY`; the
- * virtualizer's own scroll compensation of a grown row is off, the first
- * visible row is anchored in a layout effect instead (one frame, no shift).
- * A new `chain` remounts the list at its `target`.
+ * Slots are keyed by the row key and stand under one `translateY`. Rows added
+ * or trimmed at the edges leave the first visible row in place. A new `chain`
+ * remounts the list at its `target`.
  */
 export function VirtualList(props: VirtualListProps): ReactNode {
   // Новий ланцюжок (перехід, нове сортування) монтує список наново з
   // `initialOffset` цілі: склад і прокрутка змінюються одним commit.
-  // `keep` (оновлення) — без перемонтування, місце тримає якір.
+  // `keep` (оновлення) — без перемонтування, місце тримає `anchorTo`.
   const reset = useRef<{ chain: number; target: string } | null>(null)
   if (
     reset.current === null ||
@@ -109,7 +82,7 @@ export function VirtualList(props: VirtualListProps): ReactNode {
 }
 
 function Scroller(props: VirtualListProps & { startAt: string }) {
-  const { rows, height, measure = false, setVisibleRange } = props
+  const { rows, height, setVisibleRange } = props
   const before = props.atStart === false ? 1 : 0
   const after = props.atEnd === false ? 1 : 0
   const count = before + rows.length + after
@@ -131,7 +104,7 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
     rowHeights.read
   )
   const active = applied.active
-  const rowHeight = measure ? ROW_HEIGHT : applied.height
+  const rowHeight = applied.height
   // Нова висота — нова функція ключа: `estimateSize` не входить у залежності
   // розкладки віртуалізатора, а `getItemKey` входить, і лише він перераховує
   // розкладку в тому самому рендері.
@@ -150,7 +123,7 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
   const see = useCallback(
     (list: Virtualizer<HTMLDivElement, Element>) => {
       const node = el.current
-      const slot = measure ? null : node?.querySelector("[data-index]")
+      const slot = node?.querySelector("[data-index]")
       const next = slot ? slotHeight(slot) : undefined
       if (!node || next === undefined) return
       const before = rowHeights.see(next)
@@ -165,7 +138,7 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
       // зараз.
       list.scrollOffset = node.scrollTop
     },
-    [rowHeights, measure]
+    [rowHeights]
   )
   const startAt = props.startAt
   const initial =
@@ -174,13 +147,6 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
     count,
     getScrollElement: () => el.current,
     estimateSize: () => rowHeight,
-    // Типовий вимір без `entry` віддає кешований розмір, тож повторний вимір
-    // у layout-ефекті нічого б не змінив: розмір слота читається з розкладки.
-    measureElement: (node, entry) =>
-      Math.round(
-        entry?.borderBoxSize[0]?.blockSize ??
-          node.getBoundingClientRect().height
-      ),
     getItemKey: keyAt,
     overscan: OVERSCAN,
     // Рендер після прокрутки синхронний: асинхронний дав би порожню смугу.
@@ -191,8 +157,8 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
     initialOffset: initial,
     // Нижчі рядки коротшають вміст, і браузер біля кінця сам обрізає прокрутку,
     // а її подія йде раніше за спостерігач розміру. Тож висота звіряється до
-    // того, як віртуалізатор дістане обрізане місце: інакше якір рахувався б
-    // від нього.
+    // того, як віртуалізатор дістане обрізане місце: інакше перший видимий
+    // рядок рахувався б від нього.
     observeElementOffset: (list, report) =>
       observeElementOffset(list, (_offset, isScrolling) => {
         see(list)
@@ -201,11 +167,6 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
     // Якір читання за ключем на prepend і обрізання країв.
     anchorTo: "end",
   })
-  // Ріст рядка над видимими віртуалізатор компенсує з ResizeObserver, на
-  // кадр пізніше за зміну вмісту, а разом із власним якорем нижче — удруге.
-  // Компенсацію робить лише власний якір, синхронно. Це властивість
-  // екземпляра, не опція: передана як опція, вона мовчки ігнорується.
-  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false
   const placed = useRef(false)
   const setEl = useCallback(
     (node: HTMLDivElement | null) => {
@@ -222,27 +183,6 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
     [startAt, virtualizer]
   )
   const items = virtualizer.getVirtualItems()
-
-  // Якір читання: перший видимий рядок і його відступ від верху області —
-  // під час рендеру (DOM ще попередній); після commit прокрутка повертає
-  // його на те саме місце в тому самому кадрі. Покриває зміну вмісту й
-  // виміру рядків над видимими.
-  const anchor = useRef<Anchor | null>(null)
-  anchor.current = measure ? readAnchor(el.current) : null
-  useLayoutEffect(() => {
-    const a = anchor.current
-    const node = el.current
-    if (a === null || node === null) return
-    // Вимір у тому самому commit, що змінив вміст: корекція йде до
-    // малювання, а не з ResizeObserver після нього (інакше один кадр зі
-    // зсувом видимих).
-    for (const slot of node.querySelectorAll<HTMLElement>("[data-index]"))
-      virtualizer.measureElement(slot)
-    const top = readRowTop(node, a.key)
-    if (top === null) return
-    const delta = top - a.top
-    if (Math.abs(delta) >= 0.5) node.scrollTop += delta
-  })
 
   // Видимий діапазон — індекси в `rows` (без слотів країв).
   const offset = virtualizer.scrollOffset ?? initial
@@ -268,12 +208,6 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
   const held = Math.round((items[0]?.index ?? 0) * rowHeight - start)
   const rowsOf = (n: number) =>
     `calc(${n} * ${ROW}${held === 0 ? "" : ` - ${held}px`})`
-  const lift: CSSProperties = {
-    transform: `translateY(${measure ? `${start}px` : rowsOf(items[0]?.index ?? 0)})`,
-  }
-  // Постійна висота: `removed` і `hidden` не рухають сусідів.
-  const slotClass = measure ? undefined : "simetra-virtual__slot"
-
   // Зміну змінної без рендеру ловить спостерігач загальної висоти: цей елемент
   // стоїть завжди, а слот зміна висоти сама може прибрати.
   const sizer = useRef<HTMLDivElement | null>(null)
@@ -303,37 +237,35 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
       "div",
       {
         className: "simetra-virtual__rows",
-        style: {
-          height: measure ? virtualizer.getTotalSize() : rowsOf(count),
-        },
+        style: { height: rowsOf(count) },
         ref: sizer,
       },
-      // Рядки в потоці під одним зсувом: вимір висоти не рухає вже
-      // намальованих рядків, лише наступні й загальну висоту.
+      // Рядки в потоці під одним зсувом: положення кожного дає CSS від
+      // змінної, тож нова висота рухає їх без рендеру.
       createElement(
         "div",
-        { className: "simetra-virtual__lift", style: lift },
+        {
+          className: "simetra-virtual__lift",
+          style: { transform: `translateY(${rowsOf(items[0]?.index ?? 0)})` },
+        },
         items.map((it) => {
           const i = it.index - before
-          const ref = measure ? virtualizer.measureElement : undefined
           if (i < 0 || i >= rows.length)
             return createElement("div", {
               key: it.key,
-              ref,
               "data-index": it.index,
               "data-loading": i < 0 ? "before" : "after",
-              className: slotClass,
+              className: SLOT,
             })
           const row = rows[i]!
           return createElement(
             "div",
             {
               key: it.key,
-              ref,
               "data-index": it.index,
               "data-row-key": String(row.key),
               "data-state": props.rowState?.(row),
-              className: slotClass,
+              className: SLOT,
             },
             props.renderRow(row, i)
           )
