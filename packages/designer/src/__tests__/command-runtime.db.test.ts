@@ -78,6 +78,17 @@ describe("command runtime over the engine target", () => {
     (await env.owner.query(`SELECT 1 FROM public.${table} WHERE id = $1`, [id]))
       .rowCount === 1
 
+  /** Версія рядка `Gauge` у базі — читанням власника, повз рантайм. */
+  const storedVersion = async (id: string): Promise<number> =>
+    Number(
+      (
+        await env.owner.query<{ v: string }>(
+          `SELECT version::text AS v FROM public.${GAUGE_TABLE} WHERE id = $1`,
+          [id]
+        )
+      ).rows[0]!.v
+    )
+
   /** Рядки ТЧ `lines` у базі — читанням власника, повз рантайм. */
   const linesOf = async (id: string) =>
     (
@@ -357,6 +368,124 @@ describe("command runtime over the engine target", () => {
       update(first.rows[0]!.version as number, "3", "2")
     )
     expect(second.reconciliation).toEqual(["version"])
+  })
+
+  // «До» — версія рядка під замком (`docs/architecture/posting.md` «Версія
+  // «до»»): її знає лише ядро в базі. Чужа зміна іншого поля стоїть між
+  // читанням клієнта й записом у кожному сценарії: звірка за полями проходить
+  // із застарілою версією, звірка за версією відмовляє їй і вимагає чинної.
+  // Очікувану версію дає `SELECT` власника після чужої зміни.
+  it.each<{
+    name: string
+    hooked: boolean
+    judgedBy: "fields" | "version"
+    write: Record<string, unknown>
+    outcome: Record<string, unknown>
+  }>([
+    {
+      name: "update by fields",
+      hooked: false,
+      judgedBy: "fields",
+      write: {
+        action: "update",
+        values: { amount: "2" },
+        expectedValues: { amount: "1" },
+      },
+      outcome: { amount: "2.0000000000", reading: 7 },
+    },
+    {
+      name: "update by version",
+      hooked: false,
+      judgedBy: "version",
+      write: { action: "update", values: { amount: "2" } },
+      outcome: { amount: "2.0000000000", reading: 7 },
+    },
+    {
+      name: "update with expectedValues on an object with beforeWrite",
+      hooked: true,
+      judgedBy: "version",
+      write: {
+        action: "update",
+        values: { amount: "2" },
+        expectedValues: { amount: "1" },
+      },
+      outcome: { amount: "2.0000000000", reading: 7 },
+    },
+    {
+      name: "markDeletion",
+      hooked: false,
+      judgedBy: "version",
+      write: { action: "markDeletion", mark: true },
+      outcome: { deletionMark: true, amount: "1.0000000000", reading: 7 },
+    },
+  ])(
+    "previousVersions after a foreign change is the version under the lock: $name",
+    async ({ hooked, judgedBy, write, outcome }) => {
+      const plain = await runtime(fromPgPool(env.direct))
+      const rt = hooked
+        ? await runtime(fromPgPool(env.direct), {
+            objectModules: {
+              [MODULE_KEY]: defineObjectModule({
+                beforeWrite: ({ draft }) => draft,
+              }) as ObjectModule<object>,
+            },
+          })
+        : plain
+      const id = randomUUID()
+      await plain.run(env.me.session, createGauge(id, { amount: "1" }))
+      const stale = await storedVersion(id)
+      await plain.run(env.me.session, {
+        action: "update",
+        object: GAUGE,
+        id,
+        expectedVersion: stale,
+        values: { reading: 7 },
+      })
+      const current = await storedVersion(id)
+      expect(current).not.toBe(stale)
+      const operation = (expectedVersion: number) =>
+        ({ ...write, object: GAUGE, id, expectedVersion }) as Operation
+
+      if (judgedBy === "version") {
+        expect(
+          await refusal(rt.run(env.me.session, operation(stale)))
+        ).toMatchObject({
+          code: "command.conflict",
+          reason: "version",
+          currentVersion: current,
+        })
+      }
+      const done = await rt.run(
+        env.me.session,
+        operation(judgedBy === "fields" ? stale : current)
+      )
+      expect(done.rows[0]).toMatchObject(outcome)
+      expect(await storedVersion(id)).not.toBe(current)
+      expect(done.previousVersions).toEqual([current])
+    }
+  )
+
+  // Зсув позицій видно лише на рядках з різними версіями: схема передачі
+  // судить довжину масиву, а не порядок.
+  it("previousVersions of a batch of two updates follows the operation positions", async () => {
+    const rt = await runtime(fromPgPool(env.direct))
+    const [a, b] = [randomUUID(), randomUUID()]
+    await rt.run(env.me.session, [createGauge(a), createGauge(b)])
+    const before = [await storedVersion(a), await storedVersion(b)]
+    expect(before[0]).not.toBe(before[1])
+    const update = (id: string, expectedVersion: number): Operation => ({
+      action: "update",
+      object: GAUGE,
+      id,
+      expectedVersion,
+      values: { amount: "2" },
+    })
+    const done = await rt.run(env.me.session, [
+      update(a, before[0]!),
+      update(b, before[1]!),
+    ])
+    expect(done.rows.map((r) => r!.ref)).toEqual([a, b])
+    expect(done.previousVersions).toEqual(before)
   })
 
   // Відмову ядра фази `ctx.run` дає Postgres; перехоплена хуком, вона однаково
