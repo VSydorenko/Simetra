@@ -93,7 +93,7 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
 })
 
 const RECORD: PromotionRecord = {
-  format: 1,
+  format: 2,
   base: "0".repeat(64),
   result: "1".repeat(64),
   objectId: "00000000-0000-4000-8000-000000000001",
