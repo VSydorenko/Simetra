@@ -347,6 +347,14 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
     ).toEqual([])
   })
 
+  it("lets an alias share its name with a closed function", () => {
+    expect(
+      calls(
+        `${BASE}${KEYS}CREATE VIEW public.v AS SELECT g.id FROM public.docs g;`
+      )
+    ).toEqual([])
+  })
+
   // Функції без параметрів записом `x.f` не викликати: `d.f` — колонка.
   it("lets a column share its name with a policy function without parameters", () => {
     expect(
