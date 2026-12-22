@@ -1,8 +1,22 @@
 # External writer
 
-A process outside the project (an importer, a reporting job, a sync worker)
-that writes to the application database under its own login. The project
-declares what that login may touch; the operator creates the login itself.
+The application declares rights on its own objects; the platform derives rights
+on the platform's objects.
+
+An external writer is a process outside the project (an importer, a reporting
+job, a sync worker) that uses the application database under its own login. The
+project declares what that login may touch; the operator creates the login
+itself.
+
+## Trust level
+
+An external login has the trust level of the runtime. It sets
+`request.jwt.claims` itself, and the database does not verify them. **Whoever
+holds the connection string of such a login can act as any user** in every
+policy and every function that asks `simetra.current_user_id()`. Keep that
+string as secret as the runtime's, and give the login only to a program you
+trust. A login with `BYPASSRLS` follows the same rule; it also skips the
+policies.
 
 ## Who creates what
 
@@ -10,8 +24,8 @@ declares what that login may touch; the operator creates the login itself.
 | ---------------------------------- | ------------------------------------------- | ---------------------------------------- |
 | Platform roles and their logins    | `simetra roles`                             | run once, as a superuser                 |
 | The writer login and its `CONNECT` | the operator, as a superuser                | one script, after `roles`                |
-| Table grants on a `CustomTable`    | the project                                 | verbatim SQL in `metadata/sql/` (a declaration, not debt) |
-| Sequence and function grants       | the project                                 | verbatim SQL in `metadata/sql/` (SQL debt today) |
+| Grants on application objects      | the project                                 | verbatim SQL in `metadata/sql/` (a declaration, not debt) |
+| Grants on policy functions and `simetra.current_user_id()` | the platform        | derived from the policies that name the login in `TO` |
 
 The owner role `simetra_owner` has `NOCREATEROLE`: `plan` and `apply` never
 create a role and never grant `CONNECT`. `roles` closes `CONNECT` to `PUBLIC`
@@ -32,9 +46,8 @@ There is no group role: the writer login holds its grants directly.
 
 3. `plan`, then `apply`. The grants of the login are a declaration, for example
    `GRANT SELECT, INSERT ON TABLE public.external_feed TO app_writer;` in a
-   `.sql` file under `metadata/sql/`. The table is a `CustomTable`; the grant
-   is not listed in `sql-debt.json` (the closed form excludes a platform role,
-   a provider API role, the provider owner role, a `pg_*` role, `WITH GRANT OPTION`, `PUBLIC` and a kind table).
+   `.sql` file under `metadata/sql/`. The grant is not listed in
+   `sql-debt.json`. See "What the project declares".
 4. Start the host. A second `plan` is empty.
 
 The order matters: `plan` refuses a role named in the desired SQL that does not
@@ -45,13 +58,40 @@ exist yet, before it builds any shadow database.
 A grant on a table, sequence, function, schema and the other objects of the
 application database is desired state: `plan` creates it, and it **revokes** a
 grant on a managed object that the project does not declare. A grant made by
-hand outside the project does not survive the next `plan`. Declare a table
-grant on a `CustomTable` in `sql/` (qualify the table: `public.external_feed`,
-not `external_feed`); a sequence or function grant is SQL debt today.
+hand outside the project does not survive the next `plan`.
 
-Known limitation: a table written by an external login needs an `identity` or
-`uuid` key. A `serial` key needs a grant on its sequence, which is SQL debt
-today.
+### What the project declares
+
+Name every object with its schema and every login by name:
+
+| Object | Privileges |
+| ------ | ---------- |
+| `ON TABLE` a `CustomTable` (columns too) or a view of the application | any |
+| `ON FUNCTION schema.name(argument types)` of the application | `EXECUTE` |
+| `ON SEQUENCE` that the `DEFAULT` of a `CustomTable` column names in `nextval` | `USAGE`, `SELECT` |
+| `ON SCHEMA` of the application | `USAGE` only |
+
+Outside this form: `ALL … IN SCHEMA`, `WITH GRANT OPTION`, `GRANTED BY`,
+`PUBLIC`, a platform role, a provider role, a `pg_*` role. A table of a kind is
+written only by commands, so a write grant on it is an error.
+
+A `SECURITY DEFINER` function runs past row level security, so it must check its
+caller: declare it in `<name>.functions.json` with the caller `user` and a
+`check`, then grant it to the login. Without the declaration the grant is
+`sql.definer-caller-unchecked`; on a function declared only for `command` or
+`anonymous` it is `sql.generated-grant`.
+
+### What the platform derives
+
+Do not write these grants: name the login in `TO` of the policy, and the
+platform generates them.
+
+- `EXECUTE` on a policy function. The login must read the table itself: a
+  `PERMISSIVE FOR SELECT` policy `TO` the login, `SELECT` on the table and
+  `USAGE` on its schema, as for the role of a user request.
+- `USAGE` on the schema `simetra` and `EXECUTE` on `simetra.current_user_id()`,
+  when a policy that names the login calls that function itself. Nothing else in
+  that schema is open to the login.
 
 `CONNECT` is not a declaration. The database, a login, a tablespace and the other
 cluster-level objects belong to the operator.
@@ -61,6 +101,9 @@ cluster-level objects belong to the operator.
 | Code                             | Meaning                                                                                                                                             |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `plan.role-missing`              | A role that the desired SQL names does not exist on the target.  Run `simetra roles` for a provider API role; the operator script creates any other login. |
+| `sql.debt-grows`                 | The grant is outside the declared form: name the object with its schema, one of the objects and privileges in "What the project declares".           |
+| `sql.definer-caller-unchecked`   | The login may execute a `SECURITY DEFINER` function that names no check of its caller. Declare the function with the caller `user` and a `check`.   |
+| `sql.policy-helper-correlated`   | Reason `policyRoles`: the login is in `TO` of a policy but does not read the table of the policy function itself.                                  |
 | `sql.statement-not-allowed`      | `GRANT`/`REVOKE`/`COMMENT` on a database or another cluster-level object in a `.sql` file (detail `clusterObject`). Move `GRANT CONNECT` into the operator script. |
 | `engine.shadow-load-failed`      | No longer expected for a missing role: `plan.role-missing` comes before the shadow.                                                                 |
 

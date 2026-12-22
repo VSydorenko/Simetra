@@ -7,8 +7,9 @@ import {
   type PlatformForm,
 } from "./sql/declarations"
 import { executeGrants } from "./sql/execute-grants"
+import { externalGrant } from "./sql/external-roles"
 import type { SqlParser } from "./sql/parse"
-import { functionIdentity, qualifiedName } from "./sql/identity"
+import { functionIdentity, identityKey, qualifiedName } from "./sql/identity"
 import {
   functionSignatureSql,
   generatedUnit,
@@ -54,8 +55,8 @@ export function buildFunctionExecuteUnits(
       // Підпис з `%type` після зміни типу колонки цілив би в іншу функцію:
       // його помилку названо `checkExecuteTypeReferences`, гранту немає.
       .filter(({ unit }) => typeReferenceArgument(unit) === undefined)
-      .flatMap(({ unit, purposes }) =>
-        executeGrants(functionSignatureSql(unit), purposes).map(
+      .flatMap(({ unit, purposes, externalRoles }) =>
+        executeGrants(functionSignatureSql(unit), purposes, externalRoles).map(
           (sql): SqlUnit => ({
             ...generatedUnit(sql, unit.schema, parse),
             module,
@@ -73,6 +74,8 @@ export interface ExecuteEntry {
   schema: string
   name: string
   purposes: readonly GrantPurpose[]
+  /** External roles named in TO of the policies that call a policy function. */
+  externalRoles?: readonly string[]
   /** Set when the function is a platform form (the form decides the group). */
   form?: PlatformForm
 }
@@ -85,13 +88,16 @@ export interface ExecuteEntry {
 export function executeEntries(
   sources: FunctionExecuteSources
 ): ExecuteEntry[] {
-  return executeTargets(sources).map(({ unit, purposes, form }) => ({
-    identity: unit.identity,
-    schema: unit.schema,
-    name: unit.name,
-    purposes,
-    ...(form === undefined ? {} : { form }),
-  }))
+  return executeTargets(sources).map(
+    ({ unit, purposes, externalRoles, form }) => ({
+      identity: unit.identity,
+      schema: unit.schema,
+      name: unit.name,
+      purposes,
+      ...(externalRoles === undefined ? {} : { externalRoles }),
+      ...(form === undefined ? {} : { form }),
+    })
+  )
 }
 
 export function executePurposes(
@@ -128,38 +134,37 @@ export function checkExecuteTypeReferences(
 type ExecuteTarget = Pick<VerbatimUnit, "identity" | "schema" | "name"> &
   Partial<Pick<VerbatimUnit, "file" | "line" | "tree">>
 
+interface ExecuteGroup {
+  unit: ExecuteTarget
+  purposes: readonly GrantPurpose[]
+  externalRoles?: readonly string[]
+  form?: PlatformForm
+}
+
 /**
  * Одна функція — одна група грантів: форма перемагає декларацію, декларація —
  * типову групу модуля.
  */
-function executeTargets(sources: FunctionExecuteSources): {
-  unit: ExecuteTarget
-  purposes: readonly GrantPurpose[]
-  form?: PlatformForm
-}[] {
+function executeTargets(sources: FunctionExecuteSources): ExecuteGroup[] {
   const { forms, declared, units, moduleOwners } = sources
-  const groups = new Map<
-    string,
-    {
-      unit: ExecuteTarget
-      purposes: readonly GrantPurpose[]
-      form?: PlatformForm
-    }
-  >()
+  const groups = new Map<string, ExecuteGroup>()
   const add = (
     unit: ExecuteTarget,
     purposes: readonly GrantPurpose[],
-    form?: PlatformForm
+    source?: PlatformFormSource
   ) => {
     if (!groups.has(unit.identity))
       groups.set(unit.identity, {
         unit,
         purposes,
-        ...(form === undefined ? {} : { form }),
+        ...(source === undefined ? {} : { form: source.form }),
+        ...(source?.form === "policyFunction" && source.externalRoles.length > 0
+          ? { externalRoles: source.externalRoles }
+          : {}),
       })
   }
   for (const source of forms) {
-    const { function: fn, form } = source
+    const { function: fn } = source
     const named = units.filter(
       (u) =>
         u.class === "function" && u.schema === fn.schema && u.name === fn.name
@@ -171,7 +176,7 @@ function executeTargets(sources: FunctionExecuteSources): {
         ? named[0]!
         : { ...fn, identity: functionIdentity(fn.schema, fn.name, []) },
       formPurposes(source),
-      form
+      source
     )
   }
   for (const { unit, declaration } of declared) add(unit, declaration.callers)
@@ -194,18 +199,34 @@ function executeTargets(sources: FunctionExecuteSources): {
  * (`ownsWholeGrant`), бо разом із ним зник би законний грант. `flagged` —
  * одиниці з цією помилкою: тотожний згенерованому оператор інакше дістав би
  * ще й `sql.unit-duplicate`.
+ *
+ * Виняток — поіменний грант зовнішній ролі на задекларовану функцію, яку
+ * кличе роль `user` і яка має `check` (ADR-0160): генератор веде лише ролі
+ * призначень, а викликача перевіряє сама функція. Функція без такої пари
+ * зовнішній ролі закрита: `command` і `anonymous` перевірки людини не мають.
  */
 export function generatedGrantConflicts(
   units: readonly SqlUnit[],
+  declared: readonly DeclaredFunction[],
   parse: SqlParser
 ): { diagnostics: Diagnostic[]; flagged: ReadonlySet<SqlUnit> } {
   const owned = platformGrantTargets(units, parse)
+  const checked = new Set(
+    declared
+      .filter(
+        ({ declaration: d }) =>
+          d.callers.includes("user") && d.check !== undefined
+      )
+      .map(({ unit }) => `function|${identityKey(unit.identity)}`)
+  )
   const diagnostics: Diagnostic[] = []
   const flagged = new Set<SqlUnit>()
   for (const unit of units) {
     if (unit.file === undefined || unit.class !== "grant") continue
+    const external = externalGrant(unit) !== undefined
     const objects = grantTargetKeys(unit, parse)
       .filter((target) => ownsTarget(owned, target))
+      .filter((target) => !(external && checked.has(target)))
       .map(targetName)
     if (objects.length === 0) continue
     flagged.add(unit)

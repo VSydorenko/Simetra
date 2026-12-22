@@ -5,10 +5,12 @@ import {
   closedShellProblem,
   PUBLIC,
   diagnostic,
+  externalGrant,
   grantFacts,
   grantTargetKeys,
   guardArgsOf,
   identityKey,
+  isExternalRole,
   isSecurityDefiner,
   isTriggerFunction,
   metadataRights,
@@ -18,6 +20,7 @@ import {
   type IdSource,
   type Node,
   type PlpgsqlParser,
+  type PolicyFunction,
   type SchemaPathResolver,
   type SqlParser,
   type VerbatimUnit,
@@ -118,12 +121,14 @@ export interface DeclareInput {
   >
   /**
    * Функції політик боргу (спека декларацій функцій §5.8): ідентичність
-   * одиниці → виведені призначення `EXECUTE`; кличеться лише коли є
+   * одиниці → виведені призначення й зовнішні ролі `EXECUTE`; кличеться лише коли є
    * definer-функція. Їх визнає розпізнавач
    * компілятора на чернетці підсумкової теки, тож тека виходу, скомпільована,
    * визнає ті самі функції (інакше живий `EXECUTE` губився б мовчки).
    */
-  policyFunctions: () => Promise<ReadonlyMap<string, readonly string[]>>
+  policyFunctions: () => Promise<
+    ReadonlyMap<string, Pick<PolicyFunction, "purposes" | "externalRoles">>
+  >
   /**
    * Мітки видів підсумкової теки з контрактів прав її метаданих; кличеться
    * лише коли є що розв'язувати. `undefined` — метадані контрактів не дають.
@@ -245,18 +250,21 @@ function narrowedRoles(
 }
 
 /**
- * Запис ACL, який декларація не відтворює: отримувач поза ролями профілю,
- * грантор не власник, опція передачі. Власник — сам собі, поза рахунком.
+ * Запис ACL, який тека не відтворює: отримувач поза ролями профілю, грантор не
+ * власник, опція передачі. Власник — сам собі, поза рахунком. `external` —
+ * зовнішні ролі, чий `EXECUTE` тека відтворить (ADR-0160).
  */
 function foreignGrants(
-  fact: FunctionExecuteFact
+  fact: FunctionExecuteFact,
+  external: (role: string) => boolean
 ): { role: string; reason: string }[] {
   const found: { role: string; reason: string }[] = []
   for (const entry of fact.acl) {
     if (entry.grantee === fact.owner) continue
     const reasons = [
       ...(entry.grantee !== "PUBLIC" &&
-      callersOfRole(entry.grantee) === undefined
+      callersOfRole(entry.grantee) === undefined &&
+      !external(entry.grantee)
         ? ["the role is not a role of the provider profile"]
         : []),
       ...(entry.grantor !== fact.owner
@@ -272,14 +280,15 @@ function foreignGrants(
 
 /**
  * Дослівні `GRANT`/`REVOKE EXECUTE` функції політики, ACL яких визначає
- * генератор: `REVOKE` і `GRANT`, кожен отримувач якого — `PUBLIC` чи роль
- * профілю. Звуження назвали факти (`narrowedRoles`), опцію передачі й чужого
+ * генератор: `REVOKE` і `GRANT`, кожен отримувач якого — `PUBLIC`, роль
+ * профілю чи зовнішня роль політики-викликача. Звуження назвали факти (`narrowedRoles`), опцію передачі й чужого
  * грантора — перевірка ACL за фактами каталогу.
  * Оператор і на інші об'єкти лишається: разом із ним зник би їхній грант.
  */
 function derivedGrants(
   identity: string,
-  input: Pick<DeclareInput, "units" | "parse">
+  input: Pick<DeclareInput, "units" | "parse">,
+  externalRoles: readonly string[]
 ): CatalogUnit[] {
   const own = new Set([`function|${identityKey(identity)}`])
   const owned = input.units.filter((grant) => {
@@ -287,7 +296,9 @@ function derivedGrants(
     return keys.length > 0 && keys.every((key) => ownsTarget(own, key))
   })
   const profileRole = (role: string) =>
-    role === PUBLIC || callersOfRole(role) !== undefined
+    role === PUBLIC ||
+    callersOfRole(role) !== undefined ||
+    externalRoles.includes(role)
   return owned.filter((grant) => {
     const read = readSqlUnits(
       [{ file: grant.identity, text: grant.sql, schema: "" }],
@@ -307,15 +318,23 @@ function derivedGrants(
   })
 }
 
+interface KeptDeclaration {
+  file: string
+  pointer: string
+  callers: string[]
+  /**
+   * Викликач `user` і `check`: лише такій задекларованій функції компілятор
+   * приймає грант зовнішній ролі (`generatedGrantConflicts`).
+   */
+  checked: boolean
+}
+
 /** Декларації збереженого файлу (не згенерований шлях) — для звірки викликачів. */
 function keptDeclarations(
   existing: ReadonlyMap<string, string>,
   defaultSchema: string
-): Map<string, { file: string; pointer: string; callers: string[] }> {
-  const found = new Map<
-    string,
-    { file: string; pointer: string; callers: string[] }
-  >()
+): Map<string, KeptDeclaration> {
+  const found = new Map<string, KeptDeclaration>()
   for (const [path, text] of existing) {
     if (!path.endsWith(FUNCTIONS_FILE_SUFFIX) || isGeneratedPath(path)) continue
     const file = parseFile(text)
@@ -329,6 +348,9 @@ function keptDeclarations(
           file: path,
           pointer: `/functions/${index}`,
           callers: declaration.callers,
+          checked:
+            declaration.check !== undefined &&
+            declaration.callers.includes("user"),
         }
       )
     )
@@ -450,8 +472,11 @@ export async function declareFunctions(
           : nullary(unit)
             ? named.filter((f) => f.identityArguments === "")
             : []
-    const foreign = (fact: FunctionExecuteFact) => {
-      for (const grant of foreignGrants(fact))
+    const foreign = (
+      fact: FunctionExecuteFact,
+      external: (role: string) => boolean = () => false
+    ) => {
+      for (const grant of foreignGrants(fact, external))
         report("introspect.definer-foreign-grant", "", {
           function: `${label}(${fact.identityArguments})`,
           role: grant.role,
@@ -482,7 +507,13 @@ export async function declareFunctions(
       // вимагають, але за наявним фактом чужі гранти й звуження живого
       // `EXECUTE` називає те саме правило, що й для декларацій
       for (const fact of ownFacts) {
-        foreign(fact)
+        foreign(
+          fact,
+          (role) =>
+            elsewhere.form === undefined &&
+            isExternalRole(role) &&
+            kept.get(tupleKey(schema, name))?.checked === true
+        )
         narrowed(fact, elsewhere.purposes)
       }
       continue
@@ -505,16 +536,42 @@ export async function declareFunctions(
         })
       continue
     }
-    for (const fact of firstOfName ? named : []) foreign(fact)
-    const purposes = (await input.policyFunctions()).get(catalogUnit.identity)
-    if (purposes !== undefined) {
+    const policy = (await input.policyFunctions()).get(catalogUnit.identity)
+    const args = guardArgsOf(unit, plpgsql, parse)
+    const shell = closedShellProblem(
+      { tree: unit.tree as Node, sql: unit.sql },
+      plpgsql
+    )
+    const sqlPath = input.functionPaths.get(unit.identity)
+    // Декларація з `user` і `check`: наявна або та, яку напише ця генерація
+    const callerChecked =
+      count === 1 &&
+      (input.described.has(unit.identity)
+        ? kept.get(tupleKey(schema, name))?.checked === true
+        : unit.class === "function" &&
+          sqlPath !== undefined &&
+          shell === undefined &&
+          args !== undefined &&
+          derivedCallers(named[0]!).callers.includes("user"))
+    for (const fact of firstOfName ? named : [])
+      foreign(fact, (role) =>
+        policy === undefined
+          ? callerChecked && isExternalRole(role)
+          : policy.externalRoles.includes(role)
+      )
+    if (policy !== undefined) {
       // Форма платформи: декларації немає, а `EXECUTE` виводить генератор,
-      // тож гранти ролям профілю — похідні й у теку не йдуть; ті, що план
-      // відкличе, названо за фактами. Чужі гранти вже названо вище; грант
-      // ролі поза профілем чи неназваному отримувачу лишається дослівним і
-      // дає `sql.generated-grant`, а не губиться
-      for (const fact of ownFacts) narrowed(fact, purposes)
-      for (const grant of derivedGrants(unit.identity, input))
+      // тож гранти ролям профілю й зовнішнім ролям політик-викликачів —
+      // похідні й у теку не йдуть; ті, що план відкличе, названо за фактами.
+      // Чужі гранти вже названо вище; грант іншої ролі чи неназваному
+      // отримувачу лишається дослівним і дає `sql.generated-grant`, а не
+      // губиться
+      for (const fact of ownFacts) narrowed(fact, policy.purposes)
+      for (const grant of derivedGrants(
+        unit.identity,
+        input,
+        policy.externalRoles
+      ))
         result.dropped.add(grant)
       continue
     }
@@ -547,12 +604,6 @@ export async function declareFunctions(
       narrowed(fact, derived.callers)
       continue
     }
-    const sqlPath = input.functionPaths.get(unit.identity)
-    const args = guardArgsOf(unit, plpgsql, parse)
-    const shell = closedShellProblem(
-      { tree: unit.tree as Node, sql: unit.sql },
-      plpgsql
-    )
     // Перевантаження, процедура, sidecar таблиці, оболонка поза закритою
     // формою: декларації немає, гранти лишаються дослівними, а
     // запобіжник у тілі компіляція відмовить — причину називаємо тут
@@ -651,7 +702,17 @@ export async function declareFunctions(
     const own = new Set([`function|${identityKey(unit.identity)}`])
     for (const grant of input.units) {
       const keys = grantTargetKeys(grant, parse)
-      if (keys.length > 0 && keys.every((key) => ownsTarget(own, key)))
+      // Грант зовнішній ролі генератор не відтворює: він лишається дослівним
+      // (ADR-0160), інакше прийом мовчки забрав би в неї `EXECUTE`
+      if (
+        keys.length > 0 &&
+        keys.every((key) => ownsTarget(own, key)) &&
+        !readSqlUnits(
+          [{ file: grant.identity, text: grant.sql, schema: "" }],
+          parse,
+          []
+        ).units.some((u) => externalGrant(u) !== undefined)
+      )
         result.dropped.add(grant)
     }
   }

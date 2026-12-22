@@ -121,6 +121,32 @@ async function compiled(sql: Record<string, string>, layers: Layer[] = []) {
 // будь-якій одиниці SQL застосунку, борг включно, незалежно від того, що вона
 // читає; попередження Р30 її не дублює.
 describe("checkDefinerReads: SECURITY DEFINER functions", () => {
+  // ADR-0160: claims зовнішня роль ставить сама, тож неперевірений викликач
+  // для неї — та сама помилка, що й для ролі API.
+  it("a function granted only to an external role", async () => {
+    const result = await compiled({
+      [RPC_FILE]:
+        countTask() +
+        revokeExecute(...ALL) +
+        grants(`GRANT EXECUTE ON FUNCTION ${RPC}() TO`, ["app_bridge"]),
+    })
+    expect(brief(result.diagnostics, CODES)).toEqual([
+      refused(RPC, "app_bridge"),
+    ])
+  })
+
+  it("a view granted only to an external role warns", async () => {
+    const result = await compiled({
+      [RPC_FILE]:
+        view("public.v") +
+        grants("REVOKE SELECT ON TABLE public.v FROM", ALL) +
+        grants("GRANT SELECT ON TABLE public.v TO", ["app_bridge"]),
+    })
+    expect(brief(result.diagnostics, CODES)).toEqual([
+      warned("public.v", { form: "view", roles: "app_bridge" }),
+    ])
+  })
+
   it.each([
     {
       name: "a closed-shell function granted to the user role",

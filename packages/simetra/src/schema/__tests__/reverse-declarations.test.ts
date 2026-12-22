@@ -689,6 +689,42 @@ describe("the ACL of a definer function", () => {
   )
 })
 
+// ADR-0160: тека відтворює `EXECUTE` зовнішньої ролі лише на функції з
+// викликачем `user` і `check`; грант лишається дослівним, а не губиться з
+// рештою грантів задекларованої функції.
+describe("EXECUTE of an external role on a declared function", () => {
+  it("the grant survives adoption and the folder compiles without a grant error", async () => {
+    const sql = [
+      guarded("rpc"),
+      "REVOKE EXECUTE ON FUNCTION public.rpc(uuid) FROM PUBLIC;",
+      "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO simetra_user;",
+      "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO app_bridge;",
+    ].join("\n")
+    const result = await reverseGenerate(
+      model(sql),
+      options(
+        FOLDER(),
+        facts(
+          fact("rpc", {
+            grants: ["simetra_user", "app_bridge"],
+            identityArguments: "p_id uuid",
+          })
+        )
+      )
+    )
+    expect(errorsOf(result)).toEqual([])
+    const granted = [...result.files.values()].filter((t) =>
+      t.includes("GRANT EXECUTE ON FUNCTION public.rpc(uuid)")
+    )
+    expect(granted).toHaveLength(1)
+    expect(granted[0]).toContain("TO app_bridge")
+    expect(granted[0]).not.toContain("simetra_user")
+    expect(codes((await compile(result.files)).diagnostics)).not.toContain(
+      "sql.generated-grant"
+    )
+  })
+})
+
 describe("platform forms of the kept folder", () => {
   it("the set function of a scope kind is not declared and needs no fact", async () => {
     // Її `EXECUTE` виводять метадані: декларація на неї — `sql.declaration-platform-form`
@@ -869,7 +905,7 @@ describe("names that differ only in where the dot sits", () => {
     const sql = [
       dotted('"public.rpc".x'),
       dotted('public."rpc.x"'),
-      'GRANT EXECUTE ON FUNCTION public."rpc.x"(uuid) TO app_reader;',
+      'GRANT EXECUTE ON FUNCTION public."rpc.x"(uuid) TO simetra_signal_consumer;',
       'GRANT EXECUTE ON FUNCTION public."rpc.x"(uuid) TO simetra_user;',
     ].join("\n")
     const result = await reverseGenerate(
@@ -880,7 +916,7 @@ describe("names that differ only in where the dot sits", () => {
           fact("x", { schema: "public.rpc", identityArguments: "p_id uuid" }),
           fact("rpc.x", {
             identityArguments: "p_id uuid",
-            grants: ["app_reader", "simetra_user"],
+            grants: [PLATFORM_ROLES.signalConsumer, "simetra_user"],
           })
         )
       )
@@ -889,7 +925,7 @@ describe("names that differ only in where the dot sits", () => {
       result.diagnostics
         .filter((d) => d.code === "introspect.definer-foreign-grant")
         .map((d) => d.params?.role)
-    ).toEqual(["app_reader"])
+    ).toEqual([PLATFORM_ROLES.signalConsumer])
     expect(result.changes).toEqual([])
   })
 })
@@ -1184,6 +1220,24 @@ describe("policy functions of debt", () => {
         )
         .map((u) => u.sql)
     ).toEqual(["GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;"])
+  })
+
+  it("EXECUTE of an external role in TO of the calling policy is derived, not verbatim", async () => {
+    const result = await adopt(
+      POLICY_FUNCTION() +
+        READ_POLICY("simetra_user, app_bridge") +
+        DOCS_GRANT() +
+        DOCS_GRANT("app_bridge") +
+        EXECUTE +
+        "\nGRANT EXECUTE ON FUNCTION public.f() TO app_bridge;",
+      { grants: ["simetra_user", "app_bridge"] }
+    )
+    expect(errorsOf(result)).toEqual([])
+    expect(functionGrants(result.files)).toEqual([])
+    const compiled = await compile(result.files)
+    expect(compiled.model!.sqlUnits.map((u) => u.sql)).toContain(
+      "GRANT EXECUTE ON FUNCTION public.f() TO app_bridge;"
+    )
   })
 
   // Перелік боргу підсумкова тека пише заново, а зламаний збережений закрив би

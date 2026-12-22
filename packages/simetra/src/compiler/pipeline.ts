@@ -157,6 +157,7 @@ import { providerCalls } from "./sql/command-context"
 import { kindTables } from "./sql/kind-tables"
 import { loadSqlParser, type SqlParser } from "./sql/parse"
 import { copyColumns } from "./copy-columns"
+import { buildExternalSessionUnits } from "./external-session-units"
 import { buildSchemaUsageUnits } from "./schema-usage"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "./sql/plpgsql"
 import { policyFunctions, type PolicyFunctions } from "./sql/policy-functions"
@@ -901,6 +902,7 @@ export async function runStages(
       parse
     ),
     ...buildFunctionExecuteUnits(executeSources, module, parse),
+    ...buildExternalSessionUnits(sql.units, module, parse),
     ...buildMechanicsUnits(
       physical,
       stage1.project.naming.attributeCase,
@@ -1383,7 +1385,7 @@ export async function runStages(
   )
   // Дослівний грант на об'єкт платформи вже названо своєю помилкою: як
   // тотожна копія згенерованого він не звітується вдруге дублікатом.
-  const grants = generatedGrantConflicts(sqlUnits, parse)
+  const grants = generatedGrantConflicts(sqlUnits, declared, parse)
   const collisions = namespaceConflicts(
     physical,
     sqlUnits.filter((unit) => !grants.flagged.has(unit)),
