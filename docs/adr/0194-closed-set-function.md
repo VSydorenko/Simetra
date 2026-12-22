@@ -1,7 +1,7 @@
 # ADR-0194: Функцію політики роль запиту не може назвати — закрита схема замість доказів читання
 
-Status: proposed 2026-12-22
-Decided by: architect (зміну напряму ADR-0094 погоджує власник)
+Status: accepted 2026-12-22
+Decided by: architect (форма), owner (зміна напряму ADR-0094, 2026-12-22)
 Supersedes in part: [ADR-0094](0094-policy-function-nullary-set.md) (форма виводу й прив'язки; «Опора на неекспоновану схему» у Rejected), [ADR-0178](0178-policy-set-atom-one-rule.md) (рішення 1, 2 і 4; гарантія «атом не ширший за видимість таблиці атома»)
 Spec: [декларації функцій](../superpowers/specs/2026-11-18-sql-function-declarations-design.md) §5.8
 
