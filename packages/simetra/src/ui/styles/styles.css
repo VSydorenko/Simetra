@@ -108,6 +108,148 @@
     }
   }
 
+  /* Поле: підпис, контрол, відмова */
+  .simetra-field {
+    display: grid;
+    gap: calc(var(--spacing) * 1.25);
+    min-width: 0;
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+  }
+
+  .simetra-field__label {
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .simetra-field__error {
+    color: var(--color-tone-red);
+    font-size: var(--text-xs);
+  }
+
+  .simetra-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: var(--spacing-control-lg);
+    margin: 0;
+    padding: 0 calc(var(--spacing) * 2.5);
+    border: 1px solid var(--color-line-control);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    transition: border-color var(--duration);
+  }
+
+  .simetra-input::placeholder {
+    color: var(--color-text-tertiary);
+    opacity: 1;
+  }
+
+  .simetra-input[data-numeric] {
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+
+  .simetra-input--multiline {
+    display: block;
+    height: auto;
+    min-height: calc(var(--spacing) * 21);
+    padding-block: calc(var(--spacing) * 2);
+    line-height: var(--leading-textarea);
+    resize: vertical;
+  }
+
+  /*
+   * Прозоре обведення стає видимим у режимі примусових кольорів, де тіні й
+   * кольору рамки немає.
+   */
+  .simetra-input:focus-visible {
+    border-color: var(--color-accent);
+    outline: 2px solid transparent;
+    box-shadow: var(--shadow-focus-field);
+  }
+
+  .simetra-input[aria-invalid="true"] {
+    border-color: var(--color-tone-red);
+  }
+
+  .simetra-input:disabled {
+    background: var(--color-surface-sunken);
+    color: var(--color-text-tertiary);
+    opacity: 1;
+  }
+
+  /*
+   * Перемикач. Сам елемент — зона натиску 34×24, доріжку й бігунок малюють
+   * псевдоелементи. Положення бігунка каже стан і без кольору.
+   */
+  .simetra-switch {
+    appearance: none;
+    position: relative;
+    box-sizing: border-box;
+    justify-self: start;
+    width: calc(var(--spacing) * 8.5);
+    height: calc(var(--spacing) * 6);
+    margin: 0;
+    border-radius: var(--radius-full);
+    cursor: pointer;
+  }
+
+  .simetra-switch::before {
+    content: "";
+    position: absolute;
+    inset: calc(var(--spacing) * 0.5) 0;
+    border: 1px solid var(--color-line-control);
+    border-radius: var(--radius-full);
+    background: var(--color-surface-muted);
+    transition:
+      background-color var(--duration),
+      border-color var(--duration);
+  }
+
+  .simetra-switch::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: calc(var(--spacing) * 0.75);
+    box-sizing: border-box;
+    width: calc(var(--spacing) * 3.5);
+    height: calc(var(--spacing) * 3.5);
+    margin-block: auto;
+    border: 1px solid transparent;
+    border-radius: var(--radius-full);
+    background: var(--color-text-faint);
+  }
+
+  .simetra-switch:checked::before {
+    border-color: var(--color-accent);
+    background: var(--color-accent);
+  }
+
+  .simetra-switch:checked::after {
+    inset-inline: auto calc(var(--spacing) * 0.75);
+    background: var(--color-accent-fg);
+  }
+
+  .simetra-switch:focus-visible {
+    outline: var(--outline-focus);
+    outline-offset: var(--outline-focus-offset);
+  }
+
+  .simetra-switch[aria-invalid="true"]::before {
+    border-color: var(--color-tone-red);
+  }
+
+  .simetra-switch:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
   /* Смуга повідомлення. Без тону — лише місце для живого регіону */
   .simetra-notice {
     display: flex;
