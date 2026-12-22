@@ -206,6 +206,25 @@ describe("the rejoin wave", () => {
     expect(rowReads(from)).toHaveLength(1)
   })
 
+  // Вимога хвилі — з миті спрацювання: читання, що стартувало вже після
+  // приєднання, але до неї, вимоги не знімає.
+  it("a re-read started between the join and the wave does not lift the requirement: one more read after it settles", async () => {
+    const h = await open(full)
+    h.transport.join(channel, false)
+    await advance(REJOIN_JITTER_MS / 4)
+    h.fake.hold = (read) => isPage(read)
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    const older = h.fake.take(isPage)
+    h.fake.hold = undefined
+    await advance(REJOIN_JITTER_MS)
+    const from = h.fake.log.length
+    older.answer(older.issuedAt)
+    await settle()
+    expect(h.fake.log.slice(from).filter(isPage)).toHaveLength(1)
+    expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
+  })
+
   // Рядок 28 §5.14 спеки ядра: сигнал чекає паузи збоїв, дія користувача — ні.
   it.each(["the end of the pause", "refresh()"] as const)(
     "a wave in the failure pause of a view reads it only at %s, in one read",
