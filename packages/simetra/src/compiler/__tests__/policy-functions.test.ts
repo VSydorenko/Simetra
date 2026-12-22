@@ -503,6 +503,11 @@ describe("policyFunctions: checkOwnKey", () => {
       clauses: "WITH CHECK (id IN (SELECT sets.f()))",
     },
     {
+      name: "the team of a 1:1 table without a reference of its own",
+      on: "details",
+      clauses: "WITH CHECK (team_id IN (SELECT sets.f()))",
+    },
+    {
       name: "a part of a composite uniqueness and a composite reference",
       on: "unique_details",
       clauses: "WITH CHECK (doc_id IN (SELECT sets.f()))",
