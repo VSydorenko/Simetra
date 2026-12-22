@@ -1632,11 +1632,15 @@ describe("buildRuntimeCatalog: rights snapshot fields", () => {
 
   it("carries the sort language of the project into both catalogs", () => {
     const languages = (sortLanguage?: string) => {
-      const runtime = buildRuntimeCatalog({
+      const changed = {
         ...model,
         project: { ...model.project, sortLanguage },
-      })
-      return [runtime.sortLanguage, buildClientCatalog(runtime).sortLanguage]
+      }
+      const runtime = buildRuntimeCatalog(changed)
+      return [
+        runtime.sortLanguage,
+        buildClientCatalog(runtime, changed).sortLanguage,
+      ]
     }
     expect(languages("uk")).toEqual(["uk", "uk"])
     expect(languages()).toEqual(["en-US", "en-US"])
