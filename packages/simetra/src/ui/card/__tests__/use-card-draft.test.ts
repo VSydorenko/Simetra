@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook } from "@testing-library/react"
+import { createElement, type ReactNode } from "react"
+import { afterEach, describe, expect, it } from "vitest"
+import {
+  DataRuntimeProvider,
+  useRow,
+  type UseRowResult,
+} from "simetra/data/react"
+import { createRuntimeHolder } from "../../../data/runtime/holder"
+import type { DataRuntime } from "../../../data/runtime/runtime"
+import {
+  OBJECTS,
+  TASK,
+  key,
+  seed,
+  settle,
+} from "../../../data/store/__tests__/core-support"
+import { createFakeSource } from "../../../data/store/testing/fake-source"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../../data/store/testing/test-runtime"
+import { useCardDraft } from "../use-card-draft"
+
+// Проводка хука до сховища, якої тести картки не бачать: дії в одній події
+// без кадру між ними й скидання на `purged` без перемонтування.
+
+const K = key(1)
+let runtime: DataRuntime | undefined
+afterEach(() => {
+  cleanup()
+  runtime?.dispose()
+})
+
+async function opened() {
+  const fake = createFakeSource({ objects: OBJECTS, epoch: "e".repeat(64) })
+  seed(fake, 1, 1)
+  const made = createTestRuntime({ fake, catalog: testCatalog(OBJECTS) })
+  runtime = made.runtime
+  const holder = createRuntimeHolder(made.runtime)
+  const { result, rerender } = renderHook(
+    (patch: Partial<UseRowResult>) => {
+      const card = useRow({ object: TASK, id: K })
+      return useCardDraft({ object: TASK, id: K, card: { ...card, ...patch } })
+    },
+    {
+      initialProps: {},
+      wrapper: (props: { children: ReactNode }) =>
+        createElement(DataRuntimeProvider, { holder }, props.children),
+    }
+  )
+  await act(async () => void (await settle()))
+  const sent = () =>
+    made.wire.calls.flatMap(({ request }) =>
+      request.type === "run" ? [request.operation] : []
+    )
+  return { draft: result, rerender, sent, wire: made.wire }
+}
+
+describe("useCardDraft — сховище чернетки", () => {
+  it("правка, а за нею save в тій самій події шле нову правку", async () => {
+    const o = await opened()
+    act(() => o.draft.current.setValue("title", "first"))
+    await act(async () => {
+      o.draft.current.setValue("title", "second")
+      o.draft.current.setValue("notes", "added")
+      o.draft.current.save()
+      await settle()
+    })
+    expect(o.sent()).toMatchObject([
+      { values: { title: "second", notes: "added" } },
+    ])
+    // Послано все, тож успіх лишає чисту чернетку.
+    expect(o.draft.current).toMatchObject({ state: "idle", dirty: false })
+  })
+
+  it("purged скидає чернетку й без перемонтування: рядок, що повернувся, правок не має", async () => {
+    const o = await opened()
+    act(() => o.draft.current.setValue("title", "mine"))
+    expect(o.draft.current.values).toMatchObject({ title: "mine" })
+    o.rerender({ status: "purged" })
+    expect(o.draft.current.state).toBe("purged")
+    o.rerender({})
+    expect(o.draft.current).toMatchObject({ state: "idle", dirty: false })
+    expect(o.draft.current.values).toMatchObject({ title: "t1" })
+  })
+
+  it("пізній успіх спроби до скидання не чіпає нової чернетки", async () => {
+    const o = await opened()
+    o.wire.hold = true
+    act(() => o.draft.current.setValue("title", "old"))
+    await act(async () => {
+      o.draft.current.save()
+      await settle()
+    })
+    expect(o.sent()).toHaveLength(1)
+    o.rerender({ status: "purged" })
+    o.rerender({})
+    act(() => o.draft.current.setValue("title", "new"))
+    const { base } = o.draft.current
+    await act(async () => {
+      o.wire.release()
+      await settle()
+    })
+    // Відповідь справді дійшла: рядок уже нової версії, а база стара.
+    expect(o.draft.current.shown?.version).toBeGreaterThan(base!)
+    expect(o.draft.current).toMatchObject({ dirty: true, base })
+    expect(o.draft.current.values).toMatchObject({ title: "new" })
+  })
+})
