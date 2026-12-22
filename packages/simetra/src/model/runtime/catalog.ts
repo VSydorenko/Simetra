@@ -7,6 +7,7 @@ import { saveModeSchema } from "../schemas/save-mode"
 import { storageSchema } from "../schemas/storage"
 import { EMPTY_VALUES, LOGICAL_TYPES } from "../schemas/value-type"
 import { STANDARD_ACTIONS } from "../kinds/actions"
+import { columnsOf } from "./columns"
 import {
   OBJECT_OPERATIONS,
   isStandardCommandOperation,
@@ -415,12 +416,10 @@ export function registerIssues(
     // `keyColumnAttribute` бере перший збіг, тож повтор дав би ключ нестачі з
     // двома реквізитами на одну колонку, а мапінг — неоднозначний рядок.
     const columnIssue = (
-      columns: readonly { column: string; pair?: { typeColumn: string } }[],
+      columns: readonly CatalogEntryAttribute[],
       where: (string | number)[]
     ) => {
-      const physical = columns.flatMap((c) =>
-        c.pair === undefined ? [c.column] : [c.column, c.pair.typeColumn]
-      )
+      const physical = columns.flatMap(columnsOf)
       if (new Set(physical).size === physical.length) return
       ctx.addIssue({
         code: "custom",

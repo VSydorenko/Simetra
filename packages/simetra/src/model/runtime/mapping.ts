@@ -1069,7 +1069,7 @@ function registerQueryMap(
   // Поля без імен (`limit`, `offset`, `count`, параметри моменту) — як є.
   const out: Row = { ...query, register: way.registerOut(register) }
   const { source } = query
-  if (source !== "movements" && source.recorder !== undefined) {
+  if (typeof source !== "string" && source.recorder !== undefined) {
     // Документ-реєстратор — об'єкт каталогу: мітку виду для
     // `p_recorder_type` сервер бере з його запису.
     out.source = {

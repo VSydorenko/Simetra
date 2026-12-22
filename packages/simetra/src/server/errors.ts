@@ -20,9 +20,11 @@ import type { DatabaseError } from "./port"
  */
 export type ReadTarget = RuntimeObject | RuntimeRegister
 
-/** Whether a read target is a register: only a register entry has `movements`. */
+/** Whether a read target is a register: only a register entry has `readHash`. */
+// Ознака — поле, яке має кожен регістр, а не одне з його джерел: набір
+// джерел залежить від виду.
 export const isRegister = (target: ReadTarget): target is RuntimeRegister =>
-  "movements" in target
+  "readHash" in target
 
 /** The phase a database error came from; `undefined` — `COMMIT`. */
 export type ErrorPhase =

@@ -269,7 +269,7 @@ function checkRegisterRead(
   // Документ-реєстратор — об'єкт каталогу: невідомий UUID мапінг назвав би
   // `unknown`, а після звірки це вже дефект сервера.
   if (
-    source !== "movements" &&
+    typeof source !== "string" &&
     "recorder" in source &&
     source.recorder !== undefined &&
     !index.byId.has(source.recorder.object)
