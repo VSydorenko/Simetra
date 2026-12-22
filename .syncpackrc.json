@@ -54,7 +54,7 @@
       "label": "lucide-react — точний пін шаблону збігається з dev-піном simetra",
       "packages": ["create-simetra-app-template"],
       "dependencies": ["lucide-react"],
-      "pinVersion": "1.95.0"
+      "pinVersion": "1.94.0"
     }
   ]
 }
