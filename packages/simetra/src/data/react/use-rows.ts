@@ -1,6 +1,7 @@
 import { useMemo } from "react"
 import type { Filter, OrderBy } from "simetra/model"
-import { DataError, what, type DataStateCode } from "../errors"
+import type { DataError, DataStateCode } from "../errors"
+import { operandText } from "../store/forms"
 import type { CommandError } from "simetra/model"
 import type {
   CloseReason,
@@ -71,17 +72,9 @@ function toResult(
   }
 }
 
-// Ключ хука — `JSON.stringify` операнда; `bigint` дав би нативний
-// `TypeError` поза кодом, тож відмова — код предиката, як у `compileFilter`.
+// `bigint` і його цілий текст — один ключ, як і одна форма вигляду.
 function viewKey(object: string, parts: readonly unknown[]): string {
-  return JSON.stringify([object, ...parts], (_, v: unknown) => {
-    if (typeof v === "bigint")
-      throw new DataError(
-        "data.unsupported-predicate",
-        what`The filter of a view holds an operand the evaluator does not know`
-      )
-    return v
-  })
+  return JSON.stringify([object, ...parts], (_, v: unknown) => operandText(v))
 }
 
 /**

@@ -7,6 +7,10 @@ import {
   type OrderBy,
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  catalogEntry,
+  catalogEntryAttribute,
+} from "../../../model/runtime/__tests__/entries"
 import { DataError } from "../../errors"
 import { coreInternals } from "../core"
 import { createRowViews } from "../snapshot"
@@ -64,7 +68,32 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+const bigTask = catalogEntry({
+  attributes: [
+    ...catalogEntry().attributes,
+    catalogEntryAttribute({ name: "big", column: "big", type: "BigInt" }),
+  ],
+})
+
 describe("view registry and holds", () => {
+  it("gives a bigint operand the form of its integer text", () => {
+    const { core } = setup({ objects: [bigTask] })
+    const form = (one: unknown, two: unknown) =>
+      core.view({
+        kind: "full",
+        object: TASK,
+        where: {
+          and: [
+            { attribute: "big", op: "eq", value: one },
+            {
+              or: [{ not: { attribute: "big", op: "in", value: [two] } }],
+            },
+          ],
+        },
+      })
+    expect(form(9007199254740993n, 7n)).toBe(form("9007199254740993", "7"))
+  })
+
   it("returns the same handle for equal forms", () => {
     const { core } = setup()
     const a = core.view(keys(1, 2))

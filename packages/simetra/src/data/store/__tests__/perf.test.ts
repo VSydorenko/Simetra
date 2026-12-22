@@ -55,7 +55,6 @@ const drain = async () => {
 
 const WORDS = ["alpha", "Beta", "gamma", "Delta", "épsilon", "zeta", "Ēta"]
 
-// Задача з числовим реквізитом: сортування `Number` поряд зі `String`.
 const values = (i: number): Values => ({
   ref: key(i + 1),
   org: S,

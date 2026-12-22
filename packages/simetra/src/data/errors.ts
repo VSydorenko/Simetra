@@ -79,11 +79,6 @@ interface ErrorText {
  * set: `DataErrorCode` and its two subtypes derive from this table.
  */
 export const DATA_ERROR_TEXT = {
-  "data.unsupported-predicate": {
-    channel: "state",
-    rule: "A filter, order or selection holds only the nodes, operators and attributes the data runtime evaluates.",
-    fix: "Build it from the Filter type of simetra/model: and, or, not, or { attribute, op } with a declared attribute and a listed operator.",
-  },
   "data.version-required": {
     channel: "caller",
     rule: "A write to an existing row names the version of the row it is based on.",

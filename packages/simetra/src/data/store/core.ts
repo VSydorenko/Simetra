@@ -200,7 +200,7 @@ export interface CoreSession {
    * the liveness of the core the hooks read.
    */
   readonly signal: AbortSignal
-  /** A memoized handle; throws synchronously on a refused form (`data.unsupported-predicate`, `command.invalid`). */
+  /** A memoized handle; throws synchronously on a refused form (`DataError`, `command.invalid`). */
   view(spec: ViewSpec): ViewHandle
   /**
    * Holds the form until the first subscription or `ttlMs` (default
@@ -1889,7 +1889,6 @@ export function createCore(options: {
     limits,
     strict: options.strict ?? false,
     filterCollator: collator,
-    // Порядок `full` — мовою користувача (`client-data.md` «Сесія й рантайм», «Предикати»).
     log,
     ops,
     rowViews,

@@ -18,6 +18,8 @@ import {
 import type { CatalogEntry, RightsRow, RightsSnapshot } from "simetra/model"
 import {
   SCOPE_KIND_ID,
+  catalogEntry,
+  catalogEntryAttribute,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import {
@@ -151,7 +153,29 @@ const expectSameViews = (
 const heldSpecs = (core: CoreSession) =>
   [...coreInternals(core).registry.subsets()].map((s) => s.form.spec)
 
+const bigTask = catalogEntry({
+  attributes: [
+    ...catalogEntry().attributes,
+    catalogEntryAttribute({ name: "big", column: "big", type: "BigInt" }),
+  ],
+})
+
 describe("what the snapshot carries", () => {
+  it("a view with a bigint operand: its spec carries the integer text", async () => {
+    const { core } = setup({ objects: [bigTask] })
+    watch(
+      core.view({
+        kind: "full",
+        object: TASK,
+        where: { attribute: "big", op: "eq", value: 9007199254740993n },
+      })
+    )
+    await settle()
+    expect(through(core.dehydrate()).subsets).toMatchObject([
+      { spec: { where: { value: "9007199254740993" } } },
+    ])
+  })
+
   it("a window of several pages: the rows of its own pages, the cursors and the edges", async () => {
     const { core, fake } = setup({ limits: { windowPage: 10 } })
     seedOrdered(fake, 45)

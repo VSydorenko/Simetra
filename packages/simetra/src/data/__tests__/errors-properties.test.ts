@@ -22,7 +22,6 @@ import {
   type DataCallerCode,
   type DataErrorCode,
 } from "../errors"
-import { DataRuntimeProvider } from "../react/provider"
 import { useRows } from "../react/use-rows"
 import { createRuntimeHolder } from "../runtime/holder"
 import { createDataRuntime } from "../runtime/runtime"
@@ -31,19 +30,9 @@ import { failureOf } from "../store/attempts"
 import { createBatcher } from "../store/batcher"
 import { coreInternals, createCore } from "../store/core"
 import { mutationStatus, onMutationStatus } from "../store/mutation-status"
-import {
-  bound,
-  createCoreSource,
-  createReadLimiter,
-  readOne,
-  type CoreSource,
-} from "../store/source"
+import { type CoreSource } from "../store/source"
 import { errorOf } from "../store/subsets"
-import {
-  createFakeSource,
-  withSleep,
-  TEST_FLIGHT,
-} from "../store/testing/fake-source"
+import { createFakeSource } from "../store/testing/fake-source"
 import type { Mutation, MutationResult } from "../store/types"
 import {
   OBJECTS,
@@ -151,10 +140,9 @@ const GUARD = {
   text: "SENTINEL-5e17",
   key: "5e17e117-5e17-4e17-8e17-5e17e1175e17",
   line: "5e17e118-5e17-4e17-8e17-5e17e1185e17",
-  big: 24087n,
 }
-// Усі шматки сторожів: і текст, і число бігінта.
-const FRAGMENTS = ["5e17", "24087"]
+// Усі шматки сторожів.
+const FRAGMENTS = ["5e17"]
 
 type Channel =
   | "values"
@@ -182,10 +170,6 @@ class Probe {
   line(channel: Channel): string {
     this.used.add(channel)
     return GUARD.line
-  }
-  big(channel: Channel): bigint {
-    this.used.add(channel)
-    return GUARD.big
   }
 }
 
@@ -360,60 +344,6 @@ const pump = async (rounds = 4) => {
 }
 
 const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
-  "data.unsupported-predicate": [
-    {
-      site: "store/source.ts",
-      channels: ["name", "operand"],
-      delivery: "settled",
-      run: (p) => {
-        const fake = createFakeSource({ objects: OBJECTS })
-        const source = bound(
-          withSleep(
-            createCoreSource(
-              () => fake.adapter,
-              fake.index,
-              createReadLimiter(4),
-              fake.server
-            )
-          ),
-          TEST_FLIGHT
-        )
-        return readOne(source, {
-          object: { kind: "Catalog", name: "Task" },
-          where: {
-            attribute: p.text("name"),
-            op: "eq",
-            value: p.text("operand"),
-          },
-          limit: 1,
-        }).catch((e: unknown) => e)
-      },
-    },
-    {
-      site: "react/use-rows.ts",
-      channels: ["operand"],
-      delivery: "thrown",
-      run: (p) =>
-        quiet(() =>
-          renderToString(
-            createElement(DataRuntimeProvider, {
-              holder: createRuntimeHolder(runtimeWith()),
-              children: createElement(() => {
-                useRows({
-                  object: TASK,
-                  where: {
-                    attribute: "title",
-                    op: "eq",
-                    value: p.big("operand") as never,
-                  },
-                })
-                return null
-              }),
-            })
-          )
-        ),
-    },
-  ],
   "data.version-required": [
     {
       site: "store/overlay.ts",
@@ -1641,10 +1571,10 @@ describe("a code of the caller never settles into a state", () => {
 
   it("the state codes settle as they are (the positive control)", async () => {
     const error = new DataError(
-      "data.unsupported-predicate",
-      what`A filter the evaluator does not know`
+      "data.full-too-large",
+      what`A filter holds more rows than the full limit`
     )
-    expect(failureOf(error)).toEqual({ error: "data.unsupported-predicate" })
+    expect(failureOf(error)).toEqual({ error: "data.full-too-large" })
     expect(errorOf(error)).toBe(error)
     const reads: number[] = []
     const batcher = createBatcher(

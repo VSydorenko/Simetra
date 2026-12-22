@@ -12,6 +12,8 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   SCOPE_KIND_ID,
+  catalogEntry,
+  catalogEntryAttribute,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { SUBJECT, clientCatalog, ok } from "../../__tests__/support"
@@ -46,6 +48,14 @@ import {
   type UseRowResult,
   type UseRowsResult,
 } from "../index"
+
+const BIG = 9007199254740993n
+const bigTask = catalogEntry({
+  attributes: [
+    ...catalogEntry().attributes,
+    catalogEntryAttribute({ name: "big", column: "big", type: "BigInt" }),
+  ],
+})
 
 // Хуки тестуються над справжнім рантаймом і фейковим сервером: перевіряється
 // публічний шлях `createDataRuntime` → тримач → хук, без підміни ядра.
@@ -526,29 +536,28 @@ describe("useRows", () => {
     }
   })
 
-  it("throws data.unsupported-predicate in render for a bigint operand of the filter", () => {
-    const { runtime } = makeRuntime()
-    const Bad = () => {
-      useRows({
-        object: TASK,
-        where: { attribute: "title", op: "eq", value: 1n as never },
+  it("reads a bigint operand of the filter as its integer text", async () => {
+    const { fake, runtime } = makeRuntime({
+      objects: [bigTask, ...OBJECTS.slice(1)],
+    })
+    const view = mount(createRuntimeHolder(runtime), () => {
+      const where = (value: unknown) => ({
+        attribute: "big",
+        op: "eq" as const,
+        value: value as never,
       })
-      return null
-    }
-    const quiet = console.error
-    console.error = () => {}
-    try {
-      expect(() =>
-        render(
-          createElement(DataRuntimeProvider, {
-            holder: createRuntimeHolder(runtime),
-            children: createElement(Bad),
-          })
-        )
-      ).toThrow(expect.objectContaining({ code: "data.unsupported-predicate" }))
-    } finally {
-      console.error = quiet
-    }
+      return [
+        useRows({ object: TASK, where: where(BIG) }),
+        useRows({ object: TASK, where: where(String(BIG)) }),
+      ] as const
+    })
+    await flush()
+    const [asBigint, asText] = view.last()
+    expect(asBigint.status).toBe("ready")
+    expect(asBigint.rows).toBe(asText.rows)
+    expect(readsOf(fake, TASK).map((read) => read.query)).toMatchObject([
+      { where: { attribute: "big", op: "eq", value: "9007199254740993" } },
+    ])
   })
 
   it("acts on the view: showNew and refresh are bound to the handle", async () => {

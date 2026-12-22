@@ -33,7 +33,6 @@ import {
   type WireReadPart,
   type WireReadParts,
 } from "simetra/model"
-import { DataError, ident, what } from "../errors"
 import { effectiveEpoch } from "./epoch"
 import {
   recordOf,
@@ -438,9 +437,8 @@ const inKnown = (row: object, known: KnownVersions) => {
 
 /**
  * Creates the core read source. A query the mapping refuses never reaches the
- * adapter: an untranslatable value is `CommandFailure` `command.invalid` with
- * its logical `path`, a name outside the catalog is `DataError`
- * `data.unsupported-predicate`. An answer of the wrong form, a count or
+ * adapter: an untranslatable value or a name outside the catalog is
+ * `CommandFailure` `command.invalid` with its logical `path`. An answer of the wrong form, a count or
  * version value for a rows part, or a marker in a part that sent no `known`
  * is `command.internal` of that part.
  *
@@ -805,10 +803,7 @@ export function createCoreSource(
         const mapped = readPartToWire(index, part)
         if (!mapped.ok) {
           if ("invalid" in mapped) throw new CommandFailure(mapped.invalid)
-          throw new DataError(
-            "data.unsupported-predicate",
-            what`A read of ${ident(part.query.object.kind)}.${ident(part.query.object.name)} holds a node the wire does not carry`
-          )
+          throw new Error("unreachable: read: name outside the catalog")
         }
         return mapped.value
       })

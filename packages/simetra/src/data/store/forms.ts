@@ -57,6 +57,49 @@ export interface FormContext {
   objectOf(name: ObjectName): ObjectState
 }
 
+// `bigint` операнда — своїм цілим текстом: операнд умови — дані JSON, а
+// ключ форми й знімок SSR інакше не серіалізуються.
+export const operandText = (value: unknown): unknown =>
+  typeof value === "bigint" ? String(value) : value
+
+// Без `bigint` — той самий вузол: вигляд тримає опис викликача, а не копію.
+function plainNode(node: unknown): unknown {
+  if (typeof node !== "object" || node === null || Array.isArray(node)) {
+    return node
+  }
+  let out = node as Readonly<Record<string, unknown>>
+  const put = (key: string, value: unknown) => {
+    if (value !== out[key]) out = { ...out, [key]: value }
+  }
+  for (const key of ["and", "or"]) {
+    const children = out[key]
+    if (Array.isArray(children)) put(key, plainList(children, plainNode))
+  }
+  if ("not" in out) put("not", plainNode(out.not))
+  if ("value" in out) {
+    put(
+      "value",
+      Array.isArray(out.value)
+        ? plainList(out.value, operandText)
+        : operandText(out.value)
+    )
+  }
+  return out
+}
+
+function plainList(
+  items: readonly unknown[],
+  plain: (item: unknown) => unknown
+): readonly unknown[] {
+  const out = items.map(plain)
+  return out.every((item, i) => item === items[i]) ? items : out
+}
+
+// Фільтр понад межі — як є: обхід міг би не завершитись, відмовить
+// обчислювач.
+const plainOperands = (where: Filter): Filter =>
+  filterWithinLimits(where) ? (plainNode(where) as Filter) : where
+
 // Канонічний JSON: рівні фільтри з різним порядком полів — одна форма.
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
@@ -75,7 +118,7 @@ function canonical(value: unknown): string {
  * Validates a view spec and gives its form. Every refusal comes here, before
  * any request: an unknown object or section, a bad `include` and a `kind`
  * outside the kinds of a view are a `DataError` of their code; a `full` filter
- * or order the core cannot evaluate is `DataError` / `CommandFailure` from the
+ * or order the core cannot evaluate is `CommandFailure` from the
  * evaluator.
  */
 export function formOf(ctx: FormContext, spec: ViewSpec): Form {
@@ -134,11 +177,14 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
       // і фільтр обчислює сервер, але ядро сигналів і `hasNewRows` читає їх
       // локально.
       // Усі відмови — тут, до запиту (`client-data.md` «Сесія й рантайм», «Предикати»; «Публічний API читання», «Вікно `useRows`»).
+      const where =
+        spec.where === undefined ? undefined : plainOperands(spec.where)
+      const plain = where === spec.where ? spec : { ...spec, where }
       const orderBy = spec.orderBy ?? []
       const test =
-        spec.where === undefined
+        plain.where === undefined
           ? all
-          : compileFilter(spec.where, object.info, ctx.filterCollator)
+          : compileFilter(plain.where, object.info, ctx.filterCollator)
       const compare = compareRows(
         orderBy,
         object.info,
@@ -149,14 +195,14 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
       // першої сторінки: інакше сторінка з іншим курсором відмовила б на
       // сервері. Умова глибиною ≤ 5 не обмежує `and` над `where`, тож
       // перевірці досить заглушки з тим самим числом вузлів.
-      if (spec.where !== undefined) {
+      if (plain.where !== undefined) {
         const keyset =
           orderBy.at(-1)?.attribute === entry.keyName
             ? orderBy.slice(0, -1)
             : orderBy
         const combined: Filter = {
           and: [
-            spec.where,
+            plain.where,
             {
               or: Array.from({ length: keysetNodesMax(keyset) - 1 }, () => ({
                 attribute: entry.keyName,
@@ -173,13 +219,13 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
           })
         }
       }
-      const include = includeSteps(entry, ctx.index, spec.include)
+      const include = includeSteps(entry, ctx.index, plain.include)
       return {
-        spec,
+        spec: plain,
         specKey: canonical([
-          spec.kind,
-          spec.object,
-          spec.where ?? null,
+          plain.kind,
+          plain.object,
+          plain.where ?? null,
           orderBy,
           include.map((s) => s.attribute).sort(),
         ]),
