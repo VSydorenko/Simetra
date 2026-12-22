@@ -263,18 +263,37 @@ function setAtom(expr: unknown): { column: Fields; fn: string } | undefined {
     : undefined
 }
 
-/** Ключ таблиці — одна колонка `uuid`, інакше `undefined`. */
-function uuidKey(table: PhysicalTable): string | undefined {
-  const [only, ...rest] = table.primaryKey?.columns ?? []
-  const column = table.columns.find((c) => c.name === only)
-  return rest.length === 0 && column?.type === "uuid" ? column.name : undefined
+/**
+ * Чи колонка називає сам рядок таблиці, а не рядок, на який він посилається:
+ * атом над нею в перевірці бачить старий рядок і пропускає його перенесення.
+ * Порядок кроків — частина правила (§5.8): єдина колонка первинного ключа
+ * лишається ключем, хоч вона й зовнішній ключ, а частина складеного з
+ * зовнішнім ключем — посилання. Без первинного ключа рядок називає невідомо
+ * що, тож ключем є кожна колонка, крім посилань. Тип колонки не питаємо: той
+ * самий `uuid` каталог пише доменом чи іншим іменем.
+ */
+function isOwnKey(table: PhysicalTable, column: string): boolean {
+  const key = table.primaryKey?.columns
+  if (key?.length === 1 && key[0] === column) return true
+  if (table.foreignKeys.some((fk) => fk.columns.includes(column))) return false
+  if (key === undefined || key.includes(column)) return true
+  return (
+    table.uniques.some(
+      (u) => u.columns.length === 1 && u.columns[0] === column
+    ) ||
+    table.indexes.some(({ unique, where, keys: [only, ...rest] }) => {
+      const full = unique && where === undefined && rest.length === 0
+      return (
+        full && only !== undefined && "column" in only && only.column === column
+      )
+    })
+  )
 }
 
 /**
- * Чи посилання називає колонку таблиці політики, що не є її ключем: голе ім'я
- * чи кваліфіковане таблицею. Ключ, що водночас зовнішній ключ, лишається
- * ключем; колонка складеного ключа рядка не називає, тож ключем не є.
- * Невідома таблиця чи колонка — «ні» (fail-closed).
+ * Чи посилання називає колонку таблиці політики, що не є її ключем
+ * (`isOwnKey`): голе ім'я чи кваліфіковане таблицею. Невідома таблиця чи
+ * колонка — «ні» (fail-closed).
  */
 function namesOtherColumn(
   fields: Fields,
@@ -287,12 +306,13 @@ function namesOtherColumn(
   const own = tables.find((t) => t.schema === schema && t.name === name)
   return (
     own !== undefined &&
+    column !== undefined &&
     parts.length <= 3 &&
     parts
       .slice(0, -1)
       .every((p, i, all) => p === [schema, name].slice(-all.length)[i]) &&
     own.columns.some((c) => c.name === column) &&
-    column !== uuidKey(own)
+    !isOwnKey(own, column)
   )
 }
 

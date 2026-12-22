@@ -185,6 +185,42 @@ const selfFiles = (callers: string) =>
   )
 
 /**
+ * Складений ключ `(team_id, id)`: рядок називає `id`. `sets.g` тут віддає
+ * картки команд актора.
+ */
+const CARDS = customTable("Cards", {
+  physicalName: "cards",
+  rowLevelSecurity: "enabled",
+  columns: [column(7261, "team_id"), column(7262, "id")],
+  primaryKey: { name: "cards_pkey", columns: ["teamId", "id"] },
+})
+
+const cardFiles = (callers: string) =>
+  files(
+    { "custom-tables/Cards/Cards.meta.json": CARDS },
+    G.replace("public.nodes", "public.cards") +
+      callers +
+      `GRANT SELECT, UPDATE ON TABLE public.cards TO ${USER_ROLE};\n`
+  )
+
+/** Картка актора в його команді; `foreign` — команда, де його немає. */
+async function seedCards(client: pg.Client) {
+  const team = randomUUID()
+  const ids = {
+    member: await signUp(client),
+    card: randomUUID(),
+    foreign: randomUUID(),
+  }
+  await insert(client, "members", {
+    id: randomUUID(),
+    team_id: team,
+    user_id: ids.member,
+  })
+  await insert(client, "cards", { team_id: team, id: ids.card })
+  return ids
+}
+
+/**
  * У команді A — корінь `root` (без батька) і `child` під ним, у B — корінь
  * `foreign`: він існує (FK пропускає), але поза `g()` актора.
  */
@@ -483,7 +519,7 @@ describe("set atoms over a reference carrier in Postgres", () => {
   // мутація хибно «вижила б». Під мутацією судді варіант розгортається, і
   // перенесення під чужий корінь проходить: атом над ключем бачить той самий
   // ключ на знімку оператора.
-  it.each<{ name: string; callers: string }>([
+  it.each<{ name: string; callers: string; cards?: true }>([
     {
       name: "a key atom beside a self-carrier atom in WITH CHECK",
       callers:
@@ -515,10 +551,29 @@ describe("set atoms over a reference carrier in Postgres", () => {
         "USING (id IN (SELECT sets.g()))"
       ),
     },
+    {
+      name: "an atom over a part of a composite key",
+      cards: true,
+      callers:
+        policy(
+          "cards_read",
+          "cards",
+          "SELECT",
+          "USING (id IN (SELECT sets.g()))"
+        ) +
+        policy(
+          "cards_upd",
+          "cards",
+          "UPDATE",
+          "USING (id IN (SELECT sets.g())) WITH CHECK (id IN (SELECT sets.g()))"
+        ),
+    },
   ])(
     "$name: refused, or Postgres keeps the write within what the actor sees",
-    async ({ callers }) => {
-      const result = await compile(await selfFiles(callers))
+    async ({ callers, cards }) => {
+      const result = await compile(
+        await (cards === true ? cardFiles : selfFiles)(callers)
+      )
       const errors = refusals(result)
       if (errors.length > 0) {
         expect(errors).toEqual([
@@ -528,6 +583,18 @@ describe("set atoms over a reference carrier in Postgres", () => {
       }
       await withRollback(async (client) => {
         await deploy(client, result.model!)
+        if (cards === true) {
+          const ids = await seedCards(client)
+          expect(
+            await keysAs(
+              client,
+              ids.member,
+              "UPDATE public.cards SET team_id = $1 WHERE id = $2 RETURNING id",
+              [ids.foreign, ids.card]
+            )
+          ).toEqual("42501")
+          return
+        }
         const ids = await seedSelf(client)
         expect(
           await keysAs(

@@ -70,6 +70,28 @@ function table(
   }
 }
 
+function uniqueIndex(
+  name: string,
+  columns: readonly string[],
+  where?: string
+): PhysicalTable["indexes"][number] {
+  return {
+    name,
+    unique: true,
+    method: "btree",
+    keys: columns.map((column) => ({ column })),
+    include: [],
+    ...(where === undefined ? {} : { where }),
+    nullsNotDistinct: false,
+  }
+}
+
+function withoutKey(source: PhysicalTable): PhysicalTable {
+  const keyless = { ...source }
+  delete keyless.primaryKey
+  return keyless
+}
+
 /** `docs` — корінь; `items` — з носіями посилання; решта — інші форми ключа. */
 const TABLES = [
   table("docs", ["id", "team_id", "owner_id", ["status", "text"]], "enabled"),
@@ -80,10 +102,55 @@ const TABLES = [
   ]),
   // Ключ, що водночас FK на `docs`.
   table("doc_meta", ["id"], "enabled", "public", [[["id"], "docs", ["id"]]]),
+  // Тип ключа називає домен чи сире ім'я каталогу: текст типу — не `uuid`.
+  table("domain_keys", [["id", "public.row_id"], "doc_id"], "enabled"),
+  table("raw_keys", [["id", '"UUID"'], "doc_id"], "enabled"),
+  table("catalog_keys", [["id", "pg_catalog.uuid"], "doc_id"], "enabled"),
+  // Складений ключ: `tenant_id` — посилання, `id` називає рядок.
   {
-    ...table("pairs", ["doc_id", "team_id"], "enabled"),
+    ...table("cards", ["tenant_id", "id"], "enabled", "public", [
+      [["tenant_id"], "docs", ["id"]],
+    ]),
+    primaryKey: { name: "cards_pkey", columns: ["tenant_id", "id"] },
+  },
+  // Таблиця-зв'язка: кожна частина ключа — посилання, одна — у складеному FK.
+  {
+    ...table("pairs", ["doc_id", "team_id", "kind_id"], "enabled", "public", [
+      [["doc_id"], "docs", ["id"]],
+      [["team_id", "kind_id"], "docs", ["team_id", "id"]],
+    ]),
     primaryKey: { name: "pairs_pkey", columns: ["doc_id", "team_id"] },
   },
+  // Одноколонкова унікальність називає рядок так само, як ключ.
+  {
+    ...table(
+      "uniques",
+      ["id", "code_id", "slug_id", "doc_id", "part_id", "pair_a", "pair_b"],
+      "enabled",
+      "public",
+      [[["doc_id"], "docs", ["id"]]]
+    ),
+    uniques: [
+      { name: "u_code", columns: ["code_id"], nullsNotDistinct: false },
+      { name: "u_doc", columns: ["doc_id"], nullsNotDistinct: false },
+      {
+        name: "u_pair",
+        columns: ["pair_a", "pair_b"],
+        nullsNotDistinct: false,
+      },
+    ],
+    indexes: [
+      uniqueIndex("u_slug", ["slug_id"]),
+      uniqueIndex("u_part", ["part_id"], "part_id IS NOT NULL"),
+      uniqueIndex("u_pair_index", ["pair_a", "pair_b"]),
+      { ...uniqueIndex("plain", ["pair_b"]), unique: false },
+    ],
+  },
+  withoutKey(
+    table("keyless", ["row_id", "doc_id"], "enabled", "public", [
+      [["doc_id"], "docs", ["id"]],
+    ])
+  ),
 ]
 
 /** Налаштування сесії, які корінь голови фіксує в оболонці (`sql.head-settings`). */
@@ -361,6 +428,41 @@ describe("policyFunctions: checkOwnKey", () => {
       on: "doc_meta",
       clauses: `WITH CHECK (${KEY})`,
     },
+    {
+      name: "a key of a domain type",
+      on: "domain_keys",
+      clauses: "WITH CHECK (id IN (SELECT sets.f()))",
+    },
+    {
+      name: "a key of a raw type",
+      on: "raw_keys",
+      clauses: "WITH CHECK (id IN (SELECT sets.f()))",
+    },
+    {
+      name: "a key of a qualified catalog type",
+      on: "catalog_keys",
+      clauses: "WITH CHECK (id IN (SELECT sets.f()))",
+    },
+    {
+      name: "a part of a composite key that is no reference",
+      on: "cards",
+      clauses: "WITH CHECK (id IN (SELECT sets.f()))",
+    },
+    {
+      name: "a unique column",
+      on: "uniques",
+      clauses: "WITH CHECK (code_id IN (SELECT sets.f()))",
+    },
+    {
+      name: "a column of a full unique index",
+      on: "uniques",
+      clauses: "WITH CHECK (slug_id IN (SELECT sets.f()))",
+    },
+    {
+      name: "a column of a table without a primary key",
+      on: "keyless",
+      clauses: "WITH CHECK (row_id IN (SELECT sets.f()))",
+    },
     // Нерозпізнана форма: ключ видно не завжди, тож відмова без його пошуку.
     {
       name: "EXISTS over the function",
@@ -417,9 +519,44 @@ describe("policyFunctions: checkOwnKey", () => {
       clauses: `WITH CHECK (NOT ((${CARRIER}) IS TRUE))`,
     },
     {
-      name: "a part of a composite key",
+      name: "a reference in a composite key",
+      on: "cards",
+      clauses: "WITH CHECK (tenant_id IN (SELECT sets.f()))",
+    },
+    {
+      name: "a reference in the key of a link table",
       on: "pairs",
-      clauses: `WITH CHECK (${CARRIER})`,
+      clauses: "WITH CHECK (doc_id IN (SELECT sets.f()))",
+    },
+    {
+      name: "a part of a composite reference in the key of a link table",
+      on: "pairs",
+      clauses: "WITH CHECK (team_id IN (SELECT sets.f()))",
+    },
+    {
+      name: "a unique reference",
+      on: "uniques",
+      clauses: "WITH CHECK (doc_id IN (SELECT sets.f()))",
+    },
+    {
+      name: "a column of a partial unique index",
+      on: "uniques",
+      clauses: "WITH CHECK (part_id IN (SELECT sets.f()))",
+    },
+    {
+      name: "a column of a composite uniqueness",
+      on: "uniques",
+      clauses: "WITH CHECK (pair_a IN (SELECT sets.f()))",
+    },
+    {
+      name: "a column of an index that is not unique",
+      on: "uniques",
+      clauses: "WITH CHECK (pair_b IN (SELECT sets.f()))",
+    },
+    {
+      name: "a reference in a table without a primary key",
+      on: "keyless",
+      clauses: "WITH CHECK (doc_id IN (SELECT sets.f()))",
     },
     {
       name: "the key in USING beside a WITH CHECK without the function",
