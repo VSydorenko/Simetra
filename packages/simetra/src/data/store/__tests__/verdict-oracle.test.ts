@@ -33,12 +33,22 @@ afterEach(() => {
 describe("the target table А.2", () => {
   const judged = { values: 0, lines: 0, marks: 0 }
 
+  // Рядки, у яких `main` сам показує значення, старше за позначку; решта
+  // розбіжностей видимості не порушує. Блок #954 знімає їх разом з рядками.
+  const LEAKS: readonly unknown[] = [1, 2, 7, 13]
+
   async function observe(cell: Cell) {
     const got = await verdictOf(cell)
     const { verdict, since } = cell
     if (since !== undefined) expect(got.evidence).toBe(since)
     if (got.verdict !== undefined)
       expect([got.verdict, got.since]).toEqual([verdict, since])
+    if (!LEAKS.includes(cell.divergence))
+      expect(got.journal.violations).toEqual([])
+    const { counts, marks } = got.journal
+    judged.values += counts.values
+    judged.lines += counts.lines
+    judged.marks += marks.length
     return got
   }
 
@@ -53,12 +63,8 @@ describe("the target table А.2", () => {
       divergentCell({ divergence, title, expected, observe: once })
     } else
       it(title, async () => {
-        const { seen, journal } = await observe(cell)
+        const { seen } = await observe(cell)
         expect(seen).toEqual(expected)
-        expect(journal.violations).toEqual([])
-        judged.values += journal.counts.values
-        judged.lines += journal.counts.lines
-        judged.marks += journal.marks.length
       })
   }
 
