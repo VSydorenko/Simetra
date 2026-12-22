@@ -303,15 +303,17 @@ describe("fake server: create (P4 spec §6.13)", () => {
 describe("fake server: register pages", () => {
   const STOCK = { kind: "AccumulationRegister", name: "Stock" } as const
   // Мітки видів упорядковані навпаки до логічних імен: порядок ключа — за
-  // міткою колонки типу, а не за іменем документа.
+  // міткою колонки типу, а не за іменем документа. Колонка типу — `COLLATE "C"`:
+  // за кодовими одиницями `order2` раніше за `order_2`, а мова бази дала б
+  // навпаки.
   const recorder = catalogEntryAttribute({
     name: "recorder",
     column: "recorder_id",
     pair: {
       typeColumn: "recorder_type",
       targets: [
-        { object: { kind: "Document", name: "Receipt" }, label: "b_receipt" },
-        { object: { kind: "Document", name: "Shipment" }, label: "a_shipment" },
+        { object: { kind: "Document", name: "Receipt" }, label: "order_2" },
+        { object: { kind: "Document", name: "Shipment" }, label: "order2" },
       ],
     },
   })

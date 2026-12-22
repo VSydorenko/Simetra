@@ -349,14 +349,15 @@ const rank = (at: number): string => String(at).padStart(6, "0")
  */
 function keyValue(
   attribute: CatalogEntryAttribute,
-  column: string,
-  collator: FilterCollator
+  column: string
 ): { type: FilterFieldType; of: (value: unknown) => unknown } {
   const { pair, enumValues, type } = attribute
   const nullable = (of: (value: unknown) => unknown) => (value: unknown) =>
     value === null || value === undefined ? null : of(value)
   if (pair?.typeColumn === column) {
-    const labels = pair.targets.map((t) => t.label).sort(collator.compare)
+    // Колонка типу пари — `COLLATE "C"`: порядок кодових одиниць, а не мови
+    // бази.
+    const labels = pair.targets.map((t) => t.label).sort()
     return {
       type: "Key",
       of: nullable((value) => {
@@ -409,7 +410,7 @@ function sourceComparator(
   for (const column of table.key) {
     if (named.has(column)) continue
     const attribute = keyColumnAttribute(table.columns, column)!
-    const { type, of } = keyValue(attribute, column, collator)
+    const { type, of } = keyValue(attribute, column)
     const compare = compareRows(
       [],
       new Map([["key", { type }]]),
