@@ -755,7 +755,7 @@ describe("scope kinds in the snapshot", () => {
       onRootDelete: "restrict",
     })
     expect(user!.root).toEqual({
-      external: { schema: "auth", table: "users", column: "id" },
+      external: { schema: "better_auth", table: "user", column: "id" },
     })
   })
 
@@ -789,7 +789,7 @@ describe("scope kinds in the snapshot", () => {
       },
       "root external": (kinds) => {
         kinds[1]!.root = {
-          external: { schema: "auth", table: "members", column: "id" },
+          external: { schema: "better_auth", table: "members", column: "id" },
         } as ScopeKindFile["root"]
       },
       setFunction: (kinds) => {

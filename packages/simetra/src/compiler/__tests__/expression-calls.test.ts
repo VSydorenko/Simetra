@@ -21,7 +21,7 @@ const TRIGGER_FUNCTION =
 const trigger = (execute: string, when: string) =>
   `CREATE TRIGGER t BEFORE INSERT ON public.task_notes FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION ${execute}();\n`
 const policy = (expression: string) =>
-  `CREATE POLICY p ON public.task_notes FOR SELECT TO authenticated USING (${expression});\n`
+  `CREATE POLICY p ON public.task_notes FOR SELECT TO simetra_user USING (${expression});\n`
 const view = (expression: string) =>
   `CREATE VIEW public.v AS SELECT ${expression} AS x;\n`
 
@@ -72,8 +72,8 @@ describe("expression units call only allowlisted functions (спека прав 
       expected: ["can_read"],
     },
     {
-      name: "policy comparing with auth.uid()",
-      sql: policy("auth.uid() = id"),
+      name: "policy comparing with simetra.current_user_id()",
+      sql: policy("(SELECT simetra.current_user_id()) = id"),
       expected: [],
     },
     {
@@ -159,7 +159,8 @@ describe("expression units call only allowlisted functions (спека прав 
     {
       name: "trigger executing a model function",
       sql:
-        TRIGGER_FUNCTION + trigger("public.on_note", "auth.uid() IS NOT NULL"),
+        TRIGGER_FUNCTION +
+        trigger("public.on_note", "simetra.current_user_id() IS NOT NULL"),
       expected: [],
     },
     // Домен (І8): лише `DEFAULT`; `CHECK` судить правило голів.

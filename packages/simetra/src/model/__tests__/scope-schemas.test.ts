@@ -18,7 +18,7 @@ describe("scope declarations", () => {
   it("project accepts object and external roots", () => {
     const res = projectSchema.safeParse({
       name: "app",
-      database: { provider: "supabase" },
+      database: { provider: "postgres" },
       scopeKinds: [
         {
           name: "org",
@@ -27,7 +27,9 @@ describe("scope declarations", () => {
         },
         {
           name: "user",
-          root: { external: { schema: "auth", table: "users", column: "id" } },
+          root: {
+            external: { schema: "better_auth", table: "user", column: "id" },
+          },
           setFunction: { schema: "private", name: "set_user" },
           onRootDelete: "cascade",
         },
@@ -38,7 +40,7 @@ describe("scope declarations", () => {
     expect(res.data.scopeKinds[0]?.onRootDelete).toBe("restrict")
     expect(res.data.scopeKinds[1]?.onRootDelete).toBe("cascade")
     expect(
-      projectSchema.parse({ name: "app", database: { provider: "supabase" } })
+      projectSchema.parse({ name: "app", database: { provider: "postgres" } })
         .scopeKinds
     ).toEqual([])
   })
@@ -46,7 +48,7 @@ describe("scope declarations", () => {
   it("setFunction accepts the literal membership and nothing else as a string", () => {
     const project = (setFunction: unknown) => ({
       name: "app",
-      database: { provider: "supabase" },
+      database: { provider: "postgres" },
       scopeKinds: [
         {
           name: "org",
@@ -68,7 +70,7 @@ describe("scope declarations", () => {
     expect(
       rules(projectSchema, {
         name: "app",
-        database: { provider: "supabase" },
+        database: { provider: "postgres" },
         scopeKinds: [
           {
             name: "none",
@@ -88,7 +90,7 @@ describe("scope declarations", () => {
     }
     const project = {
       name: "app",
-      database: { provider: "supabase" },
+      database: { provider: "postgres" },
       scopeKinds: [
         {
           name: "org",
@@ -113,7 +115,7 @@ describe("scope declarations", () => {
     expect(
       rules(projectSchema, {
         name: "app",
-        database: { provider: "supabase" },
+        database: { provider: "postgres" },
         defaultSchema: "simetra",
       })
     ).toEqual(["schema.reserved"])

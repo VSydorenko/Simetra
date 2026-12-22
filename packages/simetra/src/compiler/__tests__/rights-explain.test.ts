@@ -208,7 +208,7 @@ function constant(node: unknown): string | null {
 }
 
 /**
- * Збіг носія рядка `public_read` об'єкта `authenticated` (#318): `p_user` —
+ * Збіг носія рядка `public_read` об'єкта `simetra_user` (#318): `p_user` —
  * дійсний користувач, як `current_user_id()` у політиці.
  */
 function validUser(model: CompiledModel): unknown {
@@ -302,7 +302,7 @@ function rowNamed(rows: Row[], policy: string): Row {
  * (ім'я, `permissive`/`restrictive`) — те, що пояснення мусить назвати.
  */
 function selectPolicies(model: CompiledModel, table: string): string[][] {
-  const user = PROVIDER_API_ROLES.supabase.user
+  const user = PROVIDER_API_ROLES.postgres.user
   return model.sqlUnits
     .filter((u) => u.generator === "access" && u.class === "policy")
     .map(
@@ -398,9 +398,8 @@ describe("rights_explain", () => {
     expect(grants).toEqual(
       [
         `REVOKE EXECUTE ON ${target} FROM PUBLIC;`,
-        `REVOKE EXECUTE ON ${target} FROM ${PROVIDER_API_ROLES.supabase.anonymous};`,
-        `REVOKE EXECUTE ON ${target} FROM ${PROVIDER_API_ROLES.supabase.service};`,
-        `GRANT EXECUTE ON ${target} TO ${PROVIDER_API_ROLES.supabase.user};`,
+        `REVOKE EXECUTE ON ${target} FROM ${PROVIDER_API_ROLES.postgres.anonymous};`,
+        `GRANT EXECUTE ON ${target} TO ${PROVIDER_API_ROLES.postgres.user};`,
         `GRANT EXECUTE ON ${target} TO ${PLATFORM_ROLES.command};`,
       ].sort()
     )
@@ -443,7 +442,7 @@ describe("rights_explain", () => {
         ),
       },
       domain.physical,
-      "supabase",
+      "postgres",
       domain.project.name,
       parse
     )
@@ -726,7 +725,7 @@ describe("rights_explain", () => {
 
   it("a public read object: one public_read row, no boundary, the membership check of p_user", async () => {
     // спека прав §5.1: рядок `publicRead` видно кожному, але `carrier_match`
-    // `authenticated` — дійсність `p_user` (#318), тож `p_user` мусить належати
+    // `simetra_user` — дійсність `p_user` (#318), тож `p_user` мусить належати
     // скоупу рядка, як для об'єкта без `publicRead`; гейт лишається.
     const open = compiled(
       await compile(
@@ -854,7 +853,7 @@ describe("rights_explain", () => {
         ),
       },
       languages.physical,
-      "supabase",
+      "postgres",
       languages.project.name,
       parse
     )

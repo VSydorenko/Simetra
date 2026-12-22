@@ -27,11 +27,8 @@ import {
  */
 
 const ROLES = PROVIDER_API_ROLES[testProvider()]
-/** Ролі API, що мають `EXECUTE` на RPC у джерелі: користувач і сервісна (якщо є). */
-const RPC_ROLES = [
-  ROLES.user,
-  ...(ROLES.service === null ? [] : [ROLES.service]),
-]
+/** Ролі API, що мають `EXECUTE` на RPC у джерелі: користувач. */
+const RPC_ROLES = [ROLES.user]
 
 /** Опції `SET` закріплених налаштувань сесії кореня голови (спека декларацій функцій §5.8). */
 const PINNED_SETTINGS = PINNED_SESSION_SETTINGS.map(
@@ -158,9 +155,7 @@ export function describeAdoptionThroughMcp(): void {
         ).kindLabel
         const declared = await run("declare-function", {
           function: { name: "rpc_post" },
-          callers: RPC_ROLES.map((r) =>
-            r === ROLES.user ? "user" : "service"
-          ),
+          callers: ["user"],
           check: {
             action: "read",
             object: { kind: "Catalog", name: "Note" },

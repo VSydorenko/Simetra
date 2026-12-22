@@ -125,11 +125,9 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
       "a register attribute cannot set maxBytes: registers are not in the runtime catalog yet",
     ],
   ].map(([kind, reason]) => [`${kind}.attributes.maxBytes`, reason]),
-  // `principals` (спека М9 §5.2) — лише профіль `postgres`, а kitchen sink
-  // працює на `supabase`, де ключ — помилка `principals.profile`; другої
-  // фікстури ратчет не має. Строки ключів читають функції ключів лише на
-  // `postgres`.
-  ["project.principals", "principals.profile on the supabase kitchen sink"],
+  // `principals` (спека М9 §5.2): kitchen sink налаштування не оголошує, а
+  // другої фікстури ратчет не має. Строки ключів читають функції ключів.
+  ["project.principals", "the kitchen sink declares no principals"],
   ["project.principals.keyExpiresInDays", "read by principal keys"],
   ["project.principals.entryKeyExpiresInHours", "read by principal keys"],
 ])

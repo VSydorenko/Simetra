@@ -21,7 +21,8 @@ function recordingDb() {
 }
 
 describe("census query parameters follow the scope provider", () => {
-  it.each(["supabase", "postgres"] as const)("%s", async (provider) => {
+  it("passes the preset of the provider", async () => {
+    const provider = "postgres"
     const { db, calls } = recordingDb()
     const scope: EngineScope = { schemas: ["app"], provider }
     await readCensus(db, scope)
@@ -34,13 +35,6 @@ describe("census query parameters follow the scope provider", () => {
         PROVIDER_ASSUMED_SCHEMAS[provider],
       ],
     ])
-  })
-
-  it("the two providers differ, so a hard-coded supabase preset would fail", () => {
-    expect(PROVIDER_SCHEMAS.postgres).not.toEqual(PROVIDER_SCHEMAS.supabase)
-    expect(PROVIDER_UNMANAGED_EXTENSIONS.postgres).not.toEqual(
-      PROVIDER_UNMANAGED_EXTENSIONS.supabase
-    )
   })
 })
 

@@ -117,7 +117,7 @@ describe("buildAuthorUnits", () => {
         .filter((u) => u.class === "grant")
         .map((u) => u.sql)
         .sort()
-    ).toEqual(executeGrants("simetra.author()", [], "supabase").sort())
+    ).toEqual(executeGrants("simetra.author()", [], "postgres").sort())
     expect(fn.requires).toEqual([
       { type: "unit", identity: "function:simetra.command_current()" },
       { type: "unit", identity: "function:simetra.current_user_id()" },
@@ -221,7 +221,7 @@ describe("buildAuthorUnits", () => {
         { tables: [table], enumTypes: [] } as unknown as PhysicalSnapshot,
         domain.contracts,
         "camelCase",
-        "supabase",
+        "postgres",
         "app",
         // Парсер не потрібен: перевірка — до генерації SQL.
         undefined as never

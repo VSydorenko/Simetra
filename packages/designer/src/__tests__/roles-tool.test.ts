@@ -133,7 +133,7 @@ describe("roles: the project file", () => {
           server: "target",
           name: RUNTIME,
           outcome: "present",
-          added: ["anon"],
+          added: ["simetra_anon"],
         },
       ],
       skipped: [],
@@ -144,7 +144,7 @@ describe("roles: the project file", () => {
       { dir: ".", locale: "en", format: "text" }
     ).stdout
     expect(text.split("\n")).toEqual([
-      `target: ${RUNTIME} present; added membership in anon`,
+      `target: ${RUNTIME} present; added membership in simetra_anon`,
     ])
   })
 
@@ -181,7 +181,7 @@ describe("roles: the project file", () => {
   it("adds the login role with the provider's request role from the project file", async () => {
     expect(await projectRoleSet(await project())).toEqual({
       ok: true,
-      provider: "supabase",
+      provider: "postgres",
       roles: {
         names: Object.values(PLATFORM_ROLES),
         login: [
@@ -190,8 +190,8 @@ describe("roles: the project file", () => {
             memberOf: [
               PLATFORM_ROLES.command,
               PLATFORM_ROLES.files,
-              "authenticated",
-              "anon",
+              "simetra_user",
+              "simetra_anon",
             ],
           },
           {

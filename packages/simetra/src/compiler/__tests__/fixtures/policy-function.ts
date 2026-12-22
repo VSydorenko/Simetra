@@ -1,5 +1,5 @@
 import { pinnedSettingsClause } from "../../sql/head-settings"
-import { customTable, metaFiles, project, uuid } from "../helpers"
+import { catalog, customTable, metaFiles, project, uuid } from "../helpers"
 
 /**
  * Прийняті таблиці під дослівними політиками боргу (спека декларацій функцій
@@ -26,28 +26,28 @@ export const POLICY_FUNCTION = ({
   shell = POLICY_SHELL,
   where = [] as readonly string[],
 } = {}) =>
-  `CREATE FUNCTION public.${name}() RETURNS SETOF uuid LANGUAGE sql ${shell} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE ${["m.user_id = (SELECT auth.uid())", ...where].join(" AND ")} $$;\n`
+  `CREATE FUNCTION public.${name}() RETURNS SETOF uuid LANGUAGE sql ${shell} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE ${["m.user_id = (SELECT simetra.current_user_id())", ...where].join(" AND ")} $$;\n`
 
 export const READ_POLICY = (
-  to = "authenticated",
+  to = "simetra_user",
   { name = "docs_read", cmd = "SELECT", fn = "f" } = {}
 ) =>
   `CREATE POLICY ${name} ON public.docs FOR ${cmd} TO ${to} USING (id IN (SELECT public.${fn}()));\n`
 
-export const DOCS_GRANT = (to = "authenticated") =>
+export const DOCS_GRANT = (to = "simetra_user") =>
   `GRANT SELECT ON TABLE public.docs TO ${to};\n`
 
 /** Ідентичності боргу фікстури: політика й грант таблиці. */
 export const POLICY_DEBT = (
   policies = ["docs_read"],
-  grants = ["authenticated"]
+  grants = ["simetra_user"]
 ) =>
   [
     ...policies.map((p) => `policy:public.docs.${p}`),
     ...grants.map((g) => `grant:grant:table:public.docs:${g}:select`),
   ].sort()
 
-/** Тека проєкту `supabase` з двома прийнятими таблицями й `sql`. */
+/** Тека проєкту з «Користувачами» (вони дають `simetra.current_user_id()`), двома прийнятими таблицями й `sql`. */
 export function policyFiles(sql: string, debt?: readonly string[]) {
   return metaFiles({
     "project.meta.json": project(),
@@ -65,6 +65,11 @@ export function policyFiles(sql: string, debt?: readonly string[]) {
         column(7013, "user_id"),
       ],
       primaryKey: { name: "members_pkey", columns: ["id"] },
+    }),
+    "catalogs/Users/Users.meta.json": catalog("Users", {
+      physicalName: "users",
+      role: "users",
+      scope: "none",
     }),
     [POLICY_SQL]: sql,
     ...(debt === undefined ? {} : { [SQL_DEBT]: { units: debt } }),

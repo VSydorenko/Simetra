@@ -188,7 +188,7 @@ describe("checkDefinerReads: SECURITY DEFINER functions", () => {
       expected: [],
     },
     {
-      name: "EXECUTE revoked from all and granted back to anon",
+      name: "EXECUTE revoked from all and granted back to simetra_anon",
       sql: {
         [RPC_FILE]:
           countTask() +

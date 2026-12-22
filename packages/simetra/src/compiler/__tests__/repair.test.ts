@@ -367,10 +367,10 @@ describe("the before/after rule", () => {
   // іншим отримувачем — нова помилка класу, а не та сама.
   it("refuses a second ADP grant on an existing schema and role", async () => {
     const adp = (to: string) =>
-      `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO ${to};\n`
-    const before = await acceptDebt(repairOnly({ [ADP]: adp("anon") }))
+      `ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO ${to};\n`
+    const before = await acceptDebt(repairOnly({ [ADP]: adp("simetra_anon") }))
     const after = await acceptDebt(
-      repairOnly({ [ADP]: adp("anon") + adp("authenticated") })
+      repairOnly({ [ADP]: adp("simetra_anon") + adp("simetra_user") })
     )
     const result = await tail(before, after)
     expect(result.ok).toBe(false)
@@ -380,7 +380,7 @@ describe("the before/after rule", () => {
         repairKeys(errors(await compile(before))),
         errors(result)
       ).map((d) => d.params?.name)
-    ).toEqual([expect.stringContaining("authenticated")])
+    ).toEqual([expect.stringContaining("simetra_user")])
   })
 })
 

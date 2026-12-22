@@ -6,9 +6,8 @@ import {
 import { customTables, FIXTURES, movementQuery } from "./fixtures/e1-fixtures"
 
 /**
- * Спільні фікстури з літералами провайдера (параметр `provider`): без
- * аргументу — `supabase`, тож unit-тести не змінюються; з `"postgres"` —
- * дані профілю `postgres`, які передає DB-тест цього стека.
+ * Спільні фікстури з літералами провайдера: без аргументу — дані профілю
+ * `postgres`.
  */
 const providerOf = (files: Map<string, string>): unknown =>
   (
@@ -19,14 +18,13 @@ const providerOf = (files: Map<string, string>): unknown =>
 
 describe("provider of the shared fixtures", () => {
   it.each([
-    ["rightsFiles", (p?: "postgres") => rightsFiles({}, p)],
-    ["singleTenantRights", (p?: "postgres") => singleTenantRights({}, p)],
+    ["rightsFiles", () => rightsFiles()],
+    ["singleTenantRights", () => singleTenantRights()],
     ...FIXTURES,
-  ] as [string, (p?: "postgres") => Map<string, string>][])(
-    "%s: supabase by default, postgres when asked",
+  ] as [string, () => Map<string, string>][])(
+    "%s: postgres by default",
     (_, fixture) => {
-      expect(providerOf(fixture())).toBe("supabase")
-      expect(providerOf(fixture("postgres"))).toBe("postgres")
+      expect(providerOf(fixture())).toBe("postgres")
     }
   )
 
@@ -38,18 +36,13 @@ describe("provider of the shared fixtures", () => {
         }
       ).foreignKeys.find((k) => k.name === "audit_user_fk")?.references
     expect(fk(customTables())).toEqual({
-      external: { schema: "auth", table: "users", columns: ["id"] },
-    })
-    expect(fk(customTables("postgres"))).toEqual({
       external: { schema: "better_auth", table: "user", columns: ["id"] },
     })
   })
 
-  it("the scope function reads sub without the Supabase function on postgres", () => {
+  it("the scope function reads sub from the session claims", () => {
     const sql = (files: Map<string, string>) =>
       [...files.values()].find((text) => text.includes("app.user_ids()"))!
-    expect(sql(movementQuery())).toContain("auth.uid()")
-    expect(sql(movementQuery("postgres"))).not.toContain("auth.")
-    expect(sql(movementQuery("postgres"))).toContain("->> 'sub'")
+    expect(sql(movementQuery())).toContain("->> 'sub'")
   })
 })

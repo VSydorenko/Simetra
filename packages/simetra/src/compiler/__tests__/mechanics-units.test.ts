@@ -12,7 +12,7 @@ import {
   ROW_VERSION_SEQUENCE,
   ROW_VERSION_SETTING,
 } from "../mechanics-units"
-import { DATABASE_PROVIDERS, PROVIDER_API_ROLES } from "simetra/model"
+import { PROVIDER_API_ROLES } from "simetra/model"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { platformBeforeTriggerName } from "../before-trigger-names"
 import { compileRights, policyDomain } from "./fixtures/rights"
@@ -104,7 +104,7 @@ describe("buildMechanicsUnits", () => {
         .filter((u) => u.class === "grant" && u.sql.includes("FUNCTION"))
         .map((u) => u.sql)
         .sort()
-    ).toEqual(executeGrants("simetra.touch()", [], "supabase").sort())
+    ).toEqual(executeGrants("simetra.touch()", [], "postgres").sort())
     const triggers = units.filter((u) => u.class === "trigger")
     expect(triggers.map((u) => u.identity)).toEqual([
       "trigger:public.item.item_simetra_touch",
@@ -162,52 +162,44 @@ describe("buildMechanicsUnits", () => {
     ).toEqual(["trigger:public.item.item_simetra_touch"])
   })
 
-  it.each(DATABASE_PROVIDERS)(
-    "without mechanics tables only the sequence and its revokes remain (%s)",
-    (provider) => {
-      const units = buildMechanicsUnits(
-        snapshot([]),
-        "camelCase",
-        provider,
-        "app",
-        parse
-      )
-      const sequence = units.find((u) => u.class === "sequence")!
-      expect(sequence.identity).toBe("sequence:simetra.row_version")
-      expect(sequence.sql).toBe(
-        "CREATE SEQUENCE simetra.row_version AS bigint MINVALUE 1 NO CYCLE CACHE 1;"
-      )
-      expect(
-        units.filter((u) => u.class === "grant").map((u) => u.sql)
-      ).toEqual(
-        expect.arrayContaining(sequenceRevokes(ROW_VERSION_SEQUENCE, provider))
-      )
-      expect(units).toHaveLength(
-        1 + sequenceRevokes(ROW_VERSION_SEQUENCE, provider).length
-      )
-      for (const unit of units) expect(unit.generator).toBe("mechanics")
-    }
-  )
+  it("without mechanics tables only the sequence and its revokes remain", () => {
+    const units = buildMechanicsUnits(
+      snapshot([]),
+      "camelCase",
+      "postgres",
+      "app",
+      parse
+    )
+    const sequence = units.find((u) => u.class === "sequence")!
+    expect(sequence.identity).toBe("sequence:simetra.row_version")
+    expect(sequence.sql).toBe(
+      "CREATE SEQUENCE simetra.row_version AS bigint MINVALUE 1 NO CYCLE CACHE 1;"
+    )
+    expect(units.filter((u) => u.class === "grant").map((u) => u.sql)).toEqual(
+      expect.arrayContaining(sequenceRevokes(ROW_VERSION_SEQUENCE, "postgres"))
+    )
+    expect(units).toHaveLength(
+      1 + sequenceRevokes(ROW_VERSION_SEQUENCE, "postgres").length
+    )
+    for (const unit of units) expect(unit.generator).toBe("mechanics")
+  })
 
-  it.each(DATABASE_PROVIDERS)(
-    "the sequence revokes cover PUBLIC and every API role (%s)",
-    (provider) => {
-      const revokes = sequenceRevokes(ROW_VERSION_SEQUENCE, provider)
-      expect(revokes[0]).toBe(
-        "REVOKE ALL ON SEQUENCE simetra.row_version FROM PUBLIC;"
-      )
-      // Профіль без ролі за призначенням (`null`) нічого не відкликає
-      expect(revokes.some((sql) => /\bFROM null;/.test(sql))).toBe(false)
-      for (const role of Object.values(PROVIDER_API_ROLES[provider]))
-        if (typeof role === "string")
-          expect(revokes).toContain(
-            `REVOKE ALL ON SEQUENCE simetra.row_version FROM "${role}";`.replace(
-              `"${role}"`,
-              /^[a-z_]+$/.test(role) ? role : `"${role}"`
-            )
+  it("the sequence revokes cover PUBLIC and every API role", () => {
+    const revokes = sequenceRevokes(ROW_VERSION_SEQUENCE, "postgres")
+    expect(revokes[0]).toBe(
+      "REVOKE ALL ON SEQUENCE simetra.row_version FROM PUBLIC;"
+    )
+    // Профіль без ролі за призначенням (`null`) нічого не відкликає
+    expect(revokes.some((sql) => /\bFROM null;/.test(sql))).toBe(false)
+    for (const role of Object.values(PROVIDER_API_ROLES.postgres))
+      if (typeof role === "string")
+        expect(revokes).toContain(
+          `REVOKE ALL ON SEQUENCE simetra.row_version FROM "${role}";`.replace(
+            `"${role}"`,
+            /^[a-z_]+$/.test(role) ? role : `"${role}"`
           )
-    }
-  )
+        )
+  })
 
   it("a project with only a CustomTable and an Enumeration gets no table trigger or function", async () => {
     const model = await compiled({
@@ -236,7 +228,7 @@ describe("buildMechanicsUnits", () => {
       buildMechanicsUnits(
         snapshot([table("item", ["updatedAt"])]),
         "camelCase",
-        "supabase",
+        "postgres",
         "app",
         parse
       )
@@ -251,7 +243,7 @@ describe("buildMechanicsUnits", () => {
     const units = buildMechanicsUnits(
       snapshot([table(name, ["updatedAt", "version"])]),
       "camelCase",
-      "supabase",
+      "postgres",
       "app",
       parse
     )

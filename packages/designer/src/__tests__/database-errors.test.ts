@@ -478,9 +478,9 @@ describe("diff narrowed to tables", () => {
     consumes: ["table:app.orders", "table:app.customer"],
   })
   const grant = action({
-    sql: "grant select on app.customer to anon",
+    sql: "grant select on app.customer to simetra_anon",
     verb: "alter",
-    consumes: ["table:app.customer", "role:anon"],
+    consumes: ["table:app.customer", "role:simetra_anon"],
   })
   const index = action({
     sql: "create index customer_name_idx on app.customer (name)",
@@ -516,7 +516,7 @@ describe("diff narrowed to tables", () => {
         detail: "",
       },
       {
-        path: "units.acl:(table:app.customer).anon",
+        path: "units.acl:(table:app.customer).simetra_anon",
         kind: "missing" as const,
         detail: "",
       },
@@ -529,7 +529,7 @@ describe("diff narrowed to tables", () => {
     expect(customer.plan).toEqual([grant, index])
     expect(customer.differences.map((d) => d.path)).toEqual([
       "tables.app.customer.indexes.customer_name_idx",
-      "units.acl:(table:app.customer).anon",
+      "units.acl:(table:app.customer).simetra_anon",
     ])
     const orders = narrow(data, [{ schema: "app", name: "orders" }], models)
     expect(orders.plan).toEqual([fk])
@@ -550,7 +550,7 @@ describe("diff narrowed to tables", () => {
     const diagnostics = [
       engine("orders-table", "table:app.orders"),
       engine("orders-constraint", "constraint:app.orders.orders_check"),
-      engine("orders-acl", "acl:(table:app.orders).grantee:anon"),
+      engine("orders-acl", "acl:(table:app.orders).grantee:simetra_anon"),
       engine("customer-table", "table:app.customer"),
       engine("customer-index", "index:app.customer_name_idx"),
       engine("customer-comment", "comment:(column:app.customer.name)"),
@@ -660,7 +660,7 @@ describe("diff narrowed to tables", () => {
     const differences = [
       difference("enumTypes.app.customer_kind"),
       difference("enumTypes.app.order_status"),
-      difference("units.acl:(sequence:app.order_number_seq).anon"),
+      difference("units.acl:(sequence:app.order_number_seq).simetra_anon"),
       difference("units.sequence:app.customer_seq"),
       difference("units.sequence:app.order_line_seq"),
       difference("units.sequenceOwnedBy:app.order_line_seq"),
@@ -680,7 +680,7 @@ describe("diff narrowed to tables", () => {
       ])
       expect(orders.differences.map((d) => d.path)).toEqual([
         "enumTypes.app.order_status",
-        "units.acl:(sequence:app.order_number_seq).anon",
+        "units.acl:(sequence:app.order_number_seq).simetra_anon",
         "units.sequence:app.order_line_seq",
         "units.sequenceOwnedBy:app.order_line_seq",
       ])

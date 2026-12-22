@@ -74,7 +74,7 @@ describe("sql units", () => {
     },
     {
       form: "GRANT role TO role",
-      sql: "GRANT anon TO authenticated;",
+      sql: "GRANT simetra_anon TO simetra_user;",
       statement: "GrantRoleStmt",
     },
     {
@@ -208,13 +208,13 @@ describe("sql units", () => {
     { form: "COPY", sql: "COPY t FROM STDIN;", statement: "CopyStmt" },
     {
       form: "GRANT ALL ... IN SCHEMA",
-      sql: "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon;",
+      sql: "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO simetra_anon;",
       statement: "GrantStmt",
       params: { detail: "allInSchema" },
     },
     {
       form: "REVOKE ALL ... IN SCHEMA",
-      sql: "REVOKE SELECT ON ALL TABLES IN SCHEMA public FROM anon;",
+      sql: "REVOKE SELECT ON ALL TABLES IN SCHEMA public FROM simetra_anon;",
       statement: "GrantStmt",
       params: { detail: "allInSchema" },
     },
@@ -439,14 +439,14 @@ describe("sql units", () => {
       await identities(
         [
           "CREATE FUNCTION f(a anyelement) RETURNS int LANGUAGE sql AS $$ select 1 $$;",
-          "GRANT EXECUTE ON FUNCTION public.f(anyelement) TO anon;",
-          "GRANT EXECUTE ON FUNCTION public.f(pg_catalog.anyelement) TO authenticated;",
+          "GRANT EXECUTE ON FUNCTION public.f(anyelement) TO simetra_anon;",
+          "GRANT EXECUTE ON FUNCTION public.f(pg_catalog.anyelement) TO simetra_user;",
         ].join("\n")
       )
     ).toEqual([
       "function:public.f(anyelement)",
-      "grant:grant:function:public.f(anyelement):anon:execute",
-      "grant:grant:function:public.f(anyelement):authenticated:execute",
+      "grant:grant:function:public.f(anyelement):simetra_anon:execute",
+      "grant:grant:function:public.f(anyelement):simetra_user:execute",
     ])
   })
 
@@ -530,12 +530,12 @@ describe("sql units", () => {
     {
       form: "grant",
       sql: [
-        'GRANT SELECT ON "a.b".c TO anon;',
-        'GRANT SELECT ON a."b.c" TO anon;',
+        'GRANT SELECT ON "a.b".c TO simetra_anon;',
+        'GRANT SELECT ON a."b.c" TO simetra_anon;',
       ],
       expected: [
-        'grant:grant:table:"a.b".c:anon:select',
-        'grant:grant:table:a."b.c":anon:select',
+        'grant:grant:table:"a.b".c:simetra_anon:select',
+        'grant:grant:table:a."b.c":simetra_anon:select',
       ],
     },
     {
@@ -549,12 +549,12 @@ describe("sql units", () => {
     {
       form: "default privileges",
       sql: [
-        'ALTER DEFAULT PRIVILEGES FOR ROLE "r,s" IN SCHEMA "a,b" GRANT SELECT ON TABLES TO anon;',
-        "ALTER DEFAULT PRIVILEGES FOR ROLE r, s IN SCHEMA a, b GRANT SELECT ON TABLES TO anon;",
+        'ALTER DEFAULT PRIVILEGES FOR ROLE "r,s" IN SCHEMA "a,b" GRANT SELECT ON TABLES TO simetra_anon;',
+        "ALTER DEFAULT PRIVILEGES FOR ROLE r, s IN SCHEMA a, b GRANT SELECT ON TABLES TO simetra_anon;",
       ],
       expected: [
-        'defaultPrivileges:"r,s":"a,b":table:grant:anon:select',
-        "defaultPrivileges:r,s:a,b:table:grant:anon:select",
+        'defaultPrivileges:"r,s":"a,b":table:grant:simetra_anon:select',
+        "defaultPrivileges:r,s:a,b:table:grant:simetra_anon:select",
       ],
     },
     {
@@ -618,7 +618,7 @@ describe("sql units", () => {
             functionSignatureSql(unit),
           ]) {
             const parsed = parse(
-              `GRANT EXECUTE ON FUNCTION ${signature} TO anon;`
+              `GRANT EXECUTE ON FUNCTION ${signature} TO simetra_anon;`
             )
             const stmt = parsed.ok ? parsed.statements[0]?.stmt : undefined
             const target =
@@ -665,7 +665,7 @@ describe("sql units", () => {
     const result = await compileSql("", {
       "sql/a/f.sql":
         "CREATE FUNCTION f(a item) RETURNS int LANGUAGE sql AS $$ select 1 $$;\n" +
-        "GRANT EXECUTE ON FUNCTION a.f(b.item) TO anon;",
+        "GRANT EXECUTE ON FUNCTION a.f(b.item) TO simetra_anon;",
       "sql/b/item.sql": "CREATE DOMAIN item AS text;",
     })
     expect(result.diagnostics).toEqual([])
@@ -674,7 +674,7 @@ describe("sql units", () => {
     ).toEqual(
       expect.arrayContaining([
         "function:a.f(b.item)",
-        "grant:grant:function:a.f(b.item):anon:execute",
+        "grant:grant:function:a.f(b.item):simetra_anon:execute",
       ])
     )
   })
@@ -736,8 +736,8 @@ describe("sql units", () => {
       expect(await identities(sql), sql).toEqual(["comment:type:int4"])
     }
     expect(
-      await identities("GRANT USAGE ON TYPE pg_catalog.int4 TO anon;")
-    ).toEqual(["grant:grant:type:int4:anon:usage"])
+      await identities("GRANT USAGE ON TYPE pg_catalog.int4 TO simetra_anon;")
+    ).toEqual(["grant:grant:type:int4:simetra_anon:usage"])
   })
 
   it("user type targets follow the signature rule: model-known are qualified", async () => {
@@ -829,7 +829,7 @@ describe("sql units", () => {
           // `ALTER FUNCTION` судиться лише над функцією моделі.
           "CREATE FUNCTION f(integer, varchar(5)) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;",
           "ALTER FUNCTION public.f(integer, varchar(5)) SET search_path = '';",
-          "GRANT EXECUTE ON FUNCTION public.f(int, character varying) TO anon;",
+          "GRANT EXECUTE ON FUNCTION public.f(int, character varying) TO simetra_anon;",
           "COMMENT ON FUNCTION f(pg_catalog.int4, pg_catalog.varchar) IS 'x';",
         ].join("\n")
       )
@@ -838,7 +838,7 @@ describe("sql units", () => {
       'comment:function:public.f(int4,"varchar")',
       'function:public.f(int4,"varchar")',
       'functionSettings:public.f(int4,"varchar")',
-      'grant:grant:function:public.f(int4,"varchar"):anon:execute',
+      'grant:grant:function:public.f(int4,"varchar"):simetra_anon:execute',
     ])
   })
 
@@ -860,12 +860,12 @@ describe("sql units", () => {
   it("grants with different privileges are different units", async () => {
     expect(
       await identities(
-        "GRANT SELECT ON public.t TO authenticated;\n" +
-          "GRANT INSERT ON public.t TO authenticated;"
+        "GRANT SELECT ON public.t TO simetra_user;\n" +
+          "GRANT INSERT ON public.t TO simetra_user;"
       )
     ).toEqual([
-      "grant:grant:table:public.t:authenticated:insert",
-      "grant:grant:table:public.t:authenticated:select",
+      "grant:grant:table:public.t:simetra_user:insert",
+      "grant:grant:table:public.t:simetra_user:select",
     ])
   })
 
@@ -876,17 +876,17 @@ describe("sql units", () => {
     expect(
       await identities(
         [
-          "GRANT SELECT ON public.t TO authenticated;",
-          "GRANT INSERT (a, b), SELECT ON public.t TO anon WITH GRANT OPTION;",
-          "REVOKE SELECT ON public.t FROM anon;",
-          "REVOKE GRANT OPTION FOR UPDATE ON public.t FROM anon;",
+          "GRANT SELECT ON public.t TO simetra_user;",
+          "GRANT INSERT (a, b), SELECT ON public.t TO simetra_anon WITH GRANT OPTION;",
+          "REVOKE SELECT ON public.t FROM simetra_anon;",
+          "REVOKE GRANT OPTION FOR UPDATE ON public.t FROM simetra_anon;",
         ].join("\n")
       )
     ).toEqual([
-      "grant:grant:table:public.t:anon:insert(a,b)*,select*",
-      "grant:grant:table:public.t:authenticated:select",
-      "grant:revoke:table:public.t:anon:select",
-      "grant:revoke:table:public.t:anon:update*",
+      "grant:grant:table:public.t:simetra_anon:insert(a,b)*,select*",
+      "grant:grant:table:public.t:simetra_user:select",
+      "grant:revoke:table:public.t:simetra_anon:select",
+      "grant:revoke:table:public.t:simetra_anon:update*",
     ])
   })
 
@@ -957,7 +957,7 @@ describe("sql units", () => {
         "CREATE DOMAIN d AS text;",
         "ALTER PUBLICATION supabase_realtime ADD TABLE t;",
         "CREATE FUNCTION public.handle_new_user() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;",
-        "CREATE TRIGGER on_auth_user AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();",
+        'CREATE TRIGGER on_auth_user AFTER INSERT ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();',
         "CREATE POLICY p ON storage.objects FOR SELECT USING (bucket_id = 'avatars');",
       ].join("\n")
     )
@@ -974,13 +974,13 @@ describe("sql units", () => {
       "publication:supabase_realtime:add:public.t",
       "sequence:public.s",
       "sequenceOwnedBy:public.s",
-      "trigger:auth.users.on_auth_user",
+      'trigger:better_auth."user".on_auth_user',
     ])
   })
 
   it("same-named grants on domains in two schemas are two units", async () => {
     const sql = (schema: string) =>
-      `CREATE DOMAIN d AS text;\nGRANT USAGE ON DOMAIN ${schema}.d TO anon;`
+      `CREATE DOMAIN d AS text;\nGRANT USAGE ON DOMAIN ${schema}.d TO simetra_anon;`
     const result = await compileSql("", {
       "sql/a/x.sql": sql("a"),
       "sql/b/x.sql": sql("b"),
@@ -990,8 +990,8 @@ describe("sql units", () => {
       withoutMechanics(result.model!.sqlUnits).map((u) => u.identity)
     ).toEqual(
       expect.arrayContaining([
-        "grant:grant:domain:a.d:anon:usage",
-        "grant:grant:domain:b.d:anon:usage",
+        "grant:grant:domain:a.d:simetra_anon:usage",
+        "grant:grant:domain:b.d:simetra_anon:usage",
       ])
     )
   })
@@ -1110,7 +1110,7 @@ describe("sql units", () => {
       ["function", "function:public.sale_total(uuid)"],
       // Функція модуля без декларації — `REVOKE` від `PUBLIC` і ролей API
       // (спека декларацій функцій §5.1).
-      ...["anon", "authenticated", "public", "service_role"].map((role) => [
+      ...["public", "simetra_anon", "simetra_user"].map((role) => [
         "grant",
         `grant:revoke:function:public.sale_total(uuid):${role}:execute`,
       ]),

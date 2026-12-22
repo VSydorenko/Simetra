@@ -114,7 +114,7 @@ const TABLES = [
 const PINNED = pinnedSettingsClause()
 const SHELL = `STABLE SECURITY DEFINER SET search_path = '' ${PINNED}`
 const JOIN = "FROM public.docs d JOIN public.members m ON m.team_id = d.team_id"
-const ACTOR = "m.user_id = (SELECT auth.uid())"
+const ACTOR = "m.user_id = (SELECT simetra.current_user_id())"
 
 /** Функція `public.f` у формі функції політики, якщо не перевизначено. */
 function fn(
@@ -135,20 +135,20 @@ const where = (...extra: string[]) =>
 
 const policy = (
   using = "id IN (SELECT public.f())",
-  { name = "docs_read", on = "docs", cmd = "SELECT", to = "authenticated" } = {}
+  { name = "docs_read", on = "docs", cmd = "SELECT", to = "simetra_user" } = {}
 ) =>
   `CREATE POLICY ${name} ON public.${on} FOR ${cmd} TO ${to} USING (${using});\n`
 
-const restrictive = (using: string, to = "authenticated") =>
+const restrictive = (using: string, to = "simetra_user") =>
   `CREATE POLICY lim ON public.docs AS RESTRICTIVE FOR SELECT TO ${to} USING (${using});\n`
 
-const GRANT = "GRANT SELECT ON TABLE public.docs TO authenticated;\n"
+const GRANT = "GRANT SELECT ON TABLE public.docs TO simetra_user;\n"
 const POLICY = policy()
 
 function input(
   sql: string,
   {
-    provider = "supabase",
+    provider = "postgres",
     forms = [],
   }: { provider?: DatabaseProvider; forms?: PlatformFormSource[] } = {}
 ): PolicyFunctionsInput {
@@ -274,7 +274,7 @@ describe("policyFunctions: the form", () => {
       name: "ids of co-members through a self-join of memberships",
       sql:
         fn(
-          `SELECT m2.user_id FROM public.members m1 JOIN public.members m2 ON m2.team_id = m1.team_id WHERE m1.user_id = (SELECT auth.uid())`
+          `SELECT m2.user_id FROM public.members m1 JOIN public.members m2 ON m2.team_id = m1.team_id WHERE m1.user_id = (SELECT simetra.current_user_id())`
         ) +
         POLICY +
         GRANT,
@@ -314,7 +314,7 @@ describe("policyFunctions: the form", () => {
           `SELECT c.code FROM public.codes c JOIN public.members m ON m.id = c.code WHERE ${ACTOR}`
         ) +
         policy("code IN (SELECT public.f())", { on: "codes" }) +
-        "GRANT SELECT ON TABLE public.codes TO authenticated;\n",
+        "GRANT SELECT ON TABLE public.codes TO simetra_user;\n",
       reason: "outputKey",
       // Ключ не `uuid` — атом не над ключем, тож і `readsDirectly` немає.
       detail: "policyShape, policyRoles",
@@ -418,7 +418,9 @@ describe("policyFunctions: the form", () => {
     {
       name: "<>",
       sql:
-        fn(`SELECT d.id ${JOIN} WHERE m.user_id <> (SELECT auth.uid())`) +
+        fn(
+          `SELECT d.id ${JOIN} WHERE m.user_id <> (SELECT simetra.current_user_id())`
+        ) +
         POLICY +
         GRANT,
       reason: "actorUnbound",
@@ -549,8 +551,8 @@ describe("policyFunctions: the form", () => {
       name: "TO a role without a session",
       sql:
         fn() +
-        policy(undefined, { to: "anon" }) +
-        "GRANT SELECT ON TABLE public.docs TO anon;\n",
+        policy(undefined, { to: "simetra_anon" }) +
+        "GRANT SELECT ON TABLE public.docs TO simetra_anon;\n",
       reason: "policyRoles",
     },
     // Був `FOR UPDATE`: тепер його `USING` — ще й ефективна перевірка, і
@@ -570,7 +572,7 @@ describe("policyFunctions: the form", () => {
       name: "the only caller FOR UPDATE with a check without the function beside a narrower SELECT",
       sql:
         fn() +
-        "CREATE POLICY docs_write ON public.docs FOR UPDATE TO authenticated USING (id IN (SELECT public.f())) WITH CHECK (owner_id = (SELECT auth.uid()));\n" +
+        "CREATE POLICY docs_write ON public.docs FOR UPDATE TO simetra_user USING (id IN (SELECT public.f())) WITH CHECK (owner_id = (SELECT simetra.current_user_id()));\n" +
         policy("status = 'open'") +
         GRANT,
       reason: "policyRoles",
@@ -579,7 +581,7 @@ describe("policyFunctions: the form", () => {
       name: "a role only in FOR ALL … WITH CHECK",
       sql:
         fn() +
-        "CREATE POLICY docs_all ON public.docs FOR ALL TO authenticated USING (true) WITH CHECK (id IN (SELECT public.f()));\n" +
+        "CREATE POLICY docs_all ON public.docs FOR ALL TO simetra_user USING (true) WITH CHECK (id IN (SELECT public.f()));\n" +
         GRANT,
       // Атом над ключем у `WITH CHECK` тепер ще й `checkOwnKey` (перша
       // причина); намір кейсу — роль без виклику в `USING` — тримає `detail`.
@@ -597,7 +599,7 @@ describe("policyFunctions: the form", () => {
         fn() +
         POLICY +
         GRANT +
-        "REVOKE SELECT ON TABLE public.docs FROM authenticated;\n",
+        "REVOKE SELECT ON TABLE public.docs FROM simetra_user;\n",
       reason: "policyRoles",
     },
     // Умови `readsDirectly`: кожна окремо відсутня — `EXECUTE` немає.
@@ -605,7 +607,7 @@ describe("policyFunctions: the form", () => {
       name: "a caller that is only RESTRICTIVE (no row for the role)",
       sql:
         fn() +
-        "CREATE POLICY docs_r ON public.docs AS RESTRICTIVE FOR SELECT TO authenticated USING (id IN (SELECT public.f()));\n" +
+        "CREATE POLICY docs_r ON public.docs AS RESTRICTIVE FOR SELECT TO simetra_user USING (id IN (SELECT public.f()));\n" +
         GRANT,
       reason: "restrictiveBound",
       detail: "policyRoles",
@@ -617,7 +619,7 @@ describe("policyFunctions: the form", () => {
       sql:
         fn() +
         POLICY +
-        "CREATE POLICY docs_r ON public.docs AS RESTRICTIVE FOR SELECT TO authenticated USING (id IN (SELECT public.f()));\n" +
+        "CREATE POLICY docs_r ON public.docs AS RESTRICTIVE FOR SELECT TO simetra_user USING (id IN (SELECT public.f()));\n" +
         GRANT,
       reason: "restrictiveBound",
     },
@@ -626,7 +628,7 @@ describe("policyFunctions: the form", () => {
       sql:
         fn() +
         POLICY +
-        "GRANT SELECT (id) ON TABLE public.docs TO authenticated;\n",
+        "GRANT SELECT (id) ON TABLE public.docs TO simetra_user;\n",
       reason: "policyRoles",
     },
     {
@@ -636,9 +638,11 @@ describe("policyFunctions: the form", () => {
       reason: "policyRoles",
     },
     {
-      name: "a second role without SELECT on T (service_role)",
+      name: "a second role without SELECT on T (simetra_command)",
       sql:
-        fn() + policy(undefined, { to: "authenticated, service_role" }) + GRANT,
+        fn() +
+        policy(undefined, { to: "simetra_user, simetra_command" }) +
+        GRANT,
       reason: "policyRoles",
     },
   ])("refuses $name", ({ sql, reason, detail }) => {
@@ -665,8 +669,9 @@ describe("policyFunctions: the form", () => {
         restrictive("docs.status = 'open'", "PUBLIC"),
     },
     {
-      name: "a bound of another profile role (anon) left out",
-      sql: fn() + POLICY + GRANT + restrictive("status = 'open'", "anon"),
+      name: "a bound of another profile role (simetra_anon) left out",
+      sql:
+        fn() + POLICY + GRANT + restrictive("status = 'open'", "simetra_anon"),
     },
     {
       name: "a bound reading a table without RLS",
@@ -691,7 +696,7 @@ describe("policyFunctions: the form", () => {
         fn() +
         "CREATE FUNCTION public.g() RETURNS SETOF uuid LANGUAGE sql " +
         SHELL +
-        ` AS $$ SELECT d.id FROM public.docs d WHERE d.owner_id = auth.uid() $$;\n` +
+        ` AS $$ SELECT d.id FROM public.docs d WHERE d.owner_id = simetra.current_user_id() $$;\n` +
         policy(
           "id IN (SELECT public.f()) OR id = ANY (ARRAY(SELECT public.g()))"
         ) +
@@ -700,7 +705,9 @@ describe("policyFunctions: the form", () => {
     {
       name: "the actor equality written the other way round",
       sql:
-        fn(`SELECT d.id ${JOIN} WHERE auth.uid() = m.user_id`) + POLICY + GRANT,
+        fn(`SELECT d.id ${JOIN} WHERE simetra.current_user_id() = m.user_id`) +
+        POLICY +
+        GRANT,
     },
   ])("accepts $name", ({ sql }) => {
     const { diagnostics, functions } = judged(sql)
@@ -722,22 +729,15 @@ describe("policyFunctions: the form", () => {
     expect(judged(sql)).toEqual(refused("actorUnbound"))
   })
 
-  it("on postgres takes simetra.current_user_id() and not auth.uid()", () => {
-    const grant = "GRANT SELECT ON TABLE public.docs TO simetra_user;\n"
-    const own = policy(undefined, { to: "simetra_user" })
+  it("takes simetra.current_user_id() and not auth.uid()", () => {
+    expect(judged(fn() + POLICY + GRANT)).toEqual(accepted())
     expect(
       judged(
-        fn(
-          `SELECT d.id ${JOIN} WHERE m.user_id = (SELECT simetra.current_user_id())`
-        ) +
-          own +
-          grant,
-        { provider: "postgres" }
+        fn(`SELECT d.id ${JOIN} WHERE m.user_id = (SELECT auth.uid())`) +
+          POLICY +
+          GRANT
       )
-    ).toEqual(accepted())
-    expect(judged(fn() + own + grant, { provider: "postgres" })).toEqual(
-      refused("actorUnbound")
-    )
+    ).toEqual(refused("actorUnbound"))
   })
 
   it.each<{ name: string; sql: string }>([
@@ -747,7 +747,7 @@ describe("policyFunctions: the form", () => {
         fn() +
         POLICY +
         GRANT +
-        "REVOKE GRANT OPTION FOR SELECT ON TABLE public.docs FROM authenticated;\n",
+        "REVOKE GRANT OPTION FOR SELECT ON TABLE public.docs FROM simetra_user;\n",
     },
     {
       name: "a column-level revoke of SELECT",
@@ -755,7 +755,7 @@ describe("policyFunctions: the form", () => {
         fn() +
         POLICY +
         GRANT +
-        "REVOKE SELECT (status) ON TABLE public.docs FROM authenticated;\n",
+        "REVOKE SELECT (status) ON TABLE public.docs FROM simetra_user;\n",
     },
     {
       name: "a revoked grant option of USAGE on the schema",
@@ -773,11 +773,11 @@ describe("policyFunctions: the form", () => {
   describe("USAGE on the schema of T", () => {
     const notes =
       fn(
-        `SELECT n.id FROM app.notes n WHERE n.owner_id = (SELECT auth.uid())`
+        `SELECT n.id FROM app.notes n WHERE n.owner_id = (SELECT simetra.current_user_id())`
       ) +
-      "CREATE POLICY notes_read ON app.notes FOR SELECT TO authenticated USING (id IN (SELECT public.f()));\n" +
-      "GRANT SELECT ON TABLE app.notes TO authenticated;\n"
-    const usage = "GRANT USAGE ON SCHEMA app TO authenticated;\n"
+      "CREATE POLICY notes_read ON app.notes FOR SELECT TO simetra_user USING (id IN (SELECT public.f()));\n" +
+      "GRANT SELECT ON TABLE app.notes TO simetra_user;\n"
+    const usage = "GRANT USAGE ON SCHEMA app TO simetra_user;\n"
     const kept = {
       diagnostics: [],
       functions: [
@@ -799,7 +799,7 @@ describe("policyFunctions: the form", () => {
       { name: "not granted", sql: notes, expected: refused("policyRoles") },
       {
         name: "granted and revoked",
-        sql: notes + usage + "REVOKE USAGE ON SCHEMA app FROM authenticated;\n",
+        sql: notes + usage + "REVOKE USAGE ON SCHEMA app FROM simetra_user;\n",
         expected: refused("policyRoles"),
       },
     ])("$name", ({ sql, expected }) => {
@@ -811,10 +811,10 @@ describe("policyFunctions: the form", () => {
     expect(
       judged(
         fn() +
-          policy(undefined, { to: "authenticated, service_role" }) +
-          "GRANT SELECT ON TABLE public.docs TO authenticated, service_role;\n"
+          policy(undefined, { to: "simetra_user, simetra_command" }) +
+          "GRANT SELECT ON TABLE public.docs TO simetra_user, simetra_command;\n"
       )
-    ).toEqual(accepted(["user", "service"]))
+    ).toEqual(accepted(["user", "command"]))
   })
 })
 
@@ -826,17 +826,17 @@ describe("policyFunctions: the set atom", () => {
   /** Функція політики `public.<name>` над ключем `items`. */
   const itemsFn = (name: string) =>
     fn(
-      "SELECT i.id FROM public.items i WHERE i.owner_id = (SELECT auth.uid())"
+      "SELECT i.id FROM public.items i WHERE i.owner_id = (SELECT simetra.current_user_id())"
     ).replace("public.f(", `public.${name}(`)
   const onItems = (
     name: string,
     cmd: string,
     clauses: string,
-    to = "authenticated"
+    to = "simetra_user"
   ) => `CREATE POLICY ${name} ON public.items FOR ${cmd} TO ${to} ${clauses};\n`
   const onDocs = (name: string, cmd: string, clauses: string) =>
-    `CREATE POLICY ${name} ON public.docs FOR ${cmd} TO authenticated ${clauses};\n`
-  const ITEMS_GRANT = "GRANT SELECT ON TABLE public.items TO authenticated;\n"
+    `CREATE POLICY ${name} ON public.docs FOR ${cmd} TO simetra_user ${clauses};\n`
+  const ITEMS_GRANT = "GRANT SELECT ON TABLE public.items TO simetra_user;\n"
   const ITEMS_READ = onItems(
     "items_read",
     "SELECT",
@@ -844,7 +844,8 @@ describe("policyFunctions: the set atom", () => {
   )
   /** `f` над ключем `docs` з політикою читання `docs`: прийнята база. */
   const BASE = fn() + POLICY + GRANT
-  const SERVICE_GRANT = "GRANT SELECT ON TABLE public.docs TO service_role;\n"
+  const COMMAND_GRANT =
+    "GRANT SELECT ON TABLE public.docs TO simetra_command;\n"
   const verdict = (name: string, on: string, callers: string[]) => ({
     function: `public.${name}`,
     table: `public.${on}`,
@@ -932,7 +933,7 @@ describe("policyFunctions: the set atom", () => {
     expect(
       judged(
         BASE +
-          "CREATE POLICY meta_ins ON public.doc_meta FOR INSERT TO authenticated WITH CHECK (id IN (SELECT public.f()));\n"
+          "CREATE POLICY meta_ins ON public.doc_meta FOR INSERT TO simetra_user WITH CHECK (id IN (SELECT public.f()));\n"
       )
     ).toEqual(refused("outputKey", "checkOwnKey, policyRoles"))
   })
@@ -1011,7 +1012,7 @@ describe("policyFunctions: the set atom", () => {
         onDocs(
           "docs_upd",
           "UPDATE",
-          "USING (id IN (SELECT public.f())) WITH CHECK (owner_id = (SELECT auth.uid()))"
+          "USING (id IN (SELECT public.f())) WITH CHECK (owner_id = (SELECT simetra.current_user_id()))"
         ),
       callers: ["docs.docs_read", "docs.docs_upd"],
     },
@@ -1022,7 +1023,7 @@ describe("policyFunctions: the set atom", () => {
         onDocs(
           "docs_all",
           "ALL",
-          "USING (id IN (SELECT public.f())) WITH CHECK (owner_id = (SELECT auth.uid()))"
+          "USING (id IN (SELECT public.f())) WITH CHECK (owner_id = (SELECT simetra.current_user_id()))"
         ) +
         GRANT,
       callers: ["docs.docs_all"],
@@ -1154,12 +1155,12 @@ describe("policyFunctions: the set atom", () => {
     expect(
       judged(
         BASE +
-          SERVICE_GRANT +
+          COMMAND_GRANT +
           onItems(
             "items_ins",
             "INSERT",
             "WITH CHECK (doc_id IN (SELECT public.f()))",
-            "service_role"
+            "simetra_command"
           )
       )
     ).toEqual(refused("policyRoles"))
@@ -1171,13 +1172,13 @@ describe("policyFunctions: the set atom", () => {
     expect(
       judged(
         BASE +
-          SERVICE_GRANT +
-          "GRANT SELECT ON TABLE public.items TO service_role;\n" +
+          COMMAND_GRANT +
+          "GRANT SELECT ON TABLE public.items TO simetra_command;\n" +
           onItems(
             "items_sel",
             "SELECT",
             "USING (doc_id IN (SELECT public.f()))",
-            "service_role"
+            "simetra_command"
           )
       )
     ).toEqual(refused("policyRoles"))
@@ -1189,14 +1190,14 @@ describe("policyFunctions: the set atom", () => {
     expect(
       judged(
         BASE +
-          SERVICE_GRANT +
+          COMMAND_GRANT +
           onItems(
             "items_ins",
             "INSERT",
             "WITH CHECK (doc_id IN (SELECT public.f()))",
-            "service_role"
+            "simetra_command"
           ) +
-          restrictive("status = 'open'", "service_role")
+          restrictive("status = 'open'", "simetra_command")
       )
     ).toEqual(refused("restrictiveBound", "policyRoles"))
   })
@@ -1210,11 +1211,12 @@ describe("policyFunctions: proof by inclusion", () => {
     fn(body).replace("public.f(", `public.${name}(`)
   /** `g` — функція читання `docs`: база доказу. */
   const READ = named("g", `SELECT d.id ${JOIN} WHERE ${ACTOR}`)
-  const reads = (name: string, to = "authenticated") =>
+  const reads = (name: string, to = "simetra_user") =>
     policy(`id IN (SELECT public.${name}())`, { name: `read_${name}`, to })
-  const INSERT = `CREATE POLICY items_ins ON public.items FOR INSERT TO authenticated WITH CHECK (doc_id IN (SELECT public.f()));\n`
+  const INSERT = `CREATE POLICY items_ins ON public.items FOR INSERT TO simetra_user WITH CHECK (doc_id IN (SELECT public.f()));\n`
   const NESTED = "d.id IN (SELECT public.g())"
-  const SERVICE_GRANT = "GRANT SELECT ON TABLE public.docs TO service_role;\n"
+  const COMMAND_GRANT =
+    "GRANT SELECT ON TABLE public.docs TO simetra_command;\n"
   const names = (sql: string) => {
     const { diagnostics, functions } = judged(sql)
     return { diagnostics, functions: functions.map((f) => f.function) }
@@ -1247,7 +1249,7 @@ describe("policyFunctions: proof by inclusion", () => {
         READ +
           reads("g") +
           named("h", `SELECT d.id FROM public.docs d WHERE ${NESTED}`) +
-          `CREATE POLICY items_del ON public.items FOR DELETE TO authenticated USING (doc_id IN (SELECT public.h()));\n` +
+          `CREATE POLICY items_del ON public.items FOR DELETE TO simetra_user USING (doc_id IN (SELECT public.h()));\n` +
           fn(
             "SELECT d.id FROM public.docs d WHERE d.id IN (SELECT public.h())"
           ) +
@@ -1270,11 +1272,11 @@ describe("policyFunctions: proof by inclusion", () => {
       name: "when g reads T only for another role",
       sql:
         READ +
-        reads("g", "service_role") +
+        reads("g", "simetra_command") +
         where(NESTED) +
         INSERT +
         GRANT +
-        SERVICE_GRANT,
+        COMMAND_GRANT,
       expected: ["public.f policyRoles"],
     },
     {
@@ -1322,10 +1324,10 @@ describe("policyFunctions: proof by inclusion", () => {
       sql:
         named(
           "g",
-          "SELECT i.id FROM public.items i WHERE i.owner_id = (SELECT auth.uid())"
+          "SELECT i.id FROM public.items i WHERE i.owner_id = (SELECT simetra.current_user_id())"
         ) +
         policy("id IN (SELECT public.g())", { name: "read_g", on: "items" }) +
-        "GRANT SELECT ON TABLE public.items TO authenticated;\n" +
+        "GRANT SELECT ON TABLE public.items TO simetra_user;\n" +
         where(NESTED) +
         INSERT +
         GRANT,
@@ -1351,7 +1353,7 @@ describe("policyFunctions: proof by inclusion", () => {
           "g",
           `SELECT d.id ${JOIN} WHERE ${ACTOR} AND d.id IN (SELECT public.f())`
         ) +
-        `CREATE POLICY items_del ON public.items FOR DELETE TO authenticated USING (doc_id IN (SELECT public.g()));\n` +
+        `CREATE POLICY items_del ON public.items FOR DELETE TO simetra_user USING (doc_id IN (SELECT public.g()));\n` +
         where(NESTED) +
         INSERT +
         GRANT,
@@ -1467,9 +1469,9 @@ describe("policyFunctions: recognition", () => {
         fn(
           `SELECT s.id FROM public.secrets s JOIN public.members m ON m.id = s.id WHERE ${ACTOR} AND s.id IN (SELECT public.b())`
         ).replace("public.f(", "public.g(") +
-        "CREATE POLICY secrets_read ON public.secrets FOR SELECT TO authenticated USING (id IN (SELECT public.g()));\n" +
-        "GRANT SELECT ON TABLE public.secrets TO authenticated;\n" +
-        "CREATE POLICY secrets_lim ON public.secrets AS RESTRICTIVE FOR SELECT TO authenticated USING (id IN (SELECT public.b()));\n"
+        "CREATE POLICY secrets_read ON public.secrets FOR SELECT TO simetra_user USING (id IN (SELECT public.g()));\n" +
+        "GRANT SELECT ON TABLE public.secrets TO simetra_user;\n" +
+        "CREATE POLICY secrets_lim ON public.secrets AS RESTRICTIVE FOR SELECT TO simetra_user USING (id IN (SELECT public.b()));\n"
       const f =
         where("d.team_id IN (SELECT public.a())") +
         POLICY +
@@ -1507,7 +1509,7 @@ describe("checkPolicyFunctionHeads", () => {
       units: base.units,
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
       expressions: new Map(),
-      trusted: new Set(["auth.uid"]),
+      trusted: new Set(["simetra.current_user_id"]),
       foreign: new Map(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
@@ -1537,7 +1539,7 @@ describe("checkPolicyFunctionHeads", () => {
       units: base.units,
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
       expressions: new Map(),
-      trusted: new Set(["auth.uid"]),
+      trusted: new Set(["simetra.current_user_id"]),
       foreign: new Map(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
@@ -1572,7 +1574,7 @@ describe("checkPolicyFunctionHeads", () => {
       units: base.units,
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
       expressions: new Map(),
-      trusted: new Set(["auth.uid"]),
+      trusted: new Set(["simetra.current_user_id"]),
       foreign: new Map(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),

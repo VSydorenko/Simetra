@@ -185,7 +185,12 @@ describe("principals.* compiler errors", () => {
 
   it("requires the postgres profile", async () => {
     const result = await compileRights(
-      withRoles({ [PROJECT_FILE]: { principals: PRINCIPALS } })
+      withRoles({
+        [PROJECT_FILE]: {
+          database: { provider: "supabase" },
+          principals: PRINCIPALS,
+        },
+      })
     )
     expect(errors(result)).toEqual([
       at("principals.profile", { provider: "supabase" }),

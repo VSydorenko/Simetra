@@ -727,8 +727,8 @@ export type CoreLogEntry =
  * The rights snapshot of the session (`docs/architecture/client-data.md` «Кеш
  * прав клієнта» «Знімок») with the two epochs of its order: `rightsEpoch` —
  * `epochs.next()` when its `rights` part was sent (a snapshot replaces the
- * current one only with a larger one), `appliedEpoch` — `epochs.next()` when
- * the answer was applied.
+ * current one only with a larger one), `appliedEpoch` — the epoch the current
+ * rights barrier acts from (`PairBarrier.appliedEpoch`).
  */
 export interface RightsState {
   readonly snapshot: RightsSnapshot

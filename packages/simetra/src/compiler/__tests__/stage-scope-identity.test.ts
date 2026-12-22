@@ -52,7 +52,7 @@ describe("stage 2: scope identity", () => {
     expect(org.setFunction).toEqual({ schema: "public", name: "org_ids" })
     expect(org.onRootDelete).toBe("restrict")
     expect(model.scopeKinds[1]!.root).toEqual({
-      external: { schema: "auth", table: "users", column: "id" },
+      external: { schema: "better_auth", table: "user", column: "id" },
     })
   })
 
