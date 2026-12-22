@@ -215,9 +215,9 @@ export function buildEffectsUnits(
         requires.push({ type: "table", ...SERVICE_USERS_TABLE })
     }
     const execute = `FOR EACH ROW EXECUTE FUNCTION ${relation(fn)}();`
-    // Зміна автора — зміна рядка (спека П4 §6.8): без `watched` зміна лише
-    // `created_by_id` на таблиці з копією за `createdBy` не дійшла б до
-    // перевірки незмінності.
+    // Зміна автора — зміна рядка (`docs/architecture/write-core.md` «Авторство
+    // й порядок `BEFORE`-тригерів»): без `watched` зміна лише `created_by_id`
+    // на таблиці з копією за `createdBy` не дійшла б до перевірки незмінності.
     const content = contentChangeCondition(
       table,
       attributeCase,
@@ -509,8 +509,9 @@ function immutableColumns(
 ): string[] {
   // `origin.standard` несе ім'я в стилі проєкту (`user_kind` у snake_case).
   const standard = new Set([
-    // Автор рядка незмінний (Рт7, спека П4 §6.8): під командою його примушує
-    // тригер авторства лише на вставці, а оновлення не переписує історії.
+    // Автор рядка незмінний (`docs/architecture/rights.md` «Політики запису й
+    // ядро команди»): під командою його примушує тригер авторства лише на
+    // вставці, а оновлення не переписує історії.
     standardLogicalName(CREATED_BY, attributeCase),
     // Платформні поля «Користувачів», яких команда не змінює
     // (`docs/architecture/rights-administration.md` «Ролі, дельти й рядки
@@ -622,7 +623,8 @@ function mainBody(
         ? updateChecks(action, table, compared)
         : []),
       // Вставка кореня під `create` ставить маркер, який мусить спожити
-      // функція гранту творцю в цій транзакції (спека П4 §6.13).
+      // функція гранту творцю в цій транзакції
+      // (`docs/architecture/rights-administration.md` «Функція гранту»).
       ...(markerKind !== undefined && action.action === "create"
         ? [
             "IF TG_OP = 'INSERT' THEN",

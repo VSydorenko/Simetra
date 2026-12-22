@@ -2813,8 +2813,9 @@ describe("platformReplacements", () => {
       it.each(["item_simetra_hierarchy", "item_simetra_hierarchy_update"])(
         "hierarchy trigger %s is never a replacement of an adopted trigger",
         (name) => {
-          // Тригер ієрархії (спека П4 §6.6) платформний, тож прийнятий тригер з тим
-          // самим викликом ним не замінюється (fail-closed)
+          // Тригер ієрархії (`docs/architecture/write-core.md` «Ієрархія»)
+          // платформний, тож прийнятий тригер з тим самим викликом ним не
+          // замінюється (fail-closed)
           const call =
             "AFTER UPDATE ON app.item FOR EACH ROW EXECUTE FUNCTION app.item_simetra_hierarchy()"
           expect(

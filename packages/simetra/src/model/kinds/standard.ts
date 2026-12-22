@@ -530,9 +530,10 @@ export interface KindDefinition {
    */
   interfaceDeclaration?: "component" | "subsystem"
   /**
-   * Об'єкти виду пише роль команд (спека П4 §6.2, Рт10): таблиці отримують
-   * поколонкові `INSERT`/`UPDATE` і `DELETE` рядків ТЧ. Немає — роль команд
-   * лише читає: документи й регістри пише ядро команд через функції (A2+).
+   * Об'єкти виду пише роль команд (`docs/architecture/rights.md` «Політики
+   * запису й ядро команди»): таблиці отримують поколонкові `INSERT`/`UPDATE` і
+   * `DELETE` рядків ТЧ. Немає — роль команд лише читає; рухи регістрів пише
+   * проведення (`docs/architecture/posting.md` «Привілейований шлях»).
    */
   commandWrites?: true
   materializes: "table" | "enumType" | "none"

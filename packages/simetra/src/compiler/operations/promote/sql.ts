@@ -75,12 +75,8 @@ export type UnitSubject = ConversionSubject & { line: number }
  */
 export interface UnitPlan {
   removed: FileUnit[]
-  /**
-   * `to` — фінальне місце; `staged` — місце функції-запиту на проміжній
-   * компіляції (`sql/<схема>/<ім'я>.sql`): зі старими іменами в модулі виду
-   * її судив би суддя голів, а виправляє імена лише переписувач.
-   */
-  moved: { unit: FileUnit; to: string; staged?: string }[]
+  /** `to` — файл функції після промоції. */
+  moved: { unit: FileUnit; to: string }[]
   candidates: FileUnit[]
   subjects: UnitSubject[]
   problems: Diagnostic[]
@@ -208,12 +204,10 @@ export function planUnits(
       const query =
         !shared.has(unit.identity) &&
         queryFunctionShape(unit, units, o.parse) === undefined
-      const sharedFile = `sql/${unit.schema}/${unit.name}.sql`
-      plan.moved.push(
-        query
-          ? { unit, to: o.kindModule, staged: sharedFile }
-          : { unit, to: sharedFile }
-      )
+      plan.moved.push({
+        unit,
+        to: query ? o.kindModule : `sql/${unit.schema}/${unit.name}.sql`,
+      })
       continue
     }
     const targets = targetsOf(unit, o.parse)
@@ -404,7 +398,7 @@ function mainTable(
  */
 export function renameMap(
   before: CompiledModel,
-  after: CompiledModel,
+  after: Pick<CompiledModel, "physical">,
   record: Pick<PromotionRecord, "tables" | "columns">
 ): RenameMap {
   const knownTables = new Map<string, readonly string[]>()
@@ -521,20 +515,18 @@ const sidecarOf = (sqlFile: string) =>
 /**
  * Тексти `.functions.json` після промоції (спека декларацій функцій §5.5):
  * декларація йде за своєю функцією — у файл поруч із тим `.sql`, куди
- * переїжджає функція (`staged` — місце проміжної компіляції), тож функції
- * одного модуля, що розходяться по різних файлах, розводять і декларації.
+ * переїжджає функція, тож функції одного модуля, що розходяться по різних
+ * файлах, розводять і декларації.
  * Знімаються лише файли декларацій, що зникають разом із прийнятими таблицями
  * (`deleted`); наявний файл призначення доповнюється, новий отримує
- * `$schema`. Запис — канонічний. Фінальний текст повертає проміжні файли
- * (`staged`) до стану входу.
+ * `$schema`. Запис — канонічний.
  */
 export function declarationTexts(
   files: ReadonlyMap<string, string>,
   plan: UnitPlan,
   deleted: ReadonlySet<string>,
   defaultSchema: string,
-  schemaPath: SchemaPathResolver,
-  staged = false
+  schemaPath: SchemaPathResolver
 ): Map<string, string | undefined> {
   const read = (path: string) =>
     sqlFunctionsFileSchema.parse(JSON.parse(files.get(path)!))
@@ -555,18 +547,11 @@ export function declarationTexts(
           `internal: the declaration of ${schema}.${name} in ${path} has no moved function`
         )
       }
-      const to = sidecarOf(staged ? (move.staged ?? move.to) : move.to)
+      const to = sidecarOf(move.to)
       carried.set(to, [...(carried.get(to) ?? []), declaration])
     }
   }
   const result = new Map<string, string | undefined>()
-  if (!staged) {
-    for (const move of plan.moved) {
-      if (move.staged === undefined) continue
-      const path = sidecarOf(move.staged)
-      if (!carried.has(path)) result.set(path, files.get(path))
-    }
-  }
   for (const [to, list] of carried) {
     const base =
       deleted.has(to) || !files.has(to)
@@ -606,8 +591,7 @@ export function sqlFileTexts(
   texts: ReadonlyMap<string, string>,
   deleted: ReadonlySet<string>,
   parse: SqlParser,
-  track: readonly FileUnit[] = [],
-  staged = false
+  track: readonly FileUnit[] = []
 ): {
   files: Map<string, string | undefined>
   placements: Map<string, Placement>
@@ -692,15 +676,9 @@ export function sqlFileTexts(
   }
 
   // Переїжджі — у порядку файлу й рядка, кожна з `;` і порожнім рядком між ними.
-  // Проміжний текст кладе функцію-запит у спільний файл (`staged`), а
-  // фінальний — у модуль виду й прибирає проміжний файл.
   const byTarget = new Map<string, FileUnit[]>()
   for (const move of plan.moved) {
-    const to = staged ? (move.staged ?? move.to) : move.to
-    byTarget.set(to, [...(byTarget.get(to) ?? []), move.unit])
-    if (!staged && move.staged !== undefined && !files.has(move.staged)) {
-      result.set(move.staged, undefined)
-    }
+    byTarget.set(move.to, [...(byTarget.get(move.to) ?? []), move.unit])
   }
   for (const [to, list] of byTarget) {
     list.sort((a, b) => compareStrings(a.file, b.file) || a.line - b.line)

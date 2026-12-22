@@ -32,7 +32,7 @@ const HANDLER =
   "CREATE FUNCTION public.f() RETURNS trigger LANGUAGE plpgsql VOLATILE AS $$ BEGIN RETURN NEW; END $$;"
 
 /** Документ `Sale` і прийнята таблиця `T` плюс `.sql` і перелік боргу. */
-async function diagnostics(files: Record<string, string>) {
+async function diagnostics(files: Record<string, unknown>) {
   const result = await compile(
     metaFiles({
       "project.meta.json": project(),
@@ -378,7 +378,7 @@ describe("debt ratchet: policy functions", () => {
   })
 })
 
-describe("a table grant to an external role is a declaration, not debt (Р-20)", () => {
+describe("a grant to an external role on an application object is a declaration, not debt (ADR-0160)", () => {
   // `T` — прийнята таблиця `public.t`; `sale` — таблиця виду документа.
   const grant = (target: string, role: string, tail = "") =>
     `GRANT SELECT, INSERT ON TABLE ${target} TO ${role}${tail};`
@@ -394,6 +394,88 @@ describe("a table grant to an external role is a declaration, not debt (Р-20)",
         "GRANT SELECT (id), UPDATE (id) ON TABLE public.t TO app_writer, app_reader;"
       )
     ).toEqual([])
+  })
+
+  // Послідовність — та, яку `DEFAULT` колонки прийнятої таблиці називає
+  // `nextval`; `public.loose` ні до якої колонки не належить.
+  const SERIAL = {
+    "custom-tables/S/S.meta.json": customTable("S", {
+      physicalName: "s",
+      columns: [
+        {
+          id: uuid(7101),
+          name: "id",
+          physicalName: "id",
+          type: "Integer",
+          notNull: true,
+          default: "nextval('public.s_seq'::regclass)",
+        },
+      ],
+      primaryKey: { name: "s_pkey", columns: ["id"] },
+    }),
+  }
+  const OBJECTS = [
+    "CREATE SEQUENCE public.s_seq;",
+    "CREATE SEQUENCE public.loose;",
+    "CREATE VIEW public.tv WITH (security_invoker = true) AS SELECT id FROM public.t;",
+    "CREATE FUNCTION public.rpc(p int) RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT p $$;",
+  ].join("\n")
+  /** Ідентичності, яких ратчет не має в переліку: лише гранти. */
+  const grown = async (sql: string) =>
+    (
+      await diagnostics({
+        ...SERIAL,
+        [SHARED_SQL]: `${OBJECTS}\n${sql}`,
+        [DEBT]: debt([]),
+      })
+    )
+      .filter(
+        (d) =>
+          d.code === "sql.debt-grows" &&
+          String(d.params?.identity).startsWith("grant:")
+      )
+      .map((d) => d.params?.identity)
+
+  it.each([
+    ["a view", "GRANT SELECT, UPDATE ON TABLE public.tv TO app_writer;"],
+    [
+      "a function by its signature",
+      "GRANT EXECUTE ON FUNCTION public.rpc(int) TO app_writer;",
+    ],
+    [
+      "the sequence of a CustomTable column",
+      "GRANT USAGE, SELECT ON SEQUENCE public.s_seq TO app_writer;",
+    ],
+    ["an application schema", "GRANT USAGE ON SCHEMA public TO app_writer;"],
+  ])("%s: a declaration", async (_case, sql) => {
+    expect(await grown(sql)).toEqual([])
+  })
+
+  it.each([
+    ["CREATE on a schema", "GRANT CREATE ON SCHEMA public TO app_writer;"],
+    ["ALL on a schema", "GRANT ALL ON SCHEMA public TO app_writer;"],
+    [
+      "UPDATE on a sequence",
+      "GRANT UPDATE ON SEQUENCE public.s_seq TO app_writer;",
+    ],
+    [
+      "a sequence no CustomTable column names",
+      "GRANT USAGE ON SEQUENCE public.loose TO app_writer;",
+    ],
+    [
+      "a function without its signature",
+      "GRANT EXECUTE ON FUNCTION public.rpc TO app_writer;",
+    ],
+    [
+      "a function granted to a platform role",
+      "GRANT EXECUTE ON FUNCTION public.rpc(int) TO simetra_command;",
+    ],
+    [
+      "a function WITH GRANT OPTION",
+      "GRANT EXECUTE ON FUNCTION public.rpc(int) TO app_writer WITH GRANT OPTION;",
+    ],
+  ])("%s stays debt", async (_case, sql) => {
+    expect(await grown(sql)).toHaveLength(1)
   })
 
   it("a listed entry of such a grant is stale", async () => {
@@ -436,8 +518,6 @@ describe("a table grant to an external role is a declaration, not debt (Р-20)",
       "a mixed grantee list",
       "GRANT SELECT ON TABLE public.t TO app_writer, simetra_command;",
     ],
-    ["a sequence", "GRANT USAGE ON SEQUENCE public.t_seq TO app_writer;"],
-    ["a schema", "GRANT USAGE ON SCHEMA public TO app_writer;"],
     [
       "GRANTED BY",
       "GRANT SELECT ON TABLE public.t TO app_writer GRANTED BY app_owner;",
@@ -461,5 +541,7 @@ describe("sql.debt-grows hint for an external table grant", () => {
     })
     const grows = found.find((d) => d.code === "sql.debt-grows")
     expect(String(grows?.hint)).toContain("ON TABLE schema.table")
+    // Переїзд із Supabase: інакше підказка вела б до боргу, а не до імені
+    expect(String(grows?.hint)).toContain("another name")
   })
 })

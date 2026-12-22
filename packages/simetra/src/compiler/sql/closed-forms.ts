@@ -440,6 +440,7 @@ export type PlatformFormSource =
       function: { schema: string; name: string }
       form: "policyFunction"
       purposes: readonly GrantPurpose[]
+      externalRoles: readonly string[]
     }
 
 /**
@@ -501,6 +502,7 @@ export function platformFormSources(
       function: f.function,
       form: "policyFunction",
       purposes: f.purposes,
+      externalRoles: f.externalRoles,
     })),
   ]
 }

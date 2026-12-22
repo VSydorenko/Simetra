@@ -1,9 +1,9 @@
 # Object modules: TypeScript hooks of a command
 
 How the server code of an application adds behaviour to the generated
-commands of an object; the router is `SKILL.md`. The full contract is §6.9 of
-the P4 runtime spec in the Simetra repository
-(`docs/superpowers/specs/2026-10-26-p4-runtime-design.md`).
+commands of an object; the router is `SKILL.md`. The typed contract is
+`ObjectModule`, `HookContext` and `PostingContext`, exported by
+`simetra/model`.
 
 Contents: shape; the context; posting documents; no external I/O in a hook.
 

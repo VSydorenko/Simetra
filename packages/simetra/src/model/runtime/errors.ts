@@ -3,7 +3,10 @@ import type { RuntimeCatalog } from "./catalog"
 import type { Shortage } from "./module"
 import type { ObjectOperation } from "./operation"
 
-/** Error codes a command or the runtime factory reports (P4 spec §6.10). */
+/**
+ * Error codes a command or the runtime factory reports
+ * (`docs/architecture/server-command.md` «Помилки»).
+ */
 export const COMMAND_ERROR_CODES = [
   "command.forbidden",
   "command.conflict",
@@ -136,7 +139,8 @@ export const PRIVILEGED_LOGIN_REASONS = {
 
 /**
  * `reason` values of `command.model-mismatch`: why the runtime refused to
- * start against the applied runtime catalog of the database (P4 spec §6.3).
+ * start against the applied runtime catalog of the database
+ * (`docs/architecture/server-command.md` «Старт рантайму»).
  */
 export const MODEL_MISMATCH_REASONS = {
   /** No platform schema or no `simetra.marker` row: the model is not applied. */

@@ -122,7 +122,10 @@ export interface IncludeStep {
 const tableOf = (owner: { table: { schema: string; name: string } }) =>
   `${ident(owner.table.schema)}.${ident(owner.table.name)}`
 
-/** Пара `'<колонка>', <alias>."<колонка>"` проєкції, з текстовим приведенням Рт1. */
+/**
+ * Пара `'<колонка>', <alias>."<колонка>"` проєкції, з текстовим приведенням
+ * (ADR-0065).
+ */
 const pairOf = (column: string, cast?: string, alias = "t") =>
   `${literal(column)}, ${alias}.${ident(column)}${cast === undefined ? "" : `::${cast}`}`
 
@@ -153,8 +156,8 @@ function attributePairs(
 
 /**
  * Рядок картки — та сама форма, що й результат ядра (`to_jsonb` і
- * `numeric`/`bigint` текстом, Рт1), тож декодує його той самий декодер шапки.
- * Картка віддає й ліниві колонки.
+ * `numeric`/`bigint` текстом, ADR-0065), тож декодує його той самий декодер
+ * шапки. Картка віддає й ліниві колонки.
  */
 function cardProjection(object: RuntimeObject): string {
   return rowProjection(object.attributes)
@@ -791,9 +794,9 @@ function buildSectionPlan(
 /**
  * The row of a register source — the movements table or a virtual table
  * function — as text of a `jsonb` object of the source columns, `numeric`
- * and `bigint` as text (Рт1), for the strict decoder of the source columns.
- * One builder for the server read of a register and the balance read of
- * posting.
+ * and `bigint` as text (ADR-0065), for the strict decoder of the source
+ * columns. One builder for the server read of a register and the balance read
+ * of posting.
  */
 // Явний перелік колонок, а не `to_jsonb(t)`: функція `RETURNS TABLE` з
 // однією колонкою для Postgres скалярна, і `t` був би значенням, а не рядком;

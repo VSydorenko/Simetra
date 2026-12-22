@@ -32,6 +32,8 @@ import {
   uuid,
   type Layer,
 } from "../../../simetra/test/support"
+import { acceptDebt } from "../../../simetra/src/compiler/__tests__/helpers"
+import { pinnedSettingsClause } from "../../../simetra/src/compiler/sql/head-settings"
 import { createApplyDatabase, createPgDeltaEngine } from "../schema-engine"
 import { dropRoles, seedMarker, withRuntimeLogin } from "./support/db"
 
@@ -68,6 +70,7 @@ const loginTo = (name: string, password: string): string =>
 
 const TABLE_FILE = "custom-tables/ExternalFeed/ExternalFeed.meta.json"
 const TABLE = "public.external_feed"
+const SEQUENCE = "public.external_feed_no"
 
 /** Таблиця, у яку пише зовнішній процес: `CustomTable` без стандартних реквізитів. */
 const feedLayer = (): Layer => ({
@@ -93,23 +96,77 @@ const feedLayer = (): Layer => ({
         type: "Text",
         notNull: true,
       },
+      {
+        id: uuid(69404),
+        name: "no",
+        physicalName: "no",
+        type: "Integer",
+        notNull: true,
+        default: `nextval('${SEQUENCE}'::regclass)`,
+      },
+    ],
+    primaryKey: { columns: ["id"] },
+  },
+  // Таблиця під RLS, яку письменник читає дослівними політиками
+  "custom-tables/BridgeDocs/BridgeDocs.meta.json": {
+    id: uuid(69411),
+    kind: "CustomTable",
+    name: "BridgeDocs",
+    physicalName: "bridge_docs",
+    kindLabel: "bridge_docs",
+    scope: "none",
+    rowLevelSecurity: "enabled",
+    columns: [
+      {
+        id: uuid(69412),
+        name: "id",
+        physicalName: "id",
+        type: "UUID",
+        notNull: true,
+      },
+      {
+        id: uuid(69413),
+        name: "ownerId",
+        physicalName: "owner_id",
+        type: "UUID",
+        notNull: true,
+      },
     ],
     primaryKey: { columns: ["id"] },
   },
 })
 
+const POLICY_FN = "public.bridge_doc_ids"
+/** Об'єкти, права на які дає одна з двох дверей ADR-0160. */
+const objectsSql = (role: string) => `
+CREATE SEQUENCE ${SEQUENCE};
+CREATE VIEW public.feed_view WITH (security_invoker = true) AS SELECT id, payload FROM ${TABLE};
+CREATE FUNCTION public.feed_size() RETURNS bigint LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT count(*) FROM ${TABLE} $$;
+REVOKE EXECUTE ON FUNCTION public.feed_size() FROM PUBLIC;
+CREATE FUNCTION ${POLICY_FN}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT d.id FROM public.bridge_docs d WHERE d.owner_id = (SELECT simetra.current_user_id()) $$;
+CREATE POLICY bridge_read ON public.bridge_docs FOR SELECT TO ${role} USING (id IN (SELECT ${POLICY_FN}()));
+CREATE POLICY bridge_own ON public.bridge_docs FOR DELETE TO ${role} USING (owner_id = (SELECT simetra.current_user_id()));
+GRANT SELECT, INSERT ON TABLE ${TABLE} TO ${role};
+GRANT SELECT ON TABLE public.feed_view TO ${role};
+GRANT SELECT, DELETE ON TABLE public.bridge_docs TO ${role};
+GRANT USAGE ON SEQUENCE ${SEQUENCE} TO ${role};
+GRANT EXECUTE ON FUNCTION public.feed_size() TO ${role};
+GRANT USAGE ON SCHEMA public TO ${role};
+`
+
 /**
- * Оголошення в `sql/`: табличний грант логіну на `CustomTable` — не борг
- * (Р-20), тож `sql-debt.json` тесту не потрібен. `CONNECT` сюди не йде — його
- * відмовляє компілятор, це операція оператора.
+ * Оголошення в `sql/`: поіменний грант логіну на об'єкти застосунку — не борг
+ * (ADR-0160), тож перелік боргу називає самі об'єкти, а грантів логіну в
+ * ньому немає: зайвий чи забутий запис — помилка компіляції. `CONNECT` сюди
+ * не йде — його відмовляє компілятор, це операція оператора.
  */
 async function modelOf(): Promise<CompiledModel> {
   const files = policyDomain(runtimeValuesLayer(), profileLayer(), feedLayer())
-  files.set(
-    "sql/public/external-writer.sql",
-    `GRANT SELECT, INSERT ON TABLE ${TABLE} TO ${quoteIdent(WRITER)};\n`
-  )
-  const result = await compile(files)
+  files.set("sql/public/external-writer.sql", objectsSql(quoteIdent(WRITER)))
+  const accepted = await acceptDebt(files)
+  // Самі гранти логіну ратчет не приймав: інакше тест не бачив би боргу
+  expect(accepted.get("sql-debt.json")).not.toContain(WRITER)
+  const result = await compile(accepted)
   expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   expect(result.model!.objects.some((o) => o.kind === "CustomTable")).toBe(true)
   return result.model!
@@ -269,6 +326,47 @@ describe("external writer: the build order of the template document", () => {
     // Другий план порожній: оголошення і гранти збігаються
     const next = await planOf(model)
     expect(next.status).toBe("unchanged")
+  })
+
+  it("the login uses exactly the declared and the derived rights", async () => {
+    await admin(loginTo(WRITER, WRITER_PASSWORD), async (c) => {
+      // Оголошене: послідовність колонки, подання, функція
+      await c.query(
+        `INSERT INTO ${TABLE} (id, payload) VALUES (gen_random_uuid(), 'seq')`
+      )
+      await c.query("SELECT id FROM public.feed_view")
+      await c.query("SELECT public.feed_size()")
+      await expect(
+        c.query(`SELECT setval('${SEQUENCE}', 100)`)
+      ).rejects.toMatchObject({ code: "42501" })
+      await expect(
+        c.query("CREATE TABLE public.foreign_table (id int)")
+      ).rejects.toMatchObject({ code: "42501" })
+
+      // Виведене: політика кличе функцію політики й `current_user_id()`; без
+      // claims рядків немає, але й відмови `42501` теж
+      expect((await c.query("SELECT id FROM public.bridge_docs")).rows).toEqual(
+        []
+      )
+      expect((await c.query(`SELECT ${POLICY_FN}()`)).rows).toEqual([])
+      await c.query("DELETE FROM public.bridge_docs")
+    })
+
+    // Решта схеми платформи закрита: каталог, а не перелік у тесті
+    const open = await admin(targetDb(), (c) =>
+      c.query<{ name: string }>(
+        `SELECT p.proname AS name FROM pg_proc p
+         WHERE p.pronamespace = 'simetra'::regnamespace
+           AND has_function_privilege($1, p.oid, 'EXECUTE')
+         UNION ALL
+         SELECT c.relname FROM pg_class c
+         WHERE c.relnamespace = 'simetra'::regnamespace
+           AND c.relkind IN ('r', 'p', 'v', 'm')
+           AND has_table_privilege($1, c.oid, 'SELECT, INSERT, UPDATE, DELETE')`,
+        [WRITER]
+      )
+    )
+    expect(open.rows).toEqual([{ name: "current_user_id" }])
   })
 
   it("a manual grant outside the project is revoked by the next plan, the declared grant stays", async () => {

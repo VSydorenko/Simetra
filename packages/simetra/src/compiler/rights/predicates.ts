@@ -361,9 +361,10 @@ export function carrierColumn(
 /**
  * Текст умови для `USING`/`WITH CHECK` політики. `row` — змінна рядка
  * plpgsql (`v_old`, `v_new`): ядро команди перевіряє право тим самим текстом
- * над станом «до» чи «після», а не другою реалізацією формули (спека П4 §6.7).
- * `published` — колонки умови публікації таблиці (`AccessContract.published`),
- * на які `rowLiteral` відображає своє логічне поле.
+ * над станом «до» чи «після», а не другою реалізацією формули
+ * (`docs/architecture/rights.md` «Політики запису й ядро команди»). `published`
+ * — колонки умови публікації таблиці (`AccessContract.published`), на які
+ * `rowLiteral` відображає своє логічне поле.
  */
 export function renderCondition(
   condition: RightsCondition,

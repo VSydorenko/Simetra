@@ -55,6 +55,8 @@ MCP  simetra mcp│  src/mcp ─┼─► src/tools: каталог + invoke ─
   діагностикою `database.failed` (код 1). Текст в обох — стабільні фрази,
   `host:port/db` того сервера, що збійнув, і код помилки, тож рядок
   підключення, користувач і пароль не потрапляють у жоден канал виводу.
+- **Підготовка кластера** (`src/tools/roles-tool.ts`) — `roles`; правила —
+  [Ролі кластера](cluster-roles.md).
 - **Інструменти даних** (`src/tools/data-tools.ts`) — `data-read` і
   `data-command`, адаптери каталогу інструментів агента T3
   ([ADR-0109](../adr/0109-agent-tool-catalog-describes-every-object.md)); іншого
@@ -146,7 +148,7 @@ MCP  simetra mcp│  src/mcp ─┼─► src/tools: каталог + invoke ─
 | Запис даних | без прапорця: людина, що запускає `data-command`, і є рішенням | лише з прапорцем запуску `--allow-data-write`; `--read-only` вимикає й його |
 | Запис прав через дані | системні довідники прав і `create` кореня скоупу, творець якого отримує роль, — лише з `--allow-rights-write`; об'єкт із модулем — відмова | те саме, прапорець запуску `simetra mcp` |
 | Запис узагалі | лише якщо результат компілюється без помилок | те саме |
-| Імпорт облікових записів | `accounts-import --file <jsonl> --auth <модуль>` (`pnpm accounts:import` шаблону): DSN ролі `simetra_auth` лише з `SIMETRA_DATABASE_URL`; екземпляр Better Auth віддає модуль застосунку (`openAccountAuth(databaseUrl)` → `{ auth, close }`), тож designer не залежить від `better-auth`; ціль друкується до запису; запобіжника бази розробника немає — це команда й для production | немає |
+| Імпорт облікових записів | `accounts-import --file <jsonl> --auth <модуль>` (`pnpm accounts:import` шаблону): DSN ролі `simetra_auth` лише з `SIMETRA_DATABASE_URL` — це той самий секрет, що вже тримає host, а DSN власника чи суперкористувача команді не потрібен; екземпляр Better Auth віддає модуль застосунку (`openAccountAuth(databaseUrl)` → `{ auth, close }`), тож designer не залежить від `better-auth`; ціль друкується до запису; запобіжника бази розробника немає — це команда й для production | немає |
 | Команди оператора файлів | `files-bind` і `files-reconcile` (`pnpm files:bind`, `pnpm files:reconcile` шаблону): DSN ролі входу рантайму лише з `SIMETRA_DATABASE_URL`, сховище — з `SIMETRA_S3_*` (`fileStorageConfig` з `simetra/server`); пишуть лише методами рантайму команд `bindFileStore` і `reconcileFiles`; запобіжника бази розробника немає — це команди й для production | немає |
 
 **Запобіжники бази розробника** (`src/io/data.ts`,

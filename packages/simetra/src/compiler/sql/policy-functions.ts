@@ -5,13 +5,14 @@ import {
   type GrantPurpose,
   type PhysicalTable,
 } from "simetra/model"
-import { diagnostic, type Diagnostic } from "../diagnostics"
+import { compareStrings, diagnostic, type Diagnostic } from "../diagnostics"
 import { CURRENT_USER_FUNCTION } from "../platform/names"
 import type { PlatformFormSource } from "./closed-forms"
 import { routineLanguage } from "./closed-forms"
 import { isSecurityDefiner } from "./definer-reads"
 import { unitCalls, unitRelations, type ReferencedName } from "./dependencies"
 import { callersOfRole } from "./execute-grants"
+import { isExternalRole } from "./external-roles"
 import { routineBody } from "./function-body"
 import { checkHeadSettings } from "./function-settings-shell"
 import { PUBLIC, grantFacts, type GrantFact } from "./grant-facts"
@@ -83,6 +84,8 @@ export interface PolicyFunction {
   callers: readonly VerbatimUnit[]
   /** Призначення ролей `TO` усіх політик-викликачів. */
   purposes: readonly GrantPurpose[]
+  /** Зовнішні ролі з `TO` політик-викликачів (ADR-0160), відсортовані. */
+  externalRoles: readonly string[]
 }
 
 export interface PolicyFunctions {
@@ -246,6 +249,32 @@ function calledFunctions(
       ) ||
         (attributes.has(u.name) && singleArgument(u)))
   )
+}
+
+/**
+ * Зовнішні ролі з `TO` політик, чий вираз прямо кличе
+ * `simetra.current_user_id()`, відсортовані. Функція — об'єкт платформи, тож
+ * права на неї застосунок не оголошує (`schema.reserved`), а виводить
+ * генератор (ADR-0160). Виклик усередині definer-функції права ролі не
+ * потребує: його виконує власник.
+ */
+export function externalSessionRoles(
+  units: readonly VerbatimUnit[],
+  parse: SqlParser
+): string[] {
+  const roles = units.flatMap((unit) => {
+    const policy = policyOf(unit)
+    if (policy === undefined) return []
+    const reads = expressions(policy).some((expr) =>
+      unitCalls({ tree: expr }, parse).some(
+        (c) =>
+          c.schema === CURRENT_USER_FUNCTION.schema &&
+          c.name === CURRENT_USER_FUNCTION.name
+      )
+    )
+    return reads ? policy.roles.filter(isExternalRole) : []
+  })
+  return [...new Set(roles)].sort(compareStrings)
 }
 
 /** Кон'юнкти верхнього рівня: вкладені `AND` розгортаються. */
@@ -750,8 +779,10 @@ function readsKeys(
 }
 
 /**
- * Призначення ролей `TO` політик-викликачів; `undefined` — `policyRoles`:
- * котрась роль — не роль сесії чи не читає T сама. Крім доказу `readsKeys`
+ * Ролі `TO` політик-викликачів: призначення ролей сесії й імена зовнішніх
+ * ролей; `undefined` — `policyRoles`: котрась роль — ні та, ні та, чи не читає
+ * T сама. Зовнішній роль сесію дає оператор (ADR-0160), а докази для неї ті
+ * самі: інакше `EXECUTE` віддав би їй ключі рядків, яких вона не читає. Крім доказу `readsKeys`
  * роль мусить мати два привілеї, і жоден не виводиться з самого `EXECUTE`:
  * - `SELECT` на T на рівні таблиці за дослівними грантами;
  * - `USAGE` на схему T за дослівними грантами (схема `public` має його
@@ -763,10 +794,11 @@ function callerPurposes(
   candidates: ReadonlyMap<string, Candidate>,
   grants: readonly GrantFact[],
   { units, tables }: PolicyFunctionsInput
-): GrantPurpose[] | undefined {
+): Pick<PolicyFunction, "purposes" | "externalRoles"> | undefined {
   const { table } = candidate.form
   if (table === undefined) return undefined
   const purposes = new Set<GrantPurpose>()
+  const external = new Set<string>()
   for (const role of new Set(candidate.callers.flatMap((p) => p.roles))) {
     const own = sessionPurposes(role)
     if (
@@ -778,8 +810,12 @@ function callerPurposes(
       return undefined
     }
     for (const p of own) purposes.add(p)
+    if (isExternalRole(role)) external.add(role)
   }
-  return SESSION_PURPOSES.filter((p) => purposes.has(p))
+  return {
+    purposes: SESSION_PURPOSES.filter((p) => purposes.has(p)),
+    externalRoles: [...external].sort(compareStrings),
+  }
 }
 
 /**
@@ -884,8 +920,12 @@ function usesSchema(
   )
 }
 
-/** Призначення ролі `TO`, якщо вона — роль сесії; інакше `undefined`. */
+/**
+ * Призначення ролі `TO`, якщо вона — роль сесії; зовнішня роль призначень не
+ * має, але дозволена; інакше `undefined`.
+ */
 function sessionPurposes(role: string): GrantPurpose[] | undefined {
+  if (isExternalRole(role)) return []
   if (role === PUBLIC || role === "") return undefined
   const purposes = callersOfRole(role)
   return purposes !== undefined &&
@@ -1124,20 +1164,20 @@ export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
   for (const candidate of judged) {
     const { unit, form } = candidate
     const dimension = dimensions.has(unit.identity)
-    const purposes = dimension
+    const roles = dimension
       ? undefined
       : callerPurposes(candidate, byName, grants, input)
     if (
       form.reasons.size === 0 &&
       form.table !== undefined &&
-      purposes !== undefined
+      roles !== undefined
     ) {
       result.functions.push({
         function: { schema: unit.schema, name: unit.name },
         unit,
         table: { schema: form.table.schema, name: form.table.name },
         callers: candidate.callers.map((p) => p.unit),
-        purposes,
+        ...roles,
       })
       continue
     }
@@ -1145,8 +1185,7 @@ export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
       ? (["policyShape"] as const)
       : REASONS.filter(
           (r) =>
-            form.reasons.has(r) ||
-            (r === "policyRoles" && purposes === undefined)
+            form.reasons.has(r) || (r === "policyRoles" && roles === undefined)
         )
     result.refused.push(unit.identity)
     result.diagnostics.push(

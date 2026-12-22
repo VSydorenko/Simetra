@@ -1,7 +1,7 @@
 # Технологічний журнал, зріз А: подія T0, доставка після виклику, ідентифікатор у відповіді, приймач шаблону, канал браузера
 
 Issue: #866 — статус у GitHub (`track`), не в цьому файлі
-Glossary: [технологічний журнал](../../GLOSSARY.md), [подія діагностики](../../GLOSSARY.md), [виклик рантайму](../../GLOSSARY.md), [подія завершення](../../GLOSSARY.md), [спроба транзакції](../../GLOSSARY.md), [ідентифікатор запиту](../../GLOSSARY.md), [приймач журналу](../../GLOSSARY.md), [причина для оператора](../../GLOSSARY.md), [повний режим журналу](../../GLOSSARY.md), [ініціатор](../../GLOSSARY.md), [стан транзакції](../../GLOSSARY.md), [канал помилок браузера](../../GLOSSARY.md) · ADR: [ADR-0172](../../adr/0172-tech-journal-event-port-after-call.md), [ADR-0173](../../adr/0173-journal-safe-fields-by-default.md), [ADR-0108](../../adr/0108-agent-call-events-via-opentelemetry.md) · Parent: [П4](2026-10-26-p4-runtime-design.md) §6.5, §6.10; [П4-F](2026-11-24-p4-f-agents-design.md) §5.4
+Glossary: [технологічний журнал](../../GLOSSARY.md), [подія діагностики](../../GLOSSARY.md), [виклик рантайму](../../GLOSSARY.md), [подія завершення](../../GLOSSARY.md), [спроба транзакції](../../GLOSSARY.md), [ідентифікатор запиту](../../GLOSSARY.md), [приймач журналу](../../GLOSSARY.md), [причина для оператора](../../GLOSSARY.md), [повний режим журналу](../../GLOSSARY.md), [ініціатор](../../GLOSSARY.md), [стан транзакції](../../GLOSSARY.md), [канал помилок браузера](../../GLOSSARY.md) · ADR: [ADR-0172](../../adr/0172-tech-journal-event-port-after-call.md), [ADR-0173](../../adr/0173-journal-safe-fields-by-default.md), [ADR-0108](../../adr/0108-agent-call-events-via-opentelemetry.md) · Parent: [Команда сервера](../../architecture/server-command.md) «Помилки», [Транзакція сервера](../../architecture/server-transaction.md); [П4-F](2026-11-24-p4-f-agents-design.md) §5.4
 Mechanisms touched: оболонка транзакції T3 (`packages/simetra/src/server/db-transaction.ts`, блок #368); помилки T3 (`server/errors.ts`, `server/agent/errors.ts`); обробник даних (`server/data-handler.ts`, [Читання даних](../../architecture/data-read.md) «Конверт і обробник»); MCP-вхід (`shell/mcp/entry.ts`); діагностика ядра даних T4 (`data/store/types.ts` `CoreLogEntry`); designer (`packages/designer/src/tools/data-tools.ts`); шаблон хоста ([Шаблон хоста](../../architecture/host-template.md))
 
 ## 1. Мета
@@ -93,7 +93,7 @@ OpenTelemetry, а помилки браузера доходять до того
   Типовий вивід шаблону й OTLP причини не несуть (ADR-0173).
 - **Ідентифікатор у кожній відповіді.** `requestId` іде і в успіху, і у
   відмові, тож його наявність не розрізняє `no-right` і відсутній рядок
-  (П4 §6.10). `requestId` — серверний; вхідний заголовок його не задає.
+  ([Права](../../architecture/rights.md) «Політики запису й ядро команди»). `requestId` — серверний; вхідний заголовок його не задає.
 - **Ізоляція збою.** Приймач кличеться поза транзакцією й кадром команди;
   його виняток і відмова поглинаються; результат виклику не залежить від
   журналу (ADR-0172).

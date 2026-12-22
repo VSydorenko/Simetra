@@ -1,8 +1,8 @@
 // Лінт споживача (`docs/architecture/host-template.md` «Лінт споживача»).
 // Код host-а, що володіє пулом
-// `simetra_runtime`, — домен довіри `runCommand` (Рт6): лінт тут — гігієна
-// цього домену, а не межа безпеки. Він ловить випадкову помилку, а не
-// навмисний обхід.
+// `simetra_runtime`, — домен довіри `runCommand`: лінт тут — гігієна цього
+// домену, а не межа безпеки. Він ловить випадкову помилку, а не навмисний
+// обхід.
 import path from "node:path"
 import { simetraInterface, simetraPlugin } from "simetra/eslint"
 import tseslint from "typescript-eslint"

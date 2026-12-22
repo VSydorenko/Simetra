@@ -94,7 +94,7 @@ describe("tier zones", () => {
     for (let i = 0; i < TIERS.length; i++) {
       for (let j = 0; j < i; j++) {
         const file = `src/${TIERS[i]}/__fixture.ts`
-        // data і ui не імпортують server попри нижчий ярус (спека П4 Рт15)
+        // data і ui не імпортують server попри нижчий ярус (ADR-0065)
         if (TIERS[j] === "server" && (TIERS[i] === "data" || TIERS[i] === "ui"))
           continue
         expect(
