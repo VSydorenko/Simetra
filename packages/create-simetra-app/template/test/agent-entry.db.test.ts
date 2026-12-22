@@ -62,6 +62,8 @@ let port: ReturnType<typeof createVerifyAgentToken>
 const events: DiagnosticEvent[] = []
 const reads: ReadQuery[] = []
 const hooks: AdapterHooks = {}
+// Затримка перед записом токена доступу: випадок сироти тримає тут переможця
+let beforeAccessTokenSave: (() => Promise<void>) | undefined
 
 const CLIENT = "https://claude.ai/oauth/claude-code-client-metadata"
 const LOOPBACK = "http://localhost:53123/callback"
@@ -86,8 +88,19 @@ beforeAll(async () => {
     "/claude.ai/oauth/claude-code-client-metadata",
     JSON.stringify(fixture("claude-code"))
   )
+  const pgAdapter = createPgAdapter(stand.pool, hooks)
   const provider = stand.provider({
-    adapter: createPgAdapter(stand.pool, hooks),
+    adapter: (model: string) => {
+      const adapter = pgAdapter(model)
+      if (model !== "AccessToken") return adapter
+      return {
+        ...adapter,
+        upsert: async (...args: Parameters<typeof adapter.upsert>) => {
+          await beforeAccessTokenSave?.()
+          return adapter.upsert(...args)
+        },
+      }
+    },
   })
   app = stand.app(provider)
   tenantApp = stand.app(provider, { requiresTenant: true })
@@ -141,6 +154,7 @@ afterAll(() => stand?.close(), 60_000)
 afterEach(() => {
   vi.useRealTimers()
   hooks.beforeConsume = undefined
+  beforeAccessTokenSave = undefined
   events.length = 0
   reads.length = 0
 })
@@ -606,37 +620,62 @@ describe("401 on both eras (invariants 17, 18)", () => {
     await expectRefused(at(l))
   }, 60_000)
 
-  it("a lost refresh race revokes the grant: every access token of it, the winner's too", async () => {
-    const l = await login()
-    await expectAccepted(at(l))
-    events.length = 0
-    const arrived: string[] = []
+  /**
+   * Два оновлення тим самим токеном: бар'єр тримає обидва після `find`
+   * бібліотеки й до вживання, тож програє одне з них саме в `consume`.
+   */
+  async function raceRefresh(l: Login, onLost?: () => void): Promise<string> {
+    let arrived = 0
     let release!: () => void
     const open = new Promise<void>((r) => (release = r))
-    const timer = setTimeout(release, 5000)
-    // Бар'єр: обидва оновлення пройшли `find` бібліотеки до вживання
+    // Запобіжник: без другого запиту впаде звірка `arrived`, а не строк тесту
+    const timer = setTimeout(release, 30_000)
     hooks.beforeConsume = async (model) => {
       if (model !== "RefreshToken") return
-      arrived.push(model)
-      if (arrived.length >= 2) {
+      arrived += 1
+      if (arrived >= 2) {
         clearTimeout(timer)
         release()
       }
       await open
     }
-    const results = await Promise.all([
-      refresh(app, CLIENT, rt(l)),
-      refresh(app, CLIENT, rt(l)),
-    ])
-    expect(arrived).toHaveLength(2)
-    const winners = results.filter((r) => r.status === 200)
-    expect(winners).toHaveLength(1)
-    await vi.waitFor(async () =>
-      expect((await grantRow(stand.pool, l.grantId))?.revoked_at).not.toBe(null)
+    const attempt = async () => {
+      const result = await refresh(app, CLIENT, rt(l))
+      if (result.status !== 200) onLost?.()
+      return result
+    }
+    const results = await Promise.all([attempt(), attempt()])
+    expect(arrived).toBe(2)
+    expect(results.map((r) => r.status).sort()).toEqual([200, 400])
+    // Програвший запит відкликає грант до своєї відповіді, тож чекати нічого
+    expect((await grantRow(stand.pool, l.grantId))?.revoked_at).toBeInstanceOf(
+      Date
     )
-    const winner = winners[0]!.body.access_token as string
-    // Сирота: токен переможця пережив видалення записів гранту програвшим
-    // запитом, тож відмову дає саме порт, а не відсутність токена
+    return results.find((r) => r.status === 200)!.body.access_token as string
+  }
+
+  it("a lost refresh race revokes the grant: every access token of it, the winner's too", async () => {
+    const l = await login()
+    await expectAccepted(at(l))
+    events.length = 0
+    // Токен переможця записано до видалення записів гранту або після нього:
+    // порядок тут вільний, відмова мусить бути за обох
+    const winner = await raceRefresh(l)
+    await expectRefused(winner)
+    await expectRefused(at(l))
+  }, 60_000)
+
+  it("the winner's access token saved after the lost race revoked the grant is refused", async () => {
+    const l = await login()
+    await expectAccepted(at(l))
+    events.length = 0
+    let lost!: () => void
+    const revoked = new Promise<void>((r) => (lost = r))
+    beforeAccessTokenSave = () => revoked
+    const winner = await raceRefresh(l, lost)
+    // Сирота: запис токена пережив відкликання. Відмову дає відсутність
+    // запису `Grant` (його видалив програвший запит), а `revoked_at` рядка —
+    // другий шар; окремо його доводить випадок «revoked while the Grant lives»
     expect(await app.provider.AccessToken.find(winner)).toBeDefined()
     await expectRefused(winner)
     await expectRefused(at(l))
