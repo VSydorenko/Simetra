@@ -57,48 +57,28 @@ export interface FormContext {
   objectOf(name: ObjectName): ObjectState
 }
 
-/** A `bigint` operand of a condition as its integer text; other values as they are. */
 // Операнд умови — дані JSON: ключ форми й знімок SSR інакше не серіалізуються.
-export const operandText = (value: unknown): unknown =>
-  typeof value === "bigint" ? String(value) : value
-
-// Без `bigint` — той самий вузол: вигляд тримає опис викликача, а не копію.
-function plainNode(node: unknown): unknown {
-  if (typeof node !== "object" || node === null || Array.isArray(node)) {
-    return node
+// Без `bigint` — те саме значення: вигляд тримає опис викликача, а не копію.
+function operandText(value: unknown): unknown {
+  if (typeof value === "bigint") return String(value)
+  if (Array.isArray(value)) {
+    const items = value.map(operandText)
+    return items.every((item, i) => item === value[i]) ? value : items
   }
-  let out = node as Readonly<Record<string, unknown>>
-  const put = (key: string, value: unknown) => {
-    if (value !== out[key]) out = { ...out, [key]: value }
-  }
-  for (const key of ["and", "or"]) {
-    const children = out[key]
-    if (Array.isArray(children)) put(key, plainList(children, plainNode))
-  }
-  if ("not" in out) put("not", plainNode(out.not))
-  if ("value" in out) {
-    put(
-      "value",
-      Array.isArray(out.value)
-        ? plainList(out.value, operandText)
-        : operandText(out.value)
-    )
-  }
-  return out
-}
-
-function plainList(
-  items: readonly unknown[],
-  plain: (item: unknown) => unknown
-): readonly unknown[] {
-  const out = items.map(plain)
-  return out.every((item, i) => item === items[i]) ? items : out
+  if (typeof value !== "object" || value === null) return value
+  const proto: unknown = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return value
+  const entries = Object.entries(value)
+  const out = entries.map(([key, item]) => [key, operandText(item)] as const)
+  return out.every(([, item], i) => item === entries[i]![1])
+    ? value
+    : Object.fromEntries(out)
 }
 
 // Фільтр понад межі — як є: обхід міг би не завершитись, відмовить
 // обчислювач.
 const plainOperands = (where: Filter): Filter =>
-  filterWithinLimits(where) ? (plainNode(where) as Filter) : where
+  filterWithinLimits(where) ? (operandText(where) as Filter) : where
 
 // Канонічний JSON: рівні фільтри з різним порядком полів — одна форма.
 function canonical(value: unknown): string {

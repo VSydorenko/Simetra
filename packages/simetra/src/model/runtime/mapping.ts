@@ -117,6 +117,9 @@ export type Mapped<T> =
   | { ok: false; unknown: MappedUnknown }
   | { ok: false; invalid: CommandError }
 
+/** {@link Mapped} of a mapping that never meets `unknown`: the T4 direction. */
+type ToWire<T> = Exclude<Mapped<T>, { unknown: MappedUnknown }>
+
 type Refused = Exclude<Mapped<never>, { ok: true }>
 
 /**
@@ -1065,15 +1068,16 @@ function readQueryMap(
 export function readQueryToWire(
   index: CatalogIndex,
   query: ReadQuery
-): Mapped<WireReadQuery>
+): ToWire<WireReadQuery>
 export function readQueryToWire(
   index: CatalogIndex,
   query: ServerReadQuery
-): Mapped<WireServerReadQuery>
+): ToWire<WireServerReadQuery>
 export function readQueryToWire(
   index: CatalogIndex,
   query: ServerReadQuery
-): Mapped<WireServerReadQuery> {
+): ToWire<WireServerReadQuery> {
+  // `toWire` відмовляє лише `invalid`.
   return mapped(
     () =>
       readQueryMap(
@@ -1081,7 +1085,7 @@ export function readQueryToWire(
         query as QueryShape | RegisterShape,
         toWire
       ) as WireServerReadQuery
-  )
+  ) as ToWire<WireServerReadQuery>
 }
 
 /**
@@ -1123,7 +1127,7 @@ type WireReadQueryPart = Extract<WireReadPart, { type: "query" }>
 export function readPartToWire(
   index: CatalogIndex,
   part: ReadQueryPart<ServerReadQuery>
-): Mapped<WireReadQueryPart> {
+): ToWire<WireReadQueryPart> {
   const query = readQueryToWire(index, part.query)
   if (!query.ok) return query
   return {

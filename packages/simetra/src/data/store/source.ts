@@ -801,10 +801,7 @@ export function createCoreSource(
             : { type: "rights", known: part.known }
         }
         const mapped = readPartToWire(index, part)
-        if (!mapped.ok) {
-          if ("invalid" in mapped) throw new CommandFailure(mapped.invalid)
-          throw new Error("unreachable: read: name outside the catalog")
-        }
+        if (!mapped.ok) throw new CommandFailure(mapped.invalid)
         return mapped.value
       })
       // Адаптер обирається на кожну частину: застосунок може дати окреме

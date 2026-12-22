@@ -1,7 +1,6 @@
 import { useMemo } from "react"
 import type { Filter, OrderBy } from "simetra/model"
 import type { DataError, DataStateCode } from "../errors"
-import { operandText } from "../store/forms"
 import type { CommandError } from "simetra/model"
 import type {
   CloseReason,
@@ -74,7 +73,9 @@ function toResult(
 
 // `bigint` і його цілий текст — один ключ, як і одна форма вигляду.
 function viewKey(object: string, parts: readonly unknown[]): string {
-  return JSON.stringify([object, ...parts], (_, v: unknown) => operandText(v))
+  return JSON.stringify([object, ...parts], (_, v: unknown) =>
+    typeof v === "bigint" ? String(v) : v
+  )
 }
 
 /**
