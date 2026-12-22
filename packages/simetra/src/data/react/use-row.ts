@@ -42,7 +42,12 @@ export interface UseRowResult {
    * disposed).
    */
   readonly writable: WritableAnswer
-  /** The same answer for one field; the function is stable for one snapshot. */
+  /**
+   * The same answer for one field, the one fact that says whether the field
+   * may be edited: `"stale-field"` for a field older than the row and for a
+   * lazy field not read yet (absent from `row.values`; {@link writable}
+   * ignores it). The function is stable for one snapshot.
+   */
   fieldWritable(field: string): WritableAnswer
   /** `writable === "ok"`. */
   readonly editable: boolean

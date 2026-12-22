@@ -136,8 +136,10 @@ export function draftValues(draft: Draft): Record<string, unknown> {
 export interface DraftEdit {
   readonly field: string
   readonly value: unknown
-  /** The row the user sees: its version is the base of a new draft. */
-  readonly row: RowView | undefined
+  /** The confirmed row version the user sees: the base of a new draft. */
+  readonly version: number | undefined
+  /** The answer of the core for this field: `useRow().fieldWritable(field)`. */
+  readonly writable: WritableAnswer
   /** The codec refusal of the input, if any. */
   readonly error?: CommandError
 }
@@ -158,13 +160,12 @@ export interface DraftStore {
   /** What a host may show and do now, over `facts`. */
   view(facts: DraftFacts): DraftView
   /**
-   * Records an edit and returns `"ok"`, or refuses it with `"stale-field"`:
-   * the row shows a value of the field older than its version, so a save over
-   * that version would erase the newer one without `conflict`. Tell the user
-   * that the field is being read and take the edit again when the field
-   * leaves `staleFields`. A field the draft already holds is accepted: its
-   * base is as old as its value. No other reason of `WritableAnswer` is
-   * judged here: {@link DraftView.canSave} holds them.
+   * Records an edit and returns `"ok"`, or refuses it and returns the reason
+   * of {@link DraftEdit.writable}: the user does not see the value of this
+   * version, so a save over it could erase a newer value without `conflict`.
+   * Show the reason and take the edit again when the core answers `"ok"`. A
+   * field the draft already holds is always accepted: its base is as old as
+   * its value.
    */
   edit(edit: DraftEdit): WritableAnswer
   /** An attempt leaves with every edit made so far; `undefined` — the draft has no base, nothing leaves. */
@@ -187,21 +188,6 @@ export interface DraftStore {
   reset(): void
 }
 
-/*
- * Чи приймає чернетка правку поля (#1156). Виняток — лише саме поле: інше поле
- * чернетки могло взяти базою вже нову версію, над якою це значення застаріле.
- */
-function editAnswer(
-  draft: Draft,
-  field: string,
-  row: ShownRow | undefined
-): WritableAnswer {
-  return row?.staleFields.includes(field) === true &&
-    !Object.hasOwn(draft.fields, field)
-    ? "stale-field"
-    : "ok"
-}
-
 /** A store with an empty draft. */
 export function createDraftStore(): DraftStore {
   let draft = freshDraft(0)
@@ -221,15 +207,13 @@ export function createDraftStore(): DraftStore {
       return () => void listeners.delete(listener)
     },
     view: (facts) => draftView(draft, facts),
-    edit({ row, ...edit }) {
-      const live =
-        row === undefined || row.state === "removed" || row.state === "hidden"
-          ? undefined
-          : row
-      const answer = editAnswer(draft, edit.field, live)
-      if (answer === "ok")
-        apply({ type: "edit", ...edit, version: live?.version })
-      return answer
+    edit({ writable, ...edit }) {
+      // Виняток — лише саме поле (#1156): інше поле чернетки могло взяти базою
+      // вже нову версію, значення якої для цього поля людина не бачила.
+      if (writable !== "ok" && !Object.hasOwn(draft.fields, edit.field))
+        return writable
+      apply({ type: "edit", ...edit })
+      return "ok"
     },
     sent() {
       const { base } = draft

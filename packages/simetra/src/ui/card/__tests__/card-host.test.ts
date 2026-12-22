@@ -17,12 +17,14 @@ import {
   type UseRowResult,
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
+import { runtimeHandleOf } from "../../../data/runtime/handle"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import { JOURNAL_MAX } from "../../../data/store/types"
 import {
   OBJECTS,
   TASK,
+  isCard,
   key,
   seed,
   settle,
@@ -105,6 +107,8 @@ async function opened(
     lines?: Parameters<FakeSource["setLines"]>[3]
     /** Mounts the bare hook instead of the host, to call its functions. */
     probe?: boolean
+    /** Runs over the live runtime before the card is mounted. */
+    before?: (runtime: DataRuntime, fake: FakeSource) => Promise<void>
     /** A sibling of the card that suspends forever while it gets this key. */
     suspendOn?: string
     /** The interface language and the application's text function. */
@@ -119,6 +123,7 @@ async function opened(
   if (options.lines !== undefined)
     fake.setLines(TASK, K, "lines", options.lines)
   const { runtime, catalog, wire } = makeRuntime(fake, options.adapter, objects)
+  await options.before?.(runtime, fake)
   const holder = createRuntimeHolder(runtime)
   // Кожен виклик `useExitGuard` — кадр хоста: останній каже, чи питає він на
   // закритті вкладки.
@@ -492,6 +497,49 @@ describe("CardHost — показ", () => {
     expect(texts("thead th")).toEqual(["qty", "comment"])
     expect(texts("tbody td")).toEqual(["7", "call"])
     expect(table.textContent).not.toContain(owner)
+  })
+
+  /** The card over a row of an open list; the read of the card waits for `read()`. */
+  async function openedFromList() {
+    const o = await opened({
+      // Без ТЧ: недочитана ТЧ закриває всю картку сама (`section-incomplete`).
+      objects: [{ ...task, tabularSections: [] }, ...OBJECTS.slice(1)],
+      before: async (runtime, fake) => {
+        const { core } = runtimeHandleOf(runtime)
+        core.view({ kind: "full", object: TASK }).subscribe(() => {})
+        await flush()
+        fake.hold = isCard
+      },
+    })
+    const read = async () => {
+      o.fake.hold = undefined
+      o.fake.take(isCard).answer()
+      await flush()
+    }
+    return { ...o, read }
+  }
+
+  it("#1157: картка з рядка списку — ліниве поле не редаговане, доки не прочитано", async () => {
+    const o = await openedFromList()
+    expect(input(o.c, "title")?.value).toBe("t1")
+    expect(slot(o.c, "notes")).not.toBeNull()
+    expect(input(o.c, "notes")).toBeNull()
+    await o.read()
+    expect(input(o.c, "notes")?.value).toBe("body 1")
+    type(o.c, "notes", "mine")
+    click(o.c, "action.save")
+    await flush()
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ notes: "mine" })
+  })
+
+  it("поле, яке чернетка вже тримає, лишається редагованим, коли застаріло; інше — ні", async () => {
+    const o = await opened()
+    type(o.c, "notes", "mine")
+    await act(() => o.events.fieldStale(TASK, K, { title: "newer" }))
+    expect(input(o.c, "notes")?.value).toBe("mine")
+    expect(input(o.c, "title")).toBeNull()
+    type(o.c, "notes", "mine too")
+    expect(input(o.c, "notes")?.value).toBe("mine too")
   })
 
   it("editable = false (поле шапки застаріле) — поля лише для показу", async () => {

@@ -1,5 +1,6 @@
 import fc from "fast-check"
 import { describe, expect, it } from "vitest"
+import type { WritableAnswer } from "simetra/data"
 import type { CommandError } from "simetra/model"
 import { DataError, what } from "../../../data/errors"
 import {
@@ -69,7 +70,8 @@ const edit = (
   store.edit({
     field,
     value,
-    row: version === undefined ? undefined : rowAt(version),
+    version,
+    writable: "ok",
     error,
   })
 
@@ -103,32 +105,33 @@ const NOTHING = {
   canCancel: false,
 }
 
-describe("правка поля, показаного старішим за рядок (#1156)", () => {
-  /** The row of `version` whose `notes` was read with an older version. */
-  const staleNotes = (version: number): ShownRow => ({
-    ...rowAt(version),
-    values: { title: "server", notes: "old" },
-    staleFields: ["notes"],
-  })
-  const editOver = (store: DraftStore, field: string, row: ShownRow) =>
-    store.edit({ field, value: "mine", row })
-  const over = (store: DraftStore, row: ShownRow) => store.view(factsOver(row))
+describe("правка поля, яке ядро не дає писати (#1156, #1157)", () => {
+  const editAs = (
+    store: DraftStore,
+    field: string,
+    writable: WritableAnswer,
+    version = 6
+  ) => store.edit({ field, value: "mine", version, writable })
+  const over = (store: DraftStore) => store.view(factsOver(rowAt(6)))
 
-  it("чиста чернетка: правку не прийнято, бази немає, сховище мовчить", () => {
+  it.each<WritableAnswer>([
+    "stale-field",
+    "stale-row",
+    "stale-client",
+    "removed",
+    "hidden",
+    "needs-refresh",
+    "section-incomplete",
+  ])("%s: правку не прийнято, причину повернуто, сховище мовчить", (reason) => {
     const store = createDraftStore()
     const before = store.getState()
     let calls = 0
     store.subscribe(() => void calls++)
-    expect(editOver(store, "notes", staleNotes(6))).toBe("stale-field")
+    expect(editAs(store, "notes", reason)).toBe(reason)
     expect(store.getState()).toBe(before)
     expect(calls).toBe(0)
-    expect(over(store, staleNotes(6)).values).toMatchObject({ notes: "old" })
-    // Свіже поле того самого рядка приймається.
-    expect(editOver(store, "title", staleNotes(6))).toBe("ok")
-    expect(over(store, staleNotes(6))).toMatchObject({
-      edited: new Set(["title"]),
-      base: 6,
-    })
+    expect(editAs(store, "notes", "ok")).toBe("ok")
+    expect(over(store)).toMatchObject({ edited: new Set(["notes"]), base: 6 })
   })
 
   it.each([5, 6])(
@@ -136,8 +139,8 @@ describe("правка поля, показаного старішим за ря
     (version) => {
       const store = createDraftStore()
       edit(store, "title", "mine", version)
-      expect(editOver(store, "notes", staleNotes(6))).toBe("stale-field")
-      expect(over(store, staleNotes(6))).toMatchObject({
+      expect(editAs(store, "notes", "stale-field")).toBe("stale-field")
+      expect(over(store)).toMatchObject({
         edited: new Set(["title"]),
         base: version,
       })
@@ -147,19 +150,8 @@ describe("правка поля, показаного старішим за ря
   it("поле, яке чернетка вже тримає, приймається над старою базою", () => {
     const store = createDraftStore()
     edit(store, "notes", "first", 5)
-    expect(editOver(store, "notes", staleNotes(6))).toBe("ok")
-    expect(over(store, staleNotes(6))).toMatchObject({
-      values: { notes: "mine" },
-      base: 5,
-    })
-  })
-
-  it("після дочитування правка приймається над новою версією", () => {
-    const store = createDraftStore()
-    expect(editOver(store, "notes", staleNotes(6))).toBe("stale-field")
-    const read = { ...staleNotes(6), staleFields: [] }
-    expect(editOver(store, "notes", read)).toBe("ok")
-    expect(over(store, read)).toMatchObject({ base: 6, canSave: true })
+    expect(editAs(store, "notes", "stale-field")).toBe("ok")
+    expect(over(store)).toMatchObject({ values: { notes: "mine" }, base: 5 })
   })
 })
 

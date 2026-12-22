@@ -11,6 +11,7 @@ import type {
 import {
   ORG,
   TASK,
+  isCard,
   key,
   mutationOf,
   settle,
@@ -19,10 +20,12 @@ import {
 } from "./core-support"
 import {
   K,
+  cardOf,
   harness,
   holdReads,
   mounted,
   rowOf,
+  shown,
   type Harness,
 } from "./overlay-harness"
 
@@ -492,6 +495,36 @@ describe("CoreSession.writable reads the facts of the store entry", () => {
     await remove(h, card)
     expect(h.core.writable(TASK, K)).toBe("removed")
   })
+
+  // Рядок списку лінивих полів не несе: до читання картки на їхньому місці
+  // порожньо, а на сервері може бути значення (#1157).
+  it.each([
+    ["a text", "body 1"],
+    ["null", null],
+  ])(
+    "a lazy field not read yet is stale-field, read as %s — ok",
+    async (_, notes) => {
+      const h = harness()
+      h.fake.insert(TASK, taskValues(1, { notes }))
+      watch(h.core.view({ kind: "full", object: TASK }))
+      await settle()
+      h.fake.hold = isCard
+      const card = cardOf(h.core)
+      watch(card)
+      await settle()
+      const listed = shown(rowOf(card))
+      expect(Object.hasOwn(listed.values, "notes")).toBe(false)
+      expect(listed.staleFields).toEqual([])
+      expect(h.core.writable(TASK, K, "notes")).toBe("stale-field")
+      expect(h.core.writable(TASK, K, "title")).toBe("ok")
+      expect(h.core.writable(TASK, K)).toBe("ok")
+      h.fake.hold = undefined
+      h.fake.take(isCard).answer()
+      await settle()
+      expect(shown(rowOf(card)).values).toMatchObject({ notes })
+      expect(h.core.writable(TASK, K, "notes")).toBe("ok")
+    }
+  )
 })
 
 describe("the type keeps the values of a hidden row out of reach", () => {

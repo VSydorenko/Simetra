@@ -16,6 +16,7 @@ import type { DataRuntime } from "../../../data/runtime/runtime"
 import {
   OBJECTS,
   TASK,
+  isCard,
   key,
   seed,
   settle,
@@ -40,7 +41,11 @@ afterEach(() => {
   runtime?.dispose()
 })
 
-async function opened(adapter?: (fake: FakeSource) => SourceAdapter) {
+async function opened(
+  adapter?: (fake: FakeSource) => SourceAdapter,
+  /** Runs over the live runtime before the card is mounted. */
+  before?: (runtime: DataRuntime, fake: FakeSource) => Promise<void>
+) {
   const fake = createFakeSource({ objects: OBJECTS, epoch: "e".repeat(64) })
   seed(fake, 1, 1)
   const made = createTestRuntime({
@@ -49,6 +54,7 @@ async function opened(adapter?: (fake: FakeSource) => SourceAdapter) {
     ...(adapter === undefined ? {} : { adapter }),
   })
   runtime = made.runtime
+  await before?.(made.runtime, fake)
   const holder = createRuntimeHolder(made.runtime)
   const { result, rerender } = renderHook(
     (patch: Partial<UseRowResult>) => {
@@ -346,6 +352,29 @@ describe("useCardDraft — сховище чернетки", () => {
       expect(o.draft.current.state).toBe("conflict")
       expect(notes(o)).toBe("saved")
     })
+  })
+
+  it("#1157: ліниве поле ще не прочитане — правку не прийнято, збережене ціле", async () => {
+    const o = await opened(undefined, async (runtime, fake) => {
+      const { core } = runtimeHandleOf(runtime)
+      core.view({ kind: "full", object: TASK }).subscribe(() => {})
+      await settle()
+      fake.hold = isCard
+    })
+    expect(o.draft.current.shown?.values).toMatchObject({ title: "t1" })
+    expect(o.draft.current.shown?.values).not.toHaveProperty("notes")
+    act(() =>
+      expect(o.draft.current.setValue("notes", "mine")).toBe("stale-field")
+    )
+    await acted(() => o.draft.current.save())
+    expect(o.sent()).toEqual([])
+    await acted(() => {
+      o.fake.hold = undefined
+      o.fake.take(isCard).answer()
+    })
+    act(() => expect(o.draft.current.setValue("notes", "mine")).toBe("ok"))
+    await acted(() => o.draft.current.save())
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ notes: "mine" })
   })
 
   // Чернетка чиста й показує мутацію рядка (картку перемонтовано): її повтор —

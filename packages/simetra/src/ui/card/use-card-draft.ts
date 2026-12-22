@@ -38,12 +38,10 @@ export interface UseCardDraftInput {
 export interface CardDraft extends DraftView {
   /**
    * Records an edit; `error` is the codec refusal of the input, if any.
-   * Returns `"ok"`, or `"stale-field"` when the edit was not taken: the card
-   * still shows a value of the field older than the row. Tell the user that
-   * the field is being read, and let them edit it when `fieldWritable(field)`
-   * of `useRow` no longer says `"stale-field"`. A field the draft already
-   * holds is always taken. Other reasons are not judged: {@link canSave}
-   * holds them.
+   * Returns `"ok"`, or the reason of `fieldWritable(field)` of `useRow` when
+   * the edit was not taken: show it to the user, and let them edit the field
+   * when `fieldWritable(field)` is `"ok"` again. A field the draft already
+   * holds is always taken.
    */
   setValue(field: string, value: unknown, error?: CommandError): WritableAnswer
   /** Sends the edited attributes with `expectedVersion` = {@link base}. */
@@ -165,7 +163,8 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
         field,
         value,
         error,
-        row: latest.current.card.row,
+        version: latest.current.card.version,
+        writable: latest.current.card.fieldWritable(field),
       }),
     [store]
   )
