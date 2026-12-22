@@ -771,7 +771,7 @@ describe("catalog command core", () => {
   it("fields: an equal base passes with a stale version; a different one is conflict fields", async () => {
     expect(
       await casUpdate({ description: "cas" }, (d) => ({ description: d }), "1")
-    ).toMatchObject({ id: key("K1"), description: "cas" })
+    ).toMatchObject({ row: { id: key("K1"), description: "cas" } })
     expect(
       await casUpdate(
         { description: "cas" },
@@ -779,6 +779,52 @@ describe("catalog command core", () => {
         "1"
       )
     ).toEqual(CONFLICT(E.conflict.fields, await versionOf("K1")))
+  })
+
+  // Чужа зміна іншого поля між читанням і записом: база рівна, запис
+  // проходить, а «до» — версія рядка під замком, не версія клієнта.
+  it("fields: previousVersion is the locked version after a foreign change of another field", async () => {
+    const read = await versionOf("K1")
+    const client = tx.client()
+    await client.query("SAVEPOINT foreign_change")
+    try {
+      await client.query(
+        `UPDATE public.${TICKET_TABLE} SET watchers = ARRAY[$2]::uuid[] WHERE id = $1`,
+        [key("K1"), randomUUID()]
+      )
+      const locked = await versionOf("K1")
+      expect(locked).not.toBe(read)
+      const result = await casUpdate(
+        { description: "cas" },
+        (d) => ({ description: d }),
+        read
+      )
+      expect(result).toEqual({
+        row: expect.objectContaining({ id: key("K1"), description: "cas" }),
+        previousVersion: locked,
+      })
+      expect((result as { row: { version: string } }).row.version).not.toBe(
+        locked
+      )
+    } finally {
+      await client.query("ROLLBACK TO SAVEPOINT foreign_change")
+    }
+  })
+
+  // Відмова за полями не каже, чи існує чужий рядок: та сама для рядка
+  // тенанта B і для відсутнього id, без поточної версії в `HINT`.
+  it.each([
+    ["a row of tenant B", () => key("KB")],
+    ["an absent row", () => fresh()],
+  ] as const)("fields: %s with a wrong base is no-right", async (_, id) => {
+    expect(
+      await run({
+        user: "tw",
+        item: { id: id(), description: "x" },
+        version: "999",
+        expected: { description: "not the stored value" },
+      })
+    ).toEqual(NO_RIGHT)
   })
 
   // Прямий запис повз ядро: `predefined_name` поза грантом — відмова

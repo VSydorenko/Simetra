@@ -187,6 +187,23 @@ describe("CAS by fields in the save core", () => {
     next: unknown,
     base: unknown
   ) => save(env, { id, [column]: next }, "1", { [column]: base }, true)
+  /**
+   * Відповідь зміни за полями (спека П4 §6.6): рядок окремо від версії «до».
+   * `before` читає власник перед викликом: вона не дорівнює ні версії входу
+   * `1`, ні версії рядка після запису — інакше підміна однієї іншою непомітна.
+   */
+  const expectWritten = (
+    result: Row | pg.DatabaseError,
+    before: string,
+    row: Row
+  ) => {
+    expect(result).toEqual({
+      row: expect.objectContaining(row),
+      previousVersion: before,
+    })
+    expect(before).not.toBe("1")
+    expect((result as { row: Row }).row.version).not.toBe(before)
+  }
   const FIELDS = {
     code: "P0001",
     message: "command.conflict",
@@ -250,7 +267,8 @@ describe("CAS by fields in the save core", () => {
         hint: await versionOf(refused),
       })
       const passed = await seed(column, stored)
-      expect(await casUpdate(passed, column, next, equal)).toMatchObject({
+      const before = await versionOf(passed)
+      expectWritten(await casUpdate(passed, column, next, equal), before, {
         id: passed,
       })
     }
@@ -264,7 +282,8 @@ describe("CAS by fields in the save core", () => {
     const id = await seed("raw", `'{"a": 1,   "a": {"x":  [1,2]}}'`)
     const base = (await readThroughCore(id)).raw
     expect(base).toEqual({ a: { x: [1, 2] } })
-    expect(await casUpdate(id, "raw", { b: 1 }, base)).toMatchObject({
+    const first = await versionOf(id)
+    expectWritten(await casUpdate(id, "raw", { b: 1 }, base), first, {
       id,
       raw: { b: 1 },
     })
@@ -279,7 +298,8 @@ describe("CAS by fields in the save core", () => {
     })
     const reread = (await readThroughCore(id)).raw
     expect(reread).toEqual({ b: 3 })
-    expect(await casUpdate(id, "raw", { c: 1 }, reread)).toMatchObject({
+    const second = await versionOf(id)
+    expectWritten(await casUpdate(id, "raw", { c: 1 }, reread), second, {
       id,
       raw: { c: 1 },
     })

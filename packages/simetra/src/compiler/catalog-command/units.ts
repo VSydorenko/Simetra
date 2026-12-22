@@ -1420,7 +1420,18 @@ function saveFunction(
         `CASE WHEN p_expected_version IS NULL THEN ${signalOp("create")} ELSE ${signalOp("update")} END`,
         `v_row.${q(contract.versionColumn)}`
       ),
-      ...resultLines(contract, root, true),
+      ...resultLines(
+        contract,
+        root,
+        true,
+        // Зміна за полями версії не звіряє, тож версію «до» знає лише замок
+        // ядра (спека П4 §6.6). Обгортка, а не ключ рядка: ключ міг би збігтися з
+        // колонкою застосунку. `v_old` тут завжди присвоєний: базу поряд зі
+        // створенням відхилив вхід.
+        ifThen("p_expected_values IS NOT NULL", [
+          `RETURN jsonb_build_object('row', v_result, 'previousVersion', v_old.${q(contract.versionColumn)}::text)::text;`,
+        ])
+      ),
     ]
   )
 }
@@ -1916,7 +1927,9 @@ function sectionLines(
 function resultLines(
   contract: CatalogCommandContract,
   root: string,
-  tabular: boolean
+  tabular: boolean,
+  /** Оператори над готовим `v_result` перед поверненням голого рядка. */
+  beforeReturn: readonly string[] = []
 ): string[] {
   const { table } = contract
   return [
@@ -1932,6 +1945,7 @@ function resultLines(
           ),
           "v_result := v_result || jsonb_build_object('tabular', v_tabular);",
         ])),
+    ...beforeReturn,
     "RETURN v_result::text;",
   ]
 }
