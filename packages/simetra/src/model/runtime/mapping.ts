@@ -1146,9 +1146,9 @@ export function readPartToWire(
  * Maps a wire read part to its logical form (server): `known` is taken off
  * the wire query and carried beside the logical one, which never has it;
  * the query maps as {@link readQueryFromWire} maps it, register forms
- * included. `Q` — the forms the caller reads: the server passes
- * `ServerReadQuery`; the default keeps the object forms of a T4 caller,
- * which sends no register form before К6. Never throws.
+ * included. `Q` — the forms the caller reads: a caller that may meet a
+ * register form (the server; T4 sends register pages) passes
+ * `ServerReadQuery`; the default keeps the object forms. Never throws.
  */
 export function readPartFromWire<Q extends ServerReadQuery = ReadQuery>(
   index: CatalogIndex,

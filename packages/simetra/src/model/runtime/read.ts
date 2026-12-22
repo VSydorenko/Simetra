@@ -476,8 +476,8 @@ export type ServerReadQuery = z.infer<typeof readQuerySchema>
 export type RegisterReadQuery = Extract<ServerReadQuery, { register: unknown }>
 
 /**
- * Object read forms only; register forms are `ServerReadQuery`, T4 reads them
- * from К6.
+ * Object read forms only; register forms are `ServerReadQuery`. The T4 core
+ * reads a register page as a read part of its own.
  */
 export type ReadQuery = Exclude<ServerReadQuery, { register: unknown }>
 

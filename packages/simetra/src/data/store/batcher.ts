@@ -1,6 +1,7 @@
 import { CommandFailure, type VersionValue } from "simetra/model"
 import {
   ReadLimiterClosed,
+  partTarget,
   type CorePart,
   type CoreReadItem,
   type CoreReadResult,
@@ -53,7 +54,7 @@ const isMappingRefusal = (error: unknown): boolean =>
  *
  * `run` and `close` go past the queue without a delay. `close()` is
  * synchronous: the parts still queued reject with {@link ReadLimiterClosed}
- * and never reach the source. A part of an object the gate's late refusal
+ * and never reach the source. A part of an object or register the gate's late refusal
  * (`staleObject`) names at the flush comes out as `command.stale-client`
  * without a request; the same query goes to the source for its limiter.
  *
@@ -83,15 +84,13 @@ export function createBatcher(
   let scheduled = false
   let closed = false
 
-  const objectOf = (part: CorePart) =>
-    part.type === "query" ? part.query.object : undefined
   // Пізня відмова — предикат шлюзу на скиданні: власної множини
   // збирач не тримає, липкість дає позначка ядра.
   const isRefused = (part: CorePart): boolean => {
-    const object = objectOf(part)
+    const target = partTarget(part)
     return (
-      object !== undefined &&
-      options.staleObject?.(`${object.kind}.${object.name}`) === true
+      target !== undefined &&
+      options.staleObject?.(`${target.kind}.${target.name}`) === true
     )
   }
 
@@ -146,7 +145,7 @@ export function createBatcher(
     const answers = calls.map((call) =>
       call.parts.map((part): CoreReadItem => ({
         ok: false,
-        error: { code: "command.stale-client", object: objectOf(part)! },
+        error: { code: "command.stale-client", object: partTarget(part)! },
       }))
     )
     sent.forEach(({ at, slot }, i) => {

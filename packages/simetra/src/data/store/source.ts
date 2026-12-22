@@ -1,6 +1,7 @@
 import {
   CommandFailure,
   FILTER_IN_MAX,
+  KNOWN_MARKER,
   LIMIT_REASONS,
   READ_BATCH_MAX,
   READ_LIMIT_MAX,
@@ -25,6 +26,7 @@ import {
   type ReadQuery,
   type ReadRows,
   type Reconciliation,
+  type RegisterReadQuery,
   type RightsValue,
   type SourceAdapter,
   type VersionValue,
@@ -51,6 +53,9 @@ const BATCH_BUDGET = "batch-budget"
 
 /** A logical read the core sends: every form but the counts. */
 export type RowsQuery = Exclude<ReadQuery, { count: true }>
+
+/** A page of a register source: a register read form but the count. */
+export type RegisterPageQuery = Exclude<RegisterReadQuery, { count: true }>
 
 /**
  * The refusal of a read the limiter never started: it was queued or asked
@@ -129,13 +134,30 @@ export function createReadLimiter(parallel: number): ReadLimiter {
 /**
  * A part of a core read (`docs/architecture/client-data.md` «Швидкодія»): a rows query, with the rows the
  * core already holds (`known`), the catalog `version` or the rights snapshot
- * (`known` — the `rightsVersion` the core holds). A part without an object
- * goes first in its request.
+ * (`known` — the `rightsVersion` the core holds); or a register page
+ * (`result`), which writes no rows to the store, so it carries no `known`.
+ * The service parts (`version`, `rights`) go first in their request.
  */
 export type CorePart =
   | { type: "query"; query: RowsQuery; known?: KnownVersions }
+  | { type: "result"; query: RegisterPageQuery }
   | { type: "version" }
   | { type: "rights"; known?: string }
+
+/**
+ * Кого читає частина: об'єкт чи регістр; службова частина — нікого. Одна на
+ * джерело, збирач і ядро: пізня відмова (`stale-client`) називає саме його.
+ */
+export const partTarget = (part: CorePart): MetadataRef | undefined => {
+  switch (part.type) {
+    case "query":
+      return part.query.object
+    case "result":
+      return part.query.register
+    default:
+      return undefined
+  }
+}
 
 /** The outcome of one read part, in the order of the parts asked for. */
 export type CoreReadItem =
@@ -156,7 +178,9 @@ const requestOfItem = new WeakMap<CoreReadItem, number>()
 export const requestOf = (item: CoreReadItem): number | undefined =>
   requestOfItem.get(item)
 
-/** The outcome of a rows part: the result of a `query` part is never a version. */
+/**
+ * The outcome of a part that reads rows (`query`, `result`): never a version.
+ */
 export type CoreRowsItem =
   | { ok: true; rows: ReadRows; epoch: string | null }
   | { ok: false; error: CommandError }
@@ -241,8 +265,8 @@ export interface ReadOptions {
    * The late refusal of the gate (`stale-object`,
    * `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»):
    * asked for each part at the start of its limiter task, after grouping. A
-   * part of an object it names goes out as `command.stale-client` without a
-   * request. Without it (a source called directly by a test) no part is
+   * part of an object or register it names goes out as `command.stale-client`
+   * without a request. Without it (a source called directly by a test) no part is
    * refused.
    */
   readonly staleObject?: (object: ObjectName) => boolean
@@ -336,7 +360,8 @@ export interface WriteLease {
  */
 export interface CoreSource {
   /**
-   * Reads parts: parts of one adapter go in requests of at most
+   * Reads parts: a `result` part goes through the Server Function whatever
+   * adapters the objects have; parts of one adapter go in requests of at most
    * `READ_BATCH_MAX` parts, a request takes one limiter slot. The epoch is
    * the answer's, per part. A failed part is its own `ok: false` item, as is
    * every part of a request the adapter rejected with `CommandFailure`. A
@@ -473,11 +498,28 @@ export function createCoreSource(
         ? { ok: true, type: "rights", value: rights.data }
         : internal()
     }
-    const { query } = part
     if (!("rows" in item.value)) return internal()
+    // Рядок регістра маркером бути не може, а нестрогий декодер прийняв би
+    // частковий маркер за порожній рядок.
+    if (
+      part.type === "result" &&
+      item.value.rows.some(
+        (row) =>
+          typeof row === "object" &&
+          row !== null &&
+          Object.hasOwn(row, KNOWN_MARKER)
+      )
+    ) {
+      return internal()
+    }
     try {
-      const value = readResultFromWire(index, query, item.value)
+      const value = readResultFromWire(index, part.query, item.value)
       if (!("rows" in value)) return internal()
+      // Регістр не має ні маркерів, ні форми картки: решта перевірок — лише
+      // частини об'єкта.
+      if (part.type === "result")
+        return { ok: true, rows: value as ReadRows, epoch }
+      const { query } = part
       const entry = index.byRef.get(`${query.object.kind}.${query.object.name}`)
       if (entry !== undefined && !("tabularSection" in query)) {
         const markers = value.rows.filter((row) => isMarker(entry, row))
@@ -535,10 +577,6 @@ export function createCoreSource(
   // Лічильник запитів джерела (`requestOf`).
   let requests = 0
 
-  // Об'єкт частини; частина без об'єкта — рівня каталогу.
-  const objectOf = (part: CorePart): MetadataRef | undefined =>
-    part.type === "query" ? part.query.object : undefined
-
   // Пізня відмова шлюзу (`stale-client`, ядро даних «Звірка сумісності й
   // контракт сесії»): частина, що вже стоїть у черзі обмежувача, не йде на
   // сервер, коли дійде черга. Липкість дає позначка ядра, власної множини
@@ -547,15 +585,15 @@ export function createCoreSource(
     part: CorePart,
     staleObject: ReadOptions["staleObject"]
   ): boolean => {
-    const object = objectOf(part)
+    const target = partTarget(part)
     return (
-      object !== undefined &&
-      staleObject?.(`${object.kind}.${object.name}`) === true
+      target !== undefined &&
+      staleObject?.(`${target.kind}.${target.name}`) === true
     )
   }
   const refusal = (part: CorePart): CoreReadItem => ({
     ok: false,
-    error: { code: "command.stale-client", object: objectOf(part)! },
+    error: { code: "command.stale-client", object: partTarget(part)! },
   })
 
   // Адаптер Server Function приймає й частини без об'єкта; адаптер-
@@ -800,7 +838,10 @@ export function createCoreSource(
             ? { type: "rights" }
             : { type: "rights", known: part.known }
         }
-        const mapped = readPartToWire(index, part)
+        const mapped = readPartToWire(
+          index,
+          part.type === "result" ? { type: "query", query: part.query } : part
+        )
         if (!mapped.ok) throw new CommandFailure(mapped.invalid)
         return mapped.value
       })
@@ -809,18 +850,18 @@ export function createCoreSource(
       // одного адаптера йдуть разом.
       const groups = new Map<SourceAdapter | null, number[]>()
       parts.forEach((part, slot) => {
-        const object = objectOf(part)
-        if (object === undefined) return
-        const adapter = sourceFor(object)
+        if (part.type !== "query") return
+        const adapter = sourceFor(part.query.object)
         groups.set(adapter, [...(groups.get(adapter) ?? []), slot])
       })
-      // Частини каталогу ідуть у запиті Server Function; якщо жоден об'єкт її
+      // Частини каталогу (службові й сторінки регістрів: адаптера-перевизначення
+      // регістр не має) ідуть у запиті Server Function; якщо жоден об'єкт її
       // не читає, вони йдуть самі.
       const catalogue = [...groups.keys()].find(
         (adapter) => adapter?.read === server.read
       )
       parts.forEach((part, slot) => {
-        if (objectOf(part) !== undefined) return
+        if (part.type === "query") return
         const key = catalogue ?? null
         groups.set(key, [...(groups.get(key) ?? []), slot])
       })
@@ -829,12 +870,12 @@ export function createCoreSource(
         [...groups].map(([adapter, slots]) =>
           group(
             adapter,
-            // Частини без об'єкта першими (`client-data.md` «Швидкодія», «Пакет читань»): помилка бази в частині
+            // Службові частини першими (`client-data.md` «Швидкодія», «Пакет читань»): помилка бази в частині
             // даних їх не скасовує.
             [...slots].sort(
               (a, b) =>
-                Number(objectOf(parts[a]!) !== undefined) -
-                  Number(objectOf(parts[b]!) !== undefined) || a - b
+                Number(partTarget(parts[a]!) !== undefined) -
+                  Number(partTarget(parts[b]!) !== undefined) || a - b
             ),
             parts,
             wires,

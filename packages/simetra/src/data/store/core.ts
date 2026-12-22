@@ -44,6 +44,7 @@ import {
 } from "./rights"
 import {
   ReadLimiterClosed,
+  partTarget,
   readKeys,
   requestOf,
   tracked,
@@ -1047,21 +1048,18 @@ export function createCore(options: {
     // його з епохою застосування знімка.
     const startEpoch = session.epochs.now()
     // Пізня відмова — запит шлюзу, до збирача: частина без запиту
-    // не займає місця в групі. Частина без об'єкта (`version`) несумісності
-    // не має.
+    // не займає місця в групі. Службова частина несумісності не має.
     const isLive = (part: (typeof parts)[number]) => {
-      if (part.type !== "query") return true
-      const { kind, name } = part.query.object
-      return !gate.staleObject(`${kind}.${name}`)
+      const target = partTarget(part)
+      return (
+        target === undefined ||
+        !gate.staleObject(`${target.kind}.${target.name}`)
+      )
     }
     const refused = (part: (typeof parts)[number]): CoreReadItem => {
       return {
         ok: false,
-        error: {
-          code: "command.stale-client",
-          object: (part as Extract<typeof part, { type: "query" }>).query
-            .object,
-        },
+        error: { code: "command.stale-client", object: partTarget(part)! },
       }
     }
     // Несумісна ціль `include` (ядро даних «Звірка сумісності й контракт
