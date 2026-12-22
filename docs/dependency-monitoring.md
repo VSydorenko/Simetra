@@ -148,6 +148,16 @@ WebSocket Node з токенами порту `simetra/server/signals`. Producti
 пари SDK і піну образу Centrifugo (`docker/centrifugo-image.txt`): на оновленні будь-якого з них — звірити
 кейси гейта.
 
+## `@base-ui/react` і `lucide-react` — примітиви інтерфейсу
+
+Необов'язкові peer пакета `simetra` (ADR-0196); точні піни в його
+`devDependencies` і в `dependencies` шаблону, збіг тримають групи версій
+syncpack. Імпортуються лише субшляхи й імена з `T5_IMPORTS`
+(`packages/simetra/eslint.tier-zones.js`).
+
+На оновленні Base UI звірити: вимкнена кнопка з `focusableWhenDisabled` лишає
+фокус і не надсилає форму (`packages/simetra/src/ui/primitives/__tests__/button.test.ts`).
+
 ## `oidc-provider` і `srvx` — сервер авторизації агентів шаблону
 
 Точні піни в `dependencies` шаблону (`packages/create-simetra-app/template/package.json`):

@@ -1,6 +1,7 @@
-import { createElement } from "react"
+import { createElement, useState } from "react"
 import { consequenceText } from "simetra/ui/model"
 import { useTexts } from "./messages"
+import { Button } from "./primitives/button"
 
 /**
  * The text of an error for a person, in the language of `MessagesProvider`
@@ -18,26 +19,50 @@ export function RefusalText(props: {
 
 /**
  * A button that copies the error code for support: the page itself does not
- * show it. Its label is in the language of `MessagesProvider` (`en` without
- * it). Needs no session and no data runtime. The properties are the public
- * contract, not the markup: the interface primitives will replace the look
- * (#492).
+ * show it. After a successful copy it says so in the same width. Its label is
+ * in the language of `MessagesProvider` (`en` without it). Needs no session
+ * and no data runtime. The properties are the public contract, not the markup:
+ * the interface primitives will replace the look (#492).
  */
 export function CopyCodeButton(props: {
   /** The code as it came, also one the platform does not know. */
   code: string
 }) {
   const { message } = useTexts()
+  // Скопійований код, а не прапорець: інший код ще не скопійовано.
+  const [copied, setCopied] = useState<string>()
+  // Дві назви в одній комірці ґратки: ширину тримає довша, а прихована не
+  // входить у доступне ім'я. Стиль — у розмітці, бо кнопка працює й без
+  // файлу стилів.
+  const label = (text: string, hidden: boolean) =>
+    createElement(
+      "span",
+      {
+        "aria-hidden": hidden || undefined,
+        style: { gridArea: "1 / 1", visibility: hidden ? "hidden" : undefined },
+      },
+      text
+    )
   return createElement(
-    "button",
+    Button,
     {
-      type: "button",
+      variant: "ghost",
       onClick: () => {
         // У небезпечному контексті `clipboard` немає: дія мовчки нічого не
         // робить, як і відмова браузера.
-        void navigator.clipboard?.writeText(props.code).catch(() => {})
+        void navigator.clipboard?.writeText(props.code).then(
+          () => setCopied(props.code),
+          () => setCopied(undefined)
+        )
       },
     },
-    message("action.copyCode")
+    copied === props.code
+      ? createElement(
+          "span",
+          { style: { display: "inline-grid" } },
+          label(message("action.copyCode"), true),
+          label(message("state.copied"), false)
+        )
+      : message("action.copyCode")
   )
 }

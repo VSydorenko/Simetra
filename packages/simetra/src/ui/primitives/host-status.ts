@@ -1,0 +1,119 @@
+import {
+  createElement,
+  Fragment,
+  type ReactElement,
+  type ReactNode,
+} from "react"
+import type { UseRowsResult } from "simetra/data/react"
+import {
+  offersReadRetry,
+  type consequenceText,
+  type MessageKey,
+} from "simetra/ui/model"
+import { UpdateRequiredLabel } from "../list/state-cell"
+import { useTexts } from "../messages"
+import { RefusalText } from "../refusal"
+import { Button } from "./button"
+import { Notice } from "./notice"
+
+/** What the status reads from `useRows` and `useRow` alike. */
+export type HostStatusView = Pick<
+  UseRowsResult,
+  "status" | "error" | "reason" | "needsRefresh" | "isStale" | "refresh"
+>
+
+type Refusal = Parameters<typeof consequenceText>[0]
+
+/**
+ * The read state of a host: two live regions that are always in the DOM, the
+ * polite one for the state and the assertive one for the security exception
+ * and a refusal without a field. The buttons stand outside them.
+ */
+export function HostStatus(props: {
+  view: HostStatusView
+  /** The label of the re-read, which names what changed. */
+  refreshLabel: MessageKey
+  refusal?: Refusal
+  /** The host's own text of the state, said with it. */
+  note?: ReactNode
+  /** The host's own actions. */
+  actions?: ReactNode
+}): ReactElement {
+  const { view, refusal } = props
+  const { message } = useTexts()
+  // Виняток безпеки закриває все інше: ні тексту хоста, ні його дій, ні
+  // відмови запису, чиї дані вже приховано.
+  const purged = view.status === "purged"
+  const readError = view.status === "error" ? view.error : undefined
+  const shownRefusal = purged ? undefined : refusal
+  const action = (key: MessageKey, onClick: () => void) =>
+    createElement(Button, { onClick }, message(key))
+
+  return createElement(
+    "div",
+    { className: "simetra-status" },
+    createElement(Notice, {
+      tone:
+        readError !== undefined
+          ? "danger"
+          : view.isStale
+            ? "warning"
+            : undefined,
+      code: readError?.code,
+      // Живі регіони стоять у DOM завжди: скринрідер оголошує зміну вмісту
+      // наявного регіону, а не щойно вставлений регіон.
+      children: createElement(
+        "div",
+        { "aria-live": "polite", "data-status": "status" },
+        view.status === "loading" ? message("state.loading") : null,
+        view.status === "refreshing" ? message("state.refreshing") : null,
+        purged ? null : props.note,
+        readError === undefined
+          ? null
+          : createElement(
+              "span",
+              { "data-error": readError.code },
+              createElement(RefusalText, { error: readError })
+            )
+      ),
+      actions: createElement(
+        Fragment,
+        null,
+        offersReadRetry(view) ? action("action.retry", view.refresh) : null,
+        purged ? null : props.actions,
+        !purged && view.needsRefresh
+          ? action(props.refreshLabel, view.refresh)
+          : null,
+        // `isStale` хука — несумісний клієнт
+        // (`docs/architecture/client-data.md` «Звірка сумісності й контракт
+        // сесії»), не застарілість рядка.
+        view.isStale ? createElement(UpdateRequiredLabel) : null
+      ),
+    }),
+    createElement(Notice, {
+      tone: purged || shownRefusal !== undefined ? "danger" : undefined,
+      code: shownRefusal?.code,
+      children: createElement(
+        "div",
+        {
+          "aria-live": "assertive",
+          "data-status": "security",
+          "data-reason": purged ? view.reason : undefined,
+        },
+        purged ? message("state.purged") : null,
+        shownRefusal === undefined
+          ? null
+          : createElement(
+              "span",
+              { "data-save-error": shownRefusal.code },
+              createElement(RefusalText, { error: shownRefusal })
+            )
+      ),
+      actions: purged
+        ? // Виняток безпеки скидає стан сторінки цілком: перезавантаження —
+          // єдина дія, що не лишає в пам'яті нічого від попередньої сесії.
+          action("action.reloadPage", () => window.location.reload())
+        : null,
+    })
+  )
+}

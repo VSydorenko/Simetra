@@ -215,6 +215,9 @@
     --spacing-sidebar: 252px;
     --spacing-page-x: 24px;
     --spacing-card: 10px;
+    --spacing-spinner: 14px;
+    --spacing-glyph: 22px;
+    --spacing-skeleton-bar: 10px;
     --container-page: 1160px;
     --container-feed: 820px;
 
@@ -233,6 +236,7 @@
     --duration-popover-exit: 100ms;
     --duration-modal-enter: 260ms;
     --duration-overlay-enter: 180ms;
+    --duration-spinner: 0.7s;
     --duration-skeleton: 1.3s;
     /* Мерехтіння не довше 5 s, далі скелетон стоїть */
     --iterations-skeleton: 3;

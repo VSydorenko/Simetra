@@ -1,0 +1,183 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render } from "@testing-library/react"
+import { createElement } from "react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { consequenceText, en, type MessageKey } from "simetra/ui/model"
+import { HostStatus, type HostStatusView } from "../host-status"
+
+afterEach(cleanup)
+
+const ready: HostStatusView = {
+  status: "ready",
+  needsRefresh: false,
+  isStale: false,
+  refresh: () => {},
+}
+const READ_ERROR = { code: "command.unavailable" } as HostStatusView["error"]
+const REFUSAL = { code: "command.forbidden" } as const
+const textOf = (error: Parameters<typeof consequenceText>[0]) =>
+  en[consequenceText(error).key]
+
+type Props = Parameters<typeof HostStatus>[0]
+
+/** Обидва хости: різняться лише назвою перечитування й власними вставками. */
+const HOSTS: readonly { host: string; refreshLabel: MessageKey }[] = [
+  { host: "list", refreshLabel: "action.refreshList" },
+  { host: "card", refreshLabel: "action.refreshCard" },
+]
+
+interface Case {
+  name: string
+  view: Partial<HostStatusView>
+  refusal?: Props["refusal"]
+  polite: string
+  assertive: string
+  actions: (refresh: MessageKey) => MessageKey[]
+}
+
+const CASES: readonly Case[] = [
+  { name: "ready", view: {}, polite: "", assertive: "", actions: () => [] },
+  {
+    name: "loading",
+    view: { status: "loading" },
+    polite: en["state.loading"],
+    assertive: "",
+    actions: () => [],
+  },
+  {
+    name: "refreshing",
+    view: { status: "refreshing" },
+    polite: en["state.refreshing"],
+    assertive: "",
+    actions: () => [],
+  },
+  {
+    name: "read error",
+    view: { status: "error", error: READ_ERROR },
+    polite: textOf(READ_ERROR!),
+    assertive: "",
+    actions: () => ["action.copyCode", "action.retry"],
+  },
+  {
+    name: "read error of a stale client",
+    view: { status: "error", error: READ_ERROR, isStale: true },
+    polite: textOf(READ_ERROR!),
+    assertive: "",
+    actions: () => ["action.copyCode"],
+  },
+  {
+    name: "data changed",
+    view: { needsRefresh: true },
+    polite: "",
+    assertive: "",
+    actions: (refresh) => [refresh],
+  },
+  {
+    name: "refusal without a field",
+    view: {},
+    refusal: REFUSAL,
+    polite: "",
+    assertive: textOf(REFUSAL),
+    actions: () => ["action.copyCode"],
+  },
+  {
+    name: "purged",
+    view: { status: "purged", reason: "signed-out", needsRefresh: true },
+    refusal: REFUSAL,
+    polite: "",
+    assertive: en["state.purged"],
+    actions: () => ["action.reloadPage"],
+  },
+]
+
+const region = (c: Element, name: "status" | "security") =>
+  c.querySelector(`[data-status="${name}"]`)!
+const labels = (c: Element) =>
+  [...c.querySelectorAll("button")].map((b) => b.textContent)
+
+describe.each(HOSTS)("HostStatus of the $host", ({ refreshLabel }) => {
+  const view = (patch: Partial<HostStatusView>, rest: Partial<Props> = {}) =>
+    createElement(HostStatus, {
+      view: { ...ready, ...patch },
+      refreshLabel,
+      ...rest,
+    })
+
+  it.each(CASES)("$name: text, region and actions", (c) => {
+    const { container } = render(view(c.view, { refusal: c.refusal }))
+    const polite = region(container, "status")
+    const assertive = region(container, "security")
+    expect(polite.getAttribute("aria-live")).toBe("polite")
+    expect(assertive.getAttribute("aria-live")).toBe("assertive")
+    expect(polite.textContent).toBe(c.polite)
+    expect(assertive.textContent).toBe(c.assertive)
+    expect(labels(container)).toEqual(
+      c.actions(refreshLabel).map((key) => en[key])
+    )
+    // Кнопки стоять поза живими регіонами
+    expect(container.querySelector("[aria-live] button")).toBeNull()
+  })
+
+  it("keeps the two regions in the DOM through every state", () => {
+    const { container, rerender } = render(view({}))
+    const polite = region(container, "status")
+    const assertive = region(container, "security")
+    for (const c of CASES) {
+      rerender(view(c.view, { refusal: c.refusal }))
+      expect(region(container, "status")).toBe(polite)
+      expect(region(container, "security")).toBe(assertive)
+    }
+  })
+
+  it("marks the DOM contract of errors, staleness and the purge", () => {
+    const { container, rerender } = render(
+      view({ status: "error", error: READ_ERROR, isStale: true })
+    )
+    expect(
+      region(container, "status").querySelector("[data-error]")
+    ).toHaveProperty("dataset.error", "command.unavailable")
+    expect(
+      container.querySelector('[data-app="update-required"]')
+    ).not.toBeNull()
+    rerender(view({}, { refusal: REFUSAL }))
+    expect(
+      region(container, "security").querySelector("[data-save-error]")
+    ).toHaveProperty("dataset.saveError", "command.forbidden")
+    rerender(view({ status: "purged", reason: "signed-out" }))
+    expect(region(container, "security").getAttribute("data-reason")).toBe(
+      "signed-out"
+    )
+  })
+
+  it("re-reads from the retry and from the refresh", () => {
+    const refresh = vi.fn()
+    const { container } = render(
+      view({
+        status: "error",
+        error: READ_ERROR,
+        needsRefresh: true,
+        refresh,
+      })
+    )
+    for (const key of ["action.retry", refreshLabel] as const)
+      fireEvent.click(
+        [...container.querySelectorAll("button")].find(
+          (b) => b.textContent === en[key]
+        )!
+      )
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it("says the host's note politely and shows its action, but not after a purge", () => {
+    const host = {
+      note: "note",
+      actions: createElement("button", null, "host action"),
+    }
+    const { container, rerender } = render(view({}, host))
+    expect(region(container, "status").textContent).toBe("note")
+    expect(labels(container)).toEqual(["host action"])
+    rerender(view({ status: "purged", reason: "signed-out" }, host))
+    expect(region(container, "status").textContent).toBe("")
+    expect(labels(container)).toEqual([en["action.reloadPage"]])
+  })
+})

@@ -5,4 +5,193 @@
  */
 @import "./theme.css";
 
-@layer simetra;
+@layer simetra {
+  /* Кнопка. Висота контрола 26 px — ціль натиску не менша за 24×24 */
+  .simetra-button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--spacing) * 1.5);
+    box-sizing: border-box;
+    height: var(--spacing-control-sm);
+    min-width: var(--spacing-control-sm);
+    padding: 0 calc(var(--spacing) * 2);
+    border: 1px solid var(--color-line-strong);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-text);
+    box-shadow: var(--shadow-control);
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
+    font-weight: var(--font-weight-medium);
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color var(--duration),
+      border-color var(--duration),
+      color var(--duration),
+      transform var(--duration);
+  }
+
+  .simetra-button:hover:not([aria-disabled="true"]) {
+    background: var(--color-surface-hover);
+  }
+
+  .simetra-button:focus-visible {
+    outline: var(--outline-focus);
+    outline-offset: var(--outline-focus-offset);
+  }
+
+  /* Натиск із клавіатури руху не має (спека візуальної мови §5.6) */
+  .simetra-button:active:not(:focus-visible, [aria-disabled="true"]) {
+    transform: scale(var(--scale-press));
+  }
+
+  .simetra-button[data-variant="primary"] {
+    border-color: transparent;
+    background: var(--color-accent);
+    color: var(--color-accent-fg);
+    box-shadow: var(--shadow-accent-inset);
+  }
+
+  .simetra-button[data-variant="primary"]:hover:not([aria-disabled="true"]) {
+    background: var(--color-accent-hover);
+  }
+
+  .simetra-button[data-variant="ghost"] {
+    border-color: transparent;
+    background: transparent;
+    color: var(--color-text-secondary);
+    box-shadow: none;
+  }
+
+  .simetra-button[data-variant="ghost"]:hover:not([aria-disabled="true"]) {
+    background: var(--color-surface-hover);
+    color: var(--color-text);
+  }
+
+  .simetra-button[aria-disabled="true"] {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  /* У роботі: напис невидимий, але тримає ширину; поверх — обертання */
+  .simetra-button[data-variant][aria-busy="true"] {
+    color: transparent;
+    opacity: 1;
+    cursor: progress;
+  }
+
+  .simetra-button[aria-busy="true"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    box-sizing: border-box;
+    width: var(--spacing-spinner);
+    height: var(--spacing-spinner);
+    border: 2px solid var(--color-text-secondary);
+    border-right-color: transparent;
+    border-radius: var(--radius-full);
+    animation: simetra-spin var(--duration-spinner) linear infinite;
+  }
+
+  .simetra-button[data-variant="primary"][aria-busy="true"]::after {
+    border-color: var(--color-accent-fg);
+    border-right-color: transparent;
+  }
+
+  @keyframes simetra-spin {
+    to {
+      rotate: 1turn;
+    }
+  }
+
+  /* Смуга повідомлення. Без тону — лише місце для живого регіону */
+  .simetra-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--spacing) * 2.5);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+  }
+
+  .simetra-notice[data-tone] {
+    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2)
+      calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+    border-radius: var(--radius-lg);
+  }
+
+  .simetra-notice[data-tone="neutral"] {
+    background: var(--color-surface-muted);
+  }
+
+  .simetra-notice[data-tone="warning"] {
+    background: var(--color-tone-amber-soft);
+  }
+
+  .simetra-notice[data-tone="danger"] {
+    background: var(--color-tone-red-soft);
+  }
+
+  .simetra-notice[data-tone="warning"] > .simetra-notice__glyph {
+    color: var(--color-tone-amber);
+  }
+
+  .simetra-notice[data-tone="danger"] > .simetra-notice__glyph {
+    color: var(--color-tone-red);
+  }
+
+  .simetra-notice__text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* Скелетон */
+  .simetra-skeleton {
+    display: grid;
+    gap: calc(var(--spacing) * 3);
+  }
+
+  .simetra-skeleton__bar {
+    height: var(--spacing-skeleton-bar);
+    border-radius: var(--radius-xs);
+    background: var(--color-surface-muted);
+    animation: simetra-pulse var(--duration-skeleton) ease-in-out
+      var(--iterations-skeleton) alternate;
+  }
+
+  @keyframes simetra-pulse {
+    to {
+      opacity: 0.45;
+    }
+  }
+
+  /* Порожній стан */
+  .simetra-empty {
+    display: grid;
+    justify-items: center;
+    gap: calc(var(--spacing) * 1.5);
+    padding: calc(var(--spacing) * 16) calc(var(--spacing) * 5);
+    color: var(--color-text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    text-align: center;
+  }
+
+  .simetra-empty__glyph {
+    width: var(--spacing-glyph);
+    height: var(--spacing-glyph);
+    color: var(--color-text-faint);
+  }
+
+  .simetra-empty__title {
+    margin: 0;
+    color: var(--color-text);
+    font-size: var(--text-md);
+    font-weight: var(--font-weight-semibold);
+  }
+}
