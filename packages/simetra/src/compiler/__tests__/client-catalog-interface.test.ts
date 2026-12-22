@@ -233,6 +233,18 @@ describe("the interface section", () => {
     ])
   })
 
+  // Пропущений елемент мовчки зник би з форми, тож адреси без посилання
+  // індексу бути не може.
+  it("an address outside the reference index is an internal error", () => {
+    const references = model.references.filter(
+      (r) => r.role !== "presentation.column"
+    )
+    expect(references.length).toBeLessThan(model.references.length)
+    expect(() => buildClientCatalog(runtime, { ...model, references })).toThrow(
+      /^internal: no presentation\.column reference at Party/
+    )
+  })
+
   it("carries the component with its parameters and read queries", () => {
     const { parameters, ...component } = client.interface!.components[0]!
     expect(component).toStrictEqual({
