@@ -756,7 +756,7 @@ union `RowView` (`store/types.ts`) з уже застосованим пріор
 — обов'язкове поле `() => …`; дія, що залежить від фактів, — обов'язкове поле
 `Action | undefined`; необов'язкових полів дій немає. Склад дій — типи
 `store/types.ts`; ті самі замикання на пару «мутація, знімок» стоять у
-`RowView.mutation`, `MutationStatus` і `FieldMutation` (`overlay.ts::actionsOf`).
+`RowView.mutation`, `MutationStatus` і `FieldMutation` (`overlay.ts::actionTable`).
 Над рядком `hidden` чи `removed` — лише `cancel` чи `dismiss`, без `retry` і
 «Перезаписати». `FieldMutation` у стані відмови несе `resolve`: `"field"` —
 мутація автозбереження одного поля, дії поля є; `"row"` — мутація з кількома
@@ -791,7 +791,7 @@ union `RowView` (`store/types.ts`) з уже застосованим пріор
 `cancel` («Взяти серверне», рядок уже перечитано) і `overwrite`
 («Перезаписати») — лише в `conflict`; `unknown` — `dismiss`.
 `retry` — нова спроба тих самих полів і бази на тому самому місці черги.
-`overwrite` до #813 — `undefined` (`overlay.ts::actionsOf`); «Перезаписати» —
+`overwrite` до #813 — `undefined` (`overlay.ts::actionTable`); «Перезаписати» —
 нове `update` тих самих полів над відмовою з базою поточного серверного
 рядка: на вільному ключі воно замінює відмови тієї самої дії, чиї поля
 покриває; на зайнятому стає в чергу. Відмова не прибирає зміну мовчки.
