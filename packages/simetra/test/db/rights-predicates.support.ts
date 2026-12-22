@@ -737,10 +737,15 @@ export function defineRightsPredicateCases(): void {
       it("t1 is a member of A and B and reads TaskHours in A only", () => {
         const { kindLabel } = registerOf("TaskHours")
         const rows = readRowsOf("t1", kindLabel)
-        // `any` ролі дає ще й рядок обсягу виміру — обидва в A.
-        expect(new Set(rows.map((r) => `${r.level} ${r.scope}`))).toEqual(
-          new Set([`scope ${key("A")}`])
-        )
+        // `read@any` ролі дає ще й рядок обсягу виміру — обидва в A.
+        expect(
+          rows
+            .map((r) => [r.level, r.scope, r.extent, r.dimensionId])
+            .sort((a, b) => String(a[2]).localeCompare(String(b[2])))
+        ).toEqual([
+          ["scope", key("A"), "any", null],
+          ["scope", key("A"), "dimension", REGION_DIMENSION_ID],
+        ])
         expect(scopesOf("t1").sort()).toEqual([key("A"), key("B")].sort())
       })
 
