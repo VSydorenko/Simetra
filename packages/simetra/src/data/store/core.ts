@@ -1204,6 +1204,9 @@ export function createCore(options: {
   // творця з'являється в `scopeSets` лише зі знімка після осідання, тож до
   // нього пари R не судяться; ключ — лише R, не вид скоупу.
   const rootExceptions = new Map<string, number>()
+  // Єдина перевірка винятку: її питають прохід, бар'єр, звуження й `can`.
+  const inRootWindow = (scope: string | null) =>
+    scope !== null && rootExceptions.has(scope)
 
   // Слухачі відповіді `can` (ядро даних «Кеш прав клієнта» «Обчислювач»):
   // сповіщення — поза `commit`, бо слухач host-а може читати й писати ядро.
@@ -1242,7 +1245,7 @@ export function createCore(options: {
     (object: ObjectName, scope: string | null): boolean => {
       const entry = objects.get(object)?.entry
       return (
-        !(scope !== null && rootExceptions.has(scope)) &&
+        !inRootWindow(scope) &&
         entry !== undefined &&
         entry.rights !== undefined &&
         !readAllowed(snapshot, { scope }, entry)
@@ -1252,7 +1255,7 @@ export function createCore(options: {
   const barrierOf = (state: RightsState): PairBarrier => ({
     appliedEpoch: state.appliedEpoch,
     denies: deniedBy(state.snapshot),
-    exempts: (scope) => scope !== null && rootExceptions.has(scope),
+    exempts: inRootWindow,
     guards: (object) => {
       const entry = objects.get(object)?.entry
       return entry?.rights !== undefined && entry.scopeColumn !== undefined
@@ -1643,7 +1646,7 @@ export function createCore(options: {
   function buryNarrowed(narrowed: readonly Narrowed[], at: number) {
     for (const { o, scopes } of narrowed)
       for (const scope of scopes) {
-        if (scope !== null && rootExceptions.has(scope)) continue
+        if (inRootWindow(scope)) continue
         session.epochs.bury(pairId(o.name, scope), at)
       }
   }
@@ -1687,7 +1690,7 @@ export function createCore(options: {
     const taken = (scope: string | null | "unknown" | undefined) =>
       scope === undefined
         ? true
-        : scope !== null && scope !== "unknown" && rootExceptions.has(scope)
+        : scope !== "unknown" && inRootWindow(scope)
           ? false
           : only === undefined ||
             (scope !== null && scope !== "unknown" && only.has(scope))
@@ -3421,7 +3424,7 @@ export function createCore(options: {
         action,
         entry,
         canOptions,
-        (s) => rootExceptions.has(s)
+        inRootWindow
       )
       if (judged !== "snapshot")
         return judged === "server"
