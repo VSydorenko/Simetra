@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url"
 import { join } from "node:path"
+import ts from "typescript"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { compile, emitInterfaceNames } from "simetra/compiler"
 import {
@@ -42,8 +43,8 @@ async function namesFile(declared: boolean): Promise<string> {
   return emitInterfaceNames(result.model!)
 }
 
-/** Коди помилок TypeScript споживача разом зі згенерованим файлом. */
-function codesOf(names: string, lines: string[]): number[] {
+/** Помилки TypeScript споживача разом зі згенерованим файлом. */
+function diagnosticsOf(names: string, lines: string[]) {
   const consumer = [
     'import { defineInterfaceCode } from "../../src/ui/registry"',
     'import type { InterfaceCodeNames } from "./interface-names"',
@@ -57,8 +58,11 @@ function codesOf(names: string, lines: string[]): number[] {
       [root, consumer],
     ]),
     root
-  ).map((d) => d.code)
+  )
 }
+
+const codesOf = (names: string, lines: string[]): number[] =>
+  diagnosticsOf(names, lines).map((d) => d.code)
 
 const registered = (maps: string) =>
   `export const code = defineInterfaceCode<InterfaceCodeNames>()(${maps})`
@@ -133,6 +137,25 @@ describe("interface code registry types", { timeout: 30_000 }, () => {
         'export const found = code.lookup("pages", "print")',
       ])
     ).toEqual([ARGUMENT_NOT_ASSIGNABLE])
+  })
+
+  // Без імен перевіряти нема з чим: виклик мовчки прийняв би будь-яке.
+  it.each([
+    ["no type argument", "defineInterfaceCode()"],
+    ["the constraint as the type argument", "defineInterfaceCode<Base>()"],
+    ["one list of any string", "defineInterfaceCode<OneWide>()"],
+  ])("refuses %s", (_, factory) => {
+    const found = diagnosticsOf(names, [
+      'import type { InterfaceCodeNames as Base } from "../../src/ui/registry"',
+      "interface OneWide { components: never; handlers: string; listViews: never; pages: never }",
+      `export const code = ${factory}(${maps()})`,
+    ])
+    expect(found.map((d) => d.code)).toEqual([ARGUMENT_NOT_ASSIGNABLE])
+    // Повідомлення компілятора TS обрізає довгий літерал: код і виправлення
+    // мусять уціліти.
+    const message = ts.flattenDiagnosticMessageText(found[0]!.messageText, " ")
+    expect(message).toContain("ui.code-names-missing")
+    expect(message).toContain("defineInterfaceCode<InterfaceCodeNames>()")
   })
 
   it("empty lists need no key and accept no name", () => {

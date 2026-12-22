@@ -44,17 +44,30 @@ export interface InterfaceCode<Names extends InterfaceCodeNames> {
 
 type Maps = Partial<Record<string, Record<string, InterfaceCodeImport>>>
 
+// Коли якийсь список — весь `string`, жодне ім'я не перевіряється: замість
+// реєстрацій параметр чекає на цей текст, і виклик не компілюється. Текст
+// короткий: TypeScript обрізає довгий літерал у повідомленні.
+type NamesMissing =
+  "ui.code-names-missing: plain string names check nothing; use defineInterfaceCode<InterfaceCodeNames>() of interface-names.d.ts"
+
 /**
  * Binds the names of the client code to lazy imports:
  * `defineInterfaceCode<InterfaceCodeNames>()({ handlers: { print: () =>
  * import("./handlers/print") }, … })`, where `InterfaceCodeNames` comes from
  * the generated `interface-names.d.ts`. A missing or an extra name does not
- * typecheck.
+ * typecheck, and neither does a call whose list of names is plain `string`: no
+ * type argument, or `InterfaceCodeNames` of `simetra/ui` itself
+ * (`ui.code-names-missing`).
  */
 export function defineInterfaceCode<Names extends InterfaceCodeNames>() {
-  return (code: InterfaceCodeRegistrations<Names>): InterfaceCode<Names> => ({
+  return (
+    // Об'єднання всіх списків: `string` у будь-якому поглинає решту.
+    code: string extends Names[CodeKind]
+      ? NamesMissing
+      : InterfaceCodeRegistrations<Names>
+  ): InterfaceCode<Names> => ({
     lookup(kind, name) {
-      const maps = code as Maps
+      const maps = code as unknown as Maps
       // `hasOwn`: `constructor` і `toString` — допустимі імена коду, а
       // успадковані члени об'єкта реєстрацією не є.
       const map = Object.hasOwn(maps, kind) ? maps[kind] : undefined
