@@ -40,7 +40,7 @@ const BEGIN = {
   params: [],
 }
 // Факти ролі входу — перший оператор кожної транзакції створення; параметри
-// профілю supabase: схема платформи, власник профілю, сервісна роль і ролі
+// профілю postgres: схема платформи, власник профілю, сервісна роль (її немає) і ролі
 // входу провайдера літералом масиву (порт передає лише текст).
 const FACTS = {
   text: `SELECT
@@ -67,12 +67,7 @@ const FACTS = {
           AND pg_catalog.pg_has_role(session_user, x.oid, 'MEMBER')) AS provider_login,
   COALESCE((SELECT pg_catalog.pg_has_role(session_user, s.oid, 'MEMBER')
             FROM pg_catalog.pg_roles s WHERE s.rolname = $3), false) AS service`,
-  params: [
-    "simetra",
-    "postgres",
-    "service_role",
-    '{"authenticator","pgbouncer","supabase_admin","supabase_auth_admin","supabase_etl_admin","supabase_functions_admin","supabase_read_only_user","supabase_replication_admin","supabase_storage_admin"}',
-  ],
+  params: ["simetra", "simetra_owner", null, '{"simetra_auth"}'],
 }
 const FACT_COLUMNS = [
   "owner",
@@ -101,9 +96,9 @@ const member = (role: string) => ({
             FROM pg_catalog.pg_roles r WHERE r.rolname = $1), false) AS member`,
   params: [role],
 })
-// Ролі запиту профілю supabase за призначенням: `user`, далі `anonymous`.
-const MEMBER = member("authenticated")
-const MEMBER_ANON = member("anon")
+// Ролі запиту профілю postgres за призначенням: `user`, далі `anonymous`.
+const MEMBER = member("simetra_user")
+const MEMBER_ANON = member("simetra_anon")
 const MEMBER_FILES = member("simetra_files")
 // Факти про застосований каталог: схема й функція — `EXISTS`, а не помилка.
 const APPLIED_FACTS = {
@@ -263,13 +258,13 @@ describe("createCommandRuntime", () => {
   // з повторним судом фактів немає.
   it("reads a request role absent from the database as a fact in the same transaction", async () => {
     const { db, runtime } = create((text, params) =>
-      text === MEMBER.text && params[0] === "anon"
+      text === MEMBER.text && params[0] === "simetra_anon"
         ? { rows: [{ member: "f" }] }
         : undefined
     )
     expect(await failureOf(runtime)).toEqual({
       code: "command.read-role-missing",
-      role: "anon",
+      role: "simetra_anon",
     })
     expect(db.calls).toEqual([
       { connect: true },
@@ -461,7 +456,7 @@ describe("createCommandRuntime", () => {
       text === MEMBER.text && params[0] === role ? answer : undefined
   const NOT_MEMBER: Answer = { rows: [{ member: "f" }] }
 
-  it.each(["authenticated", "anon"])(
+  it.each(["simetra_user", "simetra_anon"])(
     "rejects a missing membership in %s with the role",
     async (role) => {
       const { runtime } = create(onMember(role, NOT_MEMBER))
@@ -475,11 +470,11 @@ describe("createCommandRuntime", () => {
   // Роль, якої немає в базі, `COALESCE` дає `false`: той самий результат, що й
   // без членства, і в тій самій транзакції (немає `42704`, немає другого кола).
   it("treats a request role absent from the database as missing, in one transaction", async () => {
-    const absent = onMember("authenticated", { rows: [{ member: "f" }] })
+    const absent = onMember("simetra_user", { rows: [{ member: "f" }] })
     const { db, runtime } = create(absent)
     expect(await failureOf(runtime)).toEqual({
       code: "command.read-role-missing",
-      role: "authenticated",
+      role: "simetra_user",
     })
     expect(db.calls).toEqual([
       { connect: true },
@@ -501,19 +496,19 @@ describe("createCommandRuntime", () => {
   })
 
   it("lets readFallback replace the missing user membership", async () => {
-    const { runtime } = create(onMember("authenticated", NOT_MEMBER), {
+    const { runtime } = create(onMember("simetra_user", NOT_MEMBER), {
       readFallback: true,
     })
     await expect(runtime).resolves.toHaveProperty("run")
   })
 
   it("keeps readFallback from replacing the missing anonymous membership", async () => {
-    const { runtime } = create(onMember("anon", NOT_MEMBER), {
+    const { runtime } = create(onMember("simetra_anon", NOT_MEMBER), {
       readFallback: true,
     })
     expect(await failureOf(runtime)).toEqual({
       code: "command.read-role-missing",
-      role: "anon",
+      role: "simetra_anon",
     })
   })
 
@@ -680,7 +675,7 @@ describe("an object without operations", () => {
     const created = db.calls.length
     const error = await failureOf(
       runtime.run(
-        { sub: "user-1", role: "authenticated", is_anonymous: false },
+        { sub: "user-1", role: "simetra_user", is_anonymous: false },
         {
           action: "update",
           object: { kind: "Catalog", name: "Report" },
@@ -702,15 +697,15 @@ describe("an object without operations", () => {
 
 describe("readRoleOf", () => {
   it.each([
-    [["user"] as const, "user", "authenticated"],
+    [["user"] as const, "user", "simetra_user"],
     [["user"] as const, "anonymous", undefined],
-    [["user", "anonymous"] as const, "anonymous", "anon"],
+    [["user", "anonymous"] as const, "anonymous", "simetra_anon"],
     [[] as const, "user", undefined],
   ] as const)("reads purposes %j for %s as %s", (purposes, purpose, role) => {
     expect(
       readRoleOf(
-        "supabase",
-        { supabase: purposes, postgres: [] },
+        "postgres",
+        { supabase: [], postgres: purposes },
         PROVIDER_API_ROLES,
         purpose
       )
@@ -721,9 +716,9 @@ describe("readRoleOf", () => {
     expect(readRoleOf("postgres")).toBe("simetra_user")
   })
 
-  it("reads the anonymous role of the supabase profile by default tables", () => {
-    expect(readRoleOf("supabase", undefined, undefined, "anonymous")).toBe(
-      PROVIDER_API_ROLES.supabase.anonymous
+  it("reads the anonymous role of the postgres profile by default tables", () => {
+    expect(readRoleOf("postgres", undefined, undefined, "anonymous")).toBe(
+      "simetra_anon"
     )
   })
 })
@@ -739,9 +734,7 @@ describe("sessionKind", () => {
     ['"yes"', { is_anonymous: "yes" }, "invalid"],
     ["an absent claim", {}, "invalid"],
   ])("reads the anonymous claim %s (%o) as %s", (_, claims, kind) => {
-    for (const provider of ["supabase", "postgres"] as const) {
-      expect(sessionKind(provider, { sub: "user-1", ...claims })).toBe(kind)
-    }
+    expect(sessionKind("postgres", { sub: "user-1", ...claims })).toBe(kind)
   })
 
   it("reads every session of a profile without the anonymous claim as user", () => {
