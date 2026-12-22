@@ -7,6 +7,7 @@ import {
   elementNameSchema,
   iconNameSchema,
   objectNameSchema,
+  shortcutSchema,
 } from "../schemas/identity"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { COMMAND_PLACEMENTS, OPEN_MODES } from "../schemas/presentation"
@@ -216,7 +217,7 @@ const appearanceShape = {
   placement: z.enum(COMMAND_PLACEMENTS).optional(),
   title: localizedStringSchema.optional(),
   icon: iconNameSchema.optional(),
-  shortcut: z.string().min(1).max(32).optional(),
+  shortcut: shortcutSchema.optional(),
   confirm: localizedStringSchema.optional(),
 }
 

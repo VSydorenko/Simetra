@@ -47,6 +47,7 @@ const SECTION_IMPORTS = [
   "jsonScalarSchema",
   "localizedStringSchema",
   "objectNameSchema",
+  "shortcutSchema",
   "z",
 ]
 
