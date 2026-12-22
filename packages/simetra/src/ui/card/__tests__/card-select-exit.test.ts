@@ -210,6 +210,7 @@ describe("CardHost — відкритий список вибору зникає
     for (const secret of SECRETS.slice(1))
       expect(outside(o.container)).toContain(secret)
     expect(o.frames.at(-1)).toContain("status=SecretName")
+    expect(document.body.style.overflow).toBe("hidden")
     const before = o.frames.length
     await event(o)
     // Пізній кадр виходу теж рахується.
@@ -222,5 +223,7 @@ describe("CardHost — відкритий список вибору зникає
       expect(frame).not.toContain("status=")
     }
     expect(state(o)).toBe(row)
+    // Список замикав прокрутку сторінки: без нього вона знову вільна.
+    await waitFor(() => expect(document.body.style.overflow).toBe(""))
   })
 })
