@@ -11,8 +11,7 @@ describe("fingerprint coverage of the engine model", () => {
   it("maps every engine property to a section or an exception", async () => {
     // Мітка безпеки без постачальника не має екземпляра, тож контракт
     // справедливо називає її види застарілими: це точний очікуваний набір
-    // профілю, а не послаблення. Варіант із міткою `pgsodium` — у
-    // `fingerprint-coverage.supabase.db.test.ts`
+    // профілю, а не послаблення
     expect(await catalogCoverageGaps("")).toEqual(["stale kind securityLabel"])
   })
 })

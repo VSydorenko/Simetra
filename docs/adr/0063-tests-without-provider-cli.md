@@ -1,6 +1,6 @@
 # ADR-0063: Тести без CLI провайдера: pgTAP через Vitest, основний стек — docker compose профілю postgres, supabase — регресійний
 
-Status: accepted 2026-10-23
+Status: accepted 2026-10-23; частину про обидва профілі, `supabase test db` / `db lint` і регресійний стек `supabase` замінює [ADR-0184](0184-single-provider-postgres.md)
 Decided by: owner
 Spec: [спека профілів провайдера](../superpowers/specs/2026-10-23-provider-profiles-design.md) §2 (ПП6); [спека профілю postgres](../superpowers/specs/2026-11-08-postgres-profile-design.md) §2 (ПГ13), §10; [спека П2](../superpowers/specs/2026-09-28-p2-metamodel-compiler-design.md) §2 (М7, замінено)
 

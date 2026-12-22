@@ -18,16 +18,13 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import { PassThrough } from "node:stream"
 import { fileURLToPath } from "node:url"
 import {
-  LOGIN_ROLE_SETTINGS,
-  loginRoleParentNames,
   PLATFORM_LOGIN_ROLES,
   PROVIDER_LOGIN_ROLES,
   PROVIDER_OWNER_ROLES,
-  type PlatformLoginPurpose,
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { postgresStack } from "../../../../scripts/db-stack-index.mjs"
@@ -40,11 +37,9 @@ import {
   postgresLockPath,
   POSTGRES_PSQL_ARGS,
   runChild,
-  rolesSupabaseInput,
   scramKeys,
   STACK_LOCK_ENV,
   STACK_REFUSAL,
-  SUPABASE_LOCK_PATH,
   stackFilesHash,
   stackUrl,
   startPostgres,
@@ -547,272 +542,6 @@ describe("Simetra identity of the postgres stack", () => {
         for (const password of passwords)
           expect(read(file, dir), file).not.toContain(password)
   })
-
-  it("db:roles sets the signals password through stdin after roles.sql", () => {
-    const password = loginSecrets.SIMETRA_SIGNALS_DEV_PASSWORD!
-    const input = rolesSupabaseInput()
-    const roles = readFileSync(
-      fileURLToPath(new URL("../../../../supabase/roles.sql", import.meta.url)),
-      "utf8"
-    )
-    expect(input.startsWith(roles)).toBe(true)
-    expect(input.slice(roles.length)).toBe(
-      `\n\\set pw '${password}'\nALTER ROLE ${PLATFORM_LOGIN_ROLES.signals} PASSWORD :'pw';\n`
-    )
-  })
-})
-
-/**
- * GRANT-и roles.sql, що стоять не під доведеною формою. Список дозволів, а не
- * перелік заборонених форм: із файла прибираються цілі блоки `IF … END IF;`
- * рівно двох форм, і кожен GRANT, що лишився деінде (верхній рівень, тіло DO,
- * ELSE, інший IF), — порушення.
- * (1) створення: `IF NOT EXISTS (… pg_roles … 'r') THEN` рівно один `CREATE ROLE r`,
- *     далі лише `PERFORM set_config` і GRANT … TO r, без ELSE/ELSIF/вкладених IF;
- * (2) членство: `IF NOT EXISTS (… pg_auth_members … 'X' … 'Y') THEN` один
- *     оператор `GRANT X TO Y`, без ELSE/ELSIF/вкладених IF.
- */
-function unguardedGrants(sql: string): string[] {
-  const code = sql
-    .split("\n")
-    .filter((line) => !line.trimStart().startsWith("--"))
-    .join("\n")
-  const ifBlock =
-    /\bIF NOT EXISTS\s*\(([\s\S]*?)\)\s*THEN([\s\S]*?)\bEND IF\s*;/g
-  const grantTarget = /^GRANT\s+([\s\S]+?)\s+TO\s+(\w+)(?:\s+WITH\b[\s\S]*)?$/
-  const proven = (cond: string, body: string): boolean => {
-    if (/\b(ELSE|ELSIF|IF)\b/i.test(body)) return false
-    const statements = body
-      .split(";")
-      .map((st) => st.trim())
-      .filter((st) => st !== "")
-    const created =
-      /^\s*SELECT FROM pg_catalog\.pg_roles WHERE rolname = '(\w+)'\s*$/.exec(
-        cond
-      )?.[1]
-    if (created !== undefined) {
-      const creates = statements.filter((st) =>
-        new RegExp(`^CREATE ROLE ${created}\\b`).test(st)
-      )
-      return (
-        creates.length === 1 &&
-        statements.every(
-          (st) =>
-            creates.includes(st) ||
-            /^PERFORM pg_catalog\.set_config\(/.test(st) ||
-            grantTarget.exec(st)?.[2] === created
-        )
-      )
-    }
-    const named =
-      /^\s*SELECT FROM pg_catalog\.pg_auth_members\s+WHERE roleid = '(\w+)'::pg_catalog\.regrole\s+AND member = '(\w+)'::pg_catalog\.regrole\s*$/.exec(
-        cond
-      )
-    if (named === null || statements.length !== 1) return false
-    const grant = /^GRANT\s+(\w+)\s+TO\s+(\w+)(?:\s+WITH\b[\s\S]*)?$/.exec(
-      statements[0]!
-    )
-    return grant?.[1] === named[1] && grant?.[2] === named[2]
-  }
-  const rest = code.replace(ifBlock, (whole, cond: string, body: string) =>
-    proven(cond, body) ? "" : whole
-  )
-  return rest.match(/\bGRANT\b[^;]*;/gi) ?? []
-}
-
-/**
- * Пари (роль входу, група) налаштування `role` з даних T0: налаштування
- * `LOGIN_ROLE_SETTINGS`, а група — серед батьків ролі за `LOGIN_ROLE_PARENTS`
- * (профіль `supabase`, бо файл — його). Пара поза обома даними не дозволена.
- */
-const ROLE_SETTING_PAIRS: readonly (readonly [string, string])[] = (
-  Object.entries(LOGIN_ROLE_SETTINGS) as [
-    PlatformLoginPurpose,
-    { role: string },
-  ][]
-)
-  .filter(([purpose, { role }]) =>
-    loginRoleParentNames(purpose, "supabase").includes(role)
-  )
-  .map(([purpose, { role }]) => [PLATFORM_LOGIN_ROLES[purpose], role] as const)
-
-/**
- * `ALTER|DROP ROLE|USER|OWNED` roles.sql, що стоять не під доведеною формою. Єдина дозволена: `ALTER ROLE r SET role = 'g'` у
- * блоці створення тієї самої ролі (`IF NOT EXISTS (… pg_roles … 'r') THEN`
- * рівно один `CREATE ROLE r`, без ELSE/ELSIF/вкладених IF) і з парою (r, g) з
- * `pairs`. Наявну роль файл так не змінить: блок виконується лише при
- * створенні. Решта — порушення, де б вона не стояла.
- */
-function unguardedRoleChanges(
-  sql: string,
-  pairs: readonly (readonly [string, string])[] = ROLE_SETTING_PAIRS
-): string[] {
-  const code = sql
-    .split("\n")
-    .filter((line) => !line.trimStart().startsWith("--"))
-    .join("\n")
-  const ifBlock =
-    /\bIF NOT EXISTS\s*\(([\s\S]*?)\)\s*THEN([\s\S]*?)\bEND IF\s*;/g
-  const rest = code.replace(ifBlock, (whole, cond: string, body: string) => {
-    const created =
-      /^\s*SELECT FROM pg_catalog\.pg_roles WHERE rolname = '(\w+)'\s*$/.exec(
-        cond
-      )?.[1]
-    if (created === undefined || /\b(ELSE|ELSIF|IF)\b/i.test(body)) return whole
-    const statements = body.split(";").map((st) => st.trim())
-    if (
-      statements.filter((st) =>
-        new RegExp(`^CREATE ROLE ${created}\\b`).test(st)
-      ).length !== 1
-    )
-      return whole
-    // Блок створення лишається для інших перевірок без дозволених налаштувань
-    return statements
-      .filter((st) => {
-        const setting = /^ALTER ROLE (\w+) SET role = '(\w+)'$/.exec(st)
-        return !(
-          setting !== null &&
-          setting[1] === created &&
-          pairs.some(([r, g]) => r === setting[1] && g === setting[2])
-        )
-      })
-      .join("; ")
-  })
-  return rest.match(/\b(ALTER|DROP)\s+(ROLE|USER|OWNED)\b[^;]*/gi) ?? []
-}
-
-// `pnpm db:roles` повторно виконує файл на наявному стеку: кожне членство мусить
-// бути або в блоці створення своєї ролі, або під власною перевіркою
-describe("supabase/roles.sql is additive and idempotent", () => {
-  const sql = readFileSync(
-    fileURLToPath(new URL("../../../../supabase/roles.sql", import.meta.url)),
-    "utf8"
-  )
-
-  it("never alters or drops a role, except the role setting of a login role it creates", () => {
-    expect(unguardedRoleChanges(sql)).toEqual([])
-  })
-
-  it("sets the role setting of every login role with one in the T0 data", () => {
-    expect(ROLE_SETTING_PAIRS.length).toBe(
-      Object.keys(LOGIN_ROLE_SETTINGS).length
-    )
-    for (const [r, g] of ROLE_SETTING_PAIRS)
-      expect(sql).toContain(`ALTER ROLE ${r} SET role = '${g}';`)
-  })
-
-  it("guards every GRANT … TO by role creation or a pg_auth_members check", () => {
-    expect(sql).toMatch(/\bGRANT\b/)
-    expect(unguardedGrants(sql)).toEqual([])
-  })
-
-  const ROLE =
-    "IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'r')"
-  const MEMBER =
-    "IF NOT EXISTS (SELECT FROM pg_catalog.pg_auth_members WHERE roleid = 'a'::pg_catalog.regrole AND member = 'b'::pg_catalog.regrole)"
-  const wrap = (inner: string): string => `DO $$ BEGIN ${inner} END $$;`
-
-  describe("the role setting", () => {
-    const [pair] = ROLE_SETTING_PAIRS
-    const [r, g] = pair!
-    const created = (name: string, inner: string): string =>
-      wrap(
-        `IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${name}') THEN CREATE ROLE ${name} LOGIN; ${inner} END IF;`
-      )
-
-    it("accepts the setting of the T0 data inside the creation block of its role", () => {
-      expect(
-        unguardedRoleChanges(created(r, `ALTER ROLE ${r} SET role = '${g}';`))
-      ).toEqual([])
-    })
-
-    it.each([
-      [
-        "the setting outside the creation block",
-        `${created(r, "")}\nALTER ROLE ${r} SET role = '${g}';`,
-      ],
-      [
-        "the setting of another role in a creation block",
-        created(r, `ALTER ROLE other_role SET role = '${g}';`),
-      ],
-      [
-        "the setting of another role in its own creation block",
-        created("other_role", `ALTER ROLE other_role SET role = '${g}';`),
-      ],
-      [
-        "a pair outside the T0 data",
-        created(r, `ALTER ROLE ${r} SET role = 'simetra_command';`),
-      ],
-      [
-        "another ALTER in the creation block",
-        created(r, `ALTER ROLE ${r} SUPERUSER;`),
-      ],
-      ["a DROP ROLE", "DROP ROLE x;"],
-      ["a DROP OWNED", created(r, "DROP OWNED BY x;")],
-      [
-        "the setting in an ELSE of the creation block",
-        created(r, `ELSE ALTER ROLE ${r} SET role = '${g}';`),
-      ],
-    ])("rejects %s", (_name, sqlText) => {
-      expect(unguardedRoleChanges(sqlText).length).toBeGreaterThan(0)
-    })
-  })
-
-  it("accepts the two proven shapes", () => {
-    expect(
-      unguardedGrants(
-        wrap(`${ROLE} THEN CREATE ROLE r; GRANT x TO r WITH SET TRUE; END IF;`)
-      )
-    ).toEqual([])
-    expect(
-      unguardedGrants(
-        wrap(`${MEMBER} THEN GRANT a TO b WITH SET TRUE; END IF;`)
-      )
-    ).toEqual([])
-  })
-
-  it.each([
-    [
-      "a bare GRANT before a guarded DO",
-      `GRANT x TO y;\n${wrap(`${ROLE} THEN CREATE ROLE r; END IF;`)}`,
-    ],
-    [
-      "a GRANT in a DO outside its IF",
-      wrap(`${ROLE} THEN CREATE ROLE r; END IF; GRANT x TO y;`),
-    ],
-    [
-      "a creation-block GRANT to another role",
-      wrap(`${ROLE} THEN CREATE ROLE r; GRANT x TO other; END IF;`),
-    ],
-    [
-      "a creation check that creates another role",
-      wrap(`${ROLE} THEN CREATE ROLE q; GRANT x TO q; END IF;`),
-    ],
-    [
-      "a GRANT in an ELSE of a creation block",
-      wrap(`${ROLE} THEN CREATE ROLE r; ELSE GRANT x TO y; END IF;`),
-    ],
-    [
-      "a GRANT in an ELSIF of a membership block",
-      wrap(
-        `${MEMBER} THEN GRANT a TO b; ELSIF true THEN GRANT x TO y; END IF;`
-      ),
-    ],
-    [
-      "two GRANTs in one membership IF",
-      wrap(`${MEMBER} THEN GRANT a TO b; GRANT c TO d; END IF;`),
-    ],
-    [
-      "a membership GRANT that differs from its condition",
-      wrap(`${MEMBER} THEN GRANT c TO d; END IF;`),
-    ],
-    [
-      "a nested IF",
-      wrap(`${MEMBER} THEN IF true THEN GRANT a TO b; END IF; END IF;`),
-    ],
-  ])("rejects %s", (_name, sqlText) => {
-    expect(unguardedGrants(sqlText).length).toBeGreaterThan(0)
-  })
 })
 
 describe("withStackLock", () => {
@@ -820,7 +549,6 @@ describe("withStackLock", () => {
   // би стек посеред прогону
   it("the script locks the same file as the guard of the postgres stack", () => {
     expect(postgresLockFile()).toBe(profileStack("postgres").lockFile)
-    expect(basename(SUPABASE_LOCK_PATH)).toBe(profileStack("supabase").lockFile)
   })
 
   let dir: string
@@ -1075,9 +803,6 @@ describe("stack lock path", () => {
     vi.stubEnv("TMPDIR", "/var/tmp/some-session")
     expect(lockPath("postgres")).toBe(
       `/tmp/${profileStack("postgres").lockFile}`
-    )
-    expect(lockPath("supabase")).toBe(
-      `/tmp/${profileStack("supabase").lockFile}`
     )
   })
 

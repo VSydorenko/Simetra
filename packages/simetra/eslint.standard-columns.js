@@ -29,8 +29,8 @@ export const STANDARD_COLUMN_SELECTORS = [
 export const standardColumnConfigs = [
   {
     files: ["src/**/*.ts"],
-    // `src/ui/**` має власні опції `no-restricted-syntax` (T5 + ці самі
-    // селектори в `eslint.tier-zones.js`): пізніший блок затер би їх.
+    // `src/ui/**` має власний блок `no-restricted-syntax` у
+    // `eslint.tier-zones.js`, і ці селектори входять у його опції.
     ignores: ["src/**/__tests__/**", "src/model/kinds/**", "src/ui/**"],
     rules: {
       "no-restricted-syntax": ["error", ...STANDARD_COLUMN_SELECTORS],

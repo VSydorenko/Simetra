@@ -84,7 +84,7 @@ interface ProjectRun {
   total: number
   passed: number
   skipped: number
-  /** Тести, що не пройшли, зі статусом. */
+  /** Тести, що не пройшли, зі статусом і повідомленням. */
   notPassed: string[]
   failure: string | undefined
 }
@@ -110,7 +110,11 @@ async function runProject(script: "test" | "test:db"): Promise<ProjectRun> {
       name: string
       status: string
       message: string
-      assertionResults: { fullName: string; status: string }[]
+      assertionResults: {
+        fullName: string
+        status: string
+        failureMessages: string[] | null
+      }[]
     }[]
   }
   return {
@@ -125,7 +129,12 @@ async function runProject(script: "test" | "test:db"): Promise<ProjectRun> {
         : [`${r.status} file: ${relative(copy, r.name)}: ${r.message}`]),
       ...r.assertionResults
         .filter((a) => a.status !== "passed")
-        .map((a) => `${a.status}: ${relative(copy, r.name)} > ${a.fullName}`),
+        .map((a) =>
+          [
+            `${a.status}: ${relative(copy, r.name)} > ${a.fullName}`,
+            ...(a.failureMessages ?? []),
+          ].join("\n")
+        ),
     ]),
     failure,
   }

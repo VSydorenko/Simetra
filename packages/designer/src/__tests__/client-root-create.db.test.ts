@@ -61,7 +61,7 @@ const target = heldTarget(
   (owner) => seedGlobal(owner, { operator: TENANT_OPERATOR_ID })
 )
 let url = ""
-const login = heldLogin(() => url, "root_create", false)
+const login = heldLogin(() => url, "root_create")
 let env: Env
 
 beforeAll(async () => {

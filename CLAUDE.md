@@ -12,8 +12,10 @@
 > with a concrete task ignores the orchestration rules and does the task itself,
 > without spawning further subagents unless its prompt asks for it.
 
-- **Orchestrator + validator.** On a complex task delegate to subagents or a
-  Workflow and validate every finding and decision yourself.
+- **Orchestrator + validator.** Delegate work that splits into independent
+  parts, and small mechanical tasks when your own context is already long: each
+  call re-reads it. Look up a point fact yourself. Use a Workflow only when the
+  owner asks for one. Validate every finding and decision yourself.
 - **Model tiering is mandatory.** Every Workflow `agent()` gets an explicit
   `model` and `effort`: recon → Sonnet; analysis, verification, synthesis →
   Opus; trivial mechanics → low effort. Named agents take their model from

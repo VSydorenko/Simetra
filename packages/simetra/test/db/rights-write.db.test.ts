@@ -20,8 +20,7 @@ import { seedWrites, writesModel } from "./rights-write.support"
  *
  * Роль команд — через `SET LOCAL ROLE` у `commandAs`: перемикання судить
  * `session_user` (суперкористувач стека на адресі тестів), тож гранту
- * членства власнику не треба. Кейси сервісної ролі провайдера —
- * `rights-write.supabase.db.test.ts`.
+ * членства власнику не треба.
  */
 
 /**
@@ -635,7 +634,7 @@ describe("command writes", () => {
     expect(seen).toEqual({ rows: [{ role: false, definer: true }] })
   })
 
-  // Аналог кейсів сервісної ролі провайдера (`rights-write.supabase`): ролі
+  // Ролі
   // запиту профілю пишуть лише командою, тож прямий запис ролі API —
   // відмова привілею, а не запис повз тригер ефектів.
   it("a request role of the profile cannot write outside a command", async () => {

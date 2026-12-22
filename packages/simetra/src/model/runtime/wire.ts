@@ -24,8 +24,11 @@ export type WireRow = Record<string, unknown>
 /** A row keyed by logical names, as in `CommandResult.rows`. */
 export type LogicalRow = Record<string, unknown>
 
-/** Ключ ТЧ рядка картки — і в логічній формі, і у формі передачі. */
-const SECTIONS = "tabularSections"
+/**
+ * Key of a logical row, a wire row and a generated entity type that holds the
+ * tabular sections; no attribute may take this name.
+ */
+export const SECTIONS_KEY = "tabularSections"
 
 /**
  * A runtime row value the codec cannot put on the wire: a server defect or a
@@ -189,9 +192,9 @@ export function encodeRow(entry: CatalogEntry, row: LogicalRow): WireRow {
     )
   }
   encodeValues(entry.attributes, row, "", out)
-  if (own(row, SECTIONS)) {
-    const sections = row[SECTIONS]
-    if (!isPlainObject(sections)) throw new WireEncodeError(SECTIONS)
+  if (own(row, SECTIONS_KEY)) {
+    const sections = row[SECTIONS_KEY]
+    if (!isPlainObject(sections)) throw new WireEncodeError(SECTIONS_KEY)
     const wire = new Map<string, unknown>()
     for (const section of entry.tabularSections) {
       if (!own(sections, section.name)) continue
@@ -204,7 +207,7 @@ export function encodeRow(entry: CatalogEntry, row: LogicalRow): WireRow {
         )
       )
     }
-    out.set(SECTIONS, Object.fromEntries(wire))
+    out.set(SECTIONS_KEY, Object.fromEntries(wire))
   }
   return Object.fromEntries(out)
 }
@@ -381,9 +384,9 @@ export function decodeRow(
     )
   }
   decodeInto(entry.attributes, raw, out, strict)
-  if (own(raw, SECTIONS)) {
-    const sections = raw[SECTIONS]
-    if (!isPlainObject(sections)) throw new WireDecodeError(SECTIONS)
+  if (own(raw, SECTIONS_KEY)) {
+    const sections = raw[SECTIONS_KEY]
+    if (!isPlainObject(sections)) throw new WireDecodeError(SECTIONS_KEY)
     const logical = new Map<string, unknown>()
     for (const section of entry.tabularSections) {
       if (!own(sections, section.id)) continue
@@ -394,7 +397,7 @@ export function decodeRow(
         lines.map((line: unknown) => decodeLine(section, line, strict))
       )
     }
-    out.set(SECTIONS, Object.fromEntries(logical))
+    out.set(SECTIONS_KEY, Object.fromEntries(logical))
   }
   return Object.fromEntries(out)
 }

@@ -24,7 +24,6 @@ const REPO = fileURLToPath(new URL("../../../../", import.meta.url))
 const ROOTS = [
   "packages/simetra/src",
   "packages/simetra/test",
-  "packages/simetra/bench",
   "packages/designer/src",
   "packages/designer/test",
 ]
@@ -81,11 +80,6 @@ const ROLE_SWITCH_EXCEPTIONS: Exception[] = [
     reason: "this test: the reasons of its exceptions name the forms",
   },
   {
-    file: "packages/simetra/test/db/stack-files.test.ts",
-    reason:
-      "the roles.sql guard: it names the one allowed ALTER ROLE … SET role form and the forms it rejects",
-  },
-  {
     file: "packages/simetra/test/db/profile.ts",
     reason:
       "SUPERUSER_PRELUDE: the one form the superuser connections of the guard and the sweep take",
@@ -98,7 +92,7 @@ const ROLE_SWITCH_EXCEPTIONS: Exception[] = [
     file: "packages/simetra/test/db/auth.ts",
     reason:
       "signUp on postgres: the insert of the auth login role from the login superuser, and the return to the caller's session_user and current_user",
-    within: ["signUpBetterAuth"],
+    within: ["signUp"],
   },
   {
     file: "packages/simetra/test/db/pgtap.ts",
@@ -180,15 +174,6 @@ const ROLE_SWITCH_EXCEPTIONS: Exception[] = [
   ].map((file) => ({ file, reason: EXPECTED_SQL })),
   // DB-тести, прив'язані до стека
   {
-    file: "packages/designer/src/schema-engine/__tests__/execute-plan.supabase.db.test.ts",
-    reason: "ALTER ROLE … SET role of API_LOGIN: a Supabase regression",
-  },
-  {
-    file: "packages/simetra/test/db/subscriptions.supabase.db.test.ts",
-    reason:
-      "APP_ROLE, AUTH_SERVICE_ROLE: roles of the Supabase provider (§10.5)",
-  },
-  {
     file: "packages/designer/src/__tests__/roles-tool.postgres.db.test.ts",
     reason:
       "the roles tool on a tagged cluster (ПГ-2a): its check reads as the superuser, a database-level SET role is the case under test, and a login role reaches a request role only by SET ROLE",
@@ -220,11 +205,6 @@ const OPTIONS_EXCEPTIONS: Exception[] = [
     file,
     reason: "asserts the shape of the test URL or names the forms",
   })),
-  {
-    file: "packages/designer/src/__tests__/support/db.ts",
-    reason: "throughPoolerAs derives the user of the pooler from the login",
-    within: ["throughPoolerAs"],
-  },
 ]
 
 function sources(dir: string): string[] {
@@ -278,8 +258,7 @@ function isTestSource(file: string): boolean {
   return (
     file.includes("/__tests__/") ||
     file.startsWith("packages/simetra/test/") ||
-    file.startsWith("packages/designer/test/") ||
-    file.startsWith("packages/simetra/bench/")
+    file.startsWith("packages/designer/test/")
   )
 }
 

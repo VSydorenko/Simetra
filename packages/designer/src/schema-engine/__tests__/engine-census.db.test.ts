@@ -98,7 +98,7 @@ function errorsOf(extracted: Extracted, code: string) {
 /**
  * Членство таблиці в публікації `supabase_realtime` — частина пресета Supabase;
  * публікація застосунку була б ще одним видом факту, якого перепис не рахує, тож
- * цей клас покриває `engine-census.supabase.db.test.ts`.
+ * цей клас тут не покрито.
  *
  * Об'єкти класів поза моделлю двигуна (casts, text search, statistics —
  * `unmodeled_kind` двигуна; conversion — без жодного сигналу двигуна) поряд

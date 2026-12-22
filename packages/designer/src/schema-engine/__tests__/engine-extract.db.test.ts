@@ -16,8 +16,7 @@ import {
 /**
  * Extract порту мапить факти pg-delta у модель каталогу (спека П2 §9):
  * рендер бажаного стану в тіні → extract → модель дорівнює знімку
- * компілятора. Спільна підготовка — `engine-extract.support.ts`; публікація
- * `supabase_realtime` і сервісна роль — `engine-extract.supabase.db.test.ts`.
+ * компілятора. Спільна підготовка — `engine-extract.support.ts`.
  */
 
 describe("extract maps pg-delta facts into the catalog model", () => {

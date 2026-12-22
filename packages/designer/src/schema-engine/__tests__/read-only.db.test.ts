@@ -20,8 +20,7 @@ import {
  * Читання цілі без сесійного стану (спека designer §3.2): кожен запит до
  * цілі — у транзакції `READ ONLY`, і після читання з'єднання лишається таким,
  * яким було. Ціль — окрема база від `withDesiredShadow`; база стеку лише
- * читається. Спільна підготовка — `read-only.support.ts`; пулер Supavisor —
- * `read-only.supabase.db.test.ts`.
+ * читається. Спільна підготовка — `read-only.support.ts`.
  */
 
 const engine = createPgDeltaEngine()

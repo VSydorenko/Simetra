@@ -46,6 +46,9 @@ const purity = (code: string, file: string) =>
   byRule("@typescript-eslint/no-restricted-imports", code, file)
 const props = (code: string, file: string) =>
   byRule("no-restricted-properties", code, file)
+// Правило пакета `simetra/eslint`, увімкнене зоною T5
+const iface = (rule: string, code: string, file: string) =>
+  byRule(`simetra/${rule}`, code, file)
 async function ruleIds(code: string, file: string): Promise<string[]> {
   return (await lint(code, file)).flatMap((m) => (m.ruleId ? [m.ruleId] : []))
 }
@@ -172,8 +175,16 @@ describe("tier zones", () => {
   describe("T5 lint rules", () => {
     const syntax = (code: string, file: string) =>
       byRule("no-restricted-syntax", code, file)
-    const globals = (code: string, file: string) =>
-      byRule("no-restricted-globals", code, file)
+    const network = (code: string, file: string) =>
+      iface("no-direct-network", code, file)
+    const optimistic = (code: string, file: string) =>
+      iface("no-use-optimistic", code, file)
+    const scroll = (code: string, file: string) =>
+      iface("scroll-only-in-list", code, file)
+    const hydration = (code: string, file: string) =>
+      iface("no-suppress-hydration-warning", code, file)
+    const random = (code: string, file: string) =>
+      iface("no-math-random", code, file)
     const EXTS = ["ts", "tsx"] as const
     const ui = (ext: string) => `src/ui/__fixture.${ext}`
     const list = (ext: string) => `src/ui/list/__fixture.${ext}`
@@ -213,12 +224,11 @@ describe("tier zones", () => {
       "rejects @tanstack/react-virtual outside the list (.%s)",
       async (ext) => {
         const code = importOf("@tanstack/react-virtual")
-        const msgs = await restricted(code, ui(ext))
-        expect(msgs).toHaveLength(1)
-        expect(msgs[0]).toContain("src/ui/list")
+        expect(await scroll(code, ui(ext))).toHaveLength(1)
         expect(
-          await restricted(code, `src/ui/other/__fixture.${ext}`)
+          await scroll(code, `src/ui/other/__fixture.${ext}`)
         ).toHaveLength(1)
+        expect(await scroll(code, list(ext))).toEqual([])
         expect(await restricted(code, list(ext))).toEqual([])
       }
     )
@@ -241,9 +251,9 @@ describe("tier zones", () => {
     it.each(EXTS)("rejects useOptimistic from react (.%s)", async (ext) => {
       const code = `import { useOptimistic } from "react"\nexport const used = useOptimistic\n`
       for (const file of [ui(ext), list(ext)])
-        expect(await restricted(code, file), file).toHaveLength(1)
+        expect(await optimistic(code, file), file).toHaveLength(1)
       expect(
-        await restricted(
+        await optimistic(
           `import { useState } from "react"\nexport const used = useState\n`,
           ui(ext)
         )
@@ -261,8 +271,8 @@ describe("tier zones", () => {
         ]) {
           const code = `export const used = ${name}\n`
           for (const file of [ui(ext), list(ext)])
-            expect(await globals(code, file), `${name} ${file}`).toHaveLength(1)
-          expect(await globals(code, `src/shell/__fixture.${ext}`)).toEqual([])
+            expect(await network(code, file), `${name} ${file}`).toHaveLength(1)
+          expect(await network(code, `src/shell/__fixture.${ext}`)).toEqual([])
         }
       }
     )
@@ -270,8 +280,8 @@ describe("tier zones", () => {
     it.each(EXTS)("rejects Math.random (.%s)", async (ext) => {
       const code = "export const used = Math.random()\n"
       for (const file of [ui(ext), list(ext)])
-        expect(await props(code, file), file).toHaveLength(1)
-      expect(await props(code, `src/shell/__fixture.${ext}`)).toEqual([])
+        expect(await random(code, file), file).toHaveLength(1)
+      expect(await random(code, `src/shell/__fixture.${ext}`)).toEqual([])
     })
 
     it.each([
@@ -283,12 +293,12 @@ describe("tier zones", () => {
       async (attr, _, make) => {
         for (const ext of make === jsx ? (["tsx"] as const) : EXTS) {
           const code = make(attr)
-          expect(await syntax(code, ui(ext)), ext).toHaveLength(1)
+          expect(await scroll(code, ui(ext)), ext).toHaveLength(1)
           expect(
-            await syntax(code, `src/ui/other/__fixture.${ext}`),
+            await scroll(code, `src/ui/other/__fixture.${ext}`),
             ext
           ).toHaveLength(1)
-          expect(await syntax(code, list(ext)), `list ${ext}`).toEqual([])
+          expect(await scroll(code, list(ext)), `list ${ext}`).toEqual([])
         }
       }
     )
@@ -297,10 +307,10 @@ describe("tier zones", () => {
       'rejects addEventListener("scroll") outside the list (.%s)',
       async (ext) => {
         const code = `export const f = (n: HTMLElement) => n.addEventListener("scroll", () => {})\n`
-        expect(await syntax(code, ui(ext))).toHaveLength(1)
-        expect(await syntax(code, list(ext))).toEqual([])
+        expect(await scroll(code, ui(ext))).toHaveLength(1)
+        expect(await scroll(code, list(ext))).toEqual([])
         expect(
-          await syntax(
+          await scroll(
             `export const f = (n: HTMLElement) => n.addEventListener("click", () => {})\n`,
             ui(ext)
           )
@@ -316,15 +326,15 @@ describe("tier zones", () => {
           `import * as R from "react"\nexport const used = R.useOptimistic\n`,
         ])
           for (const file of [ui(ext), list(ext)])
-            expect(await syntax(code, file), file).toHaveLength(1)
+            expect(await optimistic(code, file), file).toHaveLength(1)
         expect(
-          await syntax(
+          await optimistic(
             `import * as R from "react"\nexport const used = R.useState\n`,
             ui(ext)
           )
         ).toEqual([])
         expect(
-          await syntax(
+          await optimistic(
             `import React from "react"\nexport const used = React.useOptimistic\n`,
             `src/shell/__fixture.${ext}`
           )
@@ -345,13 +355,15 @@ describe("tier zones", () => {
             const code = `export const used = ${obj}.${name}\nexport const made = new ${obj}.${name}("x")\n`
             for (const file of [ui(ext), list(ext)])
               expect(
-                await syntax(code, file),
+                await network(code, file),
                 `${obj}.${name} ${file}`
               ).toHaveLength(2)
-            expect(await syntax(code, `src/shell/__fixture.${ext}`)).toEqual([])
+            expect(await network(code, `src/shell/__fixture.${ext}`)).toEqual(
+              []
+            )
           }
         expect(
-          await syntax(`export const used = window.location\n`, ui(ext))
+          await network(`export const used = window.location\n`, ui(ext))
         ).toEqual([])
       }
     )
@@ -360,17 +372,22 @@ describe("tier zones", () => {
       const { readFileSync } = await import("node:fs")
       const file = "src/ui/list/virtual-list.ts"
       const code = readFileSync(join(PKG, file), "utf8")
-      expect(await syntax(code, file)).toEqual([])
-      expect(await syntax(code, "src/ui/__tests__/__fixture.ts")).toEqual([])
+      for (const target of [file, "src/ui/__tests__/__fixture.ts"])
+        expect(
+          (await ruleIds(code, target)).filter(
+            (id) => id.startsWith("simetra/") || id === "no-restricted-syntax"
+          ),
+          target
+        ).toEqual([])
     })
 
     it("rejects suppressHydrationWarning everywhere in ui, JSX and createElement", async () => {
       const attr = "suppressHydrationWarning"
       for (const file of [ui("tsx"), list("tsx")])
-        expect(await syntax(jsx(attr), file), file).toHaveLength(1)
+        expect(await hydration(jsx(attr), file), file).toHaveLength(1)
       for (const ext of EXTS)
         for (const file of [ui(ext), list(ext)])
-          expect(await syntax(create(attr), file), file).toHaveLength(1)
+          expect(await hydration(create(attr), file), file).toHaveLength(1)
     })
 
     it.each(EXTS)(
@@ -383,17 +400,31 @@ describe("tier zones", () => {
     )
 
     it.each(EXTS)(
+      "keeps the identity selectors in ui and its list (.%s)",
+      async (ext) => {
+        const code = "export const r = (name: string) => `table:${name}`\n"
+        for (const file of [ui(ext), list(ext)])
+          expect(await syntax(code, file), file).toHaveLength(1)
+      }
+    )
+
+    it.each(EXTS)(
       "a T5 selector does not replace the standard-column rule (.%s)",
       async (ext) => {
         const code = `export const r = (o: { standard: string }) => o.standard === "x"\nexport const f = (n: HTMLElement) => n.addEventListener("scroll", () => {})\n`
-        expect(await syntax(code, ui(ext))).toHaveLength(2)
+        expect(await syntax(code, ui(ext))).toHaveLength(1)
+        expect(await scroll(code, ui(ext))).toHaveLength(1)
       }
     )
 
     it("tests under ui are exempt from the T5 syntax rules", async () => {
-      expect(
-        await syntax(create("onScroll"), "src/ui/__tests__/__fixture.ts")
-      ).toEqual([])
+      const file = "src/ui/__tests__/__fixture.ts"
+      expect(await scroll(create("onScroll"), file)).toEqual([])
+      // Правила інтерфейсу судять production-код, тож і імпорти тестів вільні
+      const code = `import { useOptimistic } from "react"\nimport { probe } from "@tanstack/react-virtual"\nexport const used = [useOptimistic, probe]\n`
+      expect(await restricted(code, file)).toEqual([])
+      expect(await optimistic(code, file)).toEqual([])
+      expect(await scroll(code, file)).toEqual([])
     })
   })
 

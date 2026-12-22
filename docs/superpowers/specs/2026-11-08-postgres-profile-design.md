@@ -912,11 +912,10 @@ FileStore = {
 
 ### 10.1 Склад
 
-| Сервіс | Образ | Порт на хості | Профіль |
-| --- | --- | --- | --- |
-| Postgres 17 | образ репо: `postgres:17` + pgTAP + `plpgsql_check` з PGDG, точний тег і digest; пакети розширень з точними версіями, а `db:pg:start` після старту звіряє `server_version` з версією з тегу образу й відмовляє (`STACK_SERVER_VERSION`) при розбіжності; стартує з `-c simetra.stack_index=<N>` | `54422 + 10·(N−1)` | `postgres` |
-| Garage | `dxflrs/garage`, точний тег; конфіг — inline `configs:` у `compose.yaml`, без bind-монтувань | `3900 + 10·(N−1)` (S3), `3903 + 10·(N−1)` (admin) | `postgres` |
-| Supabase | Supabase CLI (пін у `package.json`) | 54322, 54329 | `supabase` |
+| Сервіс | Образ | Порт на хості |
+| --- | --- | --- |
+| Postgres 17 | образ репо: `postgres:17` + pgTAP + `plpgsql_check` з PGDG, точний тег і digest; пакети розширень з точними версіями, а `db:pg:start` після старту звіряє `server_version` з версією з тегу образу й відмовляє (`STACK_SERVER_VERSION`) при розбіжності; стартує з `-c simetra.stack_index=<N>` | `54422 + 10·(N−1)` |
+| Garage | `dxflrs/garage`, точний тег; конфіг — inline `configs:` у `compose.yaml`, без bind-монтувань | `3900 + 10·(N−1)` (S3), `3903 + 10·(N−1)` (admin) |
 
 - **Стеки Centrifugo не мають.** Споживач outbox дивиться на базу застосунку
   (роль `simetra_signals`), а база `pnpm demo` чи прогону існує не завжди:
@@ -945,9 +944,7 @@ FileStore = {
   тримає власних портів, імен проєкту чи шляхів замка. `compose.yaml` бере
   порти й індекс з інтерполяції зі значеннями стека 1 за типовими, а
   `scripts/db-stack.mjs` передає їх у середовищі кожного виклику compose разом
-  з `-p`; голий `docker compose -f …` без змінних дає стек 1. Профіль
-  `supabase` індексу не має: `SIMETRA_STACK` ≠ 1 чи `SIMETRA_STACK_POOL` для
-  нього — відмова з посиланням на ADR-0117.
+  з `-p`; голий `docker compose -f …` без змінних дає стек 1.
 - Dockerfile образу Postgres лежить у `docker/postgres/Dockerfile` і має дві
   стадії: `profile` (образ профілю, який публікують) і `stack` (поверх
   `profile`: pgTAP і мітка свіжості стека). Compose стека бере його з
@@ -967,11 +964,6 @@ FileStore = {
   `pnpm db:pg:start` (§10.2). У `simetra_template` таблиць Better Auth немає: шаблон
   несе лише `plpgsql_check`, а заглушку `better_auth."user"` тінь отримує з
   фактів цілі (§4.2).
-- Стек `supabase` Centrifugo теж не має: DB-тести його не вживають (стенд
-  сигналів — власний на прогін, §10.4), а зайве завантаження образу в кожному
-  рядку CI — нова причина збою старту.
-- Сервіс `realtime` у `supabase/config.toml` вимкнено; базовий стан
-  `supabase` схеми `realtime` не вимагає.
 
 ### 10.2 Команди
 
@@ -981,7 +973,6 @@ FileStore = {
 | `pnpm db:pg:stop` | `docker compose -p <проєкт стека> down` для стека за `SIMETRA_STACK` (томи лишаються; `--volumes` — лише явно) |
 | `pnpm test:db:pg` | набір базового стану `postgres` через Vitest-раннер, тест переривання і DB-тести `simetra` та `@simetrajs/designer` (проєкт `db`) на стеку `postgres`, обраному сторожем з пулу (§10.3) |
 | `pnpm demo`, `pnpm demo:drop` | `pnpm demo` — одиночка машини (порт 3000, контейнер `simetra-demo-signals`); стек — з `SIMETRA_STACK` (типово 1), `demo` і `demo:drop` мають той самий індекс, а відмова `demo:drop` про відсутню базу демо називає індекс |
-| `pnpm db:start`, `pnpm db:stop`, `pnpm test:db` | стек `supabase`, як зараз; `test:db` — набір базового стану провайдера і проєкт `db-supabase` обох пакетів, тобто лише регресійні набори (§10.5) |
 
 Стек запускається лише цими командами, ніколи глобальним `docker compose`
 без `-p` чи сторонньою версією образів. Чергу DB-прогону тримає сторож
@@ -990,8 +981,7 @@ FileStore = {
 
 ### 10.3 Stack-guard і тег прогону
 
-`packages/simetra/test/db/stack-guard.ts` стає параметризованим профілем
-(`SIMETRA_TEST_PROVIDER = postgres | supabase`; типово `postgres`):
+`packages/simetra/test/db/stack-guard.ts` стереже стек `postgres`:
 
 - **замок на стек N:** окремий файл замка на стек: `/tmp/simetra-db-stack-postgres.lock`
   для стека 1 і `/tmp/simetra-db-stack-postgres-N.lock` для решти; прогони
@@ -1009,21 +999,20 @@ FileStore = {
   Обраний індекс лягає в `process.env.SIMETRA_STACK` до форку воркерів, тож
   адреси, імена контейнерів і мітки в усіх воркерах — одного стека. Будь-яка
   змінна `SIMETRA_TEST_*_URL` вимикає пул: індекс — `SIMETRA_STACK` або 1;
-- **звірка індексу:** на `postgres` `assertStack` додатково читає
+- **звірка індексу:** `assertStack` додатково читає
   `simetra.stack_index` сервера кожної адреси й порівнює з індексом замка:
   порожнє значення приймається лише під замком стека 1, будь-яка інша
   розбіжність (порожнє під N ≥ 2 теж) — відмова з назвою обох індексів;
 - **адреси:** `connection.ts` бере DSN з даних профілю стека, обраного на
   виклик (не константи, обчисленої при імпорті: адреса до вибору стека —
   прогін на чужому стеку); змінні
-  `SIMETRA_TEST_*` їх перевизначають. На `postgres` цільова база тестів —
+  `SIMETRA_TEST_*` їх перевизначають. Цільова база тестів —
   `simetra`; набір базового стану йде в базі `postgres` (кластерні факти й
   `simetra.environment` стоять там). Суперкористувач стека (`postgres`, порт
   стека) створює ролі на старті стека й тегованих прогонів, а тести плану й
   застосування працюють з роллю `simetra_owner` (`NOSUPERUSER BYPASSRLS
   CREATEDB`), як у проді: інакше суперкористувач сховав би гранти
-  `better_auth`, замок `dropTrigger` і режим `plpgsql_check`. Так само на
-  `supabase` тести йдуть від не-суперкористувача `postgres`. Модель
+  `better_auth`, замок `dropTrigger` і режим `plpgsql_check`. Модель
   з'єднання тримається на чотирьох запобіжниках:
   1. **Роль власника — стартовий параметр кожного з'єднання.** Адреса
      тестів несе `options=-c role=simetra_owner`, тож кожне нове з'єднання,
@@ -1046,8 +1035,7 @@ FileStore = {
      тримає форми `SET ROLE`, `SESSION AUTHORIZATION` і `set_config` у
      дозволеному переліку місць.
   4. **Код, що вимагає `session_user = current_user`, — окремий DSN.**
-     `testOwnerLoginUrl()` — прямий вхід `simetra_owner` без `options` (на
-     `supabase` це `testDatabaseUrl()`, бо власник там і є роль входу).
+     `testOwnerLoginUrl()` — прямий вхід `simetra_owner` без `options`.
      Місця: `maintenanceSql` гарда прав, `DATA_GUARD_FACTS_SQL` у
      `@simetrajs/designer`, `MEMBER` у `server/runtime.ts`
      (`pg_has_role(session_user, …)`: суперкористувач — член усього, тож
@@ -1057,14 +1045,14 @@ FileStore = {
      власником.
 - **знімок стека:** до бази, ролей, схем і розширень додаються контейнери з
   двома мітками, `simetra-run=<тег>` і `simetra-stack=<ключ стека>`
-  (`postgres` для стека 1, `postgres-N` інакше; `supabase` для `supabase`), і
+  (`postgres` для стека 1, `postgres-N` інакше), і
   бакети Garage з префіксом тегу; різниця після прогону — збій, як зараз.
   Контейнер з міткою іншого стека не є витоком цього. Знімок, звіт залишків,
   прибиральник і SQL ручного прибирання йдуть за ключем стека; бекенди й
   бакети — у Postgres і Garage свого стека. Кожна надрукована команда й
   підказка прибирання для N ≠ 1 несе `SIMETRA_STACK=<N>` і ключ стека; вивід
-  стека 1 без змін. Знімок не містить ACL, тож на
-  `postgres` guard додатково знімає відбиток схеми `better_auth` бази
+  стека 1 без змін. Знімок не містить ACL, тож
+  guard додатково знімає відбиток схеми `better_auth` бази
   `simetra` (відношення, колонки й типи, власники й ACL, тригери,
   `pg_default_acl`, налаштування ролі `simetra_auth`): відмінність після
   прогону — збій. На старті guard звіряє колонки `better_auth."user"` з
@@ -1076,11 +1064,8 @@ FileStore = {
   тегу видаляється, непорожній лишається й потрапляє у звіт (Garage видаляє
   лише порожній бакет; байти тестів прибиральник не видаляє, а тести
   прибирають свої об'єкти самі через API). Прибиральник адресує рівно
-  `runBucketName(<свій тег>)`, без відбору за префіксом.
-  Garage: `createRunBucket` і admin `AllowBucketKey`; Supabase: `run-<тег>`
-  через S3 `CreateBucket`, знімок guard-а читає `storage.buckets`, значення
-  S3 беруться з одного `supabase status -o env` у `globalSetup` і йдуть у
-  тести через `provide`/`inject`;
+  `runBucketName(<свій тег>)`, без відбору за префіксом. Бакет створюють
+  `createRunBucket` і admin `AllowBucketKey`;
 - **тег прогону:** бази, ролі й тіні — як зараз (`connection.ts`);
   контейнер Centrifugo стенду DB-тестів — обидві мітки, друга за ключем стека
   (аргументи `docker run` дає помічник `runContainerLabels` у `packages/simetra/test/db/external.ts`) і
@@ -1098,7 +1083,7 @@ FileStore = {
 
 ### 10.5 pgTAP і розподіл тестів
 
-- pgTAP-набори йдуть через тонкий Vitest-раннер в обох профілях (ПП6):
+- pgTAP-набори йдуть через тонкий Vitest-раннер (ПП6):
   тегована база, транзакція з `ROLLBACK`, `SET ROLE`, claims; раннер
   збирає вивід TAP і падає на `not ok` чи на розбіжності плану.
   Транзакцію набору відкриває й відкочує раннер: файл набору не має
@@ -1107,9 +1092,7 @@ FileStore = {
   базового стану `postgres` іде в базі `postgres` від суперкористувача
   стека; теговані бази, `SET ROLE` і claims раннер дістає з ПГ-2, з першими
   наборами, яким вони потрібні.
-- `supabase test db` лишається лише для набору базового стану провайдера
-  `supabase/tests/provider-base-state.test.sql`. Аналог для `postgres` —
-  набір базового стану стека `postgres` через раннер: версія 17, доступні
+- Набір базового стану стека `postgres` через раннер: версія 17, доступні
   розширення `pgtap` і `plpgsql_check`, налаштування стека
   `simetra.environment`, відсутність схем Supabase (`auth`, `storage`,
   `realtime`). Ролі §3.1 і їхні атрибути та схему `better_auth` набір
@@ -1118,16 +1101,11 @@ FileStore = {
   - тести, прив'язані до стека `postgres`, — `*.postgres.db.test.ts`; їх бере
     проєкт `db` обох пакетів за тією самою маскою;
   - проєкт `db` — на стеку `postgres`; роль запиту й таблицю ідентичності
-    тести беруть з даних профілю (помічник `test/db`), а не з імен Supabase;
-  - проєкт `db-supabase` (`*.supabase.db.test.ts`) — на стеку `supabase`:
-    прийом бази Supabase, пресет гейта `supabase` (поверхні `auth`,
-    `storage`), провізія з `auth.users`, пулер Supavisor, ролі провайдера,
-    публікація `supabase_realtime` і схеми провайдера в кейсах корпусу рушія
-    (решта корпусу конвертується на дані профілю);
-  - тест, що вживає ролі чи схеми Supabase поза цим переліком, переводиться
-    на дані профілю, а не перейменовується;
-  - профіль `supabase` заморожено (ADR-0117): нових тестів у `db-supabase`
-    не додають, блоки його не запускають і не вимагають зеленим.
+    тести беруть з даних профілю (помічник `test/db`).
+- **Відоме обмеження:** роботу через пулер у режимі транзакцій стек не
+  доводить — пулера в ньому немає. Гарантії ADR-0024, ADR-0041 і ADR-0061
+  тримають статична заборона сесійного `SET` і DB-кейс пулу з одним
+  з'єднанням ([ADR-0184](../../adr/0184-single-provider-postgres.md)).
 
 ### 10.6 CI
 
@@ -1135,58 +1113,16 @@ FileStore = {
 | --- | --- | --- | --- |
 | `checks` | — | без змін | 1 |
 | `db` | `postgres` | базовий стан `postgres`, DB `simetra`, DB designer | за наявною схемою шардів `.github/workflows/ci.yml` |
-| `db-supabase` | `supabase` | `supabase test db`, `db-supabase` обох пакетів; лише ручний запуск (`workflow_dispatch`), не на PR і не на push у `main` (ADR-0117) | `provider + simetra`, `designer 1/2`, `designer 2/2` |
 | `packaging` | — | без змін | 1 |
 
 - Стек `postgres` у CI стартує тим самим `pnpm db:pg:start`; образ Postgres
   збирається з кешем шарів (або тягнеться з реєстру за digest).
-- Повторні спроби старту — за тим самим правилом, що й для стека Supabase
-  у `.github/workflows/ci.yml`.
+- Старт стека з повторними спробами — спільна дія
+  `.github/actions/postgres-stack`.
 
 ### 10.7 Текст для `AGENTS.md` (затверджує власник)
 
-Текст описує стан після ПГ-2.
-
-У розділі «Commands and gates» блок команд замінити так:
-
-```bash
-pnpm db:pg:start                          # local postgres-profile stack: Postgres 17, Garage (needs Docker)
-pnpm test:db:pg                           # base-state pgTAP and DB tests of simetra and @simetrajs/designer on the postgres stack (the default DB suite)
-pnpm db:pg:stop
-
-pnpm db:start                             # local Supabase stack (needs Docker) — supabase-profile regression only
-pnpm test:db                              # provider base-state pgTAP + *.supabase.db.test.ts against the Supabase stack
-pnpm db:stop
-```
-
-Пункти під блоком:
-
-- «The local stack is started only through `pnpm db:*` (pinned CLI
-  version)» → «Each local stack is started only through its `pnpm db:*`
-  commands (pinned images and CLI), never through a global `supabase` or
-  `docker compose` without the project name.»
-- «The local stack is one per machine and shared…» → «Each local stack
-  (`postgres`, `supabase`) is one per profile per machine and shared by
-  every session and agent on it.» У реченні про `globalSetup` дужки з
-  `stack-guard.ts` → «(`stack-guard.<provider>.ts` of the DB project, over
-  the guard module `packages/simetra/test/db/stack-guard.ts`)». Після нього:
-  «The guard is per stack: runs on different stacks do not wait for each
-  other.»
-- Абзац про run tag доповнити: «Signal stands and buckets carry the run tag
-  too: a run container gets the `simetra-run=<tag>` and
-  `simetra-stack=<provider>` labels (`runContainerLabels` in
-  `packages/simetra/test/db/external.ts`), a Garage bucket the `run-<tag>`
-  name; the guard removes its own containers and its empty buckets on exit
-  and on the same signals, and reports a non-empty bucket.» Останнє — до
-  ПГ-5 (§10.3).
-- «Versions live in `.node-version` and `package.json`, not here.» →
-  «Versions live in `.node-version`, `package.json` and the stack files
-  (`docker/*/compose.yaml`, `Dockerfile`), not here.»
-- Абзац про CI: «a `db` matrix (each shard starts its own stack…)» →
-  «a `db` matrix on the postgres stack (base-state pgTAP through the Vitest
-  runner with `simetra`, then `@simetrajs/designer` split by `vitest
-  --shard`), a `db-supabase` job (provider pgTAP and `*.supabase.db.test.ts`
-  on the Supabase stack)».
+Правила стеків і команд живуть у `AGENTS.md` § «Commands and gates».
 
 ## 11. Експлуатація
 

@@ -5,6 +5,7 @@ import {
   matchesAttributeCase,
   parseExpression,
   walkExpr,
+  SECTIONS_KEY,
   standardLogicalName,
   namedCollections,
   presentationDuplicateElements,
@@ -107,6 +108,8 @@ interface Namespace {
   styled: boolean
   reserved: StandardColumnDef[]
   reservedSections?: Pick<StandardColumnDef, "logicalName">[]
+  /** Ключ ТЧ у рядку об'єкта; є, коли вид може мати ТЧ. */
+  sectionsKey?: typeof SECTIONS_KEY
   elements: NamedElement[]
   /**
    * Мітки (`physicalName`) унікальні в межах простору: так у предвизначених
@@ -376,13 +379,14 @@ export function checkIdentity(
     for (const namespace of namespacesOf(object, style)) {
       const seen = new Set<string>()
       const labels = new Set<string>()
-      const reserved = new Set(
-        style === undefined
+      const reserved = new Set([
+        ...(style === undefined
           ? []
           : namespace.reserved.map((column) =>
               standardLogicalName(column, style)
-            )
-      )
+            )),
+        ...(namespace.sectionsKey === undefined ? [] : [namespace.sectionsKey]),
+      ])
       // Ім'я стандартної ТЧ — поле типу сутності й адреса елемента, як ім'я
       // ТЧ з файлу: реквізит, ТЧ чи дія з ним зіткнулися б так само, як два
       // елементи простору між собою.
@@ -452,6 +456,7 @@ export function checkIdentity(
             diagnostic("identity.name-reserved", object.file, at, {
               name,
               kind: object.kind,
+              ...(name === namespace.sectionsKey ? { sectionsKey: name } : {}),
             })
           )
         }
@@ -979,6 +984,11 @@ function namespacesOf(
     styled: true,
     reserved: style === undefined ? [] : def.standardColumns(data, undefined),
     reservedSections: def.standardTabularSections?.(data) ?? [],
+    // За видом, а не за наявністю ТЧ: інакше перша додана ТЧ зламала б
+    // наявний реквізит.
+    ...(def.tabularSectionColumns === undefined
+      ? {}
+      : { sectionsKey: SECTIONS_KEY }),
     elements: [...columns, ...sections, ...actions],
   })
 

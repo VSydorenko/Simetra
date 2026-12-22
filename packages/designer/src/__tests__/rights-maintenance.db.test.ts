@@ -56,9 +56,7 @@ import {
  * хешем моделі); глобальні сценарії — кожен у своїй копії: глобальний
  * `fullAccess`, раз записаний, не зняти навіть у режимі (`last-full-access`).
  * Сценарії рівня скоупу — на розгортанні, кожен у своїй організації.
- * Спільна підготовка — `rights-maintenance.support.ts`; перше глобальне
- * призначення мігратором через пулер Supavisor —
- * `rights-maintenance.supabase.db.test.ts`.
+ * Спільна підготовка — `rights-maintenance.support.ts`.
  */
 
 const REQUEST_ROLE = readRoleOf(testProvider())!

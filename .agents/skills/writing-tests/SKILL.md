@@ -9,7 +9,7 @@ Sets the level to test at (unit before DB), how to build fixtures (shared
 builders, not inline metadata JSON), when to table-drive, what to assert
 (diagnostic codes, not message text), the DB-time budget and the boy-scout
 rule for existing test files. Complements the `vitest` skill (library API) and
-the `test-honesty` lens of `code-review` (does the test prove anything).
+the `test-honesty` lens of `landed-review` (does the test prove anything).
 
 A test earns its place by **proving a behaviour that could break**: it fails
 when the behaviour breaks and passes otherwise. Its cost is not the lines but
@@ -116,7 +116,6 @@ zone.
 | --- | --- |
 | metamodel, compiler stages, contracts, diagnostics, rendered SQL text | unit (`*.test.ts`) |
 | that Postgres accepts, executes or plans the SQL (RLS outcome, DDL apply, engine plans, EXPLAIN shape, locks) | DB (`*.db.test.ts`) |
-| the same, bound to Supabase (criterion: postgres-profile spec `docs/superpowers/specs/2026-11-08-postgres-profile-design.md` §10.5); the profile is frozen (ADR-0117) — no new tests here | DB (`*.supabase.db.test.ts`, project `db-supabase`) |
 | provider base state | pgTAP |
 
 A React test (`ui`, `shell`, `data/react`) runs in jsdom per file: it opens
@@ -140,12 +139,11 @@ so commit the model (`taggedModelDatabase`); the waiting session must contend
 on the row the claim is about. Name stack objects only through
 the run-tag helpers (`AGENTS.md` § "Commands and gates"; stacks, the guard
 and CI — [references/stacks-and-ci.md](references/stacks-and-ci.md)).
-Provider split (spec `docs/superpowers/specs/2026-11-08-postgres-profile-design.md`
-§10.5): a case whose intent carries over to both profiles goes to
-`*.postgres.db.test.ts` or the default `*.db.test.ts` and takes provider data
-from the profile helpers; a provider-only variant goes to
-`*.supabase.db.test.ts`. No expected value branches on the provider inside one
-file.
+DB files (spec `docs/superpowers/specs/2026-11-08-postgres-profile-design.md`
+§10.5): a case bound to the postgres stack itself goes to
+`*.postgres.db.test.ts`, any other to `*.db.test.ts`; project `db` runs both.
+Take the request role and the identity table from the profile helpers instead
+of spelling them.
 Connection model (same spec, §10.3): tests connect through the stack
 superuser with the session role set to the owner. Leave the owner role only
 through the helpers (`restoreOwnerRole`, `asSessionLogin`, `asStackSuperuser`
@@ -153,10 +151,7 @@ in `packages/simetra/test/db/connection.ts`), and use the superuser only as an
 observer or for setup the owner cannot do (`CREATE ROLE`, `CREATE EXTENSION`);
 name each such use in the report. Never `GRANT … TO CURRENT_USER`. A test role
 granted to the owner needs `WITH INHERIT TRUE`, because `simetra_owner` is
-`NOINHERIT`. A case that needs a service role goes to `db-supabase`.
-A login role a test creates gets a unique name: a pooler caches the secret by
-role name, so a role re-created with the same name and a new password fails
-with `28P01`, and a retry does not help.
+`NOINHERIT`.
 A test never changes a role the stack already has: no password, membership or
 setting on a platform role (`simetra_signals`, `simetra_signal_consumer`, …),
 not even with a reset in `afterAll`. Another session sees the change while the
@@ -259,7 +254,7 @@ not a side effect of a feature.
 
 - A plan's test steps name the level (unit or DB) and, for DB, the reason;
   they reuse or add builders instead of spelling metadata inline.
-- The `test-honesty` lens of `code-review` checks both questions: does the
+- The `test-honesty` lens of `landed-review` checks both questions: does the
   test prove the behaviour (mutation), and does its form follow § 2–§ 4.
 - Reviewers check mutations by the role table of the kit canonical text
   ("Test evidence"): the task-reviewer re-runs 2–3 from the report at the
