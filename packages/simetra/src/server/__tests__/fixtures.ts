@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import {
   BATCH_MAX,
   TABULAR_LINES_MAX,
+  operationFactsOf,
   runtimeCatalogSchema,
   runtimeObjectSchema,
   type RuntimeAttribute,
@@ -62,7 +63,7 @@ export const SUBJECT = attr("subject", "Ref", {
   },
 })
 
-// Хеш виводиться з тих самих `operations`, що несе запис: зміна однієї без
+// Хеш і факти виводяться з тих самих `operations`, що несе запис: зміна однієї без
 // іншої не розводить їх мовчки.
 const sampleOperations: RuntimeObject["operations"] = {}
 
@@ -134,6 +135,7 @@ export const sample: RuntimeObject = runtimeObjectSchema.parse({
       ],
     },
   ],
+  operationFacts: operationFactsOf(sampleOperations),
   operations: sampleOperations,
   constraints: [],
 })
@@ -191,6 +193,8 @@ export function commandObject(
     constraints: [],
     ...rest,
     table: { schema: "public", name: table },
+    // Після `rest`: розгорнутий запис несе факти своїх старих операцій.
+    operationFacts: operationFactsOf(operations),
     kernelHash: kernelHashOf(operations),
   })
 }

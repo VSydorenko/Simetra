@@ -1,6 +1,7 @@
 import { z } from "zod"
 import {
   catalogEntryAttributeSchema,
+  operationFactsOf,
   type CatalogEntry,
   type CatalogEntryRegister,
   type CatalogRights,
@@ -229,23 +230,27 @@ const runtimeSection = (): RuntimeSection => ({
 /** A runtime catalog object: the shared part plus its runtime extensions. */
 export const runtimeObject = (
   overrides: Partial<RuntimeObject> = {}
-): RuntimeObject => ({
-  ...objectBase(),
-  attributes: runtimeAttributes(),
-  tabularSections: [runtimeSection()],
-  operations: {
-    create: {
-      function: { schema: "public", name: "task_save" },
-      context: "write",
+): RuntimeObject => {
+  const object: RuntimeObject = {
+    ...objectBase(),
+    attributes: runtimeAttributes(),
+    tabularSections: [runtimeSection()],
+    operations: {
+      create: {
+        function: { schema: "public", name: "task_save" },
+        context: "write",
+      },
+      update: {
+        function: { schema: "public", name: "task_save" },
+        context: "write",
+      },
     },
-    update: {
-      function: { schema: "public", name: "task_save" },
-      context: "write",
-    },
-  },
-  constraints: [{ name: "task_pkey", kind: "primaryKey", columns: ["id"] }],
-  ...overrides,
-})
+    constraints: [{ name: "task_pkey", kind: "primaryKey", columns: ["id"] }],
+    ...overrides,
+  }
+  // Факти — з підсумкових `operations`, а не типових: схема звіряє їх.
+  return { operationFacts: operationFactsOf(object.operations), ...object }
+}
 
 export const REGISTER_ID = "00000000-0000-4000-8000-000000000108"
 export const RECORDER_ID = "00000000-0000-4000-8000-000000000202"
