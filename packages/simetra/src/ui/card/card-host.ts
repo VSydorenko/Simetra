@@ -190,8 +190,8 @@ function isTooLarge(
 ): error is NonNullable<UseRowResult["error"]> & { reason?: string } {
   return (
     error !== undefined &&
+    "reason" in error &&
     isTabularTooLarge(error) &&
-    "path" in error &&
     (error.path === undefined ||
       (error.pathKind === "attribute" && error.path === section.name))
   )
@@ -410,7 +410,6 @@ function Status(
   // поруч із діями: смуга на мить зсунула б форму. Про конфлікт власного запису
   // каже смуга його відмови.
   const band =
-    card.needsRefresh ||
     draft.storeAhead ||
     row?.state === "hidden" ||
     row?.state === "removed" ||

@@ -682,7 +682,11 @@ describe("CardHost — показ", () => {
 
   // Вид шляху задає продюсер: ТЧ називає лише шлях `attribute`;
   // однойменний структурний шлях і чужа ТЧ таблицю не замінюють.
-  const tooLarge = (path: string, pathKind: "attribute" | "structural") =>
+  const tooLarge = (
+    at:
+      | { path: string; pathKind: "attribute" | "structural" }
+      | { path?: undefined; pathKind?: undefined }
+  ) =>
     opened({
       adapter: (fake) => ({
         capabilities: fake.adapter.capabilities,
@@ -697,8 +701,7 @@ describe("CardHost — показ", () => {
                     error: {
                       code: "command.invalid" as const,
                       reason: "tabular-too-large",
-                      path,
-                      pathKind,
+                      ...at,
                     },
                   }
                 : item
@@ -708,18 +711,26 @@ describe("CardHost — показ", () => {
       }),
     })
 
-  it("tabular-too-large — причина замість рядків", async () => {
-    const o = await tooLarge("lines", "attribute")
-    const section = o.c.querySelector('[data-section="lines"]')!
-    expect(section.getAttribute("data-section-state")).toBe("tabular-too-large")
-    expect(section.textContent).toBe(
-      text("outcome.tabularTooLarge") + text("action.copyCode")
-    )
-    expect(section.querySelector("tr")).toBeNull()
-    // Причину каже лише таблиця: у стані картки її немає вдруге.
-    expect(o.c.querySelector("[data-error]")).toBeNull()
-    expect(status(o.c)).toBe("")
-  })
+  it.each([
+    ["шлях цієї ТЧ", { path: "lines", pathKind: "attribute" }],
+    ["без шляху", {}],
+  ] as const)(
+    "tabular-too-large, %s — причина замість рядків",
+    async (_, at) => {
+      const o = await tooLarge(at)
+      const section = o.c.querySelector('[data-section="lines"]')!
+      expect(section.getAttribute("data-section-state")).toBe(
+        "tabular-too-large"
+      )
+      expect(section.textContent).toBe(
+        text("outcome.tabularTooLarge") + text("action.copyCode")
+      )
+      expect(section.querySelector("tr")).toBeNull()
+      // Причину каже лише таблиця: у стані картки її немає вдруге.
+      expect(o.c.querySelector("[data-error]")).toBeNull()
+      expect(status(o.c)).toBe("")
+    }
+  )
 
   it.each([
     ["структурний шлях з ім'ям ТЧ", "lines", "structural"],
@@ -727,7 +738,7 @@ describe("CardHost — показ", () => {
   ] as const)(
     "tabular-too-large — %s таблицю не замінює",
     async (_, path, pathKind) => {
-      const o = await tooLarge(path, pathKind)
+      const o = await tooLarge({ path, pathKind })
       const section = o.c.querySelector('[data-section="lines"]')
       expect(section?.getAttribute("data-section-state")).not.toBe(
         "tabular-too-large"
@@ -1708,6 +1719,8 @@ describe("CardHost — стан, дії й фокус", () => {
     const o = await opened({ adapter })
     await act(() => o.events.refreshNeeded(TASK, K))
     expect(button(o.c, "action.refreshCard")).toBeDefined()
+    // Тексту в цієї дії немає, тож і порожньої смуги навколо неї теж.
+    expect(band(o.c)).toBeNull()
     gate.failing = true
     click(o.c, "action.refreshCard")
     await flush()
