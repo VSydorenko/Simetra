@@ -550,6 +550,43 @@ describe("references of the interface kinds to objects", () => {
     ])
   })
 
+  // Об'єкт пункту — вид з поданням: іншого клієнтський каталог не тримає.
+  it("takes as an item object only a catalog or a document", async () => {
+    const register = {
+      id: uuid(770),
+      kind: "InformationRegister",
+      name: "Rates",
+      physicalName: "rates",
+      kindLabel: "rates",
+      periodicity: "NonPeriodic",
+      dimensions: [attribute("party")],
+      resources: [attribute("rate")],
+    }
+    const object = (kind: string, name: string) => ({ kind, name })
+    expect(
+      await errorsOf({
+        [PARTY]: party(undefined),
+        "documents/Bill/Bill.meta.json": document("Bill"),
+        [COLOR]: color(),
+        "information-registers/Rates/Rates.meta.json": register,
+        "custom-tables/Log/Log.meta.json": customTable("Log"),
+        [MENU]: subsystem("Menu", 731, [
+          { type: "object", object: object("Catalog", "Party") },
+          { type: "object", object: object("Document", "Bill") },
+          { type: "object", object: object("Enumeration", "Color") },
+          { type: "object", object: object("InformationRegister", "Rates") },
+          {
+            type: "command",
+            object: object("CustomTable", "Log"),
+            command: uuid(732),
+          },
+        ]),
+      })
+    ).toEqual(
+      [2, 3, 4].map((i) => `interface.target-kind ${MENU} /items/${i}/object`)
+    )
+  })
+
   it("rejects a nested subsystem of another kind", async () => {
     expect(
       await errorsOf({
