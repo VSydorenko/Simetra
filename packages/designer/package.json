@@ -43,7 +43,6 @@
     "test": "vitest run --project unit",
     "test:watch": "vitest --project unit",
     "test:db": "vitest run --project db",
-    "test:db:supabase": "vitest run --project db-supabase",
     "test:packaging": "vitest run --project packaging",
     "bench:signals": "vitest run --project bench signals"
   },

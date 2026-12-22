@@ -4,8 +4,6 @@ on:
   pull_request:
   push:
     branches: [main]
-  # Ручний запуск — для замороженого профілю supabase (job db-supabase), ADR-0117
-  workflow_dispatch:
 
 # Лише читання: CI нічого не публікує і не пише в репозиторій
 permissions:
@@ -141,53 +139,6 @@ jobs:
       # Збірка образу стека й старт — спільна дія, та сама, що в job `packaging`,
       # `host-template` і в гейті публікації
       - uses: ./.github/actions/postgres-stack
-      - name: Database tests
-        run: ${{ matrix.run }}
-
-  # Тести, що вимагають стека Supabase (проєкт db-supabase), і набір базового
-  # стану провайдера. Профіль supabase заморожено (ADR-0117): job іде лише
-  # ручним запуском, не на PR і не на push у main. Шарди — з тієї самої
-  # причини, що в db: один рядок перевищив би timeout-minutes
-  db-supabase:
-    if: github.event_name == 'workflow_dispatch'
-    name: Database Supabase (${{ matrix.name }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: provider + simetra
-            run: pnpm exec supabase test db && pnpm --filter simetra test:db:supabase
-          - name: designer 1/2
-            run: pnpm --filter @simetrajs/designer test:db:supabase --shard=1/2
-          - name: designer 2/2
-            run: pnpm --filter @simetrajs/designer test:db:supabase --shard=2/2
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Версію pnpm бере з поля packageManager у package.json
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      # Повтор старту: невдалий `supabase start` (вичерпані повтори тягнення
-      # образів, порт, зайнятий напівствореним контейнером цього ж старту)
-      # лишає контейнери й мережу проєкту. `supabase stop --no-backup` прибирає
-      # їх за міткою проєкту; даних у свіжого раннера немає, тож нічого не
-      # губимо. Не більше двох повторів, щоб справжня поломка падала швидко
-      - name: Start Supabase stack
-        run: |
-          for attempt in 1 2 3; do
-            if pnpm db:start; then exit 0; fi
-            if [ "$attempt" -eq 3 ]; then break; fi
-            echo "::warning::supabase start failed (attempt $attempt), cleaning up and retrying"
-            pnpm exec supabase stop --no-backup || true
-            sleep $((attempt * 30))
-          done
-          exit 1
       - name: Database tests
         run: ${{ matrix.run }}
 

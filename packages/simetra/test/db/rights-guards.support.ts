@@ -19,8 +19,7 @@ import { testProvider } from "./profile"
 import { insert, profileLayer } from "./rights-seed"
 
 /**
- * Опис «maintenance only from the owner login», спільний для `rights-guards`
- * і `rights-guards.supabase`: хто власник функцій прав і під яким входом
+ * Опис «maintenance only from the owner login» у `rights-guards`: хто власник функцій прав і під яким входом
  * сесія, вирішує Postgres — `session_user = current_user` у
  * `SECURITY DEFINER` юніт не доводить.
  */

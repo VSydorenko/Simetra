@@ -49,7 +49,7 @@ const layer = {
 }
 
 describe("unique ignoreCase refusal", () => {
-  const target = heldEnv(false, layer)
+  const target = heldEnv(layer)
   let env: Env
   beforeAll(async () => {
     env = await target.open()

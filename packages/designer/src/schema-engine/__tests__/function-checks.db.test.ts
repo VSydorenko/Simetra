@@ -34,9 +34,7 @@ import { asSuperuser, dropRoles, query } from "../../__tests__/support/db"
  * Ревалідація тіл функцій раннером на справжній базі (спека промоції
  * §7.2): валідатори мов `sql` і `plpgsql` до кроків і після, під шляхом
  * ревалідації й власними налаштуваннями функції, проти базової лінії в тій
- * самій транзакції. Спільна підготовка — `function-checks.support.ts`; режими
- * `plpgsql_check`, що залежать від розширення, якого немає в базі профілю, —
- * `function-checks.supabase.db.test.ts`.
+ * самій транзакції. Спільна підготовка — `function-checks.support.ts`.
  */
 
 useFunctionChecks()
@@ -347,8 +345,7 @@ describe("plpgsql_check", () => {
     // Розширення стоїть у схемі `extensions` шаблону. Застосовує роль без
     // `USAGE` на цю схему, а план «встановлене» обіцяв перевірку; BYPASSRLS —
     // щоб застосування пройшло гейт власника (`plan.owner-not-bypassrls`) і
-    // дійшло до перевірки. Варіант із тимчасовим встановленням — у
-    // `function-checks.supabase.db.test.ts`
+    // дійшло до перевірки
     const NOUSAGE = testRoleName("fncheck_nousage")
     await query(
       testSuperuserUrl(),
