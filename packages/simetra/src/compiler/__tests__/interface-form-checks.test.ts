@@ -229,6 +229,12 @@ describe("component params", () => {
     ])
   })
 
+  it("escapes an unknown key in the pointer", async () => {
+    expect(found(await compiled({ count: 1, "a/b": 1 }, fillable))).toEqual([
+      `form.component-param-unknown ${PARTY} ${at}/a~1b`,
+    ])
+  })
+
   it("its advice compiles clean: add, remove, make optional", async () => {
     const before = errors(await compiled({ extra: 1, blob: 2, tone: "Blue" }))
     expect(before.map((d) => [d.code, d.params?.param])).toEqual(
@@ -372,7 +378,7 @@ describe("required attributes of a declared form", () => {
   })
 
   // Типову форму будує компілятор: судиться лише оголошена (тут — Card).
-  it("demands nothing without a declared form", async () => {
+  it("judges only a declared form (here Card alone)", async () => {
     const result = await compileRights(domain(() => undefined))
     expect(found(result)).toEqual([
       `form.required-missing ${CARD} /presentation/form`,
