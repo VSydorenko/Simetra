@@ -149,7 +149,7 @@ unit-тести ядра й e2e шаблону в одному браузері.
 **Поправки про пакет `test-host`.** Пакета немає й не буде, тож блок
 прибирає правило про нього разом із кодом:
 
-- `template/eslint.config.js` — заборона імпорту `test-host` (`ORACLE_IMPORTS`);
+- `template/eslint.config.js` — заборона імпорту `test-host` (рядок `template.oracle-package` таблиці `IMPORT_BANS`);
   заборона `simetra/*/testing` лишається;
 - `template/test/lint-rules.test.ts` — негативний тест `test-host`;
 - `template/test/template-tree.test.ts` — слово `test-host` у `FORBIDDEN`;

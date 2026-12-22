@@ -13,8 +13,8 @@ import { defineConfig } from "eslint/config"
 const TEST_HOST = ["test", "host"].join("-")
 
 // Заборони імпорту — таблиця правила `template/import-grants`, нова заборона —
-// новий рядок. `module` — регулярний вираз над специфікатором (без урахування
-// регістру), `files` — глоби шляхів від теки шаблону, де заборона діє,
+// новий рядок. `module` — регулярний вираз над специфікатором,
+// `files` — глоби шляхів від теки шаблону, де заборона діє,
 // `allow` — глоби файлів, яким імпорт дозволено.
 const IMPORT_BANS = [
   {
@@ -164,7 +164,7 @@ const importGrants = {
       globs.some((glob) => path.matchesGlob(file, glob))
     const bans = context.options[0]
       .filter((row) => matches(row.files) && !matches(row.allow ?? []))
-      .map((row) => ({ ...row, regex: new RegExp(row.module, "iu") }))
+      .map((row) => ({ ...row, regex: new RegExp(row.module, "u") }))
     return importVisitor((node, specifier) => {
       for (const { regex, code, message } of bans)
         if (regex.test(specifier))
