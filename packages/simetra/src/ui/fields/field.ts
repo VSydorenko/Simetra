@@ -12,6 +12,10 @@ import {
   type CommandError,
 } from "simetra/model"
 import { useTexts } from "../messages"
+import type { FieldControl } from "../primitives/field"
+import { TextArea, TextInput } from "../primitives/input"
+import { Select } from "../primitives/select"
+import { Switch } from "../primitives/switch"
 import { refPresentation } from "./ref-presentation"
 
 /** How a logical type is shown and edited in the slice (P4-D spec §5.3). */
@@ -104,7 +108,11 @@ export function FieldView({
   )
 }
 
-export interface FieldEditorProps {
+/**
+ * `id`, `aria-describedby` and `aria-invalid` go to the control itself: a
+ * `<label for>` names it, and the refusal beside it describes it.
+ */
+export interface FieldEditorProps extends FieldControl {
   attribute: CatalogEntryAttribute
   value: unknown
   /**
@@ -165,7 +173,9 @@ export function FieldEditor({
   value,
   onChange,
   disabled,
+  ...control
 }: FieldEditorProps): ReactNode {
+  const { message } = useTexts()
   const kind = fieldKind(attribute)
   if (!isEditableType(attribute)) {
     return createElement(FieldView, { attribute, value })
@@ -181,6 +191,9 @@ export function FieldEditor({
     else onChange(next)
   }
   const common = {
+    id: control.id,
+    "aria-describedby": control["aria-describedby"],
+    "aria-invalid": control["aria-invalid"],
     name: attribute.name,
     "data-field": attribute.name,
     disabled,
@@ -188,35 +201,32 @@ export function FieldEditor({
   const text = value === null || value === undefined ? "" : String(value)
   switch (kind) {
     case "boolean":
-      return createElement("input", {
+      return createElement(Switch, {
         ...common,
-        type: "checkbox",
         checked: value === true,
         onChange: (e: ChangeEvent<HTMLInputElement>) => emit(read(kind, e)),
       })
     case "longText":
-      return createElement("textarea", {
+      return createElement(TextArea, {
         ...common,
         value: text,
         onChange: (e: ChangeEvent<HTMLTextAreaElement>) => emit(e.target.value),
       })
     case "enum":
-      return createElement(
-        "select",
-        {
-          ...common,
-          value: text,
-          onChange: (e: ChangeEvent<HTMLSelectElement>) =>
-            emit(e.target.value === "" ? null : e.target.value),
-        },
-        createElement("option", { key: "", value: "" }, ""),
-        ...(attribute.enumValues ?? []).map((v) =>
-          createElement("option", { key: v.name, value: v.name }, v.label)
-        )
-      )
-    default:
-      return createElement("input", {
+      return createElement(Select, {
         ...common,
+        options: (attribute.enumValues ?? []).map((v) => ({
+          value: v.name,
+          label: v.label,
+        })),
+        value: text === "" ? null : text,
+        emptyLabel: message("value.notSelected"),
+        onChange: emit,
+      })
+    default:
+      return createElement(TextInput, {
+        ...common,
+        numeric: kind === "integer" || kind === "decimal",
         type:
           kind === "date"
             ? "date"

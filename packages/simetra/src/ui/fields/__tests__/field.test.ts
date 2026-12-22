@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createElement } from "react"
 import type { RowView } from "simetra/data/react"
 import type { CatalogEntryAttribute } from "simetra/model"
@@ -112,7 +112,16 @@ function edit(attribute: CatalogEntryAttribute, value: unknown = null) {
   return { onChange, ...view }
 }
 const control = (c: HTMLElement) =>
-  c.querySelector("input, textarea, select") as HTMLInputElement | null
+  c.querySelector(
+    "input[data-field], textarea[data-field], button[data-field]"
+  ) as HTMLInputElement | null
+
+/** Opens the list of an enumeration and picks an item from the keyboard. */
+async function choose(c: HTMLElement, label: string) {
+  await act(async () => void fireEvent.click(control(c)!, { detail: 0 }))
+  const option = await screen.findByRole("option", { name: label })
+  await act(async () => void fireEvent.keyDown(option, { key: "Enter" }))
+}
 
 describe("FieldEditor — редагування за таблицею §5.3", () => {
   it.each<[string, Partial<CatalogEntryAttribute>, string, string]>([
@@ -124,7 +133,7 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     ["Boolean", { type: "Boolean" }, "INPUT", "checkbox"],
     ["Date", { type: "Date" }, "INPUT", "date"],
     ["DateTime", { type: "DateTime" }, "INPUT", "datetime-local"],
-    ["перерахування", { type: "Ref", enumValues: ENUM }, "SELECT", ""],
+    ["перерахування", { type: "Ref", enumValues: ENUM }, "BUTTON", ""],
   ])("%s редагується", (_, overrides, tag, type) => {
     const { container } = edit(attr(overrides))
     const el = control(container)
@@ -196,7 +205,7 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     )
   })
 
-  it("порожнє поле — null; Boolean і перерахування віддають значення", () => {
+  it("порожнє поле — null; Boolean і перерахування віддають значення", async () => {
     const text = edit(attr({ type: "String" }), "a")
     fireEvent.change(control(text.container)!, { target: { value: "" } })
     expect(text.onChange).toHaveBeenCalledWith(null)
@@ -206,8 +215,61 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     expect(bool.onChange).toHaveBeenCalledWith(true)
 
     const en = edit(attr({ type: "Ref", enumValues: ENUM }))
-    fireEvent.change(control(en.container)!, { target: { value: "Closed" } })
+    await choose(en.container, "closed")
     expect(en.onChange).toHaveBeenCalledWith("Closed")
+  })
+
+  it("порожній вибір перерахування — null; невідоме збережене значення видно як є", async () => {
+    const { container, onChange } = edit(
+      attr({ type: "Ref", enumValues: ENUM }),
+      "Gone"
+    )
+    expect(control(container)!.textContent).toBe("Gone")
+    await choose(container, "Not selected")
+    expect(onChange.mock.calls).toEqual([[null]])
+  })
+
+  it.each<[string, Partial<CatalogEntryAttribute>, string, unknown]>([
+    ["String", { type: "String" }, "textbox", "a"],
+    ["Text", { type: "Text" }, "textbox", "a"],
+    ["Numeric", NUMERIC, "textbox", "1"],
+    ["Boolean", { type: "Boolean" }, "switch", true],
+    ["перерахування", { type: "Ref", enumValues: ENUM }, "combobox", "Open"],
+  ])(
+    "%s: підпис і відмова зв'язані з елементом, що несе data-field і name",
+    (_, overrides, role, value) => {
+      render(
+        createElement(
+          "div",
+          null,
+          createElement("label", { htmlFor: "x" }, "Name"),
+          createElement(FieldEditor, {
+            attribute: attr(overrides),
+            value,
+            onChange: () => {},
+            id: "x",
+            "aria-describedby": "why",
+            "aria-invalid": true,
+          }),
+          createElement("p", { id: "why" }, "Refused")
+        )
+      )
+      const element = screen.getByRole(role, {
+        name: "Name",
+        description: "Refused",
+      })
+      expect(element.getAttribute("aria-invalid")).toBe("true")
+      expect(element.getAttribute("name")).toBe("f")
+      expect([...document.querySelectorAll("[data-field]")]).toEqual([element])
+    }
+  )
+
+  it("число стоїть праворуч, текст — ні", () => {
+    const numeric = (overrides: Partial<CatalogEntryAttribute>) =>
+      control(edit(attr(overrides)).container)!.hasAttribute("data-numeric")
+    expect(numeric({ type: "Integer" })).toBe(true)
+    expect(numeric(NUMERIC)).toBe(true)
+    expect(numeric({ type: "String" })).toBe(false)
   })
 
   it("DateTime: локальний запис стає моментом зі зсувом, який приймає кодек", () => {

@@ -429,7 +429,7 @@ describe("CardHost — показ", () => {
     expect(names).toEqual(["title", "status", "subject", "notes"])
     expect(input(c, "title")?.value).toBe("t1")
     expect(input(c, "notes")?.value).toBe("body 1")
-    expect(slot(c, "status").querySelector("select")).toBeNull()
+    expect(slot(c, "status").querySelector("[role=combobox]")).toBeNull()
     expect(
       slot(c, "status").querySelector('[data-field="status"]')
     ).not.toBeNull()
@@ -443,7 +443,9 @@ describe("CardHost — показ", () => {
     // Позитивний контроль: з `update: true` перерахування — `select`.
     cleanup()
     const editable = await opened()
-    expect(slot(editable.c, "status").querySelector("select")).not.toBeNull()
+    expect(
+      slot(editable.c, "status").querySelector("[role=combobox]")
+    ).not.toBeNull()
   })
 
   // ТЧ за формою `Client.contacts` шаблону: копія колонки прав серед реквізитів.
